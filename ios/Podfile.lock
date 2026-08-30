@@ -162,6 +162,8 @@ PODS:
   - libwebp/sharpyuv (1.5.0)
   - libwebp/webp (1.5.0):
     - libwebp/sharpyuv
+  - monero-native (0.0.1):
+    - React-Core
   - nanopb (3.30910.0):
     - nanopb/decode (= 3.30910.0)
     - nanopb/encode (= 3.30910.0)
@@ -1624,8 +1626,6 @@ PODS:
     - Yoga
   - react-native-mail (6.1.1):
     - React-Core
-  - react-native-monero (0.6.0):
-    - React-Core
   - react-native-netinfo (12.0.1):
     - hermes-engine
     - RCTRequired
@@ -1761,9 +1761,6 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - react-native-zano (0.6.0):
-    - OpenSSL-Universal
-    - React-Core
   - React-NativeModulesApple (0.86.0):
     - hermes-engine
     - React-callinvoker
@@ -2774,6 +2771,9 @@ PODS:
   - VisionCamera/React (4.7.3):
     - React-Core
   - Yoga (0.0.0)
+  - zano-native (0.0.1):
+    - OpenSSL-Universal
+    - React-Core
   - zcash-native (0.2.0):
     - React-Core
   - ZIPFoundation (0.9.20)
@@ -2806,6 +2806,7 @@ DEPENDENCIES:
   - FBLazyVector (from `../node_modules/react-native/Libraries/FBLazyVector`)
   - hermes-engine (from `../node_modules/react-native/sdks/hermes-engine/hermes-engine.podspec`)
   - ImageColors (from `../node_modules/react-native-image-colors/ios`)
+  - monero-native (from `../node_modules/monero-native`)
   - RCTDeprecation (from `../node_modules/react-native/ReactApple/Libraries/RCTFoundation/RCTDeprecation`)
   - RCTRequired (from `../node_modules/react-native/Libraries/Required`)
   - RCTSwiftUI (from `../node_modules/react-native/ReactApple/RCTSwiftUI`)
@@ -2851,7 +2852,6 @@ DEPENDENCIES:
   - react-native-in-app-review (from `../node_modules/react-native-in-app-review`)
   - react-native-keyboard-controller (from `../node_modules/react-native-keyboard-controller`)
   - react-native-mail (from `../node_modules/react-native-mail`)
-  - react-native-monero (from `../node_modules/react-native-monero`)
   - "react-native-netinfo (from `../node_modules/@react-native-community/netinfo`)"
   - react-native-performance (from `../node_modules/react-native-performance`)
   - react-native-pirate-wallet (from `../node_modules/react-native-pirate-wallet`)
@@ -2859,7 +2859,6 @@ DEPENDENCIES:
   - react-native-safari-view (from `../node_modules/react-native-safari-view`)
   - react-native-safe-area-context (from `../node_modules/react-native-safe-area-context`)
   - react-native-webview (from `../node_modules/react-native-webview`)
-  - react-native-zano (from `../node_modules/react-native-zano`)
   - React-NativeModulesApple (from `../node_modules/react-native/ReactCommon/react/nativemodule/core/platform/ios`)
   - React-networking (from `../node_modules/react-native/ReactCommon/react/networking`)
   - React-oscompat (from `../node_modules/react-native/ReactCommon/oscompat`)
@@ -2923,6 +2922,7 @@ DEPENDENCIES:
   - RNWorklets (from `../node_modules/react-native-worklets`)
   - VisionCamera (from `../node_modules/react-native-vision-camera`)
   - Yoga (from `../node_modules/react-native/ReactCommon/yoga`)
+  - zano-native (from `../node_modules/zano-native`)
   - zcash-native (from `../node_modules/zcash-native`)
 
 SPEC REPOS:
@@ -2995,6 +2995,8 @@ EXTERNAL SOURCES:
     :tag: hermes-v250829098.0.14
   ImageColors:
     :path: "../node_modules/react-native-image-colors/ios"
+  monero-native:
+    :path: "../node_modules/monero-native"
   RCTDeprecation:
     :path: "../node_modules/react-native/ReactApple/Libraries/RCTFoundation/RCTDeprecation"
   RCTRequired:
@@ -3083,8 +3085,6 @@ EXTERNAL SOURCES:
     :path: "../node_modules/react-native-keyboard-controller"
   react-native-mail:
     :path: "../node_modules/react-native-mail"
-  react-native-monero:
-    :path: "../node_modules/react-native-monero"
   react-native-netinfo:
     :path: "../node_modules/@react-native-community/netinfo"
   react-native-performance:
@@ -3099,8 +3099,6 @@ EXTERNAL SOURCES:
     :path: "../node_modules/react-native-safe-area-context"
   react-native-webview:
     :path: "../node_modules/react-native-webview"
-  react-native-zano:
-    :path: "../node_modules/react-native-zano"
   React-NativeModulesApple:
     :path: "../node_modules/react-native/ReactCommon/react/nativemodule/core/platform/ios"
   React-networking:
@@ -3227,6 +3225,8 @@ EXTERNAL SOURCES:
     :path: "../node_modules/react-native-vision-camera"
   Yoga:
     :path: "../node_modules/react-native/ReactCommon/yoga"
+  zano-native:
+    :path: "../node_modules/zano-native"
   zcash-native:
     :path: "../node_modules/zcash-native"
 
@@ -3264,6 +3264,7 @@ SPEC CHECKSUMS:
   hermes-engine: f386e334355ef965c265b9ec0a768c0da40a6662
   ImageColors: 869f48b27ca2afb347fd0bada3257a5f698ee55e
   libwebp: 02b23773aedb6ff1fd38cec7a77b81414c6842a8
+  monero-native: 43384da780bb245193cda01c5845332c19f04551
   nanopb: fad817b59e0457d11a5dfbde799381cd727c1275
   OpenSSL-Universal: ecee7b138fa75a74ecf00d7ffd248fb584739b9e
   PromisesObjC: 752c3227f599e3467650e47ea36f433eeb10c273
@@ -3311,7 +3312,6 @@ SPEC CHECKSUMS:
   react-native-in-app-review: 668f4c80d7f95945e0ad7833e98c466cb40d6808
   react-native-keyboard-controller: d85461d7782c025cde04ee265f48846843b2e99d
   react-native-mail: 6e83813066984b26403d3fdfe79ac7bb31857e3c
-  react-native-monero: 8cb1a2e84001f1de2229441b74747a48cef3d8d9
   react-native-netinfo: adec161a2fc40d327f2c1bab7d8c57a91943ab74
   react-native-performance: c2cf9c69321cd5eacfdba07ced92409a185140a8
   react-native-pirate-wallet: 83d6c97e1a90e1ad7203f41f38606a0846dda84d
@@ -3319,7 +3319,6 @@ SPEC CHECKSUMS:
   react-native-safari-view: 07dc856a2663fef31eaca6beb79b111b8f6cf1f2
   react-native-safe-area-context: 45435943d06e262f946fcc3f4c4de6bfd0c9cbe1
   react-native-webview: cac57e5c9caaac09627c910efb968bac54d5b4dd
-  react-native-zano: d96cf740633195af3cbfcb4210f1598e64e179b6
   React-NativeModulesApple: 6f8a4b47b7561c796094a6b03ab570c63fb98548
   React-networking: 2fbe0ada4dd67c2c65656d5429f71a96df5eaa02
   React-oscompat: e3c95718adca6d0e7ca9e5b01a04d057f4aa8f72
@@ -3386,6 +3385,7 @@ SPEC CHECKSUMS:
   Sentry: d587a8fe91ca13503ecd69a1905f3e8a0fcf61be
   VisionCamera: 7187b3dac1ff3071234ead959ce311875748e14f
   Yoga: a9f26333e684a192cbb5d698ed7eab3053929519
+  zano-native: f8c964c6815a5563b8cdaa0275c7020962dd8bcb
   zcash-native: eb9fc554ecb81b3f3d1e63db42fb9297dd3c578f
   ZIPFoundation: dfd3d681c4053ff7e2f7350bc4e53b5dba3f5351
   ZXingObjC: 8898711ab495761b2dbbdec76d90164a6d7e14c5
