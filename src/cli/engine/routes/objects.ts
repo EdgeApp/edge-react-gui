@@ -6,8 +6,9 @@
  * them and hands back an id.
  *
  * These two calls reach the session-scoped kinds only. A handle is owned by a
- * session when it is created with one, and of the four kinds only
- * `transaction` (`spend.ts`) and `swap` (`swap.ts`) are; `pendingLogin`
+ * session when it is created with one, and of the five kinds `transaction`
+ * (`spend.ts`), `swap` (`swap.ts`) and `pendingWalletShare`
+ * (`walletShare.ts`) are; `pendingLogin`
  * (`login.ts`) and `lobby` (`admin.ts`) are deliberately not, because they
  * exist before there is a session to own them. `requireOwnedHandle` refuses
  * an owner-less handle, so those two can only ever answer
@@ -21,6 +22,7 @@ import type { ObjectHandleKind } from '../objectHandles'
 import { route } from '../route'
 import { asInspectedHandle, asOkObject } from '../schemas'
 import { requireOwnedHandle } from './helpers'
+import { type ShareRecord, shareSummary } from './walletShare'
 
 /**
  * A JSON-safe view of whatever a handle is holding.
@@ -50,6 +52,11 @@ function projectHandleValue(kind: ObjectHandleKind, value: unknown): unknown {
       }
     }
 
+    case 'pendingWalletShare':
+      // A live `EdgePendingWalletShare` sits behind this handle, so it gets
+      // the same scalar view `poll-wallet-share` answers with.
+      return shareSummary(value as ShareRecord)
+
     case 'pendingLogin':
     case 'lobby':
       // Unreachable: neither kind is created with a `sessionId`, so
@@ -58,7 +65,7 @@ function projectHandleValue(kind: ObjectHandleKind, value: unknown): unknown {
       // `pendingSummary` in `login.ts`, which is that projection — because
       // handing an `EdgePendingEdgeLogin` to `JSON.stringify` walks into
       // `pending.account` and its `otpKey`/`recoveryKey` getters. Left as
-      // explicit arms rather than a `default`, so adding a fifth kind is a
+      // explicit arms rather than a `default`, so adding a kind is a
       // compile error here.
       return null
   }
@@ -67,7 +74,8 @@ function projectHandleValue(kind: ObjectHandleKind, value: unknown): unknown {
 /**
  * Inspect an object handle.
  *
- * For the session-scoped kinds: a staged transaction or a swap quote.
+ * For the session-scoped kinds: a staged transaction, a swap quote or a pending
+ * wallet share.
  *
  * @note Reading does not extend the TTL. Only a step that updates the value
  *   does.
@@ -81,7 +89,7 @@ export const getObject = route({
   cli: { command: 'object-get', positional: 'objectId' },
   returns: doc(
     asInspectedHandle,
-    'The handle fields, plus a `value` holding a JSON-safe view of the object. A staged transaction is returned whole; a swap quote is summarised, because the value behind it is a live core object whose properties are getters.'
+    'The handle fields, plus a `value` holding a JSON-safe view of the object. A staged transaction is returned whole; a swap quote and a pending wallet share are summarised, because the value behind each is a live core object whose properties are getters.'
   ),
   errors: [
     'OBJECT_NOT_FOUND',
