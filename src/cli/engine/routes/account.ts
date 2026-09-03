@@ -342,7 +342,7 @@ export const currencyWallets = route({
       // are reported in `unloadedWallets` instead, so an account with an
       // unloadable asset does not look like a shorter account.
       .filter((wallet): wallet is EdgeCurrencyWallet => wallet != null)
-      .map(summarizeWallet)
+      .map(wallet => summarizeWallet(wallet, account))
     return { currencyWallets, unloadedWallets: unloadedWallets(account) }
   }
 })
@@ -381,7 +381,7 @@ export const createCurrencyWallet = route({
       importText
     })
     const wallet = await account.createCurrencyWallet(walletType, create)
-    return summarizeWallet(wallet)
+    return summarizeWallet(wallet, account)
   }
 })
 
@@ -577,6 +577,6 @@ export const createCurrencyWallets = route({
         )
       }
     }
-    return summarizeWalletResults(results)
+    return summarizeWalletResults(results, account)
   }
 })

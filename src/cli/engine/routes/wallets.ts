@@ -45,9 +45,10 @@ export const walletInfo = route({
   errors: WALLET_ERRORS,
 
   handler(ctx) {
-    const wallet = findWallet(getAccount(ctx), ctx.query.valid.walletId)
+    const account = getAccount(ctx)
+    const wallet = findWallet(account, ctx.query.valid.walletId)
     return {
-      ...summarizeWallet(wallet),
+      ...summarizeWallet(wallet, account),
       denominations: wallet.currencyInfo.denominations,
       walletSettings: wallet.walletSettings
     }
@@ -241,7 +242,7 @@ export const splitWallet = route({
       }
     }
     const results = await wallet.split(ctx.body.splitWallets)
-    return summarizeWalletResults(results)
+    return summarizeWalletResults(results, account)
   }
 })
 
