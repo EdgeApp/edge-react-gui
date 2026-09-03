@@ -25,7 +25,8 @@ const INTERFACES: Record<string, string> = {
   'account.dataStore': 'EdgeDataStore',
   EdgeSwapQuote: 'EdgeSwapQuote',
   EdgeLoginRequest: 'EdgeLoginRequest',
-  EdgePendingEdgeLogin: 'EdgePendingEdgeLogin'
+  EdgePendingEdgeLogin: 'EdgePendingEdgeLogin',
+  EdgePendingWalletShare: 'EdgePendingWalletShare'
 }
 
 // Deliberately not the repo's `tsconfig.json`, unlike `extractRoutes.ts`.
