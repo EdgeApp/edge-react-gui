@@ -135,13 +135,14 @@ describe('the published exit-code table', () => {
   })
 
   it('groups the codes the same way the table does', () => {
-    // All seven published 404s, in the order the published doc renders
+    // All eight published 404s, in the order the published doc renders
     // them.
     expect(errorCodesFor(EXIT.NOT_FOUND)).toStrictEqual([
       'NOT_FOUND',
       'NO_LOGIN_REQUEST',
       'OBJECT_NOT_FOUND',
       'PENDING_LOGIN_NOT_FOUND',
+      'PENDING_SHARE_NOT_FOUND',
       'TOKEN_NOT_FOUND',
       'USER_NOT_FOUND',
       'WALLET_NOT_FOUND'
