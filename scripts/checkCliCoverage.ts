@@ -119,10 +119,12 @@ const tests = ['scripts/testCliFake.ts', 'scripts/testCliSubscribe.ts']
  * Read from the call sites, not from every quoted string in the file: the
  * helpers each take the command name at a known position, so
  *   ok('label', 'command', …)
+ *   ok('label', asB, 'command', …)   a session flag, held in a variable, first
  *   refuses('label', 'CODE', 'command', …)
  *   refusesInternal('label', 'message', 'command', …)
  *   notInFakeWorld('label', 'marker', 'command', …)
  *   cli('command', …)
+ *   cli(asB, 'command', …)
  * A bare scan would count labels, comments, URL fragments and unrelated
  * literals, so a command that was merely mentioned would pass the gate. This
  * can still under-count — a command invoked through a variable is invisible —
@@ -131,6 +133,10 @@ const tests = ['scripts/testCliFake.ts', 'scripts/testCliSubscribe.ts']
 const CALL_SITES: Array<[RegExp, number]> = [
   [/\bok\(\s*'[^']*'\s*,\s*'([a-z0-9-]+)'/g, 1],
   [/\bcli\(\s*'([a-z0-9-]+)'/g, 1],
+  // A global flag goes before the command, so a test acting as one of
+  // several accounts passes its `--session=…` first, from a variable:
+  [/\bok\(\s*'[^']*'\s*,\s*[A-Za-z_$][\w$]*\s*,\s*'([a-z0-9-]+)'/g, 1],
+  [/\bcli\(\s*[A-Za-z_$][\w$]*\s*,\s*'([a-z0-9-]+)'/g, 1],
   // testCliSubscribe spawns the held-open command as a child process rather
   // than through a helper: spawn('node', [...CLI, ...BASE, 'subscribe'], …)
   [/\bspawn(?:Sync)?\(\s*'node'[^)]*?'([a-z0-9-]+)'\s*\]/g, 1]
