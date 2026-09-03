@@ -99,8 +99,19 @@ export function requireOwnedHandle<T>(
   return ctx.state.objects.get<T>(objectId, kind)
 }
 
-/** The wallet fields every listing and creation route returns. */
-export function summarizeWallet(wallet: EdgeCurrencyWallet): WalletSummary {
+/**
+ * The wallet fields every listing and creation route returns.
+ *
+ * `viewOnly` and `sharingState` come from the account's key list rather than
+ * the wallet object. The engine can hold several logged-in accounts, and a
+ * wallet id shared between two of them is one wallet object with a different
+ * answer per account.
+ */
+export function summarizeWallet(
+  wallet: EdgeCurrencyWallet,
+  account?: EdgeAccount
+): WalletSummary {
+  const keyInfo = account?.allKeys.find(info => info.id === wallet.id)
   return {
     walletId: wallet.id,
     id: wallet.id,
@@ -117,7 +128,9 @@ export function summarizeWallet(wallet: EdgeCurrencyWallet): WalletSummary {
         : undefined,
     paused: wallet.paused,
     imported: wallet.imported,
-    canSign: wallet.canSign,
+    canSign: keyInfo?.viewOnly != null ? !keyInfo.viewOnly : wallet.canSign,
+    viewOnly: keyInfo?.viewOnly ?? wallet.viewOnly,
+    sharingState: keyInfo?.sharing ?? wallet.sharingState ?? null,
     created: wallet.created?.toISOString() ?? null,
     enabledTokenIds: wallet.enabledTokenIds,
     detectedTokenIds: wallet.detectedTokenIds,
@@ -136,11 +149,14 @@ export function summarizeWallet(wallet: EdgeCurrencyWallet): WalletSummary {
 export function summarizeWalletResults(
   results: Array<
     { ok: true; result: EdgeCurrencyWallet } | { ok: false; error: unknown }
-  >
+  >,
+  account?: EdgeAccount
 ): { results: Array<Record<string, unknown>> } {
   return {
     results: results.map(result => {
-      if (result.ok) return { ok: true, wallet: summarizeWallet(result.result) }
+      if (result.ok) {
+        return { ok: true, wallet: summarizeWallet(result.result, account) }
+      }
       // The same envelope every other failure in this engine carries, built
       // by the same function. A bare message would drop the code, the status
       // and the `details`, on the one failure class these routes tell a
