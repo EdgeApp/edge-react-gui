@@ -255,6 +255,9 @@ describe('create-currency-wallets', () => {
       }
     })
     const account = {
+      // No wallet in these tests has a key entry, so listings fall back to
+      // the wallet object's own `canSign` and `viewOnly`:
+      allKeys: [],
       currencyConfig: {
         bitcoin: config('bitcoin', 'wallet:bitcoin'),
         litecoin: config('litecoin', 'wallet:litecoin'),
