@@ -187,3 +187,6 @@ export const QuestionIcon = makeFontIcon(SimpleLineIcons, 'question')
 export const ChatBubblesIcon = makeFontIcon(Ionicons, 'chatbubbles-outline')
 
 export const PersonIcon = makeFontIcon(Ionicons, 'person')
+export const ShareIcon = makeFontIcon(Ionicons, 'share-outline')
+export const DownloadIcon = makeFontIcon(Ionicons, 'download-outline')
+export const CheckmarkCircleIcon = makeFontIcon(Ionicons, 'checkmark-circle')
