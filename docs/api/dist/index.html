@@ -8285,6 +8285,7 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
     </header>
     <p class="core none"><span class="lbl">core</span><em>GUI code (src/util/localAccountSettings), reached through account.localDisklet.</em></p>
     <div class="desc"><p>Device-local account settings, stored in <code>Settings.json</code> on <code>account.localDisklet</code>. They are not synced — a phone and a CLI keep separate copies unless they share an Edge data directory.</p>
+<p>Settings differ in whether anything acts on them. <code>spamFilterOn</code> is read by <code>get-transactions</code>; <code>nickname</code> is inert, stored and returned and nothing more. In particular it is not wired to the wallet-share commands, which name themselves through <code>--display-name</code> on the call.</p>
 </div>
     <div class="panes"><div class="pane cli">
     <h4>Command line</h4>
@@ -8308,22 +8309,31 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
     <div class="shape">
     <div class="shape-h">Response body</div>
     <pre class="ts"><code>{
-  spamFilterOn: boolean
   trusted: boolean
+  spamFilterOn: boolean
+  nickname: string
 }</code></pre>
     <details><summary>Example</summary><pre class="json"><code>{
+  &quot;trusted&quot;: true,
   &quot;spamFilterOn&quot;: true,
-  &quot;trusted&quot;: true
+  &quot;nickname&quot;: &quot;string&quot;
 }</code></pre></details>
     <table class="fields"><tbody><tr>
+  <td class="k"><code>trusted</code></td>
+  <td class="ty"><span class="t">boolean</span></td>
+  <td class="doc">False when <code>Settings.json</code> is present and could not be read, in which case every value here is a default rather than the user’s choice. Do not cache a <code>false</code> reading. A <code>change-local-settings</code> call against the same file reads it again, twice, and if its <em>content</em> still will not parse or decrypt moves it aside (or deletes it, when it will not decrypt) before writing — so every other local setting, <code>spendingLimits</code> among them, goes back to its default, and the response’s <code>recovery</code> says which happened. A file that cannot be read at all — a permission or I/O failure — or whose move aside or delete itself fails answers <code>SETTINGS_UNREADABLE</code>, with nothing written over it.</td>
+</tr>
+<tr>
   <td class="k"><code>spamFilterOn</code></td>
   <td class="ty"><span class="t">boolean</span></td>
   <td class="doc">Hide spam transactions in <code>get-transactions</code> results. Defaults to <code>true</code>, matching the GUI. The filter hides rows; it never changes stored metadata.</td>
 </tr>
 <tr>
-  <td class="k"><code>trusted</code></td>
-  <td class="ty"><span class="t">boolean</span></td>
-  <td class="doc">False when <code>Settings.json</code> is present and could not be read, in which case every value here is a default rather than the user’s choice. Do not cache a <code>false</code> reading. A <code>change-local-settings</code> call against the same file reads it again, twice, and if its <em>content</em> still will not parse or decrypt moves it aside (or deletes it, when it will not decrypt) before writing — so every other local setting, <code>spendingLimits</code> among them, goes back to its default, and the response’s <code>recovery</code> says which happened. A file that cannot be read at all — a permission or I/O failure — or whose move aside or delete itself fails answers <code>SETTINGS_UNREADABLE</code>, with nothing written over it.</td>
+  <td class="k"><code>nickname</code></td>
+  <td class="ty"><span class="t">string</span></td>
+  <td class="doc">A stored name for this account, for a caller that wants somewhere to keep one. Arbitrary — it need not be a real name. Empty until one is set.
+
+Nothing here reads it. The wallet-share commands take their name from <code>--display-name</code> on the call itself, so a caller that wants this value sent must read it and pass it. Setting it changes no other behavior.</td>
 </tr></tbody></table>
   </div>
     <h5>Errors</h5><p class="errs"><a href="#err-INVALID_SESSION" class="err" title="Unknown `sessionId`."><span class="st">401</span>INVALID_SESSION</a> <a href="#err-SESSION_EXPIRED" class="err" title="Auto-logged-out after the account’s idle timeout. An explicitly logged-out session is gone rather than expired, and answers `INVALID_SESSION`."><span class="st">401</span>SESSION_EXPIRED</a></p>
@@ -8335,11 +8345,11 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
       <div class="ids"><code class="cmdname">local-settings</code><span class="src" title="Declared in">src/cli/engine/routes/localSettings.ts</span></div>
     </header>
     <p class="core none"><span class="lbl">core</span><em>GUI code (src/util/localAccountSettings).</em></p>
-    <div class="desc"><p>Writes device-local account settings. Every option is a field on the body; <code>spamFilterOn</code> is the only one today, and new options are added alongside it.</p>
+    <div class="desc"><p>Writes device-local account settings. Every option is a field on the body, and only the fields present are written.</p>
 </div>
     <div class="panes"><div class="pane cli">
     <h4>Command line</h4>
-    <pre class="usage"><code>local-settings --spam-filter-on=true|false</code></pre>
+    <pre class="usage"><code>local-settings [--spam-filter-on[=false]] [--nickname=&lt;nickname&gt;]</code></pre>
     
     
     <div class="note"><p>With no flag the command reads; with one it writes.</p>
@@ -8353,22 +8363,31 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
     <div class="shape">
     <div class="shape-h">Request body</div>
     <pre class="ts"><code>{
-  spamFilterOn: boolean
+  spamFilterOn?: boolean
+  nickname?: string
 }</code></pre>
     <details><summary>Example</summary><pre class="json"><code>{
-  &quot;spamFilterOn&quot;: true
+  &quot;spamFilterOn&quot;: true,
+  &quot;nickname&quot;: &quot;string&quot;
 }</code></pre></details>
     <table class="fields"><tbody><tr>
   <td class="k"><code>spamFilterOn</code></td>
-  <td class="ty"><span class="t">boolean</span></td>
+  <td class="ty"><span class="t">boolean</span> <span class="flag opt">optional</span></td>
   <td class="doc">Hide spam transactions in <code>get-transactions</code> results. Defaults to <code>true</code>, matching the GUI. The filter hides rows; it never changes stored metadata.</td>
+</tr>
+<tr>
+  <td class="k"><code>nickname</code></td>
+  <td class="ty"><span class="t">string</span> <span class="flag opt">optional</span></td>
+  <td class="doc">A stored name for this account, for a caller that wants somewhere to keep one. Arbitrary — it need not be a real name. Empty until one is set.
+
+Nothing here reads it. The wallet-share commands take their name from <code>--display-name</code> on the call itself, so a caller that wants this value sent must read it and pass it. Setting it changes no other behavior.</td>
 </tr></tbody></table>
   </div>
     <h5>Example</h5>
     <pre class="ex"><code>curl --unix-socket &quot;$SOCK&quot; \
   -X POST \
   -H 'Content-Type: application/json' \
-  -d '{&quot;spamFilterOn&quot;:true}' \
+  -d '{&quot;spamFilterOn&quot;:true,&quot;nickname&quot;:&quot;string&quot;}' \
   'http://localhost/account/$SESS/change-local-settings'</code></pre>
   </div></div>
     <div class="pane resp">
@@ -8376,7 +8395,6 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
     <div class="shape">
     <div class="shape-h">Response body</div>
     <pre class="ts"><code>{
-  spamFilterOn: boolean
   recovery?: {
     kind: &quot;moved&quot;;
     to: string
@@ -8384,25 +8402,35 @@ Supply it on every call. It is never filled in from <code>local-settings</code>,
     kind: &quot;deleted&quot;;
     reason: string
   }
+  spamFilterOn: boolean
+  nickname: string
 }</code></pre>
     <details><summary>Example</summary><pre class="json"><code>{
+  &quot;recovery&quot;: {},
   &quot;spamFilterOn&quot;: true,
-  &quot;recovery&quot;: {}
+  &quot;nickname&quot;: &quot;string&quot;
 }</code></pre></details>
     <table class="fields"><tbody><tr>
+  <td class="k"><code>recovery</code></td>
+  <td class="ty"><span class="t">{ kind: &quot;moved&quot;; to: string; } | { kind: &quot;deleted&quot;; reason: string; }</span> <span class="flag opt">optional</span></td>
+  <td class="doc">Absent on an ordinary write. Present when <code>Settings.json</code> was present and its content would not parse or decrypt on two attempts, so this call recovered a writable file before writing — in which case every other setting in the account is now its default. The write recovers rather than refuses because the file does not repair itself, so every later write would fail the same way. A read failure that is not about the content, or a recovery whose own step fails, is <code>SETTINGS_UNREADABLE</code> instead, with nothing written.</td>
+</tr>
+<tr>
   <td class="k"><code>spamFilterOn</code></td>
   <td class="ty"><span class="t">boolean</span></td>
   <td class="doc">Hide spam transactions in <code>get-transactions</code> results. Defaults to <code>true</code>, matching the GUI. The filter hides rows; it never changes stored metadata.</td>
 </tr>
 <tr>
-  <td class="k"><code>recovery</code></td>
-  <td class="ty"><span class="t">{ kind: &quot;moved&quot;; to: string; } | { kind: &quot;deleted&quot;; reason: string; }</span> <span class="flag opt">optional</span></td>
-  <td class="doc">Absent on an ordinary write. Present when <code>Settings.json</code> was present and its content would not parse or decrypt on two attempts, so this call recovered a writable file before writing — in which case every other setting in the account is now its default. The write recovers rather than refuses because the file does not repair itself, so every later write would fail the same way. A read failure that is not about the content, or a recovery whose own step fails, is <code>SETTINGS_UNREADABLE</code> instead, with nothing written.</td>
+  <td class="k"><code>nickname</code></td>
+  <td class="ty"><span class="t">string</span></td>
+  <td class="doc">A stored name for this account, for a caller that wants somewhere to keep one. Arbitrary — it need not be a real name. Empty until one is set.
+
+Nothing here reads it. The wallet-share commands take their name from <code>--display-name</code> on the call itself, so a caller that wants this value sent must read it and pass it. Setting it changes no other behavior.</td>
 </tr></tbody></table>
   </div>
     <h5>Errors</h5><p class="errs"><a href="#err-BAD_REQUEST" class="err" title="Malformed JSON, or a missing / wrongly typed field."><span class="st">400</span>BAD_REQUEST</a> <a href="#err-SETTINGS_UNREADABLE" class="err" title="The account’s synced `Settings.json` is present and could not be read, and the call needs what it holds — the account’s fiat or its display units — so it refuses rather than answer in defaults the user never chose. A half-synced file is the usual cause, so retry once the account has synced. `change-local-settings` answers it too, when its local `Settings.json` could not be read or recovered — a permission or I/O failure, or a failure while moving an unreadable file aside — with nothing written. Exit code 6."><span class="st">503</span>SETTINGS_UNREADABLE</a> <a href="#err-INVALID_SESSION" class="err" title="Unknown `sessionId`."><span class="st">401</span>INVALID_SESSION</a> <a href="#err-SESSION_EXPIRED" class="err" title="Auto-logged-out after the account’s idle timeout. An explicitly logged-out session is gone rather than expired, and answers `INVALID_SESSION`."><span class="st">401</span>SESSION_EXPIRED</a></p>
   </div>
-    <div class="pane notes"><h4>Notes</h4><ul><li>Omitting a field is a <code>400</code>, not a no-op, so a caller cannot clear a setting by accident.</li></ul></div>
+    <div class="pane notes"><h4>Notes</h4><ul><li>A body naming no setting at all is a <code>400</code>, so a typo&#39;d flag fails loudly rather than reporting success while changing nothing.</li></ul></div>
   </section><h2 id="rates">Exchange rates</h2>
       <div class="groupdoc"><p>Fiat and crypto pricing, current and historical.</p>
 </div>

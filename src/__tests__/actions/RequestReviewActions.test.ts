@@ -55,6 +55,7 @@ const defaultSettings: LocalAccountSettings = {
   cameraScamWarningShown: false,
   contactsPermissionShown: false,
   developerModeOn: false,
+  nickname: '',
   isAccountBalanceVisible: true,
   notifState: {},
   passwordReminder: {

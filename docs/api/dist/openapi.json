@@ -3410,7 +3410,7 @@
       "get": {
         "operationId": "localSettings",
         "summary": "Local settings.",
-        "description": "**Core call:** _none — GUI code (src/util/localAccountSettings), reached through account.localDisklet._\n\n**Command line**\n\n```\nlocal-settings\n```\n\nDevice-local account settings, stored in `Settings.json` on `account.localDisklet`. They are not synced — a phone and a CLI keep separate copies unless they share an Edge data directory.",
+        "description": "**Core call:** _none — GUI code (src/util/localAccountSettings), reached through account.localDisklet._\n\n**Command line**\n\n```\nlocal-settings\n```\n\nDevice-local account settings, stored in `Settings.json` on `account.localDisklet`. They are not synced — a phone and a CLI keep separate copies unless they share an Edge data directory.\n\nSettings differ in whether anything acts on them. `spamFilterOn` is read by `get-transactions`; `nickname` is inert, stored and returned and nothing more. In particular it is not wired to the wallet-share commands, which name themselves through `--display-name` on the call.",
         "tags": [
           "Local settings"
         ],
@@ -3443,18 +3443,23 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "trusted": {
+                      "type": "boolean",
+                      "description": "False when `Settings.json` is present and could not be read, in which case every value here is a default rather than the user’s choice. Do not cache a `false` reading. A `change-local-settings` call against the same file reads it again, twice, and if its *content* still will not parse or decrypt moves it aside (or deletes it, when it will not decrypt) before writing — so every other local setting, `spendingLimits` among them, goes back to its default, and the response’s `recovery` says which happened. A file that cannot be read at all — a permission or I/O failure — or whose move aside or delete itself fails answers `SETTINGS_UNREADABLE`, with nothing written over it."
+                    },
                     "spamFilterOn": {
                       "type": "boolean",
                       "description": "Hide spam transactions in `get-transactions` results. Defaults to `true`, matching the GUI. The filter hides rows; it never changes stored metadata."
                     },
-                    "trusted": {
-                      "type": "boolean",
-                      "description": "False when `Settings.json` is present and could not be read, in which case every value here is a default rather than the user’s choice. Do not cache a `false` reading. A `change-local-settings` call against the same file reads it again, twice, and if its *content* still will not parse or decrypt moves it aside (or deletes it, when it will not decrypt) before writing — so every other local setting, `spendingLimits` among them, goes back to its default, and the response’s `recovery` says which happened. A file that cannot be read at all — a permission or I/O failure — or whose move aside or delete itself fails answers `SETTINGS_UNREADABLE`, with nothing written over it."
+                    "nickname": {
+                      "type": "string",
+                      "description": "A stored name for this account, for a caller that wants somewhere to keep one. Arbitrary — it need not be a real name. Empty until one is set.\n\nNothing here reads it. The wallet-share commands take their name from `--display-name` on the call itself, so a caller that wants this value sent must read it and pass it. Setting it changes no other behavior."
                     }
                   },
                   "required": [
+                    "trusted",
                     "spamFilterOn",
-                    "trusted"
+                    "nickname"
                   ]
                 }
               }
@@ -3477,7 +3482,7 @@
       "post": {
         "operationId": "changeLocalSettings",
         "summary": "Change local settings.",
-        "description": "**Core call:** _none — GUI code (src/util/localAccountSettings)._\n\n**Command line**\n\n```\nlocal-settings --spam-filter-on=true|false\n```\n\nWrites device-local account settings. Every option is a field on the body; `spamFilterOn` is the only one today, and new options are added alongside it.",
+        "description": "**Core call:** _none — GUI code (src/util/localAccountSettings)._\n\n**Command line**\n\n```\nlocal-settings [--spam-filter-on[=false]] [--nickname=<nickname>]\n```\n\nWrites device-local account settings. Every option is a field on the body, and only the fields present are written.",
         "tags": [
           "Local settings"
         ],
@@ -3511,10 +3516,6 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "spamFilterOn": {
-                      "type": "boolean",
-                      "description": "Hide spam transactions in `get-transactions` results. Defaults to `true`, matching the GUI. The filter hides rows; it never changes stored metadata."
-                    },
                     "recovery": {
                       "anyOf": [
                         {
@@ -3551,10 +3552,19 @@
                         }
                       ],
                       "description": "Absent on an ordinary write. Present when `Settings.json` was present and its content would not parse or decrypt on two attempts, so this call recovered a writable file before writing — in which case every other setting in the account is now its default. The write recovers rather than refuses because the file does not repair itself, so every later write would fail the same way. A read failure that is not about the content, or a recovery whose own step fails, is `SETTINGS_UNREADABLE` instead, with nothing written."
+                    },
+                    "spamFilterOn": {
+                      "type": "boolean",
+                      "description": "Hide spam transactions in `get-transactions` results. Defaults to `true`, matching the GUI. The filter hides rows; it never changes stored metadata."
+                    },
+                    "nickname": {
+                      "type": "string",
+                      "description": "A stored name for this account, for a caller that wants somewhere to keep one. Arbitrary — it need not be a real name. Empty until one is set.\n\nNothing here reads it. The wallet-share commands take their name from `--display-name` on the call itself, so a caller that wants this value sent must read it and pass it. Setting it changes no other behavior."
                     }
                   },
                   "required": [
-                    "spamFilterOn"
+                    "spamFilterOn",
+                    "nickname"
                   ]
                 }
               }
@@ -3581,11 +3591,12 @@
                   "spamFilterOn": {
                     "type": "boolean",
                     "description": "Hide spam transactions in `get-transactions` results. Defaults to `true`, matching the GUI. The filter hides rows; it never changes stored metadata."
+                  },
+                  "nickname": {
+                    "type": "string",
+                    "description": "A stored name for this account, for a caller that wants somewhere to keep one. Arbitrary — it need not be a real name. Empty until one is set.\n\nNothing here reads it. The wallet-share commands take their name from `--display-name` on the call itself, so a caller that wants this value sent must read it and pass it. Setting it changes no other behavior."
                   }
-                },
-                "required": [
-                  "spamFilterOn"
-                ]
+                }
               }
             }
           }
