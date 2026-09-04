@@ -50,7 +50,11 @@ describe('local-settings', () => {
       makeFakeDiskletAccount({ local: JSON.stringify({}) }),
       warnings
     )
-    expect(result).toStrictEqual({ spamFilterOn: true, trusted: true })
+    expect(result).toStrictEqual({
+      spamFilterOn: true,
+      nickname: '',
+      trusted: true
+    })
     expect(warnings).toStrictEqual([])
   })
 
@@ -59,7 +63,11 @@ describe('local-settings', () => {
     // account has — so this reading is the user's, as far as it goes.
     const warnings: string[] = []
     const result = await run(makeFakeDiskletAccount({}), warnings)
-    expect(result).toStrictEqual({ spamFilterOn: true, trusted: true })
+    expect(result).toStrictEqual({
+      spamFilterOn: true,
+      nickname: '',
+      trusted: true
+    })
     expect(warnings).toStrictEqual([])
   })
 
@@ -71,7 +79,11 @@ describe('local-settings', () => {
       }),
       warnings
     )
-    expect(result).toStrictEqual({ spamFilterOn: false, trusted: true })
+    expect(result).toStrictEqual({
+      spamFilterOn: false,
+      nickname: '',
+      trusted: true
+    })
   })
 
   it('marks a present, unreadable file untrusted and reports it', async () => {
@@ -121,6 +133,7 @@ describe('change-local-settings', () => {
     )
     expect(result).toStrictEqual({
       spamFilterOn: false,
+      nickname: '',
       recovery: undefined
     })
     expect(warnings).toStrictEqual([])
