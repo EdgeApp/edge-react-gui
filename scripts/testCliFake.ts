@@ -859,6 +859,17 @@ function main(): void {
       restored.json?.trusted === true,
       `trusted is ${String(restored.json?.trusted)}`
     )
+    // A write names only what it changes, so the spam filter survives:
+    const named = ok(
+      'local-settings write nickname',
+      'local-settings',
+      '--nickname=Ada'
+    )
+    check(
+      'nickname is stored without disturbing the spam filter',
+      named.json?.nickname === 'Ada' && named.json?.spamFilterOn === true,
+      JSON.stringify(named.json)
+    )
 
     // ------------------------------------------- the persisted session id
     //
