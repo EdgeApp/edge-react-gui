@@ -1,4 +1,4 @@
-// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+// Jest Snapshot v1, https://goo.gl/fbAQLP
 
 exports[`Wallet sharing modals chooser renders both directions 1`] = `
 [
@@ -97,12 +97,12 @@ exports[`Wallet sharing modals chooser renders both directions 1`] = `
           "borderColor": "rgba(255, 255, 255, 0)",
           "borderWidth": 0,
           "marginBottom": -86,
+          "marginTop": 0,
           "paddingBottom": 97,
           "paddingTop": 0,
         },
       ]
     }
-    nativeID="1"
     style={
       [
         {
@@ -127,15 +127,15 @@ exports[`Wallet sharing modals chooser renders both directions 1`] = `
           "borderColor": "rgba(255, 255, 255, 0)",
           "borderWidth": 0,
           "marginBottom": -86,
+          "marginTop": 0,
           "paddingBottom": 97,
           "paddingTop": 0,
         },
       ]
     }
   >
-    <BlurView
-      blurType="dark"
-      overlayColor="rgba(0, 0, 0, 0)"
+    <ExpoBlurView
+      intensity={100}
       style={
         [
           {
@@ -151,6 +151,7 @@ exports[`Wallet sharing modals chooser renders both directions 1`] = `
           },
         ]
       }
+      tint="dark"
     />
     <View
       style={
@@ -189,6 +190,7 @@ exports[`Wallet sharing modals chooser renders both directions 1`] = `
         adjustsFontSizeToFit={true}
         allowFontScaling={false}
         minimumFontScale={0.65}
+        minimumFontSize={17.55}
         numberOfLines={2}
         style={
           [
@@ -333,6 +335,7 @@ exports[`Wallet sharing modals chooser renders both directions 1`] = `
           adjustsFontSizeToFit={true}
           allowFontScaling={false}
           minimumFontScale={0.65}
+          minimumFontSize={14.3}
           numberOfLines={1}
           style={
             [
@@ -472,6 +475,7 @@ exports[`Wallet sharing modals chooser renders both directions 1`] = `
             adjustsFontSizeToFit={true}
             allowFontScaling={false}
             minimumFontScale={0.65}
+            minimumFontSize={14.3}
             numberOfLines={1}
             style={
               [
@@ -492,6 +496,7 @@ exports[`Wallet sharing modals chooser renders both directions 1`] = `
             adjustsFontSizeToFit={true}
             allowFontScaling={false}
             minimumFontScale={0.65}
+            minimumFontSize={11.05}
             numberOfLines={2}
             style={
               [
@@ -633,6 +638,7 @@ exports[`Wallet sharing modals chooser renders both directions 1`] = `
             adjustsFontSizeToFit={true}
             allowFontScaling={false}
             minimumFontScale={0.65}
+            minimumFontSize={14.3}
             numberOfLines={1}
             style={
               [
@@ -653,6 +659,7 @@ exports[`Wallet sharing modals chooser renders both directions 1`] = `
             adjustsFontSizeToFit={true}
             allowFontScaling={false}
             minimumFontScale={0.65}
+            minimumFontSize={11.05}
             numberOfLines={2}
             style={
               [
@@ -777,12 +784,12 @@ exports[`Wallet sharing modals confirm modal shows each mode 1`] = `
           "borderColor": "rgba(255, 255, 255, 0)",
           "borderWidth": 0,
           "marginBottom": -86,
+          "marginTop": 0,
           "paddingBottom": 97,
           "paddingTop": 0,
         },
       ]
     }
-    nativeID="15"
     style={
       [
         {
@@ -807,15 +814,15 @@ exports[`Wallet sharing modals confirm modal shows each mode 1`] = `
           "borderColor": "rgba(255, 255, 255, 0)",
           "borderWidth": 0,
           "marginBottom": -86,
+          "marginTop": 0,
           "paddingBottom": 97,
           "paddingTop": 0,
         },
       ]
     }
   >
-    <BlurView
-      blurType="dark"
-      overlayColor="rgba(0, 0, 0, 0)"
+    <ExpoBlurView
+      intensity={100}
       style={
         [
           {
@@ -831,6 +838,7 @@ exports[`Wallet sharing modals confirm modal shows each mode 1`] = `
           },
         ]
       }
+      tint="dark"
     />
     <View
       style={
@@ -876,6 +884,7 @@ exports[`Wallet sharing modals confirm modal shows each mode 1`] = `
       >
         <Text
           allowFontScaling={false}
+          minimumFontScale={0.65}
           style={
             [
               {
@@ -1003,10 +1012,8 @@ exports[`Wallet sharing modals confirm modal shows each mode 1`] = `
         <View
           style={
             {
-              "alignItems": "center",
               "borderBottomColor": "rgba(255, 255, 255, .1)",
               "borderBottomWidth": 1,
-              "flexDirection": "row",
               "marginHorizontal": 11,
               "paddingVertical": 17,
             }
@@ -1016,99 +1023,134 @@ exports[`Wallet sharing modals confirm modal shows each mode 1`] = `
             style={
               {
                 "alignItems": "center",
-                "backgroundColor": "#000000",
-                "borderRadius": 22.5,
-                "elevation": 0,
-                "height": 45,
-                "justifyContent": "center",
-                "marginBottom": 0,
-                "marginLeft": 0,
-                "marginRight": 0,
-                "marginTop": 0,
-                "shadowColor": "#000000",
-                "shadowOffset": {
-                  "height": 3,
-                  "width": -3,
-                },
-                "shadowOpacity": 0.6,
-                "shadowRadius": 4,
-                "width": 45,
+                "flexDirection": "row",
               }
             }
           >
             <View
               style={
-                [
-                  {
-                    "overflow": "hidden",
+                {
+                  "alignItems": "center",
+                  "backgroundColor": "#000000",
+                  "borderRadius": 22.5,
+                  "elevation": 0,
+                  "height": 45,
+                  "justifyContent": "center",
+                  "marginBottom": 0,
+                  "marginLeft": 0,
+                  "marginRight": 0,
+                  "marginTop": 0,
+                  "shadowColor": "#000000",
+                  "shadowOffset": {
+                    "height": 3,
+                    "width": -3,
                   },
-                  {
-                    "bottom": 0,
-                    "left": 0,
-                    "position": "absolute",
-                    "right": 0,
-                    "top": 0,
-                  },
-                ]
+                  "shadowOpacity": 0.6,
+                  "shadowRadius": 4,
+                  "width": 45,
+                }
               }
             >
-              <FastImageView
-                defaultSource={null}
-                onFastImageError={[Function]}
-                resizeMode="cover"
-                source={
-                  {
-                    "uri": "https://content.edge.app/currencyIconsV3/bitcoin/bitcoin.png",
-                  }
-                }
+              <View
                 style={
-                  {
-                    "bottom": 0,
-                    "left": 0,
-                    "position": "absolute",
-                    "right": 0,
-                    "top": 0,
-                  }
+                  [
+                    {
+                      "overflow": "hidden",
+                    },
+                    {
+                      "bottom": 0,
+                      "left": 0,
+                      "position": "absolute",
+                      "right": 0,
+                      "top": 0,
+                    },
+                  ]
                 }
-              />
+              >
+                <FastImageView
+                  defaultSource={null}
+                  onFastImageError={[Function]}
+                  resizeMode="cover"
+                  source={
+                    {
+                      "uri": "https://content.edge.app/currencyIconsV3/bitcoin/bitcoin.png",
+                    }
+                  }
+                  style={
+                    {
+                      "bottom": 0,
+                      "left": 0,
+                      "position": "absolute",
+                      "right": 0,
+                      "top": 0,
+                    }
+                  }
+                />
+              </View>
             </View>
-          </View>
-          <View
-            style={
-              {
-                "flexGrow": 1,
-                "flexShrink": 1,
-                "marginLeft": 11,
-                "marginRight": 11,
-              }
-            }
-          >
-            <Text
-              adjustsFontSizeToFit={true}
-              allowFontScaling={false}
-              minimumFontScale={0.65}
-              numberOfLines={1}
+            <View
               style={
-                [
-                  {
-                    "color": "#FFFFFF",
-                    "fontFamily": "Quicksand-Regular",
-                    "fontSize": 22,
-                    "includeFontPadding": false,
-                  },
-                  {
-                    "fontFamily": "Quicksand-Medium",
-                  },
-                  null,
-                ]
+                {
+                  "flexGrow": 1,
+                  "flexShrink": 1,
+                  "marginLeft": 11,
+                  "marginRight": 11,
+                }
               }
             >
-              BTC
-            </Text>
+              <Text
+                adjustsFontSizeToFit={true}
+                allowFontScaling={false}
+                minimumFontScale={0.65}
+                minimumFontSize={14.3}
+                numberOfLines={1}
+                style={
+                  [
+                    {
+                      "color": "#FFFFFF",
+                      "fontFamily": "Quicksand-Regular",
+                      "fontSize": 22,
+                      "includeFontPadding": false,
+                    },
+                    {
+                      "fontFamily": "Quicksand-Medium",
+                    },
+                    null,
+                  ]
+                }
+              >
+                BTC
+              </Text>
+              <Text
+                adjustsFontSizeToFit={true}
+                allowFontScaling={false}
+                minimumFontScale={0.65}
+                minimumFontSize={11.05}
+                numberOfLines={1}
+                style={
+                  [
+                    {
+                      "color": "#FFFFFF",
+                      "fontFamily": "Quicksand-Regular",
+                      "fontSize": 22,
+                      "includeFontPadding": false,
+                    },
+                    {
+                      "color": "#3dd9f4",
+                      "fontSize": 17,
+                    },
+                    null,
+                  ]
+                }
+              >
+                Spending
+              </Text>
+            </View>
             <Text
               adjustsFontSizeToFit={true}
               allowFontScaling={false}
               minimumFontScale={0.65}
+              minimumFontSize={11.05}
               numberOfLines={1}
               style={
                 [
@@ -1126,40 +1168,15 @@ exports[`Wallet sharing modals confirm modal shows each mode 1`] = `
                 ]
               }
             >
-              Spending
+              View only
             </Text>
           </View>
-          <Text
-            adjustsFontSizeToFit={true}
-            allowFontScaling={false}
-            minimumFontScale={0.65}
-            numberOfLines={1}
-            style={
-              [
-                {
-                  "color": "#FFFFFF",
-                  "fontFamily": "Quicksand-Regular",
-                  "fontSize": 22,
-                  "includeFontPadding": false,
-                },
-                {
-                  "color": "#3dd9f4",
-                  "fontSize": 17,
-                },
-                null,
-              ]
-            }
-          >
-            View only
-          </Text>
         </View>
         <View
           style={
             {
-              "alignItems": "center",
               "borderBottomColor": "rgba(255, 255, 255, .1)",
               "borderBottomWidth": 0,
-              "flexDirection": "row",
               "marginHorizontal": 11,
               "paddingVertical": 17,
             }
@@ -1169,99 +1186,134 @@ exports[`Wallet sharing modals confirm modal shows each mode 1`] = `
             style={
               {
                 "alignItems": "center",
-                "backgroundColor": "#000000",
-                "borderRadius": 22.5,
-                "elevation": 0,
-                "height": 45,
-                "justifyContent": "center",
-                "marginBottom": 0,
-                "marginLeft": 0,
-                "marginRight": 0,
-                "marginTop": 0,
-                "shadowColor": "#000000",
-                "shadowOffset": {
-                  "height": 3,
-                  "width": -3,
-                },
-                "shadowOpacity": 0.6,
-                "shadowRadius": 4,
-                "width": 45,
+                "flexDirection": "row",
               }
             }
           >
             <View
               style={
-                [
-                  {
-                    "overflow": "hidden",
+                {
+                  "alignItems": "center",
+                  "backgroundColor": "#000000",
+                  "borderRadius": 22.5,
+                  "elevation": 0,
+                  "height": 45,
+                  "justifyContent": "center",
+                  "marginBottom": 0,
+                  "marginLeft": 0,
+                  "marginRight": 0,
+                  "marginTop": 0,
+                  "shadowColor": "#000000",
+                  "shadowOffset": {
+                    "height": 3,
+                    "width": -3,
                   },
-                  {
-                    "bottom": 0,
-                    "left": 0,
-                    "position": "absolute",
-                    "right": 0,
-                    "top": 0,
-                  },
-                ]
+                  "shadowOpacity": 0.6,
+                  "shadowRadius": 4,
+                  "width": 45,
+                }
               }
             >
-              <FastImageView
-                defaultSource={null}
-                onFastImageError={[Function]}
-                resizeMode="cover"
-                source={
-                  {
-                    "uri": "https://content.edge.app/currencyIconsV3/bitcoin/bitcoin.png",
-                  }
-                }
+              <View
                 style={
-                  {
-                    "bottom": 0,
-                    "left": 0,
-                    "position": "absolute",
-                    "right": 0,
-                    "top": 0,
-                  }
+                  [
+                    {
+                      "overflow": "hidden",
+                    },
+                    {
+                      "bottom": 0,
+                      "left": 0,
+                      "position": "absolute",
+                      "right": 0,
+                      "top": 0,
+                    },
+                  ]
                 }
-              />
+              >
+                <FastImageView
+                  defaultSource={null}
+                  onFastImageError={[Function]}
+                  resizeMode="cover"
+                  source={
+                    {
+                      "uri": "https://content.edge.app/currencyIconsV3/bitcoin/bitcoin.png",
+                    }
+                  }
+                  style={
+                    {
+                      "bottom": 0,
+                      "left": 0,
+                      "position": "absolute",
+                      "right": 0,
+                      "top": 0,
+                    }
+                  }
+                />
+              </View>
             </View>
-          </View>
-          <View
-            style={
-              {
-                "flexGrow": 1,
-                "flexShrink": 1,
-                "marginLeft": 11,
-                "marginRight": 11,
-              }
-            }
-          >
-            <Text
-              adjustsFontSizeToFit={true}
-              allowFontScaling={false}
-              minimumFontScale={0.65}
-              numberOfLines={1}
+            <View
               style={
-                [
-                  {
-                    "color": "#FFFFFF",
-                    "fontFamily": "Quicksand-Regular",
-                    "fontSize": 22,
-                    "includeFontPadding": false,
-                  },
-                  {
-                    "fontFamily": "Quicksand-Medium",
-                  },
-                  null,
-                ]
+                {
+                  "flexGrow": 1,
+                  "flexShrink": 1,
+                  "marginLeft": 11,
+                  "marginRight": 11,
+                }
               }
             >
-              BTC
-            </Text>
+              <Text
+                adjustsFontSizeToFit={true}
+                allowFontScaling={false}
+                minimumFontScale={0.65}
+                minimumFontSize={14.3}
+                numberOfLines={1}
+                style={
+                  [
+                    {
+                      "color": "#FFFFFF",
+                      "fontFamily": "Quicksand-Regular",
+                      "fontSize": 22,
+                      "includeFontPadding": false,
+                    },
+                    {
+                      "fontFamily": "Quicksand-Medium",
+                    },
+                    null,
+                  ]
+                }
+              >
+                BTC
+              </Text>
+              <Text
+                adjustsFontSizeToFit={true}
+                allowFontScaling={false}
+                minimumFontScale={0.65}
+                minimumFontSize={11.05}
+                numberOfLines={1}
+                style={
+                  [
+                    {
+                      "color": "#FFFFFF",
+                      "fontFamily": "Quicksand-Regular",
+                      "fontSize": 22,
+                      "includeFontPadding": false,
+                    },
+                    {
+                      "color": "#3dd9f4",
+                      "fontSize": 17,
+                    },
+                    null,
+                  ]
+                }
+              >
+                Has tokens
+              </Text>
+            </View>
             <Text
               adjustsFontSizeToFit={true}
               allowFontScaling={false}
               minimumFontScale={0.65}
+              minimumFontSize={11.05}
               numberOfLines={1}
               style={
                 [
@@ -1272,40 +1324,340 @@ exports[`Wallet sharing modals confirm modal shows each mode 1`] = `
                     "includeFontPadding": false,
                   },
                   {
-                    "color": "#3dd9f4",
+                    "color": "#F1AA19",
+                    "fontFamily": "Quicksand-Medium",
                     "fontSize": 17,
                   },
                   null,
                 ]
               }
             >
-              Savings
+              Spend
             </Text>
           </View>
-          <Text
-            adjustsFontSizeToFit={true}
-            allowFontScaling={false}
-            minimumFontScale={0.65}
-            numberOfLines={1}
+          <View
             style={
-              [
-                {
-                  "color": "#FFFFFF",
-                  "fontFamily": "Quicksand-Regular",
-                  "fontSize": 22,
-                  "includeFontPadding": false,
-                },
-                {
-                  "color": "#F1AA19",
-                  "fontFamily": "Quicksand-Medium",
-                  "fontSize": 17,
-                },
-                null,
-              ]
+              {
+                "marginBottom": 6,
+                "marginLeft": 45,
+              }
             }
           >
-            Spend
-          </Text>
+            <View
+              style={
+                {
+                  "alignItems": "center",
+                  "flexDirection": "row",
+                  "marginTop": 6,
+                }
+              }
+            >
+              <View
+                style={
+                  {
+                    "alignItems": "center",
+                    "backgroundColor": "#000000",
+                    "borderRadius": 11,
+                    "elevation": 0,
+                    "height": 22,
+                    "justifyContent": "center",
+                    "marginBottom": 0,
+                    "marginLeft": 0,
+                    "marginRight": 0,
+                    "marginTop": 0,
+                    "shadowColor": "#000000",
+                    "shadowOffset": {
+                      "height": 3,
+                      "width": -3,
+                    },
+                    "shadowOpacity": 0.6,
+                    "shadowRadius": 4,
+                    "width": 22,
+                  }
+                }
+              >
+                <View
+                  style={
+                    [
+                      {
+                        "overflow": "hidden",
+                      },
+                      {
+                        "bottom": 0,
+                        "left": 0,
+                        "position": "absolute",
+                        "right": 0,
+                        "top": 0,
+                      },
+                    ]
+                  }
+                >
+                  <FastImageView
+                    defaultSource={null}
+                    onFastImageError={[Function]}
+                    resizeMode="cover"
+                    source={
+                      {
+                        "uri": "https://content.edge.app/currencyIconsV3/bitcoin/token-one.png",
+                      }
+                    }
+                    style={
+                      {
+                        "bottom": 0,
+                        "left": 0,
+                        "position": "absolute",
+                        "right": 0,
+                        "top": 0,
+                      }
+                    }
+                  />
+                </View>
+                <View
+                  style={
+                    [
+                      {
+                        "overflow": "hidden",
+                      },
+                      {
+                        "bottom": 0,
+                        "height": "50%",
+                        "position": "absolute",
+                        "right": 0,
+                        "width": "50%",
+                      },
+                    ]
+                  }
+                >
+                  <FastImageView
+                    defaultSource={null}
+                    onFastImageError={[Function]}
+                    resizeMode="cover"
+                    source={
+                      {
+                        "uri": "https://content.edge.app/currencyIconsV3/bitcoin/bitcoin.png",
+                      }
+                    }
+                    style={
+                      {
+                        "bottom": 0,
+                        "left": 0,
+                        "position": "absolute",
+                        "right": 0,
+                        "top": 0,
+                      }
+                    }
+                  />
+                </View>
+              </View>
+              <Text
+                adjustsFontSizeToFit={true}
+                allowFontScaling={false}
+                minimumFontScale={0.65}
+                minimumFontSize={11.05}
+                numberOfLines={1}
+                style={
+                  [
+                    {
+                      "color": "#FFFFFF",
+                      "fontFamily": "Quicksand-Regular",
+                      "fontSize": 22,
+                      "includeFontPadding": false,
+                    },
+                    {
+                      "fontSize": 17,
+                      "marginLeft": 11,
+                    },
+                    null,
+                  ]
+                }
+              >
+                USDC
+              </Text>
+              <Text
+                adjustsFontSizeToFit={true}
+                allowFontScaling={false}
+                minimumFontScale={0.65}
+                minimumFontSize={11.05}
+                numberOfLines={1}
+                style={
+                  [
+                    {
+                      "color": "#FFFFFF",
+                      "fontFamily": "Quicksand-Regular",
+                      "fontSize": 22,
+                      "includeFontPadding": false,
+                    },
+                    {
+                      "color": "#3dd9f4",
+                      "flexShrink": 1,
+                      "fontSize": 17,
+                      "marginLeft": 11,
+                    },
+                    null,
+                  ]
+                }
+              >
+                USD Coin
+              </Text>
+            </View>
+            <View
+              style={
+                {
+                  "alignItems": "center",
+                  "flexDirection": "row",
+                  "marginTop": 6,
+                }
+              }
+            >
+              <View
+                style={
+                  {
+                    "alignItems": "center",
+                    "backgroundColor": "#000000",
+                    "borderRadius": 11,
+                    "elevation": 0,
+                    "height": 22,
+                    "justifyContent": "center",
+                    "marginBottom": 0,
+                    "marginLeft": 0,
+                    "marginRight": 0,
+                    "marginTop": 0,
+                    "shadowColor": "#000000",
+                    "shadowOffset": {
+                      "height": 3,
+                      "width": -3,
+                    },
+                    "shadowOpacity": 0.6,
+                    "shadowRadius": 4,
+                    "width": 22,
+                  }
+                }
+              >
+                <View
+                  style={
+                    [
+                      {
+                        "overflow": "hidden",
+                      },
+                      {
+                        "bottom": 0,
+                        "left": 0,
+                        "position": "absolute",
+                        "right": 0,
+                        "top": 0,
+                      },
+                    ]
+                  }
+                >
+                  <FastImageView
+                    defaultSource={null}
+                    onFastImageError={[Function]}
+                    resizeMode="cover"
+                    source={
+                      {
+                        "uri": "https://content.edge.app/currencyIconsV3/bitcoin/token-two.png",
+                      }
+                    }
+                    style={
+                      {
+                        "bottom": 0,
+                        "left": 0,
+                        "position": "absolute",
+                        "right": 0,
+                        "top": 0,
+                      }
+                    }
+                  />
+                </View>
+                <View
+                  style={
+                    [
+                      {
+                        "overflow": "hidden",
+                      },
+                      {
+                        "bottom": 0,
+                        "height": "50%",
+                        "position": "absolute",
+                        "right": 0,
+                        "width": "50%",
+                      },
+                    ]
+                  }
+                >
+                  <FastImageView
+                    defaultSource={null}
+                    onFastImageError={[Function]}
+                    resizeMode="cover"
+                    source={
+                      {
+                        "uri": "https://content.edge.app/currencyIconsV3/bitcoin/bitcoin.png",
+                      }
+                    }
+                    style={
+                      {
+                        "bottom": 0,
+                        "left": 0,
+                        "position": "absolute",
+                        "right": 0,
+                        "top": 0,
+                      }
+                    }
+                  />
+                </View>
+              </View>
+              <Text
+                adjustsFontSizeToFit={true}
+                allowFontScaling={false}
+                minimumFontScale={0.65}
+                minimumFontSize={11.05}
+                numberOfLines={1}
+                style={
+                  [
+                    {
+                      "color": "#FFFFFF",
+                      "fontFamily": "Quicksand-Regular",
+                      "fontSize": 22,
+                      "includeFontPadding": false,
+                    },
+                    {
+                      "fontSize": 17,
+                      "marginLeft": 11,
+                    },
+                    null,
+                  ]
+                }
+              >
+                WBTC
+              </Text>
+              <Text
+                adjustsFontSizeToFit={true}
+                allowFontScaling={false}
+                minimumFontScale={0.65}
+                minimumFontSize={11.05}
+                numberOfLines={1}
+                style={
+                  [
+                    {
+                      "color": "#FFFFFF",
+                      "fontFamily": "Quicksand-Regular",
+                      "fontSize": 22,
+                      "includeFontPadding": false,
+                    },
+                    {
+                      "color": "#3dd9f4",
+                      "flexShrink": 1,
+                      "fontSize": 17,
+                      "marginLeft": 11,
+                    },
+                    null,
+                  ]
+                }
+              >
+                Wrapped Bitcoin
+              </Text>
+            </View>
+          </View>
         </View>
       </View>
     </RCTScrollView>
@@ -1353,23 +1705,22 @@ exports[`Wallet sharing modals confirm modal shows each mode 1`] = `
             }
           }
         >
-          <BVLinearGradient
+          <ExpoLinearGradient
             colors={
               [
-                1886857999,
-                1887591201,
-                1887591201,
-                1886857999,
+                "rgba(119, 43, 15, 0.44)",
+                "rgba(130, 91, 33, 0.44)",
+                "rgba(130, 91, 33, 0.44)",
+                "rgba(119, 43, 15, 0.44)",
               ]
             }
-            endPoint={
+            end={
               {
                 "x": 0.9,
                 "y": 0,
               }
             }
-            locations={null}
-            startPoint={
+            start={
               {
                 "x": 0,
                 "y": 0.9,
@@ -1428,6 +1779,7 @@ exports[`Wallet sharing modals confirm modal shows each mode 1`] = `
               adjustsFontSizeToFit={true}
               allowFontScaling={false}
               minimumFontScale={0.65}
+              minimumFontSize={14.3}
               numberOfLines={0}
               style={
                 [
@@ -1453,6 +1805,7 @@ exports[`Wallet sharing modals confirm modal shows each mode 1`] = `
             adjustsFontSizeToFit={true}
             allowFontScaling={false}
             minimumFontScale={0.65}
+            minimumFontSize={11.05}
             numberOfLines={10}
             style={
               [
@@ -1532,7 +1885,6 @@ exports[`Wallet sharing modals confirm modal shows each mode 1`] = `
                 },
               ]
             }
-            nativeID="16"
             style={
               [
                 {
@@ -1582,7 +1934,6 @@ exports[`Wallet sharing modals confirm modal shows each mode 1`] = `
                 null,
               ]
             }
-            nativeID="17"
             style={
               [
                 {
@@ -1761,6 +2112,7 @@ exports[`Wallet sharing modals confirm modal shows each mode 1`] = `
                 adjustsFontSizeToFit={true}
                 allowFontScaling={false}
                 minimumFontScale={0.65}
+                minimumFontSize={14.3}
                 numberOfLines={1}
                 style={
                   [
@@ -1893,12 +2245,12 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
           "borderColor": "rgba(255, 255, 255, 0)",
           "borderWidth": 0,
           "marginBottom": -86,
+          "marginTop": 0,
           "paddingBottom": 97,
           "paddingTop": 0,
         },
       ]
     }
-    nativeID="19"
     style={
       [
         {
@@ -1923,15 +2275,15 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
           "borderColor": "rgba(255, 255, 255, 0)",
           "borderWidth": 0,
           "marginBottom": -86,
+          "marginTop": 0,
           "paddingBottom": 97,
           "paddingTop": 0,
         },
       ]
     }
   >
-    <BlurView
-      blurType="dark"
-      overlayColor="rgba(0, 0, 0, 0)"
+    <ExpoBlurView
+      intensity={100}
       style={
         [
           {
@@ -1947,6 +2299,7 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
           },
         ]
       }
+      tint="dark"
     />
     <View
       style={
@@ -1985,6 +2338,7 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
         adjustsFontSizeToFit={true}
         allowFontScaling={false}
         minimumFontScale={0.65}
+        minimumFontSize={17.55}
         numberOfLines={2}
         style={
           [
@@ -2120,6 +2474,7 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
                 adjustsFontSizeToFit={true}
                 allowFontScaling={false}
                 minimumFontScale={0.65}
+                minimumFontSize={11.05}
                 numberOfLines={1}
                 style={
                   [
@@ -2143,6 +2498,7 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
                 adjustsFontSizeToFit={true}
                 allowFontScaling={false}
                 minimumFontScale={0.65}
+                minimumFontSize={13}
                 numberOfLines={2}
                 style={
                   [
@@ -2164,6 +2520,7 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
                   adjustsFontSizeToFit={true}
                   allowFontScaling={false}
                   minimumFontScale={0.65}
+                  minimumFontSize={14.3}
                   numberOfLines={1}
                   style={
                     [
@@ -2213,21 +2570,20 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
               
             </Text>
           </View>
-          <BVLinearGradient
+          <ExpoLinearGradient
             colors={
               [
-                452984831,
-                452984831,
+                "rgba(255, 255, 255, .1)",
+                "rgba(255, 255, 255, .1)",
               ]
             }
-            endPoint={
+            end={
               {
                 "x": 1,
                 "y": 0.5,
               }
             }
-            locations={null}
-            startPoint={
+            start={
               {
                 "x": 0,
                 "y": 0.5,
@@ -2269,6 +2625,7 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
                 adjustsFontSizeToFit={true}
                 allowFontScaling={false}
                 minimumFontScale={0.65}
+                minimumFontSize={11.05}
                 numberOfLines={1}
                 style={
                   [
@@ -2292,6 +2649,7 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
                 adjustsFontSizeToFit={true}
                 allowFontScaling={false}
                 minimumFontScale={0.65}
+                minimumFontSize={13}
                 numberOfLines={2}
                 style={
                   [
@@ -2313,6 +2671,7 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
                   adjustsFontSizeToFit={true}
                   allowFontScaling={false}
                   minimumFontScale={0.65}
+                  minimumFontSize={14.3}
                   numberOfLines={1}
                   style={
                     [
@@ -2444,21 +2803,20 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
             }
           }
         >
-          <BVLinearGradient
+          <ExpoLinearGradient
             colors={
               [
-                4280299823,
-                4278214733,
+                "#20312f",
+                "#00604d",
               ]
             }
-            endPoint={
+            end={
               {
                 "x": 1,
                 "y": 0,
               }
             }
-            locations={null}
-            startPoint={
+            start={
               {
                 "x": 0,
                 "y": 0,
@@ -2489,6 +2847,7 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
               adjustsFontSizeToFit={true}
               allowFontScaling={false}
               minimumFontScale={0.65}
+              minimumFontSize={14.3}
               numberOfLines={1}
               style={
                 [
@@ -2514,6 +2873,1207 @@ exports[`Wallet sharing modals history modal interleaves both directions by date
               }
             >
               OK
+            </Text>
+          </View>
+        </View>
+      </View>
+    </View>
+  </View>,
+]
+`;
+
+exports[`Wallet sharing modals mode modal lists a wallet's tokens beneath it 1`] = `
+[
+  <View
+    accessibilityState={
+      {
+        "busy": undefined,
+        "checked": undefined,
+        "disabled": false,
+        "expanded": undefined,
+        "selected": undefined,
+      }
+    }
+    accessible={true}
+    collapsable={false}
+    focusable={true}
+    jestAnimatedProps={
+      {
+        "value": {},
+      }
+    }
+    jestAnimatedStyle={
+      {
+        "value": {
+          "opacity": 0,
+        },
+      }
+    }
+    jestInlineStyle={
+      [
+        {
+          "backgroundColor": "#000000",
+          "bottom": 0,
+          "left": 0,
+          "position": "absolute",
+          "right": 0,
+          "top": 0,
+        },
+      ]
+    }
+    onClick={[Function]}
+    onResponderGrant={[Function]}
+    onResponderMove={[Function]}
+    onResponderRelease={[Function]}
+    onResponderTerminate={[Function]}
+    onResponderTerminationRequest={[Function]}
+    onStartShouldSetResponder={[Function]}
+    style={
+      [
+        {
+          "backgroundColor": "#000000",
+          "bottom": 0,
+          "left": 0,
+          "position": "absolute",
+          "right": 0,
+          "top": 0,
+        },
+        {
+          "opacity": 0,
+        },
+      ]
+    }
+  />,
+  <View
+    collapsable={false}
+    jestAnimatedProps={
+      {
+        "value": {},
+      }
+    }
+    jestAnimatedStyle={
+      {
+        "value": {
+          "transform": [
+            {
+              "translateY": 1334,
+            },
+          ],
+        },
+      }
+    }
+    jestInlineStyle={
+      [
+        {
+          "alignSelf": "flex-end",
+          "backgroundColor": "rgba(255, 255, 255, .37)",
+          "borderTopLeftRadius": 22,
+          "borderTopRightRadius": 22,
+          "flexShrink": 1,
+          "overflow": "hidden",
+          "paddingLeft": 11,
+          "paddingRight": 11,
+          "width": 674,
+        },
+        {
+          "borderColor": "rgba(255, 255, 255, 0)",
+          "borderWidth": 0,
+          "marginBottom": -86,
+          "marginTop": 0,
+          "paddingBottom": 97,
+          "paddingTop": 0,
+        },
+      ]
+    }
+    style={
+      [
+        {
+          "alignSelf": "flex-end",
+          "backgroundColor": "rgba(255, 255, 255, .37)",
+          "borderTopLeftRadius": 22,
+          "borderTopRightRadius": 22,
+          "flexShrink": 1,
+          "overflow": "hidden",
+          "paddingLeft": 11,
+          "paddingRight": 11,
+          "width": 674,
+        },
+        {
+          "transform": [
+            {
+              "translateY": 1334,
+            },
+          ],
+        },
+        {
+          "borderColor": "rgba(255, 255, 255, 0)",
+          "borderWidth": 0,
+          "marginBottom": -86,
+          "marginTop": 0,
+          "paddingBottom": 97,
+          "paddingTop": 0,
+        },
+      ]
+    }
+  >
+    <ExpoBlurView
+      intensity={100}
+      style={
+        [
+          {
+            "backgroundColor": undefined,
+            "bottom": 0,
+            "left": 0,
+            "position": "absolute",
+            "right": 0,
+            "top": 0,
+          },
+          {
+            "borderRadius": 16,
+          },
+        ]
+      }
+      tint="dark"
+    />
+    <View
+      style={
+        {
+          "alignItems": "center",
+          "left": 0,
+          "position": "absolute",
+          "right": 0,
+          "top": 0,
+        }
+      }
+    >
+      <View
+        style={
+          {
+            "backgroundColor": "hsla(0, 0%, 53%, 0.3)",
+            "borderRadius": 3,
+            "height": 6,
+            "marginTop": 6,
+            "width": 67,
+          }
+        }
+      />
+    </View>
+    <View
+      style={
+        {
+          "alignItems": "flex-start",
+          "flexDirection": "row",
+          "marginBottom": 11,
+          "marginTop": 28,
+        }
+      }
+    >
+      <Text
+        adjustsFontSizeToFit={true}
+        allowFontScaling={false}
+        minimumFontScale={0.65}
+        minimumFontSize={17.55}
+        numberOfLines={2}
+        style={
+          [
+            {
+              "color": "#FFFFFF",
+              "fontFamily": "Quicksand-Regular",
+              "fontSize": 22,
+              "includeFontPadding": false,
+            },
+            {
+              "flexShrink": 1,
+              "fontFamily": "Quicksand-Medium",
+              "fontSize": 27,
+              "marginHorizontal": 11,
+            },
+            null,
+          ]
+        }
+      >
+        Select which wallets to share with Spending Ability
+      </Text>
+      <View
+        accessibilityState={
+          {
+            "busy": undefined,
+            "checked": undefined,
+            "disabled": false,
+            "expanded": undefined,
+            "selected": undefined,
+          }
+        }
+        accessibilityValue={
+          {
+            "max": undefined,
+            "min": undefined,
+            "now": undefined,
+            "text": undefined,
+          }
+        }
+        accessible={true}
+        collapsable={false}
+        focusable={true}
+        onClick={[Function]}
+        onResponderGrant={[Function]}
+        onResponderMove={[Function]}
+        onResponderRelease={[Function]}
+        onResponderTerminate={[Function]}
+        onResponderTerminationRequest={[Function]}
+        onStartShouldSetResponder={[Function]}
+        style={
+          {
+            "alignItems": "flex-end",
+            "alignSelf": "flex-start",
+            "flexGrow": 1,
+            "justifyContent": "flex-start",
+            "marginBottom": -17,
+            "marginRight": -22,
+            "marginTop": -22,
+            "opacity": 1,
+            "paddingBottom": 17,
+            "paddingRight": 28,
+            "paddingTop": 26,
+          }
+        }
+        testID="modal-close-button"
+      >
+        <Text
+          adjustsFontSizeToFit={true}
+          allowFontScaling={false}
+          selectable={false}
+          style={
+            [
+              {
+                "color": undefined,
+                "fontSize": 12,
+              },
+              [
+                {
+                  "color": "#888888",
+                  "fontSize": 28,
+                },
+                undefined,
+              ],
+              {
+                "fontFamily": "anticon",
+                "fontStyle": "normal",
+                "fontWeight": "normal",
+              },
+              {},
+            ]
+          }
+        >
+          
+        </Text>
+      </View>
+    </View>
+    <Text
+      adjustsFontSizeToFit={false}
+      allowFontScaling={false}
+      numberOfLines={0}
+      style={
+        [
+          {
+            "color": "#FFFFFF",
+            "fontFamily": "Quicksand-Regular",
+            "fontSize": 22,
+            "includeFontPadding": false,
+          },
+          {
+            "marginBottom": 11,
+            "marginLeft": 11,
+            "marginRight": 11,
+            "marginTop": 11,
+          },
+          false,
+          null,
+        ]
+      }
+    >
+      Wallets shared with spending toggled off will still allow recipient to view all transactions and edit transaction metadata.
+    </Text>
+    <RCTScrollView
+      collapsable={false}
+      data={
+        [
+          {
+            "balanceMap": Map {
+              null => "123456789",
+            },
+            "canSign": true,
+            "currencyConfig": {
+              "addCustomToken": [Function],
+              "allTokens": {
+                "token-one": {
+                  "currencyCode": "USDC",
+                  "denominations": [
+                    {
+                      "multiplier": "1000000",
+                      "name": "USDC",
+                    },
+                  ],
+                  "displayName": "USD Coin",
+                  "networkLocation": {},
+                },
+                "token-two": {
+                  "currencyCode": "WBTC",
+                  "denominations": [
+                    {
+                      "multiplier": "100000000",
+                      "name": "WBTC",
+                    },
+                  ],
+                  "displayName": "Wrapped Bitcoin",
+                  "networkLocation": {},
+                },
+              },
+              "alwaysEnabledTokenIds": [],
+              "builtinTokens": {
+                "token-one": {
+                  "currencyCode": "USDC",
+                  "denominations": [
+                    {
+                      "multiplier": "1000000",
+                      "name": "USDC",
+                    },
+                  ],
+                  "displayName": "USD Coin",
+                  "networkLocation": {},
+                },
+                "token-two": {
+                  "currencyCode": "WBTC",
+                  "denominations": [
+                    {
+                      "multiplier": "100000000",
+                      "name": "WBTC",
+                    },
+                  ],
+                  "displayName": "Wrapped Bitcoin",
+                  "networkLocation": {},
+                },
+              },
+              "changeAlwaysEnabledTokenIds": [Function],
+              "changeCustomToken": [Function],
+              "changeUserSettings": [Function],
+              "currencyInfo": {
+                "addressExplorer": "https://blockchair.com/bitcoin/address/%s",
+                "assetDisplayName": "Bitcoin",
+                "blockExplorer": "https://blockchair.com/bitcoin/block/%s",
+                "chainDisplayName": "Bitcoin",
+                "currencyCode": "BTC",
+                "customFeeTemplate": [
+                  {
+                    "displayMultiplier": "0",
+                    "displayName": "Satoshis Per Byte",
+                    "key": "satPerByte",
+                    "type": "nativeAmount",
+                  },
+                ],
+                "defaultSettings": {
+                  "balances": {
+                    "BTC": "1.3",
+                  },
+                  "customFeeSettings": [
+                    "satPerByte",
+                  ],
+                  "networkFee": "400",
+                  "parentNetworkFee": "",
+                  "publicAddress": "32HtSR38USjuD4iaTbEhD566m5DGon7tuD",
+                },
+                "denominations": [
+                  {
+                    "multiplier": "100000000",
+                    "name": "BTC",
+                    "symbol": "₿",
+                  },
+                  {
+                    "multiplier": "100000",
+                    "name": "mBTC",
+                    "symbol": "m₿",
+                  },
+                  {
+                    "multiplier": "100",
+                    "name": "bits",
+                    "symbol": "ƀ",
+                  },
+                  {
+                    "multiplier": "1",
+                    "name": "sats",
+                    "symbol": "s",
+                  },
+                ],
+                "displayName": "Bitcoin",
+                "metaTokens": [],
+                "pluginId": "bitcoin",
+                "transactionExplorer": "https://blockchair.com/bitcoin/transaction/%s",
+                "walletType": "wallet:bitcoin",
+              },
+              "customTokens": {},
+              "getTokenDetails": [Function],
+              "getTokenId": [Function],
+              "importKey": [Function],
+              "otherMethods": {},
+              "parseUri": [Function],
+              "removeCustomToken": [Function],
+              "userSettings": {},
+              "watch": [Function],
+            },
+            "currencyInfo": {
+              "addressExplorer": "https://blockchair.com/bitcoin/address/%s",
+              "assetDisplayName": "Bitcoin",
+              "blockExplorer": "https://blockchair.com/bitcoin/block/%s",
+              "chainDisplayName": "Bitcoin",
+              "currencyCode": "BTC",
+              "customFeeTemplate": [
+                {
+                  "displayMultiplier": "0",
+                  "displayName": "Satoshis Per Byte",
+                  "key": "satPerByte",
+                  "type": "nativeAmount",
+                },
+              ],
+              "defaultSettings": {
+                "balances": {
+                  "BTC": "1.3",
+                },
+                "customFeeSettings": [
+                  "satPerByte",
+                ],
+                "networkFee": "400",
+                "parentNetworkFee": "",
+                "publicAddress": "32HtSR38USjuD4iaTbEhD566m5DGon7tuD",
+              },
+              "denominations": [
+                {
+                  "multiplier": "100000000",
+                  "name": "BTC",
+                  "symbol": "₿",
+                },
+                {
+                  "multiplier": "100000",
+                  "name": "mBTC",
+                  "symbol": "m₿",
+                },
+                {
+                  "multiplier": "100",
+                  "name": "bits",
+                  "symbol": "ƀ",
+                },
+                {
+                  "multiplier": "1",
+                  "name": "sats",
+                  "symbol": "s",
+                },
+              ],
+              "displayName": "Bitcoin",
+              "metaTokens": [],
+              "pluginId": "bitcoin",
+              "transactionExplorer": "https://blockchair.com/bitcoin/transaction/%s",
+              "walletType": "wallet:bitcoin",
+            },
+            "enabledTokenIds": [
+              "token-one",
+              "token-two",
+            ],
+            "id": "wallet-f",
+            "name": "Has tokens",
+            "on": [Function],
+            "watch": [Function],
+          },
+        ]
+      }
+      extraData={Set {}}
+      getItem={[Function]}
+      getItemCount={[Function]}
+      handlerTag={-1}
+      handlerType="NativeViewGestureHandler"
+      keyExtractor={[Function]}
+      onContentSizeChange={[Function]}
+      onGestureHandlerEvent={[Function]}
+      onGestureHandlerStateChange={[Function]}
+      onLayout={[Function]}
+      onMomentumScrollBegin={[Function]}
+      onMomentumScrollEnd={[Function]}
+      onScroll={[Function]}
+      onScrollBeginDrag={[Function]}
+      onScrollEndDrag={[Function]}
+      removeClippedSubviews={false}
+      renderItem={[Function]}
+      renderScrollComponent={[Function]}
+      scrollEventThrottle={0.0001}
+      stickyHeaderIndices={[]}
+      viewabilityConfigCallbackPairs={[]}
+    >
+      <View>
+        <View
+          onFocusCapture={[Function]}
+          onLayout={[Function]}
+          style={null}
+        >
+          <View
+            style={
+              [
+                {
+                  "alignSelf": "stretch",
+                  "borderRadius": 16,
+                },
+                {
+                  "marginBottom": 11,
+                  "marginLeft": 11,
+                  "marginRight": 11,
+                  "marginTop": 11,
+                },
+                {
+                  "paddingBottom": 11,
+                  "paddingLeft": 11,
+                  "paddingRight": 11,
+                  "paddingTop": 11,
+                },
+                undefined,
+              ]
+            }
+          >
+            <View
+              style={
+                {
+                  "backgroundColor": "rgba(255, 255, 255, .1)",
+                  "borderRadius": 16,
+                  "bottom": 0,
+                  "left": 0,
+                  "overflow": "hidden",
+                  "position": "absolute",
+                  "right": 0,
+                  "top": 0,
+                }
+              }
+            />
+            <View
+              style={
+                {
+                  "alignItems": "center",
+                  "flexDirection": "row",
+                  "margin": 6,
+                }
+              }
+            >
+              <View
+                style={
+                  {
+                    "alignItems": "center",
+                    "backgroundColor": "#000000",
+                    "borderRadius": 22.5,
+                    "elevation": 0,
+                    "height": 45,
+                    "justifyContent": "center",
+                    "marginBottom": 0,
+                    "marginLeft": 0,
+                    "marginRight": 0,
+                    "marginTop": 0,
+                    "shadowColor": "#000000",
+                    "shadowOffset": {
+                      "height": 3,
+                      "width": -3,
+                    },
+                    "shadowOpacity": 0.6,
+                    "shadowRadius": 4,
+                    "width": 45,
+                  }
+                }
+              >
+                <View
+                  style={
+                    [
+                      {
+                        "overflow": "hidden",
+                      },
+                      {
+                        "bottom": 0,
+                        "left": 0,
+                        "position": "absolute",
+                        "right": 0,
+                        "top": 0,
+                      },
+                    ]
+                  }
+                >
+                  <FastImageView
+                    defaultSource={null}
+                    onFastImageError={[Function]}
+                    resizeMode="cover"
+                    source={
+                      {
+                        "uri": "https://content.edge.app/currencyIconsV3/bitcoin/bitcoin.png",
+                      }
+                    }
+                    style={
+                      {
+                        "bottom": 0,
+                        "left": 0,
+                        "position": "absolute",
+                        "right": 0,
+                        "top": 0,
+                      }
+                    }
+                  />
+                </View>
+              </View>
+              <View
+                style={
+                  {
+                    "flexGrow": 1,
+                    "flexShrink": 1,
+                    "marginHorizontal": 11,
+                  }
+                }
+              >
+                <Text
+                  adjustsFontSizeToFit={true}
+                  allowFontScaling={false}
+                  minimumFontScale={0.65}
+                  minimumFontSize={14.3}
+                  numberOfLines={1}
+                  style={
+                    [
+                      {
+                        "color": "#FFFFFF",
+                        "fontFamily": "Quicksand-Regular",
+                        "fontSize": 22,
+                        "includeFontPadding": false,
+                      },
+                      {
+                        "fontFamily": "Quicksand-Medium",
+                      },
+                      null,
+                    ]
+                  }
+                >
+                  BTC
+                </Text>
+                <Text
+                  adjustsFontSizeToFit={true}
+                  allowFontScaling={false}
+                  minimumFontScale={0.65}
+                  minimumFontSize={11.05}
+                  numberOfLines={1}
+                  style={
+                    [
+                      {
+                        "color": "#FFFFFF",
+                        "fontFamily": "Quicksand-Regular",
+                        "fontSize": 22,
+                        "includeFontPadding": false,
+                      },
+                      {
+                        "color": "#3dd9f4",
+                        "fontSize": 17,
+                      },
+                      null,
+                    ]
+                  }
+                >
+                  Has tokens
+                </Text>
+              </View>
+              <RCTSwitch
+                accessibilityRole="switch"
+                disabled={false}
+                onChange={[Function]}
+                onResponderTerminationRequest={[Function]}
+                onStartShouldSetResponder={[Function]}
+                onTintColor="#00f1a2"
+                style={
+                  [
+                    {
+                      "alignSelf": "flex-start",
+                    },
+                    {
+                      "backgroundColor": "#888888",
+                      "borderRadius": 16,
+                    },
+                  ]
+                }
+                tintColor="#888888"
+                value={false}
+              />
+            </View>
+            <View
+              style={
+                {
+                  "marginBottom": 6,
+                  "marginLeft": 45,
+                }
+              }
+            >
+              <View
+                style={
+                  {
+                    "alignItems": "center",
+                    "flexDirection": "row",
+                    "marginTop": 6,
+                  }
+                }
+              >
+                <View
+                  style={
+                    {
+                      "alignItems": "center",
+                      "backgroundColor": "#000000",
+                      "borderRadius": 11,
+                      "elevation": 0,
+                      "height": 22,
+                      "justifyContent": "center",
+                      "marginBottom": 0,
+                      "marginLeft": 0,
+                      "marginRight": 0,
+                      "marginTop": 0,
+                      "shadowColor": "#000000",
+                      "shadowOffset": {
+                        "height": 3,
+                        "width": -3,
+                      },
+                      "shadowOpacity": 0.6,
+                      "shadowRadius": 4,
+                      "width": 22,
+                    }
+                  }
+                >
+                  <View
+                    style={
+                      [
+                        {
+                          "overflow": "hidden",
+                        },
+                        {
+                          "bottom": 0,
+                          "left": 0,
+                          "position": "absolute",
+                          "right": 0,
+                          "top": 0,
+                        },
+                      ]
+                    }
+                  >
+                    <FastImageView
+                      defaultSource={null}
+                      onFastImageError={[Function]}
+                      resizeMode="cover"
+                      source={
+                        {
+                          "uri": "https://content.edge.app/currencyIconsV3/bitcoin/token-one.png",
+                        }
+                      }
+                      style={
+                        {
+                          "bottom": 0,
+                          "left": 0,
+                          "position": "absolute",
+                          "right": 0,
+                          "top": 0,
+                        }
+                      }
+                    />
+                  </View>
+                  <View
+                    style={
+                      [
+                        {
+                          "overflow": "hidden",
+                        },
+                        {
+                          "bottom": 0,
+                          "height": "50%",
+                          "position": "absolute",
+                          "right": 0,
+                          "width": "50%",
+                        },
+                      ]
+                    }
+                  >
+                    <FastImageView
+                      defaultSource={null}
+                      onFastImageError={[Function]}
+                      resizeMode="cover"
+                      source={
+                        {
+                          "uri": "https://content.edge.app/currencyIconsV3/bitcoin/bitcoin.png",
+                        }
+                      }
+                      style={
+                        {
+                          "bottom": 0,
+                          "left": 0,
+                          "position": "absolute",
+                          "right": 0,
+                          "top": 0,
+                        }
+                      }
+                    />
+                  </View>
+                </View>
+                <Text
+                  adjustsFontSizeToFit={true}
+                  allowFontScaling={false}
+                  minimumFontScale={0.65}
+                  minimumFontSize={11.05}
+                  numberOfLines={1}
+                  style={
+                    [
+                      {
+                        "color": "#FFFFFF",
+                        "fontFamily": "Quicksand-Regular",
+                        "fontSize": 22,
+                        "includeFontPadding": false,
+                      },
+                      {
+                        "fontSize": 17,
+                        "marginLeft": 11,
+                      },
+                      null,
+                    ]
+                  }
+                >
+                  USDC
+                </Text>
+                <Text
+                  adjustsFontSizeToFit={true}
+                  allowFontScaling={false}
+                  minimumFontScale={0.65}
+                  minimumFontSize={11.05}
+                  numberOfLines={1}
+                  style={
+                    [
+                      {
+                        "color": "#FFFFFF",
+                        "fontFamily": "Quicksand-Regular",
+                        "fontSize": 22,
+                        "includeFontPadding": false,
+                      },
+                      {
+                        "color": "#3dd9f4",
+                        "flexShrink": 1,
+                        "fontSize": 17,
+                        "marginLeft": 11,
+                      },
+                      null,
+                    ]
+                  }
+                >
+                  USD Coin
+                </Text>
+              </View>
+              <View
+                style={
+                  {
+                    "alignItems": "center",
+                    "flexDirection": "row",
+                    "marginTop": 6,
+                  }
+                }
+              >
+                <View
+                  style={
+                    {
+                      "alignItems": "center",
+                      "backgroundColor": "#000000",
+                      "borderRadius": 11,
+                      "elevation": 0,
+                      "height": 22,
+                      "justifyContent": "center",
+                      "marginBottom": 0,
+                      "marginLeft": 0,
+                      "marginRight": 0,
+                      "marginTop": 0,
+                      "shadowColor": "#000000",
+                      "shadowOffset": {
+                        "height": 3,
+                        "width": -3,
+                      },
+                      "shadowOpacity": 0.6,
+                      "shadowRadius": 4,
+                      "width": 22,
+                    }
+                  }
+                >
+                  <View
+                    style={
+                      [
+                        {
+                          "overflow": "hidden",
+                        },
+                        {
+                          "bottom": 0,
+                          "left": 0,
+                          "position": "absolute",
+                          "right": 0,
+                          "top": 0,
+                        },
+                      ]
+                    }
+                  >
+                    <FastImageView
+                      defaultSource={null}
+                      onFastImageError={[Function]}
+                      resizeMode="cover"
+                      source={
+                        {
+                          "uri": "https://content.edge.app/currencyIconsV3/bitcoin/token-two.png",
+                        }
+                      }
+                      style={
+                        {
+                          "bottom": 0,
+                          "left": 0,
+                          "position": "absolute",
+                          "right": 0,
+                          "top": 0,
+                        }
+                      }
+                    />
+                  </View>
+                  <View
+                    style={
+                      [
+                        {
+                          "overflow": "hidden",
+                        },
+                        {
+                          "bottom": 0,
+                          "height": "50%",
+                          "position": "absolute",
+                          "right": 0,
+                          "width": "50%",
+                        },
+                      ]
+                    }
+                  >
+                    <FastImageView
+                      defaultSource={null}
+                      onFastImageError={[Function]}
+                      resizeMode="cover"
+                      source={
+                        {
+                          "uri": "https://content.edge.app/currencyIconsV3/bitcoin/bitcoin.png",
+                        }
+                      }
+                      style={
+                        {
+                          "bottom": 0,
+                          "left": 0,
+                          "position": "absolute",
+                          "right": 0,
+                          "top": 0,
+                        }
+                      }
+                    />
+                  </View>
+                </View>
+                <Text
+                  adjustsFontSizeToFit={true}
+                  allowFontScaling={false}
+                  minimumFontScale={0.65}
+                  minimumFontSize={11.05}
+                  numberOfLines={1}
+                  style={
+                    [
+                      {
+                        "color": "#FFFFFF",
+                        "fontFamily": "Quicksand-Regular",
+                        "fontSize": 22,
+                        "includeFontPadding": false,
+                      },
+                      {
+                        "fontSize": 17,
+                        "marginLeft": 11,
+                      },
+                      null,
+                    ]
+                  }
+                >
+                  WBTC
+                </Text>
+                <Text
+                  adjustsFontSizeToFit={true}
+                  allowFontScaling={false}
+                  minimumFontScale={0.65}
+                  minimumFontSize={11.05}
+                  numberOfLines={1}
+                  style={
+                    [
+                      {
+                        "color": "#FFFFFF",
+                        "fontFamily": "Quicksand-Regular",
+                        "fontSize": 22,
+                        "includeFontPadding": false,
+                      },
+                      {
+                        "color": "#3dd9f4",
+                        "flexShrink": 1,
+                        "fontSize": 17,
+                        "marginLeft": 11,
+                      },
+                      null,
+                    ]
+                  }
+                >
+                  Wrapped Bitcoin
+                </Text>
+              </View>
+            </View>
+          </View>
+        </View>
+      </View>
+    </RCTScrollView>
+    <View
+      absolute={false}
+      layout="column"
+      parentType="modal"
+      style={
+        {
+          "alignItems": "stretch",
+          "alignSelf": "center",
+          "flexDirection": "column",
+          "margin": 11,
+          "marginBottom": 22,
+          "marginTop": 45,
+        }
+      }
+    >
+      <View
+        style={
+          [
+            {
+              "alignItems": "stretch",
+              "alignSelf": "stretch",
+              "flexBasis": "auto",
+              "flexGrow": 0,
+              "flexShrink": 0,
+              "padding": undefined,
+            },
+            {
+              "marginBottom": 0,
+              "marginLeft": 0,
+              "marginRight": 0,
+              "marginTop": 0,
+            },
+          ]
+        }
+      >
+        <View
+          accessibilityState={
+            {
+              "busy": undefined,
+              "checked": undefined,
+              "disabled": false,
+              "expanded": undefined,
+              "selected": undefined,
+            }
+          }
+          accessibilityValue={
+            {
+              "max": undefined,
+              "min": undefined,
+              "now": undefined,
+              "text": undefined,
+            }
+          }
+          accessible={true}
+          collapsable={false}
+          focusable={true}
+          hitSlop={11}
+          onClick={[Function]}
+          onResponderGrant={[Function]}
+          onResponderMove={[Function]}
+          onResponderRelease={[Function]}
+          onResponderTerminate={[Function]}
+          onResponderTerminationRequest={[Function]}
+          onStartShouldSetResponder={[Function]}
+          style={
+            {
+              "alignItems": "center",
+              "alignSelf": "stretch",
+              "borderRadius": 34,
+              "height": 67,
+              "justifyContent": "center",
+              "opacity": 1,
+              "overflow": "visible",
+              "paddingHorizontal": 34,
+              "paddingVertical": 0,
+              "position": "relative",
+            }
+          }
+        >
+          <ExpoLinearGradient
+            colors={
+              [
+                "#20312f",
+                "#00604d",
+              ]
+            }
+            end={
+              {
+                "x": 1,
+                "y": 0,
+              }
+            }
+            start={
+              {
+                "x": 0,
+                "y": 0,
+              }
+            }
+            style={
+              {
+                "borderRadius": 34,
+                "bottom": 0,
+                "left": 0,
+                "position": "absolute",
+                "right": 0,
+                "top": 0,
+              }
+            }
+          />
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "flexDirection": "row",
+                "justifyContent": "center",
+                "opacity": 1,
+              }
+            }
+          >
+            <Text
+              adjustsFontSizeToFit={true}
+              allowFontScaling={false}
+              minimumFontScale={0.65}
+              minimumFontSize={14.3}
+              numberOfLines={1}
+              style={
+                [
+                  {
+                    "color": "#FFFFFF",
+                    "fontFamily": "Quicksand-Regular",
+                    "fontSize": 22,
+                    "includeFontPadding": false,
+                  },
+                  [
+                    {
+                      "includeFontPadding": false,
+                    },
+                    {
+                      "color": "#FFFFFF",
+                      "fontFamily": "Quicksand-Medium",
+                      "fontSize": 22,
+                    },
+                    null,
+                  ],
+                  null,
+                ]
+              }
+            >
+              Next
             </Text>
           </View>
         </View>
@@ -2620,12 +4180,12 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
           "borderColor": "rgba(255, 255, 255, 0)",
           "borderWidth": 0,
           "marginBottom": -86,
+          "marginTop": 0,
           "paddingBottom": 97,
           "paddingTop": 0,
         },
       ]
     }
-    nativeID="13"
     style={
       [
         {
@@ -2650,15 +4210,15 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
           "borderColor": "rgba(255, 255, 255, 0)",
           "borderWidth": 0,
           "marginBottom": -86,
+          "marginTop": 0,
           "paddingBottom": 97,
           "paddingTop": 0,
         },
       ]
     }
   >
-    <BlurView
-      blurType="dark"
-      overlayColor="rgba(0, 0, 0, 0)"
+    <ExpoBlurView
+      intensity={100}
       style={
         [
           {
@@ -2674,6 +4234,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
           },
         ]
       }
+      tint="dark"
     />
     <View
       style={
@@ -2712,6 +4273,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
         adjustsFontSizeToFit={true}
         allowFontScaling={false}
         minimumFontScale={0.65}
+        minimumFontSize={17.55}
         numberOfLines={2}
         style={
           [
@@ -2908,6 +4470,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
               "getTokenId": [Function],
               "importKey": [Function],
               "otherMethods": {},
+              "parseUri": [Function],
               "removeCustomToken": [Function],
               "userSettings": {},
               "watch": [Function],
@@ -3042,6 +4605,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
               "getTokenId": [Function],
               "importKey": [Function],
               "otherMethods": {},
+              "parseUri": [Function],
               "removeCustomToken": [Function],
               "userSettings": {},
               "watch": [Function],
@@ -3177,6 +4741,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
               "getTokenId": [Function],
               "importKey": [Function],
               "otherMethods": {},
+              "parseUri": [Function],
               "removeCustomToken": [Function],
               "userSettings": {},
               "watch": [Function],
@@ -3394,6 +4959,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
                   adjustsFontSizeToFit={true}
                   allowFontScaling={false}
                   minimumFontScale={0.65}
+                  minimumFontSize={14.3}
                   numberOfLines={1}
                   style={
                     [
@@ -3416,6 +4982,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
                   adjustsFontSizeToFit={true}
                   allowFontScaling={false}
                   minimumFontScale={0.65}
+                  minimumFontSize={11.05}
                   numberOfLines={1}
                   style={
                     [
@@ -3446,8 +5013,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
                 style={
                   [
                     {
-                      "height": 31,
-                      "width": 51,
+                      "alignSelf": "flex-start",
                     },
                     {
                       "backgroundColor": "#888888",
@@ -3586,6 +5152,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
                   adjustsFontSizeToFit={true}
                   allowFontScaling={false}
                   minimumFontScale={0.65}
+                  minimumFontSize={14.3}
                   numberOfLines={1}
                   style={
                     [
@@ -3608,6 +5175,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
                   adjustsFontSizeToFit={true}
                   allowFontScaling={false}
                   minimumFontScale={0.65}
+                  minimumFontSize={11.05}
                   numberOfLines={1}
                   style={
                     [
@@ -3630,7 +5198,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
               </View>
               <RCTSwitch
                 accessibilityRole="switch"
-                disabled={true}
+                disabled={false}
                 onChange={[Function]}
                 onResponderTerminationRequest={[Function]}
                 onStartShouldSetResponder={[Function]}
@@ -3638,8 +5206,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
                 style={
                   [
                     {
-                      "height": 31,
-                      "width": 51,
+                      "alignSelf": "flex-start",
                     },
                     {
                       "backgroundColor": "#888888",
@@ -3651,31 +5218,6 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
                 value={true}
               />
             </View>
-            <Text
-              adjustsFontSizeToFit={true}
-              allowFontScaling={false}
-              minimumFontScale={0.65}
-              numberOfLines={2}
-              style={
-                [
-                  {
-                    "color": "#FFFFFF",
-                    "fontFamily": "Quicksand-Regular",
-                    "fontSize": 22,
-                    "includeFontPadding": false,
-                  },
-                  {
-                    "color": "#F1AA19",
-                    "fontSize": 17,
-                    "marginBottom": 6,
-                    "marginHorizontal": 6,
-                  },
-                  null,
-                ]
-              }
-            >
-              Monero can only be shared with spend access
-            </Text>
           </View>
         </View>
         <View
@@ -3803,6 +5345,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
                   adjustsFontSizeToFit={true}
                   allowFontScaling={false}
                   minimumFontScale={0.65}
+                  minimumFontSize={14.3}
                   numberOfLines={1}
                   style={
                     [
@@ -3825,6 +5368,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
                   adjustsFontSizeToFit={true}
                   allowFontScaling={false}
                   minimumFontScale={0.65}
+                  minimumFontSize={11.05}
                   numberOfLines={1}
                   style={
                     [
@@ -3855,8 +5399,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
                 style={
                   [
                     {
-                      "height": 31,
-                      "width": 51,
+                      "alignSelf": "flex-start",
                     },
                     {
                       "backgroundColor": "#888888",
@@ -3872,6 +5415,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
               adjustsFontSizeToFit={true}
               allowFontScaling={false}
               minimumFontScale={0.65}
+              minimumFontSize={11.05}
               numberOfLines={2}
               style={
                 [
@@ -3976,21 +5520,20 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
             }
           }
         >
-          <BVLinearGradient
+          <ExpoLinearGradient
             colors={
               [
-                4280299823,
-                4278214733,
+                "#20312f",
+                "#00604d",
               ]
             }
-            endPoint={
+            end={
               {
                 "x": 1,
                 "y": 0,
               }
             }
-            locations={null}
-            startPoint={
+            start={
               {
                 "x": 0,
                 "y": 0,
@@ -4021,6 +5564,7 @@ exports[`Wallet sharing modals mode modal pins spend-only and view-only-source w
               adjustsFontSizeToFit={true}
               allowFontScaling={false}
               minimumFontScale={0.65}
+              minimumFontSize={14.3}
               numberOfLines={1}
               style={
                 [
@@ -4152,12 +5696,12 @@ exports[`Wallet sharing modals received modal lists what arrived 1`] = `
           "borderColor": "rgba(255, 255, 255, 0)",
           "borderWidth": 0,
           "marginBottom": -86,
+          "marginTop": 0,
           "paddingBottom": 97,
           "paddingTop": 0,
         },
       ]
     }
-    nativeID="21"
     style={
       [
         {
@@ -4182,15 +5726,15 @@ exports[`Wallet sharing modals received modal lists what arrived 1`] = `
           "borderColor": "rgba(255, 255, 255, 0)",
           "borderWidth": 0,
           "marginBottom": -86,
+          "marginTop": 0,
           "paddingBottom": 97,
           "paddingTop": 0,
         },
       ]
     }
   >
-    <BlurView
-      blurType="dark"
-      overlayColor="rgba(0, 0, 0, 0)"
+    <ExpoBlurView
+      intensity={100}
       style={
         [
           {
@@ -4206,6 +5750,7 @@ exports[`Wallet sharing modals received modal lists what arrived 1`] = `
           },
         ]
       }
+      tint="dark"
     />
     <View
       style={
@@ -4251,6 +5796,7 @@ exports[`Wallet sharing modals received modal lists what arrived 1`] = `
       >
         <Text
           allowFontScaling={false}
+          minimumFontScale={0.65}
           style={
             [
               {
@@ -4378,10 +5924,8 @@ exports[`Wallet sharing modals received modal lists what arrived 1`] = `
         <View
           style={
             {
-              "alignItems": "center",
               "borderBottomColor": "rgba(255, 255, 255, .1)",
               "borderBottomWidth": 1,
-              "flexDirection": "row",
               "marginHorizontal": 11,
               "paddingVertical": 17,
             }
@@ -4391,99 +5935,134 @@ exports[`Wallet sharing modals received modal lists what arrived 1`] = `
             style={
               {
                 "alignItems": "center",
-                "backgroundColor": "#000000",
-                "borderRadius": 22.5,
-                "elevation": 0,
-                "height": 45,
-                "justifyContent": "center",
-                "marginBottom": 0,
-                "marginLeft": 0,
-                "marginRight": 0,
-                "marginTop": 0,
-                "shadowColor": "#000000",
-                "shadowOffset": {
-                  "height": 3,
-                  "width": -3,
-                },
-                "shadowOpacity": 0.6,
-                "shadowRadius": 4,
-                "width": 45,
+                "flexDirection": "row",
               }
             }
           >
             <View
               style={
-                [
-                  {
-                    "overflow": "hidden",
+                {
+                  "alignItems": "center",
+                  "backgroundColor": "#000000",
+                  "borderRadius": 22.5,
+                  "elevation": 0,
+                  "height": 45,
+                  "justifyContent": "center",
+                  "marginBottom": 0,
+                  "marginLeft": 0,
+                  "marginRight": 0,
+                  "marginTop": 0,
+                  "shadowColor": "#000000",
+                  "shadowOffset": {
+                    "height": 3,
+                    "width": -3,
                   },
-                  {
-                    "bottom": 0,
-                    "left": 0,
-                    "position": "absolute",
-                    "right": 0,
-                    "top": 0,
-                  },
-                ]
+                  "shadowOpacity": 0.6,
+                  "shadowRadius": 4,
+                  "width": 45,
+                }
               }
             >
-              <FastImageView
-                defaultSource={null}
-                onFastImageError={[Function]}
-                resizeMode="cover"
-                source={
-                  {
-                    "uri": "https://content.edge.app/currencyIconsV3/bitcoin/bitcoin.png",
-                  }
-                }
+              <View
                 style={
-                  {
-                    "bottom": 0,
-                    "left": 0,
-                    "position": "absolute",
-                    "right": 0,
-                    "top": 0,
-                  }
+                  [
+                    {
+                      "overflow": "hidden",
+                    },
+                    {
+                      "bottom": 0,
+                      "left": 0,
+                      "position": "absolute",
+                      "right": 0,
+                      "top": 0,
+                    },
+                  ]
                 }
-              />
+              >
+                <FastImageView
+                  defaultSource={null}
+                  onFastImageError={[Function]}
+                  resizeMode="cover"
+                  source={
+                    {
+                      "uri": "https://content.edge.app/currencyIconsV3/bitcoin/bitcoin.png",
+                    }
+                  }
+                  style={
+                    {
+                      "bottom": 0,
+                      "left": 0,
+                      "position": "absolute",
+                      "right": 0,
+                      "top": 0,
+                    }
+                  }
+                />
+              </View>
             </View>
-          </View>
-          <View
-            style={
-              {
-                "flexGrow": 1,
-                "flexShrink": 1,
-                "marginLeft": 11,
-                "marginRight": 11,
-              }
-            }
-          >
-            <Text
-              adjustsFontSizeToFit={true}
-              allowFontScaling={false}
-              minimumFontScale={0.65}
-              numberOfLines={1}
+            <View
               style={
-                [
-                  {
-                    "color": "#FFFFFF",
-                    "fontFamily": "Quicksand-Regular",
-                    "fontSize": 22,
-                    "includeFontPadding": false,
-                  },
-                  {
-                    "fontFamily": "Quicksand-Medium",
-                  },
-                  null,
-                ]
+                {
+                  "flexGrow": 1,
+                  "flexShrink": 1,
+                  "marginLeft": 11,
+                  "marginRight": 11,
+                }
               }
             >
-              BTC
-            </Text>
+              <Text
+                adjustsFontSizeToFit={true}
+                allowFontScaling={false}
+                minimumFontScale={0.65}
+                minimumFontSize={14.3}
+                numberOfLines={1}
+                style={
+                  [
+                    {
+                      "color": "#FFFFFF",
+                      "fontFamily": "Quicksand-Regular",
+                      "fontSize": 22,
+                      "includeFontPadding": false,
+                    },
+                    {
+                      "fontFamily": "Quicksand-Medium",
+                    },
+                    null,
+                  ]
+                }
+              >
+                BTC
+              </Text>
+              <Text
+                adjustsFontSizeToFit={true}
+                allowFontScaling={false}
+                minimumFontScale={0.65}
+                minimumFontSize={11.05}
+                numberOfLines={1}
+                style={
+                  [
+                    {
+                      "color": "#FFFFFF",
+                      "fontFamily": "Quicksand-Regular",
+                      "fontSize": 22,
+                      "includeFontPadding": false,
+                    },
+                    {
+                      "color": "#3dd9f4",
+                      "fontSize": 17,
+                    },
+                    null,
+                  ]
+                }
+              >
+                Spending
+              </Text>
+            </View>
             <Text
               adjustsFontSizeToFit={true}
               allowFontScaling={false}
               minimumFontScale={0.65}
+              minimumFontSize={11.05}
               numberOfLines={1}
               style={
                 [
@@ -4501,40 +6080,15 @@ exports[`Wallet sharing modals received modal lists what arrived 1`] = `
                 ]
               }
             >
-              Spending
+              View only
             </Text>
           </View>
-          <Text
-            adjustsFontSizeToFit={true}
-            allowFontScaling={false}
-            minimumFontScale={0.65}
-            numberOfLines={1}
-            style={
-              [
-                {
-                  "color": "#FFFFFF",
-                  "fontFamily": "Quicksand-Regular",
-                  "fontSize": 22,
-                  "includeFontPadding": false,
-                },
-                {
-                  "color": "#3dd9f4",
-                  "fontSize": 17,
-                },
-                null,
-              ]
-            }
-          >
-            View only
-          </Text>
         </View>
         <View
           style={
             {
-              "alignItems": "center",
               "borderBottomColor": "rgba(255, 255, 255, .1)",
               "borderBottomWidth": 0,
-              "flexDirection": "row",
               "marginHorizontal": 11,
               "paddingVertical": 17,
             }
@@ -4544,99 +6098,134 @@ exports[`Wallet sharing modals received modal lists what arrived 1`] = `
             style={
               {
                 "alignItems": "center",
-                "backgroundColor": "#000000",
-                "borderRadius": 22.5,
-                "elevation": 0,
-                "height": 45,
-                "justifyContent": "center",
-                "marginBottom": 0,
-                "marginLeft": 0,
-                "marginRight": 0,
-                "marginTop": 0,
-                "shadowColor": "#000000",
-                "shadowOffset": {
-                  "height": 3,
-                  "width": -3,
-                },
-                "shadowOpacity": 0.6,
-                "shadowRadius": 4,
-                "width": 45,
+                "flexDirection": "row",
               }
             }
           >
             <View
               style={
-                [
-                  {
-                    "overflow": "hidden",
+                {
+                  "alignItems": "center",
+                  "backgroundColor": "#000000",
+                  "borderRadius": 22.5,
+                  "elevation": 0,
+                  "height": 45,
+                  "justifyContent": "center",
+                  "marginBottom": 0,
+                  "marginLeft": 0,
+                  "marginRight": 0,
+                  "marginTop": 0,
+                  "shadowColor": "#000000",
+                  "shadowOffset": {
+                    "height": 3,
+                    "width": -3,
                   },
-                  {
-                    "bottom": 0,
-                    "left": 0,
-                    "position": "absolute",
-                    "right": 0,
-                    "top": 0,
-                  },
-                ]
+                  "shadowOpacity": 0.6,
+                  "shadowRadius": 4,
+                  "width": 45,
+                }
               }
             >
-              <FastImageView
-                defaultSource={null}
-                onFastImageError={[Function]}
-                resizeMode="cover"
-                source={
-                  {
-                    "uri": "https://content.edge.app/currencyIconsV3/bitcoin/bitcoin.png",
-                  }
-                }
+              <View
                 style={
-                  {
-                    "bottom": 0,
-                    "left": 0,
-                    "position": "absolute",
-                    "right": 0,
-                    "top": 0,
-                  }
+                  [
+                    {
+                      "overflow": "hidden",
+                    },
+                    {
+                      "bottom": 0,
+                      "left": 0,
+                      "position": "absolute",
+                      "right": 0,
+                      "top": 0,
+                    },
+                  ]
                 }
-              />
+              >
+                <FastImageView
+                  defaultSource={null}
+                  onFastImageError={[Function]}
+                  resizeMode="cover"
+                  source={
+                    {
+                      "uri": "https://content.edge.app/currencyIconsV3/bitcoin/bitcoin.png",
+                    }
+                  }
+                  style={
+                    {
+                      "bottom": 0,
+                      "left": 0,
+                      "position": "absolute",
+                      "right": 0,
+                      "top": 0,
+                    }
+                  }
+                />
+              </View>
             </View>
-          </View>
-          <View
-            style={
-              {
-                "flexGrow": 1,
-                "flexShrink": 1,
-                "marginLeft": 11,
-                "marginRight": 11,
-              }
-            }
-          >
-            <Text
-              adjustsFontSizeToFit={true}
-              allowFontScaling={false}
-              minimumFontScale={0.65}
-              numberOfLines={1}
+            <View
               style={
-                [
-                  {
-                    "color": "#FFFFFF",
-                    "fontFamily": "Quicksand-Regular",
-                    "fontSize": 22,
-                    "includeFontPadding": false,
-                  },
-                  {
-                    "fontFamily": "Quicksand-Medium",
-                  },
-                  null,
-                ]
+                {
+                  "flexGrow": 1,
+                  "flexShrink": 1,
+                  "marginLeft": 11,
+                  "marginRight": 11,
+                }
               }
             >
-              BTC
-            </Text>
+              <Text
+                adjustsFontSizeToFit={true}
+                allowFontScaling={false}
+                minimumFontScale={0.65}
+                minimumFontSize={14.3}
+                numberOfLines={1}
+                style={
+                  [
+                    {
+                      "color": "#FFFFFF",
+                      "fontFamily": "Quicksand-Regular",
+                      "fontSize": 22,
+                      "includeFontPadding": false,
+                    },
+                    {
+                      "fontFamily": "Quicksand-Medium",
+                    },
+                    null,
+                  ]
+                }
+              >
+                BTC
+              </Text>
+              <Text
+                adjustsFontSizeToFit={true}
+                allowFontScaling={false}
+                minimumFontScale={0.65}
+                minimumFontSize={11.05}
+                numberOfLines={1}
+                style={
+                  [
+                    {
+                      "color": "#FFFFFF",
+                      "fontFamily": "Quicksand-Regular",
+                      "fontSize": 22,
+                      "includeFontPadding": false,
+                    },
+                    {
+                      "color": "#3dd9f4",
+                      "fontSize": 17,
+                    },
+                    null,
+                  ]
+                }
+              >
+                Savings
+              </Text>
+            </View>
             <Text
               adjustsFontSizeToFit={true}
               allowFontScaling={false}
               minimumFontScale={0.65}
+              minimumFontSize={11.05}
               numberOfLines={1}
               style={
                 [
@@ -4647,40 +6236,17 @@ exports[`Wallet sharing modals received modal lists what arrived 1`] = `
                     "includeFontPadding": false,
                   },
                   {
-                    "color": "#3dd9f4",
+                    "color": "#F1AA19",
+                    "fontFamily": "Quicksand-Medium",
                     "fontSize": 17,
                   },
                   null,
                 ]
               }
             >
-              Savings
+              Spend
             </Text>
           </View>
-          <Text
-            adjustsFontSizeToFit={true}
-            allowFontScaling={false}
-            minimumFontScale={0.65}
-            numberOfLines={1}
-            style={
-              [
-                {
-                  "color": "#FFFFFF",
-                  "fontFamily": "Quicksand-Regular",
-                  "fontSize": 22,
-                  "includeFontPadding": false,
-                },
-                {
-                  "color": "#F1AA19",
-                  "fontFamily": "Quicksand-Medium",
-                  "fontSize": 17,
-                },
-                null,
-              ]
-            }
-          >
-            Spend
-          </Text>
         </View>
       </View>
     </RCTScrollView>
@@ -4763,21 +6329,20 @@ exports[`Wallet sharing modals received modal lists what arrived 1`] = `
             }
           }
         >
-          <BVLinearGradient
+          <ExpoLinearGradient
             colors={
               [
-                4280299823,
-                4278214733,
+                "#20312f",
+                "#00604d",
               ]
             }
-            endPoint={
+            end={
               {
                 "x": 1,
                 "y": 0,
               }
             }
-            locations={null}
-            startPoint={
+            start={
               {
                 "x": 0,
                 "y": 0,
@@ -4808,6 +6373,7 @@ exports[`Wallet sharing modals received modal lists what arrived 1`] = `
               adjustsFontSizeToFit={true}
               allowFontScaling={false}
               minimumFontScale={0.65}
+              minimumFontSize={14.3}
               numberOfLines={1}
               style={
                 [
@@ -4939,12 +6505,12 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
           "borderColor": "rgba(255, 255, 255, 0)",
           "borderWidth": 0,
           "marginBottom": -86,
+          "marginTop": 0,
           "paddingBottom": 97,
           "paddingTop": 0,
         },
       ]
     }
-    nativeID="3"
     style={
       [
         {
@@ -4969,15 +6535,15 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
           "borderColor": "rgba(255, 255, 255, 0)",
           "borderWidth": 0,
           "marginBottom": -86,
+          "marginTop": 0,
           "paddingBottom": 97,
           "paddingTop": 0,
         },
       ]
     }
   >
-    <BlurView
-      blurType="dark"
-      overlayColor="rgba(0, 0, 0, 0)"
+    <ExpoBlurView
+      intensity={100}
       style={
         [
           {
@@ -4993,6 +6559,7 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
           },
         ]
       }
+      tint="dark"
     />
     <View
       style={
@@ -5046,6 +6613,7 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
         >
           <Text
             allowFontScaling={false}
+            minimumFontScale={0.65}
             style={
               [
                 {
@@ -5198,7 +6766,6 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                   },
                 ]
               }
-              nativeID="5"
               style={
                 [
                   {
@@ -5227,7 +6794,7 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                 jestAnimatedStyle={
                   {
                     "value": {
-                      "color": "rgba(255, 255, 255, 0.5019607843137255)",
+                      "color": "rgba(255, 255, 255, 0.502)",
                       "fontFamily": "anticon",
                       "fontSize": 22,
                       "fontStyle": "normal",
@@ -5236,11 +6803,10 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                   }
                 }
                 jestInlineStyle={{}}
-                nativeID="6"
                 style={
                   [
                     {
-                      "color": "rgba(255, 255, 255, 0.5019607843137255)",
+                      "color": "rgba(255, 255, 255, 0.502)",
                       "fontFamily": "anticon",
                       "fontSize": 22,
                       "fontStyle": "normal",
@@ -5315,7 +6881,6 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                     },
                   ]
                 }
-                nativeID="7"
                 style={
                   [
                     {
@@ -5344,7 +6909,7 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                   jestAnimatedStyle={
                     {
                       "value": {
-                        "color": "rgba(255, 255, 255, 0.5019607843137255)",
+                        "color": "rgba(255, 255, 255, 0.502)",
                         "fontFamily": "Feather",
                         "fontSize": 22,
                         "fontStyle": "normal",
@@ -5353,11 +6918,10 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                     }
                   }
                   jestInlineStyle={{}}
-                  nativeID="8"
                   style={
                     [
                       {
-                        "color": "rgba(255, 255, 255, 0.5019607843137255)",
+                        "color": "rgba(255, 255, 255, 0.502)",
                         "fontFamily": "Feather",
                         "fontSize": 22,
                         "fontStyle": "normal",
@@ -5407,7 +6971,6 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                   },
                 ]
               }
-              nativeID="9"
               onBlur={[Function]}
               onChangeText={[Function]}
               onFocus={[Function]}
@@ -5498,7 +7061,6 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                     },
                   ]
                 }
-                nativeID="10"
                 style={
                   [
                     {
@@ -5527,7 +7089,7 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                   jestAnimatedStyle={
                     {
                       "value": {
-                        "color": "rgba(255, 255, 255, 0.5019607843137255)",
+                        "color": "rgba(255, 255, 255, 0.502)",
                         "fontFamily": "anticon",
                         "fontSize": 22,
                         "fontStyle": "normal",
@@ -5536,11 +7098,10 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                     }
                   }
                   jestInlineStyle={{}}
-                  nativeID="11"
                   style={
                     [
                       {
-                        "color": "rgba(255, 255, 255, 0.5019607843137255)",
+                        "color": "rgba(255, 255, 255, 0.502)",
                         "fontFamily": "anticon",
                         "fontSize": 22,
                         "fontStyle": "normal",
@@ -5711,6 +7272,7 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                 "getTokenId": [Function],
                 "importKey": [Function],
                 "otherMethods": {},
+                "parseUri": [Function],
                 "removeCustomToken": [Function],
                 "userSettings": {},
                 "watch": [Function],
@@ -5851,6 +7413,7 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                 "getTokenId": [Function],
                 "importKey": [Function],
                 "otherMethods": {},
+                "parseUri": [Function],
                 "removeCustomToken": [Function],
                 "userSettings": {},
                 "watch": [Function],
@@ -6109,6 +7672,7 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                     adjustsFontSizeToFit={true}
                     allowFontScaling={false}
                     minimumFontScale={0.65}
+                    minimumFontSize={14.3}
                     numberOfLines={1}
                     style={
                       [
@@ -6133,6 +7697,7 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                   adjustsFontSizeToFit={true}
                   allowFontScaling={false}
                   minimumFontScale={0.65}
+                  minimumFontSize={11.05}
                   numberOfLines={1}
                   style={
                     [
@@ -6165,6 +7730,7 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                   adjustsFontSizeToFit={true}
                   allowFontScaling={false}
                   minimumFontScale={0.65}
+                  minimumFontSize={14.3}
                   numberOfLines={1}
                   style={
                     [
@@ -6195,6 +7761,7 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                     adjustsFontSizeToFit={true}
                     allowFontScaling={false}
                     minimumFontScale={0.65}
+                    minimumFontSize={11.05}
                     numberOfLines={1}
                     style={
                       [
@@ -6386,6 +7953,7 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                     adjustsFontSizeToFit={true}
                     allowFontScaling={false}
                     minimumFontScale={0.65}
+                    minimumFontSize={14.3}
                     numberOfLines={1}
                     style={
                       [
@@ -6410,6 +7978,7 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                   adjustsFontSizeToFit={true}
                   allowFontScaling={false}
                   minimumFontScale={0.65}
+                  minimumFontSize={11.05}
                   numberOfLines={1}
                   style={
                     [
@@ -6442,6 +8011,7 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                   adjustsFontSizeToFit={true}
                   allowFontScaling={false}
                   minimumFontScale={0.65}
+                  minimumFontSize={14.3}
                   numberOfLines={1}
                   style={
                     [
@@ -6472,6 +8042,7 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
                     adjustsFontSizeToFit={true}
                     allowFontScaling={false}
                     minimumFontScale={0.65}
+                    minimumFontSize={11.05}
                     numberOfLines={1}
                     style={
                       [
@@ -6577,21 +8148,20 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
             }
           }
         >
-          <BVLinearGradient
+          <ExpoLinearGradient
             colors={
               [
-                4280299823,
-                4278214733,
+                "#20312f",
+                "#00604d",
               ]
             }
-            endPoint={
+            end={
               {
                 "x": 1,
                 "y": 0,
               }
             }
-            locations={null}
-            startPoint={
+            start={
               {
                 "x": 0,
                 "y": 0,
@@ -6622,6 +8192,7 @@ exports[`Wallet sharing modals select modal lists mainnet wallets 1`] = `
               adjustsFontSizeToFit={true}
               allowFontScaling={false}
               minimumFontScale={0.65}
+              minimumFontSize={14.3}
               numberOfLines={1}
               style={
                 [
@@ -6797,6 +8368,7 @@ exports[`Wallet sharing modals select row swaps the icon for a checkmark when se
           adjustsFontSizeToFit={true}
           allowFontScaling={false}
           minimumFontScale={0.65}
+          minimumFontSize={14.3}
           numberOfLines={1}
           style={
             [
@@ -6821,6 +8393,7 @@ exports[`Wallet sharing modals select row swaps the icon for a checkmark when se
         adjustsFontSizeToFit={true}
         allowFontScaling={false}
         minimumFontScale={0.65}
+        minimumFontSize={11.05}
         numberOfLines={1}
         style={
           [
@@ -6853,6 +8426,7 @@ exports[`Wallet sharing modals select row swaps the icon for a checkmark when se
         adjustsFontSizeToFit={true}
         allowFontScaling={false}
         minimumFontScale={0.65}
+        minimumFontSize={14.3}
         numberOfLines={1}
         style={
           [
@@ -6883,6 +8457,7 @@ exports[`Wallet sharing modals select row swaps the icon for a checkmark when se
           adjustsFontSizeToFit={true}
           allowFontScaling={false}
           minimumFontScale={0.65}
+          minimumFontSize={11.05}
           numberOfLines={1}
           style={
             [
@@ -7071,6 +8646,7 @@ exports[`Wallet sharing modals select row swaps the icon for a checkmark when se
           adjustsFontSizeToFit={true}
           allowFontScaling={false}
           minimumFontScale={0.65}
+          minimumFontSize={14.3}
           numberOfLines={1}
           style={
             [
@@ -7095,6 +8671,7 @@ exports[`Wallet sharing modals select row swaps the icon for a checkmark when se
         adjustsFontSizeToFit={true}
         allowFontScaling={false}
         minimumFontScale={0.65}
+        minimumFontSize={11.05}
         numberOfLines={1}
         style={
           [
@@ -7127,6 +8704,7 @@ exports[`Wallet sharing modals select row swaps the icon for a checkmark when se
         adjustsFontSizeToFit={true}
         allowFontScaling={false}
         minimumFontScale={0.65}
+        minimumFontSize={14.3}
         numberOfLines={1}
         style={
           [
@@ -7157,6 +8735,7 @@ exports[`Wallet sharing modals select row swaps the icon for a checkmark when se
           adjustsFontSizeToFit={true}
           allowFontScaling={false}
           minimumFontScale={0.65}
+          minimumFontSize={11.05}
           numberOfLines={1}
           style={
             [
@@ -7231,23 +8810,22 @@ exports[`Wallet sharing modals shared pill only renders for a shared wallet 1`] 
       }
     }
   >
-    <BVLinearGradient
+    <ExpoLinearGradient
       colors={
         [
-          1886857999,
-          1887591201,
-          1887591201,
-          1886857999,
+          "rgba(119, 43, 15, 0.44)",
+          "rgba(130, 91, 33, 0.44)",
+          "rgba(130, 91, 33, 0.44)",
+          "rgba(119, 43, 15, 0.44)",
         ]
       }
-      endPoint={
+      end={
         {
           "x": 1,
           "y": 0,
         }
       }
-      locations={null}
-      startPoint={
+      start={
         {
           "x": 0,
           "y": 0,
@@ -7288,4 +8866,813 @@ exports[`Wallet sharing modals shared pill only renders for a shared wallet 1`] 
     </Text>
   </View>
 </View>
+`;
+
+exports[`Wallet sharing modals the sharer sees the same list, titled for their side 1`] = `
+[
+  <View
+    accessibilityState={
+      {
+        "busy": undefined,
+        "checked": undefined,
+        "disabled": false,
+        "expanded": undefined,
+        "selected": undefined,
+      }
+    }
+    accessible={true}
+    collapsable={false}
+    focusable={true}
+    jestAnimatedProps={
+      {
+        "value": {},
+      }
+    }
+    jestAnimatedStyle={
+      {
+        "value": {
+          "opacity": 0,
+        },
+      }
+    }
+    jestInlineStyle={
+      [
+        {
+          "backgroundColor": "#000000",
+          "bottom": 0,
+          "left": 0,
+          "position": "absolute",
+          "right": 0,
+          "top": 0,
+        },
+      ]
+    }
+    onClick={[Function]}
+    onResponderGrant={[Function]}
+    onResponderMove={[Function]}
+    onResponderRelease={[Function]}
+    onResponderTerminate={[Function]}
+    onResponderTerminationRequest={[Function]}
+    onStartShouldSetResponder={[Function]}
+    style={
+      [
+        {
+          "backgroundColor": "#000000",
+          "bottom": 0,
+          "left": 0,
+          "position": "absolute",
+          "right": 0,
+          "top": 0,
+        },
+        {
+          "opacity": 0,
+        },
+      ]
+    }
+  />,
+  <View
+    collapsable={false}
+    jestAnimatedProps={
+      {
+        "value": {},
+      }
+    }
+    jestAnimatedStyle={
+      {
+        "value": {
+          "transform": [
+            {
+              "translateY": 1334,
+            },
+          ],
+        },
+      }
+    }
+    jestInlineStyle={
+      [
+        {
+          "alignSelf": "flex-end",
+          "backgroundColor": "rgba(255, 255, 255, .37)",
+          "borderTopLeftRadius": 22,
+          "borderTopRightRadius": 22,
+          "flexShrink": 1,
+          "overflow": "hidden",
+          "paddingLeft": 11,
+          "paddingRight": 11,
+          "width": 674,
+        },
+        {
+          "borderColor": "rgba(255, 255, 255, 0)",
+          "borderWidth": 0,
+          "marginBottom": -86,
+          "marginTop": 0,
+          "paddingBottom": 97,
+          "paddingTop": 0,
+        },
+      ]
+    }
+    style={
+      [
+        {
+          "alignSelf": "flex-end",
+          "backgroundColor": "rgba(255, 255, 255, .37)",
+          "borderTopLeftRadius": 22,
+          "borderTopRightRadius": 22,
+          "flexShrink": 1,
+          "overflow": "hidden",
+          "paddingLeft": 11,
+          "paddingRight": 11,
+          "width": 674,
+        },
+        {
+          "transform": [
+            {
+              "translateY": 1334,
+            },
+          ],
+        },
+        {
+          "borderColor": "rgba(255, 255, 255, 0)",
+          "borderWidth": 0,
+          "marginBottom": -86,
+          "marginTop": 0,
+          "paddingBottom": 97,
+          "paddingTop": 0,
+        },
+      ]
+    }
+  >
+    <ExpoBlurView
+      intensity={100}
+      style={
+        [
+          {
+            "backgroundColor": undefined,
+            "bottom": 0,
+            "left": 0,
+            "position": "absolute",
+            "right": 0,
+            "top": 0,
+          },
+          {
+            "borderRadius": 16,
+          },
+        ]
+      }
+      tint="dark"
+    />
+    <View
+      style={
+        {
+          "alignItems": "center",
+          "left": 0,
+          "position": "absolute",
+          "right": 0,
+          "top": 0,
+        }
+      }
+    >
+      <View
+        style={
+          {
+            "backgroundColor": "hsla(0, 0%, 53%, 0.3)",
+            "borderRadius": 3,
+            "height": 6,
+            "marginTop": 6,
+            "width": 67,
+          }
+        }
+      />
+    </View>
+    <View
+      style={
+        {
+          "alignItems": "flex-start",
+          "flexDirection": "row",
+          "marginBottom": 11,
+          "marginTop": 28,
+        }
+      }
+    >
+      <View
+        style={
+          {
+            "alignItems": "center",
+            "flexDirection": "row",
+            "marginHorizontal": 11,
+          }
+        }
+      >
+        <Text
+          allowFontScaling={false}
+          minimumFontScale={0.65}
+          style={
+            [
+              {
+                "color": "#FFFFFF",
+                "fontFamily": "Quicksand-Medium",
+                "fontSize": 27,
+              },
+              null,
+              {
+                "paddingBottom": 0,
+                "paddingLeft": 0,
+                "paddingRight": 0,
+                "paddingTop": 0,
+              },
+              null,
+            ]
+          }
+        >
+          You have shared access to the following wallets with 
+          <Text
+            style={
+              {
+                "fontFamily": "Quicksand-Bold",
+              }
+            }
+          >
+            Bob
+          </Text>
+        </Text>
+      </View>
+      <View
+        accessibilityState={
+          {
+            "busy": undefined,
+            "checked": undefined,
+            "disabled": false,
+            "expanded": undefined,
+            "selected": undefined,
+          }
+        }
+        accessibilityValue={
+          {
+            "max": undefined,
+            "min": undefined,
+            "now": undefined,
+            "text": undefined,
+          }
+        }
+        accessible={true}
+        collapsable={false}
+        focusable={true}
+        onClick={[Function]}
+        onResponderGrant={[Function]}
+        onResponderMove={[Function]}
+        onResponderRelease={[Function]}
+        onResponderTerminate={[Function]}
+        onResponderTerminationRequest={[Function]}
+        onStartShouldSetResponder={[Function]}
+        style={
+          {
+            "marginBottom": -17,
+            "marginRight": -22,
+            "marginTop": -22,
+            "opacity": 1,
+            "paddingBottom": 17,
+            "paddingLeft": 22,
+            "paddingRight": 28,
+            "paddingTop": 22,
+            "position": "absolute",
+            "right": 0,
+            "top": 0,
+          }
+        }
+        testID="modal-close-button"
+      >
+        <Text
+          adjustsFontSizeToFit={true}
+          allowFontScaling={false}
+          selectable={false}
+          style={
+            [
+              {
+                "color": undefined,
+                "fontSize": 12,
+              },
+              [
+                {
+                  "color": "#888888",
+                  "fontSize": 28,
+                },
+                undefined,
+              ],
+              {
+                "fontFamily": "anticon",
+                "fontStyle": "normal",
+                "fontWeight": "normal",
+              },
+              {},
+            ]
+          }
+        >
+          
+        </Text>
+      </View>
+    </View>
+    <RCTScrollView
+      collapsable={false}
+      handlerTag={-1}
+      handlerType="NativeViewGestureHandler"
+      onGestureHandlerEvent={[Function]}
+      onGestureHandlerStateChange={[Function]}
+      scrollIndicatorInsets={
+        {
+          "right": 1,
+        }
+      }
+      style={
+        {
+          "flexGrow": 0,
+          "flexShrink": 1,
+        }
+      }
+    >
+      <View>
+        <View
+          style={
+            {
+              "borderBottomColor": "rgba(255, 255, 255, .1)",
+              "borderBottomWidth": 1,
+              "marginHorizontal": 11,
+              "paddingVertical": 17,
+            }
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "flexDirection": "row",
+              }
+            }
+          >
+            <View
+              style={
+                {
+                  "alignItems": "center",
+                  "backgroundColor": "#000000",
+                  "borderRadius": 22.5,
+                  "elevation": 0,
+                  "height": 45,
+                  "justifyContent": "center",
+                  "marginBottom": 0,
+                  "marginLeft": 0,
+                  "marginRight": 0,
+                  "marginTop": 0,
+                  "shadowColor": "#000000",
+                  "shadowOffset": {
+                    "height": 3,
+                    "width": -3,
+                  },
+                  "shadowOpacity": 0.6,
+                  "shadowRadius": 4,
+                  "width": 45,
+                }
+              }
+            >
+              <View
+                style={
+                  [
+                    {
+                      "overflow": "hidden",
+                    },
+                    {
+                      "bottom": 0,
+                      "left": 0,
+                      "position": "absolute",
+                      "right": 0,
+                      "top": 0,
+                    },
+                  ]
+                }
+              >
+                <FastImageView
+                  defaultSource={null}
+                  onFastImageError={[Function]}
+                  resizeMode="cover"
+                  source={
+                    {
+                      "uri": "https://content.edge.app/currencyIconsV3/bitcoin/bitcoin.png",
+                    }
+                  }
+                  style={
+                    {
+                      "bottom": 0,
+                      "left": 0,
+                      "position": "absolute",
+                      "right": 0,
+                      "top": 0,
+                    }
+                  }
+                />
+              </View>
+            </View>
+            <View
+              style={
+                {
+                  "flexGrow": 1,
+                  "flexShrink": 1,
+                  "marginLeft": 11,
+                  "marginRight": 11,
+                }
+              }
+            >
+              <Text
+                adjustsFontSizeToFit={true}
+                allowFontScaling={false}
+                minimumFontScale={0.65}
+                minimumFontSize={14.3}
+                numberOfLines={1}
+                style={
+                  [
+                    {
+                      "color": "#FFFFFF",
+                      "fontFamily": "Quicksand-Regular",
+                      "fontSize": 22,
+                      "includeFontPadding": false,
+                    },
+                    {
+                      "fontFamily": "Quicksand-Medium",
+                    },
+                    null,
+                  ]
+                }
+              >
+                BTC
+              </Text>
+              <Text
+                adjustsFontSizeToFit={true}
+                allowFontScaling={false}
+                minimumFontScale={0.65}
+                minimumFontSize={11.05}
+                numberOfLines={1}
+                style={
+                  [
+                    {
+                      "color": "#FFFFFF",
+                      "fontFamily": "Quicksand-Regular",
+                      "fontSize": 22,
+                      "includeFontPadding": false,
+                    },
+                    {
+                      "color": "#3dd9f4",
+                      "fontSize": 17,
+                    },
+                    null,
+                  ]
+                }
+              >
+                Spending
+              </Text>
+            </View>
+            <Text
+              adjustsFontSizeToFit={true}
+              allowFontScaling={false}
+              minimumFontScale={0.65}
+              minimumFontSize={11.05}
+              numberOfLines={1}
+              style={
+                [
+                  {
+                    "color": "#FFFFFF",
+                    "fontFamily": "Quicksand-Regular",
+                    "fontSize": 22,
+                    "includeFontPadding": false,
+                  },
+                  {
+                    "color": "#3dd9f4",
+                    "fontSize": 17,
+                  },
+                  null,
+                ]
+              }
+            >
+              View only
+            </Text>
+          </View>
+        </View>
+        <View
+          style={
+            {
+              "borderBottomColor": "rgba(255, 255, 255, .1)",
+              "borderBottomWidth": 0,
+              "marginHorizontal": 11,
+              "paddingVertical": 17,
+            }
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "flexDirection": "row",
+              }
+            }
+          >
+            <View
+              style={
+                {
+                  "alignItems": "center",
+                  "backgroundColor": "#000000",
+                  "borderRadius": 22.5,
+                  "elevation": 0,
+                  "height": 45,
+                  "justifyContent": "center",
+                  "marginBottom": 0,
+                  "marginLeft": 0,
+                  "marginRight": 0,
+                  "marginTop": 0,
+                  "shadowColor": "#000000",
+                  "shadowOffset": {
+                    "height": 3,
+                    "width": -3,
+                  },
+                  "shadowOpacity": 0.6,
+                  "shadowRadius": 4,
+                  "width": 45,
+                }
+              }
+            >
+              <View
+                style={
+                  [
+                    {
+                      "overflow": "hidden",
+                    },
+                    {
+                      "bottom": 0,
+                      "left": 0,
+                      "position": "absolute",
+                      "right": 0,
+                      "top": 0,
+                    },
+                  ]
+                }
+              >
+                <FastImageView
+                  defaultSource={null}
+                  onFastImageError={[Function]}
+                  resizeMode="cover"
+                  source={
+                    {
+                      "uri": "https://content.edge.app/currencyIconsV3/bitcoin/bitcoin.png",
+                    }
+                  }
+                  style={
+                    {
+                      "bottom": 0,
+                      "left": 0,
+                      "position": "absolute",
+                      "right": 0,
+                      "top": 0,
+                    }
+                  }
+                />
+              </View>
+            </View>
+            <View
+              style={
+                {
+                  "flexGrow": 1,
+                  "flexShrink": 1,
+                  "marginLeft": 11,
+                  "marginRight": 11,
+                }
+              }
+            >
+              <Text
+                adjustsFontSizeToFit={true}
+                allowFontScaling={false}
+                minimumFontScale={0.65}
+                minimumFontSize={14.3}
+                numberOfLines={1}
+                style={
+                  [
+                    {
+                      "color": "#FFFFFF",
+                      "fontFamily": "Quicksand-Regular",
+                      "fontSize": 22,
+                      "includeFontPadding": false,
+                    },
+                    {
+                      "fontFamily": "Quicksand-Medium",
+                    },
+                    null,
+                  ]
+                }
+              >
+                BTC
+              </Text>
+              <Text
+                adjustsFontSizeToFit={true}
+                allowFontScaling={false}
+                minimumFontScale={0.65}
+                minimumFontSize={11.05}
+                numberOfLines={1}
+                style={
+                  [
+                    {
+                      "color": "#FFFFFF",
+                      "fontFamily": "Quicksand-Regular",
+                      "fontSize": 22,
+                      "includeFontPadding": false,
+                    },
+                    {
+                      "color": "#3dd9f4",
+                      "fontSize": 17,
+                    },
+                    null,
+                  ]
+                }
+              >
+                Savings
+              </Text>
+            </View>
+            <Text
+              adjustsFontSizeToFit={true}
+              allowFontScaling={false}
+              minimumFontScale={0.65}
+              minimumFontSize={11.05}
+              numberOfLines={1}
+              style={
+                [
+                  {
+                    "color": "#FFFFFF",
+                    "fontFamily": "Quicksand-Regular",
+                    "fontSize": 22,
+                    "includeFontPadding": false,
+                  },
+                  {
+                    "color": "#F1AA19",
+                    "fontFamily": "Quicksand-Medium",
+                    "fontSize": 17,
+                  },
+                  null,
+                ]
+              }
+            >
+              Spend
+            </Text>
+          </View>
+        </View>
+      </View>
+    </RCTScrollView>
+    <View
+      absolute={false}
+      layout="column"
+      parentType="modal"
+      style={
+        {
+          "alignItems": "stretch",
+          "alignSelf": "center",
+          "flexDirection": "column",
+          "margin": 11,
+          "marginBottom": 22,
+          "marginTop": 45,
+        }
+      }
+    >
+      <View
+        style={
+          [
+            {
+              "alignItems": "stretch",
+              "alignSelf": "stretch",
+              "flexBasis": "auto",
+              "flexGrow": 0,
+              "flexShrink": 0,
+              "padding": undefined,
+            },
+            {
+              "marginBottom": 0,
+              "marginLeft": 0,
+              "marginRight": 0,
+              "marginTop": 0,
+            },
+          ]
+        }
+      >
+        <View
+          accessibilityState={
+            {
+              "busy": undefined,
+              "checked": undefined,
+              "disabled": false,
+              "expanded": undefined,
+              "selected": undefined,
+            }
+          }
+          accessibilityValue={
+            {
+              "max": undefined,
+              "min": undefined,
+              "now": undefined,
+              "text": undefined,
+            }
+          }
+          accessible={true}
+          collapsable={false}
+          focusable={true}
+          hitSlop={11}
+          onClick={[Function]}
+          onResponderGrant={[Function]}
+          onResponderMove={[Function]}
+          onResponderRelease={[Function]}
+          onResponderTerminate={[Function]}
+          onResponderTerminationRequest={[Function]}
+          onStartShouldSetResponder={[Function]}
+          style={
+            {
+              "alignItems": "center",
+              "alignSelf": "stretch",
+              "borderRadius": 34,
+              "height": 67,
+              "justifyContent": "center",
+              "opacity": 1,
+              "overflow": "visible",
+              "paddingHorizontal": 34,
+              "paddingVertical": 0,
+              "position": "relative",
+            }
+          }
+        >
+          <ExpoLinearGradient
+            colors={
+              [
+                "#20312f",
+                "#00604d",
+              ]
+            }
+            end={
+              {
+                "x": 1,
+                "y": 0,
+              }
+            }
+            start={
+              {
+                "x": 0,
+                "y": 0,
+              }
+            }
+            style={
+              {
+                "borderRadius": 34,
+                "bottom": 0,
+                "left": 0,
+                "position": "absolute",
+                "right": 0,
+                "top": 0,
+              }
+            }
+          />
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "flexDirection": "row",
+                "justifyContent": "center",
+                "opacity": 1,
+              }
+            }
+          >
+            <Text
+              adjustsFontSizeToFit={true}
+              allowFontScaling={false}
+              minimumFontScale={0.65}
+              minimumFontSize={14.3}
+              numberOfLines={1}
+              style={
+                [
+                  {
+                    "color": "#FFFFFF",
+                    "fontFamily": "Quicksand-Regular",
+                    "fontSize": 22,
+                    "includeFontPadding": false,
+                  },
+                  [
+                    {
+                      "includeFontPadding": false,
+                    },
+                    {
+                      "color": "#FFFFFF",
+                      "fontFamily": "Quicksand-Medium",
+                      "fontSize": 22,
+                    },
+                    null,
+                  ],
+                  null,
+                ]
+              }
+            >
+              OK
+            </Text>
+          </View>
+        </View>
+      </View>
+    </View>
+  </View>,
+]
 `;
