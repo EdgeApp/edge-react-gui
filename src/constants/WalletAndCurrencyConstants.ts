@@ -263,6 +263,12 @@ interface SpecialCurrencyInfo {
    * (Default: false)
    */
   isTokenFeeFree?: boolean
+  /**
+   * Whether the chain shares its keys and address with an EVM chain without
+   * being one itself, so splits use the EVM description.
+   * (Default: false)
+   */
+  isSharedEvmAddress?: boolean
   tokenActivationAdditionalReserveText?: string
   showTokenNames?: boolean
   isUriEncodedStructure?: boolean
@@ -1140,6 +1146,7 @@ export const SPECIAL_CURRENCY_INFO: Record<string, SpecialCurrencyInfo> = {
     initWalletName: lstrings.string_first_hypercore_wallet_name,
     dummyPublicAddress: '0x0d73358506663d484945ba85d0cd435ad610b0a0',
     isImportKeySupported: true,
+    isSharedEvmAddress: true,
     isTokenFeeFree: true,
     noChangeMiningFee: true
   },

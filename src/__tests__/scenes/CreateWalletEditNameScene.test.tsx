@@ -3,6 +3,7 @@ import { render } from '@testing-library/react-native'
 import * as React from 'react'
 
 import { CreateWalletEditNameScene } from '../../components/scenes/CreateWalletEditNameScene'
+import { lstrings } from '../../locales/strings'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
 import { makeFakeCurrencyConfig } from '../../util/fake/fakeCurrencyConfig'
 import { ethCurrencyInfo } from '../../util/fake/fakeEthInfo'
@@ -84,6 +85,46 @@ describe('CreateWalletEditNameComponent', () => {
     )
 
     expect(rendered.toJSON()).toMatchSnapshot()
+    rendered.unmount()
+  })
+
+  it('should explain a HyperCore split as a shared address', () => {
+    const splitState: FakeState = {
+      ...mockState,
+      core: {
+        account: {
+          ...mockState.core?.account,
+          currencyWallets: {
+            hypercoreWallet: {
+              name: 'My HyperCore',
+              currencyInfo: { pluginId: 'hypercore' }
+            }
+          }
+        }
+      }
+    }
+    const rendered = render(
+      <FakeProviders initialState={splitState}>
+        <CreateWalletEditNameScene
+          {...fakeEdgeAppSceneProps('createWalletEditName', {
+            createWalletList: [
+              {
+                type: 'create',
+                key: 'create-wallet:ethereum-ethereum',
+                currencyCode: 'ETH',
+                displayName: 'Ethereum',
+                pluginId: 'ethereum',
+                tokenId: null,
+                walletType: 'wallet:ethereum'
+              }
+            ],
+            splitSourceWalletId: 'hypercoreWallet'
+          })}
+        />
+      </FakeProviders>
+    )
+
+    rendered.getByText(lstrings.split_description_evm)
     rendered.unmount()
   })
 })
