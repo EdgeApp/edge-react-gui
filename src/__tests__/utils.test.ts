@@ -1,17 +1,21 @@
 import { describe, expect, test } from '@jest/globals'
 import { log10 } from 'biggystring'
+import type { EdgeTokenId, EdgeTransaction, EdgeTxAmount } from 'edge-core-js'
 
 import { selectDisplayDenom } from '../selectors/DenominationSelectors'
 import { btcCurrencyInfo } from '../util/fake/fakeBtcInfo'
 import { makeFakeCurrencyConfig } from '../util/fake/fakeCurrencyConfig'
 import { ethCurrencyInfo } from '../util/fake/fakeEthInfo'
 import {
+  addMigrationFee,
   convertNativeToDenomination,
   convertNativeToDisplay,
   convertNativeToExchange,
   daysBetween,
   getNewArrayWithItem,
   getSupportedFiats,
+  getTxFeesByAsset,
+  getTxNetworkFee,
   isValidInput,
   maxPrimaryCurrencyConversionDecimals,
   MILLISECONDS_PER_DAY,
@@ -503,6 +507,129 @@ describe('roundedFee', function () {
       expect(
         roundedFee(amount, decimalPlacesBeyondLeadingZeros, multiplier)
       ).toBe(output[index])
+    })
+  })
+})
+
+describe('transaction fees', function () {
+  const makeTx = (
+    tokenId: EdgeTokenId,
+    networkFees: EdgeTxAmount[],
+    legacy: { networkFee?: string; parentNetworkFee?: string } = {}
+  ): EdgeTransaction =>
+    ({
+      networkFee: '0',
+      ...legacy,
+      tokenId,
+      networkFees
+    } as unknown as EdgeTransaction)
+
+  describe('getTxNetworkFee', function () {
+    test('prefers the parent currency fee', function () {
+      const tx = makeTx('usdc', [
+        { tokenId: 'usdc', nativeAmount: '5' },
+        { tokenId: null, nativeAmount: '7' }
+      ])
+      expect(getTxNetworkFee(tx)).toEqual({ tokenId: null, nativeAmount: '7' })
+    })
+
+    test('falls back to the sent token', function () {
+      const tx = makeTx('usdc', [
+        { tokenId: 'usdt', nativeAmount: '3' },
+        { tokenId: 'usdc', nativeAmount: '5' }
+      ])
+      expect(getTxNetworkFee(tx)).toEqual({
+        tokenId: 'usdc',
+        nativeAmount: '5'
+      })
+    })
+
+    test('reports a fee in another token', function () {
+      const tx = makeTx(null, [{ tokenId: 'usdc', nativeAmount: '100000000' }])
+      expect(getTxNetworkFee(tx)).toEqual({
+        tokenId: 'usdc',
+        nativeAmount: '100000000'
+      })
+    })
+
+    test('skips a zero parent fee', function () {
+      const tx = makeTx(null, [
+        { tokenId: null, nativeAmount: '0' },
+        { tokenId: 'usdc', nativeAmount: '5' }
+      ])
+      expect(getTxNetworkFee(tx)).toEqual({
+        tokenId: 'usdc',
+        nativeAmount: '5'
+      })
+    })
+
+    test('reads the new fee of an accelerated transaction', function () {
+      const stale = [{ tokenId: null, nativeAmount: '5' }]
+      expect(getTxNetworkFee(makeTx(null, stale, { networkFee: '9' }))).toEqual(
+        { tokenId: null, nativeAmount: '9' }
+      )
+      expect(
+        getTxNetworkFee(makeTx('usdc', stale, { parentNetworkFee: '9' }))
+      ).toEqual({ tokenId: null, nativeAmount: '9' })
+    })
+
+    test('returns a zero parent fee when there is none', function () {
+      expect(getTxNetworkFee(makeTx(null, []))).toEqual({
+        tokenId: null,
+        nativeAmount: '0'
+      })
+    })
+  })
+
+  test('getTxFeesByAsset keeps assets apart', function () {
+    const tx = makeTx(
+      'usdc',
+      [
+        { tokenId: 'usdc', nativeAmount: '5' },
+        { tokenId: null, nativeAmount: '7' }
+      ],
+      { networkFee: '5', parentNetworkFee: '7' }
+    )
+    expect([...getTxFeesByAsset(tx)]).toEqual([
+      ['usdc', '5'],
+      [null, '7']
+    ])
+  })
+
+  test('getTxFeesByAsset adds up repeated entries for an asset', function () {
+    const tx = makeTx(null, [
+      { tokenId: 'usdc', nativeAmount: '5' },
+      { tokenId: 'usdc', nativeAmount: '7' }
+    ])
+    expect([...getTxFeesByAsset(tx)]).toEqual([['usdc', '12']])
+  })
+
+  describe('addMigrationFee', function () {
+    test('adds up mainnet fees', function () {
+      const tx = makeTx('usdc', [], { parentNetworkFee: '7' })
+      const first = addMigrationFee(new Map(), tx)
+      const second = addMigrationFee(first.totals, tx)
+      expect(second.rowFee).toEqual({ tokenId: null, nativeAmount: '7' })
+      expect([...second.totals]).toEqual([[null, '14']])
+    })
+
+    test('charges an account activation once', function () {
+      const activation = [{ tokenId: 'usdc', nativeAmount: '100000000' }]
+      const token = addMigrationFee(new Map(), makeTx('usdt', activation))
+      expect(token.rowFee).toEqual(activation[0])
+      const mainnet = addMigrationFee(token.totals, makeTx(null, activation))
+      expect(mainnet.rowFee).toEqual({ tokenId: null, nativeAmount: '0' })
+      expect([...mainnet.totals]).toEqual([['usdc', '100000000']])
+    })
+
+    test('charges an activation quoted in two tokens once', function () {
+      const usdcFee = { tokenId: 'usdc', nativeAmount: '100000000' }
+      const usdtFee = { tokenId: 'usdt', nativeAmount: '100000000' }
+      const first = addMigrationFee(new Map(), makeTx('usdc', [usdtFee]))
+      const second = addMigrationFee(first.totals, makeTx('usdt', [usdcFee]))
+      expect(first.rowFee).toEqual(usdtFee)
+      expect(second.rowFee).toEqual({ tokenId: null, nativeAmount: '0' })
+      expect([...second.totals]).toEqual([['usdt', '100000000']])
     })
   })
 })

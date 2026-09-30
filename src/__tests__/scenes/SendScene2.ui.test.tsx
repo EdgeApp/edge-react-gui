@@ -1,22 +1,31 @@
 import { afterAll, beforeAll, describe, expect, it, jest } from '@jest/globals'
-import { render } from '@testing-library/react-native'
+import { act, render, type RenderAPI } from '@testing-library/react-native'
 import { asDate, asObject, asOptional, asString, asUnknown } from 'cleaners'
 import {
   addEdgeCorePlugins,
   type EdgeAccount,
   type EdgeContext,
   type EdgeCurrencyWallet,
+  type EdgeTransaction,
   lockEdgeCorePlugins,
   makeFakeEdgeWorld
 } from 'edge-core-js'
 import * as React from 'react'
 
+import type {
+  FlipInputModal2,
+  FlipInputModalRef
+} from '../../components/modals/FlipInputModal2'
 import {
   SendScene2,
   type SendScene2Params
 } from '../../components/scenes/SendScene2'
+import { Airship } from '../../components/services/AirshipInstance'
+import { EditableAmountTile } from '../../components/tiles/EditableAmountTile'
+import { fakeAirshipBridge } from '../../util/fake/fakeAirshipBridge'
 import { avaxCurrencyInfo } from '../../util/fake/fakeAvaxInfo'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
+import { makeFakeCurrencyConfig } from '../../util/fake/fakeCurrencyConfig'
 import { makeFakePlugin } from '../../util/fake/fakeCurrencyPlugin'
 import { ethCurrencyInfo } from '../../util/fake/fakeEthInfo'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
@@ -285,6 +294,113 @@ describe('SendScene2', () => {
       </FakeProviders>
     )
     expect(rendered3.toJSON()).toMatchSnapshot()
+  })
+
+  /** Shows a mainnet send whose fee a token pays, once it has a quote. */
+  const renderTokenFeeSend = async (): Promise<RenderAPI> => {
+    if (account == null || btcWallet == null) throw new Error('Not logged in')
+
+    const transaction: EdgeTransaction = {
+      blockHeight: 0,
+      currencyCode: 'BTC',
+      date: 0,
+      isSend: true,
+      memos: [],
+      nativeAmount: '-1234',
+      networkFee: '0',
+      networkFees: [{ tokenId: 'usdc', nativeAmount: '100000000' }],
+      ourReceiveAddresses: [],
+      signedTx: '',
+      tokenId: null,
+      txid: '',
+      walletId: btcWallet.id
+    }
+    const wallet: EdgeCurrencyWallet = Object.create(btcWallet, {
+      currencyConfig: {
+        value: makeFakeCurrencyConfig(btcCurrencyInfo, {
+          usdc: {
+            currencyCode: 'USDC',
+            displayName: 'USD Coin',
+            denominations: [{ name: 'USDC', multiplier: '100000000' }],
+            networkLocation: undefined
+          }
+        })
+      },
+      makeSpend: { value: async () => transaction }
+    })
+    const fakeAccount: EdgeAccount = Object.create(account, {
+      currencyWallets: { value: { [wallet.id]: wallet } }
+    })
+    const rootState: FakeState = {
+      ...fakeRootState,
+      core: { account: fakeAccount }
+    }
+
+    const rendered = render(
+      <FakeProviders initialState={rootState}>
+        <SendScene2
+          {...fakeEdgeAppSceneProps('send2', {
+            walletId: wallet.id,
+            tokenId: null,
+            spendInfo: {
+              tokenId: null,
+              spendTargets: [
+                { publicAddress: 'some pub address', nativeAmount: '1234' }
+              ]
+            },
+            doCheckAndShowGetCryptoModal: false
+          })}
+        />
+      </FakeProviders>
+    )
+    // Let the scene finish its quote:
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    return rendered
+  }
+
+  it('shows a fee in the token that pays it', async () => {
+    const rendered = await renderTokenFeeSend()
+    expect(rendered.getByText(/^1 USDC \(/)).toBeTruthy()
+    rendered.unmount()
+  })
+
+  it('tells the amount modal which token pays the fee', async () => {
+    const rendered = await renderTokenFeeSend()
+    const show = jest
+      .spyOn(Airship, 'show')
+      .mockImplementation(async () => undefined)
+    rendered.UNSAFE_getByType(EditableAmountTile).props.onPress()
+    const renderElement = show.mock.calls[0][0] as (
+      bridge: typeof fakeAirshipBridge
+    ) => React.ReactElement<
+      React.ComponentProps<typeof FlipInputModal2> & {
+        ref: React.RefObject<FlipInputModalRef | null>
+      }
+    >
+    const { props } = renderElement(fakeAirshipBridge)
+    expect(props.feeTokenId).toBe('usdc')
+    expect(props.feeNativeAmount).toBe('100000000')
+
+    // The scene sends each new quote to the open modal:
+    const setFees = jest.fn<FlipInputModalRef['setFees']>()
+    props.ref.current = { setAmount: () => {}, setError: () => {}, setFees }
+    await act(async () => {
+      props.onAmountsChanged?.({
+        exchangeAmount: '',
+        fiatAmount: '',
+        fieldChanged: 'crypto',
+        nativeAmount: '2000'
+      })
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(setFees).toHaveBeenLastCalledWith({
+      feeNativeAmount: '100000000',
+      feeTokenId: 'usdc'
+    })
+    show.mockRestore()
+    rendered.unmount()
   })
 })
 

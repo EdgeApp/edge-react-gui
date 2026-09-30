@@ -16,13 +16,10 @@ import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
 import { useAsyncEffect } from '../../hooks/useAsyncEffect'
 import { useHandler } from '../../hooks/useHandler'
 import { lstrings } from '../../locales/strings'
-import { getExchangeDenom } from '../../selectors/DenominationSelectors'
 import { useSelector } from '../../types/reactRedux'
 import type { EdgeAppSceneProps, NavigationBase } from '../../types/routerTypes'
-import {
-  convertTransactionFeeToDisplayFee,
-  truncateDecimals
-} from '../../util/utils'
+import { formatMigrationFee } from '../../util/migrationFees'
+import { getTxNetworkFee } from '../../util/utils'
 import { SceneWrapper } from '../common/SceneWrapper'
 import { showInsufficientFeesModal } from '../modals/InsufficientFeesModal'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
@@ -82,9 +79,6 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
       const { key, pluginId, tokenId } = data.item
 
       if (receivingWallet == null) return null
-      const {
-        currencyInfo: { currencyCode }
-      } = receivingWallet
       const walletName = ''
       const tx = transactionState.get(key)
 
@@ -127,31 +121,13 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
           </EdgeText>
         )
       } else {
-        const exchangeDenom = getExchangeDenom(
-          receivingWallet.currencyConfig,
-          null
-        )
-        const displayDenom =
-          displayDenominations[pluginId]?.[currencyCode] ?? exchangeDenom
-
-        const transactionFee = convertTransactionFeeToDisplayFee(
-          receivingWallet.currencyInfo.pluginId,
-          null,
-          defaultFiat,
+        const feeSyntax = formatMigrationFee({
+          currencyConfig: receivingWallet.currencyConfig,
+          denominationSettings: displayDenominations,
           exchangeRates,
-          tx,
-          displayDenom,
-          exchangeDenom
-        )
-        const fiatAmount =
-          transactionFee.fiatAmount === '0'
-            ? '0'
-            : ` ${transactionFee.fiatAmount}`
-        const feeSyntax = `${
-          transactionFee.cryptoSymbol ?? ''
-        } ${truncateDecimals(transactionFee.cryptoAmount)} (${
-          transactionFee.fiatSymbol ?? ''
-        }${fiatAmount})`
+          fee: getTxNetworkFee(tx),
+          isoFiatCurrencyCode: defaultFiat
+        })
         rightSide = (
           <EdgeText
             style={{ color: theme.secondaryText, fontSize: theme.rem(0.75) }}

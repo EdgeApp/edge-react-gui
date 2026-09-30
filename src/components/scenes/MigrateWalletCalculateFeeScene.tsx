@@ -1,8 +1,9 @@
-import { add, lt } from 'biggystring'
 import {
   asMaybeInsufficientFundsError,
   type EdgeSpendInfo,
+  type EdgeTokenId,
   type EdgeTransaction,
+  type EdgeTxAmount,
   InsufficientFundsError
 } from 'edge-core-js'
 import * as React from 'react'
@@ -15,14 +16,14 @@ import { useAsyncEffect } from '../../hooks/useAsyncEffect'
 import { useHandler } from '../../hooks/useHandler'
 import { useWatch } from '../../hooks/useWatch'
 import { lstrings } from '../../locales/strings'
-import { getExchangeDenom } from '../../selectors/DenominationSelectors'
 import { useSelector } from '../../types/reactRedux'
 import type { EdgeAppSceneProps, NavigationBase } from '../../types/routerTypes'
 import { getWalletName } from '../../util/CurrencyWalletHelpers'
 import {
-  convertTransactionFeeToDisplayFee,
-  truncateDecimals
-} from '../../util/utils'
+  checkMigrationFees,
+  formatMigrationFee
+} from '../../util/migrationFees'
+import { addMigrationFee, getTxNetworkFee } from '../../util/utils'
 import { SceneWrapper } from '../common/SceneWrapper'
 import { showInsufficientFeesModal } from '../modals/InsufficientFeesModal'
 import { showToast } from '../services/AirshipInstance'
@@ -39,7 +40,8 @@ export interface MigrateWalletCalculateFeeParams {
 
 type Props = EdgeAppSceneProps<'migrateWalletCalculateFee'>
 
-type AssetRowState = string | Error | 'included'
+/** A fee may be charged in a token rather than the parent currency. */
+type AssetRowState = EdgeTxAmount | Error | 'included'
 type MakeMaxSpendMethod = (params: {
   tokenIds?: Array<string | null>
   spendTargets: Array<{ publicAddress: string }>
@@ -85,9 +87,6 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
       if (walletType == null) return null
       const wallet = currencyWallets[walletId]
       if (wallet == null) return null
-      const {
-        currencyInfo: { currencyCode }
-      } = wallet
       const walletName = getWalletName(wallet)
       const fee = feeState.get(key)
 
@@ -130,43 +129,13 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
           </EdgeText>
         )
       } else {
-        const fakeEdgeTransaction: EdgeTransaction = {
-          blockHeight: 0,
-          currencyCode,
-          date: 0,
-          memos: [],
-          isSend: true,
-          nativeAmount: '0',
-          networkFee: fee,
-          networkFees: [],
-          ourReceiveAddresses: [],
-          signedTx: '',
-          tokenId: null,
-          txid: '',
-          walletId
-        }
-        const exchangeDenom = getExchangeDenom(wallet.currencyConfig, null)
-        const displayDenom =
-          displayDenominations[pluginId]?.[currencyCode] ?? exchangeDenom
-
-        const transactionFee = convertTransactionFeeToDisplayFee(
-          wallet.currencyInfo.pluginId,
-          null,
-          isoFiatCurrencyCode,
+        const feeSyntax = formatMigrationFee({
+          currencyConfig: wallet.currencyConfig,
+          denominationSettings: displayDenominations,
           exchangeRates,
-          fakeEdgeTransaction,
-          displayDenom,
-          exchangeDenom
-        )
-        const fiatAmount =
-          transactionFee.fiatAmount === '0'
-            ? '0'
-            : ` ${transactionFee.fiatAmount}`
-        const feeSyntax = `${
-          transactionFee.cryptoSymbol ?? ''
-        } ${truncateDecimals(transactionFee.cryptoAmount)} (${
-          transactionFee.fiatSymbol ?? ''
-        }${fiatAmount})`
+          fee,
+          isoFiatCurrencyCode
+        })
         rightSide = (
           <EdgeText
             style={{ color: theme.secondaryText, fontSize: theme.rem(0.75) }}
@@ -197,9 +166,10 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
   })
 
   const handleSlidingComplete = useHandler(() => {
-    const filteredMigrateWalletList = migrateWalletList.filter(
-      asset => typeof feeState.get(asset.key) === 'string'
-    )
+    const filteredMigrateWalletList = migrateWalletList.filter(asset => {
+      const state = feeState.get(asset.key)
+      return state != null && !(state instanceof Error)
+    })
     navigation.push('migrateWalletCompletion', {
       migrateWalletList: filteredMigrateWalletList
     })
@@ -240,9 +210,9 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
         const {
           currencyInfo: { pluginId }
         } = wallet
-        let feeTotal = '0'
+        let feeTotals: ReadonlyMap<EdgeTokenId, string> = new Map()
         const bundlesFeeTotals = new Map<string, AssetRowState>(
-          bundle.map(item => [item.key, '0'])
+          bundle.map(item => [item.key, { tokenId: null, nativeAmount: '0' }])
         )
 
         let assetSpendRoutines: Array<() => Promise<void>>
@@ -255,8 +225,7 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
             async () => {
               const publicAddress =
                 SPECIAL_CURRENCY_INFO[pluginId].dummyPublicAddress ??
-                (await wallet.getReceiveAddress({ tokenId: null }))
-                  .publicAddress
+                (await wallet.getAddresses({ tokenId: null }))[0].publicAddress
 
               try {
                 const tokenIds = bundle.map(item => item.tokenId)
@@ -266,8 +235,7 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
                   tokenIds,
                   spendTargets: [{ publicAddress }]
                 })
-                const txFee =
-                  edgeTransaction.parentNetworkFee ?? edgeTransaction.networkFee
+                const txFee = getTxNetworkFee(edgeTransaction)
                 for (const item of bundle) {
                   bundlesFeeTotals.set(
                     item.key,
@@ -297,8 +265,7 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
             return async () => {
               const publicAddress =
                 SPECIAL_CURRENCY_INFO[pluginId].dummyPublicAddress ??
-                (await wallet.getReceiveAddress({ tokenId: null }))
-                  .publicAddress
+                (await wallet.getAddresses({ tokenId: null }))[0].publicAddress
               const spendInfo: EdgeSpendInfo = {
                 tokenId: asset.tokenId,
                 spendTargets: [{ publicAddress }],
@@ -315,20 +282,15 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
                   spendTargets: [{ publicAddress, nativeAmount: maxAmount }]
                 }
                 const edgeTransaction = await wallet.makeSpend(maxSpendInfo)
-                const txFee =
-                  edgeTransaction.parentNetworkFee ?? edgeTransaction.networkFee
-                bundlesFeeTotals.set(asset.key, txFee)
-                feeTotal = add(feeTotal, txFee)
+                const { rowFee, totals } = addMigrationFee(
+                  feeTotals,
+                  edgeTransaction
+                )
+                bundlesFeeTotals.set(asset.key, rowFee)
+                feeTotals = totals
 
-                // While imperfect, sanity check that the total fee spent so far to send tokens + fee to send mainnet currency is under the total mainnet balance
-                if (
-                  i === bundle.length - 1 &&
-                  lt(wallet.balanceMap.get(null) ?? '0', feeTotal)
-                ) {
-                  throw new InsufficientFundsError({
-                    tokenId: null,
-                    networkFee: feeTotal
-                  })
+                if (i === bundle.length - 1) {
+                  checkMigrationFees(wallet.balanceMap, feeTotals)
                 }
               } catch (e: any) {
                 for (const key of bundlesFeeTotals.keys()) {

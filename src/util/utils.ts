@@ -7,7 +7,8 @@ import type {
   EdgeToken,
   EdgeTokenId,
   EdgeTokenMap,
-  EdgeTransaction
+  EdgeTransaction,
+  EdgeTxAmount
 } from 'edge-core-js'
 import { Linking, Platform } from 'react-native'
 import DeviceInfo from 'react-native-device-info'
@@ -499,6 +500,85 @@ export const feeStyle = {
   warning: 'warningText'
 }
 
+/**
+ * Returns the nonzero fee a transaction pays in each asset.
+ *
+ * The deprecated totals win over `networkFees` for the assets they cover,
+ * since an accelerated transaction can carry the `networkFees` of the
+ * transaction it replaces.
+ */
+export const getTxFeesByAsset = (
+  transaction: EdgeTransaction
+): Map<EdgeTokenId, string> => {
+  const {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
+    networkFee,
+    networkFees,
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
+    parentNetworkFee,
+    tokenId
+  } = transaction
+
+  const out = new Map<EdgeTokenId, string>()
+  for (const fee of networkFees) {
+    out.set(fee.tokenId, add(out.get(fee.tokenId) ?? '0', fee.nativeAmount))
+  }
+  if (gt(networkFee, '0')) out.set(tokenId, networkFee)
+  if (parentNetworkFee != null) out.set(null, parentNetworkFee)
+
+  for (const [feeTokenId, nativeAmount] of out) {
+    if (!gt(nativeAmount, '0')) out.delete(feeTokenId)
+  }
+  return out
+}
+
+/**
+ * Returns the one fee to display for a transaction, preferring the parent
+ * currency, then the transaction's own asset, then whatever other asset the
+ * chain charges. Use `getTxFeesByAsset` for arithmetic.
+ */
+export const getTxNetworkFee = (transaction: EdgeTransaction): EdgeTxAmount => {
+  const fees = getTxFeesByAsset(transaction)
+  for (const tokenId of [null, transaction.tokenId, ...fees.keys()]) {
+    const nativeAmount = fees.get(tokenId)
+    if (nativeAmount != null) return { tokenId, nativeAmount }
+  }
+  return { tokenId: null, nativeAmount: '0' }
+}
+
+/**
+ * Adds one transaction to the running fee totals of a wallet migration, and
+ * returns the fee to show on that asset's row.
+ *
+ * A fee paid in a token is the one-time charge for activating the receiving
+ * account (HyperCore takes 1 USDC). Each transaction is estimated on its own,
+ * so they all quote it, possibly in different tokens, but only the first send
+ * pays it.
+ */
+export const addMigrationFee = (
+  totals: ReadonlyMap<EdgeTokenId, string>,
+  transaction: EdgeTransaction
+): { rowFee: EdgeTxAmount; totals: ReadonlyMap<EdgeTokenId, string> } => {
+  const isActivated = [...totals.keys()].some(tokenId => tokenId != null)
+  const newTotals = new Map(totals)
+  for (const [tokenId, nativeAmount] of getTxFeesByAsset(transaction)) {
+    if (tokenId == null) {
+      newTotals.set(null, add(totals.get(null) ?? '0', nativeAmount))
+    } else if (!isActivated) {
+      newTotals.set(tokenId, nativeAmount)
+    }
+  }
+
+  const fee = getTxNetworkFee(transaction)
+  return {
+    rowFee:
+      isActivated && fee.tokenId != null
+        ? { tokenId: null, nativeAmount: '0' }
+        : fee,
+    totals: newTotals
+  }
+}
+
 export const convertTransactionFeeToDisplayFee = (
   pluginId: string,
   tokenId: EdgeTokenId,
@@ -518,10 +598,7 @@ export const convertTransactionFeeToDisplayFee = (
 } => {
   const secondaryDisplayDenomination = getDenomFromIsoCode(isoFiatCurrencyCode)
 
-  let feeNativeAmount
-  if (transaction.parentNetworkFee != null) {
-    feeNativeAmount = transaction.parentNetworkFee
-  } else feeNativeAmount = transaction.networkFee
+  const feeNativeAmount = getTxNetworkFee(transaction).nativeAmount
 
   if (gt(feeNativeAmount, '0')) {
     const cryptoFeeSymbol = feeDisplayDenomination?.symbol ?? ''
