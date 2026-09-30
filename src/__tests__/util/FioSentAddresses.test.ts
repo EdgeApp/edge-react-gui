@@ -10,6 +10,7 @@ import {
   hasSentToFioAddress,
   type TileFioRecipient
 } from '../../util/FioAddressUtils'
+import { FIO_ADDRESS_CACHE, getFioAddressCache } from '../../util/fioNames'
 
 const ALICE_ADDRESS = '0x00000000000000000000000000000000000000aa'
 const ALICE_CHECKSUMMED = '0x00000000000000000000000000000000000000AA'
@@ -71,6 +72,31 @@ describe('FIO sent addresses', () => {
     expect(
       await hasSentToFioAddress(account, 'scammer@thorchain', ALICE_ADDRESS)
     ).toBe(false)
+  })
+})
+
+describe('FIO address cache', () => {
+  it('adds to the names it holds, and keeps each account apart', async () => {
+    const account = makeAccount()
+    await addToFioAddressCache(account, ['alice@edge'])
+    await addToFioAddressCache(account, ['bob@edge'])
+    expect(await getFioAddressCache(account)).toStrictEqual({
+      addresses: { 'alice@edge': true, 'bob@edge': true }
+    })
+    expect(await getFioAddressCache(makeAccount())).toStrictEqual({
+      addresses: {}
+    })
+  })
+
+  it('gives each unreadable file its own empty cache', async () => {
+    const text = JSON.stringify({ addresses: null })
+    const account = makeAccount()
+    await account.disklet.setText(FIO_ADDRESS_CACHE, text)
+    await addToFioAddressCache(account, ['alice@edge'])
+
+    const other = makeAccount()
+    await other.disklet.setText(FIO_ADDRESS_CACHE, text)
+    expect(await getFioAddressCache(other)).toStrictEqual({ addresses: {} })
   })
 })
 

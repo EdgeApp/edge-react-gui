@@ -32,10 +32,14 @@ import type {
 } from '../types/types'
 import { asIntegerString } from './cleaners/asIntegerString'
 import { activePluginMaps } from './corePlugins'
+import {
+  FIO_ADDRESS_CACHE,
+  type FioAddresses,
+  getFioAddressCache
+} from './fioNames'
 import { DECIMAL_PRECISION, truncateDecimals } from './utils'
 
 const CONNECTED_WALLETS = 'ConnectedWallets.json'
-const FIO_ADDRESS_CACHE = 'FioAddressCache.json'
 const FIO_SENT_ADDRESSES = 'FioSentAddresses.json'
 const FIO_EXPIRED_CHECK = 'FioExpiredCheck.json'
 const MONTH = 1000 * 60 * 60 * 24 * 30
@@ -144,10 +148,6 @@ type DiskletConnectedWallets = Record<
     publicAddress: string
   }
 >
-
-export interface FioAddresses {
-  addresses: Record<string, boolean>
-}
 
 export const FIO_NO_BUNDLED_ERR_CODE = 'FIO_NO_BUNDLED_ERR_CODE'
 export const FIO_FEE_EXCEEDS_SUPPLIED_MAXIMUM = 'Fee exceeds supplied maximum'
@@ -649,17 +649,6 @@ export const addToFioAddressCache = async (
     )
   }
   return fioAddressesObject
-}
-
-export const getFioAddressCache = async (
-  account: EdgeAccount
-): Promise<FioAddresses> => {
-  try {
-    const fioAddressObject = await account.disklet.getText(FIO_ADDRESS_CACHE)
-    return JSON.parse(fioAddressObject)
-  } catch (e: any) {
-    return { addresses: {} }
-  }
 }
 
 /**

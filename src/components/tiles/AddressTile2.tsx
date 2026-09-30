@@ -34,6 +34,7 @@ import {
   checkPubAddress,
   hasSentToFioAddress
 } from '../../util/FioAddressUtils'
+import { looksLikeAddress } from '../../util/fioNames'
 import { type NameService, reverseLookupName } from '../../util/nameServices'
 import { type CrossChainPayment, withStatedAsset } from '../../util/paymentUri'
 import { resolveName } from '../../util/resolveName'
@@ -909,11 +910,3 @@ const hasInteractedWithFioAddress = async (
 ): Promise<boolean> =>
   ownFioAddresses.some(own => own.name.toLowerCase() === fioAddress) ||
   (await hasSentToFioAddress(account, fioAddress, publicAddress))
-
-/**
- * True when the part of a FIO address before the @ reads like a wallet
- * address rather than a person's name: letters and digits only, at least as
- * long as the shortest common address formats.
- */
-const looksLikeAddress = (namePart: string): boolean =>
-  /^[a-zA-Z0-9]{25,}$/.test(namePart)

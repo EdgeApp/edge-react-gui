@@ -23,11 +23,8 @@ import { useDispatch, useSelector } from '../../types/reactRedux'
 import type { Dispatch } from '../../types/reduxTypes'
 import { ResolutionError } from '../../types/ResolutionError'
 import type { FioAddress, FlatListItem } from '../../types/types'
-import {
-  checkPubAddress,
-  type FioAddresses,
-  getFioAddressCache
-} from '../../util/FioAddressUtils'
+import { checkPubAddress } from '../../util/FioAddressUtils'
+import { type FioAddresses, getFioAddressCache } from '../../util/fioNames'
 import { reverseLookupName } from '../../util/nameServices'
 import { resolveName } from '../../util/resolveName'
 import { isZnsName, resolveZnsName } from '../../util/zns'
