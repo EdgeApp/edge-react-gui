@@ -601,7 +601,7 @@ export const convertTransactionFeeToDisplayFee = (
   const feeNativeAmount = getTxNetworkFee(transaction).nativeAmount
 
   if (gt(feeNativeAmount, '0')) {
-    const cryptoFeeSymbol = feeDisplayDenomination?.symbol ?? ''
+    const cryptoFeeSymbol = getDenominationSymbol(feeDisplayDenomination)
     const displayMultiplier =
       feeDisplayDenomination != null ? feeDisplayDenomination.multiplier : ''
     const exchangeMultiplier =
@@ -666,7 +666,7 @@ export const convertTransactionFeeToDisplayFee = (
       '',
     fiatAmount: '0',
     fiatStyle: undefined,
-    cryptoSymbol: feeDisplayDenomination?.symbol,
+    cryptoSymbol: getDenominationSymbol(feeDisplayDenomination),
     cryptoAmount: '0',
     nativeCryptoAmount: '0',
     currencyName: feeDisplayDenomination?.name
@@ -883,3 +883,9 @@ export const getDisplayUsername = (
     sprintf(lstrings.guest_account_id_1s, loginId.slice(loginId.length - 3))
   )
 }
+
+/** Many chains have an empty symbol, which is the same as none. */
+const getDenominationSymbol = (
+  denomination?: EdgeDenomination
+): string | undefined =>
+  denomination?.symbol === '' ? undefined : denomination?.symbol

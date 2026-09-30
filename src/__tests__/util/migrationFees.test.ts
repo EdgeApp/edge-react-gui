@@ -71,6 +71,11 @@ describe('formatMigrationFee', () => {
     isoFiatCurrencyCode: 'iso:USD'
   }
 
+  it('uses the denomination of the token that pays', () => {
+    const fee = { tokenId: 'usdc', nativeAmount: '100000000' }
+    expect(formatMigrationFee({ ...params, fee })).toBe('USDC 1 ($ 0.00)')
+  })
+
   it('uses the mainnet denomination', () => {
     const fee = { tokenId: null, nativeAmount: '2000000000000000000' }
     expect(formatMigrationFee({ ...params, fee })).toBe('Ξ 2 ($ 0.00)')

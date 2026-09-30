@@ -11,6 +11,7 @@ import {
   convertNativeToDenomination,
   convertNativeToDisplay,
   convertNativeToExchange,
+  convertTransactionFeeToDisplayFee,
   daysBetween,
   getNewArrayWithItem,
   getSupportedFiats,
@@ -602,6 +603,22 @@ describe('transaction fees', function () {
       { tokenId: 'usdc', nativeAmount: '7' }
     ])
     expect([...getTxFeesByAsset(tx)]).toEqual([['usdc', '12']])
+  })
+
+  test('convertTransactionFeeToDisplayFee names an asset with no symbol', function () {
+    const denomination = { name: 'USDC', multiplier: '100000000', symbol: '' }
+    const fee = convertTransactionFeeToDisplayFee(
+      'hypercore',
+      'usdc',
+      'iso:USD',
+      { crypto: {}, fiat: {} },
+      makeTx(null, [{ tokenId: 'usdc', nativeAmount: '100000000' }]),
+      denomination,
+      denomination
+    )
+    expect(fee.cryptoSymbol).toBeUndefined()
+    expect(fee.currencyName).toBe('USDC')
+    expect(fee.cryptoAmount).toBe('1')
   })
 
   describe('addMigrationFee', function () {
