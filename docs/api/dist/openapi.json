@@ -79,6 +79,10 @@
       "description": "Reading transactions across every wallet at once, out of the core's account-wide transaction database. Each result is one transaction, so a swap that moved two assets appears once, with both amounts."
     },
     {
+      "name": "Payee names",
+      "description": "FIO and ENS names as payees: the FIO names the app has cached from sends, receipts, and requests in both directions, and resolving a name to the address one wallet should pay."
+    },
+    {
       "name": "Object handles",
       "description": "A core value with methods on it — a staged transaction, a swap quote, a pending login — cannot cross JSON, so the engine keeps it and hands back an id. These read and release any of them."
     },
@@ -7036,7 +7040,7 @@
       "get": {
         "operationId": "queryAccountTransactions",
         "summary": "Query transactions across every wallet in the account at once.",
-        "description": "**Core call:** `account.transactions.queryTxs`\n\n**Command line**\n\n```\nquery-transactions [--sort=blockHeight|date|nativeAmount|networkFee] [--sort-direction=asc|desc] [--limit=<limit>] [--offset=<offset>] [--after=<after>] [--wallet-id=<walletIds> …] [--plugin-id=<pluginIds> …] [--token-id=<tokenIds> …] [--txid=<txids> …] [--direction=receive|send] [--start-date=<startDate>] [--end-date=<endDate>] [--min-amount=<minAmount>] [--max-amount=<maxAmount>] [--min-fee=<minFee>] [--max-fee=<maxFee>] [--min-block-height=<minBlockHeight>] [--max-block-height=<maxBlockHeight>] [--search-string=<searchString>] [--has-metadata[=false]] [--include-orphans[=false]]\n```\n\nUnlike `get-transactions`, this reads the account-wide transaction database rather than one wallet's history, so a single call spans every plugin.",
+        "description": "**Core call:** `account.transactions.queryTxs`\n\n**Command line**\n\n```\nquery-transactions [--sort=blockHeight|date|fiatAmount|nativeAmount|networkFee] [--sort-direction=asc|desc] [--limit=<limit>] [--offset=<offset>] [--after=<after>] [--wallet-id=<walletIds> …] [--plugin-id=<pluginIds> …] [--token-id=<tokenIds> …] [--txid=<txids> …] [--direction=receive|send] [--start-date=<startDate>] [--end-date=<endDate>] [--min-amount=<minAmount>] [--max-amount=<maxAmount>] [--min-fee=<minFee>] [--max-fee=<maxFee>] [--min-fiat-amount=<minFiatAmount>] [--max-fiat-amount=<maxFiatAmount>] [--min-block-height=<minBlockHeight>] [--max-block-height=<maxBlockHeight>] [--search-string=<searchString>] [--has-metadata[=false]] [--include-orphans[=false]]\n```\n\nUnlike `get-transactions`, this reads the account-wide transaction database rather than one wallet's history, so a single call spans every plugin.",
         "tags": [
           "Account transactions"
         ],
@@ -7084,12 +7088,13 @@
             "name": "sort",
             "in": "query",
             "required": false,
-            "description": "Defaults to date. Anything but date needs the query narrowed by a wallet, a token, a search, or both a start and an end date, since no index orders the whole account by it.",
+            "description": "Defaults to date. Anything but date needs the query narrowed by a wallet, a token, a search, or both a start and an end date, since no index orders the whole account by it. `fiatAmount` leaves out transactions whose value is not known yet, and sorts by the signed value: negative for a send, unless the user typed the value, which is stored positive; it is refused until `set-default-fiat` has chosen a currency.",
             "schema": {
               "type": "string",
               "enum": [
                 "blockHeight",
                 "date",
+                "fiatAmount",
                 "nativeAmount",
                 "networkFee"
               ]
@@ -7253,6 +7258,24 @@
             }
           },
           {
+            "name": "minFiatAmount",
+            "in": "query",
+            "required": false,
+            "description": "What the asset was worth, as a decimal in the account's `defaultIsoFiat`: 12.50. Compares the size of the value, so it matches sends and receives alike; add `direction` for one of them. A transaction whose value is not known yet never matches. Refused until `set-default-fiat` has chosen a currency.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "maxFiatAmount",
+            "in": "query",
+            "required": false,
+            "description": "Upper bound, same units as minFiatAmount.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
             "name": "minBlockHeight",
             "in": "query",
             "required": false,
@@ -7324,7 +7347,7 @@
       "get": {
         "operationId": "summarizeAccountTransactions",
         "summary": "Count and summarize transactions across every wallet.",
-        "description": "**Core call:** `account.transactions.queryTxs`\n\n**Command line**\n\n```\nsummarize-transactions [--wallet-id=<walletIds> …] [--plugin-id=<pluginIds> …] [--token-id=<tokenIds> …] [--txid=<txids> …] [--direction=receive|send] [--start-date=<startDate>] [--end-date=<endDate>] [--min-amount=<minAmount>] [--max-amount=<maxAmount>] [--min-fee=<minFee>] [--max-fee=<maxFee>] [--min-block-height=<minBlockHeight>] [--max-block-height=<maxBlockHeight>] [--search-string=<searchString>] [--has-metadata[=false]] [--include-orphans[=false]]\n```\n\nComputed over the whole matching set rather than by paging through it, so it does not take a `limit`. Takes the same filters as `query-transactions`.",
+        "description": "**Core call:** `account.transactions.queryTxs`\n\n**Command line**\n\n```\nsummarize-transactions [--wallet-id=<walletIds> …] [--plugin-id=<pluginIds> …] [--token-id=<tokenIds> …] [--txid=<txids> …] [--direction=receive|send] [--start-date=<startDate>] [--end-date=<endDate>] [--min-amount=<minAmount>] [--max-amount=<maxAmount>] [--min-fee=<minFee>] [--max-fee=<maxFee>] [--min-fiat-amount=<minFiatAmount>] [--max-fiat-amount=<maxFiatAmount>] [--min-block-height=<minBlockHeight>] [--max-block-height=<maxBlockHeight>] [--search-string=<searchString>] [--has-metadata[=false]] [--include-orphans[=false]]\n```\n\nComputed over the whole matching set rather than by paging through it, so it does not take a `limit`. Takes the same filters as `query-transactions`.",
         "tags": [
           "Account transactions"
         ],
@@ -7483,6 +7506,24 @@
             "description": "Upper bound, same units as minFee.",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "minFiatAmount",
+            "in": "query",
+            "required": false,
+            "description": "What the asset was worth, as a decimal in the account's `defaultIsoFiat`: 12.50. Compares the size of the value, so it matches sends and receives alike; add `direction` for one of them. A transaction whose value is not known yet never matches. Refused until `set-default-fiat` has chosen a currency.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "maxFiatAmount",
+            "in": "query",
+            "required": false,
+            "description": "Upper bound, same units as minFiatAmount.",
+            "schema": {
+              "type": "number"
             }
           },
           {
@@ -7663,6 +7704,193 @@
                 },
                 "required": [
                   "defaultIsoFiat"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/account/{sessionId}/fio-address-cache": {
+      "get": {
+        "operationId": "fioAddressCache",
+        "summary": "The FIO names the Edge app has seen in this account.",
+        "description": "**Core call:** `account.disklet`\n\n**Command line**\n\n```\nfio-address-cache\n```\n\nThe app adds a name when the user sends to it, sends it a FIO request, or is paid by it. It also adds both sides of every request in the user's request list, incoming ones included. The list lives in the account's synced storage, so it holds names used on any device.",
+        "tags": [
+          "Payee names"
+        ],
+        "x-cli": {
+          "command": "fio-address-cache",
+          "flags": [],
+          "extra": [],
+          "custom": false,
+          "preset": {}
+        },
+        "x-core-call": "account.disklet",
+        "x-source": "src/cli/engine/routes/names.ts",
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "description": "From a successful login. The CLI supplies this from `session.json`, `--session`, or `EDGE_CLI_SESSION`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ names }`, lowercased and sorted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "names": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Cached FIO names, such as `paul@edge`."
+                    }
+                  },
+                  "required": [
+                    "names"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "INVALID_SESSION, SESSION_EXPIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/account/{sessionId}/wallet/resolve-name": {
+      "post": {
+        "operationId": "resolveName",
+        "summary": "Resolve a FIO or ENS name to an address for one wallet.",
+        "description": "**Core call:** _none — Calls the FIO plugin's `otherMethods.getConnectedPublicAddress`, the Ethereum plugin's `otherMethods.resolveEnsName`, ethers' `lookupAddress` for the reverse record, and `wallet.parseUri` to check the address._\n\n**Command line**\n\n```\nresolve-name --wallet-id=<walletId> [--token-id=<tokenId>] --name=<name>\n```\n\nFIO names (`name@domain`) resolve through the FIO chain to the address the owner connected for this wallet's chain and token. ENS names ending in `.eth` resolve on Ethereum mainnet, and only for Ethereum wallets, followed by a reverse lookup that tells whether the address uses that name as its primary name.",
+        "tags": [
+          "Payee names"
+        ],
+        "x-cli": {
+          "command": "resolve-name",
+          "flags": [],
+          "extra": [],
+          "custom": false,
+          "preset": {}
+        },
+        "x-core-call": null,
+        "x-core-note": "Calls the FIO plugin's `otherMethods.getConnectedPublicAddress`, the Ethereum plugin's `otherMethods.resolveEnsName`, ethers' `lookupAddress` for the reverse record, and `wallet.parseUri` to check the address.",
+        "x-source": "src/cli/engine/routes/names.ts",
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "description": "From a successful login. The CLI supplies this from `session.json`, `--session`, or `EDGE_CLI_SESSION`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ name, service, address, reverseName }`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "description": "The name, lowercased."
+                    },
+                    "service": {
+                      "type": "string",
+                      "enum": [
+                        "ens",
+                        "fio"
+                      ],
+                      "description": "Which service resolved it."
+                    },
+                    "address": {
+                      "type": "string",
+                      "description": "The address to pay."
+                    },
+                    "reverseName": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "ENS only: the address's primary name, or null when it has none or the lookup failed. Always null for FIO."
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "service",
+                    "address",
+                    "reverseName"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "BAD_REQUEST, NOT_FOUND, TOKEN_NOT_FOUND, NETWORK_ERROR, WALLET_NOT_FOUND, AMBIGUOUS_WALLET_ID, INVALID_SESSION, SESSION_EXPIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "walletId": {
+                    "type": "string",
+                    "description": "The wallet to act on. A full wallet id, or any unique prefix of one. An ambiguous prefix returns `409 AMBIGUOUS_WALLET_ID` with `details.candidates`."
+                  },
+                  "tokenId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The token to pay in. Omit, or pass `null`, for the chain asset."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "A FIO name such as `paul@edge`, or `alice.eth`."
+                  }
+                },
+                "required": [
+                  "walletId",
+                  "name"
                 ]
               }
             }

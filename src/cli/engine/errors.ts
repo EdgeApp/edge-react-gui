@@ -390,6 +390,9 @@ const NETWORK_FAILURE_CODES = new Set([
   'ENOTFOUND',
   'EPIPE',
   'ETIMEDOUT',
+  // The two codes ethers has for a node it cannot reach:
+  'NETWORK_ERROR',
+  'TIMEOUT',
   'UND_ERR_CONNECT_TIMEOUT',
   'UND_ERR_HEADERS_TIMEOUT',
   'UND_ERR_SOCKET'
@@ -397,6 +400,8 @@ const NETWORK_FAILURE_CODES = new Set([
 
 const NETWORK_FAILURE_MESSAGES = [
   'fetch failed',
+  // ethers, whose code for this also covers an answer it could not use:
+  'missing response',
   'network request failed',
   'network timeout',
   'socket hang up'

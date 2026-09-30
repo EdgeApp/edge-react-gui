@@ -24,6 +24,9 @@ import { makeFakePlugin } from '../../util/fake/fakeCurrencyPlugin'
 import { ethCurrencyInfo } from '../../util/fake/fakeEthInfo'
 
 jest.useRealTimers()
+// Creating an account and logging in again hash passwords for real, which can
+// pass the default five seconds while other suites share the machine:
+jest.setTimeout(60000)
 
 const CONTEXT_OPTIONS = {
   apiKey: '',
@@ -40,6 +43,8 @@ let account: EdgeAccount
 let bitcoinId: string
 let ethereumId: string
 const engines = new Map<string, EdgeCurrencyEngineCallbacks>()
+/** This account's own, since a second login replaces it in the map. */
+let bitcoinEngine: EdgeCurrencyEngineCallbacks | undefined
 
 /** The GUI's fake plugin, keeping the callbacks so a test can report. */
 const makeReportingPlugin = (
@@ -117,6 +122,7 @@ beforeAll(async () => {
   const ethereum = await account.createCurrencyWallet('wallet:ethereum')
   bitcoinId = bitcoin.id
   ethereumId = ethereum.id
+  bitcoinEngine = engines.get(bitcoinId)
 
   const report = (walletId: string, txs: EdgeTransaction[]): void => {
     engines
@@ -340,6 +346,22 @@ describe('query-transactions', () => {
     )
   })
 
+  it.each([
+    [{ minFiatAmount: '1' }],
+    [{ maxFiatAmount: '0' }],
+    [{ sort: 'fiatAmount', startDate: '2026-01-01', endDate: '2026-01-05' }]
+  ])('refuses %j until a currency is chosen', async flags => {
+    const refusal = {
+      code: 'BAD_REQUEST',
+      message: expect.stringContaining('set-default-fiat')
+    }
+    await expect(query(flags)).rejects.toMatchObject(refusal)
+    // A summary has no sort to refuse:
+    if (!('sort' in flags)) {
+      await expect(summarize(flags)).rejects.toMatchObject(refusal)
+    }
+  })
+
   it('reports a cursor the caller got wrong', async () => {
     const { cursor = '' } = await query({ limit: '1' })
     expect(cursor).not.toBe('')
@@ -420,6 +442,113 @@ describe('summarize-transactions', () => {
     expect((await summarize()).count).toBe(4)
     expect((await summarize({ includeOrphans: 'true' })).count).toBe(5)
     await otherContext.close()
+  })
+})
+
+describe('fiat values', () => {
+  // Every asset gets a typed value, so no rate has to be looked up. A typed
+  // value keeps its sign, and a rated send is negative, as `btc2` is here:
+  const values: Array<[() => string, string, string | null, number]> = [
+    [() => bitcoinId, 'btc1', null, 4.5],
+    [() => bitcoinId, 'btc2', null, -20],
+    [() => ethereumId, 'eth1', null, 100],
+    [() => ethereumId, 'swap', null, 60],
+    [() => ethereumId, 'swap', TOKEN_ID, 60]
+  ]
+  const allDates = { startDate: '2026-01-01', endDate: '2026-01-05' }
+
+  beforeAll(async () => {
+    const ctx = makeCtx(undefined, {})
+    ctx.body = { defaultIsoFiat: 'iso:USD' }
+    await setDefaultIsoFiat.handler(ctx)
+    for (const [walletId, txid, tokenId, value] of values) {
+      const wallet = await account.waitForCurrencyWallet(walletId())
+      await wallet.saveTxMetadata({
+        txid,
+        tokenId,
+        metadata: { exchangeAmount: { 'iso:USD': value } }
+      })
+    }
+  })
+
+  it.each([
+    [{ minFiatAmount: '20' }, ['swap', 'btc2', 'eth1']],
+    [{ maxFiatAmount: '20' }, ['btc2', 'btc1']],
+    [{ minFiatAmount: '4.75', maxFiatAmount: '60.00' }, ['swap', 'btc2']],
+    [
+      { minFiatAmount: '4', direction: 'receive', pluginIds: 'bitcoin' },
+      ['btc1']
+    ]
+  ])('compares the size of the value in %j', async (flags, expected) => {
+    expect(await txids(flags)).toStrictEqual(expected)
+    expect((await summarize(flags)).count).toBe(expected.length)
+  })
+
+  it('sorts by the signed value', async () => {
+    const flags = { sort: 'fiatAmount', ...allDates }
+    const expected = ['eth1', 'swap', 'btc1', 'btc2']
+    expect(await txids(flags)).toStrictEqual(expected)
+    expect(await txids({ ...flags, sortDirection: 'asc' })).toStrictEqual(
+      [...expected].reverse()
+    )
+  })
+
+  it('needs both dates, or another narrowing, to sort', async () => {
+    const { startDate } = allDates
+    const narrowings: Array<Record<string, string>> = [{}, { startDate }]
+    for (const narrowing of narrowings) {
+      await expect(
+        query({ sort: 'fiatAmount', ...narrowing })
+      ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    }
+  })
+
+  it('leaves out a transaction with no value yet', async () => {
+    // The fake world has no rates, so a reported transaction stays unvalued:
+    bitcoinEngine?.onTransactions([
+      {
+        isNew: false,
+        transaction: makeTx(bitcoinId, 'unvalued', 5, '3000', {
+          currencyCode: 'BTC'
+        })
+      }
+    ])
+    for (let i = 0; i < 100 && (await summarize()).count < 5; ++i) {
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    const dates = { startDate: '2026-01-01', endDate: '2026-01-06' }
+    expect(await txids(dates)).toContain('unvalued')
+    expect((await summarize(dates)).count).toBe(5)
+
+    const valued = ['swap', 'btc2', 'eth1', 'btc1']
+    const bounds: Array<Record<string, string>> = [
+      { minFiatAmount: '0' },
+      { maxFiatAmount: '1000' }
+    ]
+    for (const bound of bounds) {
+      expect(await txids({ ...dates, ...bound })).toStrictEqual(valued)
+      expect((await summarize({ ...dates, ...bound })).count).toBe(4)
+    }
+    expect(await txids({ ...dates, sort: 'fiatAmount' })).toStrictEqual([
+      'eth1',
+      'swap',
+      'btc1',
+      'btc2'
+    ])
+  })
+
+  it.each(['-0.5', 'ten', '', '1e3'])('refuses the bound "%s"', bound => {
+    for (const route of [
+      queryAccountTransactions,
+      summarizeAccountTransactions
+    ]) {
+      expect(() => route.query?.({ minFiatAmount: bound })).toThrow(
+        'Expected zero or a positive decimal number'
+      )
+      expect(() => route.query?.({ maxFiatAmount: bound })).toThrow(
+        'Expected zero or a positive decimal number'
+      )
+    }
   })
 })
 

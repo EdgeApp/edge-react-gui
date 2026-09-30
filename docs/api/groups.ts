@@ -187,6 +187,12 @@ export const groupOrder: GroupInfo[] = [
     doc: "Reading transactions across every wallet at once, out of the core's account-wide transaction database. Each result is one transaction, so a swap that moved two assets appears once, with both amounts."
   },
   {
+    id: 'names',
+    title: 'Payee names',
+    section: 'account',
+    doc: 'FIO and ENS names as payees: the FIO names the app has cached from sends, receipts, and requests in both directions, and resolving a name to the address one wallet should pay.'
+  },
+  {
     id: 'objects',
     title: 'Object handles',
     section: 'objects',

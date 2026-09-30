@@ -164,6 +164,20 @@ export const asQueryPositiveInteger: Cleaner<number> = raw => {
 }
 
 /**
+ * A decimal number that cannot be negative, for a bound compared by size.
+ *
+ * Plain digits only: `Number` would also read `''` as zero, and take `0x10`,
+ * `1e3` and `Infinity`.
+ */
+export const asQueryNonNegativeNumber: Cleaner<number> = raw => {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) return raw
+  if (typeof raw !== 'string' || !/^(\d+(\.\d+)?|\.\d+)$/.test(raw)) {
+    throw new TypeError('Expected zero or a positive decimal number')
+  }
+  return Number(raw)
+}
+
+/**
  * A positive decimal string, as biggystring parses one.
  *
  * `asString` would let `"abc"`, `""` and `"-1"` through to biggystring: the

@@ -1125,6 +1125,12 @@ function main(): void {
       !/"defaultIsoFiat":\s*"/.test(settings.out),
       'expected no currency yet'
     )
+    refuses(
+      'query-transactions refuses a fiat bound with no currency chosen',
+      'BAD_REQUEST',
+      'query-transactions',
+      '--min-fiat-amount=1'
+    )
     ok('set-default-fiat', 'set-default-fiat', '--default-iso-fiat=iso:USD')
     const after = ok(
       'get-transaction-settings after',
@@ -1455,6 +1461,65 @@ function main(): void {
       `--from-wallet-id=${walletId}`,
       `--to-wallet-id=${walletId}`,
       '--native-amount=1.5'
+    )
+
+    // Fiat bounds are decimals in `defaultIsoFiat`, compared by size like the
+    // native ones; a fiat sort needs narrowing like any sort but date.
+    ok(
+      'query-transactions by fiat value',
+      'query-transactions',
+      '--sort=fiatAmount',
+      '--sort-direction=asc',
+      '--direction=send',
+      '--start-date=2026-01-01',
+      '--end-date=2026-12-31',
+      '--min-fiat-amount=0.5'
+    )
+    ok(
+      'summarize-transactions by fiat value',
+      'summarize-transactions',
+      '--min-fiat-amount=12.50'
+    )
+    refuses(
+      'query-transactions refuses an unnarrowed fiat sort',
+      'BAD_REQUEST',
+      'query-transactions',
+      '--sort=fiatAmount'
+    )
+    refuses(
+      'query-transactions refuses a non-number fiat bound',
+      'BAD_REQUEST',
+      'query-transactions',
+      '--min-fiat-amount=ten'
+    )
+    refuses(
+      'query-transactions refuses a negative fiat bound',
+      'BAD_REQUEST',
+      'query-transactions',
+      '--max-fiat-amount=-0.5'
+    )
+
+    // Payee names. A fresh account has never paid a FIO name, and the name
+    // check runs before any plugin, which the fake world does not have.
+    const cache = ok('fio-address-cache', 'fio-address-cache')
+    check(
+      'fio-address-cache starts empty',
+      /"names":\s*\[\s*\]/.test(cache.out),
+      'expected an empty list'
+    )
+    refuses(
+      'resolve-name refuses an address',
+      'BAD_REQUEST',
+      'resolve-name',
+      w,
+      '--name=bc1q0qsagl9n0lrsutam6zncd6vf07rq3mekn3phl7'
+    )
+    refuses(
+      'resolve-name refuses ENS on a bitcoin wallet',
+      'BAD_REQUEST',
+      'resolve-name',
+      w,
+      '--name=vitalik.eth'
     )
 
     ok(

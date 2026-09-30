@@ -22,6 +22,7 @@ import {
   asQueryBoolean,
   asQueryDate,
   asQueryNonNegativeInteger,
+  asQueryNonNegativeNumber,
   asQueryPositiveInteger
 } from '../schemas'
 import { getAccount } from './helpers'
@@ -105,6 +106,42 @@ function checkPluginId(account: EdgeAccount, pluginId: string): string {
   return pluginId
 }
 
+/**
+ * This device's settings, or core's error when the database is not open.
+ *
+ * Core answers no currency for a closed database as well, and has no property
+ * that says which. Its cheapest call that rejects without the database is a
+ * lookup by key.
+ */
+async function readLocalSettings(
+  account: EdgeAccount
+): Promise<EdgeAccount['transactions']['localSettings']> {
+  const settings = account.transactions.localSettings
+  if (settings.defaultIsoFiat == null) await account.transactions.getTx('', '')
+  return settings
+}
+
+/**
+ * Refuses a fiat bound or sort while no currency is chosen. Core stores no
+ * fiat value until then, so it would answer with an empty page.
+ */
+async function checkFiatQuery(
+  account: EdgeAccount,
+  valid: ValidQuery
+): Promise<void> {
+  const { minFiatAmount, maxFiatAmount, sort } = valid
+  if (minFiatAmount == null && maxFiatAmount == null && sort !== 'fiatAmount') {
+    return
+  }
+  const { defaultIsoFiat } = await readLocalSettings(account)
+  if (defaultIsoFiat != null) return
+  throw engineError(
+    'BAD_REQUEST',
+    'No default fiat currency is set, so no transaction has a fiat value. Set one with `set-default-fiat --default-iso-fiat=iso:USD`.',
+    400
+  )
+}
+
 function buildQuery(
   account: EdgeAccount,
   valid: ValidQuery
@@ -126,6 +163,8 @@ function buildQuery(
     maxNativeAmount: valid.maxAmount,
     minNetworkFee: valid.minFee,
     maxNetworkFee: valid.maxFee,
+    minFiatAmount: valid.minFiatAmount,
+    maxFiatAmount: valid.maxFiatAmount,
     minBlockHeight: valid.minBlockHeight,
     maxBlockHeight: valid.maxBlockHeight,
     searchString: valid.searchString,
@@ -200,6 +239,15 @@ const FILTER_QUERY = {
   maxFee: asOptional(
     doc(asIntegerString, 'Upper bound, same units as minFee.')
   ),
+  minFiatAmount: asOptional(
+    doc(
+      asQueryNonNegativeNumber,
+      "What the asset was worth, as a decimal in the account's `defaultIsoFiat`: 12.50. Compares the size of the value, so it matches sends and receives alike; add `direction` for one of them. A transaction whose value is not known yet never matches. Refused until `set-default-fiat` has chosen a currency."
+    )
+  ),
+  maxFiatAmount: asOptional(
+    doc(asQueryNonNegativeNumber, 'Upper bound, same units as minFiatAmount.')
+  ),
   minBlockHeight: asOptional(
     doc(
       asQueryNonNegativeInteger,
@@ -230,8 +278,14 @@ const FILTER_QUERY = {
 const PAGE_QUERY = {
   sort: asOptional(
     doc(
-      asValue('date', 'nativeAmount', 'networkFee', 'blockHeight'),
-      'Defaults to date. Anything but date needs the query narrowed by a wallet, a token, a search, or both a start and an end date, since no index orders the whole account by it.'
+      asValue(
+        'date',
+        'nativeAmount',
+        'networkFee',
+        'fiatAmount',
+        'blockHeight'
+      ),
+      'Defaults to date. Anything but date needs the query narrowed by a wallet, a token, a search, or both a start and an end date, since no index orders the whole account by it. `fiatAmount` leaves out transactions whose value is not known yet, and sorts by the signed value: negative for a send, unless the user typed the value, which is stored positive; it is refused until `set-default-fiat` has chosen a currency.'
     )
   ),
   sortDirection: asOptional(
@@ -296,6 +350,7 @@ export const queryAccountTransactions = route({
 
   async handler(ctx) {
     const account = getAccount(ctx)
+    await checkFiatQuery(account, ctx.query.valid)
     const query = buildQuery(account, ctx.query.valid)
 
     const { after } = ctx.query.valid
@@ -337,6 +392,7 @@ export const summarizeAccountTransactions = route({
 
   async handler(ctx) {
     const account = getAccount(ctx)
+    await checkFiatQuery(account, ctx.query.valid)
 
     // One call, not two: a summary and a page answer the same predicate, and
     // `details` is what lets the core compile it once.
@@ -366,13 +422,7 @@ export const getTransactionSettings = route({
   returns: doc(asCoreValue, 'This device transaction settings.'),
 
   async handler(ctx) {
-    const { transactions } = getAccount(ctx)
-    const settings = transactions.localSettings
-    // Core answers undefined for a database that is not open as well, and has
-    // no property that says which. Its cheapest call that rejects without the
-    // database is a lookup by key.
-    if (settings.defaultIsoFiat == null) await transactions.getTx('', '')
-    return settings
+    return await readLocalSettings(getAccount(ctx))
   }
 })
 

@@ -329,6 +329,26 @@ describe('isNetworkFailure', () => {
     ).toBe(true)
   })
 
+  it('recognises a node ethers cannot reach', () => {
+    for (const [message, code] of [
+      ['could not detect network', 'NETWORK_ERROR'],
+      ['timeout', 'TIMEOUT'],
+      ['missing response (requestBody=null)', 'SERVER_ERROR']
+    ]) {
+      const error = Object.assign(new Error(message), { code })
+      expect(toErrorBody(error)).toMatchObject({
+        status: 503,
+        body: { error: { code: 'NETWORK_ERROR' } }
+      })
+    }
+    // An answer, though a bad one:
+    expect(
+      isNetworkFailure(
+        Object.assign(new Error('bad response'), { code: 'SERVER_ERROR' })
+      )
+    ).toBe(false)
+  })
+
   it('follows `cause`, which is where undici puts the code', () => {
     // `fetch` rejects with a `TypeError: fetch failed` and the real reason
     // underneath it, so an answer that only reads the top message is right

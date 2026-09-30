@@ -8,6 +8,7 @@ import {
   asQueryDate,
   asQueryInteger,
   asQueryNonNegativeInteger,
+  asQueryNonNegativeNumber,
   asRequestTokenId
 } from '../../cli/engine/schemas'
 
@@ -49,6 +50,24 @@ describe('asQueryInteger', () => {
   it('refuses what is not a whole number', () => {
     for (const raw of ['abc', '', '1.5', 1.5, null, true]) {
       expect(() => asQueryInteger(raw)).toThrow('Expected a whole number')
+    }
+  })
+})
+
+describe('asQueryNonNegativeNumber', () => {
+  it('reads a decimal in either form', () => {
+    expect(asQueryNonNegativeNumber('12.50')).toBe(12.5)
+    expect(asQueryNonNegativeNumber('.5')).toBe(0.5)
+    expect(asQueryNonNegativeNumber('0')).toBe(0)
+    expect(asQueryNonNegativeNumber(7.25)).toBe(7.25)
+  })
+
+  it('refuses a negative, and text that only looks like a number', () => {
+    const refused = ['-3', -3, 'ten', '', ' ', '5.', '0x10', '1e3', '1.2.3']
+    for (const raw of [...refused, 'Infinity', Infinity, NaN, null, true]) {
+      expect(() => asQueryNonNegativeNumber(raw)).toThrow(
+        'Expected zero or a positive decimal number'
+      )
     }
   })
 })

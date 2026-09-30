@@ -53,7 +53,10 @@ const SHARED_MODULES = [
   // The swap request options and the referral files `fetch-swap-quotes`
   // builds them from, shared with the app's swap scenes.
   'src/util/swapRequestOptions.ts',
-  'src/util/accountReferralFiles.ts'
+  'src/util/accountReferralFiles.ts',
+  // What `resolve-name` and `fio-address-cache` share with the app.
+  'src/util/fioCodes.ts',
+  'src/util/fioNames.ts'
 ]
 
 /**

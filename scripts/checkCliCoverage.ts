@@ -73,6 +73,10 @@ const REFUSAL_ONLY: Record<string, string> = {
   'approve-swap-quote': 'needs a live quote handle',
   'close-swap-quote': 'needs a live quote handle',
 
+  // Names resolve through the FIO and Ethereum plugins, which the fake world
+  // does not have.
+  'resolve-name': 'src/__tests__/cli/names.test.ts',
+
   // Rates come from the exchange-rate servers.
   'rates-query': 'src/__tests__/cli/ratesRoutes.test.ts',
   'rates-usd-to-native': 'src/__tests__/cli/ratesRoutes.test.ts',
