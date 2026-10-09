@@ -122,7 +122,7 @@ function splitOnce(text: string, sep: string): [string, string | undefined] {
  * The cleaned value is *returned*, and the scope below is built from it.
  *
  * `queryToObject` is the same function every routed request goes through,
- * including its one rule about `?x=` meaning absent.
+ * including its rules about `?x=` meaning absent and about repeated keys.
  *
  * Exported for its test: serving the stream needs a whole `EngineState`, so
  * the scoping rule is pinned here instead.

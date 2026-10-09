@@ -1103,7 +1103,7 @@ function main(): void {
 
     // Account-wide, so these take no wallet. A fresh fake account has no
     // transactions, which still exercises the query and the database behind
-    // it — an empty result is a result.
+    // it. An empty result is a result.
     const summary = ok('summarize-transactions', 'summarize-transactions')
     check(
       'summarize-transactions counts',
@@ -1116,6 +1116,24 @@ function main(): void {
       'summarize-transactions has no total',
       !/nativeAmount|total/i.test(summary.out),
       'expected no amount total'
+    )
+
+    // Fiat settings, and the amounts they govern.
+    const settings = ok('get-transaction-settings', 'get-transaction-settings')
+    check(
+      'fiat is unset until chosen',
+      !/"defaultIsoFiat":\s*"/.test(settings.out),
+      'expected no currency yet'
+    )
+    ok('set-default-fiat', 'set-default-fiat', '--default-iso-fiat=iso:USD')
+    const after = ok(
+      'get-transaction-settings after',
+      'get-transaction-settings'
+    )
+    check(
+      'fiat is remembered',
+      /"defaultIsoFiat":\s*"iso:USD"/.test(after.out),
+      'expected iso:USD'
     )
 
     ok('query-transactions', 'query-transactions', '--limit=5')
@@ -1132,7 +1150,7 @@ function main(): void {
       'query-transactions by native amount',
       'query-transactions',
       '--min-amount=150000000',
-      '--wallet-id=' + w
+      w
     )
     ok(
       'query-transactions by search',

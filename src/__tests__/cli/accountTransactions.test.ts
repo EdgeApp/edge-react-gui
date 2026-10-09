@@ -5,14 +5,18 @@ import {
   type EdgeContext,
   type EdgeCurrencyEngineCallbacks,
   type EdgeCurrencyPlugin,
+  type EdgeFakeWorld,
   type EdgeTransaction,
   type EdgeTx,
   lockEdgeCorePlugins,
   makeFakeEdgeWorld
 } from 'edge-core-js'
 
+import { queryToObject } from '../../cli/engine/route'
 import {
+  getTransactionSettings,
   queryAccountTransactions,
+  setDefaultIsoFiat,
   summarizeAccountTransactions
 } from '../../cli/engine/routes/accountTransactions'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
@@ -21,8 +25,16 @@ import { ethCurrencyInfo } from '../../util/fake/fakeEthInfo'
 
 jest.useRealTimers()
 
+const CONTEXT_OPTIONS = {
+  apiKey: '',
+  appId: '',
+  plugins: { bitcoin: true, ethereum: true }
+}
+const LOGIN = { username: 'cli test', password: 'correct horse battery' }
+
 const TOKEN_ID = 'a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'
 
+let world: EdgeFakeWorld
 let context: EdgeContext
 let account: EdgeAccount
 let bitcoinId: string
@@ -98,13 +110,9 @@ beforeAll(async () => {
     ethereum: makeReportingPlugin(ethCurrencyInfo)
   })
   lockEdgeCorePlugins()
-  const world = await makeFakeEdgeWorld([], {})
-  context = await world.makeEdgeContext({
-    apiKey: '',
-    appId: '',
-    plugins: { bitcoin: true, ethereum: true }
-  })
-  account = await context.createAccount({ username: 'cli test', pin: '1234' })
+  world = await makeFakeEdgeWorld([], {})
+  context = await world.makeEdgeContext(CONTEXT_OPTIONS)
+  account = await context.createAccount({ ...LOGIN, pin: '1234' })
   const bitcoin = await account.createCurrencyWallet('wallet:bitcoin')
   const ethereum = await account.createCurrencyWallet('wallet:ethereum')
   bitcoinId = bitcoin.id
@@ -116,14 +124,18 @@ beforeAll(async () => {
       ?.onTransactions(txs.map(transaction => ({ isNew: false, transaction })))
   }
   report(bitcoinId, [
-    makeTx(bitcoinId, 'btc1', 1, '5000', { currencyCode: 'BTC' }),
+    makeTx(bitcoinId, 'btc1', 1, '5000', {
+      blockHeight: 102,
+      currencyCode: 'BTC'
+    }),
     makeTx(bitcoinId, 'btc2', 3, '-2000', {
       currencyCode: 'BTC',
       networkFee: '100'
     })
   ])
   report(ethereumId, [
-    makeTx(ethereumId, 'eth1', 2, '700'),
+    // Mined before btc1, so block height does not sort as the date does:
+    makeTx(ethereumId, 'eth1', 2, '700', { blockHeight: 101 }),
     // One transaction that moved two assets, reported once for each:
     makeTx(ethereumId, 'swap', 4, '-900', { networkFee: '50' }),
     makeTx(ethereumId, 'swap', 4, '123456789012345678901234567890', {
@@ -171,13 +183,20 @@ describe('query-transactions', () => {
     [{ pluginIds: () => 'bitcoin,ethereum', limit: () => '1' }, ['swap']],
     [{ tokenIds: () => TOKEN_ID }, ['swap']],
     [{ txids: () => 'btc1,eth1' }, ['eth1', 'btc1']],
+    [{ txids: () => ' btc1, eth1 ,,' }, ['eth1', 'btc1']],
     [{ direction: () => 'receive', pluginIds: () => 'bitcoin' }, ['btc1']],
     [{ startDate: () => '2026-01-03T00:00:00Z' }, ['swap', 'btc2']],
     [{ endDate: () => '2026-01-01T12:00:00Z' }, ['btc1']],
     [{ minAmount: () => '123456789012345678901234567889' }, ['swap']],
     [{ maxAmount: () => '700' }, ['eth1']],
     [{ minFee: () => '100' }, ['btc2']],
+    [{ minFee: () => '1', maxFee: () => '50' }, ['swap']],
     [{ minBlockHeight: () => '103' }, ['swap', 'btc2']],
+    [{ maxBlockHeight: () => '102' }, ['eth1', 'btc1']],
+    [{ offset: () => '2' }, ['eth1', 'btc1']],
+    // A chain's own asset, which the swap also moved and no token row is:
+    [{ tokenIds: () => 'null', walletIds: () => ethereumId }, ['swap', 'eth1']],
+    [{ walletIds: () => bitcoinId.slice(0, 12) }, ['btc2', 'btc1']],
     [{ searchString: () => 'grocer' }, ['btc1']],
     [{ hasMetadata: () => 'true' }, ['btc1']],
     [{ hasMetadata: () => 'false' }, ['swap', 'btc2', 'eth1']],
@@ -209,10 +228,148 @@ describe('query-transactions', () => {
     ])
   })
 
+  it('reads a repeated key as a list', async () => {
+    const readUrl = async (search: string): Promise<string[]> => {
+      const page = (await queryAccountTransactions.handler({
+        ...makeCtx(undefined, {}),
+        query: {
+          valid: queryAccountTransactions.query?.(
+            queryToObject(new URLSearchParams(search))
+          )
+        }
+      })) as { transactions: EdgeTx[] }
+      return page.transactions.map(tx => tx.txid)
+    }
+    expect(await readUrl('txids=btc1&txids=eth1')).toStrictEqual([
+      'eth1',
+      'btc1'
+    ])
+    expect(await readUrl('txids=btc1&txids=eth1,swap')).toStrictEqual([
+      'swap',
+      'eth1',
+      'btc1'
+    ])
+    // A field with one value has no reading for two:
+    await expect(readUrl('searchString=a&searchString=b')).rejects.toThrow(
+      'Expected a string'
+    )
+  })
+
   it('refuses a boolean that is not one', () => {
     expect(() =>
       queryAccountTransactions.query?.({ hasMetadata: 'yes' })
     ).toThrow('Expected "true" or "false"')
+  })
+
+  it.each(['1.5', '0x10', '', '1e3', '-1000'])(
+    'refuses the amount "%s"',
+    amount => {
+      expect(() =>
+        queryAccountTransactions.query?.({ maxAmount: amount })
+      ).toThrow('is not an integer string')
+    }
+  )
+
+  it.each([
+    [{ limit: '0' }, 'Expected a whole positive number'],
+    [{ limit: '-5' }, 'Expected a whole positive number'],
+    [{ offset: '-1' }, 'Expected zero or a whole positive number'],
+    [{ minBlockHeight: '-1' }, 'Expected zero or a whole positive number'],
+    [{ maxBlockHeight: '-1' }, 'Expected zero or a whole positive number'],
+    [{ walletIds: '' }, 'Expected at least one value']
+  ])('refuses %j', (flags, message) => {
+    expect(() => queryAccountTransactions.query?.(flags)).toThrow(message)
+  })
+
+  it('reports a wallet it cannot find', async () => {
+    const missing = { walletIds: `${bitcoinId},nosuchwallet` }
+    await expect(query(missing)).rejects.toMatchObject({
+      code: 'WALLET_NOT_FOUND'
+    })
+    await expect(summarize(missing)).rejects.toMatchObject({
+      code: 'WALLET_NOT_FOUND'
+    })
+  })
+
+  it('refuses a plugin the account does not have', async () => {
+    for (const pluginIds of ['etherum', 'bitcoin,etherum', 'constructor']) {
+      const unknown = {
+        code: 'BAD_REQUEST',
+        message: expect.stringContaining('Unknown plugin')
+      }
+      await expect(query({ pluginIds })).rejects.toMatchObject(unknown)
+      await expect(summarize({ pluginIds })).rejects.toMatchObject(unknown)
+    }
+  })
+
+  it.each([
+    [{ sort: 'nativeAmount' }],
+    [{ sort: 'nativeAmount', pluginIds: 'bitcoin' }],
+    [{ sort: 'networkFee', startDate: '2026-01-01' }],
+    [{ sort: 'blockHeight', direction: 'send' }]
+  ])('refuses the sort no index answers in %j', async flags => {
+    await expect(query(flags)).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+      message: expect.stringContaining('Narrow the query with a wallet')
+    })
+  })
+
+  it.each(['nativeAmount', 'networkFee', 'blockHeight'])(
+    'sorts by %s with each narrowing the help names',
+    async sort => {
+      const narrowings: Array<Record<string, string>> = [
+        { walletIds: ethereumId },
+        { tokenIds: TOKEN_ID },
+        { searchString: 'swap' },
+        { startDate: '2026-01-04', endDate: '2026-01-05' }
+      ]
+      for (const narrowing of narrowings) {
+        expect(await txids({ sort, ...narrowing })).toContain('swap')
+      }
+    }
+  )
+
+  it.each([
+    ['networkFee', '2026-01-02', ['btc2', 'swap', 'eth1']],
+    ['blockHeight', '2026-01-01', ['swap', 'btc2', 'btc1', 'eth1']]
+  ])('orders by %s, not by date', async (sort, startDate, expected) => {
+    const flags = { sort, startDate, endDate: '2026-01-05' }
+    expect(await txids(flags)).toStrictEqual(expected)
+    expect(await txids({ ...flags, sortDirection: 'asc' })).toStrictEqual(
+      [...expected].reverse()
+    )
+  })
+
+  it('reports a cursor the caller got wrong', async () => {
+    const { cursor = '' } = await query({ limit: '1' })
+    expect(cursor).not.toBe('')
+    await expect(query({ after: 'garbage' })).rejects.toMatchObject({
+      code: 'BAD_REQUEST'
+    })
+    await expect(
+      query({ after: cursor, sortDirection: 'asc' })
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+  })
+
+  it('leaves a fault that is not about the query alone', async () => {
+    const fault = new Error('disk I/O error')
+    const ctx = makeCtx(queryAccountTransactions.query, {})
+    ctx.state.sessions.get = () => ({
+      account: {
+        transactions: {
+          queryTxs: async () => {
+            throw fault
+          }
+        }
+      }
+    })
+    await expect(queryAccountTransactions.handler(ctx)).rejects.toBe(fault)
+  })
+
+  it('sorts by an amount once a wallet narrows it', async () => {
+    expect(
+      await txids({ sort: 'nativeAmount', walletIds: bitcoinId })
+    ).toStrictEqual(['btc1', 'btc2'])
   })
 })
 
@@ -232,5 +389,86 @@ describe('summarize-transactions', () => {
       includeOrphans: 'false'
     })
     expect(summary.count).toBe(2)
+  })
+
+  it('counts a transaction known only by its notes when asked', async () => {
+    // Another device saw the transaction and noted it. The note syncs, while
+    // this device's engine has yet to report the transaction itself.
+    const otherContext = await world.makeEdgeContext(CONTEXT_OPTIONS)
+    const other = await otherContext.loginWithPassword(
+      LOGIN.username,
+      LOGIN.password
+    )
+    const otherWallet = await other.waitForCurrencyWallet(bitcoinId)
+    engines.get(bitcoinId)?.onTransactions([
+      {
+        isNew: false,
+        transaction: makeTx(bitcoinId, 'elsewhere', 6, '40', {
+          currencyCode: 'BTC'
+        })
+      }
+    ])
+    await otherWallet.saveTxMetadata({
+      txid: 'elsewhere',
+      tokenId: null,
+      metadata: { name: 'Seen on another device' }
+    })
+    await otherWallet.sync()
+    const wallet = await account.waitForCurrencyWallet(bitcoinId)
+    await wallet.sync()
+
+    expect((await summarize()).count).toBe(4)
+    expect((await summarize({ includeOrphans: 'true' })).count).toBe(5)
+    await otherContext.close()
+  })
+})
+
+describe('transaction settings', () => {
+  it.each(['EURO', '', 'iso:', 'UDS', 'iso:UDS'])(
+    'refuses the code "%s"',
+    async code => {
+      const ctx = makeCtx(undefined, {})
+      const before = await getTransactionSettings.handler(ctx)
+      ctx.body = { defaultIsoFiat: code }
+      await expect(setDefaultIsoFiat.handler(ctx)).rejects.toMatchObject({
+        code: 'BAD_REQUEST'
+      })
+      expect(await getTransactionSettings.handler(ctx)).toStrictEqual(before)
+    }
+  )
+
+  it('rejects when the database is not open', async () => {
+    // What core answers in that state: no currency, and a lookup that throws.
+    const closed = new Error('Account database is not open')
+    const ctx = makeCtx(undefined, {})
+    ctx.state.sessions.get = () => ({
+      account: {
+        transactions: {
+          localSettings: { defaultIsoFiat: undefined },
+          getTx: async () => {
+            throw closed
+          }
+        }
+      }
+    })
+    await expect(getTransactionSettings.handler(ctx)).rejects.toBe(closed)
+  })
+
+  it('adds the prefix core needs', async () => {
+    const ctx = makeCtx(undefined, {})
+    ctx.body = { defaultIsoFiat: 'gbp' }
+    await setDefaultIsoFiat.handler(ctx)
+    expect(await getTransactionSettings.handler(ctx)).toMatchObject({
+      defaultIsoFiat: 'iso:GBP'
+    })
+  })
+
+  it('changes the fiat currency, and reads it back', async () => {
+    const ctx = makeCtx(undefined, {})
+    ctx.body = { defaultIsoFiat: 'iso:EUR' }
+    expect(await setDefaultIsoFiat.handler(ctx)).toStrictEqual({ ok: true })
+    expect(await getTransactionSettings.handler(ctx)).toMatchObject({
+      defaultIsoFiat: 'iso:EUR'
+    })
   })
 })

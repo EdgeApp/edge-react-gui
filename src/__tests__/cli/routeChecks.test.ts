@@ -38,11 +38,13 @@ describe('queryToObject', () => {
     })
   })
 
-  it('takes the last of a repeated parameter', () => {
-    // `URLSearchParams.entries()` yields both, and the later assignment wins.
-    // No route declares a repeated query field, so this pins the behaviour
-    // rather than endorsing it.
-    expect(queryToObject(new URLSearchParams('a=1&a=2'))).toStrictEqual({
+  it('keeps every value of a repeated parameter', () => {
+    expect(queryToObject(new URLSearchParams('a=1&b=3&a=2'))).toStrictEqual({
+      a: ['1', '2'],
+      b: '3'
+    })
+    // An empty one is absent here too, so one value is left:
+    expect(queryToObject(new URLSearchParams('a=&a=2'))).toStrictEqual({
       a: '2'
     })
   })

@@ -7000,6 +7000,9 @@
                         "description": "EdgeTxActionSwap"
                       },
                       {
+                        "description": "EdgeTxActionSwapSend"
+                      },
+                      {
                         "description": "EdgeTxActionStake"
                       },
                       {
@@ -7033,7 +7036,7 @@
       "get": {
         "operationId": "queryAccountTransactions",
         "summary": "Query transactions across every wallet in the account at once.",
-        "description": "**Core call:** `account.transactions.queryTxs`\n\n**Command line**\n\n```\nquery-transactions [--sort=<sort>] [--sort-direction=<sortDirection>] [--limit=<limit>] [--offset=<offset>] [--after=<after>] [--wallet-id=<walletIds> …] [--plugin-id=<pluginIds> …] [--token-id=<tokenIds> …] [--txid=<txids> …] [--direction=receive|send] [--start-date=<startDate>] [--end-date=<endDate>] [--min-amount=<minAmount>] [--max-amount=<maxAmount>] [--min-fee=<minFee>] [--max-fee=<maxFee>] [--min-block-height=<minBlockHeight>] [--max-block-height=<maxBlockHeight>] [--search-string=<searchString>] [--has-metadata[=false]] [--include-orphans[=false]]\n```\n\nUnlike `get-transactions`, this reads the account-wide transaction database rather than one wallet's history, so a single call spans every plugin. It requires the engine to be running with the transaction database enabled.",
+        "description": "**Core call:** `account.transactions.queryTxs`\n\n**Command line**\n\n```\nquery-transactions [--sort=blockHeight|date|nativeAmount|networkFee] [--sort-direction=asc|desc] [--limit=<limit>] [--offset=<offset>] [--after=<after>] [--wallet-id=<walletIds> …] [--plugin-id=<pluginIds> …] [--token-id=<tokenIds> …] [--txid=<txids> …] [--direction=receive|send] [--start-date=<startDate>] [--end-date=<endDate>] [--min-amount=<minAmount>] [--max-amount=<maxAmount>] [--min-fee=<minFee>] [--max-fee=<maxFee>] [--min-block-height=<minBlockHeight>] [--max-block-height=<maxBlockHeight>] [--search-string=<searchString>] [--has-metadata[=false]] [--include-orphans[=false]]\n```\n\nUnlike `get-transactions`, this reads the account-wide transaction database rather than one wallet's history, so a single call spans every plugin.",
         "tags": [
           "Account transactions"
         ],
@@ -7081,9 +7084,15 @@
             "name": "sort",
             "in": "query",
             "required": false,
-            "description": "Defaults to date. Anything but date needs the query narrowed by a wallet, asset or date range, since no index orders the whole account by amount.",
+            "description": "Defaults to date. Anything but date needs the query narrowed by a wallet, a token, a search, or both a start and an end date, since no index orders the whole account by it.",
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "blockHeight",
+                "date",
+                "nativeAmount",
+                "networkFee"
+              ]
             }
           },
           {
@@ -7092,14 +7101,18 @@
             "required": false,
             "description": "Defaults to desc, newest first.",
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
             }
           },
           {
             "name": "limit",
             "in": "query",
             "required": false,
-            "description": "Defaults to 50, capped at 500.",
+            "description": "How many to return, from 1. Defaults to 50, capped at 500.",
             "schema": {
               "type": "number"
             }
@@ -7126,7 +7139,7 @@
             "name": "walletIds",
             "in": "query",
             "required": false,
-            "description": "Repeatable. Defaults to every wallet.",
+            "description": "A full wallet id, or any unique prefix of one. Repeatable. Defaults to every wallet.",
             "schema": {
               "type": "array",
               "items": {
@@ -7207,7 +7220,7 @@
             "name": "minAmount",
             "in": "query",
             "required": false,
-            "description": "The chain's smallest unit, as an integer string: 150000000, not 1.5.",
+            "description": "The chain's smallest unit, as an integer string: 150000000, not 1.5. Compares the size of the amount, so it matches sends and receives alike; add `direction` for one of them.",
             "schema": {
               "type": "string"
             }
@@ -7261,7 +7274,7 @@
             "name": "searchString",
             "in": "query",
             "required": false,
-            "description": "Free text over the name, notes and category the user wrote. Matches anywhere inside a word.",
+            "description": "Free text over the name, notes and category the user wrote, plus txids, addresses, memos, swap and fiat provider details, and amounts. Matches anywhere inside a word. One or two characters search only the name, notes, category and amounts.",
             "schema": {
               "type": "string"
             }
@@ -7295,7 +7308,7 @@
             }
           },
           "default": {
-            "description": "BAD_REQUEST, INVALID_SESSION, SESSION_EXPIRED",
+            "description": "BAD_REQUEST, WALLET_NOT_FOUND, AMBIGUOUS_WALLET_ID, INVALID_SESSION, SESSION_EXPIRED",
             "content": {
               "application/json": {
                 "schema": {
@@ -7359,7 +7372,7 @@
             "name": "walletIds",
             "in": "query",
             "required": false,
-            "description": "Repeatable. Defaults to every wallet.",
+            "description": "A full wallet id, or any unique prefix of one. Repeatable. Defaults to every wallet.",
             "schema": {
               "type": "array",
               "items": {
@@ -7440,7 +7453,7 @@
             "name": "minAmount",
             "in": "query",
             "required": false,
-            "description": "The chain's smallest unit, as an integer string: 150000000, not 1.5.",
+            "description": "The chain's smallest unit, as an integer string: 150000000, not 1.5. Compares the size of the amount, so it matches sends and receives alike; add `direction` for one of them.",
             "schema": {
               "type": "string"
             }
@@ -7494,7 +7507,7 @@
             "name": "searchString",
             "in": "query",
             "required": false,
-            "description": "Free text over the name, notes and category the user wrote. Matches anywhere inside a word.",
+            "description": "Free text over the name, notes and category the user wrote, plus txids, addresses, memos, swap and fiat provider details, and amounts. Matches anywhere inside a word. One or two characters search only the name, notes, category and amounts.",
             "schema": {
               "type": "string"
             }
@@ -7528,12 +7541,129 @@
             }
           },
           "default": {
+            "description": "BAD_REQUEST, WALLET_NOT_FOUND, AMBIGUOUS_WALLET_ID, INVALID_SESSION, SESSION_EXPIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/account/{sessionId}/transactions/settings": {
+      "get": {
+        "operationId": "getTransactionSettings",
+        "summary": "Read this device's transaction settings.",
+        "description": "**Core call:** `account.transactions.localSettings`\n\n**Command line**\n\n```\nget-transaction-settings\n```\n\n`defaultIsoFiat` is undefined until something sets it, which is a real state rather than a missing default: an account with no currency chosen has no correct amount to show. An account whose transaction database is not open is an error, not an undefined currency.",
+        "tags": [
+          "Account transactions"
+        ],
+        "x-cli": {
+          "command": "get-transaction-settings",
+          "flags": [],
+          "extra": [],
+          "custom": false,
+          "preset": {}
+        },
+        "x-core-call": "account.transactions.localSettings",
+        "x-source": "src/cli/engine/routes/accountTransactions.ts",
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "description": "From a successful login. The CLI supplies this from `session.json`, `--session`, or `EDGE_CLI_SESSION`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "This device transaction settings.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "INVALID_SESSION, SESSION_EXPIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "setDefaultIsoFiat",
+        "summary": "Change the currency every stored fiat amount is in.",
+        "description": "**Core call:** `account.transactions.changeLocalSettings`\n\n**Command line**\n\n```\nset-default-fiat --default-iso-fiat=<defaultIsoFiat>\n```\n\nA real change empties every stored fiat amount at once, instantly and locally, and the backfill refills them in the background. Queries carry on returning blanks in the meantime, which mean \"not yet known\" and never zero.",
+        "tags": [
+          "Account transactions"
+        ],
+        "x-cli": {
+          "command": "set-default-fiat",
+          "flags": [],
+          "extra": [],
+          "custom": false,
+          "preset": {}
+        },
+        "x-core-call": "account.transactions.changeLocalSettings",
+        "x-source": "src/cli/engine/routes/accountTransactions.ts",
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "description": "From a successful login. The CLI supplies this from `session.json`, `--session`, or `EDGE_CLI_SESSION`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ ok: true }`",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
             "description": "BAD_REQUEST, INVALID_SESSION, SESSION_EXPIRED",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "defaultIsoFiat": {
+                    "type": "string",
+                    "description": "An ISO 4217 code, with or without the `iso:` prefix: `iso:EUR` and `EUR` both work. A code the app has no currency for is a `400`."
+                  }
+                },
+                "required": [
+                  "defaultIsoFiat"
+                ]
               }
             }
           }

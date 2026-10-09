@@ -458,8 +458,22 @@ function recordLiteral(
 ): Record<string, string> {
   const out: Record<string, string> = {}
   const node = resolveObjectLiteral(checker, propNode(arg, key))
-  if (node == null) return out
+  if (node != null) readRecord(checker, node, out)
+  return out
+}
+
+/** Adds an object literal's entries to `out`, following any spread in it. */
+function readRecord(
+  checker: ts.TypeChecker,
+  node: ts.ObjectLiteralExpression,
+  out: Record<string, string>
+): void {
   for (const prop of node.properties) {
+    if (ts.isSpreadAssignment(prop)) {
+      const spread = resolveObjectLiteral(checker, prop.expression)
+      if (spread != null) readRecord(checker, spread, out)
+      continue
+    }
     if (!ts.isPropertyAssignment(prop)) continue
     const name = prop.name.getText().replace(/'/g, '')
     const init = prop.initializer
@@ -473,7 +487,6 @@ function recordLiteral(
         .replace(/^'|'$/g, '')
     }
   }
-  return out
 }
 
 /** Parse the `cli` field: a bare command name, an object spec, or null. */

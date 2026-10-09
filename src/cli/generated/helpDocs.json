@@ -1900,6 +1900,19 @@
         "SESSION_EXPIRED"
       ]
     },
+    "get-transaction-settings": {
+      "summary": "Read this device's transaction settings.",
+      "method": "GET",
+      "path": "/account/{sessionId}/transactions/settings",
+      "usage": "get-transaction-settings",
+      "description": "`defaultIsoFiat` is undefined until something sets it, which is a real state rather than a missing default: an account with no currency chosen has no correct amount to show. An account whose transaction database is not open is an error, not an undefined currency.",
+      "core": "account.transactions.localSettings",
+      "returnsDoc": "This device transaction settings.",
+      "errors": [
+        "INVALID_SESSION",
+        "SESSION_EXPIRED"
+      ]
+    },
     "get-transactions": {
       "summary": "List or export a wallet's transactions.",
       "method": "GET",
@@ -2584,23 +2597,23 @@
       "summary": "Query transactions across every wallet in the account at once.",
       "method": "GET",
       "path": "/account/{sessionId}/transactions",
-      "usage": "query-transactions [--sort=<sort>] [--sort-direction=<sortDirection>] [--limit=<limit>] [--offset=<offset>] [--after=<after>] [--wallet-id=<walletIds> …] [--plugin-id=<pluginIds> …] [--token-id=<tokenIds> …] [--txid=<txids> …] [--direction=receive|send] [--start-date=<startDate>] [--end-date=<endDate>] [--min-amount=<minAmount>] [--max-amount=<maxAmount>] [--min-fee=<minFee>] [--max-fee=<maxFee>] [--min-block-height=<minBlockHeight>] [--max-block-height=<maxBlockHeight>] [--search-string=<searchString>] [--has-metadata[=false]] [--include-orphans[=false]]",
-      "description": "Unlike `get-transactions`, this reads the account-wide transaction database rather than one wallet's history, so a single call spans every plugin. It requires the engine to be running with the transaction database enabled.",
+      "usage": "query-transactions [--sort=blockHeight|date|nativeAmount|networkFee] [--sort-direction=asc|desc] [--limit=<limit>] [--offset=<offset>] [--after=<after>] [--wallet-id=<walletIds> …] [--plugin-id=<pluginIds> …] [--token-id=<tokenIds> …] [--txid=<txids> …] [--direction=receive|send] [--start-date=<startDate>] [--end-date=<endDate>] [--min-amount=<minAmount>] [--max-amount=<maxAmount>] [--min-fee=<minFee>] [--max-fee=<maxFee>] [--min-block-height=<minBlockHeight>] [--max-block-height=<maxBlockHeight>] [--search-string=<searchString>] [--has-metadata[=false]] [--include-orphans[=false]]",
+      "description": "Unlike `get-transactions`, this reads the account-wide transaction database rather than one wallet's history, so a single call spans every plugin.",
       "core": "account.transactions.queryTxs",
       "params": {
         "sort": {
-          "pass": "[--sort=<sort>]",
-          "doc": "Defaults to date. Anything but date needs the query narrowed by a wallet, asset or date range, since no index orders the whole account by amount.",
+          "pass": "[--sort=blockHeight|date|nativeAmount|networkFee]",
+          "doc": "Defaults to date. Anything but date needs the query narrowed by a wallet, a token, a search, or both a start and an end date, since no index orders the whole account by it.",
           "optional": true
         },
         "sortDirection": {
-          "pass": "[--sort-direction=<sortDirection>]",
+          "pass": "[--sort-direction=asc|desc]",
           "doc": "Defaults to desc, newest first.",
           "optional": true
         },
         "limit": {
           "pass": "[--limit=<limit>]",
-          "doc": "Defaults to 50, capped at 500.",
+          "doc": "How many to return, from 1. Defaults to 50, capped at 500.",
           "optional": true
         },
         "offset": {
@@ -2615,7 +2628,7 @@
         },
         "walletIds": {
           "pass": "[--wallet-id=<walletIds> …]",
-          "doc": "Repeatable. Defaults to every wallet.",
+          "doc": "A full wallet id, or any unique prefix of one. Repeatable. Defaults to every wallet.",
           "optional": true
         },
         "pluginIds": {
@@ -2650,7 +2663,7 @@
         },
         "minAmount": {
           "pass": "[--min-amount=<minAmount>]",
-          "doc": "The chain's smallest unit, as an integer string: 150000000, not 1.5.",
+          "doc": "The chain's smallest unit, as an integer string: 150000000, not 1.5. Compares the size of the amount, so it matches sends and receives alike; add `direction` for one of them.",
           "optional": true
         },
         "maxAmount": {
@@ -2680,7 +2693,7 @@
         },
         "searchString": {
           "pass": "[--search-string=<searchString>]",
-          "doc": "Free text over the name, notes and category the user wrote. Matches anywhere inside a word.",
+          "doc": "Free text over the name, notes and category the user wrote, plus txids, addresses, memos, swap and fiat provider details, and amounts. Matches anywhere inside a word. One or two characters search only the name, notes, category and amounts.",
           "optional": true
         },
         "hasMetadata": {
@@ -2702,6 +2715,8 @@
       ],
       "errors": [
         "BAD_REQUEST",
+        "WALLET_NOT_FOUND",
+        "AMBIGUOUS_WALLET_ID",
         "INVALID_SESSION",
         "SESSION_EXPIRED"
       ]
@@ -3070,6 +3085,31 @@
         "TOKEN_NOT_FOUND",
         "WALLET_NOT_FOUND",
         "AMBIGUOUS_WALLET_ID",
+        "INVALID_SESSION",
+        "SESSION_EXPIRED"
+      ]
+    },
+    "set-default-fiat": {
+      "summary": "Change the currency every stored fiat amount is in.",
+      "method": "POST",
+      "path": "/account/{sessionId}/transactions/settings",
+      "usage": "set-default-fiat --default-iso-fiat=<defaultIsoFiat>",
+      "description": "A real change empties every stored fiat amount at once, instantly and locally, and the backfill refills them in the background. Queries carry on returning blanks in the meantime, which mean \"not yet known\" and never zero.",
+      "core": "account.transactions.changeLocalSettings",
+      "params": {
+        "defaultIsoFiat": {
+          "pass": "--default-iso-fiat=<defaultIsoFiat>",
+          "doc": "An ISO 4217 code, with or without the `iso:` prefix: `iso:EUR` and `EUR` both work. A code the app has no currency for is a `400`.",
+          "optional": false
+        }
+      },
+      "returnsDoc": "`{ ok: true }`",
+      "notes": [
+        "Setting it to its current value does nothing at all. A setter that is not a no-op would re-rate the whole account on every boot.",
+        "It takes the user's own figures with it. `exchangeAmount` is keyed by fiat code, so a figure typed in dollars is not a figure in euros."
+      ],
+      "errors": [
+        "BAD_REQUEST",
         "INVALID_SESSION",
         "SESSION_EXPIRED"
       ]
@@ -3456,7 +3496,7 @@
       "params": {
         "walletIds": {
           "pass": "[--wallet-id=<walletIds> …]",
-          "doc": "Repeatable. Defaults to every wallet.",
+          "doc": "A full wallet id, or any unique prefix of one. Repeatable. Defaults to every wallet.",
           "optional": true
         },
         "pluginIds": {
@@ -3491,7 +3531,7 @@
         },
         "minAmount": {
           "pass": "[--min-amount=<minAmount>]",
-          "doc": "The chain's smallest unit, as an integer string: 150000000, not 1.5.",
+          "doc": "The chain's smallest unit, as an integer string: 150000000, not 1.5. Compares the size of the amount, so it matches sends and receives alike; add `direction` for one of them.",
           "optional": true
         },
         "maxAmount": {
@@ -3521,7 +3561,7 @@
         },
         "searchString": {
           "pass": "[--search-string=<searchString>]",
-          "doc": "Free text over the name, notes and category the user wrote. Matches anywhere inside a word.",
+          "doc": "Free text over the name, notes and category the user wrote, plus txids, addresses, memos, swap and fiat provider details, and amounts. Matches anywhere inside a word. One or two characters search only the name, notes, category and amounts.",
           "optional": true
         },
         "hasMetadata": {
@@ -3541,6 +3581,8 @@
       ],
       "errors": [
         "BAD_REQUEST",
+        "WALLET_NOT_FOUND",
+        "AMBIGUOUS_WALLET_ID",
         "INVALID_SESSION",
         "SESSION_EXPIRED"
       ]
