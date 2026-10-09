@@ -4,12 +4,16 @@
 
 - changed: Upgrade posthog-react-native to 4.90.1
 - fixed: PostHog analytics keeps its state between launches again, instead of reporting an `expo-file-system` deprecation error to Sentry on every save
+- changed: Exports write no files when the account's settings could not be read at login, and leave out the Bitwave file when no Bitwave account ID is given, saying so in both cases, where they were written with default units and fiat or an empty account ID.
 - fixed: Historical rate requests are capped below the rates server's 100-asset limit, where the previous check let a batch reach 101 and the rejection priced the whole page at zero.
 - fixed: An unusable OS number format no longer also falls the language back to English when resolving info-server localized strings.
 - fixed: `splitCategory` keeps an unrecognised category exactly as stored, where a one-character prefix such as `X:` was dropped and a bare name gained a trailing colon, and opening and saving the transaction wrote either change back.
+- fixed: Transaction fiat amounts are fetched in one batch rather than in groups of ten, each of which paid a fresh one-second debounce.
+- fixed: QBO exports escape a non-ASCII payee or memo, so the `ENCODING:USASCII` header the file declares is true.
 - fixed: Historical rates no longer re-query a pair the server has answered but cannot price, which looped without delay and never settled the caller's promise. Such a pair is priced at zero for five minutes before it is asked again.
 - fixed: A settings change made while the account's settings could not be read is refused with a message, where it was written over them with defaults, and for synced settings those defaults reached every device.
 - fixed: Choosing a wallet no longer replaces the saved list of recent wallets with that one wallet when the account's settings failed to load at login.
+- fixed: Exports give every fiat amount its transaction's sign, so a send whose fiat amount was edited no longer exports as positive beside computed negative amounts, and a transfer's network-fee row carries the fee's fiat value, where it carried 0 and the transfer row kept the fee's value as well.
 
 ## 4.53.1 (staging)
 
