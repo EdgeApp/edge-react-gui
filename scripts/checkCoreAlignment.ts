@@ -23,6 +23,7 @@ const INTERFACES: Record<string, string> = {
   account: 'EdgeAccount',
   wallet: 'EdgeCurrencyWallet',
   'account.dataStore': 'EdgeDataStore',
+  'account.transactions': 'EdgeTransactionStore',
   EdgeSwapQuote: 'EdgeSwapQuote',
   EdgeLoginRequest: 'EdgeLoginRequest',
   EdgePendingEdgeLogin: 'EdgePendingEdgeLogin'
