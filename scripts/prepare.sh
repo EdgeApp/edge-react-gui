@@ -36,8 +36,21 @@ if [ ! -f "android/app/google-services.json" ]; then
 fi
 
 # Build the EdgeProvider shim code:
-node ./node_modules/.bin/rollup -c
+npx rollup -c
 node -r sucrase/register ./scripts/stringifyBridge.ts
+
+# Regenerate the API reference and the CLI's command table and help text
+# from the route declarations. All are committed, so a fresh clone works
+# without this; the writes are skipped when nothing changed, so prepare
+# dirties git only when a committed artifact is stale.
+npm run docs:api
+
+# The published CLI's package manifest, which mirrors this package's version
+# and pins every dependency its module graph reaches to the exact version
+# `package-lock.json` resolved. Here as well as in `precommit:cli`, because the
+# commits that stale it are the routine ones — "Bump version to v4.52.0",
+# in CI. An install self-heals it, the same way it heals the documentation
+# artifacts above.
 
 # Create contract type definitions:
 npm run typechain
