@@ -294,6 +294,10 @@ function clean<T>(cleaner: Cleaner<T>, raw: unknown, what: string): T {
  * and `asOptional`'s fallback applies. Downstream code must not re-interpret
  * `''`: a branch that does can never fire.
  *
+ * A repeated key arrives as an array of its values. OpenAPI clients write a
+ * list parameter that way, so a list cleaner reads the array, and a cleaner
+ * for a single value refuses it instead of answering for one of them.
+ *
  * Exported for its test. The function itself is on the router's hot path:
  * every route with a `query` cleaner goes through it, and `cleanSseQuery`
  * calls it too. But the *empty-value branch above* is unreachable from the
@@ -301,12 +305,14 @@ function clean<T>(cleaner: Cleaner<T>, raw: unknown, what: string): T {
  * so only a raw REST call can exercise it.
  */
 export function queryToObject(query: URLSearchParams): Record<string, unknown> {
-  const out: Record<string, unknown> = {}
+  const values = new Map<string, string[]>()
   for (const [key, value] of query.entries()) {
     if (value === '') continue
-    out[key] = value
+    values.set(key, [...(values.get(key) ?? []), value])
   }
-  return out
+  return Object.fromEntries(
+    [...values].map(([key, list]) => [key, list.length === 1 ? list[0] : list])
+  )
 }
 
 /**
