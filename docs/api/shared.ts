@@ -158,6 +158,20 @@ export const errorCodes: ErrorCode[] = [
     doc: 'The handle was read after its TTL but before the 15-second sweeper released it. Once swept it is gone, so a handle past its TTL usually answers `OBJECT_NOT_FOUND` instead.'
   },
   {
+    code: 'QUOTE_EXPIRED',
+    status: 410,
+    origin: 'engine',
+    doc: 'A swap quote was approved after the exchange’s `quoteExpirationDate`. The handle is released; fetch a new quote.',
+    details: '`details.quoteExpirationDate`'
+  },
+  {
+    code: 'SWAP_OUTCOME_UNKNOWN',
+    status: 502,
+    origin: 'engine',
+    doc: 'A swap\u2019s `approve` failed in a way that does not say whether the funds left the wallet: the plugin signs and broadcasts before its own bookkeeping, and an error after the send looks the same as one before it. Check `get-transactions` on the source wallet for the send before fetching another quote; approving a fresh quote after a send that went through swaps the funds twice. Exit code 1, so a retry loop keyed on network failures leaves it alone.',
+    details: '`objectId`, `pluginId`, `fromWalletId`'
+  },
+  {
     code: 'OBJECT_IN_USE',
     status: 409,
     origin: 'engine',
@@ -286,7 +300,7 @@ export const errorCodes: ErrorCode[] = [
     code: 'SWAP_CURRENCY',
     status: 422,
     origin: 'core',
-    doc: 'The plugin does not support that pair.',
+    doc: 'The plugin does not support that pair. `fetch-swap-quotes` also answers it, with `details.tokenId`, when Edge has turned off swaps of one of the pair\u2019s assets for every exchange.',
     details: '`pluginId`, `fromTokenId`, `toTokenId`'
   },
   {
@@ -330,14 +344,14 @@ export const errorCodes: ErrorCode[] = [
     code: 'BROADCAST_FAILED',
     status: 502,
     origin: 'engine',
-    doc: 'The transaction was signed and the broadcast did not succeed. It may still have reached the network, so `details.txid` and `details.signedTx` carry the transaction\u2019s identity and its raw bytes: check the txid on the chain before doing anything else. The one network failure a script must **not** retry blindly \u2014 building a fresh transaction pays the recipient twice on an account-based chain, where the retry takes the next nonce. `details.objectId` is a `tx_` handle on that same signed transaction until `details.expiresAt`: `broadcast-tx` with it re-sends those bytes, which cannot pay twice, and `save-tx` then records it. `details.saved` says whether local history has it. Exit code 6.',
+    doc: 'The transaction was signed and the broadcast did not succeed. It may still have reached the network, so `details.txid` and `details.signedTx` carry the transaction\u2019s identity and its raw bytes: check the txid on the chain before doing anything else. The one network failure a script must **not** retry blindly \u2014 building a fresh transaction pays the recipient twice on an account-based chain, where the retry takes the next nonce. `details.objectId` is a `tx_` handle on that same signed transaction until `details.expiresAt`: If the txid is on the chain, the send went through: `save-tx` with `broadcastElsewhere` (`--broadcast-elsewhere`) records it, because a re-send is refused as already known. If it is not, `broadcast-tx` with it re-sends those bytes, which cannot pay twice, and `save-tx` then records it. `details.saved` says whether local history has it. Exit code 6.',
     details: '`txid`, `signedTx`, `objectId`, `expiresAt`, `saved`'
   },
   {
     code: 'SETTINGS_UNREADABLE',
     status: 503,
     origin: 'engine',
-    doc: 'The account\u2019s synced `Settings.json` is present and could not be read, and the call needs what it holds \u2014 the account\u2019s fiat or its display units \u2014 so it refuses rather than answer in defaults the user never chose. A half-synced file is the usual cause, so retry once the account has synced. Exit code 6.'
+    doc: 'The account\u2019s synced `Settings.json` is present and could not be read, and the call needs what it holds \u2014 the account\u2019s fiat or its display units \u2014 so it refuses rather than answer in defaults the user never chose. A half-synced file is the usual cause, so retry once the account has synced. `change-local-settings` answers it too, when its local `Settings.json` could not be read or recovered — a permission or I/O failure, or a failure while moving an unreadable file aside — with nothing written. Exit code 6.'
   },
   {
     code: 'RATES_INCOMPLETE',

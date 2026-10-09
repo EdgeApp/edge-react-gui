@@ -71,7 +71,7 @@ export function getKeysAppId(cliAppId: string): string {
 // the daemon never loads, and the five-minute refresh that keeps it current
 // in the app is `initInfoServer`'s interval, which the engine never calls.
 
-function cliOsParams(): {
+export function cliOsParams(): {
   os: 'ios' | 'android'
   osVersion: string
   appVersion: string
