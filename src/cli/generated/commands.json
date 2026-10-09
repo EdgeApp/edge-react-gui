@@ -1245,6 +1245,15 @@
       ]
     },
     {
+      "command": "get-transaction-settings",
+      "method": "GET",
+      "path": "/account/{sessionId}/transactions/settings",
+      "usage": "get-transaction-settings",
+      "help": "Read this device's transaction settings.",
+      "needsSession": true,
+      "args": []
+    },
+    {
       "command": "get-wallet-info",
       "method": "GET",
       "path": "/account/{sessionId}/get-wallet-info",
@@ -1445,7 +1454,7 @@
       "command": "query-transactions",
       "method": "GET",
       "path": "/account/{sessionId}/transactions",
-      "usage": "query-transactions [--sort=<sort>] [--sort-direction=<sortDirection>] [--limit=<limit>] [--offset=<offset>] [--after=<after>] [--wallet-id=<walletIds> …] [--plugin-id=<pluginIds> …] [--token-id=<tokenIds> …] [--txid=<txids> …] [--direction=receive|send] [--start-date=<startDate>] [--end-date=<endDate>] [--min-amount=<minAmount>] [--max-amount=<maxAmount>] [--min-fee=<minFee>] [--max-fee=<maxFee>] [--min-block-height=<minBlockHeight>] [--max-block-height=<maxBlockHeight>] [--search-string=<searchString>] [--has-metadata[=false]] [--include-orphans[=false]]",
+      "usage": "query-transactions [--sort=blockHeight|date|nativeAmount|networkFee] [--sort-direction=asc|desc] [--limit=<limit>] [--offset=<offset>] [--after=<after>] [--wallet-id=<walletIds> …] [--plugin-id=<pluginIds> …] [--token-id=<tokenIds> …] [--txid=<txids> …] [--direction=receive|send] [--start-date=<startDate>] [--end-date=<endDate>] [--min-amount=<minAmount>] [--max-amount=<maxAmount>] [--min-fee=<minFee>] [--max-fee=<maxFee>] [--min-block-height=<minBlockHeight>] [--max-block-height=<maxBlockHeight>] [--search-string=<searchString>] [--has-metadata[=false]] [--include-orphans[=false]]",
       "help": "Query transactions across every wallet in the account at once.",
       "needsSession": true,
       "args": [
@@ -1863,6 +1872,23 @@
           "field": "metadata",
           "target": "body",
           "kind": "json",
+          "required": true
+        }
+      ]
+    },
+    {
+      "command": "set-default-fiat",
+      "method": "POST",
+      "path": "/account/{sessionId}/transactions/settings",
+      "usage": "set-default-fiat --default-iso-fiat=<defaultIsoFiat>",
+      "help": "Change the currency every stored fiat amount is in.",
+      "needsSession": true,
+      "args": [
+        {
+          "flag": "default-iso-fiat",
+          "field": "defaultIsoFiat",
+          "target": "body",
+          "kind": "string",
           "required": true
         }
       ]
