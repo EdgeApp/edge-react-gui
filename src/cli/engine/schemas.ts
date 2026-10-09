@@ -156,6 +156,13 @@ export const asQueryNonNegativeInteger: Cleaner<number> = raw => {
   return parsed
 }
 
+/** A count that has no meaning for zero, such as a page size with a cap. */
+export const asQueryPositiveInteger: Cleaner<number> = raw => {
+  const parsed = asQueryInteger(raw)
+  if (parsed < 1) throw new TypeError('Expected a whole positive number')
+  return parsed
+}
+
 /**
  * A positive decimal string, as biggystring parses one.
  *
