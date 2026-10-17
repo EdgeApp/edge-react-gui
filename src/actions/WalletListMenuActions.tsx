@@ -1,13 +1,15 @@
-import Clipboard from '@react-native-clipboard/clipboard'
-import type { EdgeCurrencyInfo, EdgeTokenId } from 'edge-core-js'
+import type {
+  EdgeAccount,
+  EdgeCurrencyInfo,
+  EdgeCurrencyWallet,
+  EdgeTokenId
+} from 'edge-core-js'
 import * as React from 'react'
 import { Linking } from 'react-native'
 import { sprintf } from 'sprintf-js'
 
-import {
-  type ButtonInfo,
-  ButtonsModal
-} from '../components/modals/ButtonsModal'
+import { ButtonsModal } from '../components/modals/ButtonsModal'
+import { PublicKeysModal } from '../components/modals/PublicKeysModal'
 import { RawTextModal } from '../components/modals/RawTextModal'
 import {
   EditWalletSettingsModal,
@@ -18,7 +20,6 @@ import {
   showError,
   showToast
 } from '../components/services/AirshipInstance'
-import { Alert } from '../components/themed/Alert'
 import { Paragraph } from '../components/themed/EdgeText'
 import { deleteLoanAccount } from '../controllers/loan-manager/redux/actions'
 import { lstrings } from '../locales/strings'
@@ -215,63 +216,30 @@ export function walletListMenuAction(
         })
       }
     }
-    case 'viewPrivateViewKey':
+    case 'viewPrivateViewKey': {
+      return async (dispatch, getState) => {
+        const { account } = getState().core
+        const wallet = account.currencyWallets[walletId]
+        await showPublicKeysModal(account, wallet, {
+          title: lstrings.fragment_wallets_view_private_view_key,
+          warningMessage: sprintf(
+            lstrings.fragment_wallets_view_private_view_key_warning_s,
+            getWalletName(wallet)
+          )
+        })
+      }
+    }
+
     case 'viewXPub': {
       return async (dispatch, getState) => {
-        const state = getState()
-        const { account } = state.core
+        const { account } = getState().core
         const wallet = account.currencyWallets[walletId]
-        const { xpubExplorer } = wallet.currencyInfo
-
-        const displayPublicSeed = await account.getDisplayPublicKey(wallet.id)
-
-        const copy: ButtonInfo = {
-          label: lstrings.fragment_request_copy_title
-        }
-        const link: ButtonInfo = {
-          label: lstrings.transaction_details_show_advanced_block_explorer
-        }
-        const buttons = xpubExplorer != null ? { copy, link } : { copy }
-
-        const title =
-          switchString === 'viewPrivateViewKey'
-            ? lstrings.fragment_wallets_view_private_view_key
-            : lstrings.fragment_wallets_view_xpub
-
-        await Airship.show<'copy' | 'link' | undefined>(bridge => (
-          <ButtonsModal
-            bridge={bridge}
-            buttons={buttons as { copy: ButtonInfo; link: ButtonInfo }}
-            message={displayPublicSeed}
-            title={title}
-          >
-            {switchString === 'viewXPub' ? null : (
-              <Alert
-                type="warning"
-                title={lstrings.string_warning}
-                marginRem={0.5}
-                message={sprintf(
-                  lstrings.fragment_wallets_view_private_view_key_warning_s,
-                  getWalletName(wallet)
-                )}
-                numberOfLines={0}
-              />
-            )}
-          </ButtonsModal>
-        )).then(async result => {
-          switch (result) {
-            case 'copy':
-              Clipboard.setString(displayPublicSeed)
-              showToast(lstrings.fragment_wallets_pubkey_copied_title)
-              break
-            case 'link':
-              if (xpubExplorer != null) {
-                await Linking.openURL(sprintf(xpubExplorer, displayPublicSeed))
-              }
-              break
-            case undefined:
-              break
-          }
+        await showPublicKeysModal(account, wallet, {
+          title: lstrings.fragment_wallets_view_xpub,
+          pluralTitle: lstrings.fragment_wallets_view_xpubs,
+          // The core marks unnamed text as secret, since it can hold a private
+          // view key. Wallets with one use `viewPrivateViewKey` instead:
+          unstructuredIsPublic: true
         })
       }
     }
@@ -451,4 +419,46 @@ function isUncreatedHederaAccount(
     HEDERA_PLUGIN_IDS.includes(currencyInfo.pluginId) &&
     !/^\d+\.\d+\.\d+$/.test(publicAddress)
   )
+}
+
+async function showPublicKeysModal(
+  account: EdgeAccount,
+  wallet: EdgeCurrencyWallet,
+  opts: {
+    title: string
+    pluralTitle?: string
+    /** Copy free-form text, which has no name, through the plain clipboard. */
+    unstructuredIsPublic?: boolean
+    warningMessage?: string
+  }
+): Promise<void> {
+  const {
+    title,
+    pluralTitle = title,
+    unstructuredIsPublic = false,
+    warningMessage
+  } = opts
+
+  // A key can be blank if the plugin never derived it:
+  const allParts = await account.getDisplayPublicKeyParts(wallet.id)
+  const parts = allParts
+    .filter(part => part.value.trim() !== '')
+    .map(part =>
+      unstructuredIsPublic && part.name === 'unstructured'
+        ? { ...part, secret: false }
+        : part
+    )
+  if (parts.length === 0) {
+    throw new Error(lstrings.wallet_menu_no_public_keys_error)
+  }
+
+  await Airship.show(bridge => (
+    <PublicKeysModal
+      bridge={bridge}
+      parts={parts}
+      title={parts.length > 1 ? pluralTitle : title}
+      warningMessage={warningMessage}
+      xpubExplorer={wallet.currencyInfo.xpubExplorer}
+    />
+  ))
 }

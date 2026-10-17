@@ -19,6 +19,8 @@
 
 ## 4.53.3 (staging)
 
+- changed: View XPub Address lists each xpub on its own labeled copy row, with a Copy All button
+- changed: Private view keys leave the clipboard one minute after copying
 - fixed: Xgram swaps entered by receive amount send the deposit the order requires, instead of a smaller amount
 - fixed: Xgram swaps report amount limit, region and unsupported pair errors without requesting a second order
 
