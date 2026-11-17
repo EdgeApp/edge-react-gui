@@ -9,16 +9,7 @@ import {
   asString
 } from 'cleaners'
 
-export interface BtcDirectApiOptions {
-  /**
-   * The base URL to use for BTC Direct API requests.
-   * Production: https://api.btcdirect.eu
-   * Sandbox: https://api-sandbox.btcdirect.eu
-   */
-  apiUrl: string
-  username: string
-  password: string
-}
+import { fetchInfo } from '../../../../util/network'
 
 export interface BtcDirectQuoteParams {
   currencyPair: string
@@ -45,16 +36,13 @@ export interface BtcDirectApi {
   ) => Promise<BtcDirectCheckout>
 }
 
-// The partner token is valid for one hour. Refresh a little early:
-const TOKEN_TTL_MS = 55 * 60 * 1000
+// The info server answers within 8 seconds. A shorter timeout would send the
+// same checkout to the second info server as well:
+const FETCH_TIMEOUT_MS = 10 * 1000
 
 // -----------------------------------------------------------------------------
 // Cleaners
 // -----------------------------------------------------------------------------
-
-const asBtcDirectAuth = asObject({
-  token: asString
-})
 
 const asBtcDirectLimit = asObject({
   amount: asNumber,
@@ -119,7 +107,7 @@ const asBtcDirectCheckout = asObject({
 export function makeCachedPromise<T>(
   fetcher: () => Promise<T>,
   ttlMs: number
-): { get: () => Promise<T>; clear: () => void } {
+): { get: () => Promise<T> } {
   let cached: Promise<T> | undefined
   let timestamp = 0
 
@@ -135,67 +123,42 @@ export function makeCachedPromise<T>(
         if (cached === pending) cached = undefined
       })
       return await pending
-    },
-    clear() {
-      cached = undefined
     }
   }
 }
 
-export function makeBtcDirectApi(options: BtcDirectApiOptions): BtcDirectApi {
-  const { apiUrl, username, password } = options
-
-  async function readJson(url: string, response: Response): Promise<unknown> {
+/**
+ * Talks to BTC Direct through the info server, which holds the partner
+ * credentials and allows only these four calls.
+ */
+export function makeBtcDirectApi(): BtcDirectApi {
+  async function fetchProxy(path: string, body?: object): Promise<unknown> {
+    const response = await fetchInfo(
+      `v1/btcdirect/${path}`,
+      body == null
+        ? { headers: { Accept: 'application/json' } }
+        : {
+            method: 'POST',
+            headers: {
+              Accept: 'application/json',
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(body)
+          },
+      FETCH_TIMEOUT_MS
+    )
     if (!response.ok) {
       const text = await response.text()
       throw new Error(
-        `Failed to fetch BTC Direct ${url}: ${response.status} - ${text}`
+        `Failed to fetch BTC Direct ${path}: ${response.status} - ${text}`
       )
     }
     return await response.json()
   }
 
-  const token = makeCachedPromise(async (): Promise<string> => {
-    const url = `${apiUrl}/api/v1/authenticate`
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ username, password })
-    })
-    return asBtcDirectAuth(await readJson(url, response)).token
-  }, TOKEN_TTL_MS)
-
-  async function fetchAuthed(
-    endpoint: string,
-    body?: object
-  ): Promise<unknown> {
-    const url = `${apiUrl}${endpoint}`
-    const send = async (): Promise<Response> =>
-      await fetch(url, {
-        method: body == null ? 'GET' : 'POST',
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Bearer ${await token.get()}`,
-          ...(body == null ? {} : { 'Content-Type': 'application/json' })
-        },
-        body: body == null ? undefined : JSON.stringify(body)
-      })
-
-    let response = await send()
-    if (response.status === 401) {
-      // The token was revoked or expired early, so sign in again once:
-      token.clear()
-      response = await send()
-    }
-    return await readJson(url, response)
-  }
-
   return {
     async fetchCurrencyPairs() {
-      const data = await fetchAuthed('/api/v1/system/currency-pairs')
+      const data = await fetchProxy('api/v1/system/currency-pairs')
       const pairs: BtcDirectCurrencyPair[] = []
       for (const pair of asBtcDirectCurrencyPairs(data)) {
         if (pair != null) pairs.push(pair)
@@ -204,17 +167,17 @@ export function makeBtcDirectApi(options: BtcDirectApiOptions): BtcDirectApi {
     },
 
     async fetchPaymentMethods() {
-      const data = await fetchAuthed('/api/v1/buy/payment-methods/preferred')
+      const data = await fetchProxy('api/v1/buy/payment-methods/preferred')
       return asBtcDirectPaymentMethods(data)
     },
 
     async fetchQuote(params) {
-      const data = await fetchAuthed('/api/v1/buy/quote', params)
+      const data = await fetchProxy('api/v1/buy/quote', params)
       return asBtcDirectQuote(data)
     },
 
     async createCheckout(params) {
-      const data = await fetchAuthed('/api/v2/buy/checkout', params)
+      const data = await fetchProxy('api/v2/buy/checkout', params)
       return asBtcDirectCheckout(data)
     }
   }
