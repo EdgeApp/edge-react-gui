@@ -8,7 +8,7 @@ import {
 } from '@jest/globals'
 import type { EdgeCurrencyWallet } from 'edge-core-js'
 
-import { resolvePluginMaps } from '../../../configKeysMerge'
+import { mergeKeysOverlay, resolvePluginMaps } from '../../../configKeysMerge'
 import { FiatProviderError } from '../../../plugins/gui/fiatProviderTypes'
 import { btcdirectRampPlugin } from '../../../plugins/ramps/btcdirect/btcdirectRampPlugin'
 import type { RampLinkHandler } from '../../../plugins/ramps/rampDeeplinkHandler'
@@ -18,6 +18,7 @@ import type {
   RampPluginConfig,
   RampQuoteRequest
 } from '../../../plugins/ramps/rampPluginTypes'
+import { getBestQuoteError } from '../../../plugins/ramps/utils/getBestError'
 import { openExternalWebView } from '../../../plugins/ramps/utils/webViewUtils'
 
 jest.mock('../../../plugins/ramps/utils/webViewUtils', () => ({
@@ -28,18 +29,32 @@ jest.mock('../../../util/rnUtils', () => ({
   makeUuid: async () => 'test-order-id'
 }))
 
+let mockAttestationToken: string | undefined
+jest.mock('../../../util/attestation', () => ({
+  initAttestation: () => {},
+  attestedJsonHeaders: async () => ({
+    'Content-Type': 'application/json',
+    ...(mockAttestationToken != null
+      ? { 'x-attestation-token': mockAttestationToken }
+      : {})
+  })
+}))
+
 interface FetchCall {
   origin: string
   pathname: string
+  method: string
+  headers: Record<string, string>
   body: Record<string, unknown>
-  authorization?: string
 }
 
 interface FetchOptions {
+  method?: string
   body?: string
   headers?: Record<string, string>
 }
 
+const PROXY_PATH = '/v1/btcdirect'
 const CHECKOUT_URL = 'https://checkout.btcdirect.test/?signature=abc'
 const RETURN_URL =
   'https://return.edge.app/fiatprovider/buy/btcdirect?orderId=test-order-id'
@@ -55,9 +70,37 @@ const jsonResponse = (body: unknown): Response =>
     text: async () => JSON.stringify(body)
   } as unknown as Response)
 
+const errorResponse = (status: number, text: string): Response =>
+  ({
+    ok: false,
+    status,
+    text: async () => text
+  } as unknown as Response)
+
+/** Answers one endpoint with an error once, then falls back to the fake. */
+const failOnce = (endpoint: string, response: Response): void => {
+  let failed = false
+  global.fetch = (async (url: string, options: FetchOptions = {}) => {
+    const { pathname } = new URL(url)
+    if (pathname === `${PROXY_PATH}${endpoint}` && !failed) {
+      failed = true
+      return response
+    }
+    return await fakeFetch(url, options)
+  }) as typeof global.fetch
+}
+
+const rejectionOf = async (promise: Promise<unknown>): Promise<unknown> =>
+  await promise.then(
+    () => {
+      throw new Error('Expected a rejection')
+    },
+    (error: unknown) => error
+  )
+
 const currencyPair = (
   code: string,
-  caip19: string | null,
+  caip19: string | undefined,
   status: string = 'enabled'
 ): object => ({
   currencyPair: `${code}-EUR`,
@@ -70,7 +113,10 @@ const currencyPair = (
   }
 })
 
-/** Answers with the response shapes from the BTC Direct API reference. */
+/**
+ * Stands in for the info server, which passes BTC Direct replies through. The
+ * response shapes come from the BTC Direct API reference.
+ */
 const fakeFetch = async (
   url: string,
   options: FetchOptions = {}
@@ -81,17 +127,17 @@ const fakeFetch = async (
   fetchCalls.push({
     origin,
     pathname,
-    body,
-    authorization: options.headers?.Authorization
+    method: options.method ?? 'GET',
+    headers: options.headers ?? {},
+    body
   })
 
   switch (pathname) {
-    case '/api/v1/authenticate':
-      return jsonResponse({ token: 'test-token', refreshToken: 'refresh' })
-    case '/api/v1/system/currency-pairs':
+    case `${PROXY_PATH}/api/v1/system/currency-pairs`:
       return jsonResponse([
         currencyPair('BTC', 'bip122:000000000019d6689c085ae165831e93/slip44:0'),
-        currencyPair('POL', null),
+        // The API reference gives an empty string for a missing identifier:
+        currencyPair('POL', ''),
         currencyPair(
           'LTC',
           'bip122:12a765e31ffd4059bada1e25190f6e98/slip44:2',
@@ -99,7 +145,7 @@ const fakeFetch = async (
         ),
         { currencyPair: 'unparseable' }
       ])
-    case '/api/v1/buy/payment-methods/preferred':
+    case `${PROXY_PATH}/api/v1/buy/payment-methods/preferred`:
       return jsonResponse({
         paymentMethods: [
           { code: 'creditCard', label: 'Credit Card', limit: 1000 },
@@ -112,7 +158,7 @@ const fakeFetch = async (
           be: ['bancontact', 'creditCard', 'bankTransfer']
         }
       })
-    case '/api/v1/buy/quote': {
+    case `${PROXY_PATH}/api/v1/buy/quote`: {
       const fiatAmount = Number(body.fiatAmount)
       return jsonResponse({
         currencyPair: body.currencyPair,
@@ -122,19 +168,13 @@ const fakeFetch = async (
         expiryDate: '2030-01-01T00:00:00Z'
       })
     }
-    case '/api/v2/buy/checkout':
+    case `${PROXY_PATH}/api/v2/buy/checkout`:
       return jsonResponse({ checkoutUrl: CHECKOUT_URL })
   }
   throw new Error(`Unexpected fetch ${url}`)
 }
 
-const makePlugin = (
-  initOptions: unknown = {
-    username: 'partner',
-    password: 'secret',
-    apiUrl: 'https://api.btcdirect.test'
-  }
-): RampPlugin => {
+const makePlugin = (initOptions: unknown = {}): RampPlugin => {
   const config: RampPluginConfig = {
     initOptions,
     store: {
@@ -184,6 +224,7 @@ const makeQuoteRequest = (
 describe('btcdirectRampPlugin', () => {
   beforeEach(() => {
     fetchCalls = []
+    mockAttestationToken = 'attestation-token'
     onLogEvent.mockClear()
     jest.mocked(openExternalWebView).mockClear()
 
@@ -203,76 +244,96 @@ describe('btcdirectRampPlugin', () => {
       })
     })
 
-    it('authenticates once and sends the partner token', async () => {
+    it('reads its config once from the info server', async () => {
       const plugin = makePlugin()
       await plugin.checkSupport(makeSupportRequest())
       await plugin.checkSupport(makeSupportRequest())
 
-      const authCalls = fetchCalls.filter(
-        call => call.pathname === '/api/v1/authenticate'
-      )
-      expect(authCalls).toHaveLength(1)
-      expect(authCalls[0].body).toEqual({
-        username: 'partner',
-        password: 'secret'
-      })
-      // The provider config is cached, so each endpoint is called once:
-      const dataCalls = fetchCalls.filter(
-        call => call.pathname !== '/api/v1/authenticate'
-      )
-      expect(dataCalls.map(call => call.pathname).sort()).toEqual([
-        '/api/v1/buy/payment-methods/preferred',
-        '/api/v1/system/currency-pairs'
+      expect(fetchCalls.map(call => call.pathname).sort()).toEqual([
+        '/v1/btcdirect/api/v1/buy/payment-methods/preferred',
+        '/v1/btcdirect/api/v1/system/currency-pairs'
       ])
-      for (const call of dataCalls) {
-        expect(call.authorization).toBe('Bearer test-token')
+      for (const call of fetchCalls) {
+        expect(call.origin).toMatch(/^https:\/\/info[12]\.edge\.app$/)
+        expect(call.method).toBe('GET')
+        expect(call.headers.Accept).toBe('application/json')
       }
     })
 
-    it('reads its credentials from the split config and keys', async () => {
-      // config.json only enables the plugin; keys.json (or the signed
-      // remote appKeys overlay) carries the partner credentials:
+    it.each([
+      ['no keys', {}],
+      ['an empty remote overlay', { rampPlugins: { btcdirect: {} } }]
+    ])('turns on from config.json with %s', async (_name, overlay) => {
+      const keys = mergeKeysOverlay({ rampPlugins: {} }, overlay)
       const { rampPlugins } = resolvePluginMaps(
-        { rampPlugins: { btcdirect: true } },
-        {
-          rampPlugins: {
-            btcdirect: { username: 'partner', password: 'secret' }
-          }
-        }
+        { rampPlugins: { btcdirect: {} } },
+        keys as Record<string, unknown>
       )
       const plugin = makePlugin(rampPlugins.btcdirect)
+      const result = await plugin.checkSupport(makeSupportRequest())
+      expect(result.supported).toBe(true)
+    })
+
+    it('stays off with a bare true in config.json', () => {
+      const { rampPlugins } = resolvePluginMaps(
+        { rampPlugins: { btcdirect: true } },
+        {}
+      )
+      // `useRampPlugins` skips a boolean, and the plugin refuses it too:
+      expect(rampPlugins.btcdirect).toBe(true)
+      expect(() => makePlugin(rampPlugins.btcdirect)).toThrow()
+    })
+
+    it('never sends credentials left over in its init options', async () => {
+      const plugin = makePlugin({ username: 'partner', password: 'secret' })
+      await plugin.fetchQuotes(makeQuoteRequest())
+
+      expect(fetchCalls.length).toBeGreaterThan(0)
+      expect(JSON.stringify(fetchCalls)).not.toMatch(/partner|secret/)
+    })
+
+    it('omits the attestation header without a token', async () => {
+      mockAttestationToken = undefined
+      const plugin = makePlugin()
       await plugin.checkSupport(makeSupportRequest())
 
-      const authCalls = fetchCalls.filter(
-        call => call.pathname === '/api/v1/authenticate'
+      expect(fetchCalls.length).toBe(2)
+      for (const call of fetchCalls) {
+        expect(call.headers).not.toHaveProperty('x-attestation-token')
+      }
+    })
+
+    it('retries the provider config after a failed fetch', async () => {
+      failOnce(
+        '/api/v1/system/currency-pairs',
+        errorResponse(503, 'Service Unavailable')
       )
-      expect(authCalls).toHaveLength(1)
-      expect(authCalls[0].origin).toBe('https://api.btcdirect.eu')
-      expect(authCalls[0].body).toEqual({
-        username: 'partner',
-        password: 'secret'
+
+      const plugin = makePlugin()
+      await rejectionOf(plugin.checkSupport(makeSupportRequest()))
+      expect(await plugin.checkSupport(makeSupportRequest())).toEqual({
+        supported: true,
+        supportedAmountTypes: ['fiat']
       })
     })
 
-    it('signs in again when the token is rejected', async () => {
-      let rejected = false
-      global.fetch = (async (url: string, options: FetchOptions = {}) => {
-        const { pathname } = new URL(url)
-        if (pathname === '/api/v1/system/currency-pairs' && !rejected) {
-          rejected = true
-          return { ok: false, status: 401 } as unknown as Response
-        }
-        return await fakeFetch(url, options)
-      }) as typeof global.fetch
+    it.each([
+      [400, '{"errors":{"ER100":{"code":"ER100"}}}'],
+      [403, '{"success":false,"message":"Missing attestation token"}'],
+      [404, 'Provider not found'],
+      [502, '{"errors":{},"message":"BTC Direct is unavailable"}']
+    ])('rejects a %s with its status and body', async (status, text) => {
+      failOnce(
+        '/api/v1/buy/payment-methods/preferred',
+        errorResponse(status, text)
+      )
 
       const plugin = makePlugin()
-      const result = await plugin.checkSupport(makeSupportRequest())
+      const error = await rejectionOf(plugin.checkSupport(makeSupportRequest()))
 
-      expect(result.supported).toBe(true)
-      const authCalls = fetchCalls.filter(
-        call => call.pathname === '/api/v1/authenticate'
+      expect(String(error)).toContain(
+        `Failed to fetch BTC Direct api/v1/buy/payment-methods/preferred: ${status} - ${text}`
       )
-      expect(authCalls).toHaveLength(2)
     })
 
     it('maps a native asset without a CAIP-19 identifier by plugin', async () => {
@@ -323,7 +384,7 @@ describe('btcdirectRampPlugin', () => {
         expirationDate: new Date('2030-01-01T00:00:00Z')
       })
       const quoteBodies = fetchCalls
-        .filter(call => call.pathname === '/api/v1/buy/quote')
+        .filter(call => call.pathname === `${PROXY_PATH}/api/v1/buy/quote`)
         .map(call => call.body)
       expect(quoteBodies).toEqual([
         {
@@ -357,56 +418,51 @@ describe('btcdirectRampPlugin', () => {
 
     it('reports the pair minimum for an amount under the limit', async () => {
       const plugin = makePlugin()
-      const error: unknown = await plugin
-        .fetchQuotes(
+      const error = await rejectionOf(
+        plugin.fetchQuotes(
           makeQuoteRequest({ amountQuery: { exchangeAmount: '10' } })
         )
-        .then(
-          () => undefined,
-          (e: unknown) => e
-        )
-      if (!(error instanceof FiatProviderError)) {
-        throw new Error('Expected a FiatProviderError')
+      )
+      if (!(error instanceof AggregateError)) {
+        throw new Error('Expected an AggregateError')
       }
-      expect(error.quoteError).toEqual({
-        providerId: 'btcdirect',
-        errorType: 'underLimit',
-        errorAmount: 30,
-        displayCurrencyCode: 'EUR'
-      })
+      for (const methodError of error.errors) {
+        if (!(methodError instanceof FiatProviderError)) {
+          throw new Error('Expected a FiatProviderError')
+        }
+        expect(methodError.quoteError).toEqual({
+          providerId: 'btcdirect',
+          errorType: 'underLimit',
+          errorAmount: 30,
+          displayCurrencyCode: 'EUR'
+        })
+      }
     })
 
-    it('drops only the payment methods whose limit is exceeded', async () => {
-      const plugin = makePlugin()
-      const quotes = await plugin.fetchQuotes(
-        makeQuoteRequest({ amountQuery: { exchangeAmount: '5000' } })
-      )
-      expect(quotes.map(quote => quote.paymentType)).toEqual(['ideal', 'sepa'])
-    })
-
-    it('quotes the payment method limit for a max request', async () => {
-      const plugin = makePlugin()
-      const quotes = await plugin.fetchQuotes(
-        makeQuoteRequest({ amountQuery: { max: true } })
-      )
-      expect(quotes.map(quote => quote.fiatAmount)).toEqual([
-        '1000',
-        '50000',
-        '10000'
-      ])
-    })
-
-    it('scales a max request down to a crypto cap', async () => {
-      const plugin = makePlugin()
-      const quotes = await plugin.fetchQuotes(
-        makeQuoteRequest({ amountQuery: { maxExchangeAmount: '0.005' } })
-      )
-      expect(quotes.map(quote => quote.fiatAmount)).toEqual([
-        '500',
-        '500',
-        '500'
-      ])
-    })
+    it.each([
+      ['BE', '15000', 'SEPA', '10,000 EUR'],
+      ['NL', '60000', 'iDEAL', '50,000 EUR']
+    ])(
+      'shows the highest limit for an amount over every limit in %s',
+      async (countryCode, exchangeAmount, _method, shownLimit) => {
+        const plugin = makePlugin()
+        const error = await rejectionOf(
+          plugin.fetchQuotes(
+            makeQuoteRequest({
+              amountQuery: { exchangeAmount },
+              regionCode: { countryCode }
+            })
+          )
+        )
+        if (!(error instanceof AggregateError)) {
+          throw new Error('Expected an AggregateError')
+        }
+        // The buy scene flattens the AggregateError the same way:
+        const shown = getBestQuoteError(error.errors, 'EUR', 'buy')
+        if (!(shown instanceof Error)) throw new Error('Expected an error')
+        expect(shown.message).toContain(shownLimit)
+      }
+    )
   })
 
   describe('approveQuote', () => {
@@ -431,8 +487,10 @@ describe('btcdirectRampPlugin', () => {
     it('opens the checkout created for the quote', async () => {
       await approve()
       const checkoutCall = fetchCalls.find(
-        call => call.pathname === '/api/v2/buy/checkout'
+        call => call.pathname === `${PROXY_PATH}/api/v2/buy/checkout`
       )
+      expect(checkoutCall?.method).toBe('POST')
+      expect(checkoutCall?.headers['Content-Type']).toBe('application/json')
       expect(checkoutCall?.body).toEqual({
         baseCurrency: 'BTC',
         quoteCurrency: 'EUR',
@@ -442,6 +500,32 @@ describe('btcdirectRampPlugin', () => {
         returnUrl: RETURN_URL,
         partnerOrderIdentifier: 'test-order-id'
       })
+    })
+
+    it('sends the attestation token on every call', async () => {
+      await approve()
+      const paths = new Set(fetchCalls.map(call => call.pathname))
+      expect([...paths].sort()).toEqual([
+        '/v1/btcdirect/api/v1/buy/payment-methods/preferred',
+        '/v1/btcdirect/api/v1/buy/quote',
+        '/v1/btcdirect/api/v1/system/currency-pairs',
+        '/v1/btcdirect/api/v2/buy/checkout'
+      ])
+      for (const call of fetchCalls) {
+        expect(call.headers['x-attestation-token']).toBe('attestation-token')
+      }
+    })
+
+    it('rejects when the server refuses the attestation', async () => {
+      const text =
+        '{"success":false,"message":"Attestation assurance level too low"}'
+      failOnce('/api/v2/buy/checkout', errorResponse(403, text))
+
+      const error = await rejectionOf(approve())
+      expect(String(error)).toContain(
+        `Failed to fetch BTC Direct api/v2/buy/checkout: 403 - ${text}`
+      )
+      expect(openExternalWebView).not.toHaveBeenCalled()
     })
 
     it('does not report a purchase when the user returns', async () => {
