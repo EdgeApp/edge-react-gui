@@ -258,7 +258,9 @@ describe('Masonfile', () => {
       const mac = { type: 'macos-arm64', os: 'macos', arch: 'arm64' }
       const [, name, test] = calls[4] as [string, string, any]
       expect(name).toBe('test')
-      expect(test.on).toEqual([linux, mac])
+      // WIP, on this test-build branch only: the packed edge-core-js ships
+      // its SQL addon for macOS arm64 alone, so the test stage runs on a Mac.
+      expect(test.on).toEqual(mac)
       expect(test.tools).toEqual({ node: '22' })
       expect(test.timeout).toBe('1h')
       expect(test.activityTimeout).toBe('30m')
