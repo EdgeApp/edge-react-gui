@@ -33,6 +33,7 @@ import {
   CLI_PACKAGE_META,
   CLI_SIGNER_FILE
 } from '../src/cli/npmMeta'
+import { NPM_LOCK_ARGS } from './buildCliRelease'
 import {
   type ApiKeyPair,
   type HeadState,
@@ -233,6 +234,8 @@ const STAGED_FROM: Record<string, string> = {
   LICENSE: 'LICENSE',
   // Written from `docs/EDGE_CLI.md` further down rather than copied.
   'README.md': '',
+  // Resolved by npm once the manifest is staged.
+  'npm-shrinkwrap.json': '',
   [CLI_SIGNER_FILE]: `lib/${CLI_SIGNER_FILE}`
 }
 const files: Staged[] = (manifest.files as string[])
@@ -277,15 +280,22 @@ const signed = isSignedPublish({
 // `docs/EDGE_CLI.md` is the CLI's documentation, so it is the README rather
 // than a second description written to drift from it. The header is the part
 // that only makes sense once the thing has a package name.
-// `--omit=peer`, in the generated half as well as in the guide below it.
+// `--omit=peer --ignore-scripts --legacy-peer-deps`, in the generated half as
+// well as in the guide below it.
 // `edge-currency-accountbased` declares React Native modules as
 // non-optional peers, so a plain `npm install -g` pulls React Native into a
 // command-line tool — and the first code block on a registry page is the one
 // a reader copies. The precondition below refuses a header that disagrees
-// with the guide about this. `npx` resolves the same peers, so it takes the
-// flag too — before the package name, which is where npm reads its own
-// options rather than passing them to the command.
-const INSTALL_FLAGS = '--omit=peer'
+// with the guide about this. `--ignore-scripts` because the CLI needs no
+// dependency's install script (its native modules have JavaScript
+// fallbacks, and this repository and the release installer install with
+// scripts off), so an install runs no code from the dependency tree.
+// `--legacy-peer-deps` because the published `npm-shrinkwrap.json` is the
+// app's tree, resolved with legacy peers, which strict peer resolution
+// judges invalid (`npm ci` refuses it). `npx` resolves the same
+// tree, so it takes all three flags too — before the package name, which is
+// where npm reads its own options rather than passing them to the command.
+const INSTALL_FLAGS = '--omit=peer --ignore-scripts --legacy-peer-deps'
 const header = [
   `# ${CLI_PACKAGE_META.name}`,
   '',
@@ -307,7 +317,7 @@ const header = [
   'Or without installing:',
   '',
   '```sh',
-  `npx --omit=peer ${CLI_PACKAGE_META.name} --help`,
+  `npx ${INSTALL_FLAGS} ${CLI_PACKAGE_META.name} --help`,
   '```',
   '',
   signed
@@ -426,6 +436,53 @@ if (withSigner && cliKey != null) {
 fs.writeFileSync(
   path.join(stage, 'package.json'),
   JSON.stringify(manifest, null, 2) + '\n'
+)
+
+// The dependency tree, published as npm-shrinkwrap.json, which npm honors
+// in a published package (a package-lock.json it ignores): `npm install -g`
+// and `npx` then install exactly this tree, and the release tarballs built
+// from this stage install it too. It is the app's: resolved from the app's
+// package-lock.json and overrides, never the registry's newest in range,
+// then checked entry by entry against that lock (scripts/cliShrinkwrap.ts),
+// which refuses anything the app's tests did not run on.
+const APP_LOCK = path.join(ROOT, 'package-lock.json')
+for (const name of ['npm-shrinkwrap.json', 'package-lock.json'])
+  fs.rmSync(path.join(stage, name), { force: true })
+fs.copyFileSync(APP_LOCK, path.join(stage, 'package-lock.json'))
+const appOverrides: Record<string, string> =
+  JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
+    .overrides ?? {}
+const writeManifest = (): void => {
+  fs.writeFileSync(
+    path.join(stage, 'package.json'),
+    JSON.stringify(manifest, null, 2) + '\n'
+  )
+}
+manifest.overrides = appOverrides
+writeManifest()
+console.log("\nResolving the app's dependency tree into npm-shrinkwrap.json")
+run('npm', NPM_LOCK_ARGS, stage)
+fs.renameSync(
+  path.join(stage, 'package-lock.json'),
+  path.join(stage, 'npm-shrinkwrap.json')
+)
+// Only the overrides that shape this tree stay in the published manifest.
+const placed = new Set(
+  Object.keys(
+    JSON.parse(fs.readFileSync(path.join(stage, 'npm-shrinkwrap.json'), 'utf8'))
+      .packages
+  ).map(key => key.slice(key.lastIndexOf('node_modules/') + 13))
+)
+const shaping = Object.fromEntries(
+  Object.entries(appOverrides).filter(([name]) => placed.has(name))
+)
+if (Object.keys(shaping).length > 0) manifest.overrides = shaping
+else delete manifest.overrides
+writeManifest()
+run(
+  'node',
+  ['-r', 'sucrase/register', 'scripts/cliShrinkwrap.ts', stage, APP_LOCK],
+  ROOT
 )
 
 // ----------------------------------------------------------------- report

@@ -2,10 +2,12 @@ import { describe, expect, it } from '@jest/globals'
 import fs from 'fs'
 import path from 'path'
 
+import { NPM_LOCK_ARGS } from '../../../scripts/buildCliRelease'
 import { CLI_PACKAGE_FILES, CLI_SIGNER_FILE } from '../../cli/npmMeta'
 
 const ROOT = path.resolve(__dirname, '../../..')
 const source = fs.readFileSync(path.join(ROOT, 'scripts/publishCli.ts'), 'utf8')
+const guide = fs.readFileSync(path.join(ROOT, 'docs/EDGE_CLI.md'), 'utf8')
 
 /**
  * That the script still routes its decisions through the tested module.
@@ -59,5 +61,35 @@ describe('publishCli delegates its decisions', () => {
     // The gate a valueless `--out` must not slip past.
     expect(source).toContain('stopping before publish')
     expect(source).toMatch(/npm publish|'publish'/)
+  })
+})
+
+describe('the published package installs no code of its own choosing', () => {
+  it('tells every reader to install with scripts off, by npm and by npx', () => {
+    // The README's two commands, from INSTALL_FLAGS, and the guide's line,
+    // which publish:cli refuses to publish without.
+    expect(source).toContain(
+      "const INSTALL_FLAGS = '--omit=peer --ignore-scripts --legacy-peer-deps'"
+    )
+    expect(source).toMatch(
+      /`npx \$\{INSTALL_FLAGS\} \$\{CLI_PACKAGE_META\.name\} --help`/
+    )
+    expect(guide).toContain(
+      'npm install -g @edgeapp/cli --omit=peer --ignore-scripts --legacy-peer-deps'
+    )
+    expect(guide).toContain(
+      'npx --omit=peer --ignore-scripts --legacy-peer-deps @edgeapp/cli'
+    )
+    expect(guide).not.toMatch(/npm install -g @edgeapp\/cli --omit=peer +#/)
+  })
+
+  it('publishes the app’s tree, checked against its lock, as npm-shrinkwrap.json', () => {
+    expect(CLI_PACKAGE_FILES).toContain('npm-shrinkwrap.json')
+    // Seeded with the app's lock and overrides, locked with the release
+    // build's arguments, then checked entry by entry against that lock.
+    expect(source).toMatch(
+      /rmSync\(path\.join\(stage, name\)[\s\S]*copyFileSync\(APP_LOCK, path\.join\(stage, 'package-lock\.json'\)\)[\s\S]*manifest\.overrides = appOverrides[\s\S]*run\('npm', NPM_LOCK_ARGS, stage\)[\s\S]*renameSync[\s\S]*'scripts\/cliShrinkwrap\.ts', stage, APP_LOCK/
+    )
+    expect(NPM_LOCK_ARGS).toContain('--legacy-peer-deps')
   })
 })

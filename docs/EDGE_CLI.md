@@ -80,12 +80,43 @@ apiKey or apiSecret with `edgeKey.json`. It runs `build:cli:native` (node-gyp ov
 where `loadNodeApiSignerNative` looks for it. `npm run test:cli:node-hmac`
 checks the result signs. See [HMAC_SIGNING.md](./HMAC_SIGNING.md).
 
+**From a release:** no Node.js needed. A release carries a tarball for macOS
+on Apple silicon (arm64) and one for Linux on x64, each holding a Node.js
+runtime, the CLI and its Node signer, and `install.sh` installs the CLI's
+dependencies with that runtime's npm. It
+installs into `/opt/edge-cli`, linked as `/usr/local/bin/edge-cli` (one sudo
+prompt), or with `--user` into `~/.edge-cli/app` and `~/.local/bin`. It
+downloads, unpacks and installs as you, and uses sudo only to copy the result
+into place, owned by root, and link it. The releases are public, so it sends
+no GitHub token and never asks `gh` for one; `GITHUB_TOKEN`, set by hand, is
+for a private `EDGE_CLI_REPO`, and goes to curl in a file, not on its command
+line:
+
+Run the `install.sh` the release carries, checked against the release's
+`SHA256SUMS` before it runs, and name the release, from the
+[CLI releases](https://github.com/EdgeApp/edge-react-gui/releases?q=cli-v)
+(on Linux without `shasum`, `sha256sum -c -` does the same):
+
+```sh
+v=4.53.0
+base=https://github.com/EdgeApp/edge-react-gui/releases/download/cli-v$v
+curl -fsSLO "$base/install.sh" -O "$base/SHA256SUMS"
+grep ' install.sh$' SHA256SUMS | shasum -a 256 -c - && bash install.sh --version "$v"
+bash install.sh uninstall                 # remove it; ~/.edge-cli's data stays
+```
+
+Never pipe `scripts/installCli.sh` from a branch into bash: a branch is not
+a release, and what runs would be whatever the branch holds that day.
+
+Other machines install from npm. [Releases on GitHub](#releases-on-github)
+says how a release is made.
+
 **From npm:** the supported route for anyone who is not working on this
 repository. `@edgeapp/cli` is the package; `edge-cli` is the command it puts
 on a `PATH`.
 
 ```sh
-npm install -g @edgeapp/cli --omit=peer   # or: npx --omit=peer @edgeapp/cli --help
+npm install -g @edgeapp/cli --omit=peer --ignore-scripts --legacy-peer-deps   # or: npx --omit=peer --ignore-scripts --legacy-peer-deps @edgeapp/cli --help
 edge-cli --help
 edge-cli --version
 ```
@@ -98,9 +129,18 @@ Nodes cannot do, so there an install succeeds and Solana alone fails to load.
 modules as non-optional peers (`react-native-file-access`,
 `react-native-monero`, `react-native-pirate-wallet`, `react-native-zano` and
 `zcash-native`), which npm 7+ installs by default and the CLI never loads.
-Without it a global install pulls React Native itself. `npx` resolves the
-same peers, so it takes the flag too — before the package name, where npm
-reads its own options.
+Without it a global install pulls React Native itself.
+`--ignore-scripts` because no dependency's install script is needed: the
+native modules that have one fall back to JavaScript, as this repository and
+the release installer run them, so an install runs no code from the
+dependency tree. `--legacy-peer-deps` because the package carries an
+`npm-shrinkwrap.json`, the app's own tree from its `package-lock.json`,
+resolved with legacy peers as this repository's `.npmrc` resolves them.
+npm 11 installs it as it is either way, but strict peer resolution judges
+that tree invalid (`npm ci` refuses it), so the flag keeps any npm from
+rewriting it away from the versions the app's tests ran on. `npx` resolves the
+same tree, so it takes all three flags too — before the package name, where
+npm reads its own options.
 
 Inside this checkout, `node lib/edgeCli.js` is the same program under a
 different name; `edge-cli` throughout this document means either. The app's
@@ -979,3 +1019,76 @@ staged README says all of this, and says it only when it is true — `signed`
 is read off the manifest the tarball will carry, not off the staging
 directory, so a stale addon left in a reused `--out` cannot suppress the
 warning.
+
+## Releases on GitHub
+
+Mason builds the CLI in every run of the `build` workflow, as `app.edge.cli`,
+in a group of its own, `cli`, beside the app's builds and after the tests:
+`cli/mac` on a Mac for `darwin-arm64`, and `cli/linux` on a Linux machine for
+`linux-x64`. Each stages the package as `publish:cli --out --with-signer`
+does, after the offline suites pass against the built bundle, so each
+compiles its own platform's Node signer, then `scripts/buildCliRelease.ts`
+builds its release:
+
+| File | What it is |
+| --- | --- |
+| `edge-cli-<version>-<platform>.tar.gz` | The official Node.js runtime for the platform, npm included: the version `CLI_NODE` in `scripts/buildCliRelease.ts` pins, refused unless its SHA-256 is the one pinned there; the package, with its signer and the `npm-shrinkwrap.json` `publish:cli` staged; and `bin/edge-cli`, which runs the package with that runtime. |
+| `install.sh` | `scripts/installCli.sh`. |
+| `SHA256SUMS` | The digest of each file above. |
+
+The dependencies are not in the tarballs. `install.sh` installs them with the
+runtime's own npm, `npm ci --omit=dev --omit=peer --ignore-scripts
+--legacy-peer-deps` against the shrinkwrap, so every install of a release
+gets the app's tree, with the prebuilt binaries for that machine.
+
+The shrinkwrap is the app's tree. `publish:cli` locks the staged package
+seeded with the app's `package-lock.json` and its overrides, resolving peers
+as the app does, so npm keeps the versions the app locked. Where the app's
+lock leaves out an entry's `resolved` or `integrity`, `scripts/cliShrinkwrap.ts`
+fills it in from the npm registry for that exact version. It then refuses
+any entry whose version the app's lock does not hold, or whose source
+differs from the one the app's lock records, so nothing reaches npm or a
+release that the app's tests did not run on.
+
+The Node.js runtime is pinned too. `CLI_NODE` names the version and each
+platform's tarball digest. To move it, verify the new release's
+`SHASUMS256.txt.asc` with a key from
+[nodejs/release-keys](https://github.com/nodejs/release-keys)
+(`gpg --verify SHASUMS256.txt.asc`), then copy the four digests into
+`CLI_NODE` in a reviewed commit. The build never takes a digest from
+nodejs.org. On master the version is
+`package.json`'s. On any other branch it is a development version of it,
+`<version>-dev-<branch>` (`4.53.1-dev-paul-cli` for `paul/cli`), which the
+stage stamps into `package.json` before building, so the tarball names and
+`edge-cli --version` both carry it.
+
+Before keeping anything, each stage installs its tarball with `install.sh`,
+as `curl … | bash` would, and runs the offline suites against the installed
+CLI. Each release is kept as the run's `app.edge.cli.<platform>` artifact.
+
+Nothing is published by default, on master either. A run requested with the
+`publishCli` parameter (`"params": {"publishCli": true}`) adds a
+`cli-release` stage, which gathers both platforms' files, writes one
+`SHA256SUMS` over them, and publishes them on GitHub as `cli-v<version>`,
+where anyone can download them: a draft until every file is up, and never
+marked latest, because the repository's latest release is the app's.
+
+- From master, a version that already has a release keeps it, so the CLI's
+  next release comes with the next app version.
+- From any other branch, the release is a GitHub prerelease, and it replaces
+  the branch's previous one, tag included.
+- Without `--version`, `install.sh` installs the newest `cli-v<x.y.z>`,
+  skipping development versions; `--version 4.53.1-dev-paul-cli` installs
+  one.
+
+The `cli-release` stage has no checkout, and it alone declares
+`CLI_RELEASE_GITHUB_TOKEN`: a value secret of the project on the Mason
+master, holding a token with `contents: write` on EdgeApp/edge-react-gui.
+
+To build and try a release for this machine locally:
+
+```sh
+npm run publish:cli -- --out build/cli-package   # add --with-signer to carry the signer
+node -r sucrase/register scripts/buildCliRelease.ts --package build/cli-package --out build/cli-release
+EDGE_CLI_RELEASE_DIR=$PWD/build/cli-release bash build/cli-release/install.sh --user
+```

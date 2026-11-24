@@ -29,7 +29,8 @@
     "edgeCli.js",
     "edgeEngine.js",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "npm-shrinkwrap.json"
   ],
   "dependencies": {
     "base-x": "4.0.1",
