@@ -58,11 +58,14 @@ describe('world names and files', () => {
       join(world, 'accounts.json'),
       JSON.stringify({ world: 'tiny', accounts: [account] })
     )
-    writeFileSync(join(world, 'couch', 'sync_store.jsonl'), '{"_id":"aa:x"}\n')
+    writeFileSync(
+      join(world, 'couch', 'sync_store.jsonl'),
+      '{"_id":"aa:x","_rev":"1-x"}\n'
+    )
     writeFileSync(join(world, 'couch', 'README.md'), 'not a database')
     expect(readWorld(dir, 'tiny')).toEqual({
       accounts: { world: 'tiny', accounts: [account] },
-      couch: { sync_store: [{ _id: 'aa:x' }] }
+      couch: { sync_store: [{ _id: 'aa:x', _rev: '1-x' }] }
     })
   })
 

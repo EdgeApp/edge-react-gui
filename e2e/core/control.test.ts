@@ -47,6 +47,12 @@ describe('stack handles', () => {
     expect(() =>
       asStackHandle({ ...stack, hosts: { ...stack.hosts, sync: '' } })
     ).toThrow('stack.hosts.sync')
+    expect(() =>
+      asStackHandle({
+        ...stack,
+        hosts: { ...stack.hosts, login: 'login.p01.example.com' }
+      })
+    ).toThrow('stack.hosts.login must be an https URL')
     expect(() => asStackHandle({ ...stack, control: [] })).toThrow(
       'stack.control must be an object'
     )
