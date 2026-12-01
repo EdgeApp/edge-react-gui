@@ -177,6 +177,11 @@ export async function buildWorld(
   try {
     for (const want of spec.accounts) {
       log(`world ${world}: creating ${want.role}`)
+      if (!(await context.usernameAvailable(want.username))) {
+        throw new Error(
+          `world ${world}: ${want.username} already exists on this stack; build on a fresh stack`
+        )
+      }
       const account = await context.createAccount({
         username: want.username,
         password: want.password,

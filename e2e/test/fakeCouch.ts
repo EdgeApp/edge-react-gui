@@ -41,7 +41,17 @@ export function matchSelector(doc: CouchDoc, selector: object): boolean {
     if (key === '$and') {
       return (condition as object[]).every(s => matchSelector(doc, s))
     }
-    return matchValue(doc[key], condition)
+    // A dotted key reaches into nested fields, as Mango's does:
+    const value = key
+      .split('.')
+      .reduce<unknown>(
+        (at, part) =>
+          at != null && typeof at === 'object'
+            ? (at as Record<string, unknown>)[part]
+            : undefined,
+        doc
+      )
+    return matchValue(value, condition)
   })
 }
 
