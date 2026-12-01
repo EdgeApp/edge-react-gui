@@ -29,6 +29,9 @@ export interface ServerLogPage {
   text: string
 }
 
+/** The stack's control server failed or could not be reached: the stack's fault, not the app's. */
+export class ControlError extends Error {}
+
 /** The control server's routes, for worlds, the harness and its checkpoints. */
 export interface ControlClient {
   health: () => Promise<ControlHealth>
@@ -98,20 +101,25 @@ export function makeControlClient(
     path: string,
     body?: unknown
   ): Promise<T> {
-    const response = await fetchImpl(base + path, {
-      method,
-      headers: {
-        authorization: `Bearer ${control.token}`,
-        'content-type': 'application/json'
-      },
-      body: body == null ? undefined : JSON.stringify(body)
-    })
-    const text = await response.text()
+    // The path only in messages: short, and never a query.
+    const where = `Control ${method} ${path.split('?')[0]}`
+    let response: Response
+    let text: string
+    try {
+      response = await fetchImpl(base + path, {
+        method,
+        headers: {
+          authorization: `Bearer ${control.token}`,
+          'content-type': 'application/json'
+        },
+        body: body == null ? undefined : JSON.stringify(body)
+      })
+      text = await response.text()
+    } catch (error: unknown) {
+      throw new ControlError(`${where}: ${String(error)}`)
+    }
     if (!response.ok) {
-      // The path only: a query string can carry nothing secret, but keep it short.
-      throw new Error(
-        `Control ${method} ${path.split('?')[0]}: ${response.status} ${text}`
-      )
+      throw new ControlError(`${where}: ${response.status} ${text}`)
     }
     return JSON.parse(text) as T
   }

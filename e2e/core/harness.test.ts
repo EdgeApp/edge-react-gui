@@ -24,7 +24,7 @@ import {
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
 import hello from '../tests/accounts/login/wallets.e2e'
 import type { EdgeE2eContext } from './context'
-import type { ControlClient } from './control'
+import { type ControlClient, ControlError } from './control'
 import { DeviceError } from './device'
 import {
   type Handoff,
@@ -386,7 +386,7 @@ describe('runScenario checks the handoff first', () => {
     try {
       const result = await runScenario(hello, 'hello', handoff(), live())
       expect(result.status).toBe('harness-error')
-      expect(result.reason).toBe('no network')
+      expect(result.reason).toBe('Control GET /server-log: Error: no network')
       expect(fetchSpy).toHaveBeenCalledWith(
         'https://control.p01.example.com/server-log?unit=caddy&since=end',
         expect.anything()
@@ -538,6 +538,65 @@ describe('what is not the app', () => {
       status: 'blocked',
       reason: 'No app id for edge-ios'
     })
+  })
+})
+
+describe('faults that are not the app', () => {
+  it('is a harness error when the control server fails mid-scenario', async () => {
+    let calls = 0
+    const serverLog = control.serverLog
+    control.serverLog = async (unit, since) => {
+      if (++calls > 1) throw new ControlError('Control GET /server-log: 502')
+      return await serverLog(unit, since)
+    }
+    const result = await runScenario(hello, 'hello', handoff(), live(), {
+      control
+    })
+    expect(result).toMatchObject({
+      status: 'harness-error',
+      reason: 'Control GET /server-log: 502'
+    })
+  })
+
+  it('is a harness error for a bad or reused checkpoint id', async () => {
+    const spec = (ids: string[]): typeof hello => ({
+      ...hello,
+      scenarios: {
+        go: async (ctx: EdgeE2eContext) => {
+          await ctx.device().launchApp({ appId: ctx.app() })
+          for (const id of ids) await ctx.checkpoint(id)
+        }
+      }
+    })
+    const slash = await runScenario(spec(['a/b']), 'go', handoff(), live(), {
+      control
+    })
+    expect(slash).toMatchObject({
+      status: 'harness-error',
+      reason: 'Checkpoint id "a/b" must be letters, digits, _ or -'
+    })
+    const twice = await runScenario(
+      spec(['one', 'one']),
+      'go',
+      handoff(),
+      live(),
+      {
+        control,
+        log: () => {}
+      }
+    )
+    expect(twice.reason).toBe('Checkpoint one is used twice in this scenario')
+  })
+
+  it('is a harness error when the screenshot cannot be saved', async () => {
+    // A file where the checkpoints directory should be:
+    mkdirSync(join(dir, 'run'), { recursive: true })
+    writeFileSync(join(dir, 'run', 'checkpoints'), '')
+    const result = await runScenario(hello, 'hello', handoff(), live(), {
+      control
+    })
+    expect(result.status).toBe('harness-error')
+    expect(result.reason).toMatch(/^Saving checkpoints\/wallets-listed\.png: /)
   })
 })
 

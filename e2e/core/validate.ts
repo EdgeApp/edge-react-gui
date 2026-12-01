@@ -80,26 +80,38 @@ export function validateSpec(
     if (!(SURFACES as readonly string[]).includes(surface)) {
       problems.push(`unknown surface ${surface}`)
     }
-    const devices = needs?.devices ?? []
+    const devices: unknown = needs?.devices ?? []
+    if (!Array.isArray(devices)) {
+      problems.push(`${surface}: devices must be a list`)
+      continue
+    }
     if (devices.length === 0) problems.push(`${surface} needs a device`)
-    for (const need of devices) {
+    for (const need of devices as Array<{
+      role?: unknown
+      class?: unknown
+    } | null>) {
+      if (need == null || typeof need !== 'object') {
+        problems.push(`${surface}: a device must be an object`)
+        continue
+      }
       if (typeof need.role !== 'string' || need.role === '') {
         problems.push(`${surface}: a device has no role`)
       }
-      if (!(DEVICE_CLASSES as readonly string[]).includes(need.class)) {
+      if (!(DEVICE_CLASSES as readonly unknown[]).includes(need.class)) {
         problems.push(`${surface}: unknown device class ${String(need.class)}`)
       }
     }
   }
-  for (const app of spec.apps ?? []) {
-    if (!(APP_KINDS as readonly string[]).includes(app)) {
-      problems.push(`unknown app ${app}`)
+  const apps: unknown[] = Array.isArray(spec.apps) ? spec.apps : []
+  if (!Array.isArray(spec.apps)) problems.push('apps must be a list')
+  for (const app of apps) {
+    if (!(APP_KINDS as readonly unknown[]).includes(app)) {
+      problems.push(`unknown app ${String(app)}`)
     }
   }
-  if (!Array.isArray(spec.apps)) problems.push('apps must be a list')
   for (const [surface] of surfaces) {
     const app = SURFACE_APP[surface as Surface]
-    if (app != null && !(spec.apps ?? []).includes(app)) {
+    if (app != null && !apps.includes(app)) {
       problems.push(`${surface} needs ${app} in apps`)
     }
   }
@@ -111,7 +123,12 @@ export function validateSpec(
       problems.push(`scenario ${name} is no function`)
   }
 
-  for (const world of spec.worlds ?? []) {
+  const worlds: unknown = spec.worlds ?? []
+  if (!isStringList(worlds)) {
+    problems.push('worlds must list world names')
+    return problems
+  }
+  for (const world of worlds as string[]) {
     const dir = join(e2eDir, 'fixtures', 'worlds', world)
     const worldFile = join(dir, 'world.ts')
     if (!existsSync(worldFile)) {
@@ -157,7 +174,12 @@ export function validateTree(
       problems.push(`${name}: does not load: ${String(error)}`)
       continue
     }
-    const found = validateSpec(raw, file, e2eDir, loaders)
+    let found: string[]
+    try {
+      found = validateSpec(raw, file, e2eDir, loaders)
+    } catch (error: unknown) {
+      found = [`could not be checked: ${String(error)}`]
+    }
     problems.push(...found.map(problem => `${name}: ${problem}`))
     if (found.length === 0) specs.push({ file, spec: raw as EdgeE2eSpec })
   }
