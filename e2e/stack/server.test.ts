@@ -1,0 +1,197 @@
+/**
+ * @jest-environment node
+ */
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import type { Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest
+} from '@jest/globals'
+
+import { makeFakeCouch } from '../test/fakeCouch'
+import { asStackConfig, loadStackConfig } from './config'
+import type { ControlDeps } from './routes'
+import {
+  hasToken,
+  main,
+  makeControlServer,
+  route,
+  systemdRestart,
+  systemdUnitState
+} from './server.ts' // Not './server', which resolves to the server.js entry.
+
+const config = asStackConfig({
+  port: 8090,
+  token: 'secret-token',
+  couchUrl: 'http://127.0.0.1:5984',
+  worldsDir: '/nowhere',
+  units: [{ name: 'login', unit: 'edge-login', logFile: '/nowhere/login.log' }]
+})
+
+let deps: ControlDeps
+let server: Server | undefined
+let restarted: string[]
+
+beforeEach(() => {
+  jest.useRealTimers()
+  restarted = []
+  deps = {
+    config,
+    couch: makeFakeCouch(),
+    unitState: async () => 'active',
+    restartUnit: async unit => {
+      restarted.push(unit)
+    }
+  }
+})
+
+afterEach(async () => {
+  if (server != null) await new Promise(resolve => server?.close(resolve))
+  server = undefined
+})
+
+async function listen(): Promise<string> {
+  server = makeControlServer(deps)
+  await new Promise<void>(resolve => server?.listen(0, '127.0.0.1', resolve))
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+}
+
+describe('hasToken', () => {
+  it('needs the exact bearer token', () => {
+    expect(hasToken('Bearer secret-token', 'secret-token')).toBe(true)
+    expect(hasToken('Bearer secret-tokeN', 'secret-token')).toBe(false)
+    expect(hasToken('Bearer short', 'secret-token')).toBe(false)
+    expect(hasToken('secret-token', 'secret-token')).toBe(false)
+    expect(hasToken(undefined, 'secret-token')).toBe(false)
+  })
+})
+
+describe('route', () => {
+  const at = (path: string): URL => new URL(path, 'http://control')
+  const noBody = async (): Promise<unknown> => ({})
+
+  it('dispatches each route', async () => {
+    expect((await route(deps, 'GET', at('/health'), noBody)).status).toBe(200)
+    expect(
+      (await route(deps, 'POST', at('/world/restore'), noBody)).status
+    ).toBe(400)
+    expect((await route(deps, 'POST', at('/couch/find'), noBody)).status).toBe(
+      400
+    )
+    expect(
+      (await route(deps, 'POST', at('/login/api-keys'), noBody)).status
+    ).toBe(400)
+    expect(
+      (await route(deps, 'DELETE', at('/login/api-keys/k1?appId=x'), noBody))
+        .status
+    ).toBe(404)
+    expect(
+      (await route(deps, 'GET', at('/server-log?unit=login'), noBody)).status
+    ).toBe(200)
+    expect((await route(deps, 'GET', at('/nope'), noBody)).body).toEqual({
+      error: 'No route GET /nope'
+    })
+  })
+})
+
+describe('makeControlServer', () => {
+  it('refuses a call without the token', async () => {
+    const base = await listen()
+    const response = await fetch(`${base}/health`)
+    expect(response.status).toBe(401)
+    expect(await response.json()).toEqual({ error: 'unauthorized' })
+  })
+
+  it('answers with the token, and reports bad bodies and failures', async () => {
+    const base = await listen()
+    const headers = { authorization: 'Bearer secret-token' }
+    const health = await fetch(`${base}/health`, { headers })
+    expect(health.status).toBe(200)
+    expect(await health.json()).toMatchObject({ active: true })
+
+    const badJson = await fetch(`${base}/couch/find`, {
+      method: 'POST',
+      headers,
+      body: '{not json'
+    })
+    expect(badJson.status).toBe(400)
+    expect(await badJson.json()).toEqual({ error: 'body is not JSON' })
+
+    deps.couch.find = async () => {
+      throw new Error('couch is down')
+    }
+    const failed = await fetch(`${base}/couch/find`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ db: 'x', selector: {} })
+    })
+    expect(failed.status).toBe(500)
+    expect(await failed.json()).toEqual({ error: 'couch is down' })
+
+    const empty = await fetch(`${base}/couch/find`, { method: 'POST', headers })
+    expect(empty.status).toBe(400)
+  })
+})
+
+describe('systemd helpers', () => {
+  it('reports a unit it cannot ask about as unknown or failed', async () => {
+    const state = await systemdUnitState('edge-e2e-no-such-unit')
+    expect(typeof state).toBe('string')
+    await expect(systemdRestart('edge-e2e-no-such-unit')).rejects.toThrow(
+      'systemctl restart edge-e2e-no-such-unit failed'
+    )
+  })
+})
+
+describe('config and main', () => {
+  it('names the first wrong field', () => {
+    expect(() => asStackConfig(null)).toThrow('expected an object')
+    expect(() => asStackConfig({ port: 0, units: [] })).toThrow('port')
+    expect(() => asStackConfig({ port: 1, units: {} })).toThrow('units')
+    expect(() =>
+      asStackConfig({ port: 1, units: [], token: 't', couchUrl: 'c' })
+    ).toThrow('worldsDir')
+    expect(() =>
+      asStackConfig({
+        port: 1,
+        token: 't',
+        couchUrl: 'c',
+        worldsDir: 'w',
+        units: [{ name: 'x', unit: 'y' }]
+      })
+    ).toThrow('units[0].logFile')
+    expect(() =>
+      asStackConfig({
+        port: 1,
+        token: 't',
+        couchUrl: 'c',
+        worldsDir: 'w',
+        units: [],
+        accessLog: 5
+      })
+    ).toThrow('accessLog')
+  })
+
+  it('starts from a config file, and asks for one', async () => {
+    expect(() => main([])).toThrow('Usage: node e2e/stack/server.js')
+    const dir = mkdtempSync(join(tmpdir(), 'server-test-'))
+    try {
+      const path = join(dir, 'config.json')
+      writeFileSync(path, JSON.stringify({ ...config, port: 48090 }))
+      expect(loadStackConfig(path).port).toBe(48090)
+      server = main(['--config', path])
+      await new Promise(resolve => server?.once('listening', resolve))
+      expect((server.address() as AddressInfo).port).toBe(48090)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
