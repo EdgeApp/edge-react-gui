@@ -23,7 +23,9 @@ import {
 
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
 import hello from '../tests/accounts/login/wallets.e2e'
+import type { EdgeE2eContext } from './context'
 import type { ControlClient } from './control'
+import { DeviceError } from './device'
 import {
   type Handoff,
   HARNESS_VERSION,
@@ -124,12 +126,10 @@ beforeEach(() => {
     find: async () => [],
     createApiKey: async () => {},
     deleteApiKey: async () => {},
-    serverLog: async (unit, since = 0) => ({
-      unit,
-      from: since,
-      to: accessLog.length,
-      text: accessLog.slice(since)
-    })
+    serverLog: async (unit, since = 0) => {
+      const from = since === 'end' ? accessLog.length : since
+      return { unit, from, to: accessLog.length, text: accessLog.slice(from) }
+    }
   }
 })
 afterEach(() => {
@@ -388,7 +388,7 @@ describe('runScenario checks the handoff first', () => {
       expect(result.status).toBe('harness-error')
       expect(result.reason).toBe('no network')
       expect(fetchSpy).toHaveBeenCalledWith(
-        'https://control.p01.example.com/server-log?unit=caddy&since=0',
+        'https://control.p01.example.com/server-log?unit=caddy&since=end',
         expect.anything()
       )
     } finally {
@@ -452,6 +452,92 @@ describe('a single-surface run', () => {
     expect(noSurface.reason).toBe(
       'accounts/login/wallets has no surface android-app'
     )
+  })
+})
+
+describe('what is not the app', () => {
+  it('fails a checkpoint on another app in front, without checking its expect', async () => {
+    device.foregroundApp = async () => 'test.launcher'
+    const result = await runScenario(hello, 'hello', handoff(), live(), {
+      control
+    })
+    expect(result.status).toBe('failed')
+    expect(result.reason).toBe(
+      'Checkpoint wallets-listed: the app is not in front (test.launcher is)'
+    )
+    expect(
+      device.steps().filter(step => step.startsWith('assertVisible My'))
+    ).toEqual([])
+  })
+
+  it('passes with the app in front', async () => {
+    device.foregroundApp = async () => 'test.edge.ios'
+    const result = await runScenario(hello, 'hello', handoff(), live(), {
+      control
+    })
+    expect(result.status).toBe('passed')
+  })
+
+  it('is a harness error when the device fails, not an app failure', async () => {
+    device.assertVisible = async () => {
+      throw new DeviceError('lease lost')
+    }
+    const result = await runScenario(hello, 'hello', handoff(), live(), {
+      control
+    })
+    expect(result).toMatchObject({
+      status: 'harness-error',
+      reason: 'lease lost'
+    })
+  })
+
+  it('is a harness error when a two-phone checkpoint names no role', async () => {
+    const twoPhones = {
+      ...hello,
+      surfaces: {
+        'ios-app': {
+          devices: [
+            { role: 'a', class: 'ios-phone' as const },
+            { role: 'b', class: 'ios-phone' as const }
+          ]
+        }
+      },
+      scenarios: {
+        bare: async (ctx: EdgeE2eContext) => {
+          await ctx.checkpoint('somewhere')
+        }
+      }
+    }
+    const result = await runScenario(
+      twoPhones,
+      'bare',
+      handoff({
+        devices: {
+          a: { id: 'device-1', deviceClass: 'ios-phone', real: true },
+          b: { id: 'device-3', deviceClass: 'ios-phone', real: true }
+        }
+      }),
+      live(),
+      { control }
+    )
+    expect(result).toMatchObject({
+      status: 'harness-error',
+      reason: "Name the checkpoint's role: this scenario has a, b"
+    })
+  })
+
+  it('blocks a surface whose app the spec forgot to list', async () => {
+    const result = await runScenario(
+      { ...hello, apps: ['edge-android'] },
+      'hello',
+      handoff({ apps: { 'edge-android': 'test.edge.android' } }),
+      live(),
+      { control }
+    )
+    expect(result).toMatchObject({
+      status: 'blocked',
+      reason: 'No app id for edge-ios'
+    })
   })
 })
 
