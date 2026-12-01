@@ -65,6 +65,15 @@ function asText(raw: unknown, what: string): string {
   return raw
 }
 
+/** A full https URL, such as `https://login.p01.edgetest.co`. */
+function asUrl(raw: unknown, what: string): string {
+  const text = asText(raw, what)
+  if (!/^https:\/\/[^/\s]+/.test(text)) {
+    throw new TypeError(`${what} must be an https URL`)
+  }
+  return text
+}
+
 export function asStackHandle(raw: unknown): StackHandle {
   const outer = asRecord(raw, 'stack handle')
   const stack = asRecord(outer.stack ?? outer, 'stack handle')
@@ -73,10 +82,10 @@ export function asStackHandle(raw: unknown): StackHandle {
   return {
     name: asText(stack.name, 'stack.name'),
     hosts: {
-      login: asText(hosts.login, 'stack.hosts.login'),
-      sync: asText(hosts.sync, 'stack.hosts.sync'),
-      info: asText(hosts.info, 'stack.hosts.info'),
-      control: asText(hosts.control, 'stack.hosts.control')
+      login: asUrl(hosts.login, 'stack.hosts.login'),
+      sync: asUrl(hosts.sync, 'stack.hosts.sync'),
+      info: asUrl(hosts.info, 'stack.hosts.info'),
+      control: asUrl(hosts.control, 'stack.hosts.control')
     },
     control: {
       url: asText(control.url, 'stack.control.url'),
