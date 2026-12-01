@@ -95,9 +95,15 @@ export function asWorldFiles(raw: unknown, world: string): WorldFiles {
     }
     if (
       !Array.isArray(docs) ||
-      docs.some(doc => typeof doc?._id !== 'string')
+      docs.some(
+        doc => typeof doc?._id !== 'string' || typeof doc?._rev !== 'string'
+      )
     ) {
-      throw new TypeError(`World ${world}: ${db} must be a list of documents`)
+      // Each needs its committed revision: `new_edits: false` refuses one
+      // without, and the check must fail before anything is purged.
+      throw new TypeError(
+        `World ${world}: ${db} must be a list of documents, each with _id and _rev`
+      )
     }
   }
   return { accounts: files.accounts, couch }

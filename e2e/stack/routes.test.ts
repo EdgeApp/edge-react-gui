@@ -349,6 +349,21 @@ describe('restoreWorld', () => {
     ).toEqual(['b3RoZXI='])
   })
 
+  it('refuses a document with no _rev before purging anything', async () => {
+    couch.seed('sync_store', { _id: `${REPO}:Wallets/w1.json`, _rev: '5-live' })
+    const reply = await restoreWorld(deps, {
+      world: 'norev',
+      files: {
+        accounts,
+        couch: { sync_store: [{ _id: `${REPO}:Wallets/w1.json` }] }
+      }
+    })
+    expect(reply.status).toBe(400)
+    expect(couch.winner('sync_store', `${REPO}:Wallets/w1.json`)?._rev).toBe(
+      '5-live'
+    )
+  })
+
   it('names the field of a malformed inline account', async () => {
     const bad = { ...accounts.accounts[0], repos: 'aa' }
     const reply = await restoreWorld(deps, {
