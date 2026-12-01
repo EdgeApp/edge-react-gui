@@ -56,3 +56,20 @@ export class HarnessError extends Error {}
 
 /** A checkpoint found the app wrong: exit 1. */
 export class CheckpointFailure extends Error {}
+
+/**
+ * JavaScript's own errors come from a spec, a rig or the harness, never from
+ * the app: a bug there is a harness error, not an app regression. By name,
+ * since the error may come from another realm.
+ */
+const PROGRAMMING_ERRORS = [
+  'TypeError',
+  'ReferenceError',
+  'SyntaxError',
+  'RangeError'
+]
+
+export function isProgrammingError(error: unknown): boolean {
+  const { name } = (error ?? {}) as { name?: unknown }
+  return typeof name === 'string' && PROGRAMMING_ERRORS.includes(name)
+}

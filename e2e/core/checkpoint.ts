@@ -8,7 +8,8 @@ import { appInFront, errorTexts, pointedAt } from './invariants'
 import {
   CheckpointFailure,
   type CheckpointRecord,
-  HarnessError
+  HarnessError,
+  isProgrammingError
 } from './result'
 
 export interface CheckpointDeps {
@@ -80,9 +81,16 @@ export function makeCheckpoint(
       try {
         await device.assertVisible(selector)
       } catch (error: unknown) {
-        // The runner's adapter may throw its own class of this name:
+        // The runner's adapter may throw its own class of this name, and a
+        // JavaScript error there is no more the app's than a device fault:
         const { name } = (error ?? {}) as { name?: unknown }
-        if (error instanceof DeviceError || name === 'DeviceError') throw error
+        if (
+          error instanceof DeviceError ||
+          name === 'DeviceError' ||
+          isProgrammingError(error)
+        ) {
+          throw error
+        }
         problems.push(`not visible: ${JSON.stringify(selector)}`)
       }
     }
