@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { makeControlClient, readStackHandle } from './core/control'
 import { openNodeContext } from './core/edgeNode'
+import { defaultLoaders, type Loaders, validateTree } from './core/validate'
 import {
   buildWorld,
   type OpenContext,
@@ -16,6 +17,8 @@ import { isWorldName, readWorld } from './stack/world'
 
 const E2E_DIR = __dirname
 const USAGE = `Usage:
+  npm run -s e2e -- list [--json]
+  npm run -s e2e -- validate [--strict]
   npm run -s e2e -- world build <world> --stack <handle file> [--api-keys <file>]
   npm run -s e2e -- world verify <world> --stack <handle file> [--api-keys <file>]`
 
@@ -29,6 +32,9 @@ export interface CliDeps {
   fetch: typeof fetch
   /** Loads a world's `world.ts`. */
   loadSpec: (path: string) => WorldSpec
+  /** The `e2e` directory whose specs `list` and `validate` read. */
+  e2eDir: string
+  loaders: Loaders
 }
 
 export const defaultDeps: CliDeps = {
@@ -39,10 +45,15 @@ export const defaultDeps: CliDeps = {
   apiKeysPath: join(E2E_DIR, 'fixtures', 'stack', 'apiKeys.json'),
   openContext: async opts => await openNodeContext(opts),
   fetch,
-  loadSpec: path => require(path).world
+  loadSpec: path => require(path).world,
+  e2eDir: E2E_DIR,
+  loaders: defaultLoaders
 }
 
-/** Splits `--name value` pairs from the positional arguments. */
+/** Flags that take no value. */
+const BOOLEAN_FLAGS = ['--json', '--strict']
+
+/** Splits `--name value` pairs and value-less flags from the positional arguments. */
 export function parseArgs(argv: string[]): {
   args: string[]
   flags: Record<string, string>
@@ -51,7 +62,9 @@ export function parseArgs(argv: string[]): {
   const flags: Record<string, string> = {}
   for (let i = 0; i < argv.length; ++i) {
     const arg = argv[i]
-    if (arg.startsWith('--')) {
+    if (BOOLEAN_FLAGS.includes(arg)) {
+      flags[arg.slice(2)] = 'true'
+    } else if (arg.startsWith('--')) {
       const value = argv[i + 1]
       if (value == null || value.startsWith('--')) {
         throw new UsageError(`${arg} needs a value`)
@@ -121,6 +134,44 @@ async function worldCommand(
   }
 }
 
+/** Prints every spec's `<id>#<scenario>`, with its surfaces and worlds. */
+function listCommand(flags: Record<string, string>, deps: CliDeps): number {
+  const { specs, problems } = validateTree(deps.e2eDir, false, deps.loaders)
+  const rows = specs.flatMap(({ spec }) =>
+    Object.keys(spec.scenarios).map(scenario => ({
+      id: `${spec.id}#${scenario}`,
+      surfaces: Object.keys(spec.surfaces),
+      worlds: spec.worlds ?? []
+    }))
+  )
+  if (flags.json === 'true') {
+    deps.log(JSON.stringify(rows, null, 2))
+  } else {
+    for (const row of rows) {
+      deps.log(
+        `${row.id}  ${row.surfaces.join(',')}  worlds: ${
+          row.worlds.length > 0 ? row.worlds.join(',') : '-'
+        }`
+      )
+    }
+  }
+  for (const problem of problems) deps.log(`problem: ${problem}`)
+  return problems.length === 0 ? 0 : 1
+}
+
+/** Checks every spec, and with `--strict` lints tests and rigs too. */
+function validateCommand(flags: Record<string, string>, deps: CliDeps): number {
+  const strict = flags.strict === 'true'
+  const { specs, problems } = validateTree(deps.e2eDir, strict, deps.loaders)
+  for (const problem of problems) deps.log(problem)
+  deps.log(
+    `${specs.length} specs, ${problems.length} problems${
+      strict ? ' (strict)' : ''
+    }`
+  )
+  return problems.length === 0 ? 0 : 1
+}
+
 /** Runs one command; returns the process exit code. */
 export async function main(
   argv: string[],
@@ -132,6 +183,8 @@ export async function main(
     if (command === 'world') {
       return await worldCommand(rest[0], rest[1], flags, deps)
     }
+    if (command === 'list') return listCommand(flags, deps)
+    if (command === 'validate') return validateCommand(flags, deps)
     throw new UsageError(USAGE)
   } catch (error: unknown) {
     if (error instanceof UsageError) {
