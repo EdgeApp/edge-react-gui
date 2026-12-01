@@ -13,6 +13,7 @@ import { makeContext } from './context'
 import { findInHierarchy, hierarchyTexts } from './device'
 import { appInFront, errorTexts, pointedAt } from './invariants'
 import { lintText, lintTree } from './lint'
+import { BlockedError, HarnessError } from './result'
 import {
   findSpecFiles,
   specIdFor,
@@ -47,8 +48,13 @@ describe('invariants', () => {
   })
 
   it('knows when the app is in front', () => {
-    expect(appInFront(screen)).toBe(true)
-    expect(appInFront({ children: [{ id: 'x' }] })).toBe(false)
+    expect(appInFront(screen, undefined, 'test.app')).toBe(true)
+    expect(appInFront({ children: [{ id: 'x' }] }, undefined, 'test.app')).toBe(
+      false
+    )
+    // Asked, the device's answer decides, whatever the screen shows:
+    expect(appInFront(screen, 'test.launcher', 'test.app')).toBe(false)
+    expect(appInFront({}, 'test.app', 'test.app')).toBe(true)
   })
 
   it('finds the login host in a JSON or a plain access log', () => {
@@ -127,7 +133,10 @@ describe('makeContext', () => {
     expect(() => ctx.device()).toThrow(
       'Name the device role: this scenario has left, right'
     )
-    expect(() => ctx.device('middle')).toThrow('No device role middle')
+    expect(() => ctx.device('middle')).toThrow(HarnessError)
+    expect(() => ctx.app('right')).toThrow(BlockedError)
+    expect(() => ctx.account('admin')).toThrow(HarnessError)
+    expect(() => ctx.device()).toThrow(HarnessError)
     expect(() => ctx.app('right')).toThrow('No app id for edge-android')
     expect(() => ctx.account('admin')).toThrow(
       'No world account with role admin'
@@ -178,6 +187,11 @@ describe('lint', () => {
       ["const os = require('os')", 'node-import'],
       ["import { makeEdgeContext } from 'edge-core-js'", 'edge-core-js'],
       ["import { readWorld } from '../../stack/world'", 'stack-import'],
+      ["import { buildWorld } from '../../core/worlds'", 'node-tooling-import'],
+      [
+        "import { openNodeContext } from '../core/edgeNode'",
+        'node-tooling-import'
+      ],
       ['const key = process.env.KEY', 'process-env'],
       ["const host = 'login.example.com'", 'hostname'],
       ["const local = 'localhost'", 'hostname'],
@@ -298,6 +312,7 @@ describe('validate', () => {
       'ios-app: a device has no role',
       'ios-app: unknown device class tablet',
       'unknown app edge-web',
+      'ios-app needs edge-ios in apps',
       'scenario go is no function',
       'world missing has no world.ts',
       "world w's world.ts declares no accounts"
@@ -314,6 +329,18 @@ describe('validate', () => {
       'apps must be a list',
       'scenarios must name at least one'
     ])
+  })
+
+  it('reports a world.ts that does not load, and goes on', () => {
+    const file = writeTree()
+    expect(
+      validateSpec(good, file, dir, {
+        ...loaders,
+        world: () => {
+          throw new Error('bad world')
+        }
+      })
+    ).toEqual(['world w: world.ts does not load: Error: bad world'])
   })
 
   it('reports an unbuilt world, a spec that does not load, and lint in strict mode', () => {

@@ -101,7 +101,19 @@ export interface EdgeDevice {
   screenshot: () => Promise<Uint8Array>
   hierarchy: () => Promise<HierarchyNode>
   setStatusBar: (params: StatusBarParams) => Promise<void>
+  /**
+   * The app id in front, when the device can tell: Android's resumed activity,
+   * iOS's active app. Without it, a checkpoint falls back to a weaker check.
+   */
+  foregroundApp?: () => Promise<string | undefined>
 }
+
+/**
+ * The device or its connection failed, not the app: a dropped lease, a
+ * daemon that stopped answering. The harness reports it as harness-error.
+ * The runner's adapter throws it; an element not found is a plain Error.
+ */
+export class DeviceError extends Error {}
 
 /** Every text an element or its descendants show, depth first. */
 export function hierarchyTexts(node: HierarchyNode): string[] {

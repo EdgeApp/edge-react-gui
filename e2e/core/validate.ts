@@ -5,6 +5,8 @@ import {
   APP_KINDS,
   DEVICE_CLASSES,
   type EdgeE2eSpec,
+  type Surface,
+  SURFACE_APP,
   SURFACES
 } from './e2eSpec'
 import { lintTree } from './lint'
@@ -95,6 +97,12 @@ export function validateSpec(
     }
   }
   if (!Array.isArray(spec.apps)) problems.push('apps must be a list')
+  for (const [surface] of surfaces) {
+    const app = SURFACE_APP[surface as Surface]
+    if (app != null && !(spec.apps ?? []).includes(app)) {
+      problems.push(`${surface} needs ${app} in apps`)
+    }
+  }
 
   const scenarios = Object.entries(spec.scenarios ?? {})
   if (scenarios.length === 0) problems.push('scenarios must name at least one')
@@ -110,7 +118,13 @@ export function validateSpec(
       problems.push(`world ${world} has no world.ts`)
       continue
     }
-    const declared = loaders.world(worldFile) as Partial<WorldSpec> | undefined
+    let declared: Partial<WorldSpec> | undefined
+    try {
+      declared = loaders.world(worldFile) as Partial<WorldSpec> | undefined
+    } catch (error: unknown) {
+      problems.push(`world ${world}: world.ts does not load: ${String(error)}`)
+      continue
+    }
     if (!Array.isArray(declared?.accounts) || declared.accounts.length === 0) {
       problems.push(`world ${world}'s world.ts declares no accounts`)
     }
