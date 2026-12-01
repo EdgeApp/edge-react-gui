@@ -435,6 +435,26 @@ describe('API keys', () => {
     ])
   })
 
+  it('leaves every other layer alone', async () => {
+    couch.seed('info_keys', {
+      _id: 'edge',
+      _rev: '1-i',
+      apiKeys: {},
+      layers: [
+        { comment: 'floor', keys: { A: '1' } },
+        { comment: 'empty list', apiKeys: [], keys: {} },
+        { comment: 'shared', apiKeys: ['e2e-e2eKeyOne', 'prod'], keys: {} }
+      ]
+    })
+    await createApiKey(deps, pair)
+    await deleteApiKey(deps, 'e2eKeyOne')
+    expect(couch.winner('info_keys', 'edge')?.layers).toEqual([
+      { comment: 'floor', keys: { A: '1' } },
+      { comment: 'empty list', apiKeys: [], keys: {} },
+      { comment: 'shared', apiKeys: ['prod'], keys: {} }
+    ])
+  })
+
   it('creates the app document for another app id', async () => {
     await createApiKey(deps, { ...pair, appId: 'other' })
     expect(couch.winner('info_keys', 'other')).toMatchObject({
@@ -458,6 +478,7 @@ describe('serverLog', () => {
     expect(serverLog(deps, null, null).status).toBe(400)
     expect(serverLog(deps, 'login', '-1').status).toBe(400)
     expect(serverLog(deps, 'login', 'x').status).toBe(400)
+    expect(serverLog(deps, 'login', '-2').status).toBe(400)
   })
 
   it('reads from an offset, and from the start after a rotation', () => {
@@ -474,6 +495,12 @@ describe('serverLog', () => {
       to: 13,
       truncated: false,
       text: 'second\n'
+    })
+    expect(serverLog(deps, 'login', 'end').body).toEqual({
+      unit: 'login',
+      from: 13,
+      to: 13,
+      text: ''
     })
     expect(serverLog(deps, 'login', '100').body).toMatchObject({
       from: 0,

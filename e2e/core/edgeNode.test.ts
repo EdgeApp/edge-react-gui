@@ -14,8 +14,7 @@ import {
 import {
   installAbiStandIns,
   missingAbiStandIn,
-  openNodeContext,
-  pickPlugins
+  openNodeContext
 } from './edgeNode'
 
 // Hoisted above the imports, so the factory makes its own mocks:
@@ -32,21 +31,6 @@ const packages = [
   () => ({ ethereum, bitcoin: ethereum } as any)
 ]
 
-describe('pickPlugins', () => {
-  it('takes each asked plugin from the first package that has it', () => {
-    expect(pickPlugins(packages, ['bitcoin', 'ethereum'])).toEqual({
-      bitcoin,
-      ethereum
-    })
-  })
-
-  it('names a plugin no package supplies', () => {
-    expect(() => pickPlugins(packages, ['bitcoin', 'monero'])).toThrow(
-      'No currency plugin for monero'
-    )
-  })
-})
-
 describe('openNodeContext', () => {
   it('registers plugins once and points core at the stack', async () => {
     const opts = {
@@ -61,9 +45,18 @@ describe('openNodeContext', () => {
       path: '/scratch/build'
     }
     await openNodeContext(opts, packages)
-    await openNodeContext(opts, packages)
+    await openNodeContext({ ...opts, pluginIds: ['ethereum'] }, packages)
     expect(addEdgeCorePlugins).toHaveBeenCalledTimes(1)
-    expect(addEdgeCorePlugins).toHaveBeenCalledWith({ bitcoin })
+    // Every plugin, the first package's winning a shared id:
+    expect(addEdgeCorePlugins).toHaveBeenCalledWith({
+      bitcoin,
+      litecoin: bitcoin,
+      ethereum
+    })
+    await expect(
+      openNodeContext({ ...opts, pluginIds: ['bitcoin', 'monero'] }, packages)
+    ).rejects.toThrow('No currency plugin for monero')
+    await openNodeContext(opts, packages)
     expect(lockEdgeCorePlugins).toHaveBeenCalledTimes(1)
     expect(makeEdgeContext).toHaveBeenLastCalledWith({
       apiKey: 'harnessKey',

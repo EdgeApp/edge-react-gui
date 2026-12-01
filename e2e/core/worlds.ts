@@ -226,7 +226,26 @@ export async function buildWorld(
     async (db, selector) => await control.find(db, selector),
     accounts
   )
+  // Each account's login ids: its root and every login below it.
+  for (const account of accounts) {
+    account.loginIds = descendantLogins(couch['login-logins'], account.loginId)
+  }
   return { accounts: { world, accounts }, couch }
+}
+
+/** A login id and every login whose `parentId` chain reaches it, root first. */
+export function descendantLogins(
+  logins: Array<{ _id: string; parentId?: unknown }>,
+  rootId: string
+): string[] {
+  const out = [rootId]
+  // `out` grows while it is walked, so each new login's children come too:
+  for (const parent of out) {
+    for (const doc of logins) {
+      if (doc.parentId === parent && !out.includes(doc._id)) out.push(doc._id)
+    }
+  }
+  return out
 }
 
 /** Writes `accounts.json` and `couch/<db>.jsonl` into a world's directory. */
