@@ -37,6 +37,8 @@ const base58 = baseX(
 )
 const ROOT = Buffer.from('root-login')
 const ROOT_B64 = ROOT.toString('base64')
+/** Sorts before ROOT_B64, so the dump lists it first. */
+const CHILD_B64 = Buffer.from('child-login').toString('base64')
 const SYNC_KEY = Buffer.from([0xab, 0xcd])
 /** edge-sync-client's syncKeyToRepoId, worked independently: base58(sha256(sha256(key))). */
 const repoId = (key: Buffer): string =>
@@ -136,6 +138,11 @@ function makeFakeContext(
   return {
     async createAccount() {
       couch.seed('login-logins', { _id: ROOT_B64, _rev: '1-a' })
+      couch.seed('login-logins', {
+        _id: CHILD_B64,
+        _rev: '1-c',
+        parentId: ROOT_B64
+      })
       couch.seed('login-key-boxes', { _id: `${ROOT_B64}:2026`, _rev: '1-b' })
       couch.seed('sync_store', {
         _id: `${ACCOUNT_REPO}:Wallets.json`,
@@ -257,7 +264,7 @@ describe('buildWorld', () => {
       pin: '1111',
       ipValidation: 'bypass',
       loginId: ROOT_B64,
-      loginIds: [ROOT_B64],
+      loginIds: [ROOT_B64, CHILD_B64],
       repos: [ACCOUNT_REPO, WALLET_REPO].sort(),
       wallets: [
         {
@@ -287,7 +294,10 @@ describe('buildWorld', () => {
     expect(readWorld(dir, 'tiny')).toEqual(files)
     expect(
       readFileSync(join(dir, 'tiny', 'couch', 'login-logins.jsonl'), 'utf8')
-    ).toBe(`{"_id":"${ROOT_B64}","_rev":"1-a"}\n`)
+    ).toBe(
+      `{"_id":"${CHILD_B64}","_rev":"1-c","parentId":"${ROOT_B64}"}\n` +
+        `{"_id":"${ROOT_B64}","_rev":"1-a"}\n`
+    )
   })
 
   it('keeps a wallet whose address cannot be read, and says so', async () => {

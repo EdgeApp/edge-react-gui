@@ -19,25 +19,6 @@ const defaultPackages: PluginPackages = [
   () => require('edge-currency-accountbased').default
 ]
 
-/** Takes only the plugins asked for, and names any no package supplies. */
-export function pickPlugins(
-  packages: PluginPackages,
-  pluginIds: string[]
-): EdgeCorePlugins {
-  const picked: EdgeCorePlugins = {}
-  for (const load of packages) {
-    const plugins = load()
-    for (const id of pluginIds) {
-      if (plugins[id] != null && picked[id] == null) picked[id] = plugins[id]
-    }
-  }
-  const missing = pluginIds.filter(id => picked[id] == null)
-  if (missing.length > 0) {
-    throw new Error(`No currency plugin for ${missing.join(', ')}`)
-  }
-  return picked
-}
-
 /**
  * edge-currency-accountbased's Node build ships without its Ethereum ABI JSON
  * (`lib/ethereum/abi/*.json`), so requiring its Ethereum plugin throws before
@@ -86,7 +67,8 @@ export function installAbiStandIns(log: (line: string) => void): void {
   }
 }
 
-let registered = false
+/** The plugin ids registered with edge-core-js, once per process. */
+let registered: Set<string> | undefined
 
 /**
  * edge-core-js's Node build, pointed at a stack's login, info and sync servers
@@ -98,11 +80,21 @@ export async function openNodeContext(
   packages: PluginPackages = defaultPackages
 ): Promise<EdgeContext> {
   const { hosts, key, path, pluginIds } = opts
-  if (!registered) {
-    installAbiStandIns(opts.log ?? (() => {}))
-    addEdgeCorePlugins(pickPlugins(packages, pluginIds))
+  installAbiStandIns(opts.log ?? (() => {}))
+  if (registered == null) {
+    // Every plugin the packages supply, since edge-core-js locks the list;
+    // each context then enables only the ones its world needs:
+    const all: EdgeCorePlugins = {}
+    for (const load of packages) {
+      for (const [id, plugin] of Object.entries(load())) all[id] ??= plugin
+    }
+    addEdgeCorePlugins(all)
     lockEdgeCorePlugins()
-    registered = true
+    registered = new Set(Object.keys(all))
+  }
+  const missing = pluginIds.filter(id => !(registered?.has(id) ?? false))
+  if (missing.length > 0) {
+    throw new Error(`No currency plugin for ${missing.join(', ')}`)
   }
   const plugins: Record<string, true> = {}
   for (const id of pluginIds) plugins[id] = true
