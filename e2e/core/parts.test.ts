@@ -171,6 +171,19 @@ describe('tapFirm', () => {
     ])
   })
 
+  it('gives no fallback to a relational selector', async () => {
+    const sheet = makeFakeDevice({
+      elements: [
+        { text: 'Cancel', bounds: { x: 0, y: 0, width: 10, height: 10 } }
+      ],
+      tapFailures: { Cancel: 2 }
+    })
+    await expect(
+      tapFirm(sheet, { text: 'Cancel', below: { text: 'Some sheet' } })
+    ).rejects.toThrow('tap on Cancel changed nothing')
+    expect(sheet.steps()).toEqual(['tapOn Cancel', 'tapOn Cancel'])
+  })
+
   it('gives up when the hierarchy has no such element', async () => {
     const missing = makeFakeDevice({ tapFailures: { ghost: 2 } })
     await expect(tapFirm(missing, { text: 'ghost' })).rejects.toThrow(

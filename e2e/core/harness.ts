@@ -38,10 +38,21 @@ const PROGRAMMING_ERRORS = [
   'RangeError'
 ]
 
+function isNamed(error: unknown, name: string): boolean {
+  return (error as { name?: unknown } | null)?.name === name
+}
+
 export function isProgrammingError(error: unknown): boolean {
   const { name } = (error ?? {}) as { name?: unknown }
   return typeof name === 'string' && PROGRAMMING_ERRORS.includes(name)
 }
+
+/**
+ * The runner imports only this file and the test, so the error classes it
+ * may throw or meet come from here. A `DeviceError` of the runner's own class
+ * counts too, matched by name.
+ */
+export { ControlError, DeviceError }
 
 /** The runner checks this before it calls `runScenario`. */
 export const HARNESS_VERSION = 1
@@ -214,6 +225,7 @@ export async function runScenario(
         error instanceof HarnessError ||
         error instanceof DeviceError ||
         error instanceof ControlError ||
+        isNamed(error, 'DeviceError') ||
         isProgrammingError(error)
       ) {
         throw error
