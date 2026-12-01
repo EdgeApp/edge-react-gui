@@ -59,6 +59,7 @@ function fakeAccount(): any {
 }
 
 const fakeContext = {
+  usernameAvailable: async () => true,
   createAccount: async () => fakeAccount(),
   loginWithPassword: async () => fakeAccount(),
   loginWithPIN: async () => fakeAccount(),
