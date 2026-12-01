@@ -1,6 +1,9 @@
 /**
  * @jest-environment node
  */
+import Module from 'node:module'
+import { join } from 'node:path'
+
 import { describe, expect, it, jest } from '@jest/globals'
 import {
   addEdgeCorePlugins,
@@ -8,7 +11,12 @@ import {
   makeEdgeContext
 } from 'edge-core-js'
 
-import { openNodeContext, pickPlugins } from './edgeNode'
+import {
+  installAbiStandIns,
+  missingAbiStandIn,
+  openNodeContext,
+  pickPlugins
+} from './edgeNode'
 
 // Hoisted above the imports, so the factory makes its own mocks:
 jest.mock('edge-core-js', () => ({
@@ -69,5 +77,45 @@ describe('openNodeContext', () => {
       plugins: { bitcoin: true },
       skipBlockHeight: true
     })
+  })
+})
+
+describe('the accountbased ABI stand-in', () => {
+  const inPlugin =
+    '/app/node_modules/edge-currency-accountbased/lib/ethereum/networkAdapters/RpcAdapter.js'
+
+  it('answers only a missing ABI that accountbased asks for', () => {
+    const standIn = join(__dirname, 'emptyAbi.json')
+    expect(missingAbiStandIn('../abi/ETH_BAL_CHECKER_ABI.json', inPlugin)).toBe(
+      standIn
+    )
+    expect(
+      missingAbiStandIn('../abi/X.json', '/app/src/thing.js')
+    ).toBeUndefined()
+    expect(missingAbiStandIn('./abi/X.json', inPlugin)).toBeUndefined()
+    expect(missingAbiStandIn('../abi/X.json', undefined)).toBeUndefined()
+  })
+
+  it('resolves through Node only when the real file is missing, once installed', () => {
+    const resolver = Module as unknown as {
+      _resolveFilename: (request: string, parent?: object) => string
+    }
+    const lines: string[] = []
+    installAbiStandIns(() => {})
+    installAbiStandIns(line => {
+      lines.push(line)
+    })
+    expect(
+      resolver._resolveFilename('../abi/NODE_INTERFACE_ABI.json', {
+        filename: inPlugin
+      })
+    ).toBe(join(__dirname, 'emptyAbi.json'))
+    expect(lines).toEqual([
+      '../abi/NODE_INTERFACE_ABI.json is missing from edge-currency-accountbased; using an empty ABI'
+    ])
+    expect(resolver._resolveFilename('node:fs')).toBe('node:fs')
+    expect(() =>
+      resolver._resolveFilename('./no-such-file.json', { filename: inPlugin })
+    ).toThrow()
   })
 })
