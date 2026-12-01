@@ -21,6 +21,7 @@ import {
   jest
 } from '@jest/globals'
 
+import { launchCleared } from '../rigs/launch'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
 import hello from '../tests/accounts/login/wallets.e2e'
 import type { EdgeE2eContext } from './context'
@@ -250,7 +251,7 @@ describe('the hello spec', () => {
     })
     expect(result.status).toBe('failed')
     expect(result.reason).toContain(
-      `the app sent no request to ${LOGIN_HOST} since launch`
+      `the app sent no request to the stack (${LOGIN_HOST}, info.p01.example.com, sync.p01.example.com) since launch`
     )
   })
 
@@ -638,6 +639,31 @@ describe('faults that are not the app', () => {
     })
     expect(result.status).toBe('harness-error')
     expect(result.reason).toMatch(/^Saving checkpoints\/wallets-listed\.png: /)
+  })
+})
+
+describe('a checkpoint before sign-in', () => {
+  it('passes on the welcome screen when the app has only reached the info server', async () => {
+    const welcome = {
+      ...hello,
+      scenarios: {
+        welcome: async (ctx: EdgeE2eContext) => {
+          await launchCleared(ctx, 'phone')
+          await ctx.checkpoint('welcome', {
+            expect: [{ text: 'Welcome to\nFinancial Freedom' }]
+          })
+        }
+      }
+    }
+    // Boot traffic only: the keys warm-up and infoRollup.
+    device.launchApp = async params => {
+      device.log.push({ command: 'launchApp', params })
+      accessLog += '{"request":{"host":"info.p01.example.com"}}\n'
+    }
+    const result = await runScenario(welcome, 'welcome', handoff(), live(), {
+      control
+    })
+    expect(result.status).toBe('passed')
   })
 })
 

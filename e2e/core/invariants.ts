@@ -27,14 +27,17 @@ export function appInFront(
 
 /**
  * Whether Caddy's access log, read from the offset taken before the app
- * launched, holds a request to the stack's login host. A build that ignored
- * the stack link talks to production instead, and fails here at once.
+ * launched, holds a request to any of the stack's servers: login, info or
+ * sync. A cleared app talks to info first, before any sign-in. A build that
+ * ignored the stack link talks to production instead, and fails here at once.
  */
-export function pointedAt(accessLog: string, loginUrl: string): boolean {
-  const host = new URL(loginUrl).hostname
+export function pointedAt(accessLog: string, stackUrls: string[]): boolean {
+  const hosts = stackUrls.map(url => new URL(url).hostname)
   return accessLog
     .split('\n')
-    .some(
-      line => line.includes(`"host":"${host}"`) || line.includes(` ${host} `)
+    .some(line =>
+      hosts.some(
+        host => line.includes(`"host":"${host}"`) || line.includes(` ${host} `)
+      )
     )
 }

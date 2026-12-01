@@ -207,7 +207,11 @@ export async function runScenario(
         },
         appId: role => ctx.app(role),
         control,
-        loginUrl: handoff.stack.hosts.login,
+        stackUrls: [
+          handoff.stack.hosts.login,
+          handoff.stack.hosts.info,
+          handoff.stack.hosts.sync
+        ],
         launchOffset,
         runDir: handoff.runDir,
         records: checkpoints
