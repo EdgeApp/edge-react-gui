@@ -17,7 +17,8 @@ import {
   health,
   type Reply,
   restoreWorld,
-  serverLog
+  serverLog,
+  UnitsNotReady
 } from './routes.ts'
 
 /** A restore may carry a whole world inline. */
@@ -102,11 +103,13 @@ export function makeControlServer(deps: ControlDeps): Server {
       .then(send)
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error)
-        send(
+        const status =
           error instanceof BodyError
-            ? { status: 400, body: { error: message } }
-            : { status: 500, body: { error: message } }
-        )
+            ? 400
+            : error instanceof UnitsNotReady
+            ? 503
+            : 500
+        send({ status, body: { error: message } })
       })
   })
 }
@@ -131,6 +134,25 @@ export async function systemdRestart(unit: string): Promise<void> {
   })
 }
 
+/** Whether anything answers HTTP on a local port, whatever its status. */
+export async function httpProbe(port: number): Promise<boolean> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => {
+    controller.abort()
+  }, 2000)
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/`, {
+      signal: controller.signal
+    })
+    await response.arrayBuffer()
+    return true
+  } catch {
+    return false
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** `node e2e/stack/server.js --config <file>` */
 export function main(argv: string[]): Server {
   const at = argv.indexOf('--config')
@@ -142,7 +164,8 @@ export function main(argv: string[]): Server {
     config,
     couch: makeCouchClient(config.couchUrl),
     unitState: systemdUnitState,
-    restartUnit: systemdRestart
+    restartUnit: systemdRestart,
+    probe: httpProbe
   })
   server.listen(config.port, '127.0.0.1', () => {
     console.log(`e2e control server on 127.0.0.1:${config.port}`)

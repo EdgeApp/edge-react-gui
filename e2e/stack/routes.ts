@@ -7,7 +7,7 @@ import {
   statSync
 } from 'node:fs'
 
-import type { StackConfig } from './config.ts'
+import type { StackConfig, StackUnit } from './config.ts'
 import { type CouchClient, type CouchDoc, purgeBatches } from './couch.ts'
 import {
   asWorldFiles,
@@ -23,6 +23,11 @@ export interface ControlDeps {
   /** systemd's word for a unit's state: `active`, `failed`, `inactive`… */
   unitState: (unit: string) => Promise<string>
   restartUnit: (unit: string) => Promise<void>
+  /** Whether something answers HTTP on a local port. */
+  probe: (port: number) => Promise<boolean>
+  /** How long a restarted unit may take to answer, and the wait between tries. */
+  readyTimeoutMs?: number
+  sleep?: (ms: number) => Promise<void>
 }
 
 export interface Reply {
@@ -52,20 +57,36 @@ function asObject(raw: unknown): Record<string, unknown> {
 // GET /health
 // ---------------------------------------------------------------------
 
+/**
+ * A unit is ready when systemd has it active and, when it has a port, that
+ * port answers HTTP. systemd says `active` as soon as a restart starts the
+ * process, seconds before the server listens.
+ */
+async function unitReady(
+  deps: ControlDeps,
+  row: StackUnit
+): Promise<{ state: string; ready: boolean }> {
+  const state = await deps.unitState(row.unit).catch(() => 'unknown')
+  if (state !== 'active') return { state, ready: false }
+  const ready =
+    row.port == null || (await deps.probe(row.port).catch(() => false))
+  return { state, ready }
+}
+
 export async function health(deps: ControlDeps): Promise<Reply> {
   const units: Record<
     string,
-    { unit: string; state: string; commit?: string }
+    { unit: string; state: string; ready: boolean; commit?: string }
   > = {}
   for (const row of deps.config.units) {
-    const state = await deps.unitState(row.unit).catch(() => 'unknown')
+    const { state, ready } = await unitReady(deps, row)
     const commit =
       row.commitFile != null && existsSync(row.commitFile)
         ? readFileSync(row.commitFile, 'utf8').trim()
         : undefined
-    units[row.name] = { unit: row.unit, state, commit }
+    units[row.name] = { unit: row.unit, state, ready, commit }
   }
-  const active = Object.values(units).every(unit => unit.state === 'active')
+  const active = Object.values(units).every(unit => unit.ready)
   return ok({ active, units })
 }
 
@@ -209,14 +230,38 @@ async function restartUnits(
   deps: ControlDeps,
   names: string[]
 ): Promise<string[]> {
-  const restarted: string[] = []
-  for (const row of deps.config.units) {
-    if (!names.includes(row.name)) continue
-    await deps.restartUnit(row.unit)
-    restarted.push(row.name)
+  const rows = deps.config.units.filter(row => names.includes(row.name))
+  for (const row of rows) await deps.restartUnit(row.unit)
+
+  // Answer only once every restarted server answers again:
+  const { readyTimeoutMs = 30000 } = deps
+  const sleep =
+    deps.sleep ??
+    (async ms => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  const deadline = Date.now() + readyTimeoutMs
+  let waiting = rows
+  while (true) {
+    const states = await Promise.all(
+      waiting.map(async row => await unitReady(deps, row))
+    )
+    waiting = waiting.filter((_, i) => !states[i].ready)
+    if (waiting.length === 0) break
+    if (Date.now() >= deadline) {
+      throw new UnitsNotReady(
+        `${waiting.map(row => row.name).join(', ')} did not answer within ${
+          readyTimeoutMs / 1000
+        }s of a restart`
+      )
+    }
+    await sleep(500)
   }
-  return restarted
+  return rows.map(row => row.name)
 }
+
+/** Restarted units that never answered: the route says 503. */
+export class UnitsNotReady extends Error {}
 
 /** The login server's user document for a key, whose `_id` is a username. */
 const loginUserId = (apiKey: string): string => `e2e-${apiKey}`
