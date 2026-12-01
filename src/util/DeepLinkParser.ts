@@ -2,6 +2,7 @@ import { asOptional } from 'cleaners'
 import type { EdgeTokenId } from 'edge-core-js'
 import URL from 'url-parse'
 
+import { CONFIG } from '../config'
 import { guiPlugins } from '../constants/plugins/GuiPlugins'
 import { globalKeys } from '../keys'
 import {
@@ -17,6 +18,7 @@ import {
 import type { AppParamList } from '../types/routerTypes'
 import type { EdgeAsset } from '../types/types'
 import type { UriQueryMap } from '../types/WebTypes'
+import { isE2eStackName } from './e2eStack'
 import { parseQuery, stringifyQuery } from './WebUtils'
 
 /**
@@ -186,6 +188,18 @@ function parseEdgeProtocol(url: URL<string>): DeepLink {
           providerId == null || providerId === '' ? undefined : providerId,
         paymentType: parseOptionalPaymentType(paymentType)
       }
+    }
+
+    case 'e2e': {
+      // Test builds only. Anywhere else this is an unknown link:
+      if (!CONFIG.ENABLE_E2E_STACKS) break
+      const [path] = pathParts
+      if (path !== 'stack') break
+      const { name } = parseQuery(url.query)
+      if (!isE2eStackName(name)) {
+        throw new SyntaxError('Invalid test stack name')
+      }
+      return { type: 'e2eStack', name }
     }
 
     case 'edge': {

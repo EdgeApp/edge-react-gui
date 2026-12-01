@@ -1,0 +1,346 @@
+import { describe, expect, it, jest } from '@jest/globals'
+import { type Disklet, makeMemoryDisklet } from 'disklet'
+
+import type * as ConfigModule from '../../config'
+import type * as E2eStackModule from '../../util/e2eStack'
+import {
+  INFO_TEST_SERVER,
+  LOGIN_TEST_SERVER,
+  SYNC_TEST_SERVER
+} from '../../util/maestro'
+
+// `makeReactNativeDisklet()` is the app's document storage, which
+// `loadE2eStack()` reads by default. Each case points it at its own disklet:
+let mockCaseDisklet: Disklet | undefined
+jest.mock('disklet', () => ({
+  ...jest.requireActual<object>('disklet'),
+  makeReactNativeDisklet: () => mockCaseDisklet
+}))
+
+interface Flags {
+  ENABLE_E2E_STACKS?: boolean
+  ENABLE_MAESTRO_BUILD?: boolean
+  ENABLE_TEST_SERVERS?: boolean
+  LOGIN_SERVER?: string[]
+  INFO_SERVER?: string[]
+}
+
+interface FreshModules {
+  config: typeof ConfigModule
+  e2eStack: typeof E2eStackModule
+}
+
+/**
+ * Loads `config` and `e2eStack` together in a fresh registry, so each case
+ * starts with an empty stack cache. `makeReactNativeDisklet()` returns the
+ * case's disklet there, which is what `loadE2eStack()` reads by default.
+ */
+function freshModules(disklet: Disklet, flags: Flags = {}): FreshModules {
+  let out: FreshModules | undefined
+  jest.isolateModules(() => {
+    mockCaseDisklet = disklet
+    const config: typeof ConfigModule = require('../../config')
+    Object.assign(config.CONFIG, {
+      ENABLE_E2E_STACKS: false,
+      ENABLE_MAESTRO_BUILD: false,
+      ENABLE_TEST_SERVERS: undefined,
+      LOGIN_SERVER: undefined,
+      INFO_SERVER: undefined,
+      ...flags
+    })
+    out = { config, e2eStack: require('../../util/e2eStack') }
+  })
+  if (out == null) throw new Error('no modules')
+  return out
+}
+
+/** A memory disklet, holding `e2eStack.json` when given its text. */
+async function makeDisklet(file?: string): Promise<Disklet> {
+  const disklet = makeMemoryDisklet()
+  if (file != null) await disklet.setText('e2eStack.json', file)
+  return disklet
+}
+
+/** A disklet whose `getText` waits until the case releases it. */
+function makeDeferredDisklet(file: string): {
+  disklet: Disklet
+  release: () => void
+} {
+  const disklet = makeMemoryDisklet()
+  let release = (): void => {}
+  const released = new Promise<void>(resolve => {
+    release = resolve
+  })
+  const getText = disklet.getText.bind(disklet)
+  disklet.getText = async (path: string) => {
+    await released
+    await disklet.setText('e2eStack.json', file)
+    return await getText(path)
+  }
+  return { disklet, release }
+}
+
+const flushMicrotasks = async (): Promise<void> => {
+  for (let i = 0; i < 20; i++) await Promise.resolve()
+}
+
+const p07 = {
+  loginServer: 'https://login.p07.edgetest.co',
+  infoServer: 'https://info.p07.edgetest.co',
+  syncServer: 'https://sync.p07.edgetest.co',
+  changeServer: 'wss://change.p07.edgetest.co'
+}
+
+describe('loadE2eStack', () => {
+  it('finds no stack without a file', async () => {
+    const { e2eStack } = freshModules(await makeDisklet(), {
+      ENABLE_E2E_STACKS: true
+    })
+    expect(await e2eStack.loadE2eStack()).toBe(null)
+    expect(e2eStack.e2eStackName()).toBe(null)
+    expect(e2eStack.e2eStackServers()).toBe(null)
+  })
+
+  it('loads a saved stack', async () => {
+    const { e2eStack } = freshModules(await makeDisklet('{"name":"p07"}'), {
+      ENABLE_E2E_STACKS: true
+    })
+    expect(await e2eStack.loadE2eStack()).toBe('p07')
+    expect(e2eStack.e2eStackName()).toBe('p07')
+  })
+
+  it('builds every host under edgetest.co, with wss for change', async () => {
+    const { e2eStack } = freshModules(await makeDisklet('{"name":"p07"}'), {
+      ENABLE_E2E_STACKS: true
+    })
+    await e2eStack.loadE2eStack()
+    expect(e2eStack.E2E_STACK_DOMAIN).toBe('edgetest.co')
+    expect(e2eStack.e2eStackServers()).toEqual(p07)
+  })
+
+  it('reads nothing and gives no servers without the flag', async () => {
+    const disklet = await makeDisklet('{"name":"p07"}')
+    const getText = jest.spyOn(disklet, 'getText')
+    const { e2eStack } = freshModules(disklet)
+    expect(await e2eStack.loadE2eStack()).toBe(null)
+    expect(getText).not.toHaveBeenCalled()
+    expect(e2eStack.e2eStackName()).toBe(null)
+    expect(e2eStack.e2eStackServers()).toBe(null)
+    expect(e2eStack.e2eStackLabel()).toBe(null)
+    expect(e2eStack.chooseCoreServers()).toEqual({})
+  })
+
+  it('reads a malformed file or a bad name as no stack', async () => {
+    for (const file of [
+      'not json',
+      '{}',
+      '{"name":7}',
+      '{"name":"p7"}',
+      '{"name":"p007"}',
+      '{"name":"x07"}'
+    ]) {
+      const { e2eStack } = freshModules(await makeDisklet(file), {
+        ENABLE_E2E_STACKS: true
+      })
+      expect(await e2eStack.loadE2eStack()).toBe(null)
+      expect(e2eStack.e2eStackServers()).toBe(null)
+    }
+  })
+
+  it('reads the file once', async () => {
+    const disklet = await makeDisklet('{"name":"p07"}')
+    const getText = jest.spyOn(disklet, 'getText')
+    const { e2eStack } = freshModules(disklet, { ENABLE_E2E_STACKS: true })
+    const [first, second] = await Promise.all([
+      e2eStack.loadE2eStack(),
+      e2eStack.loadE2eStack()
+    ])
+    expect(await e2eStack.loadE2eStack()).toBe('p07')
+    expect([first, second]).toEqual(['p07', 'p07'])
+    expect(getText).toHaveBeenCalledTimes(1)
+  })
+
+  it('knows a stack name', () => {
+    const { e2eStack } = freshModules(makeMemoryDisklet())
+    expect(e2eStack.isE2eStackName('p07')).toBe(true)
+    expect(e2eStack.isE2eStackName('p99')).toBe(true)
+    for (const name of ['p7', 'p007', 'x07', 'P07', '', undefined, 7])
+      expect(e2eStack.isE2eStackName(name)).toBe(false)
+  })
+})
+
+describe('saveE2eStack', () => {
+  it('writes the name to e2eStack.json', async () => {
+    const disklet = makeMemoryDisklet()
+    const { e2eStack } = freshModules(disklet, { ENABLE_E2E_STACKS: true })
+    await e2eStack.saveE2eStack('p07', disklet)
+    expect(JSON.parse(await disklet.getText('e2eStack.json'))).toEqual({
+      name: 'p07'
+    })
+  })
+
+  it('refuses without the flag or with a bad name', async () => {
+    const disklet = makeMemoryDisklet()
+    const off = freshModules(disklet)
+    await expect(off.e2eStack.saveE2eStack('p07', disklet)).rejects.toThrow(
+      'Test stacks are disabled in this build'
+    )
+    const on = freshModules(disklet, { ENABLE_E2E_STACKS: true })
+    for (const name of ['p7', 'x07', ''])
+      await expect(on.e2eStack.saveE2eStack(name, disklet)).rejects.toThrow(
+        'Invalid test stack name'
+      )
+    expect(await disklet.list()).toEqual({})
+  })
+
+  it('leaves the running app on the servers it loaded', async () => {
+    const disklet = makeMemoryDisklet()
+    const { e2eStack } = freshModules(disklet, { ENABLE_E2E_STACKS: true })
+    expect(await e2eStack.loadE2eStack()).toBe(null)
+    await e2eStack.saveE2eStack('p07', disklet)
+    expect(await e2eStack.loadE2eStack()).toBe(null)
+    expect(e2eStack.e2eStackName()).toBe(null)
+    expect(e2eStack.e2eStackServers()).toBe(null)
+  })
+
+  it('saves the stack a link names and asks for a restart', async () => {
+    const disklet = makeMemoryDisklet()
+    const { e2eStack } = freshModules(disklet, { ENABLE_E2E_STACKS: true })
+    expect(await e2eStack.saveE2eStackFromLink('p07', disklet)).toEqual({
+      title: 'Test stack set: p07',
+      message: 'Close and reopen the app to use it.'
+    })
+    expect(JSON.parse(await disklet.getText('e2eStack.json'))).toEqual({
+      name: 'p07'
+    })
+  })
+})
+
+describe('e2eStackLabel', () => {
+  it('names a cached stack', async () => {
+    const { e2eStack } = freshModules(await makeDisklet('{"name":"p07"}'), {
+      ENABLE_E2E_STACKS: true
+    })
+    expect(e2eStack.e2eStackLabel()).toBe(null)
+    await e2eStack.loadE2eStack()
+    expect(e2eStack.e2eStackLabel()).toBe('Test stack: p07')
+  })
+})
+
+describe('chooseCoreServers', () => {
+  const tester = {
+    loginServer: LOGIN_TEST_SERVER,
+    infoServer: INFO_TEST_SERVER,
+    syncServer: SYNC_TEST_SERVER
+  }
+
+  it('sets no servers in production', async () => {
+    const { e2eStack } = freshModules(await makeDisklet(), {
+      ENABLE_E2E_STACKS: true
+    })
+    await e2eStack.loadE2eStack()
+    expect(e2eStack.chooseCoreServers()).toEqual({})
+  })
+
+  it('uses the tester hosts when the build does', async () => {
+    for (const flags of [
+      { ENABLE_TEST_SERVERS: true },
+      { ENABLE_MAESTRO_BUILD: true }
+    ]) {
+      const { e2eStack } = freshModules(await makeDisklet(), flags)
+      expect(e2eStack.chooseCoreServers()).toEqual(tester)
+    }
+    const { e2eStack } = freshModules(await makeDisklet(), {
+      ENABLE_MAESTRO_BUILD: true,
+      ENABLE_TEST_SERVERS: false
+    })
+    expect(e2eStack.chooseCoreServers()).toEqual({})
+  })
+
+  it('puts config.json’s login and info servers over the tester hosts', async () => {
+    const { e2eStack } = freshModules(await makeDisklet(), {
+      ENABLE_TEST_SERVERS: true,
+      LOGIN_SERVER: ['http://login.local'],
+      INFO_SERVER: ['http://info.local']
+    })
+    expect(e2eStack.chooseCoreServers()).toEqual({
+      loginServer: ['http://login.local'],
+      infoServer: ['http://info.local'],
+      syncServer: SYNC_TEST_SERVER
+    })
+    const empty = freshModules(await makeDisklet(), {
+      LOGIN_SERVER: [],
+      INFO_SERVER: []
+    })
+    expect(empty.e2eStack.chooseCoreServers()).toEqual({})
+  })
+
+  it('puts a saved stack over all of them', async () => {
+    const { e2eStack } = freshModules(await makeDisklet('{"name":"p07"}'), {
+      ENABLE_E2E_STACKS: true,
+      ENABLE_MAESTRO_BUILD: true,
+      ENABLE_TEST_SERVERS: true,
+      LOGIN_SERVER: ['http://login.local'],
+      INFO_SERVER: ['http://info.local']
+    })
+    await e2eStack.loadE2eStack()
+    expect(e2eStack.chooseCoreServers()).toEqual(p07)
+  })
+})
+
+describe('infoServerList', () => {
+  it('gives the stack’s info host alone', async () => {
+    const { e2eStack } = freshModules(await makeDisklet('{"name":"p07"}'), {
+      ENABLE_E2E_STACKS: true,
+      ENABLE_TEST_SERVERS: true,
+      INFO_SERVER: ['http://info.local']
+    })
+    expect(await e2eStack.infoServerList()).toEqual([
+      'https://info.p07.edgetest.co'
+    ])
+  })
+
+  it('gives config.json’s INFO_SERVER alone, even with test servers on', async () => {
+    const { e2eStack } = freshModules(await makeDisklet(), {
+      ENABLE_E2E_STACKS: true,
+      ENABLE_TEST_SERVERS: true,
+      INFO_SERVER: ['http://info.local']
+    })
+    expect(await e2eStack.infoServerList()).toEqual(['http://info.local'])
+  })
+
+  it('gives the tester host alone when the build uses test servers', async () => {
+    for (const flags of [
+      { ENABLE_TEST_SERVERS: true },
+      { ENABLE_TEST_SERVERS: true, INFO_SERVER: [] },
+      { ENABLE_MAESTRO_BUILD: true }
+    ]) {
+      const { e2eStack } = freshModules(await makeDisklet(), flags)
+      expect(await e2eStack.infoServerList()).toEqual([INFO_TEST_SERVER])
+    }
+  })
+
+  it('gives the two production hosts alone otherwise', async () => {
+    const { e2eStack } = freshModules(await makeDisklet(), {
+      ENABLE_E2E_STACKS: true
+    })
+    expect(await e2eStack.infoServerList()).toEqual([
+      'https://info1.edge.app',
+      'https://info2.edge.app'
+    ])
+  })
+
+  it('waits for the saved stack to be read', async () => {
+    const { disklet, release } = makeDeferredDisklet('{"name":"p07"}')
+    const { e2eStack } = freshModules(disklet, { ENABLE_E2E_STACKS: true })
+    let servers: string[] | undefined
+    const pending = e2eStack.infoServerList().then(list => {
+      servers = list
+    })
+    await flushMicrotasks()
+    expect(servers).toBe(undefined)
+    release()
+    await pending
+    expect(servers).toEqual(['https://info.p07.edgetest.co'])
+  })
+})
