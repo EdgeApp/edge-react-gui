@@ -45,6 +45,7 @@ export interface OpenContextOptions {
   pluginIds: string[]
   /** edge-core-js's disk in Node: a fresh directory per build or verify. */
   path: string
+  log?: (line: string) => void
 }
 
 export type OpenContext = (opts: OpenContextOptions) => Promise<EdgeContext>
@@ -149,7 +150,8 @@ export async function buildWorld(
     hosts,
     key,
     pluginIds: pluginIdsFor(spec.accounts),
-    path: join(deps.scratchDir, `build-${world}`)
+    path: join(deps.scratchDir, `build-${world}`),
+    log
   })
   const accounts: WorldAccount[] = []
   try {
@@ -248,7 +250,8 @@ export async function verifyWorld(
     hosts,
     key,
     pluginIds: pluginIdsFor(files.accounts.accounts),
-    path: join(deps.scratchDir, `verify-${world}`)
+    path: join(deps.scratchDir, `verify-${world}`),
+    log
   })
   try {
     for (const want of files.accounts.accounts) {
