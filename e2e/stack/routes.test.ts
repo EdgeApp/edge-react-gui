@@ -24,7 +24,8 @@ import {
   deleteApiKey,
   health,
   restoreWorld,
-  serverLog
+  serverLog,
+  UnitsNotReady
 } from './routes'
 import { stringifyJsonl, type WorldAccounts } from './world'
 
@@ -98,6 +99,7 @@ beforeEach(() => {
       {
         name: 'login',
         unit: 'edge-login',
+        port: 8010,
         logFile: join(dir, 'login.log'),
         commitFile: join(dir, 'login.commit')
       },
@@ -112,7 +114,9 @@ beforeEach(() => {
     unitState: async unit => (unit === 'edge-sync' ? 'failed' : 'active'),
     restartUnit: async unit => {
       restarted.push(unit)
-    }
+    },
+    probe: async () => true,
+    sleep: async () => {}
   }
 })
 
@@ -128,9 +132,24 @@ describe('health', () => {
     expect(reply.body).toEqual({
       active: false,
       units: {
-        login: { unit: 'edge-login', state: 'active', commit: 'abc123' },
-        sync: { unit: 'edge-sync', state: 'failed', commit: undefined },
-        info: { unit: 'edge-info', state: 'active', commit: undefined }
+        login: {
+          unit: 'edge-login',
+          state: 'active',
+          ready: true,
+          commit: 'abc123'
+        },
+        sync: {
+          unit: 'edge-sync',
+          state: 'failed',
+          ready: false,
+          commit: undefined
+        },
+        info: {
+          unit: 'edge-info',
+          state: 'active',
+          ready: true,
+          commit: undefined
+        }
       }
     })
   })
@@ -144,6 +163,58 @@ describe('health', () => {
     expect(body.units.info.state).toBe('unknown')
     deps.unitState = async () => 'active'
     expect(((await health(deps)).body as { active: boolean }).active).toBe(true)
+  })
+
+  it('is not ready while an active unit does not answer on its port', async () => {
+    deps.unitState = async () => 'active'
+    const probed: number[] = []
+    deps.probe = async port => {
+      probed.push(port)
+      return false
+    }
+    const body = (await health(deps)).body as { active: boolean; units: any }
+    expect(body.active).toBe(false)
+    expect(body.units.login).toMatchObject({ state: 'active', ready: false })
+    expect(body.units.info.ready).toBe(true)
+    expect(probed).toEqual([8010])
+    deps.probe = async () => {
+      throw new Error('refused')
+    }
+    expect(((await health(deps)).body as any).units.login.ready).toBe(false)
+  })
+})
+
+describe('restarts wait for the servers to answer', () => {
+  const pair = { apiKey: 'e2eKeyTwo', apiSecret: '0a0b' }
+
+  it('replies once a restarted unit answers again', async () => {
+    deps.unitState = async () => 'active'
+    let tries = 0
+    deps.probe = async () => ++tries > 3
+    await createApiKey(deps, pair)
+    tries = 0
+    const reply = await deleteApiKey(deps, 'e2eKeyTwo')
+    expect(reply.status).toBe(200)
+    expect(tries).toBe(4)
+  })
+
+  it('throws UnitsNotReady when one never answers', async () => {
+    deps.unitState = async () => 'active'
+    deps.probe = async () => false
+    deps.readyTimeoutMs = 0
+    await createApiKey(deps, pair)
+    await expect(deleteApiKey(deps, 'e2eKeyTwo')).rejects.toThrow(
+      new UnitsNotReady('login did not answer within 0s of a restart')
+    )
+  })
+
+  it('waits with real timers when no sleep is given', async () => {
+    deps.unitState = async () => 'active'
+    let tries = 0
+    deps.probe = async () => ++tries > 1
+    deps.sleep = undefined
+    await createApiKey(deps, pair)
+    expect((await deleteApiKey(deps, 'e2eKeyTwo')).status).toBe(200)
   })
 })
 
