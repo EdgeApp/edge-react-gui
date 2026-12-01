@@ -192,6 +192,14 @@ describe('lint', () => {
         "import { openNodeContext } from '../core/edgeNode'",
         'node-tooling-import'
       ],
+      [
+        "import { buildWorld } from '../../core/worlds.ts'",
+        'node-tooling-import'
+      ],
+      ["import { main } from '../../cli'", 'node-tooling-import'],
+      ["import core from 'edge-core-js/lib/node/index.js'", 'edge-core-js'],
+      ["const sim = '0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d'", 'device-id'],
+      ["const sim = '0A1B2C3D-4E5F-6A7B-8C9D-0E1F2A3B4C5D'", 'device-id'],
       ['const key = process.env.KEY', 'process-env'],
       ["const host = 'login.example.com'", 'hostname'],
       ["const local = 'localhost'", 'hostname'],
@@ -328,6 +336,45 @@ describe('validate', () => {
       'surfaces must name at least one',
       'apps must be a list',
       'scenarios must name at least one'
+    ])
+  })
+
+  it('reports wrongly shaped fields instead of throwing', () => {
+    const file = writeTree()
+    expect(
+      validateSpec(
+        {
+          ...good,
+          surfaces: {
+            'ios-app': { devices: { role: 'phone' } },
+            'android-app': { devices: [null] }
+          },
+          apps: 'edge-ios',
+          worlds: 'w'
+        },
+        file,
+        dir,
+        loaders
+      )
+    ).toEqual([
+      'ios-app: devices must be a list',
+      'android-app: a device must be an object',
+      'apps must be a list',
+      'ios-app needs edge-ios in apps',
+      'android-app needs edge-android in apps',
+      'worlds must list world names'
+    ])
+    const thrown = validateTree(dir, false, {
+      ...loaders,
+      spec: () => ({
+        ...good,
+        get covers(): string[] {
+          throw new Error('trap')
+        }
+      })
+    })
+    expect(thrown.problems).toEqual([
+      'tests/cat/feature/thing.e2e.ts: could not be checked: Error: trap'
     ])
   })
 

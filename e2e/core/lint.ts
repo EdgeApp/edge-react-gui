@@ -28,7 +28,7 @@ const RULES: Rule[] = [
   {
     rule: 'edge-core-js',
     pattern:
-      /(?:from\s+|import\s+|require\(\s*|import\(\s*)['"]edge-core-js(?:\/[\w/]+)?['"]/
+      /(?:from\s+|import\s+|require\(\s*|import\(\s*)['"]edge-core-js(?:\/[^'"]*)?['"]/
   },
   {
     rule: 'stack-import',
@@ -39,7 +39,7 @@ const RULES: Rule[] = [
     // These load edge-core-js, its plugins and Node's resolver hook:
     rule: 'node-tooling-import',
     pattern:
-      /(?:from\s+|import\s+|require\(\s*|import\(\s*)['"][^'"]*\/core\/(?:worlds|edgeNode)['"]/
+      /(?:from\s+|import\s+|require\(\s*|import\(\s*)['"][^'"]*\/(?:core\/(?:worlds|edgeNode)|cli)(?:\.[jt]s)?['"]/
   },
   { rule: 'process-env', pattern: /\bprocess\s*\.\s*env\b/ },
   {
@@ -61,7 +61,7 @@ const RULES: Rule[] = [
   {
     rule: 'device-id',
     pattern:
-      /\b(?:[0-9A-F]{8}-[0-9A-F]{16}|[0-9a-f]{40}|(?=[0-9A-Z]*\d)(?=[0-9A-Z]*[A-Z])[0-9A-Z]{10,16})\b/
+      /\b(?:[0-9A-F]{8}-[0-9A-F]{16}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}|[0-9a-f]{40}|(?=[0-9A-Z]*\d)(?=[0-9A-Z]*[A-Z])[0-9A-Z]{10,16})\b/
   },
   { rule: 'home-path', pattern: /(?:\/Users\/|\/home\/|['"`]~\/)/ }
 ]
