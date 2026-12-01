@@ -81,6 +81,8 @@ interface FakeOptions {
   /** Wallet id → the name a login sees. */
   names?: Record<string, string>
   badPassword?: boolean
+  /** Password logins meet the IP challenge, as from an unknown machine. */
+  ipChallenge?: boolean
   badPin?: boolean
   otherLogin?: boolean
 }
@@ -154,6 +156,12 @@ function makeFakeContext(
     },
     async loginWithPassword() {
       if (opts.badPassword === true) throw new Error('bad password')
+      if (opts.ipChallenge === true) {
+        throw Object.assign(new Error('IP challenge'), {
+          name: 'OtpError',
+          reason: 'ip'
+        })
+      }
       return makeAccount(opts.otherLogin === true ? Buffer.from('other') : ROOT)
     },
     async loginWithPIN() {
@@ -354,6 +362,42 @@ describe('verifyWorld', () => {
       'tiny/user: signed in to another login id',
       'tiny/user: wallet wallet1 is named Renamed',
       'tiny/user: PIN login failed: Error: bad pin'
+    ])
+  })
+
+  it('passes an enforce account that meets the IP challenge, and only that', async () => {
+    const files = await built()
+    const enforcing = {
+      ...files,
+      accounts: {
+        ...files.accounts,
+        accounts: files.accounts.accounts.map(a => ({
+          ...a,
+          ipValidation: 'enforce' as const
+        }))
+      }
+    }
+    const report = await verifyWorld(
+      'tiny',
+      enforcing,
+      key,
+      hosts,
+      deps({ ipChallenge: true })
+    )
+    expect(report).toEqual({ world: 'tiny', ok: true, problems: [] })
+    expect(lines).toContain(
+      'world tiny: user met the IP challenge, as enforce asks'
+    )
+    // A bypass account must not meet it:
+    const bypassing = await verifyWorld(
+      'tiny',
+      files,
+      key,
+      hosts,
+      deps({ ipChallenge: true })
+    )
+    expect(bypassing.problems).toEqual([
+      'tiny/user: password login failed: OtpError: IP challenge'
     ])
   })
 
