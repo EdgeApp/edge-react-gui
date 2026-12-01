@@ -1,0 +1,73 @@
+/**
+ * @jest-environment node
+ */
+import { describe, expect, it, jest } from '@jest/globals'
+import {
+  addEdgeCorePlugins,
+  lockEdgeCorePlugins,
+  makeEdgeContext
+} from 'edge-core-js'
+
+import { openNodeContext, pickPlugins } from './edgeNode'
+
+// Hoisted above the imports, so the factory makes its own mocks:
+jest.mock('edge-core-js', () => ({
+  makeEdgeContext: jest.fn(async (opts: unknown) => ({ opts })),
+  addEdgeCorePlugins: jest.fn(),
+  lockEdgeCorePlugins: jest.fn()
+}))
+
+const bitcoin = (): unknown => 'bitcoin plugin'
+const ethereum = (): unknown => 'ethereum plugin'
+const packages = [
+  () => ({ bitcoin, litecoin: bitcoin } as any),
+  () => ({ ethereum, bitcoin: ethereum } as any)
+]
+
+describe('pickPlugins', () => {
+  it('takes each asked plugin from the first package that has it', () => {
+    expect(pickPlugins(packages, ['bitcoin', 'ethereum'])).toEqual({
+      bitcoin,
+      ethereum
+    })
+  })
+
+  it('names a plugin no package supplies', () => {
+    expect(() => pickPlugins(packages, ['bitcoin', 'monero'])).toThrow(
+      'No currency plugin for monero'
+    )
+  })
+})
+
+describe('openNodeContext', () => {
+  it('registers plugins once and points core at the stack', async () => {
+    const opts = {
+      hosts: {
+        login: 'https://login.p01.example.com',
+        sync: 'https://sync.p01.example.com',
+        info: 'https://info.p01.example.com',
+        control: 'https://control.p01.example.com'
+      },
+      key: { apiKey: 'harnessKey', apiSecret: '00ff' },
+      pluginIds: ['bitcoin'],
+      path: '/scratch/build'
+    }
+    await openNodeContext(opts, packages)
+    await openNodeContext(opts, packages)
+    expect(addEdgeCorePlugins).toHaveBeenCalledTimes(1)
+    expect(addEdgeCorePlugins).toHaveBeenCalledWith({ bitcoin })
+    expect(lockEdgeCorePlugins).toHaveBeenCalledTimes(1)
+    expect(makeEdgeContext).toHaveBeenLastCalledWith({
+      apiKey: 'harnessKey',
+      apiSecret: Uint8Array.from([0, 255]),
+      appId: '',
+      path: '/scratch/build',
+      loginServer: 'https://login.p01.example.com',
+      infoServer: 'https://info.p01.example.com',
+      syncServer: 'https://sync.p01.example.com',
+      changeServer: 'wss://change.p01.example.com',
+      plugins: { bitcoin: true },
+      skipBlockHeight: true
+    })
+  })
+})

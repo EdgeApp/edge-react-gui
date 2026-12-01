@@ -1,0 +1,405 @@
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  readSync,
+  statSync
+} from 'node:fs'
+
+import type { StackConfig } from './config.ts'
+import { type CouchClient, type CouchDoc, purgeBatches } from './couch.ts'
+import {
+  asWorldFiles,
+  findOwnedDocs,
+  isWorldName,
+  readWorld,
+  type WorldFiles
+} from './world.ts'
+
+export interface ControlDeps {
+  config: StackConfig
+  couch: CouchClient
+  /** systemd's word for a unit's state: `active`, `failed`, `inactive`… */
+  unitState: (unit: string) => Promise<string>
+  restartUnit: (unit: string) => Promise<void>
+}
+
+export interface Reply {
+  status: number
+  body: unknown
+}
+
+const LOGIN_API_KEYS = 'login-api-keys'
+const LOGIN_SETTINGS = 'login-settings'
+const INFO_KEYS = 'info_keys'
+const DEFAULT_APP_ID = 'edge'
+/** The most of a log one call returns, from its end. */
+const MAX_LOG_BYTES = 4 * 1024 * 1024
+/** How many documents' revisions are read at once during a restore. */
+const PARALLEL_READS = 16
+
+const ok = (body: unknown): Reply => ({ status: 200, body })
+const badRequest = (error: string): Reply => ({ status: 400, body: { error } })
+
+function asObject(raw: unknown): Record<string, unknown> {
+  return raw != null && typeof raw === 'object' && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : {}
+}
+
+// ---------------------------------------------------------------------
+// GET /health
+// ---------------------------------------------------------------------
+
+export async function health(deps: ControlDeps): Promise<Reply> {
+  const units: Record<
+    string,
+    { unit: string; state: string; commit?: string }
+  > = {}
+  for (const row of deps.config.units) {
+    const state = await deps.unitState(row.unit).catch(() => 'unknown')
+    const commit =
+      row.commitFile != null && existsSync(row.commitFile)
+        ? readFileSync(row.commitFile, 'utf8').trim()
+        : undefined
+    units[row.name] = { unit: row.unit, state, commit }
+  }
+  const active = Object.values(units).every(unit => unit.state === 'active')
+  return ok({ active, units })
+}
+
+// ---------------------------------------------------------------------
+// POST /world/restore
+// ---------------------------------------------------------------------
+
+async function mapLimit<T, U>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<U>
+): Promise<U[]> {
+  const out: U[] = []
+  for (let i = 0; i < items.length; i += limit) {
+    out.push(...(await Promise.all(items.slice(i, i + limit).map(fn))))
+  }
+  return out
+}
+
+/** The login id part of an `ipValidationBypass` row, which may carry `# comment`. */
+function bypassId(row: string): string {
+  const hash = row.indexOf('#')
+  return (hash < 0 ? row : row.slice(0, hash)).trim()
+}
+
+/**
+ * Purges every document id the world lists, every revision of it,
+ * then inserts the world's documents with their committed revisions,
+ * so the world is exactly as committed whatever happened to it since.
+ */
+export async function restoreWorld(
+  deps: ControlDeps,
+  body: unknown
+): Promise<Reply> {
+  const { world, files: inline } = asObject(body)
+  if (typeof world !== 'string' || !isWorldName(world)) {
+    return badRequest('world must be a world name')
+  }
+  let files: WorldFiles
+  try {
+    files =
+      inline != null
+        ? asWorldFiles(inline, world)
+        : readWorld(deps.config.worldsDir, world)
+  } catch (error: unknown) {
+    return badRequest(error instanceof Error ? error.message : String(error))
+  }
+
+  // Everything the accounts own now, so a document added after the dump
+  // goes as well as the ones the world lists:
+  const { couch } = deps
+  const owned = await findOwnedDocs(
+    async (db, selector) => await couch.find(db, selector, ['_id']),
+    files.accounts.accounts
+  )
+  const restored: Record<string, number> = {}
+  const dbs = new Set([...Object.keys(files.couch), ...Object.keys(owned)])
+  for (const db of dbs) {
+    const docs = files.couch[db] ?? []
+    const ids = [
+      ...new Set([...docs, ...(owned[db] ?? [])].map(doc => doc._id))
+    ]
+    const revs = await mapLimit(ids, PARALLEL_READS, async id => ({
+      id,
+      revs: await couch.leafRevs(db, id)
+    }))
+    const purge: Record<string, string[]> = {}
+    for (const row of revs) if (row.revs.length > 0) purge[row.id] = row.revs
+    for (const batch of purgeBatches(purge)) await couch.purge(db, batch)
+    await couch.insertExact(db, docs)
+    restored[db] = docs.length
+  }
+
+  // Accounts that skip IP validation, as the login server reads it live:
+  const bypass = files.accounts.accounts.filter(
+    account => account.ipValidation === 'bypass'
+  )
+  if (bypass.length > 0) {
+    const settings: CouchDoc = (await couch.get(
+      LOGIN_SETTINGS,
+      'settings'
+    )) ?? {
+      _id: 'settings'
+    }
+    const rows = Array.isArray(settings.ipValidationBypass)
+      ? (settings.ipValidationBypass as string[])
+      : []
+    const have = new Set(rows.map(bypassId))
+    const added = bypass
+      .filter(account => !have.has(account.loginId))
+      .map(account => `${account.loginId} # e2e ${world}/${account.role}`)
+    if (added.length > 0) {
+      await couch.put(LOGIN_SETTINGS, {
+        ...settings,
+        ipValidationBypass: [...rows, ...added]
+      })
+    }
+  }
+
+  return ok({
+    world,
+    restored,
+    ipValidationBypass: bypass.map(account => account.loginId)
+  })
+}
+
+// ---------------------------------------------------------------------
+// POST /couch/find
+// ---------------------------------------------------------------------
+
+/** A read-back query. Any database, since the dump of a world reads them all. */
+export async function couchFind(
+  deps: ControlDeps,
+  body: unknown
+): Promise<Reply> {
+  const { db, selector, fields } = asObject(body)
+  if (typeof db !== 'string' || db === '') return badRequest('db is required')
+  if (selector == null || typeof selector !== 'object') {
+    return badRequest('selector must be an object')
+  }
+  if (
+    fields != null &&
+    (!Array.isArray(fields) || fields.some(f => typeof f !== 'string'))
+  ) {
+    return badRequest('fields must be an array of strings')
+  }
+  const docs = await deps.couch.find(db, selector, fields as string[])
+  return ok({ docs })
+}
+
+// ---------------------------------------------------------------------
+// POST /login/api-keys, DELETE /login/api-keys/:apiKey
+// ---------------------------------------------------------------------
+
+/** Hex of 1 to 32 bytes, as the fixture's `apiSecret` is. */
+const HEX = /^(?:[0-9a-f]{2}){1,32}$/
+const API_KEY = /^\S{1,128}$/
+
+/** Restarts the config's units of these names; a local run may have none. */
+async function restartUnits(
+  deps: ControlDeps,
+  names: string[]
+): Promise<string[]> {
+  const restarted: string[] = []
+  for (const row of deps.config.units) {
+    if (!names.includes(row.name)) continue
+    await deps.restartUnit(row.unit)
+    restarted.push(row.name)
+  }
+  return restarted
+}
+
+/** The login server's user document for a key, whose `_id` is a username. */
+const loginUserId = (apiKey: string): string => `e2e-${apiKey}`
+/** The name of the key's row in the app's `info_keys` document. */
+const infoKeyName = (apiKey: string): string => `e2e-${apiKey}`
+
+interface KeyFlags {
+  hasIpValidation: boolean
+  skipCreationChallenge: boolean
+  skipLoginChallenge: boolean
+}
+
+function asFlags(raw: unknown): KeyFlags {
+  const flags = asObject(raw)
+  const flag = (name: string, fallback: boolean): boolean =>
+    typeof flags[name] === 'boolean' ? flags[name] : fallback
+  return {
+    hasIpValidation: flag('hasIpValidation', true),
+    skipCreationChallenge: flag('skipCreationChallenge', false),
+    skipLoginChallenge: flag('skipLoginChallenge', false)
+  }
+}
+
+/**
+ * Registers a key pair with the login server and the info server.
+ * `apiSecret` is hex, as the login server's `make-api-key` prints it;
+ * both servers store it base64.
+ */
+export async function createApiKey(
+  deps: ControlDeps,
+  body: unknown
+): Promise<Reply> {
+  const { apiKey, apiSecret, flags, appId = DEFAULT_APP_ID } = asObject(body)
+  if (typeof apiKey !== 'string' || !API_KEY.test(apiKey)) {
+    return badRequest('apiKey must be 1 to 128 characters with no whitespace')
+  }
+  if (typeof apiSecret !== 'string' || !HEX.test(apiSecret)) {
+    return badRequest('apiSecret must be lowercase hex of 1 to 32 bytes')
+  }
+  if (typeof appId !== 'string' || appId === '') {
+    return badRequest('appId must be a string')
+  }
+  const secret = Buffer.from(apiSecret, 'hex').toString('base64')
+  const created = new Date().toISOString()
+  const { couch } = deps
+
+  const userId = loginUserId(apiKey)
+  const user = await couch.get(LOGIN_API_KEYS, userId)
+  await couch.put(LOGIN_API_KEYS, {
+    ...asFlags(flags),
+    _id: userId,
+    _rev: user?._rev,
+    created,
+    dynamicVoucherActivation: true,
+    isSupportTool: false,
+    apiKeys: {
+      [apiKey]: {
+        type: 'hmac',
+        secret,
+        created,
+        enabled: true,
+        enableCreation: true
+      }
+    }
+  })
+
+  const name = infoKeyName(apiKey)
+  const partner: CouchDoc = (await couch.get(INFO_KEYS, appId)) ?? {
+    _id: appId,
+    comment: 'Written by the e2e control server',
+    created
+  }
+  const apiKeys = {
+    ...asObject(partner.apiKeys),
+    [name]: { type: 'hmac', key: apiKey, secret, enabled: true, created }
+  }
+  const layers = (Array.isArray(partner.layers) ? partner.layers : []).filter(
+    (layer: { comment?: string }) => layer.comment !== name
+  )
+  // One layer per key with every partner key empty, so the app's appKeys
+  // rollup answers without any real partner credential:
+  layers.push({ comment: name, apiKeys: [name], keys: {} })
+  await couch.put(INFO_KEYS, { ...partner, apiKeys, layers })
+
+  // The info server caches the whole app document for five minutes, so only
+  // a restart makes it see the new row at once:
+  const restarted = await restartUnits(deps, ['info'])
+  return ok({
+    apiKey,
+    loginUser: userId,
+    infoDoc: appId,
+    infoName: name,
+    restarted
+  })
+}
+
+export async function deleteApiKey(
+  deps: ControlDeps,
+  apiKey: string,
+  appId: string = DEFAULT_APP_ID
+): Promise<Reply> {
+  if (!API_KEY.test(apiKey)) return badRequest('bad apiKey')
+  const { couch } = deps
+  let found = false
+
+  const user = await couch.get(LOGIN_API_KEYS, loginUserId(apiKey))
+  if (user?._rev != null) {
+    await couch.remove(LOGIN_API_KEYS, user._id, user._rev)
+    found = true
+  }
+
+  const name = infoKeyName(apiKey)
+  const partner = await couch.get(INFO_KEYS, appId)
+  if (partner != null && asObject(partner.apiKeys)[name] != null) {
+    const apiKeys = Object.fromEntries(
+      Object.entries(asObject(partner.apiKeys)).filter(([key]) => key !== name)
+    )
+    const layers = (Array.isArray(partner.layers) ? partner.layers : [])
+      .map((layer: { apiKeys?: string[] }) => ({
+        ...layer,
+        apiKeys: (layer.apiKeys ?? []).filter(key => key !== name)
+      }))
+      .filter(layer => layer.apiKeys.length > 0)
+    await couch.put(INFO_KEYS, { ...partner, apiKeys, layers })
+    found = true
+  }
+
+  if (!found) return { status: 404, body: { error: `No key ${apiKey}` } }
+
+  // Both servers cache keys for five minutes, so only a restart
+  // makes them refuse a deleted key at once:
+  const restarted = await restartUnits(deps, ['login', 'info'])
+  return ok({ apiKey, deleted: true, restarted })
+}
+
+// ---------------------------------------------------------------------
+// GET /server-log
+// ---------------------------------------------------------------------
+
+/**
+ * A unit's log from a byte offset, so a caller can note the end before
+ * an action and read only what came after it. `caddy` is the access log.
+ */
+export function serverLog(
+  deps: ControlDeps,
+  unitName: string | null,
+  sinceRaw: string | null
+): Reply {
+  const { accessLog, units } = deps.config
+  const path =
+    unitName === 'caddy'
+      ? accessLog
+      : units.find(row => row.name === unitName)?.logFile
+  if (unitName == null || path == null) {
+    return badRequest(
+      `unit must be one of ${[...units.map(row => row.name), 'caddy'].join(
+        ', '
+      )}`
+    )
+  }
+  const since = sinceRaw == null ? 0 : Number(sinceRaw)
+  if (!Number.isInteger(since) || since < 0) {
+    return badRequest('since must be a byte offset')
+  }
+  if (!existsSync(path)) return ok({ unit: unitName, from: 0, to: 0, text: '' })
+
+  const size = statSync(path).size
+  // A log that shrank was rotated, so all of it is new:
+  let from = since > size ? 0 : since
+  const truncated = size - from > MAX_LOG_BYTES
+  if (truncated) from = size - MAX_LOG_BYTES
+  const buffer = Buffer.alloc(size - from)
+  const fd = openSync(path, 'r')
+  try {
+    readSync(fd, buffer, 0, buffer.length, from)
+  } finally {
+    closeSync(fd)
+  }
+  return ok({
+    unit: unitName,
+    from,
+    to: size,
+    truncated,
+    text: buffer.toString('utf8')
+  })
+}
