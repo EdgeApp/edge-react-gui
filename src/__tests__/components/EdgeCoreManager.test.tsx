@@ -220,71 +220,88 @@ const flushMicrotasks = async (): Promise<void> => {
 
 const productionHost = /\.edge\.app(\/|$)/
 
+/**
+ * Each case loads the whole EdgeCoreManager graph in a fresh registry, which
+ * takes seconds under coverage instrumentation on a busy machine:
+ */
+const BOOT_TIMEOUT_MS = 60000
+const waitOptions = { timeout: 30000 }
+
 describe('EdgeCoreManager boot order', () => {
-  it('reads the saved stack before any info request, and hands the core its servers', async () => {
-    const { React, rtl, ecm, requests, getText, release } = boot(
-      true,
-      '{"name":"p07"}'
-    )
-    // The warm-up has started, but waits for the stack file:
-    await flushMicrotasks()
-    expect(stackReads(getText)).toBe(1)
-    expect(requests).toEqual([])
+  it(
+    'reads the saved stack before any info request, and hands the core its servers',
+    async () => {
+      const { React, rtl, ecm, requests, getText, release } = boot(
+        true,
+        '{"name":"p07"}'
+      )
+      // The warm-up has started, but waits for the stack file:
+      await flushMicrotasks()
+      expect(stackReads(getText)).toBe(1)
+      expect(requests).toEqual([])
 
-    const rendered = rtl.render(React.createElement(ecm.EdgeCoreManager))
-    await flushMicrotasks()
-    expect(requests).toEqual([])
-    expect(mockContextProps).toEqual([])
+      const rendered = rtl.render(React.createElement(ecm.EdgeCoreManager))
+      await flushMicrotasks()
+      expect(requests).toEqual([])
+      expect(mockContextProps).toEqual([])
 
-    release()
-    await rtl.waitFor(() => {
-      expect(mockContextProps.length).toBeGreaterThan(0)
-    })
-    // The signed infoRollup and every other request went to the stack only:
-    expect(requests.length).toBeGreaterThan(0)
-    for (const request of requests) {
-      expect(request.url.startsWith('https://info.p07.edgetest.co/')).toBe(true)
-      expect(productionHost.test(request.url)).toBe(false)
-      expect(request.afterRead).toBe(true)
-    }
-    expect(stackReads(getText)).toBe(1)
-
-    const props = mockContextProps[mockContextProps.length - 1]
-    expect({
-      loginServer: props.loginServer,
-      infoServer: props.infoServer,
-      syncServer: props.syncServer,
-      changeServer: props.changeServer
-    }).toEqual({
-      loginServer: 'https://login.p07.edgetest.co',
-      infoServer: 'https://info.p07.edgetest.co',
-      syncServer: 'https://sync.p07.edgetest.co',
-      changeServer: 'wss://change.p07.edgetest.co'
-    })
-    rendered.unmount()
-  })
-
-  it('holds nothing and sets no stack host without the flag', async () => {
-    const { React, rtl, ecm, requests, getText } = boot(false)
-    // Nothing waits on the stack file, which is never read:
-    await rtl.waitFor(() => {
+      release()
+      await rtl.waitFor(() => {
+        expect(mockContextProps.length).toBeGreaterThan(0)
+      }, waitOptions)
+      // The signed infoRollup and every other request went to the stack only:
       expect(requests.length).toBeGreaterThan(0)
-    })
-    const rendered = rtl.render(React.createElement(ecm.EdgeCoreManager))
-    await rtl.waitFor(() => {
-      expect(mockContextProps.length).toBeGreaterThan(0)
-    })
-    expect(stackReads(getText)).toBe(0)
-    const props = mockContextProps[mockContextProps.length - 1]
-    for (const key of [
-      'loginServer',
-      'infoServer',
-      'syncServer',
-      'changeServer'
-    ])
-      expect(props[key]).toBe(undefined)
-    for (const request of requests)
-      expect(request.url.includes('edgetest.co')).toBe(false)
-    rendered.unmount()
-  })
+      for (const request of requests) {
+        expect(request.url.startsWith('https://info.p07.edgetest.co/')).toBe(
+          true
+        )
+        expect(productionHost.test(request.url)).toBe(false)
+        expect(request.afterRead).toBe(true)
+      }
+      expect(stackReads(getText)).toBe(1)
+
+      const props = mockContextProps[mockContextProps.length - 1]
+      expect({
+        loginServer: props.loginServer,
+        infoServer: props.infoServer,
+        syncServer: props.syncServer,
+        changeServer: props.changeServer
+      }).toEqual({
+        loginServer: 'https://login.p07.edgetest.co',
+        infoServer: 'https://info.p07.edgetest.co',
+        syncServer: 'https://sync.p07.edgetest.co',
+        changeServer: 'wss://change.p07.edgetest.co'
+      })
+      rendered.unmount()
+    },
+    BOOT_TIMEOUT_MS
+  )
+
+  it(
+    'holds nothing and sets no stack host without the flag',
+    async () => {
+      const { React, rtl, ecm, requests, getText } = boot(false)
+      // Nothing waits on the stack file, which is never read:
+      await rtl.waitFor(() => {
+        expect(requests.length).toBeGreaterThan(0)
+      }, waitOptions)
+      const rendered = rtl.render(React.createElement(ecm.EdgeCoreManager))
+      await rtl.waitFor(() => {
+        expect(mockContextProps.length).toBeGreaterThan(0)
+      }, waitOptions)
+      expect(stackReads(getText)).toBe(0)
+      const props = mockContextProps[mockContextProps.length - 1]
+      for (const key of [
+        'loginServer',
+        'infoServer',
+        'syncServer',
+        'changeServer'
+      ])
+        expect(props[key]).toBe(undefined)
+      for (const request of requests)
+        expect(request.url.includes('edgetest.co')).toBe(false)
+      rendered.unmount()
+    },
+    BOOT_TIMEOUT_MS
+  )
 })
