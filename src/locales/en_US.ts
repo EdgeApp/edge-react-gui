@@ -1277,6 +1277,11 @@ const strings = {
   alert_deep_link_no_wallet:
     'No wallets exist that support %1$s. You can create a wallet for %2$s by tapping + on the Wallet List screen.',
   alert_deep_link_no_wallet_for_uri: 'No wallets exist that support this link.',
+  // An edge://e2e/stack link saved a test stack, used from the next launch:
+  e2e_stack_set_1s: 'Test stack set: %1$s',
+  e2e_stack_restart_message: 'Close and reopen the app to use it.',
+  // The Help footer line of a build pointed at an end-to-end test stack:
+  e2e_stack_label_1s: 'Test stack: %1$s',
   payment_redirect_checking_order: 'Checking sell order...',
   payment_redirect_order_closed_title: 'Sell Order Closed',
   payment_redirect_order_closed_message:
