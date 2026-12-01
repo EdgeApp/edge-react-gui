@@ -2,6 +2,7 @@ import type { WorldAccount } from '../stack/world'
 import type { ControlClient, StackHandle } from './control'
 import type { EdgeDevice, Selector } from './device'
 import type { AppKind, DeviceClass } from './e2eSpec'
+import { BlockedError, HarnessError } from './result'
 
 export interface CheckpointOptions {
   /** The selectors that must be visible. */
@@ -50,12 +51,12 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
   function pick(role?: string): ContextParts['devices'][string] {
     const name = role ?? (roles.length === 1 ? roles[0] : undefined)
     if (name == null) {
-      throw new Error(
+      throw new HarnessError(
         `Name the device role: this scenario has ${roles.join(', ')}`
       )
     }
     const found = parts.devices[name]
-    if (found == null) throw new Error(`No device role ${name}`)
+    if (found == null) throw new HarnessError(`No device role ${name}`)
     return found
   }
 
@@ -71,12 +72,14 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
           ? kindOrRole
           : PLATFORM_APP[platform(kindOrRole)]
       const id = parts.apps[kind]
-      if (id == null) throw new Error(`No app id for ${kind}`)
+      if (id == null) throw new BlockedError(`No app id for ${kind}`)
       return id
     },
     account(role) {
       const found = parts.accounts.find(account => account.role === role)
-      if (found == null) throw new Error(`No world account with role ${role}`)
+      if (found == null) {
+        throw new HarnessError(`No world account with role ${role}`)
+      }
       return found
     },
     stack: parts.stack,

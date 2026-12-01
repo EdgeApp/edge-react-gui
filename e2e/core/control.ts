@@ -44,7 +44,8 @@ export interface ControlClient {
     flags?: object
   }) => Promise<void>
   deleteApiKey: (apiKey: string) => Promise<void>
-  serverLog: (unit: string, since?: number) => Promise<ServerLogPage>
+  /** From a byte offset, or `'end'` for only the current end offset. */
+  serverLog: (unit: string, since?: number | 'end') => Promise<ServerLogPage>
 }
 
 function asRecord(raw: unknown, what: string): Record<string, unknown> {
