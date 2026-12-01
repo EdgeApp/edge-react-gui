@@ -12,6 +12,7 @@ import {
 } from 'edge-core-js'
 
 import {
+  changeServerOf,
   installAbiStandIns,
   missingAbiStandIn,
   openNodeContext
@@ -110,5 +111,19 @@ describe('the accountbased ABI stand-in', () => {
     expect(() =>
       resolver._resolveFilename('./no-such-file.json', { filename: inPlugin })
     ).toThrow()
+  })
+})
+
+describe('changeServerOf', () => {
+  it('turns the login host into the change host, and refuses another shape', () => {
+    expect(changeServerOf('https://login.p01.example.com')).toBe(
+      'wss://change.p01.example.com'
+    )
+    expect(changeServerOf('https://login.p01.example.com/')).toBe(
+      'wss://change.p01.example.com'
+    )
+    expect(() => changeServerOf('https://auth.p01.example.com')).toThrow(
+      "The stack's login host must be https://login.<stack>"
+    )
   })
 })

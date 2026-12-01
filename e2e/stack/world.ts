@@ -73,7 +73,7 @@ export function asWorldFiles(raw: unknown, world: string): WorldFiles {
   files.accounts.accounts.forEach((account: unknown, i) => {
     const row = (account ?? {}) as Record<string, unknown>
     const where = `World ${world} accounts[${i}]`
-    for (const field of ['role', 'username', 'loginId']) {
+    for (const field of ['role', 'username', 'password', 'pin', 'loginId']) {
       if (typeof row[field] !== 'string' || row[field] === '') {
         throw new TypeError(`${where}.${field} must be a non-empty string`)
       }
@@ -86,6 +86,20 @@ export function asWorldFiles(raw: unknown, world: string): WorldFiles {
       if (!Array.isArray(list) || list.some(item => typeof item !== 'string')) {
         throw new TypeError(`${where}.${field} must list strings`)
       }
+    }
+    const wallets = row.wallets
+    if (
+      !Array.isArray(wallets) ||
+      wallets.some(
+        (wallet: unknown) =>
+          wallet == null ||
+          typeof wallet !== 'object' ||
+          ['name', 'type', 'id'].some(
+            key => typeof (wallet as Record<string, unknown>)[key] !== 'string'
+          )
+      )
+    ) {
+      throw new TypeError(`${where}.wallets must list { name, type, id }`)
     }
   })
   const couch = files.couch ?? {}
@@ -147,7 +161,7 @@ function underPrefixes(prefixes: string[]): object {
  */
 export async function findOwnedDocs(
   find: FindDocs,
-  accounts: WorldAccount[]
+  accounts: Array<Pick<WorldAccount, 'loginId' | 'loginIds' | 'repos'>>
 ): Promise<Record<string, CouchDoc[]>> {
   const logins = new Map<string, CouchDoc>()
   let frontier = [...new Set(accounts.flatMap(a => [a.loginId, ...a.loginIds]))]
