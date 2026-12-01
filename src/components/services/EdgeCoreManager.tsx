@@ -42,16 +42,11 @@ import { lstrings } from '../../locales/strings'
 import { addMetadataToContext } from '../../util/addMetadataToContext'
 import { onAttestationToken } from '../../util/attestation'
 import { allPlugins } from '../../util/corePlugins'
+import { chooseCoreServers, loadE2eStack } from '../../util/e2eStack'
 import { getNativeApiSigner, isUsableApiKey } from '../../util/edgeApiSigner'
 import { fakeUser } from '../../util/fake-user'
 import { initializeKeys } from '../../util/keysStore'
 import { debugLog } from '../../util/logger'
-import {
-  INFO_TEST_SERVER,
-  LOGIN_TEST_SERVER,
-  shouldUseTestServers,
-  SYNC_TEST_SERVER
-} from '../../util/maestro'
 import { getOsVersion } from '../../util/utils'
 import { LoadingSplashScreen } from '../progress-indicators/LoadingSplashScreen'
 import { showError } from './AirshipInstance'
@@ -61,10 +56,13 @@ import { cacheStyles, type Theme, useTheme } from './ThemeContext'
 // Start the disk read and signed infoRollup fetch during bundle evaluation so they
 // overlap the rest of startup. The WebView is gated behind keys and does not
 // overlap. The effect below awaits the same single-flighted promise, which by
-// then has usually already resolved.
-initializeKeys().catch((error: unknown) => {
-  console.warn('EdgeCoreManager: keys warm-up failed', String(error))
-})
+// then has usually already resolved. A saved test stack is read first, so no
+// info request goes out before the app knows which servers to use.
+loadE2eStack()
+  .then(initializeKeys)
+  .catch((error: unknown) => {
+    console.warn('EdgeCoreManager: keys warm-up failed', String(error))
+  })
 
 interface Props {}
 
@@ -163,7 +161,10 @@ async function buildContextOptions(): Promise<EdgeContextOptions> {
     },
 
     plugins: allPlugins,
-    skipBlockHeight: true
+    skipBlockHeight: true,
+
+    // A saved test stack, the tester hosts or config.json's servers:
+    ...chooseCoreServers()
   }
 }
 
@@ -205,6 +206,7 @@ export const EdgeCoreManager: React.FC<Props> = props => {
   useAsyncEffect(
     async () => {
       try {
+        await loadE2eStack()
         await initializeKeys()
         setContextOptions(await buildContextOptions())
       } catch (error: unknown) {
@@ -282,24 +284,6 @@ export const EdgeCoreManager: React.FC<Props> = props => {
     CONFIG.DEBUG_EXCHANGES ? exchangeDebugUri : exchangeUri
   ]
 
-  let infoServer: string | string[] | undefined
-  let loginServer: string | string[] | undefined
-  let syncServer: string | undefined
-
-  if (shouldUseTestServers()) {
-    console.log('Using test servers')
-    infoServer = INFO_TEST_SERVER
-    loginServer = LOGIN_TEST_SERVER
-    syncServer = SYNC_TEST_SERVER
-  }
-
-  if (CONFIG.LOGIN_SERVER != null && CONFIG.LOGIN_SERVER.length > 0) {
-    loginServer = CONFIG.LOGIN_SERVER
-  }
-  if (CONFIG.INFO_SERVER != null && CONFIG.INFO_SERVER.length > 0) {
-    infoServer = CONFIG.INFO_SERVER
-  }
-
   if (bootFatalError != null) {
     return (
       <View style={styles.bootErrorContainer}>
@@ -340,9 +324,6 @@ export const EdgeCoreManager: React.FC<Props> = props => {
           pluginUris={pluginUris}
           onLoad={handleContext}
           onError={handleError}
-          loginServer={loginServer}
-          infoServer={infoServer}
-          syncServer={syncServer}
         />
       )}
       {context == null ? (

@@ -1,11 +1,30 @@
-import { describe, expect, it } from '@jest/globals'
+import { describe, expect, it, jest } from '@jest/globals'
+import { makeMemoryDisklet } from 'disklet'
 
 import {
   type DeepLinkReadiness,
-  getDeepLinkReadiness
+  getDeepLinkReadiness,
+  launchDeepLink
 } from '../actions/DeepLinkingActions'
+import { Airship } from '../components/services/AirshipInstance'
+import { CONFIG } from '../config'
+import { defaultAccount } from '../reducers/CoreReducer'
 import type { DeepLink } from '../types/DeepLinkTypes'
 import { parseDeepLink } from '../util/DeepLinkParser'
+
+/** Runs `body` with the end-to-end test stack flag set as given. */
+async function withE2eStacks<T>(
+  enabled: boolean,
+  body: () => T | Promise<T>
+): Promise<T> {
+  const before = CONFIG.ENABLE_E2E_STACKS
+  CONFIG.ENABLE_E2E_STACKS = enabled
+  try {
+    return await body()
+  } finally {
+    CONFIG.ENABLE_E2E_STACKS = before
+  }
+}
 
 /**
  * Generates deep link unit tests using a simple table format.
@@ -925,6 +944,155 @@ describe('parseDeepLink', function () {
   })
 })
 
+describe('parseDeepLink e2eStack', function () {
+  it('accepts a test stack link in a flagged build, in both forms', async () => {
+    await withE2eStacks(true, () => {
+      for (const link of [
+        'edge://e2e/stack?name=p07',
+        'https://deep.edge.app/e2e/stack?name=p07'
+      ])
+        expect(parseDeepLink(link)).toEqual({ type: 'e2eStack', name: 'p07' })
+    })
+  })
+
+  it('refuses every e2e link as unknown without the flag', async () => {
+    await withE2eStacks(false, () => {
+      for (const link of [
+        'edge://e2e/stack?name=p07',
+        'https://deep.edge.app/e2e/stack?name=p07',
+        'edge://e2e/stack?name=x07',
+        'edge://e2e/other?name=p07',
+        'edge://e2e'
+      ])
+        expect(() => parseDeepLink(link)).toThrow('Unknown deep link format')
+    })
+  })
+
+  it('refuses a bad or missing stack name', async () => {
+    await withE2eStacks(true, () => {
+      for (const link of [
+        'edge://e2e/stack?name=p7',
+        'edge://e2e/stack?name=p007',
+        'edge://e2e/stack?name=x07',
+        'edge://e2e/stack?name=',
+        'edge://e2e/stack'
+      ])
+        expect(() => parseDeepLink(link)).toThrow('Invalid test stack name')
+    })
+  })
+
+  it('refuses any other e2e path as unknown', async () => {
+    await withE2eStacks(true, () => {
+      for (const link of ['edge://e2e/other?name=p07', 'edge://e2e'])
+        expect(() => parseDeepLink(link)).toThrow('Unknown deep link format')
+    })
+  })
+})
+
+describe('launchDeepLink e2eStack', function () {
+  /** The welcome screen of a cleared app: no account, the app's disklet. */
+  const makeLoggedOutState = (): any => ({
+    core: {
+      account: defaultAccount,
+      context: { clientId: '1111111111111111' },
+      disklet: makeMemoryDisklet()
+    },
+    ui: { settings: { defaultIsoFiat: 'iso:USD' } }
+  })
+
+  it('saves the stack at the welcome screen and asks for a restart', async () => {
+    const shown: any[] = []
+    const showSpy = jest
+      .spyOn(Airship, 'show')
+      .mockImplementation(async (render: any) => {
+        shown.push(render({}).props)
+        return 'ok'
+      })
+    try {
+      await withE2eStacks(true, async () => {
+        const state = makeLoggedOutState()
+        const link = parseDeepLink('edge://e2e/stack?name=p07')
+        expect(getDeepLinkReadiness(link)).toBe('loggedOut')
+        const navigation: any = { navigate: jest.fn(), push: jest.fn() }
+        expect(
+          await launchDeepLink(navigation, link)(jest.fn() as any, () => state)
+        ).toBe(true)
+        expect(
+          JSON.parse(await state.core.disklet.getText('e2eStack.json'))
+        ).toEqual({ name: 'p07' })
+        expect(shown.map(props => [props.title, props.message])).toEqual([
+          ['Test stack set: p07', 'Close and reopen the app to use it.']
+        ])
+        expect(navigation.navigate).not.toHaveBeenCalled()
+        expect(navigation.push).not.toHaveBeenCalled()
+      })
+    } finally {
+      showSpy.mockRestore()
+    }
+  })
+
+  it('never reaches the handler without the flag, since it fails to parse', async () => {
+    await withE2eStacks(false, () => {
+      expect(() => parseDeepLink('edge://e2e/stack?name=p07')).toThrow(
+        'Unknown deep link format'
+      )
+    })
+  })
+})
+
+describe('parseDeepLink other branches', function () {
+  makeLinkTests({
+    'dev:walletList?foo=bar': {
+      type: 'scene',
+      sceneName: 'walletList',
+      query: { foo: 'bar' }
+    },
+    'bitcoin:?r=https://bitpay.com/i/abc': {
+      type: 'paymentProto',
+      uri: 'https://bitpay.com/i/abc'
+    },
+    'edge://modal/fundAccount': { type: 'modal', modalName: 'fundAccount' },
+    'edge://https/bitpay.com/i/abc': {
+      type: 'other',
+      uri: 'https:/bitpay.com/i/abc',
+      protocol: 'bitpay'
+    },
+    'https://edge.app/rewards?data={{REWARDS:ethereum:a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48}}':
+      {
+        type: 'rewards',
+        pluginId: 'ethereum',
+        tokenId: 'a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'
+      },
+    'https://edge.app/rewards?data={{REWARDS:bitcoin}}': {
+      type: 'rewards',
+      pluginId: 'bitcoin',
+      tokenId: null
+    },
+    'https://edge.app/rewards?data={{OTHER:bitcoin}}': {
+      type: 'other',
+      protocol: 'https',
+      uri: 'https://edge.app/rewards?data={{OTHER:bitcoin}}'
+    }
+  })
+
+  it('refuses an unknown modal name', () => {
+    expect(() => parseDeepLink('edge://modal/bogus')).toThrow(
+      'Unknown modal name: bogus'
+    )
+  })
+
+  it('refuses an https link that is not bitpay, and an unknown host', () => {
+    for (const link of ['edge://https/example.com/x', 'edge://nothing/here'])
+      expect(() => parseDeepLink(link)).toThrow('Unknown deep link format')
+  })
+
+  it('refuses a request for address without codes', () => {
+    expect(() =>
+      parseDeepLink('edge://reqaddr?post=https%3A%2F%2Fbitwage.com')
+    ).toThrow('No currency codes found in request for address')
+  })
+})
+
 describe('getDeepLinkReadiness', function () {
   /**
    * Every member of the `DeepLink` union, paired with the app state it must
@@ -933,6 +1101,7 @@ describe('getDeepLinkReadiness', function () {
   const cases: Array<[DeepLink, DeepLinkReadiness]> = [
     [{ type: 'noop' }, 'loggedOut'],
     [{ type: 'passwordRecovery', passwordRecoveryKey: 'key' }, 'loggedOut'],
+    [{ type: 'e2eStack', name: 'p07' }, 'loggedOut'],
 
     [{ type: 'edgeLogin', lobbyId: 'lobby' }, 'account'],
     [
