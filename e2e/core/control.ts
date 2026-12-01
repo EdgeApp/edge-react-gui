@@ -30,7 +30,12 @@ export interface ServerLogPage {
 }
 
 /** The stack's control server failed or could not be reached: the stack's fault, not the app's. */
-export class ControlError extends Error {}
+export class ControlError extends Error {
+  constructor(message?: string) {
+    super(message)
+    this.name = 'ControlError'
+  }
+}
 
 /** The control server's routes, for worlds, the harness and its checkpoints. */
 export interface ControlClient {
