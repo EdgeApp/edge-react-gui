@@ -333,6 +333,56 @@ describe('restoreWorld', () => {
     expect(left.map(doc => doc._rev)).toEqual(many.map(() => '1-many'))
   })
 
+  it('takes an enforce account off the bypass list an earlier restore left', async () => {
+    couch.seed('login-settings', {
+      _id: 'settings',
+      _rev: '1-s',
+      ipValidationBypass: [`${LOGIN_ID} # e2e tiny/user`, 'b3RoZXI=']
+    })
+    const user = { ...accounts.accounts[0], ipValidation: 'enforce' as const }
+    await restoreWorld(deps, {
+      world: 'strict',
+      files: { accounts: { world: 'strict', accounts: [user] } }
+    })
+    expect(
+      couch.winner('login-settings', 'settings')?.ipValidationBypass
+    ).toEqual(['b3RoZXI='])
+  })
+
+  it('names the field of a malformed inline account', async () => {
+    const bad = { ...accounts.accounts[0], repos: 'aa' }
+    const reply = await restoreWorld(deps, {
+      world: 'bad',
+      files: { accounts: { world: 'bad', accounts: [bad] } }
+    })
+    expect(reply).toEqual({
+      status: 400,
+      body: { error: 'World bad accounts[0].repos must list strings' }
+    })
+    const noRole = { ...accounts.accounts[0], role: '' }
+    expect(
+      (
+        await restoreWorld(deps, {
+          world: 'bad',
+          files: { accounts: { world: 'bad', accounts: [noRole] } }
+        })
+      ).body
+    ).toEqual({
+      error: 'World bad accounts[0].role must be a non-empty string'
+    })
+    const odd = { ...accounts.accounts[0], ipValidation: 'sometimes' }
+    expect(
+      (
+        await restoreWorld(deps, {
+          world: 'bad',
+          files: { accounts: { world: 'bad', accounts: [odd] } }
+        })
+      ).body
+    ).toEqual({
+      error: 'World bad accounts[0].ipValidation must be bypass or enforce'
+    })
+  })
+
   it('skips the settings when no account bypasses', async () => {
     const strict = { ...accounts, accounts: [accounts.accounts[1]] }
     await restoreWorld(deps, { world: 'strict', files: { accounts: strict } })
@@ -520,6 +570,14 @@ describe('serverLog', () => {
     expect(serverLog(deps, 'login', '100').body).toMatchObject({
       from: 0,
       text: 'first\nsecond\n'
+    })
+  })
+
+  it('says so when the stack has no access log', () => {
+    deps.config = { ...deps.config, accessLog: undefined }
+    expect(serverLog(deps, 'caddy', null)).toEqual({
+      status: 400,
+      body: { error: 'this stack has no access log configured (accessLog)' }
     })
   })
 
