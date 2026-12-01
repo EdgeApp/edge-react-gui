@@ -21,6 +21,7 @@ import { asStackConfig, loadStackConfig } from './config'
 import type { ControlDeps } from './routes'
 import {
   hasToken,
+  httpProbe,
   main,
   makeControlServer,
   route,
@@ -33,7 +34,14 @@ const config = asStackConfig({
   token: 'secret-token',
   couchUrl: 'http://127.0.0.1:5984',
   worldsDir: '/nowhere',
-  units: [{ name: 'login', unit: 'edge-login', logFile: '/nowhere/login.log' }]
+  units: [
+    {
+      name: 'login',
+      unit: 'edge-login',
+      port: 8010,
+      logFile: '/nowhere/login.log'
+    }
+  ]
 })
 
 let deps: ControlDeps
@@ -49,7 +57,9 @@ beforeEach(() => {
     unitState: async () => 'active',
     restartUnit: async unit => {
       restarted.push(unit)
-    }
+    },
+    probe: async () => true,
+    sleep: async () => {}
   }
 })
 
@@ -136,8 +146,36 @@ describe('makeControlServer', () => {
     expect(failed.status).toBe(500)
     expect(await failed.json()).toEqual({ error: 'couch is down' })
 
+    const created = await fetch(`${base}/login/api-keys`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ apiKey: 'k1', apiSecret: '00' })
+    })
+    expect(created.status).toBe(200)
+    deps.probe = async () => false
+    deps.readyTimeoutMs = 0
+    const unready = await fetch(`${base}/login/api-keys/k1`, {
+      method: 'DELETE',
+      headers
+    })
+    expect(unready.status).toBe(503)
+    expect(await unready.json()).toEqual({
+      error: 'login did not answer within 0s of a restart'
+    })
+
     const empty = await fetch(`${base}/couch/find`, { method: 'POST', headers })
     expect(empty.status).toBe(400)
+  })
+})
+
+describe('httpProbe', () => {
+  it('is true when anything answers HTTP, false when nothing listens', async () => {
+    const base = await listen()
+    const port = Number(new URL(base).port)
+    expect(await httpProbe(port)).toBe(true)
+    await new Promise(resolve => server?.close(resolve))
+    server = undefined
+    expect(await httpProbe(port)).toBe(false)
   })
 })
 
@@ -168,6 +206,15 @@ describe('config and main', () => {
         units: [{ name: 'x', unit: 'y' }]
       })
     ).toThrow('units[0].logFile')
+    expect(() =>
+      asStackConfig({
+        port: 1,
+        token: 't',
+        couchUrl: 'c',
+        worldsDir: 'w',
+        units: [{ name: 'x', unit: 'y', logFile: 'z', port: 'eighty' }]
+      })
+    ).toThrow('units[0].port must be a positive integer')
     expect(() =>
       asStackConfig({
         port: 1,
