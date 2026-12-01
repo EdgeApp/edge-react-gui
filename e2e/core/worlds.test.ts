@@ -81,6 +81,8 @@ interface FakeOptions {
   /** Wallet id → the name a login sees. */
   names?: Record<string, string>
   badPassword?: boolean
+  /** The world's username already exists on the stack. */
+  taken?: boolean
   /** An extra key whose getRawPrivateKey refuses. */
   lockedKey?: boolean
   /** Password logins meet the IP challenge, as from an unknown machine. */
@@ -142,6 +144,9 @@ function makeFakeContext(
   }
 
   return {
+    async usernameAvailable() {
+      return opts.taken !== true
+    },
     async createAccount() {
       couch.seed('login-logins', { _id: ROOT_B64, _rev: '1-a' })
       couch.seed('login-logins', {
@@ -336,6 +341,14 @@ describe('buildWorld', () => {
       buildWorld('tiny', spec, key, hosts, deps({ lockedKey: true }))
     ).rejects.toThrow(
       'Reading the keys of wallet:locked locked: Error: Not allowed'
+    )
+  })
+
+  it('refuses to build over an account the stack already has', async () => {
+    await expect(
+      buildWorld('tiny', spec, key, hosts, deps({ taken: true }))
+    ).rejects.toThrow(
+      'world tiny: fixture-user already exists on this stack; build on a fresh stack'
     )
   })
 

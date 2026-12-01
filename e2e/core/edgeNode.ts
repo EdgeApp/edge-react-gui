@@ -43,6 +43,17 @@ interface Resolver {
   ) => string
 }
 
+/** `https://login.<stack>` → `wss://change.<stack>`; any other shape is refused. */
+export function changeServerOf(loginUrl: string): string {
+  const match = /^https:\/\/login\.([^/]+)\/?$/.exec(loginUrl)
+  if (match == null) {
+    throw new Error(
+      `The stack's login host must be https://login.<stack>, not ${loginUrl}`
+    )
+  }
+  return `wss://change.${match[1]}`
+}
+
 let standInsInstalled = false
 let standInLog: (line: string) => void = () => {}
 
@@ -107,7 +118,7 @@ export async function openNodeContext(
     infoServer: hosts.info,
     syncServer: hosts.sync,
     // The stack answers nothing here, so no wallet subscribes to production's:
-    changeServer: hosts.login.replace(/^https:\/\/login\./, 'wss://change.'),
+    changeServer: changeServerOf(hosts.login),
     plugins,
     skipBlockHeight: true
   })

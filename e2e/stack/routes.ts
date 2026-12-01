@@ -138,10 +138,24 @@ export async function restoreWorld(
   // Everything the accounts own now, so a document added after the dump
   // goes as well as the ones the world lists:
   const { couch } = deps
-  const owned = await findOwnedDocs(
-    async (db, selector) => await couch.find(db, selector, ['_id']),
-    files.accounts.accounts
-  )
+  const find = async (db: string, selector: object): Promise<CouchDoc[]> =>
+    await couch.find(db, selector, ['_id'])
+  // An earlier build of the world made the same usernames under other login
+  // ids; those logins go too, or the username would have two accounts:
+  const userIds = (files.couch['login-logins'] ?? [])
+    .map(doc => (doc.username as { userId?: unknown } | undefined)?.userId)
+    .filter((id): id is string => typeof id === 'string')
+  const worldIds = new Set(files.accounts.accounts.map(a => a.loginId))
+  const stale =
+    userIds.length === 0
+      ? []
+      : (await find('login-logins', { 'username.userId': { $in: userIds } }))
+          .map(doc => doc._id)
+          .filter(id => !worldIds.has(id))
+  const owned = await findOwnedDocs(find, [
+    ...files.accounts.accounts,
+    ...stale.map(loginId => ({ loginId, loginIds: [loginId], repos: [] }))
+  ])
   const restored: Record<string, number> = {}
   const dbs = new Set([...Object.keys(files.couch), ...Object.keys(owned)])
   for (const db of dbs) {

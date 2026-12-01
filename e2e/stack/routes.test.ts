@@ -349,6 +349,26 @@ describe('restoreWorld', () => {
     ).toEqual(['b3RoZXI='])
   })
 
+  it('purges the login an earlier build made for the same username', async () => {
+    writeWorldDir('tiny')
+    couch.seed('login-logins', {
+      _id: 'b2xkLWxvZ2lu',
+      _rev: '1-old',
+      username: { userId: 'u' }
+    })
+    couch.seed('login-key-boxes', { _id: 'b2xkLWxvZ2lu:2026', _rev: '1-old' })
+    couch.seed('login-logins', {
+      _id: 'c29tZW9uZQ==',
+      _rev: '1-other',
+      username: { userId: 'v' }
+    })
+    await restoreWorld(deps, { world: 'tiny' })
+    expect(couch.winner('login-logins', 'b2xkLWxvZ2lu')).toBeUndefined()
+    expect(couch.winner('login-key-boxes', 'b2xkLWxvZ2lu:2026')).toBeUndefined()
+    expect(couch.winner('login-logins', 'c29tZW9uZQ==')).toBeDefined()
+    expect(couch.winner('login-logins', LOGIN_ID)?._rev).toBe('1-aaa')
+  })
+
   it('refuses a document with no _rev before purging anything', async () => {
     couch.seed('sync_store', { _id: `${REPO}:Wallets/w1.json`, _rev: '5-live' })
     const reply = await restoreWorld(deps, {
@@ -384,6 +404,17 @@ describe('restoreWorld', () => {
       ).body
     ).toEqual({
       error: 'World bad accounts[0].role must be a non-empty string'
+    })
+    const noWallets = { ...accounts.accounts[0], wallets: [{ name: 'x' }] }
+    expect(
+      (
+        await restoreWorld(deps, {
+          world: 'bad',
+          files: { accounts: { world: 'bad', accounts: [noWallets] } }
+        })
+      ).body
+    ).toEqual({
+      error: 'World bad accounts[0].wallets must list { name, type, id }'
     })
     const odd = { ...accounts.accounts[0], ipValidation: 'sometimes' }
     expect(
