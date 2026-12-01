@@ -57,16 +57,24 @@ describe('invariants', () => {
     expect(appInFront({}, 'test.app', 'test.app')).toBe(true)
   })
 
-  it('finds the login host in a JSON or a plain access log', () => {
-    const url = 'https://login.p01.example.com'
+  it('finds a stack host in a JSON or a plain access log', () => {
+    const urls = [
+      'https://login.p01.example.com',
+      'https://info.p01.example.com',
+      'https://sync.p01.example.com'
+    ]
     expect(
-      pointedAt('{"request":{"host":"login.p01.example.com"}}\n', url)
+      pointedAt('{"request":{"host":"login.p01.example.com"}}\n', urls)
     ).toBe(true)
-    expect(pointedAt('GET login.p01.example.com /v2/login\n', url)).toBe(true)
+    expect(pointedAt('GET login.p01.example.com /v2/login\n', urls)).toBe(true)
+    // A cleared app's first traffic is info, before any sign-in:
     expect(
-      pointedAt('{"request":{"host":"info.p01.example.com"}}\n', url)
+      pointedAt('{"request":{"host":"info.p01.example.com"}}\n', urls)
+    ).toBe(true)
+    expect(
+      pointedAt('{"request":{"host":"login.p02.example.com"}}\n', urls)
     ).toBe(false)
-    expect(pointedAt('', url)).toBe(false)
+    expect(pointedAt('', urls)).toBe(false)
   })
 })
 

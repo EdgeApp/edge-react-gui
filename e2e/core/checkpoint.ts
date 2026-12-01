@@ -18,7 +18,8 @@ export interface CheckpointDeps {
   /** The app id on a device role. */
   appId: (role: string) => string
   control: ControlClient
-  loginUrl: string
+  /** The stack's login, info and sync servers, as https URLs. */
+  stackUrls: string[]
   /** Caddy's access-log offset, taken before the scenario launched the app. */
   launchOffset: number
   runDir: string
@@ -64,11 +65,12 @@ export function makeCheckpoint(
 
     if (deps.records.length === 0) {
       const log = await deps.control.serverLog('caddy', deps.launchOffset)
-      if (!pointedAt(log.text, deps.loginUrl)) {
+      if (!pointedAt(log.text, deps.stackUrls)) {
+        const hosts = deps.stackUrls.map(url => new URL(url).hostname)
         problems.push(
-          `the app sent no request to ${
-            new URL(deps.loginUrl).hostname
-          } since launch`
+          `the app sent no request to the stack (${hosts.join(
+            ', '
+          )}) since launch`
         )
       }
     }
