@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import type { CheckpointOptions } from './context'
 import type { ControlClient } from './control'
-import type { EdgeDevice } from './device'
+import { DeviceError, type EdgeDevice } from './device'
 import { appInFront, errorTexts, pointedAt } from './invariants'
 import { CheckpointFailure, type CheckpointRecord } from './result'
 
@@ -11,6 +11,8 @@ export interface CheckpointDeps {
   device: (role?: string) => EdgeDevice
   /** The role a checkpoint checks when it names none. */
   defaultRole: () => string
+  /** The app id on a device role. */
+  appId: (role: string) => string
   control: ControlClient
   loginUrl: string
   /** Caddy's access-log offset, taken before the scenario launched the app. */
@@ -33,7 +35,16 @@ export function makeCheckpoint(
     const problems: string[] = []
 
     const hierarchy = await device.hierarchy()
-    if (!appInFront(hierarchy)) problems.push('the app is not in front')
+    const foreground =
+      device.foregroundApp == null ? undefined : await device.foregroundApp()
+    const inFront = appInFront(hierarchy, foreground, deps.appId(role))
+    if (!inFront) {
+      problems.push(
+        foreground == null
+          ? 'the app is not in front'
+          : `the app is not in front (${foreground} is)`
+      )
+    }
     for (const text of errorTexts(hierarchy)) {
       problems.push(`error text on screen: ${JSON.stringify(text)}`)
     }
@@ -49,10 +60,12 @@ export function makeCheckpoint(
       }
     }
 
-    for (const selector of opts.expect ?? []) {
+    // Another app's screen can show nothing this checkpoint expects:
+    for (const selector of inFront ? opts.expect ?? [] : []) {
       try {
         await device.assertVisible(selector)
       } catch (error: unknown) {
+        if (error instanceof DeviceError) throw error
         problems.push(`not visible: ${JSON.stringify(selector)}`)
       }
     }

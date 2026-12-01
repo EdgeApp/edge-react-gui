@@ -9,7 +9,7 @@ import {
   makeControlClient,
   type StackHandle
 } from './control'
-import type { EdgeDevice } from './device'
+import { DeviceError, type EdgeDevice } from './device'
 import {
   type DeviceClass,
   type EdgeE2eSpec,
@@ -134,7 +134,7 @@ export async function runScenario(
     const surface = pickSurface(spec, handoff.devices, handoff.surface)
     result.surface = surface
     const appKind = SURFACE_APP[surface]
-    if (spec.apps.includes(appKind) && handoff.apps[appKind] == null) {
+    if (handoff.apps[appKind] == null) {
       throw new BlockedError(`No app id for ${appKind}`)
     }
     const accounts: WorldAccount[] = []
@@ -160,7 +160,7 @@ export async function runScenario(
 
     const control = opts.control ?? makeControlClient(handoff.stack.control)
     // Requests before this offset came from stack up or world restores:
-    const launchOffset = (await control.serverLog('caddy')).to
+    const launchOffset = (await control.serverLog('caddy', 'end')).to
     const roles = needs.map(need => need.role)
     const ctx = makeContext({
       devices,
@@ -170,7 +170,13 @@ export async function runScenario(
       log,
       checkpoint: makeCheckpoint({
         device: role => ctx.device(role),
-        defaultRole: () => roles[0],
+        defaultRole: () => {
+          if (roles.length === 1) return roles[0]
+          throw new HarnessError(
+            `Name the checkpoint's role: this scenario has ${roles.join(', ')}`
+          )
+        },
+        appId: role => ctx.app(role),
         control,
         loginUrl: handoff.stack.hosts.login,
         launchOffset,
@@ -184,8 +190,14 @@ export async function runScenario(
       await run(ctx)
       result.status = 'passed'
     } catch (error: unknown) {
-      if (error instanceof BlockedError || error instanceof HarnessError)
+      // The spec, the runner or the device broke, not the app:
+      if (
+        error instanceof BlockedError ||
+        error instanceof HarnessError ||
+        error instanceof DeviceError
+      ) {
         throw error
+      }
       // A checkpoint, or a device command that found the app wrong:
       result.status = 'failed'
       result.reason = error instanceof Error ? error.message : String(error)

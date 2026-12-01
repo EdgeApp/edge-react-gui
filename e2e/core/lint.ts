@@ -35,6 +35,12 @@ const RULES: Rule[] = [
     pattern:
       /(?:from\s+|import\s+|require\(\s*|import\(\s*)['"][^'"]*\/stack(?:\/[^'"]*)?['"]/
   },
+  {
+    // These load edge-core-js, its plugins and Node's resolver hook:
+    rule: 'node-tooling-import',
+    pattern:
+      /(?:from\s+|import\s+|require\(\s*|import\(\s*)['"][^'"]*\/core\/(?:worlds|edgeNode)['"]/
+  },
   { rule: 'process-env', pattern: /\bprocess\s*\.\s*env\b/ },
   {
     rule: 'app-id',

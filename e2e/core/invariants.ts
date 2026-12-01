@@ -11,11 +11,17 @@ export function errorTexts(hierarchy: HierarchyNode): string[] {
 }
 
 /**
- * Whether the app is in front. The normalized hierarchy holds only the
- * foreground app's elements, so an empty one means the app is not showing:
- * it crashed, or the device is on its home screen.
+ * Whether the app is in front. With the device's foreground app id, that
+ * id must be the app's. Without it, only an empty screen counts against it:
+ * a launcher or home screen shows text too, so that fallback is weak, and
+ * the checkpoint's expected selectors are what pin the screen to the app.
  */
-export function appInFront(hierarchy: HierarchyNode): boolean {
+export function appInFront(
+  hierarchy: HierarchyNode,
+  foreground: string | undefined,
+  appId: string
+): boolean {
+  if (foreground != null) return foreground === appId
   return hierarchyTexts(hierarchy).length > 0
 }
 
