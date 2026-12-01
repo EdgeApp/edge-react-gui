@@ -1,0 +1,107 @@
+/**
+ * @jest-environment node
+ */
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
+
+import { asStackHandle, makeControlClient, readStackHandle } from './control'
+
+const stack = {
+  name: 'p01',
+  hosts: {
+    login: 'https://login.p01.example.com',
+    sync: 'https://sync.p01.example.com',
+    info: 'https://info.p01.example.com',
+    control: 'https://control.p01.example.com'
+  },
+  control: { url: 'https://control.p01.example.com/', token: 'tok' },
+  commits: { login: 'abc' }
+}
+
+let dir: string
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'control-test-'))
+})
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true })
+})
+
+describe('stack handles', () => {
+  it('reads the stack object, or a ledger holding it', () => {
+    const path = join(dir, 'handle.json')
+    writeFileSync(path, JSON.stringify({ id: 'e2e-x', stack }))
+    expect(readStackHandle(path)).toEqual(stack)
+    expect(asStackHandle({ ...stack, commits: undefined }).commits).toEqual({})
+  })
+
+  it('names what is missing', () => {
+    expect(() => asStackHandle(null)).toThrow('stack handle must be an object')
+    expect(() =>
+      asStackHandle({ ...stack, hosts: { ...stack.hosts, sync: '' } })
+    ).toThrow('stack.hosts.sync')
+    expect(() => asStackHandle({ ...stack, control: [] })).toThrow(
+      'stack.control must be an object'
+    )
+  })
+})
+
+describe('makeControlClient', () => {
+  it('calls each route with the bearer token', async () => {
+    const calls: Array<{
+      method: string
+      url: string
+      auth: string
+      body?: string
+    }> = []
+    const answers: unknown[] = [
+      { active: true, units: {} },
+      { restored: { sync_store: 1 } },
+      { docs: [{ _id: 'a' }] },
+      { apiKey: 'k' },
+      { deleted: true },
+      { unit: 'caddy', from: 5, to: 9, text: 'line' }
+    ]
+    const fakeFetch = (async (url: any, init: any) => {
+      calls.push({
+        method: init.method,
+        url: String(url),
+        auth: init.headers.authorization,
+        body: init.body
+      })
+      return new Response(JSON.stringify(answers.shift()), { status: 200 })
+    }) as typeof fetch
+    const control = makeControlClient(stack.control, fakeFetch)
+
+    expect(await control.health()).toEqual({ active: true, units: {} })
+    expect(await control.restoreWorld('hello')).toEqual({
+      restored: { sync_store: 1 }
+    })
+    expect(await control.find('sync_store', { a: 1 })).toEqual([{ _id: 'a' }])
+    await control.createApiKey({ apiKey: 'k', apiSecret: '00' })
+    await control.deleteApiKey('k/1')
+    expect(await control.serverLog('caddy', 5)).toMatchObject({ to: 9 })
+
+    expect(calls.map(call => `${call.method} ${call.url}`)).toEqual([
+      'GET https://control.p01.example.com/health',
+      'POST https://control.p01.example.com/world/restore',
+      'POST https://control.p01.example.com/couch/find',
+      'POST https://control.p01.example.com/login/api-keys',
+      'DELETE https://control.p01.example.com/login/api-keys/k%2F1',
+      'GET https://control.p01.example.com/server-log?unit=caddy&since=5'
+    ])
+    expect(calls.every(call => call.auth === 'Bearer tok')).toBe(true)
+    expect(calls[1].body).toBe('{"world":"hello"}')
+  })
+
+  it('throws with the status and path, never the query', async () => {
+    const fakeFetch = (async () =>
+      new Response('{"error":"no"}', { status: 400 })) as typeof fetch
+    const control = makeControlClient(stack.control, fakeFetch)
+    await expect(control.serverLog('login')).rejects.toThrow(
+      'Control GET /server-log: 400 {"error":"no"}'
+    )
+  })
+})
