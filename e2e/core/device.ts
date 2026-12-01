@@ -113,7 +113,13 @@ export interface EdgeDevice {
  * daemon that stopped answering. The harness reports it as harness-error.
  * The runner's adapter throws it; an element not found is a plain Error.
  */
-export class DeviceError extends Error {}
+export class DeviceError extends Error {
+  constructor(message?: string) {
+    super(message)
+    // The runner may throw its own class of this name; the harness matches by name:
+    this.name = 'DeviceError'
+  }
+}
 
 /** Every text an element or its descendants show, depth first. */
 export function hierarchyTexts(node: HierarchyNode): string[] {

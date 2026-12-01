@@ -27,6 +27,8 @@ import type { EdgeE2eContext } from './context'
 import { type ControlClient, ControlError } from './control'
 import { DeviceError } from './device'
 import {
+  ControlError as HarnessControlError,
+  DeviceError as HarnessDeviceError,
   type Handoff,
   HARNESS_VERSION,
   isProgrammingError,
@@ -477,6 +479,24 @@ describe('what is not the app', () => {
       control
     })
     expect(result.status).toBe('passed')
+  })
+
+  it('is a harness error for a DeviceError of the runner, matched by name', async () => {
+    class RunnerDeviceError extends Error {
+      name = 'DeviceError'
+    }
+    device.assertVisible = async () => {
+      throw new RunnerDeviceError('daemon gone')
+    }
+    const result = await runScenario(hello, 'hello', handoff(), live(), {
+      control
+    })
+    expect(result).toMatchObject({
+      status: 'harness-error',
+      reason: 'daemon gone'
+    })
+    expect(new HarnessDeviceError('x').name).toBe('DeviceError')
+    expect(new HarnessControlError('x').name).toBe('ControlError')
   })
 
   it('is a harness error when the device fails, not an app failure', async () => {
