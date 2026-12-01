@@ -33,7 +33,7 @@ The context gives a scenario `ctx.device(role)`, `ctx.platform(role)`,
 
 A checkpoint checks two layers, then saves a screenshot into the run directory:
 
-1. **Invariants.** No error text is on screen, and the app is in front. On the first checkpoint, the stack's access log must also show the app's requests to the stack's login host since the scenario began. A build that ignored the stack link fails there.
+1. **Invariants.** No error text is on screen, and the app is in front. On the first checkpoint, the stack's access log must also show a request from the app to the stack's login, info or sync host since the scenario began. A build that ignored the stack link fails there.
 2. **Expect.** Every listed selector is visible.
 
 The harness writes `result.json` whatever happens: `passed` (exit 0), `failed`
