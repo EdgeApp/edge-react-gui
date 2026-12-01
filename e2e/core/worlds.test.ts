@@ -1,6 +1,7 @@
 /**
  * @jest-environment node
  */
+import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -37,6 +38,15 @@ const base58 = baseX(
 const ROOT = Buffer.from('root-login')
 const ROOT_B64 = ROOT.toString('base64')
 const SYNC_KEY = Buffer.from([0xab, 0xcd])
+/** edge-sync-client's syncKeyToRepoId, worked independently: base58(sha256(sha256(key))). */
+const repoId = (key: Buffer): string =>
+  base58.encode(
+    createHash('sha256')
+      .update(createHash('sha256').update(key).digest())
+      .digest()
+  )
+const ACCOUNT_REPO = repoId(SYNC_KEY)
+const WALLET_REPO = repoId(Buffer.from([1]))
 const hosts = {
   login: 'https://login.p01.example.com',
   sync: 'https://sync.p01.example.com',
@@ -85,19 +95,19 @@ function makeFakeContext(
   function makeAccount(loginId: Buffer): any {
     return {
       rootLoginId: base58.encode(loginId),
+      // Like edge-core-js, allKeys hides keys; getRawPrivateKey shows them:
       allKeys: [
-        {
-          id: 'repo',
-          type: 'account-repo:co.airbitz.wallet',
-          keys: { syncKey: SYNC_KEY.toString('base64') }
-        },
-        {
-          id: 'w0',
-          type: 'wallet:bitcoin',
-          keys: { syncKey: Buffer.from([1]).toString('base64') }
-        },
-        { id: 'legacy', type: 'wallet:old', keys: {} }
+        { id: 'repo', type: 'account-repo:co.airbitz.wallet', keys: {} },
+        { id: 'w0', type: 'wallet:bitcoin', keys: {} },
+        { id: 'legacy', type: 'wallet:old', keys: {} },
+        { id: 'locked', type: 'wallet:locked', keys: {} }
       ],
+      async getRawPrivateKey(id: string) {
+        if (id === 'locked') throw new Error('Not allowed')
+        if (id === 'repo') return { syncKey: SYNC_KEY.toString('base64') }
+        if (id === 'w0') return { syncKey: Buffer.from([1]).toString('base64') }
+        return {}
+      },
       async createCurrencyWallet(type: string, { name }: { name: string }) {
         if (opts.hang?.includes(type) === true)
           return await new Promise(() => {})
@@ -106,6 +116,7 @@ function makeFakeContext(
         return {
           id,
           name,
+          async sync() {},
           async getAddresses() {
             if (opts.noAddress?.includes(type) === true) return []
             return [
@@ -114,6 +125,7 @@ function makeFakeContext(
           }
         }
       },
+      async sync() {},
       async waitForCurrencyWallet(id: string) {
         return { id, name: opts.names?.[id] ?? created[id]?.name }
       },
@@ -126,10 +138,10 @@ function makeFakeContext(
       couch.seed('login-logins', { _id: ROOT_B64, _rev: '1-a' })
       couch.seed('login-key-boxes', { _id: `${ROOT_B64}:2026`, _rev: '1-b' })
       couch.seed('sync_store', {
-        _id: `${SYNC_KEY.toString('hex')}:Wallets.json`,
+        _id: `${ACCOUNT_REPO}:Wallets.json`,
         _rev: '1-c'
       })
-      couch.seed('sync_store', { _id: '01:Name.json', _rev: '1-d' })
+      couch.seed('sync_store', { _id: `${WALLET_REPO}:Name.json`, _rev: '1-d' })
       couch.seed('login-lobbies', { _id: 'lobby', _rev: '1-e' })
       return makeAccount(ROOT)
     },
@@ -246,7 +258,7 @@ describe('buildWorld', () => {
       ipValidation: 'bypass',
       loginId: ROOT_B64,
       loginIds: [ROOT_B64],
-      repos: ['01', 'abcd'],
+      repos: [ACCOUNT_REPO, WALLET_REPO].sort(),
       wallets: [
         {
           name: 'My Bitcoin',
@@ -268,8 +280,7 @@ describe('buildWorld', () => {
       'sync_store'
     ])
     expect(files.couch.sync_store.map(doc => doc._id)).toEqual([
-      '01:Name.json',
-      'abcd:Wallets.json'
+      ...[`${ACCOUNT_REPO}:Wallets.json`, `${WALLET_REPO}:Name.json`].sort()
     ])
 
     writeWorld(join(dir, 'tiny'), files)
