@@ -106,6 +106,9 @@ describe('route', () => {
     expect(
       (await route(deps, 'GET', at('/server-log?unit=login'), noBody)).status
     ).toBe(200)
+    expect(
+      await route(deps, 'DELETE', at('/login/api-keys/%E0%A4%A'), noBody)
+    ).toEqual({ status: 400, body: { error: 'bad apiKey escape' } })
     expect((await route(deps, 'GET', at('/nope'), noBody)).body).toEqual({
       error: 'No route GET /nope'
     })
