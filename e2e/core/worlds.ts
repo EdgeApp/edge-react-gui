@@ -248,6 +248,12 @@ export function descendantLogins(
   return out
 }
 
+/** edge-core-js's `OtpError` with reason `ip`: a login from an unknown IP. */
+export function isIpChallenge(error: unknown): boolean {
+  const { name, reason } = (error ?? {}) as { name?: unknown; reason?: unknown }
+  return name === 'OtpError' && reason === 'ip'
+}
+
 /** Writes `accounts.json` and `couch/<db>.jsonl` into a world's directory. */
 export function writeWorld(dir: string, files: WorldFiles): void {
   mkdirSync(join(dir, 'couch'), { recursive: true })
@@ -296,6 +302,14 @@ export async function verifyWorld(
       try {
         account = await context.loginWithPassword(want.username, want.password)
       } catch (error: unknown) {
+        // An `enforce` account meets the IP challenge from any machine it
+        // has not logged in from, as a real account would: that is a pass.
+        if (want.ipValidation === 'enforce' && isIpChallenge(error)) {
+          log(
+            `world ${world}: ${want.role} met the IP challenge, as enforce asks`
+          )
+          continue
+        }
         problems.push(`${where}: password login failed: ${String(error)}`)
         continue
       }
