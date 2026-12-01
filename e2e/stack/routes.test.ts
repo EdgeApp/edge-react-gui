@@ -423,8 +423,10 @@ describe('API keys', () => {
       status: 200,
       body: { apiKey: 'e2eKeyOne', deleted: true, restarted: ['login', 'info'] }
     })
+    // Registering the key again restarts login too:
     expect(restarted).toEqual([
       'edge-info',
+      'edge-login',
       'edge-info',
       'edge-login',
       'edge-info'
@@ -433,6 +435,19 @@ describe('API keys', () => {
     expect(couch.winner('info_keys', 'edge')?.layers).toEqual([
       { apiKeys: ['prod'], keys: { A: '1' } }
     ])
+  })
+
+  it('restarts login too when a key is registered again', async () => {
+    await createApiKey(deps, pair)
+    const again = await createApiKey(deps, {
+      ...pair,
+      flags: { hasIpValidation: false }
+    })
+    expect((again.body as { restarted: string[] }).restarted).toEqual([
+      'login',
+      'info'
+    ])
+    expect(restarted).toEqual(['edge-info', 'edge-login', 'edge-info'])
   })
 
   it('leaves every other layer alone', async () => {
