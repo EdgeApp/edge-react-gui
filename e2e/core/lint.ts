@@ -23,7 +23,7 @@ const RULES: Rule[] = [
   {
     rule: 'node-import',
     pattern:
-      /(?:from\s+|import\s+|require\(\s*|import\(\s*)['"](?:node:)?(?:child_process|net|https?|os|fs)(?:\/[\w/]+)?['"]/
+      /(?:from\s+|import\s+|require\(\s*|import\(\s*)['"](?:node:)?(?:child_process|net|https?|http2|tls|dns|dgram|worker_threads|os|fs|process)(?:\/[\w/]+)?['"]/
   },
   {
     rule: 'edge-core-js',
@@ -41,7 +41,12 @@ const RULES: Rule[] = [
     pattern:
       /(?:from\s+|import\s+|require\(\s*|import\(\s*)['"][^'"]*\/(?:core\/(?:worlds|edgeNode)|cli)(?:\.[jt]s)?['"]/
   },
-  { rule: 'process-env', pattern: /\bprocess\s*\.\s*env\b/ },
+  {
+    // process.env, process['env'], and destructuring env out of process:
+    rule: 'process-env',
+    pattern:
+      /\bprocess\s*(?:\.\s*env\b|\[\s*['"`]env['"`]\s*\])|\{[^}]*\benv\b[^}]*\}\s*=\s*process\b/
+  },
   {
     rule: 'app-id',
     pattern: /['"`](?:com|co|org|io|app|net)\.[a-z0-9-]+(?:\.[a-z0-9-]+)+['"`]/i
