@@ -10,6 +10,8 @@ export interface StackUnit {
   unit: string
   logFile: string
   commitFile?: string
+  /** The local port it serves HTTP on; a unit is ready once that answers. */
+  port?: number
 }
 
 /**
@@ -40,6 +42,14 @@ function asOptionalString(raw: unknown, name: string): string | undefined {
   return raw == null ? undefined : asString(raw, name)
 }
 
+function asOptionalPort(raw: unknown, name: string): number | undefined {
+  if (raw == null) return
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw <= 0) {
+    throw new TypeError(`config: ${name} must be a positive integer`)
+  }
+  return raw
+}
+
 /** Checks a parsed config file, naming the first field that is wrong. */
 export function asStackConfig(raw: unknown): StackConfig {
   if (raw == null || typeof raw !== 'object') {
@@ -65,7 +75,8 @@ export function asStackConfig(raw: unknown): StackConfig {
         name: asString(row.name, `units[${i}].name`),
         unit: asString(row.unit, `units[${i}].unit`),
         logFile: asString(row.logFile, `units[${i}].logFile`),
-        commitFile: asOptionalString(row.commitFile, `units[${i}].commitFile`)
+        commitFile: asOptionalString(row.commitFile, `units[${i}].commitFile`),
+        port: asOptionalPort(row.port, `units[${i}].port`)
       }
     })
   }
