@@ -983,7 +983,13 @@ describe('parseDeepLink e2eStack', function () {
 
   it('refuses any other e2e path as unknown', async () => {
     await withE2eStacks(true, () => {
-      for (const link of ['edge://e2e/other?name=p07', 'edge://e2e'])
+      for (const link of [
+        'edge://e2e/other?name=p07',
+        'edge://e2e',
+        'edge://e2e/stack/?name=p07',
+        'edge://e2e/stack/extra?name=p07',
+        'https://deep.edge.app/e2e/stack/extra?name=p07'
+      ])
         expect(() => parseDeepLink(link)).toThrow('Unknown deep link format')
     })
   })

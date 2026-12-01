@@ -193,8 +193,8 @@ function parseEdgeProtocol(url: URL<string>): DeepLink {
     case 'e2e': {
       // Test builds only. Anywhere else this is an unknown link:
       if (!CONFIG.ENABLE_E2E_STACKS) break
-      const [path] = pathParts
-      if (path !== 'stack') break
+      // The path is exactly `stack`, with no trailing slash or extra parts:
+      if (url.pathname !== '/stack') break
       const { name } = parseQuery(url.query)
       if (!isE2eStackName(name)) {
         throw new SyntaxError('Invalid test stack name')
