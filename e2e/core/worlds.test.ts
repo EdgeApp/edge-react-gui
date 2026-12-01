@@ -81,6 +81,8 @@ interface FakeOptions {
   /** Wallet id → the name a login sees. */
   names?: Record<string, string>
   badPassword?: boolean
+  /** An extra key whose getRawPrivateKey refuses. */
+  lockedKey?: boolean
   /** Password logins meet the IP challenge, as from an unknown machine. */
   ipChallenge?: boolean
   badPin?: boolean
@@ -104,7 +106,9 @@ function makeFakeContext(
         { id: 'repo', type: 'account-repo:co.airbitz.wallet', keys: {} },
         { id: 'w0', type: 'wallet:bitcoin', keys: {} },
         { id: 'legacy', type: 'wallet:old', keys: {} },
-        { id: 'locked', type: 'wallet:locked', keys: {} }
+        ...(opts.lockedKey === true
+          ? [{ id: 'locked', type: 'wallet:locked', keys: {} }]
+          : [])
       ],
       async getRawPrivateKey(id: string) {
         if (id === 'locked') throw new Error('Not allowed')
@@ -325,6 +329,14 @@ describe('buildWorld', () => {
     expect(
       lines.some(line => line.includes('My Ethereum has no receive address'))
     ).toBe(true)
+  })
+
+  it('fails the build when a key cannot be read', async () => {
+    await expect(
+      buildWorld('tiny', spec, key, hosts, deps({ lockedKey: true }))
+    ).rejects.toThrow(
+      'Reading the keys of wallet:locked locked: Error: Not allowed'
+    )
   })
 
   it('gives up on a wallet that never appears', async () => {
