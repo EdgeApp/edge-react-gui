@@ -346,9 +346,12 @@ export async function createApiKey(
   layers.push({ comment: name, apiKeys: [name], keys: {} })
   await couch.put(INFO_KEYS, { ...partner, apiKeys, layers })
 
-  // The info server caches the whole app document for five minutes, so only
-  // a restart makes it see the new row at once:
-  const restarted = await restartUnits(deps, ['info'])
+  // The info server caches the app document, and the login server a key it
+  // has seen: replacing an existing key needs both restarted.
+  const restarted = await restartUnits(
+    deps,
+    user == null ? ['info'] : ['login', 'info']
+  )
   return ok({
     apiKey,
     loginUser: userId,
