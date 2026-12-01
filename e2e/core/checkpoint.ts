@@ -78,7 +78,9 @@ export function makeCheckpoint(
       try {
         await device.assertVisible(selector)
       } catch (error: unknown) {
-        if (error instanceof DeviceError) throw error
+        // The runner's adapter may throw its own class of this name:
+        const { name } = (error ?? {}) as { name?: unknown }
+        if (error instanceof DeviceError || name === 'DeviceError') throw error
         problems.push(`not visible: ${JSON.stringify(selector)}`)
       }
     }
