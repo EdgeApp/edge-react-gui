@@ -71,9 +71,15 @@ export async function route(
   }
   const keyMatch = /^\/login\/api-keys\/([^/]+)$/.exec(pathname)
   if (method === 'DELETE' && keyMatch != null) {
+    let apiKey: string
+    try {
+      apiKey = decodeURIComponent(keyMatch[1])
+    } catch {
+      return { status: 400, body: { error: 'bad apiKey escape' } }
+    }
     return await deleteApiKey(
       deps,
-      decodeURIComponent(keyMatch[1]),
+      apiKey,
       searchParams.get('appId') ?? undefined
     )
   }
