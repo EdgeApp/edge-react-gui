@@ -5,7 +5,11 @@ import type { CheckpointOptions } from './context'
 import type { ControlClient } from './control'
 import { DeviceError, type EdgeDevice } from './device'
 import { appInFront, errorTexts, pointedAt } from './invariants'
-import { CheckpointFailure, type CheckpointRecord } from './result'
+import {
+  CheckpointFailure,
+  type CheckpointRecord,
+  HarnessError
+} from './result'
 
 export interface CheckpointDeps {
   device: (role?: string) => EdgeDevice
@@ -30,6 +34,15 @@ export function makeCheckpoint(
   deps: CheckpointDeps
 ): (id: string, opts?: CheckpointOptions) => Promise<void> {
   return async (id, opts = {}) => {
+    // The id names the screenshot, so it must be a plain, unused name:
+    if (!/^[\w-]+$/.test(id)) {
+      throw new HarnessError(
+        `Checkpoint id ${JSON.stringify(id)} must be letters, digits, _ or -`
+      )
+    }
+    if (deps.records.some(record => record.id === id)) {
+      throw new HarnessError(`Checkpoint ${id} is used twice in this scenario`)
+    }
     const role = opts.role ?? deps.defaultRole()
     const device = deps.device(role)
     const problems: string[] = []
@@ -71,8 +84,13 @@ export function makeCheckpoint(
     }
 
     const screenshot = join('checkpoints', `${id}.png`)
-    mkdirSync(join(deps.runDir, 'checkpoints'), { recursive: true })
-    writeFileSync(join(deps.runDir, screenshot), await device.screenshot())
+    const png = await device.screenshot()
+    try {
+      mkdirSync(join(deps.runDir, 'checkpoints'), { recursive: true })
+      writeFileSync(join(deps.runDir, screenshot), png)
+    } catch (error: unknown) {
+      throw new HarnessError(`Saving ${screenshot}: ${String(error)}`)
+    }
 
     deps.records.push({
       id,
