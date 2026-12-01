@@ -70,6 +70,24 @@ export function asWorldFiles(raw: unknown, world: string): WorldFiles {
   if (files.accounts == null || !Array.isArray(files.accounts.accounts)) {
     throw new TypeError(`World ${world} has no accounts`)
   }
+  files.accounts.accounts.forEach((account: unknown, i) => {
+    const row = (account ?? {}) as Record<string, unknown>
+    const where = `World ${world} accounts[${i}]`
+    for (const field of ['role', 'username', 'loginId']) {
+      if (typeof row[field] !== 'string' || row[field] === '') {
+        throw new TypeError(`${where}.${field} must be a non-empty string`)
+      }
+    }
+    if (row.ipValidation !== 'bypass' && row.ipValidation !== 'enforce') {
+      throw new TypeError(`${where}.ipValidation must be bypass or enforce`)
+    }
+    for (const field of ['loginIds', 'repos']) {
+      const list = row[field]
+      if (!Array.isArray(list) || list.some(item => typeof item !== 'string')) {
+        throw new TypeError(`${where}.${field} must list strings`)
+      }
+    }
+  })
   const couch = files.couch ?? {}
   for (const [db, docs] of Object.entries(couch)) {
     if (!WORLD_DATABASES.includes(db)) {

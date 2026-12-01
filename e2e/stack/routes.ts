@@ -160,30 +160,29 @@ export async function restoreWorld(
     restored[db] = docs.length
   }
 
-  // Accounts that skip IP validation, as the login server reads it live:
-  const bypass = files.accounts.accounts.filter(
-    account => account.ipValidation === 'bypass'
+  // The login server reads the bypass list live: `bypass` accounts must be
+  // on it, and `enforce` accounts off it, whatever an earlier restore left.
+  const { accounts } = files.accounts
+  const bypass = accounts.filter(account => account.ipValidation === 'bypass')
+  const enforce = new Set(
+    accounts
+      .filter(account => account.ipValidation !== 'bypass')
+      .map(account => account.loginId)
   )
-  if (bypass.length > 0) {
-    const settings: CouchDoc = (await couch.get(
-      LOGIN_SETTINGS,
-      'settings'
-    )) ?? {
-      _id: 'settings'
-    }
-    const rows = Array.isArray(settings.ipValidationBypass)
-      ? (settings.ipValidationBypass as string[])
-      : []
-    const have = new Set(rows.map(bypassId))
-    const added = bypass
-      .filter(account => !have.has(account.loginId))
-      .map(account => `${account.loginId} # e2e ${world}/${account.role}`)
-    if (added.length > 0) {
-      await couch.put(LOGIN_SETTINGS, {
-        ...settings,
-        ipValidationBypass: [...rows, ...added]
-      })
-    }
+  const stored = await couch.get(LOGIN_SETTINGS, 'settings')
+  const rows = Array.isArray(stored?.ipValidationBypass)
+    ? (stored.ipValidationBypass as string[])
+    : []
+  const kept = rows.filter(row => !enforce.has(bypassId(row)))
+  const have = new Set(kept.map(bypassId))
+  const added = bypass
+    .filter(account => !have.has(account.loginId))
+    .map(account => `${account.loginId} # e2e ${world}/${account.role}`)
+  if (added.length > 0 || kept.length < rows.length) {
+    await couch.put(LOGIN_SETTINGS, {
+      ...(stored ?? { _id: 'settings' }),
+      ipValidationBypass: [...kept, ...added]
+    })
   }
 
   return ok({
@@ -423,6 +422,9 @@ export function serverLog(
     unitName === 'caddy'
       ? accessLog
       : units.find(row => row.name === unitName)?.logFile
+  if (unitName === 'caddy' && accessLog == null) {
+    return badRequest('this stack has no access log configured (accessLog)')
+  }
   if (unitName == null || path == null) {
     return badRequest(
       `unit must be one of ${[...units.map(row => row.name), 'caddy'].join(
