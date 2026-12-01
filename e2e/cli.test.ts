@@ -45,9 +45,12 @@ function fakeAccount(): any {
   return {
     rootLoginId: base58.encode(ROOT),
     allKeys: [],
+    getRawPrivateKey: async () => ({}),
+    sync: async () => {},
     createCurrencyWallet: async (type: string, { name }: { name: string }) => ({
       id: 'w1',
       name,
+      sync: async () => {},
       getAddresses: async () => [{ publicAddress: 'addr' }]
     }),
     waitForCurrencyWallet: async () => ({ name: 'My Bitcoin' }),

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -98,13 +99,26 @@ export function loginIdToBase64(rootLoginId: string): string {
   return Buffer.from(base58.decode(rootLoginId)).toString('base64')
 }
 
-/** Every sync repository the account can reach: its own and each wallet's. */
-export function repoIdsOf(account: EdgeAccount): string[] {
+/**
+ * The sync server's id for a repository, as edge-sync-client's
+ * `syncKeyToRepoId` makes it: base58 of the syncKey's double SHA-256.
+ */
+export function repoIdOf(syncKey: Uint8Array): string {
+  const once = createHash('sha256').update(syncKey).digest()
+  return base58.encode(createHash('sha256').update(once).digest())
+}
+
+/**
+ * Every sync repository the account can reach: its own and each wallet's.
+ * `allKeys` hides keys, so each syncKey comes from `getRawPrivateKey`.
+ */
+export async function repoIdsOf(account: EdgeAccount): Promise<string[]> {
   const repos = new Set<string>()
   for (const info of account.allKeys) {
-    const { syncKey } = info.keys as { syncKey?: unknown }
+    const keys = await account.getRawPrivateKey(info.id).catch(() => undefined)
+    const syncKey = keys?.syncKey
     if (typeof syncKey !== 'string' || syncKey === '') continue
-    repos.add(Buffer.from(syncKey, 'base64').toString('hex').toLowerCase())
+    repos.add(repoIdOf(Buffer.from(syncKey, 'base64')))
   }
   return [...repos].sort()
 }
@@ -185,7 +199,10 @@ export async function buildWorld(
           )
         }
         wallets.push(row)
+        // Its files reach the sync server now, not on some later timer:
+        await withTimeout(wallet.sync(), walletTimeoutMs, `Syncing ${name}`)
       }
+      await withTimeout(account.sync(), walletTimeoutMs, 'Syncing the account')
       const loginId = loginIdToBase64(account.rootLoginId)
       accounts.push({
         role: want.role,
@@ -195,7 +212,7 @@ export async function buildWorld(
         ipValidation: want.ipValidation,
         loginId,
         loginIds: [loginId],
-        repos: repoIdsOf(account),
+        repos: await repoIdsOf(account),
         wallets
       })
       await account.logout()
