@@ -110,11 +110,80 @@ beforeEach(() => {
           wallets: [{ type: 'wallet:bitcoin', name: 'My Bitcoin' }]
         }
       ]
-    })
+    }),
+    e2eDir: join(dir, 'e2e'),
+    loaders: {
+      spec: () => ({
+        id: 'cat/feature/thing',
+        title: 'A thing',
+        covers: ['thing'],
+        surfaces: {
+          'ios-app': { devices: [{ role: 'phone', class: 'ios-phone' }] },
+          'android-app': {
+            devices: [{ role: 'phone', class: 'android-phone' }]
+          }
+        },
+        apps: ['edge-ios', 'edge-android'],
+        minutes: 1,
+        scenarios: { one: async () => {}, two: async () => {} }
+      }),
+      world: () => ({ accounts: [] })
+    }
   }
 })
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
+})
+
+describe('list and validate', () => {
+  beforeEach(() => {
+    mkdirSync(join(dir, 'e2e', 'tests', 'cat', 'feature'), { recursive: true })
+    writeFileSync(
+      join(dir, 'e2e', 'tests', 'cat', 'feature', 'thing.e2e.ts'),
+      ''
+    )
+  })
+
+  it('lists each scenario with its surfaces and worlds', async () => {
+    expect(await main(['list'], deps)).toBe(0)
+    expect(lines).toEqual([
+      'cat/feature/thing#one  ios-app,android-app  worlds: -',
+      'cat/feature/thing#two  ios-app,android-app  worlds: -'
+    ])
+    lines = []
+    expect(await main(['list', '--json'], deps)).toBe(0)
+    expect(JSON.parse(lines[0])).toEqual([
+      {
+        id: 'cat/feature/thing#one',
+        surfaces: ['ios-app', 'android-app'],
+        worlds: []
+      },
+      {
+        id: 'cat/feature/thing#two',
+        surfaces: ['ios-app', 'android-app'],
+        worlds: []
+      }
+    ])
+  })
+
+  it('validates, and fails on a problem or a lint hit with --strict', async () => {
+    expect(await main(['validate'], deps)).toBe(0)
+    expect(lines).toEqual(['1 specs, 0 problems'])
+    mkdirSync(join(dir, 'e2e', 'rigs'))
+    writeFileSync(join(dir, 'e2e', 'rigs', 'bad.ts'), 'process.env.X\n')
+    lines = []
+    expect(await main(['validate', '--strict'], deps)).toBe(1)
+    expect(lines).toEqual([
+      'rigs/bad.ts:1: process-env: process.env',
+      '1 specs, 1 problems (strict)'
+    ])
+    deps.loaders = { ...deps.loaders, spec: () => null }
+    lines = []
+    expect(await main(['list'], deps)).toBe(1)
+    expect(lines).toEqual([
+      'problem: tests/cat/feature/thing.e2e.ts: has no default export spec'
+    ])
+  })
 })
 
 describe('parseArgs', () => {
@@ -122,6 +191,10 @@ describe('parseArgs', () => {
     expect(parseArgs(['world', 'build', 'x', '--stack', 'f'])).toEqual({
       args: ['world', 'build', 'x'],
       flags: { stack: 'f' }
+    })
+    expect(parseArgs(['validate', '--strict', '--json'])).toEqual({
+      args: ['validate'],
+      flags: { strict: 'true', json: 'true' }
     })
     expect(() => parseArgs(['--stack'])).toThrow('--stack needs a value')
     expect(() => parseArgs(['--stack', '--other'])).toThrow(

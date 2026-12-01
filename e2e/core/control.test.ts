@@ -7,7 +7,12 @@ import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 
-import { asStackHandle, makeControlClient, readStackHandle } from './control'
+import {
+  asStackHandle,
+  ControlError,
+  makeControlClient,
+  readStackHandle
+} from './control'
 
 const stack = {
   name: 'p01',
@@ -108,6 +113,27 @@ describe('makeControlClient', () => {
     const control = makeControlClient(stack.control, fakeFetch)
     await expect(control.serverLog('login')).rejects.toThrow(
       'Control GET /server-log: 400 {"error":"no"}'
+    )
+  })
+
+  it('throws ControlError when the server cannot be reached', async () => {
+    const fakeFetch = (async () => {
+      throw new TypeError('fetch failed')
+    }) as typeof fetch
+    const control = makeControlClient(stack.control, fakeFetch)
+    const error = await control.health().catch((error: unknown) => error)
+    expect(error).toBeInstanceOf(ControlError)
+    expect((error as Error).message).toBe(
+      'Control GET /health: TypeError: fetch failed'
+    )
+  })
+
+  it('throws ControlError for a reply that is not JSON', async () => {
+    const fakeFetch = (async () =>
+      new Response('<html>bad gateway</html>', { status: 200 })) as typeof fetch
+    const control = makeControlClient(stack.control, fakeFetch)
+    await expect(control.health()).rejects.toThrow(
+      new ControlError('Control GET /health: the reply is not JSON')
     )
   })
 })

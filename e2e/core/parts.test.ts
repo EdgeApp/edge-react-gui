@@ -1,0 +1,498 @@
+/**
+ * @jest-environment node
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
+
+import { tapFirm } from '../rigs/tap'
+import { makeFakeDevice } from '../test/fakeDevice'
+import { makeContext } from './context'
+import { findInHierarchy, hierarchyTexts } from './device'
+import { appInFront, errorTexts, pointedAt } from './invariants'
+import { lintText, lintTree } from './lint'
+import { BlockedError, HarnessError } from './result'
+import {
+  findSpecFiles,
+  specIdFor,
+  validateSpec,
+  validateTree
+} from './validate'
+
+let dir: string
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'parts-test-'))
+})
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true })
+})
+
+describe('invariants', () => {
+  const screen = {
+    text: 'Assets',
+    children: [
+      { accessibilityText: 'Error: network down' },
+      { text: 'Oops! Something' }
+    ]
+  }
+
+  it('finds error texts, and none on a clean screen', () => {
+    expect(errorTexts(screen)).toEqual([
+      'Error: network down',
+      'Oops! Something'
+    ])
+    expect(errorTexts({ children: [{ text: 'My Bitcoin' }] })).toEqual([])
+    expect(errorTexts({ text: 'Errors are rare' })).toEqual([])
+  })
+
+  it('knows when the app is in front', () => {
+    expect(appInFront(screen, undefined, 'test.app')).toBe(true)
+    expect(appInFront({ children: [{ id: 'x' }] }, undefined, 'test.app')).toBe(
+      false
+    )
+    // Asked, the device's answer decides, whatever the screen shows:
+    expect(appInFront(screen, 'test.launcher', 'test.app')).toBe(false)
+    expect(appInFront({}, 'test.app', 'test.app')).toBe(true)
+  })
+
+  it('finds a stack host in a JSON or a plain access log', () => {
+    const urls = [
+      'https://login.p01.example.com',
+      'https://info.p01.example.com',
+      'https://sync.p01.example.com'
+    ]
+    expect(
+      pointedAt('{"request":{"host":"login.p01.example.com"}}\n', urls)
+    ).toBe(true)
+    expect(pointedAt('GET login.p01.example.com /v2/login\n', urls)).toBe(true)
+    // A cleared app's first traffic is info, before any sign-in:
+    expect(
+      pointedAt('{"request":{"host":"info.p01.example.com"}}\n', urls)
+    ).toBe(true)
+    expect(
+      pointedAt('{"request":{"host":"login.p02.example.com"}}\n', urls)
+    ).toBe(false)
+    expect(pointedAt('', urls)).toBe(false)
+  })
+})
+
+describe('device helpers', () => {
+  it('walks the hierarchy', () => {
+    const tree = {
+      children: [
+        {
+          text: 'a',
+          children: [
+            { id: 'deep', bounds: { x: 0, y: 0, width: 2, height: 2 } }
+          ]
+        },
+        { accessibilityText: 'b' }
+      ]
+    }
+    expect(hierarchyTexts(tree)).toEqual(['a', 'b'])
+    expect(findInHierarchy(tree, { id: 'deep' })?.bounds?.width).toBe(2)
+    expect(findInHierarchy(tree, { text: 'b' })).toEqual({
+      accessibilityText: 'b'
+    })
+    expect(findInHierarchy(tree, { text: 'nope' })).toBeUndefined()
+  })
+})
+
+describe('makeContext', () => {
+  const ios = makeFakeDevice()
+  const android = makeFakeDevice()
+  const parts = {
+    devices: {
+      left: { device: ios, deviceClass: 'ios-phone' as const },
+      right: { device: android, deviceClass: 'android-phone' as const }
+    },
+    apps: { 'edge-ios': 'test.ios' },
+    accounts: [
+      {
+        role: 'user',
+        username: 'u',
+        password: 'p',
+        pin: '1',
+        ipValidation: 'bypass' as const,
+        loginId: 'eA==',
+        loginIds: [],
+        repos: [],
+        wallets: []
+      }
+    ],
+    stack: {
+      name: 'p01',
+      hosts: { login: 'l', sync: 's', info: 'i', control: 'c' },
+      control: {} as any
+    },
+    checkpoint: async () => {},
+    log: () => {}
+  }
+
+  it('finds devices, platforms, apps and accounts by role', () => {
+    const ctx = makeContext(parts)
+    expect(ctx.device('left')).toBe(ios)
+    expect(ctx.platform('right')).toBe('android')
+    expect(ctx.app('left')).toBe('test.ios')
+    expect(ctx.app('edge-ios')).toBe('test.ios')
+    expect(ctx.account('user').username).toBe('u')
+    expect(() => ctx.device()).toThrow(
+      'Name the device role: this scenario has left, right'
+    )
+    expect(() => ctx.device('middle')).toThrow(HarnessError)
+    expect(() => ctx.app('right')).toThrow(BlockedError)
+    expect(() => ctx.account('admin')).toThrow(HarnessError)
+    expect(() => ctx.device()).toThrow(HarnessError)
+    expect(() => ctx.app('right')).toThrow('No app id for edge-android')
+    expect(() => ctx.account('admin')).toThrow(
+      'No world account with role admin'
+    )
+  })
+
+  it('takes the only device when no role is named', () => {
+    const ctx = makeContext({ ...parts, devices: { only: parts.devices.left } })
+    expect(ctx.device()).toBe(ios)
+    expect(ctx.platform()).toBe('ios')
+  })
+})
+
+describe('tapFirm', () => {
+  it('retries once, then taps the centre of the element', async () => {
+    const twice = makeFakeDevice({ screen: ['Go'], tapFailures: { Go: 1 } })
+    await tapFirm(twice, { text: 'Go' })
+    expect(twice.steps()).toEqual(['tapOn Go', 'tapOn Go'])
+
+    const stuck = makeFakeDevice({
+      elements: [
+        { id: 'field', bounds: { x: 10, y: 20, width: 100, height: 41 } }
+      ],
+      tapFailures: { field: 2 }
+    })
+    await tapFirm(stuck, { id: 'field' })
+    expect(stuck.steps()).toEqual([
+      'tapOn field',
+      'tapOn field',
+      'hierarchy',
+      'tapOn 60, 41'
+    ])
+  })
+
+  it('gives no fallback to a relational selector', async () => {
+    const sheet = makeFakeDevice({
+      elements: [
+        { text: 'Cancel', bounds: { x: 0, y: 0, width: 10, height: 10 } }
+      ],
+      tapFailures: { Cancel: 2 }
+    })
+    await expect(
+      tapFirm(sheet, { text: 'Cancel', below: { text: 'Some sheet' } })
+    ).rejects.toThrow('tap on Cancel changed nothing')
+    expect(sheet.steps()).toEqual(['tapOn Cancel', 'tapOn Cancel'])
+  })
+
+  it('gives up when the hierarchy has no such element', async () => {
+    const missing = makeFakeDevice({ tapFailures: { ghost: 2 } })
+    await expect(tapFirm(missing, { text: 'ghost' })).rejects.toThrow(
+      'tap on ghost changed nothing'
+    )
+  })
+})
+
+describe('lint', () => {
+  it('rejects each banned shape', () => {
+    const cases: Array<[string, string]> = [
+      ["import { exec } from 'node:child_process'", 'node-import'],
+      ["import fs from 'fs'", 'node-import'],
+      ["const os = require('os')", 'node-import'],
+      ["import { makeEdgeContext } from 'edge-core-js'", 'edge-core-js'],
+      ["import { readWorld } from '../../stack/world'", 'stack-import'],
+      ["import { buildWorld } from '../../core/worlds'", 'node-tooling-import'],
+      [
+        "import { openNodeContext } from '../core/edgeNode'",
+        'node-tooling-import'
+      ],
+      [
+        "import { buildWorld } from '../../core/worlds.ts'",
+        'node-tooling-import'
+      ],
+      ["import { main } from '../../cli'", 'node-tooling-import'],
+      ["import core from 'edge-core-js/lib/node/index.js'", 'edge-core-js'],
+      ["const sim = '0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d'", 'device-id'],
+      ["const sim = '0A1B2C3D-4E5F-6A7B-8C9D-0E1F2A3B4C5D'", 'device-id'],
+      ['const key = process.env.KEY', 'process-env'],
+      ["const key = process['env'].KEY", 'process-env'],
+      ['const { env } = process', 'process-env'],
+      ["import { env } from 'node:process'", 'node-import'],
+      ["import { connect } from 'node:tls'", 'node-import'],
+      ["import dns from 'dns'", 'node-import'],
+      ["import { Worker } from 'node:worker_threads'", 'node-import'],
+      ["const host = 'login.example.com'", 'hostname'],
+      ["const local = 'localhost'", 'hostname'],
+      ["const ip = '192.0.2.7'", 'ip'],
+      ["const url = 'http://192.0.2.7:8090/health'", 'hostname'],
+      ['const a = process?.env?.HOME', 'process-env'],
+      ['const p = process', 'process-alias'],
+      ['read(process)', 'process-alias'],
+      ["const cp = require ('child_process')", 'node-import'],
+      ["import {\n  readFileSync\n} from\n  'node:fs'", 'node-import'],
+      ['const options = { port: 8090 }', 'port'],
+      ["const target = 'stack:8090'", 'port'],
+      ["const udid = 'ABCDEF01-0123456789ABCDEF'", 'device-id'],
+      ["const serial = 'R5CT12ABCDE'", 'device-id'],
+      ["const app = 'co.edgesecure.app'", 'app-id'],
+      ["const path = '~/git/thing'", 'home-path']
+    ]
+    for (const [line, rule] of cases) {
+      expect(lintText('x.ts', line).map(v => v.rule)).toContain(rule)
+    }
+  })
+
+  it('lets plain navigation through', () => {
+    const clean = [
+      "import { launchCleared } from '../../../rigs/launch'",
+      "await ctx.checkpoint('wallets-listed', { expect: [{ text: 'My Bitcoin' }] })",
+      "const appId = ctx.app('phone')",
+      "await device.tapOn({ id: 'usernameFormField' })",
+      // Visible text may mention a domain or hold a version:
+      "await device.assertVisible({ text: 'Visit edge.app for help' })",
+      "await device.assertVisible({ text: 'Version 4.21.0.1' })",
+      "ctx.log('the process starts')"
+    ]
+    for (const line of clean) expect(lintText('x.ts', line)).toEqual([])
+  })
+
+  it('walks tests and rigs, with line numbers', () => {
+    mkdirSync(join(dir, 'tests', 'a'), { recursive: true })
+    mkdirSync(join(dir, 'rigs'))
+    mkdirSync(join(dir, 'core'))
+    writeFileSync(join(dir, 'tests', 'a', 'b.e2e.ts'), 'ok\nprocess.env.X\n')
+    writeFileSync(join(dir, 'rigs', 'r.ts'), "import 'node:net'\n")
+    writeFileSync(join(dir, 'rigs', 'm.mts'), 'process.env.Y\n')
+    writeFileSync(join(dir, 'rigs', 'notes.md'), 'process.env')
+    writeFileSync(join(dir, 'core', 'c.ts'), 'process.env.FINE_HERE')
+    expect(lintTree(dir)).toEqual([
+      {
+        file: join('tests', 'a', 'b.e2e.ts'),
+        line: 2,
+        rule: 'process-env',
+        text: 'process.env'
+      },
+      {
+        file: join('rigs', 'm.mts'),
+        line: 1,
+        rule: 'process-env',
+        text: 'process.env'
+      },
+      {
+        file: join('rigs', 'r.ts'),
+        line: 1,
+        rule: 'node-import',
+        text: "import 'node:net'"
+      }
+    ])
+    expect(lintTree(join(dir, 'none'))).toEqual([])
+  })
+})
+
+describe('validate', () => {
+  const good = {
+    id: 'cat/feature/thing',
+    title: 'A thing',
+    covers: ['thing'],
+    surfaces: {
+      'ios-app': { devices: [{ role: 'phone', class: 'ios-phone' }] }
+    },
+    apps: ['edge-ios'],
+    worlds: ['w'],
+    minutes: 2,
+    scenarios: { go: async () => {} }
+  }
+
+  function writeTree(): string {
+    const file = join(dir, 'tests', 'cat', 'feature', 'thing.e2e.ts')
+    mkdirSync(join(dir, 'tests', 'cat', 'feature'), { recursive: true })
+    writeFileSync(file, '')
+    mkdirSync(join(dir, 'fixtures', 'worlds', 'w'), { recursive: true })
+    writeFileSync(join(dir, 'fixtures', 'worlds', 'w', 'world.ts'), '')
+    writeFileSync(join(dir, 'fixtures', 'worlds', 'w', 'accounts.json'), '{}')
+    return file
+  }
+  const loaders = {
+    spec: () => good,
+    world: () => ({ accounts: [{ role: 'user' }] })
+  }
+
+  it('names spec ids from their paths', () => {
+    const file = writeTree()
+    expect(findSpecFiles(dir)).toEqual([file])
+    expect(specIdFor(dir, file)).toBe('cat/feature/thing')
+    expect(findSpecFiles(join(dir, 'none'))).toEqual([])
+  })
+
+  it('accepts a good spec and lists each problem of a bad one', () => {
+    const file = writeTree()
+    expect(validateSpec(good, file, dir, loaders)).toEqual([])
+    expect(validateSpec(null, file, dir, loaders)).toEqual([
+      'has no default export spec'
+    ])
+    const bad = {
+      id: 'wrong',
+      title: '',
+      covers: [1],
+      surfaces: {
+        tv: { devices: [] },
+        'ios-app': { devices: [{ role: '', class: 'tablet' }] }
+      },
+      apps: ['edge-web'],
+      worlds: ['missing', 'w'],
+      minutes: 0,
+      scenarios: { go: 'not a function' }
+    }
+    expect(
+      validateSpec(bad, file, dir, {
+        ...loaders,
+        world: () => ({ accounts: [] })
+      })
+    ).toEqual([
+      'id must be cat/feature/thing',
+      'title is required',
+      'covers must list strings',
+      'minutes must be positive',
+      'unknown surface tv',
+      'tv needs a device',
+      'ios-app: a device has no role',
+      'ios-app: unknown device class tablet',
+      'unknown app edge-web',
+      'ios-app needs edge-ios in apps',
+      'scenario go is no function',
+      'world missing has no world.ts',
+      "world w's world.ts declares no accounts"
+    ])
+    expect(
+      validateSpec(
+        { ...good, apps: undefined, surfaces: {}, scenarios: {} },
+        file,
+        dir,
+        loaders
+      )
+    ).toEqual([
+      'surfaces must name at least one',
+      'apps must be a list',
+      'scenarios must name at least one'
+    ])
+  })
+
+  it('reports wrongly shaped fields instead of throwing', () => {
+    const file = writeTree()
+    expect(
+      validateSpec(
+        {
+          ...good,
+          surfaces: {
+            'ios-app': { devices: { role: 'phone' } },
+            'android-app': { devices: [null] }
+          },
+          apps: 'edge-ios',
+          worlds: 'w'
+        },
+        file,
+        dir,
+        loaders
+      )
+    ).toEqual([
+      'ios-app: devices must be a list',
+      'android-app: a device must be an object',
+      'apps must be a list',
+      'ios-app needs edge-ios in apps',
+      'android-app needs edge-android in apps',
+      'worlds must list world names'
+    ])
+    const thrown = validateTree(dir, false, {
+      ...loaders,
+      spec: () => ({
+        ...good,
+        get covers(): string[] {
+          throw new Error('trap')
+        }
+      })
+    })
+    expect(thrown.problems).toEqual([
+      'tests/cat/feature/thing.e2e.ts: could not be checked: Error: trap'
+    ])
+  })
+
+  it('checks each device class against its surface, and each role once', () => {
+    const file = writeTree()
+    expect(
+      validateSpec(
+        {
+          ...good,
+          surfaces: {
+            'ios-app': {
+              devices: [
+                { role: 'p', class: 'android-phone' },
+                { role: 'q', class: 'ios-phone' },
+                { role: 'q', class: 'ios-phone' }
+              ]
+            }
+          }
+        },
+        file,
+        dir,
+        loaders
+      )
+    ).toEqual([
+      'ios-app: role p needs a ios-phone, not android-phone',
+      'ios-app: role q is named twice'
+    ])
+  })
+
+  it('reports a world.ts that does not load, and goes on', () => {
+    const file = writeTree()
+    expect(
+      validateSpec(good, file, dir, {
+        ...loaders,
+        world: () => {
+          throw new Error('bad world')
+        }
+      })
+    ).toEqual(['world w: world.ts does not load: Error: bad world'])
+  })
+
+  it('reports an unbuilt world, a spec that does not load, and lint in strict mode', () => {
+    const file = writeTree()
+    rmSync(join(dir, 'fixtures', 'worlds', 'w', 'accounts.json'))
+    writeFileSync(file, 'process.env.X\n')
+    const report = validateTree(dir, true, loaders)
+    expect(report.specs).toEqual([])
+    expect(report.problems).toEqual([
+      'tests/cat/feature/thing.e2e.ts: world w is not built: run world build',
+      'tests/cat/feature/thing.e2e.ts:1: process-env: process.env'
+    ])
+    const broken = validateTree(dir, false, {
+      ...loaders,
+      spec: () => {
+        throw new Error('syntax')
+      }
+    })
+    expect(broken.problems).toEqual([
+      'tests/cat/feature/thing.e2e.ts: does not load: Error: syntax'
+    ])
+  })
+
+  it('loads the real specs and worlds of this checkout', () => {
+    const e2eDir = join(__dirname, '..')
+    const report = validateTree(e2eDir, true)
+    expect(report.specs.map(({ spec }) => spec.id)).toEqual(
+      report.problems.length === 0 ? ['accounts/login/wallets'] : []
+    )
+    // Until `world build hello` has run on a stack, the only problem is that:
+    for (const problem of report.problems) {
+      expect(problem).toBe(
+        'tests/accounts/login/wallets.e2e.ts: world hello is not built: run world build'
+      )
+    }
+  })
+})

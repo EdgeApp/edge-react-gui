@@ -29,6 +29,14 @@ export interface ServerLogPage {
   text: string
 }
 
+/** The stack's control server failed or could not be reached: the stack's fault, not the app's. */
+export class ControlError extends Error {
+  constructor(message?: string) {
+    super(message)
+    this.name = 'ControlError'
+  }
+}
+
 /** The control server's routes, for worlds, the harness and its checkpoints. */
 export interface ControlClient {
   health: () => Promise<ControlHealth>
@@ -44,7 +52,8 @@ export interface ControlClient {
     flags?: object
   }) => Promise<void>
   deleteApiKey: (apiKey: string) => Promise<void>
-  serverLog: (unit: string, since?: number) => Promise<ServerLogPage>
+  /** From a byte offset, or `'end'` for only the current end offset. */
+  serverLog: (unit: string, since?: number | 'end') => Promise<ServerLogPage>
 }
 
 function asRecord(raw: unknown, what: string): Record<string, unknown> {
@@ -106,22 +115,31 @@ export function makeControlClient(
     path: string,
     body?: unknown
   ): Promise<T> {
-    const response = await fetchImpl(base + path, {
-      method,
-      headers: {
-        authorization: `Bearer ${control.token}`,
-        'content-type': 'application/json'
-      },
-      body: body == null ? undefined : JSON.stringify(body)
-    })
-    const text = await response.text()
-    if (!response.ok) {
-      // The path only: a query string can carry nothing secret, but keep it short.
-      throw new Error(
-        `Control ${method} ${path.split('?')[0]}: ${response.status} ${text}`
-      )
+    // The path only in messages: short, and never a query.
+    const where = `Control ${method} ${path.split('?')[0]}`
+    let response: Response
+    let text: string
+    try {
+      response = await fetchImpl(base + path, {
+        method,
+        headers: {
+          authorization: `Bearer ${control.token}`,
+          'content-type': 'application/json'
+        },
+        body: body == null ? undefined : JSON.stringify(body)
+      })
+      text = await response.text()
+    } catch (error: unknown) {
+      throw new ControlError(`${where}: ${String(error)}`)
     }
-    return JSON.parse(text) as T
+    if (!response.ok) {
+      throw new ControlError(`${where}: ${response.status} ${text}`)
+    }
+    try {
+      return JSON.parse(text) as T
+    } catch {
+      throw new ControlError(`${where}: the reply is not JSON`)
+    }
   }
 
   return {
