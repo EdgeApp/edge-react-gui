@@ -115,8 +115,14 @@ export function repoIdOf(syncKey: Uint8Array): string {
 export async function repoIdsOf(account: EdgeAccount): Promise<string[]> {
   const repos = new Set<string>()
   for (const info of account.allKeys) {
-    const keys = await account.getRawPrivateKey(info.id).catch(() => undefined)
-    const syncKey = keys?.syncKey
+    const keys = await account
+      .getRawPrivateKey(info.id)
+      .catch((error: unknown) => {
+        throw new Error(
+          `Reading the keys of ${info.type} ${info.id}: ${String(error)}`
+        )
+      })
+    const syncKey = keys.syncKey
     if (typeof syncKey !== 'string' || syncKey === '') continue
     repos.add(repoIdOf(Buffer.from(syncKey, 'base64')))
   }
