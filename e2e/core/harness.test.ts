@@ -29,6 +29,7 @@ import { DeviceError } from './device'
 import {
   type Handoff,
   HARNESS_VERSION,
+  isProgrammingError,
   pickSurface,
   runScenario
 } from './harness'
@@ -556,6 +557,26 @@ describe('faults that are not the app', () => {
       status: 'harness-error',
       reason: 'Control GET /server-log: 502'
     })
+  })
+
+  it('is a harness error when the spec itself breaks', async () => {
+    const broken = {
+      ...hello,
+      scenarios: {
+        go: async (ctx: EdgeE2eContext) => {
+          const wallets = ctx.account('user').wallets as Array<{ name: string }>
+          ctx.log(wallets[2].name)
+        }
+      }
+    }
+    const result = await runScenario(broken, 'go', handoff(), live(), {
+      control
+    })
+    expect(result.status).toBe('harness-error')
+    expect(result.reason).toMatch(/^Cannot read properties of undefined/)
+    expect(isProgrammingError(new RangeError('x'))).toBe(true)
+    expect(isProgrammingError(new Error('x'))).toBe(false)
+    expect(isProgrammingError(null)).toBe(false)
   })
 
   it('is a harness error for a bad or reused checkpoint id', async () => {
