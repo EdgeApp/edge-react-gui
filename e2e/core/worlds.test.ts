@@ -233,7 +233,8 @@ describe('buildWorld', () => {
         hosts,
         key,
         pluginIds: ['bitcoin', 'ethereum'],
-        path: join(dir, 'build-tiny')
+        path: join(dir, 'build-tiny'),
+        log: expect.any(Function)
       }
     ])
     const [account] = files.accounts.accounts
