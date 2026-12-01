@@ -379,12 +379,17 @@ export async function deleteApiKey(
     const apiKeys = Object.fromEntries(
       Object.entries(asObject(partner.apiKeys)).filter(([key]) => key !== name)
     )
+    // Only this key's own layer goes; others just stop listing it:
     const layers = (Array.isArray(partner.layers) ? partner.layers : [])
-      .map((layer: { apiKeys?: string[] }) => ({
-        ...layer,
-        apiKeys: (layer.apiKeys ?? []).filter(key => key !== name)
-      }))
-      .filter(layer => layer.apiKeys.length > 0)
+      .filter((layer: { comment?: string }) => layer.comment !== name)
+      .map((layer: { apiKeys?: unknown }) =>
+        Array.isArray(layer.apiKeys)
+          ? {
+              ...layer,
+              apiKeys: layer.apiKeys.filter((key: unknown) => key !== name)
+            }
+          : layer
+      )
     await couch.put(INFO_KEYS, { ...partner, apiKeys, layers })
     found = true
   }
@@ -422,13 +427,16 @@ export function serverLog(
       )}`
     )
   }
-  const since = sinceRaw == null ? 0 : Number(sinceRaw)
+  const toEnd = sinceRaw === 'end'
+  const since = sinceRaw == null || toEnd ? 0 : Number(sinceRaw)
   if (!Number.isInteger(since) || since < 0) {
-    return badRequest('since must be a byte offset')
+    return badRequest('since must be a byte offset or end')
   }
   if (!existsSync(path)) return ok({ unit: unitName, from: 0, to: 0, text: '' })
 
   const size = statSync(path).size
+  // `end` asks only where the log ends now, to read from there later:
+  if (toEnd) return ok({ unit: unitName, from: size, to: size, text: '' })
   // A log that shrank was rotated, so all of it is new:
   let from = since > size ? 0 : since
   const truncated = size - from > MAX_LOG_BYTES
