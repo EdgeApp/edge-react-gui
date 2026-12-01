@@ -6,6 +6,7 @@ import { makeCheckpoint } from './checkpoint'
 import { makeContext } from './context'
 import {
   type ControlClient,
+  ControlError,
   makeControlClient,
   type StackHandle
 } from './control'
@@ -194,7 +195,8 @@ export async function runScenario(
       if (
         error instanceof BlockedError ||
         error instanceof HarnessError ||
-        error instanceof DeviceError
+        error instanceof DeviceError ||
+        error instanceof ControlError
       ) {
         throw error
       }
