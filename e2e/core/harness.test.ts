@@ -500,6 +500,19 @@ describe('what is not the app', () => {
     expect(new HarnessControlError('x').name).toBe('ControlError')
   })
 
+  it('is a harness error when the adapter throws a TypeError in a checkpoint', async () => {
+    device.assertVisible = async () => {
+      throw new TypeError('fetch failed')
+    }
+    const result = await runScenario(hello, 'hello', handoff(), live(), {
+      control
+    })
+    expect(result).toMatchObject({
+      status: 'harness-error',
+      reason: 'fetch failed'
+    })
+  })
+
   it('is a harness error when the device fails, not an app failure', async () => {
     device.assertVisible = async () => {
       throw new DeviceError('lease lost')

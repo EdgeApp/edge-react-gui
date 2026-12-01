@@ -22,29 +22,13 @@ import {
   CheckpointFailure,
   type CheckpointRecord,
   HarnessError,
+  isProgrammingError,
   type RunResult,
   writeResult
 } from './result'
 
-/**
- * JavaScript's own errors come from a spec, a rig or the harness, never from
- * the app: a bug there is a harness error, not an app regression. By name,
- * since the error may come from another realm.
- */
-const PROGRAMMING_ERRORS = [
-  'TypeError',
-  'ReferenceError',
-  'SyntaxError',
-  'RangeError'
-]
-
 function isNamed(error: unknown, name: string): boolean {
   return (error as { name?: unknown } | null)?.name === name
-}
-
-export function isProgrammingError(error: unknown): boolean {
-  const { name } = (error ?? {}) as { name?: unknown }
-  return typeof name === 'string' && PROGRAMMING_ERRORS.includes(name)
 }
 
 /**
@@ -52,7 +36,7 @@ export function isProgrammingError(error: unknown): boolean {
  * may throw or meet come from here. A `DeviceError` of the runner's own class
  * counts too, matched by name.
  */
-export { ControlError, DeviceError }
+export { ControlError, DeviceError, isProgrammingError }
 
 /** The runner checks this before it calls `runScenario`. */
 export const HARNESS_VERSION = 1
