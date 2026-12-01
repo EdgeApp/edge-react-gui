@@ -28,7 +28,7 @@ export interface WorldAccount {
   loginId: string
   /** The root login id and every child login's, base64. */
   loginIds: string[]
-  /** The sync repositories: lowercase hex of each syncKey, the account's own and each wallet's. */
+  /** The sync repositories, as the sync server names them: base58(sha256(sha256(syncKey))), the account's own and each wallet's. */
   repos: string[]
   wallets: WorldWallet[]
 }
