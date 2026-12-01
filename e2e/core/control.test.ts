@@ -121,4 +121,13 @@ describe('makeControlClient', () => {
       'Control GET /health: TypeError: fetch failed'
     )
   })
+
+  it('throws ControlError for a reply that is not JSON', async () => {
+    const fakeFetch = (async () =>
+      new Response('<html>bad gateway</html>', { status: 200 })) as typeof fetch
+    const control = makeControlClient(stack.control, fakeFetch)
+    await expect(control.health()).rejects.toThrow(
+      new ControlError('Control GET /health: the reply is not JSON')
+    )
+  })
 })
