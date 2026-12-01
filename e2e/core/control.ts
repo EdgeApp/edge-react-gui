@@ -1,0 +1,160 @@
+import { readFileSync } from 'node:fs'
+
+import type { CouchDoc } from '../stack/couch'
+import type { WorldFiles } from '../stack/world'
+
+export type StackService = 'login' | 'sync' | 'info' | 'control'
+
+/**
+ * A running stack, as the runner hands it over. `world build|verify --stack`
+ * reads it from a file: this object, or a ledger holding it under `stack`.
+ */
+export interface StackHandle {
+  name: string
+  hosts: Record<StackService, string>
+  control: { url: string; token: string }
+  commits: Record<string, string>
+}
+
+export interface ControlHealth {
+  active: boolean
+  units: Record<string, { unit: string; state: string; commit?: string }>
+}
+
+export interface ServerLogPage {
+  unit: string
+  from: number
+  to: number
+  truncated?: boolean
+  text: string
+}
+
+/** The control server's routes, for worlds, the harness and its checkpoints. */
+export interface ControlClient {
+  health: () => Promise<ControlHealth>
+  /** Restores a world from the stack's copy, or from `files` when given. */
+  restoreWorld: (
+    world: string,
+    files?: WorldFiles
+  ) => Promise<{ restored: Record<string, number> }>
+  find: (db: string, selector: object) => Promise<CouchDoc[]>
+  createApiKey: (key: {
+    apiKey: string
+    apiSecret: string
+    flags?: object
+  }) => Promise<void>
+  deleteApiKey: (apiKey: string) => Promise<void>
+  serverLog: (unit: string, since?: number) => Promise<ServerLogPage>
+}
+
+function asRecord(raw: unknown, what: string): Record<string, unknown> {
+  if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new TypeError(`${what} must be an object`)
+  }
+  return raw as Record<string, unknown>
+}
+
+function asText(raw: unknown, what: string): string {
+  if (typeof raw !== 'string' || raw === '') {
+    throw new TypeError(`${what} must be a non-empty string`)
+  }
+  return raw
+}
+
+/** A full https URL, such as `https://login.p01.edgetest.co`. */
+function asUrl(raw: unknown, what: string): string {
+  const text = asText(raw, what)
+  if (!/^https:\/\/[^/\s]+/.test(text)) {
+    throw new TypeError(`${what} must be an https URL`)
+  }
+  return text
+}
+
+export function asStackHandle(raw: unknown): StackHandle {
+  const outer = asRecord(raw, 'stack handle')
+  const stack = asRecord(outer.stack ?? outer, 'stack handle')
+  const hosts = asRecord(stack.hosts, 'stack.hosts')
+  const control = asRecord(stack.control, 'stack.control')
+  return {
+    name: asText(stack.name, 'stack.name'),
+    hosts: {
+      login: asUrl(hosts.login, 'stack.hosts.login'),
+      sync: asUrl(hosts.sync, 'stack.hosts.sync'),
+      info: asUrl(hosts.info, 'stack.hosts.info'),
+      control: asUrl(hosts.control, 'stack.hosts.control')
+    },
+    control: {
+      url: asText(control.url, 'stack.control.url'),
+      token: asText(control.token, 'stack.control.token')
+    },
+    commits: (stack.commits ?? {}) as Record<string, string>
+  }
+}
+
+export function readStackHandle(path: string): StackHandle {
+  return asStackHandle(JSON.parse(readFileSync(path, 'utf8')))
+}
+
+export function makeControlClient(
+  control: StackHandle['control'],
+  fetchImpl: typeof fetch = fetch
+): ControlClient {
+  const base = control.url.replace(/\/$/, '')
+
+  async function call<T>(
+    method: string,
+    path: string,
+    body?: unknown
+  ): Promise<T> {
+    const response = await fetchImpl(base + path, {
+      method,
+      headers: {
+        authorization: `Bearer ${control.token}`,
+        'content-type': 'application/json'
+      },
+      body: body == null ? undefined : JSON.stringify(body)
+    })
+    const text = await response.text()
+    if (!response.ok) {
+      // The path only: a query string can carry nothing secret, but keep it short.
+      throw new Error(
+        `Control ${method} ${path.split('?')[0]}: ${response.status} ${text}`
+      )
+    }
+    return JSON.parse(text) as T
+  }
+
+  return {
+    health: async () => await call<ControlHealth>('GET', '/health'),
+    restoreWorld: async (world, files) =>
+      await call<{ restored: Record<string, number> }>(
+        'POST',
+        '/world/restore',
+        {
+          world,
+          files
+        }
+      ),
+    find: async (db, selector) =>
+      (
+        await call<{ docs: CouchDoc[] }>('POST', '/couch/find', {
+          db,
+          selector
+        })
+      ).docs,
+    createApiKey: async key => {
+      await call<unknown>('POST', '/login/api-keys', key)
+    },
+    deleteApiKey: async apiKey => {
+      await call<unknown>(
+        'DELETE',
+        `/login/api-keys/${encodeURIComponent(apiKey)}`
+      )
+    },
+    serverLog: async (unit, since = 0) =>
+      await call<ServerLogPage>(
+        'GET',
+        `/server-log?unit=${encodeURIComponent(unit)}&since=${since}`
+      )
+  }
+}
