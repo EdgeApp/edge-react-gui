@@ -230,8 +230,15 @@ describe('lint', () => {
       ["import { Worker } from 'node:worker_threads'", 'node-import'],
       ["const host = 'login.example.com'", 'hostname'],
       ["const local = 'localhost'", 'hostname'],
-      ['const ip = 192.0.2.7', 'ip'],
+      ["const ip = '192.0.2.7'", 'ip'],
+      ["const url = 'http://192.0.2.7:8090/health'", 'hostname'],
+      ['const a = process?.env?.HOME', 'process-env'],
+      ['const p = process', 'process-alias'],
+      ['read(process)', 'process-alias'],
+      ["const cp = require ('child_process')", 'node-import'],
+      ["import {\n  readFileSync\n} from\n  'node:fs'", 'node-import'],
       ['const options = { port: 8090 }', 'port'],
+      ["const target = 'stack:8090'", 'port'],
       ["const udid = 'ABCDEF01-0123456789ABCDEF'", 'device-id'],
       ["const serial = 'R5CT12ABCDE'", 'device-id'],
       ["const app = 'co.edgesecure.app'", 'app-id'],
@@ -247,7 +254,11 @@ describe('lint', () => {
       "import { launchCleared } from '../../../rigs/launch'",
       "await ctx.checkpoint('wallets-listed', { expect: [{ text: 'My Bitcoin' }] })",
       "const appId = ctx.app('phone')",
-      "await device.tapOn({ id: 'usernameFormField' })"
+      "await device.tapOn({ id: 'usernameFormField' })",
+      // Visible text may mention a domain or hold a version:
+      "await device.assertVisible({ text: 'Visit edge.app for help' })",
+      "await device.assertVisible({ text: 'Version 4.21.0.1' })",
+      "ctx.log('the process starts')"
     ]
     for (const line of clean) expect(lintText('x.ts', line)).toEqual([])
   })
@@ -258,12 +269,19 @@ describe('lint', () => {
     mkdirSync(join(dir, 'core'))
     writeFileSync(join(dir, 'tests', 'a', 'b.e2e.ts'), 'ok\nprocess.env.X\n')
     writeFileSync(join(dir, 'rigs', 'r.ts'), "import 'node:net'\n")
+    writeFileSync(join(dir, 'rigs', 'm.mts'), 'process.env.Y\n')
     writeFileSync(join(dir, 'rigs', 'notes.md'), 'process.env')
     writeFileSync(join(dir, 'core', 'c.ts'), 'process.env.FINE_HERE')
     expect(lintTree(dir)).toEqual([
       {
         file: join('tests', 'a', 'b.e2e.ts'),
         line: 2,
+        rule: 'process-env',
+        text: 'process.env'
+      },
+      {
+        file: join('rigs', 'm.mts'),
+        line: 1,
         rule: 'process-env',
         text: 'process.env'
       },
@@ -402,6 +420,32 @@ describe('validate', () => {
     })
     expect(thrown.problems).toEqual([
       'tests/cat/feature/thing.e2e.ts: could not be checked: Error: trap'
+    ])
+  })
+
+  it('checks each device class against its surface, and each role once', () => {
+    const file = writeTree()
+    expect(
+      validateSpec(
+        {
+          ...good,
+          surfaces: {
+            'ios-app': {
+              devices: [
+                { role: 'p', class: 'android-phone' },
+                { role: 'q', class: 'ios-phone' },
+                { role: 'q', class: 'ios-phone' }
+              ]
+            }
+          }
+        },
+        file,
+        dir,
+        loaders
+      )
+    ).toEqual([
+      'ios-app: role p needs a ios-phone, not android-phone',
+      'ios-app: role q is named twice'
     ])
   })
 

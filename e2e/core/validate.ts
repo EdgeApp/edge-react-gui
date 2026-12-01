@@ -4,6 +4,7 @@ import { join, relative, sep } from 'node:path'
 import {
   APP_KINDS,
   DEVICE_CLASSES,
+  type DeviceClass,
   type EdgeE2eSpec,
   type Surface,
   SURFACE_APP,
@@ -27,6 +28,12 @@ export interface Loaders {
 export const defaultLoaders: Loaders = {
   spec: path => require(path).default,
   world: path => require(path).world
+}
+
+/** The device class each surface runs on. */
+const SURFACE_CLASS: Record<Surface, DeviceClass> = {
+  'ios-app': 'ios-phone',
+  'android-app': 'android-phone'
 }
 
 /** Every `*.e2e.ts` under `e2e/tests`, sorted. */
@@ -86,6 +93,7 @@ export function validateSpec(
       continue
     }
     if (devices.length === 0) problems.push(`${surface} needs a device`)
+    const seen = new Set<unknown>()
     for (const need of devices as Array<{
       role?: unknown
       class?: unknown
@@ -97,6 +105,22 @@ export function validateSpec(
       if (typeof need.role !== 'string' || need.role === '') {
         problems.push(`${surface}: a device has no role`)
       }
+      const wanted = SURFACE_CLASS[surface as Surface]
+      if (
+        wanted != null &&
+        need.class !== wanted &&
+        (DEVICE_CLASSES as readonly unknown[]).includes(need.class)
+      ) {
+        problems.push(
+          `${surface}: role ${String(
+            need.role
+          )} needs a ${wanted}, not ${String(need.class)}`
+        )
+      }
+      if (typeof need.role === 'string' && seen.has(need.role)) {
+        problems.push(`${surface}: role ${need.role} is named twice`)
+      }
+      seen.add(need.role)
       if (!(DEVICE_CLASSES as readonly unknown[]).includes(need.class)) {
         problems.push(`${surface}: unknown device class ${String(need.class)}`)
       }
