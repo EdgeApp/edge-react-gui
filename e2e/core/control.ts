@@ -121,7 +121,11 @@ export function makeControlClient(
     if (!response.ok) {
       throw new ControlError(`${where}: ${response.status} ${text}`)
     }
-    return JSON.parse(text) as T
+    try {
+      return JSON.parse(text) as T
+    } catch {
+      throw new ControlError(`${where}: the reply is not JSON`)
+    }
   }
 
   return {
