@@ -241,10 +241,13 @@ describe('dfxRampPlugin checkSupport', () => {
     expect(await checkSupport('bitcoin')).toBe(true)
     expect(await checkSupport('ethereum')).toBe(true)
     expect(await checkSupport('monero')).toBe(true)
+    expect(await checkSupport('solana')).toBe(true)
+    expect(await checkSupport('tron')).toBe(true)
+    expect(await checkSupport('zano')).toBe(true)
   })
 
   it('does not offer DFX where Edge does not log the wallet in', async () => {
-    expect(await checkSupport('solana')).toBe(false)
+    expect(await checkSupport('cardano')).toBe(false)
     expect(mockIsDfxLive).not.toHaveBeenCalled()
   })
 

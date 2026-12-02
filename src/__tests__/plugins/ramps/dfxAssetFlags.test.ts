@@ -14,7 +14,7 @@ import {
 } from '../../../util/fake/fakeFetch'
 
 const ASSETS_URL =
-  'https://api.dfx.swiss/v1/asset?blockchains=Bitcoin,Ethereum,Arbitrum,Optimism,Polygon,Base,BinanceSmartChain,Monero'
+  'https://api.dfx.swiss/v1/asset?blockchains=Bitcoin,Ethereum,Arbitrum,Optimism,Polygon,Base,BinanceSmartChain,Monero,Solana,Tron,Zano'
 
 // DFX's live flags, with a token on Ethereum flagged unlike its native ETH:
 const ASSETS = [
