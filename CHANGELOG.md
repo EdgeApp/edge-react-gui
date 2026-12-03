@@ -2,7 +2,7 @@
 
 ## Unreleased (develop)
 
-- fixed: DFX sells show the order's own ID and a link to its DFX status page in transaction details, instead of an ID shared by every sale to the same bank account and currency
+- fixed: DFX sells sharing one order ID and status link across sales to the same bank account
 
 ## 4.53.1 (staging)
 
