@@ -2,6 +2,8 @@
 
 ## Unreleased (develop)
 
+- fixed: DFX sells sharing one order ID and status link across sales to the same bank account
+
 ## 4.53.1 (staging)
 
 - fixed: DFX for Monero wallets opens logged in with the wallet's address
