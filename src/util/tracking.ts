@@ -168,7 +168,7 @@ export interface TrackingValues extends LoginTrackingValues {
 
   createdWalletCurrencyCode?: string
   numSelectedWallets?: number // Number of wallets to be created
-  numAccounts?: number // Number of full accounts saved on the device
+  numAccounts?: number // Number of logins saved on the device, light accounts included
   surveyCategory2?: string // User's answer to a survey (first tier response)
   surveyResponse2?: string // User's answer to a survey
   appleAdsKeywordId?: string // Apple Search Ads attribution keyword ID

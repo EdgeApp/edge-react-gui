@@ -2,6 +2,8 @@
 
 ## Unreleased (develop)
 
+- added: `isLightAccount` value on the PIN, biometric and password login tracking events
+
 ## 4.53.1 (staging)
 
 - fixed: DFX for Monero wallets opens logged in with the wallet's address
