@@ -1,12 +1,16 @@
 import { useNavigation } from '@react-navigation/native'
 import * as React from 'react'
 import { WebView, type WebViewNavigation } from 'react-native-webview'
-import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes'
+import type {
+  ShouldStartLoadRequest,
+  WebViewErrorEvent
+} from 'react-native-webview/lib/WebViewTypes'
 
 import { SceneWrapper } from '../../../components/common/SceneWrapper'
 import { showError } from '../../../components/services/AirshipInstance'
 import { useHandler } from '../../../hooks/useHandler'
 import type { BuySellTabSceneProps } from '../../../types/routerTypes'
+import { redactUrl } from '../../../util/redactUrl'
 
 export interface FiatPluginOpenWebViewParams {
   url: string
@@ -41,13 +45,27 @@ export const FiatPluginWebViewComponent: React.FC<Props> = props => {
   const webViewRef = React.useRef<WebView>(null)
 
   const handleNavigationStateChange = useHandler((event: WebViewNavigation) => {
-    console.log('FiatPluginWebView navigation: ', event)
+    // Only the URL: Android reports it as the `title` too, before the page
+    // sets its own, so logging the rest of the event leaks what it redacts:
+    console.log('FiatPluginWebView navigation: ', redactUrl(event.url))
     if (onUrlChange != null) {
       const p = onUrlChange(event.url)
       p?.catch((error: unknown) => {
         showError(error)
       })
     }
+  })
+
+  const handleError = useHandler((event: WebViewErrorEvent) => {
+    // Without this handler the WebView logs the whole event, URL query (and
+    // any DFX `session` token) included:
+    const { code, description, url } = event.nativeEvent
+    console.warn(
+      'FiatPluginWebView load error: ',
+      redactUrl(url),
+      code,
+      description
+    )
   })
 
   const handleShouldStartLoad = useHandler(
@@ -80,7 +98,7 @@ export const FiatPluginWebViewComponent: React.FC<Props> = props => {
   )
 
   return (
-    <SceneWrapper hasTabs avoidKeyboard>
+    <SceneWrapper hasTabs hasWebView avoidKeyboard>
       <WebView
         allowUniversalAccessFromFileURLs
         geolocationEnabled
@@ -90,6 +108,7 @@ export const FiatPluginWebViewComponent: React.FC<Props> = props => {
         ref={webViewRef}
         scalesPageToFit
         source={{ uri: url }}
+        onError={handleError}
         onMessage={handleMessage}
         onNavigationStateChange={handleNavigationStateChange}
         onShouldStartLoadWithRequest={

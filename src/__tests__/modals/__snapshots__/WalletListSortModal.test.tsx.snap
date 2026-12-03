@@ -97,6 +97,7 @@ exports[`WalletListSortModalComponent should render with loading props 1`] = `
           "borderColor": "rgba(255, 255, 255, 0)",
           "borderWidth": 0,
           "marginBottom": -86,
+          "marginTop": 0,
           "paddingBottom": 97,
           "paddingTop": 0,
         },
@@ -126,6 +127,7 @@ exports[`WalletListSortModalComponent should render with loading props 1`] = `
           "borderColor": "rgba(255, 255, 255, 0)",
           "borderWidth": 0,
           "marginBottom": -86,
+          "marginTop": 0,
           "paddingBottom": 97,
           "paddingTop": 0,
         },
@@ -398,6 +400,7 @@ exports[`WalletListSortModalComponent should render with loading props 1`] = `
           >
             <Text
               allowFontScaling={false}
+              minimumFontScale={0.65}
               style={
                 {
                   "color": "#FFFFFF",
@@ -570,6 +573,7 @@ exports[`WalletListSortModalComponent should render with loading props 1`] = `
           >
             <Text
               allowFontScaling={false}
+              minimumFontScale={0.65}
               style={
                 {
                   "color": "#FFFFFF",
@@ -737,6 +741,7 @@ exports[`WalletListSortModalComponent should render with loading props 1`] = `
           >
             <Text
               allowFontScaling={false}
+              minimumFontScale={0.65}
               style={
                 {
                   "color": "#FFFFFF",
@@ -904,6 +909,7 @@ exports[`WalletListSortModalComponent should render with loading props 1`] = `
           >
             <Text
               allowFontScaling={false}
+              minimumFontScale={0.65}
               style={
                 {
                   "color": "#FFFFFF",
@@ -1071,6 +1077,7 @@ exports[`WalletListSortModalComponent should render with loading props 1`] = `
           >
             <Text
               allowFontScaling={false}
+              minimumFontScale={0.65}
               style={
                 {
                   "color": "#FFFFFF",
@@ -1238,6 +1245,7 @@ exports[`WalletListSortModalComponent should render with loading props 1`] = `
           >
             <Text
               allowFontScaling={false}
+              minimumFontScale={0.65}
               style={
                 {
                   "color": "#FFFFFF",
