@@ -2,6 +2,9 @@
 
 ## Unreleased (develop)
 
+- fixed: Total balance counting disabled tokens
+- fixed: Coin details swap button picking a disabled token as the source
+- fixed: USDS balances shown 1e12 times too large
 - fixed: Exchange info, gift card info, Houdini chain, and Zcash migration status refreshes running twice per interval
 
 ## 4.53.0 (staging)

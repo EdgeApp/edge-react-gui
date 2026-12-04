@@ -585,9 +585,16 @@ const CoinRankingDetailsSceneComponent: React.FC<Props> = props => {
     let sourceTokenId = null
     for (const wallet of Object.values(currencyWallets)) {
       // Get the highest CryptoAmount from the balanceMap and record the
-      // tokenId:
+      // tokenId. Core keeps disabled tokens in balanceMap, which never
+      // qualify as a swap source:
       for (const balanceTokenId of wallet.balanceMap.keys()) {
         if (balanceTokenId === tokenId && wallet.id === walletId) continue
+        if (
+          balanceTokenId != null &&
+          !wallet.enabledTokenIds.includes(balanceTokenId)
+        ) {
+          continue
+        }
 
         const dollarValue = new CryptoAmount({
           currencyConfig: wallet.currencyConfig,
