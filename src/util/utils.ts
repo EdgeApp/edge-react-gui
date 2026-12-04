@@ -360,7 +360,14 @@ export const getTotalFiatAmountFromExchangeRates = (
         wallet.currencyInfo.pluginId
       } wallet=${wallet.id.slice(0, 5)} isoFiat=${isoFiatCurrencyCode}`
     )
+    // Core keeps a disabled token's last balance in `balanceMap`,
+    // so only the parent currency and enabled tokens count:
+    const enabledTokenIds = new Set(wallet.enabledTokenIds)
     for (const tokenId of wallet.balanceMap.keys()) {
+      if (tokenId != null && !enabledTokenIds.has(tokenId)) {
+        log.push(`LogTot: Skipping disabled token ${tokenId}`)
+        continue
+      }
       const nativeBalance = wallet.balanceMap.get(tokenId) ?? '0'
       const currencyCode = getCurrencyCode(wallet, tokenId)
       const rate = getExchangeRate(

@@ -86,6 +86,7 @@ const makeWallet = (
         }
       }
     },
+    enabledTokenIds: ['unknown-token'],
     balanceMap
   } as unknown as EdgeCurrencyWallet
 }

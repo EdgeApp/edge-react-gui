@@ -1,6 +1,8 @@
 import { describe, expect, test } from '@jest/globals'
 import { log10 } from 'biggystring'
+import type { EdgeCurrencyWallet, EdgeTokenMap } from 'edge-core-js'
 
+import type { RootState } from '../reducers/RootReducer'
 import { selectDisplayDenom } from '../selectors/DenominationSelectors'
 import { btcCurrencyInfo } from '../util/fake/fakeBtcInfo'
 import { makeFakeCurrencyConfig } from '../util/fake/fakeCurrencyConfig'
@@ -12,6 +14,7 @@ import {
   daysBetween,
   getNewArrayWithItem,
   getSupportedFiats,
+  getTotalFiatAmountFromExchangeRates,
   isValidInput,
   maxPrimaryCurrencyConversionDecimals,
   MILLISECONDS_PER_DAY,
@@ -504,5 +507,69 @@ describe('roundedFee', function () {
         roundedFee(amount, decimalPlacesBeyondLeadingZeros, multiplier)
       ).toBe(output[index])
     })
+  })
+})
+
+describe('getTotalFiatAmountFromExchangeRates', function () {
+  const allTokens: EdgeTokenMap = {
+    enabledtoken: {
+      currencyCode: 'USDC',
+      displayName: 'USD Coin',
+      denominations: [{ name: 'USDC', multiplier: '1000000' }],
+      networkLocation: undefined
+    },
+    disabledtoken: {
+      currencyCode: 'USDS',
+      displayName: 'StableUSD',
+      denominations: [{ name: 'USDS', multiplier: '1000000' }],
+      networkLocation: undefined
+    }
+  }
+
+  /**
+   * One ETH wallet holding 1 ETH, 5 USDC, a huge USDS balance and a balance
+   * of a token missing from `allTokens`. Every asset has a USD rate, the way
+   * a disabled token keeps its cached rate in production.
+   */
+  const makeState = (enabledTokenIds: string[]): RootState => {
+    const wallet = {
+      id: 'wallet-1',
+      currencyInfo: ethCurrencyInfo,
+      currencyConfig: { allTokens },
+      enabledTokenIds,
+      balanceMap: new Map<string | null, string>([
+        [null, '1000000000000000000'],
+        ['enabledtoken', '5000000'],
+        ['disabledtoken', '4931604680112000000'],
+        ['unknowntoken', '1000000']
+      ])
+    } as unknown as EdgeCurrencyWallet
+
+    return {
+      core: { account: { currencyWallets: { 'wallet-1': wallet } } },
+      exchangeRates: {
+        crypto: {
+          ethereum: {
+            '': { 'iso:USD': { current: 2000 } },
+            enabledtoken: { 'iso:USD': { current: 1 } },
+            disabledtoken: { 'iso:USD': { current: 1 } },
+            unknowntoken: { 'iso:USD': { current: 1 } }
+          }
+        },
+        fiat: {}
+      }
+    } as unknown as RootState
+  }
+
+  test('counts the parent currency and enabled tokens only', function () {
+    const state = makeState(['enabledtoken', 'unknowntoken'])
+    const total = getTotalFiatAmountFromExchangeRates(state, 'iso:USD')
+    expect(Number(total)).toBe(2005)
+  })
+
+  test('counts a token again once it is enabled', function () {
+    const state = makeState(['enabledtoken', 'disabledtoken'])
+    const total = getTotalFiatAmountFromExchangeRates(state, 'iso:USD')
+    expect(Number(total)).toBe(2005 + 4931604680112)
   })
 })
