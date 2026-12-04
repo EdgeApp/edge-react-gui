@@ -360,8 +360,11 @@ export const getTotalFiatAmountFromExchangeRates = (
         wallet.currencyInfo.pluginId
       } wallet=${wallet.id.slice(0, 5)} isoFiat=${isoFiatCurrencyCode}`
     )
-    for (const tokenId of wallet.balanceMap.keys()) {
+    // The core keeps reporting balances for disabled tokens, so only count
+    // the native balance and the tokens the user has enabled:
+    for (const tokenId of [null, ...wallet.enabledTokenIds]) {
       const nativeBalance = wallet.balanceMap.get(tokenId) ?? '0'
+      if (zeroString(nativeBalance)) continue
       const currencyCode = getCurrencyCode(wallet, tokenId)
       const rate = getExchangeRate(
         exchangeRates,

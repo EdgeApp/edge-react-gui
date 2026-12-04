@@ -86,6 +86,7 @@ const makeWallet = (
         }
       }
     },
+    enabledTokenIds: tokenBalance == null ? [] : ['unknown-token'],
     balanceMap
   } as unknown as EdgeCurrencyWallet
 }
@@ -103,6 +104,7 @@ const makeUnpricedWallet = (balance: string): EdgeCurrencyWallet =>
       denominations: [{ name: 'TESTBTC', multiplier: '100000000' }]
     },
     currencyConfig: { allTokens: {} },
+    enabledTokenIds: [],
     balanceMap: new Map([[null, balance]])
   } as unknown as EdgeCurrencyWallet)
 
