@@ -9,8 +9,8 @@ export interface SwapSourceAsset {
 }
 
 /**
- * Picks the asset with the highest USD value across all wallets, to default
- * the swap-from side when swapping into the `exclude` asset.
+ * Picks the enabled asset with the highest USD value across all wallets, to
+ * default the swap-from side when swapping into the `exclude` asset.
  */
 export const getSwapSourceAsset = (
   currencyWallets: Record<string, EdgeCurrencyWallet>,
@@ -20,8 +20,14 @@ export const getSwapSourceAsset = (
   let largestDollarValue: number | undefined
   let source: SwapSourceAsset | undefined
   for (const wallet of Object.values(currencyWallets)) {
-    for (const tokenId of wallet.balanceMap.keys()) {
+    // The core keeps reporting balances for disabled tokens, so only rank
+    // the native balance and the tokens the user has enabled:
+    for (const tokenId of [null, ...wallet.enabledTokenIds]) {
       if (tokenId === exclude.tokenId && wallet.id === exclude.walletId) {
+        continue
+      }
+      // CryptoAmount needs the token's denomination:
+      if (tokenId != null && wallet.currencyConfig.allTokens[tokenId] == null) {
         continue
       }
 
