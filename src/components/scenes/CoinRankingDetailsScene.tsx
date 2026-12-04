@@ -2,8 +2,6 @@ import type { EdgeCurrencyWallet } from 'edge-core-js'
 import * as React from 'react'
 import { InteractionManager, View } from 'react-native'
 import FastImage from 'react-native-fast-image'
-import Feather from 'react-native-vector-icons/Feather'
-import Ionicons from 'react-native-vector-icons/Ionicons'
 import { sprintf } from 'sprintf-js'
 
 import {
@@ -55,6 +53,7 @@ import { FillLoader } from '../progress-indicators/FillLoader'
 import { Airship, showError, showToast } from '../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { EdgeText } from '../themed/EdgeText'
+import { VectorIcon } from '../themed/VectorIcon'
 
 type CoinRankingDataValueType =
   | string
@@ -694,7 +693,8 @@ const CoinRankingDetailsSceneComponent: React.FC<Props> = props => {
               }
               onPress={handleStakePress}
             >
-              <Feather
+              <VectorIcon
+                font="Feather"
                 name="percent"
                 size={theme.rem(2)}
                 color={theme.primaryText}
@@ -702,7 +702,8 @@ const CoinRankingDetailsSceneComponent: React.FC<Props> = props => {
             </IconButton>
           )}
           <IconButton label={lstrings.swap} onPress={handleSwapPress}>
-            <Ionicons
+            <VectorIcon
+              font="Ionicons"
               name="swap-horizontal"
               size={theme.rem(2)}
               color={theme.primaryText}
