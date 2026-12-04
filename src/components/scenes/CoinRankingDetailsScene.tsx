@@ -40,8 +40,8 @@ import {
 import { useDispatch, useSelector } from '../../types/reactRedux'
 import type { EdgeAppSceneProps, NavigationBase } from '../../types/routerTypes'
 import type { EdgeAsset } from '../../types/types'
-import { CryptoAmount } from '../../util/CryptoAmount'
 import { getTokenId } from '../../util/CurrencyInfoHelpers'
+import { getSwapSourceAsset } from '../../util/getSwapSourceAsset'
 import { fetchRates } from '../../util/network'
 import { getBestApyText, isStakingSupported } from '../../util/stakeUtils'
 import { getUkCompliantString } from '../../util/ukComplianceUtils'
@@ -580,29 +580,11 @@ const CoinRankingDetailsSceneComponent: React.FC<Props> = props => {
 
     const { walletId, tokenId } = walletListResult
 
-    // Find the wallet/token with highest USD value to use as source (swap from)
-    let largestDollarValue
-    let sourceWallet
-    let sourceTokenId = null
-    for (const wallet of Object.values(currencyWallets)) {
-      // Get the highest CryptoAmount from the balanceMap and record the
-      // tokenId:
-      for (const balanceTokenId of wallet.balanceMap.keys()) {
-        if (balanceTokenId === tokenId && wallet.id === walletId) continue
-
-        const dollarValue = new CryptoAmount({
-          currencyConfig: wallet.currencyConfig,
-          tokenId: balanceTokenId,
-          nativeAmount: wallet.balanceMap.get(balanceTokenId) ?? '0'
-        }).fiatValue(exchangeRates, 'iso:USD')
-
-        if (largestDollarValue == null || dollarValue > largestDollarValue) {
-          sourceWallet = wallet
-          sourceTokenId = balanceTokenId
-          largestDollarValue = dollarValue
-        }
-      }
-    }
+    // Default the swap-from side to the asset with the highest USD value:
+    const source = getSwapSourceAsset(currencyWallets, exchangeRates, {
+      walletId,
+      tokenId
+    })
 
     // Navigate to the swap scene
     navigation.navigate('edgeTabs', {
@@ -610,8 +592,8 @@ const CoinRankingDetailsSceneComponent: React.FC<Props> = props => {
       params: {
         screen: 'swapCreate',
         params: {
-          fromWalletId: sourceWallet?.id,
-          fromTokenId: sourceTokenId,
+          fromWalletId: source?.wallet.id,
+          fromTokenId: source?.tokenId ?? null,
           toWalletId: walletId,
           toTokenId: tokenId
         }
