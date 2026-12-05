@@ -1,5 +1,15 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
+
+import type { EdgeE2eSpec } from './e2eSpec'
+import {
+  DEFAULT_MAX_DIFFERING_PERCENT,
+  goldenPinPath,
+  listPinKeys,
+  MAX_DIFFERING_PERCENT_LIMIT,
+  parseGoldenKey,
+  readGoldenSuite
+} from './goldens'
 
 /** One banned shape in one file. */
 export interface LintViolation {
@@ -57,9 +67,11 @@ const RULES: Rule[] = [
       /\bprocess\s*(?:\??\.\s*env\b|(?:\?\.)?\[\s*['"`]env['"`]\s*\])|\{[^}]*\benv\b[^}]*\}\s*=\s*process\b/
   },
   {
-    // `process` handed on or aliased, which would reach env another way:
+    // `process` handed on or aliased, or reached through the global object,
+    // which would reach env another way:
     rule: 'process-alias',
-    pattern: /(?:[=(,:]|\breturn\b)\s*process\b(?!\s*(?:\??\.|\[))/
+    pattern:
+      /(?:[=(,:]|\breturn\b)\s*process\b(?!\s*(?:\??\.|\[))|\b(?:globalThis|global)\s*(?:\??\.\s*process\b|\[\s*['"`]process['"`])/
   },
   {
     rule: 'app-id',
@@ -123,14 +135,138 @@ function listFiles(dir: string): string[] {
   return entries.flatMap(name => {
     const path = join(dir, name)
     if (statSync(path).isDirectory()) return listFiles(path)
-    return /\.[cm]?[jt]sx?$/.test(name) ? [path] : []
+    return /\.(?:tsx?|jsx?|mjs|cjs|mts|cts)$/.test(name) ? [path] : []
   })
+}
+
+/** The text between an opening bracket at `start` and its match, or undefined. */
+function balanced(text: string, start: number): string | undefined {
+  const open = text[start]
+  const close = open === '(' ? ')' : '}'
+  let depth = 0
+  for (let i = start; i < text.length; ++i) {
+    if (text[i] === open) ++depth
+    else if (text[i] === close && --depth === 0) return text.slice(start, i + 1)
+  }
+}
+
+/** A checkpoint call in a test file: its id, its line and its argument text. */
+export interface CheckpointCall {
+  id: string
+  line: number
+  args: string
+}
+
+/** Every `checkpoint('<id>', …)` call in a file's text. */
+export function checkpointCalls(text: string): CheckpointCall[] {
+  const out: CheckpointCall[] = []
+  for (const match of text.matchAll(
+    /\bcheckpoint\s*(\()\s*(['"`])([\w-]+)\2/g
+  )) {
+    const open = (match.index ?? 0) + match[0].indexOf('(')
+    out.push({
+      id: match[3],
+      line: text.slice(0, match.index).split('\n').length,
+      args: balanced(text, open) ?? text.slice(open)
+    })
+  }
+  return out
+}
+
+/** The options a checkpoint states that could never be judged. */
+export function lintCheckpoints(file: string, text: string): LintViolation[] {
+  const out: LintViolation[] = []
+  for (const call of checkpointCalls(text)) {
+    const at = (rule: string, detail: string): void => {
+      out.push({ file, line: call.line, rule, text: `${call.id}: ${detail}` })
+    }
+    if (
+      /\bcompare\s*:\s*['"`]ai['"`]/.test(call.args) &&
+      !/\bprompt\s*:/.test(call.args)
+    ) {
+      at('ai-without-prompt', "compare: 'ai' needs a prompt")
+    }
+    const golden = /\bgolden\s*:\s*\{/.exec(call.args)
+    if (golden == null) continue
+    const body = balanced(call.args, golden.index + golden[0].length - 1) ?? ''
+    const max = /\bmaxDifferingPercent\s*:\s*([\d.]+)/.exec(body)
+    if (max == null) continue
+    const value = Number(max[1])
+    if (value > MAX_DIFFERING_PERCENT_LIMIT) {
+      at(
+        'golden-tolerance',
+        `maxDifferingPercent ${value} is above ${MAX_DIFFERING_PERCENT_LIMIT}`
+      )
+    } else if (
+      value > DEFAULT_MAX_DIFFERING_PERCENT &&
+      !/\breason\s*:/.test(body)
+    ) {
+      at('golden-tolerance', `maxDifferingPercent ${value} needs a reason`)
+    }
+  }
+  return out
 }
 
 /** Lints every file under `e2e/tests` and `e2e/rigs` of an `e2e` directory. */
 export function lintTree(e2eDir: string): LintViolation[] {
   const files = ['tests', 'rigs'].flatMap(sub => listFiles(join(e2eDir, sub)))
-  return files.flatMap(path =>
-    lintText(relative(e2eDir, path), readFileSync(path, 'utf8'))
-  )
+  return files.flatMap(path => {
+    const file = relative(e2eDir, path)
+    const text = readFileSync(path, 'utf8')
+    return [...lintText(file, text), ...lintCheckpoints(file, text)]
+  })
+}
+
+/**
+ * Every golden pin names a golden checkpoint of a loaded spec: its scenario,
+ * a device class one of its surfaces runs, and a checkpoint call with that id
+ * and a golden in the spec's file.
+ */
+export function lintGoldens(
+  e2eDir: string,
+  specs: Array<{ file: string; spec: EdgeE2eSpec }>
+): LintViolation[] {
+  if (!existsSync(join(e2eDir, 'goldens.json'))) return []
+  let directory: string
+  try {
+    directory = readGoldenSuite(e2eDir).directory
+  } catch (error: unknown) {
+    return [
+      {
+        file: 'goldens.json',
+        line: 1,
+        rule: 'goldens-json',
+        text: String(error)
+      }
+    ]
+  }
+  const out: LintViolation[] = []
+  for (const key of listPinKeys(e2eDir, directory)) {
+    const file = goldenPinPath(directory, key)
+    const parts = parseGoldenKey(key)
+    const found = specs.find(({ spec }) => spec.id === parts?.specId)
+    const classes = Object.values(found?.spec.surfaces ?? {}).flatMap(
+      needs => needs?.devices.map(role => role.needs.class) ?? []
+    )
+    const call =
+      found == null
+        ? undefined
+        : checkpointCalls(readFileSync(found.file, 'utf8')).find(
+            c => c.id === parts?.checkpoint && /\bgolden\s*:/.test(c.args)
+          )
+    if (
+      parts == null ||
+      found?.spec.scenarios[parts.scenario] == null ||
+      !classes.includes(parts.deviceClass as never) ||
+      call == null
+    ) {
+      out.push({
+        file,
+        line: 1,
+        rule: 'orphan-golden',
+        text: `${key} names no golden checkpoint`
+      })
+    }
+  }
+  return out
 }

@@ -1,4 +1,4 @@
-import type { EdgeDevice, Selector } from '../core/device'
+import type { EdgeDevice, ElementSelector } from '../core/device'
 import { findInHierarchy } from '../core/device'
 
 /**
@@ -8,7 +8,7 @@ import { findInHierarchy } from '../core/device'
  */
 export async function tapFirm(
   device: EdgeDevice,
-  selector: Selector
+  selector: ElementSelector
 ): Promise<void> {
   try {
     await device.tapOn(selector)
