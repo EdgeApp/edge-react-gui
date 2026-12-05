@@ -151,6 +151,11 @@ export const writeKeysCache = async (
   await patchDeviceSettings({ keysCache })
 }
 
+/** Forgets the keys cache, so the next launch fetches its keys afresh. */
+export const clearKeysCache = async (): Promise<void> => {
+  await patchDeviceSettings({ keysCache: undefined })
+}
+
 const readDeviceSettings = async (): Promise<DeviceSettings> => {
   try {
     const text = await disklet.getText(DEVICE_SETTINGS_FILENAME)

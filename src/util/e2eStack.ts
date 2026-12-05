@@ -1,7 +1,9 @@
-import { asObject, asString } from 'cleaners'
+import { asJSON, asObject } from 'cleaners'
 import { type Disklet, makeReactNativeDisklet } from 'disklet'
+import type { EdgeContextOptions } from 'edge-core-js'
 import { sprintf } from 'sprintf-js'
 
+import { clearKeysCache } from '../actions/DeviceSettingsActions'
 import { CONFIG } from '../config'
 import { lstrings } from '../locales/strings'
 import {
@@ -35,14 +37,10 @@ export interface E2eStackServers {
 }
 
 /** The server options `buildContextOptions` hands edge-core-js. */
-export interface CoreServers {
-  loginServer?: string | string[]
-  infoServer?: string | string[]
-  syncServer?: string | string[]
-  changeServer?: string | string[]
-}
-
-const asE2eStackFile = asObject({ name: asString })
+export type CoreServers = Pick<
+  EdgeContextOptions,
+  'loginServer' | 'infoServer' | 'syncServer' | 'changeServer'
+>
 
 let loading: Promise<string | null> | undefined
 let cachedName: string | null = null
@@ -52,16 +50,21 @@ export function isE2eStackName(name: unknown): name is string {
   return typeof name === 'string' && /^p\d{2}$/.test(name)
 }
 
+function asE2eStackName(raw: unknown): string {
+  if (!isE2eStackName(raw)) throw new TypeError('Invalid test stack name')
+  return raw
+}
+
+const asE2eStackFile = asJSON(asObject({ name: asE2eStackName }))
+
 /**
  * Reads the saved stack once, caches its name and resolves with it. Never
  * rejects: a missing, unreadable or malformed file, or a bad name, is no
- * stack. Without the flag nothing is read.
+ * stack. Without the flag nothing is read, and no disklet is made.
  */
-export async function loadE2eStack(
-  disklet: Disklet = makeReactNativeDisklet()
-): Promise<string | null> {
+export async function loadE2eStack(disklet?: Disklet): Promise<string | null> {
   if (!CONFIG.ENABLE_E2E_STACKS) return null
-  loading ??= readE2eStack(disklet).then(name => {
+  loading ??= readE2eStack(disklet ?? makeReactNativeDisklet()).then(name => {
     cachedName = name
     return name
   })
@@ -69,12 +72,13 @@ export async function loadE2eStack(
 }
 
 async function readE2eStack(disklet: Disklet): Promise<string | null> {
+  // No file is no stack, and says nothing:
+  const text = await disklet.getText(E2E_STACK_FILE).catch(() => undefined)
+  if (text == null) return null
   try {
-    const { name } = asE2eStackFile(
-      JSON.parse(await disklet.getText(E2E_STACK_FILE))
-    )
-    return isE2eStackName(name) ? name : null
+    return asE2eStackFile(text).name
   } catch (error: unknown) {
+    console.warn('loadE2eStack: ignoring e2eStack.json', String(error))
     return null
   }
 }
@@ -85,8 +89,12 @@ export function e2eStackName(): string | null {
 }
 
 /**
- * Saves a stack for the next launch. The cache is left alone, so the running
- * app keeps reporting the servers it really uses until it restarts.
+ * Saves a stack for the next launch, first forgetting the keys cache, which
+ * holds what the current servers answered, so the next launch fetches its
+ * keys from the new stack. The stack cache is left alone, so the running app
+ * keeps reporting the servers it really uses until it restarts. The core's
+ * saved logins from the old servers stay listed: a run that needs a clean
+ * app clears it before sending the link.
  */
 export async function saveE2eStack(
   name: string,
@@ -96,6 +104,7 @@ export async function saveE2eStack(
     throw new Error('Test stacks are disabled in this build')
   }
   if (!isE2eStackName(name)) throw new Error('Invalid test stack name')
+  await clearKeysCache()
   await disklet.setText(E2E_STACK_FILE, JSON.stringify({ name }))
 }
 
@@ -137,7 +146,7 @@ export function chooseCoreServers(): CoreServers {
   const name = e2eStackName()
   if (name != null) {
     console.log(`Using test stack ${name}`)
-    return { ...stackServers(name) }
+    return stackServers(name)
   }
 
   const out: CoreServers = {}

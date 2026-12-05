@@ -4,6 +4,13 @@ import { type Disklet, makeMemoryDisklet } from 'disklet'
 import type * as ConfigModule from '../../config'
 import type * as E2eStackModule from '../../util/e2eStack'
 import {
+  type FakeServerConfig,
+  flushMicrotasks,
+  makeDeferredStackDisklet,
+  P07_SERVERS,
+  setFakeServerConfig
+} from '../../util/fake/fakeE2eStack'
+import {
   INFO_TEST_SERVER,
   LOGIN_TEST_SERVER,
   SYNC_TEST_SERVER
@@ -17,14 +24,6 @@ jest.mock('disklet', () => ({
   makeReactNativeDisklet: () => mockCaseDisklet
 }))
 
-interface Flags {
-  ENABLE_E2E_STACKS?: boolean
-  ENABLE_MAESTRO_BUILD?: boolean
-  ENABLE_TEST_SERVERS?: boolean
-  LOGIN_SERVER?: string[]
-  INFO_SERVER?: string[]
-}
-
 interface FreshModules {
   config: typeof ConfigModule
   e2eStack: typeof E2eStackModule
@@ -35,19 +34,15 @@ interface FreshModules {
  * starts with an empty stack cache. `makeReactNativeDisklet()` returns the
  * case's disklet there, which is what `loadE2eStack()` reads by default.
  */
-function freshModules(disklet: Disklet, flags: Flags = {}): FreshModules {
+function freshModules(
+  disklet: Disklet,
+  flags: FakeServerConfig = {}
+): FreshModules {
   let out: FreshModules | undefined
   jest.isolateModules(() => {
     mockCaseDisklet = disklet
     const config: typeof ConfigModule = require('../../config')
-    Object.assign(config.CONFIG, {
-      ENABLE_E2E_STACKS: false,
-      ENABLE_MAESTRO_BUILD: false,
-      ENABLE_TEST_SERVERS: undefined,
-      LOGIN_SERVER: undefined,
-      INFO_SERVER: undefined,
-      ...flags
-    })
+    setFakeServerConfig(config.CONFIG, flags)
     out = { config, e2eStack: require('../../util/e2eStack') }
   })
   if (out == null) throw new Error('no modules')
@@ -61,44 +56,20 @@ async function makeDisklet(file?: string): Promise<Disklet> {
   return disklet
 }
 
-/** A disklet whose `getText` waits until the case releases it. */
-function makeDeferredDisklet(file: string): {
-  disklet: Disklet
-  release: () => void
-} {
-  const disklet = makeMemoryDisklet()
-  let release = (): void => {}
-  const released = new Promise<void>(resolve => {
-    release = resolve
-  })
-  const getText = disklet.getText.bind(disklet)
-  disklet.getText = async (path: string) => {
-    await released
-    await disklet.setText('e2eStack.json', file)
-    return await getText(path)
-  }
-  return { disklet, release }
-}
-
-const flushMicrotasks = async (): Promise<void> => {
-  for (let i = 0; i < 20; i++) await Promise.resolve()
-}
-
-const p07 = {
-  loginServer: 'https://login.p07.edgetest.co',
-  infoServer: 'https://info.p07.edgetest.co',
-  syncServer: 'https://sync.p07.edgetest.co',
-  changeServer: 'wss://change.p07.edgetest.co'
-}
-
 describe('loadE2eStack', () => {
-  it('finds no stack without a file', async () => {
-    const { e2eStack } = freshModules(await makeDisklet(), {
-      ENABLE_E2E_STACKS: true
-    })
-    expect(await e2eStack.loadE2eStack()).toBe(null)
-    expect(e2eStack.e2eStackName()).toBe(null)
-    expect(e2eStack.e2eStackServers()).toBe(null)
+  it('finds no stack, and says nothing, without a file', async () => {
+    const warn = jest.spyOn(console, 'warn')
+    try {
+      const { e2eStack } = freshModules(await makeDisklet(), {
+        ENABLE_E2E_STACKS: true
+      })
+      expect(await e2eStack.loadE2eStack()).toBe(null)
+      expect(e2eStack.e2eStackName()).toBe(null)
+      expect(e2eStack.e2eStackServers()).toBe(null)
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   it('loads a saved stack', async () => {
@@ -115,7 +86,7 @@ describe('loadE2eStack', () => {
     })
     await e2eStack.loadE2eStack()
     expect(e2eStack.E2E_STACK_DOMAIN).toBe('edgetest.co')
-    expect(e2eStack.e2eStackServers()).toEqual(p07)
+    expect(e2eStack.e2eStackServers()).toEqual(P07_SERVERS)
   })
 
   it('reads nothing and gives no servers without the flag', async () => {
@@ -130,20 +101,31 @@ describe('loadE2eStack', () => {
     expect(e2eStack.chooseCoreServers()).toEqual({})
   })
 
-  it('reads a malformed file or a bad name as no stack', async () => {
-    for (const file of [
-      'not json',
-      '{}',
-      '{"name":7}',
-      '{"name":"p7"}',
-      '{"name":"p007"}',
-      '{"name":"x07"}'
-    ]) {
-      const { e2eStack } = freshModules(await makeDisklet(file), {
-        ENABLE_E2E_STACKS: true
-      })
-      expect(await e2eStack.loadE2eStack()).toBe(null)
-      expect(e2eStack.e2eStackServers()).toBe(null)
+  it('reads a malformed file or a bad name as no stack, and says why', async () => {
+    const warn = jest.spyOn(console, 'warn')
+    try {
+      for (const file of [
+        'not json',
+        '{}',
+        '{"name":7}',
+        '{"name":"p7"}',
+        '{"name":"p007"}',
+        '{"name":"x07"}'
+      ]) {
+        warn.mockClear()
+        const { e2eStack } = freshModules(await makeDisklet(file), {
+          ENABLE_E2E_STACKS: true
+        })
+        expect(await e2eStack.loadE2eStack()).toBe(null)
+        expect(e2eStack.e2eStackServers()).toBe(null)
+        expect(warn).toHaveBeenCalledTimes(1)
+        expect(warn.mock.calls[0][0]).toBe(
+          'loadE2eStack: ignoring e2eStack.json'
+        )
+      }
+      expect(warn.mock.calls[0][1]).toContain('Invalid test stack name')
+    } finally {
+      warn.mockRestore()
     }
   })
 
@@ -170,6 +152,22 @@ describe('loadE2eStack', () => {
 })
 
 describe('saveE2eStack', () => {
+  it('forgets the keys cache the old servers gave', async () => {
+    const disklet = makeMemoryDisklet()
+    await disklet.setText(
+      'DeviceSettings.json',
+      JSON.stringify({
+        themeMode: 'light',
+        keysCache: { keys: { a: 1 }, fetchedAt: 1 }
+      })
+    )
+    const { e2eStack } = freshModules(disklet, { ENABLE_E2E_STACKS: true })
+    await e2eStack.saveE2eStack('p08', disklet)
+    const settings = JSON.parse(await disklet.getText('DeviceSettings.json'))
+    expect(settings.keysCache).toBe(undefined)
+    expect(settings.themeMode).toBe('light')
+  })
+
   it('writes the name to e2eStack.json', async () => {
     const disklet = makeMemoryDisklet()
     const { e2eStack } = freshModules(disklet, { ENABLE_E2E_STACKS: true })
@@ -284,7 +282,7 @@ describe('chooseCoreServers', () => {
       INFO_SERVER: ['http://info.local']
     })
     await e2eStack.loadE2eStack()
-    expect(e2eStack.chooseCoreServers()).toEqual(p07)
+    expect(e2eStack.chooseCoreServers()).toEqual(P07_SERVERS)
   })
 })
 
@@ -331,7 +329,7 @@ describe('infoServerList', () => {
   })
 
   it('waits for the saved stack to be read', async () => {
-    const { disklet, release } = makeDeferredDisklet('{"name":"p07"}')
+    const { disklet, release } = makeDeferredStackDisklet('{"name":"p07"}')
     const { e2eStack } = freshModules(disklet, { ENABLE_E2E_STACKS: true })
     let servers: string[] | undefined
     const pending = e2eStack.infoServerList().then(list => {
