@@ -3,6 +3,12 @@ import { type Disklet, makeMemoryDisklet } from 'disklet'
 import type { EdgeFetchFunction, EdgeFetchResponse } from 'edge-core-js'
 
 import type * as ConfigModule from '../../config'
+import {
+  type FakeServerConfig,
+  flushMicrotasks,
+  makeDeferredStackDisklet,
+  setFakeServerConfig
+} from '../../util/fake/fakeE2eStack'
 import type * as NetworkModule from '../../util/network'
 
 // `makeReactNativeDisklet()` is the app's document storage, which
@@ -27,18 +33,15 @@ interface FreshModules {
  * Loads `config`, `e2eStack` and `network` together in a fresh registry, so
  * each case starts with an empty stack cache and reads its own disklet.
  */
-function freshModules(disklet: Disklet): FreshModules {
+function freshModules(
+  disklet: Disklet,
+  flags: FakeServerConfig = {}
+): FreshModules {
   let out: FreshModules | undefined
   jest.isolateModules(() => {
     mockCaseDisklet = disklet
     const config: typeof ConfigModule = require('../../config')
-    Object.assign(config.CONFIG, {
-      ENABLE_E2E_STACKS: false,
-      ENABLE_MAESTRO_BUILD: false,
-      ENABLE_TEST_SERVERS: undefined,
-      LOGIN_SERVER: undefined,
-      INFO_SERVER: undefined
-    })
+    setFakeServerConfig(config.CONFIG, flags)
     require('../../util/e2eStack')
     out = { config, network: require('../../util/network') }
   })
@@ -64,13 +67,10 @@ function makeRecordingFetch(): {
   return { fetch, urls }
 }
 
-const flushMicrotasks = async (): Promise<void> => {
-  for (let i = 0; i < 20; i++) await Promise.resolve()
-}
-
 describe('fetchInfo', () => {
   it('picks its servers when called, not when imported', async () => {
     const { config, network } = freshModules(makeMemoryDisklet())
+    // Set after the import, which must not have fixed the list:
     config.CONFIG.INFO_SERVER = ['https://info.local.test']
     const { fetch, urls } = makeRecordingFetch()
     await network.fetchInfo('v1/ping', undefined, 5000, fetch)
@@ -78,20 +78,11 @@ describe('fetchInfo', () => {
   })
 
   it('reaches only the saved stack, once it is read', async () => {
-    const disklet = makeMemoryDisklet()
-    await disklet.setText('e2eStack.json', '{"name":"p07"}')
-    let release = (): void => {}
-    const released = new Promise<void>(resolve => {
-      release = resolve
+    const { disklet, release } = makeDeferredStackDisklet('{"name":"p07"}')
+    const { network } = freshModules(disklet, {
+      ENABLE_E2E_STACKS: true,
+      ENABLE_TEST_SERVERS: true
     })
-    const getText = disklet.getText.bind(disklet)
-    disklet.getText = async (path: string) => {
-      await released
-      return await getText(path)
-    }
-    const { config, network } = freshModules(disklet)
-    config.CONFIG.ENABLE_E2E_STACKS = true
-    config.CONFIG.ENABLE_TEST_SERVERS = true
     const { fetch, urls } = makeRecordingFetch()
 
     const pending = network.fetchInfo('v1/ping', undefined, 5000, fetch)

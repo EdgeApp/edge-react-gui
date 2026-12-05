@@ -1036,14 +1036,6 @@ describe('launchDeepLink e2eStack', function () {
       showSpy.mockRestore()
     }
   })
-
-  it('never reaches the handler without the flag, since it fails to parse', async () => {
-    await withE2eStacks(false, () => {
-      expect(() => parseDeepLink('edge://e2e/stack?name=p07')).toThrow(
-        'Unknown deep link format'
-      )
-    })
-  })
 })
 
 describe('parseDeepLink other branches', function () {

@@ -7,11 +7,22 @@ import {
   jest
 } from '@jest/globals'
 import type * as TestingLibrary from '@testing-library/react-native/pure'
-import { type Disklet, makeMemoryDisklet } from 'disklet'
+import type { Disklet } from 'disklet'
 import type * as ReactModule from 'react'
 
 import type * as EdgeCoreManagerModule from '../../components/services/EdgeCoreManager'
 import type * as ConfigModule from '../../config'
+import {
+  flushMicrotasks,
+  makeDeferredStackDisklet,
+  P07_SERVERS,
+  setFakeServerConfig
+} from '../../util/fake/fakeE2eStack'
+import {
+  type FakeFetchCall,
+  installFakeFetch,
+  makeTextResponse
+} from '../../util/fake/fakeFetch'
 
 // `makeReactNativeDisklet()` is the app's document storage, which
 // `loadE2eStack()` reads by default. Each case points it at its own disklet:
@@ -99,7 +110,8 @@ jest.mock('../../actions/DeviceSettingsActions', () => ({
   initDeviceSettings: async () => {},
   awaitDeviceSettingsDisk: async () => {},
   getKeysCache: () => undefined,
-  writeKeysCache: async () => {}
+  writeKeysCache: async () => {},
+  clearKeysCache: async () => {}
 }))
 jest.mock('../../util/attestation', () => ({
   getAttestationToken: async () => undefined,
@@ -122,8 +134,7 @@ jest.mock('edge-core-js', () => ({
   MakeFakeEdgeWorld: () => null
 }))
 
-interface Request {
-  url: string
+interface Request extends FakeFetchCall {
   /** True when the stack file had been read before the request went out. */
   afterRead: boolean
 }
@@ -134,7 +145,8 @@ interface Boot {
   React: typeof ReactModule
   rtl: typeof TestingLibrary
   requests: Request[]
-  getText: jest.Mock<(path: string) => Promise<string>>
+  /** How many times the stack file was asked for. */
+  stackReads: () => number
   release: () => void
 }
 
@@ -143,9 +155,9 @@ beforeEach(() => {
   jest.useRealTimers()
 })
 
-const realFetch = global.fetch
+let restoreFetch = (): void => {}
 afterEach(() => {
-  global.fetch = realFetch
+  restoreFetch()
   mockContextProps.splice(0)
 })
 
@@ -156,46 +168,25 @@ afterEach(() => {
  * `release()`. Every request goes through a recording `fetch`.
  */
 function boot(flag: boolean, file?: string): Boot {
-  const requests: Request[] = []
-  let afterRead = false
-  let release = (): void => {}
-  const released = new Promise<void>(resolve => {
-    release = resolve
-  })
-  const disklet: Disklet = makeMemoryDisklet()
-  // Other modules keep their own files in the same storage; only the stack
-  // file waits:
-  const getText = jest.fn(async (path: string) => {
-    if (path !== 'e2eStack.json') throw new Error(`No file ${path}`)
-    await released
-    afterRead = true
-    if (file == null) throw new Error(`No file ${path}`)
-    return file
-  })
+  const { disklet, release, isRead } = makeDeferredStackDisklet(file)
+  const getText = jest.fn(disklet.getText)
   disklet.getText = getText
 
-  global.fetch = (async (uri: unknown) => {
-    requests.push({ url: String(uri), afterRead })
-    return {
-      ok: false,
-      status: 503,
-      headers: { get: () => null },
-      json: async () => ({}),
-      text: async () => 'unavailable'
-    }
-  }) as unknown as typeof fetch
+  const requests: Request[] = []
+  const fake = installFakeFetch(call => {
+    requests.push({ ...call, afterRead: isRead() })
+    // Every server is down; the keys warm-up reads a reply's headers:
+    return Object.assign(makeTextResponse(503, 'unavailable'), {
+      headers: { get: () => null }
+    })
+  })
+  restoreFetch = fake.restore
 
-  let out: Omit<Boot, 'requests' | 'getText' | 'release'> | undefined
+  let out: Omit<Boot, 'requests' | 'stackReads' | 'release'> | undefined
   jest.isolateModules(() => {
     mockCaseDisklet = disklet
     const config: typeof ConfigModule = require('../../config')
-    Object.assign(config.CONFIG, {
-      ENABLE_E2E_STACKS: flag,
-      ENABLE_MAESTRO_BUILD: false,
-      ENABLE_TEST_SERVERS: undefined,
-      LOGIN_SERVER: undefined,
-      INFO_SERVER: undefined
-    })
+    setFakeServerConfig(config.CONFIG, { ENABLE_E2E_STACKS: flag })
     out = {
       config,
       React: require('react'),
@@ -205,17 +196,9 @@ function boot(flag: boolean, file?: string): Boot {
     }
   })
   if (out == null) throw new Error('no modules')
-  return { ...out, requests, getText, release }
-}
-
-/** How many times the stack file was read. */
-const stackReads = (
-  getText: jest.Mock<(path: string) => Promise<string>>
-): number =>
-  getText.mock.calls.filter(([path]) => path === 'e2eStack.json').length
-
-const flushMicrotasks = async (): Promise<void> => {
-  for (let i = 0; i < 50; i++) await Promise.resolve()
+  const stackReads = (): number =>
+    getText.mock.calls.filter(([path]) => path === 'e2eStack.json').length
+  return { ...out, requests, stackReads, release }
 }
 
 const productionHost = /\.edge\.app(\/|$)/
@@ -231,13 +214,13 @@ describe('EdgeCoreManager boot order', () => {
   it(
     'reads the saved stack before any info request, and hands the core its servers',
     async () => {
-      const { React, rtl, ecm, requests, getText, release } = boot(
+      const { React, rtl, ecm, requests, stackReads, release } = boot(
         true,
         '{"name":"p07"}'
       )
       // The warm-up has started, but waits for the stack file:
       await flushMicrotasks()
-      expect(stackReads(getText)).toBe(1)
+      expect(stackReads()).toBe(1)
       expect(requests).toEqual([])
 
       const rendered = rtl.render(React.createElement(ecm.EdgeCoreManager))
@@ -249,8 +232,16 @@ describe('EdgeCoreManager boot order', () => {
       await rtl.waitFor(() => {
         expect(mockContextProps.length).toBeGreaterThan(0)
       }, waitOptions)
-      // The signed infoRollup and every other request went to the stack only:
-      expect(requests.length).toBeGreaterThan(0)
+      // The keys warm-up's signed infoRollup went to the stack, after the read:
+      expect(
+        requests.some(
+          request =>
+            request.url.startsWith(
+              'https://info.p07.edgetest.co/v1/infoRollup/'
+            ) && request.afterRead
+        )
+      ).toBe(true)
+      // And so did every other request:
       for (const request of requests) {
         expect(request.url.startsWith('https://info.p07.edgetest.co/')).toBe(
           true
@@ -258,7 +249,7 @@ describe('EdgeCoreManager boot order', () => {
         expect(productionHost.test(request.url)).toBe(false)
         expect(request.afterRead).toBe(true)
       }
-      expect(stackReads(getText)).toBe(1)
+      expect(stackReads()).toBe(1)
 
       const props = mockContextProps[mockContextProps.length - 1]
       expect({
@@ -266,12 +257,7 @@ describe('EdgeCoreManager boot order', () => {
         infoServer: props.infoServer,
         syncServer: props.syncServer,
         changeServer: props.changeServer
-      }).toEqual({
-        loginServer: 'https://login.p07.edgetest.co',
-        infoServer: 'https://info.p07.edgetest.co',
-        syncServer: 'https://sync.p07.edgetest.co',
-        changeServer: 'wss://change.p07.edgetest.co'
-      })
+      }).toEqual(P07_SERVERS)
       rendered.unmount()
     },
     BOOT_TIMEOUT_MS
@@ -280,7 +266,7 @@ describe('EdgeCoreManager boot order', () => {
   it(
     'holds nothing and sets no stack host without the flag',
     async () => {
-      const { React, rtl, ecm, requests, getText } = boot(false)
+      const { React, rtl, ecm, requests, stackReads } = boot(false)
       // Nothing waits on the stack file, which is never read:
       await rtl.waitFor(() => {
         expect(requests.length).toBeGreaterThan(0)
@@ -289,7 +275,7 @@ describe('EdgeCoreManager boot order', () => {
       await rtl.waitFor(() => {
         expect(mockContextProps.length).toBeGreaterThan(0)
       }, waitOptions)
-      expect(stackReads(getText)).toBe(0)
+      expect(stackReads()).toBe(0)
       const props = mockContextProps[mockContextProps.length - 1]
       for (const key of [
         'loginServer',
