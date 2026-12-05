@@ -18,9 +18,9 @@
           "devices": [
             {
               "role": "phone",
-              "needs": {
-                "class": "ios-phone"
-              },
+              "needs": [
+                "ios-phone"
+              ],
               "simulator": "never"
             }
           ]
@@ -29,9 +29,9 @@
           "devices": [
             {
               "role": "phone",
-              "needs": {
-                "class": "android-phone"
-              },
+              "needs": [
+                "android-phone"
+              ],
               "simulator": "never"
             }
           ]
@@ -42,6 +42,7 @@
         "edge-android"
       ],
       "secrets": [],
+      "costUsd": 0,
       "minutes": 5,
       "spec": "accounts/login/wallets",
       "file": "e2e/tests/accounts/login/wallets.e2e.ts"
@@ -63,9 +64,9 @@
           "devices": [
             {
               "role": "phone",
-              "needs": {
-                "class": "ios-phone"
-              },
+              "needs": [
+                "ios-phone"
+              ],
               "simulator": "never"
             }
           ]
@@ -74,9 +75,9 @@
           "devices": [
             {
               "role": "phone",
-              "needs": {
-                "class": "android-phone"
-              },
+              "needs": [
+                "android-phone"
+              ],
               "simulator": "never"
             }
           ]
@@ -87,6 +88,7 @@
         "edge-android"
       ],
       "secrets": [],
+      "costUsd": 0,
       "minutes": 10,
       "spec": "platform/devices/tour",
       "file": "e2e/tests/platform/devices/tour.e2e.ts"
