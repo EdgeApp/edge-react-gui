@@ -209,9 +209,10 @@ describe('list and validate', () => {
     expect(await main(['manifest'], deps)).toBe(0)
     expect(lines).toEqual([`${join(dir, 'e2e', 'manifest.json')}: 1 specs`])
     expect(
-      JSON.parse(readFileSync(join(dir, 'e2e', 'manifest.json'), 'utf8'))
-        .specs[0].scenarios
-    ).toEqual(['one', 'two'])
+      JSON.parse(
+        readFileSync(join(dir, 'e2e', 'manifest.json'), 'utf8')
+      ).scenarios.map((s: { id: string }) => s.id)
+    ).toEqual(['cat/feature/thing#one', 'cat/feature/thing#two'])
 
     lines = []
     expect(
