@@ -12,12 +12,13 @@ import { useSelector } from '../../types/reactRedux'
 import type { NavigationBase } from '../../types/routerTypes'
 import { openBrowserUri } from '../../util/WebUtils'
 import { ChatBubblesIcon } from '../icons/ThemedIcons'
-import { Airship } from '../services/AirshipInstance'
+import { Airship, showError } from '../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { AppVersionFooter } from '../themed/AppVersionFooter'
 import { ModalTitle } from '../themed/ModalParts'
 import { SelectableRow } from '../themed/SelectableRow'
 import { EdgeModal } from './EdgeModal'
+import { showLiveChatModal } from './LiveChatModal'
 
 export async function showHelpModal(navigation: NavigationBase): Promise<void> {
   await Airship.show(bridge => (
@@ -48,6 +49,21 @@ export const HelpModal: React.FC<Props> = (props: Props) => {
       // Just open in a browser since we don't all the features of a full
       // logged-in scene:
       await openBrowserUri(uri)
+    }
+  })
+
+  const handleLiveChatPress = useHandler(async () => {
+    const { supportChatIntercomAppId, supportChatSite } = config
+    if (supportChatIntercomAppId != null) {
+      // Close Help first, so the chat is the only modal on screen:
+      bridge.resolve()
+      await showLiveChatModal(supportChatIntercomAppId).catch(
+        (error: unknown) => {
+          showError(error)
+        }
+      )
+    } else if (supportChatSite != null) {
+      await openBrowserUri(supportChatSite)
     }
   })
 
@@ -96,17 +112,15 @@ export const HelpModal: React.FC<Props> = (props: Props) => {
         }}
       />
 
-      {config.supportChatSite == null ? null : (
+      {config.supportChatIntercomAppId == null &&
+      config.supportChatSite == null ? null : (
         <SelectableRow
           icon={
             <ChatBubblesIcon color={theme.iconTappable} size={theme.rem(1.5)} />
           }
           title={lstrings.help_live_chat}
           subTitle={lstrings.help_live_chat_text}
-          onPress={async () => {
-            if (config.supportChatSite == null) return
-            await openBrowserUri(config.supportChatSite)
-          }}
+          onPress={handleLiveChatPress}
         />
       )}
 
