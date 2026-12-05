@@ -80,8 +80,11 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
     return {}
   }
 
-  const failed = (message: string, data?: unknown): DeviceError =>
-    new DeviceError('COMMAND_FAILED', message, data)
+  const failed = (
+    message: string,
+    data?: unknown,
+    outputs?: string[]
+  ): DeviceError => new DeviceError('COMMAND_FAILED', message, data, outputs)
 
   const device: FakeDevice = {
     log,
@@ -169,14 +172,17 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
         matchPercentage: typeof answer === 'number' ? answer : 0,
         differingPixels: 0,
         totalPixels: 100,
-        capturePath: `outputs/${String(params.captureOut)}`,
+        // As Mason answers it: a path on the device's host, which the
+        // artifacts route refuses; `outputs` names what it serves:
+        capturePath: `/flows/${String(params.captureOut)}`,
         ...(typeof answer === 'string' ? { code: answer } : {})
       }
+      const outputs = [`outputs/3f2a91c0/${String(params.captureOut)}`]
       const threshold = Number(params.thresholdPercentage ?? 95)
       if (data.code != null || data.matchPercentage < threshold) {
-        throw failed('screenshot mismatch', data)
+        throw failed('screenshot mismatch', data, outputs)
       }
-      return { data }
+      return { data, outputs }
     },
     async assertWithAI(params) {
       step('assertWithAI', params)
@@ -238,6 +244,7 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
     media: {
       async artifact(path) {
         step('artifact', { path })
+        if (path.startsWith('/')) throw new DeviceError('FORBIDDEN', path)
         return MP4
       },
       async stream(params) {

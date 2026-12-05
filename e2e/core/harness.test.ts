@@ -114,8 +114,12 @@ beforeEach(() => {
   // The app logs in only once it launches, after the harness took its offset:
   attaches = []
   device = makeFakeDevice({
-    screen: ['Welcome to\nFinancial Freedom', 'alreadyHaveAccountButton'],
-    elements: [{ id: 'usernameFormField' }, { id: 'passwordFormField' }],
+    screen: [
+      'Welcome to\nFinancial Freedom',
+      'Already have an account? Sign in',
+      'Username',
+      'Password'
+    ],
     foreground: 'test.edge.ios'
   })
   const launch = device.launchApp
@@ -163,15 +167,17 @@ describe('the hello spec', () => {
       'killApp test.edge.ios',
       'launchApp test.edge.ios',
       'assertVisible Welcome to\nFinancial Freedom',
-      'tapOn alreadyHaveAccountButton',
-      'tapOn usernameFormField',
+      'tapOn Already have an account? Sign in',
+      'tapOn Username',
       'inputText fixture-user',
-      'tapOn passwordFormField',
+      'tapOn Password',
       'inputText fixture-pass',
       'pressKey Enter',
       'tapOn Cancel',
       'tapOn Dismiss',
       'tapOn Not Now',
+      'tapOn Assets',
+      'waitForAnimationToEnd',
       'hierarchy',
       'foregroundApp',
       'assertVisible My Bitcoin',
@@ -295,7 +301,45 @@ describe('the hello spec', () => {
   })
 })
 
+describe('runScenario attaches through a MasonClient', () => {
+  it('attaches each role with its platform and app id', async () => {
+    await runScenario(hello, 'hello', handoff(), live(), { control })
+    expect(attaches).toEqual([
+      { id: 'device-1', opts: { platform: 'ios', appId: 'test.edge.ios' } }
+    ])
+  })
+})
+
 describe('runScenario checks the handoff first', () => {
+  it('blocks a device of the wrong class for the chosen surface', async () => {
+    const result = await runScenario(
+      hello,
+      'hello',
+      handoff({ surface: 'android-app' }),
+      live(),
+      { control }
+    )
+    expect(result).toMatchObject({
+      status: 'blocked',
+      reason: 'Role phone needs class android-phone, not ios-phone'
+    })
+    expect(attaches).toEqual([])
+  })
+
+  it('blocks a missing secret the spec declares', async () => {
+    const result = await runScenario(
+      { ...hello, secrets: ['partner'] },
+      'hello',
+      handoff(),
+      live(),
+      { control }
+    )
+    expect(result).toMatchObject({
+      status: 'blocked',
+      reason: 'No secret partner'
+    })
+  })
+
   it('blocks a missing role, app or world, naming it', async () => {
     const noPhone = await runScenario(
       hello,

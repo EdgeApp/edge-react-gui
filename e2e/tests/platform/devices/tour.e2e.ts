@@ -1,7 +1,8 @@
 import { defineHarness } from '../../../core/e2eSpec'
 import { launchCleared } from '../../../rigs/launch'
-import { signInWithPassword } from '../../../rigs/login'
+import { SIGN_IN_TEXT, signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
+import { goBack, openAssets } from '../../../rigs/navigation'
 import { openSettings, openSideMenu } from '../../../rigs/sideMenu'
 import {
   closeRow,
@@ -48,13 +49,14 @@ export default defineHarness({
       await launchCleared(ctx, 'phone')
       await signInWithPassword(ctx, ctx.account('user'), 'phone')
       await dismissModals(ctx, 'phone')
+      await openAssets(ctx, 'phone')
 
       await ctx.checkpoint('wallets-listed', {
         on: 'phone',
         expect: [
           { text: 'My Bitcoin' },
           { text: 'My Ethereum' },
-          { id: 'alreadyHaveAccountButton', absent: true }
+          { text: SIGN_IN_TEXT, absent: true }
         ],
         golden: {
           // The balances move with the chains; each row's name is in expect:
@@ -104,9 +106,9 @@ export default defineHarness({
       })
       await device.scroll({ direction: 'UP' })
 
-      // back, twice, to the wallet list:
-      await device.back({})
-      await device.back({})
+      // back to the wallet list: the system back on Android, the header's
+      // chevron on an iPhone:
+      await goBack(ctx, 'phone')
       await ctx.checkpoint('back-home', {
         on: 'phone',
         compare: 'ai',

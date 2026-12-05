@@ -31,7 +31,7 @@ npm run -s e2e -- world build|verify <world> --stack <handle file>
 | Path | Holds |
 | --- | --- |
 | `tests/` | the specs, `<category>/<feature>/<behaviour>.e2e.ts` |
-| `rigs/` | navigation shared by specs: `launch`, `login`, `modals`, `tap`, `walletList`, `sideMenu` |
+| `rigs/` | navigation shared by specs: `launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu` |
 | `core/` | the spec, the harness, its context, checkpoints, goldens and media, world tooling, `validate`, the lint, `manifest` and `select` |
 | `fixtures/` | `stack/apiKeys.json`, and one folder per world under `worlds/` |
 | `goldens.json`, `goldens/edge/` | the goldens' folder and stage parents, and one pin per golden checkpoint |
@@ -60,7 +60,8 @@ the only place a scenario writes.
 - A scenario sets up its own state and depends on no other scenario.
 - Drive the app through the device's Mason commands: `tapOn`, `inputText`, `pressKey`, `swipe`, `scroll`, `scrollUntilVisible`, `assertVisible`, `assertNotVisible`, `waitForAnimationToEnd`, `back`, `openLink`, `launchApp`, `killApp`. Their fields are Mason's (`core/device.ts`).
 - Launch with `launchCleared` (`rigs/launch.ts`), never `clearState`. The runner has cleared the app and pointed it at the stack with `edge://e2e/stack?name=<pool name>`, and clearing again would erase the saved stack.
-- Select by text or test id. When a screen has none that holds still, ask for a `testID` in the app.
+- Select by visible text first. An id is safe only when it is the app's own `testID` and the device's hierarchy shows it: a library's testID (edge-login-ui-rn's, say) may not reach the native view on an iPhone, so `tapOneOf` (`rigs/tap.ts`) tries the text and then the id. When a screen has nothing that holds still, ask for a `testID` in the app.
+- A signed-in account lands on Home: open the wallet list with `openAssets`. Go back with `goBack` (`rigs/navigation.ts`), never `back` alone: an iPhone's driver has no back, so it taps the header's chevron there.
 
 ## The lint
 
