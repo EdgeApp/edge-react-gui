@@ -765,7 +765,9 @@ interface ApiKeyPair {
 }
 
 /**
- * The fixture's app key, checked against the shape scripts/makeApiSigner.ts
+ * The fixture's app key, checked against the fixture's own shape: an apiKey
+ * that is non-empty printable ASCII with no whitespace, and an apiSecret of
+ * even-length lowercase hex no longer than the limit scripts/makeApiSigner.ts
  * embeds. A refusal names the field, never a value.
  */
 export async function readE2eKey(root: string): Promise<ApiKeyPair> {
@@ -785,6 +787,8 @@ export async function readE2eKey(root: string): Promise<ApiKeyPair> {
     throw new Error(
       `${E2E_FIXTURE} app.apiKey must be a non-empty string with no whitespace`
     )
+  if (!/^[\x20-\x7e]+$/.test(apiKey))
+    throw new Error(`${E2E_FIXTURE} app.apiKey must be printable ASCII`)
   if (
     typeof apiSecret !== 'string' ||
     !/^(?:[0-9a-f]{2})+$/.test(apiSecret) ||

@@ -1296,6 +1296,14 @@ describe('Masonfile', () => {
       [{ app: { apiSecret: secret } }, 'app.apiKey'],
       [{ app: { apiKey: '', apiSecret: secret } }, 'app.apiKey'],
       [{ app: { apiKey: 'a fixture key', apiSecret: secret } }, 'app.apiKey'],
+      [
+        { app: { apiKey: 'fixture-k\u00e9y', apiSecret: secret } },
+        'app.apiKey must be printable ASCII'
+      ],
+      [
+        { app: { apiKey: 'fixture-\u0007key', apiSecret: secret } },
+        'app.apiKey must be printable ASCII'
+      ],
       [{ app: { apiKey: key } }, 'app.apiSecret'],
       [{ app: { apiKey: key, apiSecret: 'abc' } }, 'app.apiSecret'],
       [{ app: { apiKey: key, apiSecret: 'zz' } }, 'app.apiSecret'],
