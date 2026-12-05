@@ -1,6 +1,6 @@
 import { describe, expect, it, jest } from '@jest/globals'
 import { type Disklet, makeMemoryDisklet } from 'disklet'
-import type { EdgeFetchFunction, EdgeFetchResponse } from 'edge-core-js'
+import type { EdgeFetchFunction } from 'edge-core-js'
 
 import type * as ConfigModule from '../../config'
 import {
@@ -9,6 +9,7 @@ import {
   makeDeferredStackDisklet,
   setFakeServerConfig
 } from '../../util/fake/fakeE2eStack'
+import { makeTextResponse } from '../../util/fake/fakeFetch'
 import type * as NetworkModule from '../../util/network'
 
 // `makeReactNativeDisklet()` is the app's document storage, which
@@ -17,11 +18,6 @@ let mockCaseDisklet: Disklet | undefined
 jest.mock('disklet', () => ({
   ...jest.requireActual<object>('disklet'),
   makeReactNativeDisklet: () => mockCaseDisklet
-}))
-
-// The rollup check would keep running after the file finishes:
-jest.mock('../../util/versionCheck', () => ({
-  checkAppVersion: async () => {}
 }))
 
 interface FreshModules {
@@ -57,12 +53,7 @@ function makeRecordingFetch(): {
   const urls: string[] = []
   const fetch: EdgeFetchFunction = async uri => {
     urls.push(uri)
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({}),
-      text: async () => '{}'
-    } as unknown as EdgeFetchResponse
+    return makeTextResponse(200, {})
   }
   return { fetch, urls }
 }
