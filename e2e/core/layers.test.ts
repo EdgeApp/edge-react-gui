@@ -976,8 +976,8 @@ describe('the tour', () => {
         // Across the row's centre, 750, from 60% to 40% of its width:
         const swipes = device.log.filter(c => c.command === 'swipe')
         expect(swipes.map(c => c.params)).toEqual([
-          { startX: 300, startY: 750, endX: 200, endY: 750, duration: 400 },
-          { startX: 200, startY: 750, endX: 300, endY: 750, duration: 400 }
+          { startX: 400, startY: 750, endX: 200, endY: 750, duration: 400 },
+          { startX: 200, startY: 750, endX: 400, endY: 750, duration: 400 }
         ])
         // The tour's masks and tolerance reach Mason, in order:
         const compares = device.log.filter(

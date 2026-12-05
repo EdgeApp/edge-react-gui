@@ -214,8 +214,8 @@ describe("the specs on a Pixel's real screens", () => {
     expect(
       device.log.filter(c => c.command === 'swipe').map(c => c.params)
     ).toEqual([
-      { startX: 643, startY: 1092, endX: 437, endY: 1092, duration: 400 },
-      { startX: 437, startY: 1092, endX: 643, endY: 1092, duration: 400 }
+      { startX: 850, startY: 1092, endX: 437, endY: 1092, duration: 400 },
+      { startX: 437, startY: 1092, endX: 850, endY: 1092, duration: 400 }
     ])
     expect(device.steps()).toContain('assertVisible Close drawer')
   })

@@ -416,9 +416,34 @@ describe('the wallet row swipe', () => {
     expect(
       pixel.log.filter(c => c.command === 'swipe').map(c => c.params)
     ).toEqual([
-      { startX: 643, startY: 1092, endX: 437, endY: 1092, duration: 400 },
-      { startX: 437, startY: 1092, endX: 643, endY: 1092, duration: 400 }
+      { startX: 850, startY: 1092, endX: 437, endY: 1092, duration: 400 },
+      { startX: 437, startY: 1092, endX: 850, endY: 1092, duration: 400 }
     ])
+  })
+
+  it("drags an iPhone's row far enough to open it, short of firing Send", async () => {
+    // The BTC row on the iPhone 13 Pro, in points, as Mason's hierarchy and
+    // swipe both measure it (measured at the gate):
+    const iphone = makeFakeDevice({
+      screen: [ROW],
+      boundsOf: { [ROW]: { x: 9, y: 340, width: 372, height: 105 } }
+    })
+    const ctx = rowContext(iphone)
+    await openRowActions(ctx, 'My Bitcoin', 'BTC')
+    await closeRow(ctx, 'My Bitcoin', 'BTC')
+    const swipes = iphone.log
+      .filter(c => c.command === 'swipe')
+      .map(c => c.params as { startX: number; endX: number })
+    expect(swipes).toEqual([
+      { startX: 307, startY: 393, endX: 158, endY: 393, duration: 400 },
+      { startX: 158, startY: 393, endX: 307, endY: 393, duration: 400 }
+    ])
+    // A row opens past about 80 pt and fires Send by 186 pt (85→35%):
+    for (const { startX, endX } of swipes) {
+      const drag = Math.abs(startX - endX)
+      expect(drag).toBeGreaterThan(80)
+      expect(drag).toBeLessThan(186)
+    }
   })
 
   it('is a harness error, with no swipe, when the row has no bounds', async () => {
