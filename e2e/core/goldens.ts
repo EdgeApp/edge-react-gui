@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 
-import type { DeviceClass } from './e2eSpec'
+import { DEVICE_CLASSES, type DeviceClass } from './e2eSpec'
 import { walkFiles } from './files'
 
 /**
@@ -18,7 +18,10 @@ export const DEFAULT_MAX_DIFFERING_PERCENT = 0.1
 /** Above the default a reason is required, and nothing above this is allowed. */
 export const MAX_DIFFERING_PERCENT_LIMIT = 1
 
-/** `e2e/goldens.json`: the pins' folder and each stage's lookup chain. */
+/**
+ * `e2e/goldens.json`: the pins' folder and each stage's lookup chain. The
+ * stage `*` is the chain for any stage not listed by name (a branch's).
+ */
 export interface GoldenSuite {
   directory: string
   parents: Record<string, string[]>
@@ -29,10 +32,15 @@ export function goldenKey(
   specId: string,
   scenario: string,
   checkpoint: string,
-  deviceClass: string
+  deviceClass: DeviceClass
 ): string {
   return `${specId}#${scenario}/${checkpoint}-${deviceClass}`
 }
+
+/** A golden key, its class one of `DEVICE_CLASSES`. */
+const KEY_PATTERN = new RegExp(
+  `^([\\w-]+(?:/[\\w-]+)*)#([\\w-]+)/([\\w-]+)-(${DEVICE_CLASSES.join('|')})$`
+)
 
 /** A golden key's parts, or undefined for a string that is not one. */
 export function parseGoldenKey(key: string):
@@ -43,19 +51,12 @@ export function parseGoldenKey(key: string):
       deviceClass: DeviceClass
     }
   | undefined {
-  const match =
-    /^([\w-]+(?:\/[\w-]+)*)#([\w-]+)\/([\w-]+)-((?:ios|android)-phone)$/.exec(
-      key
-    )
+  const match = KEY_PATTERN.exec(key)
   if (match == null) return
-  const [, specId, scenario, checkpoint, deviceClass] = match
-  // The pattern admits only the two classes:
-  return {
-    specId,
-    scenario,
-    checkpoint,
-    deviceClass: deviceClass as DeviceClass
-  }
+  const [, specId, scenario, checkpoint, cls] = match
+  const deviceClass = DEVICE_CLASSES.find(known => known === cls)
+  if (deviceClass == null) return
+  return { specId, scenario, checkpoint, deviceClass }
 }
 
 /** Reads `e2e/goldens.json`, naming what is wrong with one that is malformed. */

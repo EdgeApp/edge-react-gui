@@ -25,7 +25,7 @@ import {
 import { INFO_HOST, makeE2eDir, makeHandoff } from '../test/handoff'
 import hello from '../tests/accounts/login/wallets.e2e'
 import tour from '../tests/platform/devices/tour.e2e'
-import { makeContext } from './context'
+import { type EdgeE2eContext, makeContext } from './context'
 import type { ControlClient } from './control'
 import type { EdgeE2eSpec } from './e2eSpec'
 import { type Handoff, runScenario } from './harness'
@@ -78,10 +78,8 @@ function realPhone(
     ...opts,
     screen: screens.welcome,
     foreground: appId,
-    // The Pixel's geometry, which only the row swipe reads: the hierarchy's
-    // root has no bounds, its tallest element is the screen, and My
-    // Bitcoin's row sits where the gate saw it:
-    elements: [{ bounds: { x: 0, y: 0, width: 1080, height: 2400 } }],
+    // The Pixel's geometry, which only the row swipe reads: My Bitcoin's
+    // row sits where the gate saw it:
     boundsOf: {
       'walletListRow.My Bitcoin.BTC': {
         x: 24,
@@ -122,8 +120,9 @@ function realPhone(
     return TAP_MOVES[String(params.text ?? params.id)]
   })
   device.pressKey = after(device.pressKey, () => firstModal)
+  // A swipe to the left opens the row, and one to the right closes it:
   device.swipe = after(device.swipe, params =>
-    params.start?.startsWith('60') === true ? 'row-swiped' : 'wallet-list'
+    (params.startX ?? 0) > (params.endX ?? 0) ? 'row-swiped' : 'wallet-list'
   )
   device.back = after(device.back, () => 'back-home')
   return device
@@ -210,23 +209,21 @@ describe("the specs on a Pixel's real screens", () => {
   it('runs the tour, every selector found where the phone shows it', async () => {
     const device = await run(tour, 'tour')
     expect(device.steps()).toContain('back')
-    // My Bitcoin's row centre, 951 + 281 / 2 of 2400, is 45% down:
+    // My Bitcoin's row centre, 951 + 281 / 2, from 60% to 40% of its
+    // width, 24 + 619.2 and 24 + 412.8:
     expect(
       device.log.filter(c => c.command === 'swipe').map(c => c.params)
     ).toEqual([
-      { start: '60%, 45%', end: '40%, 45%', duration: 400 },
-      { start: '40%, 45%', end: '60%, 45%', duration: 400 }
+      { startX: 643, startY: 1092, endX: 437, endY: 1092, duration: 400 },
+      { startX: 437, startY: 1092, endX: 643, endY: 1092, duration: 400 }
     ])
+    expect(device.steps()).toContain('assertVisible Close drawer')
   })
 })
 
 describe("the rigs on an iPhone's real screens", () => {
-  it('signs in, dismisses the sheet, opens Assets, Settings and goes back', async () => {
-    // A tap on an iPhone's field label leaves the focus where it was:
-    const device = realPhone(iosScreens, 'test.edge.ios', {
-      labelsDoNotFocus: true
-    })
-    const ctx = makeContext({
+  const iPhoneContext = (device: FakeDevice): EdgeE2eContext =>
+    makeContext({
       devices: { phone: { device, deviceClass: 'ios-phone' } },
       apps: { 'edge-ios': 'test.edge.ios' },
       accounts: [],
@@ -243,6 +240,13 @@ describe("the rigs on an iPhone's real screens", () => {
       runDir: dir,
       log: () => {}
     })
+
+  it('signs in, dismisses the sheet, opens Assets, Settings and goes back', async () => {
+    // A tap on an iPhone's field label leaves the focus where it was:
+    const device = realPhone(iosScreens, 'test.edge.ios', {
+      labelsDoNotFocus: true
+    })
+    const ctx = iPhoneContext(device)
     await signInWithPassword(ctx, { username: 'u', password: 'p' })
     await dismissModals(ctx)
     await openAssets(ctx)
@@ -263,7 +267,7 @@ describe("the rigs on an iPhone's real screens", () => {
       'tapOn Assets',
       'waitForAnimationToEnd',
       'tapOn sideMenuButton',
-      'assertVisible Settings',
+      'assertVisible Close drawer',
       'tapOn Settings',
       'waitForAnimationToEnd',
       'assertVisible Clear Logs',
@@ -275,5 +279,25 @@ describe("the rigs on an iPhone's real screens", () => {
       { field: 'usernameFormField.textInput', text: 'u' },
       { field: 'passwordFormField.textInput', text: 'p' }
     ])
+  })
+
+  it('fails to open the side menu when its tap does not move the screen', async () => {
+    // The wallet list already shows "Settings" while the drawer is closed:
+    expect(iosScreens['wallet-list']).toContain('Settings')
+    const device = realPhone(iosScreens, 'test.edge.ios')
+    const tap = device.tapOn
+    device.tapOn = async params =>
+      params.id === 'sideMenuButton' ? {} : await tap(params)
+    device.screen.splice(0, device.screen.length, ...iosScreens['wallet-list'])
+    await expect(openSideMenu(iPhoneContext(device))).rejects.toThrow(
+      'Close drawer is not visible'
+    )
+  })
+
+  it('shows "Close drawer" only with the drawer open', () => {
+    for (const screens of [androidScreens, iosScreens]) {
+      expect(screens['side-menu']).toContain('Close drawer')
+      expect(screens['wallet-list']).not.toContain('Close drawer')
+    }
   })
 })

@@ -277,6 +277,32 @@ describe('tapOneOf', () => {
     ).rejects.toThrow('hub gone')
     expect(taps).toBe(1)
   })
+
+  it('stops at a network error the runner rethrew, sending the tap once', async () => {
+    const reset = makeFakeDevice()
+    let taps = 0
+    reset.tapOn = async () => {
+      ++taps
+      throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
+    }
+    await expect(tapOneOf(reset, [{ text: 'a' }, { id: 'b' }])).rejects.toThrow(
+      'read ECONNRESET'
+    )
+    expect(taps).toBe(1)
+  })
+
+  it('stops at a TypeError from the first selector, tapping no other', async () => {
+    const broken = makeFakeDevice({ screen: ['b'] })
+    const tapped: unknown[] = []
+    broken.tapOn = async params => {
+      tapped.push(params.text ?? params.id)
+      throw new TypeError('hierarchy is malformed')
+    }
+    await expect(
+      tapOneOf(broken, [{ text: 'a' }, { id: 'b' }])
+    ).rejects.toThrow(TypeError)
+    expect(tapped).toEqual(['a'])
+  })
 })
 
 describe('signInWithPassword', () => {
@@ -329,18 +355,19 @@ describe('signInWithPassword', () => {
     ])
   })
 
-  it('taps the labels only when the inputs are not found', async () => {
-    const device = makeFakeDevice({
-      screen: ['Already have an account? Sign in', 'Username', 'Password']
+  it('never taps a label: a missing input fails as a step, typing nothing', async () => {
+    const device = phone(['Username', 'Password'])
+    await expect(
+      signInWithPassword(makeContext(parts(device)), {
+        username: 'u',
+        password: 'p'
+      })
+    ).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      message: 'usernameFormField.textInput is not visible'
     })
-    await signInWithPassword(makeContext(parts(device)), {
-      username: 'u',
-      password: 'p'
-    })
-    expect(device.inputs).toEqual([
-      { field: 'Username', text: 'u' },
-      { field: 'Password', text: 'p' }
-    ])
+    expect(device.inputs).toEqual([])
+    expect(device.steps()).not.toContain('tapOn Username')
   })
 })
 
@@ -367,12 +394,11 @@ describe('the wallet row swipe', () => {
     })
   }
 
-  it("swipes across the row's centre, from the tallest element on a Pixel", async () => {
-    // A real Pixel: the root has no bounds, the screen is 2400 high, and
-    // the row's centre is at 951 + 281 / 2 = 1091.5, 45.48% down:
+  it("swipes across the row's centre, at the row's own pixels on a Pixel", async () => {
+    // A real Pixel's row: its centre is at 951 + 281 / 2 = 1091.5, and 60%
+    // and 40% of its width from its left edge are 24 + 619.2 and 24 + 412.8:
     const pixel = makeFakeDevice({
       screen: [ROW],
-      elements: [{ bounds: { x: 0, y: 0, width: 1080, height: 2400 } }],
       boundsOf: { [ROW]: { x: 24, y: 951, width: 1032, height: 281 } }
     })
     const ctx = rowContext(pixel)
@@ -390,24 +416,9 @@ describe('the wallet row swipe', () => {
     expect(
       pixel.log.filter(c => c.command === 'swipe').map(c => c.params)
     ).toEqual([
-      { start: '60%, 45%', end: '40%, 45%', duration: 400 },
-      { start: '40%, 45%', end: '60%, 45%', duration: 400 }
+      { startX: 643, startY: 1092, endX: 437, endY: 1092, duration: 400 },
+      { startX: 437, startY: 1092, endX: 643, endY: 1092, duration: 400 }
     ])
-  })
-
-  it('takes the root bounds first', async () => {
-    const phone = makeFakeDevice({
-      screen: [ROW],
-      bounds: { x: 0, y: 0, width: 500, height: 1000 },
-      elements: [{ bounds: { x: 0, y: 0, width: 500, height: 4000 } }],
-      boundsOf: { [ROW]: { x: 0, y: 700, width: 500, height: 100 } }
-    })
-    await openRowActions(rowContext(phone), 'My Bitcoin', 'BTC')
-    expect(phone.log.find(c => c.command === 'swipe')?.params).toEqual({
-      start: '60%, 75%',
-      end: '40%, 75%',
-      duration: 400
-    })
   })
 
   it('is a harness error, with no swipe, when the row has no bounds', async () => {
@@ -418,7 +429,7 @@ describe('the wallet row swipe', () => {
     await expect(
       openRowActions(rowContext(bare), 'My Bitcoin', 'BTC')
     ).rejects.toThrow(
-      new HarnessError(`The hierarchy gives no bounds for ${ROW}`)
+      new HarnessError(`The hierarchy gives no bounds for the row ${ROW}`)
     )
     expect(bare.steps()).toEqual([`assertVisible ${ROW}`, 'hierarchy'])
   })

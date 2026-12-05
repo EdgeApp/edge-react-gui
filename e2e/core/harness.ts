@@ -13,7 +13,7 @@ import {
 import {
   DeviceError,
   type EdgeDevice,
-  isDeviceFault,
+  isStepFailure,
   type MediaClient
 } from './device'
 import {
@@ -352,17 +352,12 @@ export async function runScenario(
       await run(ctx)
       Object.assign(result, finalStatus(checkpoints))
     } catch (error: unknown) {
-      // The spec, the runner or the device broke, not the app:
-      if (
-        error instanceof BlockedError ||
-        error instanceof HarnessError ||
-        error instanceof ControlError ||
-        isDeviceFault(error) ||
-        isProgrammingError(error)
-      ) {
+      // Only a checkpoint, or a device step that found the app wrong, is the
+      // app's failure. Anything else (a device fault, a network error the
+      // runner rethrew, a bug in the spec or the harness) is not:
+      if (!(error instanceof CheckpointFailure) && !isStepFailure(error)) {
         throw error
       }
-      // A checkpoint, or a device step that found the app wrong:
       result.status = 'failed'
       result.reason = error instanceof Error ? error.message : String(error)
       if (!(error instanceof CheckpointFailure)) log(`failed: ${result.reason}`)

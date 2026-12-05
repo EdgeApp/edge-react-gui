@@ -2,7 +2,6 @@ import type { EdgeDevice, ElementSelector } from '../core/device'
 import {
   ELEMENT_TIMEOUT_MS,
   findInHierarchy,
-  isDeviceFault,
   isStepFailure
 } from '../core/device'
 
@@ -12,8 +11,9 @@ const NOT_FINDING = ['timeout', 'label']
 /**
  * Taps an element, once more if the first tap fails as a step, then, for a
  * bare text or id, at the centre the hierarchy gives for it. Edge's animated
- * scenes can swallow a tap that lands while they move. A device fault is
- * thrown at once: the tap may have landed, and a step is never sent twice.
+ * scenes can swallow a tap that lands while they move. Only a step failure
+ * (Mason's COMMAND_FAILED) is tapped again; any other error is thrown at
+ * once, since that tap may have landed and is never sent again.
  */
 export async function tapFirm(
   device: EdgeDevice,
@@ -47,9 +47,9 @@ export async function tapFirm(
 /**
  * Taps the first of several ways to find one element, in the order given,
  * for screens whose ids may not reach the native view (a library's testID
- * on an iPhone, say), or whose text is a label beside the element. Each gets
- * `tapFirm`'s full wait, its retry and its hierarchy fallback before the
- * next is tried.
+ * on an iPhone, say). Each gets `tapFirm`'s full wait, its retry and its
+ * hierarchy fallback before the next is tried, and only a step failure
+ * moves on to the next.
  */
 export async function tapOneOf(
   device: EdgeDevice,
@@ -61,8 +61,9 @@ export async function tapOneOf(
       await tapFirm(device, selector)
       return
     } catch (error: unknown) {
-      // Only a step that found nothing moves on; a device fault stops here:
-      if (isDeviceFault(error)) throw error
+      // Only a step failure moves on. Any other error is thrown at once: its
+      // tap may have landed, and another tap would be a second step:
+      if (!isStepFailure(error)) throw error
       last = error
     }
   }

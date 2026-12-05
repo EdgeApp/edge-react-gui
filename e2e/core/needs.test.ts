@@ -409,9 +409,5 @@ describe('select', () => {
         'accounts/login/wallets#hello'
       ])
     }
-    // Typed from a subfolder:
-    expect(
-      selectScenarios(SPECS, ['util/e2eStack.ts'], REPO, join(REPO, 'src'))
-    ).toEqual(['accounts/login/wallets#hello'])
   })
 })

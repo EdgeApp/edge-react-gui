@@ -25,14 +25,10 @@ export function globToRegExp(glob: string): RegExp {
 
 /**
  * A changed file as the repository names it: from the repository root, with
- * `/`, whether it came absolute, with `./` or `../`, or relative to `cwd`.
+ * `/`, whether it came absolute or with `./` or `../`.
  */
-export function repoRelative(
-  file: string,
-  repoRoot: string,
-  cwd: string = repoRoot
-): string {
-  const absolute = isAbsolute(file) ? file : resolve(cwd, normalize(file))
+function repoRelative(file: string, repoRoot: string): string {
+  const absolute = isAbsolute(file) ? file : resolve(repoRoot, normalize(file))
   return relative(repoRoot, absolute).split(sep).join('/')
 }
 
@@ -44,11 +40,10 @@ export function repoRelative(
 export function selectScenarios(
   specs: Array<{ file: string; spec: EdgeE2eSpec }>,
   changed: string[],
-  repoRoot: string,
-  cwd: string = repoRoot
+  repoRoot: string
 ): string[] {
   // `./src/a.ts`, an absolute path and `src/a.ts` name one file:
-  const files = changed.map(file => repoRelative(file, repoRoot, cwd))
+  const files = changed.map(file => repoRelative(file, repoRoot))
   return specs.flatMap(({ file, spec }) => {
     const own = relative(repoRoot, file).split(sep).join('/')
     const globs = spec.covers.map(globToRegExp)

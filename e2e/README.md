@@ -60,7 +60,7 @@ the only place a scenario writes.
 - A scenario sets up its own state and depends on no other scenario.
 - Drive the app through the device's Mason commands: `tapOn`, `inputText`, `pressKey`, `swipe`, `scroll`, `scrollUntilVisible`, `assertVisible`, `assertNotVisible`, `waitForAnimationToEnd`, `back`, `openLink`, `launchApp`, `killApp`. Their fields are Mason's (`core/device.ts`).
 - Launch with `launchCleared` (`rigs/launch.ts`), never `clearState`. The runner has cleared the app and pointed it at the stack with `edge://e2e/stack?name=<pool name>`, and clearing again would erase the saved stack.
-- Select by visible text first. An id is safe only when it is the app's own `testID` and the device's hierarchy shows it: a library's testID (edge-login-ui-rn's, say) may not reach the native view on an iPhone, so `tapOneOf` (`rigs/tap.ts`) tries the text and then the id. A form field is the other way round: tap its input's id (`usernameFormField.textInput`) first, since on an iPhone a tap on the field's label does not move focus. When a screen has nothing that holds still, ask for a `testID` in the app.
+- Select by visible text first. An id is safe only when it is the app's own `testID` and the device's hierarchy shows it: a library's testID (edge-login-ui-rn's, say) may not reach the native view on an iPhone, so `tapOneOf` (`rigs/tap.ts`) tries the text and then the id. A form field is the other way round: tap its input's id (`usernameFormField.textInput`) only, never its label, since on an iPhone a tap on the field's label does not move focus and the text would go into another field. When a screen has nothing that holds still, ask for a `testID` in the app.
 - A signed-in account lands on Home: open the wallet list with `openAssets`. Go back with `goBack` (`rigs/navigation.ts`), never `back` alone: an iPhone's driver has no back, so it taps the header's chevron there.
 
 ## The lint
@@ -69,7 +69,8 @@ the only place a scenario writes.
 `simulator: 'never'`, a class outside `DEVICE_CLASSES`, a duplicate role, a role
 whose class does not fit its surface, and a fixture that does not exist are
 each a problem. `validate --strict` also holds every `.ts`, `.tsx`, `.js`,
-`.mjs` and `.cjs` file under `tests/` and `rigs/` to the no-infra rule. It
+`.jsx`, `.mjs`, `.cjs`, `.mts` and `.cts` file under `tests/` and `rigs/` to
+the no-infra rule. It
 rejects:
 
 - an import (a type-only one included), with or without `node:`, of `child_process`, `net`, `http`, `https`, `http2`, `tls`, `dns`, `dgram`, `worker_threads`, `os`, `fs` or `process`, or of `edge-core-js`, anything from `stack/`, or the Node-only `core/worlds`, `core/edgeNode` and `cli`;

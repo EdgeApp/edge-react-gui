@@ -110,7 +110,9 @@ export function makeRecordScreen(
 /**
  * Makes `ctx.streamScreen`: starts reading the device's live screen, runs
  * `fn` while it reads, and resolves once both are done; the stream stops
- * after `seconds` and is written to `<runDir>/<name>.mp4`.
+ * after `seconds` and is written to `<runDir>/<name>.mp4`. When `fn` threw,
+ * a stream or save that fails too is recorded, and `fn`'s error is the one
+ * thrown.
  */
 export function makeStreamScreen(
   deps: MediaDeps
@@ -130,10 +132,24 @@ export function makeStreamScreen(
     deps.records.push(record)
 
     const reading = device.media.stream(opts)
-    const [streamed, ran] = await Promise.allSettled([reading, fn()])
+    // Through the chain, so a `fn` that throws before it returns a promise
+    // still lets the stream be awaited:
+    const [streamed, ran] = await Promise.allSettled([
+      reading,
+      Promise.resolve().then(fn)
+    ])
     if (streamed.status === 'fulfilled') {
-      saveRunFile(deps.runDir, file, streamed.value)
-      Object.assign(record, { verdict: 'saved', file })
+      try {
+        saveRunFile(deps.runDir, file, streamed.value)
+        Object.assign(record, { verdict: 'saved', file })
+      } catch (error: unknown) {
+        // When `fn` failed first, its error is the one thrown:
+        if (ran.status !== 'rejected') throw error
+        Object.assign(record, {
+          verdict: 'not-available',
+          reason: messageOf(error)
+        })
+      }
     } else {
       const reason = refusedCapture(streamed.reason)
       Object.assign(record, {

@@ -205,7 +205,10 @@ export function lintCheckpoints(file: string, text: string): LintViolation[] {
   return out
 }
 
-/** Lints every file under `e2e/tests` and `e2e/rigs` of an `e2e` directory. */
+/**
+ * Lints every `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts` and `.cts`
+ * file under `e2e/tests` and `e2e/rigs` of an `e2e` directory.
+ */
 export function lintTree(e2eDir: string): LintViolation[] {
   const files = ['tests', 'rigs'].flatMap(sub =>
     walkFiles(join(e2eDir, sub), name =>

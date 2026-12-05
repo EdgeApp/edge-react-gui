@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import {
+import fs, {
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -42,7 +42,7 @@ import { DeviceError } from './device'
 import type { EdgeE2eSpec } from './e2eSpec'
 import { goldenKey } from './goldens'
 import { type Handoff, runScenario } from './harness'
-import { exitCodeFor, type RunResult } from './result'
+import { BlockedError, exitCodeFor, type RunResult } from './result'
 
 const APP = 'test.edge.ios'
 
@@ -149,6 +149,7 @@ beforeEach(() => {
   }
 })
 afterEach(() => {
+  jest.restoreAllMocks()
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -169,6 +170,48 @@ describe('expect', () => {
       status: 'failed',
       reason: 'Checkpoint here: visible: {"id":"signIn"}'
     })
+  })
+
+  it('passes on any error that is not a step failure, unchanged', async () => {
+    const reset = Object.assign(new Error('socket hang up'), {
+      code: 'ECONNRESET'
+    })
+    for (const [error, status] of [
+      [reset, 'harness-error'],
+      [new DeviceError('PEER_UNAVAILABLE', 'hub gone'), 'harness-error'],
+      [new BlockedError('no camera'), 'blocked']
+    ] as const) {
+      fake()
+      device.assertVisible = async () => {
+        throw error
+      }
+      const result = await checkpoint({ expect: [{ text: 'Home' }] })
+      expect(result).toMatchObject({ status, reason: error.message })
+      // Never recorded as the app's "not visible":
+      expect(result.checkpoints).toEqual([])
+    }
+  })
+})
+
+describe('what counts against the app', () => {
+  it("is a harness error when a step's connection resets", async () => {
+    device.tapOn = async () => {
+      throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
+    }
+    const result = await runScenario(
+      spec(async ctx => {
+        await ctx.device('phone').tapOn({ text: 'Home' })
+      }),
+      'go',
+      handoff(),
+      { mason: { attach: async () => device } },
+      { control, e2eDir }
+    )
+    expect(result).toMatchObject({
+      status: 'harness-error',
+      reason: 'read ECONNRESET'
+    })
+    expect(exitCodeFor(result.status)).toBe(3)
   })
 })
 
@@ -243,7 +286,7 @@ describe('the golden layer', () => {
     )
   })
 
-  it('is unbaselined with no pin, or when Mason answers BASELINE_MISSING', async () => {
+  it('is unbaselined with no pin, without asking Mason', async () => {
     const unpinned = await checkpoint({ golden: {} })
     expect(unpinned.status).toBe('unbaselined')
     expect(exitCodeFor(unpinned.status)).toBe(4)
@@ -265,12 +308,40 @@ describe('the golden layer', () => {
       { control, e2eDir }
     )
     expect(noDir.status).toBe('unbaselined')
+    expect(device.log.map(c => c.command)).not.toContain('assertScreenshot')
+  })
 
+  it('is a harness error when Mason has no baseline for a pinned key', async () => {
     pin(KEY)
     fake({ compares: ['BASELINE_MISSING'] })
     const missing = await checkpoint({ golden: {} })
-    expect(missing.status).toBe('unbaselined')
-    expect(missing.reason).toBe('unbaselined: here')
+    expect(missing).toMatchObject({
+      status: 'harness-error',
+      reason: `golden ${KEY} is pinned but Mason has no baseline for it`
+    })
+    expect(device.log.map(c => c.command)).toContain('assertScreenshot')
+  })
+
+  it('names the checkpoint the golden stopped in result.json', async () => {
+    writePin(e2eDir, KEY, PNG)
+    const unhanded = await checkpoint({ golden: {} })
+    expect(unhanded.status).toBe('blocked')
+    const written = JSON.parse(
+      readFileSync(join(dir, 'run', 'result.json'), 'utf8')
+    ) as RunResult
+    expect(written.checkpoints).toMatchObject([
+      {
+        id: 'here',
+        status: 'failed',
+        layers: {
+          golden: {
+            key: KEY,
+            verdict: 'failed',
+            reason: `golden ${KEY} is pinned but the runner handed no image`
+          }
+        }
+      }
+    ])
   })
 
   it('fails a size change or a step with no numbers, naming why', async () => {
@@ -330,11 +401,26 @@ describe('the golden layer', () => {
     )
     expect(device.steps()).not.toContain('assertScreenshot')
 
+    // A handed image that cannot be read is the harness's, by key and path:
+    const image = join(dir, 'pinned', `${KEY}.png`)
+    rmSync(image)
+    mkdirSync(image)
+    const unreadable = await checkpoint({ golden: {} })
+    expect(unreadable.status).toBe('harness-error')
+    expect(unreadable.reason).toContain(
+      `golden ${KEY}: reading the runner's image ${image}:`
+    )
+
     // A pin that is no hash, or no goldens.json, is the harness's:
     writeFileSync(join(e2eDir, 'goldens', 'edge', `${KEY}.sha256`), 'x')
     const badPin = await checkpoint({ golden: {} })
     expect(badPin.status).toBe('harness-error')
     expect(badPin.reason).toContain(`Reading the pin of golden ${KEY}`)
+    rmSync(join(e2eDir, 'goldens.json'))
+    const noSuite = await checkpoint({ golden: {} })
+    expect(noSuite.status).toBe('harness-error')
+    expect(noSuite.reason).toContain(`Reading the pin of golden ${KEY}`)
+    expect(noSuite.reason).toContain('goldens.json cannot be read')
   })
 
   it('is a harness error when Mason itself fails the compare', async () => {
@@ -585,6 +671,50 @@ describe('media', () => {
     expect(existsSync(join(dir, 'run', 'live.mp4'))).toBe(true)
   })
 
+  it('awaits the stream when fn throws before it returns a promise', async () => {
+    fake({ holdStream: true })
+    let done = false
+    const running = media(async ctx => {
+      await ctx.streamScreen('phone', 'live', { seconds: 5 }, () => {
+        throw new DeviceError('COMMAND_FAILED', 'thrown at once')
+      })
+    }).finally(() => {
+      done = true
+    })
+    await settle()
+    expect(done).toBe(false)
+    device.releaseStream()
+    expect(await running).toMatchObject({
+      status: 'failed',
+      reason: 'thrown at once'
+    })
+    expect(existsSync(join(dir, 'run', 'live.mp4'))).toBe(true)
+  })
+
+  it("keeps fn's failure when saving the stream fails too", async () => {
+    // A folder where the file goes makes the save fail:
+    mkdirSync(join(dir, 'run', 'live.mp4'), { recursive: true })
+    const failed = await media(async ctx => {
+      await ctx.streamScreen('phone', 'live', { seconds: 1 }, async () => {
+        await ctx.device('phone').tapOn({ text: 'Gone' })
+      })
+    })
+    expect(failed).toMatchObject({
+      status: 'failed',
+      reason: 'Gone is not visible'
+    })
+    expect(failed.media[0]).toMatchObject({ verdict: 'not-available' })
+    expect(failed.media[0].reason).toMatch(/^Saving live\.mp4: /)
+
+    // After a good fn, the save's failure is the harness's:
+    fake()
+    const unsaved = await media(async ctx => {
+      await ctx.streamScreen('phone', 'live', { seconds: 1 }, async () => {})
+    })
+    expect(unsaved.status).toBe('harness-error')
+    expect(unsaved.reason).toMatch(/^Saving live\.mp4: /)
+  })
+
   it("keeps the stream's reason when both it and fn fail", async () => {
     fake({ faults: { stream: 'PEER_UNAVAILABLE' } })
     const result = await media(async ctx => {
@@ -671,16 +801,16 @@ describe('the tour', () => {
   const TOUR_GOLDENS = ['wallets-listed', 'settings-scrolled']
 
   for (const platform of ['ios', 'android'] as const) {
-    for (const pinned of [false, true]) {
-      it(`uses every device tool, in order, on a recording ${platform} fake${
-        pinned ? ', against pinned goldens' : ''
-      }`, async () => {
+    for (const mode of ['unpinned', 'pinned', 'default e2e dir'] as const) {
+      const pinned = mode === 'pinned'
+      it(`uses every device tool, in order, on a recording ${platform} fake, ${mode}`, async () => {
         const appId = platform === 'ios' ? APP : 'test.edge.android'
         const deviceClass = platform === 'ios' ? 'ios-phone' : 'android-phone'
         const keys = TOUR_GOLDENS.map(id =>
           goldenKey('platform/devices/tour', 'tour', id, deviceClass)
         )
         const images = pinned ? keys.map(pin) : []
+        const pinsRead = jest.spyOn(fs, 'existsSync')
         device = makeFakeDevice({
           screen: [
             'Welcome to\nFinancial Freedom',
@@ -722,6 +852,7 @@ describe('the tour', () => {
             'walletListRow.My Bitcoin.BTC.send.menu',
             'walletListRow.My Ethereum.ETH',
             'sideMenuButton',
+            'Close drawer',
             'Settings',
             'Clear Logs',
             'chevronBack'
@@ -744,8 +875,21 @@ describe('the tour', () => {
                 apps: { 'edge-android': appId }
               }),
           { mason: { attach: async () => device } },
-          { control, e2eDir }
+          // The runner passes no e2eDir, so the pins come from this checkout:
+          mode === 'default e2e dir' ? { control } : { control, e2eDir }
         )
+        if (mode === 'default e2e dir') {
+          // harness.ts's join(__dirname, '..'), this checkout's e2e/, whose
+          // goldens/edge/ has no pins for the tour yet:
+          const read = pinsRead.mock.calls
+            .map(([path]) => String(path))
+            .filter(path => path.endsWith('.sha256'))
+          expect(read).toEqual(
+            keys.map(key =>
+              join(__dirname, '..', 'goldens', 'edge', `${key}.sha256`)
+            )
+          )
+        }
         // Without pins the goldens wait for the gate's accept run:
         expect(result).toMatchObject(
           pinned
@@ -789,16 +933,24 @@ describe('the tour', () => {
           `launchApp ${appId}`,
           'tapOn Already have an account? Sign in',
           'tapOn usernameFormField.textInput',
+          'inputText fixture-user',
           'tapOn passwordFormField.textInput',
+          'inputText fixture-pass',
           'pressKey Enter',
           'tapOn Assets',
           'assertNotVisible Already have an account? Sign in',
           ...(pinned ? [`assertScreenshot ${images[0]}`] : []),
           'assertWithAI A wallet list shows two wallets, My Bitcoin and My Ethereum, and no error message',
           'startRecording tour-swipe',
+          'swipe',
+          'assertVisible walletListRow.My Bitcoin.BTC.send',
+          'assertVisible walletListRow.My Bitcoin.BTC.send.menu',
+          'swipe',
+          'waitForAnimationToEnd',
           'stopRecording tour-swipe',
           'stream',
           'tapOn sideMenuButton',
+          'assertVisible Close drawer',
           'tapOn Settings',
           'scrollUntilVisible Clear Logs',
           ...(pinned ? [`assertScreenshot ${images[1]}`] : []),
@@ -813,11 +965,16 @@ describe('the tour', () => {
           expect([step, next > at]).toEqual([step, true])
           at = next
         }
-        // Across the row's centre, 750 of 1000:
+        // Each field got its own value, typed into its own input:
+        expect(device.inputs).toEqual([
+          { field: 'usernameFormField.textInput', text: 'fixture-user' },
+          { field: 'passwordFormField.textInput', text: 'fixture-pass' }
+        ])
+        // Across the row's centre, 750, from 60% to 40% of its width:
         const swipes = device.log.filter(c => c.command === 'swipe')
         expect(swipes.map(c => c.params)).toEqual([
-          { start: '60%, 75%', end: '40%, 75%', duration: 400 },
-          { start: '40%, 75%', end: '60%, 75%', duration: 400 }
+          { startX: 300, startY: 750, endX: 200, endY: 750, duration: 400 },
+          { startX: 200, startY: 750, endX: 300, endY: 750, duration: 400 }
         ])
         // The tour's masks and tolerance reach Mason, in order:
         const compares = device.log.filter(

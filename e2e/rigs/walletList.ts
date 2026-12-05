@@ -2,14 +2,18 @@ import type { EdgeE2eContext } from '../core/context'
 import {
   ELEMENT_TIMEOUT_MS,
   type ElementSelector,
-  findInHierarchy,
-  type HierarchyNode
+  findInHierarchy
 } from '../core/device'
 import { HarnessError } from '../core/result'
 
-/** A wallet's row on the wallet list: `walletListRow.<name>.<currency code>`. */
+/** A wallet's row id on the wallet list: `walletListRow.<name>.<currency code>`. */
+export function walletRowId(name: string, currencyCode: string): string {
+  return `walletListRow.${name}.${currencyCode}`
+}
+
+/** A wallet's row on the wallet list, by its id. */
 export function walletRow(name: string, currencyCode: string): ElementSelector {
-  return { id: `walletListRow.${name}.${currencyCode}` }
+  return { id: walletRowId(name, currencyCode) }
 }
 
 /**
@@ -20,7 +24,7 @@ export function sendActions(
   name: string,
   currencyCode: string
 ): ElementSelector[] {
-  const row = walletRow(name, currencyCode).id
+  const row = walletRowId(name, currencyCode)
   return [{ id: `${row}.send` }, { id: `${row}.send.menu` }]
 }
 
@@ -47,6 +51,13 @@ export async function closeRow(
   await ctx.device(role).waitForAnimationToEnd({})
 }
 
+/**
+ * Swipes across the row's vertical centre, at its own pixels: from 60% to
+ * 40% of its width (from its left edge) for the left swipe, and back for the
+ * right, past the gesture's start and short of the release that would fire
+ * the action. A row the hierarchy gives no bounds for is a harness error,
+ * since a guessed position would swipe whatever row sits there.
+ */
 async function swipeRow(
   ctx: EdgeE2eContext,
   name: string,
@@ -55,55 +66,21 @@ async function swipeRow(
   role?: string
 ): Promise<void> {
   const device = ctx.device(role)
-  const row = walletRow(name, currencyCode)
-  await device.assertVisible({ ...row, timeout: ELEMENT_TIMEOUT_MS })
-  // Across the row's vertical centre, a fifth of the screen's width: past
-  // the gesture's start, short of the release that would fire the action:
-  const y = await rowCentreY(ctx, row, role)
+  const id = walletRowId(name, currencyCode)
+  await device.assertVisible({ id, timeout: ELEMENT_TIMEOUT_MS })
+  const bounds = findInHierarchy(await device.hierarchy(), { id })?.bounds
+  if (bounds == null) {
+    throw new HarnessError(`The hierarchy gives no bounds for the row ${id}`)
+  }
+  const y = Math.round(bounds.y + bounds.height / 2)
+  const at = (percent: number): number =>
+    Math.round(bounds.x + (bounds.width * percent) / 100)
   const [from, to] = direction === 'LEFT' ? [60, 40] : [40, 60]
   await device.swipe({
-    start: `${from}%, ${y}%`,
-    end: `${to}%, ${y}%`,
+    startX: at(from),
+    startY: y,
+    endX: at(to),
+    endY: y,
     duration: 400
   })
-}
-
-/**
- * The screen's height: the root's, or where the root has no bounds (an
- * Android hierarchy's), the tallest element's.
- */
-function screenHeight(root: HierarchyNode): number | undefined {
-  if (root.bounds != null) return root.bounds.height
-  let tallest: number | undefined
-  const walk = (node: HierarchyNode): void => {
-    const height = node.bounds?.height
-    if (height != null && (tallest == null || height > tallest)) {
-      tallest = height
-    }
-    for (const child of node.children ?? []) walk(child)
-  }
-  walk(root)
-  return tallest
-}
-
-/**
- * The row's vertical centre, as a percentage of the screen's height. A row
- * the hierarchy gives no bounds for is a harness error: a guessed height
- * would swipe whatever row sits there.
- */
-async function rowCentreY(
-  ctx: EdgeE2eContext,
-  row: ElementSelector,
-  role?: string
-): Promise<number> {
-  const device = ctx.device(role)
-  const root = await device.hierarchy()
-  const bounds = findInHierarchy(root, row)?.bounds
-  const height = screenHeight(root)
-  if (bounds == null || height == null || height === 0) {
-    throw new HarnessError(
-      `The hierarchy gives no bounds for ${String(row.id ?? row.text)}`
-    )
-  }
-  return Math.round(((bounds.y + bounds.height / 2) / height) * 100)
 }

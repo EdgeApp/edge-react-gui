@@ -1,6 +1,7 @@
 /**
  * The device the harness and rigs drive. The runner turns Mason's device API
- * into one of these; tests and rigs never see Mason, a lease or a serial.
+ * into one of these. Tests and rigs call Mason's commands with Mason's
+ * fields, but never see Mason's client, a lease or a device id.
  *
  * Its command parameter types are copied from `@edge.app/mason-types/testing`
  * (`types/mason/testing/commands.ts` and `types.ts`) at Mason
@@ -752,16 +753,13 @@ export class DeviceError extends Error {
   }
 }
 
-/** A step that ran and failed: the app's failure, not the device's. */
+/**
+ * A step that ran and failed: the app's failure, and the only device error
+ * that is. By name and code, since the runner may throw its own class.
+ */
 export function isStepFailure(error: unknown): boolean {
   const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown }
   return name === 'DeviceError' && code === 'COMMAND_FAILED'
-}
-
-/** A device or runner fault, by name since the runner may throw its own class. */
-export function isDeviceFault(error: unknown): boolean {
-  const { name } = (error ?? {}) as { name?: unknown }
-  return name === 'DeviceError' && !isStepFailure(error)
 }
 
 /** Every text an element or its descendants show, depth first. */

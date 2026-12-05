@@ -8,7 +8,6 @@ import {
   type AICheckResult,
   type EdgeDevice,
   ELEMENT_TIMEOUT_MS,
-  isDeviceFault,
   isStepFailure,
   type ScreenshotCompareData
 } from './device'
@@ -28,7 +27,6 @@ import {
   type CheckpointRecord,
   type GoldenRecord,
   HarnessError,
-  isProgrammingError,
   saveRunFile
 } from './result'
 
@@ -85,11 +83,6 @@ function checkOptions(id: string, opts: CheckpointOptions): void {
   }
 }
 
-/** A device fault or a bug in the harness: never the app's failure. */
-function rethrowIfNotTheApp(error: unknown): void {
-  if (isDeviceFault(error) || isProgrammingError(error)) throw error
-}
-
 /** The key's pinned SHA-256 from the repository, or undefined with no pin. */
 function pinFor(e2eDir: string, key: string): string | undefined {
   try {
@@ -114,7 +107,15 @@ function pinnedImage(key: string, deps: CheckpointDeps): string | undefined {
       `golden ${key} is pinned but the runner handed no image`
     )
   }
-  const handed = createHash('sha256').update(readFileSync(image)).digest('hex')
+  let bytes: Buffer
+  try {
+    bytes = readFileSync(image)
+  } catch (error: unknown) {
+    throw new HarnessError(
+      `golden ${key}: reading the runner's image ${image}: ${String(error)}`
+    )
+  }
+  const handed = createHash('sha256').update(bytes).digest('hex')
   if (handed !== sha) {
     throw new HarnessError(
       `golden ${key}: the runner's image is not the pinned one (${handed}, pin ${sha})`
@@ -126,6 +127,7 @@ function pinnedImage(key: string, deps: CheckpointDeps): string | undefined {
 /**
  * The golden layer: Mason's `assertScreenshot` against the pinned image,
  * with the mask, and the capture kept as the candidate an accept takes.
+ * Only a key with no pin is unbaselined, and it never reaches Mason.
  */
 async function compareGolden(
   device: EdgeDevice,
@@ -171,8 +173,12 @@ async function compareGolden(
     output == null ? screenshot : await device.media.artifact(output)
   saveRunFile(deps.runDir, candidate, captured)
 
+  // The key is pinned and its image was handed, so a missing baseline means
+  // the reference never reached Mason: the runner's fault, not a new golden:
   if (data?.code === 'BASELINE_MISSING') {
-    return { key, verdict: 'unbaselined', maxDifferingPercent: max, candidate }
+    throw new HarnessError(
+      `golden ${key} is pinned but Mason has no baseline for it`
+    )
   }
   if (data == null || typeof data.matchPercentage !== 'number') {
     return {
@@ -283,7 +289,9 @@ export function makeCheckpoint(
           if (absent === true) await device.assertNotVisible(selector)
           else await device.assertVisible(selector)
         } catch (error: unknown) {
-          rethrowIfNotTheApp(error)
+          // Only a step that ran and failed says the app is wrong; any other
+          // error is the device's, the runner's or the harness's:
+          if (!isStepFailure(error)) throw error
           problems.push(
             `${absent === true ? 'visible' : 'not visible'}: ${JSON.stringify(
               given
@@ -318,13 +326,29 @@ export function makeCheckpoint(
         id,
         deps.deviceClass(role)
       )
-      record.layers.golden = await compareGolden(
-        device,
-        key,
-        opts.golden,
-        deps,
-        png
-      )
+      try {
+        record.layers.golden = await compareGolden(
+          device,
+          key,
+          opts.golden,
+          deps,
+          png
+        )
+      } catch (error: unknown) {
+        // A run the golden stopped names this checkpoint in result.json:
+        if (error instanceof BlockedError || error instanceof HarnessError) {
+          const reason = error.message
+          record.layers.golden = {
+            key,
+            verdict: 'failed',
+            maxDifferingPercent:
+              opts.golden.maxDifferingPercent ?? DEFAULT_MAX_DIFFERING_PERCENT,
+            reason
+          }
+          record.status = 'failed'
+        }
+        throw error
+      }
       if (record.layers.golden.verdict === 'failed') {
         problems.push(
           `golden ${key}: ${record.layers.golden.reason ?? 'mismatch'}`
