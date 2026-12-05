@@ -3,7 +3,6 @@ import { type Disklet, makeReactNativeDisklet } from 'disklet'
 import type { EdgeContextOptions } from 'edge-core-js'
 import { sprintf } from 'sprintf-js'
 
-import { clearKeysCache } from '../actions/DeviceSettingsActions'
 import { CONFIG } from '../config'
 import { lstrings } from '../locales/strings'
 import {
@@ -61,6 +60,10 @@ const asE2eStackFile = asJSON(asObject({ name: asE2eStackName }))
  * Reads the saved stack once, caches its name and resolves with it. Never
  * rejects: a missing, unreadable or malformed file, or a bad name, is no
  * stack. Without the flag nothing is read, and no disklet is made.
+ *
+ * The read is single-flighted for the whole launch, so `disklet` is used only
+ * by the first call; a later call resolves with that first read, whatever
+ * disklet it passes.
  */
 export async function loadE2eStack(disklet?: Disklet): Promise<string | null> {
   if (!CONFIG.ENABLE_E2E_STACKS) return null
@@ -72,7 +75,8 @@ export async function loadE2eStack(disklet?: Disklet): Promise<string | null> {
 }
 
 async function readE2eStack(disklet: Disklet): Promise<string | null> {
-  // No file is no stack, and says nothing:
+  // A file that cannot be read, a missing one included, is no stack and logs
+  // nothing:
   const text = await disklet.getText(E2E_STACK_FILE).catch(() => undefined)
   if (text == null) return null
   try {
@@ -89,12 +93,13 @@ export function e2eStackName(): string | null {
 }
 
 /**
- * Saves a stack for the next launch, first forgetting the keys cache, which
- * holds what the current servers answered, so the next launch fetches its
- * keys from the new stack. The stack cache is left alone, so the running app
- * keeps reporting the servers it really uses until it restarts. The core's
- * saved logins from the old servers stay listed: a run that needs a clean
- * app clears it before sending the link.
+ * Saves a stack for the next launch. The stack cache is left alone, so the
+ * running app keeps reporting the servers it really uses until it restarts.
+ * The keys cache needs no clearing: its entries carry the stack they came
+ * from (see `keysCacheFitsStack`), so the next launch ignores what this
+ * launch's servers answered, even an answer that lands after the save. The
+ * core's saved logins from the old servers stay listed: a run that needs a
+ * clean app clears it before sending the link.
  */
 export async function saveE2eStack(
   name: string,
@@ -104,8 +109,29 @@ export async function saveE2eStack(
     throw new Error('Test stacks are disabled in this build')
   }
   if (!isE2eStackName(name)) throw new Error('Invalid test stack name')
-  await clearKeysCache()
   await disklet.setText(E2E_STACK_FILE, JSON.stringify({ name }))
+}
+
+/**
+ * The tag for keys this launch caches: the stack whose servers it uses, or
+ * undefined for the other servers. Always undefined without the flag, so
+ * those builds write the cache as they always have.
+ */
+export function keysCacheStack(): string | undefined {
+  return e2eStackName() ?? undefined
+}
+
+/**
+ * Whether a keys cache tagged `stack` came from this launch's servers. A
+ * background refresh can land after a stack is saved, tagged with the stack
+ * it was fetched from, and this keeps the next launch from applying it.
+ * Untagged keys are the other servers', which fit only a launch without a
+ * stack. Needs `loadE2eStack()` first, as the keys warm-up does. Without the
+ * flag every cache fits, as before stacks existed.
+ */
+export function keysCacheFitsStack(stack: string | undefined): boolean {
+  if (!CONFIG.ENABLE_E2E_STACKS) return true
+  return (stack ?? null) === cachedName
 }
 
 /** Saves the stack an `edge://e2e/stack` link names, and says what to do next. */

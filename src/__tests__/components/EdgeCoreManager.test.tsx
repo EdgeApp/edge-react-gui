@@ -110,8 +110,7 @@ jest.mock('../../actions/DeviceSettingsActions', () => ({
   initDeviceSettings: async () => {},
   awaitDeviceSettingsDisk: async () => {},
   getKeysCache: () => undefined,
-  writeKeysCache: async () => {},
-  clearKeysCache: async () => {}
+  writeKeysCache: async () => {}
 }))
 jest.mock('../../util/attestation', () => ({
   getAttestationToken: async () => undefined,

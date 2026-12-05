@@ -1,6 +1,7 @@
 import { describe, expect, it, jest } from '@jest/globals'
 import { type Disklet, makeMemoryDisklet } from 'disklet'
 
+import type * as DeviceSettingsModule from '../../actions/DeviceSettingsActions'
 import type * as ConfigModule from '../../config'
 import type * as E2eStackModule from '../../util/e2eStack'
 import {
@@ -27,12 +28,14 @@ jest.mock('disklet', () => ({
 interface FreshModules {
   config: typeof ConfigModule
   e2eStack: typeof E2eStackModule
+  settings: typeof DeviceSettingsModule
 }
 
 /**
- * Loads `config` and `e2eStack` together in a fresh registry, so each case
- * starts with an empty stack cache. `makeReactNativeDisklet()` returns the
- * case's disklet there, which is what `loadE2eStack()` reads by default.
+ * Loads `config`, `e2eStack` and the device settings together in a fresh
+ * registry, so each case starts with an empty stack cache, as a new launch
+ * does. `makeReactNativeDisklet()` returns the case's disklet there, which is
+ * what `loadE2eStack()` and the device settings read.
  */
 function freshModules(
   disklet: Disklet,
@@ -43,7 +46,11 @@ function freshModules(
     mockCaseDisklet = disklet
     const config: typeof ConfigModule = require('../../config')
     setFakeServerConfig(config.CONFIG, flags)
-    out = { config, e2eStack: require('../../util/e2eStack') }
+    out = {
+      config,
+      e2eStack: require('../../util/e2eStack'),
+      settings: require('../../actions/DeviceSettingsActions')
+    }
   })
   if (out == null) throw new Error('no modules')
   return out
@@ -152,22 +159,6 @@ describe('loadE2eStack', () => {
 })
 
 describe('saveE2eStack', () => {
-  it('forgets the keys cache the old servers gave', async () => {
-    const disklet = makeMemoryDisklet()
-    await disklet.setText(
-      'DeviceSettings.json',
-      JSON.stringify({
-        themeMode: 'light',
-        keysCache: { keys: { a: 1 }, fetchedAt: 1 }
-      })
-    )
-    const { e2eStack } = freshModules(disklet, { ENABLE_E2E_STACKS: true })
-    await e2eStack.saveE2eStack('p08', disklet)
-    const settings = JSON.parse(await disklet.getText('DeviceSettings.json'))
-    expect(settings.keysCache).toBe(undefined)
-    expect(settings.themeMode).toBe('light')
-  })
-
   it('writes the name to e2eStack.json', async () => {
     const disklet = makeMemoryDisklet()
     const { e2eStack } = freshModules(disklet, { ENABLE_E2E_STACKS: true })
@@ -340,5 +331,75 @@ describe('infoServerList', () => {
     release()
     await pending
     expect(servers).toEqual(['https://info.p07.edgetest.co'])
+  })
+})
+
+describe('the keys cache', () => {
+  const keys = {
+    keys: { a: 1 },
+    fetchedAt: 1,
+    assuranceLevel: undefined,
+    attested: undefined
+  }
+
+  /** Launches with the saved stack, and its device settings loaded. */
+  async function launch(
+    disklet: Disklet,
+    flags: FakeServerConfig = { ENABLE_E2E_STACKS: true }
+  ): Promise<FreshModules> {
+    const modules = freshModules(disklet, flags)
+    await modules.e2eStack.loadE2eStack()
+    await modules.settings.initDeviceSettings()
+    return modules
+  }
+
+  it('drops keys the old stack sends after a switch', async () => {
+    const disklet = await makeDisklet('{"name":"p07"}')
+    const before = await launch(disklet)
+    await before.e2eStack.saveE2eStack('p08', disklet)
+    // A late background refresh from p07's servers:
+    await before.settings.writeKeysCache(keys)
+    const saved = JSON.parse(await disklet.getText('DeviceSettings.json'))
+    expect(saved.keysCache.stack).toBe('p07')
+
+    const after = await launch(disklet)
+    expect(after.e2eStack.e2eStackName()).toBe('p08')
+    expect(after.settings.getKeysCache()).toBe(undefined)
+  })
+
+  it("keeps the stack's own keys for its next launch", async () => {
+    const disklet = await makeDisklet('{"name":"p08"}')
+    await (await launch(disklet)).settings.writeKeysCache(keys)
+    const next = await launch(disklet)
+    expect(next.settings.getKeysCache()).toEqual({ ...keys, stack: 'p08' })
+  })
+
+  it("drops the other servers' keys on a stack, and a stack's off it", async () => {
+    const disklet = makeMemoryDisklet()
+    const plain = await launch(disklet)
+    await plain.settings.writeKeysCache(keys)
+    expect(plain.settings.getKeysCache()).toEqual(keys)
+
+    await plain.e2eStack.saveE2eStack('p07', disklet)
+    const stacked = await launch(disklet)
+    expect(stacked.settings.getKeysCache()).toBe(undefined)
+    await stacked.settings.writeKeysCache(keys)
+
+    await disklet.delete('e2eStack.json')
+    expect((await launch(disklet)).settings.getKeysCache()).toBe(undefined)
+  })
+
+  it('tags nothing and drops nothing without the flag', async () => {
+    const disklet = await makeDisklet('{"name":"p07"}')
+    const off = await launch(disklet, {})
+    await off.settings.writeKeysCache(keys)
+    expect(off.settings.getKeysCache()).toEqual(keys)
+    const saved = JSON.parse(await disklet.getText('DeviceSettings.json'))
+    expect(saved.keysCache).toEqual(keys)
+
+    saved.keysCache.stack = 'p07'
+    await disklet.setText('DeviceSettings.json', JSON.stringify(saved))
+    const tagged = await launch(disklet, {})
+    expect(tagged.settings.getKeysCache()).toEqual({ ...keys, stack: 'p07' })
   })
 })
