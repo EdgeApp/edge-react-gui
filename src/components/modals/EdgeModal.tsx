@@ -4,7 +4,13 @@
  */
 
 import * as React from 'react'
-import { BackHandler, Dimensions, Keyboard, View } from 'react-native'
+import {
+  BackHandler,
+  Dimensions,
+  Keyboard,
+  View,
+  type ViewStyle
+} from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
 import {
   Gesture,
@@ -57,6 +63,13 @@ export interface EdgeModalProps<T = unknown> {
    * If this is missing, the modal will not be closable.
    */
   onCancel?: () => void
+
+  /**
+   * Only the drag bar and title respond to the swipe-to-dismiss gesture,
+   * so content with its own touch handling (such as a WebView) keeps every
+   * drag. Has no effect on a modal without a title or close button.
+   */
+  headerDragOnly?: boolean
 }
 
 const safeAreaGap = 64 // Overkill to avoid bottom of screen
@@ -73,7 +86,8 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
     children,
     scroll = false,
     warning = false,
-    onCancel
+    onCancel,
+    headerDragOnly = false
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -179,6 +193,7 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
   const bottomGap = (isKeyboardOpen ? 0 : safeAreaGap) + dragSlop
   const isHeaderless = title == null && onCancel == null
   const isCustomTitle = title != null && typeof title !== 'string'
+  const isHeaderDrag = headerDragOnly && !isHeaderless
 
   const modalLayout = {
     borderColor: warning ? theme.warningText : theme.modalBorderColor,
@@ -188,61 +203,76 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
     paddingBottom: bottomGap + (scroll ? 0 : halfRem) // Ignore padding on bottom for scrollable content so we don't have a cutoff gap when scrolling content
   }
 
+  const dragBar = (
+    <View style={styles.dragBarContainer}>
+      <View style={styles.dragBar} />
+    </View>
+  )
+
+  const renderTitle = (style: ViewStyle): React.ReactElement => (
+    <View style={style}>
+      {typeof title === 'string' ? (
+        <EdgeText style={styles.titleText} numberOfLines={2}>
+          {title}
+        </EdgeText>
+      ) : (
+        title ?? undefined
+      )}
+      {onCancel == null ? null : (
+        <EdgeTouchableOpacity
+          style={
+            isCustomTitle
+              ? styles.closeIconContainerAbsolute
+              : styles.closeIconContainer
+          }
+          onPress={onCancel}
+          testID="modal-close-button"
+        >
+          <CloseIcon color={theme.deactivatedText} size={theme.rem(1.25)} />
+        </EdgeTouchableOpacity>
+      )}
+    </View>
+  )
+
+  const body = scroll ? (
+    <ScrollView
+      style={styles.scroll}
+      keyboardDismissMode="on-drag"
+      keyboardShouldPersistTaps="handled"
+      scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
+    >
+      {children}
+    </ScrollView>
+  ) : (
+    children
+  )
+
   return (
     <>
       <EdgeTouchableWithoutFeedback onPress={handleCancel}>
         <Animated.View style={[styles.underlay, underlayStyle]} />
       </EdgeTouchableWithoutFeedback>
-      <GestureDetector gesture={gesture}>
+      {isHeaderDrag ? (
         <Animated.View style={[styles.modal, modalStyle, modalLayout]}>
           <ModalBlurBackground />
-
-          <View style={styles.dragBarContainer}>
-            <View style={styles.dragBar} />
-          </View>
-
-          {isHeaderless ? null : (
-            <View style={styles.titleContainer}>
-              {typeof title === 'string' ? (
-                <EdgeText style={styles.titleText} numberOfLines={2}>
-                  {title}
-                </EdgeText>
-              ) : (
-                title ?? undefined
-              )}
-              {onCancel == null ? null : (
-                <EdgeTouchableOpacity
-                  style={
-                    isCustomTitle
-                      ? styles.closeIconContainerAbsolute
-                      : styles.closeIconContainer
-                  }
-                  onPress={onCancel}
-                  testID="modal-close-button"
-                >
-                  <CloseIcon
-                    color={theme.deactivatedText}
-                    size={theme.rem(1.25)}
-                  />
-                </EdgeTouchableOpacity>
-              )}
+          <GestureDetector gesture={gesture}>
+            <View style={styles.dragHeader}>
+              {dragBar}
+              {renderTitle(styles.titleContainerDragHeader)}
             </View>
-          )}
-
-          {scroll ? (
-            <ScrollView
-              style={styles.scroll}
-              keyboardDismissMode="on-drag"
-              keyboardShouldPersistTaps="handled"
-              scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
-            >
-              {children}
-            </ScrollView>
-          ) : (
-            children
-          )}
+          </GestureDetector>
+          {body}
         </Animated.View>
-      </GestureDetector>
+      ) : (
+        <GestureDetector gesture={gesture}>
+          <Animated.View style={[styles.modal, modalStyle, modalLayout]}>
+            <ModalBlurBackground />
+            {dragBar}
+            {isHeaderless ? null : renderTitle(styles.titleContainer)}
+            {body}
+          </Animated.View>
+        </GestureDetector>
+      )}
     </>
   )
 }
@@ -322,6 +352,16 @@ const getStyles = cacheStyles((theme: Theme) => ({
     flexDirection: 'row',
     alignItems: 'flex-start',
     marginTop: theme.rem(1.25), // Ensure the top drag bar is not overlapped
+    marginBottom: theme.rem(0.5)
+  },
+  dragHeader: {
+    // Padding rather than the title's margin, so drags that start above the
+    // title still land inside the gesture area:
+    paddingTop: theme.rem(1.25)
+  },
+  titleContainerDragHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
     marginBottom: theme.rem(0.5)
   },
   titleText: {
