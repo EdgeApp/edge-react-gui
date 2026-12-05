@@ -1274,21 +1274,32 @@ describe('Masonfile', () => {
     mkdirSync(join(root, 'e2e/fixtures/stack'), { recursive: true })
     const fixture = join(root, 'e2e/fixtures/stack/apiKeys.json')
     const secret = 'ab'.repeat(32)
+    const key = 'fixture-app-key'
     const cases: Array<[unknown, string]> = [
       [{}, 'e2e/fixtures/stack/apiKeys.json has no app entry'],
       [{ app: 'text' }, 'e2e/fixtures/stack/apiKeys.json has no app entry'],
       [{ app: { apiSecret: secret } }, 'app.apiKey'],
       [{ app: { apiKey: '', apiSecret: secret } }, 'app.apiKey'],
-      [{ app: { apiKey: 'a key', apiSecret: secret } }, 'app.apiKey'],
-      [{ app: { apiKey: 'key' } }, 'app.apiSecret'],
-      [{ app: { apiKey: 'key', apiSecret: 'abc' } }, 'app.apiSecret'],
-      [{ app: { apiKey: 'key', apiSecret: 'zz' } }, 'app.apiSecret'],
-      [{ app: { apiKey: 'key', apiSecret: '' } }, 'app.apiSecret'],
-      [{ app: { apiKey: 'key', apiSecret: 'ab'.repeat(33) } }, 'app.apiSecret']
+      [{ app: { apiKey: 'a fixture key', apiSecret: secret } }, 'app.apiKey'],
+      [{ app: { apiKey: key } }, 'app.apiSecret'],
+      [{ app: { apiKey: key, apiSecret: 'abc' } }, 'app.apiSecret'],
+      [{ app: { apiKey: key, apiSecret: 'zz' } }, 'app.apiSecret'],
+      [{ app: { apiKey: key, apiSecret: '' } }, 'app.apiSecret'],
+      [{ app: { apiKey: key, apiSecret: 'AB'.repeat(32) } }, 'app.apiSecret'],
+      [{ app: { apiKey: key, apiSecret: 'ab'.repeat(33) } }, 'app.apiSecret']
     ]
     for (const [content, field] of cases) {
       writeFileSync(fixture, JSON.stringify(content))
-      await expect(readE2eKey(root)).rejects.toThrow(field)
+      const message = await readE2eKey(root).then(
+        () => 'no error',
+        (error: unknown) => String(error)
+      )
+      expect(message).toContain(field)
+      // The message never quotes a value it refused:
+      const { app } = content as { app?: Record<string, unknown> }
+      for (const value of Object.values(typeof app === 'object' ? app : {}))
+        if (typeof value === 'string' && value !== '')
+          expect(message.includes(value)).toBe(false)
     }
     // At the limit it is written:
     writeFileSync(
