@@ -27,3 +27,22 @@ export async function goBack(
   else await tapFirm(device, { id: 'chevronBack' })
   await device.waitForAnimationToEnd({})
 }
+
+/** Scrolls taken past a list's last row, enough to reach its end from just above it. */
+export const SCROLLS_TO_END = 2
+
+/**
+ * Rests a scrolled list at its very end. Scrolling until a row shows stops
+ * at a different offset each run (an iPhone's especially), so a screen
+ * compared with its golden first scrolls on, past the end, and settles.
+ */
+export async function scrollToEnd(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  for (let i = 0; i < SCROLLS_TO_END; ++i) {
+    await device.scroll({ direction: 'DOWN' })
+  }
+  await device.waitForAnimationToEnd({})
+}

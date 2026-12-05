@@ -2,7 +2,7 @@ import { defineHarness } from '../../../core/e2eSpec'
 import { launchCleared } from '../../../rigs/launch'
 import { SIGN_IN_TEXT, signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
-import { goBack, openAssets } from '../../../rigs/navigation'
+import { goBack, openAssets, scrollToEnd } from '../../../rigs/navigation'
 import { openSettings, openSideMenu } from '../../../rigs/sideMenu'
 import {
   closeRow,
@@ -102,6 +102,9 @@ export default defineHarness({
         direction: 'DOWN',
         timeout: 120000
       })
+      // Where that stops varies by a few points each run; the golden needs
+      // the list at rest at its end:
+      await scrollToEnd(ctx, 'phone')
       await ctx.checkpoint('settings-scrolled', {
         on: 'phone',
         expect: [LAST_SETTINGS_ROW],
