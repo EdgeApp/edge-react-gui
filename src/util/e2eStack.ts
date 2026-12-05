@@ -178,5 +178,5 @@ export async function infoServerList(): Promise<string[]> {
 /** The Help footer's stack line, or null without a stack. */
 export function e2eStackLabel(): string | null {
   const name = e2eStackName()
-  return name == null ? null : sprintf(lstrings.help_e2e_stack_1s, name)
+  return name == null ? null : sprintf(lstrings.e2e_stack_label_1s, name)
 }

@@ -491,8 +491,6 @@ const strings = {
   help_build: 'Build',
   help_modal_title_thanks: 'Thanks for using %1$s!',
   help_version: 'Version',
-  // The Help footer line of a build pointed at an end-to-end test stack:
-  help_e2e_stack_1s: 'Test stack: %1$s',
   help_faq: 'Knowledge Base',
   help_faq_text: 'Commonly asked questions',
   help_live_chat: 'Live Chat',
@@ -1282,6 +1280,8 @@ const strings = {
   // An edge://e2e/stack link saved a test stack, used from the next launch:
   e2e_stack_set_1s: 'Test stack set: %1$s',
   e2e_stack_restart_message: 'Close and reopen the app to use it.',
+  // The Help footer line of a build pointed at an end-to-end test stack:
+  e2e_stack_label_1s: 'Test stack: %1$s',
   payment_redirect_checking_order: 'Checking sell order...',
   payment_redirect_order_closed_title: 'Sell Order Closed',
   payment_redirect_order_closed_message:
