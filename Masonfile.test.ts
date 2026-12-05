@@ -35,9 +35,9 @@ import {
   buildAndroidE2e,
   signAndroidE2e,
   e2eKeyDigest,
-  setE2eFlags,
+  readE2eKey,
+  setConfigFlags,
   writeE2eKey,
-  setMaestroFlag,
   simulatorApp,
   appStoreVersion,
   uploadIos,
@@ -724,7 +724,7 @@ describe('Masonfile', () => {
       join(root, 'config.json'),
       '{"A":1,"ENABLE_MAESTRO_BUILD":false}'
     )
-    await setMaestroFlag(root)
+    await setConfigFlags(root, { ENABLE_MAESTRO_BUILD: true })
     expect(JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'))).toEqual(
       {
         A: 1,
@@ -997,7 +997,8 @@ describe('Masonfile', () => {
   })
 
   it('declares only the e2e chains with the e2e param', () => {
-    for (const branch of ['develop', 'feature/x']) {
+    // master's default run also uploads to TestFlight, which an e2e run drops:
+    for (const branch of ['master', 'develop', 'feature/x']) {
       // The stages the e2e chains copy:
       const base = recordSetup(branch, { maestro: true })
       setup(base.m)
@@ -1079,15 +1080,15 @@ describe('Masonfile', () => {
     }
   })
 
-  it('sets the Maestro flag and ENABLE_E2E_STACKS in config.json and keeps the rest', async () => {
+  it('sets ENABLE_E2E_STACKS in config.json and keeps the rest', async () => {
     const { root } = recordStage('develop')
     writeFileSync(
       join(root, 'config.json'),
       '{"A":1,"ENABLE_MAESTRO_BUILD":false}'
     )
-    await setE2eFlags(root)
+    await setConfigFlags(root, { ENABLE_E2E_STACKS: true })
     expect(JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'))).toEqual(
-      { A: 1, ENABLE_MAESTRO_BUILD: true, ENABLE_E2E_STACKS: true }
+      { A: 1, ENABLE_MAESTRO_BUILD: false, ENABLE_E2E_STACKS: true }
     )
   })
 
@@ -1120,7 +1121,9 @@ describe('Masonfile', () => {
       calls.filter(([kind]) => kind === 'section').map(call => call[1])
     ).toEqual([
       'Secret files',
+      'Maestro',
       'E2E flags',
+      'E2E fixture',
       `E2E key ${fixtureDigest()} (the fixture's app entry)`,
       'Install packages',
       'Prepare',
@@ -1285,16 +1288,35 @@ describe('Masonfile', () => {
     ]
     for (const [content, field] of cases) {
       writeFileSync(fixture, JSON.stringify(content))
-      await expect(writeE2eKey(root)).rejects.toThrow(field)
-      expect(existsSync(join(root, 'edgeKey.json'))).toBe(false)
+      await expect(readE2eKey(root)).rejects.toThrow(field)
     }
     // At the limit it is written:
     writeFileSync(
       fixture,
       JSON.stringify({ app: { apiKey: 'key', apiSecret: secret } })
     )
-    await writeE2eKey(root)
+    await writeE2eKey(root, await readE2eKey(root))
     expect(existsSync(join(root, 'edgeKey.json'))).toBe(true)
+  })
+
+  it('refuses a malformed fixture without quoting it', async () => {
+    const { calls, ctx, root } = recordStage('develop')
+    withE2eCheckout(root)
+    writeFileSync(
+      join(root, 'e2e/fixtures/stack/apiKeys.json'),
+      '{"app":{"apiKey":"key","apiSecret":abcd}}'
+    )
+    // The whole message, so none of the fixture's text is in it:
+    await expect(readE2eKey(root)).rejects.toThrow(
+      /^e2e\/fixtures\/stack\/apiKeys\.json is not valid JSON$/
+    )
+    // The build stops in the fixture's own section, before writing a key:
+    await expect(buildIosE2e(ctx)).rejects.toThrow('is not valid JSON')
+    expect(calls.filter(([kind]) => kind === 'section').at(-1)).toEqual([
+      'section',
+      'E2E fixture'
+    ])
+    expect(existsSync(join(root, 'edgeKey.json'))).toBe(false)
   })
 
   it('never sets ENABLE_E2E_STACKS or the fixture key in any other build', async () => {

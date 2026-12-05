@@ -61,18 +61,21 @@ import { join } from 'node:path'
 // share with a shipped Jenkins build would otherwise symbolicate its crashes
 // against these files.
 //
-// Two boolean request params add variants. `maestro` builds the Maestro
-// chains on any branch, as the Maestro branches always do. `e2e` builds only
-// the e2e variant, for the end-to-end tests that run against Edge test stacks:
-// an ad hoc signed iOS device build and a signed release APK, each with the
+// Two boolean request params change the run. `maestro` adds the Maestro
+// chains on any branch, as the Maestro branches always build them. `e2e`
+// replaces the whole run with the e2e variant alone, whatever `maestro` says:
+// no test stage, and none of the default, Maestro or TestFlight builds. The
+// variant is for the end-to-end tests that run against Edge test stacks: an
+// ad hoc signed iOS device build and a signed release APK, each with the
 // Maestro flag, ENABLE_E2E_STACKS and the e2e/fixtures/stack/apiKeys.json app
 // key in place of the project's edgeKey.json, published as variant e2e. No
 // other build sets the flag or carries that key.
 //
 // This needs a Mason master with stage configs, ctx.writeSecretFile,
-// build-number blocks, published variants, node selector lists, the
-// cocoapods and androidLicenses tools, and the setup label (so the signing
-// node, which lacks it, never runs a branch's setup).
+// build-number blocks, published variants, request params (workflow params
+// and m.params), node selector lists, the cocoapods and androidLicenses
+// tools, and the setup label (so the signing node, which lacks it, never
+// runs a branch's setup).
 
 const APP = 'co.edgesecure.app'
 
@@ -431,18 +434,24 @@ async function prepare(
   if (options.maestro === true)
     await ctx.log.section(
       'Maestro',
-      async () => await setMaestroFlag(ctx.workspace)
+      async () =>
+        await setConfigFlags(ctx.workspace, { ENABLE_MAESTRO_BUILD: true })
     )
   if (options.e2e === true) {
     await ctx.log.section(
       'E2E flags',
-      async () => await setE2eFlags(ctx.workspace)
+      async () =>
+        await setConfigFlags(ctx.workspace, { ENABLE_E2E_STACKS: true })
     )
-    // Named by a digest of the key, never its values:
-    const digest = e2eKeyDigest(await readE2eKey(ctx.workspace))
+    // Read and checked once, in its own section, so a refusal is logged
+    // there. The key is named by a digest, never its values:
+    const key = await ctx.log.section(
+      'E2E fixture',
+      async () => await readE2eKey(ctx.workspace)
+    )
     await ctx.log.section(
-      `E2E key ${digest} (the fixture's app entry)`,
-      async () => await writeE2eKey(ctx.workspace)
+      `E2E key ${e2eKeyDigest(key)} (the fixture's app entry)`,
+      async () => await writeE2eKey(ctx.workspace, key)
     )
   }
   // The repository's .npmrc turns install scripts off, so `prepare` runs below.
@@ -537,7 +546,7 @@ export async function buildIos(ctx: Stage) {
  * buildIos does, with the e2e flags and the fixture's app key.
  */
 export async function buildIosE2e(ctx: Stage) {
-  await prepare(ctx, E2E_IOS_SECRETS, { e2e: true })
+  await prepare(ctx, E2E_IOS_SECRETS, { maestro: true, e2e: true })
   const version = await archiveIos(ctx, UNSIGNED_IOS_E2E)
   return { version }
 }
@@ -729,28 +738,18 @@ export async function buildAndroid(ctx: Stage) {
   return { version }
 }
 
-/** Sets the Maestro flag in config.json, as scripts/deploy.ts does for a Maestro build. */
-export async function setMaestroFlag(root: string): Promise<void> {
+/**
+ * Sets flags in config.json, keeping the rest: ENABLE_MAESTRO_BUILD for a
+ * Maestro build, as scripts/deploy.ts does, and ENABLE_E2E_STACKS for the
+ * e2e variant.
+ */
+export async function setConfigFlags(
+  root: string,
+  flags: Record<string, boolean>
+): Promise<void> {
   const file = join(root, 'config.json')
   const config = JSON.parse(await readFile(file, 'utf8'))
-  await writeFile(
-    file,
-    JSON.stringify({ ...config, ENABLE_MAESTRO_BUILD: true }, null, 2)
-  )
-}
-
-/** Sets the Maestro flag and ENABLE_E2E_STACKS in config.json, keeping the rest. */
-export async function setE2eFlags(root: string): Promise<void> {
-  const file = join(root, 'config.json')
-  const config = JSON.parse(await readFile(file, 'utf8'))
-  await writeFile(
-    file,
-    JSON.stringify(
-      { ...config, ENABLE_MAESTRO_BUILD: true, ENABLE_E2E_STACKS: true },
-      null,
-      2
-    )
-  )
+  await writeFile(file, JSON.stringify({ ...config, ...flags }, null, 2))
 }
 
 interface ApiKeyPair {
@@ -763,7 +762,14 @@ interface ApiKeyPair {
  * embeds. A refusal names the field, never a value.
  */
 export async function readE2eKey(root: string): Promise<ApiKeyPair> {
-  const fixture = JSON.parse(await readFile(join(root, E2E_FIXTURE), 'utf8'))
+  const text = await readFile(join(root, E2E_FIXTURE), 'utf8')
+  let fixture
+  try {
+    fixture = JSON.parse(text)
+  } catch {
+    // JSON.parse's own message quotes the text around the error:
+    throw new Error(`${E2E_FIXTURE} is not valid JSON`)
+  }
   const app = fixture?.app
   if (app == null || typeof app !== 'object')
     throw new Error(`${E2E_FIXTURE} has no app entry`)
@@ -792,8 +798,10 @@ export function e2eKeyDigest(key: ApiKeyPair): string {
 }
 
 /** Writes the fixture's app key as edgeKey.json, owner-only, as the project secret would be. */
-export async function writeE2eKey(root: string): Promise<void> {
-  const key = await readE2eKey(root)
+export async function writeE2eKey(
+  root: string,
+  key: ApiKeyPair
+): Promise<void> {
   await writeFile(
     join(root, 'edgeKey.json'),
     JSON.stringify(key, null, 2) + '\n',
@@ -887,7 +895,7 @@ export async function buildAndroidMaestro(ctx: Stage) {
  * flags and the fixture's app key.
  */
 export async function buildAndroidE2e(ctx: Stage) {
-  await prepare(ctx, E2E_ANDROID_SECRETS, { e2e: true })
+  await prepare(ctx, E2E_ANDROID_SECRETS, { maestro: true, e2e: true })
   return await buildReleaseApk(ctx, UNSIGNED_E2E_APK)
 }
 
