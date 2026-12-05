@@ -1,5 +1,5 @@
 import type { EdgeE2eContext, WorldAccount } from '../core/context'
-import { tapOneOf } from './tap'
+import { ELEMENT_TIMEOUT_MS, tapOneOf } from './tap'
 
 /** The landing screen's sign-in link, as the phone shows it. */
 export const SIGN_IN_TEXT = 'Already have an account? Sign in'
@@ -17,16 +17,16 @@ export async function signInWithPassword(
   const device = ctx.device(role)
   await tapOneOf(device, [
     { text: SIGN_IN_TEXT },
-    { id: 'alreadyHaveAccountButton', timeout: 3000 }
+    { id: 'alreadyHaveAccountButton', timeout: ELEMENT_TIMEOUT_MS }
   ])
   await tapOneOf(device, [
     { text: 'Username' },
-    { id: 'usernameFormField', timeout: 3000 }
+    { id: 'usernameFormField', timeout: ELEMENT_TIMEOUT_MS }
   ])
   await device.inputText({ text: account.username })
   await tapOneOf(device, [
     { text: 'Password' },
-    { id: 'passwordFormField', timeout: 3000 }
+    { id: 'passwordFormField', timeout: ELEMENT_TIMEOUT_MS }
   ])
   await device.inputText({ text: account.password })
   await device.pressKey({ key: 'Enter' })

@@ -2,6 +2,12 @@ import type { EdgeDevice, ElementSelector } from '../core/device'
 import { findInHierarchy } from '../core/device'
 
 /**
+ * How long a rig waits for an element unless it says otherwise. An iPhone's
+ * deep hierarchy snapshot takes seconds, so nothing waits less than this.
+ */
+export const ELEMENT_TIMEOUT_MS = 15000
+
+/**
  * Taps an element, once more if the first tap fails, then, for a bare text
  * or id, at the centre the hierarchy gives for it. Edge's animated scenes can swallow a tap that
  * lands while they move.
@@ -10,12 +16,13 @@ export async function tapFirm(
   device: EdgeDevice,
   selector: ElementSelector
 ): Promise<void> {
+  const timed = { timeout: ELEMENT_TIMEOUT_MS, ...selector }
   try {
-    await device.tapOn(selector)
+    await device.tapOn(timed)
     return
   } catch {}
   try {
-    await device.tapOn(selector)
+    await device.tapOn(timed)
   } catch (error: unknown) {
     // The hierarchy can only find a bare text or id; a relational selector
     // there could match another element, so it gets no fallback:

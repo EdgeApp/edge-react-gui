@@ -1,5 +1,5 @@
 import type { EdgeE2eContext } from '../core/context'
-import { tapFirm } from './tap'
+import { ELEMENT_TIMEOUT_MS, tapFirm } from './tap'
 
 /** Opens the side menu from a scene with the menu button in its header. */
 export async function openSideMenu(
@@ -8,7 +8,7 @@ export async function openSideMenu(
 ): Promise<void> {
   const device = ctx.device(role)
   await tapFirm(device, { id: 'sideMenuButton' })
-  await device.assertVisible({ text: 'Settings', timeout: 10000 })
+  await device.assertVisible({ text: 'Settings', timeout: ELEMENT_TIMEOUT_MS })
 }
 
 /** From the open side menu, opens Settings. */

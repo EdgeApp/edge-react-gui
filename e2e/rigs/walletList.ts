@@ -1,5 +1,6 @@
 import type { EdgeE2eContext } from '../core/context'
 import { type ElementSelector, findInHierarchy } from '../core/device'
+import { ELEMENT_TIMEOUT_MS } from './tap'
 
 /** A wallet's row on the wallet list: `walletListRow.<name>.<currency code>`. */
 export function walletRow(name: string, currencyCode: string): ElementSelector {
@@ -50,7 +51,7 @@ async function swipeRow(
 ): Promise<void> {
   const device = ctx.device(role)
   const row = walletRow(name, currencyCode)
-  await device.assertVisible(row)
+  await device.assertVisible({ ...row, timeout: ELEMENT_TIMEOUT_MS })
   // From the row's middle, a fifth of the screen: past the gesture's start,
   // short of the release that would fire the action:
   const y = await rowCentreY(ctx, row, role)

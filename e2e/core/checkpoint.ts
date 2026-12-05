@@ -26,6 +26,12 @@ import {
   isProgrammingError
 } from './result'
 
+/**
+ * How long an `expect` waits for its element unless it says otherwise. An
+ * iPhone's deep hierarchy snapshot takes seconds.
+ */
+export const EXPECT_TIMEOUT_MS = 15000
+
 /** An AI check spends at most this, in US dollars, unless the checkpoint says otherwise. */
 export const DEFAULT_AI_BUDGET_USD = 0.25
 
@@ -250,7 +256,8 @@ export function makeCheckpoint(
     let expectVerdict: CheckpointRecord['layers']['expect'] = 'not-available'
     if (inFront) {
       const before = problems.length
-      for (const { absent, ...selector } of opts.expect ?? []) {
+      for (const { absent, ...given } of opts.expect ?? []) {
+        const selector = { timeout: EXPECT_TIMEOUT_MS, ...given }
         try {
           if (absent === true) await device.assertNotVisible(selector)
           else await device.assertVisible(selector)
@@ -258,7 +265,7 @@ export function makeCheckpoint(
           rethrowIfNotTheApp(error)
           problems.push(
             `${absent === true ? 'visible' : 'not visible'}: ${JSON.stringify(
-              selector
+              given
             )}`
           )
         }

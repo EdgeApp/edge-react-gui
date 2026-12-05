@@ -95,9 +95,12 @@ export default defineHarness({
       // scrollUntilVisible and scroll:
       await openSettings(ctx, 'phone')
       const device = ctx.device('phone')
+      // An iPhone's deep snapshots make this about 80 s there (measured at
+      // the gate), so it gets two minutes:
       await device.scrollUntilVisible({
         element: LAST_SETTINGS_ROW,
-        direction: 'DOWN'
+        direction: 'DOWN',
+        timeout: 120000
       })
       await ctx.checkpoint('settings-scrolled', {
         on: 'phone',
