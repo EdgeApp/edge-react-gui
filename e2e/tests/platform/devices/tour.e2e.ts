@@ -1,0 +1,117 @@
+import { defineHarness } from '../../../core/e2eSpec'
+import { launchCleared } from '../../../rigs/launch'
+import { signInWithPassword } from '../../../rigs/login'
+import { dismissModals } from '../../../rigs/modals'
+import { openSettings, openSideMenu } from '../../../rigs/sideMenu'
+import {
+  closeRow,
+  openRowActions,
+  sendActions,
+  walletRow
+} from '../../../rigs/walletList'
+
+/** A row near the bottom of Settings, below the first screen on any phone. */
+const LAST_SETTINGS_ROW = { text: 'Clear Logs' }
+
+/**
+ * The sample test that proves the framework: every device tool once, on the
+ * hello world. It asserts no balance or fiat value.
+ */
+export default defineHarness({
+  id: 'platform/devices/tour',
+  title: 'A tour of every device tool on the wallet list and Settings',
+  kind: 'e2e',
+  covers: ['e2e/core/**', 'e2e/rigs/**'],
+  surfaces: {
+    'ios-app': {
+      devices: [
+        { role: 'phone', needs: { class: 'ios-phone' }, simulator: 'never' }
+      ]
+    },
+    'android-app': {
+      devices: [
+        {
+          role: 'phone',
+          needs: { class: 'android-phone' },
+          simulator: 'never'
+        }
+      ]
+    }
+  },
+  stack: 'isolated',
+  fixtures: ['hello'],
+  apps: ['edge-ios', 'edge-android'],
+  minutes: 10,
+  scenarios: {
+    async tour(ctx) {
+      // tapOn, inputText and pressKey, through the login rig:
+      await launchCleared(ctx, 'phone')
+      await signInWithPassword(ctx, ctx.account('user'), 'phone')
+      await dismissModals(ctx, 'phone')
+
+      await ctx.checkpoint('wallets-listed', {
+        on: 'phone',
+        expect: [
+          { text: 'My Bitcoin' },
+          { text: 'My Ethereum' },
+          { id: 'alreadyHaveAccountButton', absent: true }
+        ],
+        golden: {
+          // The balances move with the chains; each row's name is in expect:
+          mask: [
+            walletRow('My Bitcoin', 'BTC'),
+            walletRow('My Ethereum', 'ETH')
+          ],
+          maxDifferingPercent: 0.5,
+          reason: 'status bar clock'
+        },
+        compare: 'ai',
+        prompt:
+          'A wallet list shows two wallets, My Bitcoin and My Ethereum, and no error message'
+      })
+
+      // swipe and waitForAnimationToEnd, recorded:
+      await ctx.recordScreen('phone', 'tour-swipe', async () => {
+        await openRowActions(ctx, 'My Bitcoin', 'BTC', 'phone')
+        await ctx.checkpoint('wallet-row-actions', {
+          on: 'phone',
+          expect: sendActions('My Bitcoin', 'BTC')
+        })
+        await closeRow(ctx, 'My Bitcoin', 'BTC', 'phone')
+      })
+
+      // The live stream, while the side menu opens:
+      await ctx.streamScreen(
+        'phone',
+        'tour-stream',
+        { seconds: 5 },
+        async () => {
+          await openSideMenu(ctx, 'phone')
+        }
+      )
+
+      // scrollUntilVisible and scroll:
+      await openSettings(ctx, 'phone')
+      const device = ctx.device('phone')
+      await device.scrollUntilVisible({
+        element: LAST_SETTINGS_ROW,
+        direction: 'DOWN'
+      })
+      await ctx.checkpoint('settings-scrolled', {
+        on: 'phone',
+        expect: [LAST_SETTINGS_ROW],
+        golden: {}
+      })
+      await device.scroll({ direction: 'UP' })
+
+      // back, twice, to the wallet list:
+      await device.back({})
+      await device.back({})
+      await ctx.checkpoint('back-home', {
+        on: 'phone',
+        compare: 'ai',
+        prompt: 'The wallet list is on screen again'
+      })
+    }
+  }
+})
