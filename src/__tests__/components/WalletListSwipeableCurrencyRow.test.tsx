@@ -1,29 +1,31 @@
 import { describe, expect, it } from '@jest/globals'
 import { render } from '@testing-library/react-native'
+import type { EdgeToken, EdgeTokenMap } from 'edge-core-js'
 import * as React from 'react'
 
 import {
   getDisplayCurrencyCode,
+  resolveRowToken,
   walletRowTestId
 } from '../../components/themed/WalletListCurrencyRow'
 import { WalletListSwipeableCurrencyRow } from '../../components/themed/WalletListSwipeableCurrencyRow'
-import { makeFakeCurrencyConfig } from '../../util/fake/fakeCurrencyConfig'
+import { makeFakeCurrencyWallet } from '../../util/fake/fakeCurrencyWallet'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 
-function makeFakeWallet(pluginId: string, currencyCode: string): any {
-  const currencyConfig = makeFakeCurrencyConfig({
-    pluginId,
-    currencyCode,
-    denominations: [{ name: currencyCode, multiplier: '1' }]
-  })
-  return {
-    id: 'wallet-1',
-    currencyConfig,
-    currencyInfo: currencyConfig.currencyInfo,
+function makeFakeWallet(
+  pluginId: string,
+  currencyCode: string,
+  tokens?: EdgeTokenMap
+): ReturnType<typeof makeFakeCurrencyWallet> {
+  return makeFakeCurrencyWallet({
     name: 'My Bitcoin',
-    balanceMap: new Map(),
-    watch: () => () => {}
-  }
+    currencyInfo: {
+      pluginId,
+      currencyCode,
+      denominations: [{ name: currencyCode, multiplier: '1' }]
+    },
+    tokens
+  })
 }
 
 describe('WalletListSwipeableCurrencyRow', () => {
@@ -75,24 +77,34 @@ describe('walletRowTestId', () => {
   })
 })
 
-describe('getDisplayCurrencyCode', () => {
-  const token: any = { currencyCode: 'USD', displayName: 'US Dollar' }
+const token: EdgeToken = {
+  currencyCode: 'USD',
+  displayName: 'US Dollar',
+  denominations: [{ name: 'USD', multiplier: '1' }],
+  networkLocation: undefined
+}
 
+describe('getDisplayCurrencyCode', () => {
   it('uses the currency code', () => {
-    const wallet = makeFakeWallet('bitcoin', 'BTC')
-    expect(getDisplayCurrencyCode(wallet, null)).toBe('BTC')
-    expect(getDisplayCurrencyCode(wallet, 'usd', token)).toBe('USD')
+    const { currencyInfo } = makeFakeWallet('bitcoin', 'BTC')
+    expect(getDisplayCurrencyCode(currencyInfo)).toBe('BTC')
+    expect(getDisplayCurrencyCode(currencyInfo, token)).toBe('USD')
   })
 
   it("uses a token's name where the chain shows token names", () => {
-    const wallet = makeFakeWallet('ripple', 'XRP')
-    expect(getDisplayCurrencyCode(wallet, null)).toBe('XRP')
-    expect(getDisplayCurrencyCode(wallet, 'usd', token)).toBe('US Dollar')
+    const { currencyInfo } = makeFakeWallet('ripple', 'XRP')
+    expect(getDisplayCurrencyCode(currencyInfo)).toBe('XRP')
+    expect(getDisplayCurrencyCode(currencyInfo, token)).toBe('US Dollar')
   })
+})
 
-  it("looks a token up in the wallet's tokens", () => {
-    const wallet = makeFakeWallet('ripple', 'XRP')
-    wallet.currencyConfig.allTokens = { usd: token }
-    expect(getDisplayCurrencyCode(wallet, 'usd')).toBe('US Dollar')
+describe('resolveRowToken', () => {
+  it("takes the given token, else looks its id up in the wallet's", () => {
+    const other: EdgeToken = { ...token, currencyCode: 'EUR' }
+    const wallet = makeFakeWallet('ripple', 'XRP', { usd: token })
+    expect(resolveRowToken(wallet, null)).toBe(undefined)
+    expect(resolveRowToken(wallet, 'usd')).toBe(token)
+    expect(resolveRowToken(wallet, 'usd', other)).toBe(other)
+    expect(resolveRowToken(wallet, 'eur')).toBe(undefined)
   })
 })

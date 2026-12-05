@@ -21,6 +21,7 @@ import { UnscaledText } from '../text/UnscaledText'
 import { type SwipableRowRef, SwipeableRow } from '../themed/SwipeableRow'
 import {
   getDisplayCurrencyCode,
+  resolveRowToken,
   WalletListCurrencyRow,
   walletRowTestId
 } from '../themed/WalletListCurrencyRow'
@@ -47,11 +48,14 @@ const WalletListSwipeableCurrencyRowComponent: React.FC<Props> = props => {
 
   const account = useSelector(state => state.core.account)
 
-  // The swipe actions' testIDs extend the row's own, so a UI test can open
-  // one specific row's actions:
+  // The row's testID is built once, here, and handed to the row. The swipe
+  // actions' testIDs extend it, so a UI test can open one row's actions:
   const rowTestId = walletRowTestId(
     useWalletName(wallet),
-    getDisplayCurrencyCode(wallet, tokenId, token)
+    getDisplayCurrencyCode(
+      wallet.currencyInfo,
+      resolveRowToken(wallet, tokenId, token)
+    )
   )
 
   // callbacks -----------------------------------------------------------
@@ -219,6 +223,7 @@ const WalletListSwipeableCurrencyRowComponent: React.FC<Props> = props => {
       slopOpts={slopOpts}
     >
       <WalletListCurrencyRow
+        testID={rowTestId}
         token={token}
         tokenId={tokenId}
         wallet={wallet}
