@@ -1,99 +1,95 @@
 {
-  "specs": [
+  "scenarios": [
     {
-      "id": "accounts/login/wallets",
+      "id": "accounts/login/wallets#hello",
       "title": "A fixture account signs in on a stack and sees its wallets",
       "kind": "e2e",
-      "scenarios": [
-        "hello"
-      ],
-      "surfaces": [
-        {
-          "surface": "ios-app",
-          "roles": [
-            {
-              "role": "phone",
-              "class": "ios-phone",
-              "features": [],
-              "simulator": "never"
-            }
-          ],
-          "apps": [
-            "edge-ios"
-          ]
-        },
-        {
-          "surface": "android-app",
-          "roles": [
-            {
-              "role": "phone",
-              "class": "android-phone",
-              "features": [],
-              "simulator": "never"
-            }
-          ],
-          "apps": [
-            "edge-android"
-          ]
-        }
-      ],
-      "fixtures": [
-        "hello"
-      ],
-      "secrets": [],
       "covers": [
         "src/components/scenes/WalletListScene.tsx",
         "src/components/scenes/LoginScene.tsx",
         "src/util/e2eStack.ts"
       ],
-      "minutes": 5
-    },
-    {
-      "id": "platform/devices/tour",
-      "title": "A tour of every device tool on the wallet list and Settings",
-      "kind": "e2e",
-      "scenarios": [
-        "tour"
-      ],
-      "surfaces": [
-        {
-          "surface": "ios-app",
-          "roles": [
-            {
-              "role": "phone",
-              "class": "ios-phone",
-              "features": [],
-              "simulator": "never"
-            }
-          ],
-          "apps": [
-            "edge-ios"
-          ]
-        },
-        {
-          "surface": "android-app",
-          "roles": [
-            {
-              "role": "phone",
-              "class": "android-phone",
-              "features": [],
-              "simulator": "never"
-            }
-          ],
-          "apps": [
-            "edge-android"
-          ]
-        }
-      ],
+      "stack": "isolated",
       "fixtures": [
         "hello"
       ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": {
+                "class": "ios-phone"
+              },
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": {
+                "class": "android-phone"
+              },
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
       "secrets": [],
+      "minutes": 5,
+      "spec": "accounts/login/wallets",
+      "file": "e2e/tests/accounts/login/wallets.e2e.ts"
+    },
+    {
+      "id": "platform/devices/tour#tour",
+      "title": "A tour of every device tool on the wallet list and Settings",
+      "kind": "e2e",
       "covers": [
         "e2e/core/**",
         "e2e/rigs/**"
       ],
-      "minutes": 10
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": {
+                "class": "ios-phone"
+              },
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": {
+                "class": "android-phone"
+              },
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "minutes": 10,
+      "spec": "platform/devices/tour",
+      "file": "e2e/tests/platform/devices/tour.e2e.ts"
     }
   ]
 }
