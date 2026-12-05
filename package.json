@@ -189,7 +189,7 @@
     "use-context-selector": "^2.0.0",
     "yaob": "^0.4.0",
     "yavent": "^0.1.5",
-    "zcash-native": "0.1.1",
+    "zcash-native": "https://balls.edge.app/zcash-native-0.1.1-a947c7ec.tgz",
     "zcashname-sdk": "^0.7.2"
   },
   "devDependencies": {
