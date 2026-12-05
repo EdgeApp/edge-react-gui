@@ -53,13 +53,16 @@ import { showError } from './AirshipInstance'
 import { Providers } from './Providers'
 import { cacheStyles, type Theme, useTheme } from './ThemeContext'
 
-// Start the disk read and signed infoRollup fetch during bundle evaluation so they
-// overlap the rest of startup. The WebView is gated behind keys and does not
-// overlap. The effect below awaits the same single-flighted promise, which by
-// then has usually already resolved. A saved test stack is read first, so no
-// info request goes out before the app knows which servers to use.
+// Start the disk reads and signed infoRollup fetch during bundle evaluation so
+// they overlap the rest of startup. The WebView is gated behind keys and does
+// not overlap. The warm-up is two single-flighted steps, the saved test stack
+// and then the keys, so no info request goes out before the app knows which
+// servers to use. The effect below awaits the same two promises in turn,
+// which by then have usually already resolved.
 loadE2eStack()
-  .then(initializeKeys)
+  .then(async () => {
+    await initializeKeys()
+  })
   .catch((error: unknown) => {
     console.warn('EdgeCoreManager: keys warm-up failed', String(error))
   })

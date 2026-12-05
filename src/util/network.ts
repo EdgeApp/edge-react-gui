@@ -88,8 +88,13 @@ export const fetchInfo = async (
   doFetch?: EdgeFetchFunction
 ): Promise<EdgeFetchResponse> => {
   // Resolved per call, once the saved test stack (if any) is known:
-  const servers = await infoServerList()
-  return await multiFetch(servers, path, options, timeout, doFetch)
+  return await multiFetch(
+    await infoServerList(),
+    path,
+    options,
+    timeout,
+    doFetch
+  )
 }
 export const fetchRates = async (
   path: string,
