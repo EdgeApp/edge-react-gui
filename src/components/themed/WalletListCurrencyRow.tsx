@@ -49,13 +49,45 @@ interface Props {
   ) => Promise<void> | void
 }
 
+/**
+ * The code a currency row shows: the token's display name for chains whose
+ * tokens are known by name, else the currency code.
+ */
+export function getDisplayCurrencyCode(
+  wallet: EdgeCurrencyWallet,
+  tokenId: EdgeTokenId,
+  token?: EdgeToken
+): string {
+  const { currencyConfig, currencyInfo } = wallet
+  const tokenFromId =
+    token ?? (tokenId == null ? null : currencyConfig.allTokens[tokenId])
+  const { currencyCode } = tokenFromId ?? currencyInfo
+  const { showTokenNames = false } =
+    SPECIAL_CURRENCY_INFO[currencyInfo.pluginId] ?? {}
+  return showTokenNames && tokenFromId != null
+    ? tokenFromId.displayName
+    : currencyCode
+}
+
+/**
+ * A currency row's `testID`, `<prefix>.<wallet name>.<display code>`. Controls
+ * that belong to the row (its swipe actions) add a suffix to it.
+ */
+export function walletRowTestId(
+  walletName: string,
+  displayCurrencyCode: string,
+  testIdPrefix: string = 'walletListRow'
+): string {
+  return `${testIdPrefix}.${walletName}.${displayCurrencyCode}`
+}
+
 const WalletListCurrencyRowComponent: React.FC<Props> = props => {
   const {
     customAsset,
     token,
     tokenId,
     wallet,
-    testIdPrefix = 'walletListRow',
+    testIdPrefix,
 
     // Callbacks:
     onLongPress,
@@ -123,7 +155,7 @@ const WalletListCurrencyRowComponent: React.FC<Props> = props => {
   const { currencyConfig, currencyInfo } = wallet
   const allTokens = currencyConfig.allTokens
   const tokenFromId = token ?? (tokenId == null ? null : allTokens[tokenId])
-  const { currencyCode, denominations } = tokenFromId ?? currencyInfo
+  const { denominations } = tokenFromId ?? currencyInfo
   const [denomination] = denominations
 
   // Wallet name and compromised flag:
@@ -159,11 +191,7 @@ const WalletListCurrencyRowComponent: React.FC<Props> = props => {
     />
   )
 
-  let displayCurrencyCode = currencyCode
-  const { showTokenNames = false } = SPECIAL_CURRENCY_INFO[pluginId] ?? {}
-  if (showTokenNames && tokenFromId != null) {
-    displayCurrencyCode = tokenFromId.displayName
-  }
+  const displayCurrencyCode = getDisplayCurrencyCode(wallet, tokenId, token)
 
   const iconNode = (
     <CryptoIcon
@@ -201,7 +229,7 @@ const WalletListCurrencyRowComponent: React.FC<Props> = props => {
       // This row renders in the wallet list and in the wallet picker, and the
       // picker floats over a list whose rows repeat its names, so the prefix
       // is what tells a picker row from the covered row behind it.
-      testID={`${testIdPrefix}.${walletName}.${displayCurrencyCode}`}
+      testID={walletRowTestId(walletName, displayCurrencyCode, testIdPrefix)}
     >
       <EdgeCard
         icon={iconNode}

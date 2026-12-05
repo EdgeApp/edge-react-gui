@@ -6,6 +6,7 @@ import { checkAndShowLightBackupModal } from '../../actions/BackupModalActions'
 import { selectWalletToken } from '../../actions/WalletActions'
 import { Fontello } from '../../assets/vector/index'
 import { useHandler } from '../../hooks/useHandler'
+import { useWalletName } from '../../hooks/useWalletName'
 import { useDispatch, useSelector } from '../../types/reactRedux'
 import type {
   NavigationBase,
@@ -18,7 +19,11 @@ import { Airship, showError } from '../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { UnscaledText } from '../text/UnscaledText'
 import { type SwipableRowRef, SwipeableRow } from '../themed/SwipeableRow'
-import { WalletListCurrencyRow } from '../themed/WalletListCurrencyRow'
+import {
+  getDisplayCurrencyCode,
+  WalletListCurrencyRow,
+  walletRowTestId
+} from '../themed/WalletListCurrencyRow'
 
 interface Props {
   navigation: WalletsTabSceneProps<'walletList'>['navigation']
@@ -41,6 +46,13 @@ const WalletListSwipeableCurrencyRowComponent: React.FC<Props> = props => {
   const styles = getStyles(theme)
 
   const account = useSelector(state => state.core.account)
+
+  // The swipe actions' testIDs extend the row's own, so a UI test can open
+  // one specific row's actions:
+  const rowTestId = walletRowTestId(
+    useWalletName(wallet),
+    getDisplayCurrencyCode(wallet, tokenId, token)
+  )
 
   // callbacks -----------------------------------------------------------
 
@@ -144,11 +156,16 @@ const WalletListSwipeableCurrencyRowComponent: React.FC<Props> = props => {
     isActive: SharedValue<boolean>
   ): React.ReactElement => (
     <>
-      <EdgeTouchableOpacity style={styles.menuButton} onPress={handleMenu}>
+      <EdgeTouchableOpacity
+        style={styles.menuButton}
+        testID={`${rowTestId}.request.menu`}
+        onPress={handleMenu}
+      >
         <UnscaledText style={styles.menuIcon}>{THREE_DOTS}</UnscaledText>
       </EdgeTouchableOpacity>
       <EdgeTouchableOpacity
         style={styles.requestUnderlay}
+        testID={`${rowTestId}.request`}
         onPress={handleRequest}
       >
         <SwipeableRowIcon isActive={isActive} minWidth={iconWidth}>
@@ -162,12 +179,20 @@ const WalletListSwipeableCurrencyRowComponent: React.FC<Props> = props => {
     isActive: SharedValue<boolean>
   ): React.ReactElement => (
     <>
-      <EdgeTouchableOpacity style={styles.sendUnderlay} onPress={handleSend}>
+      <EdgeTouchableOpacity
+        style={styles.sendUnderlay}
+        testID={`${rowTestId}.send`}
+        onPress={handleSend}
+      >
         <SwipeableRowIcon isActive={isActive} minWidth={iconWidth}>
           <Fontello name="send" color={theme.icon} size={theme.rem(1)} />
         </SwipeableRowIcon>
       </EdgeTouchableOpacity>
-      <EdgeTouchableOpacity style={styles.menuButton} onPress={handleMenu}>
+      <EdgeTouchableOpacity
+        style={styles.menuButton}
+        testID={`${rowTestId}.send.menu`}
+        onPress={handleMenu}
+      >
         <UnscaledText style={styles.menuIcon}>{THREE_DOTS}</UnscaledText>
       </EdgeTouchableOpacity>
     </>
