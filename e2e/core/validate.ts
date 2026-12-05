@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 
 import {
@@ -12,6 +12,7 @@ import {
   SURFACE_CLASS,
   SURFACES
 } from './e2eSpec'
+import { walkFiles } from './files'
 import { lintGoldens, lintTree } from './lint'
 import { manifestProblem } from './manifest'
 import type { WorldSpec } from './worlds'
@@ -35,13 +36,7 @@ export const defaultLoaders: Loaders = {
 
 /** Every `*.e2e.ts` under `e2e/tests`, sorted. */
 export function findSpecFiles(e2eDir: string): string[] {
-  const walk = (dir: string): string[] =>
-    (existsSync(dir) ? readdirSync(dir) : []).sort().flatMap(name => {
-      const path = join(dir, name)
-      if (statSync(path).isDirectory()) return walk(path)
-      return name.endsWith('.e2e.ts') ? [path] : []
-    })
-  return walk(join(e2eDir, 'tests'))
+  return walkFiles(join(e2eDir, 'tests'), name => name.endsWith('.e2e.ts'))
 }
 
 /** `e2e/tests/accounts/login/wallets.e2e.ts` → `accounts/login/wallets`. */
@@ -205,7 +200,11 @@ export interface ValidateReport {
   problems: string[]
 }
 
-/** Loads and checks every spec; `strict` adds the lint of tests and rigs. */
+/**
+ * Loads and checks every spec. `strict` adds the lint of tests and rigs, the
+ * check that every golden pin names a golden checkpoint, and the check that
+ * `manifest.json` matches the specs.
+ */
 export function validateTree(
   e2eDir: string,
   strict: boolean,

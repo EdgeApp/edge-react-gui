@@ -1,7 +1,8 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
 import type { EdgeE2eSpec } from './e2eSpec'
+import { walkFiles } from './files'
 import {
   DEFAULT_MAX_DIFFERING_PERCENT,
   goldenPinPath,
@@ -24,11 +25,6 @@ interface Rule {
   pattern: RegExp
 }
 
-/**
- * What a test or rig may never hold. Tests and rigs describe navigation and
- * expectations only: everything about machines, networks and devices comes
- * from the runner through the context.
- */
 /** How a module is named: `from`, a bare `import`, `require(` or `import(`, across lines too. */
 const IMPORT = String.raw`(?:\bfrom|\bimport|\brequire\s*\(|\bimport\s*\()\s*['"]`
 
@@ -38,6 +34,11 @@ const imports = (target: string): RegExp => new RegExp(IMPORT + target + `['"]`)
 const HOST_STRING = String.raw`['"\x60](?:[a-z][a-z0-9+.-]*:\/\/)?`
 const HOST_END = String.raw`(?=['"\x60\/:])`
 
+/**
+ * What a test or rig may never hold. Tests and rigs describe navigation and
+ * expectations only: everything about machines, networks and devices comes
+ * from the runner through the context.
+ */
 const RULES: Rule[] = [
   {
     rule: 'node-import',
@@ -136,20 +137,6 @@ export function lintText(file: string, text: string): LintViolation[] {
   return out.sort((a, b) => a.line - b.line)
 }
 
-function listFiles(dir: string): string[] {
-  let entries: string[]
-  try {
-    entries = readdirSync(dir)
-  } catch {
-    return []
-  }
-  return entries.flatMap(name => {
-    const path = join(dir, name)
-    if (statSync(path).isDirectory()) return listFiles(path)
-    return /\.(?:tsx?|jsx?|mjs|cjs|mts|cts)$/.test(name) ? [path] : []
-  })
-}
-
 /** The text between an opening bracket at `start` and its match, or undefined. */
 function balanced(text: string, start: number): string | undefined {
   const open = text[start]
@@ -220,7 +207,11 @@ export function lintCheckpoints(file: string, text: string): LintViolation[] {
 
 /** Lints every file under `e2e/tests` and `e2e/rigs` of an `e2e` directory. */
 export function lintTree(e2eDir: string): LintViolation[] {
-  const files = ['tests', 'rigs'].flatMap(sub => listFiles(join(e2eDir, sub)))
+  const files = ['tests', 'rigs'].flatMap(sub =>
+    walkFiles(join(e2eDir, sub), name =>
+      /\.(?:tsx?|jsx?|mjs|cjs|mts|cts)$/.test(name)
+    )
+  )
   return files.flatMap(path => {
     const file = relative(e2eDir, path)
     const text = readFileSync(path, 'utf8')
@@ -268,7 +259,7 @@ export function lintGoldens(
     if (
       parts == null ||
       found?.spec.scenarios[parts.scenario] == null ||
-      !classes.includes(parts.deviceClass as never) ||
+      !classes.includes(parts.deviceClass) ||
       call == null
     ) {
       out.push({

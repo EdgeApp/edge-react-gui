@@ -1,5 +1,8 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
+
+import type { DeviceClass } from './e2eSpec'
+import { walkFiles } from './files'
 
 /**
  * Golden images, as TeamStation's: each golden checkpoint's image lives in
@@ -37,7 +40,7 @@ export function parseGoldenKey(key: string):
       specId: string
       scenario: string
       checkpoint: string
-      deviceClass: string
+      deviceClass: DeviceClass
     }
   | undefined {
   const match =
@@ -46,14 +49,26 @@ export function parseGoldenKey(key: string):
     )
   if (match == null) return
   const [, specId, scenario, checkpoint, deviceClass] = match
-  return { specId, scenario, checkpoint, deviceClass }
+  // The pattern admits only the two classes:
+  return {
+    specId,
+    scenario,
+    checkpoint,
+    deviceClass: deviceClass as DeviceClass
+  }
 }
 
 /** Reads `e2e/goldens.json`, naming what is wrong with one that is malformed. */
 export function readGoldenSuite(e2eDir: string): GoldenSuite {
+  let text: string
+  try {
+    text = readFileSync(join(e2eDir, 'goldens.json'), 'utf8')
+  } catch (error: unknown) {
+    throw new Error(`e2e/goldens.json cannot be read: ${String(error)}`)
+  }
   let parsed: unknown
   try {
-    parsed = JSON.parse(readFileSync(join(e2eDir, 'goldens.json'), 'utf8'))
+    parsed = JSON.parse(text)
   } catch (error: unknown) {
     throw new Error(`e2e/goldens.json is not JSON: ${String(error)}`)
   }
@@ -107,13 +122,7 @@ export function readPin(
 /** Every pin's golden key, from the files under `e2e/goldens/<directory>`. */
 export function listPinKeys(e2eDir: string, suiteDir: string): string[] {
   const root = join(e2eDir, 'goldens', suiteDir)
-  const walk = (dir: string): string[] =>
-    (existsSync(dir) ? readdirSync(dir) : []).sort().flatMap(name => {
-      const path = join(dir, name)
-      if (statSync(path).isDirectory()) return walk(path)
-      return name.endsWith('.sha256') ? [path] : []
-    })
-  return walk(root).map(path =>
+  return walkFiles(root, name => name.endsWith('.sha256')).map(path =>
     relative(root, path)
       .replace(/\.sha256$/, '')
       .split(sep)

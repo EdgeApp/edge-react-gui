@@ -626,6 +626,13 @@ export interface ClearStateParams {
 // Edge's own: the answers and the device
 
 /**
+ * How long a step waits for its element unless it says otherwise: a rig's
+ * tap or assert, and a checkpoint's `expect`. An iPhone's deep hierarchy
+ * snapshot takes seconds, so nothing waits less than this.
+ */
+export const ELEMENT_TIMEOUT_MS = 15000
+
+/**
  * What finds one element, as the taps and asserts take it and a screenshot
  * mask lists it: the selector fields Edge's tests use.
  */
@@ -722,10 +729,9 @@ export interface EdgeDevice {
  * Mason refused or failed a call: `code` is its error code. A step that ran
  * and failed is `COMMAND_FAILED`, and `data` is that step's own output when it
  * has one (a screenshot comparison's numbers), and `outputs` the files it
- * wrote. The harness counts
- * `COMMAND_FAILED` as the app's failure and any other code as the device's or
- * the runner's, a harness error. The runner may throw its own class of this
- * name; the harness matches by name.
+ * wrote. The harness counts `COMMAND_FAILED` as the app's failure and any
+ * other code as the device's or the runner's, a harness error. The runner may
+ * throw its own class of this name; the harness matches by name.
  */
 export class DeviceError extends Error {
   code: ErrorCode | string

@@ -1,5 +1,6 @@
 import type { EdgeE2eContext } from '../core/context'
-import { ELEMENT_TIMEOUT_MS, tapFirm } from './tap'
+import { ELEMENT_TIMEOUT_MS } from '../core/device'
+import { tapFirm } from './tap'
 
 /** Opens the side menu from a scene with the menu button in its header. */
 export async function openSideMenu(

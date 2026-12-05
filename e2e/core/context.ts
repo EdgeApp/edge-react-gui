@@ -1,14 +1,26 @@
 import type { WorldAccount } from '../stack/world'
 import type { ControlClient, StackHandle } from './control'
 import type { EdgeDevice, ElementSelector } from './device'
-import type { AppKind, DeviceClass } from './e2eSpec'
+import {
+  APP_KINDS,
+  type AppKind,
+  classSurface,
+  type DeviceClass,
+  type Platform,
+  SURFACE_APP,
+  SURFACE_PLATFORM
+} from './e2eSpec'
 import { BlockedError, HarnessError } from './result'
 
 /** A selector the screen must show, or must not with `absent: true`. */
 export type Expectation = ElementSelector & { absent?: boolean }
 
 export interface GoldenOptions {
-  /** Elements left out of the comparison: balances, clocks, versions. */
+  /**
+   * Elements left out of the comparison: balances and other values the app
+   * draws. Only elements can be masked: the status bar's clock cannot, and
+   * needs a `maxDifferingPercent` with a reason instead.
+   */
   mask?: ElementSelector[]
   /** Above 0.1 it needs a `reason`; above 1 it is refused. */
   maxDifferingPercent?: number
@@ -31,7 +43,7 @@ export interface CheckpointOptions {
 /** What a scenario sees: its devices, apps, accounts and stack, checkpoints and media. */
 export interface EdgeE2eContext {
   device: (role?: string) => EdgeDevice
-  platform: (role?: string) => 'ios' | 'android'
+  platform: (role?: string) => Platform
   /** The app id of an app kind, or of the app on a device role. */
   app: (kindOrRole?: AppKind | string) => string
   /** A world account by its role in `accounts.json`. */
@@ -80,11 +92,6 @@ export interface ContextParts {
 /** For rigs and tests, which may not import `e2e/stack`. */
 export type { WorldAccount }
 
-const PLATFORM_APP: Record<'ios' | 'android', AppKind> = {
-  ios: 'edge-ios',
-  android: 'edge-android'
-}
-
 export function makeContext(parts: ContextParts): EdgeE2eContext {
   const roles = Object.keys(parts.devices)
 
@@ -100,17 +107,16 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
     return found
   }
 
-  const platform = (role?: string): 'ios' | 'android' =>
-    pick(role).deviceClass === 'ios-phone' ? 'ios' : 'android'
+  const platform = (role?: string): Platform =>
+    SURFACE_PLATFORM[classSurface(pick(role).deviceClass)]
 
   return {
     device: role => pick(role).device,
     platform,
     app(kindOrRole) {
-      const kind =
-        kindOrRole === 'edge-ios' || kindOrRole === 'edge-android'
-          ? kindOrRole
-          : PLATFORM_APP[platform(kindOrRole)]
+      const kind = (APP_KINDS as readonly unknown[]).includes(kindOrRole)
+        ? (kindOrRole as AppKind)
+        : SURFACE_APP[classSurface(pick(kindOrRole).deviceClass)]
       const id = parts.apps[kind]
       if (id == null) throw new BlockedError(`No app id for ${kind}`)
       return id

@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 /**
  * A scenario's outcome. `unbaselined` (a golden checkpoint with no pin) and
@@ -26,14 +26,6 @@ const EXIT_CODES: Record<Status, number> = {
 export function exitCodeFor(status: Status): number {
   return EXIT_CODES[status]
 }
-
-/** A layer's verdict; `not-available` when the device could not make the check. */
-export type LayerVerdict =
-  | 'passed'
-  | 'failed'
-  | 'unbaselined'
-  | 'needs-review'
-  | 'not-available'
 
 export interface GoldenRecord {
   key: string
@@ -106,6 +98,23 @@ export function writeResult(runDir: string, result: RunResult): string {
   const path = join(runDir, 'result.json')
   writeFileSync(path, JSON.stringify(result, null, 2) + '\n')
   return path
+}
+
+/**
+ * Writes bytes to a file under the run directory, making its folder, as a
+ * harness error when it cannot.
+ */
+export function saveRunFile(
+  runDir: string,
+  file: string,
+  bytes: Uint8Array
+): void {
+  try {
+    mkdirSync(dirname(join(runDir, file)), { recursive: true })
+    writeFileSync(join(runDir, file), bytes)
+  } catch (error: unknown) {
+    throw new HarnessError(`Saving ${file}: ${String(error)}`)
+  }
 }
 
 /** A need the run cannot meet: exit 2, never a failure of the app. */

@@ -20,8 +20,10 @@ import {
   type AppKind,
   type DeviceClass,
   type EdgeE2eSpec,
+  type Platform,
   type Surface,
-  SURFACE_APP
+  SURFACE_APP,
+  SURFACE_PLATFORM
 } from './e2eSpec'
 import { makeRecordScreen, makeStreamScreen } from './media'
 import {
@@ -51,7 +53,7 @@ export const HARNESS_VERSION = 2
 export interface MasonClient {
   attach: (
     deviceId: string,
-    opts: { platform: 'ios' | 'android'; appId: string }
+    opts: { platform: Platform; appId: string }
   ) => Promise<EdgeDevice>
 }
 
@@ -181,10 +183,24 @@ export function handoffProblem(
 function readAccounts(dir: string, world: string): WorldAccount[] {
   const path = join(dir, 'accounts.json')
   if (!existsSync(path)) throw new BlockedError(`World ${world} has no ${path}`)
-  return (JSON.parse(readFileSync(path, 'utf8')) as WorldAccounts).accounts
+  let parsed: Partial<WorldAccounts> | null
+  try {
+    parsed = JSON.parse(readFileSync(path, 'utf8'))
+  } catch (error: unknown) {
+    throw new HarnessError(
+      `World ${world}: ${path} is not JSON: ${String(error)}`
+    )
+  }
+  if (!Array.isArray(parsed?.accounts)) {
+    throw new HarnessError(`World ${world}: ${path} has no accounts list`)
+  }
+  return parsed.accounts
 }
 
-/** A run whose every check held, but whose goldens or AI checks wait for a person. */
+/**
+ * The run's status from its checkpoints: failed before unbaselined before
+ * needs-review, naming the checkpoints that set it, else passed.
+ */
 function finalStatus(checkpoints: CheckpointRecord[]): {
   status: Status
   reason?: string
@@ -204,6 +220,8 @@ function finalStatus(checkpoints: CheckpointRecord[]): {
 export interface HarnessOptions {
   /** A control client for the stack; the handoff's by default. */
   control?: ControlClient
+  /** The `e2e` directory whose golden pins decide each golden; this one by default. */
+  e2eDir?: string
   log?: (line: string) => void
   now?: () => number
 }
@@ -257,7 +275,7 @@ export async function runScenario(
     const surface = pickSurface(spec, handoff.devices, handoff.surface)!
     result.surface = surface
     const appId = handoff.apps[SURFACE_APP[surface]]!
-    const platform = surface === 'ios-app' ? 'ios' : 'android'
+    const platform = SURFACE_PLATFORM[surface]
     const accounts: WorldAccount[] = []
     for (const world of spec.fixtures ?? []) {
       accounts.push(...readAccounts(handoff.fixtures[world], world))
@@ -312,6 +330,7 @@ export async function runScenario(
         launchOffset,
         specId: spec.id,
         scenario,
+        e2eDir: opts.e2eDir ?? join(__dirname, '..'),
         goldensDir: handoff.goldens?.dir,
         runDir: handoff.runDir,
         records: checkpoints

@@ -234,6 +234,9 @@ describe('goldens', () => {
       directory: 'edge',
       parents: { develop: ['master'], '*': ['develop', 'master'] }
     })
+    expect(() => readGoldenSuite(dir)).toThrow(
+      /goldens.json cannot be read: .*ENOENT/
+    )
     writeFileSync(join(dir, 'goldens.json'), '{')
     expect(() => readGoldenSuite(dir)).toThrow(/is not JSON/)
     writeFileSync(join(dir, 'goldens.json'), '{"directory":"A/B"}')

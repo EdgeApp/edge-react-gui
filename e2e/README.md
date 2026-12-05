@@ -60,7 +60,7 @@ the only place a scenario writes.
 - A scenario sets up its own state and depends on no other scenario.
 - Drive the app through the device's Mason commands: `tapOn`, `inputText`, `pressKey`, `swipe`, `scroll`, `scrollUntilVisible`, `assertVisible`, `assertNotVisible`, `waitForAnimationToEnd`, `back`, `openLink`, `launchApp`, `killApp`. Their fields are Mason's (`core/device.ts`).
 - Launch with `launchCleared` (`rigs/launch.ts`), never `clearState`. The runner has cleared the app and pointed it at the stack with `edge://e2e/stack?name=<pool name>`, and clearing again would erase the saved stack.
-- Select by visible text first. An id is safe only when it is the app's own `testID` and the device's hierarchy shows it: a library's testID (edge-login-ui-rn's, say) may not reach the native view on an iPhone, so `tapOneOf` (`rigs/tap.ts`) tries the text and then the id. When a screen has nothing that holds still, ask for a `testID` in the app.
+- Select by visible text first. An id is safe only when it is the app's own `testID` and the device's hierarchy shows it: a library's testID (edge-login-ui-rn's, say) may not reach the native view on an iPhone, so `tapOneOf` (`rigs/tap.ts`) tries the text and then the id. A form field is the other way round: tap its input's id (`usernameFormField.textInput`) first, since on an iPhone a tap on the field's label does not move focus. When a screen has nothing that holds still, ask for a `testID` in the app.
 - A signed-in account lands on Home: open the wallet list with `openAssets`. Go back with `goBack` (`rigs/navigation.ts`), never `back` alone: an iPhone's driver has no back, so it taps the header's chevron there.
 
 ## The lint
@@ -72,7 +72,7 @@ each a problem. `validate --strict` also holds every `.ts`, `.tsx`, `.js`,
 `.mjs` and `.cjs` file under `tests/` and `rigs/` to the no-infra rule. It
 rejects:
 
-- an import (a type-only one included) of `node:child_process`, `node:net`, `node:http(s)`, `node:os`, `node:fs` or Node's other system modules, `edge-core-js`, anything from `stack/`, or the Node-only `core/worlds`, `core/edgeNode` and `cli`;
+- an import (a type-only one included), with or without `node:`, of `child_process`, `net`, `http`, `https`, `http2`, `tls`, `dns`, `dgram`, `worker_threads`, `os`, `fs` or `process`, or of `edge-core-js`, anything from `stack/`, or the Node-only `core/worlds`, `core/edgeNode` and `cli`;
 - any read of `process.env`, through optional chaining, an alias or the global object;
 - a hostname or IP outside a selector's visible text, a port, a device id or serial shape, an app id or a home path;
 - a `compare: 'ai'` without a `prompt`, and a golden `maxDifferingPercent` above 0.1 without a `reason` or above 1;
@@ -88,7 +88,7 @@ Its layers run in order, and `result.json` records each one's verdict:
 
 1. **Invariants**, with no opt-out: no error banner or Error modal, the app in front by Mason's `foregroundApp`, and on the first checkpoint that the stack's access log shows a request from the app to its login, info or sync host since the scenario began. A build that ignored the stack link fails there.
 2. **`expect`**: selectors that must be on screen (`assertVisible`), or not with `absent: true` (`assertNotVisible`).
-3. **`golden`** (`{ mask, maxDifferingPercent, reason }`): Mason's `assertScreenshot` against the image the runner fetched for the checkpoint's pin, `goldens/edge/<goldenKey>.sha256`, where the key is `<spec id>#<scenario>/<checkpoint>-<device class>`. `mask` leaves elements out on both images. It passes when at most `maxDifferingPercent` of the pixels differ, 0.1 by default; above that it needs a `reason`, and nothing above 1 is allowed. A checkpoint with no pin is `unbaselined`. Every capture is saved as `<runDir>/goldens/<goldenKey>.png`, the candidate the runner's accept takes. Review a golden change as the pin diff.
+3. **`golden`** (`{ mask, maxDifferingPercent, reason }`): Mason's `assertScreenshot` against the image the runner fetched for the checkpoint's pin, `goldens/edge/<goldenKey>.sha256`, where the key is `<spec id>#<scenario>/<checkpoint>-<device class>`. `mask` leaves elements out on both images; the status bar's clock is no element, so it takes a `maxDifferingPercent` with a reason. It passes when at most `maxDifferingPercent` of the pixels differ, 0.1 by default; above that it needs a `reason`, and nothing above 1 is allowed. A checkpoint with no pin is `unbaselined`; a pinned one whose image the runner did not hand is `blocked`, and an image that is not the pinned one is a harness error. Every capture is saved as `<runDir>/goldens/<goldenKey>.png`, the candidate the runner's accept takes. Review a golden change as the pin diff.
 4. **`compare: 'ai'`** with a `prompt`: Mason's `assertWithAI`, judged on the device's node within `budgetUsd` (0.25 by default). `pass` passes, `unsure` is `needs-review`, and `fail` fails the run. `result.json` records the verdict, confidence, model, observation and cost.
 
 The first two stop the scenario. A golden or AI miss fails the run at its end,

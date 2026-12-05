@@ -1,11 +1,13 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import type { CheckpointOptions, GoldenOptions } from './context'
 import type { ControlClient } from './control'
 import {
   type AICheckResult,
   type EdgeDevice,
+  ELEMENT_TIMEOUT_MS,
   isDeviceFault,
   isStepFailure,
   type ScreenshotCompareData
@@ -14,23 +16,21 @@ import type { DeviceClass } from './e2eSpec'
 import {
   DEFAULT_MAX_DIFFERING_PERCENT,
   goldenKey,
-  MAX_DIFFERING_PERCENT_LIMIT
+  MAX_DIFFERING_PERCENT_LIMIT,
+  readGoldenSuite,
+  readPin
 } from './goldens'
 import { appInFront, errorTexts, pointedAt } from './invariants'
 import {
   type AiRecord,
+  BlockedError,
   CheckpointFailure,
   type CheckpointRecord,
   type GoldenRecord,
   HarnessError,
-  isProgrammingError
+  isProgrammingError,
+  saveRunFile
 } from './result'
-
-/**
- * How long an `expect` waits for its element unless it says otherwise. An
- * iPhone's deep hierarchy snapshot takes seconds.
- */
-export const EXPECT_TIMEOUT_MS = 15000
 
 /** An AI check spends at most this, in US dollars, unless the checkpoint says otherwise. */
 export const DEFAULT_AI_BUDGET_USD = 0.25
@@ -49,20 +49,12 @@ export interface CheckpointDeps {
   launchOffset: number
   specId: string
   scenario: string
+  /** The `e2e` directory, whose `goldens/<directory>/` holds the pins. */
+  e2eDir: string
   /** The pinned images the runner fetched, `<dir>/<goldenKey>.png`. */
   goldensDir?: string
   runDir: string
   records: CheckpointRecord[]
-}
-
-/** Writes bytes under the run directory, as a harness error when it cannot. */
-function save(runDir: string, file: string, bytes: Uint8Array): void {
-  try {
-    mkdirSync(dirname(join(runDir, file)), { recursive: true })
-    writeFileSync(join(runDir, file), bytes)
-  } catch (error: unknown) {
-    throw new HarnessError(`Saving ${file}: ${String(error)}`)
-  }
 }
 
 /** The checkpoint's options, refused when they could never be judged. */
@@ -98,6 +90,39 @@ function rethrowIfNotTheApp(error: unknown): void {
   if (isDeviceFault(error) || isProgrammingError(error)) throw error
 }
 
+/** The key's pinned SHA-256 from the repository, or undefined with no pin. */
+function pinFor(e2eDir: string, key: string): string | undefined {
+  try {
+    return readPin(e2eDir, readGoldenSuite(e2eDir).directory, key)
+  } catch (error: unknown) {
+    throw new HarnessError(`Reading the pin of golden ${key}: ${String(error)}`)
+  }
+}
+
+/**
+ * The pinned image the runner handed for a key. The committed pin decides:
+ * no pin is an unbaselined checkpoint (undefined), a pin without its image
+ * blocks the run, and an image that is not the pinned one is a harness error.
+ */
+function pinnedImage(key: string, deps: CheckpointDeps): string | undefined {
+  const sha = pinFor(deps.e2eDir, key)
+  if (sha == null) return
+  const image =
+    deps.goldensDir == null ? undefined : join(deps.goldensDir, `${key}.png`)
+  if (image == null || !existsSync(image)) {
+    throw new BlockedError(
+      `golden ${key} is pinned but the runner handed no image`
+    )
+  }
+  const handed = createHash('sha256').update(readFileSync(image)).digest('hex')
+  if (handed !== sha) {
+    throw new HarnessError(
+      `golden ${key}: the runner's image is not the pinned one (${handed}, pin ${sha})`
+    )
+  }
+  return image
+}
+
 /**
  * The golden layer: Mason's `assertScreenshot` against the pinned image,
  * with the mask, and the capture kept as the candidate an accept takes.
@@ -111,10 +136,9 @@ async function compareGolden(
 ): Promise<GoldenRecord> {
   const max = golden.maxDifferingPercent ?? DEFAULT_MAX_DIFFERING_PERCENT
   const candidate = join('goldens', `${key}.png`)
-  const reference =
-    deps.goldensDir == null ? undefined : join(deps.goldensDir, `${key}.png`)
-  if (reference == null || !existsSync(reference)) {
-    save(deps.runDir, candidate, screenshot)
+  const reference = pinnedImage(key, deps)
+  if (reference == null) {
+    saveRunFile(deps.runDir, candidate, screenshot)
     return { key, verdict: 'unbaselined', maxDifferingPercent: max, candidate }
   }
 
@@ -133,10 +157,7 @@ async function compareGolden(
     data = result.data as ScreenshotCompareData | undefined
     outputs = result.outputs
   } catch (error: unknown) {
-    if (!isStepFailure(error)) {
-      rethrowIfNotTheApp(error)
-      throw error
-    }
+    if (!isStepFailure(error)) throw error
     data = (error as { data?: ScreenshotCompareData }).data
     outputs = (error as { outputs?: string[] }).outputs
     message = (error as Error).message
@@ -148,7 +169,7 @@ async function compareGolden(
   const output = outputs?.find(path => path.endsWith(`/${candidate}`))
   const captured =
     output == null ? screenshot : await device.media.artifact(output)
-  save(deps.runDir, candidate, captured)
+  saveRunFile(deps.runDir, candidate, captured)
 
   if (data?.code === 'BASELINE_MISSING') {
     return { key, verdict: 'unbaselined', maxDifferingPercent: max, candidate }
@@ -257,7 +278,7 @@ export function makeCheckpoint(
     if (inFront) {
       const before = problems.length
       for (const { absent, ...given } of opts.expect ?? []) {
-        const selector = { timeout: EXPECT_TIMEOUT_MS, ...given }
+        const selector = { timeout: ELEMENT_TIMEOUT_MS, ...given }
         try {
           if (absent === true) await device.assertNotVisible(selector)
           else await device.assertVisible(selector)
@@ -275,7 +296,7 @@ export function makeCheckpoint(
 
     const screenshot = `${id}-${role}.png`
     const png = await device.screenshot()
-    save(deps.runDir, screenshot, png)
+    saveRunFile(deps.runDir, screenshot, png)
 
     const record: CheckpointRecord = {
       id,

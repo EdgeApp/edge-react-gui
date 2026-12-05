@@ -17,13 +17,18 @@ import { signInWithPassword } from '../rigs/login'
 import { dismissModals } from '../rigs/modals'
 import { goBack, openAssets } from '../rigs/navigation'
 import { openSettings, openSideMenu } from '../rigs/sideMenu'
-import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
+import {
+  type FakeDevice,
+  type FakeDeviceOptions,
+  makeFakeDevice
+} from '../test/fakeDevice'
+import { INFO_HOST, makeE2eDir, makeHandoff } from '../test/handoff'
 import hello from '../tests/accounts/login/wallets.e2e'
 import tour from '../tests/platform/devices/tour.e2e'
 import { makeContext } from './context'
 import type { ControlClient } from './control'
 import type { EdgeE2eSpec } from './e2eSpec'
-import { type Handoff, HARNESS_VERSION, runScenario } from './harness'
+import { type Handoff, runScenario } from './harness'
 
 /**
  * The texts and ids each screen the specs visit shows on the bench phones,
@@ -45,7 +50,6 @@ const readScreens = (platform: string): Screens =>
 const androidScreens = readScreens('android')
 const iosScreens = readScreens('ios')
 
-const INFO_HOST = 'info.p01.example.com'
 let dir: string
 let accessLog: string
 let control: ControlClient
@@ -65,11 +69,27 @@ const TAP_MOVES: Record<string, string> = {
  * A fake whose screen follows the captures: each step that moves the app
  * swaps in the next captured screen.
  */
-function realPhone(screens: Screens, appId: string): FakeDevice {
+function realPhone(
+  screens: Screens,
+  appId: string,
+  opts: FakeDeviceOptions = {}
+): FakeDevice {
   const device = makeFakeDevice({
+    ...opts,
     screen: screens.welcome,
     foreground: appId,
-    bounds: { x: 0, y: 0, width: 400, height: 800 }
+    // The Pixel's geometry, which only the row swipe reads: the hierarchy's
+    // root has no bounds, its tallest element is the screen, and My
+    // Bitcoin's row sits where the gate saw it:
+    elements: [{ bounds: { x: 0, y: 0, width: 1080, height: 2400 } }],
+    boundsOf: {
+      'walletListRow.My Bitcoin.BTC': {
+        x: 24,
+        y: 951,
+        width: 1032,
+        height: 281
+      }
+    }
   })
   const show = (name: string): void => {
     const next = screens[name]
@@ -110,27 +130,16 @@ function realPhone(screens: Screens, appId: string): FakeDevice {
 }
 
 function handoff(platform: 'ios' | 'android'): Handoff {
-  const deviceClass = platform === 'ios' ? 'ios-phone' : 'android-phone'
-  return {
-    version: HARNESS_VERSION,
-    devices: { phone: { id: 'device-1', deviceClass, lease: 'lease-1' } },
-    apps: { [`edge-${platform}`]: `test.edge.${platform}` },
-    stack: {
-      name: 'p01',
-      hosts: {
-        login: 'https://login.p01.example.com',
-        sync: 'https://sync.p01.example.com',
-        info: `https://${INFO_HOST}`,
-        control: 'https://control.p01.example.com'
-      },
-      control: { url: 'https://control.p01.example.com', token: 'tok' },
-      commits: {}
+  return makeHandoff(dir, {
+    devices: {
+      phone: {
+        id: 'device-1',
+        deviceClass: platform === 'ios' ? 'ios-phone' : 'android-phone',
+        lease: 'lease-1'
+      }
     },
-    composition: {},
-    fixtures: { hello: join(dir, 'hello') },
-    runDir: join(dir, 'run'),
     surface: platform === 'ios' ? 'ios-app' : 'android-app'
-  }
+  })
 }
 
 async function run(spec: EdgeE2eSpec, scenario: string): Promise<FakeDevice> {
@@ -140,7 +149,8 @@ async function run(spec: EdgeE2eSpec, scenario: string): Promise<FakeDevice> {
     scenario,
     handoff('android'),
     { mason: { attach: async () => device } },
-    { control }
+    // No pins: the goldens stay unbaselined whatever the gate commits:
+    { control, e2eDir: makeE2eDir(dir) }
   )
   expect([result.reason, result.status]).toEqual([
     scenario === 'tour'
@@ -200,12 +210,22 @@ describe("the specs on a Pixel's real screens", () => {
   it('runs the tour, every selector found where the phone shows it', async () => {
     const device = await run(tour, 'tour')
     expect(device.steps()).toContain('back')
+    // My Bitcoin's row centre, 951 + 281 / 2 of 2400, is 45% down:
+    expect(
+      device.log.filter(c => c.command === 'swipe').map(c => c.params)
+    ).toEqual([
+      { start: '60%, 45%', end: '40%, 45%', duration: 400 },
+      { start: '40%, 45%', end: '60%, 45%', duration: 400 }
+    ])
   })
 })
 
 describe("the rigs on an iPhone's real screens", () => {
   it('signs in, dismisses the sheet, opens Assets, Settings and goes back', async () => {
-    const device = realPhone(iosScreens, 'test.edge.ios')
+    // A tap on an iPhone's field label leaves the focus where it was:
+    const device = realPhone(iosScreens, 'test.edge.ios', {
+      labelsDoNotFocus: true
+    })
     const ctx = makeContext({
       devices: { phone: { device, deviceClass: 'ios-phone' } },
       apps: { 'edge-ios': 'test.edge.ios' },
@@ -232,9 +252,9 @@ describe("the rigs on an iPhone's real screens", () => {
     await goBack(ctx)
     expect(device.steps()).toEqual([
       'tapOn Already have an account? Sign in',
-      'tapOn Username',
+      'tapOn usernameFormField.textInput',
       'inputText u',
-      'tapOn Password',
+      'tapOn passwordFormField.textInput',
       'inputText p',
       'pressKey Enter',
       'tapOn Cancel',
@@ -251,5 +271,9 @@ describe("the rigs on an iPhone's real screens", () => {
       'waitForAnimationToEnd'
     ])
     expect(device.screen).toEqual(iosScreens['back-home'])
+    expect(device.inputs).toEqual([
+      { field: 'usernameFormField.textInput', text: 'u' },
+      { field: 'passwordFormField.textInput', text: 'p' }
+    ])
   })
 })

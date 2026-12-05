@@ -1,5 +1,5 @@
 import type { EdgeE2eContext } from '../core/context'
-import { ELEMENT_TIMEOUT_MS } from './tap'
+import { ELEMENT_TIMEOUT_MS } from '../core/device'
 
 /**
  * Dismisses what a first login may put up: the notifications sheet, the

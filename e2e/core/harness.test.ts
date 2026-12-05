@@ -23,6 +23,7 @@ import {
 
 import { launchCleared } from '../rigs/launch'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
+import { makeHandoff } from '../test/handoff'
 import hello from '../tests/accounts/login/wallets.e2e'
 import type { EdgeE2eContext } from './context'
 import { type ControlClient, ControlError } from './control'
@@ -31,7 +32,6 @@ import {
   ControlError as HarnessControlError,
   DeviceError as HarnessDeviceError,
   type Handoff,
-  HARNESS_VERSION,
   isProgrammingError,
   type Live,
   pickSurface,
@@ -48,33 +48,20 @@ let accessLog: string
 let control: ControlClient
 
 function handoff(over: Partial<Handoff> = {}): Handoff {
-  return {
-    version: HARNESS_VERSION,
-    devices: {
-      phone: { id: 'device-1', deviceClass: 'ios-phone', lease: 'lease-1' }
-    },
-    apps: { 'edge-ios': 'test.edge.ios', 'edge-android': 'test.edge.android' },
+  const base = makeHandoff(dir)
+  return makeHandoff(dir, {
     stack: {
-      name: 'p01',
-      hosts: {
-        login: `https://${LOGIN_HOST}`,
-        sync: 'https://sync.p01.example.com',
-        info: 'https://info.p01.example.com',
-        control: 'https://control.p01.example.com'
-      },
-      control: { url: 'https://control.p01.example.com', token: 'tok' },
+      ...base.stack,
       commits: { login: 'aaa', sync: 'bbb', info: 'ccc' }
     },
     composition: { 'edge-react-gui': 'ddd' },
-    fixtures: { hello: join(dir, 'hello') },
     build: {
       masonRunId: 'run-1',
       buildId: 'build-1',
       branch: 'paul/e2eHarness'
     },
-    runDir: join(dir, 'run'),
     ...over
-  }
+  })
 }
 
 let attaches: Array<{ id: string; opts: unknown }>
@@ -118,9 +105,12 @@ beforeEach(() => {
       'Welcome to\nFinancial Freedom',
       'Already have an account? Sign in',
       'Username',
-      'Password'
+      'usernameFormField.textInput',
+      'Password',
+      'passwordFormField.textInput'
     ],
-    foreground: 'test.edge.ios'
+    foreground: 'test.edge.ios',
+    labelsDoNotFocus: true
   })
   const launch = device.launchApp
   device.launchApp = async params => {
@@ -168,9 +158,9 @@ describe('the hello spec', () => {
       'launchApp test.edge.ios',
       'assertVisible Welcome to\nFinancial Freedom',
       'tapOn Already have an account? Sign in',
-      'tapOn Username',
+      'tapOn usernameFormField.textInput',
       'inputText fixture-user',
-      'tapOn Password',
+      'tapOn passwordFormField.textInput',
       'inputText fixture-pass',
       'pressKey Enter',
       'tapOn Cancel',
@@ -187,6 +177,11 @@ describe('the hello spec', () => {
     expect(device.steps().some(step => step.startsWith('clearState'))).toBe(
       false
     )
+    // Each field had focus when its text came:
+    expect(device.inputs).toEqual([
+      { field: 'usernameFormField.textInput', text: 'fixture-user' },
+      { field: 'passwordFormField.textInput', text: 'fixture-pass' }
+    ])
 
     const saved = readResult()
     expect(saved).toMatchObject({
@@ -385,6 +380,27 @@ describe('runScenario checks the handoff first', () => {
     )
     expect(unbuilt.status).toBe('blocked')
     expect(readResult().status).toBe('blocked')
+  })
+
+  it('is a harness error naming the world for an accounts.json it cannot read', async () => {
+    const path = join(dir, 'hello', 'accounts.json')
+    writeFileSync(path, '{')
+    const malformed = await runScenario(hello, 'hello', handoff(), live(), {
+      control
+    })
+    expect(malformed.status).toBe('harness-error')
+    expect(malformed.reason).toMatch(
+      new RegExp(`^World hello: ${path} is not JSON: SyntaxError`)
+    )
+
+    writeFileSync(path, '{"world":"hello"}')
+    const shapeless = await runScenario(hello, 'hello', handoff(), live(), {
+      control
+    })
+    expect(shapeless).toMatchObject({
+      status: 'harness-error',
+      reason: `World hello: ${path} has no accounts list`
+    })
   })
 
   it('is a harness error on a version mismatch, an unknown scenario or a failed attach', async () => {

@@ -19,6 +19,11 @@ export interface FakeDeviceOptions {
   screen?: string[]
   /** Elements with ids and bounds, for the hierarchy and the tap fallback. */
   elements?: HierarchyNode[]
+  /**
+   * Bounds for screen entries, by their text: while such an entry is on
+   * screen, its hierarchy node has these bounds and the text as its id too.
+   */
+  boundsOf?: Record<string, NonNullable<HierarchyNode['bounds']>>
   /** The screen's own bounds, the hierarchy root's. */
   bounds?: HierarchyNode['bounds']
   /** How many times `tapOn` of a text or id fails before it works. */
@@ -36,14 +41,30 @@ export interface FakeDeviceOptions {
   /** Error codes the recording and the stream refuse with. */
   refuseRecording?: string
   refuseStream?: string
+  /** The stream stays pending until `releaseStream` is called. */
+  holdStream?: boolean
+  /**
+   * A tap on a text label leaves the focus where it was, as on an iPhone;
+   * otherwise it focuses the field the label names. A tap on an id ending
+   * in `.textInput` always focuses that field.
+   */
+  labelsDoNotFocus?: boolean
   /** Error codes thrown by name: `command` → `code`. */
   faults?: Record<string, string>
 }
 
 export interface FakeDevice extends EdgeDevice {
   readonly log: Recorded[]
-  /** The commands alone, as `name text|id|key|appId`. */
+  /**
+   * Every recorded call, commands and reads alike, as its name and its first
+   * identifying field (`text`, `id`, `key`, `appId`, `link`, `point`,
+   * `assertion`, `path`, `element.text` or `direction`) when it has one.
+   */
   steps: () => string[]
+  /** Lets a held stream answer. */
+  releaseStream: () => void
+  /** Each `inputText`, with the field that had focus when it came. */
+  readonly inputs: Array<{ field: string | undefined; text: string }>
   screen: string[]
   foreground: string | undefined
 }
@@ -66,6 +87,12 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
   const failures = { ...(opts.tapFailures ?? {}) }
   const verdicts = [...(opts.aiVerdicts ?? [])]
   const compares = [...(opts.compares ?? [])]
+  const inputs: FakeDevice['inputs'] = []
+  let focused: string | undefined
+  let releaseStream = (): void => {}
+  const released = new Promise<void>(resolve => {
+    releaseStream = resolve
+  })
 
   const visible = (selector: ElementSelector): boolean =>
     (selector.text != null && screen.includes(selector.text)) ||
@@ -90,6 +117,10 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
     log,
     screen,
     foreground: opts.foreground,
+    inputs,
+    releaseStream: () => {
+      releaseStream()
+    },
     steps: () =>
       log.map(({ command, params }) => {
         const p = (params ?? {}) as Record<string, unknown>
@@ -124,10 +155,16 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
       ) {
         throw failed(`${name} is not visible`)
       }
+      if (params.id?.endsWith('.textInput') === true) focused = params.id
+      else if (params.text != null && opts.labelsDoNotFocus !== true) {
+        focused = params.text
+      }
       return {}
     },
     async inputText(params) {
-      return step('inputText', params)
+      step('inputText', params)
+      inputs.push({ field: focused, text: String(params.text) })
+      return {}
     },
     async pressKey(params) {
       return step('pressKey', params)
@@ -234,7 +271,13 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
       step('hierarchy')
       return {
         bounds: opts.bounds,
-        children: [...screen.map(text => ({ text })), ...(opts.elements ?? [])]
+        children: [
+          ...screen.map(text => {
+            const bounds = opts.boundsOf?.[text]
+            return bounds == null ? { text } : { text, id: text, bounds }
+          }),
+          ...(opts.elements ?? [])
+        ]
       }
     },
     async foregroundApp() {
@@ -249,6 +292,7 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
       },
       async stream(params) {
         step('stream', params)
+        if (opts.holdStream === true) await released
         if (opts.refuseStream != null) {
           throw new DeviceError(opts.refuseStream, 'no capture')
         }

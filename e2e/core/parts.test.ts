@@ -7,9 +7,11 @@ import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 
+import { signInWithPassword } from '../rigs/login'
 import { tapFirm, tapOneOf } from '../rigs/tap'
-import { makeFakeDevice } from '../test/fakeDevice'
-import { makeContext } from './context'
+import { closeRow, openRowActions } from '../rigs/walletList'
+import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
+import { type EdgeE2eContext, makeContext } from './context'
 import { DeviceError, findInHierarchy, hierarchyTexts } from './device'
 import { appInFront, errorTexts, pointedAt } from './invariants'
 import { lintText, lintTree } from './lint'
@@ -210,6 +212,36 @@ describe('tapFirm', () => {
       'tap on ghost changed nothing'
     )
   })
+
+  it('falls back for an id that carries its own timeout', async () => {
+    const stuck = makeFakeDevice({
+      elements: [
+        { id: 'field', bounds: { x: 10, y: 20, width: 100, height: 41 } }
+      ],
+      tapFailures: { field: 2 }
+    })
+    await tapFirm(stuck, { id: 'field', timeout: 5000 })
+    expect(stuck.steps()).toEqual([
+      'tapOn field',
+      'tapOn field',
+      'hierarchy',
+      'tapOn 60, 41'
+    ])
+  })
+
+  it('never sends a tap again after a device fault', async () => {
+    for (const fails of [0, 1]) {
+      const faulty = makeFakeDevice({ screen: ['Go'] })
+      let taps = 0
+      faulty.tapOn = async () => {
+        if (taps++ < fails) throw new DeviceError('COMMAND_FAILED', 'missed')
+        throw new DeviceError('PEER_UNAVAILABLE', 'hub gone')
+      }
+      await expect(tapFirm(faulty, { text: 'Go' })).rejects.toThrow('hub gone')
+      expect([fails, taps]).toEqual([fails, fails + 1])
+      expect(faulty.steps()).toEqual([])
+    }
+  })
 })
 
 describe('tapOneOf', () => {
@@ -233,14 +265,162 @@ describe('tapOneOf', () => {
     ).rejects.toThrow('signIn is not visible')
   })
 
-  it('stops at a device fault', async () => {
+  it('stops at a device fault, sending the tap once', async () => {
     const faulty = makeFakeDevice()
+    let taps = 0
     faulty.tapOn = async () => {
+      ++taps
       throw new DeviceError('PEER_UNAVAILABLE', 'hub gone')
     }
     await expect(
       tapOneOf(faulty, [{ text: 'a' }, { id: 'b' }])
     ).rejects.toThrow('hub gone')
+    expect(taps).toBe(1)
+  })
+})
+
+describe('signInWithPassword', () => {
+  function phone(screen: string[]): FakeDevice {
+    return makeFakeDevice({
+      screen: ['Already have an account? Sign in', ...screen],
+      labelsDoNotFocus: true
+    })
+  }
+  const parts = (device: FakeDevice): Parameters<typeof makeContext>[0] => ({
+    devices: { phone: { device, deviceClass: 'ios-phone' } },
+    apps: {},
+    accounts: [],
+    stack: {
+      name: 'p01',
+      hosts: { login: 'l', sync: 's', info: 'i', control: 'c' },
+      control: {} as any
+    },
+    declaredSecrets: [],
+    secrets: {},
+    checkpoint: async () => {},
+    recordScreen: async () => {},
+    streamScreen: async () => {},
+    runDir: dir,
+    log: () => {}
+  })
+
+  it("types into each field's input, where a label tap would not focus it", async () => {
+    const device = phone([
+      'Username',
+      'usernameFormField.textInput',
+      'Password',
+      'passwordFormField.textInput'
+    ])
+    await signInWithPassword(makeContext(parts(device)), {
+      username: 'u',
+      password: 'p'
+    })
+    expect(device.inputs).toEqual([
+      { field: 'usernameFormField.textInput', text: 'u' },
+      { field: 'passwordFormField.textInput', text: 'p' }
+    ])
+    expect(device.steps()).toEqual([
+      'tapOn Already have an account? Sign in',
+      'tapOn usernameFormField.textInput',
+      'inputText u',
+      'tapOn passwordFormField.textInput',
+      'inputText p',
+      'pressKey Enter'
+    ])
+  })
+
+  it('taps the labels only when the inputs are not found', async () => {
+    const device = makeFakeDevice({
+      screen: ['Already have an account? Sign in', 'Username', 'Password']
+    })
+    await signInWithPassword(makeContext(parts(device)), {
+      username: 'u',
+      password: 'p'
+    })
+    expect(device.inputs).toEqual([
+      { field: 'Username', text: 'u' },
+      { field: 'Password', text: 'p' }
+    ])
+  })
+})
+
+describe('the wallet row swipe', () => {
+  const ROW = 'walletListRow.My Bitcoin.BTC'
+
+  function rowContext(device: FakeDevice): EdgeE2eContext {
+    return makeContext({
+      devices: { phone: { device, deviceClass: 'android-phone' } },
+      apps: {},
+      accounts: [],
+      stack: {
+        name: 'p01',
+        hosts: { login: 'l', sync: 's', info: 'i', control: 'c' },
+        control: {} as any
+      },
+      declaredSecrets: [],
+      secrets: {},
+      checkpoint: async () => {},
+      recordScreen: async () => {},
+      streamScreen: async () => {},
+      runDir: dir,
+      log: () => {}
+    })
+  }
+
+  it("swipes across the row's centre, from the tallest element on a Pixel", async () => {
+    // A real Pixel: the root has no bounds, the screen is 2400 high, and
+    // the row's centre is at 951 + 281 / 2 = 1091.5, 45.48% down:
+    const pixel = makeFakeDevice({
+      screen: [ROW],
+      elements: [{ bounds: { x: 0, y: 0, width: 1080, height: 2400 } }],
+      boundsOf: { [ROW]: { x: 24, y: 951, width: 1032, height: 281 } }
+    })
+    const ctx = rowContext(pixel)
+    await openRowActions(ctx, 'My Bitcoin', 'BTC')
+    await closeRow(ctx, 'My Bitcoin', 'BTC')
+    expect(pixel.steps()).toEqual([
+      `assertVisible ${ROW}`,
+      'hierarchy',
+      'swipe',
+      `assertVisible ${ROW}`,
+      'hierarchy',
+      'swipe',
+      'waitForAnimationToEnd'
+    ])
+    expect(
+      pixel.log.filter(c => c.command === 'swipe').map(c => c.params)
+    ).toEqual([
+      { start: '60%, 45%', end: '40%, 45%', duration: 400 },
+      { start: '40%, 45%', end: '60%, 45%', duration: 400 }
+    ])
+  })
+
+  it('takes the root bounds first', async () => {
+    const phone = makeFakeDevice({
+      screen: [ROW],
+      bounds: { x: 0, y: 0, width: 500, height: 1000 },
+      elements: [{ bounds: { x: 0, y: 0, width: 500, height: 4000 } }],
+      boundsOf: { [ROW]: { x: 0, y: 700, width: 500, height: 100 } }
+    })
+    await openRowActions(rowContext(phone), 'My Bitcoin', 'BTC')
+    expect(phone.log.find(c => c.command === 'swipe')?.params).toEqual({
+      start: '60%, 75%',
+      end: '40%, 75%',
+      duration: 400
+    })
+  })
+
+  it('is a harness error, with no swipe, when the row has no bounds', async () => {
+    const bare = makeFakeDevice({
+      screen: [ROW],
+      bounds: { x: 0, y: 0, width: 500, height: 1000 }
+    })
+    await expect(
+      openRowActions(rowContext(bare), 'My Bitcoin', 'BTC')
+    ).rejects.toThrow(
+      new HarnessError(`The hierarchy gives no bounds for ${ROW}`)
+    )
+    expect(bare.steps()).toEqual([`assertVisible ${ROW}`, 'hierarchy'])
   })
 })
 
@@ -298,7 +478,11 @@ describe('lint', () => {
       ["import type { Stats } from 'node:fs'", 'node-import'],
       ['const { env: e } = process', 'process-env'],
       ['const p = globalThis.process', 'process-alias'],
-      ["const os = await import('node:os')", 'node-import']
+      ["const os = await import('node:os')", 'node-import'],
+      ["import http from 'node:http'", 'node-import'],
+      ["import { request } from 'https'", 'node-import'],
+      ["import { connect } from 'node:http2'", 'node-import'],
+      ["import dgram from 'dgram'", 'node-import']
     ]
     for (const [line, rule] of cases) {
       expect(lintText('x.ts', line).map(v => v.rule)).toContain(rule)

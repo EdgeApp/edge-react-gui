@@ -12,7 +12,14 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest
+} from '@jest/globals'
 
 import {
   type FakeDevice,
@@ -21,47 +28,35 @@ import {
   MP4,
   PNG
 } from '../test/fakeDevice'
+import {
+  INFO_HOST,
+  makeE2eDir,
+  makeHandoff,
+  writeGolden,
+  writePin
+} from '../test/handoff'
 import tour from '../tests/platform/devices/tour.e2e'
 import type { CheckpointOptions, EdgeE2eContext } from './context'
 import type { ControlClient } from './control'
 import { DeviceError } from './device'
 import type { EdgeE2eSpec } from './e2eSpec'
 import { goldenKey } from './goldens'
-import { type Handoff, HARNESS_VERSION, runScenario } from './harness'
+import { type Handoff, runScenario } from './harness'
 import { exitCodeFor, type RunResult } from './result'
 
-const INFO_HOST = 'info.p01.example.com'
 const APP = 'test.edge.ios'
 
 let dir: string
+let e2eDir: string
 let device: FakeDevice
 let accessLog: string
 let control: ControlClient
 
 function handoff(over: Partial<Handoff> = {}): Handoff {
-  return {
-    version: HARNESS_VERSION,
-    devices: {
-      phone: { id: 'device-1', deviceClass: 'ios-phone', lease: 'lease-1' }
-    },
-    apps: { 'edge-ios': APP },
-    stack: {
-      name: 'p01',
-      hosts: {
-        login: 'https://login.p01.example.com',
-        sync: 'https://sync.p01.example.com',
-        info: `https://${INFO_HOST}`,
-        control: 'https://control.p01.example.com'
-      },
-      control: { url: 'https://control.p01.example.com', token: 'tok' },
-      commits: {}
-    },
-    composition: {},
-    fixtures: { hello: join(dir, 'hello') },
+  return makeHandoff(dir, {
     goldens: { dir: join(dir, 'pinned'), stage: 'paul_e2eHarness' },
-    runDir: join(dir, 'run'),
     ...over
-  }
+  })
 }
 
 /** A one-phone spec whose one scenario is `go`. */
@@ -103,22 +98,22 @@ async function checkpoint(
     'go',
     handoff(),
     { mason: { attach: async () => device } },
-    { control }
+    { control, e2eDir }
   )
 }
 
-/** Writes the pinned image the runner would have fetched for a key. */
+/** Commits a key's pin and hands its image, as the runner would have fetched it. */
 function pin(key: string): string {
-  const path = join(dir, 'pinned', `${key}.png`)
-  mkdirSync(join(path, '..'), { recursive: true })
-  writeFileSync(path, PNG)
-  return path
+  writePin(e2eDir, key, PNG)
+  return writeGolden(join(dir, 'pinned'), key, PNG)
 }
 
 const KEY = goldenKey('platform/devices/probe', 'go', 'here', 'ios-phone')
 
 beforeEach(() => {
+  jest.useRealTimers()
   dir = mkdtempSync(join(tmpdir(), 'layers-test-'))
+  e2eDir = makeE2eDir(dir)
   mkdirSync(join(dir, 'hello'))
   writeFileSync(
     join(dir, 'hello', 'accounts.json'),
@@ -225,7 +220,7 @@ describe('the golden layer', () => {
       'go',
       handoff(),
       { mason: { attach: async () => device } },
-      { control }
+      { control, e2eDir }
     )
     expect(result.status).toBe('failed')
     expect(exitCodeFor(result.status)).toBe(1)
@@ -238,6 +233,13 @@ describe('the golden layer', () => {
     })
     expect(result.checkpoints[0].layers.golden?.differingPercent).toBeCloseTo(
       0.5
+    )
+    // The candidate an accept needs most, fetched from the failed step:
+    expect(device.steps()).toContain(
+      `artifact outputs/3f2a91c0/goldens/${KEY}.png`
+    )
+    expect(readFileSync(join(dir, 'run', 'goldens', `${KEY}.png`))).toEqual(
+      Buffer.from(MP4)
     )
   })
 
@@ -260,7 +262,7 @@ describe('the golden layer', () => {
       'go',
       handoff({ goldens: undefined }),
       { mason: { attach: async () => device } },
-      { control }
+      { control, e2eDir }
     )
     expect(noDir.status).toBe('unbaselined')
 
@@ -290,6 +292,49 @@ describe('the golden layer', () => {
     expect(masked.checkpoints[0].problems).toEqual([
       `golden ${KEY}: mask element balance not found`
     ])
+    // A step that kept no capture leaves the checkpoint's own screenshot:
+    expect(device.steps().some(step => step.startsWith('artifact'))).toBe(false)
+    expect(readFileSync(join(dir, 'run', 'goldens', `${KEY}.png`))).toEqual(
+      Buffer.from(PNG)
+    )
+  })
+
+  it('is decided by the committed pin, never by the images handed', async () => {
+    // A pin with no image, or no goldens at all, blocks the run:
+    writePin(e2eDir, KEY, PNG)
+    const unhanded = await checkpoint({ golden: {} })
+    expect(unhanded).toMatchObject({
+      status: 'blocked',
+      reason: `golden ${KEY} is pinned but the runner handed no image`
+    })
+    expect(exitCodeFor(unhanded.status)).toBe(2)
+    const noGoldens = await runScenario(
+      spec(async ctx => {
+        accessLog += `{"request":{"host":"${INFO_HOST}"}}\n`
+        await ctx.checkpoint('here', { golden: {} })
+      }),
+      'go',
+      handoff({ goldens: undefined }),
+      { mason: { attach: async () => device } },
+      { control, e2eDir }
+    )
+    expect(noGoldens.status).toBe('blocked')
+
+    // An image that is not the pinned one is the runner's fault:
+    writeGolden(join(dir, 'pinned'), KEY, MP4)
+    fake()
+    const swapped = await checkpoint({ golden: {} })
+    expect(swapped.status).toBe('harness-error')
+    expect(swapped.reason).toContain(
+      `golden ${KEY}: the runner's image is not the pinned one`
+    )
+    expect(device.steps()).not.toContain('assertScreenshot')
+
+    // A pin that is no hash, or no goldens.json, is the harness's:
+    writeFileSync(join(e2eDir, 'goldens', 'edge', `${KEY}.sha256`), 'x')
+    const badPin = await checkpoint({ golden: {} })
+    expect(badPin.status).toBe('harness-error')
+    expect(badPin.reason).toContain(`Reading the pin of golden ${KEY}`)
   })
 
   it('is a harness error when Mason itself fails the compare', async () => {
@@ -389,7 +434,7 @@ describe('media', () => {
       'go',
       handoff(),
       { mason: { attach: async () => device } },
-      { control }
+      { control, e2eDir }
     )
   }
 
@@ -431,25 +476,135 @@ describe('media', () => {
     expect(existsSync(join(dir, 'run', 'clip.mp4'))).toBe(true)
   })
 
-  it('starts the stream before fn, waits for both and writes the bytes', async () => {
+  it("keeps fn's failure when the stop or the fetch fails too", async () => {
+    const reasons: Array<string | undefined> = []
+    const faultsInTurn: Array<Record<string, string>> = [
+      { stopRecording: 'PEER_UNAVAILABLE' },
+      { artifact: 'CAPTURE_UNAVAILABLE' }
+    ]
+    for (const faults of faultsInTurn) {
+      fake({ faults })
+      const result = await media(async ctx => {
+        await ctx.recordScreen('phone', 'clip', async () => {
+          throw new DeviceError('COMMAND_FAILED', 'row is not visible')
+        })
+      })
+      expect(result).toMatchObject({
+        status: 'failed',
+        reason: 'row is not visible'
+      })
+      expect(result.media[0].verdict).toBe('not-available')
+      reasons.push(result.media[0].reason)
+    }
+    expect(reasons).toEqual([
+      'stopRecording: PEER_UNAVAILABLE',
+      'artifact: CAPTURE_UNAVAILABLE'
+    ])
+  })
+
+  it('after a good fn, records a refused stop and fails on a faulted one', async () => {
+    for (const code of [
+      'CAPTURE_UNAVAILABLE',
+      'UNSUPPORTED',
+      'COMMAND_FAILED'
+    ]) {
+      fake({ faults: { stopRecording: code } })
+      const result = await media(async ctx => {
+        await ctx.recordScreen('phone', 'clip', async () => {})
+      })
+      expect([code, result.status]).toEqual([code, 'passed'])
+      expect(result.media[0]).toMatchObject({
+        verdict: 'not-available',
+        reason: `stopRecording: ${code}`
+      })
+    }
+
+    fake({ faults: { stopRecording: 'PEER_UNAVAILABLE' } })
+    const fault = await media(async ctx => {
+      await ctx.recordScreen('phone', 'clip', async () => {})
+    })
+    expect(fault).toMatchObject({
+      status: 'harness-error',
+      reason: 'stopRecording: PEER_UNAVAILABLE'
+    })
+  })
+
+  it('fetches the recording by its name when the stop gives no path', async () => {
+    device.stopRecording = async () => ({ data: { bytes: 4 } })
     const result = await media(async ctx => {
+      await ctx.recordScreen('phone', 'clip', async () => {})
+    })
+    expect(result.status).toBe('passed')
+    expect(device.steps()).toEqual([
+      'startRecording clip',
+      'artifact recordings/clip.mp4'
+    ])
+  })
+
+  /** Lets every pending callback and promise run. */
+  async function settle(): Promise<void> {
+    for (let i = 0; i < 50; ++i) {
+      await new Promise(resolve => setImmediate(resolve))
+    }
+  }
+
+  it('runs fn while the stream reads, and waits for both', async () => {
+    fake({ holdStream: true })
+    let done = false
+    const running = media(async ctx => {
       await ctx.streamScreen('phone', 'live', { seconds: 5 }, async () => {
         await ctx.device('phone').tapOn({ text: 'Home' })
       })
+    }).finally(() => {
+      done = true
     })
-    expect(result.status).toBe('passed')
+    await settle()
+    // fn's tap ran while the stream was still pending, and nothing ended:
     expect(device.steps()).toEqual(['stream', 'tapOn Home'])
     expect(device.log[0].params).toEqual({ seconds: 5 })
+    expect(done).toBe(false)
+    device.releaseStream()
+    const result = await running
+    expect(result.status).toBe('passed')
     expect(readFileSync(join(dir, 'run', 'live.mp4'))).toEqual(Buffer.from(MP4))
 
-    fake()
-    const thrown = await media(async ctx => {
+    fake({ holdStream: true })
+    done = false
+    const thrown = media(async ctx => {
       await ctx.streamScreen('phone', 'live', { seconds: 5 }, async () => {
         await ctx.device('phone').tapOn({ text: 'Gone' })
       })
+    }).finally(() => {
+      done = true
     })
-    expect(thrown.status).toBe('failed')
+    await settle()
+    // fn failed at once, and the stream is still awaited:
+    expect(done).toBe(false)
+    device.releaseStream()
+    expect((await thrown).status).toBe('failed')
     expect(existsSync(join(dir, 'run', 'live.mp4'))).toBe(true)
+  })
+
+  it("keeps the stream's reason when both it and fn fail", async () => {
+    fake({ faults: { stream: 'PEER_UNAVAILABLE' } })
+    const result = await media(async ctx => {
+      await ctx.streamScreen('phone', 'live', { seconds: 1 }, async () => {
+        await ctx.device('phone').tapOn({ text: 'Gone' })
+      })
+    })
+    expect(result).toMatchObject({
+      status: 'failed',
+      reason: 'Gone is not visible'
+    })
+    expect(result.media).toEqual([
+      {
+        name: 'live',
+        role: 'phone',
+        kind: 'stream',
+        verdict: 'not-available',
+        reason: 'stream: PEER_UNAVAILABLE'
+      }
+    ])
   })
 
   it('records a refused capture as not available and fails nothing', async () => {
@@ -513,136 +668,198 @@ describe('media', () => {
 })
 
 describe('the tour', () => {
+  const TOUR_GOLDENS = ['wallets-listed', 'settings-scrolled']
+
   for (const platform of ['ios', 'android'] as const) {
-    it(`uses every device tool, in order, on a recording ${platform} fake`, async () => {
-      const appId = platform === 'ios' ? APP : 'test.edge.android'
-      device = makeFakeDevice({
-        screen: [
-          'Welcome to\nFinancial Freedom',
-          'Already have an account? Sign in',
-          'Username',
-          'Password'
-        ],
-        bounds: { x: 0, y: 0, width: 500, height: 1000 },
-        foreground: appId,
-        aiVerdicts: ['pass', 'pass']
-      })
-      const launch = device.launchApp
-      device.launchApp = async params => {
-        accessLog += `{"request":{"host":"${INFO_HOST}"}}\n`
-        return await launch(params)
-      }
-      const press = device.pressKey
-      device.pressKey = async params => {
-        const out = await press(params)
-        device.screen.splice(
-          0,
-          device.screen.length,
-          'Assets',
-          'My Bitcoin',
-          'My Ethereum',
-          'walletListRow.My Bitcoin.BTC',
-          'walletListRow.My Bitcoin.BTC.send',
-          'walletListRow.My Bitcoin.BTC.send.menu',
-          'walletListRow.My Ethereum.ETH',
-          'sideMenuButton',
-          'Settings',
-          'Clear Logs',
-          'chevronBack'
+    for (const pinned of [false, true]) {
+      it(`uses every device tool, in order, on a recording ${platform} fake${
+        pinned ? ', against pinned goldens' : ''
+      }`, async () => {
+        const appId = platform === 'ios' ? APP : 'test.edge.android'
+        const deviceClass = platform === 'ios' ? 'ios-phone' : 'android-phone'
+        const keys = TOUR_GOLDENS.map(id =>
+          goldenKey('platform/devices/tour', 'tour', id, deviceClass)
         )
-        return out
-      }
-      const result = await runScenario(
-        tour,
-        'tour',
-        platform === 'ios'
-          ? handoff()
-          : handoff({
-              devices: {
-                phone: {
-                  id: 'device-2',
-                  deviceClass: 'android-phone',
-                  lease: 'lease-2'
+        const images = pinned ? keys.map(pin) : []
+        device = makeFakeDevice({
+          screen: [
+            'Welcome to\nFinancial Freedom',
+            'Already have an account? Sign in',
+            'Username',
+            'usernameFormField.textInput',
+            'Password',
+            'passwordFormField.textInput'
+          ],
+          bounds: { x: 0, y: 0, width: 500, height: 1000 },
+          // My Bitcoin's row three quarters down the screen:
+          boundsOf: {
+            'walletListRow.My Bitcoin.BTC': {
+              x: 0,
+              y: 700,
+              width: 500,
+              height: 100
+            }
+          },
+          foreground: appId,
+          aiVerdicts: ['pass', 'pass']
+        })
+        const launch = device.launchApp
+        device.launchApp = async params => {
+          accessLog += `{"request":{"host":"${INFO_HOST}"}}\n`
+          return await launch(params)
+        }
+        const press = device.pressKey
+        device.pressKey = async params => {
+          const out = await press(params)
+          device.screen.splice(
+            0,
+            device.screen.length,
+            'Assets',
+            'My Bitcoin',
+            'My Ethereum',
+            'walletListRow.My Bitcoin.BTC',
+            'walletListRow.My Bitcoin.BTC.send',
+            'walletListRow.My Bitcoin.BTC.send.menu',
+            'walletListRow.My Ethereum.ETH',
+            'sideMenuButton',
+            'Settings',
+            'Clear Logs',
+            'chevronBack'
+          )
+          return out
+        }
+        const result = await runScenario(
+          tour,
+          'tour',
+          platform === 'ios'
+            ? handoff()
+            : handoff({
+                devices: {
+                  phone: {
+                    id: 'device-2',
+                    deviceClass: 'android-phone',
+                    lease: 'lease-2'
+                  }
+                },
+                apps: { 'edge-android': appId }
+              }),
+          { mason: { attach: async () => device } },
+          { control, e2eDir }
+        )
+        // Without pins the goldens wait for the gate's accept run:
+        expect(result).toMatchObject(
+          pinned
+            ? { status: 'passed' }
+            : {
+                status: 'unbaselined',
+                reason: 'unbaselined: wallets-listed, settings-scrolled'
+              }
+        )
+        const used = new Set(device.log.map(c => c.command))
+        for (const tool of [
+          'killApp',
+          'launchApp',
+          'tapOn',
+          'inputText',
+          'pressKey',
+          'swipe',
+          'scroll',
+          'scrollUntilVisible',
+          'assertVisible',
+          'assertNotVisible',
+          ...(pinned ? ['assertScreenshot'] : []),
+          'assertWithAI',
+          'startRecording',
+          'stopRecording',
+          'waitForAnimationToEnd',
+          // An iPhone's driver has no back; the header's chevron goes back there:
+          ...(platform === 'android' ? ['back'] : []),
+          'screenshot',
+          'hierarchy',
+          'foregroundApp',
+          'artifact',
+          'stream'
+        ]) {
+          expect([tool, used.has(tool)]).toEqual([tool, true])
+        }
+        expect(used.has('back')).toBe(platform === 'android')
+        expect(used.has('assertScreenshot')).toBe(pinned)
+        const order = [
+          `killApp ${appId}`,
+          `launchApp ${appId}`,
+          'tapOn Already have an account? Sign in',
+          'tapOn usernameFormField.textInput',
+          'tapOn passwordFormField.textInput',
+          'pressKey Enter',
+          'tapOn Assets',
+          'assertNotVisible Already have an account? Sign in',
+          ...(pinned ? [`assertScreenshot ${images[0]}`] : []),
+          'assertWithAI A wallet list shows two wallets, My Bitcoin and My Ethereum, and no error message',
+          'startRecording tour-swipe',
+          'stopRecording tour-swipe',
+          'stream',
+          'tapOn sideMenuButton',
+          'tapOn Settings',
+          'scrollUntilVisible Clear Logs',
+          ...(pinned ? [`assertScreenshot ${images[1]}`] : []),
+          'scroll UP',
+          platform === 'android' ? 'back' : 'tapOn chevronBack',
+          'assertWithAI The wallet list is on screen again'
+        ]
+        const steps = device.steps()
+        let at = -1
+        for (const step of order) {
+          const next = steps.indexOf(step, at + 1)
+          expect([step, next > at]).toEqual([step, true])
+          at = next
+        }
+        // Across the row's centre, 750 of 1000:
+        const swipes = device.log.filter(c => c.command === 'swipe')
+        expect(swipes.map(c => c.params)).toEqual([
+          { start: '60%, 75%', end: '40%, 75%', duration: 400 },
+          { start: '40%, 75%', end: '60%, 75%', duration: 400 }
+        ])
+        // The tour's masks and tolerance reach Mason, in order:
+        const compares = device.log.filter(
+          c => c.command === 'assertScreenshot'
+        )
+        expect(compares.map(c => c.params)).toEqual(
+          pinned
+            ? [
+                {
+                  path: images[0],
+                  mask: [
+                    { id: 'walletListRow.My Bitcoin.BTC' },
+                    { id: 'walletListRow.My Ethereum.ETH' }
+                  ],
+                  requireBaseline: true,
+                  captureOut: `goldens/${keys[0]}.png`,
+                  thresholdPercentage: 99.5
+                },
+                {
+                  path: images[1],
+                  requireBaseline: true,
+                  captureOut: `goldens/${keys[1]}.png`,
+                  thresholdPercentage: 99.5
                 }
-              },
-              apps: { 'edge-android': appId }
-            }),
-        { mason: { attach: async () => device } },
-        { control }
-      )
-      // No pins yet: the goldens wait for the gate's accept run.
-      expect(result).toMatchObject({
-        status: 'unbaselined',
-        reason: 'unbaselined: wallets-listed, settings-scrolled'
+              ]
+            : []
+        )
+        const golden = pinned ? 'passed' : 'unbaselined'
+        expect(result.checkpoints.map(c => [c.id, c.status])).toEqual([
+          ['wallets-listed', golden],
+          ['wallet-row-actions', 'passed'],
+          ['settings-scrolled', golden],
+          ['back-home', 'passed']
+        ])
+        expect(result.media.map(m => [m.name, m.verdict])).toEqual([
+          ['tour-swipe', 'saved'],
+          ['tour-stream', 'saved']
+        ])
+        for (const file of ['tour-swipe.mp4', 'tour-stream.mp4']) {
+          expect(existsSync(join(dir, 'run', file))).toBe(true)
+        }
       })
-      const used = new Set(device.log.map(c => c.command))
-      for (const tool of [
-        'tapOn',
-        'inputText',
-        'pressKey',
-        'swipe',
-        'scroll',
-        'scrollUntilVisible',
-        'assertVisible',
-        'assertNotVisible',
-        'assertWithAI',
-        'startRecording',
-        'stopRecording',
-        'waitForAnimationToEnd',
-        // An iPhone's driver has no back; the header's chevron goes back there:
-        ...(platform === 'android' ? ['back'] : []),
-        'screenshot',
-        'hierarchy',
-        'foregroundApp',
-        'artifact',
-        'stream'
-      ]) {
-        expect([tool, used.has(tool)]).toEqual([tool, true])
-      }
-      expect(used.has('back')).toBe(platform === 'android')
-      const order = [
-        'tapOn Already have an account? Sign in',
-        'tapOn Username',
-        'tapOn Password',
-        'pressKey Enter',
-        'tapOn Assets',
-        'assertNotVisible Already have an account? Sign in',
-        'assertWithAI A wallet list shows two wallets, My Bitcoin and My Ethereum, and no error message',
-        'startRecording tour-swipe',
-        'stopRecording tour-swipe',
-        'stream',
-        'tapOn sideMenuButton',
-        'tapOn Settings',
-        'scrollUntilVisible Clear Logs',
-        'scroll UP',
-        platform === 'android' ? 'back' : 'tapOn chevronBack',
-        'assertWithAI The wallet list is on screen again'
-      ]
-      const steps = device.steps()
-      let at = -1
-      for (const step of order) {
-        const next = steps.indexOf(step, at + 1)
-        expect([step, next > at]).toEqual([step, true])
-        at = next
-      }
-      const swipes = device.log.filter(c => c.command === 'swipe')
-      expect(swipes.map(c => c.params)).toEqual([
-        { start: '60%, 50%', end: '40%, 50%', duration: 400 },
-        { start: '40%, 50%', end: '60%, 50%', duration: 400 }
-      ])
-      expect(result.checkpoints.map(c => [c.id, c.status])).toEqual([
-        ['wallets-listed', 'unbaselined'],
-        ['wallet-row-actions', 'passed'],
-        ['settings-scrolled', 'unbaselined'],
-        ['back-home', 'passed']
-      ])
-      expect(result.media.map(m => [m.name, m.verdict])).toEqual([
-        ['tour-swipe', 'saved'],
-        ['tour-stream', 'saved']
-      ])
-      for (const file of ['tour-swipe.mp4', 'tour-stream.mp4']) {
-        expect(existsSync(join(dir, 'run', file))).toBe(true)
-      }
-    })
+    }
   }
 })

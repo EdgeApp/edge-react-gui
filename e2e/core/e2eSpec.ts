@@ -1,3 +1,5 @@
+// Named e2eSpec.ts, not spec.ts: Jest's default testMatch would run a
+// `spec.ts` as a test file.
 import type { EdgeE2eContext } from './context'
 
 export const SURFACES = ['ios-app', 'android-app'] as const
@@ -14,6 +16,9 @@ export const APP_KINDS = ['edge-ios', 'edge-android'] as const
 export type AppKind = (typeof APP_KINDS)[number]
 
 export const KINDS = ['e2e', 'integration'] as const
+export type Kind = (typeof KINDS)[number]
+
+export type Platform = 'ios' | 'android'
 
 /** The app each surface runs. */
 export const SURFACE_APP: Record<Surface, AppKind> = {
@@ -25,6 +30,19 @@ export const SURFACE_APP: Record<Surface, AppKind> = {
 export const SURFACE_CLASS: Record<Surface, DeviceClass> = {
   'ios-app': 'ios-phone',
   'android-app': 'android-phone'
+}
+
+/** The platform each surface's devices run, as Mason attaches them. */
+export const SURFACE_PLATFORM: Record<Surface, Platform> = {
+  'ios-app': 'ios',
+  'android-app': 'android'
+}
+
+/** The surface a device class runs: one each today. */
+export function classSurface(deviceClass: DeviceClass): Surface {
+  const found = SURFACES.find(surface => SURFACE_CLASS[surface] === deviceClass)
+  if (found == null) throw new Error(`No surface runs ${deviceClass}`)
+  return found
 }
 
 /**
@@ -42,7 +60,7 @@ export interface EdgeE2eSpec {
   /** `<category>/<feature>/<behaviour>`: the file's path under `e2e/tests/`. */
   id: string
   title: string
-  kind: 'e2e' | 'integration'
+  kind: Kind
   /** Globs of the code the test proves; `select` reads them. */
   covers: string[]
   surfaces: Partial<Record<Surface, { devices: DeviceRole[] }>>

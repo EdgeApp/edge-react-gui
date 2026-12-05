@@ -1,13 +1,15 @@
 import type { EdgeE2eContext, WorldAccount } from '../core/context'
-import { ELEMENT_TIMEOUT_MS, tapOneOf } from './tap'
+import { tapOneOf } from './tap'
 
 /** The landing screen's sign-in link, as the phone shows it. */
 export const SIGN_IN_TEXT = 'Already have an account? Sign in'
 
 /**
  * From the welcome screen, signs in with an account's username and password.
- * edge-login-ui-rn's testIDs do not always reach the native view, so each
- * element is found by its visible text first and its id second.
+ * Each field is tapped by its input's id, its label only as a fallback: on
+ * an iPhone a tap on the label does not move focus, so the password would
+ * land in the username. The sign-in link is found by its text first, since
+ * edge-login-ui-rn's testID for it does not reach the native view.
  */
 export async function signInWithPassword(
   ctx: EdgeE2eContext,
@@ -17,16 +19,16 @@ export async function signInWithPassword(
   const device = ctx.device(role)
   await tapOneOf(device, [
     { text: SIGN_IN_TEXT },
-    { id: 'alreadyHaveAccountButton', timeout: ELEMENT_TIMEOUT_MS }
+    { id: 'alreadyHaveAccountButton' }
   ])
   await tapOneOf(device, [
-    { text: 'Username' },
-    { id: 'usernameFormField', timeout: ELEMENT_TIMEOUT_MS }
+    { id: 'usernameFormField.textInput' },
+    { text: 'Username' }
   ])
   await device.inputText({ text: account.username })
   await tapOneOf(device, [
-    { text: 'Password' },
-    { id: 'passwordFormField', timeout: ELEMENT_TIMEOUT_MS }
+    { id: 'passwordFormField.textInput' },
+    { text: 'Password' }
   ])
   await device.inputText({ text: account.password })
   await device.pressKey({ key: 'Enter' })

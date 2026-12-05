@@ -200,9 +200,11 @@ describe('list and validate', () => {
       ],
       apps: ['edge-android']
     })
+    const byId = lines.join('\n')
     lines = []
     const file = join(dir, 'e2e', 'tests', 'cat', 'feature', 'thing.e2e.ts')
     expect(await main(['needs', file, '--json'], deps)).toBe(0)
+    expect(lines.join('\n')).toBe(byId)
     expect(await main(['needs', 'cat/none', '--json'], deps)).toBe(2)
     expect(await main(['needs', 'cat/feature/thing'], deps)).toBe(2)
 
@@ -219,7 +221,12 @@ describe('list and validate', () => {
     expect(
       await main(['select', '--changed', 'README.md', 'src/thing/b.ts'], deps)
     ).toBe(0)
-    expect(lines).toEqual(['cat/feature/thing#one', 'cat/feature/thing#two'])
+    expect(lines).toEqual([
+      'warning: README.md names no file',
+      'warning: src/thing/b.ts names no file',
+      'cat/feature/thing#one',
+      'cat/feature/thing#two'
+    ])
     lines = []
     expect(await main(['select', '--base', 'origin/develop'], deps)).toBe(0)
     expect(lines).toHaveLength(2)
@@ -232,6 +239,53 @@ describe('list and validate', () => {
     lines = []
     expect(await main(['manifest'], deps)).toBe(1)
     expect(await main(['select', '--changed', 'x'], deps)).toBe(1)
+  })
+
+  it('reads a needs file from where the caller typed it', async () => {
+    deps.cwd = join(dir, 'e2e', 'tests')
+    expect(
+      await main(['needs', 'cat/feature/thing.e2e.ts', '--json'], deps)
+    ).toBe(0)
+    expect(JSON.parse(lines.join('\n')).surfaces[0].surface).toBe('ios-app')
+  })
+
+  it('says why needs finds no valid spec', async () => {
+    const valid = deps.loaders.spec
+    deps.loaders = {
+      ...deps.loaders,
+      spec: path => ({ ...(valid(path) as object), minutes: 0 })
+    }
+    const file = join(dir, 'e2e', 'tests', 'cat', 'feature', 'thing.e2e.ts')
+    for (const target of ['cat/feature/thing', file]) {
+      lines = []
+      expect(await main(['needs', target, '--json'], deps)).toBe(2)
+      expect(lines).toEqual([
+        'problem: tests/cat/feature/thing.e2e.ts: minutes must be positive',
+        `No valid spec ${target}`
+      ])
+    }
+  })
+
+  it('selects a root-relative --changed path typed from a subfolder', async () => {
+    mkdirSync(join(dir, 'src', 'thing'), { recursive: true })
+    writeFileSync(join(dir, 'src', 'thing', 'b.ts'), '')
+    deps.cwd = join(dir, 'e2e')
+    expect(await main(['select', '--changed', 'src/thing/b.ts'], deps)).toBe(0)
+    expect(lines).toEqual(['cat/feature/thing#one', 'cat/feature/thing#two'])
+
+    // Relative to the subfolder wins when it names a file there:
+    lines = []
+    deps.cwd = join(dir, 'src')
+    expect(await main(['select', '--changed', 'thing/b.ts'], deps)).toBe(0)
+    expect(lines).toEqual(['cat/feature/thing#one', 'cat/feature/thing#two'])
+
+    lines = []
+    expect(await main(['select', '--changed', 'thing/gone.ts'], deps)).toBe(0)
+    expect(lines).toEqual([
+      'warning: thing/gone.ts names no file',
+      'cat/feature/thing#one',
+      'cat/feature/thing#two'
+    ])
   })
 
   it('validates, and fails on a problem or a lint hit with --strict', async () => {

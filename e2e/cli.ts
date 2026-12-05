@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 
 import { makeControlClient, readStackHandle } from './core/control'
 import { openNodeContext } from './core/edgeNode'
@@ -12,6 +12,7 @@ import {
   defaultLoaders,
   type LoadedSpec,
   type Loaders,
+  type ValidateReport,
   validateTree
 } from './core/validate'
 import {
@@ -44,7 +45,7 @@ export interface CliDeps {
   fetch: typeof fetch
   /** Loads a world's `world.ts`. */
   loadSpec: (path: string) => WorldSpec
-  /** The `e2e` directory whose specs `list` and `validate` read. */
+  /** The `e2e` directory whose specs the spec commands read. */
   e2eDir: string
   loaders: Loaders
   /** The files changed since a ref, relative to the repository root. */
@@ -192,14 +193,30 @@ function listCommand(flags: Record<string, string>, deps: CliDeps): number {
   return problems.length === 0 ? 0 : 1
 }
 
-/** The spec a test file or a spec id names, among the valid ones. */
-function findSpec(target: string, specs: LoadedSpec[]): LoadedSpec {
-  const file = resolve(target)
+/**
+ * The spec a test file (relative to where the caller typed it) or a spec id
+ * names, among the valid ones. When none matches, the problems that name
+ * its file say why.
+ */
+function findSpec(
+  target: string,
+  { specs, problems }: ValidateReport,
+  deps: CliDeps
+): LoadedSpec {
+  const file = resolve(deps.cwd, target)
   const found = specs.find(
     ({ spec, file: path }) => path === file || spec.id === target
   )
-  if (found == null) throw new UsageError(`No valid spec ${target}`)
-  return found
+  if (found != null) return found
+  const names = [file, join(deps.e2eDir, 'tests', `${target}.e2e.ts`)].map(
+    path => `${relative(deps.e2eDir, path)}:`
+  )
+  for (const problem of problems) {
+    if (names.some(name => problem.startsWith(name))) {
+      deps.log(`problem: ${problem}`)
+    }
+  }
+  throw new UsageError(`No valid spec ${target}`)
 }
 
 /** Prints a spec's needs as the runner reads them. */
@@ -213,8 +230,8 @@ function needsCommand(
       `needs takes a test file or spec id, and --json\n${USAGE}`
     )
   }
-  const { specs } = validateTree(deps.e2eDir, false, deps.loaders)
-  const { spec } = findSpec(target, specs)
+  const report = validateTree(deps.e2eDir, false, deps.loaders)
+  const { spec } = findSpec(target, report, deps)
   deps.log(JSON.stringify(normalizedNeeds(spec), null, 2))
   return 0
 }
@@ -228,28 +245,49 @@ function manifestCommand(deps: CliDeps): number {
   return 0
 }
 
+/**
+ * A `--changed` file as an absolute path: relative to where the caller typed
+ * it, or to the repository root when only that names a file. A path that
+ * names no file in either form is kept as typed, with a warning.
+ */
+function typedPath(path: string, root: string, deps: CliDeps): string {
+  const typed = resolve(deps.cwd, path)
+  if (existsSync(typed)) return typed
+  const fromRoot = resolve(root, path)
+  if (existsSync(fromRoot)) return fromRoot
+  deps.log(`warning: ${path} names no file`)
+  return typed
+}
+
 /** Prints the scenarios the changed files touch, one per line. */
 function selectCommand(
   rest: string[],
   flags: Record<string, string>,
   deps: CliDeps
 ): number {
+  const root = dirname(deps.e2eDir)
   let changed: string[]
-  if (flags.changed != null) changed = [flags.changed, ...rest]
-  else if (flags.base != null) changed = deps.changedSince(flags.base)
-  else throw new UsageError(`select needs --changed or --base\n${USAGE}`)
+  if (flags.changed != null) {
+    changed = [flags.changed, ...rest].map(path => typedPath(path, root, deps))
+  } else if (flags.base != null) {
+    // Named from the root, and a deleted file exists in neither form:
+    changed = deps.changedSince(flags.base)
+  } else {
+    throw new UsageError(`select needs --changed or --base\n${USAGE}`)
+  }
   const { specs, problems } = validateTree(deps.e2eDir, false, deps.loaders)
   for (const problem of problems) deps.log(`problem: ${problem}`)
-  const root = dirname(deps.e2eDir)
-  // `--base` names files from the root; `--changed` takes them as typed:
-  const cwd = flags.changed != null ? deps.cwd : root
-  for (const id of selectScenarios(specs, changed, root, cwd)) {
+  for (const id of selectScenarios(specs, changed, root)) {
     deps.log(id)
   }
   return problems.length === 0 ? 0 : 1
 }
 
-/** Checks every spec, and with `--strict` lints tests and rigs too. */
+/**
+ * Checks every spec, and with `--strict` also lints tests and rigs, checks
+ * that every golden pin names a golden checkpoint, and that `manifest.json`
+ * matches the specs.
+ */
 function validateCommand(flags: Record<string, string>, deps: CliDeps): number {
   const strict = flags.strict === 'true'
   const { specs, problems } = validateTree(deps.e2eDir, strict, deps.loaders)
