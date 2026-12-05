@@ -8,7 +8,7 @@ export async function signInWithPassword(
   role?: string
 ): Promise<void> {
   const device = ctx.device(role)
-  await tapFirm(device, { text: 'Already have an account? Sign in' })
+  await tapFirm(device, { id: 'alreadyHaveAccountButton' })
   await tapFirm(device, { id: 'usernameFormField' })
   await device.inputText({ text: account.username })
   await tapFirm(device, { id: 'passwordFormField' })

@@ -1,0 +1,99 @@
+{
+  "specs": [
+    {
+      "id": "accounts/login/wallets",
+      "title": "A fixture account signs in on a stack and sees its wallets",
+      "kind": "e2e",
+      "scenarios": [
+        "hello"
+      ],
+      "surfaces": [
+        {
+          "surface": "ios-app",
+          "roles": [
+            {
+              "role": "phone",
+              "class": "ios-phone",
+              "features": [],
+              "simulator": "never"
+            }
+          ],
+          "apps": [
+            "edge-ios"
+          ]
+        },
+        {
+          "surface": "android-app",
+          "roles": [
+            {
+              "role": "phone",
+              "class": "android-phone",
+              "features": [],
+              "simulator": "never"
+            }
+          ],
+          "apps": [
+            "edge-android"
+          ]
+        }
+      ],
+      "fixtures": [
+        "hello"
+      ],
+      "secrets": [],
+      "covers": [
+        "src/components/scenes/WalletListScene.tsx",
+        "src/components/scenes/LoginScene.tsx",
+        "src/util/e2eStack.ts"
+      ],
+      "minutes": 5
+    },
+    {
+      "id": "platform/devices/tour",
+      "title": "A tour of every device tool on the wallet list and Settings",
+      "kind": "e2e",
+      "scenarios": [
+        "tour"
+      ],
+      "surfaces": [
+        {
+          "surface": "ios-app",
+          "roles": [
+            {
+              "role": "phone",
+              "class": "ios-phone",
+              "features": [],
+              "simulator": "never"
+            }
+          ],
+          "apps": [
+            "edge-ios"
+          ]
+        },
+        {
+          "surface": "android-app",
+          "roles": [
+            {
+              "role": "phone",
+              "class": "android-phone",
+              "features": [],
+              "simulator": "never"
+            }
+          ],
+          "apps": [
+            "edge-android"
+          ]
+        }
+      ],
+      "fixtures": [
+        "hello"
+      ],
+      "secrets": [],
+      "covers": [
+        "e2e/core/**",
+        "e2e/rigs/**"
+      ],
+      "minutes": 10
+    }
+  ]
+}

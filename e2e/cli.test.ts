@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync
 } from 'node:fs'
@@ -116,19 +117,36 @@ beforeEach(() => {
       spec: () => ({
         id: 'cat/feature/thing',
         title: 'A thing',
-        covers: ['thing'],
+        kind: 'e2e',
+        covers: ['src/thing/**'],
         surfaces: {
-          'ios-app': { devices: [{ role: 'phone', class: 'ios-phone' }] },
+          'ios-app': {
+            devices: [
+              {
+                role: 'phone',
+                needs: { class: 'ios-phone' },
+                simulator: 'never'
+              }
+            ]
+          },
           'android-app': {
-            devices: [{ role: 'phone', class: 'android-phone' }]
+            devices: [
+              {
+                role: 'phone',
+                needs: { class: 'android-phone' },
+                simulator: 'never'
+              }
+            ]
           }
         },
+        stack: 'isolated',
         apps: ['edge-ios', 'edge-android'],
         minutes: 1,
         scenarios: { one: async () => {}, two: async () => {} }
       }),
       world: () => ({ accounts: [] })
-    }
+    },
+    changedSince: ref => (ref === 'origin/develop' ? ['src/thing/a.ts'] : [])
   }
 })
 afterEach(() => {
@@ -144,26 +162,74 @@ describe('list and validate', () => {
     )
   })
 
-  it('lists each scenario with its surfaces and worlds', async () => {
+  it('lists each scenario with its surfaces and fixtures', async () => {
     expect(await main(['list'], deps)).toBe(0)
     expect(lines).toEqual([
-      'cat/feature/thing#one  ios-app,android-app  worlds: -',
-      'cat/feature/thing#two  ios-app,android-app  worlds: -'
+      'cat/feature/thing#one  ios-app,android-app  fixtures: -',
+      'cat/feature/thing#two  ios-app,android-app  fixtures: -'
     ])
     lines = []
     expect(await main(['list', '--json'], deps)).toBe(0)
+    const row = {
+      kind: 'e2e',
+      surfaces: ['ios-app', 'android-app'],
+      fixtures: [],
+      minutes: 1
+    }
     expect(JSON.parse(lines[0])).toEqual([
-      {
-        id: 'cat/feature/thing#one',
-        surfaces: ['ios-app', 'android-app'],
-        worlds: []
-      },
-      {
-        id: 'cat/feature/thing#two',
-        surfaces: ['ios-app', 'android-app'],
-        worlds: []
-      }
+      { id: 'cat/feature/thing#one', ...row },
+      { id: 'cat/feature/thing#two', ...row }
     ])
+    lines = []
+    expect(await main(['list', '--surface', 'web'], deps)).toBe(0)
+    expect(lines).toEqual([])
+  })
+
+  it('prints needs, writes the manifest and selects by change', async () => {
+    expect(await main(['needs', 'cat/feature/thing', '--json'], deps)).toBe(0)
+    expect(JSON.parse(lines.join('\n')).surfaces[1]).toEqual({
+      surface: 'android-app',
+      roles: [
+        {
+          role: 'phone',
+          class: 'android-phone',
+          features: [],
+          simulator: 'never'
+        }
+      ],
+      apps: ['edge-android']
+    })
+    lines = []
+    const file = join(dir, 'e2e', 'tests', 'cat', 'feature', 'thing.e2e.ts')
+    expect(await main(['needs', file, '--json'], deps)).toBe(0)
+    expect(await main(['needs', 'cat/none', '--json'], deps)).toBe(2)
+    expect(await main(['needs', 'cat/feature/thing'], deps)).toBe(2)
+
+    lines = []
+    expect(await main(['manifest'], deps)).toBe(0)
+    expect(lines).toEqual([`${join(dir, 'e2e', 'manifest.json')}: 1 specs`])
+    expect(
+      JSON.parse(readFileSync(join(dir, 'e2e', 'manifest.json'), 'utf8'))
+        .specs[0].scenarios
+    ).toEqual(['one', 'two'])
+
+    lines = []
+    expect(
+      await main(['select', '--changed', 'README.md', 'src/thing/b.ts'], deps)
+    ).toBe(0)
+    expect(lines).toEqual(['cat/feature/thing#one', 'cat/feature/thing#two'])
+    lines = []
+    expect(await main(['select', '--base', 'origin/develop'], deps)).toBe(0)
+    expect(lines).toHaveLength(2)
+    lines = []
+    expect(await main(['select', '--base', 'origin/master'], deps)).toBe(0)
+    expect(lines).toEqual([])
+    expect(await main(['select'], deps)).toBe(2)
+
+    deps.loaders = { ...deps.loaders, spec: () => null }
+    lines = []
+    expect(await main(['manifest'], deps)).toBe(1)
+    expect(await main(['select', '--changed', 'x'], deps)).toBe(1)
   })
 
   it('validates, and fails on a problem or a lint hit with --strict', async () => {
@@ -175,7 +241,8 @@ describe('list and validate', () => {
     expect(await main(['validate', '--strict'], deps)).toBe(1)
     expect(lines).toEqual([
       'rigs/bad.ts:1: process-env: process.env',
-      '1 specs, 1 problems (strict)'
+      'manifest.json is stale: run npm run -s e2e -- manifest',
+      '1 specs, 2 problems (strict)'
     ])
     deps.loaders = { ...deps.loaders, spec: () => null }
     lines = []

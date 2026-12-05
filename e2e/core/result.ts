@@ -1,27 +1,86 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-/** A scenario's outcome. */
-export type Status = 'passed' | 'failed' | 'blocked' | 'harness-error'
+/**
+ * A scenario's outcome. `unbaselined` (a golden checkpoint with no pin) and
+ * `needs-review` (an AI check that was unsure) passed every other layer, and
+ * wait for a person.
+ */
+export type Status =
+  | 'passed'
+  | 'failed'
+  | 'blocked'
+  | 'harness-error'
+  | 'unbaselined'
+  | 'needs-review'
 
 const EXIT_CODES: Record<Status, number> = {
   passed: 0,
   failed: 1,
   blocked: 2,
-  'harness-error': 3
+  'harness-error': 3,
+  unbaselined: 4,
+  'needs-review': 4
 }
 
 export function exitCodeFor(status: Status): number {
   return EXIT_CODES[status]
 }
 
+/** A layer's verdict; `not-available` when the device could not make the check. */
+export type LayerVerdict =
+  | 'passed'
+  | 'failed'
+  | 'unbaselined'
+  | 'needs-review'
+  | 'not-available'
+
+export interface GoldenRecord {
+  key: string
+  verdict: 'passed' | 'failed' | 'unbaselined'
+  /** 100 minus the match percentage, when a comparison ran. */
+  differingPercent?: number
+  maxDifferingPercent: number
+  /** The capture an accept takes, relative to the run directory. */
+  candidate?: string
+  reason?: string
+}
+
+export interface AiRecord {
+  prompt: string
+  verdict: 'passed' | 'failed' | 'needs-review'
+  /** Mason's own answer: pass, fail or unsure. */
+  answer: string
+  confidence: number
+  model: string
+  observed: string
+  costUsd: number
+}
+
 export interface CheckpointRecord {
   id: string
   role: string
-  status: 'passed' | 'failed'
+  /** The checkpoint's own verdict, from its layers. */
+  status: 'passed' | 'failed' | 'unbaselined' | 'needs-review'
+  layers: {
+    invariants: 'passed' | 'failed'
+    expect: 'passed' | 'failed' | 'not-available'
+    golden?: GoldenRecord
+    ai?: AiRecord
+  }
   problems: string[]
   /** The screenshot, relative to the run directory. */
   screenshot?: string
+}
+
+export interface MediaRecord {
+  name: string
+  role: string
+  kind: 'recording' | 'stream'
+  verdict: 'saved' | 'not-available'
+  /** The MP4, relative to the run directory. */
+  file?: string
+  reason?: string
 }
 
 export interface RunResult {
@@ -39,6 +98,7 @@ export interface RunResult {
   build?: { masonRunId: string; buildId: string; branch: string }
   stack: { name: string; commits: Record<string, string> }
   checkpoints: CheckpointRecord[]
+  media: MediaRecord[]
 }
 
 export function writeResult(runDir: string, result: RunResult): string {

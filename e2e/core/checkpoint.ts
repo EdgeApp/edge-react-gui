@@ -1,19 +1,37 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
-import type { CheckpointOptions } from './context'
+import type { CheckpointOptions, GoldenOptions } from './context'
 import type { ControlClient } from './control'
-import { DeviceError, type EdgeDevice } from './device'
+import {
+  type AICheckResult,
+  type EdgeDevice,
+  isDeviceFault,
+  isStepFailure,
+  type ScreenshotCompareData
+} from './device'
+import type { DeviceClass } from './e2eSpec'
+import {
+  DEFAULT_MAX_DIFFERING_PERCENT,
+  goldenKey,
+  MAX_DIFFERING_PERCENT_LIMIT
+} from './goldens'
 import { appInFront, errorTexts, pointedAt } from './invariants'
 import {
+  type AiRecord,
   CheckpointFailure,
   type CheckpointRecord,
+  type GoldenRecord,
   HarnessError,
   isProgrammingError
 } from './result'
 
+/** An AI check spends at most this, in US dollars, unless the checkpoint says otherwise. */
+export const DEFAULT_AI_BUDGET_USD = 0.25
+
 export interface CheckpointDeps {
-  device: (role?: string) => EdgeDevice
+  device: (role: string) => EdgeDevice
+  deviceClass: (role: string) => DeviceClass
   /** The role a checkpoint checks when it names none. */
   defaultRole: () => string
   /** The app id on a device role. */
@@ -23,35 +41,183 @@ export interface CheckpointDeps {
   stackUrls: string[]
   /** Caddy's access-log offset, taken before the scenario launched the app. */
   launchOffset: number
+  specId: string
+  scenario: string
+  /** The pinned images the runner fetched, `<dir>/<goldenKey>.png`. */
+  goldensDir?: string
   runDir: string
   records: CheckpointRecord[]
 }
 
+/** Writes bytes under the run directory, as a harness error when it cannot. */
+function save(runDir: string, file: string, bytes: Uint8Array): void {
+  try {
+    mkdirSync(dirname(join(runDir, file)), { recursive: true })
+    writeFileSync(join(runDir, file), bytes)
+  } catch (error: unknown) {
+    throw new HarnessError(`Saving ${file}: ${String(error)}`)
+  }
+}
+
+/** The checkpoint's options, refused when they could never be judged. */
+function checkOptions(id: string, opts: CheckpointOptions): void {
+  if (!/^[\w-]+$/.test(id)) {
+    throw new HarnessError(
+      `Checkpoint id ${JSON.stringify(id)} must be letters, digits, _ or -`
+    )
+  }
+  if (opts.compare === 'ai' && (opts.prompt ?? '').trim() === '') {
+    throw new HarnessError(`Checkpoint ${id}: compare 'ai' needs a prompt`)
+  }
+  const max = opts.golden?.maxDifferingPercent
+  if (max != null) {
+    if (!(max >= 0) || max > MAX_DIFFERING_PERCENT_LIMIT) {
+      throw new HarnessError(
+        `Checkpoint ${id}: maxDifferingPercent must be 0 to ${MAX_DIFFERING_PERCENT_LIMIT}`
+      )
+    }
+    if (
+      max > DEFAULT_MAX_DIFFERING_PERCENT &&
+      (opts.golden?.reason ?? '').trim() === ''
+    ) {
+      throw new HarnessError(
+        `Checkpoint ${id}: maxDifferingPercent above ${DEFAULT_MAX_DIFFERING_PERCENT} needs a reason`
+      )
+    }
+  }
+}
+
+/** A device fault or a bug in the harness: never the app's failure. */
+function rethrowIfNotTheApp(error: unknown): void {
+  if (isDeviceFault(error) || isProgrammingError(error)) throw error
+}
+
 /**
- * Makes `ctx.checkpoint`: the invariants (no error text, the app in front,
- * and on the first checkpoint that the app talks to the stack), then the
- * expected selectors, then a screenshot into the run directory.
+ * The golden layer: Mason's `assertScreenshot` against the pinned image,
+ * with the mask, and the capture kept as the candidate an accept takes.
+ */
+async function compareGolden(
+  device: EdgeDevice,
+  key: string,
+  golden: GoldenOptions,
+  deps: CheckpointDeps,
+  screenshot: Uint8Array
+): Promise<GoldenRecord> {
+  const max = golden.maxDifferingPercent ?? DEFAULT_MAX_DIFFERING_PERCENT
+  const candidate = join('goldens', `${key}.png`)
+  const reference =
+    deps.goldensDir == null ? undefined : join(deps.goldensDir, `${key}.png`)
+  if (reference == null || !existsSync(reference)) {
+    save(deps.runDir, candidate, screenshot)
+    return { key, verdict: 'unbaselined', maxDifferingPercent: max, candidate }
+  }
+
+  let data: ScreenshotCompareData | undefined
+  let message: string | undefined
+  try {
+    const result = await device.assertScreenshot({
+      path: reference,
+      mask: golden.mask,
+      requireBaseline: true,
+      captureOut: candidate,
+      // Mason fails the step at the same bar; the harness reads the numbers:
+      thresholdPercentage: 100 - max
+    })
+    data = result.data as ScreenshotCompareData | undefined
+  } catch (error: unknown) {
+    if (!isStepFailure(error)) {
+      rethrowIfNotTheApp(error)
+      throw error
+    }
+    data = (error as { data?: ScreenshotCompareData }).data
+    message = (error as Error).message
+  }
+
+  // Keep what Mason compared, or this checkpoint's screenshot when it kept nothing:
+  const captured =
+    data?.capturePath == null
+      ? screenshot
+      : await device.media.artifact(data.capturePath)
+  save(deps.runDir, candidate, captured)
+
+  if (data?.code === 'BASELINE_MISSING') {
+    return { key, verdict: 'unbaselined', maxDifferingPercent: max, candidate }
+  }
+  if (data == null || typeof data.matchPercentage !== 'number') {
+    return {
+      key,
+      verdict: 'failed',
+      maxDifferingPercent: max,
+      candidate,
+      reason: message ?? 'the comparison gave no numbers'
+    }
+  }
+  const differingPercent = 100 - data.matchPercentage
+  const passed = data.code == null && differingPercent <= max
+  return {
+    key,
+    verdict: passed ? 'passed' : 'failed',
+    differingPercent,
+    maxDifferingPercent: max,
+    candidate,
+    ...(passed ? {} : { reason: data.code ?? message ?? 'the screen moved' })
+  }
+}
+
+/** The AI layer: Mason's `assertWithAI`, judged on the device's node. */
+async function compareAi(
+  device: EdgeDevice,
+  prompt: string,
+  budgetUsd: number
+): Promise<AiRecord> {
+  const result = await device.assertWithAI({ assertion: prompt, budgetUsd })
+  const answer = result.data as Partial<AICheckResult> | undefined
+  if (
+    answer?.verdict !== 'pass' &&
+    answer?.verdict !== 'fail' &&
+    answer?.verdict !== 'unsure'
+  ) {
+    throw new HarnessError(
+      `assertWithAI gave no verdict: ${JSON.stringify(answer)}`
+    )
+  }
+  const verdicts = {
+    pass: 'passed',
+    fail: 'failed',
+    unsure: 'needs-review'
+  } as const
+  return {
+    prompt,
+    verdict: verdicts[answer.verdict],
+    answer: answer.verdict,
+    confidence: answer.confidence ?? 0,
+    model: answer.model ?? '',
+    observed: answer.observed ?? '',
+    costUsd: answer.costUsd ?? 0
+  }
+}
+
+/**
+ * Makes `ctx.checkpoint`, TeamStation's layers in order for one role's device:
+ * the invariants (no error text, the app in front, and on the first checkpoint
+ * that the app talks to the stack), then `expect`, then the golden, then the
+ * AI check. The first two stop the scenario; a golden or AI miss is recorded
+ * and fails the run at its end. Each checkpoint saves a screenshot.
  */
 export function makeCheckpoint(
   deps: CheckpointDeps
 ): (id: string, opts?: CheckpointOptions) => Promise<void> {
   return async (id, opts = {}) => {
-    // The id names the screenshot, so it must be a plain, unused name:
-    if (!/^[\w-]+$/.test(id)) {
-      throw new HarnessError(
-        `Checkpoint id ${JSON.stringify(id)} must be letters, digits, _ or -`
-      )
-    }
+    checkOptions(id, opts)
     if (deps.records.some(record => record.id === id)) {
       throw new HarnessError(`Checkpoint ${id} is used twice in this scenario`)
     }
-    const role = opts.role ?? deps.defaultRole()
+    const role = opts.on ?? deps.defaultRole()
     const device = deps.device(role)
     const problems: string[] = []
 
     const hierarchy = await device.hierarchy()
-    const foreground =
-      device.foregroundApp == null ? undefined : await device.foregroundApp()
+    const foreground = await device.foregroundApp()
     const inFront = appInFront(hierarchy, foreground, deps.appId(role))
     if (!inFront) {
       problems.push(
@@ -63,7 +229,6 @@ export function makeCheckpoint(
     for (const text of errorTexts(hierarchy)) {
       problems.push(`error text on screen: ${JSON.stringify(text)}`)
     }
-
     if (deps.records.length === 0) {
       const log = await deps.control.serverLog('caddy', deps.launchOffset)
       if (!pointedAt(log.text, deps.stackUrls)) {
@@ -75,44 +240,86 @@ export function makeCheckpoint(
         )
       }
     }
+    const invariants = problems.length === 0 ? 'passed' : 'failed'
 
     // Another app's screen can show nothing this checkpoint expects:
-    for (const selector of inFront ? opts.expect ?? [] : []) {
-      try {
-        await device.assertVisible(selector)
-      } catch (error: unknown) {
-        // The runner's adapter may throw its own class of this name, and a
-        // JavaScript error there is no more the app's than a device fault:
-        const { name } = (error ?? {}) as { name?: unknown }
-        if (
-          error instanceof DeviceError ||
-          name === 'DeviceError' ||
-          isProgrammingError(error)
-        ) {
-          throw error
+    let expectVerdict: CheckpointRecord['layers']['expect'] = 'not-available'
+    if (inFront) {
+      const before = problems.length
+      for (const { absent, ...selector } of opts.expect ?? []) {
+        try {
+          if (absent === true) await device.assertNotVisible(selector)
+          else await device.assertVisible(selector)
+        } catch (error: unknown) {
+          rethrowIfNotTheApp(error)
+          problems.push(
+            `${absent === true ? 'visible' : 'not visible'}: ${JSON.stringify(
+              selector
+            )}`
+          )
         }
-        problems.push(`not visible: ${JSON.stringify(selector)}`)
       }
+      expectVerdict = problems.length === before ? 'passed' : 'failed'
     }
 
-    const screenshot = join('checkpoints', `${id}.png`)
+    const screenshot = `${id}-${role}.png`
     const png = await device.screenshot()
-    try {
-      mkdirSync(join(deps.runDir, 'checkpoints'), { recursive: true })
-      writeFileSync(join(deps.runDir, screenshot), png)
-    } catch (error: unknown) {
-      throw new HarnessError(`Saving ${screenshot}: ${String(error)}`)
-    }
+    save(deps.runDir, screenshot, png)
 
-    deps.records.push({
+    const record: CheckpointRecord = {
       id,
       role,
       status: problems.length === 0 ? 'passed' : 'failed',
+      layers: { invariants, expect: expectVerdict },
       problems,
       screenshot
-    })
+    }
+    deps.records.push(record)
     if (problems.length > 0) {
       throw new CheckpointFailure(`Checkpoint ${id}: ${problems.join('; ')}`)
     }
+
+    if (opts.golden != null) {
+      const key = goldenKey(
+        deps.specId,
+        deps.scenario,
+        id,
+        deps.deviceClass(role)
+      )
+      record.layers.golden = await compareGolden(
+        device,
+        key,
+        opts.golden,
+        deps,
+        png
+      )
+      if (record.layers.golden.verdict === 'failed') {
+        problems.push(
+          `golden ${key}: ${record.layers.golden.reason ?? 'mismatch'}`
+        )
+      }
+    }
+    if (opts.compare === 'ai' && opts.prompt != null) {
+      record.layers.ai = await compareAi(
+        device,
+        opts.prompt,
+        opts.budgetUsd ?? DEFAULT_AI_BUDGET_USD
+      )
+      if (record.layers.ai.verdict === 'failed') {
+        problems.push(`AI check failed: ${record.layers.ai.observed}`)
+      }
+    }
+    record.status = checkpointStatus(record)
   }
+}
+
+/** A checkpoint's verdict from its layers: failed, then unbaselined, then needs-review. */
+export function checkpointStatus(
+  record: CheckpointRecord
+): CheckpointRecord['status'] {
+  const { golden, ai } = record.layers
+  if (record.problems.length > 0) return 'failed'
+  if (golden?.verdict === 'unbaselined') return 'unbaselined'
+  if (ai?.verdict === 'needs-review') return 'needs-review'
+  return 'passed'
 }

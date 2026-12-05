@@ -1,17 +1,34 @@
 import type { WorldAccount } from '../stack/world'
 import type { ControlClient, StackHandle } from './control'
-import type { EdgeDevice, Selector } from './device'
+import type { EdgeDevice, ElementSelector } from './device'
 import type { AppKind, DeviceClass } from './e2eSpec'
 import { BlockedError, HarnessError } from './result'
 
-export interface CheckpointOptions {
-  /** The selectors that must be visible. */
-  expect?: Selector[]
-  /** The device to check; the only device when the scenario has one. */
-  role?: string
+/** A selector the screen must show, or must not with `absent: true`. */
+export type Expectation = ElementSelector & { absent?: boolean }
+
+export interface GoldenOptions {
+  /** Elements left out of the comparison: balances, clocks, versions. */
+  mask?: ElementSelector[]
+  /** Above 0.1 it needs a `reason`; above 1 it is refused. */
+  maxDifferingPercent?: number
+  reason?: string
 }
 
-/** What a scenario sees: its devices, apps, accounts and stack, and checkpoints. */
+export interface CheckpointOptions {
+  /** The role whose device is checked; the only role when there is one. */
+  on?: string
+  expect?: Expectation[]
+  /** Compare the screen with its pinned golden. */
+  golden?: GoldenOptions
+  /** Ask Mason's AI check whether `prompt` holds of the screen. */
+  compare?: 'ai'
+  prompt?: string
+  /** The most the AI check may spend, in US dollars; 0.25 by default. */
+  budgetUsd?: number
+}
+
+/** What a scenario sees: its devices, apps, accounts and stack, checkpoints and media. */
 export interface EdgeE2eContext {
   device: (role?: string) => EdgeDevice
   platform: (role?: string) => 'ios' | 'android'
@@ -24,7 +41,24 @@ export interface EdgeE2eContext {
     hosts: StackHandle['hosts']
     control: ControlClient
   }
+  /** A third-party key the spec declares in `secrets`. */
+  secret: (name: string) => string
   checkpoint: (id: string, opts?: CheckpointOptions) => Promise<void>
+  /** Records the screen while `fn` runs, into `<runDir>/<name>.mp4`. */
+  recordScreen: (
+    role: string,
+    name: string,
+    fn: () => Promise<void>
+  ) => Promise<void>
+  /** Reads the live screen for `seconds` while `fn` runs, into `<runDir>/<name>.mp4`. */
+  streamScreen: (
+    role: string,
+    name: string,
+    opts: { seconds: number; fps?: number },
+    fn: () => Promise<void>
+  ) => Promise<void>
+  /** The only place a scenario writes. */
+  runDir: string
   log: (line: string) => void
 }
 
@@ -33,7 +67,13 @@ export interface ContextParts {
   apps: Partial<Record<AppKind, string>>
   accounts: WorldAccount[]
   stack: EdgeE2eContext['stack']
+  /** The spec's declared secret names. */
+  declaredSecrets: string[]
+  secrets: Record<string, string>
   checkpoint: EdgeE2eContext['checkpoint']
+  recordScreen: EdgeE2eContext['recordScreen']
+  streamScreen: EdgeE2eContext['streamScreen']
+  runDir: string
   log: (line: string) => void
 }
 
@@ -83,7 +123,18 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
       return found
     },
     stack: parts.stack,
+    secret(name) {
+      if (!parts.declaredSecrets.includes(name)) {
+        throw new HarnessError(`Secret ${name} is not in the spec's secrets`)
+      }
+      const value = parts.secrets[name]
+      if (value == null) throw new BlockedError(`No secret ${name}`)
+      return value
+    },
     checkpoint: parts.checkpoint,
+    recordScreen: parts.recordScreen,
+    streamScreen: parts.streamScreen,
+    runDir: parts.runDir,
     log: parts.log
   }
 }
