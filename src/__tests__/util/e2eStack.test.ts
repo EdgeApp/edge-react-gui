@@ -389,17 +389,57 @@ describe('the keys cache', () => {
     expect((await launch(disklet)).settings.getKeysCache()).toBe(undefined)
   })
 
-  it('tags nothing and drops nothing without the flag', async () => {
+  /** Launches once with `cache` saved as the keys cache. */
+  async function launchWithCache(
+    stackFile: string | undefined,
+    cache: object,
+    flags?: FakeServerConfig
+  ): Promise<FreshModules> {
+    const disklet = await makeDisklet(stackFile)
+    await disklet.setText(
+      'DeviceSettings.json',
+      JSON.stringify({ keysCache: cache })
+    )
+    return await launch(disklet, flags)
+  }
+
+  it('tags nothing and keeps an untagged cache without the flag', async () => {
     const disklet = await makeDisklet('{"name":"p07"}')
     const off = await launch(disklet, {})
     await off.settings.writeKeysCache(keys)
     expect(off.settings.getKeysCache()).toEqual(keys)
     const saved = JSON.parse(await disklet.getText('DeviceSettings.json'))
     expect(saved.keysCache).toEqual(keys)
+    expect((await launch(disklet, {})).settings.getKeysCache()).toEqual(keys)
+  })
 
-    saved.keysCache.stack = 'p07'
-    await disklet.setText('DeviceSettings.json', JSON.stringify(saved))
-    const tagged = await launch(disklet, {})
-    expect(tagged.settings.getKeysCache()).toEqual({ ...keys, stack: 'p07' })
+  it("drops a stack's cache without the flag", async () => {
+    const off = await launchWithCache(
+      '{"name":"p07"}',
+      { ...keys, stack: 'p07' },
+      {}
+    )
+    expect(off.settings.getKeysCache()).toBe(undefined)
+  })
+
+  it("keeps a stack's cache on that stack", async () => {
+    const on = await launchWithCache('{"name":"p07"}', {
+      ...keys,
+      stack: 'p07'
+    })
+    expect(on.settings.getKeysCache()).toEqual({ ...keys, stack: 'p07' })
+  })
+
+  it("drops a stack's cache on another stack", async () => {
+    const on = await launchWithCache('{"name":"p08"}', {
+      ...keys,
+      stack: 'p07'
+    })
+    expect(on.settings.getKeysCache()).toBe(undefined)
+  })
+
+  it("drops a stack's cache with the flag but no stack", async () => {
+    const on = await launchWithCache(undefined, { ...keys, stack: 'p07' })
+    expect(on.settings.getKeysCache()).toBe(undefined)
   })
 })

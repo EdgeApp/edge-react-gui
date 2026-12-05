@@ -127,11 +127,11 @@ export function keysCacheStack(): string | undefined {
  * it was fetched from, and this keeps the next launch from applying it.
  * Untagged keys are the other servers', which fit only a launch without a
  * stack. Needs `loadE2eStack()` first, as the keys warm-up does. Without the
- * flag every cache fits, as before stacks existed.
+ * flag the launch has no stack, so only an untagged cache fits: a stack's
+ * cache left by an `e2e` build of the same app is dropped.
  */
 export function keysCacheFitsStack(stack: string | undefined): boolean {
-  if (!CONFIG.ENABLE_E2E_STACKS) return true
-  return (stack ?? null) === cachedName
+  return (stack ?? null) === e2eStackName()
 }
 
 /** Saves the stack an `edge://e2e/stack` link names, and says what to do next. */
