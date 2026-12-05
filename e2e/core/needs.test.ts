@@ -330,23 +330,25 @@ describe('the golden and AI lint', () => {
 })
 
 describe('manifest', () => {
-  it("writes each spec's entry, and is stale when the specs move", () => {
-    const text = renderManifest(SPECS)
-    const parsed = JSON.parse(text)
-    expect(parsed.specs[0]).toEqual({
-      id: 'accounts/login/wallets',
+  it("writes each scenario's entry in TeamStation's shape, and is stale when the specs move", () => {
+    const parsed = JSON.parse(renderManifest(E2E_DIR, SPECS))
+    expect(parsed.scenarios[0]).toEqual({
+      id: 'accounts/login/wallets#hello',
       title: hello.title,
       kind: 'e2e',
-      scenarios: ['hello'],
-      surfaces: normalizedNeeds(hello).surfaces,
-      fixtures: ['hello'],
-      secrets: [],
       covers: hello.covers,
-      minutes: 5
+      stack: 'isolated',
+      fixtures: ['hello'],
+      surfaces: hello.surfaces,
+      apps: ['edge-ios', 'edge-android'],
+      secrets: [],
+      minutes: 5,
+      spec: 'accounts/login/wallets',
+      file: 'e2e/tests/accounts/login/wallets.e2e.ts'
     })
-    expect(parsed.specs.map((s: { id: string }) => s.id)).toEqual([
-      'accounts/login/wallets',
-      'platform/devices/tour'
+    expect(parsed.scenarios.map((s: { id: string }) => s.id)).toEqual([
+      'accounts/login/wallets#hello',
+      'platform/devices/tour#tour'
     ])
     expect(manifestProblem(dir, SPECS)).toBe(
       'manifest.json is stale: run npm run -s e2e -- manifest'
