@@ -23,6 +23,18 @@ function refusedCapture(error: unknown): string | undefined {
   }
 }
 
+/** `startRecording` failing as a step: the device could not start a capture. */
+function failedStart(error: unknown): string | undefined {
+  const { name, code, message } = (error ?? {}) as {
+    name?: unknown
+    code?: unknown
+    message?: unknown
+  }
+  if (name === 'DeviceError' && code === 'COMMAND_FAILED') {
+    return typeof message === 'string' ? message : String(code)
+  }
+}
+
 export interface MediaDeps {
   device: (role: string) => EdgeDevice
   runDir: string
@@ -66,14 +78,15 @@ export function makeRecordScreen(
       name,
       role,
       kind: 'recording',
-      verdict: 'saved'
+      verdict: 'not-available'
     }
     deps.records.push(record)
 
     try {
       await device.startRecording({ path: name })
     } catch (error: unknown) {
-      const reason = refusedCapture(error)
+      // Mason refuses a recording it cannot make as a failed step, too:
+      const reason = refusedCapture(error) ?? failedStart(error)
       if (reason == null) throw error
       Object.assign(record, { verdict: 'not-available', reason })
       await fn()
@@ -88,7 +101,7 @@ export function makeRecordScreen(
           ? stopped.data
           : `recordings/${name}.mp4`
       save(deps.runDir, file, await device.media.artifact(path))
-      record.file = file
+      Object.assign(record, { verdict: 'saved', file })
     }
   }
 }
@@ -107,14 +120,19 @@ export function makeStreamScreen(
       throw new HarnessError(`Stream ${name} needs a positive seconds`)
     }
     const device = deps.device(role)
-    const record: MediaRecord = { name, role, kind: 'stream', verdict: 'saved' }
+    const record: MediaRecord = {
+      name,
+      role,
+      kind: 'stream',
+      verdict: 'not-available'
+    }
     deps.records.push(record)
 
     const reading = device.media.stream(opts)
     const [streamed, ran] = await Promise.allSettled([reading, fn()])
     if (streamed.status === 'fulfilled') {
       save(deps.runDir, file, streamed.value)
-      record.file = file
+      Object.assign(record, { verdict: 'saved', file })
     } else {
       const reason = refusedCapture(streamed.reason)
       if (reason == null) {

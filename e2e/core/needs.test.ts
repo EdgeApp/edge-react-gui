@@ -391,5 +391,12 @@ describe('select', () => {
       selectScenarios(SPECS, ['e2e/tests/accounts/login/wallets.e2e.ts'], REPO)
     ).toEqual(['accounts/login/wallets#hello'])
     expect(selectScenarios(SPECS, ['README.md'], REPO)).toEqual([])
+    // `./` and an absolute path name the same file:
+    expect(selectScenarios(SPECS, ['./src/util/e2eStack.ts'], REPO)).toEqual([
+      'accounts/login/wallets#hello'
+    ])
+    expect(
+      selectScenarios(SPECS, [join(REPO, 'src/util/e2eStack.ts')], REPO)
+    ).toEqual(['accounts/login/wallets#hello'])
   })
 })

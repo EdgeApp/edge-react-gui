@@ -2,6 +2,7 @@ import { defineHarness } from '../../../core/e2eSpec'
 import { launchCleared } from '../../../rigs/launch'
 import { signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
+import { openAssets } from '../../../rigs/navigation'
 
 export default defineHarness({
   id: 'accounts/login/wallets',
@@ -39,6 +40,7 @@ export default defineHarness({
       await launchCleared(ctx, 'phone')
       await signInWithPassword(ctx, ctx.account('user'), 'phone')
       await dismissModals(ctx, 'phone')
+      await openAssets(ctx, 'phone')
       await ctx.checkpoint('wallets-listed', {
         on: 'phone',
         expect: [{ text: 'My Bitcoin' }, { text: 'My Ethereum' }]

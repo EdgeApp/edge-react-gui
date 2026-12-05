@@ -7,10 +7,10 @@ import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 
-import { tapFirm } from '../rigs/tap'
+import { tapFirm, tapOneOf } from '../rigs/tap'
 import { makeFakeDevice } from '../test/fakeDevice'
 import { makeContext } from './context'
-import { findInHierarchy, hierarchyTexts } from './device'
+import { DeviceError, findInHierarchy, hierarchyTexts } from './device'
 import { appInFront, errorTexts, pointedAt } from './invariants'
 import { lintText, lintTree } from './lint'
 import { BlockedError, HarnessError } from './result'
@@ -212,6 +212,38 @@ describe('tapFirm', () => {
   })
 })
 
+describe('tapOneOf', () => {
+  it('taps by text first and moves to the id only when the text is not found', async () => {
+    const byText = makeFakeDevice({ screen: ['Sign in'] })
+    await tapOneOf(byText, [{ text: 'Sign in' }, { id: 'signIn' }])
+    expect(byText.steps()).toEqual(['tapOn Sign in'])
+
+    const byId = makeFakeDevice({ elements: [{ id: 'signIn' }] })
+    await tapOneOf(byId, [{ text: 'Sign in' }, { id: 'signIn' }])
+    expect(byId.steps()).toEqual([
+      'tapOn Sign in',
+      'tapOn Sign in',
+      'hierarchy',
+      'tapOn signIn'
+    ])
+
+    const neither = makeFakeDevice()
+    await expect(
+      tapOneOf(neither, [{ text: 'Sign in' }, { id: 'signIn' }])
+    ).rejects.toThrow('signIn is not visible')
+  })
+
+  it('stops at a device fault', async () => {
+    const faulty = makeFakeDevice()
+    faulty.tapOn = async () => {
+      throw new DeviceError('PEER_UNAVAILABLE', 'hub gone')
+    }
+    await expect(
+      tapOneOf(faulty, [{ text: 'a' }, { id: 'b' }])
+    ).rejects.toThrow('hub gone')
+  })
+})
+
 describe('lint', () => {
   it('rejects each banned shape', () => {
     const cases: Array<[string, string]> = [
@@ -237,6 +269,9 @@ describe('lint', () => {
       ["const key = process['env'].KEY", 'process-env'],
       ['const { env } = process', 'process-env'],
       ["import { env } from 'node:process'", 'node-import'],
+      ["const p = (globalThis as any)['process']", 'process-alias'],
+      ['const p = (globalThis as typeof global).process', 'process-alias'],
+      ["const host = 'edge.app'", 'hostname'],
       ["import { connect } from 'node:tls'", 'node-import'],
       ["import dns from 'dns'", 'node-import'],
       ["import { Worker } from 'node:worker_threads'", 'node-import'],
@@ -274,6 +309,10 @@ describe('lint', () => {
       // Visible text may mention a domain or hold a version:
       "await device.assertVisible({ text: 'Visit edge.app for help' })",
       "await device.assertVisible({ text: 'Version 4.21.0.1' })",
+      // A selector's own value is visible text or an element id:
+      "await device.assertVisible({ text: 'edge.app' })",
+      "await device.tapOn({ textContains: 'support.edge.app' })",
+      "await device.tapOn({ id: 'BTC2024ABCD' })",
       "ctx.log('the process starts')"
     ]
     for (const line of clean) expect(lintText('x.ts', line)).toEqual([])

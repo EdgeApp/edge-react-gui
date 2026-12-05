@@ -71,7 +71,7 @@ const RULES: Rule[] = [
     // which would reach env another way:
     rule: 'process-alias',
     pattern:
-      /(?:[=(,:]|\breturn\b)\s*process\b(?!\s*(?:\??\.|\[))|\b(?:globalThis|global)\s*(?:\??\.\s*process\b|\[\s*['"`]process['"`])/
+      /(?:[=(,:]|\breturn\b)\s*process\b(?!\s*(?:\??\.|\[))|\b(?:globalThis|global)\b(?:\s+as\s+[^)]{1,40}\))?\s*(?:\??\.\s*process\b|\[\s*['"`]process['"`])/
   },
   {
     rule: 'app-id',
@@ -109,6 +109,10 @@ const RULES: Rule[] = [
   { rule: 'home-path', pattern: /(?:\/Users\/|\/home\/|['"`]~\/)/ }
 ]
 
+/** Rules a selector's own value is exempt from: visible text or an element id is neither a host nor a device. */
+const SELECTOR_EXEMPT = ['hostname', 'ip', 'device-id']
+const SELECTOR_VALUE = /\b(?:text|textContains|textRegex|id)\s*:\s*['"`]?$/
+
 /** Checks one file's text against every rule, across line breaks, reporting each match's line. */
 export function lintText(file: string, text: string): LintViolation[] {
   const out: LintViolation[] = []
@@ -118,6 +122,12 @@ export function lintText(file: string, text: string): LintViolation[] {
       pattern.flags.replace('g', '') + 'g'
     )
     for (const match of text.matchAll(global)) {
+      const before = text.slice(
+        Math.max(0, (match.index ?? 0) - 40),
+        match.index
+      )
+      if (SELECTOR_EXEMPT.includes(rule) && SELECTOR_VALUE.test(before))
+        continue
       const line = text.slice(0, match.index).split('\n').length
       out.push({ file, line, rule, text: match[0] })
     }

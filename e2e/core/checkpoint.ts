@@ -113,6 +113,7 @@ async function compareGolden(
   }
 
   let data: ScreenshotCompareData | undefined
+  let outputs: string[] | undefined
   let message: string | undefined
   try {
     const result = await device.assertScreenshot({
@@ -124,20 +125,23 @@ async function compareGolden(
       thresholdPercentage: 100 - max
     })
     data = result.data as ScreenshotCompareData | undefined
+    outputs = result.outputs
   } catch (error: unknown) {
     if (!isStepFailure(error)) {
       rethrowIfNotTheApp(error)
       throw error
     }
     data = (error as { data?: ScreenshotCompareData }).data
+    outputs = (error as { outputs?: string[] }).outputs
     message = (error as Error).message
   }
 
-  // Keep what Mason compared, or this checkpoint's screenshot when it kept nothing:
+  // Keep what Mason compared, or this checkpoint's screenshot when it kept
+  // nothing. `capturePath` is a path on the device's host; the artifacts
+  // route serves the step's `outputs/<…>` name for it instead:
+  const output = outputs?.find(path => path.endsWith(`/${candidate}`))
   const captured =
-    data?.capturePath == null
-      ? screenshot
-      : await device.media.artifact(data.capturePath)
+    output == null ? screenshot : await device.media.artifact(output)
   save(deps.runDir, candidate, captured)
 
   if (data?.code === 'BASELINE_MISSING') {

@@ -1,4 +1,4 @@
-import { relative, sep } from 'node:path'
+import { isAbsolute, relative, sep } from 'node:path'
 
 import type { EdgeE2eSpec } from './e2eSpec'
 
@@ -33,7 +33,13 @@ export function selectScenarios(
   changed: string[],
   repoRoot: string
 ): string[] {
-  const files = changed.map(file => file.split(sep).join('/'))
+  // `./src/a.ts`, an absolute path and `src/a.ts` name one file:
+  const files = changed.map(file =>
+    (isAbsolute(file) ? relative(repoRoot, file) : file)
+      .split(sep)
+      .join('/')
+      .replace(/^(?:\.\/)+/, '')
+  )
   return specs.flatMap(({ file, spec }) => {
     const own = relative(repoRoot, file).split(sep).join('/')
     const globs = spec.covers.map(globToRegExp)

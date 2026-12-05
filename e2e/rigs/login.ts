@@ -1,17 +1,33 @@
 import type { EdgeE2eContext, WorldAccount } from '../core/context'
-import { tapFirm } from './tap'
+import { tapOneOf } from './tap'
 
-/** From the welcome screen, signs in with an account's username and password. */
+/** The landing screen's sign-in link, as the phone shows it. */
+export const SIGN_IN_TEXT = 'Already have an account? Sign in'
+
+/**
+ * From the welcome screen, signs in with an account's username and password.
+ * edge-login-ui-rn's testIDs do not always reach the native view, so each
+ * element is found by its visible text first and its id second.
+ */
 export async function signInWithPassword(
   ctx: EdgeE2eContext,
   account: Pick<WorldAccount, 'username' | 'password'>,
   role?: string
 ): Promise<void> {
   const device = ctx.device(role)
-  await tapFirm(device, { id: 'alreadyHaveAccountButton' })
-  await tapFirm(device, { id: 'usernameFormField' })
+  await tapOneOf(device, [
+    { text: SIGN_IN_TEXT },
+    { id: 'alreadyHaveAccountButton', timeout: 3000 }
+  ])
+  await tapOneOf(device, [
+    { text: 'Username' },
+    { id: 'usernameFormField', timeout: 3000 }
+  ])
   await device.inputText({ text: account.username })
-  await tapFirm(device, { id: 'passwordFormField' })
+  await tapOneOf(device, [
+    { text: 'Password' },
+    { id: 'passwordFormField', timeout: 3000 }
+  ])
   await device.inputText({ text: account.password })
   await device.pressKey({ key: 'Enter' })
 }

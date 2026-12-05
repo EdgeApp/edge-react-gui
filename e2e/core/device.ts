@@ -668,6 +668,11 @@ export interface CommandResult {
   /** The command's output: the recording's path, an AI check's verdict, … */
   data?: unknown
   message?: string
+  /**
+   * The files the step's output fields wrote (a `captureOut`, say), as paths
+   * `GET …/artifacts/{path}` serves: `outputs/<…>`, relative to the report.
+   */
+  outputs?: string[]
 }
 
 /** A recording or output file the device wrote, and its live screen. */
@@ -716,7 +721,8 @@ export interface EdgeDevice {
 /**
  * Mason refused or failed a call: `code` is its error code. A step that ran
  * and failed is `COMMAND_FAILED`, and `data` is that step's own output when it
- * has one (a screenshot comparison's numbers). The harness counts
+ * has one (a screenshot comparison's numbers), and `outputs` the files it
+ * wrote. The harness counts
  * `COMMAND_FAILED` as the app's failure and any other code as the device's or
  * the runner's, a harness error. The runner may throw its own class of this
  * name; the harness matches by name.
@@ -724,12 +730,19 @@ export interface EdgeDevice {
 export class DeviceError extends Error {
   code: ErrorCode | string
   data?: unknown
+  outputs?: string[]
 
-  constructor(code: ErrorCode | string, message?: string, data?: unknown) {
+  constructor(
+    code: ErrorCode | string,
+    message?: string,
+    data?: unknown,
+    outputs?: string[]
+  ) {
     super(message ?? code)
     this.name = 'DeviceError'
     this.code = code
     this.data = data
+    this.outputs = outputs
   }
 }
 

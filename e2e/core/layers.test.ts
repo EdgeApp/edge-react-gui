@@ -201,6 +201,10 @@ describe('the golden layer', () => {
     expect(result.checkpoints[0].layers.golden?.differingPercent).toBeCloseTo(
       0.1
     )
+    // Fetched by its outputs name, never by Mason's host path:
+    expect(device.steps()).toContain(
+      `artifact outputs/3f2a91c0/goldens/${KEY}.png`
+    )
     expect(readFileSync(join(dir, 'run', 'goldens', `${KEY}.png`))).toEqual(
       Buffer.from(MP4)
     )
@@ -450,7 +454,7 @@ describe('media', () => {
 
   it('records a refused capture as not available and fails nothing', async () => {
     fake({
-      refuseRecording: 'UNSUPPORTED',
+      refuseRecording: 'COMMAND_FAILED',
       refuseStream: 'CAPTURE_UNAVAILABLE'
     })
     const result = await media(async ctx => {
@@ -509,112 +513,136 @@ describe('media', () => {
 })
 
 describe('the tour', () => {
-  it('uses every device tool once, in order, on a recording fake', async () => {
-    const SCREEN_HEIGHT = 1000
-    device = makeFakeDevice({
-      screen: ['Welcome to\nFinancial Freedom', 'alreadyHaveAccountButton'],
-      elements: [{ id: 'usernameFormField' }, { id: 'passwordFormField' }],
-      bounds: { x: 0, y: 0, width: 500, height: SCREEN_HEIGHT },
-      foreground: APP,
-      aiVerdicts: ['pass', 'pass']
-    })
-    const launch = device.launchApp
-    device.launchApp = async params => {
-      accessLog += `{"request":{"host":"${INFO_HOST}"}}\n`
-      return await launch(params)
-    }
-    const press = device.pressKey
-    device.pressKey = async params => {
-      const out = await press(params)
-      device.screen.splice(
-        0,
-        device.screen.length,
-        'My Bitcoin',
-        'My Ethereum',
-        'walletListRow.My Bitcoin.BTC',
-        'walletListRow.My Bitcoin.BTC.send',
-        'walletListRow.My Bitcoin.BTC.send.menu',
-        'walletListRow.My Ethereum.ETH',
-        'sideMenuButton',
-        'Settings',
-        'Clear Logs'
+  for (const platform of ['ios', 'android'] as const) {
+    it(`uses every device tool, in order, on a recording ${platform} fake`, async () => {
+      const appId = platform === 'ios' ? APP : 'test.edge.android'
+      device = makeFakeDevice({
+        screen: [
+          'Welcome to\nFinancial Freedom',
+          'Already have an account? Sign in',
+          'Username',
+          'Password'
+        ],
+        bounds: { x: 0, y: 0, width: 500, height: 1000 },
+        foreground: appId,
+        aiVerdicts: ['pass', 'pass']
+      })
+      const launch = device.launchApp
+      device.launchApp = async params => {
+        accessLog += `{"request":{"host":"${INFO_HOST}"}}\n`
+        return await launch(params)
+      }
+      const press = device.pressKey
+      device.pressKey = async params => {
+        const out = await press(params)
+        device.screen.splice(
+          0,
+          device.screen.length,
+          'Assets',
+          'My Bitcoin',
+          'My Ethereum',
+          'walletListRow.My Bitcoin.BTC',
+          'walletListRow.My Bitcoin.BTC.send',
+          'walletListRow.My Bitcoin.BTC.send.menu',
+          'walletListRow.My Ethereum.ETH',
+          'sideMenuButton',
+          'Settings',
+          'Clear Logs',
+          'chevronBack'
+        )
+        return out
+      }
+      const result = await runScenario(
+        tour,
+        'tour',
+        platform === 'ios'
+          ? handoff()
+          : handoff({
+              devices: {
+                phone: {
+                  id: 'device-2',
+                  deviceClass: 'android-phone',
+                  lease: 'lease-2'
+                }
+              },
+              apps: { 'edge-android': appId }
+            }),
+        { mason: { attach: async () => device } },
+        { control }
       )
-      return out
-    }
-    const result = await runScenario(
-      tour,
-      'tour',
-      handoff(),
-      { mason: { attach: async () => device } },
-      { control }
-    )
-    // No pins yet: the goldens wait for the gate's accept run.
-    expect(result).toMatchObject({
-      status: 'unbaselined',
-      reason: 'unbaselined: wallets-listed, settings-scrolled'
+      // No pins yet: the goldens wait for the gate's accept run.
+      expect(result).toMatchObject({
+        status: 'unbaselined',
+        reason: 'unbaselined: wallets-listed, settings-scrolled'
+      })
+      const used = new Set(device.log.map(c => c.command))
+      for (const tool of [
+        'tapOn',
+        'inputText',
+        'pressKey',
+        'swipe',
+        'scroll',
+        'scrollUntilVisible',
+        'assertVisible',
+        'assertNotVisible',
+        'assertWithAI',
+        'startRecording',
+        'stopRecording',
+        'waitForAnimationToEnd',
+        // An iPhone's driver has no back; the header's chevron goes back there:
+        ...(platform === 'android' ? ['back'] : []),
+        'screenshot',
+        'hierarchy',
+        'foregroundApp',
+        'artifact',
+        'stream'
+      ]) {
+        expect([tool, used.has(tool)]).toEqual([tool, true])
+      }
+      expect(used.has('back')).toBe(platform === 'android')
+      const order = [
+        'tapOn Already have an account? Sign in',
+        'tapOn Username',
+        'tapOn Password',
+        'pressKey Enter',
+        'tapOn Assets',
+        'assertNotVisible Already have an account? Sign in',
+        'assertWithAI A wallet list shows two wallets, My Bitcoin and My Ethereum, and no error message',
+        'startRecording tour-swipe',
+        'stopRecording tour-swipe',
+        'stream',
+        'tapOn sideMenuButton',
+        'tapOn Settings',
+        'scrollUntilVisible Clear Logs',
+        'scroll UP',
+        platform === 'android' ? 'back' : 'tapOn chevronBack',
+        'assertWithAI The wallet list is on screen again'
+      ]
+      const steps = device.steps()
+      let at = -1
+      for (const step of order) {
+        const next = steps.indexOf(step, at + 1)
+        expect([step, next > at]).toEqual([step, true])
+        at = next
+      }
+      const swipes = device.log.filter(c => c.command === 'swipe')
+      expect(swipes.map(c => c.params)).toEqual([
+        { start: '60%, 50%', end: '40%, 50%', duration: 400 },
+        { start: '40%, 50%', end: '60%, 50%', duration: 400 }
+      ])
+      expect(result.checkpoints.map(c => [c.id, c.status])).toEqual([
+        ['wallets-listed', 'unbaselined'],
+        ['wallet-row-actions', 'passed'],
+        ['settings-scrolled', 'unbaselined'],
+        ['back-home', 'passed']
+      ])
+      expect(result.media.map(m => [m.name, m.verdict])).toEqual([
+        ['tour-swipe', 'saved'],
+        ['tour-stream', 'saved']
+      ])
+      for (const file of ['tour-swipe.mp4', 'tour-stream.mp4']) {
+        expect(existsSync(join(dir, 'run', file))).toBe(true)
+      }
     })
-    const used = new Set(device.log.map(c => c.command))
-    for (const tool of [
-      'tapOn',
-      'inputText',
-      'pressKey',
-      'swipe',
-      'scroll',
-      'scrollUntilVisible',
-      'assertVisible',
-      'assertNotVisible',
-      'assertWithAI',
-      'startRecording',
-      'stopRecording',
-      'waitForAnimationToEnd',
-      'back',
-      'screenshot',
-      'hierarchy',
-      'foregroundApp',
-      'artifact',
-      'stream'
-    ]) {
-      expect(used.has(tool)).toBe(true)
-    }
-    const order = [
-      'tapOn alreadyHaveAccountButton',
-      'pressKey Enter',
-      'assertNotVisible alreadyHaveAccountButton',
-      'assertWithAI A wallet list shows two wallets, My Bitcoin and My Ethereum, and no error message',
-      'startRecording tour-swipe',
-      'stopRecording tour-swipe',
-      'stream',
-      'tapOn sideMenuButton',
-      'tapOn Settings',
-      'scrollUntilVisible Clear Logs',
-      'scroll UP',
-      'back',
-      'assertWithAI The wallet list is on screen again'
-    ]
-    const steps = device.steps()
-    let at = -1
-    for (const step of order) {
-      const next = steps.indexOf(step, at + 1)
-      expect([step, next > at]).toEqual([step, true])
-      at = next
-    }
-    const swipes = device.log.filter(c => c.command === 'swipe')
-    expect(swipes.map(c => c.params)).toEqual([
-      { start: '60%, 50%', end: '40%, 50%', duration: 400 },
-      { start: '40%, 50%', end: '60%, 50%', duration: 400 }
-    ])
-    expect(result.checkpoints.map(c => [c.id, c.status])).toEqual([
-      ['wallets-listed', 'unbaselined'],
-      ['wallet-row-actions', 'passed'],
-      ['settings-scrolled', 'unbaselined'],
-      ['back-home', 'passed']
-    ])
-    expect(result.media.map(m => [m.name, m.verdict])).toEqual([
-      ['tour-swipe', 'saved'],
-      ['tour-stream', 'saved']
-    ])
-    for (const file of ['tour-swipe.mp4', 'tour-stream.mp4']) {
-      expect(existsSync(join(dir, 'run', file))).toBe(true)
-    }
-  })
+  }
 })

@@ -30,3 +30,27 @@ export async function tapFirm(
     })
   }
 }
+
+/**
+ * Taps the first of several ways to find one element, for screens whose
+ * ids may not reach the native view (a library's testID on an iPhone, say):
+ * visible text first, an id only as a fallback with a short wait.
+ */
+export async function tapOneOf(
+  device: EdgeDevice,
+  selectors: ElementSelector[]
+): Promise<void> {
+  let last: unknown
+  for (const selector of selectors) {
+    try {
+      await tapFirm(device, selector)
+      return
+    } catch (error: unknown) {
+      const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown }
+      // Only a step that found nothing moves on; a device fault stops here:
+      if (name === 'DeviceError' && code !== 'COMMAND_FAILED') throw error
+      last = error
+    }
+  }
+  throw last
+}
