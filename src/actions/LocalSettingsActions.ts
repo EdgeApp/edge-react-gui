@@ -157,6 +157,25 @@ export function setSpamFilterOn(
   }
 }
 
+/**
+ * Records that the user answered the contacts access ask, so later screens
+ * show the compact "Grant Contacts Access" row instead of the full ask.
+ * Updates the UI before the disk write, so the answer shows even if saving
+ * fails.
+ */
+export function setContactsPermissionShown(
+  contactsPermissionShown: boolean
+): ThunkAction<Promise<void>> {
+  return async (dispatch, getState) => {
+    const { account } = getState().core
+    dispatch({
+      type: 'UI/SETTINGS/SET_CONTACTS_PERMISSION_SHOWN',
+      data: { contactsPermissionShown }
+    })
+    await writeContactsPermissionShown(account, contactsPermissionShown)
+  }
+}
+
 const writePasswordReminderSetting = async (
   account: EdgeAccount,
   passwordReminder: PasswordReminder

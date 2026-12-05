@@ -4,7 +4,6 @@ import type { AirshipBridge } from 'react-native-airship'
 import { check } from 'react-native-permissions'
 import { sprintf } from 'sprintf-js'
 
-import { writeContactsPermissionShown } from '../../actions/LocalSettingsActions'
 import { Fontello } from '../../assets/vector'
 import { lstrings } from '../../locales/strings'
 import { permissionNames } from '../../reducers/PermissionsReducer'
@@ -25,59 +24,50 @@ interface Props {
 let isModalShowing = false
 
 /**
- * Shows one instance of this modal asking if the user wants to grant contacts
- * permissions, if the system contacts permission isn't granted.
+ * Asks the system for contacts access, opening the system settings if the
+ * permission is blocked, and stores the resulting status in redux so the
+ * contacts load right away.
  *
- * @returns Result of Contacts Access modal or undefined if no modal shown or
- * the modal was dismissed somehow.
+ * @returns True if the app can now read contacts.
  */
-export function maybeShowContactsPermissionModal(): ThunkAction<
-  Promise<ContactsPermissionResult | undefined>
-> {
-  return async (dispatch, getState) => {
-    const state = getState()
-    const { account } = state.core
-
-    // Bail if we are currently showing the modal:
-    if (isModalShowing) return
-    isModalShowing = true
-
-    // Bail if we have ever show the modal:
-    const { contactsPermissionShown } = state.ui.settings
-    if (contactsPermissionShown) return
-
-    // Bail if we already have permission:
-    const contactsPermissionOn =
-      (await check(permissionNames.contacts).catch(
-        (_error: unknown) => 'denied'
-      )) === 'granted'
-    if (contactsPermissionOn) return
-
-    // Show the modal:
-    const result = await Airship.show<ContactsPermissionResult | undefined>(
-      bridge => <ContactsPermissionModal bridge={bridge} />
-    )
-    await writeContactsPermissionShown(account, true)
-
-    return result
+export function requestContactsAccess(): ThunkAction<Promise<boolean>> {
+  return async dispatch => {
+    await requestContactsPermission(true)
+    const status = await check(permissionNames.contacts)
+    dispatch({ type: 'PERMISSIONS/UPDATE', data: { contacts: status } })
+    return status === 'granted' || status === 'limited'
   }
 }
 
-export function promptForContactsPermission(): ThunkAction<Promise<void>> {
+/**
+ * Shows the full contacts access modal, and requests access if the user
+ * chooses Allow. Only one modal shows at a time.
+ *
+ * @returns True if the app can now read contacts, or undefined if another
+ * copy of the modal is already showing.
+ */
+export function showContactsPermissionModal(): ThunkAction<
+  Promise<boolean | undefined>
+> {
   return async dispatch => {
-    const result = await dispatch(maybeShowContactsPermissionModal())
-    if (result === 'allow') {
-      await requestContactsPermission(true)
+    if (isModalShowing) return
+    isModalShowing = true
+    try {
+      const result = await Airship.show<ContactsPermissionResult | undefined>(
+        bridge => <ContactsPermissionModal bridge={bridge} />
+      )
+      if (result !== 'allow') return false
+      return await dispatch(requestContactsAccess())
+    } finally {
+      isModalShowing = false
     }
   }
 }
 
 /**
- * Shows the modal if it hasn't been shown before, and attempts to set the
- * system contacts permission setting
+ * The icon, title, and explanation of why the app asks for contacts access.
  */
-const ContactsPermissionModal: React.FC<Props> = props => {
-  const { bridge } = props
+export const ContactsPermissionMessage: React.FC = () => {
   const theme = useTheme()
   const styles = getStyles(theme)
 
@@ -95,15 +85,7 @@ const ContactsPermissionModal: React.FC<Props> = props => {
   )
 
   return (
-    <ButtonsModal
-      bridge={bridge}
-      disableCancel
-      buttons={{
-        allow: { label: lstrings.string_allow },
-        deny: { label: lstrings.string_deny }
-      }}
-      fullScreen
-    >
+    <>
       <View style={styles.headerContainer}>
         <View style={styles.iconCircle}>
           <Fontello
@@ -125,6 +107,27 @@ const ContactsPermissionModal: React.FC<Props> = props => {
       <EdgeText numberOfLines={0} style={styles.message}>
         {message3}
       </EdgeText>
+    </>
+  )
+}
+
+/**
+ * Explains why the app asks for contacts access, with Allow and Deny buttons.
+ */
+const ContactsPermissionModal: React.FC<Props> = props => {
+  const { bridge } = props
+
+  return (
+    <ButtonsModal
+      bridge={bridge}
+      disableCancel
+      buttons={{
+        allow: { label: lstrings.string_allow },
+        deny: { label: lstrings.string_deny }
+      }}
+      fullScreen
+    >
+      <ContactsPermissionMessage />
     </ButtonsModal>
   )
 }

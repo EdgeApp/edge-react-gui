@@ -1,18 +1,28 @@
 import * as React from 'react'
-import { Image } from 'react-native'
+import { Image, Keyboard } from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
 import { sprintf } from 'sprintf-js'
 
+import { setContactsPermissionShown } from '../../actions/LocalSettingsActions'
+import { Fontello } from '../../assets/vector'
 import { getMerchantThumbnail } from '../../hooks/redux/useContactThumbnail'
-import { useAsyncEffect } from '../../hooks/useAsyncEffect'
+import { useHandler } from '../../hooks/useHandler'
 import { lstrings } from '../../locales/strings'
 import { useDispatch, useSelector } from '../../types/reactRedux'
 import type { GuiContact } from '../../types/types'
 import { normalizeForSearch } from '../../util/utils'
+import { ModalButtons } from '../buttons/ModalButtons'
+import { EdgeCard } from '../cards/EdgeCard'
+import { showError } from '../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
+import type { FilledTextInputRef } from '../themed/FilledTextInput'
 import { SelectableRow } from '../themed/SelectableRow'
 import { VectorIcon } from '../themed/VectorIcon'
-import { promptForContactsPermission } from './ContactsPermissionModal'
+import {
+  ContactsPermissionMessage,
+  requestContactsAccess,
+  showContactsPermissionModal
+} from './ContactsPermissionModal'
 import { ListModal } from './ListModal'
 
 export interface ContactModalResult {
@@ -34,7 +44,21 @@ export const ContactListModal: React.FC<Props> = ({
   const theme = useTheme()
   const styles = getStyles(theme)
   const contacts = useSelector(state => state.contacts)
+  const contactsPermission = useSelector(state => state.permissions.contacts)
+  const contactsPermissionShown = useSelector(
+    state => state.ui.settings.contactsPermissionShown
+  )
   const dispatch = useDispatch()
+  const textInputRef = React.useRef<FilledTextInputRef>(null)
+
+  const hasContactsAccess =
+    contactsPermission === 'granted' || contactsPermission === 'limited'
+
+  // Keep the keyboard down while the full contacts ask shows, so it stays
+  // readable. Decided once, since `autoFocus` only applies on mount:
+  const [autoFocus] = React.useState(
+    hasContactsAccess || contactsPermissionShown
+  )
 
   const rowComponent = ({
     givenName,
@@ -105,18 +129,68 @@ export const ContactListModal: React.FC<Props> = ({
     bridge.resolve({ contactName, thumbnailPath: null })
   }
 
-  useAsyncEffect(
-    async () => {
-      await dispatch(promptForContactsPermission())
-    },
-    [],
-    'ContactListModal'
-  )
+  const focusTextInput = (): void => {
+    textInputRef.current?.focus()
+  }
+
+  const handleAllow = useHandler(async () => {
+    let hasAccess = false
+    try {
+      hasAccess = await dispatch(requestContactsAccess())
+    } finally {
+      await dispatch(setContactsPermissionShown(true))
+    }
+    if (!hasAccess) focusTextInput()
+  })
+
+  const handleDeny = useHandler(async () => {
+    focusTextInput()
+    await dispatch(setContactsPermissionShown(true))
+  })
+
+  const handleGrantAccess = useHandler(async () => {
+    Keyboard.dismiss()
+    try {
+      const hasAccess = await dispatch(showContactsPermissionModal())
+      if (hasAccess === false) focusTextInput()
+    } catch (error: unknown) {
+      showError(error)
+    }
+  })
+
+  const renderContactsAccess = (): React.ReactElement | undefined => {
+    if (hasContactsAccess) return undefined
+    if (contactsPermissionShown) {
+      return (
+        <SelectableRow
+          icon={
+            <Fontello
+              name="address-book"
+              size={theme.rem(1.5)}
+              color={theme.icon}
+              style={styles.grantAccessIcon}
+            />
+          }
+          title={lstrings.contacts_permission_grant_access}
+          onPress={handleGrantAccess}
+        />
+      )
+    }
+    return (
+      <EdgeCard>
+        <ContactsPermissionMessage />
+        <ModalButtons
+          primary={{ label: lstrings.string_allow, onPress: handleAllow }}
+          secondary={{ label: lstrings.string_deny, onPress: handleDeny }}
+        />
+      </EdgeCard>
+    )
+  }
 
   return (
     <ListModal
       bridge={bridge}
-      title={sprintf(lstrings.transaction_details_person_input, contactType)}
+      title={sprintf(lstrings.transaction_details_enter_person_1s, contactType)}
       label={contactType}
       searchIcon={false}
       onSubmitEditing={handleSubmitEditing}
@@ -125,8 +199,10 @@ export const ContactListModal: React.FC<Props> = ({
       rowComponent={rowComponent}
       rowDataFilter={rowDataFilter}
       autoCapitalize="words"
-      autoFocus
+      autoFocus={autoFocus}
       autoSelect
+      listHeader={renderContactsAccess()}
+      textInputRef={textInputRef}
     />
   )
 }
@@ -137,6 +213,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
     width: theme.rem(2)
   },
   tileAvatarIcon: {
+    marginRight: theme.rem(0.5)
+  },
+  grantAccessIcon: {
     marginRight: theme.rem(0.5)
   }
 }))
