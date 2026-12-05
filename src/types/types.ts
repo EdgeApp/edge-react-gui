@@ -456,6 +456,12 @@ export interface AppConfig {
     extraTabBarIconName: string
   }
   supportChatSite?: string
+  /**
+   * Intercom workspace app id for the in-app Live Chat. When set, the Help
+   * modal's Live Chat row opens the Intercom Messenger inside the app;
+   * otherwise it falls back to `supportChatSite` in the browser.
+   */
+  supportChatIntercomAppId?: string
 }
 
 /**
