@@ -53,36 +53,39 @@ interface Props<T> {
   }) => void
 }
 
-export function ListModal<T>({
-  bridge,
-  title,
-  message,
-  textInput = true,
-  initialValue = '',
-  rowsData = [],
-  fullScreen = true,
-  autoSelect = false,
-  rowComponent,
-  rowDataFilter,
-  onSubmitEditing,
-  onViewableItemsChanged,
-  label: placeholder,
-  ...textProps
-}: Props<T>) {
+// React.FC cannot carry the row type parameter that callers rely on:
+// eslint-disable-next-line edge/react-fc-component-definition
+export function ListModal<T>(props: Props<T>): React.ReactElement {
+  const {
+    bridge,
+    title,
+    message,
+    textInput = true,
+    initialValue = '',
+    rowsData = [],
+    fullScreen,
+    autoSelect = false,
+    rowComponent,
+    rowDataFilter,
+    onSubmitEditing,
+    onViewableItemsChanged,
+    label: placeholder,
+    ...textProps
+  } = props
   const theme = useTheme()
   const [text, setText] = React.useState<string>(initialValue)
   const [filteredRows, setFilteredRows] = useFilter(rowsData, rowDataFilter)
   const renderItem: ListRenderItem<T> = ({ item }) =>
-    rowComponent ? rowComponent(item) : null
-  const handleCancel = () => {
+    rowComponent != null ? rowComponent(item) : null
+  const handleCancel = (): void => {
     bridge.resolve(undefined)
   }
-  const handleChangeText = (text: string) => {
+  const handleChangeText = (text: string): void => {
     setText(text)
     setFilteredRows(text)
   }
 
-  const handleSubmitEditing = () => {
+  const handleSubmitEditing = (): void => {
     onSubmitEditing != null ? onSubmitEditing(text) : bridge.resolve(text)
   }
 

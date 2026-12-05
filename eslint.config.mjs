@@ -223,7 +223,7 @@ export default [
       'src/components/modals/GradientFadeout.tsx',
 
       'src/components/modals/InsufficientFeesModal.tsx',
-      'src/components/modals/ListModal.tsx',
+
       'src/components/modals/LoanWelcomeModal.tsx',
 
       'src/components/modals/PasswordReminderModal.tsx',
@@ -421,7 +421,7 @@ export default [
       'src/hooks/useBackButtonToast.tsx',
       'src/hooks/useCryptoText.ts',
       'src/hooks/useExperimentConfig.ts',
-      'src/hooks/useFilter.ts',
+
       'src/hooks/useHistoricalRate.ts',
       'src/hooks/useIconColor.ts',
       'src/hooks/useIsAccountFunded.ts',
