@@ -748,7 +748,14 @@ export async function setConfigFlags(
   flags: Record<string, boolean>
 ): Promise<void> {
   const file = join(root, 'config.json')
-  const config = JSON.parse(await readFile(file, 'utf8'))
+  const text = await readFile(file, 'utf8')
+  let config
+  try {
+    config = JSON.parse(text)
+  } catch {
+    // JSON.parse's own message quotes the text around the error:
+    throw new Error('config.json is not valid JSON')
+  }
   await writeFile(file, JSON.stringify({ ...config, ...flags }, null, 2))
 }
 

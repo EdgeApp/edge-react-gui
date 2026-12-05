@@ -718,6 +718,21 @@ describe('Masonfile', () => {
     }
   })
 
+  it('refuses a malformed config.json without quoting it', async () => {
+    const { root } = recordStage('develop')
+    const text = '{"A":"fixture-config-text",'
+    writeFileSync(join(root, 'config.json'), text)
+    const message = await setConfigFlags(root, {
+      ENABLE_E2E_STACKS: true
+    }).then(
+      () => 'no error',
+      (error: unknown) => String(error)
+    )
+    expect(message).toBe('Error: config.json is not valid JSON')
+    expect(message.includes('fixture-config-text')).toBe(false)
+    expect(readFileSync(join(root, 'config.json'), 'utf8')).toBe(text)
+  })
+
   it('sets the Maestro flag in config.json and keeps the rest', async () => {
     const { root } = recordStage('develop')
     writeFileSync(
