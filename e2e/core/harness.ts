@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { WorldAccount, WorldAccounts } from '../stack/world'
-import { makeCheckpoint } from './checkpoint'
+import { checkpointStatus, makeCheckpoint } from './checkpoint'
 import { makeContext } from './context'
 import {
   type ControlClient,
@@ -10,104 +10,282 @@ import {
   makeControlClient,
   type StackHandle
 } from './control'
-import { DeviceError, type EdgeDevice } from './device'
 import {
+  DeviceError,
+  type EdgeDevice,
+  isStepFailure,
+  type MediaClient
+} from './device'
+import {
+  type AppKind,
   type DeviceClass,
   type EdgeE2eSpec,
+  type Platform,
   type Surface,
-  SURFACE_APP
+  SURFACE_APP,
+  SURFACE_PLATFORM
 } from './e2eSpec'
+import { osFitsClass } from './goldens'
+import { makeRecordScreen, makeStreamScreen } from './media'
 import {
   BlockedError,
   CheckpointFailure,
   type CheckpointRecord,
   HarnessError,
   isProgrammingError,
+  type MediaRecord,
   type RunResult,
+  type Status,
   writeResult
 } from './result'
 
-function isNamed(error: unknown, name: string): boolean {
-  return (error as { name?: unknown } | null)?.name === name
+/**
+ * The runner imports only this file and the test, so the types and error
+ * classes it needs or may meet come from here. A `DeviceError` of the
+ * runner's own class counts too, matched by name.
+ */
+export { ControlError, DeviceError, isProgrammingError }
+export type {
+  DeviceClass,
+  EdgeDevice,
+  EdgeE2eSpec,
+  MediaClient,
+  Platform,
+  RunResult
+}
+
+/** The runner checks this before it calls `runScenario`. */
+export const HARNESS_VERSION = 2
+
+/** How the harness reaches Mason: the runner's adapter over its device API. */
+export interface MasonClient {
+  attach: (
+    deviceId: string,
+    opts: { platform: Platform; appId: string }
+  ) => Promise<EdgeDevice>
+}
+
+export interface Live {
+  mason: MasonClient
 }
 
 /**
- * The runner imports only this file and the test, so the error classes it
- * may throw or meet come from here. A `DeviceError` of the runner's own class
- * counts too, matched by name.
+ * One role's device as the runner hands it: the Mason device id, the lease it
+ * holds, and the OS and its major from Mason's device listing, which the
+ * golden key names.
  */
-export { ControlError, DeviceError, isProgrammingError }
-
-/** The runner checks this before it calls `runScenario`. */
-export const HARNESS_VERSION = 1
+export interface HandoffDevice {
+  id: string
+  deviceClass: DeviceClass
+  lease: string
+  os: Platform
+  /** A positive integer, e.g. 26 for iOS 26.4. */
+  osMajor: number
+}
 
 /** Everything the runner hands the harness for one scenario. */
 export interface Handoff {
-  version: 1
-  /** Role → the leased device. */
-  devices: Record<string, { id: string; deviceClass: string; real: boolean }>
-  /** App kind → app id. */
-  apps: Record<string, string>
+  version: 2
+  /** Role → the Mason device id, the lease the runner holds on it, and its OS. */
+  devices: Record<string, HandoffDevice>
+  apps: Partial<Record<AppKind, string>>
   stack: StackHandle
   /** Module → commit, for result.json. */
   composition: Record<string, string>
   /** World → the directory the runner restored it from. */
-  worlds: Record<string, string>
+  fixtures: Record<string, string>
   build?: { masonRunId: string; buildId: string; branch: string }
   /** The surface the runner chose; without it, the first one the devices meet. */
   surface?: Surface
+  /** Only the names the spec declares. */
+  secrets?: Record<string, string>
+  /** The pinned images the runner fetched, and the stage it would accept into. */
+  goldens?: { dir: string; stage: string }
   runDir: string
 }
 
-export interface Live {
-  mason: { attach: (deviceId: string) => Promise<EdgeDevice> }
+/** What a spec needs, as the runner reads it before it procures anything. */
+export interface NormalizedNeeds {
+  surfaces: Array<{
+    surface: string
+    roles: Array<{
+      role: string
+      class: DeviceClass
+      features: string[]
+      simulator: 'never'
+    }>
+    apps: string[]
+  }>
+  fixtures: string[]
+  secrets: string[]
+  stack: 'isolated'
+  minutes: number
 }
 
-export interface HarnessOptions {
-  /** A control client for the stack; the handoff's by default. */
-  control?: ControlClient
-  log?: (line: string) => void
-  now?: () => number
+export function normalizedNeeds(spec: EdgeE2eSpec): NormalizedNeeds {
+  return {
+    surfaces: Object.entries(spec.surfaces).map(([surface, needs]) => ({
+      surface,
+      roles: (needs?.devices ?? []).map(role => ({
+        role: role.role,
+        class: role.needs.class,
+        features: [...(role.needs.features ?? [])],
+        simulator: role.simulator
+      })),
+      apps: [SURFACE_APP[surface as Surface]]
+    })),
+    fixtures: [...(spec.fixtures ?? [])],
+    secrets: [...(spec.secrets ?? [])],
+    stack: spec.stack,
+    minutes: spec.minutes
+  }
 }
 
 /**
  * The surface to run: the chosen one when the runner names it, else the first
- * whose every device need the handoff's devices meet. Blocked, naming the
- * roles, when the devices fall short.
+ * whose every role the handoff's devices meet.
  */
 export function pickSurface(
   spec: EdgeE2eSpec,
   devices: Handoff['devices'],
   chosen?: Surface
-): Surface {
+): Surface | undefined {
   const surfaces = Object.entries(spec.surfaces).filter(
     ([surface]) => chosen == null || surface === chosen
   )
-  if (surfaces.length === 0) {
-    throw new BlockedError(`${spec.id} has no surface ${String(chosen)}`)
-  }
-  const missing: string[] = []
-  for (const [surface, needs] of surfaces) {
-    const unmet = (needs?.devices ?? []).filter(
-      need => devices[need.role]?.deviceClass !== need.class
+  const met = surfaces.find(([, needs]) =>
+    (needs?.devices ?? []).every(
+      role => devices[role.role]?.deviceClass === role.needs.class
     )
-    if (unmet.length === 0) return surface as Surface
-    missing.push(...unmet.map(need => `${need.role} (${need.class})`))
+  )
+  return (met ?? surfaces[0])?.[0] as Surface | undefined
+}
+
+/**
+ * The first thing the handoff lacks for the scenario, on the chosen surface
+ * only: a role, a device of the right class, the surface's app, a fixture or
+ * a secret. Undefined when it has everything.
+ */
+export function handoffProblem(
+  spec: EdgeE2eSpec,
+  scenario: string,
+  handoff: Handoff
+): string | undefined {
+  if (spec.scenarios[scenario] == null) {
+    return `${spec.id} has no scenario ${scenario}`
   }
-  throw new BlockedError(`No device for ${[...new Set(missing)].join(', ')}`)
+  const surface = pickSurface(spec, handoff.devices, handoff.surface)
+  if (surface == null) {
+    return handoff.surface == null
+      ? `${spec.id} has no surface`
+      : `${spec.id} has no surface ${handoff.surface}`
+  }
+  for (const role of spec.surfaces[surface]?.devices ?? []) {
+    const device = handoff.devices[role.role]
+    if (device == null) return `No device for role ${role.role}`
+    if (device.deviceClass !== role.needs.class) {
+      return `Role ${role.role} needs class ${role.needs.class}, not ${device.deviceClass}`
+    }
+  }
+  const app = SURFACE_APP[surface]
+  if (handoff.apps[app] == null) return `No app id for ${app}`
+  for (const fixture of spec.fixtures ?? []) {
+    if (handoff.fixtures[fixture] == null) {
+      return `Fixture ${fixture} was not restored`
+    }
+  }
+  for (const secret of spec.secrets ?? []) {
+    if (handoff.secrets?.[secret] == null) return `No secret ${secret}`
+  }
+}
+
+/**
+ * What is wrong with a role's device OS on the chosen surface: no os or
+ * osMajor, a major that is not a positive integer, or an OS its class does
+ * not run. The runner fills these, so a fault here is the runner's.
+ */
+export function deviceOsProblem(
+  spec: EdgeE2eSpec,
+  surface: Surface,
+  devices: Handoff['devices']
+): string | undefined {
+  for (const role of spec.surfaces[surface]?.devices ?? []) {
+    const device: Partial<HandoffDevice> = devices[role.role] ?? {}
+    const os: unknown = device.os
+    const osMajor: unknown = device.osMajor
+    if (os == null) return `Role ${role.role}: the handoff's device has no os`
+    if (osMajor == null) {
+      return `Role ${role.role}: the handoff's device has no osMajor`
+    }
+    if (
+      typeof osMajor !== 'number' ||
+      !Number.isInteger(osMajor) ||
+      osMajor < 1
+    ) {
+      return `Role ${role.role}: osMajor ${JSON.stringify(
+        osMajor
+      )} is not a positive integer`
+    }
+    // handoffProblem has matched the device's class to the role's:
+    if (typeof os !== 'string' || !osFitsClass(role.needs.class, os)) {
+      return `Role ${role.role}: os ${JSON.stringify(os)} does not fit class ${
+        role.needs.class
+      }`
+    }
+  }
 }
 
 function readAccounts(dir: string, world: string): WorldAccount[] {
   const path = join(dir, 'accounts.json')
   if (!existsSync(path)) throw new BlockedError(`World ${world} has no ${path}`)
-  return (JSON.parse(readFileSync(path, 'utf8')) as WorldAccounts).accounts
+  let parsed: Partial<WorldAccounts> | null
+  try {
+    parsed = JSON.parse(readFileSync(path, 'utf8'))
+  } catch (error: unknown) {
+    throw new HarnessError(
+      `World ${world}: ${path} is not JSON: ${String(error)}`
+    )
+  }
+  if (!Array.isArray(parsed?.accounts)) {
+    throw new HarnessError(`World ${world}: ${path} has no accounts list`)
+  }
+  return parsed.accounts
+}
+
+/**
+ * The run's status from its checkpoints: failed before unbaselined before
+ * needs-review, naming the checkpoints that set it, else passed.
+ */
+function finalStatus(checkpoints: CheckpointRecord[]): {
+  status: Status
+  reason?: string
+} {
+  const statuses = checkpoints.map(checkpointStatus)
+  for (const status of ['failed', 'unbaselined', 'needs-review'] as const) {
+    const ids = checkpoints
+      .filter((_, i) => statuses[i] === status)
+      .map(record => record.id)
+    if (ids.length > 0) {
+      return { status, reason: `${status}: ${ids.join(', ')}` }
+    }
+  }
+  return { status: 'passed' }
+}
+
+export interface HarnessOptions {
+  /** A control client for the stack; the handoff's by default. */
+  control?: ControlClient
+  /** The `e2e` directory whose golden pins decide each golden; this one by default. */
+  e2eDir?: string
+  log?: (line: string) => void
+  now?: () => number
 }
 
 /**
  * Runs one scenario on devices the runner leased and prepared, against the
  * stack it brought up. Checks the handoff against the spec, attaches each
- * device, runs the scenario, and always writes `result.json`. It never
- * leases, installs or deletes a device.
+ * role's device through `live.mason`, runs the scenario, and always writes
+ * `result.json`. It never leases, installs, clears or releases a device.
  */
 export async function runScenario(
   spec: EdgeE2eSpec,
@@ -120,6 +298,7 @@ export async function runScenario(
   const log = opts.log ?? (() => {})
   const started = now()
   const checkpoints: CheckpointRecord[] = []
+  const media: MediaRecord[] = []
   const result: RunResult = {
     spec: spec.id,
     scenario,
@@ -130,7 +309,8 @@ export async function runScenario(
     composition: handoff.composition ?? {},
     build: handoff.build,
     stack: { name: handoff.stack?.name, commits: handoff.stack?.commits ?? {} },
-    checkpoints
+    checkpoints,
+    media
   }
 
   try {
@@ -141,52 +321,74 @@ export async function runScenario(
       )
     }
     const run = spec.scenarios[scenario]
-    if (run == null)
+    if (run == null) {
       throw new HarnessError(`${spec.id} has no scenario ${scenario}`)
+    }
+    const problem = handoffProblem(spec, scenario, handoff)
+    if (problem != null) throw new BlockedError(problem)
 
-    const surface = pickSurface(spec, handoff.devices, handoff.surface)
+    const surface = pickSurface(spec, handoff.devices, handoff.surface)!
     result.surface = surface
-    const appKind = SURFACE_APP[surface]
-    if (handoff.apps[appKind] == null) {
-      throw new BlockedError(`No app id for ${appKind}`)
-    }
+    const osProblem = deviceOsProblem(spec, surface, handoff.devices)
+    if (osProblem != null) throw new HarnessError(osProblem)
+    const appId = handoff.apps[SURFACE_APP[surface]]!
+    const platform = SURFACE_PLATFORM[surface]
     const accounts: WorldAccount[] = []
-    for (const world of spec.worlds ?? []) {
-      const dir = handoff.worlds[world]
-      if (dir == null) throw new BlockedError(`World ${world} was not restored`)
-      accounts.push(...readAccounts(dir, world))
+    for (const world of spec.fixtures ?? []) {
+      accounts.push(...readAccounts(handoff.fixtures[world], world))
     }
 
-    const needs = spec.surfaces[surface]?.devices ?? []
+    const roles = spec.surfaces[surface]?.devices ?? []
     const devices: Record<
       string,
-      { device: EdgeDevice; deviceClass: DeviceClass }
+      {
+        device: EdgeDevice
+        deviceClass: DeviceClass
+        os: Platform
+        osMajor: number
+      }
     > = {}
-    for (const need of needs) {
-      const { id } = handoff.devices[need.role]
-      result.devices[need.role] = { id, deviceClass: need.class }
-      const device = await live.mason.attach(id).catch((error: unknown) => {
-        throw new HarnessError(`Attaching ${need.role}: ${String(error)}`)
-      })
-      devices[need.role] = { device, deviceClass: need.class }
+    for (const role of roles) {
+      const { id, os, osMajor } = handoff.devices[role.role]
+      result.devices[role.role] = { id, deviceClass: role.needs.class }
+      const device = await live.mason
+        .attach(id, { platform, appId })
+        .catch((error: unknown) => {
+          throw new HarnessError(`Attaching ${role.role}: ${String(error)}`)
+        })
+      devices[role.role] = {
+        device,
+        deviceClass: role.needs.class,
+        os,
+        osMajor
+      }
     }
 
     const control = opts.control ?? makeControlClient(handoff.stack.control)
     // Requests before this offset came from stack up or world restores:
     const launchOffset = (await control.serverLog('caddy', 'end')).to
-    const roles = needs.map(need => need.role)
+    const names = roles.map(role => role.role)
+    const deviceOf = (role: string): EdgeDevice => ctx.device(role)
     const ctx = makeContext({
       devices,
       apps: handoff.apps,
       accounts,
       stack: { name: handoff.stack.name, hosts: handoff.stack.hosts, control },
+      declaredSecrets: spec.secrets ?? [],
+      secrets: handoff.secrets ?? {},
+      runDir: handoff.runDir,
       log,
       checkpoint: makeCheckpoint({
-        device: role => ctx.device(role),
+        device: deviceOf,
+        deviceClass: role => devices[role].deviceClass,
+        deviceOs: role => ({
+          os: devices[role].os,
+          osMajor: devices[role].osMajor
+        }),
         defaultRole: () => {
-          if (roles.length === 1) return roles[0]
+          if (names.length === 1) return names[0]
           throw new HarnessError(
-            `Name the checkpoint's role: this scenario has ${roles.join(', ')}`
+            `Name the checkpoint's role: this scenario has ${names.join(', ')}`
           )
         },
         appId: role => ctx.app(role),
@@ -197,28 +399,36 @@ export async function runScenario(
           handoff.stack.hosts.sync
         ],
         launchOffset,
+        specId: spec.id,
+        scenario,
+        e2eDir: opts.e2eDir ?? join(__dirname, '..'),
+        goldensDir: handoff.goldens?.dir,
         runDir: handoff.runDir,
         records: checkpoints
+      }),
+      recordScreen: makeRecordScreen({
+        device: deviceOf,
+        runDir: handoff.runDir,
+        records: media
+      }),
+      streamScreen: makeStreamScreen({
+        device: deviceOf,
+        runDir: handoff.runDir,
+        records: media
       })
     })
 
     log(`${spec.id}#${scenario} on ${surface}`)
     try {
       await run(ctx)
-      result.status = 'passed'
+      Object.assign(result, finalStatus(checkpoints))
     } catch (error: unknown) {
-      // The spec, the runner or the device broke, not the app:
-      if (
-        error instanceof BlockedError ||
-        error instanceof HarnessError ||
-        error instanceof DeviceError ||
-        error instanceof ControlError ||
-        isNamed(error, 'DeviceError') ||
-        isProgrammingError(error)
-      ) {
+      // Only a checkpoint, or a device step that found the app wrong, is the
+      // app's failure. Anything else (a device fault, a network error the
+      // runner rethrew, a bug in the spec or the harness) is not:
+      if (!(error instanceof CheckpointFailure) && !isStepFailure(error)) {
         throw error
       }
-      // A checkpoint, or a device command that found the app wrong:
       result.status = 'failed'
       result.reason = error instanceof Error ? error.message : String(error)
       if (!(error instanceof CheckpointFailure)) log(`failed: ${result.reason}`)

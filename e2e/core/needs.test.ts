@@ -1,0 +1,519 @@
+/**
+ * @jest-environment node
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
+
+import hello from '../tests/accounts/login/wallets.e2e'
+import tour from '../tests/platform/devices/tour.e2e'
+import type { EdgeE2eSpec } from './e2eSpec'
+import {
+  goldenKey,
+  goldenPinPath,
+  listPinKeys,
+  parseGoldenKey,
+  readGoldenSuite,
+  readPin
+} from './goldens'
+import {
+  type Handoff,
+  handoffProblem,
+  HARNESS_VERSION,
+  normalizedNeeds,
+  pickSurface
+} from './harness'
+import { checkpointCalls, lintCheckpoints, lintGoldens } from './lint'
+import { manifestProblem, renderManifest, writeManifest } from './manifest'
+import { globToRegExp, selectScenarios } from './select'
+
+let dir: string
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'needs-test-'))
+})
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true })
+})
+
+const E2E_DIR = join(__dirname, '..')
+const REPO = join(E2E_DIR, '..')
+const SPECS = [
+  { file: join(E2E_DIR, 'tests/accounts/login/wallets.e2e.ts'), spec: hello },
+  { file: join(E2E_DIR, 'tests/platform/devices/tour.e2e.ts'), spec: tour }
+]
+
+const twoSurfaces: EdgeE2eSpec = {
+  ...hello,
+  secrets: ['partner'],
+  surfaces: {
+    'ios-app': {
+      devices: [
+        { role: 'buyer', needs: { class: 'ios-phone' }, simulator: 'never' },
+        { role: 'seller', needs: { class: 'ios-phone' }, simulator: 'never' }
+      ]
+    },
+    'android-app': {
+      devices: [
+        {
+          role: 'buyer',
+          needs: { class: 'android-phone', features: [] },
+          simulator: 'never'
+        }
+      ]
+    }
+  }
+}
+
+function handoff(over: Partial<Handoff> = {}): Handoff {
+  return {
+    version: HARNESS_VERSION,
+    devices: {
+      buyer: {
+        id: 'd1',
+        deviceClass: 'ios-phone',
+        lease: 'l1',
+        os: 'ios',
+        osMajor: 26
+      },
+      seller: {
+        id: 'd2',
+        deviceClass: 'ios-phone',
+        lease: 'l2',
+        os: 'ios',
+        osMajor: 26
+      }
+    },
+    apps: { 'edge-ios': 'test.ios' },
+    stack: {
+      name: 'p01',
+      hosts: { login: 'l', sync: 's', info: 'i', control: 'c' },
+      control: { url: 'c', token: 't' },
+      commits: {}
+    },
+    composition: {},
+    fixtures: { hello: '/restored/hello' },
+    secrets: { partner: 'x' },
+    runDir: '/run',
+    ...over
+  }
+}
+
+describe('normalizedNeeds', () => {
+  it('lists each surface with its roles, app, fixtures and secrets', () => {
+    expect(normalizedNeeds(twoSurfaces)).toEqual({
+      surfaces: [
+        {
+          surface: 'ios-app',
+          roles: [
+            {
+              role: 'buyer',
+              class: 'ios-phone',
+              features: [],
+              simulator: 'never'
+            },
+            {
+              role: 'seller',
+              class: 'ios-phone',
+              features: [],
+              simulator: 'never'
+            }
+          ],
+          apps: ['edge-ios']
+        },
+        {
+          surface: 'android-app',
+          roles: [
+            {
+              role: 'buyer',
+              class: 'android-phone',
+              features: [],
+              simulator: 'never'
+            }
+          ],
+          apps: ['edge-android']
+        }
+      ],
+      fixtures: ['hello'],
+      secrets: ['partner'],
+      stack: 'isolated',
+      minutes: 5
+    })
+    expect(normalizedNeeds({ ...hello, fixtures: undefined }).fixtures).toEqual(
+      []
+    )
+  })
+})
+
+describe('handoffProblem', () => {
+  it('names a missing role, app, fixture or secret', () => {
+    expect(handoffProblem(twoSurfaces, 'hello', handoff())).toBeUndefined()
+    expect(
+      handoffProblem(
+        twoSurfaces,
+        'hello',
+        handoff({
+          devices: {
+            buyer: {
+              id: 'd1',
+              deviceClass: 'ios-phone',
+              lease: 'l',
+              os: 'ios',
+              osMajor: 26
+            }
+          }
+        })
+      )
+    ).toBe('No device for role seller')
+    expect(handoffProblem(twoSurfaces, 'hello', handoff({ apps: {} }))).toBe(
+      'No app id for edge-ios'
+    )
+    expect(
+      handoffProblem(twoSurfaces, 'hello', handoff({ fixtures: {} }))
+    ).toBe('Fixture hello was not restored')
+    expect(
+      handoffProblem(twoSurfaces, 'hello', handoff({ secrets: undefined }))
+    ).toBe('No secret partner')
+    expect(handoffProblem(twoSurfaces, 'nope', handoff())).toBe(
+      'accounts/login/wallets has no scenario nope'
+    )
+  })
+
+  it('names a device whose class does not match', () => {
+    expect(
+      handoffProblem(
+        twoSurfaces,
+        'hello',
+        handoff({
+          surface: 'android-app',
+          devices: {
+            buyer: {
+              id: 'd1',
+              deviceClass: 'ios-phone',
+              lease: 'l',
+              os: 'ios',
+              osMajor: 26
+            }
+          }
+        })
+      )
+    ).toBe('Role buyer needs class android-phone, not ios-phone')
+  })
+
+  it('checks only the chosen surface', () => {
+    // The Android surface needs one buyer; the iOS seller is not asked for:
+    expect(
+      handoffProblem(
+        twoSurfaces,
+        'hello',
+        handoff({
+          surface: 'android-app',
+          devices: {
+            buyer: {
+              id: 'd1',
+              deviceClass: 'android-phone',
+              lease: 'l',
+              os: 'android',
+              osMajor: 16
+            }
+          },
+          apps: { 'edge-android': 'test.android' }
+        })
+      )
+    ).toBeUndefined()
+    expect(
+      handoffProblem(
+        { ...hello, surfaces: { 'ios-app': hello.surfaces['ios-app'] } },
+        'hello',
+        handoff({ surface: 'android-app' })
+      )
+    ).toBe('accounts/login/wallets has no surface android-app')
+    expect(handoffProblem({ ...hello, surfaces: {} }, 'hello', handoff())).toBe(
+      'accounts/login/wallets has no surface'
+    )
+    expect(
+      pickSurface(twoSurfaces, {
+        buyer: {
+          id: 'd1',
+          deviceClass: 'android-phone',
+          lease: 'l',
+          os: 'android',
+          osMajor: 16
+        }
+      })
+    ).toBe('android-app')
+  })
+})
+
+describe('goldens', () => {
+  it('keys, parses and pins a golden on each OS', () => {
+    const ios = goldenKey(
+      'platform/devices/tour',
+      'tour',
+      'wallets-listed',
+      'ios-phone',
+      'ios',
+      26
+    )
+    expect(ios).toBe(
+      'platform/devices/tour#tour/wallets-listed-ios-phone-ios26'
+    )
+    expect(parseGoldenKey(ios)).toEqual({
+      specId: 'platform/devices/tour',
+      scenario: 'tour',
+      checkpoint: 'wallets-listed',
+      deviceClass: 'ios-phone',
+      os: 'ios',
+      osMajor: 26
+    })
+    const android = goldenKey(
+      'platform/devices/tour',
+      'tour',
+      'settings-scrolled',
+      'android-phone',
+      'android',
+      16
+    )
+    expect(android).toBe(
+      'platform/devices/tour#tour/settings-scrolled-android-phone-android16'
+    )
+    expect(parseGoldenKey(android)).toEqual({
+      specId: 'platform/devices/tour',
+      scenario: 'tour',
+      checkpoint: 'settings-scrolled',
+      deviceClass: 'android-phone',
+      os: 'android',
+      osMajor: 16
+    })
+    expect(goldenPinPath('edge', ios)).toBe(
+      join('goldens', 'edge', `${ios}.sha256`)
+    )
+  })
+
+  it('rejects a key with an unknown class, no OS major, or an OS its class does not run', () => {
+    for (const key of [
+      'platform/devices/tour#tour/x-tablet-ios26',
+      'platform/devices/tour#tour/x-ios-phone',
+      'platform/devices/tour#tour/x-ios-phone-ios',
+      'platform/devices/tour#tour/x-ios-phone-ios0',
+      'platform/devices/tour#tour/x-ios-phone-android16',
+      'platform/devices/tour#tour/x-android-phone-ios26'
+    ]) {
+      expect(parseGoldenKey(key)).toBeUndefined()
+    }
+  })
+
+  it("reads goldens.json's directory and stage parents", () => {
+    expect(readGoldenSuite(E2E_DIR)).toEqual({
+      directory: 'edge',
+      parents: { develop: ['master'], '*': ['develop', 'master'] }
+    })
+    expect(() => readGoldenSuite(dir)).toThrow(
+      /goldens.json cannot be read: .*ENOENT/
+    )
+    writeFileSync(join(dir, 'goldens.json'), '{')
+    expect(() => readGoldenSuite(dir)).toThrow(/is not JSON/)
+    writeFileSync(join(dir, 'goldens.json'), '{"directory":"A/B"}')
+    expect(() => readGoldenSuite(dir)).toThrow(/a plain folder name/)
+    writeFileSync(
+      join(dir, 'goldens.json'),
+      '{"directory":"edge","parents":{"x":[1]}}'
+    )
+    expect(() => readGoldenSuite(dir)).toThrow(/parents maps each stage/)
+  })
+
+  it('reads and lists pins', () => {
+    const key = 'platform/devices/tour#tour/wallets-listed-ios-phone-ios26'
+    const path = join(dir, goldenPinPath('edge', key))
+    mkdirSync(join(path, '..'), { recursive: true })
+    writeFileSync(path, 'a'.repeat(64) + '\n')
+    expect(readPin(dir, 'edge', key)).toBe('a'.repeat(64))
+    expect(readPin(dir, 'edge', 'none#x/y-ios-phone-ios26')).toBeUndefined()
+    expect(listPinKeys(dir, 'edge')).toEqual([key])
+    expect(listPinKeys(dir, 'other')).toEqual([])
+    writeFileSync(path, 'not a hash')
+    expect(() => readPin(dir, 'edge', key)).toThrow(/holds no SHA-256/)
+  })
+})
+
+describe('the golden and AI lint', () => {
+  it('finds checkpoint calls with their options', () => {
+    const text =
+      "await ctx.checkpoint('a', { golden: {} })\n" +
+      "await ctx.checkpoint(\n  'b',\n  { compare: 'ai', prompt: 'x' }\n)"
+    expect(checkpointCalls(text).map(c => [c.id, c.line])).toEqual([
+      ['a', 1],
+      ['b', 2]
+    ])
+  })
+
+  it('rejects an AI check without a prompt and a tolerance it could never judge', () => {
+    const text = [
+      "await ctx.checkpoint('a', { compare: 'ai' })",
+      "await ctx.checkpoint('b', { golden: { maxDifferingPercent: 0.5 } })",
+      "await ctx.checkpoint('c', { golden: { maxDifferingPercent: 2, reason: 'r' } })",
+      "await ctx.checkpoint('d', { golden: { maxDifferingPercent: 0.5, reason: 'clock' } })",
+      "await ctx.checkpoint('e', { golden: { mask: [] }, compare: 'ai', prompt: 'p' })"
+    ].join('\n')
+    expect(lintCheckpoints('t.ts', text)).toEqual([
+      {
+        file: 't.ts',
+        line: 1,
+        rule: 'ai-without-prompt',
+        text: "a: compare: 'ai' needs a prompt"
+      },
+      {
+        file: 't.ts',
+        line: 2,
+        rule: 'golden-tolerance',
+        text: 'b: maxDifferingPercent 0.5 needs a reason'
+      },
+      {
+        file: 't.ts',
+        line: 3,
+        rule: 'golden-tolerance',
+        text: 'c: maxDifferingPercent 2 is above 1'
+      }
+    ])
+  })
+
+  it('rejects a pin that names no golden checkpoint of any spec', () => {
+    writeFileSync(
+      join(dir, 'goldens.json'),
+      '{"directory":"edge","parents":{}}'
+    )
+    const pins = [
+      'platform/devices/tour#tour/wallets-listed-ios-phone-ios26',
+      'platform/devices/tour#tour/wallets-listed-ios-phone-ios27',
+      'platform/devices/tour#tour/settings-scrolled-android-phone-android16',
+      'platform/devices/tour#tour/wallets-listed-ios-phone',
+      'platform/devices/tour#tour/wallets-listed-ios-phone-android16',
+      'platform/devices/tour#tour/back-home-ios-phone-ios26',
+      'platform/devices/tour#nope/wallets-listed-ios-phone-ios26',
+      'platform/devices/none#tour/wallets-listed-ios-phone-ios26',
+      'platform/devices/tour#tour/wallets-listed-ipad-ios26'
+    ]
+    for (const key of pins) {
+      const path = join(dir, goldenPinPath('edge', key))
+      mkdirSync(join(path, '..'), { recursive: true })
+      writeFileSync(path, 'a'.repeat(64))
+    }
+    // New-form pins for real checkpoints pass; the old form (no OS), a
+    // wrong OS, an unknown checkpoint, scenario, spec or class do not:
+    expect(
+      lintGoldens(dir, SPECS)
+        .map(v => v.text)
+        .sort()
+    ).toEqual(
+      [
+        'platform/devices/none#tour/wallets-listed-ios-phone-ios26',
+        'platform/devices/tour#nope/wallets-listed-ios-phone-ios26',
+        'platform/devices/tour#tour/back-home-ios-phone-ios26',
+        'platform/devices/tour#tour/wallets-listed-ios-phone',
+        'platform/devices/tour#tour/wallets-listed-ios-phone-android16',
+        'platform/devices/tour#tour/wallets-listed-ipad-ios26'
+      ].map(key => `${key} names no golden checkpoint`)
+    )
+    expect(lintGoldens(join(dir, 'none'), SPECS)).toEqual([])
+    writeFileSync(join(dir, 'goldens.json'), '{')
+    expect(lintGoldens(dir, SPECS)[0].rule).toBe('goldens-json')
+  })
+})
+
+describe('an optional expectation', () => {
+  it('is rejected by the lint, since it can never fail', () => {
+    const text =
+      "await ctx.checkpoint('a', { expect: [{ text: 'My Bitcoin', optional: true }] })\n" +
+      "await ctx.checkpoint('b', { expect: [{ text: 'My Bitcoin' }] })\n" +
+      "await device.tapOn({ text: 'Dismiss', optional: true })"
+    expect(lintCheckpoints('t.ts', text)).toEqual([
+      {
+        file: 't.ts',
+        line: 1,
+        rule: 'optional-expect',
+        text: 'a: an expect entry is optional, so it can never fail'
+      }
+    ])
+  })
+})
+
+describe('manifest', () => {
+  it("writes each scenario's entry in TeamStation's shape, and is stale when the specs move", () => {
+    const parsed = JSON.parse(renderManifest(E2E_DIR, SPECS))
+    expect(parsed.scenarios[0]).toEqual({
+      id: 'accounts/login/wallets#hello',
+      title: hello.title,
+      kind: 'e2e',
+      covers: hello.covers,
+      stack: 'isolated',
+      fixtures: ['hello'],
+      surfaces: {
+        'ios-app': {
+          devices: [{ role: 'phone', needs: ['ios-phone'], simulator: 'never' }]
+        },
+        'android-app': {
+          devices: [
+            { role: 'phone', needs: ['android-phone'], simulator: 'never' }
+          ]
+        }
+      },
+      apps: ['edge-ios', 'edge-android'],
+      secrets: [],
+      costUsd: 0,
+      minutes: 5,
+      spec: 'accounts/login/wallets',
+      file: 'e2e/tests/accounts/login/wallets.e2e.ts'
+    })
+    expect(parsed.scenarios.map((s: { id: string }) => s.id)).toEqual([
+      'accounts/login/wallets#hello',
+      'platform/devices/tour#tour'
+    ])
+    expect(manifestProblem(dir, SPECS)).toBe(
+      'manifest.json is stale: run npm run -s e2e -- manifest'
+    )
+    writeManifest(dir, SPECS)
+    expect(manifestProblem(dir, SPECS)).toBeUndefined()
+    expect(manifestProblem(dir, [SPECS[0]])).toBeDefined()
+    // The committed manifest is current:
+    expect(manifestProblem(E2E_DIR, SPECS)).toBeUndefined()
+  })
+})
+
+describe('select', () => {
+  it('turns globs into patterns', () => {
+    expect(globToRegExp('e2e/core/**').test('e2e/core/a/b.ts')).toBe(true)
+    expect(globToRegExp('e2e/**/x.ts').test('e2e/x.ts')).toBe(true)
+    expect(globToRegExp('src/*.ts').test('src/a/b.ts')).toBe(false)
+    expect(globToRegExp('src/?.ts').test('src/a.ts')).toBe(true)
+    expect(globToRegExp('a.b').test('axb')).toBe(false)
+  })
+
+  it('selects the scenarios a change covers, or whose spec changed', () => {
+    expect(selectScenarios(SPECS, ['src/util/e2eStack.ts'], REPO)).toEqual([
+      'accounts/login/wallets#hello'
+    ])
+    expect(selectScenarios(SPECS, ['e2e/core/checkpoint.ts'], REPO)).toEqual([
+      'platform/devices/tour#tour'
+    ])
+    expect(
+      selectScenarios(SPECS, ['e2e/tests/accounts/login/wallets.e2e.ts'], REPO)
+    ).toEqual(['accounts/login/wallets#hello'])
+    expect(selectScenarios(SPECS, ['README.md'], REPO)).toEqual([])
+    // `./` and an absolute path name the same file:
+    expect(selectScenarios(SPECS, ['./src/util/e2eStack.ts'], REPO)).toEqual([
+      'accounts/login/wallets#hello'
+    ])
+    expect(
+      selectScenarios(SPECS, [join(REPO, 'src/util/e2eStack.ts')], REPO)
+    ).toEqual(['accounts/login/wallets#hello'])
+    for (const odd of [
+      './/src/util/e2eStack.ts',
+      'src/../src/util/e2eStack.ts'
+    ]) {
+      expect(selectScenarios(SPECS, [odd], REPO)).toEqual([
+        'accounts/login/wallets#hello'
+      ])
+    }
+  })
+})

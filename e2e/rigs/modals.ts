@@ -1,4 +1,5 @@
 import type { EdgeE2eContext } from '../core/context'
+import { ELEMENT_TIMEOUT_MS } from '../core/device'
 
 /**
  * Dismisses what a first login may put up: the notifications sheet, the
@@ -14,18 +15,18 @@ export async function dismissModals(
     text: 'Cancel',
     below: { text: 'Security is Our Priority' },
     optional: true,
-    timeout: 15000
+    timeout: ELEMENT_TIMEOUT_MS
   })
   await device.tapOn({
     text: 'Dismiss',
     below: { text: 'How Did You Discover Edge?' },
     optional: true,
-    timeout: 5000
+    timeout: ELEMENT_TIMEOUT_MS
   })
   await device.tapOn({
     text: 'Not Now',
     below: { text: 'Claim Your Web3 Handle' },
     optional: true,
-    timeout: 2000
+    timeout: ELEMENT_TIMEOUT_MS
   })
 }

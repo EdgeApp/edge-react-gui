@@ -23,6 +23,7 @@ import {
 
 import { launchCleared } from '../rigs/launch'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
+import { makeHandoff } from '../test/handoff'
 import hello from '../tests/accounts/login/wallets.e2e'
 import type { EdgeE2eContext } from './context'
 import { type ControlClient, ControlError } from './control'
@@ -31,8 +32,8 @@ import {
   ControlError as HarnessControlError,
   DeviceError as HarnessDeviceError,
   type Handoff,
-  HARNESS_VERSION,
   isProgrammingError,
+  type Live,
   pickSurface,
   runScenario
 } from './harness'
@@ -47,39 +48,30 @@ let accessLog: string
 let control: ControlClient
 
 function handoff(over: Partial<Handoff> = {}): Handoff {
-  return {
-    version: HARNESS_VERSION,
-    devices: {
-      phone: { id: 'device-1', deviceClass: 'ios-phone', real: true }
-    },
-    apps: { 'edge-ios': 'test.edge.ios', 'edge-android': 'test.edge.android' },
+  const base = makeHandoff(dir)
+  return makeHandoff(dir, {
     stack: {
-      name: 'p01',
-      hosts: {
-        login: `https://${LOGIN_HOST}`,
-        sync: 'https://sync.p01.example.com',
-        info: 'https://info.p01.example.com',
-        control: 'https://control.p01.example.com'
-      },
-      control: { url: 'https://control.p01.example.com', token: 'tok' },
+      ...base.stack,
       commits: { login: 'aaa', sync: 'bbb', info: 'ccc' }
     },
     composition: { 'edge-react-gui': 'ddd' },
-    worlds: { hello: join(dir, 'hello') },
     build: {
       masonRunId: 'run-1',
       buildId: 'build-1',
       branch: 'paul/e2eHarness'
     },
-    runDir: join(dir, 'run'),
     ...over
-  }
+  })
 }
 
-const live = (): {
-  mason: { attach: (id: string) => Promise<FakeDevice> }
-} => ({
-  mason: { attach: async () => device }
+let attaches: Array<{ id: string; opts: unknown }>
+const live = (): Live => ({
+  mason: {
+    attach: async (id, opts) => {
+      attaches.push({ id, opts })
+      return device
+    }
+  }
 })
 
 beforeEach(() => {
@@ -107,22 +99,30 @@ beforeEach(() => {
   )
   accessLog = '{"request":{"host":"stack-up.example.com"}}\n'
   // The app logs in only once it launches, after the harness took its offset:
+  attaches = []
   device = makeFakeDevice({
     screen: [
       'Welcome to\nFinancial Freedom',
-      'Already have an account? Sign in'
+      'Already have an account? Sign in',
+      'Username',
+      'usernameFormField.textInput',
+      'Password',
+      'passwordFormField.textInput'
     ],
-    elements: [{ id: 'usernameFormField' }, { id: 'passwordFormField' }]
+    foreground: 'test.edge.ios',
+    labelsDoNotFocus: true
   })
   const launch = device.launchApp
   device.launchApp = async params => {
-    await launch(params)
+    const out = await launch(params)
     accessLog += `{"request":{"host":"${LOGIN_HOST}"}}\n`
+    return out
   }
   const press = device.pressKey
   device.pressKey = async params => {
-    await press(params)
+    const out = await press(params)
     device.screen.splice(0, device.screen.length, ...WALLET_SCREEN)
+    return out
   }
   control = {
     health: async () => ({ active: true, units: {} }),
@@ -158,15 +158,18 @@ describe('the hello spec', () => {
       'launchApp test.edge.ios',
       'assertVisible Welcome to\nFinancial Freedom',
       'tapOn Already have an account? Sign in',
-      'tapOn usernameFormField',
+      'tapOn usernameFormField.textInput',
       'inputText fixture-user',
-      'tapOn passwordFormField',
+      'tapOn passwordFormField.textInput',
       'inputText fixture-pass',
       'pressKey Enter',
       'tapOn Cancel',
       'tapOn Dismiss',
       'tapOn Not Now',
+      'tapOn Assets',
+      'waitForAnimationToEnd',
       'hierarchy',
+      'foregroundApp',
       'assertVisible My Bitcoin',
       'assertVisible My Ethereum',
       'screenshot'
@@ -174,6 +177,11 @@ describe('the hello spec', () => {
     expect(device.steps().some(step => step.startsWith('clearState'))).toBe(
       false
     )
+    // Each field had focus when its text came:
+    expect(device.inputs).toEqual([
+      { field: 'usernameFormField.textInput', text: 'fixture-user' },
+      { field: 'passwordFormField.textInput', text: 'fixture-pass' }
+    ])
 
     const saved = readResult()
     expect(saved).toMatchObject({
@@ -198,23 +206,33 @@ describe('the hello spec', () => {
           id: 'wallets-listed',
           role: 'phone',
           status: 'passed',
+          layers: { invariants: 'passed', expect: 'passed' },
           problems: [],
-          screenshot: 'checkpoints/wallets-listed.png'
+          screenshot: 'wallets-listed-phone.png'
         }
       ]
     })
-    expect(
-      existsSync(join(dir, 'run', 'checkpoints', 'wallets-listed.png'))
-    ).toBe(true)
+    expect(existsSync(join(dir, 'run', 'wallets-listed-phone.png'))).toBe(true)
+    expect(saved.media).toEqual([])
+    expect(attaches).toEqual([
+      { id: 'device-1', opts: { platform: 'ios', appId: 'test.edge.ios' } }
+    ])
   })
 
   it('runs on Android with the Android app', async () => {
+    device.foreground = 'test.edge.android'
     const result = await runScenario(
       hello,
       'hello',
       handoff({
         devices: {
-          phone: { id: 'device-2', deviceClass: 'android-phone', real: true }
+          phone: {
+            id: 'device-2',
+            deviceClass: 'android-phone',
+            lease: 'lease-2',
+            os: 'android',
+            osMajor: 16
+          }
         }
       }),
       live(),
@@ -223,6 +241,12 @@ describe('the hello spec', () => {
     expect(result.status).toBe('passed')
     expect(result.surface).toBe('android-app')
     expect(device.steps()[0]).toBe('killApp test.edge.android')
+    expect(attaches).toEqual([
+      {
+        id: 'device-2',
+        opts: { platform: 'android', appId: 'test.edge.android' }
+      }
+    ])
   })
 
   it('fails when a wallet is missing, with the checkpoint recorded', async () => {
@@ -245,6 +269,7 @@ describe('the hello spec', () => {
   it('fails when the app never called the stack', async () => {
     device.launchApp = async params => {
       device.log.push({ command: 'launchApp', params })
+      return {}
     }
     const result = await runScenario(hello, 'hello', handoff(), live(), {
       control
@@ -273,7 +298,45 @@ describe('the hello spec', () => {
   })
 })
 
+describe('runScenario attaches through a MasonClient', () => {
+  it('attaches each role with its platform and app id', async () => {
+    await runScenario(hello, 'hello', handoff(), live(), { control })
+    expect(attaches).toEqual([
+      { id: 'device-1', opts: { platform: 'ios', appId: 'test.edge.ios' } }
+    ])
+  })
+})
+
 describe('runScenario checks the handoff first', () => {
+  it('blocks a device of the wrong class for the chosen surface', async () => {
+    const result = await runScenario(
+      hello,
+      'hello',
+      handoff({ surface: 'android-app' }),
+      live(),
+      { control }
+    )
+    expect(result).toMatchObject({
+      status: 'blocked',
+      reason: 'Role phone needs class android-phone, not ios-phone'
+    })
+    expect(attaches).toEqual([])
+  })
+
+  it('blocks a missing secret the spec declares', async () => {
+    const result = await runScenario(
+      { ...hello, secrets: ['partner'] },
+      'hello',
+      handoff(),
+      live(),
+      { control }
+    )
+    expect(result).toMatchObject({
+      status: 'blocked',
+      reason: 'No secret partner'
+    })
+  })
+
   it('blocks a missing role, app or world, naming it', async () => {
     const noPhone = await runScenario(
       hello,
@@ -284,9 +347,7 @@ describe('runScenario checks the handoff first', () => {
     )
     expect(noPhone.status).toBe('blocked')
     expect(exitCodeFor(noPhone.status)).toBe(2)
-    expect(noPhone.reason).toBe(
-      'No device for phone (ios-phone), phone (android-phone)'
-    )
+    expect(noPhone.reason).toBe('No device for role phone')
 
     const noApp = await runScenario(
       hello,
@@ -303,19 +364,19 @@ describe('runScenario checks the handoff first', () => {
     const noWorld = await runScenario(
       hello,
       'hello',
-      handoff({ worlds: {} }),
+      handoff({ fixtures: {} }),
       live(),
       { control }
     )
     expect(noWorld).toMatchObject({
       status: 'blocked',
-      reason: 'World hello was not restored'
+      reason: 'Fixture hello was not restored'
     })
 
     const unbuilt = await runScenario(
       hello,
       'hello',
-      handoff({ worlds: { hello: join(dir, 'nowhere') } }),
+      handoff({ fixtures: { hello: join(dir, 'nowhere') } }),
       live(),
       { control }
     )
@@ -323,17 +384,38 @@ describe('runScenario checks the handoff first', () => {
     expect(readResult().status).toBe('blocked')
   })
 
+  it('is a harness error naming the world for an accounts.json it cannot read', async () => {
+    const path = join(dir, 'hello', 'accounts.json')
+    writeFileSync(path, '{')
+    const malformed = await runScenario(hello, 'hello', handoff(), live(), {
+      control
+    })
+    expect(malformed.status).toBe('harness-error')
+    expect(malformed.reason).toMatch(
+      new RegExp(`^World hello: ${path} is not JSON: SyntaxError`)
+    )
+
+    writeFileSync(path, '{"world":"hello"}')
+    const shapeless = await runScenario(hello, 'hello', handoff(), live(), {
+      control
+    })
+    expect(shapeless).toMatchObject({
+      status: 'harness-error',
+      reason: `World hello: ${path} has no accounts list`
+    })
+  })
+
   it('is a harness error on a version mismatch, an unknown scenario or a failed attach', async () => {
     const old = await runScenario(
       hello,
       'hello',
-      { ...handoff(), version: 0 as 1 },
+      { ...handoff(), version: 1 as 2 },
       live(),
       { control }
     )
     expect(old).toMatchObject({
       status: 'harness-error',
-      reason: 'Handoff version 0, harness 1'
+      reason: 'Handoff version 1, harness 2'
     })
     expect(exitCodeFor(old.status)).toBe(3)
 
@@ -341,6 +423,7 @@ describe('runScenario checks the handoff first', () => {
       control
     })
     expect(unknown.reason).toBe('accounts/login/wallets has no scenario nope')
+    expect(unknown.status).toBe('harness-error')
 
     const detached = await runScenario(
       hello,
@@ -360,6 +443,38 @@ describe('runScenario checks the handoff first', () => {
       reason: 'Attaching phone: Error: lease gone'
     })
     expect(readResult().status).toBe('harness-error')
+  })
+
+  it("is a harness error naming the role when its device's OS is missing or wrong", async () => {
+    const phone = makeHandoff(dir).devices.phone
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ os: undefined }, "Role phone: the handoff's device has no os"],
+      [
+        { osMajor: undefined },
+        "Role phone: the handoff's device has no osMajor"
+      ],
+      [{ osMajor: 26.4 }, 'Role phone: osMajor 26.4 is not a positive integer'],
+      [{ osMajor: '26' }, 'Role phone: osMajor "26" is not a positive integer'],
+      [{ osMajor: 0 }, 'Role phone: osMajor 0 is not a positive integer'],
+      [
+        { os: 'android' },
+        'Role phone: os "android" does not fit class ios-phone'
+      ]
+    ]
+    for (const [over, reason] of cases) {
+      const device = { ...phone, ...over } as unknown as typeof phone
+      const result = await runScenario(
+        hello,
+        'hello',
+        handoff({ devices: { phone: device } }),
+        live(),
+        { control }
+      )
+      expect([result.status, result.reason]).toEqual(['harness-error', reason])
+      expect(readResult()).toMatchObject({ status: 'harness-error', reason })
+    }
+    // The runner's fault is found before any device is attached:
+    expect(attaches).toEqual([])
   })
 
   it('passes blocked and harness errors from a scenario through', async () => {
@@ -427,7 +542,7 @@ describe('a single-surface run', () => {
     )
     expect(noApp).toMatchObject({
       status: 'blocked',
-      reason: 'No device for phone (android-phone)'
+      reason: 'Role phone needs class android-phone, not ios-phone'
     })
     const noAndroidApp = await runScenario(
       hello,
@@ -435,7 +550,13 @@ describe('a single-surface run', () => {
       handoff({
         surface: 'android-app',
         devices: {
-          phone: { id: 'device-2', deviceClass: 'android-phone', real: true }
+          phone: {
+            id: 'device-2',
+            deviceClass: 'android-phone',
+            lease: 'lease-2',
+            os: 'android',
+            osMajor: 16
+          }
         },
         apps: { 'edge-ios': 'test.edge.ios' }
       }),
@@ -515,7 +636,7 @@ describe('what is not the app', () => {
 
   it('is a harness error when the device fails, not an app failure', async () => {
     device.assertVisible = async () => {
-      throw new DeviceError('lease lost')
+      throw new DeviceError('LEASE_EXPIRED', 'lease lost')
     }
     const result = await runScenario(hello, 'hello', handoff(), live(), {
       control
@@ -532,8 +653,16 @@ describe('what is not the app', () => {
       surfaces: {
         'ios-app': {
           devices: [
-            { role: 'a', class: 'ios-phone' as const },
-            { role: 'b', class: 'ios-phone' as const }
+            {
+              role: 'a',
+              needs: { class: 'ios-phone' as const },
+              simulator: 'never' as const
+            },
+            {
+              role: 'b',
+              needs: { class: 'ios-phone' as const },
+              simulator: 'never' as const
+            }
           ]
         }
       },
@@ -548,8 +677,20 @@ describe('what is not the app', () => {
       'bare',
       handoff({
         devices: {
-          a: { id: 'device-1', deviceClass: 'ios-phone', real: true },
-          b: { id: 'device-3', deviceClass: 'ios-phone', real: true }
+          a: {
+            id: 'device-1',
+            deviceClass: 'ios-phone',
+            lease: 'lease-1',
+            os: 'ios',
+            osMajor: 26
+          },
+          b: {
+            id: 'device-3',
+            deviceClass: 'ios-phone',
+            lease: 'lease-1',
+            os: 'ios',
+            osMajor: 26
+          }
         }
       }),
       live(),
@@ -644,14 +785,13 @@ describe('faults that are not the app', () => {
   })
 
   it('is a harness error when the screenshot cannot be saved', async () => {
-    // A file where the checkpoints directory should be:
-    mkdirSync(join(dir, 'run'), { recursive: true })
-    writeFileSync(join(dir, 'run', 'checkpoints'), '')
+    // A directory where the screenshot should be:
+    mkdirSync(join(dir, 'run', 'wallets-listed-phone.png'), { recursive: true })
     const result = await runScenario(hello, 'hello', handoff(), live(), {
       control
     })
     expect(result.status).toBe('harness-error')
-    expect(result.reason).toMatch(/^Saving checkpoints\/wallets-listed\.png: /)
+    expect(result.reason).toMatch(/^Saving wallets-listed-phone\.png: /)
   })
 })
 
@@ -672,6 +812,7 @@ describe('a checkpoint before sign-in', () => {
     device.launchApp = async params => {
       device.log.push({ command: 'launchApp', params })
       accessLog += '{"request":{"host":"info.p01.example.com"}}\n'
+      return {}
     }
     const result = await runScenario(welcome, 'welcome', handoff(), live(), {
       control
@@ -684,7 +825,13 @@ describe('pickSurface', () => {
   it('takes the first surface the devices meet', () => {
     expect(
       pickSurface(hello, {
-        phone: { id: 'x', deviceClass: 'android-phone', real: true }
+        phone: {
+          id: 'x',
+          deviceClass: 'android-phone',
+          lease: 'lease-2',
+          os: 'android',
+          osMajor: 16
+        }
       })
     ).toBe('android-app')
   })
