@@ -398,5 +398,17 @@ describe('select', () => {
     expect(
       selectScenarios(SPECS, [join(REPO, 'src/util/e2eStack.ts')], REPO)
     ).toEqual(['accounts/login/wallets#hello'])
+    for (const odd of [
+      './/src/util/e2eStack.ts',
+      'src/../src/util/e2eStack.ts'
+    ]) {
+      expect(selectScenarios(SPECS, [odd], REPO)).toEqual([
+        'accounts/login/wallets#hello'
+      ])
+    }
+    // Typed from a subfolder:
+    expect(
+      selectScenarios(SPECS, ['util/e2eStack.ts'], REPO, join(REPO, 'src'))
+    ).toEqual(['accounts/login/wallets#hello'])
   })
 })

@@ -49,6 +49,8 @@ export interface CliDeps {
   loaders: Loaders
   /** The files changed since a ref, relative to the repository root. */
   changedSince: (ref: string) => string[]
+  /** Where the caller typed the command, for paths given relative to it. */
+  cwd: string
 }
 
 export const defaultDeps: CliDeps = {
@@ -62,6 +64,8 @@ export const defaultDeps: CliDeps = {
   loadSpec: path => require(path).world,
   e2eDir: E2E_DIR,
   loaders: defaultLoaders,
+  // npm runs scripts from the package root, and records where it was called:
+  cwd: process.env.INIT_CWD ?? process.cwd(),
   changedSince: ref =>
     execFileSync('git', ['diff', '--name-only', `${ref}...HEAD`], {
       cwd: dirname(E2E_DIR),
@@ -236,7 +240,10 @@ function selectCommand(
   else throw new UsageError(`select needs --changed or --base\n${USAGE}`)
   const { specs, problems } = validateTree(deps.e2eDir, false, deps.loaders)
   for (const problem of problems) deps.log(`problem: ${problem}`)
-  for (const id of selectScenarios(specs, changed, dirname(deps.e2eDir))) {
+  const root = dirname(deps.e2eDir)
+  // `--base` names files from the root; `--changed` takes them as typed:
+  const cwd = flags.changed != null ? deps.cwd : root
+  for (const id of selectScenarios(specs, changed, root, cwd)) {
     deps.log(id)
   }
   return problems.length === 0 ? 0 : 1

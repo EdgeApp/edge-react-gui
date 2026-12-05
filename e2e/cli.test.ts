@@ -146,7 +146,8 @@ beforeEach(() => {
       }),
       world: () => ({ accounts: [] })
     },
-    changedSince: ref => (ref === 'origin/develop' ? ['src/thing/a.ts'] : [])
+    changedSince: ref => (ref === 'origin/develop' ? ['src/thing/a.ts'] : []),
+    cwd: dir
   }
 })
 afterEach(() => {

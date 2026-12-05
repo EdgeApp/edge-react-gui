@@ -1,4 +1,4 @@
-import { isAbsolute, relative, sep } from 'node:path'
+import { isAbsolute, normalize, relative, resolve, sep } from 'node:path'
 
 import type { EdgeE2eSpec } from './e2eSpec'
 
@@ -24,6 +24,19 @@ export function globToRegExp(glob: string): RegExp {
 }
 
 /**
+ * A changed file as the repository names it: from the repository root, with
+ * `/`, whether it came absolute, with `./` or `../`, or relative to `cwd`.
+ */
+export function repoRelative(
+  file: string,
+  repoRoot: string,
+  cwd: string = repoRoot
+): string {
+  const absolute = isAbsolute(file) ? file : resolve(cwd, normalize(file))
+  return relative(repoRoot, absolute).split(sep).join('/')
+}
+
+/**
  * The scenarios a change touches, as `<spec id>#<scenario>`: each spec one of
  * whose `covers` globs matches a changed file, or whose own file changed.
  * Paths are relative to the repository root, with `/`.
@@ -31,15 +44,11 @@ export function globToRegExp(glob: string): RegExp {
 export function selectScenarios(
   specs: Array<{ file: string; spec: EdgeE2eSpec }>,
   changed: string[],
-  repoRoot: string
+  repoRoot: string,
+  cwd: string = repoRoot
 ): string[] {
   // `./src/a.ts`, an absolute path and `src/a.ts` name one file:
-  const files = changed.map(file =>
-    (isAbsolute(file) ? relative(repoRoot, file) : file)
-      .split(sep)
-      .join('/')
-      .replace(/^(?:\.\/)+/, '')
-  )
+  const files = changed.map(file => repoRelative(file, repoRoot, cwd))
   return specs.flatMap(({ file, spec }) => {
     const own = relative(repoRoot, file).split(sep).join('/')
     const globs = spec.covers.map(globToRegExp)

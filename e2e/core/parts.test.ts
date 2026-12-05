@@ -271,6 +271,11 @@ describe('lint', () => {
       ["import { env } from 'node:process'", 'node-import'],
       ["const p = (globalThis as any)['process']", 'process-alias'],
       ['const p = (globalThis as typeof global).process', 'process-alias'],
+      [
+        'const p = (globalThis as unknown as { process: { env: unknown } }).process',
+        'process-alias'
+      ],
+      ['const g = globalThis', 'process-alias'],
       ["const host = 'edge.app'", 'hostname'],
       ["import { connect } from 'node:tls'", 'node-import'],
       ["import dns from 'dns'", 'node-import'],
@@ -313,6 +318,8 @@ describe('lint', () => {
       "await device.assertVisible({ text: 'edge.app' })",
       "await device.tapOn({ textContains: 'support.edge.app' })",
       "await device.tapOn({ id: 'BTC2024ABCD' })",
+      "await device.assertVisible({ 'text': 'edge.app' })",
+      'const t = globalThis.setTimeout',
       "ctx.log('the process starts')"
     ]
     for (const line of clean) expect(lintText('x.ts', line)).toEqual([])
