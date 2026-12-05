@@ -978,7 +978,6 @@ exports[`HelpModal should render with loading props 1`] = `
               "alignItems": "center",
               "flexDirection": "column",
               "justifyContent": "center",
-              "marginTop": 0,
               "paddingVertical": 11,
             }
           }
@@ -1028,6 +1027,29 @@ exports[`HelpModal should render with loading props 1`] = `
             }
           >
             Build undefined
+          </Text>
+          <Text
+            adjustsFontSizeToFit={true}
+            allowFontScaling={false}
+            minimumFontScale={0.65}
+            minimumFontSize={14.3}
+            numberOfLines={1}
+            style={
+              [
+                {
+                  "color": "#FFFFFF",
+                  "fontFamily": "Quicksand-Regular",
+                  "fontSize": 22,
+                  "includeFontPadding": false,
+                },
+                {
+                  "color": "#3dd9f4",
+                },
+                null,
+              ]
+            }
+          >
+            iOS
           </Text>
         </View>
       </View>

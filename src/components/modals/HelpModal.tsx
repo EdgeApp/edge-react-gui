@@ -1,7 +1,6 @@
 import * as React from 'react'
 import { Image, Keyboard, Linking, View } from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
-import { getBuildNumber, getVersion } from 'react-native-device-info'
 import { sprintf } from 'sprintf-js'
 
 import { Fontello } from '../../assets/vector'
@@ -11,18 +10,14 @@ import { lstrings } from '../../locales/strings'
 import { config } from '../../theme/appConfig'
 import { useSelector } from '../../types/reactRedux'
 import type { NavigationBase } from '../../types/routerTypes'
-import { isMaestro } from '../../util/maestro'
 import { openBrowserUri } from '../../util/WebUtils'
 import { ChatBubblesIcon } from '../icons/ThemedIcons'
 import { Airship } from '../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
-import { EdgeText } from '../themed/EdgeText'
+import { AppVersionFooter } from '../themed/AppVersionFooter'
 import { ModalTitle } from '../themed/ModalParts'
 import { SelectableRow } from '../themed/SelectableRow'
 import { EdgeModal } from './EdgeModal'
-
-const buildNumber = getBuildNumber()
-const versionNumber = getVersion()
 
 export async function showHelpModal(navigation: NavigationBase): Promise<void> {
   await Airship.show(bridge => (
@@ -61,10 +56,6 @@ export const HelpModal: React.FC<Props> = (props: Props) => {
   }, [])
 
   const styles = getStyles(theme)
-  const versionText = `${lstrings.help_version} ${versionNumber}${
-    isMaestro() ? '-m' : ''
-  }`
-  const buildText = `${lstrings.help_build} ${buildNumber}`
   const helpModalTitle = sprintf(
     lstrings.help_modal_title_thanks,
     config.appName
@@ -146,10 +137,7 @@ export const HelpModal: React.FC<Props> = (props: Props) => {
           await handleSitePress(helpOfficialSiteText, config.website)
         }}
       />
-      <View style={styles.footer}>
-        <EdgeText style={styles.version}>{versionText}</EdgeText>
-        <EdgeText style={styles.version}>{buildText}</EdgeText>
-      </View>
+      <AppVersionFooter />
     </EdgeModal>
   )
 }
@@ -165,15 +153,5 @@ const getStyles = cacheStyles((theme: Theme) => ({
   logo: {
     height: theme.rem(2.25),
     marginVertical: theme.rem(0.5)
-  },
-  footer: {
-    marginTop: theme.rem(0),
-    paddingVertical: theme.rem(0.5),
-    flexDirection: 'column',
-    justifyContent: 'center',
-    alignItems: 'center'
-  },
-  version: {
-    color: theme.secondaryText
   }
 }))
