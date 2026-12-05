@@ -339,9 +339,19 @@ describe('manifest', () => {
       covers: hello.covers,
       stack: 'isolated',
       fixtures: ['hello'],
-      surfaces: hello.surfaces,
+      surfaces: {
+        'ios-app': {
+          devices: [{ role: 'phone', needs: ['ios-phone'], simulator: 'never' }]
+        },
+        'android-app': {
+          devices: [
+            { role: 'phone', needs: ['android-phone'], simulator: 'never' }
+          ]
+        }
+      },
       apps: ['edge-ios', 'edge-android'],
       secrets: [],
+      costUsd: 0,
       minutes: 5,
       spec: 'accounts/login/wallets',
       file: 'e2e/tests/accounts/login/wallets.e2e.ts'
