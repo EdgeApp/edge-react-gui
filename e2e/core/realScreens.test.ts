@@ -34,9 +34,10 @@ import { type Handoff, runScenario } from './harness'
  * The texts and ids each screen the specs visit shows on the bench phones,
  * from Mason hierarchies the gate captured (test account only). A selector
  * that a real phone does not show fails here, before it reaches a phone.
- * The iPhone captures stop short of the wallet rows and the bottom of
- * Settings (Mason's WDA snapshot depth), so the iPhone case drives the rigs
- * around them.
+ * The iPhone's screens after sign-in come from captures taken once Mason's
+ * snapshot reached the wallet rows (depth 58): there an accessible row is
+ * one label joining its texts, and the side menu and back-home captures
+ * show the BTC row's Request side left open by a probe.
  */
 type Screens = Record<string, string[]>
 
@@ -69,25 +70,30 @@ const TAP_MOVES: Record<string, string> = {
  * A fake whose screen follows the captures: each step that moves the app
  * swaps in the next captured screen.
  */
+/** Where the gate saw My Bitcoin's row: Pixel pixels, iPhone points. */
+const ROW_BOUNDS = {
+  android: { x: 24, y: 951, width: 1032, height: 281 },
+  ios: { x: 9, y: 340, width: 372, height: 105 }
+}
+
+/** Each phone's own ways: an iPhone's labels neither focus nor stand alone. */
+const PHONE: Record<'ios' | 'android', FakeDeviceOptions> = {
+  android: {},
+  ios: { labelsDoNotFocus: true, mergedLabels: true }
+}
+
 function realPhone(
-  screens: Screens,
-  appId: string,
+  platform: 'ios' | 'android',
   opts: FakeDeviceOptions = {}
 ): FakeDevice {
+  const screens = platform === 'ios' ? iosScreens : androidScreens
   const device = makeFakeDevice({
+    ...PHONE[platform],
     ...opts,
     screen: screens.welcome,
-    foreground: appId,
-    // The Pixel's geometry, which only the row swipe reads: My Bitcoin's
-    // row sits where the gate saw it:
-    boundsOf: {
-      'walletListRow.My Bitcoin.BTC': {
-        x: 24,
-        y: 951,
-        width: 1032,
-        height: 281
-      }
-    }
+    foreground: `test.edge.${platform}`,
+    // Only the row swipe reads the geometry:
+    boundsOf: { 'walletListRow.My Bitcoin.BTC': ROW_BOUNDS[platform] }
   })
   const show = (name: string): void => {
     const next = screens[name]
@@ -141,12 +147,16 @@ function handoff(platform: 'ios' | 'android'): Handoff {
   })
 }
 
-async function run(spec: EdgeE2eSpec, scenario: string): Promise<FakeDevice> {
-  const device = realPhone(androidScreens, 'test.edge.android')
+async function run(
+  spec: EdgeE2eSpec,
+  scenario: string,
+  platform: 'ios' | 'android' = 'android'
+): Promise<FakeDevice> {
+  const device = realPhone(platform)
   const result = await runScenario(
     spec,
     scenario,
-    handoff('android'),
+    handoff(platform),
     { mason: { attach: async () => device } },
     // No pins: the goldens stay unbaselined whatever the gate commits:
     { control, e2eDir: makeE2eDir(dir) }
@@ -209,8 +219,8 @@ describe("the specs on a Pixel's real screens", () => {
   it('runs the tour, every selector found where the phone shows it', async () => {
     const device = await run(tour, 'tour')
     expect(device.steps()).toContain('back')
-    // My Bitcoin's row centre, 951 + 281 / 2, from 60% to 40% of its
-    // width, 24 + 619.2 and 24 + 412.8:
+    // My Bitcoin's row centre, 951 + 281 / 2, from 80% to 40% of its
+    // width, 24 + 825.6 and 24 + 412.8:
     expect(
       device.log.filter(c => c.command === 'swipe').map(c => c.params)
     ).toEqual([
@@ -218,6 +228,31 @@ describe("the specs on a Pixel's real screens", () => {
       { startX: 437, startY: 1092, endX: 850, endY: 1092, duration: 400 }
     ])
     expect(device.steps()).toContain('assertVisible Close drawer')
+  })
+})
+
+describe("the specs on an iPhone's real screens", () => {
+  it("runs the hello world, the wallets found in their rows' labels", async () => {
+    const device = await run(hello, 'hello', 'ios')
+    expect(device.steps()).toContain('assertVisible My Bitcoin')
+    expect(device.inputs.map(input => input.field)).toEqual([
+      'usernameFormField.textInput',
+      'passwordFormField.textInput'
+    ])
+  })
+
+  it('runs the tour, the row swiped in points', async () => {
+    const device = await run(tour, 'tour', 'ios')
+    expect(device.steps()).toContain('tapOn chevronBack')
+    expect(device.steps()).not.toContain('back')
+    // My Bitcoin's row centre, 340 + 105 / 2, from 80% to 40% of its
+    // width, 9 + 297.6 and 9 + 148.8:
+    expect(
+      device.log.filter(c => c.command === 'swipe').map(c => c.params)
+    ).toEqual([
+      { startX: 307, startY: 393, endX: 158, endY: 393, duration: 400 },
+      { startX: 158, startY: 393, endX: 307, endY: 393, duration: 400 }
+    ])
   })
 })
 
@@ -243,9 +278,7 @@ describe("the rigs on an iPhone's real screens", () => {
 
   it('signs in, dismisses the sheet, opens Assets, Settings and goes back', async () => {
     // A tap on an iPhone's field label leaves the focus where it was:
-    const device = realPhone(iosScreens, 'test.edge.ios', {
-      labelsDoNotFocus: true
-    })
+    const device = realPhone('ios')
     const ctx = iPhoneContext(device)
     await signInWithPassword(ctx, { username: 'u', password: 'p' })
     await dismissModals(ctx)
@@ -284,7 +317,7 @@ describe("the rigs on an iPhone's real screens", () => {
   it('fails to open the side menu when its tap does not move the screen', async () => {
     // The wallet list already shows "Settings" while the drawer is closed:
     expect(iosScreens['wallet-list']).toContain('Settings')
-    const device = realPhone(iosScreens, 'test.edge.ios')
+    const device = realPhone('ios')
     const tap = device.tapOn
     device.tapOn = async params =>
       params.id === 'sideMenuButton' ? {} : await tap(params)

@@ -49,6 +49,11 @@ export interface FakeDeviceOptions {
    * in `.textInput` always focuses that field.
    */
   labelsDoNotFocus?: boolean
+  /**
+   * As an iPhone shows an accessible row: one label joining its texts with
+   * ", " ("BTC, ₿ 0, …, My Bitcoin"), in which Mason finds each text.
+   */
+  mergedLabels?: boolean
   /** Error codes thrown by name: `command` → `code`. */
   faults?: Record<string, string>
 }
@@ -94,8 +99,12 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
     releaseStream = resolve
   })
 
+  const hasText = (text: string): boolean =>
+    screen.includes(text) ||
+    (opts.mergedLabels === true &&
+      screen.some(label => label.split(', ').includes(text)))
   const visible = (selector: ElementSelector): boolean =>
-    (selector.text != null && screen.includes(selector.text)) ||
+    (selector.text != null && hasText(selector.text)) ||
     (selector.id != null &&
       (screen.includes(selector.id) ||
         (opts.elements ?? []).some(element => element.id === selector.id)))

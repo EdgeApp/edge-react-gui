@@ -335,19 +335,21 @@ export function makeCheckpoint(
           png
         )
       } catch (error: unknown) {
-        // A run the golden stopped names this checkpoint in result.json:
-        if (error instanceof BlockedError || error instanceof HarnessError) {
-          const reason = error.message
-          record.layers.golden = {
-            key,
-            verdict: 'failed',
-            maxDifferingPercent:
-              opts.golden.maxDifferingPercent ?? DEFAULT_MAX_DIFFERING_PERCENT,
-            reason
-          }
-          record.status = 'failed'
+        // Whatever stopped the golden, result.json names this checkpoint and
+        // its key; a device fault or a bug there is the harness's:
+        const reason = errorMessage(error)
+        record.layers.golden = {
+          key,
+          verdict: 'failed',
+          maxDifferingPercent:
+            opts.golden.maxDifferingPercent ?? DEFAULT_MAX_DIFFERING_PERCENT,
+          reason
         }
-        throw error
+        record.status = 'failed'
+        if (error instanceof BlockedError || error instanceof HarnessError) {
+          throw error
+        }
+        throw new HarnessError(`Checkpoint ${id}, golden ${key}: ${reason}`)
       }
       if (record.layers.golden.verdict === 'failed') {
         problems.push(
@@ -356,17 +358,34 @@ export function makeCheckpoint(
       }
     }
     if (opts.compare === 'ai' && opts.prompt != null) {
-      record.layers.ai = await compareAi(
-        device,
-        opts.prompt,
-        opts.budgetUsd ?? DEFAULT_AI_BUDGET_USD
-      )
+      try {
+        record.layers.ai = await compareAi(
+          device,
+          opts.prompt,
+          opts.budgetUsd ?? DEFAULT_AI_BUDGET_USD
+        )
+      } catch (error: unknown) {
+        // As for the golden: the record says which checkpoint's check stopped:
+        const reason = errorMessage(error)
+        problems.push(`AI check stopped: ${reason}`)
+        record.status = 'failed'
+        if (error instanceof BlockedError || error instanceof HarnessError) {
+          throw error
+        }
+        throw new HarnessError(`Checkpoint ${id}, AI check: ${reason}`)
+      }
       if (record.layers.ai.verdict === 'failed') {
         problems.push(`AI check failed: ${record.layers.ai.observed}`)
       }
     }
     record.status = checkpointStatus(record)
   }
+}
+
+/** An error's message, whatever was thrown. */
+function errorMessage(error: unknown): string {
+  const { message } = (error ?? {}) as { message?: unknown }
+  return typeof message === 'string' ? message : String(error)
 }
 
 /** A checkpoint's verdict from its layers: failed, then unbaselined, then needs-review. */

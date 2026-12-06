@@ -429,7 +429,19 @@ describe('the golden layer', () => {
     const result = await checkpoint({ golden: {} })
     expect(result).toMatchObject({
       status: 'harness-error',
-      reason: 'assertScreenshot: PEER_UNAVAILABLE'
+      reason: `Checkpoint here, golden ${KEY}: assertScreenshot: PEER_UNAVAILABLE`
+    })
+    // result.json names the checkpoint that stopped, and why:
+    expect(result.checkpoints[0]).toMatchObject({
+      id: 'here',
+      status: 'failed',
+      layers: {
+        golden: {
+          key: KEY,
+          verdict: 'failed',
+          reason: 'assertScreenshot: PEER_UNAVAILABLE'
+        }
+      }
     })
   })
 
@@ -498,6 +510,21 @@ describe('the AI layer', () => {
     const odd = await checkpoint({ compare: 'ai', prompt: 'x' })
     expect(odd.status).toBe('harness-error')
     expect(odd.reason).toMatch(/^assertWithAI gave no verdict/)
+    expect(odd.checkpoints[0].status).toBe('failed')
+    expect(odd.checkpoints[0].problems[0]).toMatch(
+      /^AI check stopped: assertWithAI gave no verdict/
+    )
+
+    fake({ faults: { assertWithAI: 'PEER_UNAVAILABLE' } })
+    const faulted = await checkpoint({ compare: 'ai', prompt: 'x' })
+    expect(faulted).toMatchObject({
+      status: 'harness-error',
+      reason: 'Checkpoint here, AI check: assertWithAI: PEER_UNAVAILABLE'
+    })
+    expect(faulted.checkpoints[0]).toMatchObject({
+      status: 'failed',
+      problems: ['AI check stopped: assertWithAI: PEER_UNAVAILABLE']
+    })
   })
 
   it('ranks a failure over unbaselined over needs-review', async () => {
