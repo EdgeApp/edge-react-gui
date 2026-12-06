@@ -160,10 +160,13 @@ export function lintText(file: string, text: string): LintViolation[] {
   return out.sort((a, b) => a.line - b.line)
 }
 
+/** The bracket that closes each opening one. */
+const CLOSING: Record<string, string> = { '(': ')', '{': '}', '[': ']' }
+
 /** The text between an opening bracket at `start` and its match, or undefined. */
 function balanced(text: string, start: number): string | undefined {
   const open = text[start]
-  const close = open === '(' ? ')' : '}'
+  const close = CLOSING[open]
   let depth = 0
   for (let i = start; i < text.length; ++i) {
     if (text[i] === open) ++depth
@@ -206,6 +209,17 @@ export function lintCheckpoints(file: string, text: string): LintViolation[] {
       !/\bprompt\s*:/.test(call.args)
     ) {
       at('ai-without-prompt', "compare: 'ai' needs a prompt")
+    }
+    const expectList = /\bexpect\s*:\s*\[/.exec(call.args)
+    if (expectList != null) {
+      const list =
+        balanced(call.args, expectList.index + expectList[0].length - 1) ?? ''
+      if (/\boptional\s*:\s*true\b/.test(list)) {
+        at(
+          'optional-expect',
+          'an expect entry is optional, so it can never fail'
+        )
+      }
     }
     const golden = /\bgolden\s*:\s*\{/.exec(call.args)
     if (golden == null) continue

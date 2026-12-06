@@ -424,6 +424,38 @@ describe('the golden layer', () => {
     expect(noSuite.reason).toContain('goldens.json cannot be read')
   })
 
+  it('keeps the verdict when the capture cannot be fetched, with no candidate', async () => {
+    pin(KEY)
+    fake({ faults: { artifact: 'PEER_UNAVAILABLE' } })
+    const passed = await checkpoint({ golden: {} })
+    expect(passed.status).toBe('passed')
+    expect(passed.checkpoints[0].layers.golden).toMatchObject({
+      key: KEY,
+      verdict: 'passed',
+      candidateMissing: 'artifact: PEER_UNAVAILABLE'
+    })
+    expect(passed.checkpoints[0].layers.golden?.candidate).toBeUndefined()
+
+    pin(KEY)
+    fake({ compares: [90], faults: { artifact: 'PEER_UNAVAILABLE' } })
+    const failed = await checkpoint({ golden: {} })
+    expect(failed.status).toBe('failed')
+    expect(failed.checkpoints[0].layers.golden).toMatchObject({
+      verdict: 'failed',
+      candidateMissing: 'artifact: PEER_UNAVAILABLE'
+    })
+  })
+
+  it('refuses an optional expectation, which could never fail', async () => {
+    const result = await checkpoint({
+      expect: [{ text: 'Home', optional: true }]
+    })
+    expect(result).toMatchObject({
+      status: 'harness-error',
+      reason: 'Checkpoint here: an expect entry is optional'
+    })
+  })
+
   it('is a harness error when Mason itself fails the compare', async () => {
     pin(KEY)
     fake({ faults: { assertScreenshot: 'PEER_UNAVAILABLE' } })

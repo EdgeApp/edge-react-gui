@@ -332,6 +332,23 @@ describe('the golden and AI lint', () => {
   })
 })
 
+describe('an optional expectation', () => {
+  it('is rejected by the lint, since it can never fail', () => {
+    const text =
+      "await ctx.checkpoint('a', { expect: [{ text: 'My Bitcoin', optional: true }] })\n" +
+      "await ctx.checkpoint('b', { expect: [{ text: 'My Bitcoin' }] })\n" +
+      "await device.tapOn({ text: 'Dismiss', optional: true })"
+    expect(lintCheckpoints('t.ts', text)).toEqual([
+      {
+        file: 't.ts',
+        line: 1,
+        rule: 'optional-expect',
+        text: 'a: an expect entry is optional, so it can never fail'
+      }
+    ])
+  })
+})
+
 describe('manifest', () => {
   it("writes each scenario's entry in TeamStation's shape, and is stale when the specs move", () => {
     const parsed = JSON.parse(renderManifest(E2E_DIR, SPECS))

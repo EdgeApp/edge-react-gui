@@ -35,6 +35,8 @@ export interface GoldenRecord {
   maxDifferingPercent: number
   /** The capture an accept takes, relative to the run directory. */
   candidate?: string
+  /** Why the capture could not be kept; the verdict stands without it. */
+  candidateMissing?: string
   reason?: string
 }
 

@@ -27,6 +27,7 @@ import {
   type CheckpointRecord,
   type GoldenRecord,
   HarnessError,
+  isProgrammingError,
   saveRunFile
 } from './result'
 
@@ -64,6 +65,10 @@ function checkOptions(id: string, opts: CheckpointOptions): void {
   }
   if (opts.compare === 'ai' && (opts.prompt ?? '').trim() === '') {
     throw new HarnessError(`Checkpoint ${id}: compare 'ai' needs a prompt`)
+  }
+  // An optional step never fails, so an optional expectation proves nothing:
+  if ((opts.expect ?? []).some(entry => entry.optional === true)) {
+    throw new HarnessError(`Checkpoint ${id}: an expect entry is optional`)
   }
   const max = opts.golden?.maxDifferingPercent
   if (max != null) {
@@ -168,10 +173,23 @@ async function compareGolden(
   // Keep what Mason compared, or this checkpoint's screenshot when it kept
   // nothing. `capturePath` is a path on the device's host; the artifacts
   // route serves the step's `outputs/<…>` name for it instead:
+  // A capture that cannot be fetched costs only the candidate an accept
+  // would take; Mason's verdict on the screen stands:
   const output = outputs?.find(path => path.endsWith(`/${candidate}`))
-  const captured =
-    output == null ? screenshot : await device.media.artifact(output)
-  saveRunFile(deps.runDir, candidate, captured)
+  let kept: Pick<GoldenRecord, 'candidate' | 'candidateMissing'> = {
+    candidate
+  }
+  try {
+    const captured =
+      output == null ? screenshot : await device.media.artifact(output)
+    saveRunFile(deps.runDir, candidate, captured)
+  } catch (error: unknown) {
+    if (isProgrammingError(error)) throw error
+    const { message: why } = (error ?? {}) as { message?: unknown }
+    kept = {
+      candidateMissing: typeof why === 'string' ? why : String(error)
+    }
+  }
 
   // The key is pinned and its image was handed, so a missing baseline means
   // the reference never reached Mason: the runner's fault, not a new golden:
@@ -185,7 +203,7 @@ async function compareGolden(
       key,
       verdict: 'failed',
       maxDifferingPercent: max,
-      candidate,
+      ...kept,
       reason: message ?? 'the comparison gave no numbers'
     }
   }
@@ -196,7 +214,7 @@ async function compareGolden(
     verdict: passed ? 'passed' : 'failed',
     differingPercent,
     maxDifferingPercent: max,
-    candidate,
+    ...kept,
     ...(passed ? {} : { reason: data.code ?? message ?? 'the screen moved' })
   }
 }
