@@ -52,22 +52,21 @@ export async function closeRow(
 }
 
 /**
- * Swipes across the row's vertical centre, at its own pixels: from 60% to
- * 40% of its width (from its left edge) for the left swipe, and back for the
- * right, past the gesture's start and short of the release that would fire
- * the action. A row the hierarchy gives no bounds for is a harness error,
- * since a guessed position would swipe whatever row sits there.
- */
-/**
  * The drags that open and close a row, as percentages of its own width,
  * measured at the gate (3 of 3 each, on the iPhone 13 Pro and the Pixel 8).
- * The row opens past about 80 pt and fires Send past about 120 pt, so the
- * iPhone's window is narrow: 80→40% of a 372 pt row (148 pt) opens it, and
- * 85→35% (186 pt) already fires Send. Do not lengthen these "for safety".
+ * A row opens past about 80 pt, so the iPhone's window is narrow: 80→40% of
+ * a 372 pt row (148 pt) opens it without firing Send, and 85→35% (186 pt)
+ * fires Send. Do not lengthen these "for safety".
  */
 export const ROW_SWIPE_OPEN = [80, 40] as const
 export const ROW_SWIPE_CLOSE = [40, 80] as const
 
+/**
+ * Swipes across the row's vertical centre, in the hierarchy's units (points
+ * on iOS), by ROW_SWIPE_OPEN for the left swipe and ROW_SWIPE_CLOSE for the
+ * right. A row the hierarchy gives no bounds for is a harness error, since a
+ * guessed position would swipe whatever row sits there.
+ */
 async function swipeRow(
   ctx: EdgeE2eContext,
   name: string,

@@ -20,15 +20,24 @@ import { openSettings, openSideMenu } from '../rigs/sideMenu'
 import {
   type FakeDevice,
   type FakeDeviceOptions,
-  makeFakeDevice
+  makeFakeDevice,
+  PNG
 } from '../test/fakeDevice'
-import { INFO_HOST, makeE2eDir, makeHandoff } from '../test/handoff'
+import {
+  INFO_HOST,
+  makeE2eDir,
+  makeHandoff,
+  writeGolden,
+  writePin
+} from '../test/handoff'
 import hello from '../tests/accounts/login/wallets.e2e'
 import tour from '../tests/platform/devices/tour.e2e'
 import { type EdgeE2eContext, makeContext } from './context'
 import type { ControlClient } from './control'
 import type { EdgeE2eSpec } from './e2eSpec'
+import { goldenKey } from './goldens'
 import { type Handoff, runScenario } from './harness'
+import type { RunResult } from './result'
 
 /**
  * The texts and ids each screen the specs visit shows on the bench phones,
@@ -168,6 +177,46 @@ async function run(
     scenario === 'tour' ? 'unbaselined' : 'passed'
   ])
   return device
+}
+
+/** The tour's goldens, each pinned and its image handed. */
+const TOUR_GOLDENS = ['wallets-listed', 'settings-scrolled']
+
+/**
+ * Runs the tour (or a spec in its place, under its id) with its goldens
+ * pinned and handed, so each golden reaches the phone's `assertScreenshot`
+ * with its mask; `seen` is the screen each compare ran on.
+ */
+async function runPinned(
+  spec: EdgeE2eSpec,
+  platform: 'ios' | 'android'
+): Promise<{ device: FakeDevice; result: RunResult; seen: string[][] }> {
+  const e2eDir = makeE2eDir(dir)
+  const goldensDir = join(dir, 'pinned')
+  const deviceClass = platform === 'ios' ? 'ios-phone' : 'android-phone'
+  for (const id of TOUR_GOLDENS) {
+    const key = goldenKey(tour.id, 'tour', id, deviceClass)
+    writePin(e2eDir, key, PNG)
+    writeGolden(goldensDir, key, PNG)
+  }
+  const device = realPhone(platform)
+  const seen: string[][] = []
+  const compare = device.assertScreenshot
+  device.assertScreenshot = async params => {
+    seen.push([...device.screen])
+    return await compare(params)
+  }
+  const result = await runScenario(
+    spec,
+    'tour',
+    {
+      ...handoff(platform),
+      goldens: { dir: goldensDir, stage: 'paul_e2eHarness' }
+    },
+    { mason: { attach: async () => device } },
+    { control, e2eDir }
+  )
+  return { device, result, seen }
 }
 
 beforeEach(() => {
@@ -333,4 +382,76 @@ describe("the rigs on an iPhone's real screens", () => {
       expect(screens['wallet-list']).not.toContain('Close drawer')
     }
   })
+})
+
+describe("the tour's golden masks on both phones' real screens", () => {
+  const MASK = [
+    { id: 'walletListRow.My Bitcoin.BTC' },
+    { id: 'walletListRow.My Ethereum.ETH' }
+  ]
+
+  for (const platform of ['android', 'ios'] as const) {
+    it(`finds each mask's element on the ${platform} wallet list`, async () => {
+      const { device, result, seen } = await runPinned(tour, platform)
+      expect([result.reason, result.status]).toEqual([undefined, 'passed'])
+      const compares = device.log
+        .filter(c => c.command === 'assertScreenshot')
+        .map(c => (c.params as { mask?: unknown }).mask)
+      expect(compares).toEqual([MASK, undefined])
+      // The wallets-listed compare ran on the captured wallet list, which
+      // shows each mask's id, so the fake's mask lookup found them there:
+      const screens = readScreens(platform)
+      expect(seen[0]).toEqual(screens['wallet-list'])
+      for (const { id } of MASK) expect(seen[0]).toContain(id)
+      expect(
+        result.checkpoints.map(c => [c.id, c.layers.golden?.verdict])
+      ).toEqual([
+        ['wallets-listed', 'passed'],
+        ['wallet-row-actions', undefined],
+        ['settings-scrolled', 'passed'],
+        ['back-home', undefined]
+      ])
+    })
+
+    it(`fails wallets-listed on the ${platform} when a mask id is renamed`, async () => {
+      // The ETH row's id as a rename in the app or the rig would leave it:
+      const renamed: EdgeE2eSpec = {
+        ...tour,
+        scenarios: {
+          tour: async ctx => {
+            await tour.scenarios.tour({
+              ...ctx,
+              checkpoint: async (id, opts) => {
+                await ctx.checkpoint(
+                  id,
+                  opts?.golden?.mask == null
+                    ? opts
+                    : {
+                        ...opts,
+                        golden: {
+                          ...opts.golden,
+                          mask: opts.golden.mask.map(selector =>
+                            selector.id === 'walletListRow.My Ethereum.ETH'
+                              ? { id: 'walletListRow.Ethereum.ETH' }
+                              : selector
+                          )
+                        }
+                      }
+                )
+              }
+            })
+          }
+        }
+      }
+      const { result } = await runPinned(renamed, platform)
+      expect(result.status).toBe('failed')
+      const listed = result.checkpoints.find(c => c.id === 'wallets-listed')
+      expect(listed?.status).toBe('failed')
+      expect(listed?.layers.golden).toMatchObject({
+        verdict: 'failed',
+        reason: 'mask element walletListRow.Ethereum.ETH not found'
+      })
+      expect(listed?.layers.golden?.differingPercent).toBeUndefined()
+    })
+  }
 })

@@ -395,8 +395,8 @@ describe('the wallet row swipe', () => {
   }
 
   it("swipes across the row's centre, at the row's own pixels on a Pixel", async () => {
-    // A real Pixel's row: its centre is at 951 + 281 / 2 = 1091.5, and 60%
-    // and 40% of its width from its left edge are 24 + 619.2 and 24 + 412.8:
+    // A real Pixel's row: its centre is at 951 + 281 / 2 = 1091.5, and 80%
+    // and 40% of its width from its left edge are 24 + 825.6 and 24 + 412.8:
     const pixel = makeFakeDevice({
       screen: [ROW],
       boundsOf: { [ROW]: { x: 24, y: 951, width: 1032, height: 281 } }
@@ -518,7 +518,18 @@ describe('lint', () => {
       ["import http from 'node:http'", 'node-import'],
       ["import { request } from 'https'", 'node-import'],
       ["import { connect } from 'node:http2'", 'node-import'],
-      ["import dgram from 'dgram'", 'node-import']
+      ["import dgram from 'dgram'", 'node-import'],
+      // Typed into the app, a host is no selector's text:
+      [
+        "await device.inputText({ text: 'https://login.edge.app' })",
+        'hostname'
+      ],
+      ["await device.inputText({ text: 'login.edge.app' })", 'hostname'],
+      ["await device.inputText({ text: '192.0.2.7' })", 'ip'],
+      [
+        "await device.openLink({ link: 'x', text: 'login.edge.app' })",
+        'hostname'
+      ]
     ]
     for (const [line, rule] of cases) {
       expect(lintText('x.ts', line).map(v => v.rule)).toContain(rule)

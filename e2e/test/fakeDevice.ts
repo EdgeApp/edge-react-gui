@@ -35,7 +35,8 @@ export interface FakeDeviceOptions {
   /**
    * `assertScreenshot`'s answers in turn: a match percentage, or a code such
    * as `BASELINE_MISSING`, or `{ fail: message }` for a step that fails with
-   * no numbers. 100 once they run out.
+   * no numbers. 100 once they run out. A `mask` element not on screen fails
+   * the step first, as on Mason, without taking an answer.
    */
   compares?: Array<number | string | { fail: string }>
   /** Error codes the recording and the stream refuse with. */
@@ -212,6 +213,16 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
     },
     async assertScreenshot(params) {
       step('assertScreenshot', params)
+      // As Mason does, a mask element not on screen fails the step, with no
+      // numbers:
+      const missing = (params.mask ?? []).find(
+        selector => !visible(selector as ElementSelector)
+      )
+      if (missing != null) {
+        throw failed(
+          `mask element ${label(missing as ElementSelector)} not found`
+        )
+      }
       const answer = compares.shift() ?? 100
       if (typeof answer === 'object') throw failed(answer.fail)
       const data: ScreenshotCompareData = {

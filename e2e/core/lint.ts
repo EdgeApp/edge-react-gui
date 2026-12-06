@@ -114,6 +114,30 @@ const RULES: Rule[] = [
 const SELECTOR_EXEMPT = ['hostname', 'ip', 'device-id']
 const SELECTOR_VALUE =
   /(?:\b|['"`])(?:text|textContains|textRegex|id)['"`]?\s*:\s*['"`]?$/
+/** Calls whose `text` or `link` goes to the app, not to a selector. */
+const NOT_SELECTOR_CALLS = new Set(['inputText', 'openLink'])
+
+/** The name of the call whose unclosed `(` is nearest before `index`, if any. */
+function enclosingCall(text: string, index: number): string | undefined {
+  let depth = 0
+  for (let i = index - 1; i >= 0; i--) {
+    const char = text[i]
+    if (char === ')') depth++
+    else if (char === '(') {
+      if (depth === 0) return /([\w$]+)\s*$/.exec(text.slice(0, i))?.[1]
+      depth--
+    }
+  }
+  return undefined
+}
+
+/** Whether a match at `index` is a selector's own text or id, as typed text and links are not. */
+function isSelectorValue(text: string, index: number): boolean {
+  const before = text.slice(Math.max(0, index - 40), index)
+  if (!SELECTOR_VALUE.test(before)) return false
+  const call = enclosingCall(text, index)
+  return call == null || !NOT_SELECTOR_CALLS.has(call)
+}
 
 /** Checks one file's text against every rule, across line breaks, reporting each match's line. */
 export function lintText(file: string, text: string): LintViolation[] {
@@ -124,11 +148,10 @@ export function lintText(file: string, text: string): LintViolation[] {
       pattern.flags.replace('g', '') + 'g'
     )
     for (const match of text.matchAll(global)) {
-      const before = text.slice(
-        Math.max(0, (match.index ?? 0) - 40),
-        match.index
+      if (
+        SELECTOR_EXEMPT.includes(rule) &&
+        isSelectorValue(text, match.index ?? 0)
       )
-      if (SELECTOR_EXEMPT.includes(rule) && SELECTOR_VALUE.test(before))
         continue
       const line = text.slice(0, match.index).split('\n').length
       out.push({ file, line, rule, text: match[0] })

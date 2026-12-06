@@ -218,7 +218,7 @@ describe('what counts against the app', () => {
 describe('the golden layer', () => {
   it('passes at and below maxDifferingPercent, with the mask and the candidate', async () => {
     const reference = pin(KEY)
-    fake({ compares: [99.9] })
+    fake({ screen: ['Home', 'balance'], compares: [99.9] })
     const mask = [{ id: 'balance' }]
     const result = await checkpoint({ golden: { mask } })
     expect(result.status).toBe('passed')
@@ -353,7 +353,8 @@ describe('the golden layer', () => {
       reason: 'SIZE_MISMATCH'
     })
 
-    fake({ compares: [{ fail: 'mask element balance not found' }] })
+    // The fake fails the step as Mason does, the mask's element off screen:
+    fake()
     const masked = await checkpoint({ golden: { mask: [{ id: 'balance' }] } })
     expect(masked.status).toBe('failed')
     expect(masked.checkpoints[0].layers.golden).toMatchObject({
@@ -1002,7 +1003,7 @@ describe('the tour', () => {
           { field: 'usernameFormField.textInput', text: 'fixture-user' },
           { field: 'passwordFormField.textInput', text: 'fixture-pass' }
         ])
-        // Across the row's centre, 750, from 60% to 40% of its width:
+        // Across the row's centre, 750, from 80% to 40% of its width:
         const swipes = device.log.filter(c => c.command === 'swipe')
         expect(swipes.map(c => c.params)).toEqual([
           { startX: 400, startY: 750, endX: 200, endY: 750, duration: 400 },
