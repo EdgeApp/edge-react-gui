@@ -1013,12 +1013,21 @@ describe('the tour', () => {
           mode === 'default e2e dir' ? { control } : { control, e2eDir }
         )
         if (mode === 'default e2e dir') {
-          // harness.ts's join(__dirname, '..'), this checkout's e2e/. Its
-          // goldens/edge/ has no tour pin yet, so each golden checkpoint
-          // looks for its OS-major pin there and finds none:
+          // harness.ts's join(__dirname, '..'), this checkout's e2e/: each
+          // golden checkpoint looks there for its OS-major pin.
           const read = pinsRead.mock.calls
             .map(([path]) => String(path))
             .filter(path => path.endsWith('.sha256'))
+          const committed = (key: string): string =>
+            join(__dirname, '..', 'goldens', 'edge', `${key}.sha256`)
+          pinsRead.mockRestore()
+          if (fs.existsSync(committed(keys[0]))) {
+            // A committed pin with no image handed is refused at once:
+            expect(read).toEqual([committed(keys[0])])
+            expect(result.status).toBe('blocked')
+            expect(result.reason).toContain(keys[0])
+            return
+          }
           expect(read).toEqual(
             keys.map(key =>
               join(__dirname, '..', 'goldens', 'edge', `${key}.sha256`)
