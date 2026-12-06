@@ -880,17 +880,19 @@ describe('the tour', () => {
         )
         if (mode === 'default e2e dir') {
           // harness.ts's join(__dirname, '..'), this checkout's e2e/, whose
-          // goldens/edge/ has no pins for the tour yet:
+          // goldens/edge/ holds the tour's committed pins. A runner that
+          // hands no images for them is refused at the first one:
           const read = pinsRead.mock.calls
             .map(([path]) => String(path))
             .filter(path => path.endsWith('.sha256'))
-          expect(read).toEqual(
-            keys.map(key =>
-              join(__dirname, '..', 'goldens', 'edge', `${key}.sha256`)
-            )
-          )
+          expect(read).toEqual([
+            join(__dirname, '..', 'goldens', 'edge', `${keys[0]}.sha256`)
+          ])
+          expect(result.status).toBe('blocked')
+          expect(result.reason).toContain(keys[0])
+          return
         }
-        // Without pins the goldens wait for the gate's accept run:
+        // Without pins the goldens wait for an accept run:
         expect(result).toMatchObject(
           pinned
             ? { status: 'passed' }
