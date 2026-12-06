@@ -149,7 +149,9 @@ function handoff(platform: 'ios' | 'android'): Handoff {
       phone: {
         id: 'device-1',
         deviceClass: platform === 'ios' ? 'ios-phone' : 'android-phone',
-        lease: 'lease-1'
+        lease: 'lease-1',
+        os: platform,
+        osMajor: platform === 'ios' ? 26 : 16
       }
     },
     surface: platform === 'ios' ? 'ios-app' : 'android-app'
@@ -195,7 +197,14 @@ async function runPinned(
   const goldensDir = join(dir, 'pinned')
   const deviceClass = platform === 'ios' ? 'ios-phone' : 'android-phone'
   for (const id of TOUR_GOLDENS) {
-    const key = goldenKey(tour.id, 'tour', id, deviceClass)
+    const key = goldenKey(
+      tour.id,
+      'tour',
+      id,
+      deviceClass,
+      platform,
+      platform === 'ios' ? 26 : 16
+    )
     writePin(e2eDir, key, PNG)
     writeGolden(goldensDir, key, PNG)
   }

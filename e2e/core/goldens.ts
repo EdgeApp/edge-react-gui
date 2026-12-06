@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 
-import { DEVICE_CLASSES, type DeviceClass } from './e2eSpec'
+import { DEVICE_CLASSES, type DeviceClass, type Platform } from './e2eSpec'
 import { walkFiles } from './files'
 
 /**
@@ -27,36 +27,68 @@ export interface GoldenSuite {
   parents: Record<string, string[]>
 }
 
-/** `<spec id>#<scenario>/<checkpoint>-<device class>`. */
+/** The OS each device class runs: a golden's key names it with its major. */
+export const CLASS_OS: Record<DeviceClass, Platform> = {
+  'ios-phone': 'ios',
+  'android-phone': 'android'
+}
+
+/** Whether `os` is the OS `deviceClass` runs. */
+export function osFitsClass(deviceClass: DeviceClass, os: string): boolean {
+  return CLASS_OS[deviceClass] === os
+}
+
+/**
+ * `<spec id>#<scenario>/<checkpoint>-<device class>-<os><major>`, e.g.
+ * `platform/devices/tour#tour/wallets-listed-ios-phone-ios26`. One model
+ * draws differently on another OS major, so each major has its own golden.
+ */
 export function goldenKey(
   specId: string,
   scenario: string,
   checkpoint: string,
-  deviceClass: DeviceClass
+  deviceClass: DeviceClass,
+  os: Platform,
+  osMajor: number
 ): string {
-  return `${specId}#${scenario}/${checkpoint}-${deviceClass}`
+  return `${specId}#${scenario}/${checkpoint}-${deviceClass}-${os}${osMajor}`
 }
 
-/** A golden key, its class one of `DEVICE_CLASSES`. */
+/** A golden key, its class one of `DEVICE_CLASSES` and its OS major a positive integer. */
 const KEY_PATTERN = new RegExp(
-  `^([\\w-]+(?:/[\\w-]+)*)#([\\w-]+)/([\\w-]+)-(${DEVICE_CLASSES.join('|')})$`
+  `^([\\w-]+(?:/[\\w-]+)*)#([\\w-]+)/([\\w-]+)-(${DEVICE_CLASSES.join(
+    '|'
+  )})-(ios|android)([1-9][0-9]*)$`
 )
 
-/** A golden key's parts, or undefined for a string that is not one. */
+/**
+ * A golden key's parts, or undefined for a string that is not one: no OS
+ * major, or an OS its device class does not run.
+ */
 export function parseGoldenKey(key: string):
   | {
       specId: string
       scenario: string
       checkpoint: string
       deviceClass: DeviceClass
+      os: Platform
+      osMajor: number
     }
   | undefined {
   const match = KEY_PATTERN.exec(key)
   if (match == null) return
-  const [, specId, scenario, checkpoint, cls] = match
+  const [, specId, scenario, checkpoint, cls, osName, major] = match
   const deviceClass = DEVICE_CLASSES.find(known => known === cls)
-  if (deviceClass == null) return
-  return { specId, scenario, checkpoint, deviceClass }
+  if (deviceClass == null || !osFitsClass(deviceClass, osName)) return
+  const os = CLASS_OS[deviceClass]
+  return {
+    specId,
+    scenario,
+    checkpoint,
+    deviceClass,
+    os,
+    osMajor: Number(major)
+  }
 }
 
 /** Reads `e2e/goldens.json`, naming what is wrong with one that is malformed. */

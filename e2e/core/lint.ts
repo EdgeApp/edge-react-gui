@@ -260,7 +260,8 @@ export function lintTree(e2eDir: string): LintViolation[] {
 }
 
 /**
- * Every golden pin names a golden checkpoint of a loaded spec: its scenario,
+ * Every golden pin names a golden checkpoint of a loaded spec: a key that
+ * parses (its OS major given, its OS the one its class runs), its scenario,
  * a device class one of its surfaces runs, and a checkpoint call with that id
  * and a golden in the spec's file.
  */

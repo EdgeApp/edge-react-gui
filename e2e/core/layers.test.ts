@@ -108,7 +108,14 @@ function pin(key: string): string {
   return writeGolden(join(dir, 'pinned'), key, PNG)
 }
 
-const KEY = goldenKey('platform/devices/probe', 'go', 'here', 'ios-phone')
+const KEY = goldenKey(
+  'platform/devices/probe',
+  'go',
+  'here',
+  'ios-phone',
+  'ios',
+  26
+)
 
 beforeEach(() => {
   jest.useRealTimers()
@@ -250,7 +257,9 @@ describe('the golden layer', () => {
 
   it('fails above it, at the end of the run, after the next checkpoint ran', async () => {
     pin(KEY)
-    pin(goldenKey('platform/devices/probe', 'go', 'there', 'ios-phone'))
+    pin(
+      goldenKey('platform/devices/probe', 'go', 'there', 'ios-phone', 'ios', 26)
+    )
     fake({ compares: [99.5, 100] })
     const result = await runScenario(
       spec(async ctx => {
@@ -309,6 +318,62 @@ describe('the golden layer', () => {
     )
     expect(noDir.status).toBe('unbaselined')
     expect(device.log.map(c => c.command)).not.toContain('assertScreenshot')
+  })
+
+  it("keys the golden by the role's OS major, each major its own pin", async () => {
+    const ios27 = goldenKey(
+      'platform/devices/probe',
+      'go',
+      'here',
+      'ios-phone',
+      'ios',
+      27
+    )
+    const onIos = async (osMajor: number): Promise<RunResult> => {
+      fake()
+      const base = handoff().devices.phone
+      return await runScenario(
+        spec(async ctx => {
+          accessLog += `{"request":{"host":"${INFO_HOST}"}}\n`
+          await ctx.checkpoint('here', { golden: {} })
+        }),
+        'go',
+        handoff({ devices: { phone: { ...base, osMajor } } }),
+        { mason: { attach: async () => device } },
+        { control, e2eDir }
+      )
+    }
+
+    // An iOS 27 phone with only the iOS 26 pin is a new golden, not a mismatch:
+    const ios26Image = pin(KEY)
+    const unbaselined = await onIos(27)
+    expect(unbaselined.status).toBe('unbaselined')
+    expect(unbaselined.checkpoints[0].layers.golden).toMatchObject({
+      key: ios27,
+      verdict: 'unbaselined'
+    })
+    expect(device.log.map(c => c.command)).not.toContain('assertScreenshot')
+
+    // With both pinned, the same spec reads a different pin on each major:
+    writePin(e2eDir, ios27, Buffer.from('an iOS 27 golden'))
+    const ios27Image = writeGolden(
+      join(dir, 'pinned'),
+      ios27,
+      Buffer.from('an iOS 27 golden')
+    )
+    const references: Record<number, unknown> = {}
+    for (const major of [26, 27]) {
+      const result = await onIos(major)
+      expect([major, result.status]).toEqual([major, 'passed'])
+      expect(result.checkpoints[0].layers.golden?.key).toBe(
+        major === 26 ? KEY : ios27
+      )
+      references[major] = device.log.find(
+        c => c.command === 'assertScreenshot'
+      )?.params
+    }
+    expect(references[26]).toMatchObject({ path: ios26Image })
+    expect(references[27]).toMatchObject({ path: ios27Image })
   })
 
   it('is a harness error when Mason has no baseline for a pinned key', async () => {
@@ -867,7 +932,14 @@ describe('the tour', () => {
         const appId = platform === 'ios' ? APP : 'test.edge.android'
         const deviceClass = platform === 'ios' ? 'ios-phone' : 'android-phone'
         const keys = TOUR_GOLDENS.map(id =>
-          goldenKey('platform/devices/tour', 'tour', id, deviceClass)
+          goldenKey(
+            'platform/devices/tour',
+            'tour',
+            id,
+            deviceClass,
+            platform,
+            platform === 'ios' ? 26 : 16
+          )
         )
         const images = pinned ? keys.map(pin) : []
         const pinsRead = jest.spyOn(fs, 'existsSync')
@@ -929,7 +1001,9 @@ describe('the tour', () => {
                   phone: {
                     id: 'device-2',
                     deviceClass: 'android-phone',
-                    lease: 'lease-2'
+                    lease: 'lease-2',
+                    os: 'android',
+                    osMajor: 16
                   }
                 },
                 apps: { 'edge-android': appId }
@@ -939,18 +1013,25 @@ describe('the tour', () => {
           mode === 'default e2e dir' ? { control } : { control, e2eDir }
         )
         if (mode === 'default e2e dir') {
-          // harness.ts's join(__dirname, '..'), this checkout's e2e/, whose
-          // goldens/edge/ holds the tour's committed pins. A runner that
-          // hands no images for them is refused at the first one:
+          // harness.ts's join(__dirname, '..'), this checkout's e2e/. Its
+          // goldens/edge/ has no tour pin yet, so each golden checkpoint
+          // looks for its OS-major pin there and finds none:
           const read = pinsRead.mock.calls
             .map(([path]) => String(path))
             .filter(path => path.endsWith('.sha256'))
-          expect(read).toEqual([
-            join(__dirname, '..', 'goldens', 'edge', `${keys[0]}.sha256`)
-          ])
-          expect(result.status).toBe('blocked')
-          expect(result.reason).toContain(keys[0])
-          return
+          expect(read).toEqual(
+            keys.map(key =>
+              join(__dirname, '..', 'goldens', 'edge', `${key}.sha256`)
+            )
+          )
+          expect(keys).toEqual(
+            TOUR_GOLDENS.map(
+              id =>
+                `platform/devices/tour#tour/${id}-${deviceClass}-${
+                  platform === 'ios' ? 'ios26' : 'android16'
+                }`
+            )
+          )
         }
         // Without pins the goldens wait for an accept run:
         expect(result).toMatchObject(

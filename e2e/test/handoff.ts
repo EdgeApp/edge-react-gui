@@ -9,14 +9,20 @@ import { type Handoff, HARNESS_VERSION } from '../core/harness'
 export const INFO_HOST = 'info.p01.example.com'
 
 /**
- * A handoff for one iPhone, role `phone`, on stack `p01`, with both apps,
+ * A handoff for one iPhone on iOS 26, role `phone`, on stack `p01`, with both apps,
  * the `hello` world restored into `<dir>/hello` and the run in `<dir>/run`.
  */
 export function makeHandoff(dir: string, over: Partial<Handoff> = {}): Handoff {
   return {
     version: HARNESS_VERSION,
     devices: {
-      phone: { id: 'device-1', deviceClass: 'ios-phone', lease: 'lease-1' }
+      phone: {
+        id: 'device-1',
+        deviceClass: 'ios-phone',
+        lease: 'lease-1',
+        os: 'ios',
+        osMajor: 26
+      }
     },
     apps: { 'edge-ios': 'test.edge.ios', 'edge-android': 'test.edge.android' },
     stack: {

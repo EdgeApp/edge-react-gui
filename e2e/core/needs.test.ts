@@ -70,8 +70,20 @@ function handoff(over: Partial<Handoff> = {}): Handoff {
   return {
     version: HARNESS_VERSION,
     devices: {
-      buyer: { id: 'd1', deviceClass: 'ios-phone', lease: 'l1' },
-      seller: { id: 'd2', deviceClass: 'ios-phone', lease: 'l2' }
+      buyer: {
+        id: 'd1',
+        deviceClass: 'ios-phone',
+        lease: 'l1',
+        os: 'ios',
+        osMajor: 26
+      },
+      seller: {
+        id: 'd2',
+        deviceClass: 'ios-phone',
+        lease: 'l2',
+        os: 'ios',
+        osMajor: 26
+      }
     },
     apps: { 'edge-ios': 'test.ios' },
     stack: {
@@ -142,7 +154,15 @@ describe('handoffProblem', () => {
         twoSurfaces,
         'hello',
         handoff({
-          devices: { buyer: { id: 'd1', deviceClass: 'ios-phone', lease: 'l' } }
+          devices: {
+            buyer: {
+              id: 'd1',
+              deviceClass: 'ios-phone',
+              lease: 'l',
+              os: 'ios',
+              osMajor: 26
+            }
+          }
         })
       )
     ).toBe('No device for role seller')
@@ -167,7 +187,15 @@ describe('handoffProblem', () => {
         'hello',
         handoff({
           surface: 'android-app',
-          devices: { buyer: { id: 'd1', deviceClass: 'ios-phone', lease: 'l' } }
+          devices: {
+            buyer: {
+              id: 'd1',
+              deviceClass: 'ios-phone',
+              lease: 'l',
+              os: 'ios',
+              osMajor: 26
+            }
+          }
         })
       )
     ).toBe('Role buyer needs class android-phone, not ios-phone')
@@ -182,7 +210,13 @@ describe('handoffProblem', () => {
         handoff({
           surface: 'android-app',
           devices: {
-            buyer: { id: 'd1', deviceClass: 'android-phone', lease: 'l' }
+            buyer: {
+              id: 'd1',
+              deviceClass: 'android-phone',
+              lease: 'l',
+              os: 'android',
+              osMajor: 16
+            }
           },
           apps: { 'edge-android': 'test.android' }
         })
@@ -200,33 +234,74 @@ describe('handoffProblem', () => {
     )
     expect(
       pickSurface(twoSurfaces, {
-        buyer: { id: 'd1', deviceClass: 'android-phone', lease: 'l' }
+        buyer: {
+          id: 'd1',
+          deviceClass: 'android-phone',
+          lease: 'l',
+          os: 'android',
+          osMajor: 16
+        }
       })
     ).toBe('android-app')
   })
 })
 
 describe('goldens', () => {
-  it('keys, parses and pins a golden', () => {
-    const key = goldenKey(
+  it('keys, parses and pins a golden on each OS', () => {
+    const ios = goldenKey(
       'platform/devices/tour',
       'tour',
       'wallets-listed',
-      'ios-phone'
+      'ios-phone',
+      'ios',
+      26
     )
-    expect(key).toBe('platform/devices/tour#tour/wallets-listed-ios-phone')
-    expect(parseGoldenKey(key)).toEqual({
+    expect(ios).toBe(
+      'platform/devices/tour#tour/wallets-listed-ios-phone-ios26'
+    )
+    expect(parseGoldenKey(ios)).toEqual({
       specId: 'platform/devices/tour',
       scenario: 'tour',
       checkpoint: 'wallets-listed',
-      deviceClass: 'ios-phone'
+      deviceClass: 'ios-phone',
+      os: 'ios',
+      osMajor: 26
     })
-    expect(parseGoldenKey('platform/devices/tour#tour/x-tablet')).toBe(
-      undefined
+    const android = goldenKey(
+      'platform/devices/tour',
+      'tour',
+      'settings-scrolled',
+      'android-phone',
+      'android',
+      16
     )
-    expect(goldenPinPath('edge', key)).toBe(
-      join('goldens', 'edge', `${key}.sha256`)
+    expect(android).toBe(
+      'platform/devices/tour#tour/settings-scrolled-android-phone-android16'
     )
+    expect(parseGoldenKey(android)).toEqual({
+      specId: 'platform/devices/tour',
+      scenario: 'tour',
+      checkpoint: 'settings-scrolled',
+      deviceClass: 'android-phone',
+      os: 'android',
+      osMajor: 16
+    })
+    expect(goldenPinPath('edge', ios)).toBe(
+      join('goldens', 'edge', `${ios}.sha256`)
+    )
+  })
+
+  it('rejects a key with an unknown class, no OS major, or an OS its class does not run', () => {
+    for (const key of [
+      'platform/devices/tour#tour/x-tablet-ios26',
+      'platform/devices/tour#tour/x-ios-phone',
+      'platform/devices/tour#tour/x-ios-phone-ios',
+      'platform/devices/tour#tour/x-ios-phone-ios0',
+      'platform/devices/tour#tour/x-ios-phone-android16',
+      'platform/devices/tour#tour/x-android-phone-ios26'
+    ]) {
+      expect(parseGoldenKey(key)).toBeUndefined()
+    }
   })
 
   it("reads goldens.json's directory and stage parents", () => {
@@ -249,12 +324,12 @@ describe('goldens', () => {
   })
 
   it('reads and lists pins', () => {
-    const key = 'platform/devices/tour#tour/wallets-listed-ios-phone'
+    const key = 'platform/devices/tour#tour/wallets-listed-ios-phone-ios26'
     const path = join(dir, goldenPinPath('edge', key))
     mkdirSync(join(path, '..'), { recursive: true })
     writeFileSync(path, 'a'.repeat(64) + '\n')
     expect(readPin(dir, 'edge', key)).toBe('a'.repeat(64))
-    expect(readPin(dir, 'edge', 'none#x/y-ios-phone')).toBeUndefined()
+    expect(readPin(dir, 'edge', 'none#x/y-ios-phone-ios26')).toBeUndefined()
     expect(listPinKeys(dir, 'edge')).toEqual([key])
     expect(listPinKeys(dir, 'other')).toEqual([])
     writeFileSync(path, 'not a hash')
@@ -309,23 +384,37 @@ describe('the golden and AI lint', () => {
       '{"directory":"edge","parents":{}}'
     )
     const pins = [
+      'platform/devices/tour#tour/wallets-listed-ios-phone-ios26',
+      'platform/devices/tour#tour/wallets-listed-ios-phone-ios27',
+      'platform/devices/tour#tour/settings-scrolled-android-phone-android16',
       'platform/devices/tour#tour/wallets-listed-ios-phone',
-      'platform/devices/tour#tour/back-home-ios-phone',
-      'platform/devices/tour#nope/wallets-listed-ios-phone',
-      'platform/devices/none#tour/wallets-listed-ios-phone',
-      'platform/devices/tour#tour/wallets-listed-ipad'
+      'platform/devices/tour#tour/wallets-listed-ios-phone-android16',
+      'platform/devices/tour#tour/back-home-ios-phone-ios26',
+      'platform/devices/tour#nope/wallets-listed-ios-phone-ios26',
+      'platform/devices/none#tour/wallets-listed-ios-phone-ios26',
+      'platform/devices/tour#tour/wallets-listed-ipad-ios26'
     ]
     for (const key of pins) {
       const path = join(dir, goldenPinPath('edge', key))
       mkdirSync(join(path, '..'), { recursive: true })
       writeFileSync(path, 'a'.repeat(64))
     }
-    expect(lintGoldens(dir, SPECS).map(v => v.text)).toEqual([
-      'platform/devices/none#tour/wallets-listed-ios-phone names no golden checkpoint',
-      'platform/devices/tour#nope/wallets-listed-ios-phone names no golden checkpoint',
-      'platform/devices/tour#tour/back-home-ios-phone names no golden checkpoint',
-      'platform/devices/tour#tour/wallets-listed-ipad names no golden checkpoint'
-    ])
+    // New-form pins for real checkpoints pass; the old form (no OS), a
+    // wrong OS, an unknown checkpoint, scenario, spec or class do not:
+    expect(
+      lintGoldens(dir, SPECS)
+        .map(v => v.text)
+        .sort()
+    ).toEqual(
+      [
+        'platform/devices/none#tour/wallets-listed-ios-phone-ios26',
+        'platform/devices/tour#nope/wallets-listed-ios-phone-ios26',
+        'platform/devices/tour#tour/back-home-ios-phone-ios26',
+        'platform/devices/tour#tour/wallets-listed-ios-phone',
+        'platform/devices/tour#tour/wallets-listed-ios-phone-android16',
+        'platform/devices/tour#tour/wallets-listed-ipad-ios26'
+      ].map(key => `${key} names no golden checkpoint`)
+    )
     expect(lintGoldens(join(dir, 'none'), SPECS)).toEqual([])
     writeFileSync(join(dir, 'goldens.json'), '{')
     expect(lintGoldens(dir, SPECS)[0].rule).toBe('goldens-json')

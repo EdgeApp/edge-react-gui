@@ -77,7 +77,7 @@ rejects:
 - any read of `process.env`, through optional chaining, an alias or the global object;
 - a hostname or IP outside a selector's visible text, a port, a device id or serial shape, an app id or a home path;
 - a `compare: 'ai'` without a `prompt`, and a golden `maxDifferingPercent` above 0.1 without a `reason` or above 1;
-- a golden pin that names no golden checkpoint of any spec.
+- a golden pin that names no golden checkpoint of any spec: a key without its OS major (the old `…-<device class>` form) or with an OS its class does not run, an unknown spec, scenario or checkpoint, a class none of the spec's surfaces use, or a checkpoint with no `golden`.
 
 It fails, too, when `manifest.json` differs from the specs: run `manifest`.
 
@@ -89,7 +89,7 @@ Its layers run in order, and `result.json` records each one's verdict:
 
 1. **Invariants**, with no opt-out: no error banner or Error modal, the app in front by Mason's `foregroundApp`, and on the first checkpoint that the stack's access log shows a request from the app to its login, info or sync host since the scenario began. A build that ignored the stack link fails there.
 2. **`expect`**: selectors that must be on screen (`assertVisible`), or not with `absent: true` (`assertNotVisible`).
-3. **`golden`** (`{ mask, maxDifferingPercent, reason }`): Mason's `assertScreenshot` against the image the runner fetched for the checkpoint's pin, `goldens/edge/<goldenKey>.sha256`, where the key is `<spec id>#<scenario>/<checkpoint>-<device class>`. `mask` leaves elements out on both images; the status bar's clock is no element, so it takes a `maxDifferingPercent` with a reason. It passes when at most `maxDifferingPercent` of the pixels differ, 0.1 by default; above that it needs a `reason`, and nothing above 1 is allowed. A checkpoint with no pin is `unbaselined`; a pinned one whose image the runner did not hand is `blocked`, and an image that is not the pinned one is a harness error. Every capture is saved as `<runDir>/goldens/<goldenKey>.png`, the candidate the runner's accept takes. Review a golden change as the pin diff.
+3. **`golden`** (`{ mask, maxDifferingPercent, reason }`): Mason's `assertScreenshot` against the image the runner fetched for the checkpoint's pin, `goldens/edge/<goldenKey>.sha256`, where the key is `<spec id>#<scenario>/<checkpoint>-<device class>-<os><major>`, e.g. `platform/devices/tour#tour/wallets-listed-ios-phone-ios26` or `…-android-phone-android16`. A golden is per OS major, since one phone model draws differently on another major (iOS 27's toggles moved the Settings golden 0.66%): a phone on a major with no pin yet is `unbaselined` for its key, so a new OS is accepted once, alongside the others. The OS comes from the handoff. `mask` leaves elements out on both images; the status bar's clock is no element, so it takes a `maxDifferingPercent` with a reason. It passes when at most `maxDifferingPercent` of the pixels differ, 0.1 by default; above that it needs a `reason`, and nothing above 1 is allowed. A checkpoint with no pin is `unbaselined`; a pinned one whose image the runner did not hand is `blocked`, and an image that is not the pinned one is a harness error. Every capture is saved as `<runDir>/goldens/<goldenKey>.png`, the candidate the runner's accept takes. Review a golden change as the pin diff.
 4. **`compare: 'ai'`** with a `prompt`: Mason's `assertWithAI`, judged on the device's node within `budgetUsd` (0.25 by default). `pass` passes, `unsure` is `needs-review`, and `fail` fails the run. `result.json` records the verdict, confidence, model, observation and cost.
 
 The first two stop the scenario. A golden or AI miss fails the run at its end,
@@ -100,6 +100,14 @@ The harness writes `result.json` whatever happens: `passed` (exit 0), `failed`
 (1), `blocked` (2, a need the run could not meet), `harness-error` (3, the
 device, the stack or the harness broke), or `unbaselined` and `needs-review`
 (4, waiting for a person).
+
+The runner's `Handoff` (`core/harness.ts`, `HARNESS_VERSION` 2) gives each
+role's device as `{ id, deviceClass, lease, os, osMajor }`. `os` is `ios` or
+`android`, and `osMajor` is a positive integer (26 for iOS 26.4) from Mason's
+device listing; the golden key names both. A device on the chosen surface
+without them, with a major that is not a positive integer, or with an OS its
+class does not run is a `harness-error` naming the role, before any device is
+attached.
 
 ## Media
 

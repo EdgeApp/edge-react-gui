@@ -229,7 +229,9 @@ describe('the hello spec', () => {
           phone: {
             id: 'device-2',
             deviceClass: 'android-phone',
-            lease: 'lease-2'
+            lease: 'lease-2',
+            os: 'android',
+            osMajor: 16
           }
         }
       }),
@@ -443,6 +445,38 @@ describe('runScenario checks the handoff first', () => {
     expect(readResult().status).toBe('harness-error')
   })
 
+  it("is a harness error naming the role when its device's OS is missing or wrong", async () => {
+    const phone = makeHandoff(dir).devices.phone
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ os: undefined }, "Role phone: the handoff's device has no os"],
+      [
+        { osMajor: undefined },
+        "Role phone: the handoff's device has no osMajor"
+      ],
+      [{ osMajor: 26.4 }, 'Role phone: osMajor 26.4 is not a positive integer'],
+      [{ osMajor: '26' }, 'Role phone: osMajor "26" is not a positive integer'],
+      [{ osMajor: 0 }, 'Role phone: osMajor 0 is not a positive integer'],
+      [
+        { os: 'android' },
+        'Role phone: os "android" does not fit class ios-phone'
+      ]
+    ]
+    for (const [over, reason] of cases) {
+      const device = { ...phone, ...over } as unknown as typeof phone
+      const result = await runScenario(
+        hello,
+        'hello',
+        handoff({ devices: { phone: device } }),
+        live(),
+        { control }
+      )
+      expect([result.status, result.reason]).toEqual(['harness-error', reason])
+      expect(readResult()).toMatchObject({ status: 'harness-error', reason })
+    }
+    // The runner's fault is found before any device is attached:
+    expect(attaches).toEqual([])
+  })
+
   it('passes blocked and harness errors from a scenario through', async () => {
     const spec = {
       ...hello,
@@ -519,7 +553,9 @@ describe('a single-surface run', () => {
           phone: {
             id: 'device-2',
             deviceClass: 'android-phone',
-            lease: 'lease-2'
+            lease: 'lease-2',
+            os: 'android',
+            osMajor: 16
           }
         },
         apps: { 'edge-ios': 'test.edge.ios' }
@@ -641,8 +677,20 @@ describe('what is not the app', () => {
       'bare',
       handoff({
         devices: {
-          a: { id: 'device-1', deviceClass: 'ios-phone', lease: 'lease-1' },
-          b: { id: 'device-3', deviceClass: 'ios-phone', lease: 'lease-1' }
+          a: {
+            id: 'device-1',
+            deviceClass: 'ios-phone',
+            lease: 'lease-1',
+            os: 'ios',
+            osMajor: 26
+          },
+          b: {
+            id: 'device-3',
+            deviceClass: 'ios-phone',
+            lease: 'lease-1',
+            os: 'ios',
+            osMajor: 26
+          }
         }
       }),
       live(),
@@ -777,7 +825,13 @@ describe('pickSurface', () => {
   it('takes the first surface the devices meet', () => {
     expect(
       pickSurface(hello, {
-        phone: { id: 'x', deviceClass: 'android-phone', lease: 'lease-2' }
+        phone: {
+          id: 'x',
+          deviceClass: 'android-phone',
+          lease: 'lease-2',
+          os: 'android',
+          osMajor: 16
+        }
       })
     ).toBe('android-app')
   })

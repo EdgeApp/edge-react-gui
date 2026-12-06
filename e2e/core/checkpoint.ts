@@ -11,7 +11,7 @@ import {
   isStepFailure,
   type ScreenshotCompareData
 } from './device'
-import type { DeviceClass } from './e2eSpec'
+import type { DeviceClass, Platform } from './e2eSpec'
 import {
   DEFAULT_MAX_DIFFERING_PERCENT,
   goldenKey,
@@ -37,6 +37,8 @@ export const DEFAULT_AI_BUDGET_USD = 0.25
 export interface CheckpointDeps {
   device: (role: string) => EdgeDevice
   deviceClass: (role: string) => DeviceClass
+  /** The role's OS and its major, from the handoff; the golden key names them. */
+  deviceOs: (role: string) => { os: Platform; osMajor: number }
   /** The role a checkpoint checks when it names none. */
   defaultRole: () => string
   /** The app id on a device role. */
@@ -338,11 +340,14 @@ export function makeCheckpoint(
     }
 
     if (opts.golden != null) {
+      const { os, osMajor } = deps.deviceOs(role)
       const key = goldenKey(
         deps.specId,
         deps.scenario,
         id,
-        deps.deviceClass(role)
+        deps.deviceClass(role),
+        os,
+        osMajor
       )
       try {
         record.layers.golden = await compareGolden(
