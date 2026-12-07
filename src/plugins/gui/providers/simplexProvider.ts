@@ -426,14 +426,16 @@ export const simplexProvider: FiatProviderFactory = {
             approveParams: FiatProviderApproveQuoteParams
           ): Promise<void> => {
             const { showUi, coreWallet } = approveParams
-            const receiveAddress = await coreWallet.getReceiveAddress({
-              tokenId: null
-            })
+            const addresses = await coreWallet.getAddresses({ tokenId: null })
+            const receiveAddress = addresses[0]?.publicAddress
+            if (receiveAddress == null) {
+              throw new Error('No wallet address found')
+            }
 
             const data = {
               ts: Math.floor(Date.now() / 1000),
               euid: simplexUserId,
-              crad: receiveAddress.publicAddress,
+              crad: receiveAddress,
               crcn: simplexCryptoCode,
               ficn: simplexFiatCode,
               fiam: goodQuote.fiat_money.amount
