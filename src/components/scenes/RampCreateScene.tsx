@@ -74,7 +74,9 @@ import { EdgeTouchableOpacity } from '../common/EdgeTouchableOpacity'
 import { SceneWrapper } from '../common/SceneWrapper'
 import { CryptoIcon } from '../icons/CryptoIcon'
 import { FiatIcon } from '../icons/FiatIcon'
+import { InformationCircleIcon } from '../icons/ThemedIcons'
 import { SceneContainer } from '../layout/SceneContainer'
+import { ButtonsModal } from '../modals/ButtonsModal'
 import { FiatListModal } from '../modals/FiatListModal'
 import {
   WalletListModal,
@@ -837,6 +839,17 @@ export const RampCreateScene: React.FC<Props> = (props: Props) => {
     return getRateFromRampQuoteResult(bestQuote, selectedFiatCurrencyCode)
   }, [bestQuote, selectedFiatCurrencyCode])
 
+  const handleQuoteRateInfoPress = useHandler(async () => {
+    await Airship.show<'ok' | undefined>(bridge => (
+      <ButtonsModal
+        bridge={bridge}
+        title={lstrings.trade_create_quote_rate_info_title}
+        message={lstrings.trade_create_quote_rate_info_message}
+        buttons={{ ok: { label: lstrings.string_ok_cap } }}
+      />
+    ))
+  })
+
   const handleFiatChangeText = useHandler((amount: string) => {
     // A manual edit supersedes any in-flight max: cancel it so a delayed max
     // result can't overwrite the typed amount or auto-navigate on the max.
@@ -1195,9 +1208,24 @@ export const RampCreateScene: React.FC<Props> = (props: Props) => {
           !isFetchingQuotes &&
           allQuotes.length === 0) ? null : (
           <>
-            <EdgeText style={styles.exchangeRateTitle}>
-              {lstrings.trade_create_exchange_rate}
-            </EdgeText>
+            {direction === 'buy' ? (
+              <EdgeTouchableOpacity
+                style={styles.exchangeRateTitleRow}
+                onPress={handleQuoteRateInfoPress}
+              >
+                <EdgeText style={styles.exchangeRateTitleText}>
+                  {lstrings.trade_create_estimated_quote_rate}
+                </EdgeText>
+                <InformationCircleIcon
+                  size={theme.rem(1)}
+                  color={theme.iconTappable}
+                />
+              </EdgeTouchableOpacity>
+            ) : (
+              <EdgeText style={styles.exchangeRateTitle}>
+                {lstrings.trade_create_exchange_rate}
+              </EdgeText>
+            )}
             {bestQuote != null ? (
               <EdgeText style={styles.exchangeRateValueText}>
                 {exchangeRateText}
@@ -1301,6 +1329,18 @@ const getStyles = cacheStyles((theme: ReturnType<typeof useTheme>) => ({
     textAlign: 'center',
     marginBottom: theme.rem(0.5),
     marginTop: theme.rem(1)
+  },
+  exchangeRateTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: theme.rem(0.5),
+    marginTop: theme.rem(1)
+  },
+  exchangeRateTitleText: {
+    fontSize: theme.rem(1),
+    color: theme.primaryText,
+    marginRight: theme.rem(0.25)
   },
   exchangeRateValueText: {
     fontSize: theme.rem(1.125),
