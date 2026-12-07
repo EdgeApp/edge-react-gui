@@ -1,10 +1,16 @@
 import { describe, expect, it } from '@jest/globals'
 import type { EdgeAccount } from 'edge-core-js'
 
+import type { ProviderToken } from '../../../plugins/gui/fiatProviderTypes'
 import {
+  addMoonpayToken,
   getMoonpayTokenContract,
   resolveMoonpayAsset
 } from '../../../plugins/ramps/moonpay/moonpayAssetUtils'
+import {
+  asMoonpayCurrency,
+  type MoonpayCurrency
+} from '../../../plugins/ramps/moonpay/moonpayRampTypes'
 
 const POL_ETHEREUM_CONTRACT = '0x455e53CBB86018Ac2B8092FdCd39d8444aFFC3F6'
 const POL_ETHEREUM_TOKEN_ID = '455e53cbb86018ac2b8092fdcd39d8444affc3f6'
@@ -106,5 +112,58 @@ describe('resolveMoonpayAsset', () => {
         networkCode: 'ethereum'
       })
     ).toBe(undefined)
+  })
+})
+
+const makeCurrency = (code: string, isSuspended: boolean): MoonpayCurrency =>
+  asMoonpayCurrency({
+    type: 'crypto',
+    code,
+    name: code,
+    maxAmount: null,
+    minAmount: null,
+    maxBuyAmount: null,
+    minBuyAmount: null,
+    metadata: { contractAddress: null, networkCode: 'polygon' },
+    isSuspended
+  })
+
+/** The MoonPay codes a list of provider tokens ended up with. */
+const codesOf = (tokens: ProviderToken[]): string[] =>
+  tokens.map(token => (token.otherInfo as MoonpayCurrency).code)
+
+describe('addMoonpayToken', () => {
+  it('keeps an active code over a suspended one that comes later', () => {
+    const tokens: ProviderToken[] = []
+    addMoonpayToken(null, makeCurrency('pol_polygon', false), tokens)
+    addMoonpayToken(null, makeCurrency('matic_polygon', true), tokens)
+    expect(codesOf(tokens)).toEqual(['pol_polygon'])
+  })
+
+  it('replaces a suspended code with an active one that comes later', () => {
+    const tokens: ProviderToken[] = []
+    addMoonpayToken(null, makeCurrency('matic_polygon', true), tokens)
+    addMoonpayToken(null, makeCurrency('pol_polygon', false), tokens)
+    expect(codesOf(tokens)).toEqual(['pol_polygon'])
+  })
+
+  it('takes the later of two active codes', () => {
+    const tokens: ProviderToken[] = []
+    addMoonpayToken(null, makeCurrency('pol_polygon', false), tokens)
+    addMoonpayToken(null, makeCurrency('matic_polygon', false), tokens)
+    expect(codesOf(tokens)).toEqual(['matic_polygon'])
+  })
+
+  it('adds a suspended code when nothing else names the asset', () => {
+    const tokens: ProviderToken[] = []
+    addMoonpayToken(null, makeCurrency('matic_polygon', true), tokens)
+    expect(codesOf(tokens)).toEqual(['matic_polygon'])
+  })
+
+  it('keeps different assets apart', () => {
+    const tokens: ProviderToken[] = []
+    addMoonpayToken(null, makeCurrency('pol_polygon', false), tokens)
+    addMoonpayToken('usdc', makeCurrency('usdc_polygon', true), tokens)
+    expect(codesOf(tokens)).toEqual(['pol_polygon', 'usdc_polygon'])
   })
 })

@@ -5,6 +5,7 @@
 - changed: Upgrade posthog-react-native to 4.90.1
 - changed: Simplex and Revolut buy Polygon under its MATIC ticker
 - fixed: PostHog analytics keeps its state between launches again, instead of reporting an `expo-file-system` deprecation error to Sentry on every save
+- fixed: MoonPay buys and sells of native Polygon under MoonPay's `matic_polygon` currency code
 
 ## 4.53.1 (staging)
 

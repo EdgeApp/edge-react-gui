@@ -1,7 +1,10 @@
-import type { EdgeAccount } from 'edge-core-js'
+import type { EdgeAccount, EdgeTokenId } from 'edge-core-js'
 
 import type { EdgeAsset, StringMap } from '../../../types/types'
 import { findTokenIdByNetworkLocation } from '../../../util/CurrencyInfoHelpers'
+import type { ProviderToken } from '../../gui/fiatProviderTypes'
+import { addTokenToArray } from '../../gui/util/providerUtils'
+import { asMoonpayCurrency, type MoonpayCurrency } from './moonpayRampTypes'
 
 /** MoonPay `metadata.networkCode` -> Edge currency pluginId. */
 export const MOONPAY_NETWORK_CODE_PLUGINID_MAP: StringMap = {
@@ -91,4 +94,25 @@ export const resolveMoonpayAsset = (
   })
   if (tokenId === undefined) return undefined
   return { pluginId, tokenId }
+}
+
+/**
+ * Add a MoonPay currency to the provider tokens for its network. Two MoonPay
+ * codes can name the same Edge asset while MoonPay renames one, so a suspended
+ * code never replaces a code that is still trading.
+ */
+export const addMoonpayToken = (
+  tokenId: EdgeTokenId,
+  currency: MoonpayCurrency,
+  tokens: ProviderToken[]
+): void => {
+  const existing = tokens.find(token => token.tokenId === tokenId)
+  if (
+    existing != null &&
+    currency.isSuspended === true &&
+    asMoonpayCurrency(existing.otherInfo).isSuspended !== true
+  ) {
+    return
+  }
+  addTokenToArray({ tokenId, otherInfo: currency }, tokens)
 }
