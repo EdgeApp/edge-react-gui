@@ -35,9 +35,37 @@ export const MOONPAY_NETWORK_CODE_PLUGINID_MAP: StringMap = {
 // MoonPay reports some native assets with the burn address as their contract.
 const MOONPAY_BURN_ADDRESS = '0x0000000000000000000000000000000000000000'
 
+/**
+ * Contracts MoonPay reports for a network's native asset, other than the burn
+ * address. Keyed by MoonPay `networkCode`, lowercase.
+ */
+const MOONPAY_NATIVE_CONTRACTS: StringMap = {
+  // Polygon's native-token precompile, used by `matic_polygon`:
+  polygon: '0x0000000000000000000000000000000000001010'
+}
+
 export interface MoonpayCurrencyMetadata {
   contractAddress: string | null
   networkCode: string
+}
+
+/**
+ * The token contract named by the `metadata` of a MoonPay crypto currency, or
+ * null when it names its network's native asset.
+ */
+export const getMoonpayTokenContract = (
+  metadata: MoonpayCurrencyMetadata
+): string | null => {
+  const { contractAddress, networkCode } = metadata
+  if (contractAddress == null) return null
+  const contract = contractAddress.toLowerCase()
+  if (
+    contract === MOONPAY_BURN_ADDRESS ||
+    contract === MOONPAY_NATIVE_CONTRACTS[networkCode]
+  ) {
+    return null
+  }
+  return contractAddress
 }
 
 /**
@@ -49,14 +77,12 @@ export const resolveMoonpayAsset = (
   account: EdgeAccount,
   metadata: MoonpayCurrencyMetadata
 ): EdgeAsset | undefined => {
-  const { contractAddress, networkCode } = metadata
-  const pluginId = MOONPAY_NETWORK_CODE_PLUGINID_MAP[networkCode]
+  const pluginId = MOONPAY_NETWORK_CODE_PLUGINID_MAP[metadata.networkCode]
   if (pluginId == null) return undefined
 
   // Native asset for this network:
-  if (contractAddress == null || contractAddress === MOONPAY_BURN_ADDRESS) {
-    return { pluginId, tokenId: null }
-  }
+  const contractAddress = getMoonpayTokenContract(metadata)
+  if (contractAddress == null) return { pluginId, tokenId: null }
 
   const tokenId = findTokenIdByNetworkLocation({
     account,
