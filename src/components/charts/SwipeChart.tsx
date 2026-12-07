@@ -155,7 +155,10 @@ const reduceChartData = (
     default:
       everyNPoints = 1
   }
-  return chartData.filter((_, index) => index % everyNPoints === 0)
+  // Always keep the newest point so the chart ends at the latest price
+  return chartData.filter(
+    (_, index) => index % everyNPoints === 0 || index === chartData.length - 1
+  )
 }
 
 export const SwipeChart: React.FC<Props> = props => {
