@@ -60,7 +60,7 @@ import { withWallet } from '../hoc/withWallet'
 import { HeaderTitle } from '../navigation/HeaderTitle'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { BuyCrypto } from '../themed/BuyCrypto'
-import { EdgeText, Paragraph } from '../themed/EdgeText'
+import { EdgeText } from '../themed/EdgeText'
 import { ExplorerCard } from '../themed/ExplorerCard'
 import { SearchFooter } from '../themed/SearchFooter'
 import { EmptyLoader } from '../themed/TransactionListComponents'
@@ -416,10 +416,7 @@ const WalletDetailsComponent: React.FC<Props> = (props: Props) => {
           )}
           {assetId != null && (
             <EdgeCard>
-              <Paragraph>
-                <EdgeText>{fiatRateFormat}</EdgeText>
-              </Paragraph>
-              <SwipeChart assetId={assetId} />
+              <SwipeChart assetId={assetId} title={fiatRateFormat} />
             </EdgeCard>
           )}
           <SectionHeaderUi4

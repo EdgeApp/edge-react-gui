@@ -2,6 +2,8 @@
 
 ## Unreleased (develop)
 
+- added: Price charts show the percent change over the selected time range
+
 ## 4.53.1 (staging)
 
 - fixed: DFX for Monero wallets opens logged in with the wallet's address
