@@ -34,6 +34,11 @@ import { lstrings } from '../../locales/strings'
 import { getCoingeckoFiat } from '../../selectors/SettingsSelectors'
 import { useSceneScrollContext } from '../../state/SceneScrollState'
 import { useSelector } from '../../types/reactRedux'
+import {
+  formatPriceChange,
+  getPriceChangeRatio,
+  type PriceChangeDirection
+} from '../../util/priceChange'
 import { snooze } from '../../util/utils'
 import { MinimalButton } from '../buttons/MinimalButton'
 import { FillLoader } from '../progress-indicators/FillLoader'
@@ -56,6 +61,8 @@ interface CoinGeckoMarketChartRange {
 interface Props {
   /** The asset's 'id' as defined by CoinGecko */
   assetId: string
+  /** Shown at the left of the header row, opposite the price change */
+  title?: string
 }
 
 // Internal chart point used for fetching/cache
@@ -161,10 +168,24 @@ const reduceChartData = (
   )
 }
 
+const getPriceChangeColor = (
+  theme: Theme,
+  direction: PriceChangeDirection
+): string => {
+  switch (direction) {
+    case 'up':
+      return theme.positiveText
+    case 'down':
+      return theme.negativeDeltaText
+    default:
+      return theme.negativeText
+  }
+}
+
 export const SwipeChart: React.FC<Props> = props => {
   const theme = useTheme()
   const styles = getStyles(theme)
-  const { assetId } = props
+  const { assetId, title } = props
   const navigation = useNavigation<any>()
 
   // Reset data on asset change
@@ -387,6 +408,19 @@ export const SwipeChart: React.FC<Props> = props => {
     }
     return longest
   }, [giftedData])
+
+  // Change across the whole selected window, first point to last
+  const priceChange = React.useMemo(() => {
+    const ratio = getPriceChangeRatio(chartData)
+    return ratio == null ? undefined : formatPriceChange(ratio)
+  }, [chartData])
+  const priceChangeStyle = React.useMemo(
+    () => [
+      styles.priceChange,
+      { color: getPriceChangeColor(theme, priceChange?.direction ?? 'flat') }
+    ],
+    [priceChange, styles.priceChange, theme]
+  )
 
   // Price formatting helper
   const formatPrice = React.useCallback(
@@ -664,6 +698,16 @@ export const SwipeChart: React.FC<Props> = props => {
   // Main render
   return (
     <View style={styles.container} onLayout={handleLayout}>
+      {/* Title and price change for the selected window */}
+      <View style={styles.header}>
+        <EdgeText style={styles.headerTitle}>{title ?? ''}</EdgeText>
+        {!isLoading && priceChange != null ? (
+          <EdgeText style={priceChangeStyle} testID="swipeChart.priceChange">
+            {priceChange.text}
+          </EdgeText>
+        ) : null}
+      </View>
+
       {/* Timespan controls */}
       <View style={styles.controlBar}>
         <MinimalButton
@@ -1031,6 +1075,21 @@ const getStyles = cacheStyles((theme: Theme) => {
     container: {
       margin: theme.rem(0.5),
       overflow: 'visible'
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      minHeight: theme.rem(1.5),
+      marginBottom: theme.rem(0.5)
+    },
+    headerTitle: {
+      flexShrink: 1
+    },
+    priceChange: {
+      flexShrink: 0,
+      marginLeft: theme.rem(0.5),
+      fontFamily: theme.fontFaceMedium
     },
     controlBar: {
       justifyContent: 'center',
