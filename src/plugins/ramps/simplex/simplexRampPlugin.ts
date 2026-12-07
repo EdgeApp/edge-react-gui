@@ -137,7 +137,7 @@ const SIMPLEX_ID_MAP: Record<string, Record<string, string>> = {
   one: { ONE: 'ONE' },
   optimism: { ETH: 'ETH-OPTIMISM', OP: 'OP' },
   polkadot: { DOT: 'DOT' },
-  polygon: { GMEE: 'GMEE', POL: 'POL', USDC: 'USDC-MATIC' },
+  polygon: { GMEE: 'GMEE', MATIC: 'POL', POL: 'POL', USDC: 'USDC-MATIC' },
   qtum: { QTUM: 'QTUM' },
   ravencoin: { RVN: 'RVN' },
   ripple: { XRP: 'XRP' },

@@ -106,6 +106,7 @@ const SIMPLEX_ID_MAP: Record<string, Record<string, string>> = {
   polkadot: { DOT: 'DOT' },
   polygon: {
     GMEE: 'GMEE',
+    MATIC: 'POL',
     POL: 'POL',
     USDC: 'USDC-POL',
     WETH: 'WETH-POL',
