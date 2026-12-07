@@ -2,6 +2,9 @@
 
 ## Unreleased (develop)
 
+- added: Buy amount scene shows the asset's market price chart and how the best quote compares to the market price
+- changed: Buy "Exchange Rate" is now "Estimated Quote Rate", with an info button about provider fees
+
 ## 4.53.1 (staging)
 
 - fixed: DFX for Monero wallets opens logged in with the wallet's address

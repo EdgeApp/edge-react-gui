@@ -49,6 +49,7 @@ import {
   type RampQuotePriority
 } from '../../plugins/ramps/utils/rampQuotePriority'
 import { getDefaultFiat } from '../../selectors/SettingsSelectors'
+import { getExchangeRate } from '../../selectors/WalletSelectors'
 import { useDispatch, useSelector } from '../../types/reactRedux'
 import type {
   BuySellTabSceneProps,
@@ -58,6 +59,7 @@ import type { GuiFiatType } from '../../types/types'
 import { getCurrencyCode } from '../../util/CurrencyInfoHelpers'
 import { getHistoricalFiatRate } from '../../util/exchangeRates'
 import { isAssetNativeToChain } from '../../util/isAbstractedAssetChain'
+import { coinrankListData } from '../../util/network'
 import { logEvent } from '../../util/tracking'
 import {
   convertNativeToDenomination,
@@ -70,6 +72,7 @@ import { KavButtons } from '../buttons/KavButtons'
 import { CountryStateButton } from '../buttons/RegionButton'
 import { AlertCardUi4 } from '../cards/AlertCard'
 import { ErrorCard, I18nError } from '../cards/ErrorCard'
+import { RampMarketContextCard } from '../cards/RampMarketContextCard'
 import { EdgeTouchableOpacity } from '../common/EdgeTouchableOpacity'
 import { SceneWrapper } from '../common/SceneWrapper'
 import { CryptoIcon } from '../icons/CryptoIcon'
@@ -236,6 +239,23 @@ export const RampCreateScene: React.FC<Props> = (props: Props) => {
         .denominations[0]
     }
   }, [selectedCrypto, selectedWallet])
+
+  // Independent market price for the Buy market card. Same source as the
+  // wallet scenes, never the provider's quote.
+  const marketRate = useSelector(state =>
+    selectedWallet == null || selectedCrypto == null
+      ? 0
+      : getExchangeRate(
+          state.exchangeRates,
+          selectedWallet.currencyInfo.pluginId,
+          selectedCrypto.tokenId,
+          `iso:${selectedFiatCurrencyCode}`
+        )
+  )
+  const marketAssetId =
+    selectedCryptoCurrencyCode == null
+      ? undefined
+      : coinrankListData.coins[selectedCryptoCurrencyCode]
 
   //  Get user's current country settings
   const { countryCode, stateProvinceCode } = useSelector(
@@ -839,6 +859,10 @@ export const RampCreateScene: React.FC<Props> = (props: Props) => {
     return getRateFromRampQuoteResult(bestQuote, selectedFiatCurrencyCode)
   }, [bestQuote, selectedFiatCurrencyCode])
 
+  // A quote that hides its rate behind a message has nothing to compare:
+  const comparableQuoteRate =
+    bestQuote?.specialQuoteRateMessage != null ? 0 : quoteExchangeRate
+
   const handleQuoteRateInfoPress = useHandler(async () => {
     await Airship.show<'ok' | undefined>(bridge => (
       <ButtonsModal
@@ -1268,6 +1292,19 @@ export const RampCreateScene: React.FC<Props> = (props: Props) => {
         }
 
         {errorForDisplay != null ? <ErrorCard error={errorForDisplay} /> : null}
+
+        {/* Market context, kept apart from the provider's quote */}
+        {direction === 'buy' &&
+        marketAssetId != null &&
+        selectedCryptoCurrencyCode != null ? (
+          <RampMarketContextCard
+            assetId={marketAssetId}
+            currencyCode={selectedCryptoCurrencyCode}
+            fiatCurrencyCode={selectedFiatCurrencyCode}
+            marketRate={marketRate}
+            quoteRate={comparableQuoteRate}
+          />
+        ) : null}
       </SceneContainer>
     </SceneWrapper>
   )
