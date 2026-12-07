@@ -2,6 +2,8 @@
 
 ## Unreleased (develop)
 
+- changed: Simplex and Revolut buy Polygon under its MATIC ticker
+
 ## 4.53.1 (staging)
 
 - fixed: DFX for Monero wallets opens logged in with the wallet's address
