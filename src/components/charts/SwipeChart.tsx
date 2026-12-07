@@ -22,7 +22,6 @@ import Animated, {
   withRepeat,
   withTiming
 } from 'react-native-reanimated'
-import IonIcon from 'react-native-vector-icons/Ionicons'
 import { sprintf } from 'sprintf-js'
 
 import { getFiatSymbol } from '../../constants/WalletAndCurrencyConstants'
@@ -40,6 +39,7 @@ import { MinimalButton } from '../buttons/MinimalButton'
 import { FillLoader } from '../progress-indicators/FillLoader'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { EdgeText, Paragraph, SmallText } from '../themed/EdgeText'
+import { VectorIcon } from '../themed/VectorIcon'
 
 // Timespans supported
 type Timespan = 'year' | 'month' | 'week' | 'day' | 'hour'
@@ -712,7 +712,8 @@ export const SwipeChart: React.FC<Props> = props => {
             <FillLoader />
           ) : (
             <>
-              <IonIcon
+              <VectorIcon
+                font="Ionicons"
                 name="warning-outline"
                 style={styles.errorIcon}
                 color={theme.warningIcon}
