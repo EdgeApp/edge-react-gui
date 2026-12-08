@@ -12,7 +12,10 @@ import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
 import { useFilter } from '../../hooks/useFilter'
 import { useTheme } from '../services/ThemeContext'
 import { Paragraph } from '../themed/EdgeText'
-import { ModalFilledTextInput } from '../themed/FilledTextInput'
+import {
+  type FilledTextInputRef,
+  ModalFilledTextInput
+} from '../themed/FilledTextInput'
 import { ModalFooter } from '../themed/ModalParts'
 import { EdgeModal } from './EdgeModal'
 
@@ -42,8 +45,10 @@ interface Props<T> {
   secureTextEntry?: boolean // Defaults to 'false'
   autoFocus?: boolean // Defaults to 'false'
   autoSelect?: boolean // Defaults to 'false'
+  inputRef?: React.Ref<FilledTextInputRef>
   // List Props
   rowsData?: T[] // Defaults to []
+  listHeader?: React.ReactElement // Scrolls above the rows
   fullScreen?: boolean
   rowComponent?: (props: T) => React.ReactElement
   rowDataFilter?: (filterText: string, data: T, index: number) => boolean
@@ -61,8 +66,10 @@ export function ListModal<T>({
   textInput = true,
   initialValue = '',
   rowsData = [],
+  listHeader,
   fullScreen = true,
   autoSelect = false,
+  inputRef,
   rowComponent,
   rowDataFilter,
   onSubmitEditing,
@@ -99,6 +106,7 @@ export function ListModal<T>({
       {message == null ? null : <Paragraph>{message}</Paragraph>}
       {!textInput ? null : (
         <ModalFilledTextInput
+          ref={inputRef}
           // Our props:
           searchIcon
           blurOnClear={false}
@@ -118,6 +126,7 @@ export function ListModal<T>({
       <FlatList
         contentContainerStyle={scrollPadding}
         data={filteredRows}
+        ListHeaderComponent={listHeader}
         // estimatedItemSize={theme.rem(5)}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
