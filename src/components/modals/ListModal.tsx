@@ -53,6 +53,7 @@ interface Props<T> {
   }) => void
 }
 
+// Generic so callers keep their row type; React.FC takes no type parameters.
 export function ListModal<T>({
   bridge,
   title,
@@ -68,21 +69,21 @@ export function ListModal<T>({
   onViewableItemsChanged,
   label: placeholder,
   ...textProps
-}: Props<T>) {
+}: Props<T>): React.ReactElement /* eslint-disable-line edge/react-fc-component-definition */ {
   const theme = useTheme()
   const [text, setText] = React.useState<string>(initialValue)
   const [filteredRows, setFilteredRows] = useFilter(rowsData, rowDataFilter)
   const renderItem: ListRenderItem<T> = ({ item }) =>
-    rowComponent ? rowComponent(item) : null
-  const handleCancel = () => {
+    rowComponent != null ? rowComponent(item) : null
+  const handleCancel = (): void => {
     bridge.resolve(undefined)
   }
-  const handleChangeText = (text: string) => {
+  const handleChangeText = (text: string): void => {
     setText(text)
     setFilteredRows(text)
   }
 
-  const handleSubmitEditing = () => {
+  const handleSubmitEditing = (): void => {
     onSubmitEditing != null ? onSubmitEditing(text) : bridge.resolve(text)
   }
 
@@ -120,9 +121,9 @@ export function ListModal<T>({
         // estimatedItemSize={theme.rem(5)}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
-        keyExtractor={(_, i) => `${i}`}
+        keyExtractor={(_, i): string => `${i}`}
         renderItem={renderItem}
-        onScroll={() => {
+        onScroll={(): void => {
           Keyboard.dismiss()
         }}
         onViewableItemsChanged={onViewableItemsChanged}

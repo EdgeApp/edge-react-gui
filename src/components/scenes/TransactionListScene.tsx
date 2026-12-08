@@ -29,7 +29,6 @@ import { useSceneScrollHandler } from '../../state/SceneScrollState'
 import { useDispatch, useSelector } from '../../types/reactRedux'
 import type {
   NavigationBase,
-  RouteProp,
   WalletsTabSceneProps
 } from '../../types/routerTypes'
 import { getWalletName } from '../../util/CurrencyWalletHelpers'
@@ -329,7 +328,7 @@ const TransactionListComponent: React.FC<Props> = props => {
 }
 
 export const TransactionListTitle: React.FC = () => {
-  const route = useRoute<RouteProp<'walletDetails'>>()
+  const route = useRoute<WalletsTabSceneProps<'transactionList'>['route']>()
   const account = useSelector(state => state.core.account)
   const wallet = account.currencyWallets[route.params.walletId]
   const title = wallet == null ? '' : getWalletName(wallet)
