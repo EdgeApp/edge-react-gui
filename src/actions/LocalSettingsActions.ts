@@ -196,6 +196,27 @@ const writeSpamFilterSetting = async (
   })
 }
 
+/**
+ * Remembers that the user answered the contacts permission prompt.
+ * Updates redux first so the UI reacts at once, even if the disk write fails.
+ */
+export function setContactsPermissionShown(
+  contactsPermissionShown: boolean
+): ThunkAction<Promise<void>> {
+  return async (dispatch, getState) => {
+    const { account } = getState().core
+    dispatch({
+      type: 'UI/SETTINGS/SET_CONTACTS_PERMISSION_SHOWN',
+      data: { contactsPermissionShown }
+    })
+    try {
+      await writeContactsPermissionShown(account, contactsPermissionShown)
+    } catch (error: unknown) {
+      console.warn(`setContactsPermissionShown failed: ${String(error)}`)
+    }
+  }
+}
+
 export const writeContactsPermissionShown = async (
   account: EdgeAccount,
   contactsPermissionShown: boolean
