@@ -155,6 +155,12 @@ jest.mock('expo-linear-gradient', () => ({
   LinearGradient: 'ExpoLinearGradient'
 }))
 
+// AsyncStorage throws on import without its native module, so use the mock
+// the package ships for jest:
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+)
+
 jest.mock('react-native-share', () => 'RNShare')
 
 jest.mock(

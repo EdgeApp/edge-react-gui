@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage'
 import { captureException, withScope } from '@sentry/react-native'
 import type { EdgeTokenId } from 'edge-core-js'
 import type {
@@ -216,17 +217,23 @@ const posthogApiHost =
     ? CONFIG.POSTHOG_API_HOST
     : undefined
 if (posthogApiKey != null && posthogApiHost != null) {
-  const posthogAsync: Promise<PostHog> = PostHog.initAsync(posthogApiKey, {
-    host: posthogApiHost
-  })
-
-  posthogAsync
-    .then(client => {
-      global.posthog = client
+  try {
+    global.posthog = new PostHog(posthogApiKey, {
+      host: posthogApiHost,
+      // PostHog's own expo-file-system storage can't save here: Expo joins
+      // its path by assigning URL.pathname, which React Native's URL ignores.
+      customStorage: AsyncStorage,
+      // Edge never calls `identify`, so PostHog's default, 'identified_only',
+      // would stop every event from creating or updating its person:
+      personProfiles: 'always',
+      // On by default since 4.0. "Application Opened" carries the URL that
+      // launched the app, which can be a payment or WalletConnect link:
+      captureAppLifecycleEvents: false,
+      disableSurveys: true
     })
-    .catch((e: unknown) => {
-      console.error(e)
-    })
+  } catch (error: unknown) {
+    console.error(error)
+  }
 }
 
 /**
@@ -499,7 +506,12 @@ async function logToPosthog(
 ): Promise<void> {
   if (global.posthog == null) return
 
-  global.posthog.capture(event, values)
+  // PostHog only takes JSON values, and only ever sent the JSON form, which
+  // leaves out undefined values:
+  const properties: Parameters<PostHog['capture']>[1] = JSON.parse(
+    JSON.stringify(values)
+  )
+  global.posthog.capture(event, properties)
 }
 
 /**
