@@ -4,7 +4,7 @@
  */
 
 import * as React from 'react'
-import { BackHandler, Dimensions, Keyboard, View } from 'react-native'
+import { BackHandler, Dimensions, Keyboard, Platform, View } from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
 import {
   Gesture,
@@ -18,6 +18,7 @@ import Animated, {
   useSharedValue,
   withTiming
 } from 'react-native-reanimated'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { runOnJS } from 'react-native-worklets'
 
 import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
@@ -186,6 +187,15 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
   // rendered behind the keyboard, so drop it while the keyboard is open or
   // it pushes the modal's own content underneath:
   const bottomGap = (isKeyboardOpen ? 0 : safeAreaGap) + dragSlop
+
+  // The Airship layer's safe-area padding only works on iOS. On edge-to-edge
+  // Android a tall modal reaches under the status bar, and the layer's
+  // keyboard padding leaves out the navigation bar, which sits below the
+  // keyboard, so the keyboard covers the bottom of the modal:
+  const insets = useSafeAreaInsets()
+  const isAndroid = Platform.OS === 'android'
+  const topInset = isAndroid ? insets.top : 0
+  const keyboardInset = isAndroid && isKeyboardOpen ? insets.bottom : 0
   const isHeaderless = title == null && onCancel == null
   const isCustomTitle = title != null && typeof title !== 'string'
 
@@ -193,8 +203,9 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
     borderColor: warning ? theme.warningText : theme.modalBorderColor,
     borderWidth: warning ? 4 : theme.modalBorderWidth,
     marginBottom: -bottomGap,
+    marginTop: topInset,
     paddingTop: isHeaderless ? halfRem : 0, // If there's a header; either close button or a title, the custom paddingTop will be added to the bottom of the title container.
-    paddingBottom: bottomGap + (scroll ? 0 : halfRem) // Ignore padding on bottom for scrollable content so we don't have a cutoff gap when scrolling content
+    paddingBottom: bottomGap + keyboardInset + (scroll ? 0 : halfRem) // Ignore padding on bottom for scrollable content so we don't have a cutoff gap when scrolling content
   }
 
   return (
