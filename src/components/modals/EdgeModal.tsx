@@ -53,6 +53,13 @@ export interface EdgeModalProps<T = unknown> {
   warning?: boolean
 
   /**
+   * Lets the user close the modal by dragging it down. Turn this off when
+   * the content handles its own drags, such as a scrolling web page.
+   * Defaults to true.
+   */
+  dragToClose?: boolean
+
+  /**
    * Called when the user taps outside the modal or clicks the back button.
    * If this is missing, the modal will not be closable.
    */
@@ -71,6 +78,7 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
     bridge,
     title,
     children,
+    dragToClose = true,
     scroll = false,
     warning = false,
     onCancel
@@ -150,6 +158,7 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
   )
 
   const gesture = Gesture.Pan()
+    .enabled(dragToClose)
     .onUpdate(e => {
       offset.value = e.translationY
     })
@@ -197,9 +206,11 @@ export function EdgeModal<T>(props: EdgeModalProps<T>): React.ReactElement {
         <Animated.View style={[styles.modal, modalStyle, modalLayout]}>
           <ModalBlurBackground />
 
-          <View style={styles.dragBarContainer}>
-            <View style={styles.dragBar} />
-          </View>
+          {!dragToClose ? null : (
+            <View style={styles.dragBarContainer}>
+              <View style={styles.dragBar} />
+            </View>
+          )}
 
           {isHeaderless ? null : (
             <View style={styles.titleContainer}>
