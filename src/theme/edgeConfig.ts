@@ -42,6 +42,10 @@ export const edgeConfig: AppConfig = {
   website: 'https://edge.app',
   referralAppShareUrl: 'https://dl.edge.app',
   supportChatSite: 'https://support.edge.app/hc/en-us?chat=open',
+  intercomChat: {
+    appId: 'ourx4xix',
+    baseUrl: 'https://support.edge.app/'
+  },
   quickActions: {
     uninstallWarningUrl:
       'https://support.edge.app/en/articles/14439418-warning-don-t-uninstall-edge-without-your-login-credentials',

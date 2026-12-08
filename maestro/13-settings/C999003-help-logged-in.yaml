@@ -42,15 +42,16 @@ tags:
     id: "chevronBack"
 - tapOn:
     id: "chevronBack"
-# Live chat opens in new browser
+# Live chat opens inside the help modal
 - tapOn: "Help"
 - tapOn: "Live Chat"
-# Ensure it opens to correct page AND chat is open
-- assertVisible: ".*support\\.edge\\.app.*" 
-- assertVisible: ".*Need Help\\? Reach Out via Our Chat Bubble!.*"
+- assertVisible: "Live Chat"
+- assertVisible:
+    id: "intercomChat"
+- tapOn:
+    id: "modal-close-button"
 # Call button opens in phone app
-- launchApp:
-    stopApp: false
+- tapOn: "Help"
 - extendedWaitUntil:
     visible: "Call for Assistance"
     timeout: 15000

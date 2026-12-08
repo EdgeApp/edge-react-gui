@@ -20,6 +20,7 @@ import { EdgeText } from '../themed/EdgeText'
 import { ModalTitle } from '../themed/ModalParts'
 import { SelectableRow } from '../themed/SelectableRow'
 import { EdgeModal } from './EdgeModal'
+import { IntercomChat } from './IntercomChat'
 
 const buildNumber = getBuildNumber()
 const versionNumber = getVersion()
@@ -41,6 +42,8 @@ export const HelpModal: React.FC<Props> = (props: Props) => {
   const account = useSelector(state => state.core.account)
   const loggedIn = useWatch(account, 'loggedIn')
 
+  const [isChatOpen, setIsChatOpen] = React.useState(false)
+
   const handleClose = useHandler(() => {
     bridge.resolve()
   })
@@ -54,6 +57,18 @@ export const HelpModal: React.FC<Props> = (props: Props) => {
       // logged-in scene:
       await openBrowserUri(uri)
     }
+  })
+
+  const handleChatPress = useHandler(async () => {
+    if (config.intercomChat != null) {
+      setIsChatOpen(true)
+    } else if (config.supportChatSite != null) {
+      await openBrowserUri(config.supportChatSite)
+    }
+  })
+
+  const handleChatHide = useHandler(() => {
+    setIsChatOpen(false)
   })
 
   React.useEffect(() => {
@@ -73,6 +88,31 @@ export const HelpModal: React.FC<Props> = (props: Props) => {
     lstrings.help_official_site_text,
     config.appName
   )
+
+  const footer = (
+    <View style={styles.footer}>
+      <EdgeText style={styles.version}>{versionText}</EdgeText>
+      <EdgeText style={styles.version}>{buildText}</EdgeText>
+    </View>
+  )
+
+  if (isChatOpen && config.intercomChat != null) {
+    return (
+      <EdgeModal
+        bridge={bridge}
+        title={lstrings.help_live_chat}
+        dragToClose={false}
+        onCancel={handleClose}
+      >
+        <IntercomChat
+          appId={config.intercomChat.appId}
+          baseUrl={config.intercomChat.baseUrl}
+          onHide={handleChatHide}
+        />
+        {footer}
+      </EdgeModal>
+    )
+  }
 
   return (
     <EdgeModal
@@ -105,17 +145,14 @@ export const HelpModal: React.FC<Props> = (props: Props) => {
         }}
       />
 
-      {config.supportChatSite == null ? null : (
+      {config.intercomChat == null && config.supportChatSite == null ? null : (
         <SelectableRow
           icon={
             <ChatBubblesIcon color={theme.iconTappable} size={theme.rem(1.5)} />
           }
           title={lstrings.help_live_chat}
           subTitle={lstrings.help_live_chat_text}
-          onPress={async () => {
-            if (config.supportChatSite == null) return
-            await openBrowserUri(config.supportChatSite)
-          }}
+          onPress={handleChatPress}
         />
       )}
 
@@ -146,10 +183,7 @@ export const HelpModal: React.FC<Props> = (props: Props) => {
           await handleSitePress(helpOfficialSiteText, config.website)
         }}
       />
-      <View style={styles.footer}>
-        <EdgeText style={styles.version}>{versionText}</EdgeText>
-        <EdgeText style={styles.version}>{buildText}</EdgeText>
-      </View>
+      {footer}
     </EdgeModal>
   )
 }

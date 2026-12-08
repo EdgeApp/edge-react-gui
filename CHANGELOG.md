@@ -2,6 +2,8 @@
 
 ## Unreleased (develop)
 
+- added: In-app Intercom live chat in the Help modal
+- fixed: Android modals overlapping the status bar or hiding their bottom under the keyboard
 - fixed: Exchange info, gift card info, Houdini chain, and Zcash migration status refreshes running twice per interval
 
 ## 4.53.0 (staging)

@@ -456,6 +456,17 @@ export interface AppConfig {
     extraTabBarIconName: string
   }
   supportChatSite?: string
+
+  /**
+   * Shows the Intercom Messenger inside the help modal, in place of opening
+   * `supportChatSite` in the browser.
+   * The base URL is the page the Messenger runs on, and must be a domain the
+   * Intercom workspace trusts.
+   */
+  intercomChat?: {
+    appId: string
+    baseUrl: string
+  }
 }
 
 /**
