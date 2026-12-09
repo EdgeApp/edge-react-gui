@@ -2,6 +2,9 @@
 
 ## Unreleased (develop)
 
+- added: Swap start and failure events for Swap & Send and Stealth Send from the send scene
+- changed: Swap start and failure events name the swap mode
+
 ## 4.53.1 (staging)
 
 - fixed: DFX for Monero wallets opens logged in with the wallet's address

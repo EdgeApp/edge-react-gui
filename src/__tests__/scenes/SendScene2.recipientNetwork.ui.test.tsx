@@ -230,6 +230,8 @@ const fakeHoudiniQuotes: {
   enabled: boolean
   /** What an approval resolves to. With none, approving throws. */
   result?: EdgeSwapResult
+  /** What an approval with no result throws. */
+  error?: Error
 } = { enabled: false }
 const fakeHoudiniPlugin: EdgeSwapPlugin = {
   swapInfo: { pluginId: 'houdini', displayName: 'Houdini', supportEmail: '' },
@@ -254,7 +256,10 @@ const fakeHoudiniPlugin: EdgeSwapPlugin = {
       pluginId: fakeHoudiniPlugin.swapInfo.pluginId,
       approve: async () => {
         if (fakeHoudiniQuotes.result != null) return fakeHoudiniQuotes.result
-        throw new Error('The fake provider sends nothing')
+        throw (
+          fakeHoudiniQuotes.error ??
+          new Error('The fake provider sends nothing')
+        )
       },
       close: async () => {}
     }
@@ -440,6 +445,7 @@ describe('SendScene2 recipient network', () => {
     mockShowToast.mockClear()
     fakeHoudiniQuotes.enabled = false
     fakeHoudiniQuotes.result = undefined
+    fakeHoudiniQuotes.error = undefined
   })
 
   interface RenderedSend {
@@ -1351,6 +1357,14 @@ describe('SendScene2 recipient network', () => {
             }
           }
           await scene.slide()
+          expect(logEvent).toHaveBeenCalledWith('Exchange_Shift_Start', {
+            swapProviderId: 'houdini',
+            sourcePluginId: 'bitcoin',
+            sourceTokenId: null,
+            destPluginId: 'zcash',
+            destTokenId: null,
+            swapMode
+          })
           expect(logEvent).toHaveBeenCalledWith(
             'Exchange_Shift_Success',
             expect.objectContaining({
@@ -1363,6 +1377,40 @@ describe('SendScene2 recipient network', () => {
           )
           scene.unmount()
         }
+      } finally {
+        logEvent.mockRestore()
+      }
+    })
+
+    it('logs a failed order without the payout address', async () => {
+      const logEvent = jest
+        .spyOn(tracking, 'logEvent')
+        .mockImplementation(() => () => undefined)
+      try {
+        const scene = await renderQuotedPaste(ZCASH_TRANSPARENT_ADDRESS, true)
+        fakeHoudiniQuotes.error = new Error(
+          `broadcast failed paying ${ZCASH_TRANSPARENT_ADDRESS}`
+        )
+        logEvent.mockClear()
+        await scene.slide()
+        expect(logEvent).toHaveBeenCalledWith(
+          'Exchange_Shift_Start',
+          expect.objectContaining({ swapMode: 'stealthSwapSend' })
+        )
+        expect(logEvent).toHaveBeenCalledWith('Exchange_Shift_Failed', {
+          swapProviderId: 'houdini',
+          sourcePluginId: 'bitcoin',
+          sourceTokenId: null,
+          destPluginId: 'zcash',
+          destTokenId: null,
+          swapMode: 'stealthSwapSend',
+          error: 'Error: broadcast failed paying [recipient]',
+          errorCategory: 'broadcast'
+        })
+        expect(JSON.stringify(logEvent.mock.calls)).not.toContain(
+          ZCASH_TRANSPARENT_ADDRESS
+        )
+        scene.unmount()
       } finally {
         logEvent.mockRestore()
       }

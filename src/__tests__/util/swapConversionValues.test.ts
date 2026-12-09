@@ -7,7 +7,9 @@ import type {
 
 import {
   getSendSwapMode,
-  makeSwapConversionValues
+  makeSwapAttemptValues,
+  makeSwapConversionValues,
+  makeSwapFailedValues
 } from '../../util/swapConversionValues'
 
 /**
@@ -28,11 +30,17 @@ const makeQuote = (
 ): EdgeSwapQuote => {
   const fromConfig = makeConfig(['usdc'])
   const toConfig = makeConfig([])
-  // Same as the config: only the wallet's currencyConfig is read.
+  // Same as the config: only the wallets' config and plugin id are read.
   const request = {
-    fromWallet: { currencyConfig: fromConfig },
+    fromWallet: {
+      currencyConfig: fromConfig,
+      currencyInfo: { pluginId: 'bitcoin' }
+    },
     fromTokenId,
-    toWallet: { currencyConfig: toConfig },
+    toWallet: {
+      currencyConfig: toConfig,
+      currencyInfo: { pluginId: 'ethereum' }
+    },
     toTokenId
   } as unknown as EdgeSwapQuote['request']
   return {
@@ -115,6 +123,71 @@ describe('getSendSwapMode', () => {
   it('names a private same-asset order Stealth Send', () => {
     expect(getSendSwapMode(makeRequest('bitcoin', null, 'required'))).toBe(
       'stealthSend'
+    )
+  })
+})
+
+describe('makeSwapAttemptValues', () => {
+  it('names the provider, both assets and the flow', () => {
+    expect(
+      makeSwapAttemptValues(makeQuote('usdc', null), 'stealthSwapSend')
+    ).toEqual({
+      swapProviderId: 'houdini',
+      sourcePluginId: 'bitcoin',
+      sourceTokenId: 'usdc',
+      destPluginId: 'ethereum',
+      destTokenId: null,
+      swapMode: 'stealthSwapSend'
+    })
+  })
+})
+
+describe('makeSwapFailedValues', () => {
+  it('adds the error and its category to the attempt values', () => {
+    const quote = makeQuote(null, null)
+    const values = makeSwapFailedValues(
+      quote,
+      'swap',
+      new Error('Insufficient funds')
+    )
+    expect(values).toEqual({
+      ...makeSwapAttemptValues(quote, 'swap'),
+      error: 'Error: Insufficient funds',
+      errorCategory: 'insufficient_funds'
+    })
+  })
+
+  it('names an expired quote when the error gives no cause', () => {
+    const quote = {
+      ...makeQuote(null, null),
+      expirationDate: new Date(Date.now() - 1000)
+    }
+    expect(
+      makeSwapFailedValues(quote, 'swapSend', new Error('Nope')).errorCategory
+    ).toBe('quote_expired')
+  })
+
+  it('cuts every recipient string out of the error', () => {
+    const values = makeSwapFailedValues(
+      makeQuote(null, null),
+      'stealthSend',
+      new Error('Cannot pay alice@edge at 0xabc, or 0xabc via alice'),
+      ['alice', '0xabc', '', 'alice@edge']
+    )
+    expect(values.error).toBe(
+      'Error: Cannot pay [recipient] at [recipient], or [recipient] via [recipient]'
+    )
+  })
+
+  it('cuts recipients that come back in a different case', () => {
+    const values = makeSwapFailedValues(
+      makeQuote(null, null),
+      'swapSend',
+      new Error('Bad payout 0xAbCdEf to Alice@Edge (a+b)'),
+      ['0xabcdef', 'alice@edge', '(A+B)']
+    )
+    expect(values.error).toBe(
+      'Error: Bad payout [recipient] to [recipient] [recipient]'
     )
   })
 })

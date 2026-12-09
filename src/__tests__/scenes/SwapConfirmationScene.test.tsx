@@ -283,13 +283,15 @@ describe('SwapConfirmationScene', () => {
         sourcePluginId: 'bitcoin',
         sourceTokenId: null,
         destPluginId: 'ethereum',
-        destTokenId: null
+        destTokenId: null,
+        swapMode: 'swap'
       }
       expect(logEvent).toHaveBeenCalledWith('Exchange_Shift_Start', swapAttempt)
-      expect(logEvent).toHaveBeenCalledWith(
-        'Exchange_Shift_Failed',
-        expect.objectContaining(swapAttempt)
-      )
+      expect(logEvent).toHaveBeenCalledWith('Exchange_Shift_Failed', {
+        ...swapAttempt,
+        error: 'Error: Broadcast failed',
+        errorCategory: 'broadcast'
+      })
 
       unmount()
     })
