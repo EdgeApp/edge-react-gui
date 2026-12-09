@@ -223,7 +223,7 @@ export default [
       'src/components/modals/GradientFadeout.tsx',
 
       'src/components/modals/InsufficientFeesModal.tsx',
-      'src/components/modals/ListModal.tsx',
+
       'src/components/modals/LoanWelcomeModal.tsx',
 
       'src/components/modals/PasswordReminderModal.tsx',
@@ -328,7 +328,7 @@ export default [
       'src/components/services/LoanManagerService.ts',
       'src/components/services/NetworkActivity.ts',
       'src/components/services/PasswordReminderService.ts',
-      'src/components/services/PermissionsManager.tsx',
+
       'src/components/services/Providers.tsx',
 
       'src/components/services/SortedWalletList.ts',
