@@ -455,6 +455,16 @@ export interface AppConfig {
     extraTabBarIconFont: string
     extraTabBarIconName: string
   }
+  /**
+   * Intercom Messenger shown inside the Help modal's Live Chat row.
+   * `baseUrl` is the page the messenger loads under, which must be
+   * on the workspace's trusted domains list.
+   * Omit to fall back to `supportChatSite` in the browser.
+   */
+  intercom?: {
+    appId: string
+    baseUrl: string
+  }
   supportChatSite?: string
 }
 
