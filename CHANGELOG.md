@@ -2,6 +2,8 @@
 
 ## Unreleased (develop)
 
+- fixed: Banxa, Paybis and other ramp providers missing until the next launch when device attestation finished late
+
 ## 4.53.1 (staging)
 
 - fixed: DFX for Monero wallets opens logged in with the wallet's address

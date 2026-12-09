@@ -678,7 +678,7 @@ to win **this** launch:
 If attestation finishes inside its budget the fetch goes out attested and
 receives the full payload immediately; otherwise it goes out unattested and takes
 the `default` tier. A token that arrives later in the launch refreshes the
-cache for the next one (see below).
+cache for the next one and the ramp plugin keys of this one (see below).
 
 #### A token that arrives after the fetch
 
@@ -693,8 +693,20 @@ subscribes to the attestation engine (`onAttestationToken`). When a token
 arrives it fetches again and writes the answer to the cache for the next launch.
 The rules it follows:
 
-- It writes the cache only. The running `KEYS` and plugins keep the payload the
-  launch started on, the same rule as every other background refresh.
+- The running `KEYS`, core plugins and swap plugins keep the payload the launch
+  started on, the same rule as every other background refresh.
+- The GUI's own maps take the attested answer at once. The `default` layer
+  leaves out partner keys some ramp providers need (Banxa and Paybis among
+  them). The GUI builds ramp plugins and GUI providers each time a scene asks
+  for them, and nothing running holds the old keys. When this launch booted on
+  keys without a token behind them (a `default` answer, an unattested cache
+  entry, or the baked-in file), `applyAttestedGuiMaps` rebuilds
+  `pluginMaps.rampPlugins` and `pluginMaps.guiApiKeys` from the attested answer
+  and `applyGuiPluginMaps` notifies `onGuiPluginMapsChange` subscribers;
+  `useRampPlugins` reloads its plugin list. An answer that lands before boot has
+  applied its own keys waits for boot, because boot's rebuild would otherwise
+  overwrite it. The same handoff runs for the background refresh of a launch
+  that started on an unattested cache entry.
 - It subscribes at most once per launch and stays subscribed until the answer to
   a request that carried a token is in the cache. The engine reports every new
   token, so a refetch that fails (network error, 5xx) is tried again at the
