@@ -311,10 +311,14 @@ export const SwapConfirmationScene: React.FC<Props> = (props: Props) => {
         expirationDate,
         request
       } = selectedQuote
+      const swapMode = isStealth ? 'stealthSwap' : 'swap'
 
       try {
         dispatch(
-          logEvent('Exchange_Shift_Start', makeSwapAttemptValues(selectedQuote))
+          logEvent(
+            'Exchange_Shift_Start',
+            makeSwapAttemptValues(selectedQuote, swapMode)
+          )
         )
         const result: EdgeSwapResult = await selectedQuote.approve()
 
@@ -355,7 +359,7 @@ export const SwapConfirmationScene: React.FC<Props> = (props: Props) => {
             conversionValues: makeSwapConversionValues(
               selectedQuote,
               result.orderId,
-              isStealth ? 'stealthSwap' : 'swap'
+              swapMode
             )
           })
         )
@@ -370,7 +374,7 @@ export const SwapConfirmationScene: React.FC<Props> = (props: Props) => {
         dispatch(
           logEvent(
             'Exchange_Shift_Failed',
-            makeSwapFailedValues(selectedQuote, error)
+            makeSwapFailedValues(selectedQuote, swapMode, error)
           )
         )
         setTimeout(() => {

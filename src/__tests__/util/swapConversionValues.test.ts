@@ -128,13 +128,16 @@ describe('getSendSwapMode', () => {
 })
 
 describe('makeSwapAttemptValues', () => {
-  it('names the provider and both assets', () => {
-    expect(makeSwapAttemptValues(makeQuote('usdc', null))).toEqual({
+  it('names the provider, both assets and the flow', () => {
+    expect(
+      makeSwapAttemptValues(makeQuote('usdc', null), 'stealthSwapSend')
+    ).toEqual({
       swapProviderId: 'houdini',
       sourcePluginId: 'bitcoin',
       sourceTokenId: 'usdc',
       destPluginId: 'ethereum',
-      destTokenId: null
+      destTokenId: null,
+      swapMode: 'stealthSwapSend'
     })
   })
 })
@@ -142,9 +145,13 @@ describe('makeSwapAttemptValues', () => {
 describe('makeSwapFailedValues', () => {
   it('adds the error and its category to the attempt values', () => {
     const quote = makeQuote(null, null)
-    const values = makeSwapFailedValues(quote, new Error('Insufficient funds'))
+    const values = makeSwapFailedValues(
+      quote,
+      'swap',
+      new Error('Insufficient funds')
+    )
     expect(values).toEqual({
-      ...makeSwapAttemptValues(quote),
+      ...makeSwapAttemptValues(quote, 'swap'),
       error: 'Error: Insufficient funds',
       errorCategory: 'insufficient_funds'
     })
@@ -155,8 +162,8 @@ describe('makeSwapFailedValues', () => {
       ...makeQuote(null, null),
       expirationDate: new Date(Date.now() - 1000)
     }
-    expect(makeSwapFailedValues(quote, new Error('Nope')).errorCategory).toBe(
-      'quote_expired'
-    )
+    expect(
+      makeSwapFailedValues(quote, 'swapSend', new Error('Nope')).errorCategory
+    ).toBe('quote_expired')
   })
 })

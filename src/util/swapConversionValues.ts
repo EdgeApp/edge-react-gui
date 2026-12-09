@@ -59,7 +59,10 @@ export const makeSwapConversionValues = (
  * Builds the values `Exchange_Shift_Start` logs, and the attempt fields
  * `Exchange_Shift_Failed` repeats, for the quote the user is approving.
  */
-export const makeSwapAttemptValues = (quote: EdgeSwapQuote): TrackingValues => {
+export const makeSwapAttemptValues = (
+  quote: EdgeSwapQuote,
+  swapMode: SwapMode
+): TrackingValues => {
   const { pluginId, request } = quote
   const { fromWallet, fromTokenId, toWallet, toTokenId } = request
   return {
@@ -67,7 +70,8 @@ export const makeSwapAttemptValues = (quote: EdgeSwapQuote): TrackingValues => {
     sourcePluginId: fromWallet.currencyInfo.pluginId,
     sourceTokenId: fromTokenId,
     destPluginId: toWallet.currencyInfo.pluginId,
-    destTokenId: toTokenId
+    destTokenId: toTokenId,
+    swapMode
   }
 }
 
@@ -77,9 +81,10 @@ export const makeSwapAttemptValues = (quote: EdgeSwapQuote): TrackingValues => {
  */
 export const makeSwapFailedValues = (
   quote: EdgeSwapQuote,
+  swapMode: SwapMode,
   error: unknown
 ): TrackingValues => ({
-  ...makeSwapAttemptValues(quote),
+  ...makeSwapAttemptValues(quote, swapMode),
   error: String(error),
   errorCategory: getSwapErrorCategory(error, isQuoteExpired(quote))
 })

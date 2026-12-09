@@ -181,6 +181,7 @@ export interface TrackingValues extends LoginTrackingValues {
   destPluginId?: string // Currency plugin of the wallet being swapped to
   destTokenId?: EdgeTokenId // Token being swapped to (null for the native asset)
   errorCategory?: SwapErrorCategory // Coarse bucket for a failed approval
+  swapMode?: SwapMode // Flow that placed the order: Send or Exchange scene, Stealth or not
 
   // Sell payment redirect link (Sell_Payment_Redirect)
   fiatProviderId?: string // Provider the link belongs to
