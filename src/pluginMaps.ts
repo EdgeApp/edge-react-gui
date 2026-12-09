@@ -16,3 +16,31 @@ export function rebuildPluginMaps(): void {
   pluginMaps.guiApiKeys = next.guiApiKeys
   pluginMaps.rampPlugins = next.rampPlugins
 }
+
+type GuiPluginMapsListener = () => void
+const guiPluginMapsListeners = new Set<GuiPluginMapsListener>()
+
+/**
+ * Replace the maps the GUI reads when it builds a ramp plugin or a GUI
+ * provider, and tell subscribers so they rebuild theirs. The core and swap maps
+ * are left as they are: a running core is never re-keyed.
+ */
+export function applyGuiPluginMaps(
+  next: Pick<PluginMaps, 'guiApiKeys' | 'rampPlugins'>
+): void {
+  pluginMaps.guiApiKeys = next.guiApiKeys
+  pluginMaps.rampPlugins = next.rampPlugins
+  for (const listener of [...guiPluginMapsListeners]) listener()
+}
+
+/**
+ * Subscribe to `applyGuiPluginMaps`. Returns the unsubscribe function.
+ */
+export function onGuiPluginMapsChange(
+  listener: GuiPluginMapsListener
+): () => void {
+  guiPluginMapsListeners.add(listener)
+  return () => {
+    guiPluginMapsListeners.delete(listener)
+  }
+}

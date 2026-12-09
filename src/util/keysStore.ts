@@ -8,16 +8,18 @@ import {
   getKeysCache,
   writeKeysCache
 } from '../actions/DeviceSettingsActions'
+import { CONFIG } from '../config'
 import {
   asMergeableKeys,
   isPlainObject,
   mergeKeysOverlay,
-  nestGlobalKeys
+  nestGlobalKeys,
+  resolvePluginMaps
 } from '../configKeysMerge'
 import { asKeysJson, type RuntimeKeys } from '../configKeysSchema'
 import { applyRuntimeKeys, bakedKeys, globalKeys, KEYS } from '../keys'
 import { LOCAL_ONLY_PREFIXES, LOCAL_ONLY_TOP_LEVEL } from '../localOnlyKeys'
-import { rebuildPluginMaps } from '../pluginMaps'
+import { applyGuiPluginMaps, rebuildPluginMaps } from '../pluginMaps'
 import { config } from '../theme/appConfig'
 import {
   getAttestationToken,
@@ -91,6 +93,14 @@ let keysTier: KeysTier = 'baked-in'
 let initPromise: Promise<void> | undefined
 /** True once this launch has subscribed for its late-token refresh. */
 let lateTokenRefreshArmed = false
+/**
+ * Whether the plugin maps the GUI reads came from the answer to a request that
+ * carried an attestation token. Unset until boot applies its keys. See
+ * `applyAttestedGuiMaps`.
+ */
+let guiMapsAttested: boolean | undefined
+/** Overlay of the latest attested answer this launch has fetched. */
+let attestedOverlay: Record<string, unknown> | undefined
 
 function isLocalOnlyTopLevel(key: string): boolean {
   return (
@@ -297,8 +307,9 @@ async function fetchKeysInner(): Promise<FetchedKeys | null> {
  *
  * Subscribes at most once per launch, and stays subscribed until the answer to
  * a request that carried a token is in the cache: a refetch that fails is tried
- * again when the engine next hands out a token. Only writes the cache: the keys
- * a running core was built with are never swapped.
+ * again when the engine next hands out a token. Besides the cache, only the
+ * GUI's ramp and provider maps take the answer (see `applyAttestedGuiMaps`):
+ * the keys a running core was built with are never swapped.
  */
 function refreshWhenAttested(): void {
   if (lateTokenRefreshArmed) return
@@ -348,8 +359,9 @@ function isHoldingAttestedCache(): boolean {
 }
 
 /**
- * Write a fetched payload to the cache for the next launch. Resolves `true`
- * when the payload was written.
+ * Write a fetched payload to the cache for the next launch, and hand an
+ * attested payload to the GUI right away when this launch booted without one
+ * (see `applyAttestedGuiMaps`). Resolves `true` when the payload was written.
  */
 async function cacheKeys(result: FetchedKeys): Promise<boolean> {
   // The cached entry decides whether the answer to a request without a token
@@ -374,6 +386,10 @@ async function cacheKeys(result: FetchedKeys): Promise<boolean> {
     )
     return false
   }
+  if (result.attested) {
+    attestedOverlay = overlay
+    applyAttestedGuiMaps()
+  }
   await writeKeysCache({
     keys: overlay,
     fetchedAt: Date.now(),
@@ -381,6 +397,32 @@ async function cacheKeys(result: FetchedKeys): Promise<boolean> {
     attested: result.attested
   })
   return true
+}
+
+/**
+ * The `default` layer that answers a request without a token leaves out the
+ * partner keys some ramp providers need (Banxa and Paybis among them), so a
+ * launch that booted on such an answer, or on an unattested cache entry or the
+ * baked-in file, has no such providers until the next launch reads the
+ * attested answer from the cache. Ramp plugins and GUI providers are built by
+ * the GUI each time a scene asks for them rather than held by the core, so
+ * their maps take the attested answer as soon as it lands. KEYS and the core
+ * and swap maps keep what the core was built with.
+ */
+function applyAttestedGuiMaps(): void {
+  // Boot rebuilds every map when it applies its keys, so an attested answer
+  // that lands first waits for it rather than being overwritten:
+  if (guiMapsAttested !== false || attestedOverlay == null) return
+  guiMapsAttested = true
+  const mergedKeys = mergeKeysOverlay(bakedKeys, attestedOverlay) as RuntimeKeys
+  applyGuiPluginMaps(resolvePluginMaps(CONFIG, mergedKeys))
+  debugLog('keys', 'gui maps updated from a late attested answer')
+}
+
+/** Record what boot applied, and catch up on an attested answer if needed. */
+function setBootKeysAttested(attested: boolean): void {
+  guiMapsAttested = attested
+  applyAttestedGuiMaps()
 }
 
 /**
@@ -421,6 +463,7 @@ async function doInitializeKeys(): Promise<void> {
   let cache = getKeysCache()
   if (cache?.keys != null && applyKeys(cache.keys)) {
     keysTier = 'cache'
+    setBootKeysAttested(cache.attested === true)
     logTier(cache.assuranceLevel)
     cacheForNextLaunch()
     return
@@ -448,6 +491,7 @@ async function doInitializeKeys(): Promise<void> {
     if (cache?.keys == null) return false
     if (!applyKeys(cache.keys)) return false
     keysTier = 'cache'
+    setBootKeysAttested(cache.attested === true)
     logTier(cache.assuranceLevel)
     if (pending != null) cacheForNextLaunch(pending)
     return true
@@ -459,6 +503,7 @@ async function doInitializeKeys(): Promise<void> {
     // a late answer still warms the next launch.
     if (await applyCacheFallback(pendingFetch)) return
     keysTier = 'baked-in'
+    setBootKeysAttested(false)
     logTier()
     cacheForNextLaunch(pendingFetch)
     return
@@ -478,10 +523,12 @@ async function doInitializeKeys(): Promise<void> {
     // Caching a payload KEYS just rejected would only make the next launch fall
     // through the cache tier as well.
     keysTier = 'baked-in'
+    setBootKeysAttested(false)
     logTier()
     return
   }
   keysTier = 'remote'
+  setBootKeysAttested(result.attested)
   logTier(result.assuranceLevel)
   cacheKeys(result).catch((error: unknown) => {
     console.warn('initializeKeys: caching keys failed', String(error))
