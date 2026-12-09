@@ -977,6 +977,7 @@ exports[`HelpModal should render with loading props 1`] = `
             {
               "alignItems": "center",
               "flexDirection": "column",
+              "flexShrink": 0,
               "justifyContent": "center",
               "marginTop": 0,
               "paddingVertical": 11,

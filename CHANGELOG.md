@@ -2,6 +2,7 @@
 
 ## Unreleased (develop)
 
+- added: Live Chat in the Help menu opens the Intercom messenger inside the app
 - fixed: Exchange info, gift card info, Houdini chain, and Zcash migration status refreshes running twice per interval
 
 ## 4.53.0 (staging)
