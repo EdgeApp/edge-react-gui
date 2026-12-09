@@ -490,6 +490,9 @@ const strings = {
   help_faq_text: 'Commonly asked questions',
   help_live_chat: 'Live Chat',
   help_live_chat_text: 'Quick help from a live agent',
+  help_live_chat_error:
+    'Live chat could not load. Check your connection and try again.',
+  help_live_chat_open_browser: 'Open Chat in Browser',
   help_call_agent: 'Call for Assistance',
   help_call_agent_text: 'Our agents are also available by phone',
   help_official_site: 'Visit Official Site',
