@@ -1,7 +1,8 @@
 import type { EdgeSwapQuote } from 'edge-core-js'
 
 import { CryptoAmount } from './CryptoAmount'
-import type { SwapConversionValues, SwapMode } from './tracking'
+import { getSwapErrorCategory } from './swapErrorCategory'
+import type { SwapConversionValues, SwapMode, TrackingValues } from './tracking'
 
 /**
  * The mode of an order placed from the Send scene. A private order that pays
@@ -53,3 +54,36 @@ export const makeSwapConversionValues = (
     swapMode
   }
 }
+
+/**
+ * Builds the values `Exchange_Shift_Start` logs, and the attempt fields
+ * `Exchange_Shift_Failed` repeats, for the quote the user is approving.
+ */
+export const makeSwapAttemptValues = (quote: EdgeSwapQuote): TrackingValues => {
+  const { pluginId, request } = quote
+  const { fromWallet, fromTokenId, toWallet, toTokenId } = request
+  return {
+    swapProviderId: pluginId,
+    sourcePluginId: fromWallet.currencyInfo.pluginId,
+    sourceTokenId: fromTokenId,
+    destPluginId: toWallet.currencyInfo.pluginId,
+    destTokenId: toTokenId
+  }
+}
+
+/**
+ * Builds the values `Exchange_Shift_Failed` logs when approving a quote
+ * throws.
+ */
+export const makeSwapFailedValues = (
+  quote: EdgeSwapQuote,
+  error: unknown
+): TrackingValues => ({
+  ...makeSwapAttemptValues(quote),
+  error: String(error),
+  errorCategory: getSwapErrorCategory(error, isQuoteExpired(quote))
+})
+
+/** Whether the quote's expiration date has passed. */
+export const isQuoteExpired = (quote: EdgeSwapQuote): boolean =>
+  quote.expirationDate != null && quote.expirationDate.valueOf() <= Date.now()

@@ -28,8 +28,12 @@ import type { SwapTabSceneProps } from '../../types/routerTypes'
 import type { GuiSwapInfo } from '../../types/types'
 import { getSwapPluginIconUri } from '../../util/CdnUris'
 import { logActivity } from '../../util/logger'
-import { makeSwapConversionValues } from '../../util/swapConversionValues'
-import { getSwapErrorCategory } from '../../util/swapErrorCategory'
+import {
+  isQuoteExpired,
+  makeSwapAttemptValues,
+  makeSwapConversionValues,
+  makeSwapFailedValues
+} from '../../util/swapConversionValues'
 import { logEvent } from '../../util/tracking'
 import { convertNativeToExchange, DECIMAL_PRECISION } from '../../util/utils'
 import { AlertCardUi4 } from '../cards/AlertCard'
@@ -307,18 +311,11 @@ export const SwapConfirmationScene: React.FC<Props> = (props: Props) => {
         expirationDate,
         request
       } = selectedQuote
-      // Both fromCurrencyCode and toCurrencyCode will exist, since we set them:
-      const { toWallet, toTokenId, fromWallet, fromTokenId } = request
-      const swapAttempt = {
-        swapProviderId: pluginId,
-        sourcePluginId: fromWallet.currencyInfo.pluginId,
-        sourceTokenId: fromTokenId,
-        destPluginId: toWallet.currencyInfo.pluginId,
-        destTokenId: toTokenId
-      }
 
       try {
-        dispatch(logEvent('Exchange_Shift_Start', swapAttempt))
+        dispatch(
+          logEvent('Exchange_Shift_Start', makeSwapAttemptValues(selectedQuote))
+        )
         const result: EdgeSwapResult = await selectedQuote.approve()
 
         logActivity(`Swap Exchange Executed: ${account.username}`)
@@ -371,14 +368,10 @@ export const SwapConfirmationScene: React.FC<Props> = (props: Props) => {
         dispatch(updateSwapCount()).catch(() => {})
       } catch (error: unknown) {
         dispatch(
-          logEvent('Exchange_Shift_Failed', {
-            ...swapAttempt,
-            error: String(error),
-            errorCategory: getSwapErrorCategory(
-              error,
-              isQuoteExpired(selectedQuote)
-            )
-          })
+          logEvent(
+            'Exchange_Shift_Failed',
+            makeSwapFailedValues(selectedQuote, error)
+          )
         )
         setTimeout(() => {
           showError(error)
@@ -708,9 +701,6 @@ const getSwapInfo = (
     return swapInfo
   }
 }
-
-const isQuoteExpired = (quote: EdgeSwapQuote): boolean =>
-  quote.expirationDate != null && quote.expirationDate.valueOf() <= Date.now()
 
 const getBetterQuoteRate = (
   quoteA: EdgeSwapQuote,

@@ -7,7 +7,9 @@ import type {
 
 import {
   getSendSwapMode,
-  makeSwapConversionValues
+  makeSwapAttemptValues,
+  makeSwapConversionValues,
+  makeSwapFailedValues
 } from '../../util/swapConversionValues'
 
 /**
@@ -28,11 +30,17 @@ const makeQuote = (
 ): EdgeSwapQuote => {
   const fromConfig = makeConfig(['usdc'])
   const toConfig = makeConfig([])
-  // Same as the config: only the wallet's currencyConfig is read.
+  // Same as the config: only the wallets' config and plugin id are read.
   const request = {
-    fromWallet: { currencyConfig: fromConfig },
+    fromWallet: {
+      currencyConfig: fromConfig,
+      currencyInfo: { pluginId: 'bitcoin' }
+    },
     fromTokenId,
-    toWallet: { currencyConfig: toConfig },
+    toWallet: {
+      currencyConfig: toConfig,
+      currencyInfo: { pluginId: 'ethereum' }
+    },
     toTokenId
   } as unknown as EdgeSwapQuote['request']
   return {
@@ -115,6 +123,40 @@ describe('getSendSwapMode', () => {
   it('names a private same-asset order Stealth Send', () => {
     expect(getSendSwapMode(makeRequest('bitcoin', null, 'required'))).toBe(
       'stealthSend'
+    )
+  })
+})
+
+describe('makeSwapAttemptValues', () => {
+  it('names the provider and both assets', () => {
+    expect(makeSwapAttemptValues(makeQuote('usdc', null))).toEqual({
+      swapProviderId: 'houdini',
+      sourcePluginId: 'bitcoin',
+      sourceTokenId: 'usdc',
+      destPluginId: 'ethereum',
+      destTokenId: null
+    })
+  })
+})
+
+describe('makeSwapFailedValues', () => {
+  it('adds the error and its category to the attempt values', () => {
+    const quote = makeQuote(null, null)
+    const values = makeSwapFailedValues(quote, new Error('Insufficient funds'))
+    expect(values).toEqual({
+      ...makeSwapAttemptValues(quote),
+      error: 'Error: Insufficient funds',
+      errorCategory: 'insufficient_funds'
+    })
+  })
+
+  it('names an expired quote when the error gives no cause', () => {
+    const quote = {
+      ...makeQuote(null, null),
+      expirationDate: new Date(Date.now() - 1000)
+    }
+    expect(makeSwapFailedValues(quote, new Error('Nope')).errorCategory).toBe(
+      'quote_expired'
     )
   })
 })
