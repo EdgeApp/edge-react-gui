@@ -1,0 +1,495 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`WalletListCurrencyRow shows a sync circle on a syncing row 1`] = `
+<View
+  accessibilityRole="button"
+  accessible={true}
+  testID="walletListRow.Bitcoin wallet.BTC"
+>
+  <View
+    accessibilityState={
+      {
+        "busy": undefined,
+        "checked": undefined,
+        "disabled": false,
+        "expanded": undefined,
+        "selected": undefined,
+      }
+    }
+    accessibilityValue={
+      {
+        "max": undefined,
+        "min": undefined,
+        "now": undefined,
+        "text": undefined,
+      }
+    }
+    accessible={false}
+    collapsable={false}
+    focusable={true}
+    onClick={[Function]}
+    onResponderGrant={[Function]}
+    onResponderMove={[Function]}
+    onResponderRelease={[Function]}
+    onResponderTerminate={[Function]}
+    onResponderTerminationRequest={[Function]}
+    onStartShouldSetResponder={[Function]}
+    style={
+      {
+        "alignSelf": "stretch",
+        "borderRadius": 16,
+        "marginBottom": 11,
+        "marginLeft": 11,
+        "marginRight": 11,
+        "marginTop": 11,
+        "opacity": 1,
+        "paddingBottom": 11,
+        "paddingLeft": 11,
+        "paddingRight": 11,
+        "paddingTop": 11,
+      }
+    }
+  >
+    <View
+      style={
+        {
+          "backgroundColor": "rgba(255, 255, 255, .1)",
+          "borderRadius": 16,
+          "bottom": 0,
+          "left": 0,
+          "overflow": "hidden",
+          "position": "absolute",
+          "right": 0,
+          "top": 0,
+        }
+      }
+    >
+      <ExpoLinearGradient
+        colors={
+          [
+            "rgba(0, 0, 0, 0)",
+            "#00000000",
+          ]
+        }
+        end={
+          {
+            "x": 1,
+            "y": 0,
+          }
+        }
+        start={
+          {
+            "x": 0,
+            "y": 0,
+          }
+        }
+        style={
+          {
+            "bottom": 0,
+            "left": 0,
+            "position": "absolute",
+            "right": 0,
+            "top": 0,
+          }
+        }
+      />
+    </View>
+    <View
+      style={
+        {
+          "alignItems": "center",
+          "flexDirection": "row",
+          "flexGrow": 1,
+          "flexShrink": 1,
+        }
+      }
+    >
+      <View
+        style={
+          {
+            "alignContent": "center",
+            "justifyContent": "center",
+            "margin": 6,
+          }
+        }
+      >
+        <View
+          style={
+            {
+              "alignItems": "center",
+              "backgroundColor": "#000000",
+              "borderRadius": 22.5,
+              "elevation": 0,
+              "height": 45,
+              "justifyContent": "center",
+              "marginBottom": 0,
+              "marginLeft": 6,
+              "marginRight": 17,
+              "marginTop": 0,
+              "shadowColor": "#000000",
+              "shadowOffset": {
+                "height": 3,
+                "width": -3,
+              },
+              "shadowOpacity": 0.6,
+              "shadowRadius": 4,
+              "width": 45,
+            }
+          }
+        >
+          <View
+            style={
+              [
+                {
+                  "overflow": "hidden",
+                },
+                {
+                  "bottom": 0,
+                  "left": 0,
+                  "position": "absolute",
+                  "right": 0,
+                  "top": 0,
+                },
+              ]
+            }
+          >
+            <FastImageView
+              defaultSource={null}
+              onFastImageError={[Function]}
+              resizeMode="cover"
+              source={
+                {
+                  "uri": "https://content.edge.app/currencyIconsV3/bitcoin/bitcoin.png",
+                }
+              }
+              style={
+                {
+                  "bottom": 0,
+                  "left": 0,
+                  "position": "absolute",
+                  "right": 0,
+                  "top": 0,
+                }
+              }
+            />
+          </View>
+          <RNSVGSvgView
+            align="xMidYMid"
+            bbHeight={61}
+            bbWidth={61}
+            focusable={false}
+            height={61}
+            meetOrSlice={0}
+            minX={-8}
+            minY={-8}
+            style={
+              [
+                {
+                  "backgroundColor": "transparent",
+                  "borderWidth": 0,
+                },
+                {
+                  "left": -8,
+                  "position": "absolute",
+                  "top": -8,
+                  "transform": [
+                    {
+                      "rotateZ": "-90deg",
+                    },
+                  ],
+                },
+                {
+                  "flex": 0,
+                  "height": 61,
+                  "width": 61,
+                },
+              ]
+            }
+            transform={
+              [
+                {
+                  "rotateZ": "-90deg",
+                },
+              ]
+            }
+            vbHeight={61}
+            vbWidth={61}
+            width={61}
+          >
+            <RNSVGGroup
+              fill={
+                {
+                  "payload": 4278190080,
+                  "type": 0,
+                }
+              }
+            >
+              <RNSVGCircle
+                cx={22.5}
+                cy={22.5}
+                fill={
+                  {
+                    "payload": 0,
+                    "type": 0,
+                  }
+                }
+                opacity={1}
+                propList={
+                  [
+                    "fill",
+                    "stroke",
+                    "strokeWidth",
+                    "strokeDasharray",
+                    "strokeDashoffset",
+                    "strokeLinecap",
+                  ]
+                }
+                r={24}
+                stroke={
+                  {
+                    "payload": 4278251938,
+                    "type": 0,
+                  }
+                }
+                strokeDasharray={
+                  [
+                    150.79644737231007,
+                    150.79644737231007,
+                  ]
+                }
+                strokeDashoffset={75.39822368615503}
+                strokeLinecap={1}
+                strokeWidth={4}
+              />
+            </RNSVGGroup>
+          </RNSVGSvgView>
+        </View>
+      </View>
+      <View
+        style={
+          {
+            "flexDirection": "column",
+            "flexGrow": 1,
+            "flexShrink": 1,
+            "justifyContent": "space-between",
+            "paddingRight": 11,
+            "paddingVertical": 6,
+          }
+        }
+      >
+        <View
+          style={
+            {
+              "alignItems": "center",
+              "flexDirection": "row",
+              "flexGrow": 1,
+              "flexShrink": 1,
+              "justifyContent": "space-between",
+            }
+          }
+        >
+          <Text
+            adjustsFontSizeToFit={true}
+            allowFontScaling={false}
+            minimumFontScale={0.65}
+            minimumFontSize={14.3}
+            numberOfLines={1}
+            style={
+              [
+                {
+                  "color": "#FFFFFF",
+                  "fontFamily": "Quicksand-Regular",
+                  "fontSize": 22,
+                  "includeFontPadding": false,
+                },
+                {
+                  "flexShrink": 1,
+                  "fontFamily": "Quicksand-Medium",
+                  "marginRight": 6,
+                },
+                null,
+              ]
+            }
+          >
+            BTC
+          </Text>
+          <Text
+            adjustsFontSizeToFit={true}
+            allowFontScaling={false}
+            minimumFontScale={0.65}
+            minimumFontSize={14.3}
+            numberOfLines={1}
+            style={
+              [
+                {
+                  "color": "#FFFFFF",
+                  "fontFamily": "Quicksand-Regular",
+                  "fontSize": 22,
+                  "includeFontPadding": false,
+                },
+                {
+                  "flexShrink": 1,
+                  "fontFamily": "Quicksand-Medium",
+                  "marginLeft": 6,
+                },
+                null,
+              ]
+            }
+          >
+            <Text
+              adjustsFontSizeToFit={true}
+              allowFontScaling={false}
+              minimumFontScale={0.65}
+              minimumFontSize={14.3}
+              numberOfLines={1}
+              style={
+                [
+                  {
+                    "color": "#FFFFFF",
+                    "fontFamily": "Quicksand-Regular",
+                    "fontSize": 22,
+                    "includeFontPadding": false,
+                  },
+                  undefined,
+                  null,
+                ]
+              }
+            >
+              ₿ 0.001231
+            </Text>
+          </Text>
+        </View>
+        <View
+          style={
+            {
+              "alignItems": "center",
+              "flexDirection": "row",
+              "flexGrow": 1,
+              "flexShrink": 1,
+              "justifyContent": "space-between",
+            }
+          }
+        >
+          <Text
+            adjustsFontSizeToFit={true}
+            allowFontScaling={false}
+            minimumFontScale={0.65}
+            minimumFontSize={11.05}
+            numberOfLines={1}
+            style={
+              [
+                {
+                  "color": "#FFFFFF",
+                  "fontFamily": "Quicksand-Regular",
+                  "fontSize": 22,
+                  "includeFontPadding": false,
+                },
+                {
+                  "flexGrow": 1,
+                  "fontSize": 17,
+                  "marginRight": 6,
+                },
+                null,
+              ]
+            }
+          >
+            $0
+          </Text>
+          <Text
+            adjustsFontSizeToFit={true}
+            allowFontScaling={false}
+            minimumFontScale={0.65}
+            minimumFontSize={11.05}
+            numberOfLines={1}
+            style={
+              [
+                {
+                  "color": "#FFFFFF",
+                  "fontFamily": "Quicksand-Regular",
+                  "fontSize": 22,
+                  "includeFontPadding": false,
+                },
+                {
+                  "color": "#3dd9f4",
+                  "flexShrink": 1,
+                  "fontSize": 17,
+                  "marginLeft": 11,
+                },
+                null,
+              ]
+            }
+          >
+            $0
+          </Text>
+        </View>
+        <View
+          style={
+            {
+              "alignItems": "center",
+              "flexDirection": "row",
+              "flexGrow": 1,
+              "flexShrink": 1,
+              "justifyContent": "space-between",
+            }
+          }
+        >
+          <Text
+            adjustsFontSizeToFit={true}
+            allowFontScaling={false}
+            minimumFontScale={0.65}
+            minimumFontSize={11.05}
+            numberOfLines={1}
+            style={
+              [
+                {
+                  "color": "#FFFFFF",
+                  "fontFamily": "Quicksand-Regular",
+                  "fontSize": 22,
+                  "includeFontPadding": false,
+                },
+                {
+                  "color": "#D9E3ED",
+                  "flexGrow": 1,
+                  "flexShrink": 1,
+                  "fontSize": 17,
+                  "marginRight": 6,
+                  "textAlign": "left",
+                },
+                null,
+              ]
+            }
+          >
+            0%
+          </Text>
+          <Text
+            adjustsFontSizeToFit={true}
+            allowFontScaling={false}
+            minimumFontScale={0.65}
+            minimumFontSize={11.05}
+            numberOfLines={1}
+            style={
+              [
+                {
+                  "color": "#FFFFFF",
+                  "fontFamily": "Quicksand-Regular",
+                  "fontSize": 22,
+                  "includeFontPadding": false,
+                },
+                {
+                  "color": "#3dd9f4",
+                  "flexShrink": 1,
+                  "fontSize": 17,
+                  "marginLeft": 11,
+                },
+                null,
+              ]
+            }
+          >
+            Bitcoin wallet
+          </Text>
+        </View>
+      </View>
+    </View>
+  </View>
+</View>
+`;

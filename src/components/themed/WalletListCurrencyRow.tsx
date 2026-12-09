@@ -16,7 +16,7 @@ import { triggerHaptic } from '../../util/haptic'
 import { isAssetNativeToChain } from '../../util/isAbstractedAssetChain'
 import { EdgeCard } from '../cards/EdgeCard'
 import { EdgeTouchableOpacity } from '../common/EdgeTouchableOpacity'
-import { CryptoIcon } from '../icons/CryptoIcon'
+import { WalletIcon } from '../icons/WalletIcon'
 import { type CustomAsset, CustomAssetRow } from '../rows/CustomAssetRow'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { AssetChangeTextUi4 } from '../text/AssetChangeText'
@@ -166,10 +166,10 @@ const WalletListCurrencyRowComponent: React.FC<Props> = props => {
   }
 
   const iconNode = (
-    <CryptoIcon
+    <WalletIcon
       sizeRem={2}
       tokenId={tokenId}
-      pluginId={wallet.currencyInfo.pluginId}
+      wallet={wallet}
       marginRem={[0, 0.75, 0, 0.25]}
     />
   )
