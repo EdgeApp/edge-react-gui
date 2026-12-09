@@ -4,7 +4,7 @@ import * as React from 'react'
 import { useDispatch } from 'react-redux'
 
 import { updateFiatPurchaseCount } from '../actions/RequestReviewActions'
-import { pluginMaps } from '../pluginMaps'
+import { onGuiPluginMapsChange, pluginMaps } from '../pluginMaps'
 import { pluginFactories } from '../plugins/ramps/allRampPlugins'
 import type {
   RampPlugin,
@@ -29,8 +29,19 @@ export function useRampPlugins({ account }: UseRampPluginsOptions): {
   const [plugins, setPlugins] = React.useState<RampPlugin[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
   const [error, setError] = React.useState<Error | null>(null)
+  // Bumped when the ramp plugin keys change mid-launch, which happens when an
+  // attested keys answer lands after boot (see `keysStore.ts`):
+  const [mapsRevision, setMapsRevision] = React.useState(0)
   const navigation = useNavigation<NavigationBase>()
   const dispatch = useDispatch<ReduxDispatch>()
+
+  React.useEffect(
+    () =>
+      onGuiPluginMapsChange(() => {
+        setMapsRevision(revision => revision + 1)
+      }),
+    []
+  )
 
   React.useEffect(() => {
     let mounted = true
@@ -103,7 +114,7 @@ export function useRampPlugins({ account }: UseRampPluginsOptions): {
     return () => {
       mounted = false
     }
-  }, [account, navigation, dispatch])
+  }, [account, navigation, dispatch, mapsRevision])
 
   return {
     data: plugins,

@@ -905,6 +905,170 @@ describe('initializeKeys', () => {
     expect(mockTokenListeners.size).toBe(0)
   })
 
+  describe('ramp plugin keys from a late attested answer', () => {
+    const defaultLayer = {
+      keys: {
+        corePlugins: { ethereum: { apiKey: 'default-core' } },
+        rampPlugins: { banxa: { apiKey: 'default-banxa' } }
+      },
+      assuranceLevel: 'default'
+    }
+    const hardwareLayer = {
+      keys: {
+        corePlugins: { ethereum: { apiKey: 'hardware-core' } },
+        rampPlugins: {
+          banxa: { apiKey: 'hardware-banxa' },
+          paybis: { apiKey: 'hardware-paybis' }
+        }
+      },
+      assuranceLevel: 'hardware'
+    }
+    const apiKeyOf = (map: Record<string, unknown>, id: string): unknown =>
+      (map[id] as { apiKey?: unknown } | undefined)?.apiKey
+
+    it('gives the ramp plugins the attested answer and keeps the core keys', async () => {
+      mockGetAttestationToken
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValue('late-token')
+      mockFetchRemoteKeys
+        .mockResolvedValueOnce(defaultLayer)
+        .mockResolvedValue(hardwareLayer)
+
+      const { keysStore, keys, pluginMaps } = freshModules()
+      const onChange = jest.fn()
+      pluginMaps.onGuiPluginMapsChange(onChange)
+      await keysStore.initializeKeys()
+      await flushMicrotasks()
+
+      const maps = pluginMaps.pluginMaps
+      expect(apiKeyOf(maps.rampPlugins, 'banxa')).toBe('default-banxa')
+      expect(maps.rampPlugins.paybis).toBeUndefined()
+      expect(onChange).not.toHaveBeenCalled()
+      expect(mockRebuildAllPlugins).toHaveBeenCalledTimes(1)
+
+      deliverToken('late-token')
+      await flushMicrotasks()
+
+      expect(apiKeyOf(maps.rampPlugins, 'banxa')).toBe('hardware-banxa')
+      expect(apiKeyOf(maps.rampPlugins, 'paybis')).toBe('hardware-paybis')
+      expect(onChange).toHaveBeenCalledTimes(1)
+      // The running core keeps what it was built with:
+      expect(apiKeyOf(maps.corePlugins, 'ethereum')).toBe('default-core')
+      expect(apiKeyOf(keys.KEYS.rampPlugins ?? {}, 'banxa')).toBe(
+        'default-banxa'
+      )
+      expect(mockRebuildAllPlugins).toHaveBeenCalledTimes(1)
+
+      deliverToken('rotated-token')
+      await flushMicrotasks()
+      expect(onChange).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps an attested answer that lands before boot applies its keys', async () => {
+      mockTokenState.current = 'just-landed'
+      mockGetAttestationToken
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValue('just-landed')
+      let resolveUnattested!: (value: typeof defaultLayer) => void
+      mockFetchRemoteKeys
+        .mockImplementationOnce(
+          async () =>
+            await new Promise(resolve => {
+              resolveUnattested = resolve
+            })
+        )
+        .mockResolvedValue(hardwareLayer)
+
+      const { keysStore, pluginMaps } = freshModules()
+      const boot = keysStore.initializeKeys()
+      await flushMicrotasks()
+      await flushMicrotasks()
+      expect(mockFetchRemoteKeys).toHaveBeenCalledTimes(2)
+
+      resolveUnattested(defaultLayer)
+      await boot
+      await flushMicrotasks()
+
+      expect(keysStore.getKeysTier()).toBe('remote')
+      const maps = pluginMaps.pluginMaps
+      expect(apiKeyOf(maps.rampPlugins, 'paybis')).toBe('hardware-paybis')
+      expect(apiKeyOf(maps.corePlugins, 'ethereum')).toBe('default-core')
+    })
+
+    it.each([
+      ['an unattested', false, 1],
+      ['an attested', true, 0]
+    ])(
+      'updates the ramp plugins of a launch that booted on %s cache entry %#',
+      async (_name, attested, changes) => {
+        mockGetKeysCache.mockReturnValue({
+          ...defaultLayer,
+          fetchedAt: Date.now(),
+          attested
+        })
+        mockGetAttestationToken.mockResolvedValue('token')
+        mockFetchRemoteKeys.mockResolvedValue(hardwareLayer)
+
+        const { keysStore, pluginMaps } = freshModules()
+        const onChange = jest.fn()
+        pluginMaps.onGuiPluginMapsChange(onChange)
+        await keysStore.initializeKeys()
+        await flushMicrotasks()
+
+        expect(keysStore.getKeysTier()).toBe('cache')
+        expect(onChange).toHaveBeenCalledTimes(changes)
+        expect(apiKeyOf(pluginMaps.pluginMaps.rampPlugins, 'banxa')).toBe(
+          attested ? 'default-banxa' : 'hardware-banxa'
+        )
+      }
+    )
+
+    it('leaves the ramp plugins alone when the late answer is unattested', async () => {
+      mockGetKeysCache.mockReturnValue({
+        ...defaultLayer,
+        fetchedAt: Date.now(),
+        attested: false
+      })
+      mockFetchRemoteKeys.mockResolvedValue(hardwareLayer)
+
+      const { keysStore, pluginMaps } = freshModules()
+      const onChange = jest.fn()
+      pluginMaps.onGuiPluginMapsChange(onChange)
+      await keysStore.initializeKeys()
+      await flushMicrotasks()
+
+      expect(mockFetchRemoteKeys).toHaveBeenCalledTimes(1)
+      expect(onChange).not.toHaveBeenCalled()
+      expect(apiKeyOf(pluginMaps.pluginMaps.rampPlugins, 'banxa')).toBe(
+        'default-banxa'
+      )
+    })
+
+    it('upgrades the ramp plugins of a launch whose fetched keys would not merge', async () => {
+      mockGetAttestationToken
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValue('late-token')
+      mockFetchRemoteKeys
+        .mockResolvedValueOnce({
+          keys: { guiApiKeys: 'not-an-object' },
+          assuranceLevel: 'default'
+        })
+        .mockResolvedValue(hardwareLayer)
+
+      const { keysStore, pluginMaps } = freshModules()
+      await keysStore.initializeKeys()
+      await flushMicrotasks()
+      expect(keysStore.getKeysTier()).toBe('baked-in')
+      expect(pluginMaps.pluginMaps.rampPlugins.paybis).toBeUndefined()
+
+      deliverToken('late-token')
+      await flushMicrotasks()
+      expect(apiKeyOf(pluginMaps.pluginMaps.rampPlugins, 'paybis')).toBe(
+        'hardware-paybis'
+      )
+    })
+  })
+
   it('never rejects even when awaitDeviceSettingsDisk throws', async () => {
     mockAwaitDeviceSettingsDisk.mockRejectedValue(new Error('disk broken'))
 
