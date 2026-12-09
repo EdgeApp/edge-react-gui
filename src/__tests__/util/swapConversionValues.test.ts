@@ -166,4 +166,28 @@ describe('makeSwapFailedValues', () => {
       makeSwapFailedValues(quote, 'swapSend', new Error('Nope')).errorCategory
     ).toBe('quote_expired')
   })
+
+  it('cuts every recipient string out of the error', () => {
+    const values = makeSwapFailedValues(
+      makeQuote(null, null),
+      'stealthSend',
+      new Error('Cannot pay alice@edge at 0xabc, or 0xabc via alice'),
+      ['alice', '0xabc', '', 'alice@edge']
+    )
+    expect(values.error).toBe(
+      'Error: Cannot pay [recipient] at [recipient], or [recipient] via [recipient]'
+    )
+  })
+
+  it('cuts recipients that come back in a different case', () => {
+    const values = makeSwapFailedValues(
+      makeQuote(null, null),
+      'swapSend',
+      new Error('Bad payout 0xAbCdEf to Alice@Edge (a+b)'),
+      ['0xabcdef', 'alice@edge', '(A+B)']
+    )
+    expect(values.error).toBe(
+      'Error: Bad payout [recipient] to [recipient] [recipient]'
+    )
+  })
 })

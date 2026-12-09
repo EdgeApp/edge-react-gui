@@ -4,6 +4,9 @@ import { CryptoAmount } from './CryptoAmount'
 import { getSwapErrorCategory } from './swapErrorCategory'
 import type { SwapConversionValues, SwapMode, TrackingValues } from './tracking'
 
+/** What a redacted recipient reads as in a logged error message. */
+const REDACTED_RECIPIENT = '[recipient]'
+
 /**
  * The mode of an order placed from the Send scene. A private order that pays
  * out the asset it spends is a Stealth Send, the same split the transaction
@@ -77,18 +80,39 @@ export const makeSwapAttemptValues = (
 
 /**
  * Builds the values `Exchange_Shift_Failed` logs when approving a quote
- * throws.
+ * throws. Every recipient string (an address, FIO handle, alias or resolved
+ * name) is cut from the error message, since a provider can echo the payout
+ * address back in its error.
  */
 export const makeSwapFailedValues = (
   quote: EdgeSwapQuote,
   swapMode: SwapMode,
-  error: unknown
+  error: unknown,
+  recipients: string[] = []
 ): TrackingValues => ({
   ...makeSwapAttemptValues(quote, swapMode),
-  error: String(error),
+  error: redactRecipients(String(error), recipients),
   errorCategory: getSwapErrorCategory(error, isQuoteExpired(quote))
 })
 
 /** Whether the quote's expiration date has passed. */
 export const isQuoteExpired = (quote: EdgeSwapQuote): boolean =>
   quote.expirationDate != null && quote.expirationDate.valueOf() <= Date.now()
+
+/**
+ * Replaces each recipient string in the text, ignoring case, since EVM
+ * addresses and FIO handles can come back in a different case. Longer strings
+ * go first, so a name that contains an address is cut whole.
+ */
+const redactRecipients = (text: string, recipients: string[]): string =>
+  recipients
+    .filter(recipient => recipient !== '')
+    .sort((a, b) => b.length - a.length)
+    .reduce(
+      (redacted, recipient) =>
+        redacted.replace(
+          new RegExp(recipient.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'),
+          REDACTED_RECIPIENT
+        ),
+      text
+    )

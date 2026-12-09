@@ -133,10 +133,16 @@ import {
 } from '../../util/stealthSwap'
 import {
   getSendSwapMode,
-  makeSwapConversionValues
+  makeSwapAttemptValues,
+  makeSwapConversionValues,
+  makeSwapFailedValues
 } from '../../util/swapConversionValues'
 import { processSwapQuoteError } from '../../util/swapErrorDisplay'
-import { logEvent } from '../../util/tracking'
+import {
+  logEvent,
+  type TrackingEventName,
+  type TrackingValues
+} from '../../util/tracking'
 import {
   convertTransactionFeeToDisplayFee,
   darkenHexColor,
@@ -3433,24 +3439,32 @@ const SendComponent: React.FC<Props> = props => {
         // deposit on the network, and re-arming the slider would let a second
         // slide pay the order again.
         broadcastAttemptedRef.current = true
-        try {
-          const result = await liveQuote.approve()
-          // The order is paid at this point, so a tracking failure must not
-          // reach the failure handler below. The mode comes from the request
-          // the provider priced, so it names the route the order took:
+        // The mode comes from the request the provider priced, so it names
+        // the route the order took. Tracking must never change the order's
+        // flow, so a failure to log an event is only printed:
+        const swapMode = getSendSwapMode(liveQuote.request)
+        const trackSwap = (
+          event: TrackingEventName,
+          makeValues: () => TrackingValues
+        ): void => {
           try {
-            dispatch(
-              logEvent('Exchange_Shift_Success', {
-                conversionValues: makeSwapConversionValues(
-                  liveQuote,
-                  result.orderId,
-                  getSendSwapMode(liveQuote.request)
-                )
-              })
-            )
+            dispatch(logEvent(event, makeValues()))
           } catch (error: unknown) {
             console.log(error)
           }
+        }
+        trackSwap('Exchange_Shift_Start', () =>
+          makeSwapAttemptValues(liveQuote, swapMode)
+        )
+        try {
+          const result = await liveQuote.approve()
+          trackSwap('Exchange_Shift_Success', () => ({
+            conversionValues: makeSwapConversionValues(
+              liveQuote,
+              result.orderId,
+              swapMode
+            )
+          }))
           playSendSound().catch((error: unknown) => {
             console.log(error) // Fail quietly
           })
@@ -3477,6 +3491,19 @@ const SendComponent: React.FC<Props> = props => {
           })
         } catch (err: unknown) {
           console.log(err)
+          // A provider can echo the payout address in its error, so the
+          // logged message has every recipient string cut out:
+          trackSwap('Exchange_Shift_Failed', () =>
+            makeSwapFailedValues(
+              liveQuote,
+              swapMode,
+              err,
+              getRecipientStrings(
+                spendInfo.spendTargets,
+                recipientWalletAddresses
+              )
+            )
+          )
           const errorCasted =
             err instanceof Error ? err : new Error(String(err))
           if (asMaybePendingFundsError(err) != null) {
@@ -4742,4 +4769,32 @@ function describeAsset(
     assetName: token.displayName,
     networkName: chainDisplayName
   }
+}
+
+/**
+ * Every string that names the recipient of a send: each spend target's
+ * address, FIO handle, Zano alias and resolved name, plus the addresses of
+ * the user's own wallet when it was picked as the recipient.
+ */
+const getRecipientStrings = (
+  spendTargets: EdgeSpendTarget[],
+  walletAddresses: EdgeAddress[] | undefined
+): string[] => {
+  const recipients: string[] = []
+  for (const target of spendTargets) {
+    const { otherParams } = target
+    const names: unknown[] = [
+      target.publicAddress,
+      otherParams?.fioAddress,
+      otherParams?.zanoAlias,
+      otherParams?.resolvedName?.name
+    ]
+    for (const name of names) {
+      if (typeof name === 'string') recipients.push(name)
+    }
+  }
+  for (const address of walletAddresses ?? []) {
+    recipients.push(address.publicAddress)
+  }
+  return recipients
 }
