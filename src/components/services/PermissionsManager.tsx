@@ -45,14 +45,21 @@ export const PermissionsManager: React.FC = () => {
 }
 
 /**
+ * True when the app can read contacts. iOS 18 "Limited Access" counts as on.
+ */
+export const isContactsAccessOn = (status: PermissionStatus): boolean =>
+  status === 'granted' || status === 'limited'
+
+/**
  * If toggled on, will request permissions if system-level contacts permissions
  * are not granted. If toggled off, will open system settings.
  */
 export async function requestContactsPermission(
   contactsPermissionOn: boolean
 ): Promise<boolean> {
-  const currentContactsPermissionOn =
-    (await check(permissionNames.contacts)) === 'granted'
+  const currentContactsPermissionOn = isContactsAccessOn(
+    await check(permissionNames.contacts)
+  )
 
   if (contactsPermissionOn && !currentContactsPermissionOn) {
     // Initial prompt to inform the reason of the permissions request.
@@ -83,7 +90,7 @@ export async function requestContactsPermission(
   }
 
   // Return the current permission state
-  return (await check(permissionNames.contacts)) === 'granted'
+  return isContactsAccessOn(await check(permissionNames.contacts))
 }
 
 /**

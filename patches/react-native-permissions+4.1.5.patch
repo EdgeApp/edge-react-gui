@@ -1,0 +1,32 @@
+diff --git a/node_modules/react-native-permissions/ios/Contacts/RNPermissionHandlerContacts.mm b/node_modules/react-native-permissions/ios/Contacts/RNPermissionHandlerContacts.mm
+index 3df413e..d05a94e 100644
+--- a/node_modules/react-native-permissions/ios/Contacts/RNPermissionHandlerContacts.mm
++++ b/node_modules/react-native-permissions/ios/Contacts/RNPermissionHandlerContacts.mm
+@@ -14,7 +14,17 @@ + (NSString * _Nonnull)handlerUniqueId {
+ 
+ - (void)checkWithResolver:(void (^ _Nonnull)(RNPermissionStatus))resolve
+                  rejecter:(void (__unused ^ _Nonnull)(NSError * _Nonnull))reject {
+-  switch ([CNContactStore authorizationStatusForEntityType:CNEntityTypeContacts]) {
++  CNAuthorizationStatus status = [CNContactStore authorizationStatusForEntityType:CNEntityTypeContacts];
++
++#if defined(__IPHONE_18_0) && __IPHONE_OS_VERSION_MAX_ALLOWED >= __IPHONE_18_0
++  if (@available(iOS 18.0, *)) {
++    if (status == CNAuthorizationStatusLimited) {
++      return resolve(RNPermissionStatusLimited);
++    }
++  }
++#endif
++
++  switch (status) {
+     case CNAuthorizationStatusNotDetermined:
+       return resolve(RNPermissionStatusNotDetermined);
+     case CNAuthorizationStatusRestricted:
+@@ -23,6 +33,8 @@ - (void)checkWithResolver:(void (^ _Nonnull)(RNPermissionStatus))resolve
+       return resolve(RNPermissionStatusDenied);
+     case CNAuthorizationStatusAuthorized:
+       return resolve(RNPermissionStatusAuthorized);
++    default:
++      return resolve(RNPermissionStatusDenied);
+   }
+ }
+ 
