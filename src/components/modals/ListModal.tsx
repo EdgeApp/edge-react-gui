@@ -9,10 +9,12 @@ import type { AirshipBridge } from 'react-native-airship'
 import { FlatList } from 'react-native-gesture-handler'
 
 import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
-import { useFilter } from '../../hooks/useFilter'
 import { useTheme } from '../services/ThemeContext'
 import { Paragraph } from '../themed/EdgeText'
-import { ModalFilledTextInput } from '../themed/FilledTextInput'
+import {
+  type FilledTextInputRef,
+  ModalFilledTextInput
+} from '../themed/FilledTextInput'
 import { ModalFooter } from '../themed/ModalParts'
 import { EdgeModal } from './EdgeModal'
 
@@ -42,8 +44,10 @@ interface Props<T> {
   secureTextEntry?: boolean // Defaults to 'false'
   autoFocus?: boolean // Defaults to 'false'
   autoSelect?: boolean // Defaults to 'false'
+  textInputRef?: React.Ref<FilledTextInputRef>
   // List Props
   rowsData?: T[] // Defaults to []
+  listHeader?: React.ReactElement // Rendered above the rows, scrolls with them
   fullScreen?: boolean
   rowComponent?: (props: T) => React.ReactElement
   rowDataFilter?: (filterText: string, data: T, index: number) => boolean
@@ -60,6 +64,8 @@ export function ListModal<T>({
   textInput = true,
   initialValue = '',
   rowsData = [],
+  listHeader,
+  textInputRef,
   fullScreen = true,
   autoSelect = false,
   rowComponent,
@@ -72,7 +78,19 @@ export function ListModal<T>({
 Props<T>): React.ReactElement {
   const theme = useTheme()
   const [text, setText] = React.useState<string>(initialValue)
-  const [filteredRows, setFilteredRows] = useFilter(rowsData, rowDataFilter)
+  // Starts empty so a prefilled field still shows every row:
+  const [filterText, setFilterText] = React.useState<string>('')
+
+  const filteredRows = React.useMemo<T[]>(
+    () =>
+      filterText === '' || rowDataFilter == null
+        ? rowsData
+        : rowsData.filter((item, index) =>
+            rowDataFilter(filterText, item, index)
+          ),
+    [filterText, rowDataFilter, rowsData]
+  )
+
   const renderItem: ListRenderItem<T> = ({ item }) =>
     rowComponent != null ? rowComponent(item) : null
   const handleCancel = (): void => {
@@ -80,11 +98,15 @@ Props<T>): React.ReactElement {
   }
   const handleChangeText = (text: string): void => {
     setText(text)
-    setFilteredRows(text)
+    setFilterText(text)
   }
 
   const handleSubmitEditing = (): void => {
     onSubmitEditing != null ? onSubmitEditing(text) : bridge.resolve(text)
+  }
+
+  const handleScrollBeginDrag = (): void => {
+    Keyboard.dismiss()
   }
 
   const scrollPadding = React.useMemo<ViewStyle>(() => {
@@ -111,6 +133,7 @@ Props<T>): React.ReactElement {
           onSubmitEditing={handleSubmitEditing}
           value={text}
           placeholder={placeholder}
+          ref={textInputRef}
           // Outlined Text input props:
           {...textProps}
         />
@@ -122,10 +145,9 @@ Props<T>): React.ReactElement {
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
         keyExtractor={(_, i) => `${i}`}
+        ListHeaderComponent={listHeader}
         renderItem={renderItem}
-        onScroll={() => {
-          Keyboard.dismiss()
-        }}
+        onScrollBeginDrag={handleScrollBeginDrag}
         onViewableItemsChanged={onViewableItemsChanged}
         scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
       />
