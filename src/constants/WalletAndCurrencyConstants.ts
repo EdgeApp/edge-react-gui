@@ -130,6 +130,7 @@ export const CURRENCY_SETTINGS_KEYS = [
   'thorchainrunestagenet',
   'ufo',
   'vertcoin',
+  'zcash',
   'zcoin',
   'zksync'
 ]
