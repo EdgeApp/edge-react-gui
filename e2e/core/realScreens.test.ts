@@ -20,8 +20,7 @@ import { openSettings, openSideMenu } from '../rigs/sideMenu'
 import {
   type FakeDevice,
   type FakeDeviceOptions,
-  makeFakeDevice,
-  PNG
+  makeFakeDevice
 } from '../test/fakeDevice'
 import {
   INFO_HOST,
@@ -37,6 +36,7 @@ import type { ControlClient } from './control'
 import type { EdgeE2eSpec } from './e2eSpec'
 import { goldenKey } from './goldens'
 import { type Handoff, runScenario } from './harness'
+import { encodePng } from './imageMask'
 import type { RunResult } from './result'
 
 /**
@@ -182,6 +182,13 @@ async function run(
 /** The tour's goldens, each pinned and its image handed. */
 const TOUR_GOLDENS = ['settings-scrolled']
 
+/** A real PNG for the tour's golden: pinned, and every screenshot. */
+const SCREEN = encodePng({
+  width: 4,
+  height: 8,
+  data: Buffer.alloc(4 * 8 * 4, 128)
+})
+
 /**
  * Runs the tour (or a spec in its place, under its id) with its goldens
  * pinned and handed, so each golden reaches the phone's `assertScreenshot`
@@ -203,15 +210,16 @@ async function runPinned(
       platform,
       platform === 'ios' ? 26 : 16
     )
-    writePin(e2eDir, key, PNG)
-    writeGolden(goldensDir, key, PNG)
+    writePin(e2eDir, key, SCREEN)
+    writeGolden(goldensDir, key, SCREEN)
   }
-  const device = realPhone(platform)
+  const device = realPhone(platform, { screenshot: SCREEN })
+  // The screen each checkpoint's screenshot, the one a golden compares, saw:
   const seen: string[][] = []
-  const compare = device.assertScreenshot
-  device.assertScreenshot = async params => {
+  const screenshot = device.screenshot
+  device.screenshot = async () => {
     seen.push([...device.screen])
-    return await compare(params)
+    return await screenshot()
   }
   const result = await runScenario(
     spec,
@@ -394,19 +402,15 @@ describe("the rigs on an iPhone's real screens", () => {
 describe("the tour's goldens on both phones' real screens", () => {
   for (const platform of ['android', 'ios'] as const) {
     it(`compares each golden on a ${platform} screen with no prices`, async () => {
-      const { device, result, seen } = await runPinned(tour, platform)
+      const { result, seen } = await runPinned(tour, platform)
       expect([result.reason, result.status]).toEqual([undefined, 'passed'])
-      const compares = device.log
-        .filter(c => c.command === 'assertScreenshot')
-        .map(c => (c.params as { mask?: unknown }).mask)
-      expect(compares).toEqual([undefined])
-      // The one compare ran on the captured Settings screen, after sign-in,
+      // The one golden is of the captured Settings screen, after sign-in,
       // which shows no price from the rates servers:
       const screens = readScreens(platform)
-      expect(seen).toEqual([screens['settings-bottom']])
-      for (const screen of seen) {
-        expect(screen.filter(text => /\$[0-9]/.test(text))).toEqual([])
-      }
+      const at = result.checkpoints.findIndex(c => c.layers.golden != null)
+      expect(result.checkpoints[at].id).toBe('settings-scrolled')
+      expect(seen[at]).toEqual(screens['settings-bottom'])
+      expect(seen[at].filter(text => /\$[0-9]/.test(text))).toEqual([])
       expect(
         result.checkpoints.map(c => [c.id, c.layers.golden?.verdict])
       ).toEqual([

@@ -10,16 +10,28 @@ import {
   SURFACE_APP,
   SURFACE_PLATFORM
 } from './e2eSpec'
+import type { Region } from './imageMask'
 import { BlockedError, HarnessError } from './result'
 
 /** A selector the screen must show, or must not with `absent: true`. */
 export type Expectation = ElementSelector & { absent?: boolean }
 
+/**
+ * A golden's comparison leaves the status bar out on every phone, and keeps
+ * what `regions` and `mask` say of the rest; the pinned image and the capture
+ * are masked alike.
+ */
 export interface GoldenOptions {
   /**
-   * Elements left out of the comparison: balances and other values the app
-   * draws. Only elements can be masked: the status bar's clock cannot, and
-   * needs a `maxDifferingPercent` with a reason instead.
+   * Boxes in the full image's pixels: `include` boxes are the parts compared
+   * (the whole image when there is none), and `exclude` boxes are then left
+   * out, whatever order they are listed in.
+   */
+  regions?: Region[]
+  /**
+   * Elements left out of the comparison, by their box in the hierarchy:
+   * balances and other values the app draws. An element not on screen fails
+   * the golden.
    */
   mask?: ElementSelector[]
   /** Above 0.1 it needs a `reason`; above 1 it is refused. */

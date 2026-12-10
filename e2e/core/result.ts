@@ -30,11 +30,19 @@ export function exitCodeFor(status: Status): number {
 export interface GoldenRecord {
   key: string
   verdict: 'passed' | 'failed' | 'unbaselined'
-  /** 100 minus the match percentage, when a comparison ran. */
+  /** The differing pixels as a percentage of the compared ones, when a comparison ran. */
   differingPercent?: number
+  differingPixels?: number
+  /** The pixels compared: those the regions, the status bar and the mask left. */
+  keptPixels?: number
   maxDifferingPercent: number
   /** The capture an accept takes, relative to the run directory. */
   candidate?: string
+  /**
+   * The capture as it was compared, masked pixels black and differing ones
+   * magenta, relative to the run directory.
+   */
+  diff?: string
   /** Why the capture could not be kept; the verdict stands without it. */
   candidateMissing?: string
   reason?: string

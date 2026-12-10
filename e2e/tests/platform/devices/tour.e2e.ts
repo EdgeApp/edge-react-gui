@@ -99,7 +99,8 @@ export default defineHarness({
       await ctx.checkpoint('settings-scrolled', {
         on: 'phone',
         expect: [LAST_SETTINGS_ROW],
-        golden: { maxDifferingPercent: 0.5, reason: 'status bar clock' }
+        // The harness leaves the status bar out of every golden:
+        golden: {}
       })
       await device.scroll({ direction: 'UP' })
 
