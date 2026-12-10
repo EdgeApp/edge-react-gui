@@ -1,0 +1,158 @@
+import type { WorldAccount } from '../stack/world'
+import type { ControlClient, StackHandle } from './control'
+import type { EdgeDevice, ElementSelector } from './device'
+import {
+  APP_KINDS,
+  type AppKind,
+  classSurface,
+  type DeviceClass,
+  type Platform,
+  SURFACE_APP,
+  SURFACE_PLATFORM
+} from './e2eSpec'
+import type { Region } from './imageMask'
+import { BlockedError, HarnessError } from './result'
+
+/** A selector the screen must show, or must not with `absent: true`. */
+export type Expectation = ElementSelector & { absent?: boolean }
+
+/**
+ * A golden's comparison leaves the status bar out on every phone, and keeps
+ * what `regions` and `mask` say of the rest; the pinned image and the capture
+ * are masked alike.
+ */
+export interface GoldenOptions {
+  /**
+   * Boxes in the full image's pixels: `include` boxes are the parts compared
+   * (the whole image when there is none), and `exclude` boxes are then left
+   * out, whatever order they are listed in.
+   */
+  regions?: Region[]
+  /**
+   * Elements left out of the comparison, by their box in the hierarchy:
+   * balances and other values the app draws. An element not on screen fails
+   * the golden.
+   */
+  mask?: ElementSelector[]
+  /** Above 0.1 it needs a `reason`; above 1 it is refused. */
+  maxDifferingPercent?: number
+  reason?: string
+}
+
+export interface CheckpointOptions {
+  /** The role whose device is checked; the only role when there is one. */
+  on?: string
+  expect?: Expectation[]
+  /** Compare the screen with its pinned golden. */
+  golden?: GoldenOptions
+  /** Ask Mason's AI check whether `prompt` holds of the screen. */
+  compare?: 'ai'
+  prompt?: string
+  /** The most the AI check may spend, in US dollars; 0.25 by default. */
+  budgetUsd?: number
+}
+
+/** What a scenario sees: its devices, apps, accounts and stack, checkpoints and media. */
+export interface EdgeE2eContext {
+  device: (role?: string) => EdgeDevice
+  platform: (role?: string) => Platform
+  /** The app id of an app kind, or of the app on a device role. */
+  app: (kindOrRole?: AppKind | string) => string
+  /** A world account by its role in `accounts.json`. */
+  account: (role: string) => WorldAccount
+  stack: {
+    name: string
+    hosts: StackHandle['hosts']
+    control: ControlClient
+  }
+  /** A third-party key the spec declares in `secrets`. */
+  secret: (name: string) => string
+  checkpoint: (id: string, opts?: CheckpointOptions) => Promise<void>
+  /** Records the screen while `fn` runs, into `<runDir>/<name>.mp4`. */
+  recordScreen: (
+    role: string,
+    name: string,
+    fn: () => Promise<void>
+  ) => Promise<void>
+  /** Reads the live screen for `seconds` while `fn` runs, into `<runDir>/<name>.mp4`. */
+  streamScreen: (
+    role: string,
+    name: string,
+    opts: { seconds: number; fps?: number },
+    fn: () => Promise<void>
+  ) => Promise<void>
+  /** The only place a scenario writes. */
+  runDir: string
+  log: (line: string) => void
+}
+
+export interface ContextParts {
+  devices: Record<string, { device: EdgeDevice; deviceClass: DeviceClass }>
+  apps: Partial<Record<AppKind, string>>
+  accounts: WorldAccount[]
+  stack: EdgeE2eContext['stack']
+  /** The spec's declared secret names. */
+  declaredSecrets: string[]
+  secrets: Record<string, string>
+  checkpoint: EdgeE2eContext['checkpoint']
+  recordScreen: EdgeE2eContext['recordScreen']
+  streamScreen: EdgeE2eContext['streamScreen']
+  runDir: string
+  log: (line: string) => void
+}
+
+/** For rigs and tests, which may not import `e2e/stack`. */
+export type { WorldAccount }
+
+export function makeContext(parts: ContextParts): EdgeE2eContext {
+  const roles = Object.keys(parts.devices)
+
+  function pick(role?: string): ContextParts['devices'][string] {
+    const name = role ?? (roles.length === 1 ? roles[0] : undefined)
+    if (name == null) {
+      throw new HarnessError(
+        `Name the device role: this scenario has ${roles.join(', ')}`
+      )
+    }
+    const found = parts.devices[name]
+    if (found == null) throw new HarnessError(`No device role ${name}`)
+    return found
+  }
+
+  const platform = (role?: string): Platform =>
+    SURFACE_PLATFORM[classSurface(pick(role).deviceClass)]
+
+  return {
+    device: role => pick(role).device,
+    platform,
+    app(kindOrRole) {
+      const kind = (APP_KINDS as readonly unknown[]).includes(kindOrRole)
+        ? (kindOrRole as AppKind)
+        : SURFACE_APP[classSurface(pick(kindOrRole).deviceClass)]
+      const id = parts.apps[kind]
+      if (id == null) throw new BlockedError(`No app id for ${kind}`)
+      return id
+    },
+    account(role) {
+      const found = parts.accounts.find(account => account.role === role)
+      if (found == null) {
+        throw new HarnessError(`No world account with role ${role}`)
+      }
+      return found
+    },
+    stack: parts.stack,
+    secret(name) {
+      if (!parts.declaredSecrets.includes(name)) {
+        throw new HarnessError(`Secret ${name} is not in the spec's secrets`)
+      }
+      const value = parts.secrets[name]
+      if (value == null) throw new BlockedError(`No secret ${name}`)
+      return value
+    },
+    checkpoint: parts.checkpoint,
+    recordScreen: parts.recordScreen,
+    streamScreen: parts.streamScreen,
+    runDir: parts.runDir,
+    log: parts.log
+  }
+}

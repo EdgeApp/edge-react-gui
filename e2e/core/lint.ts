@@ -1,0 +1,315 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
+
+import type { EdgeE2eSpec } from './e2eSpec'
+import { walkFiles } from './files'
+import {
+  DEFAULT_MAX_DIFFERING_PERCENT,
+  goldenPinPath,
+  listPinKeys,
+  MAX_DIFFERING_PERCENT_LIMIT,
+  parseGoldenKey,
+  readGoldenSuite
+} from './goldens'
+
+/** One banned shape in one file. */
+export interface LintViolation {
+  file: string
+  line: number
+  rule: string
+  text: string
+}
+
+interface Rule {
+  rule: string
+  pattern: RegExp
+}
+
+/** How a module is named: `from`, a bare `import`, `require(` or `import(`, across lines too. */
+const IMPORT = String.raw`(?:\bfrom|\bimport|\brequire\s*\(|\bimport\s*\()\s*['"]`
+
+const imports = (target: string): RegExp => new RegExp(IMPORT + target + `['"]`)
+
+/** A string that is a host or URL, not text that happens to mention one. */
+const HOST_STRING = String.raw`['"\x60](?:[a-z][a-z0-9+.-]*:\/\/)?`
+const HOST_END = String.raw`(?=['"\x60\/:])`
+
+/**
+ * What a test or rig may never hold. Tests and rigs describe navigation and
+ * expectations only: everything about machines, networks and devices comes
+ * from the runner through the context.
+ */
+const RULES: Rule[] = [
+  {
+    rule: 'node-import',
+    pattern: imports(
+      String.raw`(?:node:)?(?:child_process|net|https?|http2|tls|dns|dgram|worker_threads|os|fs|process)(?:\/[\w/]+)?`
+    )
+  },
+  {
+    rule: 'edge-core-js',
+    pattern: imports(String.raw`edge-core-js(?:\/[^'"]*)?`)
+  },
+  {
+    rule: 'stack-import',
+    pattern: imports(String.raw`[^'"]*\/stack(?:\/[^'"]*)?`)
+  },
+  {
+    // These load edge-core-js, its plugins and Node's resolver hook:
+    rule: 'node-tooling-import',
+    pattern: imports(
+      String.raw`[^'"]*\/(?:core\/(?:worlds|edgeNode)|cli)(?:\.[cm]?[jt]s)?`
+    )
+  },
+  {
+    // process.env, process?.env, process['env'], and env destructured out of process:
+    rule: 'process-env',
+    pattern:
+      /\bprocess\s*(?:\??\.\s*env\b|(?:\?\.)?\[\s*['"`]env['"`]\s*\])|\{[^}]*\benv\b[^}]*\}\s*=\s*process\b/
+  },
+  {
+    // `process` handed on or aliased, or reached through the global object,
+    // which would reach env another way:
+    rule: 'process-alias',
+    pattern:
+      /(?:[=(,:]|\breturn\b)\s*process\b(?!\s*(?:\??\.|\[))|\b(?:globalThis|global)\b(?:\s+as\s+[^)]+\))?\s*(?:\??\.\s*process\b|\[\s*['"`]process['"`])|(?:[=(,:]|\breturn\b)\s*\(?\s*(?:globalThis|global)\b(?!\s*(?:\s+as\s+[^)]+\))?\s*(?:\??\.|\[))/
+  },
+  {
+    rule: 'app-id',
+    pattern: /['"`](?:com|co|org|io|app|net)\.[a-z0-9-]+(?:\.[a-z0-9-]+)+['"`]/i
+  },
+  {
+    // A URL anywhere, or a string that is a host; `ctx.app` and selector text
+    // that mentions a domain are neither:
+    rule: 'hostname',
+    pattern: new RegExp(
+      String.raw`\b[a-z][a-z0-9+.-]*:\/\/[^\s'"\x60]+|` +
+        HOST_STRING +
+        String.raw`(?:localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|app|co|net|org|io|dev|local|test))` +
+        HOST_END,
+      'i'
+    )
+  },
+  {
+    // A string that is an IP; a version such as 4.21.0.1 inside text is not:
+    rule: 'ip',
+    pattern: new RegExp(
+      HOST_STRING + String.raw`(?:\d{1,3}\.){3}\d{1,3}` + HOST_END
+    )
+  },
+  {
+    rule: 'port',
+    pattern:
+      /\bport\s*[:=]\s*\d{2,5}\b|\b(?:localhost|[\w-]+(?:\.[\w-]+)+):\d{2,5}\b|['"`][a-z][\w.-]*:\d{2,5}(?=['"`/])/i
+  },
+  {
+    rule: 'device-id',
+    pattern:
+      /\b(?:[0-9A-F]{8}-[0-9A-F]{16}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}|[0-9a-f]{40}|(?=[0-9A-Z]*\d)(?=[0-9A-Z]*[A-Z])[0-9A-Z]{10,16})\b/
+  },
+  { rule: 'home-path', pattern: /(?:\/Users\/|\/home\/|['"`]~\/)/ }
+]
+
+/** Rules a selector's own value is exempt from: visible text or an element id is neither a host nor a device. */
+const SELECTOR_EXEMPT = ['hostname', 'ip', 'device-id']
+const SELECTOR_VALUE =
+  /(?:\b|['"`])(?:text|textContains|textRegex|id)['"`]?\s*:\s*['"`]?$/
+/** Calls whose `text` or `link` goes to the app, not to a selector. */
+const NOT_SELECTOR_CALLS = new Set(['inputText', 'openLink'])
+
+/** The name of the call whose unclosed `(` is nearest before `index`, if any. */
+function enclosingCall(text: string, index: number): string | undefined {
+  let depth = 0
+  for (let i = index - 1; i >= 0; i--) {
+    const char = text[i]
+    if (char === ')') depth++
+    else if (char === '(') {
+      if (depth === 0) return /([\w$]+)\s*$/.exec(text.slice(0, i))?.[1]
+      depth--
+    }
+  }
+  return undefined
+}
+
+/** Whether a match at `index` is a selector's own text or id, as typed text and links are not. */
+function isSelectorValue(text: string, index: number): boolean {
+  const before = text.slice(Math.max(0, index - 40), index)
+  if (!SELECTOR_VALUE.test(before)) return false
+  const call = enclosingCall(text, index)
+  return call == null || !NOT_SELECTOR_CALLS.has(call)
+}
+
+/** Checks one file's text against every rule, across line breaks, reporting each match's line. */
+export function lintText(file: string, text: string): LintViolation[] {
+  const out: LintViolation[] = []
+  for (const { rule, pattern } of RULES) {
+    const global = new RegExp(
+      pattern.source,
+      pattern.flags.replace('g', '') + 'g'
+    )
+    for (const match of text.matchAll(global)) {
+      if (
+        SELECTOR_EXEMPT.includes(rule) &&
+        isSelectorValue(text, match.index ?? 0)
+      )
+        continue
+      const line = text.slice(0, match.index).split('\n').length
+      out.push({ file, line, rule, text: match[0] })
+    }
+  }
+  return out.sort((a, b) => a.line - b.line)
+}
+
+/** The bracket that closes each opening one. */
+const CLOSING: Record<string, string> = { '(': ')', '{': '}', '[': ']' }
+
+/** The text between an opening bracket at `start` and its match, or undefined. */
+function balanced(text: string, start: number): string | undefined {
+  const open = text[start]
+  const close = CLOSING[open]
+  let depth = 0
+  for (let i = start; i < text.length; ++i) {
+    if (text[i] === open) ++depth
+    else if (text[i] === close && --depth === 0) return text.slice(start, i + 1)
+  }
+}
+
+/** A checkpoint call in a test file: its id, its line and its argument text. */
+export interface CheckpointCall {
+  id: string
+  line: number
+  args: string
+}
+
+/** Every `checkpoint('<id>', …)` call in a file's text. */
+export function checkpointCalls(text: string): CheckpointCall[] {
+  const out: CheckpointCall[] = []
+  for (const match of text.matchAll(
+    /\bcheckpoint\s*(\()\s*(['"`])([\w-]+)\2/g
+  )) {
+    const open = (match.index ?? 0) + match[0].indexOf('(')
+    out.push({
+      id: match[3],
+      line: text.slice(0, match.index).split('\n').length,
+      args: balanced(text, open) ?? text.slice(open)
+    })
+  }
+  return out
+}
+
+/** The options a checkpoint states that could never be judged. */
+export function lintCheckpoints(file: string, text: string): LintViolation[] {
+  const out: LintViolation[] = []
+  for (const call of checkpointCalls(text)) {
+    const at = (rule: string, detail: string): void => {
+      out.push({ file, line: call.line, rule, text: `${call.id}: ${detail}` })
+    }
+    if (
+      /\bcompare\s*:\s*['"`]ai['"`]/.test(call.args) &&
+      !/\bprompt\s*:/.test(call.args)
+    ) {
+      at('ai-without-prompt', "compare: 'ai' needs a prompt")
+    }
+    const expectList = /\bexpect\s*:\s*\[/.exec(call.args)
+    if (expectList != null) {
+      const list =
+        balanced(call.args, expectList.index + expectList[0].length - 1) ?? ''
+      if (/\boptional\s*:\s*true\b/.test(list)) {
+        at(
+          'optional-expect',
+          'an expect entry is optional, so it can never fail'
+        )
+      }
+    }
+    const golden = /\bgolden\s*:\s*\{/.exec(call.args)
+    if (golden == null) continue
+    const body = balanced(call.args, golden.index + golden[0].length - 1) ?? ''
+    const max = /\bmaxDifferingPercent\s*:\s*([\d.]+)/.exec(body)
+    if (max == null) continue
+    const value = Number(max[1])
+    if (value > MAX_DIFFERING_PERCENT_LIMIT) {
+      at(
+        'golden-tolerance',
+        `maxDifferingPercent ${value} is above ${MAX_DIFFERING_PERCENT_LIMIT}`
+      )
+    } else if (
+      value > DEFAULT_MAX_DIFFERING_PERCENT &&
+      !/\breason\s*:/.test(body)
+    ) {
+      at('golden-tolerance', `maxDifferingPercent ${value} needs a reason`)
+    }
+  }
+  return out
+}
+
+/**
+ * Lints every `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts` and `.cts`
+ * file under `e2e/tests` and `e2e/rigs` of an `e2e` directory.
+ */
+export function lintTree(e2eDir: string): LintViolation[] {
+  const files = ['tests', 'rigs'].flatMap(sub =>
+    walkFiles(join(e2eDir, sub), name =>
+      /\.(?:tsx?|jsx?|mjs|cjs|mts|cts)$/.test(name)
+    )
+  )
+  return files.flatMap(path => {
+    const file = relative(e2eDir, path)
+    const text = readFileSync(path, 'utf8')
+    return [...lintText(file, text), ...lintCheckpoints(file, text)]
+  })
+}
+
+/**
+ * Every golden pin names a golden checkpoint of a loaded spec: a key that
+ * parses (its OS major given, its OS the one its class runs), its scenario,
+ * a device class one of its surfaces runs, and a checkpoint call with that id
+ * and a golden in the spec's file.
+ */
+export function lintGoldens(
+  e2eDir: string,
+  specs: Array<{ file: string; spec: EdgeE2eSpec }>
+): LintViolation[] {
+  if (!existsSync(join(e2eDir, 'goldens.json'))) return []
+  let directory: string
+  try {
+    directory = readGoldenSuite(e2eDir).directory
+  } catch (error: unknown) {
+    return [
+      {
+        file: 'goldens.json',
+        line: 1,
+        rule: 'goldens-json',
+        text: String(error)
+      }
+    ]
+  }
+  const out: LintViolation[] = []
+  for (const key of listPinKeys(e2eDir, directory)) {
+    const file = goldenPinPath(directory, key)
+    const parts = parseGoldenKey(key)
+    const found = specs.find(({ spec }) => spec.id === parts?.specId)
+    const classes = Object.values(found?.spec.surfaces ?? {}).flatMap(
+      needs => needs?.devices.map(role => role.needs.class) ?? []
+    )
+    const call =
+      found == null
+        ? undefined
+        : checkpointCalls(readFileSync(found.file, 'utf8')).find(
+            c => c.id === parts?.checkpoint && /\bgolden\s*:/.test(c.args)
+          )
+    if (
+      parts == null ||
+      found?.spec.scenarios[parts.scenario] == null ||
+      !classes.includes(parts.deviceClass) ||
+      call == null
+    ) {
+      out.push({
+        file,
+        line: 1,
+        rule: 'orphan-golden',
+        text: `${key} names no golden checkpoint`
+      })
+    }
+  }
+  return out
+}
