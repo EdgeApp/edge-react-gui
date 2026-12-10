@@ -8,6 +8,7 @@ import {
   type FakeServerConfig,
   flushMicrotasks,
   makeDeferredStackDisklet,
+  P07_ALL_SERVERS,
   P07_SERVERS,
   setFakeServerConfig
 } from '../../util/fake/fakeE2eStack'
@@ -87,13 +88,13 @@ describe('loadE2eStack', () => {
     expect(e2eStack.e2eStackName()).toBe('p07')
   })
 
-  it('builds every host under edgetest.co, with wss for change', async () => {
+  it('builds all seven hosts under edgetest.co, with wss for change', async () => {
     const { e2eStack } = freshModules(await makeDisklet('{"name":"p07"}'), {
       ENABLE_E2E_STACKS: true
     })
     await e2eStack.loadE2eStack()
     expect(e2eStack.E2E_STACK_DOMAIN).toBe('edgetest.co')
-    expect(e2eStack.e2eStackServers()).toEqual(P07_SERVERS)
+    expect(e2eStack.e2eStackServers()).toEqual(P07_ALL_SERVERS)
   })
 
   it('reads nothing and gives no servers without the flag', async () => {
@@ -441,5 +442,69 @@ describe('the keys cache', () => {
   it("drops a stack's cache with the flag but no stack", async () => {
     const on = await launchWithCache(undefined, { ...keys, stack: 'p07' })
     expect(on.settings.getKeysCache()).toBe(undefined)
+  })
+})
+
+describe('stackOr', () => {
+  const fallback = ['https://fallback.example.test']
+
+  it('gives the stack’s host for rates, push and referral', async () => {
+    const { e2eStack } = freshModules(await makeDisklet('{"name":"p07"}'), {
+      ENABLE_E2E_STACKS: true
+    })
+    expect(await e2eStack.stackOr('rates', fallback)).toEqual([
+      'https://rates.p07.edgetest.co'
+    ])
+    expect(await e2eStack.stackOr('push', fallback)).toEqual([
+      'https://push.p07.edgetest.co'
+    ])
+    expect(await e2eStack.stackOr('referral', fallback)).toEqual([
+      'https://referral.p07.edgetest.co'
+    ])
+  })
+
+  it('gives the fallback without a saved stack', async () => {
+    const { e2eStack } = freshModules(await makeDisklet(), {
+      ENABLE_E2E_STACKS: true
+    })
+    expect(await e2eStack.stackOr('rates', fallback)).toBe(fallback)
+    expect(await e2eStack.stackOr('push', fallback)).toBe(fallback)
+    expect(await e2eStack.stackOr('referral', fallback)).toBe(fallback)
+  })
+
+  it('gives the fallback without the flag, even with a saved stack', async () => {
+    const { e2eStack } = freshModules(await makeDisklet('{"name":"p07"}'))
+    expect(await e2eStack.stackOr('rates', fallback)).toBe(fallback)
+  })
+})
+
+describe('stackSwapInit', () => {
+  const lists = {
+    infoServers: ['https://info.p07.edgetest.co'],
+    ratesServers: ['https://rates.p07.edgetest.co'],
+    ratesServersV3: ['https://rates.p07.edgetest.co']
+  }
+
+  it('gives an enabled plugin the stack’s info and rates lists', async () => {
+    const { e2eStack } = freshModules(await makeDisklet('{"name":"p07"}'), {
+      ENABLE_E2E_STACKS: true
+    })
+    await e2eStack.loadE2eStack()
+    expect(e2eStack.stackSwapInit(true)).toEqual(lists)
+    expect(e2eStack.stackSwapInit({ apiKey: 'k', infoServers: ['x'] })).toEqual(
+      { apiKey: 'k', ...lists }
+    )
+    expect(e2eStack.stackSwapInit(false)).toBe(false)
+  })
+
+  it('returns the init unchanged without a stack', async () => {
+    const { e2eStack } = freshModules(await makeDisklet(), {
+      ENABLE_E2E_STACKS: true
+    })
+    await e2eStack.loadE2eStack()
+    const init = { apiKey: 'k' }
+    expect(e2eStack.stackSwapInit(init)).toBe(init)
+    expect(e2eStack.stackSwapInit(true)).toBe(true)
+    expect(e2eStack.stackSwapInit(false)).toBe(false)
   })
 })

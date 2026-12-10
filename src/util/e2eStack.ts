@@ -1,6 +1,6 @@
 import { asJSON, asObject } from 'cleaners'
 import { type Disklet, makeReactNativeDisklet } from 'disklet'
-import type { EdgeContextOptions } from 'edge-core-js'
+import type { EdgeContextOptions, JsonObject } from 'edge-core-js'
 import { sprintf } from 'sprintf-js'
 
 import { CONFIG } from '../config'
@@ -15,10 +15,11 @@ import {
 /**
  * End-to-end test stacks. A build with `ENABLE_E2E_STACKS` (only the
  * Masonfile's e2e variant) accepts `edge://e2e/stack?name=p07`, which saves
- * the stack's name in the app's documents. From the next launch, the app's
- * own info requests and edge-core-js's login, info, sync and change servers
- * go to that stack's hosts under `E2E_STACK_DOMAIN`, ahead of every other
- * server setting.
+ * the stack's name in the app's documents. From the next launch, the app
+ * talks only to that stack's seven servers under `E2E_STACK_DOMAIN`, ahead of
+ * every other server setting: edge-core-js's login, info, sync and change
+ * servers; the app's own info, rates, push and referral requests; and the
+ * info and rates servers the swap plugins are handed.
  *
  * The file is read once, before the keys warm-up and the core context, and
  * cached, so the running app keeps the servers it started with until it is
@@ -33,7 +34,13 @@ export interface E2eStackServers {
   infoServer: string
   syncServer: string
   changeServer: string
+  ratesServer: string
+  pushServer: string
+  referralServer: string
 }
+
+/** The stack services the app's own requests can be sent to. */
+export type E2eStackService = 'rates' | 'push' | 'referral'
 
 /** The server options `buildContextOptions` hands edge-core-js. */
 export type CoreServers = Pick<
@@ -159,7 +166,10 @@ function stackServers(name: string): E2eStackServers {
     loginServer: `https://${host('login')}`,
     infoServer: `https://${host('info')}`,
     syncServer: `https://${host('sync')}`,
-    changeServer: `wss://${host('change')}`
+    changeServer: `wss://${host('change')}`,
+    ratesServer: `https://${host('rates')}`,
+    pushServer: `https://${host('push')}`,
+    referralServer: `https://${host('referral')}`
   }
 }
 
@@ -172,7 +182,9 @@ export function chooseCoreServers(): CoreServers {
   const name = e2eStackName()
   if (name != null) {
     console.log(`Using test stack ${name}`)
-    return stackServers(name)
+    const { loginServer, infoServer, syncServer, changeServer } =
+      stackServers(name)
+    return { loginServer, infoServer, syncServer, changeServer }
   }
 
   const out: CoreServers = {}
@@ -208,6 +220,47 @@ export async function infoServerList(): Promise<string[]> {
   }
   if (shouldUseTestServers()) return [INFO_TEST_SERVER]
   return ['https://info1.edge.app', 'https://info2.edge.app']
+}
+
+/**
+ * The servers one of the app's own requests goes to, once the saved stack is
+ * known: the stack's host alone, or `fallback` without a stack or the flag.
+ */
+export async function stackOr(
+  service: E2eStackService,
+  fallback: string[]
+): Promise<string[]> {
+  await loadE2eStack()
+  const stack = e2eStackServers()
+  if (stack == null) return fallback
+  switch (service) {
+    case 'rates':
+      return [stack.ratesServer]
+    case 'push':
+      return [stack.pushServer]
+    case 'referral':
+      return [stack.referralServer]
+  }
+}
+
+/**
+ * A swap plugin's init, given the stack's info and rates servers when a stack
+ * is saved, so edge-exchange-plugins asks the stack and never production.
+ * A disabled plugin (`false`) stays disabled, and without a stack the init
+ * is returned unchanged. Reads the cached stack, so it needs
+ * `loadE2eStack()` first, as the keys warm-up does before plugins are built.
+ */
+export function stackSwapInit(
+  init: boolean | JsonObject
+): boolean | JsonObject {
+  const stack = e2eStackServers()
+  if (stack == null || init === false) return init
+  return {
+    ...(init === true ? {} : init),
+    infoServers: [stack.infoServer],
+    ratesServers: [stack.ratesServer],
+    ratesServersV3: [stack.ratesServer]
+  }
 }
 
 /** The Help footer's stack line, or null without a stack. */

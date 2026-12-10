@@ -1,9 +1,14 @@
 import { readFileSync } from 'node:fs'
 
 import type { CouchDoc } from '../stack/couch'
+import type { FixedRates } from '../stack/fixedRates'
 import type { WorldFiles } from '../stack/world'
 
+export type { FixedRates } from '../stack/fixedRates'
+
 export type StackService = 'login' | 'sync' | 'info' | 'control'
+/** Hosts a stack from before the rates, push and referral servers lacks. */
+export type NewerStackService = 'rates' | 'push' | 'referral'
 
 /**
  * A running stack, as the runner hands it over. `world build|verify --stack`
@@ -11,7 +16,8 @@ export type StackService = 'login' | 'sync' | 'info' | 'control'
  */
 export interface StackHandle {
   name: string
-  hosts: Record<StackService, string>
+  hosts: Record<StackService, string> &
+    Partial<Record<NewerStackService, string>>
   control: { url: string; token: string }
   commits: Record<string, string>
 }
@@ -54,6 +60,17 @@ export interface ControlClient {
   deleteApiKey: (apiKey: string) => Promise<void>
   /** From a byte offset, or `'end'` for only the current end offset. */
   serverLog: (unit: string, since?: number | 'end') => Promise<ServerLogPage>
+  /**
+   * Sets the stack's fixed rates and waits for the rates server to restart;
+   * `null` puts the stack's own back.
+   */
+  setFixedRates: (fixedRates: FixedRates | null) => Promise<void>
+  /** Sends a push to a login (base64) through the stack's push server. */
+  notifyPush: (push: {
+    loginId: string
+    title: string
+    body: string
+  }) => Promise<{ status: number }>
 }
 
 function asRecord(raw: unknown, what: string): Record<string, unknown> {
@@ -79,6 +96,14 @@ function asUrl(raw: unknown, what: string): string {
   return text
 }
 
+function optionalHost(
+  hosts: Record<string, unknown>,
+  service: NewerStackService
+): Partial<Record<NewerStackService, string>> {
+  const raw = hosts[service]
+  return raw == null ? {} : { [service]: asUrl(raw, `stack.hosts.${service}`) }
+}
+
 export function asStackHandle(raw: unknown): StackHandle {
   const outer = asRecord(raw, 'stack handle')
   const stack = asRecord(outer.stack ?? outer, 'stack handle')
@@ -90,7 +115,10 @@ export function asStackHandle(raw: unknown): StackHandle {
       login: asUrl(hosts.login, 'stack.hosts.login'),
       sync: asUrl(hosts.sync, 'stack.hosts.sync'),
       info: asUrl(hosts.info, 'stack.hosts.info'),
-      control: asUrl(hosts.control, 'stack.hosts.control')
+      control: asUrl(hosts.control, 'stack.hosts.control'),
+      ...optionalHost(hosts, 'rates'),
+      ...optionalHost(hosts, 'push'),
+      ...optionalHost(hosts, 'referral')
     },
     control: {
       url: asText(control.url, 'stack.control.url'),
@@ -173,6 +201,11 @@ export function makeControlClient(
       await call<ServerLogPage>(
         'GET',
         `/server-log?unit=${encodeURIComponent(unit)}&since=${since}`
-      )
+      ),
+    setFixedRates: async fixedRates => {
+      await call<unknown>('POST', '/rates/fixed', { fixedRates })
+    },
+    notifyPush: async push =>
+      await call<{ status: number }>('POST', '/push/notify', push)
   }
 }

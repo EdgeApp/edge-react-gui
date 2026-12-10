@@ -106,6 +106,13 @@ describe('route', () => {
     expect(
       (await route(deps, 'GET', at('/server-log?unit=login'), noBody)).status
     ).toBe(200)
+    // This config has no rates or push server:
+    expect((await route(deps, 'POST', at('/rates/fixed'), noBody)).status).toBe(
+      404
+    )
+    expect((await route(deps, 'POST', at('/push/notify'), noBody)).status).toBe(
+      404
+    )
     expect(
       await route(deps, 'DELETE', at('/login/api-keys/%E0%A4%A'), noBody)
     ).toEqual({ status: 400, body: { error: 'bad apiKey escape' } })
@@ -228,6 +235,37 @@ describe('config and main', () => {
         accessLog: 5
       })
     ).toThrow('accessLog')
+    const base = {
+      port: 1,
+      token: 't',
+      couchUrl: 'c',
+      worldsDir: 'w',
+      units: []
+    }
+    const rates = {
+      configFile: '/r.json',
+      unit: 'edge-e2e-rates',
+      port: 8050,
+      defaultFixedRates: { default: 10000, overrides: [] }
+    }
+    expect(asStackConfig({ ...base, rates }).rates).toEqual(rates)
+    expect(() =>
+      asStackConfig({ ...base, rates: { ...rates, port: 0 } })
+    ).toThrow('rates.port')
+    expect(() =>
+      asStackConfig({
+        ...base,
+        rates: { ...rates, defaultFixedRates: { default: 0 } }
+      })
+    ).toThrow('config: rates.defaultFixedRates.default')
+    expect(() =>
+      asStackConfig({ ...base, rates: { ...rates, unit: '' } })
+    ).toThrow('rates.unit')
+    const push = { url: 'http://127.0.0.1:8060', adminKey: 'k' }
+    expect(asStackConfig({ ...base, push }).push).toEqual(push)
+    expect(() => asStackConfig({ ...base, push: { url: 'u' } })).toThrow(
+      'push.adminKey'
+    )
   })
 
   it('starts from a config file, and asks for one', async () => {

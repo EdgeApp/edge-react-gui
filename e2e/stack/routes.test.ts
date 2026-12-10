@@ -1,7 +1,13 @@
 /**
  * @jest-environment node
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -23,8 +29,10 @@ import {
   createApiKey,
   deleteApiKey,
   health,
+  notifyPush,
   restoreWorld,
   serverLog,
+  setFixedRates,
   UnitsNotReady
 } from './routes'
 import { stringifyJsonl, type WorldAccounts } from './world'
@@ -580,6 +588,213 @@ describe('API keys', () => {
     expect((await deleteApiKey(deps, 'nobody')).status).toBe(404)
     expect((await deleteApiKey(deps, 'two words')).status).toBe(400)
     expect(restarted).toEqual([])
+  })
+})
+
+describe('API keys on a stack with a push server', () => {
+  const pair = { apiKey: 'e2eKeyOne', apiSecret: '00ff10' }
+
+  beforeEach(() => {
+    deps.config.push = { url: 'http://127.0.0.1:8060', adminKey: 'admin-key' }
+  })
+
+  it('writes the push server’s key row, and removes it', async () => {
+    await createApiKey(deps, { ...pair, appId: 'edge' })
+    expect(couch.winner('db_api_keys', 'e2eKeyOne')).toMatchObject({
+      appId: 'edge',
+      admin: false
+    })
+    // Again replaces it:
+    await createApiKey(deps, pair)
+    expect(couch.winner('db_api_keys', 'e2eKeyOne')?.admin).toBe(false)
+    expect((await deleteApiKey(deps, 'e2eKeyOne')).status).toBe(200)
+    expect(couch.winner('db_api_keys', 'e2eKeyOne')).toBeUndefined()
+  })
+
+  it('finds a key that only the push server holds', async () => {
+    couch.seed('db_api_keys', {
+      _id: 'lonely',
+      _rev: '1-a',
+      appId: 'edge',
+      admin: false
+    })
+    expect((await deleteApiKey(deps, 'lonely')).status).toBe(200)
+  })
+
+  it('writes no push row without a push server', async () => {
+    deps.config.push = undefined
+    await createApiKey(deps, pair)
+    expect(couch.winner('db_api_keys', 'e2eKeyOne')).toBeUndefined()
+  })
+})
+
+describe('setFixedRates', () => {
+  const stackOwn = { default: 10000, overrides: [] }
+  let configFile: string
+
+  beforeEach(() => {
+    configFile = join(dir, 'serverConfig.json')
+    writeFileSync(
+      configFile,
+      JSON.stringify({ httpPort: 8050, couchUri: 'x', fixedRates: stackOwn })
+    )
+    deps.config.rates = {
+      configFile,
+      unit: 'edge-e2e-rates',
+      port: 8050,
+      defaultFixedRates: stackOwn
+    }
+  })
+
+  const written = (): Record<string, unknown> =>
+    JSON.parse(readFileSync(configFile, 'utf8'))
+
+  it('writes the rates, keeps every other key, and restarts the server', async () => {
+    const fixedRates = {
+      default: 10000,
+      overrides: [
+        { rate: 2500, pluginId: 'ethereum', tokenId: null },
+        { rate: 0.9, fiatCurrency: 'iso:EUR' }
+      ]
+    }
+    const probed: number[] = []
+    deps.probe = async port => {
+      probed.push(port)
+      return true
+    }
+    const reply = await setFixedRates(deps, { fixedRates })
+    expect(reply).toEqual({
+      status: 200,
+      body: { fixedRates, restarted: ['rates'] }
+    })
+    expect(written()).toEqual({ httpPort: 8050, couchUri: 'x', fixedRates })
+    expect(restarted).toEqual(['edge-e2e-rates'])
+    expect(probed).toEqual([8050])
+  })
+
+  it('fills in a missing tokenId as null', async () => {
+    await setFixedRates(deps, {
+      fixedRates: { default: 5, overrides: [{ rate: 1, pluginId: 'bitcoin' }] }
+    })
+    expect(written().fixedRates).toEqual({
+      default: 5,
+      overrides: [{ rate: 1, pluginId: 'bitcoin', tokenId: null }]
+    })
+  })
+
+  it('puts the stack’s own back for null', async () => {
+    await setFixedRates(deps, { fixedRates: { default: 1, overrides: [] } })
+    const reply = await setFixedRates(deps, { fixedRates: null })
+    expect(reply.status).toBe(200)
+    expect(written().fixedRates).toEqual(stackOwn)
+  })
+
+  it('refuses a bad body, naming the field, and writes nothing', async () => {
+    const bad = async (fixedRates: unknown): Promise<string> => {
+      const reply = await setFixedRates(deps, { fixedRates })
+      expect(reply.status).toBe(400)
+      return (reply.body as { error: string }).error
+    }
+    expect(await bad({ default: 0 })).toMatch('fixedRates.default')
+    expect(await bad({ default: 'x' })).toMatch('fixedRates.default')
+    expect(
+      await bad({
+        default: 1,
+        overrides: [{ rate: 1, pluginId: 'bitcoin', fiatCurrency: 'iso:EUR' }]
+      })
+    ).toMatch('fixedRates.overrides[0]')
+    expect(
+      await bad({
+        default: 1,
+        overrides: [{ rate: 1, fiatCurrency: 'iso:USD' }]
+      })
+    ).toMatch('fixedRates.overrides[0].fiatCurrency')
+    expect(
+      await bad({ default: 1, overrides: [{ rate: 0, pluginId: 'bitcoin' }] })
+    ).toMatch('fixedRates.overrides[0].rate')
+    expect((await setFixedRates(deps, {})).body).toEqual({
+      error: 'fixedRates is required'
+    })
+    expect(written().fixedRates).toEqual(stackOwn)
+    expect(restarted).toEqual([])
+  })
+
+  it('answers 404 on a stack without a rates server', async () => {
+    deps.config.rates = undefined
+    expect((await setFixedRates(deps, { fixedRates: null })).status).toBe(404)
+  })
+})
+
+describe('notifyPush', () => {
+  let calls: Array<{ url: string; init: RequestInit }>
+  let status: number
+
+  beforeEach(() => {
+    calls = []
+    status = 200
+    deps.config.push = { url: 'http://127.0.0.1:8060/', adminKey: 'admin-key' }
+    deps.fetch = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init })
+      return new Response(status === 200 ? '{"sent":1}' : 'Not an admin', {
+        status
+      })
+    }) as unknown as typeof fetch
+  })
+
+  it('sends to the login, its id in base58, with the admin key', async () => {
+    // Base64 of bytes 0, 0, 1, which is base58 `11` then `2`:
+    const reply = await notifyPush(deps, {
+      loginId: 'AAAB',
+      title: 'E2E push',
+      body: 'Captured, not delivered'
+    })
+    expect(reply).toEqual({
+      status: 200,
+      body: { status: 200, reply: { sent: 1 } }
+    })
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toBe('http://127.0.0.1:8060/v1/notification/send')
+    expect(calls[0].init.headers).toMatchObject({ 'x-api-key': 'admin-key' })
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({
+      userId: '112',
+      title: 'E2E push',
+      body: 'Captured, not delivered',
+      data: {}
+    })
+  })
+
+  it('passes the push server’s status through', async () => {
+    status = 401
+    const reply = await notifyPush(deps, {
+      loginId: 'AAAB',
+      title: 't',
+      body: 'b'
+    })
+    expect(reply).toEqual({
+      status: 401,
+      body: { status: 401, reply: 'Not an admin' }
+    })
+  })
+
+  it('checks the body', async () => {
+    for (const body of [
+      { loginId: 'not base64!', title: 't', body: 'b' },
+      { loginId: 'AAA', title: 't', body: 'b' },
+      { loginId: 7, title: 't', body: 'b' },
+      { loginId: 'AAAB', title: '', body: 'b' },
+      { loginId: 'AAAB', title: 't' }
+    ]) {
+      expect((await notifyPush(deps, body)).status).toBe(400)
+    }
+    expect(calls).toEqual([])
+  })
+
+  it('answers 404 on a stack without a push server', async () => {
+    deps.config.push = undefined
+    expect(
+      (await notifyPush(deps, { loginId: 'AAAB', title: 't', body: 'b' }))
+        .status
+    ).toBe(404)
   })
 })
 

@@ -4,11 +4,14 @@ import {
   openSync,
   readFileSync,
   readSync,
-  statSync
+  statSync,
+  writeFileSync
 } from 'node:fs'
 
+import { base58Encode } from './base58.ts'
 import type { StackConfig, StackUnit } from './config.ts'
 import { type CouchClient, type CouchDoc, purgeBatches } from './couch.ts'
+import { asFixedRates, type FixedRates } from './fixedRates.ts'
 import {
   asWorldFiles,
   findOwnedDocs,
@@ -28,6 +31,8 @@ export interface ControlDeps {
   /** How long a restarted unit may take to answer, and the wait between tries. */
   readyTimeoutMs?: number
   sleep?: (ms: number) => Promise<void>
+  /** Reaches the stack's own servers; the global fetch by default. */
+  fetch?: typeof fetch
 }
 
 export interface Reply {
@@ -38,6 +43,7 @@ export interface Reply {
 const LOGIN_API_KEYS = 'login-api-keys'
 const LOGIN_SETTINGS = 'login-settings'
 const INFO_KEYS = 'info_keys'
+const PUSH_API_KEYS = 'db_api_keys'
 const DEFAULT_APP_ID = 'edge'
 /** The most of a log one call returns, from its end. */
 const MAX_LOG_BYTES = 4 * 1024 * 1024
@@ -46,6 +52,7 @@ const PARALLEL_READS = 16
 
 const ok = (body: unknown): Reply => ({ status: 200, body })
 const badRequest = (error: string): Reply => ({ status: 400, body: { error } })
+const notFound = (error: string): Reply => ({ status: 404, body: { error } })
 
 function asObject(raw: unknown): Record<string, unknown> {
   return raw != null && typeof raw === 'object' && !Array.isArray(raw)
@@ -243,7 +250,17 @@ async function restartUnits(
   deps: ControlDeps,
   names: string[]
 ): Promise<string[]> {
-  const rows = deps.config.units.filter(row => names.includes(row.name))
+  return await restartRows(
+    deps,
+    deps.config.units.filter(row => names.includes(row.name))
+  )
+}
+
+/** Restarts these units, and answers once every one answers again. */
+async function restartRows(
+  deps: ControlDeps,
+  rows: StackUnit[]
+): Promise<string[]> {
   for (const row of rows) await deps.restartUnit(row.unit)
 
   // Answer only once every restarted server answers again:
@@ -359,6 +376,17 @@ export async function createApiKey(
   layers.push({ comment: name, apiKeys: [name], keys: {} })
   await couch.put(INFO_KEYS, { ...partner, apiKeys, layers })
 
+  // The push server reads its keys live, so its row needs no restart:
+  if (deps.config.push != null) {
+    const row = await couch.get(PUSH_API_KEYS, apiKey)
+    await couch.put(PUSH_API_KEYS, {
+      _id: apiKey,
+      _rev: row?._rev,
+      appId,
+      admin: false
+    })
+  }
+
   // The info server caches the app document, and the login server a key it
   // has seen: replacing an existing key needs both restarted.
   const restarted = await restartUnits(
@@ -410,12 +438,119 @@ export async function deleteApiKey(
     found = true
   }
 
+  if (deps.config.push != null) {
+    const row = await couch.get(PUSH_API_KEYS, apiKey)
+    if (row?._rev != null) {
+      await couch.remove(PUSH_API_KEYS, row._id, row._rev)
+      found = true
+    }
+  }
+
   if (!found) return { status: 404, body: { error: `No key ${apiKey}` } }
 
   // Both servers cache keys for five minutes, so only a restart
   // makes them refuse a deleted key at once:
   const restarted = await restartUnits(deps, ['login', 'info'])
   return ok({ apiKey, deleted: true, restarted })
+}
+
+// ---------------------------------------------------------------------
+// POST /rates/fixed
+// ---------------------------------------------------------------------
+
+/**
+ * Sets the rates server's fixed rates, `{ fixedRates: { default, overrides } }`,
+ * or puts the stack's own back with `{ fixedRates: null }`. The rates server
+ * reads its config only as it starts, so it is restarted, and the route
+ * answers once it answers again.
+ */
+export async function setFixedRates(
+  deps: ControlDeps,
+  body: unknown
+): Promise<Reply> {
+  const { rates } = deps.config
+  if (rates == null) return notFound('this stack has no rates server')
+  const raw = asObject(body)
+  if (!('fixedRates' in raw)) return badRequest('fixedRates is required')
+  let fixedRates: FixedRates
+  try {
+    fixedRates =
+      raw.fixedRates === null
+        ? rates.defaultFixedRates
+        : asFixedRates(raw.fixedRates)
+  } catch (error: unknown) {
+    return badRequest((error as Error).message)
+  }
+
+  const file = JSON.parse(readFileSync(rates.configFile, 'utf8'))
+  writeFileSync(
+    rates.configFile,
+    JSON.stringify({ ...file, fixedRates }, null, 2) + '\n'
+  )
+  const restarted = await restartRows(deps, [
+    { name: 'rates', unit: rates.unit, logFile: '', port: rates.port }
+  ])
+  return ok({ fixedRates, restarted })
+}
+
+// ---------------------------------------------------------------------
+// POST /push/notify
+// ---------------------------------------------------------------------
+
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
+
+/**
+ * Sends a push to a login through the stack's push server, as the login
+ * server does: `loginId` is base64, as worlds store it. On a capture-only
+ * stack the push lands in `push-captures`, never on a phone.
+ */
+export async function notifyPush(
+  deps: ControlDeps,
+  body: unknown
+): Promise<Reply> {
+  const { push } = deps.config
+  if (push == null) return notFound('this stack has no push server')
+  const { loginId, title, body: text } = asObject(body)
+  if (
+    typeof loginId !== 'string' ||
+    loginId.length % 4 !== 0 ||
+    !BASE64.test(loginId)
+  ) {
+    return badRequest('loginId must be base64')
+  }
+  if (typeof title !== 'string' || title === '') {
+    return badRequest('title must be a non-empty string')
+  }
+  if (typeof text !== 'string' || text === '') {
+    return badRequest('body must be a non-empty string')
+  }
+
+  const doFetch = deps.fetch ?? fetch
+  const response = await doFetch(
+    `${push.url.replace(/\/$/, '')}/v1/notification/send`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': push.adminKey
+      },
+      body: JSON.stringify({
+        userId: base58Encode(Buffer.from(loginId, 'base64')),
+        title,
+        body: text,
+        data: {}
+      })
+    }
+  )
+  const reply = await response.text()
+  let parsed: unknown = reply
+  try {
+    parsed = JSON.parse(reply)
+  } catch {}
+  return {
+    status: response.status,
+    body: { status: response.status, reply: parsed }
+  }
 }
 
 // ---------------------------------------------------------------------

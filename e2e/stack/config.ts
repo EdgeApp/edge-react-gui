@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs'
 
+import { asFixedRates, type FixedRates } from './fixedRates.ts'
+
 /**
  * One server the stack runs as a systemd unit.
  * `commitFile` holds the commit the unit was built from, rewritten by
@@ -29,6 +31,28 @@ export interface StackConfig {
   units: StackUnit[]
   /** Caddy's access log, readable as the `caddy` unit's log. */
   accessLog?: string
+  /** The rates server, whose fixed rates `POST /rates/fixed` sets. */
+  rates?: StackRates
+  /** The push server, which `POST /push/notify` sends through. */
+  push?: StackPush
+}
+
+export interface StackRates {
+  /** The rates server's `serverConfig.json`. */
+  configFile: string
+  /** Its systemd unit, restarted to read a new config. */
+  unit: string
+  /** The local port it answers on once restarted. */
+  port: number
+  /** The stack's own fixed rates, which `{ fixedRates: null }` puts back. */
+  defaultFixedRates: FixedRates
+}
+
+export interface StackPush {
+  /** The push server's loopback URL. */
+  url: string
+  /** The stack's admin key on it. Held only here, never in a handle or log. */
+  adminKey: string
 }
 
 function asString(raw: unknown, name: string): string {
@@ -40,6 +64,42 @@ function asString(raw: unknown, name: string): string {
 
 function asOptionalString(raw: unknown, name: string): string | undefined {
   return raw == null ? undefined : asString(raw, name)
+}
+
+function asPort(raw: unknown, name: string): number {
+  const port = asOptionalPort(raw, name)
+  if (port == null)
+    throw new TypeError(`config: ${name} must be a positive integer`)
+  return port
+}
+
+function asOptionalRates(raw: unknown): StackRates | undefined {
+  if (raw == null) return
+  const obj = raw as Record<string, unknown>
+  let defaultFixedRates: FixedRates
+  try {
+    defaultFixedRates = asFixedRates(
+      obj.defaultFixedRates,
+      'rates.defaultFixedRates'
+    )
+  } catch (error: unknown) {
+    throw new TypeError(`config: ${(error as Error).message}`)
+  }
+  return {
+    configFile: asString(obj.configFile, 'rates.configFile'),
+    unit: asString(obj.unit, 'rates.unit'),
+    port: asPort(obj.port, 'rates.port'),
+    defaultFixedRates
+  }
+}
+
+function asOptionalPush(raw: unknown): StackPush | undefined {
+  if (raw == null) return
+  const obj = raw as Record<string, unknown>
+  return {
+    url: asString(obj.url, 'push.url'),
+    adminKey: asString(obj.adminKey, 'push.adminKey')
+  }
 }
 
 function asOptionalPort(raw: unknown, name: string): number | undefined {
@@ -69,6 +129,8 @@ export function asStackConfig(raw: unknown): StackConfig {
     couchUrl: asString(obj.couchUrl, 'couchUrl'),
     worldsDir: asString(obj.worldsDir, 'worldsDir'),
     accessLog: asOptionalString(obj.accessLog, 'accessLog'),
+    rates: asOptionalRates(obj.rates),
+    push: asOptionalPush(obj.push),
     units: units.map((unit: unknown, i): StackUnit => {
       const row = (unit ?? {}) as Record<string, unknown>
       return {

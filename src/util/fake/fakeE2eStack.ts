@@ -62,9 +62,18 @@ export async function flushMicrotasks(): Promise<void> {
 }
 
 /** The hosts stack p07 gives edge-core-js. */
+/** The core servers `chooseCoreServers()` gives for stack p07. */
 export const P07_SERVERS = {
   loginServer: 'https://login.p07.edgetest.co',
   infoServer: 'https://info.p07.edgetest.co',
   syncServer: 'https://sync.p07.edgetest.co',
   changeServer: 'wss://change.p07.edgetest.co'
+}
+
+/** Every host of stack p07, as `e2eStackServers()` gives them. */
+export const P07_ALL_SERVERS = {
+  ...P07_SERVERS,
+  ratesServer: 'https://rates.p07.edgetest.co',
+  pushServer: 'https://push.p07.edgetest.co',
+  referralServer: 'https://referral.p07.edgetest.co'
 }

@@ -195,6 +195,8 @@ function makeFakeControl(
     health: async () => ({ active: true, units: {} }),
     createApiKey: async () => {},
     deleteApiKey: async () => {},
+    setFixedRates: async () => {},
+    notifyPush: async () => ({ status: 200 }),
     serverLog: async unit => ({ unit, from: 0, to: 0, text: '' })
   }
 }

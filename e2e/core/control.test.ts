@@ -42,6 +42,21 @@ describe('stack handles', () => {
     expect(asStackHandle({ ...stack, commits: undefined }).commits).toEqual({})
   })
 
+  it('reads the rates, push and referral hosts when a stack has them', () => {
+    const hosts = {
+      ...stack.hosts,
+      rates: 'https://rates.p01.example.com',
+      push: 'https://push.p01.example.com',
+      referral: 'https://referral.p01.example.com'
+    }
+    expect(asStackHandle({ ...stack, hosts }).hosts).toEqual(hosts)
+    // An older stack's handle has none of them:
+    expect(asStackHandle(stack).hosts).toEqual(stack.hosts)
+    expect(() =>
+      asStackHandle({ ...stack, hosts: { ...hosts, push: 'push.p01' } })
+    ).toThrow('stack.hosts.push must be an https URL')
+  })
+
   it('names what is missing', () => {
     expect(() => asStackHandle(null)).toThrow('stack handle must be an object')
     expect(() =>
@@ -73,7 +88,10 @@ describe('makeControlClient', () => {
       { docs: [{ _id: 'a' }] },
       { apiKey: 'k' },
       { deleted: true },
-      { unit: 'caddy', from: 5, to: 9, text: 'line' }
+      { unit: 'caddy', from: 5, to: 9, text: 'line' },
+      { fixedRates: {}, restarted: ['rates'] },
+      { fixedRates: {}, restarted: ['rates'] },
+      { status: 200, reply: {} }
     ]
     const fakeFetch = (async (url: any, init: any) => {
       calls.push({
@@ -94,6 +112,11 @@ describe('makeControlClient', () => {
     await control.createApiKey({ apiKey: 'k', apiSecret: '00' })
     await control.deleteApiKey('k/1')
     expect(await control.serverLog('caddy', 5)).toMatchObject({ to: 9 })
+    await control.setFixedRates({ default: 5, overrides: [] })
+    await control.setFixedRates(null)
+    expect(
+      await control.notifyPush({ loginId: 'AAAB', title: 't', body: 'b' })
+    ).toMatchObject({ status: 200 })
 
     expect(calls.map(call => `${call.method} ${call.url}`)).toEqual([
       'GET https://control.p01.example.com/health',
@@ -101,8 +124,14 @@ describe('makeControlClient', () => {
       'POST https://control.p01.example.com/couch/find',
       'POST https://control.p01.example.com/login/api-keys',
       'DELETE https://control.p01.example.com/login/api-keys/k%2F1',
-      'GET https://control.p01.example.com/server-log?unit=caddy&since=5'
+      'GET https://control.p01.example.com/server-log?unit=caddy&since=5',
+      'POST https://control.p01.example.com/rates/fixed',
+      'POST https://control.p01.example.com/rates/fixed',
+      'POST https://control.p01.example.com/push/notify'
     ])
+    expect(calls[6].body).toBe('{"fixedRates":{"default":5,"overrides":[]}}')
+    expect(calls[7].body).toBe('{"fixedRates":null}')
+    expect(calls[8].body).toBe('{"loginId":"AAAB","title":"t","body":"b"}')
     expect(calls.every(call => call.auth === 'Bearer tok')).toBe(true)
     expect(calls[1].body).toBe('{"world":"hello"}')
   })

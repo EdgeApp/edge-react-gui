@@ -33,7 +33,7 @@ npm run -s e2e -- world build|verify <world> --stack <handle file>
 | `tests/` | the specs, `<category>/<feature>/<behaviour>.e2e.ts` |
 | `rigs/` | navigation shared by specs: `launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu` |
 | `core/` | the spec, the harness, its context, checkpoints, goldens and media, world tooling, `validate`, the lint, `manifest` and `select` |
-| `fixtures/` | `stack/apiKeys.json`, and one folder per world under `worlds/` |
+| `fixtures/` | `stack/apiKeys.json`, `stack/fixedRates.json`, and one folder per world under `worlds/` |
 | `goldens.json`, `goldens/edge/` | the goldens' folder and stage parents, and one pin per golden checkpoint |
 | `manifest.json` | every spec's id, scenarios, surfaces, needs, `covers` and minutes |
 | `stack/` | the control server, copied onto every stack |
@@ -142,6 +142,12 @@ committed documents go back at their committed revisions. An account with
 `ipValidation: 'bypass'` skips IP validation. An `enforce` account meets the
 IP challenge from a new phone, as a real account would.
 
+A world can also list databases that are not any account's. `couch/rates_data.jsonl`
+restores historical rates: the stack's rates server answers a historical
+query from those rows, and from its fixed rates where a row is missing. A
+scenario that sets fixed rates puts the stack's own back with
+`setFixedRates(null)` in a `finally`.
+
 ## The control server
 
 `stack/` is a zero-dependency package. Each stack runs it as
@@ -151,8 +157,10 @@ Behind a bearer token it answers:
 - `GET /health`: each unit's state and commit;
 - `POST /world/restore`: from the stack's copy of a world, or inline `files`;
 - `POST /couch/find`: a read-back query;
-- `POST /login/api-keys` and `DELETE /login/api-keys/:apiKey`: register or remove a key with the login and info servers;
-- `GET /server-log?unit=&since=`: a unit's log from a byte offset, `caddy` for the access log.
+- `POST /login/api-keys` and `DELETE /login/api-keys/:apiKey`: register or remove a key with the login and info servers, and with the push server when the stack has one;
+- `GET /server-log?unit=&since=`: a unit's log from a byte offset, `caddy` for the access log;
+- `POST /rates/fixed { fixedRates }`: sets the rates server's fixed rates and waits for it to restart. `default` is the USD price of every crypto asset; an override is `{ rate, pluginId, tokenId }` (USD per unit of that asset) or `{ rate, fiatCurrency }` (units of that fiat per USD, such as `{ "rate": 0.9, "fiatCurrency": "iso:EUR" }`); any other fiat is 1:1 with USD. `{ "fixedRates": null }` puts back the stack's own, which `stack up` reads from `fixtures/stack/fixedRates.json`;
+- `POST /push/notify { loginId, title, body }`: sends a push to a login (base64, as worlds store it) through the stack's push server. The stack's push server is capture-only: each would-be send is written to the `push-captures` database, which `POST /couch/find` reads, and nothing reaches a phone.
 
 ## Compositions
 

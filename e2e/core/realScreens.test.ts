@@ -263,6 +263,8 @@ beforeEach(() => {
     find: async () => [],
     createApiKey: async () => {},
     deleteApiKey: async () => {},
+    setFixedRates: async () => {},
+    notifyPush: async () => ({ status: 200 }),
     serverLog: async (unit, since = 0) => {
       const from = since === 'end' ? accessLog.length : since
       return { unit, from, to: accessLog.length, text: accessLog.slice(from) }

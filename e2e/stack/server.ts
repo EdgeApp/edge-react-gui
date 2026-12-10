@@ -15,9 +15,11 @@ import {
   createApiKey,
   deleteApiKey,
   health,
+  notifyPush,
   type Reply,
   restoreWorld,
   serverLog,
+  setFixedRates,
   UnitsNotReady
 } from './routes.ts'
 
@@ -65,6 +67,12 @@ export async function route(
   }
   if (method === 'POST' && pathname === '/couch/find') {
     return await couchFind(deps, await readBody())
+  }
+  if (method === 'POST' && pathname === '/rates/fixed') {
+    return await setFixedRates(deps, await readBody())
+  }
+  if (method === 'POST' && pathname === '/push/notify') {
+    return await notifyPush(deps, await readBody())
   }
   if (method === 'POST' && pathname === '/login/api-keys') {
     return await createApiKey(deps, await readBody())

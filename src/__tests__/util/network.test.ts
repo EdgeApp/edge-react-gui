@@ -84,3 +84,43 @@ describe('fetchInfo', () => {
     expect(urls).toEqual(['https://info.p07.edgetest.co/v1/ping'])
   })
 })
+
+describe('rates, push and referral servers', () => {
+  it('sends rates, push and referral only to a saved stack', async () => {
+    const disklet = makeMemoryDisklet()
+    await disklet.setText('e2eStack.json', '{"name":"p07"}')
+    const { network } = freshModules(disklet, { ENABLE_E2E_STACKS: true })
+    const { fetch, urls } = makeRecordingFetch()
+    await network.fetchRates('v3/rates', undefined, 5000, fetch)
+    await network.fetchRates('v2/coinrankList', undefined, 5000, fetch)
+    await network.fetchPush('v2/device', undefined, 5000, fetch)
+    await network.fetchReferral('ref', undefined, 5000, fetch)
+    expect(urls).toEqual([
+      'https://rates.p07.edgetest.co/v3/rates',
+      'https://rates.p07.edgetest.co/v2/coinrankList',
+      'https://push.p07.edgetest.co/v2/device',
+      'https://referral.p07.edgetest.co/ref'
+    ])
+  })
+
+  it('uses the production lists without a stack', async () => {
+    const { network } = freshModules(makeMemoryDisklet(), {
+      ENABLE_E2E_STACKS: true
+    })
+    const { config } = require('../../theme/appConfig')
+    const host = (url: string): string => new URL(url).origin
+    const { fetch, urls } = makeRecordingFetch()
+    await network.fetchRates('v3/rates', undefined, 5000, fetch)
+    await network.fetchRates('v2/coinrankList', undefined, 5000, fetch)
+    await network.fetchPush('v2/device', undefined, 5000, fetch)
+    await network.fetchReferral('ref', undefined, 5000, fetch)
+    expect(['https://rates3.edge.app', 'https://rates4.edge.app']).toContain(
+      host(urls[0])
+    )
+    expect(['https://rates1.edge.app', 'https://rates2.edge.app']).toContain(
+      host(urls[1])
+    )
+    expect(config.notificationServers).toContain(host(urls[2]))
+    expect(config.referralServers).toContain(host(urls[3]))
+  })
+})
