@@ -8,8 +8,9 @@ import {
   type AICheckResult,
   type EdgeDevice,
   ELEMENT_TIMEOUT_MS,
-  isStepFailure,
-  type ScreenshotCompareData
+  findInHierarchy,
+  type HierarchyNode,
+  isStepFailure
 } from './device'
 import type { DeviceClass, Platform } from './e2eSpec'
 import {
@@ -19,6 +20,16 @@ import {
   readGoldenSuite,
   readPin
 } from './goldens'
+import {
+  compareImages,
+  decodePng,
+  encodePng,
+  hasArea,
+  type Image,
+  keptPixels,
+  type Region,
+  statusBarBox
+} from './imageMask'
 import { appInFront, errorTexts, pointedAt } from './invariants'
 import {
   type AiRecord,
@@ -27,7 +38,6 @@ import {
   type CheckpointRecord,
   type GoldenRecord,
   HarnessError,
-  isProgrammingError,
   saveRunFile
 } from './result'
 
@@ -71,6 +81,16 @@ function checkOptions(id: string, opts: CheckpointOptions): void {
   // An optional step never fails, so an optional expectation proves nothing:
   if ((opts.expect ?? []).some(entry => entry.optional === true)) {
     throw new HarnessError(`Checkpoint ${id}: an expect entry is optional`)
+  }
+  for (const region of opts.golden?.regions ?? []) {
+    const box = 'include' in region ? region.include : region.exclude
+    if (box == null || !hasArea(box)) {
+      throw new HarnessError(
+        `Checkpoint ${id}: a golden region ${JSON.stringify(
+          region
+        )} has no area`
+      )
+    }
   }
   const max = opts.golden?.maxDifferingPercent
   if (max != null) {
@@ -132,92 +152,150 @@ function pinnedImage(key: string, deps: CheckpointDeps): string | undefined {
 }
 
 /**
- * The golden layer: Mason's `assertScreenshot` against the pinned image,
- * with the mask, and the capture kept as the candidate an accept takes.
- * Only a key with no pin is unbaselined, and it never reaches Mason.
+ * The pixels a golden compares on an image of this size: its regions, less
+ * the status bar, less each `mask` element's box from the hierarchy (in the
+ * screen's points, scaled to the image's pixels).
+ */
+async function goldenRegions(
+  device: EdgeDevice,
+  golden: GoldenOptions,
+  os: Platform,
+  width: number,
+  height: number
+): Promise<Region[] | string> {
+  const regions: Region[] = [
+    ...(golden.regions ?? []),
+    { exclude: statusBarBox(os, width, height) }
+  ]
+  const mask = golden.mask ?? []
+  if (mask.length === 0) return regions
+  const root = await device.hierarchy()
+  const screen = root.bounds ?? hierarchyExtent(root)
+  const scaleX = screen.width > 0 ? width / screen.width : 1
+  const scaleY = screen.height > 0 ? height / screen.height : 1
+  for (const selector of mask) {
+    const bounds = findInHierarchy(root, selector)?.bounds
+    // As Mason refuses it: a mask element that is not on screen fails the
+    // golden, since what it would hide is then unknown:
+    if (bounds == null) {
+      return `mask element ${JSON.stringify(selector)} not found`
+    }
+    regions.push({
+      exclude: {
+        x: (bounds.x - screen.x) * scaleX,
+        y: (bounds.y - screen.y) * scaleY,
+        width: bounds.width * scaleX,
+        height: bounds.height * scaleY
+      }
+    })
+  }
+  return regions
+}
+
+/** The box every node of a hierarchy with no root bounds fits in. */
+function hierarchyExtent(root: HierarchyNode): {
+  x: number
+  y: number
+  width: number
+  height: number
+} {
+  let width = 0
+  let height = 0
+  const walk = (node: HierarchyNode): void => {
+    if (node.bounds != null) {
+      width = Math.max(width, node.bounds.x + node.bounds.width)
+      height = Math.max(height, node.bounds.y + node.bounds.height)
+    }
+    for (const child of node.children ?? []) walk(child)
+  }
+  walk(root)
+  return { x: 0, y: 0, width, height }
+}
+
+/**
+ * The golden layer: the checkpoint's screenshot against the pinned image,
+ * both masked alike, compared pixel by pixel here until Mason's
+ * `assertScreenshot` takes region masks (EdgeApp/mason#45). The screenshot
+ * is kept as the candidate an accept takes; the masked capture with its
+ * differing pixels marked is kept beside it. Only a key with no pin is
+ * unbaselined.
  */
 async function compareGolden(
   device: EdgeDevice,
   key: string,
   golden: GoldenOptions,
+  os: Platform,
   deps: CheckpointDeps,
   screenshot: Uint8Array
 ): Promise<GoldenRecord> {
   const max = golden.maxDifferingPercent ?? DEFAULT_MAX_DIFFERING_PERCENT
   const candidate = join('goldens', `${key}.png`)
+  saveRunFile(deps.runDir, candidate, screenshot)
   const reference = pinnedImage(key, deps)
   if (reference == null) {
-    saveRunFile(deps.runDir, candidate, screenshot)
     return { key, verdict: 'unbaselined', maxDifferingPercent: max, candidate }
   }
 
-  let data: ScreenshotCompareData | undefined
-  let outputs: string[] | undefined
-  let message: string | undefined
+  let pinned: Image
   try {
-    const result = await device.assertScreenshot({
-      path: reference,
-      mask: golden.mask,
-      requireBaseline: true,
-      captureOut: candidate,
-      // Mason fails the step at the same bar; the harness reads the numbers:
-      thresholdPercentage: 100 - max
-    })
-    data = result.data as ScreenshotCompareData | undefined
-    outputs = result.outputs
+    pinned = decodePng(readFileSync(reference))
   } catch (error: unknown) {
-    if (!isStepFailure(error)) throw error
-    data = (error as { data?: ScreenshotCompareData }).data
-    outputs = (error as { outputs?: string[] }).outputs
-    message = (error as Error).message
-  }
-
-  // Keep what Mason compared, or this checkpoint's screenshot when it kept
-  // nothing. `capturePath` is a path on the device's host; the artifacts
-  // route serves the step's `outputs/<…>` name for it instead:
-  // A capture that cannot be fetched costs only the candidate an accept
-  // would take; Mason's verdict on the screen stands:
-  const output = outputs?.find(path => path.endsWith(`/${candidate}`))
-  let kept: Pick<GoldenRecord, 'candidate' | 'candidateMissing'> = {
-    candidate
-  }
-  try {
-    const captured =
-      output == null ? screenshot : await device.media.artifact(output)
-    saveRunFile(deps.runDir, candidate, captured)
-  } catch (error: unknown) {
-    if (isProgrammingError(error)) throw error
-    const { message: why } = (error ?? {}) as { message?: unknown }
-    kept = {
-      candidateMissing: typeof why === 'string' ? why : String(error)
-    }
-  }
-
-  // The key is pinned and its image was handed, so a missing baseline means
-  // the reference never reached Mason: the runner's fault, not a new golden:
-  if (data?.code === 'BASELINE_MISSING') {
     throw new HarnessError(
-      `golden ${key} is pinned but Mason has no baseline for it`
+      `golden ${key}: decoding the pinned image: ${errorMessage(error)}`
     )
   }
-  if (data == null || typeof data.matchPercentage !== 'number') {
-    return {
-      key,
-      verdict: 'failed',
-      maxDifferingPercent: max,
-      ...kept,
-      reason: message ?? 'the comparison gave no numbers'
-    }
+  let capture: Image
+  try {
+    capture = decodePng(screenshot)
+  } catch (error: unknown) {
+    throw new HarnessError(
+      `golden ${key}: decoding the screenshot: ${errorMessage(error)}`
+    )
   }
-  const differingPercent = 100 - data.matchPercentage
-  const passed = data.code == null && differingPercent <= max
+  const failed = (reason: string): GoldenRecord => ({
+    key,
+    verdict: 'failed',
+    maxDifferingPercent: max,
+    candidate,
+    reason
+  })
+  if (pinned.width !== capture.width || pinned.height !== capture.height) {
+    return failed(
+      `the screenshot is ${capture.width}x${capture.height}, the golden ${pinned.width}x${pinned.height}`
+    )
+  }
+  const regions = await goldenRegions(
+    device,
+    golden,
+    os,
+    capture.width,
+    capture.height
+  )
+  if (typeof regions === 'string') return failed(regions)
+
+  const kept = keptPixels(capture.width, capture.height, regions)
+  const compared = compareImages(pinned, capture, kept)
+  // A golden that compares nothing would pass whatever the screen showed:
+  if (compared.keptPixels === 0) {
+    return failed('the masks leave no pixel to compare')
+  }
+  const diff = join('goldens', `${key}-diff.png`)
+  saveRunFile(deps.runDir, diff, encodePng(compared.diff))
+  const passed = compared.differingPercent <= max
   return {
     key,
     verdict: passed ? 'passed' : 'failed',
-    differingPercent,
+    differingPercent: compared.differingPercent,
+    differingPixels: compared.differingPixels,
+    keptPixels: compared.keptPixels,
     maxDifferingPercent: max,
-    ...kept,
-    ...(passed ? {} : { reason: data.code ?? message ?? 'the screen moved' })
+    candidate,
+    diff,
+    ...(passed
+      ? {}
+      : {
+          reason: `${compared.differingPixels} of ${compared.keptPixels} compared pixels differ`
+        })
   }
 }
 
@@ -354,6 +432,7 @@ export function makeCheckpoint(
           device,
           key,
           opts.golden,
+          os,
           deps,
           png
         )

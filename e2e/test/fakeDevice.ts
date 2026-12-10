@@ -24,6 +24,13 @@ export interface FakeDeviceOptions {
    * screen, its hierarchy node has these bounds and the text as its id too.
    */
   boundsOf?: Record<string, NonNullable<HierarchyNode['bounds']>>
+  /**
+   * The images `screenshot` answers, one per call, then `screenshot` once
+   * they run out: real PNGs for the golden layer's compare.
+   */
+  screenshots?: Uint8Array[]
+  /** What `screenshot` answers after `screenshots`; `PNG` by default. */
+  screenshot?: Uint8Array
   /** The screen's own bounds, the hierarchy root's. */
   bounds?: HierarchyNode['bounds']
   /** How many times `tapOn` of a text or id fails before it works. */
@@ -93,6 +100,7 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
   const failures = { ...(opts.tapFailures ?? {}) }
   const verdicts = [...(opts.aiVerdicts ?? [])]
   const compares = [...(opts.compares ?? [])]
+  const screenshots = [...(opts.screenshots ?? [])]
   const inputs: FakeDevice['inputs'] = []
   let focused: string | undefined
   let releaseStream = (): void => {}
@@ -285,7 +293,7 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
     },
     async screenshot() {
       step('screenshot')
-      return PNG
+      return screenshots.shift() ?? opts.screenshot ?? PNG
     },
     async hierarchy() {
       step('hierarchy')

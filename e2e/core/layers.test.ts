@@ -42,6 +42,7 @@ import { DeviceError } from './device'
 import type { EdgeE2eSpec } from './e2eSpec'
 import { goldenKey } from './goldens'
 import { type Handoff, runScenario } from './harness'
+import { type Box, decodePng, encodePng, type Image } from './imageMask'
 import { BlockedError, exitCodeFor, type RunResult } from './result'
 
 const APP = 'test.edge.ios'
@@ -103,9 +104,34 @@ async function checkpoint(
 }
 
 /** Commits a key's pin and hands its image, as the runner would have fetched it. */
-function pin(key: string): string {
-  writePin(e2eDir, key, PNG)
-  return writeGolden(join(dir, 'pinned'), key, PNG)
+function pin(key: string, image: Uint8Array = PNG): string {
+  writePin(e2eDir, key, image)
+  return writeGolden(join(dir, 'pinned'), key, image)
+}
+
+interface Paint {
+  box: Box
+  rgb: [number, number, number]
+}
+
+/** A grey screen as a PNG, each box painted its colour. */
+function screenImage(paint: Paint[] = [], width = 100, height = 200): Buffer {
+  const data = Buffer.alloc(width * height * 4)
+  for (let i = 0; i < width * height; ++i) data.set([128, 128, 128, 255], i * 4)
+  for (const { box, rgb } of paint) {
+    for (let y = box.y; y < box.y + box.height; ++y) {
+      for (let x = box.x; x < box.x + box.width; ++x) {
+        data.set([...rgb, 255], (y * width + x) * 4)
+      }
+    }
+  }
+  return encodePng({ width, height, data })
+}
+
+/** One pixel's RGBA. */
+function pixel(image: Image, x: number, y: number): number[] {
+  const at = (y * image.width + x) * 4
+  return [...image.data.subarray(at, at + 4)]
 }
 
 const KEY = goldenKey(
@@ -223,49 +249,73 @@ describe('what counts against the app', () => {
 })
 
 describe('the golden layer', () => {
-  it('passes at and below maxDifferingPercent, with the mask and the candidate', async () => {
-    const reference = pin(KEY)
-    fake({ screen: ['Home', 'balance'], compares: [99.9] })
-    const mask = [{ id: 'balance' }]
-    const result = await checkpoint({ golden: { mask } })
+  // A 100x200 iPhone screen: its status bar is the top ceil(200 * 0.06) = 12
+  // rows, so 100 * 188 = 18800 pixels are compared, and 0.1% of them is 18.8.
+  const KEPT = 100 * (200 - 12)
+
+  it('passes at and below maxDifferingPercent, the status bar left out, keeping the candidate and the diff', async () => {
+    pin(KEY, screenImage())
+    const capture = screenImage([
+      // Another clock and battery:
+      { box: { x: 0, y: 0, width: 100, height: 12 }, rgb: [255, 255, 255] },
+      // 18 pixels of the app, at most 0.1%:
+      { box: { x: 10, y: 50, width: 18, height: 1 }, rgb: [255, 0, 0] }
+    ])
+    fake({ screenshots: [capture] })
+    const result = await checkpoint({ golden: {} })
     expect(result.status).toBe('passed')
-    const call = device.log.find(c => c.command === 'assertScreenshot')
-    expect(call?.params).toEqual({
-      path: reference,
-      mask,
-      requireBaseline: true,
-      captureOut: `goldens/${KEY}.png`,
-      thresholdPercentage: 99.9
-    })
-    expect(result.checkpoints[0].layers.golden).toMatchObject({
+    expect(result.checkpoints[0].layers.golden).toEqual({
       key: KEY,
       verdict: 'passed',
+      differingPercent: (18 / KEPT) * 100,
+      differingPixels: 18,
+      keptPixels: KEPT,
       maxDifferingPercent: 0.1,
-      candidate: `goldens/${KEY}.png`
+      candidate: `goldens/${KEY}.png`,
+      diff: `goldens/${KEY}-diff.png`
     })
-    expect(result.checkpoints[0].layers.golden?.differingPercent).toBeCloseTo(
-      0.1
-    )
-    // Fetched by its outputs name, never by Mason's host path:
-    expect(device.steps()).toContain(
-      `artifact outputs/3f2a91c0/goldens/${KEY}.png`
-    )
+    // Mason's assertScreenshot is not asked until it takes region masks:
+    expect(device.steps()).not.toContain('assertScreenshot')
+    // The candidate is the screenshot as captured, status bar and all:
     expect(readFileSync(join(dir, 'run', 'goldens', `${KEY}.png`))).toEqual(
-      Buffer.from(MP4)
+      Buffer.from(capture)
     )
+    // The diff is the masked capture: the status bar black, the
+    // differences magenta:
+    const diff = decodePng(
+      readFileSync(join(dir, 'run', 'goldens', `${KEY}-diff.png`))
+    )
+    expect(pixel(diff, 50, 5)).toEqual([0, 0, 0, 255])
+    expect(pixel(diff, 10, 50)).toEqual([255, 0, 255, 255])
+    expect(pixel(diff, 50, 100)).toEqual([128, 128, 128, 255])
   })
 
   it('fails above it, at the end of the run, after the next checkpoint ran', async () => {
-    pin(KEY)
+    pin(KEY, screenImage())
     pin(
-      goldenKey('platform/devices/probe', 'go', 'there', 'ios-phone', 'ios', 26)
+      goldenKey(
+        'platform/devices/probe',
+        'go',
+        'there',
+        'ios-phone',
+        'ios',
+        26
+      ),
+      screenImage()
     )
-    fake({ compares: [99.5, 100] })
+    fake({
+      screenshots: [
+        screenImage([
+          { box: { x: 0, y: 100, width: 10, height: 10 }, rgb: [0, 0, 255] }
+        ]),
+        screenImage()
+      ]
+    })
     const result = await runScenario(
       spec(async ctx => {
         accessLog += `{"request":{"host":"${INFO_HOST}"}}\n`
         await ctx.checkpoint('here', {
-          golden: { maxDifferingPercent: 0.3, reason: 'a clock' }
+          golden: { maxDifferingPercent: 0.3, reason: 'a shimmer' }
         })
         await ctx.checkpoint('there', { golden: {} })
       }),
@@ -280,28 +330,139 @@ describe('the golden layer', () => {
     expect(result.checkpoints.map(c => c.status)).toEqual(['failed', 'passed'])
     expect(result.checkpoints[0].layers.golden).toMatchObject({
       verdict: 'failed',
+      differingPixels: 100,
       maxDifferingPercent: 0.3,
-      reason: 'screenshot mismatch'
+      reason: `100 of ${KEPT} compared pixels differ`
     })
     expect(result.checkpoints[0].layers.golden?.differingPercent).toBeCloseTo(
-      0.5
+      (100 / KEPT) * 100
     )
-    // The candidate an accept needs most, fetched from the failed step:
-    expect(device.steps()).toContain(
-      `artifact outputs/3f2a91c0/goldens/${KEY}.png`
-    )
-    expect(readFileSync(join(dir, 'run', 'goldens', `${KEY}.png`))).toEqual(
-      Buffer.from(MP4)
-    )
+    expect(result.checkpoints[0].problems).toEqual([
+      `golden ${KEY}: 100 of ${KEPT} compared pixels differ`
+    ])
+    // The candidate an accept needs most is kept on a failure too:
+    expect(existsSync(join(dir, 'run', 'goldens', `${KEY}.png`))).toBe(true)
   })
 
-  it('is unbaselined with no pin, without asking Mason', async () => {
+  it("counts a pixel as differing only beyond Mason's colour tolerance", async () => {
+    pin(KEY, screenImage())
+    // A tenth of the largest RGB distance is about 44; 25 on each channel
+    // is 43.3, and 26 is 45.0:
+    fake({
+      screenshots: [
+        screenImage([
+          { box: { x: 0, y: 50, width: 100, height: 1 }, rgb: [153, 153, 153] }
+        ]),
+        screenImage([
+          { box: { x: 0, y: 50, width: 100, height: 1 }, rgb: [154, 154, 154] }
+        ])
+      ]
+    })
+    const within = await checkpoint({ golden: {} })
+    expect(within.checkpoints[0].layers.golden?.differingPixels).toBe(0)
+    const beyond = await checkpoint({ golden: {} })
+    expect(beyond.checkpoints[0].layers.golden?.differingPixels).toBe(100)
+  })
+
+  it('compares only what the regions keep, less the excluded boxes and the mask elements', async () => {
+    pin(KEY, screenImage())
+    const changed = (extra: Paint[] = []): Uint8Array =>
+      screenImage([
+        // Above the include box: not compared.
+        { box: { x: 0, y: 20, width: 100, height: 30 }, rgb: [255, 0, 0] },
+        // Inside it, under the exclude box: not compared.
+        { box: { x: 0, y: 120, width: 20, height: 20 }, rgb: [255, 0, 0] },
+        // Inside it, under the balance element (25,75 to 40,80 in points, a
+        // 50x100-point screen): not compared.
+        { box: { x: 50, y: 150, width: 30, height: 10 }, rgb: [255, 0, 0] },
+        ...extra
+      ])
+    const golden = {
+      regions: [
+        { exclude: { x: 0, y: 120, width: 20, height: 20 } },
+        { include: { x: 0, y: 100, width: 100, height: 100 } }
+      ],
+      mask: [{ id: 'balance' }]
+    }
+    const onScreen = {
+      screen: ['Home', 'balance'],
+      bounds: { x: 0, y: 0, width: 50, height: 100 },
+      boundsOf: { balance: { x: 25, y: 75, width: 15, height: 5 } }
+    }
+    const kept = 100 * 100 - 20 * 20 - 30 * 10
+
+    fake({ ...onScreen, screenshots: [changed()] })
+    const passed = await checkpoint({ golden })
+    expect(passed.status).toBe('passed')
+    expect(passed.checkpoints[0].layers.golden).toMatchObject({
+      differingPixels: 0,
+      keptPixels: kept
+    })
+
+    fake({
+      ...onScreen,
+      screenshots: [
+        changed([
+          { box: { x: 90, y: 190, width: 5, height: 5 }, rgb: [0, 255, 0] }
+        ])
+      ]
+    })
+    const failed = await checkpoint({ golden })
+    expect(failed.checkpoints[0].layers.golden).toMatchObject({
+      verdict: 'failed',
+      differingPixels: 25,
+      keptPixels: kept
+    })
+  })
+
+  it('scales a mask element by the extent of a hierarchy with no screen bounds', async () => {
+    pin(KEY, screenImage())
+    // The elements reach 20x80 points, so the 100x200 image is 5 by 2.5
+    // pixels a point, and balance (0,40 to 20,80) is the image's lower half:
+    fake({
+      screen: ['Home', 'balance'],
+      boundsOf: { balance: { x: 0, y: 40, width: 20, height: 40 } },
+      screenshots: [
+        screenImage([
+          { box: { x: 0, y: 100, width: 100, height: 100 }, rgb: [255, 0, 0] }
+        ])
+      ]
+    })
+    const result = await checkpoint({ golden: { mask: [{ id: 'balance' }] } })
+    expect(result.status).toBe('passed')
+    expect(result.checkpoints[0].layers.golden).toMatchObject({
+      differingPixels: 0,
+      keptPixels: 100 * (100 - 12)
+    })
+  })
+
+  it("is a harness error, naming the checkpoint, when the device fails a mask's hierarchy", async () => {
+    pin(KEY, screenImage())
+    fake({ screen: ['Home', 'balance'], screenshots: [screenImage()] })
+    // The invariants' hierarchy is read; the mask's is the device's fault:
+    const read = device.hierarchy
+    let reads = 0
+    device.hierarchy = async () => {
+      if (++reads > 1) throw new DeviceError('PEER_UNAVAILABLE', 'hub gone')
+      return await read()
+    }
+    const result = await checkpoint({ golden: { mask: [{ id: 'balance' }] } })
+    expect(result).toMatchObject({
+      status: 'harness-error',
+      reason: `Checkpoint here, golden ${KEY}: hub gone`
+    })
+    expect(result.checkpoints[0]).toMatchObject({
+      id: 'here',
+      status: 'failed',
+      layers: { golden: { key: KEY, verdict: 'failed', reason: 'hub gone' } }
+    })
+  })
+
+  it('is unbaselined with no pin, keeping the screenshot as the candidate', async () => {
     const unpinned = await checkpoint({ golden: {} })
     expect(unpinned.status).toBe('unbaselined')
     expect(exitCodeFor(unpinned.status)).toBe(4)
     expect(unpinned.checkpoints[0].layers.golden?.verdict).toBe('unbaselined')
-    expect(device.steps()).not.toContain('assertScreenshot')
-    // The checkpoint's own screenshot is the candidate:
     expect(readFileSync(join(dir, 'run', 'goldens', `${KEY}.png`))).toEqual(
       Buffer.from(PNG)
     )
@@ -317,7 +478,6 @@ describe('the golden layer', () => {
       { control, e2eDir }
     )
     expect(noDir.status).toBe('unbaselined')
-    expect(device.log.map(c => c.command)).not.toContain('assertScreenshot')
   })
 
   it("keys the golden by the role's OS major, each major its own pin", async () => {
@@ -329,8 +489,15 @@ describe('the golden layer', () => {
       'ios',
       27
     )
-    const onIos = async (osMajor: number): Promise<RunResult> => {
-      fake()
+    const ios26Image = screenImage()
+    const ios27Image = screenImage([
+      { box: { x: 0, y: 60, width: 100, height: 40 }, rgb: [0, 0, 255] }
+    ])
+    const onIos = async (
+      osMajor: number,
+      capture: Uint8Array
+    ): Promise<RunResult> => {
+      fake({ screenshots: [capture] })
       const base = handoff().devices.phone
       return await runScenario(
         spec(async ctx => {
@@ -345,46 +512,49 @@ describe('the golden layer', () => {
     }
 
     // An iOS 27 phone with only the iOS 26 pin is a new golden, not a mismatch:
-    const ios26Image = pin(KEY)
-    const unbaselined = await onIos(27)
+    pin(KEY, ios26Image)
+    const unbaselined = await onIos(27, ios27Image)
     expect(unbaselined.status).toBe('unbaselined')
     expect(unbaselined.checkpoints[0].layers.golden).toMatchObject({
       key: ios27,
       verdict: 'unbaselined'
     })
-    expect(device.log.map(c => c.command)).not.toContain('assertScreenshot')
 
-    // With both pinned, the same spec reads a different pin on each major:
-    writePin(e2eDir, ios27, Buffer.from('an iOS 27 golden'))
-    const ios27Image = writeGolden(
-      join(dir, 'pinned'),
-      ios27,
-      Buffer.from('an iOS 27 golden')
-    )
-    const references: Record<number, unknown> = {}
-    for (const major of [26, 27]) {
-      const result = await onIos(major)
-      expect([major, result.status]).toEqual([major, 'passed'])
+    // With both pinned, each major is compared with its own image:
+    pin(ios27, ios27Image)
+    for (const [major, capture, status] of [
+      [26, ios26Image, 'passed'],
+      [27, ios27Image, 'passed'],
+      [27, ios26Image, 'failed']
+    ] as const) {
+      const result = await onIos(major, capture)
+      expect([major, result.status]).toEqual([major, status])
       expect(result.checkpoints[0].layers.golden?.key).toBe(
         major === 26 ? KEY : ios27
       )
-      references[major] = device.log.find(
-        c => c.command === 'assertScreenshot'
-      )?.params
     }
-    expect(references[26]).toMatchObject({ path: ios26Image })
-    expect(references[27]).toMatchObject({ path: ios27Image })
   })
 
-  it('is a harness error when Mason has no baseline for a pinned key', async () => {
-    pin(KEY)
-    fake({ compares: ['BASELINE_MISSING'] })
-    const missing = await checkpoint({ golden: {} })
-    expect(missing).toMatchObject({
-      status: 'harness-error',
-      reason: `golden ${KEY} is pinned but Mason has no baseline for it`
+  it('is a harness error when the pinned image or the screenshot is no PNG', async () => {
+    pin(KEY, Buffer.from('not a png'))
+    fake({ screenshots: [screenImage()] })
+    const badPin = await checkpoint({ golden: {} })
+    expect(badPin.status).toBe('harness-error')
+    expect(badPin.reason).toContain(`golden ${KEY}: decoding the pinned image:`)
+
+    pin(KEY, screenImage())
+    fake()
+    const badCapture = await checkpoint({ golden: {} })
+    expect(badCapture.status).toBe('harness-error')
+    expect(badCapture.reason).toContain(
+      `golden ${KEY}: decoding the screenshot:`
+    )
+    // result.json names the checkpoint that stopped, and why:
+    expect(badCapture.checkpoints[0]).toMatchObject({
+      id: 'here',
+      status: 'failed',
+      layers: { golden: { key: KEY, verdict: 'failed' } }
     })
-    expect(device.log.map(c => c.command)).toContain('assertScreenshot')
   })
 
   it('names the checkpoint the golden stopped in result.json', async () => {
@@ -409,31 +579,38 @@ describe('the golden layer', () => {
     ])
   })
 
-  it('fails a size change or a step with no numbers, naming why', async () => {
-    pin(KEY)
-    fake({ compares: ['SIZE_MISMATCH'] })
+  it('fails a golden whose masks leave nothing to compare', async () => {
+    pin(KEY, screenImage())
+    fake({ screenshots: [screenImage()] })
+    const result = await checkpoint({
+      golden: { regions: [{ include: { x: 0, y: 0, width: 100, height: 12 } }] }
+    })
+    expect(result.status).toBe('failed')
+    expect(result.checkpoints[0].layers.golden).toMatchObject({
+      verdict: 'failed',
+      reason: 'the masks leave no pixel to compare'
+    })
+  })
+
+  it('fails a size change or a mask element off screen, naming why', async () => {
+    pin(KEY, screenImage())
+    fake({ screenshots: [screenImage([], 100, 100)] })
     const resized = await checkpoint({ golden: {} })
     expect(resized.checkpoints[0].layers.golden).toMatchObject({
       verdict: 'failed',
-      reason: 'SIZE_MISMATCH'
+      reason: 'the screenshot is 100x100, the golden 100x200'
     })
 
-    // The fake fails the step as Mason does, the mask's element off screen:
-    fake()
+    fake({ screenshots: [screenImage()] })
     const masked = await checkpoint({ golden: { mask: [{ id: 'balance' }] } })
     expect(masked.status).toBe('failed')
     expect(masked.checkpoints[0].layers.golden).toMatchObject({
       verdict: 'failed',
-      reason: 'mask element balance not found'
+      reason: 'mask element {"id":"balance"} not found'
     })
     expect(masked.checkpoints[0].problems).toEqual([
-      `golden ${KEY}: mask element balance not found`
+      `golden ${KEY}: mask element {"id":"balance"} not found`
     ])
-    // A step that kept no capture leaves the checkpoint's own screenshot:
-    expect(device.steps().some(step => step.startsWith('artifact'))).toBe(false)
-    expect(readFileSync(join(dir, 'run', 'goldens', `${KEY}.png`))).toEqual(
-      Buffer.from(PNG)
-    )
   })
 
   it('is decided by the committed pin, never by the images handed', async () => {
@@ -489,28 +666,6 @@ describe('the golden layer', () => {
     expect(noSuite.reason).toContain('goldens.json cannot be read')
   })
 
-  it('keeps the verdict when the capture cannot be fetched, with no candidate', async () => {
-    pin(KEY)
-    fake({ faults: { artifact: 'PEER_UNAVAILABLE' } })
-    const passed = await checkpoint({ golden: {} })
-    expect(passed.status).toBe('passed')
-    expect(passed.checkpoints[0].layers.golden).toMatchObject({
-      key: KEY,
-      verdict: 'passed',
-      candidateMissing: 'artifact: PEER_UNAVAILABLE'
-    })
-    expect(passed.checkpoints[0].layers.golden?.candidate).toBeUndefined()
-
-    pin(KEY)
-    fake({ compares: [90], faults: { artifact: 'PEER_UNAVAILABLE' } })
-    const failed = await checkpoint({ golden: {} })
-    expect(failed.status).toBe('failed')
-    expect(failed.checkpoints[0].layers.golden).toMatchObject({
-      verdict: 'failed',
-      candidateMissing: 'artifact: PEER_UNAVAILABLE'
-    })
-  })
-
   it('refuses an optional expectation, which could never fail', async () => {
     const result = await checkpoint({
       expect: [{ text: 'Home', optional: true }]
@@ -521,25 +676,14 @@ describe('the golden layer', () => {
     })
   })
 
-  it('is a harness error when Mason itself fails the compare', async () => {
-    pin(KEY)
-    fake({ faults: { assertScreenshot: 'PEER_UNAVAILABLE' } })
-    const result = await checkpoint({ golden: {} })
+  it('refuses a region with no area', async () => {
+    const result = await checkpoint({
+      golden: { regions: [{ exclude: { x: 0, y: 0, width: 0, height: 10 } }] }
+    })
     expect(result).toMatchObject({
       status: 'harness-error',
-      reason: `Checkpoint here, golden ${KEY}: assertScreenshot: PEER_UNAVAILABLE`
-    })
-    // result.json names the checkpoint that stopped, and why:
-    expect(result.checkpoints[0]).toMatchObject({
-      id: 'here',
-      status: 'failed',
-      layers: {
-        golden: {
-          key: KEY,
-          verdict: 'failed',
-          reason: 'assertScreenshot: PEER_UNAVAILABLE'
-        }
-      }
+      reason:
+        'Checkpoint here: a golden region {"exclude":{"x":0,"y":0,"width":0,"height":10}} has no area'
     })
   })
 
@@ -941,7 +1085,7 @@ describe('the tour', () => {
             platform === 'ios' ? 26 : 16
           )
         )
-        const images = pinned ? keys.map(pin) : []
+        if (pinned) for (const key of keys) pin(key, screenImage())
         const pinsRead = jest.spyOn(fs, 'existsSync')
         device = makeFakeDevice({
           screen: [
@@ -963,7 +1107,8 @@ describe('the tour', () => {
             }
           },
           foreground: appId,
-          aiVerdicts: ['pass', 'pass']
+          aiVerdicts: ['pass', 'pass'],
+          screenshot: screenImage()
         })
         const launch = device.launchApp
         device.launchApp = async params => {
@@ -1065,7 +1210,6 @@ describe('the tour', () => {
           'scrollUntilVisible',
           'assertVisible',
           'assertNotVisible',
-          ...(pinned ? ['assertScreenshot'] : []),
           'assertWithAI',
           'startRecording',
           'stopRecording',
@@ -1081,7 +1225,7 @@ describe('the tour', () => {
           expect([tool, used.has(tool)]).toEqual([tool, true])
         }
         expect(used.has('back')).toBe(platform === 'android')
-        expect(used.has('assertScreenshot')).toBe(pinned)
+        expect(used.has('assertScreenshot')).toBe(false)
         const order = [
           `killApp ${appId}`,
           `launchApp ${appId}`,
@@ -1109,7 +1253,6 @@ describe('the tour', () => {
           'scroll DOWN',
           'scroll DOWN',
           'waitForAnimationToEnd',
-          ...(pinned ? [`assertScreenshot ${images[0]}`] : []),
           'scroll UP',
           platform === 'android' ? 'back' : 'tapOn chevronBack',
           'assertWithAI The wallet list is on screen again'
@@ -1132,21 +1275,20 @@ describe('the tour', () => {
           { startX: 400, startY: 750, endX: 200, endY: 750, duration: 400 },
           { startX: 200, startY: 750, endX: 400, endY: 750, duration: 400 }
         ])
-        // The tour's tolerance reaches Mason, in order, with no masks:
-        const compares = device.log.filter(
-          c => c.command === 'assertScreenshot'
-        )
-        expect(compares.map(c => c.params)).toEqual(
+        // The tour's one golden is compared here at the default tolerance,
+        // its status bar left out:
+        expect(
+          result.checkpoints.find(c => c.id === 'settings-scrolled')?.layers
+            .golden
+        ).toMatchObject(
           pinned
-            ? [
-                {
-                  path: images[0],
-                  requireBaseline: true,
-                  captureOut: `goldens/${keys[0]}.png`,
-                  thresholdPercentage: 99.5
-                }
-              ]
-            : []
+            ? {
+                key: keys[0],
+                verdict: 'passed',
+                differingPixels: 0,
+                maxDifferingPercent: 0.1
+              }
+            : { key: keys[0], verdict: 'unbaselined' }
         )
         const golden = pinned ? 'passed' : 'unbaselined'
         expect(result.checkpoints.map(c => [c.id, c.status])).toEqual([
