@@ -3,6 +3,7 @@
 ## Unreleased (develop)
 
 - added: Support the Zcash NU8 network upgrade, which activates at mainnet block 3,685,000
+- added: Zcash custom server setting in Asset Settings
 - changed: Upgrade posthog-react-native to 4.90.1
 - fixed: PostHog analytics keeps its state between launches again, instead of reporting an `expo-file-system` deprecation error to Sentry on every save
 - fixed: Zcash sell and wallet-migration amounts are priced against an Orchard address instead of a Sapling one, which NU8 closes to deposits from other pools
