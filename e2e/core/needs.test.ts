@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 
 import hello from '../tests/accounts/login/wallets.e2e'
 import tour from '../tests/platform/devices/tour.e2e'
+import servers from '../tests/platform/stack/servers.e2e'
 import type { EdgeE2eSpec } from './e2eSpec'
 import {
   goldenKey,
@@ -41,7 +42,11 @@ const E2E_DIR = join(__dirname, '..')
 const REPO = join(E2E_DIR, '..')
 const SPECS = [
   { file: join(E2E_DIR, 'tests/accounts/login/wallets.e2e.ts'), spec: hello },
-  { file: join(E2E_DIR, 'tests/platform/devices/tour.e2e.ts'), spec: tour }
+  { file: join(E2E_DIR, 'tests/platform/devices/tour.e2e.ts'), spec: tour },
+  {
+    file: join(E2E_DIR, 'tests/platform/stack/servers.e2e.ts'),
+    spec: servers
+  }
 ]
 
 const twoSurfaces: EdgeE2eSpec = {
@@ -473,7 +478,9 @@ describe('manifest', () => {
     })
     expect(parsed.scenarios.map((s: { id: string }) => s.id)).toEqual([
       'accounts/login/wallets#hello',
-      'platform/devices/tour#tour'
+      'platform/devices/tour#tour',
+      'platform/stack/servers#prices',
+      'platform/stack/servers#push'
     ])
     expect(manifestProblem(dir, SPECS)).toBe(
       'manifest.json is stale: run npm run -s e2e -- manifest'
@@ -497,7 +504,9 @@ describe('select', () => {
 
   it('selects the scenarios a change covers, or whose spec changed', () => {
     expect(selectScenarios(SPECS, ['src/util/e2eStack.ts'], REPO)).toEqual([
-      'accounts/login/wallets#hello'
+      'accounts/login/wallets#hello',
+      'platform/stack/servers#prices',
+      'platform/stack/servers#push'
     ])
     expect(selectScenarios(SPECS, ['e2e/core/checkpoint.ts'], REPO)).toEqual([
       'platform/devices/tour#tour'
@@ -506,16 +515,20 @@ describe('select', () => {
       selectScenarios(SPECS, ['e2e/tests/accounts/login/wallets.e2e.ts'], REPO)
     ).toEqual(['accounts/login/wallets#hello'])
     expect(selectScenarios(SPECS, ['README.md'], REPO)).toEqual([])
-    // `./` and an absolute path name the same file:
-    expect(selectScenarios(SPECS, ['./src/util/e2eStack.ts'], REPO)).toEqual([
-      'accounts/login/wallets#hello'
-    ])
+    // `./` and an absolute path name the same file (one only hello covers):
     expect(
-      selectScenarios(SPECS, [join(REPO, 'src/util/e2eStack.ts')], REPO)
+      selectScenarios(SPECS, ['./src/components/scenes/LoginScene.tsx'], REPO)
+    ).toEqual(['accounts/login/wallets#hello'])
+    expect(
+      selectScenarios(
+        SPECS,
+        [join(REPO, 'src/components/scenes/LoginScene.tsx')],
+        REPO
+      )
     ).toEqual(['accounts/login/wallets#hello'])
     for (const odd of [
-      './/src/util/e2eStack.ts',
-      'src/../src/util/e2eStack.ts'
+      './/src/components/scenes/LoginScene.tsx',
+      'src/../src/components/scenes/LoginScene.tsx'
     ]) {
       expect(selectScenarios(SPECS, [odd], REPO)).toEqual([
         'accounts/login/wallets#hello'
