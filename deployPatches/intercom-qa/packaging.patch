@@ -1,0 +1,185 @@
+--- a/android/app/build.gradle
++++ b/android/app/build.gradle
+@@ -15,4 +15,6 @@
+  */
+ react {
++    // QA: embed the Metro bundle in debug APKs for offline device launch.
++    debuggableVariants = []
+     /* Folders */
+     //   The root of your project, i.e. where "package.json" lives. Default is '../..'
+@@ -101,5 +103,5 @@
+
+     defaultConfig {
+-        applicationId "co.edgesecure.app"
++        applicationId "app.edge.intercomqa"
+         minSdkVersion rootProject.ext.minSdkVersion
+         targetSdkVersion rootProject.ext.targetSdkVersion
+@@ -189,4 +191,8 @@
+     }
+     buildTypes {
++        debug {
++            // Use the repository test keystore across ephemeral QA workers.
++            signingConfig signingConfigs.release
++        }
+         release {
+             // Caution! In production, you need to generate your own keystore file.
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -52,48 +52,8 @@
+       android:windowSoftInputMode="adjustResize"
+       android:theme="@style/BootTheme">
++      <!-- Isolated QA slot: do not intercept wallet/payment links intended for Edge. -->
+       <intent-filter>
+         <action android:name="android.intent.action.MAIN" />
+         <category android:name="android.intent.category.LAUNCHER" />
+-      </intent-filter>
+-      <intent-filter android:label="Edge Deep Links" android:autoVerify="true">
+-        <action android:name="android.intent.action.VIEW" />
+-        <category android:name="android.intent.category.DEFAULT" />
+-        <category android:name="android.intent.category.BROWSABLE" />
+-        <data android:scheme="https" />
+-        <data android:host="deep.edge.app" />
+-        <data android:host="dl.edge.app" />
+-        <data android:host="return.edge.app" />
+-      </intent-filter>
+-      <intent-filter android:label="Edge Deep Links">
+-        <action android:name="android.intent.action.VIEW" />
+-        <category android:name="android.intent.category.DEFAULT" />
+-        <category android:name="android.intent.category.BROWSABLE" />
+-        <data android:scheme="edge" />
+-        <data android:scheme="airbitz" />
+-      </intent-filter>
+-      <intent-filter android:label="Address Requests">
+-        <action android:name="android.intent.action.VIEW" />
+-        <category android:name="android.intent.category.DEFAULT" />
+-        <category android:name="android.intent.category.BROWSABLE" />
+-        <data android:scheme="edge-ret" />
+-        <data android:scheme="airbitz-ret" />
+-        <data android:scheme="reqaddr" />
+-      </intent-filter>
+-      <intent-filter android:label="Payment Links">
+-        <action android:name="android.intent.action.VIEW" />
+-        <category android:name="android.intent.category.DEFAULT" />
+-        <category android:name="android.intent.category.BROWSABLE" />
+-        <data android:scheme="bitcoin" />
+-        <data android:scheme="bitcoincash" />
+-        <data android:scheme="ethereum" />
+-        <data android:scheme="dash" />
+-        <data android:scheme="litecoin" />
+-        <data android:scheme="zcash" />
+-      </intent-filter>
+-      <intent-filter android:label="Wallet Connect">
+-        <action android:name="android.intent.action.VIEW" />
+-        <category android:name="android.intent.category.DEFAULT" />
+-        <category android:name="android.intent.category.BROWSABLE" />
+-        <data android:scheme="wc" />
+       </intent-filter>
+     </activity>
+--- a/android/app/src/main/java/co/edgesecure/app/MainApplication.kt
++++ b/android/app/src/main/java/co/edgesecure/app/MainApplication.kt
+@@ -44,5 +44,5 @@
+       override fun getJSMainModuleName(): String = "index"
+
+-      override fun getUseDeveloperSupport(): Boolean = BuildConfig.DEBUG
++      override fun getUseDeveloperSupport(): Boolean = false // Standalone local QA package
+
+       override val isNewArchEnabled: Boolean = BuildConfig.IS_NEW_ARCHITECTURE_ENABLED
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1,3 +1,3 @@
+ <resources>
+-    <string name="app_name">Edge</string>
++    <string name="app_name">Edge Chat QA</string>
+ </resources>
+--- a/android/app/google-services.sample.json
++++ b/android/app/google-services.sample.json
+@@ -12,5 +12,5 @@
+         "mobilesdk_app_id": "1:75822264012:android:82de38b26fb9e235",
+         "android_client_info": {
+-          "package_name": "co.edgesecure.app"
++          "package_name": "app.edge.intercomqa"
+         }
+       },
+--- a/ios/edge.xcodeproj/project.pbxproj
++++ b/ios/edge.xcodeproj/project.pbxproj
+@@ -554,5 +554,5 @@
+ 				OTHER_LDFLAGS = "$(inherited)";
+ 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
+-				PRODUCT_BUNDLE_IDENTIFIER = co.edgesecure.app;
++				PRODUCT_BUNDLE_IDENTIFIER = app.edge.intercomqa;
+ 				PRODUCT_NAME = Edge;
+ 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+@@ -589,5 +589,5 @@
+ 				OTHER_LDFLAGS = "$(inherited)";
+ 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
+-				PRODUCT_BUNDLE_IDENTIFIER = co.edgesecure.app;
++				PRODUCT_BUNDLE_IDENTIFIER = app.edge.intercomqa;
+ 				PRODUCT_NAME = Edge;
+ 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+--- a/ios/edge/GoogleService-Info.sample.plist
++++ b/ios/edge/GoogleService-Info.sample.plist
+@@ -20,5 +20,5 @@
+ 	<string>1</string>
+ 	<key>BUNDLE_ID</key>
+-	<string>co.edgesecure.app</string>
++	<string>app.edge.intercomqa</string>
+ 	<key>PROJECT_ID</key>
+ 	<string>edge-wallet</string>
+--- a/ios/edge/Info.plist
++++ b/ios/edge/Info.plist
+@@ -6,5 +6,5 @@
+ 	<string>en</string>
+ 	<key>CFBundleDisplayName</key>
+-	<string>$(PRODUCT_NAME)</string>
++	<string>Edge Chat QA</string>
+ 	<key>CFBundleExecutable</key>
+ 	<string>$(EXECUTABLE_NAME)</string>
+@@ -31,27 +31,8 @@
+ 			<string>Editor</string>
+ 			<key>CFBundleURLName</key>
+-			<string>co.edgesecure.app</string>
++			<string>app.edge.intercomqa</string>
+ 			<key>CFBundleURLSchemes</key>
+ 			<array>
+-				<string>edge</string>
+-				<string>airbitz</string>
+-				<string>edge-ret</string>
+-				<string>airbitz-ret</string>
+-			</array>
+-		</dict>
+-		<dict>
+-			<key>CFBundleTypeRole</key>
+-			<string>Viewer</string>
+-			<key>CFBundleURLName</key>
+-			<string>co.edgesecure.app</string>
+-			<key>CFBundleURLSchemes</key>
+-			<array>
+-				<string>dash</string>
+-				<string>litecoin</string>
+-				<string>ethereum</string>
+-				<string>bitcoincash</string>
+-				<string>bitcoin</string>
+-				<string>zcash</string>
+-				<string>reqaddr</string>
++				<string>edge-intercom-qa</string>
+ 			</array>
+ 		</dict>
+--- a/ios/edge/edge.entitlements
++++ b/ios/edge/edge.entitlements
+@@ -2,15 +2,4 @@
+ <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+ <plist version="1.0">
+-<dict>
+-	<key>aps-environment</key>
+-	<string>development</string>
+-	<key>com.apple.developer.devicecheck.appattest-environment</key>
+-	<string>production</string>
+-	<key>com.apple.developer.associated-domains</key>
+-	<array>
+-		<string>applinks:dl.edge.app</string>
+-		<string>applinks:return.edge.app</string>
+-		<string>applinks:deep.edge.app</string>
+-	</array>
+-</dict>
++<dict/>
+ </plist>

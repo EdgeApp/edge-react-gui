@@ -14,6 +14,8 @@ import {
   androidApks,
   androidSigning,
   buildAndroid,
+  buildIntercomQaAndroid,
+  buildIntercomQaSimulator,
   buildIos,
   configsFor,
   runTests,
@@ -127,6 +129,60 @@ const commands = (calls: Call[]): unknown[] =>
   calls.filter(([kind]) => kind === 'sh').map(call => call[1])
 
 describe('Masonfile', () => {
+  it('keeps Intercom QA request-only and off normal branches', () => {
+    for (const branch of [
+      'master',
+      'develop',
+      'feature/x',
+      'jared/build-handoff'
+    ]) {
+      const { m, calls } = recordSetup(branch)
+      setup(m)
+      const workflows = calls.filter(([op]) => op === 'workflow')
+      expect(workflows.map(([, name]) => name)).toEqual(
+        branch === 'jared/build-handoff' ? ['build', 'intercom-qa'] : ['build']
+      )
+      if (workflows.length === 2) {
+        expect(workflows[1][2]).toEqual({
+          triggers: [{ request: true }],
+          keep: { artifactDays: 7 }
+        })
+      }
+    }
+  })
+
+  it('builds only a private QA APK and Simulator ZIP, with no release signing or publication', async () => {
+    const { m, calls } = recordSetup('jared/build-handoff')
+    setup(m)
+    const qa = calls.find(
+      ([op, name]) => op === 'parallel' && name === 'qa'
+    )?.[2] as Record<string, any>
+    expect(Object.keys(qa).sort()).toEqual(['android', 'ios-simulator'])
+    for (const [target, stage] of Object.entries(qa)) {
+      expect(stage.run).toBe(
+        target === 'android' ? buildIntercomQaAndroid : buildIntercomQaSimulator
+      )
+      expect(stage.configs).toEqual(['develop'])
+      expect(stage.secrets).toEqual(['edgeKey.json'])
+      expect(stage.publishes).toBeUndefined()
+      expect(stage.apple).toBeUndefined()
+      expect(stage.buildNumbers).toBeUndefined()
+      const { ctx, calls: actions } = recordStage('jared/build-handoff')
+      ctx.run.number = 42
+      await stage.run(ctx)
+      const file =
+        'build/intercom-qa/' +
+        (target === 'android'
+          ? 'Edge-Chat-QA.apk'
+          : 'Edge-Chat-QA-Simulator.zip')
+      expect(actions).toEqual([
+        ['writeSecretFile', 'edgeKey.json', '.'],
+        ['exec', 'bash', ['scripts/build-intercom-qa.sh', target, '42'], { color: false }],
+        ['save', 'intercom-qa-' + target, [file, file + '.sha256']]
+      ])
+    }
+  })
+
   it('tests first, then builds each platform with its tools', () => {
     for (const branch of [
       'develop',

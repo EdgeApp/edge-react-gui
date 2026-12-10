@@ -335,6 +335,68 @@ export function setup(m: Setup) {
       )
     }
   )
+  // Explicit request only: private side-by-side builds, not release artifacts.
+  if (m.branch === 'jared/build-handoff') {
+    m.workflow(
+      'intercom-qa',
+      { triggers: [{ request: true }], keep: { artifactDays: 7 } },
+      w => {
+        const qa = {
+          configs: ['develop'],
+          secrets: ['edgeKey.json'],
+          env: { SENTRY_DISABLE_AUTO_UPLOAD: 'true' },
+          timeout: '3h' as const,
+          activityTimeout: '30m' as const
+        }
+        w.parallel(
+          'qa',
+          {
+            android: {
+              ...qa,
+              on: [LINUX, MAC],
+              tools: ANDROID_TOOLS,
+              run: buildIntercomQaAndroid
+            },
+            'ios-simulator': {
+              ...qa,
+              on: MAC,
+              tools: { node: '22', xcode: '>=26', cocoapods: '1.16.2' },
+              run: buildIntercomQaSimulator
+            }
+          },
+          { failFast: false }
+        )
+      }
+    )
+  }
+}
+
+export async function buildIntercomQaAndroid(ctx: Stage) {
+  await buildIntercomQa(ctx, 'android')
+}
+
+export async function buildIntercomQaSimulator(ctx: Stage) {
+  await buildIntercomQa(ctx, 'ios-simulator')
+}
+
+/** Keep the QA bundle and checksum with this run, not in the install catalog. */
+async function buildIntercomQa(
+  ctx: Stage,
+  target: 'android' | 'ios-simulator'
+) {
+  // Same native API signer as the project's existing app builds. No Messenger
+  // token, release keystore, Apple profile or Sentry upload key is requested.
+  await ctx.writeSecretFile('edgeKey.json', '.')
+  // CocoaPods' Node probes require plain (uncolored) output.
+  await ctx.exec(
+    'bash',
+    ['scripts/build-intercom-qa.sh', target, String(ctx.run.number)],
+    { color: false }
+  )
+  const file =
+    'build/intercom-qa/' +
+    (target === 'android' ? 'Edge-Chat-QA.apk' : 'Edge-Chat-QA-Simulator.zip')
+  await ctx.artifacts.save('intercom-qa-' + target, [file, file + '.sha256'])
 }
 
 /** The Jest suite, prepared as the Jenkinsfile's preTest runs it. */
