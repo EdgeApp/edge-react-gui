@@ -22,6 +22,10 @@ import URL from 'url-parse'
 
 import { useHandler } from '../../hooks/useHandler'
 import { lstrings } from '../../locales/strings'
+import {
+  getQaMessengerIdentity,
+  type QaMessengerIdentity
+} from '../../util/intercomQaIdentity'
 import { openBrowserUri } from '../../util/WebUtils'
 import { Airship, showError } from '../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
@@ -32,6 +36,7 @@ const CHAT_HEIGHT_RATIO = 0.8
 
 // How long the Messenger gets to open before the support site takes over:
 const CHAT_LOAD_TIMEOUT_MS = 20000
+const SIGNED_FIRST_ATTEMPT_TIMEOUT_MS = 10000
 
 // The Messenger host for workspaces in the US region:
 const DEFAULT_INTERCOM_API_BASE = 'https://api-iam.intercom.io'
@@ -80,12 +85,18 @@ export interface IntercomChatOptions {
 export async function showIntercomChatModal(
   options: IntercomChatOptions
 ): Promise<void> {
+  const qaIdentity = await getQaMessengerIdentity(
+    options.appId,
+    options.siteUri,
+    options.apiBase ?? DEFAULT_INTERCOM_API_BASE
+  )
   await Airship.show(bridge => (
-    <IntercomChatModal bridge={bridge} {...options} />
+    <IntercomChatModal bridge={bridge} {...options} qaIdentity={qaIdentity} />
   ))
 }
 
 interface Props extends IntercomChatOptions {
+  qaIdentity?: QaMessengerIdentity
   bridge: AirshipBridge<void>
 }
 
@@ -97,6 +108,7 @@ export const IntercomChatModal: React.FC<Props> = props => {
     lockId,
     message,
     onMessageSent,
+    qaIdentity,
     siteUri
   } = props
   const theme = useTheme()
@@ -109,6 +121,7 @@ export const IntercomChatModal: React.FC<Props> = props => {
     [windowHeight]
   )
 
+  const [anonymousRetry, setAnonymousRetry] = React.useState(false)
   const source = React.useMemo(
     () => ({
       baseUrl: siteUri,
@@ -116,10 +129,11 @@ export const IntercomChatModal: React.FC<Props> = props => {
         appId,
         apiBase,
         { ...getAppAttributes(), edge_lock_id: lockId ?? null },
-        message
+        message,
+        anonymousRetry ? undefined : qaIdentity
       )
     }),
-    [apiBase, appId, lockId, message, siteUri]
+    [anonymousRetry, apiBase, appId, lockId, message, qaIdentity, siteUri]
   )
 
   // The modal stays mounted through its close animation, so a late load
@@ -140,7 +154,12 @@ export const IntercomChatModal: React.FC<Props> = props => {
   })
 
   const handleLoadFailure = useHandler(() => {
-    if (isClosed.current) return
+    if (isClosed.current || isChatVisible) return
+    // Retry anonymously only before a signed chat has shown a composer.
+    if (!anonymousRetry && qaIdentity?.mode === 'boot') {
+      setAnonymousRetry(true)
+      return
+    }
     handleClose()
     openBrowserUri(siteUri).catch((error: unknown) => {
       showError(error)
@@ -197,11 +216,16 @@ export const IntercomChatModal: React.FC<Props> = props => {
   // host, gets the support site in its place:
   React.useEffect(() => {
     if (isChatVisible) return
-    const timeoutId = setTimeout(handleLoadFailure, CHAT_LOAD_TIMEOUT_MS)
+    // Share the existing 20-second fallback budget across both attempts.
+    const timeoutMs =
+      qaIdentity?.mode === 'boot'
+        ? SIGNED_FIRST_ATTEMPT_TIMEOUT_MS
+        : CHAT_LOAD_TIMEOUT_MS
+    const timeoutId = setTimeout(handleLoadFailure, timeoutMs)
     return () => {
       clearTimeout(timeoutId)
     }
-  }, [handleLoadFailure, isChatVisible])
+  }, [anonymousRetry, handleLoadFailure, isChatVisible, qaIdentity])
 
   return (
     <EdgeModal
@@ -211,6 +235,7 @@ export const IntercomChatModal: React.FC<Props> = props => {
     >
       <View style={[styles.container, containerHeight]}>
         <WebView
+          key={anonymousRetry ? 'anonymous-retry' : 'first-open'}
           allowsInlineMediaPlayback
           // Voice notes. Only the support site's own pages get the microphone
           // without a prompt. The app patches Android to honor this, and to
@@ -293,12 +318,16 @@ export function getIntercomChatHtml(
   appId: string,
   apiBase: string,
   attributes: Record<string, string | null>,
-  message?: string
+  message?: string,
+  qaIdentity?: QaMessengerIdentity
 ): string {
   const settings = {
     api_base: apiBase,
     app_id: appId,
-    hide_default_launcher: true
+    hide_default_launcher: true,
+    ...(qaIdentity?.mode === 'boot'
+      ? { intercom_user_jwt: qaIdentity.token }
+      : {})
   }
 
   // Stops a value from closing the script tag early:
@@ -308,12 +337,34 @@ export function getIntercomChatHtml(
     appId
   )}`
 
+  // The manual fixture is for proving that a conversation already in progress
+  // stays usable. It is opt-in; normal signed opens boot identified.
+  const manualButton =
+    qaIdentity?.mode === 'manual'
+      ? '<button id="qa-identify" style="display:none;position:fixed;top:4px;left:50%;transform:translateX(-50%);z-index:2147483647">Identify QA chat</button>'
+      : ''
+  const manualSetup =
+    qaIdentity?.mode === 'manual'
+      ? `var qaButton = document.getElementById('qa-identify');
+       qaButton.style.display = 'block';
+       qaButton.onclick = function () {
+         if (Date.now() >= ${toScript(qaIdentity.expires)} * 1000) {
+           qaButton.textContent = 'QA token expired'; qaButton.disabled = true; return;
+         }
+         window.Intercom('update', { intercom_user_jwt: ${toScript(
+           qaIdentity.token
+         )} });
+         qaButton.style.display = 'none';
+       };`
+      : ''
+
   return `<!DOCTYPE html>
 <html>
   <head>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   </head>
   <body>
+    ${manualButton}
     <script>
       function post(message) {
         window.ReactNativeWebView.postMessage(message)
@@ -361,6 +412,7 @@ export function getIntercomChatHtml(
         post('show')
         if (isShown) return
         isShown = true
+        ${manualSetup}
         Intercom('update', attributes)
         if (message != null) sendMessage(100)
       })

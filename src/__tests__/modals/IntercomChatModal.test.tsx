@@ -27,6 +27,32 @@ const API_BASE = 'https://api-iam.example.com'
 const SITE_URI = 'https://support.example.com/chat'
 
 describe('getIntercomChatHtml', () => {
+  it('boots signed without sending a bare identity', () => {
+    const html = getIntercomChatHtml('abc123', API_BASE, {}, undefined, {
+      mode: 'boot',
+      token: 'test-fixture-only',
+      expires: 100000
+    })
+    expect(html).toContain('"intercom_user_jwt":"test-fixture-only"')
+    expect(html).not.toContain('"user_id"')
+    expect(html).not.toContain('id="qa-identify"')
+  })
+
+  it('updates the open Messenger in manual QA mode without reloading the page', () => {
+    const html = getIntercomChatHtml('abc123', API_BASE, {}, undefined, {
+      mode: 'manual',
+      token: 'test-fixture-only',
+      expires: 100000
+    })
+    const boot = html.split('window.intercomSettings = ')[1].split('\n')[0]
+    expect(boot).not.toContain('test-fixture-only')
+    expect(html).toContain('Identify QA chat')
+    expect(html).toContain(
+      `window.Intercom('update', { intercom_user_jwt: "test-fixture-only" })`
+    )
+    expect(html).not.toContain('location.reload')
+  })
+
   it('passes the app details to Intercom as attributes', () => {
     const html = getIntercomChatHtml('abc123', API_BASE, {
       edge_app_version: '4.53.0'
@@ -395,6 +421,43 @@ describe('IntercomChatModal', () => {
 
     sendMessage('sent', { message: 'Hi', onMessageSent })
     expect(onMessageSent).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries an unopened signed chat once in the app, without a token', () => {
+    const rendered = render(
+      <FakeProviders>
+        <IntercomChatModal
+          bridge={bridge}
+          appId="abc123"
+          siteUri={SITE_URI}
+          qaIdentity={{
+            mode: 'boot',
+            token: 'test-fixture-only',
+            expires: 100000
+          }}
+        />
+      </FakeProviders>
+    )
+    const error = { nativeEvent: { data: 'error' } } as unknown as Parameters<
+      NonNullable<React.ComponentProps<typeof WebView>['onMessage']>
+    >[0]
+    interface MockWebProps {
+      source: { html: string }
+      onMessage: (event: typeof error) => void
+    }
+    const web = (): MockWebProps =>
+      rendered.UNSAFE_getByType(WebView).props as MockWebProps
+    expect(web().source.html).toContain('intercom_user_jwt')
+    act(() => {
+      web().onMessage(error)
+    })
+    expect(web().source.html).not.toContain('intercom_user_jwt')
+    expect(bridge.resolve).not.toHaveBeenCalled()
+    expect(openBrowserUri).not.toHaveBeenCalled()
+    act(() => {
+      web().onMessage(error)
+    })
+    expect(openBrowserUri).toHaveBeenCalledWith(SITE_URI)
   })
 
   it('falls back to the support site when the Messenger cannot load', () => {
