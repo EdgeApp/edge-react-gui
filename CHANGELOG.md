@@ -6,6 +6,7 @@
 - changed: Upgrade posthog-react-native to 4.90.1
 - fixed: PostHog analytics keeps its state between launches again, instead of reporting an `expo-file-system` deprecation error to Sentry on every save
 - fixed: Zcash sell and wallet-migration amounts are priced against an Orchard address instead of a Sapling one, which NU8 closes to deposits from other pools
+- fixed: Editing a custom server keeps it in its place in the server list
 
 ## 4.53.1 (staging)
 
