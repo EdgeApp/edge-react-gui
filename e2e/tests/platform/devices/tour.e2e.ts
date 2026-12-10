@@ -1,15 +1,10 @@
 import { defineHarness } from '../../../core/e2eSpec'
-import { launchCleared } from '../../../rigs/launch'
+import { launchCleared, WELCOME_TEXT } from '../../../rigs/launch'
 import { SIGN_IN_TEXT, signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
 import { goBack, openAssets, scrollToEnd } from '../../../rigs/navigation'
 import { openSettings, openSideMenu } from '../../../rigs/sideMenu'
-import {
-  closeRow,
-  openRowActions,
-  sendActions,
-  walletRow
-} from '../../../rigs/walletList'
+import { closeRow, openRowActions, sendActions } from '../../../rigs/walletList'
 
 /** A row near the bottom of Settings, below the first screen on any phone. */
 const LAST_SETTINGS_ROW = { text: 'Clear Logs' }
@@ -47,6 +42,13 @@ export default defineHarness({
     async tour(ctx) {
       // tapOn, inputText and pressKey, through the login rig:
       await launchCleared(ctx, 'phone')
+      // Goldens are taken only of screens that show no prices, which come
+      // from the live rates servers: this one, and Settings below.
+      await ctx.checkpoint('welcome', {
+        on: 'phone',
+        expect: [{ text: WELCOME_TEXT }],
+        golden: { maxDifferingPercent: 0.5, reason: 'status bar clock' }
+      })
       await signInWithPassword(ctx, ctx.account('user'), 'phone')
       await dismissModals(ctx, 'phone')
       await openAssets(ctx, 'phone')
@@ -58,15 +60,10 @@ export default defineHarness({
           { text: 'My Ethereum' },
           { text: SIGN_IN_TEXT, absent: true }
         ],
-        golden: {
-          // The balances move with the chains; each row's name is in expect:
-          mask: [
-            walletRow('My Bitcoin', 'BTC'),
-            walletRow('My Ethereum', 'ETH')
-          ],
-          maxDifferingPercent: 0.5,
-          reason: 'status bar clock'
-        },
+        // This screen takes no golden image, since its rows show live
+        // exchange rates and the notification cards below them change with
+        // the account's age (the 2FA reminder appears 7 days after the
+        // world's account was created):
         compare: 'ai',
         prompt:
           'A wallet list shows two wallets, My Bitcoin and My Ethereum, and no error message'

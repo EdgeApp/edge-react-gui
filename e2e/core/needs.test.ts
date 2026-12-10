@@ -384,9 +384,11 @@ describe('the golden and AI lint', () => {
       '{"directory":"edge","parents":{}}'
     )
     const pins = [
-      'platform/devices/tour#tour/wallets-listed-ios-phone-ios26',
-      'platform/devices/tour#tour/wallets-listed-ios-phone-ios27',
+      'platform/devices/tour#tour/welcome-ios-phone-ios26',
+      'platform/devices/tour#tour/welcome-ios-phone-ios27',
       'platform/devices/tour#tour/settings-scrolled-android-phone-android16',
+      // A checkpoint with no golden any more (its screen shows prices):
+      'platform/devices/tour#tour/wallets-listed-android-phone-android17',
       'platform/devices/tour#tour/wallets-listed-ios-phone',
       'platform/devices/tour#tour/wallets-listed-ios-phone-android16',
       'platform/devices/tour#tour/back-home-ios-phone-ios26',
@@ -410,6 +412,7 @@ describe('the golden and AI lint', () => {
         'platform/devices/none#tour/wallets-listed-ios-phone-ios26',
         'platform/devices/tour#nope/wallets-listed-ios-phone-ios26',
         'platform/devices/tour#tour/back-home-ios-phone-ios26',
+        'platform/devices/tour#tour/wallets-listed-android-phone-android17',
         'platform/devices/tour#tour/wallets-listed-ios-phone',
         'platform/devices/tour#tour/wallets-listed-ios-phone-android16',
         'platform/devices/tour#tour/wallets-listed-ipad-ios26'
