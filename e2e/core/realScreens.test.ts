@@ -173,16 +173,14 @@ async function run(
     { control, e2eDir: makeE2eDir(dir) }
   )
   expect([result.reason, result.status]).toEqual([
-    scenario === 'tour'
-      ? 'unbaselined: wallets-listed, settings-scrolled'
-      : undefined,
+    scenario === 'tour' ? 'unbaselined: settings-scrolled' : undefined,
     scenario === 'tour' ? 'unbaselined' : 'passed'
   ])
   return device
 }
 
 /** The tour's goldens, each pinned and its image handed. */
-const TOUR_GOLDENS = ['wallets-listed', 'settings-scrolled']
+const TOUR_GOLDENS = ['settings-scrolled']
 
 /**
  * Runs the tour (or a spec in its place, under its id) with its goldens
@@ -393,74 +391,38 @@ describe("the rigs on an iPhone's real screens", () => {
   })
 })
 
-describe("the tour's golden masks on both phones' real screens", () => {
-  const MASK = [
-    { id: 'walletListRow.My Bitcoin.BTC' },
-    { id: 'walletListRow.My Ethereum.ETH' }
-  ]
-
+describe("the tour's goldens on both phones' real screens", () => {
   for (const platform of ['android', 'ios'] as const) {
-    it(`finds each mask's element on the ${platform} wallet list`, async () => {
+    it(`compares each golden on a ${platform} screen with no prices`, async () => {
       const { device, result, seen } = await runPinned(tour, platform)
       expect([result.reason, result.status]).toEqual([undefined, 'passed'])
       const compares = device.log
         .filter(c => c.command === 'assertScreenshot')
         .map(c => (c.params as { mask?: unknown }).mask)
-      expect(compares).toEqual([MASK, undefined])
-      // The wallets-listed compare ran on the captured wallet list, which
-      // shows each mask's id, so the fake's mask lookup found them there:
+      expect(compares).toEqual([undefined])
+      // The one compare ran on the captured Settings screen, after sign-in,
+      // which shows no price from the rates servers:
       const screens = readScreens(platform)
-      expect(seen[0]).toEqual(screens['wallet-list'])
-      for (const { id } of MASK) expect(seen[0]).toContain(id)
+      expect(seen).toEqual([screens['settings-bottom']])
+      for (const screen of seen) {
+        expect(screen.filter(text => /\$[0-9]/.test(text))).toEqual([])
+      }
       expect(
         result.checkpoints.map(c => [c.id, c.layers.golden?.verdict])
       ).toEqual([
-        ['wallets-listed', 'passed'],
+        ['wallets-listed', undefined],
         ['wallet-row-actions', undefined],
         ['settings-scrolled', 'passed'],
         ['back-home', undefined]
       ])
     })
-
-    it(`fails wallets-listed on the ${platform} when a mask id is renamed`, async () => {
-      // The ETH row's id as a rename in the app or the rig would leave it:
-      const renamed: EdgeE2eSpec = {
-        ...tour,
-        scenarios: {
-          tour: async ctx => {
-            await tour.scenarios.tour({
-              ...ctx,
-              checkpoint: async (id, opts) => {
-                await ctx.checkpoint(
-                  id,
-                  opts?.golden?.mask == null
-                    ? opts
-                    : {
-                        ...opts,
-                        golden: {
-                          ...opts.golden,
-                          mask: opts.golden.mask.map(selector =>
-                            selector.id === 'walletListRow.My Ethereum.ETH'
-                              ? { id: 'walletListRow.Ethereum.ETH' }
-                              : selector
-                          )
-                        }
-                      }
-                )
-              }
-            })
-          }
-        }
-      }
-      const { result } = await runPinned(renamed, platform)
-      expect(result.status).toBe('failed')
-      const listed = result.checkpoints.find(c => c.id === 'wallets-listed')
-      expect(listed?.status).toBe('failed')
-      expect(listed?.layers.golden).toMatchObject({
-        verdict: 'failed',
-        reason: 'mask element walletListRow.Ethereum.ETH not found'
-      })
-      expect(listed?.layers.golden?.differingPercent).toBeUndefined()
-    })
   }
+
+  it('shows a price on the wallet list, which has no golden', () => {
+    for (const screens of [androidScreens, iosScreens]) {
+      expect(screens['wallet-list'].some(text => /\$[0-9]/.test(text))).toBe(
+        true
+      )
+    }
+  })
 })

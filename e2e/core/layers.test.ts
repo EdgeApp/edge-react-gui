@@ -923,7 +923,7 @@ describe('media', () => {
 })
 
 describe('the tour', () => {
-  const TOUR_GOLDENS = ['wallets-listed', 'settings-scrolled']
+  const TOUR_GOLDENS = ['settings-scrolled']
 
   for (const platform of ['ios', 'android'] as const) {
     for (const mode of ['unpinned', 'pinned', 'default e2e dir'] as const) {
@@ -1021,11 +1021,13 @@ describe('the tour', () => {
           const committed = (key: string): string =>
             join(__dirname, '..', 'goldens', 'edge', `${key}.sha256`)
           pinsRead.mockRestore()
-          if (fs.existsSync(committed(keys[0]))) {
-            // A committed pin with no image handed is refused at once:
-            expect(read).toEqual([committed(keys[0])])
+          const first = keys.findIndex(key => fs.existsSync(committed(key)))
+          if (first >= 0) {
+            // A committed pin with no image handed is refused at once; the
+            // goldens before it, with no pin, were read and left unbaselined:
+            expect(read).toEqual(keys.slice(0, first + 1).map(committed))
             expect(result.status).toBe('blocked')
-            expect(result.reason).toContain(keys[0])
+            expect(result.reason).toContain(keys[first])
             return
           }
           expect(read).toEqual(
@@ -1048,7 +1050,7 @@ describe('the tour', () => {
             ? { status: 'passed' }
             : {
                 status: 'unbaselined',
-                reason: 'unbaselined: wallets-listed, settings-scrolled'
+                reason: 'unbaselined: settings-scrolled'
               }
         )
         const used = new Set(device.log.map(c => c.command))
@@ -1091,8 +1093,7 @@ describe('the tour', () => {
           'pressKey Enter',
           'tapOn Assets',
           'assertNotVisible Already have an account? Sign in',
-          ...(pinned ? [`assertScreenshot ${images[0]}`] : []),
-          'assertWithAI A wallet list shows two wallets, My Bitcoin and My Ethereum, and no error message',
+          'assertWithAI A wallet list with a Bitcoin wallet named My Bitcoin and an Ethereum wallet below it, and no error message; notification cards may cover part of the list',
           'startRecording tour-swipe',
           'swipe',
           'assertVisible walletListRow.My Bitcoin.BTC.send',
@@ -1108,7 +1109,7 @@ describe('the tour', () => {
           'scroll DOWN',
           'scroll DOWN',
           'waitForAnimationToEnd',
-          ...(pinned ? [`assertScreenshot ${images[1]}`] : []),
+          ...(pinned ? [`assertScreenshot ${images[0]}`] : []),
           'scroll UP',
           platform === 'android' ? 'back' : 'tapOn chevronBack',
           'assertWithAI The wallet list is on screen again'
@@ -1131,7 +1132,7 @@ describe('the tour', () => {
           { startX: 400, startY: 750, endX: 200, endY: 750, duration: 400 },
           { startX: 200, startY: 750, endX: 400, endY: 750, duration: 400 }
         ])
-        // The tour's masks and tolerance reach Mason, in order:
+        // The tour's tolerance reaches Mason, in order, with no masks:
         const compares = device.log.filter(
           c => c.command === 'assertScreenshot'
         )
@@ -1140,18 +1141,8 @@ describe('the tour', () => {
             ? [
                 {
                   path: images[0],
-                  mask: [
-                    { id: 'walletListRow.My Bitcoin.BTC' },
-                    { id: 'walletListRow.My Ethereum.ETH' }
-                  ],
                   requireBaseline: true,
                   captureOut: `goldens/${keys[0]}.png`,
-                  thresholdPercentage: 99.5
-                },
-                {
-                  path: images[1],
-                  requireBaseline: true,
-                  captureOut: `goldens/${keys[1]}.png`,
                   thresholdPercentage: 99.5
                 }
               ]
@@ -1159,7 +1150,7 @@ describe('the tour', () => {
         )
         const golden = pinned ? 'passed' : 'unbaselined'
         expect(result.checkpoints.map(c => [c.id, c.status])).toEqual([
-          ['wallets-listed', golden],
+          ['wallets-listed', 'passed'],
           ['wallet-row-actions', 'passed'],
           ['settings-scrolled', golden],
           ['back-home', 'passed']

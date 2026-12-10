@@ -4,12 +4,7 @@ import { SIGN_IN_TEXT, signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
 import { goBack, openAssets, scrollToEnd } from '../../../rigs/navigation'
 import { openSettings, openSideMenu } from '../../../rigs/sideMenu'
-import {
-  closeRow,
-  openRowActions,
-  sendActions,
-  walletRow
-} from '../../../rigs/walletList'
+import { closeRow, openRowActions, sendActions } from '../../../rigs/walletList'
 
 /** A row near the bottom of Settings, below the first screen on any phone. */
 const LAST_SETTINGS_ROW = { text: 'Clear Logs' }
@@ -58,18 +53,13 @@ export default defineHarness({
           { text: 'My Ethereum' },
           { text: SIGN_IN_TEXT, absent: true }
         ],
-        golden: {
-          // The balances move with the chains; each row's name is in expect:
-          mask: [
-            walletRow('My Bitcoin', 'BTC'),
-            walletRow('My Ethereum', 'ETH')
-          ],
-          maxDifferingPercent: 0.5,
-          reason: 'status bar clock'
-        },
+        // This screen takes no golden image, since its rows show live
+        // exchange rates and the notification cards below them change with
+        // the account's age (the 2FA reminder appears 7 days after the
+        // world's account was created):
         compare: 'ai',
         prompt:
-          'A wallet list shows two wallets, My Bitcoin and My Ethereum, and no error message'
+          'A wallet list with a Bitcoin wallet named My Bitcoin and an Ethereum wallet below it, and no error message; notification cards may cover part of the list'
       })
 
       // swipe and waitForAnimationToEnd, recorded:
@@ -103,7 +93,8 @@ export default defineHarness({
         timeout: 120000
       })
       // Where that stops varies by a few points each run; the golden needs
-      // the list at rest at its end:
+      // the list at rest at its end. The tour's only golden is this screen,
+      // signed in and showing no prices from the live rates servers:
       await scrollToEnd(ctx, 'phone')
       await ctx.checkpoint('settings-scrolled', {
         on: 'phone',
