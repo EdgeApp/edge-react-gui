@@ -43,7 +43,9 @@
 // daemons, and the control server. The rates server answers from the
 // stack's fixed rates: `--fixed-rates <file>`, else the checkout's
 // e2e/fixtures/stack/fixedRates.json, else the built-in default
-// (fixedRates.ts). The push server records each push in `push-captures`
+// (fixedRates.ts). Its coinrank is the checkout's
+// e2e/fixtures/stack/coinrank.json (coinrank.ts), which the control server
+// writes into Redis. The push server records each push in `push-captures`
 // instead of sending it.
 
 import { randomBytes } from 'node:crypto'
@@ -61,6 +63,7 @@ import { remember } from '../redact'
 import type { SpaceKey, SpacesClient } from '../spaces'
 import { type ApiKeyPair, baselineCheck } from './baseline'
 import { type AcmeClient, ensureCertificate } from './certs'
+import { type Coinrank, readCoinrank } from './coinrank'
 import { type FixedRates, readFixedRates } from './fixedRates'
 import {
   ensureImage,
@@ -512,6 +515,7 @@ export async function up(
   // Everything that can block, before anything is made:
   checkCheckout(options.checkout)
   const fixed = readFixedRates(options.checkout, options.fixedRatesFile)
+  const ranked = readCoinrank(options.checkout)
   if (options.name != null && !isPoolName(options.name))
     throw new Blocked(`${options.name} is not a pool name (p01 … p32)`)
   const ttlMinutes = options.ttlMinutes ?? ctx.config.stackTtlMinutes
@@ -544,6 +548,7 @@ export async function up(
   const createdAt = ctx.now().toISOString()
   ctx.say(`Bringing up ${id}.`)
   ctx.say(`Fixed rates: ${fixed.source}.`)
+  ctx.say(`Coinrank: ${ranked.source}.`)
   try {
     return await build(
       ctx,
@@ -552,7 +557,8 @@ export async function up(
       servers,
       ttlMinutes,
       options,
-      fixed.fixedRates
+      fixed.fixedRates,
+      ranked.coinrank
     )
   } catch (error) {
     ctx.say(`up failed: ${(error as Error).message}`)
@@ -574,7 +580,8 @@ async function build(
   servers: Record<string, { module: string; commit: string; ref?: string }>,
   ttlMinutes: number,
   options: UpOptions,
-  fixedRates: FixedRates
+  fixedRates: FixedRates,
+  coinrank: Coinrank
 ): Promise<StackRecord> {
   // 1. The image:
   const image = await stackImage(ctx, id)
@@ -696,6 +703,7 @@ async function build(
     ipApiKey: options.ipApiKey,
     certificate,
     fixedRates,
+    coinrank,
     edgeServersInternal: edgeServersInternalOf(
       await infoDefaultsOf(box, rebuild.includes('info')),
       name

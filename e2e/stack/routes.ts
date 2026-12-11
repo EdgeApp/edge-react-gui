@@ -9,9 +9,11 @@ import {
 } from 'node:fs'
 
 import { base58Encode } from './base58.ts'
+import { asCoinrank, type Coinrank, writeCoinrank } from './coinrank.ts'
 import type { StackConfig, StackUnit } from './config.ts'
 import { type CouchClient, type CouchDoc, purgeBatches } from './couch.ts'
 import { asFixedRates, type FixedRates } from './fixedRates.ts'
+import type { RedisClient } from './redis.ts'
 import {
   asWorldFiles,
   findOwnedDocs,
@@ -33,6 +35,10 @@ export interface ControlDeps {
   sleep?: (ms: number) => Promise<void>
   /** Reaches the stack's own servers; the global fetch by default. */
   fetch?: typeof fetch
+  /** The Redis the rates server reads coinrank from, when the stack has one. */
+  redis?: RedisClient
+  /** The clock coinrank records are stamped with. */
+  now?: () => Date
 }
 
 export interface Reply {
@@ -491,6 +497,71 @@ export async function setFixedRates(
     { name: 'rates', unit: rates.unit, logFile: '', port: rates.port }
   ])
   return ok({ fixedRates, restarted })
+}
+
+// ---------------------------------------------------------------------
+// POST /rates/coinrank
+// ---------------------------------------------------------------------
+
+/**
+ * Sets the rates server's coinrank, `{ coinrank: { markets } }`, or puts
+ * the stack's own back with `{ coinrank: null }`. The rates server reads it
+ * from Redis on each request, so nothing restarts; the other fiats' cached
+ * conversions are deleted so they follow at once.
+ */
+export async function setCoinrank(
+  deps: ControlDeps,
+  body: unknown
+): Promise<Reply> {
+  const own = deps.config.rates?.coinrank
+  if (own == null || deps.redis == null) {
+    return notFound('this stack has no coinrank')
+  }
+  const raw = asObject(body)
+  if (!('coinrank' in raw)) return badRequest('coinrank is required')
+  let coinrank: Coinrank
+  try {
+    coinrank =
+      raw.coinrank === null ? own.defaultCoinrank : asCoinrank(raw.coinrank)
+  } catch (error: unknown) {
+    return badRequest((error as Error).message)
+  }
+  const cleared = await writeCoinrank(
+    deps.redis,
+    coinrank,
+    (deps.now ?? (() => new Date()))()
+  )
+  return ok({ markets: coinrank.markets.length, cleared })
+}
+
+/**
+ * Writes the stack's own coinrank, as the control server starts. Redis may
+ * still be starting, so a refused write is tried again, up to `tries` times.
+ */
+export async function seedCoinrank(
+  deps: ControlDeps,
+  tries = 30
+): Promise<boolean> {
+  const own = deps.config.rates?.coinrank
+  if (own == null || deps.redis == null) return false
+  const sleep =
+    deps.sleep ??
+    (async (ms: number) => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  for (let i = 1; ; i++) {
+    try {
+      await writeCoinrank(
+        deps.redis,
+        own.defaultCoinrank,
+        (deps.now ?? (() => new Date()))()
+      )
+      return true
+    } catch (error: unknown) {
+      if (i >= tries) throw error
+      await sleep(1000)
+    }
+  }
 }
 
 // ---------------------------------------------------------------------

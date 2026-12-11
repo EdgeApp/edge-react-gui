@@ -35,7 +35,7 @@ npm run -s e2e -- world build|verify <world> --stack <handle file>
 | `rigs/`                         | navigation shared by specs: `launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`                              |
 | `core/`                         | the spec, the harness, its context, checkpoints, goldens and media, world tooling, `validate`, the lint, `manifest` and `select`    |
 | `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it |
-| `fixtures/`                     | `stack/apiKeys.json`, `stack/fixedRates.json`, and one folder per world under `worlds/`                                             |
+| `fixtures/`                     | `stack/apiKeys.json`, `stack/fixedRates.json`, `stack/coinrank.json`, and one folder per world under `worlds/`                      |
 | `goldens.json`, `goldens/edge/` | the goldens' folder and stage parents, and one pin per golden checkpoint                                                            |
 | `manifest.json`                 | every spec's id, scenarios, surfaces, needs, `covers` and minutes                                                                   |
 | `stack/`                        | the control server, copied onto every stack                                                                                         |
@@ -165,6 +165,7 @@ Behind a bearer token it answers:
 - `POST /login/api-keys` and `DELETE /login/api-keys/:apiKey`: register or remove a key with the login and info servers, and with the push server when the stack has one;
 - `GET /server-log?unit=&since=`: a unit's log from a byte offset, `caddy` for the access log;
 - `POST /rates/fixed { fixedRates }`: sets the rates server's fixed rates and waits for it to restart. `default` is the USD price of every crypto asset; an override is `{ rate, pluginId, tokenId }` (USD per unit of that asset) or `{ rate, fiatCurrency }` (units of that fiat per USD, such as `{ "rate": 0.9, "fiatCurrency": "iso:EUR" }`); any other fiat is 1:1 with USD. `{ "fixedRates": null }` puts back the stack's own, which `stack up` reads from `fixtures/stack/fixedRates.json`;
+- `POST /rates/coinrank { coinrank }`: sets the markets the rates server answers `/v2/coinrank`, `/v2/coinrankList` and `/v2/coinrankAsset` from, `{ markets: [{ assetId, currencyCode, currencyName, rank, price, … }] }`, with USD prices; any number a market leaves out is 0. It writes the rates server's Redis record (a stack runs no coinrank engine) and deletes the other fiats' cached conversions, so a request in another fiat converts the new list through the fixed rates. Nothing restarts. `{ "coinrank": null }` puts back the stack's own, which `stack up` reads from `fixtures/stack/coinrank.json` and the control server writes as it starts. A scenario that sets one calls `setCoinrank(null)` in a `finally`;
 - `POST /push/notify { loginId, title, body }`: sends a push to a login (base64, as worlds store it) through the stack's push server. The stack's push server is capture-only: each would-be send is written to the `push-captures` database, which `POST /couch/find` reads, and nothing reaches a phone.
 
 ## Compositions

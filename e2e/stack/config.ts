@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 
+import { asCoinrank, type Coinrank } from './coinrank.ts'
 import { asFixedRates, type FixedRates } from './fixedRates.ts'
 
 /**
@@ -46,6 +47,12 @@ export interface StackRates {
   port: number
   /** The stack's own fixed rates, which `{ fixedRates: null }` puts back. */
   defaultFixedRates: FixedRates
+  /**
+   * The Redis the rates server reads coinrank from, and the stack's own
+   * coinrank, written there as the control server starts and put back by
+   * `{ coinrank: null }`. A stack from before coinrank has neither.
+   */
+  coinrank?: { redisUrl: string; defaultCoinrank: Coinrank }
 }
 
 export interface StackPush {
@@ -85,11 +92,29 @@ function asOptionalRates(raw: unknown): StackRates | undefined {
   } catch (error: unknown) {
     throw new TypeError(`config: ${(error as Error).message}`)
   }
+  let coinrank: StackRates['coinrank']
+  if (obj.redisUrl != null || obj.defaultCoinrank != null) {
+    try {
+      coinrank = {
+        redisUrl: asString(obj.redisUrl, 'rates.redisUrl'),
+        defaultCoinrank: asCoinrank(
+          obj.defaultCoinrank,
+          'rates.defaultCoinrank'
+        )
+      }
+    } catch (error: unknown) {
+      const { message } = error as Error
+      throw new TypeError(
+        message.startsWith('config: ') ? message : `config: ${message}`
+      )
+    }
+  }
   return {
     configFile: asString(obj.configFile, 'rates.configFile'),
     unit: asString(obj.unit, 'rates.unit'),
     port: asPort(obj.port, 'rates.port'),
-    defaultFixedRates
+    defaultFixedRates,
+    ...(coinrank == null ? {} : { coinrank })
   }
 }
 

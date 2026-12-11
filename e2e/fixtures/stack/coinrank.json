@@ -1,0 +1,61 @@
+{
+  "markets": [
+    {
+      "assetId": "bitcoin",
+      "currencyCode": "BTC",
+      "currencyName": "Bitcoin",
+      "rank": 1,
+      "price": 10000,
+      "marketCap": 1500000000000,
+      "volume24h": 20000000000,
+      "percentChange": {
+        "hours1": 0,
+        "hours24": 0,
+        "days7": 0,
+        "days30": 0,
+        "year1": 0
+      },
+      "circulatingSupply": 150000000,
+      "totalSupply": 150000000,
+      "maxSupply": 210000000
+    },
+    {
+      "assetId": "ethereum",
+      "currencyCode": "ETH",
+      "currencyName": "Ethereum",
+      "rank": 2,
+      "price": 10000,
+      "marketCap": 1200000000000,
+      "volume24h": 10000000000,
+      "percentChange": {
+        "hours1": 0,
+        "hours24": 0,
+        "days7": 0,
+        "days30": 0,
+        "year1": 0
+      },
+      "circulatingSupply": 120000000,
+      "totalSupply": 120000000,
+      "maxSupply": 0
+    },
+    {
+      "assetId": "litecoin",
+      "currencyCode": "LTC",
+      "currencyName": "Litecoin",
+      "rank": 3,
+      "price": 10000,
+      "marketCap": 750000000000,
+      "volume24h": 1000000000,
+      "percentChange": {
+        "hours1": 0,
+        "hours24": 0,
+        "days7": 0,
+        "days30": 0,
+        "year1": 0
+      },
+      "circulatingSupply": 75000000,
+      "totalSupply": 84000000,
+      "maxSupply": 84000000
+    }
+  ]
+}

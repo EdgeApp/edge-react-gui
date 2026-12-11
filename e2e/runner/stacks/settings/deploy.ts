@@ -4,6 +4,7 @@
 // CouchDB documents they read at boot, then the units, the control server's
 // config and the Caddyfile, and starts them.
 
+import type { Coinrank } from '../coinrank'
 import type { FixedRates } from '../fixedRates'
 import { serverInstallOf, UPLOAD_DIR } from '../image'
 import { SERVER_NAMES, type ServerName, type Servers } from '../stackServers'
@@ -70,6 +71,8 @@ export interface DeployInput {
   edgeServersInternal: object
   /** The stack's fixed rates, for the rates server and the control server's default. */
   fixedRates: FixedRates
+  /** The stack's coinrank, which the control server writes into Redis. */
+  coinrank: Coinrank
 }
 
 const json = (value: object): string => `${JSON.stringify(value, null, 2)}\n`
@@ -202,7 +205,7 @@ ${SERVER_NAMES.map(server =>
     '644'
   )}${heredoc(
     `${ETC}/control.json`,
-    json(controlConfigOf(secrets, servers, input.fixedRates))
+    json(controlConfigOf(secrets, servers, input.fixedRates, input.coinrank))
   )}${heredoc('/etc/caddy/Caddyfile', caddyfileOf(name, servers), '644')}
 touch ${CADDY_ACCESS_LOG} && chown caddy:caddy ${CADDY_ACCESS_LOG}
 systemctl daemon-reload

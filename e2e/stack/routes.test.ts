@@ -21,8 +21,10 @@ import {
 } from '@jest/globals'
 
 import { type FakeCouch, makeFakeCouch } from '../test/fakeCouch'
+import { COINRANK_KEY } from './coinrank'
 import type { StackConfig } from './config'
 import type { CouchDoc } from './couch'
+import type { RedisClient } from './redis'
 import {
   type ControlDeps,
   couchFind,
@@ -31,7 +33,9 @@ import {
   health,
   notifyPush,
   restoreWorld,
+  seedCoinrank,
   serverLog,
+  setCoinrank,
   setFixedRates,
   UnitsNotReady
 } from './routes'
@@ -852,5 +856,99 @@ describe('serverLog', () => {
     expect(body.truncated).toBe(true)
     expect(body.from).toBe(1024 * 1024)
     expect(body.text.length).toBe(4 * 1024 * 1024)
+  })
+})
+
+describe('setCoinrank and seedCoinrank', () => {
+  const btc = {
+    assetId: 'bitcoin',
+    currencyCode: 'BTC',
+    currencyName: 'Bitcoin',
+    rank: 1,
+    price: 10000
+  }
+  const eth = { ...btc, assetId: 'ethereum', currencyCode: 'ETH', rank: 2 }
+  let keys: Record<string, string>
+  let failures: number
+
+  beforeEach(() => {
+    keys = { 'coinrank_iso:EUR': 'cached' }
+    failures = 0
+    const redis: RedisClient = {
+      set: async (key, value) => {
+        if (failures > 0) {
+          failures--
+          throw new Error('ECONNREFUSED')
+        }
+        keys[key] = value
+      },
+      del: async list => {
+        keys = Object.fromEntries(
+          Object.entries(keys).filter(([key]) => !list.includes(key))
+        )
+        return list.length
+      },
+      scan: async () => Object.keys(keys).filter(k => k.startsWith('coinrank_'))
+    }
+    deps.redis = redis
+    deps.now = () => new Date('2026-12-11T10:00:00Z')
+    deps.sleep = async () => {}
+    deps.config.rates = {
+      configFile: join(dir, 'serverConfig.json'),
+      unit: 'edge-e2e-rates',
+      port: 8050,
+      defaultFixedRates: { default: 10000, overrides: [] },
+      coinrank: {
+        redisUrl: 'redis://127.0.0.1:6379/0',
+        defaultCoinrank: { markets: [] }
+      }
+    }
+  })
+
+  const stored = (): { lastUpdate: string; markets: Array<{ rank: number }> } =>
+    JSON.parse(keys[COINRANK_KEY])
+
+  it("writes a coinrank, clears the cached conversions, and puts the stack's own back", async () => {
+    const reply = await setCoinrank(deps, { coinrank: { markets: [eth, btc] } })
+    expect(reply).toEqual({ status: 200, body: { markets: 2, cleared: 1 } })
+    expect(Object.keys(keys)).toEqual([COINRANK_KEY])
+    expect(stored().lastUpdate).toBe('2026-12-11T10:00:00.000Z')
+    expect(stored().markets.map(m => m.rank)).toEqual([1, 2])
+    expect(await setCoinrank(deps, { coinrank: null })).toEqual({
+      status: 200,
+      body: { markets: 0, cleared: 0 }
+    })
+    expect(stored().markets).toEqual([])
+  })
+
+  it('refuses a bad body, naming the field, and writes nothing', async () => {
+    expect((await setCoinrank(deps, {})).body).toEqual({
+      error: 'coinrank is required'
+    })
+    const reply = await setCoinrank(deps, {
+      coinrank: { markets: [{ ...btc, rank: 0 }] }
+    })
+    expect(reply.status).toBe(400)
+    expect((reply.body as { error: string }).error).toMatch(
+      'coinrank.markets[0].rank'
+    )
+    expect(keys[COINRANK_KEY]).toBeUndefined()
+  })
+
+  it('is not found on a stack without coinrank or Redis', async () => {
+    deps.redis = undefined
+    expect((await setCoinrank(deps, { coinrank: null })).status).toBe(404)
+    expect(await seedCoinrank(deps)).toBe(false)
+    deps.config.rates = undefined
+    expect((await setCoinrank(deps, { coinrank: null })).status).toBe(404)
+  })
+
+  it("seeds the stack's own, retrying while Redis starts, then gives up", async () => {
+    deps.config.rates!.coinrank!.defaultCoinrank = { markets: [btc] as any }
+    failures = 2
+    expect(await seedCoinrank(deps)).toBe(true)
+    expect(stored().markets).toHaveLength(1)
+    failures = 5
+    await expect(seedCoinrank(deps, 3)).rejects.toThrow('ECONNREFUSED')
   })
 })

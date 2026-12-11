@@ -2,6 +2,7 @@
 // script Mason runs at creation (the firewall), and the control server's
 // config.
 
+import { type Coinrank, STACK_REDIS_URL } from '../coinrank'
 import type { FixedRates } from '../fixedRates'
 import { hostOf } from '../names'
 import {
@@ -191,14 +192,17 @@ WantedBy=multi-user.target
  * The control server's config file. Each server
  * unit's `port` lets /health call it ready only once something answers
  * HTTP there; a daemon has no port. `rates` lets `POST /rates/fixed`
- * rewrite the rates server's config and restart it; `push` lets
+ * rewrite the rates server's config and restart it, and its `redisUrl` and
+ * `defaultCoinrank` let the control server write the coinrank the rates
+ * server answers (as it starts, and on `POST /rates/coinrank`); `push` lets
  * `POST /push/notify` send through the push server with the stack's admin
  * key, which is held here alone.
  */
 export function controlConfigOf(
   secrets: StackSecrets,
   servers: Servers,
-  defaultFixedRates: FixedRates
+  defaultFixedRates: FixedRates,
+  defaultCoinrank: Coinrank
 ): object {
   return {
     port: CONTROL_PORT,
@@ -225,7 +229,9 @@ export function controlConfigOf(
       configFile: `${serverDir('rates')}/serverConfig.json`,
       unit: unitOf('rates'),
       port: servers.rates.port,
-      defaultFixedRates
+      defaultFixedRates,
+      redisUrl: STACK_REDIS_URL,
+      defaultCoinrank
     },
     push: {
       url: loopbackOf(servers.push.port),

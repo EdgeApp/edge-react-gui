@@ -214,6 +214,11 @@ is kept here or in the bucket.
   config and restarts it. Historical rates come from the stack's
   `rates_data` CouchDB database when a world stores them, and from the fixed
   rates otherwise. `run --stack` refuses `--fixed-rates`.
+  The stack's coinrank (`/v2/coinrank` and its siblings) comes from the
+  checkout's `e2e/fixtures/stack/coinrank.json`, else no markets; `stack up`
+  blocks on a bad shape and hands it to the control server, which writes it
+  into the stack's Redis as it starts. A spec changes it with
+  `POST /rates/coinrank` (`null` puts the stack's own back).
 - **Capture-only push.** The push server stores the app's registrations
   and runs its delivery decision, but sends nothing: each would-be push is
   a document in the `push-captures` CouchDB database, which a spec reads

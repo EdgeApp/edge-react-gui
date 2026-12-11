@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs'
 
+import type { CoinrankInput } from '../stack/coinrank'
 import type { CouchDoc } from '../stack/couch'
 import type { FixedRates } from '../stack/fixedRates'
 import type { WorldFiles } from '../stack/world'
 
+export type { CoinrankInput } from '../stack/coinrank'
 export type { FixedRates } from '../stack/fixedRates'
 
 export type StackService = 'login' | 'sync' | 'info' | 'control'
@@ -65,6 +67,11 @@ export interface ControlClient {
    * `null` puts the stack's own back.
    */
   setFixedRates: (fixedRates: FixedRates | null) => Promise<void>
+  /**
+   * Sets the coinrank the rates server answers (USD prices; other fiats
+   * convert through the fixed rates); `null` puts the stack's own back.
+   */
+  setCoinrank: (coinrank: CoinrankInput | null) => Promise<void>
   /** Sends a push to a login (base64) through the stack's push server. */
   notifyPush: (push: {
     loginId: string
@@ -204,6 +211,9 @@ export function makeControlClient(
       ),
     setFixedRates: async fixedRates => {
       await call<unknown>('POST', '/rates/fixed', { fixedRates })
+    },
+    setCoinrank: async coinrank => {
+      await call<unknown>('POST', '/rates/coinrank', { coinrank })
     },
     notifyPush: async push =>
       await call<{ status: number }>('POST', '/push/notify', push)

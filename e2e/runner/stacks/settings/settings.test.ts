@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { execFile } from '../../exec'
+import type { Coinrank } from '../coinrank'
 import type { FixedRates } from '../fixedRates'
 import { pinnedServers } from '../stackServers'
 import { type DeployInput, deployScriptOf, heredoc } from './deploy'
@@ -56,6 +57,17 @@ const FIXED: FixedRates = {
     { rate: 0.9, fiatCurrency: 'iso:EUR' }
   ]
 }
+const COINRANK: Coinrank = {
+  markets: [
+    {
+      assetId: 'bitcoin',
+      currencyCode: 'BTC',
+      currencyName: 'Bitcoin',
+      rank: 1,
+      price: 10000
+    }
+  ]
+}
 const IP_API = 'test-ip-api-key-0001'
 const CERT_KEY =
   '-----BEGIN PRIVATE KEY-----\ntest-private-key-body-0001\n-----END PRIVATE KEY-----\n'
@@ -105,7 +117,8 @@ const input = (rebuild: DeployInput['rebuild'] = []): DeployInput => ({
     key: CERT_KEY
   },
   edgeServersInternal: edgeServersInternalOf(defaultsFixture, 'p01'),
-  fixedRates: FIXED
+  fixedRates: FIXED,
+  coinrank: COINRANK
 })
 
 /** Answers, per line of a script, whether it is a heredoc body line. */
@@ -313,7 +326,7 @@ describe('settings: stack machine files', () => {
 
   it('builds the Caddyfile', () => {
     const caddy = caddyfileOf('p01', servers)
-    const control: any = controlConfigOf(secrets, servers, FIXED)
+    const control: any = controlConfigOf(secrets, servers, FIXED, COINRANK)
     assert.equal(control.accessLog, CADDY_ACCESS_LOG)
     assert.equal(CADDY_ACCESS_LOG, '/var/log/caddy/edge-e2e-access.log')
     const sites = caddy
@@ -518,7 +531,7 @@ describe('settings: stack machine files', () => {
       push: 8060,
       referral: 8070
     }
-    const config: any = controlConfigOf(secrets, servers, FIXED)
+    const config: any = controlConfigOf(secrets, servers, FIXED, COINRANK)
     assert.deepEqual(config, {
       port: 8090,
       token: secrets.controlToken,
@@ -544,7 +557,9 @@ describe('settings: stack machine files', () => {
         configFile: '/srv/edge-e2e/rates/serverConfig.json',
         unit: 'edge-e2e-rates',
         port: 8050,
-        defaultFixedRates: FIXED
+        defaultFixedRates: FIXED,
+        redisUrl: 'redis://127.0.0.1:6379/0',
+        defaultCoinrank: COINRANK
       },
       push: {
         url: 'http://127.0.0.1:8060',
