@@ -28,10 +28,11 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+
 import { maxSatisfying, valid } from 'semver'
 
 import { Blocked, HarnessFault } from './errors'
-import { Exec, execFile } from './exec'
+import { type Exec, execFile } from './exec'
 import spec from './masonRelease.json'
 
 /** Which mason-cli releases the runner takes, and where they are listed and served. */
@@ -134,7 +135,7 @@ export async function newestRelease(
   if (version == null)
     throw new Blocked(
       `no published mason-cli release is in ${spec.range} (listed: ${
-        versions.join(', ') || 'none'
+        versions.length > 0 ? versions.join(', ') : 'none'
       })`
     )
   return { version, release: `${spec.download}/v${version}` }
@@ -224,7 +225,7 @@ export async function masonCliBin(
       `no mason-cli ${
         release.version
       } release for ${os}-${arch} (its SHA256SUMS.cli lists ${
-        Object.keys(sums).join(', ') || 'nothing'
+        Object.keys(sums).length > 0 ? Object.keys(sums).join(', ') : 'nothing'
       })`
     )
   const url = `${release.release}/${name}`

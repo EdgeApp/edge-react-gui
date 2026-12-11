@@ -234,9 +234,7 @@ describe('scans', () => {
     assert.ok(names.includes('run.ts'))
     assert.ok(names.includes(join('compositions', 'build', 'mason.ts')))
     assert.ok(
-      !names.some(
-        name => name.startsWith(`test${'/'}`) || name.endsWith('.test.ts')
-      )
+      !names.some(name => name.startsWith(`test/`) || name.endsWith('.test.ts'))
     )
   })
 
@@ -264,7 +262,7 @@ describe('scans', () => {
   it('no module reads keys/ or thirdParty/: the secrets come from Mason', () => {
     const reads = [
       new RegExp('third' + 'Party'),
-      new RegExp(`${q}` + 'keys' + `(/|${q})`)
+      new RegExp(q + 'keys' + `(/|${q})`)
     ]
     for (const file of files) {
       const text = readFileSync(file, 'utf8')
@@ -357,14 +355,14 @@ describe('the scans catch what they ban', () => {
     const planted = [
       `const a = { bucket: '${'real' + '-bucket'}' }`,
       `const b = "${'https://real.nyc3.' + 'digitalocean' + 'spaces.com'}"`,
-      `const c = { ${'Bucket'}: x,`,
+      `const c = { Bucket: x,`,
       `  region: '${'nyc' + '3'}' }`,
       `const d = '${'/' + 'Users/someone'}'`,
       `const e = '${'/' + 'home/someone'}'`,
       `const f = '${'~/git-' + 'worktrees/x'}'`,
       `const g = '${'~/.' + 'cursor/keys'}'`,
       `const h = '${'edge-' + 'tester_branch'}'`,
-      `const i = '${'/' + 'home/edge-e2e/ok'}' + \`/${'home'}/\${user}\``,
+      `const i = '${'/' + 'home/edge-e2e/ok'}' + \`${'/' + 'home'}/\${user}\``,
       `const l = '${'/api/v2/projects/edge-' + 'tester/secrets'}'`,
       `const j = { bucket: '${FIXTURE_BUCKET}', region: '${FIXTURE_REGION}' }`,
       `const k = 'https://balls.edge.app/x'`,

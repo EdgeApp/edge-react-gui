@@ -4,9 +4,9 @@
 // CouchDB documents they read at boot, then the units, the control server's
 // config and the Caddyfile, and starts them.
 
-import { FixedRates } from '../fixedRates'
+import type { FixedRates } from '../fixedRates'
 import { serverInstallOf, UPLOAD_DIR } from '../image'
-import { SERVER_NAMES, ServerName, Servers } from '../stackServers'
+import { SERVER_NAMES, type ServerName, type Servers } from '../stackServers'
 import {
   caddyfileOf,
   controlConfigOf,
@@ -38,7 +38,7 @@ import {
   pushServicesOf,
   ratesConfigOf,
   referralConfigOf,
-  StackSecrets,
+  type StackSecrets,
   syncAccessSettingsOf,
   syncConfigOf
 } from './servers'

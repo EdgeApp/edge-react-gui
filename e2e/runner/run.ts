@@ -29,25 +29,31 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { AppPhase, installBuild, localBuild, pointAtStack } from './apps'
-import type { BuildAnswer } from './compositions/build/compose'
-import { Platform } from './compositions/build/mason'
+import { type AppPhase, installBuild, localBuild, pointAtStack } from './apps'
 import {
   capabilitiesOf,
   describeNeed,
   matches,
   platformOf
 } from './capabilities'
-import { RunnerConfig } from './config'
+import type { BuildAnswer } from './compositions/build/compose'
+import type { Platform } from './compositions/build/mason'
+import type { RunnerConfig } from './config'
 import { Containment } from './contain'
-import { DevicesClient, Lease, masonDevices } from './devices'
-import { Blocked, EXIT_CODES, isRunStatus, RunStatus, statusOf } from './errors'
+import { type DevicesClient, type Lease, masonDevices } from './devices'
+import {
+  Blocked,
+  EXIT_CODES,
+  isRunStatus,
+  type RunStatus,
+  statusOf
+} from './errors'
 import {
   acceptGoldens,
   checkAccept,
   fetchGoldens,
-  GoldenOs,
-  GoldenStore,
+  type GoldenOs,
+  type GoldenStore,
   goldenVariant,
   osMajorOf,
   pinsFor,
@@ -56,26 +62,26 @@ import {
   stageOf
 } from './goldens'
 import {
-  AppKind,
-  Handoff,
-  NormalizedNeeds,
+  type AppKind,
+  type Handoff,
+  type NormalizedNeeds,
   readNeeds,
   scenarioOf,
-  StackHandle,
-  SurfaceName
+  type StackHandle,
+  type SurfaceName
 } from './harness'
-import { Loaded } from './load'
+import type { Loaded } from './load'
 import { MasonWatch } from './masonOutage'
 import {
   allMatchesExcluded,
   excludedSet,
-  Held,
+  type Held,
   isPhysical,
   procureDevice,
-  Timers
+  type Timers
 } from './mesh'
 import { hide } from './redact'
-import { ControlClient, restoreWorlds } from './stacks/restore'
+import { type ControlClient, restoreWorlds } from './stacks/restore'
 
 export type SetupPhase =
   | 'build'
@@ -239,7 +245,7 @@ const ACCEPTING: RunStatus[] = ['passed', 'unbaselined', 'needs-review']
  */
 export function failedOnlyOnGoldens(result: any): boolean {
   if (result?.status !== 'failed') return false
-  if (!/^failed: /.test(String(result?.reason ?? ''))) return false
+  if (!String(result?.reason ?? '').startsWith('failed: ')) return false
   const failed = (
     Array.isArray(result?.checkpoints) ? result.checkpoints : []
   ).filter((row: any) => row?.status === 'failed')
@@ -346,7 +352,7 @@ export async function runTest(
         )
       apps[kind as AppKind] = id
     }
-    const appId = apps[surface.apps[0] as AppKind] as string
+    const appId = apps[surface.apps[0] as AppKind]!
     const secrets: Record<string, string> = {}
     for (const name of needs.secrets) {
       const value = declared[name]
@@ -507,7 +513,9 @@ export async function runTest(
         buildsDir: config.buildsDir,
         download: deps.download,
         say,
-        onStep: (next: AppPhase) => setPhase(next, roleName, device.device.id)
+        onStep: (next: AppPhase) => {
+          setPhase(next, roleName, device.device.id)
+        }
       }
       await installBuild(ctx, device.device.id, file)
       await pointAtStack(ctx, {

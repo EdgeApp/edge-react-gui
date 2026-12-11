@@ -1,7 +1,7 @@
 // Where things live on a stack machine. One place, so the image script, the
 // deploy script, the units and the control server's config agree.
 
-import { ServerName } from '../stackServers'
+import type { ServerName } from '../stackServers'
 
 export const SRV = '/srv/edge-e2e'
 export const ETC = '/etc/edge-e2e'

@@ -10,10 +10,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, describe, it } from 'node:test'
 
+import { Blocked } from '../errors'
+import { type Exec, execFile, type ExecOptions, mustSucceed } from '../exec'
+import { forgetAll } from '../redact'
 import {
   archive,
   branchTip,
-  CacheContext,
+  type CacheContext,
   clone,
   fetchOrigin,
   gitEnv,
@@ -27,9 +30,6 @@ import {
   showFile,
   worktree
 } from './cache'
-import { Blocked } from '../errors'
-import { Exec, execFile, ExecOptions, mustSucceed } from '../exec'
-import { forgetAll } from '../redact'
 
 const MODULE = 'edge-fake-module'
 const base = mkdtempSync(join(tmpdir(), 'edge-e2e-cache-'))
@@ -109,8 +109,12 @@ describe('cache', () => {
     nested = await commitFile('nested.txt', 'nested\n', 'nested')
     await sourceGit('checkout', '--quiet', 'main')
   })
-  after(() => rmSync(base, { recursive: true, force: true }))
-  afterEach(() => forgetAll())
+  after(() => {
+    rmSync(base, { recursive: true, force: true })
+  })
+  afterEach(() => {
+    forgetAll()
+  })
 
   it('always fetches over SSH, with no http.extraheader', () => {
     assert.equal(GITHUB_OWNER, 'EdgeApp')
@@ -341,7 +345,9 @@ describe('cache', () => {
     for (const call of calls) {
       const env = call.options?.env ?? {}
       assert.equal(
-        Object.values(env).some(value => value?.includes('extraheader')),
+        Object.values(env).some(
+          value => value?.includes('extraheader') === true
+        ),
         false
       )
     }

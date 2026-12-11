@@ -118,9 +118,10 @@ function readConfigFile(env: NodeJS.ProcessEnv): RunnerConfig {
         ? { ...fallback, ...parsed[key] }
         : parsed[key]
   }
+  const excludeDevices: unknown = out.excludeDevices
   if (
-    !Array.isArray(out.excludeDevices) ||
-    out.excludeDevices.some((id: unknown) => typeof id !== 'string')
+    !Array.isArray(excludeDevices) ||
+    excludeDevices.some((id: unknown) => typeof id !== 'string')
   ) {
     throw new Blocked(`${path}: excludeDevices must be a list of device ids`)
   }

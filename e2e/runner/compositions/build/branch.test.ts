@@ -5,32 +5,32 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { before, describe, it } from 'node:test'
 
-import { CacheContext, worktree } from '../cache'
-import {
-  buildBranchOf,
-  Composition,
-  compositionHash,
-  parseWiths,
-  resolveComposition
-} from '../compositions'
-import { Exec } from '../../exec'
+import type { Exec } from '../../exec'
 import { forgetAll, hide } from '../../redact'
 import {
   fakeRegistry,
   FIXTURE_GIT_ENV,
   fixtureGit,
-  ModuleWorld,
+  type ModuleWorld,
   moduleWorld,
   scriptedExec
 } from '../../test/fakes'
+import { type CacheContext, worktree } from '../cache'
 import {
-  BranchContext,
+  buildBranchOf,
+  type Composition,
+  compositionHash,
+  parseWiths,
+  resolveComposition
+} from '../compositions'
+import {
+  type BranchContext,
   checkPushAccess,
   identifierOfBranch,
   pruneBuilds,
   pushBuildBranch
 } from './branch'
-import { PackPlan, planPacks } from './packs'
+import { type PackPlan, planPacks } from './packs'
 
 const TOKEN = 'ghp_scottyFetchNotReal0001'
 const DAY = 24 * 3600 * 1000
@@ -298,19 +298,14 @@ describe('the build branch', () => {
 describe('the build commit identity', () => {
   /** The fixture environment without its GIT_AUTHOR_* and GIT_COMMITTER_*. */
   function bareEnv(globalConfig: string): NodeJS.ProcessEnv {
-    const env: NodeJS.ProcessEnv = {
-      ...FIXTURE_GIT_ENV,
-      GIT_CONFIG_GLOBAL: globalConfig
-    }
-    for (const key of [
-      'GIT_AUTHOR_NAME',
-      'GIT_AUTHOR_EMAIL',
-      'GIT_COMMITTER_NAME',
-      'GIT_COMMITTER_EMAIL'
-    ]) {
-      delete env[key]
-    }
-    return env
+    const {
+      GIT_AUTHOR_NAME: _authorName,
+      GIT_AUTHOR_EMAIL: _authorEmail,
+      GIT_COMMITTER_NAME: _committerName,
+      GIT_COMMITTER_EMAIL: _committerEmail,
+      ...env
+    }: NodeJS.ProcessEnv = FIXTURE_GIT_ENV
+    return { ...env, GIT_CONFIG_GLOBAL: globalConfig }
   }
 
   it("commits as the machine's configured git account", async () => {

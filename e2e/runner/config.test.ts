@@ -33,7 +33,9 @@ function blocked(fn: () => unknown, pattern: RegExp): void {
 }
 
 describe('config', () => {
-  after(() => rmSync(home, { recursive: true, force: true }))
+  after(() => {
+    rmSync(home, { recursive: true, force: true })
+  })
 
   it('answers defaults for a missing file', () => {
     const env = envWith()
@@ -67,7 +69,9 @@ describe('config', () => {
       })
     )
     const config = loadConfig(env)
-    assert.deepEqual(config.devSpace, { publicBase: 'https://cdn.example.com' })
+    assert.deepEqual(config.devSpace, {
+      publicBase: 'https://cdn.example.com'
+    })
     assert.equal(config.buildTimeoutMinutes, 30)
   })
 

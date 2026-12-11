@@ -16,9 +16,13 @@
 // `MasonError` with Mason's status and its own sentence; the caller turns
 // the sentences it knows into a `Blocked`.
 
-import { httpsTransport, MasonTransport, networkCode } from './compositions/build/mason'
+import {
+  httpsTransport,
+  type MasonTransport,
+  networkCode
+} from './compositions/build/mason'
 import { HarnessFault, MasonError } from './errors'
-import { MasonTarget, pinMismatchOf } from './mason'
+import { type MasonTarget, pinMismatchOf } from './mason'
 
 /** A Mason test machine's states. */
 export type MachineState =
@@ -113,8 +117,9 @@ export const PAIR_TIMEOUT_MS = 2 * 60 * 1000
 /** How long a snapshot may take: Mason fails one an hour after it started. */
 export const SNAPSHOT_TIMEOUT_MS = 70 * 60 * 1000
 
-const wait = async (ms: number): Promise<void> =>
+const wait = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
+}
 
 export interface MachinesOptions {
   target: MasonTarget

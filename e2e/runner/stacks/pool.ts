@@ -51,20 +51,20 @@ import { lookup as dnsLookup } from 'node:dns/promises'
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { archive, CacheContext, resolveRef } from '../compositions/cache'
-import { RunnerConfig } from '../config'
+import { archive, type CacheContext, resolveRef } from '../compositions/cache'
+import type { RunnerConfig } from '../config'
 import { Blocked, HarnessFault, MasonError } from '../errors'
-import { Exec, Remote, writePrivate } from '../exec'
+import { type Exec, type Remote, writePrivate } from '../exec'
 import type { StackHandle } from '../harness'
-import { AddressPair, Machine, Machines } from '../machines'
+import type { AddressPair, Machine, Machines } from '../machines'
 import { remember } from '../redact'
-import { SpaceKey, SpacesClient } from '../spaces'
-import { ApiKeyPair, baselineCheck } from './baseline'
-import { AcmeClient, ensureCertificate } from './certs'
-import { FixedRates, readFixedRates } from './fixedRates'
+import type { SpaceKey, SpacesClient } from '../spaces'
+import { type ApiKeyPair, baselineCheck } from './baseline'
+import { type AcmeClient, ensureCertificate } from './certs'
+import { type FixedRates, readFixedRates } from './fixedRates'
 import {
   ensureImage,
-  ImageContext,
+  type ImageContext,
   imageNameOf,
   imageScriptOf,
   must,
@@ -83,7 +83,7 @@ import {
   STACK_LABEL,
   stackId
 } from './names'
-import { controlClient, ControlTarget, waitHealthy } from './restore'
+import { controlClient, type ControlTarget, waitHealthy } from './restore'
 import { deployScriptOf } from './settings/deploy'
 import { initScriptOf, serviceUnitsOf } from './settings/droplet'
 import {
@@ -94,8 +94,8 @@ import {
   serverDir,
   WORLDS_DIR
 } from './settings/layout'
-import { edgeServersInternalOf, StackSecrets } from './settings/servers'
-import { SERVER_NAMES, ServerName, Servers } from './stackServers'
+import { edgeServersInternalOf, type StackSecrets } from './settings/servers'
+import { SERVER_NAMES, type ServerName, type Servers } from './stackServers'
 
 export type { StackHandle }
 
@@ -594,10 +594,11 @@ async function build(
     wanted: options.name,
     image,
     ttlMinutes,
-    onCreated: made =>
+    onCreated: made => {
       ctx.say(
         `Created machine ${made.id} for ${id}; waiting until it is ready.`
       )
+    }
   })
   const ip = machine.addressPair?.ip
   if (ip == null)

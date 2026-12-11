@@ -25,7 +25,10 @@ export type FixedRateOverride =
   | { rate: number; fiatCurrency: string }
 
 /** The fixed rates of a checkout with no `e2e/fixtures/stack/fixedRates.json`. */
-export const DEFAULT_FIXED_RATES: FixedRates = { default: 10000, overrides: [] }
+export const DEFAULT_FIXED_RATES: FixedRates = {
+  default: 10000,
+  overrides: []
+}
 
 const FIAT = /^iso:[A-Z]{3}$/
 
@@ -115,7 +118,10 @@ export function readFixedRates(
   if (path == null) {
     const own = checkoutFixedRatesPath(checkout)
     if (!existsSync(own))
-      return { fixedRates: DEFAULT_FIXED_RATES, source: 'the built-in default' }
+      return {
+        fixedRates: DEFAULT_FIXED_RATES,
+        source: 'the built-in default'
+      }
     path = own
   }
   if (!existsSync(path))

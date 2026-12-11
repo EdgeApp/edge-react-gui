@@ -26,7 +26,9 @@ export async function waitForDevice<T>(
     minutes,
     pollMs = 15_000,
     clock = Date.now,
-    sleep = async ms => await new Promise(resolve => setTimeout(resolve, ms)),
+    sleep = async ms => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    },
     say = () => undefined
   } = options
   const until = clock() + minutes * 60_000

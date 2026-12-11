@@ -13,7 +13,7 @@ import { devicesClient } from '../devices'
 import type { GoldenStore } from '../goldens'
 import type { HarnessModule, StackHandle } from '../harness'
 import type { RunDeps } from '../run'
-import { FakeMason, testTarget } from './fakeMason'
+import { type FakeMason, testTarget } from './fakeMason'
 import { testConfig } from './fakes'
 
 /** The fixture harness: the harness's exports, recording each attach. */
@@ -130,7 +130,7 @@ export function fixtureCheckout(options: { spec?: string } = {}): {
   return {
     checkout,
     testFile: join(checkout, 'e2e/tests/accounts/login/wallets.e2e.ts'),
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+
     harness: require(join(checkout, 'e2e', 'core', 'harness.ts'))
   }
 }

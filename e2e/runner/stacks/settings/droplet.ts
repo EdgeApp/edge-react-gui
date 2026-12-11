@@ -2,14 +2,14 @@
 // script Mason runs at creation (the firewall), and the control server's
 // config.
 
-import { FixedRates } from '../fixedRates'
+import type { FixedRates } from '../fixedRates'
 import { hostOf } from '../names'
 import {
   nodeOf,
   SERVER_NAMES,
-  ServerDaemon,
-  ServerName,
-  Servers
+  type ServerDaemon,
+  type ServerName,
+  type Servers
 } from '../stackServers'
 import {
   ACME_DIR,
@@ -25,11 +25,11 @@ import {
   nodeBin,
   serverDir,
   SERVICE_USER,
-  UnitName,
+  type UnitName,
   unitOf,
   WORLDS_DIR
 } from './layout'
-import { couchUrl, loopbackOf, StackSecrets } from './servers'
+import { couchUrl, loopbackOf, type StackSecrets } from './servers'
 
 /** The `:80` site: ACME HTTP-01 challenge files, and nothing else. */
 const challengeSite = `:80 {\n\troot * ${ACME_DIR}\n\tfile_server\n}\n`

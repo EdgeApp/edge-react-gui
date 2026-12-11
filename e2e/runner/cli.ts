@@ -36,48 +36,48 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { BranchContext, pruneBuilds } from './compositions/build/branch'
+import { capabilitiesOf } from './capabilities'
+import { type BranchContext, pruneBuilds } from './compositions/build/branch'
 import {
-  BuildAnswer,
+  type BuildAnswer,
   buildComposition,
-  BuildContext
+  type BuildContext
 } from './compositions/build/compose'
 import {
   downloadTo,
   masonClient,
-  MasonTransport
+  type MasonTransport
 } from './compositions/build/mason'
-import { CacheContext, remoteOf } from './compositions/cache'
-import { capabilitiesOf } from './capabilities'
+import { type CacheContext, remoteOf } from './compositions/cache'
 import {
   MODULES,
-  Modules,
+  type Modules,
   parseWiths,
   resolveComposition
 } from './compositions/compositions'
 import {
   configPath,
   loadConfig,
-  RunnerConfig,
+  type RunnerConfig,
   stackCacheDir,
   stackLogsDir
 } from './config'
 import { Containment } from './contain'
-import { checkDevicesKey, DevicesClient, devicesClient } from './devices'
+import { checkDevicesKey, type DevicesClient, devicesClient } from './devices'
 import { Blocked, errorLine, EXIT_CODES, MasonError, statusOf } from './errors'
 import { execFile, execInherit, relayEnvOf, relayRemote } from './exec'
 import {
   dropStage,
-  GoldenStore,
+  type GoldenStore,
   goldenStore,
   mergeStages,
   readSuite
 } from './goldens'
-import { HarnessModule, StackHandle } from './harness'
+import type { HarnessModule, StackHandle } from './harness'
 import { CHECKOUT, loadSpec } from './load'
-import { Machines, machinesClient } from './machines'
+import { type Machines, machinesClient } from './machines'
 import {
-  MasonTarget,
+  type MasonTarget,
   pinMismatchOf,
   secretsKeyOf,
   workKeyOf,
@@ -86,8 +86,8 @@ import {
 import { resolvedMasonBin } from './masonCli'
 import { excludedSet, isExcluded } from './mesh'
 import { hide } from './redact'
-import { RunDeps, runTest } from './run'
-import { SpacesClient, spacesClient } from './spaces'
+import { type RunDeps, runTest } from './run'
+import { type SpacesClient, spacesClient } from './spaces'
 import { identifierOf, parseStackId, stackId } from './stacks/names'
 import {
   down,
@@ -97,10 +97,10 @@ import {
   readApiKeys,
   readHandle,
   reap,
-  StackContext,
+  type StackContext,
   stackImage,
   stackMachine,
-  StackRecord,
+  type StackRecord,
   status,
   up
 } from './stacks/pool'
@@ -108,7 +108,7 @@ import { controlClient } from './stacks/restore'
 import {
   pinnedServers,
   SERVER_NAMES,
-  ServerName,
+  type ServerName,
   serverOfModule
 } from './stacks/stackServers'
 import {
@@ -119,9 +119,9 @@ import {
   neededSecrets,
   PROJECT,
   SECRETS,
-  Space,
+  type Space,
   spaceKeyOf,
-  TestingSecrets,
+  type TestingSecrets,
   testingSecrets
 } from './testingSecrets'
 
@@ -215,8 +215,8 @@ export function parseArgs(args: string[], known: string[]): Parsed {
       while (i + 1 < args.length && !args[i + 1].startsWith('--'))
         values.push(args[++i])
       // A test file after the list is the positional, not a checkpoint:
-      while (values.length > 0 && /\.e2e\.ts$/.test(values[values.length - 1]))
-        out.positional.push(values.pop() as string)
+      while (values.length > 0 && values[values.length - 1].endsWith('.e2e.ts'))
+        out.positional.push(values.pop()!)
       if (values.length === 0) throw new Blocked(`--${flag} needs a value`)
       out.lists[flag] = [...(out.lists[flag] ?? []), ...values]
       continue
@@ -363,7 +363,9 @@ export function buildContextOf(
     fetchFn: fetch,
     mason,
     testingKey: async () => await wiring.secrets.space(SECRETS.testingSpace),
-    pause: async () => await new Promise(resolve => setTimeout(resolve, 30000)),
+    pause: async () => {
+      await new Promise(resolve => setTimeout(resolve, 30000))
+    },
     buildTimeoutMinutes: config.buildTimeoutMinutes,
     ...deps.build
   }
@@ -439,7 +441,9 @@ export function contextOf(
     serversJsonText: readFileSync(SERVERS_JSON, 'utf8'),
     say: print,
     now: () => new Date(),
-    pause: async () => await new Promise(resolve => setTimeout(resolve, 5000)),
+    pause: async () => {
+      await new Promise(resolve => setTimeout(resolve, 5000))
+    },
     pollTries: 120,
     confirmTries: 24,
     host: hostname(),
@@ -508,7 +512,7 @@ async function stackUpFor(
     ttlMinutes: options.ttlMinutes,
     refs,
     fixedRatesFile: options.fixedRates,
-    ipApiKey: secrets.ipApi as string,
+    ipApiKey: secrets.ipApi!,
     apiKeys
   })
 }
@@ -558,7 +562,9 @@ export function runDepsOf(
     config,
     say: print,
     now: () => new Date(),
-    sleep: async ms => await new Promise(resolve => setTimeout(resolve, ms)),
+    sleep: async ms => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    },
     load: file =>
       loadSpec(file, { checkout: deps.checkout, harness: deps.harness }),
     checkKeys: async needs => {
@@ -738,8 +744,14 @@ export async function main(
   deps: CliDeps = {}
 ): Promise<number> {
   const env = deps.env ?? process.env
-  const rawPrint = deps.print ?? ((line: string) => console.log(line))
-  const print = (line: string): void => rawPrint(hide(line))
+  const rawPrint =
+    deps.print ??
+    ((line: string) => {
+      console.log(line)
+    })
+  const print = (line: string): void => {
+    rawPrint(hide(line))
+  }
   try {
     if (
       args.some(
@@ -988,8 +1000,9 @@ function onlyId(rest: string[], command: string): string {
 if (require.main === module) {
   main(process.argv.slice(2)).then(
     code => process.exit(code),
-    error => {
-      console.error(hide(String(error?.stack ?? error)))
+    (error: unknown) => {
+      const { stack } = (error ?? {}) as { stack?: unknown }
+      console.error(hide(String(stack ?? error)))
       process.exit(3)
     }
   )

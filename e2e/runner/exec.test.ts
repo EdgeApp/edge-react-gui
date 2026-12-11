@@ -11,10 +11,10 @@ import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 
 import {
-  Exec,
+  type Exec,
   execFile,
   execInherit,
-  ExecOptions,
+  type ExecOptions,
   MACHINE_ID,
   mustSucceed,
   relayEnvOf,

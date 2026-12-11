@@ -76,7 +76,11 @@ describe('goldens', () => {
       ),
       {
         directory: 'edge',
-        parents: { develop: ['master'], master: [], '*': ['develop', 'master'] }
+        parents: {
+          develop: ['master'],
+          master: [],
+          '*': ['develop', 'master']
+        }
       }
     )
     assert.throws(() => readSuite(checkout('{ nope')), /is not JSON/)
@@ -365,10 +369,9 @@ describe('goldens', () => {
     })
     assert.equal(again[0].before, sha)
     for (const stage of ['develop', 'master']) {
-      assert.throws(
-        () => checkAccept(stage, ['wallets-listed']),
-        new RegExp(`never ${stage}`)
-      )
+      assert.throws(() => {
+        checkAccept(stage, ['wallets-listed'])
+      }, new RegExp(`never ${stage}`))
       await assert.rejects(
         acceptGoldens(store, {
           checkout: gui,

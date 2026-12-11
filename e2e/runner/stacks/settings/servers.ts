@@ -2,9 +2,9 @@
 // before they start. Each is a pure builder; the deploy script delivers the
 // results on SSH stdin.
 
-import { FixedRates } from '../fixedRates'
-import { hostOf, Service } from '../names'
-import { Servers } from '../stackServers'
+import type { FixedRates } from '../fixedRates'
+import { hostOf, type Service } from '../names'
+import type { Servers } from '../stackServers'
 import { COUCH_PORT, RABBIT_PORT } from './layout'
 
 export interface StackSecrets {

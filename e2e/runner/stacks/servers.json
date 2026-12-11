@@ -25,7 +25,12 @@
     "install": "npm ci --ignore-scripts",
     "build": "npm run build",
     "main": "lib/indexInfo.js",
-    "databases": ["info_data", "info_exposedkeys", "info_keys", "info_attestation_keys"]
+    "databases": [
+      "info_data",
+      "info_exposedkeys",
+      "info_keys",
+      "info_attestation_keys"
+    ]
   },
   "change": {
     "module": "edge-change-server",

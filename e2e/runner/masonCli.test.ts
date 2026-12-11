@@ -12,16 +12,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
-import { Exec, execFile } from './exec'
+import { type Exec, execFile } from './exec'
 import {
   bundleName,
   driversOf,
-  FetchBytes,
+  type FetchBytes,
   MASON_CLI,
   masonCliBin,
   masonCliDir,
-  MasonCliSpec,
-  MasonRelease,
+  type MasonCliSpec,
+  type MasonRelease,
   newestCached,
   newestRelease,
   parseSums,

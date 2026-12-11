@@ -26,9 +26,9 @@
 import acme from 'acme-client'
 
 import { HarnessFault } from '../errors'
-import { mustSucceed, Remote, shellQuote } from '../exec'
+import { mustSucceed, type Remote, shellQuote } from '../exec'
 import { remember } from '../redact'
-import { SpaceKey, SpacesClient } from '../spaces'
+import type { SpaceKey, SpacesClient } from '../spaces'
 import { hostOf, isPoolName, SERVICES } from './names'
 import { bootstrapCaddyfileOf } from './settings/droplet'
 import { ACME_DIR, challengeFile } from './settings/layout'
@@ -220,7 +220,9 @@ export async function ensureCertificate(
   remember(key)
   const pause =
     ctx.pause ??
-    (async () => await new Promise(resolve => setTimeout(resolve, 5000)))
+    (async () => {
+      await new Promise(resolve => setTimeout(resolve, 5000))
+    })
   const tries = ctx.challengeTries ?? 60
 
   // Caddy answers the challenges on :80 until the deploy writes its own Caddyfile:

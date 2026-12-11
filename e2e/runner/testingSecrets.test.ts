@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 
-import { MasonTransport } from './compositions/build/mason'
+import type { MasonTransport } from './compositions/build/mason'
 import { forgetAll, hide } from './redact'
 import {
   fakeMason,
@@ -20,7 +20,9 @@ import {
   testingSecrets
 } from './testingSecrets'
 
-afterEach(() => forgetAll())
+afterEach(() => {
+  forgetAll()
+})
 
 const SECRETS_KEY = {
   key: TEST_TESTER_KEY,
@@ -57,8 +59,8 @@ describe('fetchTestingSecrets', () => {
     for (const request of fake.requests)
       assert.equal(request.authorization, `Bearer ${TEST_TESTER_KEY}`)
     assert.ok(
-      !fake.requests.some(request =>
-        request.authorization?.includes(TEST_WORK_KEY)
+      !fake.requests.some(
+        request => request.authorization?.includes(TEST_WORK_KEY) === true
       )
     )
     // Each value is redacted at once:

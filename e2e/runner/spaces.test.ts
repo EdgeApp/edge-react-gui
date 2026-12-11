@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { signRequest, SpaceKey, spacesClient } from './spaces'
+import { signRequest, type SpaceKey, spacesClient } from './spaces'
 
 const ENDPOINT = 'https://s3.example.com'
 const REGION = 'fixture-1'
@@ -34,7 +34,7 @@ function fakeS3(
     requests: [],
     failBucketCreate: false,
     fetchFn: async (input, init = {}) => {
-      const url = new URL(String(input))
+      const url = new URL(input instanceof Request ? input.url : input)
       const method = init.method ?? 'GET'
       const headers = (init.headers ?? {}) as Record<string, string>
       const body = init.body == null ? '' : Buffer.from(init.body as any)

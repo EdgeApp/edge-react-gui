@@ -21,9 +21,9 @@ import { machinesClient } from './machines'
 import { NO_TARGET } from './mason'
 import { forgetAll } from './redact'
 import { imageNameOf, imageScriptOf } from './stacks/image'
-import { StackContext } from './stacks/pool'
+import type { StackContext } from './stacks/pool'
 import {
-  FakeMason,
+  type FakeMason,
   fakeMason,
   TEST_MASON_URL,
   TEST_SECRETS,
@@ -37,19 +37,24 @@ import {
   FAKE_MASON_BIN,
   fakeAcme,
   fakeRegistry,
+  type FakeRelay,
   fakeRelay,
   fakeSpaces,
+  type FakeStack,
   fakeStack,
   FIXTURE_GIT_ENV,
   guiCheckout,
   lookupIn,
   moduleWorld,
   scriptedExec,
+  type ServerRepo,
   serverRepo,
   testConfig
 } from './test/fakes'
 
-afterEach(() => forgetAll())
+afterEach(() => {
+  forgetAll()
+})
 
 const now = (): Date => new Date('2026-12-01T10:00:00Z')
 
@@ -70,7 +75,30 @@ const without = (mason: FakeMason, name: string): void => {
   )
 }
 
-async function harness(): Promise<any> {
+/** A CLI wired to the fakes, and the fakes, for one test. */
+interface Harness {
+  gui: { path: string; apiKeysPath: string }
+  stackUpAs: (checkout: string, fixedRates?: string) => Promise<{ id: string }>
+  run: (
+    args: string[],
+    env?: Record<string, string>,
+    homeDir?: string
+  ) => Promise<number>
+  lines: string[]
+  relay: FakeRelay
+  stack: FakeStack
+  repo: ServerRepo
+  home: string
+  mason: FakeMason
+  s3: ReturnType<typeof fakeSpaces>
+  interactive: Array<{ file: string; args: string[]; key?: string }>
+  readStackAs: (
+    env: Record<string, string>,
+    homeDir?: string
+  ) => Promise<unknown>
+}
+
+async function harness(): Promise<Harness> {
   const home = mkdtempSync(join(tmpdir(), 'edge-e2e-cli-'))
   const configFile = join(home, 'local.json')
   writeFileSync(configFile, JSON.stringify({ cacheDir: join(home, 'cache') }))
@@ -287,7 +315,7 @@ describe('the e2e CLI', () => {
     const args = ['stack', 'up', '--api-keys', gui.apiKeysPath]
     assert.equal(await run(args), 0)
     // IP_API and TESTING_SPACE, each fetched by id with the tester key:
-    const fetched = (mason as FakeMason).requests.filter(request =>
+    const fetched = mason.requests.filter(request =>
       /^\/api\/v2\/projects\/edge-tester\/secrets\/./.test(request.path)
     )
     assert.equal(fetched.length, 2)
@@ -355,7 +383,7 @@ describe('the e2e CLI', () => {
     )
     assert.ok(lines.includes(`Fixed rates: ${file}.`), lines.join('\n'))
     const deploy =
-      relay.calls.find((call: any) => call.command?.includes('e2e-deploy.sh'))
+      relay.calls.find(call => call.command?.includes('e2e-deploy.sh') === true)
         ?.input ?? ''
     assert.match(deploy, /"default": 25000,/)
     assert.match(deploy, /"fiatCurrency": "iso:GBP"/)
@@ -392,7 +420,7 @@ describe('the e2e CLI', () => {
     assert.equal(up.id, UP_ID)
     assert.ok(lines.includes(`Fixed rates: ${file}.`), lines.join('\n'))
     const deploy =
-      relay.calls.find((call: any) => call.command?.includes('e2e-deploy.sh'))
+      relay.calls.find(call => call.command?.includes('e2e-deploy.sh') === true)
         ?.input ?? ''
     assert.match(deploy, /"default": 42000,/)
     assert.equal(await run(['stack', 'down', UP_ID]), 0)
@@ -449,8 +477,7 @@ describe('the e2e CLI', () => {
     for (const name of ['TESTING_SPACE', 'IP_API', 'DEV_SPACE'])
       without(mason, name)
     const secretReads = (): number =>
-      mason.requests.filter((request: any) => request.path.includes('/secrets'))
-        .length
+      mason.requests.filter(request => request.path.includes('/secrets')).length
     const before = secretReads()
     lines.length = 0
     assert.equal(await run(['stack', 'status'], noTester), 0)
@@ -955,7 +982,9 @@ describe('e2e secrets check', () => {
   })
 
   it('exits 2 with a missing name, a missing target, no tester key or a refused one', async () => {
-    const missing = await check(MASON_ENV, mason => without(mason, 'IP_API'))
+    const missing = await check(MASON_ENV, mason => {
+      without(mason, 'IP_API')
+    })
     assert.equal(missing.code, 2)
     assert.ok(missing.lines.includes('IP_API: missing'))
 

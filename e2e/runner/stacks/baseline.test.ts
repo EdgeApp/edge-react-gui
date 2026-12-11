@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import { describe, it } from 'node:test'
 
-import { ApiKeyPair, baselineCheck, hmacHeader } from './baseline'
+import { type ApiKeyPair, baselineCheck, hmacHeader } from './baseline'
 
 const KEY: ApiKeyPair = {
   apiKey: 'test-harness-key',
@@ -40,9 +40,9 @@ function fakeLogin(
 } {
   const posted: Posted[] = []
   const fetchFn: typeof fetch = async (input, init = {}) => {
-    const url = String(input)
+    const url = input instanceof Request ? input.url : input.toString()
     const path = new URL(url).pathname
-    const text = String(init.body)
+    const text = init.body as string
     const headers = (init.headers ?? {}) as Record<string, string>
     assert.equal(init.method, 'POST')
     assert.equal(

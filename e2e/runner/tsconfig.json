@@ -1,0 +1,11 @@
+{
+  // The runner is Node code: checked with the app's settings, but as its own
+  // project, so the app's React Native globals (its URL, a required NODE_ENV)
+  // stay out of it.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["**/*.ts"],
+  "exclude": []
+}

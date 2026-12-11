@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
 import {
-  AppPhase,
+  type AppPhase,
   chooserRow,
   chooserTitle,
   chooserTree,
@@ -17,8 +17,8 @@ import {
   STACK_LINK_TRIES,
   stackLink
 } from './apps'
-import { DevicesClient, devicesClient } from './devices'
-import { FakeMason, fakeMason, testTarget } from './test/fakeMason'
+import { type DevicesClient, devicesClient } from './devices'
+import { type FakeMason, fakeMason, testTarget } from './test/fakeMason'
 
 const IOS = 'phone-1@lab'
 
@@ -407,7 +407,8 @@ describe('apps', () => {
     )
     assert.equal(attaches.length, 2)
     assert.ok(
-      fake.devices.phones[0].attached?.appFile?.startsWith('blob:sha256:')
+      fake.devices.phones[0].attached?.appFile?.startsWith('blob:sha256:') ===
+        true
     )
   })
 

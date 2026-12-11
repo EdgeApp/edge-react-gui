@@ -6,32 +6,33 @@
 // servers; the pool's address pairs; and a local git repository standing in
 // for the server modules.
 
-import acme from 'acme-client'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { CacheContext } from '../compositions/cache'
-import { defaultConfig, RunnerConfig } from '../config'
+import acme from 'acme-client'
+
+import type { CacheContext } from '../compositions/cache'
+import { defaultConfig, type RunnerConfig } from '../config'
 import { Blocked } from '../errors'
 import {
-  Exec,
+  type Exec,
   execFile,
-  ExecOptions,
-  ExecResult,
+  type ExecOptions,
+  type ExecResult,
   relayRemote,
-  Remote
+  type Remote
 } from '../exec'
-import { LIVE_STATES, MachineState } from '../machines'
-import { SpaceKey, SpacesClient } from '../spaces'
-import { AcmeClient } from '../stacks/certs'
+import { LIVE_STATES, type MachineState } from '../machines'
+import type { SpaceKey, SpacesClient } from '../spaces'
+import type { AcmeClient } from '../stacks/certs'
 import { pairNameOf, POOL } from '../stacks/names'
 import { HANDLE_FILE } from '../stacks/settings/layout'
-import { Servers } from '../stacks/stackServers'
+import type { Servers } from '../stacks/stackServers'
 import type { Space } from '../testingSecrets'
-import { FakeMason } from './fakeMason'
+import type { FakeMason } from './fakeMason'
 
 /** The path the fake relay answers as the pinned `mason` binary. */
 export const FAKE_MASON_BIN = '/fake/mason-cli/bin/mason'
@@ -344,7 +345,7 @@ export function fakeSpaces(): SpacesClient & {
 }
 
 // node-forge comes with acme-client and has no types here:
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+
 const forge: any = require('node-forge')
 
 /** A self-signed PEM certificate valid until `notAfter`, naming `altNames` too. */
@@ -526,7 +527,10 @@ export function serverRepo(): ServerRepo {
         servers: {
           loginServers: {
             clusters: [
-              { location: 'us', servers: { 'https://login.example.com': true } }
+              {
+                location: 'us',
+                servers: { 'https://login.example.com': true }
+              }
             ]
           },
           infoServers: {

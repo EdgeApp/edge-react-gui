@@ -175,46 +175,42 @@ describe('servers', () => {
 
   it('refuses duplicate and overlapping databases', () => {
     assert.throws(
-      () =>
-        checkDatabases({ a: { databases: ['x'] }, b: { databases: ['x'] } }),
+      () => {
+        checkDatabases({ a: { databases: ['x'] }, b: { databases: ['x'] } })
+      },
       {
         message: 'a and b both declare the CouchDB database x'
       }
     )
     assert.throws(
-      () =>
+      () => {
         checkDatabases({
           a: { databases: ['login-*'] },
           b: { databases: ['login-x'] }
-        }),
+        })
+      },
       {
         message: 'a and b both declare the CouchDB database login-* / login-x'
       }
     )
-    assert.throws(
-      () =>
-        checkDatabases({
-          a: { databases: ['login-x'] },
-          b: { databases: ['login-*'] }
-        }),
-      /login-x \/ login-\*/
-    )
-    assert.throws(
-      () =>
-        checkDatabases({
-          a: { databases: ['log*'] },
-          b: { databases: ['login-*'] }
-        }),
-      /log\* \/ login-\*/
-    )
-    assert.throws(
-      () =>
-        checkDatabases({
-          a: { databases: ['login-*'] },
-          b: { databases: ['log*'] }
-        }),
-      /login-\* \/ log\*/
-    )
+    assert.throws(() => {
+      checkDatabases({
+        a: { databases: ['login-x'] },
+        b: { databases: ['login-*'] }
+      })
+    }, /login-x \/ login-\*/)
+    assert.throws(() => {
+      checkDatabases({
+        a: { databases: ['log*'] },
+        b: { databases: ['login-*'] }
+      })
+    }, /log\* \/ login-\*/)
+    assert.throws(() => {
+      checkDatabases({
+        a: { databases: ['login-*'] },
+        b: { databases: ['log*'] }
+      })
+    }, /login-\* \/ log\*/)
   })
 
   it('allows distinct databases', () => {

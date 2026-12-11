@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { MasonHttpRequest, MasonTransport } from './compositions/build/mason'
+import type {
+  MasonHttpRequest,
+  MasonTransport
+} from './compositions/build/mason'
 import { MasonError } from './errors'
 import {
   LIVE_STATES,

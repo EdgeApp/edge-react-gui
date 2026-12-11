@@ -11,24 +11,23 @@
 
 import { satisfies, validRange } from 'semver'
 
-import { branchTip, CacheContext, showFile } from '../cache'
-import {
-  Composition,
-  GUI,
-  RegistryEntry,
-  registryEntry,
-  ResolvedModule
-} from '../compositions'
 import { Blocked, HarnessFault } from '../../errors'
-import { SpaceKey, SpacesClient } from '../../spaces'
-import { localPack, LocalPackContext } from './localPack'
+import type { SpaceKey, SpacesClient } from '../../spaces'
+import { branchTip, type CacheContext, showFile } from '../cache'
+import {
+  type Composition,
+  GUI,
+  registryEntry,
+  type ResolvedModule
+} from '../compositions'
+import { localPack, type LocalPackContext } from './localPack'
 import {
   finishPack,
   formatDuration,
-  MasonClient,
-  PackRequest,
+  type MasonClient,
+  type PackRequest,
   startPack,
-  WaitContext
+  type WaitContext
 } from './mason'
 import { dependsOn, pinsHash, sortedPins, tarballName } from './tarball'
 
@@ -130,7 +129,7 @@ export async function planPacks(
         root: false
       })
     } else {
-      const registry = item.registry as RegistryEntry
+      const registry = item.registry!
       planned.push({
         ...item,
         package: pkgName,
@@ -184,7 +183,7 @@ export async function planPacks(
   // URLs, deepest first, since a consumer's name hashes its pins:
   for (const m of byLevel) {
     if (!isBranch(m)) continue
-    const commit = m.commit as string
+    const commit = m.commit!
     const pins: Record<string, string> = {}
     for (const d of edges.get(m.module) ?? []) pins[d.package] = d.url
     m.pins = sortedPins(pins)
@@ -395,7 +394,7 @@ export async function packPathOf(
     const masonfile = await showFile(
       cache,
       m.module,
-      m.commit as string,
+      m.commit!,
       'Masonfile.ts'
     ).catch(() => undefined)
     m.packPath =
@@ -447,7 +446,7 @@ async function packRequestOf(
   return {
     project: String(m.spec.masonProject),
     branch: isBranchRef ? m.ref : String(m.spec.defaultBranch),
-    commit: m.commit as string,
+    commit: m.commit!,
     pins: m.pins,
     pinsIntegrity,
     url: m.url,

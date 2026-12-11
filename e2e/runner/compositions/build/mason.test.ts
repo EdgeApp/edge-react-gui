@@ -14,7 +14,7 @@ import { afterEach, describe, it } from 'node:test'
 import { errorLine } from '../../errors'
 import { forgetAll, hide } from '../../redact'
 import {
-  FakeMason,
+  type FakeMason,
   fakeMason,
   selfSignedPair,
   serveSpace,
@@ -30,11 +30,11 @@ import {
   findE2eBuilds,
   formatDuration,
   httpsTransport,
-  MasonClient,
+  type MasonClient,
   masonClient,
   networkCode,
   packRecordOf,
-  PackRequest,
+  type PackRequest,
   packRunRequest,
   PIN_MISMATCH,
   requestPack,
@@ -43,7 +43,7 @@ import {
   runBuilds,
   spkiPin,
   startRun,
-  WaitContext,
+  type WaitContext,
   waitRun
 } from './mason'
 import { tarballName } from './tarball'
@@ -52,7 +52,9 @@ const KEY = 'test-mason-key-0001'
 const COMMIT = 'c'.repeat(40)
 const OTHER = 'd'.repeat(40)
 
-afterEach(() => forgetAll())
+afterEach(() => {
+  forgetAll()
+})
 
 function client(fake: FakeMason): MasonClient {
   return masonClient({
@@ -277,10 +279,9 @@ describe('build requests', () => {
   it("checks the GUI commit's Masonfile for the e2e param", () => {
     requireE2eParam(E2E_MASONFILE, 'paul/e2eStackSwitch')
     for (const text of [OLD_MASONFILE, undefined]) {
-      assert.throws(
-        () => requireE2eParam(text, 'develop'),
-        /develop has no e2e build variant; it needs edge-react-gui's M2$/
-      )
+      assert.throws(() => {
+        requireE2eParam(text, 'develop')
+      }, /develop has no e2e build variant; it needs edge-react-gui's M2$/)
     }
   })
 
@@ -320,7 +321,11 @@ describe('build requests', () => {
     )
     const noId = masonClient({
       target: testTarget({ key: KEY }),
-      request: async () => ({ status: 202, headers: {}, body: Buffer.alloc(0) })
+      request: async () => ({
+        status: 202,
+        headers: {},
+        body: Buffer.alloc(0)
+      })
     })
     await assert.rejects(requestRun(noId, run, 'build', 'develop'), /no run id/)
   })
@@ -846,7 +851,11 @@ describe('the transport and the build download', () => {
       assert.equal(hop, 2)
     } finally {
       server.closeAllConnections()
-      await new Promise<void>(resolve => server.close(() => resolve()))
+      await new Promise<void>(resolve =>
+        server.close(() => {
+          resolve()
+        })
+      )
     }
   })
 })
@@ -861,7 +870,11 @@ describe('a file body on a failed request', () => {
     const closed = createServer()
     await new Promise<void>(resolve => closed.listen(0, '127.0.0.1', resolve))
     const port = (closed.address() as any).port
-    await new Promise<void>(resolve => closed.close(() => resolve()))
+    await new Promise<void>(resolve =>
+      closed.close(() => {
+        resolve()
+      })
+    )
     await assert.rejects(
       httpsTransport({
         method: 'PUT',
@@ -899,7 +912,9 @@ describe('riding out the builds server being away', () => {
     }
   }
   const failing = (code: string): Error =>
-    Object.assign(new Error(`getaddrinfo ${code} mason.example.test`), { code })
+    Object.assign(new Error(`getaddrinfo ${code} mason.example.test`), {
+      code
+    })
 
   for (const how of [
     'ENOTFOUND',

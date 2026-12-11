@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { Blocked, HarnessFault } from './errors'
-import { MasonTarget } from './mason'
+import type { MasonTarget } from './mason'
 import { resolvedMasonBin } from './masonCli'
 
 export interface ExecResult {
@@ -77,8 +77,12 @@ export const execInherit = async (
 ): Promise<number> =>
   await new Promise(resolve => {
     const child = spawn(file, args, { env, stdio: 'inherit' })
-    child.on('error', () => resolve(127))
-    child.on('close', code => resolve(code ?? 1))
+    child.on('error', () => {
+      resolve(127)
+    })
+    child.on('close', code => {
+      resolve(code ?? 1)
+    })
   })
 
 /** Throws when a command failed, naming it without its arguments. */
@@ -90,7 +94,10 @@ export function mustSucceed(
   if (result.code !== 0) {
     const { lines } = options
     if (lines == null) {
-      const tail = (result.stderr || result.stdout).trim().split('\n').slice(-5)
+      const tail = (result.stderr !== '' ? result.stderr : result.stdout)
+        .trim()
+        .split('\n')
+        .slice(-5)
       throw new Error(
         `${what} failed (exit ${result.code}): ${tail.join(' / ')}`
       )
@@ -134,14 +141,13 @@ export function relayEnvOf(
   target: MasonTarget,
   base: NodeJS.ProcessEnv = process.env
 ): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...base }
-  for (const name of [
-    'MASON_TARGET',
-    'MASON_CONFIG',
-    'MASON_SECRETS_KEY',
-    'MASON_PIN'
-  ])
-    delete env[name]
+  const {
+    MASON_TARGET: _target,
+    MASON_CONFIG: _config,
+    MASON_SECRETS_KEY: _tester,
+    MASON_PIN: _pin,
+    ...env
+  } = base
   env.MASON_URL = target.origin
   env.MASON_API_KEY = target.key
   if (target.pin != null) env.MASON_PIN = target.pin

@@ -18,23 +18,23 @@
 // upload stage's output being the Masonfile's pack record.
 
 import { createHash } from 'node:crypto'
-import { createServer, Server } from 'node:https'
-import { AddressInfo } from 'node:net'
-import { Readable } from 'node:stream'
+import { createServer, type Server } from 'node:https'
+import type { AddressInfo } from 'node:net'
+import type { Readable } from 'node:stream'
 
 import {
-  MasonBuild,
-  MasonHttpRequest,
-  MasonHttpResponse,
-  MasonPackRecord,
-  MasonTransport,
+  type MasonBuild,
+  type MasonHttpRequest,
+  type MasonHttpResponse,
+  type MasonPackRecord,
+  type MasonTransport,
   spkiPin
 } from '../compositions/build/mason'
 import { integrity, tarballName } from '../compositions/build/tarball'
 import type { MasonTarget } from '../mason'
 
 // node-forge comes with acme-client and has no types here:
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+
 const forge: any = require('node-forge')
 
 export interface FakeRun {
@@ -684,7 +684,7 @@ function answerDevices(
   const failure = devices.fail?.({ method, path })
   if (failure != null) return envelope(failure)
   if (requestId != null && devices.replies.has(requestId)) {
-    const replay = devices.replies.get(requestId) as MasonHttpResponse
+    const replay = devices.replies.get(requestId)!
     return {
       ...replay,
       headers: { ...replay.headers, 'x-maestro-replayed': 'true' }
@@ -1397,7 +1397,9 @@ export function fakeMason(): FakeMason {
     packOutput: run => {
       const version = fake.packVersions[run.requested_commit]
       if (version == null) return undefined
-      const pins = JSON.parse(String(run.params.pins ?? '{}'))
+      const pins = JSON.parse(
+        typeof run.params.pins === 'string' ? run.params.pins : '{}'
+      )
       const name = tarballName(run.project, version, run.requested_commit, pins)
       const record: MasonPackRecord = {
         url: `https://balls.edge.app/${name}`,
@@ -1489,7 +1491,9 @@ export function fakeMason(): FakeMason {
     transport: async (request: MasonHttpRequest) => {
       const answer = await fake.answer(request)
       if (answer === DROP)
-        throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+        throw Object.assign(new Error('socket hang up'), {
+          code: 'ECONNRESET'
+        })
       return answer
     },
     answer: async (request: MasonHttpRequest) => {
@@ -1658,7 +1662,12 @@ export function fakeMason(): FakeMason {
                 50
               )
               res.write(fake.devices.streamChunk)
-              res.on('close', () => clearInterval(timer))
+              res.on('close', () => {
+                clearInterval(timer)
+              })
+            })
+            .catch(() => {
+              req.socket.destroy()
             })
         })
       })
@@ -1669,11 +1678,14 @@ export function fakeMason(): FakeMason {
       return {
         url: `https://127.0.0.1:${bound}`,
         pin: spkiPin(Buffer.from(cert)),
-        close: async () =>
+        close: async () => {
           await new Promise<void>(resolve => {
             server.closeAllConnections()
-            server.close(() => resolve())
+            server.close(() => {
+              resolve()
+            })
           })
+        }
       }
     }
   }
@@ -1717,11 +1729,14 @@ export async function serveSpace(
     url: `https://127.0.0.1:${port}`,
     ca: cert,
     requests,
-    close: async () =>
+    close: async () => {
       await new Promise<void>(resolve => {
         server.closeAllConnections()
-        server.close(() => resolve())
+        server.close(() => {
+          resolve()
+        })
       })
+    }
   }
 }
 

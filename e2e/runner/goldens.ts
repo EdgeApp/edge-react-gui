@@ -38,7 +38,7 @@ import {
 import { dirname, join, relative, sep } from 'node:path'
 
 import { Blocked, HarnessFault } from './errors'
-import { SpaceKey, SpacesClient } from './spaces'
+import type { SpaceKey, SpacesClient } from './spaces'
 
 /** The stages a run never writes and `drop` never deletes. */
 export const SHARED = ['develop', 'master']
@@ -264,10 +264,13 @@ export const goldenStore = (
   bucket: string
 ): GoldenStore => ({
   get: async object => await s3.getObject(key, bucket, object),
-  put: async (object, bytes, contentType = 'image/png') =>
-    await s3.putObject(key, bucket, object, bytes, contentType),
+  put: async (object, bytes, contentType = 'image/png') => {
+    await s3.putObject(key, bucket, object, bytes, contentType)
+  },
   list: async prefix => await s3.listObjects(key, bucket, prefix),
-  remove: async object => await s3.deleteObject(key, bucket, object)
+  remove: async object => {
+    await s3.deleteObject(key, bucket, object)
+  }
 })
 
 // ---- Before and after a run ----

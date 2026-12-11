@@ -8,10 +8,10 @@
 // `DEVICE_IN_USE`) is passed over for the next. A lease is renewed at two
 // thirds of its window until it is released.
 
-import { describeNeed, matches, Need } from './capabilities'
-import { DevicesClient, Lease, MasonDevice } from './devices'
+import { describeNeed, matches, type Need } from './capabilities'
+import type { DevicesClient, Lease, MasonDevice } from './devices'
 import { Blocked } from './errors'
-import { waitForDevice, WaitOptions } from './wait'
+import { waitForDevice, type WaitOptions } from './wait'
 
 /** A device a person holds in their hand: never a simulator, an emulator or a cloud phone. */
 export const isPhysical = (device: MasonDevice): boolean =>
@@ -106,11 +106,10 @@ export function candidates(
         !isExcluded(device, excluded) &&
         matches(device, need)
     )
-    .sort(
-      (a, b) =>
-        (counts.get(nodeOf(a)) ?? 0) - (counts.get(nodeOf(b)) ?? 0) ||
-        byCodeUnit(String(a.id), String(b.id))
-    )
+    .sort((a, b) => {
+      const load = (counts.get(nodeOf(a)) ?? 0) - (counts.get(nodeOf(b)) ?? 0)
+      return load !== 0 ? load : byCodeUnit(String(a.id), String(b.id))
+    })
 }
 
 export interface Timers {
@@ -155,11 +154,15 @@ export function renewEvery(
           retryMs / 1000
         )} s`
       )
-      retry = setTimer(() => attempt(left - 1), retryMs)
+      retry = setTimer(() => {
+        attempt(left - 1)
+      }, retryMs)
       retry?.unref?.()
     })
   }
-  const timer = timers.setInterval(() => attempt(RENEW_RETRIES), everyMs)
+  const timer = timers.setInterval(() => {
+    attempt(RENEW_RETRIES)
+  }, everyMs)
   timer?.unref?.()
   return {
     stop: () => {

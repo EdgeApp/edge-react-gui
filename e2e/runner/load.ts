@@ -42,7 +42,7 @@ export function loadSpec(file: string, options: LoadOptions = {}): Loaded {
     if (typeof (harness as any)[name] !== 'function')
       throw new HarnessFault(`e2e/core/harness.ts exports no ${name}`)
   }
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
+
   const module = require(resolve(file))
   const spec = module.default ?? module
   if (spec == null || typeof spec.id !== 'string' || spec.scenarios == null)

@@ -22,8 +22,8 @@
 import { createHash } from 'node:crypto'
 
 import { Blocked, MasonError } from '../errors'
-import { ExecResult, mustSucceed, Remote, shellQuote } from '../exec'
-import { AddressPair, Machine, Machines } from '../machines'
+import { type ExecResult, mustSucceed, type Remote, shellQuote } from '../exec'
+import type { AddressPair, Machine, Machines } from '../machines'
 import { IMAGE_LABEL, poolNameOfPair } from './names'
 import { initScriptOf } from './settings/droplet'
 import {
@@ -35,7 +35,12 @@ import {
   SERVICE_USER,
   SRV
 } from './settings/layout'
-import { nodeOf, SERVER_NAMES, ServerName, Servers } from './stackServers'
+import {
+  nodeOf,
+  SERVER_NAMES,
+  type ServerName,
+  type Servers
+} from './stackServers'
 
 export const IMAGE_PREFIX = 'edge-e2e-stack-'
 /** The builder's platform: Ubuntu 24.04 LTS. */

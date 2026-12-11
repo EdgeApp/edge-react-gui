@@ -75,8 +75,12 @@ export class Containment {
     this.proc = options.proc ?? (process as unknown as StrayTarget)
     this.say = options.say ?? (() => undefined)
     this.listeners = {
-      unhandledRejection: error => this.stray('unhandledRejection', error),
-      uncaughtException: error => this.stray('uncaughtException', error)
+      unhandledRejection: error => {
+        this.stray('unhandledRejection', error)
+      },
+      uncaughtException: error => {
+        this.stray('uncaughtException', error)
+      }
     }
   }
 

@@ -122,6 +122,22 @@ export default [
     }
   },
 
+  // The end-to-end runner's tests run on node:test, which awaits the
+  // promises its describe and it return:
+  {
+    files: ['e2e/runner/**/*.test.ts'],
+    rules: {
+      '@typescript-eslint/no-floating-promises': [
+        'error',
+        {
+          allowForKnownSafeCalls: [
+            { from: 'package', package: 'node:test', name: ['describe', 'it'] }
+          ]
+        }
+      ]
+    }
+  },
+
   // Global ignores need to be in their own block:
   {
     ignores: [
@@ -131,8 +147,6 @@ export default [
       'Masonfile.*',
       'android/*',
       'artifacts/*',
-      // The end-to-end runner, as copied from edge-tester:
-      'e2e/runner/**',
       'ios/*',
       'src/plugins/contracts/*',
       'src/controllers/edgeProvider/client/rolledUp.js',

@@ -34,11 +34,11 @@ import { basename } from 'node:path'
 
 import {
   httpsTransport,
-  MasonHttpResponse,
-  MasonTransport
+  type MasonHttpResponse,
+  type MasonTransport
 } from './compositions/build/mason'
 import { Blocked } from './errors'
-import { MasonTarget, pinMismatchOf, workKeyOf } from './mason'
+import { type MasonTarget, pinMismatchOf, workKeyOf } from './mason'
 import { remember } from './redact'
 
 export const DEVICES_PREFIX = '/api/v2/test-devices'
@@ -302,7 +302,9 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
   const {
     target,
     transport = httpsTransport,
-    sleep = async ms => await new Promise(resolve => setTimeout(resolve, ms)),
+    sleep = async ms => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    },
     newId = randomUUID,
     retryMs = [500, 1000, 2000]
   } = options
@@ -436,7 +438,9 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
       const hash = createHash('sha256')
       createReadStream(file)
         .on('data', chunk => hash.update(chunk))
-        .on('end', () => resolve(hash.digest('hex')))
+        .on('end', () => {
+          resolve(hash.digest('hex'))
+        })
         .on('error', reject)
     })
 
@@ -455,7 +459,7 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
           headers: {
             authorization: `Bearer ${key}`,
             ...(leases.has(deviceId)
-              ? { [LEASE_HEADER]: leases.get(deviceId) as string }
+              ? { [LEASE_HEADER]: leases.get(deviceId)! }
               : {})
           },
           pin,
@@ -471,17 +475,14 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
             })
           throw fail('HEAD', blobPath, head)
         }
-        const offset = Math.min(
-          Number(headerOf(head, 'upload-offset') ?? 0) || 0,
-          size
-        )
+        const reported = Number(headerOf(head, 'upload-offset') ?? 0)
+        const offset = Math.min(Number.isNaN(reported) ? 0 : reported, size)
         const headers: Record<string, string> = {
           authorization: `Bearer ${key}`,
           'content-type': 'application/octet-stream',
           'content-length': String(size - offset)
         }
-        if (leases.has(deviceId))
-          headers[LEASE_HEADER] = leases.get(deviceId) as string
+        if (leases.has(deviceId)) headers[LEASE_HEADER] = leases.get(deviceId)!
         if (offset > 0)
           headers['content-range'] = `bytes ${offset}-${size - 1}/${size}`
         const put = await transport({

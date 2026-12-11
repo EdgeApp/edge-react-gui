@@ -12,12 +12,12 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 
-import { CacheContext, gitIn, worktree } from '../cache'
-import { RunnerConfig } from '../../config'
+import type { RunnerConfig } from '../../config'
 import { Blocked, HarnessFault } from '../../errors'
-import { Exec } from '../../exec'
-import { SpacesClient } from '../../spaces'
+import type { Exec } from '../../exec'
+import type { SpacesClient } from '../../spaces'
 import type { Space } from '../../testingSecrets'
+import { type CacheContext, gitIn, worktree } from '../cache'
 import type { PackRecord, PlannedModule } from './packs'
 import {
   applyPins,
@@ -103,7 +103,7 @@ export async function localPack(
   const dev = await ctx.devKey()
   const devS3 = ctx.s3For(dev)
   const recipe = recipeOf(m)
-  const commit = m.commit as string
+  const commit = m.commit!
   const name = tarballName(m.package, m.version, commit, m.pins)
   const url = `${ctx.devSpace.publicBase}/${name}`
   const record = (sha512: string, uploaded: boolean): PackRecord => ({

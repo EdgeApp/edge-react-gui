@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import {
-  ControlClient,
+  type ControlClient,
   controlClient,
-  Health,
+  type Health,
   notAnswering,
   restoreWorlds,
   waitHealthy
@@ -24,10 +24,10 @@ function fakeFetch(answer: (seen: Seen) => [number, string]): {
   const seen: Seen[] = []
   const fetchFn: typeof fetch = async (input, init = {}) => {
     const request: Seen = {
-      url: String(input),
+      url: input instanceof Request ? input.url : input.toString(),
       method: init.method ?? 'GET',
       headers: (init.headers ?? {}) as Record<string, string>,
-      body: init.body == null ? undefined : JSON.parse(String(init.body))
+      body: init.body == null ? undefined : JSON.parse(init.body as string)
     }
     seen.push(request)
     const [status, text] = answer(request)

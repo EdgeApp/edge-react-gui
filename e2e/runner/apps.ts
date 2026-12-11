@@ -27,7 +27,7 @@
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { DevicesClient, EdgeDevice } from './devices'
+import type { DevicesClient, EdgeDevice } from './devices'
 import { HarnessFault } from './errors'
 
 export type AppPhase = 'installApp' | 'clearState' | 'stackLink' | 'launch'
@@ -126,7 +126,7 @@ function findNode(node: any, test: (node: any) => boolean): any {
 export function chooserTree(tree: any): any {
   const list = findNode(
     tree,
-    node => typeof node.id === 'string' && /resolver_list$/.test(node.id)
+    node => typeof node.id === 'string' && node.id.endsWith('resolver_list')
   )
   if (list != null) return list
   const holder = findNode(
@@ -185,8 +185,9 @@ export async function pickChooserApp(
   // or the app's own answer is on screen, for up to CHOOSER_WAIT_MS.
   const sleep =
     ctx.sleep ??
-    (async (ms: number) =>
-      await new Promise(resolve => setTimeout(resolve, ms)))
+    (async (ms: number) => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
   let tree = await device.hierarchy()
   for (
     let waited = 0;
@@ -339,7 +340,6 @@ async function appStep(
 ): Promise<void> {
   try {
     await state.device[name]({ appId })
-    return
   } catch (error) {
     ctx.say(
       `${name} failed on ${state.device.id} (${messageOf(
@@ -389,8 +389,9 @@ export async function pointAtStack(
   const link = stackLink(options.stackName)
   const sleep =
     ctx.sleep ??
-    (async (ms: number) =>
-      await new Promise(resolve => setTimeout(resolve, ms)))
+    (async (ms: number) => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
   for (let tries = 1; ; ++tries) {
     ctx.say(`${deviceId}: openLink ${link}`)
     await device.openLink({ link })

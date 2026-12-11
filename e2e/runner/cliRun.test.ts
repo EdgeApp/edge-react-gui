@@ -25,6 +25,7 @@ import { NO_TARGET } from './mason'
 import { forgetAll } from './redact'
 import { IPHONE, PINNED, startBench } from './test/fakeBench'
 import {
+  type FakeMason,
   fakeMason,
   TEST_SECRETS,
   TEST_TESTER_KEY,
@@ -33,7 +34,9 @@ import {
 import { BUILD, fixtureCheckout, STACK } from './test/fakeRun'
 import { fakeSpaces, testConfig } from './test/fakes'
 
-afterEach(() => forgetAll())
+afterEach(() => {
+  forgetAll()
+})
 
 /** No key, secret value or Space key reaches a printed line. */
 function noSecrets(lines: string[]): void {
@@ -45,7 +48,17 @@ function noSecrets(lines: string[]): void {
     for (const line of lines) assert.ok(!line.includes(value), line)
 }
 
-async function served(settings: object = {}): Promise<any> {
+/** The fake Mason, served, and a runner environment that reaches it. */
+interface Served {
+  fake: FakeMason
+  server: Awaited<ReturnType<FakeMason['serve']>>
+  home: string
+  lines: string[]
+  env: Record<string, string>
+  configFile: string
+}
+
+async function served(settings: object = {}): Promise<Served> {
   const fake = fakeMason()
   fake.devices.addPhone({ id: 'phone-1@lab', platform: 'ios' })
   fake.devices.addPhone({ id: 'phone-2@lab', platform: 'android' })
@@ -130,9 +143,7 @@ describe('the run, devices and goldens commands', () => {
         }
       )
       assert.equal(code, 0, s.lines.join('\n'))
-      const resultLine = s.lines.find((line: string) =>
-        line.startsWith('result: ')
-      ) as string
+      const resultLine = s.lines.find(line => line.startsWith('result: '))!
       const json = JSON.parse(
         readFileSync(resultLine.slice('result: '.length), 'utf8')
       )
@@ -142,8 +153,8 @@ describe('the run, devices and goldens commands', () => {
       // The build came down from the fake builds server, with the key and pin:
       assert.ok(
         s.fake.requests.some(
-          (row: any) =>
-            /\/api\/v2\/builds\/100\/download$/.test(row.path) &&
+          row =>
+            row.path.endsWith('/api/v2/builds/100/download') &&
             row.authorization === `Bearer ${TEST_WORK_KEY}`
         )
       )
@@ -182,8 +193,7 @@ describe('the run, devices and goldens commands', () => {
       // Only the testing secrets were read, with the tester key:
       assert.deepEqual(
         s.fake.requests.filter(
-          (row: any) =>
-            !row.path.startsWith('/api/v2/projects/edge-tester/secrets')
+          row => !row.path.startsWith('/api/v2/projects/edge-tester/secrets')
         ),
         []
       )
@@ -331,7 +341,10 @@ describe('the run, devices and goldens commands', () => {
     const s = await served()
     await s.server.close()
     const s3 = fakeSpaces()
-    const key = { accessKey: 'TESTACCESS', secretKey: 'test-space-secret-0001' }
+    const key = {
+      accessKey: 'TESTACCESS',
+      secretKey: 'test-space-secret-0001'
+    }
     await s3.putObject(
       key,
       'fixture-bucket',
@@ -378,7 +391,10 @@ describe('the run, devices and goldens commands', () => {
     const s = await served()
     await s.server.close()
     const s3 = fakeSpaces()
-    const key = { accessKey: 'TESTACCESS', secretKey: 'test-space-secret-0001' }
+    const key = {
+      accessKey: 'TESTACCESS',
+      secretKey: 'test-space-secret-0001'
+    }
     const gui = mkdtempSync(join(tmpdir(), 'edge-e2e-gui-suite-'))
     mkdirSync(join(gui, 'e2e', 'tests'), { recursive: true })
     writeFileSync(
@@ -837,9 +853,7 @@ describe('the fake bench', () => {
         }
       )
       assert.equal(code, 3, lines.join('\n'))
-      const resultLine = lines.find(line =>
-        line.startsWith('result: ')
-      ) as string
+      const resultLine = lines.find(line => line.startsWith('result: '))!
       const json = JSON.parse(
         readFileSync(resultLine.slice('result: '.length), 'utf8')
       )

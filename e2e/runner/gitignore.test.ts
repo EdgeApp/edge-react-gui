@@ -28,10 +28,7 @@ describe('gitignore', () => {
     assert.equal(await ignored('e2e/runner/stacks/servers.json'), false)
     assert.equal(await ignored('e2e/runner/compositions/modules.json'), false)
     // .gitignore ignores every build/ but this one:
-    assert.equal(
-      await ignored('e2e/runner/compositions/build/mason.ts'),
-      false
-    )
+    assert.equal(await ignored('e2e/runner/compositions/build/mason.ts'), false)
     assert.equal(await ignored('android/app/build/x.apk'), true)
   })
 })

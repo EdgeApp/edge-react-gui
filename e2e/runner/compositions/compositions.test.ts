@@ -4,24 +4,24 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { before, describe, it } from 'node:test'
 
+import { execFile } from '../exec'
+import {
+  fakeRegistry,
+  fixtureGit,
+  type ModuleWorld,
+  moduleWorld
+} from '../test/fakes'
 import {
   buildBranchOf,
   checkPinTargets,
-  Composition,
-  CompositionContext,
+  type Composition,
+  type CompositionContext,
   compositionHash,
   MODULES,
   parseWiths,
   registryEntry,
   resolveComposition
 } from './compositions'
-import { execFile } from '../exec'
-import {
-  fakeRegistry,
-  fixtureGit,
-  ModuleWorld,
-  moduleWorld
-} from '../test/fakes'
 
 const SHA = 'a'.repeat(40)
 
@@ -75,17 +75,14 @@ describe('--with parsing', () => {
   it('needs edge-core-js at a branch to name edge-sync-client', () => {
     const message =
       /edge-sync-client is pinned through edge-core-js; name edge-core-js at a branch \(--with edge-core-js=<branch>\)/
-    assert.throws(
-      () => checkPinTargets(parseWiths(['edge-sync-client=paul/sync'])),
-      message
-    )
-    assert.throws(
-      () =>
-        checkPinTargets(
-          parseWiths(['edge-sync-client=paul/sync', 'edge-core-js=2.57.0'])
-        ),
-      message
-    )
+    assert.throws(() => {
+      checkPinTargets(parseWiths(['edge-sync-client=paul/sync']))
+    }, message)
+    assert.throws(() => {
+      checkPinTargets(
+        parseWiths(['edge-sync-client=paul/sync', 'edge-core-js=2.57.0'])
+      )
+    }, message)
     checkPinTargets(
       parseWiths(['edge-sync-client=paul/sync', 'edge-core-js=jon/fixLogin'])
     )

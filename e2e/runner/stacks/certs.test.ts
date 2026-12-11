@@ -1,13 +1,14 @@
-import acme from 'acme-client'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+
+import acme from 'acme-client'
 
 import { HarnessFault } from '../errors'
 import { fakeMason, TEST_WORK_KEY } from '../test/fakeMason'
 import { fakeAcme, fakeRelay, fakeSpaces, selfSignedPem } from '../test/fakes'
 import {
   ACCOUNT_PATH,
-  CertContext,
+  type CertContext,
   certPaths,
   covers,
   ensureCertificate,
@@ -128,7 +129,7 @@ describe('certificates', () => {
     // Each token was written, checked from here, and removed:
     const commands = relay.calls
       .filter(call => call.command != null)
-      .map(call => call.command as string)
+      .map(call => call.command!)
     const writes = commands.filter(command =>
       command.startsWith('umask 022 && cat > ')
     )

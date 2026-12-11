@@ -47,7 +47,7 @@ export function applyPins(
     let found = false
     for (const section of PINNED_SECTIONS) {
       const deps = out[section]
-      if (deps == null || deps[name] == null) continue
+      if (deps?.[name] == null) continue
       out[section] = { ...deps, [name]: url }
       found = true
     }

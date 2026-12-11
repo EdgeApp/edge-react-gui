@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { execFile } from '../../exec'
-import { FixedRates } from '../fixedRates'
+import type { FixedRates } from '../fixedRates'
 import { pinnedServers } from '../stackServers'
-import { DeployInput, deployScriptOf, heredoc } from './deploy'
+import { type DeployInput, deployScriptOf, heredoc } from './deploy'
 import {
   bootstrapCaddyfileOf,
   caddyfileOf,
@@ -37,7 +37,7 @@ import {
   pushServicesOf,
   ratesConfigOf,
   referralConfigOf,
-  StackSecrets,
+  type StackSecrets,
   syncAccessSettingsOf,
   syncConfigOf
 } from './servers'

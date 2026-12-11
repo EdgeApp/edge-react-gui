@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { Blocked } from '../errors'
-import { Exec, mustSucceed } from '../exec'
+import { type Exec, mustSucceed } from '../exec'
 
 export const GITHUB_OWNER = 'EdgeApp'
 

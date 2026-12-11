@@ -15,15 +15,15 @@
 
 import { createHash, X509Certificate } from 'node:crypto'
 import { createWriteStream, renameSync, rmSync } from 'node:fs'
-import { IncomingMessage } from 'node:http'
+import type { IncomingMessage } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { isIP } from 'node:net'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { connect, TLSSocket } from 'node:tls'
+import { connect, type TLSSocket } from 'node:tls'
 
 import { Blocked, HarnessFault } from '../../errors'
-import { MasonTarget, pinMismatchOf, workKeyOf } from '../../mason'
+import { type MasonTarget, pinMismatchOf, workKeyOf } from '../../mason'
 import { remember } from '../../redact'
 import { sortedPins } from './tarball'
 
@@ -239,9 +239,11 @@ export async function downloadTo(options: {
     remember(target.search)
     // No Authorization, and the system's CAs (or the test's):
     response = await openGet(target, { headers: {}, ca: options.ca }).catch(
-      (error: Error) => {
+      (error: unknown) => {
         throw new HarnessFault(
-          `the signed storage of ${what} failed: ${error.message}`
+          `the signed storage of ${what} failed: ${
+            error instanceof Error ? error.message : String(error)
+          }`
         )
       }
     )
@@ -415,7 +417,9 @@ export function masonClient(options: {
   const {
     target,
     request = httpsTransport,
-    sleep = async ms => await new Promise(resolve => setTimeout(resolve, ms)),
+    sleep = async ms => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    },
     clock = Date.now,
     say = () => undefined,
     outageMs = BUILDS_OUTAGE_MS
@@ -837,8 +841,9 @@ export function packRecordOf(
       : undefined
   if (got !== JSON.stringify(pins))
     fail('pins', output.pins, JSON.stringify(pins))
-  if (typeof output.sha512 !== 'string' || !output.sha512.startsWith('sha512-'))
-    fail('sha512', output.sha512, 'sha512-…')
+  const sha512: unknown = output.sha512
+  if (typeof sha512 !== 'string' || !sha512.startsWith('sha512-'))
+    fail('sha512', sha512, 'sha512-…')
   if (typeof output.version !== 'string')
     fail('version', output.version, 'a version')
   return {

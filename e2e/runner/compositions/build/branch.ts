@@ -6,8 +6,10 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { Blocked, HarnessFault } from '../../errors'
+import { type Exec, mustSucceed } from '../../exec'
 import {
-  CacheContext,
+  type CacheContext,
   clone,
   fetchOrigin,
   gitEnv,
@@ -15,9 +17,7 @@ import {
   removeWorktree,
   worktree
 } from '../cache'
-import { Composition, GUI } from '../compositions'
-import { Blocked, HarnessFault } from '../../errors'
-import { Exec, mustSucceed } from '../../exec'
+import { type Composition, GUI } from '../compositions'
 import type { PackPlan, PlannedModule } from './packs'
 import { applyPins } from './tarball'
 
@@ -62,7 +62,7 @@ export async function checkPushAccess(
   if (result.code !== 0) {
     throw new Blocked(
       `this machine's git credentials cannot push to EdgeApp/edge-react-gui: ${lastLine(
-        result.stderr || result.stdout
+        result.stderr !== '' ? result.stderr : result.stdout
       )}`
     )
   }
@@ -158,7 +158,7 @@ export async function pushBuildBranch(
     if (install.code !== 0) {
       throw new HarnessFault(
         `npm install --package-lock-only failed on ${branch}: ${lastLine(
-          install.stderr || install.stdout
+          install.stderr !== '' ? install.stderr : install.stdout
         )}`
       )
     }
@@ -195,7 +195,7 @@ export async function pushBuildBranch(
       { cwd: dir, env: pushEnv(ctx) }
     )
     if (push.code !== 0) {
-      const text = push.stderr || push.stdout
+      const text = push.stderr !== '' ? push.stderr : push.stdout
       if (/rejected|non-fast-forward|fetch first|already exists/.test(text))
         return { commit, pushed: false }
       throw new HarnessFault(`pushing ${branch} failed: ${lastLine(text)}`)
@@ -246,7 +246,9 @@ export async function pruneBuilds(
     )
     if (result.code !== 0) {
       throw new HarnessFault(
-        `deleting ${branch} failed: ${lastLine(result.stderr || result.stdout)}`
+        `deleting ${branch} failed: ${lastLine(
+          result.stderr !== '' ? result.stderr : result.stdout
+        )}`
       )
     }
     deleted.push(branch)

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { describe, it } from 'node:test'
 
-import { Containment, StrayError } from './contain'
+import { Containment, type StrayError } from './contain'
 
 const proc = (): EventEmitter & { on: any; off: any } =>
   new EventEmitter() as any
@@ -60,10 +60,9 @@ describe('contain', () => {
     const never = new Promise<void>(resolve => {
       release = resolve
     })
-    const running = containment.within(
-      'run-2',
-      async () => await containment.guard(never)
-    )
+    const running = containment.within('run-2', async () => {
+      await containment.guard(never)
+    })
     await new Promise(resolve => setImmediate(resolve))
     containment.stray('uncaughtException', new Error('from a handler'))
     await assert.rejects(
@@ -81,8 +80,9 @@ describe('contain', () => {
     })
     let late: (() => void) | undefined
     const answer = await containment.within('run-3', async () => {
-      late = () =>
+      late = () => {
         containment.stray('unhandledRejection', new Error('leftover'))
+      }
       return await containment.guard(Promise.resolve(7))
     })
     assert.equal(answer, 7)

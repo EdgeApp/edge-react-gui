@@ -22,8 +22,8 @@ import { join } from 'node:path'
 
 import {
   httpsTransport,
-  MasonHttpResponse,
-  MasonTransport
+  type MasonHttpResponse,
+  type MasonTransport
 } from './compositions/build/mason'
 import { Blocked } from './errors'
 import { remember } from './redact'

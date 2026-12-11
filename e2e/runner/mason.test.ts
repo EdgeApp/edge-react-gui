@@ -22,7 +22,9 @@ import {
   testTarget
 } from './test/fakeMason'
 
-afterEach(() => forgetAll())
+afterEach(() => {
+  forgetAll()
+})
 
 const CONFIG = '/fixture-home/.mason/config.json'
 

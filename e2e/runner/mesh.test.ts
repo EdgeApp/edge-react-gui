@@ -8,7 +8,7 @@ import {
   matches,
   platformOf
 } from './capabilities'
-import { DeviceError, MasonDevice } from './devices'
+import { DeviceError, type DevicesClient, type MasonDevice } from './devices'
 import {
   allMatchesExcluded,
   candidates,
@@ -304,8 +304,9 @@ describe('renewal retries', () => {
     const lines: string[] = []
     let tries = 0
     let failUntil = 3
-    const settle = async (): Promise<void> =>
+    const settle = async (): Promise<void> => {
       await new Promise(resolve => setImmediate(resolve))
+    }
     const renewal = renewEvery(
       async () => {
         if (++tries < failUntil) throw new Error('PEER_UNAVAILABLE')
@@ -355,7 +356,9 @@ describe('renewal retries', () => {
 })
 
 describe('procuring a role', () => {
-  const listing = (devices: MasonDevice[]) => ({
+  const listing = (
+    devices: MasonDevice[]
+  ): Pick<DevicesClient, 'name' | 'list' | 'lease' | 'renew' | 'release'> => ({
     name: TEST_MASON_HOST,
     list: async () => devices,
     lease: async (device: string) => ({ id: `lease-${device}`, device }),

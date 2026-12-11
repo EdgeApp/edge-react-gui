@@ -4,7 +4,9 @@ import { afterEach, describe, it } from 'node:test'
 import { forgetAll, hide, isRemembered, remember } from './redact'
 
 describe('redact', () => {
-  afterEach(() => forgetAll())
+  afterEach(() => {
+    forgetAll()
+  })
 
   it('remembers a string', () => {
     remember('secret-value-0001')

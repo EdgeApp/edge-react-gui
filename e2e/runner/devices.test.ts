@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 
-import { MasonHttpRequest } from './compositions/build/mason'
+import type { MasonHttpRequest } from './compositions/build/mason'
 import {
   checkDevicesKey,
   DeviceError,
-  DevicesClient,
+  type DevicesClient,
   devicesClient,
   errorCodeOf,
   IOS_TYPING_FREQUENCY,
@@ -22,7 +22,7 @@ import { outageOf } from './masonOutage'
 import { forgetAll, hide } from './redact'
 import {
   envelope,
-  FakeMason,
+  type FakeMason,
   fakeMason,
   HOST_REPORTS,
   PNG,
@@ -32,7 +32,9 @@ import {
 const IOS = 'phone-1@lab'
 const ANDROID = 'phone-2@lab'
 
-afterEach(() => forgetAll())
+afterEach(() => {
+  forgetAll()
+})
 
 function setup(
   options: { transport?: FakeMason['transport']; ids?: string[] } = {}
@@ -424,7 +426,7 @@ describe('devices.ts', () => {
     fake.devices.dropUploadAt = 10_000
     const ref = await client.upload(IOS, file)
     assert.equal(ref, `blob:sha256:${sha(bytes)}/edge-41.ipa`)
-    assert.ok(fake.devices.blobs.get(sha(bytes))?.equals(bytes))
+    assert.ok(fake.devices.blobs.get(sha(bytes))?.equals(bytes) === true)
     const puts = fake.devices.seen.filter(row => row.method === 'PUT')
     assert.equal(puts.length, 2)
     assert.equal(puts[0].range, undefined)
@@ -687,7 +689,7 @@ describe('devices.ts', () => {
       assert.ok(
         fake.devices.blobs
           .get(ref.split(':')[2].split('/')[0])
-          ?.equals(Buffer.alloc(20000, 7))
+          ?.equals(Buffer.alloc(20000, 7)) === true
       )
       // A wrong pin names the work key's source:
       const wrong = devicesClient({

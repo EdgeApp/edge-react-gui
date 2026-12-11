@@ -3,26 +3,26 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { before, describe, it } from 'node:test'
 
-import { worktree } from '../cache'
-import { MODULES } from '../compositions'
 import { defaultConfig } from '../../config'
 import { forgetAll } from '../../redact'
 import {
   DEV_SPACE,
   fakeRegistry,
   fakeSpaces,
-  ModuleWorld,
+  type ModuleWorld,
   moduleWorld,
   notInMason,
   scriptedExec
 } from '../../test/fakes'
+import { worktree } from '../cache'
+import { MODULES } from '../compositions'
 import {
   checkLocalPack,
   localPack,
-  LocalPackContext,
+  type LocalPackContext,
   PACK_DIR
 } from './localPack'
-import { labelOf, PlannedModule } from './packs'
+import { labelOf, type PlannedModule } from './packs'
 import { integrity, tarballName } from './tarball'
 
 const devSpace = defaultConfig({ HOME: '/nowhere' }).devSpace
@@ -146,9 +146,9 @@ describe('the local pack', () => {
       assert.equal(call.env?.ANDROID_HOME, RUNNER_ENV.ANDROID_HOME)
       assert.equal(call.env?.HUSKY, '0')
       assert.equal(call.env?.CI, 'true')
-      assert.ok(call.cwd?.endsWith(`edge-core-js/${String(m.label)}`))
+      assert.ok(call.cwd?.endsWith(`edge-core-js/${String(m.label)}`) === true)
     }
-    const dir = shells[0].cwd as string
+    const dir = shells[0].cwd!
     const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
     assert.equal(pkg.dependencies['edge-sync-client'], SYNC_URL)
     const name = m.url.slice(devSpace.publicBase.length + 1)
@@ -180,7 +180,7 @@ describe('the local pack', () => {
   it('resets a worktree a failed attempt left, and packs to exactly one tarball', async () => {
     const { ctx, exec } = harness()
     const m = core()
-    const dir = await worktree(ctx.cache, m.module, m.commit as string, m.label)
+    const dir = await worktree(ctx.cache, m.module, m.commit!, m.label)
     mkdirSync(join(dir, PACK_DIR), { recursive: true })
     writeFileSync(join(dir, PACK_DIR, 'edge-core-js-2.56.0-stale.tgz'), 'stale')
     writeFileSync(
@@ -322,7 +322,9 @@ describe('the local pack', () => {
       /or run on a Mac \(this Mac lacks ANDROID_HOME, xcodebuild\)$/
     )
     assert.ok(
-      mac.exec.calls.every(call => call.command?.startsWith('command -v'))
+      mac.exec.calls.every(
+        call => call.command?.startsWith('command -v') === true
+      )
     )
     // A library needs no Mac:
     await checkLocalPack(linux.ctx, core())

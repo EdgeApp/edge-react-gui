@@ -749,7 +749,7 @@ export default {
         request.url.pathname.endsWith('/leases')
       ) {
         // A person's lease carrying this run's label, which is not the run's:
-        const label = JSON.parse(String(request.body)).holder
+        const label = JSON.parse(request.body as string).holder
         fake.devices.leases.set('lease-8@lab', {
           id: 'lease-8@lab',
           device: 'phone-2@lab',
@@ -826,7 +826,7 @@ export default {
         request.url.pathname.endsWith('/leases')
       ) {
         // A second lease of this run's, as an earlier lost answer left it:
-        const label = JSON.parse(String(request.body)).holder
+        const label = JSON.parse(request.body as string).holder
         both.fake.devices.leases.set('lease-7@lab', {
           id: 'lease-7@lab',
           device: 'phone-2@lab',

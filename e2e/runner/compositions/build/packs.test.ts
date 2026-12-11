@@ -3,11 +3,10 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { before, describe, it } from 'node:test'
 
-import { parseWiths, resolveComposition } from '../compositions'
 import { defaultConfig } from '../../config'
 import { execFile } from '../../exec'
 import {
-  FakeMason,
+  type FakeMason,
   fakeMason,
   TEST_MASON_URL,
   testTarget
@@ -19,7 +18,7 @@ import {
   fakeRegistry,
   fakeSpaces,
   fixtureGit,
-  ModuleWorld,
+  type ModuleWorld,
   moduleWorld,
   PACK_MASONFILE,
   PACK_ONLY_MASONFILE,
@@ -27,14 +26,15 @@ import {
   registryIntegrity,
   scriptedExec
 } from '../../test/fakes'
+import { parseWiths, resolveComposition } from '../compositions'
 import { masonClient } from './mason'
 import {
   hasPackWorkflow,
   labelOf,
   packCacheKey,
   packPathOf,
-  PackRecord,
-  PackRunContext,
+  type PackRecord,
+  type PackRunContext,
   planPacks,
   readPackRecord,
   runPacks,

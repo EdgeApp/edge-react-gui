@@ -15,8 +15,8 @@ import { Blocked } from '../errors'
 import { machinesClient } from '../machines'
 import { forgetAll, hide } from '../redact'
 import {
-  FakeMachine,
-  FakeMason,
+  type FakeMachine,
+  type FakeMason,
   fakeMason,
   TEST_WORK_KEY,
   testTarget,
@@ -25,14 +25,14 @@ import {
 import {
   addPool,
   fakeAcme,
-  FakeRelay,
+  type FakeRelay,
   fakeRelay,
   fakeSpaces,
-  FakeStack,
+  type FakeStack,
   fakeStack,
   guiCheckout,
   lookupIn,
-  ServerRepo,
+  type ServerRepo,
   serverRepo,
   testConfig
 } from '../test/fakes'
@@ -50,13 +50,13 @@ import {
   readApiKeys,
   readHandle,
   reap,
-  StackContext,
+  type StackContext,
   stackImage,
   stackMachine,
-  StackRecord,
+  type StackRecord,
   status,
   up,
-  UpOptions
+  type UpOptions
 } from './pool'
 import { HANDLE_FILE } from './settings/layout'
 
@@ -69,7 +69,9 @@ let repo: ServerRepo
 before(() => {
   repo = serverRepo()
 })
-afterEach(() => forgetAll())
+afterEach(() => {
+  forgetAll()
+})
 
 interface World {
   mason: FakeMason
@@ -188,9 +190,7 @@ const blockedWith = (pattern: RegExp) => (error: Error) => {
 
 /** The ssh commands the relay ran, in order. */
 const commands = (w: World): string[] =>
-  w.relay.calls
-    .filter(call => call.command != null)
-    .map(call => call.command as string)
+  w.relay.calls.filter(call => call.command != null).map(call => call.command!)
 
 /** A machine of `owner`'s, as the fake holds it. */
 const machineOf = (
@@ -257,8 +257,9 @@ describe('stack up', () => {
     // The deploy came on stdin and carried the stack's own settings; the
     // info defaults were read on the machine, not from the module cache:
     const deploy =
-      w.relay.calls.find(call => call.command?.includes('e2e-deploy.sh'))
-        ?.input ?? ''
+      w.relay.calls.find(
+        call => call.command?.includes('e2e-deploy.sh') === true
+      )?.input ?? ''
     assert.match(deploy, /"publicUri": "https:\/\/login\.p01\.edgetest\.co"/)
     assert.match(deploy, /"ipApiKey": "test-ip-api-key-0001"/)
     assert.match(deploy, /"https:\/\/sync\.p01\.edgetest\.co": true/)
@@ -599,8 +600,9 @@ describe('stack up', () => {
     })
     assert.equal(record.commits.info, repo.branchCommit)
     const deploy =
-      w.relay.calls.find(call => call.command?.includes('e2e-deploy.sh'))
-        ?.input ?? ''
+      w.relay.calls.find(
+        call => call.command?.includes('e2e-deploy.sh') === true
+      )?.input ?? ''
     assert.match(deploy, /# info: edge-info-server/)
     assert.doesNotMatch(deploy, /# login: edge-login-server/)
     assert.ok(
@@ -611,8 +613,9 @@ describe('stack up', () => {
       )
     )
     assert.equal(
-      w.relay.calls.find(call => call.command?.includes('info.tar.gz.commit'))
-        ?.input,
+      w.relay.calls.find(
+        call => call.command?.includes('info.tar.gz.commit') === true
+      )?.input,
       `${repo.branchCommit}\n`
     )
     assert.ok(
@@ -646,8 +649,9 @@ describe('stack up', () => {
     }
     const deployOf = (w: World): any => {
       const text =
-        w.relay.calls.find(call => call.command?.includes('e2e-deploy.sh'))
-          ?.input ?? ''
+        w.relay.calls.find(
+          call => call.command?.includes('e2e-deploy.sh') === true
+        )?.input ?? ''
       // The rates server's config and the control server's, as written:
       const rates =
         /cat > \/srv\/edge-e2e\/rates\/serverConfig\.json <<'(E2E_EOF_\d+)'\n([\s\S]*?)\n\1\n/.exec(
@@ -745,8 +749,9 @@ describe('stack up', () => {
     const w = world()
     const record = await up(w.ctx, w.options)
     const deploy =
-      w.relay.calls.find(call => call.command?.includes('e2e-deploy.sh'))
-        ?.input ?? ''
+      w.relay.calls.find(
+        call => call.command?.includes('e2e-deploy.sh') === true
+      )?.input ?? ''
     const key = /"adminKey": "([0-9a-f]+)"/.exec(deploy)?.[1] ?? ''
     assert.match(key, /^[0-9a-f]{32}$/)
     // In the control config and the db_api_keys document, nowhere else:
@@ -928,7 +933,9 @@ describe('two keys: a stack is its owner key alone', () => {
     )
     assert.equal(mine.state, 'ready')
     assert.equal(unrelated.state, 'ready')
-    assert.doesNotThrow(() => guardMachines(id, [mine as any]))
+    assert.doesNotThrow(() => {
+      guardMachines(id, [mine as any])
+    })
   })
 
   it("reaps only the caller's own: B leaves A's leftover; A takes it and an old builder, and leaves an up stack", async () => {
@@ -1073,7 +1080,9 @@ describe('two keys: a stack is its owner key alone', () => {
     for (const attempt of [
       async () => await readHandle(short, record.id),
       async () => await stackMachine(short, record.id),
-      async () => await down(short, record.id)
+      async () => {
+        await down(short, record.id)
+      }
     ])
       await assert.rejects(attempt(), blockedWith(NOT_AMONG(record.id)))
   })
@@ -1121,6 +1130,8 @@ describe('preflight', () => {
         ),
       /no valid "app" key pair/
     )
-    assert.throws(() => checkCheckout(dir), /has no e2e\/stack\/server\.js/)
+    assert.throws(() => {
+      checkCheckout(dir)
+    }, /has no e2e\/stack\/server\.js/)
   })
 })

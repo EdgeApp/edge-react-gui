@@ -1,24 +1,24 @@
 import assert from 'node:assert/strict'
 import { before, describe, it } from 'node:test'
 
-import { CacheContext } from '../cache'
-import { parseWiths, resolveComposition } from '../compositions'
 import { defaultConfig } from '../../config'
 import { Blocked } from '../../errors'
 import { forgetAll } from '../../redact'
-import { FakeMason, fakeMason, testTarget } from '../../test/fakeMason'
+import { type FakeMason, fakeMason, testTarget } from '../../test/fakeMason'
 import {
   DEV_SPACE,
   fakeRegistry,
   fakeSpaces,
   FIXTURE_GIT_ENV,
-  ModuleWorld,
+  type ModuleWorld,
   moduleWorld,
   notInMason,
   scriptedExec,
   TESTING_SPACE
 } from '../../test/fakes'
-import { buildComposition, BuildContext } from './compose'
+import type { CacheContext } from '../cache'
+import { parseWiths, resolveComposition } from '../compositions'
+import { buildComposition, type BuildContext } from './compose'
 import { masonClient } from './mason'
 import { packCacheKey, planPacks } from './packs'
 
@@ -232,7 +232,7 @@ describe('a build branch', () => {
     const answer = await h.build([GUI_BRANCH, 'edge-core-js=jon/fixLogin'])
     assert.equal(answer.reused, false)
     assert.match(answer.branch, /^e2e-build_jon_fixLogin_[0-9a-f]{8}$/)
-    assert.ok(answer.hash?.startsWith(answer.branch.slice(-8)))
+    assert.ok(answer.hash?.startsWith(answer.branch.slice(-8)) === true)
     assert.ok(recordedBeforePush)
     assert.deepEqual(h.pushes(), [
       `push --quiet origin HEAD:refs/heads/${answer.branch}`
@@ -314,7 +314,9 @@ describe('a build branch', () => {
       )
     )
     assert.ok(
-      !h.exec.calls.some(call => call.command?.startsWith('command -v'))
+      !h.exec.calls.some(
+        call => call.command?.startsWith('command -v') === true
+      )
     )
     assert.equal(h.dev.puts.length, 0)
   })
@@ -366,7 +368,8 @@ describe('a build branch', () => {
     assert.equal(record.run, h.mason.runs[0].id)
     assert.ok(
       !h.exec.calls.some(
-        call => call.file === 'sh' || call.command?.startsWith('command -v')
+        call =>
+          call.file === 'sh' || call.command?.startsWith('command -v') === true
       )
     )
     assert.equal(h.dev.puts.length, 0)

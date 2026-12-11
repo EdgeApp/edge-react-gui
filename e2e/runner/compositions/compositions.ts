@@ -10,18 +10,18 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 
+import { Blocked, HarnessFault } from '../errors'
+import type { Exec } from '../exec'
+import { identifierOf, ownerOf } from '../stacks/names'
 import { byCodeUnit } from './build/tarball'
 import {
   branchTip,
-  CacheContext,
+  type CacheContext,
   fetchOrigin,
   isAncestor,
   resolveRef
 } from './cache'
-import { Blocked, HarnessFault } from '../errors'
-import { Exec } from '../exec'
 import modulesJson from './modules.json'
-import { identifierOf, ownerOf } from '../stacks/names'
 
 export type ModuleKind = 'app' | 'dependency' | 'native' | 'server'
 
@@ -101,7 +101,7 @@ export function parseWiths(
   }
   return Object.keys(modules)
     .filter(module => named.has(module))
-    .map(module => named.get(module) as NamedRef)
+    .map(module => named.get(module)!)
 }
 
 /** A registry version's entry, as `GET <registry>/<package>/<version>` answers it. */

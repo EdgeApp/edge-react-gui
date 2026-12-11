@@ -28,7 +28,10 @@ export const OUTAGE_CODES = new Set(['DAEMON_UNAVAILABLE', 'PEER_UNAVAILABLE'])
  * A 503 with another code (CAPTURE_UNAVAILABLE) is no outage.
  */
 export function outageOf(error: unknown): string | undefined {
-  const { code, status } = (error ?? {}) as { code?: unknown; status?: unknown }
+  const { code, status } = (error ?? {}) as {
+    code?: unknown
+    status?: unknown
+  }
   if (typeof code === 'string' && OUTAGE_CODES.has(code)) return code
   if (status === 503 && (code == null || code === 'HTTP_503')) return 'HTTP 503'
   return undefined

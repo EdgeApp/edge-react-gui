@@ -13,17 +13,17 @@
 // Nothing is written to disk. Only the names a command needs are fetched
 // (`neededSecrets`), and the tester key is resolved only when one is needed.
 
-import { MasonTransport } from './compositions/build/mason'
+import type { MasonTransport } from './compositions/build/mason'
 import { Blocked, HarnessFault } from './errors'
 import {
   masonJson,
-  MasonTarget,
-  SecretsKey,
+  type MasonTarget,
+  type SecretsKey,
   secretsKeyOf,
   TESTER_KEY
 } from './mason'
 import { remember } from './redact'
-import { SpaceKey } from './spaces'
+import type { SpaceKey } from './spaces'
 
 export const PROJECT = 'edge-tester'
 
@@ -294,7 +294,7 @@ export async function fetchTestingSecrets(
   const listed = await listVariants(target, secretsKey.key, transport)
   const listRefusal = refusal(listed.status, 'the list', target)
   if (listRefusal != null) throw listRefusal
-  const variants = listed.variants as Variant[]
+  const variants = listed.variants!
   const chosen = names.map(name => {
     const variant = defaultVariantOf(variants, name)
     if (variant != null) return variant
@@ -314,7 +314,7 @@ export async function fetchTestingSecrets(
   fetched.forEach((answer, i) => {
     const failed = refusal(answer.status, chosen[i].name, target)
     if (failed != null) throw failed
-    out[chosen[i].name] = answer.value as string
+    out[chosen[i].name] = answer.value!
   })
   return out
 }
@@ -330,7 +330,7 @@ export async function checkTestingSecrets(
   const listed = await listVariants(target, secretsKey.key, transport)
   const listRefusal = refusal(listed.status, 'the list', target)
   if (listRefusal != null) throw listRefusal
-  const variants = listed.variants as Variant[]
+  const variants = listed.variants!
   return REQUIRED.map(name => ({
     name,
     state:
@@ -371,7 +371,7 @@ export function testingSecrets(options: {
         values.set(name, value)
     }
     const out: Record<string, string> = {}
-    for (const name of names) out[name] = values.get(name) as string
+    for (const name of names) out[name] = values.get(name)!
     return out
   }
   const value = async (name: string): Promise<string> =>

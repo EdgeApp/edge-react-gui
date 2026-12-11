@@ -49,10 +49,10 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { createServer, IncomingMessage, Server } from 'node:http'
+import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { dirname, join, relative } from 'node:path'
 
-import { SpacesClient, spacesClient } from '../spaces'
+import { type SpacesClient, spacesClient } from '../spaces'
 import { fakeMason, PNG, TEST_TESTER_KEY } from './fakeMason'
 
 export const PORTS = { mason: 47_300, control: 47_301, bucket: 47_302 }
@@ -74,8 +74,11 @@ const readBody = async (req: IncomingMessage): Promise<Buffer> => {
   return Buffer.concat(chunks)
 }
 
-const listen = async (server: Server, port: number): Promise<void> =>
-  await new Promise(resolve => server.listen(port, '127.0.0.1', resolve))
+const listen = async (server: Server, port: number): Promise<void> => {
+  await new Promise<void>(resolve => {
+    server.listen(port, '127.0.0.1', resolve)
+  })
+}
 
 /** The fake control server: health, restore, the access log, and the rest answered empty. */
 export function controlServer(
@@ -203,7 +206,11 @@ export async function startBench(options: {
   const { out, fail, ports = PORTS } = options
   const fake = fakeMason()
   fake.devices.addPhone({ id: IPHONE, platform: 'ios', name: 'Bench iPhone' })
-  fake.devices.addPhone({ id: PIXEL, platform: 'android', name: 'Bench Pixel' })
+  fake.devices.addPhone({
+    id: PIXEL,
+    platform: 'android',
+    name: 'Bench Pixel'
+  })
   const windowMs = 10_000
   let outageFrom: number | undefined
   const outage = (
@@ -366,8 +373,9 @@ if (require.main === module) {
       process.on('SIGINT', stop)
       process.on('SIGTERM', stop)
     },
-    error => {
-      console.error(String(error?.stack ?? error))
+    (error: unknown) => {
+      const { stack } = (error ?? {}) as { stack?: unknown }
+      console.error(String(stack ?? error))
       process.exit(1)
     }
   )

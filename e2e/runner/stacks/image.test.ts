@@ -7,20 +7,27 @@ import { describe, it } from 'node:test'
 
 import { archive } from '../compositions/cache'
 import { Blocked, HarnessFault } from '../errors'
-import { AddressPair, machinesClient } from '../machines'
+import { type AddressPair, machinesClient } from '../machines'
 import {
-  FakeMason,
+  type FakeMason,
   fakeMason,
   TEST_WORK_KEY,
   testTarget,
   WORK_PERMISSIONS
 } from '../test/fakeMason'
-import { addPool, fakeRelay, serverRepo } from '../test/fakes'
+import {
+  addPool,
+  type FakeRelay,
+  fakeRelay,
+  type ServerRepo,
+  serverRepo
+} from '../test/fakes'
 import {
   BUILDER_CLEANUP,
   BUILDER_PLATFORM,
   ensureImage,
   IMAGE_PREFIX,
+  type ImageContext,
   imageNameOf,
   imageScriptOf,
   placeOf,
@@ -28,7 +35,7 @@ import {
   SNAPSHOT_TTL_HOURS
 } from './image'
 import { IMAGE_LABEL } from './names'
-import { pinnedServers, SERVER_NAMES, ServerName } from './stackServers'
+import { pinnedServers, SERVER_NAMES, type ServerName } from './stackServers'
 
 const KEY_B = 'test-work-key-b-0002'
 
@@ -199,7 +206,16 @@ describe('the image script', () => {
 })
 
 describe('ensureImage', () => {
-  const setup = (mason: FakeMason = fakeMason()) => {
+  interface Setup {
+    mason: FakeMason
+    repo: ServerRepo
+    relay: FakeRelay
+    lines: string[]
+    ctxFor: (key: string) => ImageContext
+    options: Parameters<typeof ensureImage>[1]
+    packed: ServerName[]
+  }
+  const setup = (mason: FakeMason = fakeMason()): Setup => {
     addPool(mason, 2)
     mason.principals.set(KEY_B, {
       permissions: WORK_PERMISSIONS,
@@ -211,7 +227,7 @@ describe('ensureImage', () => {
     const outDir = mkdtempSync(join(tmpdir(), 'edge-e2e-image-'))
     const cache = repo.cache(join(outDir, 'cache'))
     const packed: ServerName[] = []
-    const ctxFor = (key: string) => ({
+    const ctxFor = (key: string): ImageContext => ({
       machines: machinesClient({
         target: testTarget({ key }),
         transport: mason.transport,
@@ -278,10 +294,12 @@ describe('ensureImage', () => {
     const commands = relay.calls
       .filter(call => call.command != null)
       .map(call => call.command)
-    assert.ok(commands.some(command => command?.includes('/root/e2e-image.sh')))
+    assert.ok(
+      commands.some(command => command?.includes('/root/e2e-image.sh') === true)
+    )
     assert.equal(commands[commands.length - 1], BUILDER_CLEANUP)
-    const scripted = relay.calls.find(call =>
-      call.command?.includes('/root/e2e-image.sh')
+    const scripted = relay.calls.find(
+      call => call.command?.includes('/root/e2e-image.sh') === true
     )
     assert.equal(scripted?.input, options.script)
     // The snapshot:

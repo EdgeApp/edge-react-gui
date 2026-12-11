@@ -4,38 +4,38 @@
 // branch's, made once: an existing branch is reused, and a missing one is
 // packed, pushed and built after every check that can block has passed.
 
+import { HarnessFault } from '../../errors'
+import type { Space } from '../../testingSecrets'
 import { branchTip, fetchOrigin, showFile } from '../cache'
 import {
   buildBranchOf,
-  Composition,
+  type Composition,
   compositionHash,
   GUI
 } from '../compositions'
-import { HarnessFault } from '../../errors'
-import type { Space } from '../../testingSecrets'
 import {
-  BranchContext,
+  type BranchContext,
   checkPushAccess,
   compositionLines,
   pushBuildBranch
 } from './branch'
-import { checkLocalPack, LocalPackContext } from './localPack'
+import { checkLocalPack, type LocalPackContext } from './localPack'
 import {
   ensureRun,
   findE2eBuilds,
   GUI_PROJECT,
   isComplete,
-  MasonBuild,
-  MasonClient,
-  Platform,
+  type MasonBuild,
+  type MasonClient,
+  type Platform,
   requireE2eParam,
   runBuilds,
-  WaitContext,
+  type WaitContext,
   waitRun
 } from './mason'
 import {
   packPathOf,
-  PackRecord,
+  type PackRecord,
   planPacks,
   readPackRecord,
   runPacks
@@ -187,7 +187,12 @@ export async function buildComposition(
   await checkPushAccess(ctx, gui.commit, branch)
 
   await runPacks({ ...ctx, packCache }, plan, cached)
-  const pushed = await pushBuildBranch(ctx, { composition, plan, hash, branch })
+  const pushed = await pushBuildBranch(ctx, {
+    composition,
+    plan,
+    hash,
+    branch
+  })
   if (!pushed.pushed) {
     await fetchOrigin(ctx.cache, GUI)
     const theirs = await branchTip(ctx.cache, GUI, branch)
