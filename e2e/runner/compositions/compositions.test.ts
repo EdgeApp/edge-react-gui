@@ -12,12 +12,15 @@ import {
   moduleWorld
 } from '../test/fakes'
 import {
+  BASE58,
   buildBranchOf,
+  buildBranchPrefixOf,
   checkPinTargets,
   type Composition,
   type CompositionContext,
   compositionHash,
   MODULES,
+  newRunId,
   parseWiths,
   registryEntry,
   resolveComposition
@@ -138,13 +141,34 @@ describe('the composition hash and branch', () => {
       { module: 'edge-sync-client', identifier: 'paul_sync', commit: SHA }
     ]
     assert.equal(
-      buildBranchOf(composition, kept, `0123456789${'f'.repeat(54)}`),
+      buildBranchPrefixOf(composition, kept, `0123456789${'f'.repeat(54)}`),
       'e2e-build_paul_sync_01234567'
     )
     assert.equal(
-      buildBranchOf(composition, [kept[1]], 'abcdef0123'),
-      'e2e-build_develop_abcdef01'
+      buildBranchOf(composition, kept, `0123456789${'f'.repeat(54)}`, 'Zz9a'),
+      'e2e-build_paul_sync_01234567_Zz9a'
     )
+    assert.equal(
+      buildBranchOf(composition, [kept[1]], 'abcdef0123', 'AAAA'),
+      'e2e-build_develop_abcdef01_AAAA'
+    )
+    // A run id drawn by default is four base58 characters:
+    assert.match(
+      buildBranchOf(composition, [kept[1]], 'abcdef0123'),
+      /^e2e-build_develop_abcdef01_[1-9A-HJ-NP-Za-km-z]{4}$/
+    )
+  })
+
+  it('draws run ids from the base58 alphabet only', () => {
+    assert.equal(BASE58.length, 58)
+    assert.ok(!/[0OIl]/.test(BASE58))
+    const seen = new Set<string>()
+    for (let i = 0; i < 2000; i++) {
+      const id = newRunId()
+      assert.match(id, /^[1-9A-HJ-NP-Za-km-z]{4}$/)
+      seen.add(id)
+    }
+    assert.ok(seen.size > 1900)
   })
 })
 
