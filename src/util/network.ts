@@ -23,6 +23,25 @@ const INFO_FETCH_INTERVAL = 5 * 60 * 1000 // 5 minutes
 let infoServers: string[] = DEFAULT_INFO_SERVERS
 let referralServers: string[] = []
 let notificationServers: string[] = []
+
+/** The services whose server lists a `ServerResolver` may replace. */
+export type NetworkService = 'info' | 'rates' | 'push' | 'referral'
+
+/**
+ * Picks the servers for one request, given the list this module would use.
+ *
+ * Asked on every request, so a resolver that must first finish an async
+ * read (the app's saved end-to-end test stack) holds the request until it
+ * knows the answer, rather than letting an early one reach the default
+ * servers. With none configured, a request uses its list as it is, with no
+ * extra turn of the event loop.
+ */
+export type ServerResolver = (
+  service: NetworkService,
+  servers: string[]
+) => Promise<string[]>
+
+let resolveServers: ServerResolver | undefined
 let infoServerPollStarted = false
 /**
  * The info-server poll, kept so it can be stopped and cannot overlap.
@@ -101,18 +120,27 @@ export const refreshCoinrankList = async (): Promise<void> => {
 }
 
 /**
- * GUI wires referral/push/info server lists from appConfig/ENV at startup.
- * Until configured, referral/push fetches use an empty list; info defaults
- * to production hosts.
+ * Sets the server lists and the routing every info, rates, referral and push
+ * request goes through. The GUI wires the referral, push and info lists from
+ * appConfig/ENV at startup (`appNetwork.ts`); the CLI sets the info servers.
+ * Until configured, referral and push fetches use an empty list, and info
+ * defaults to production hosts.
+ *
+ * `resolveServers`, once set, picks each request's servers from its list
+ * (the app's `stackOr`). An undefined one is
+ * ignored, so a resolver cannot be cleared: a reset passes a pass-through
+ * one, `async (_service, servers) => servers`.
  */
 export function configureNetwork(opts: {
   infoServers?: string[]
   referralServers?: string[]
   notificationServers?: string[]
+  resolveServers?: ServerResolver
 }): void {
   if (opts.infoServers != null && opts.infoServers.length > 0) {
     infoServers = opts.infoServers
   }
+  if (opts.resolveServers != null) resolveServers = opts.resolveServers
   if (opts.referralServers != null) referralServers = opts.referralServers
   if (opts.notificationServers != null) {
     notificationServers = opts.notificationServers
@@ -190,7 +218,13 @@ export const fetchInfo = async (
   timeout?: number,
   doFetch?: EdgeFetchFunction
 ): Promise<EdgeFetchResponse> => {
-  return await multiFetch(infoServers, path, options, timeout, doFetch)
+  // Awaited only through a resolver: without one, a request reaches fetch
+  // in the same turn, as it always has.
+  const servers =
+    resolveServers == null
+      ? infoServers
+      : await resolveServers('info', infoServers)
+  return await multiFetch(servers, path, options, timeout, doFetch)
 }
 
 /**
@@ -221,7 +255,9 @@ export const fetchRates = async (
   timeout?: number,
   doFetch?: EdgeFetchFunction
 ): Promise<EdgeFetchResponse> => {
-  const servers = path.startsWith('v2') ? RATES_SERVER_V2 : RATES_SERVERS
+  const list = path.startsWith('v2') ? RATES_SERVER_V2 : RATES_SERVERS
+  const servers =
+    resolveServers == null ? list : await resolveServers('rates', list)
   return await multiFetch(
     servers,
     path,
@@ -265,7 +301,11 @@ export const fetchReferral = async (
   timeout?: number,
   doFetch?: EdgeFetchFunction
 ): Promise<EdgeFetchResponse> => {
-  return await multiFetch(referralServers, path, options, timeout, doFetch)
+  const servers =
+    resolveServers == null
+      ? referralServers
+      : await resolveServers('referral', referralServers)
+  return await multiFetch(servers, path, options, timeout, doFetch)
 }
 export const fetchPush = async (
   path: string,
@@ -273,7 +313,11 @@ export const fetchPush = async (
   timeout?: number,
   doFetch?: EdgeFetchFunction
 ): Promise<EdgeFetchResponse> => {
-  return await multiFetch(notificationServers, path, options, timeout, doFetch)
+  const servers =
+    resolveServers == null
+      ? notificationServers
+      : await resolveServers('push', notificationServers)
+  return await multiFetch(servers, path, options, timeout, doFetch)
 }
 
 export const infoServerData: {
