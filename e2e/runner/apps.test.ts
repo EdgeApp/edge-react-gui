@@ -21,6 +21,7 @@ import { type DevicesClient, devicesClient } from './devices'
 import { type FakeMason, fakeMason, testTarget } from './test/fakeMason'
 
 const IOS = 'phone-1@lab'
+const IOS_APP = { appId: 'co.edgesecure.app', platform: 'ios' }
 
 function setup(): {
   fake: FakeMason
@@ -57,6 +58,7 @@ function setup(): {
 }
 
 const ANDROID = 'pixel-1@lab'
+const ANDROID_APP = { appId: 'co.edgesecure.app', platform: 'android' }
 
 /** Points a leased, installed Android phone at a stack, answering the commands sent after openLink. */
 async function pointAndroid(
@@ -78,7 +80,7 @@ async function pointAndroid(
   if (rows != null) fake.devices.chooserRows = rows
   await devices.lease(ANDROID, { ttlSec: 60, label: 'l' })
   const file = await localBuild(ctx, { id: 42, platform: 'android' })
-  await installBuild(ctx, ANDROID, file)
+  await installBuild(ctx, ANDROID, file, ANDROID_APP)
   let error: Error | undefined
   try {
     await pointAtStack(ctx, {
@@ -295,7 +297,7 @@ describe('apps', () => {
     const { ctx, fake, devices, phases } = setup()
     await devices.lease(IOS, { ttlSec: 60, label: 'l' })
     const file = await localBuild(ctx, { id: 41, platform: 'ios' })
-    const ref = await installBuild(ctx, IOS, file)
+    const ref = await installBuild(ctx, IOS, file, IOS_APP)
     assert.match(ref, /^blob:sha256:[0-9a-f]{64}\/edge-41\.ipa$/)
     const device = await pointAtStack(ctx, {
       deviceId: IOS,
@@ -310,6 +312,7 @@ describe('apps', () => {
         .map(row => `${row.method} ${row.path.replace(`devices/${IOS}/`, '')}`),
       [
         'POST leases',
+        'DELETE apps/co.edgesecure.app?platform=ios',
         'POST apps',
         'POST attach',
         'POST commands/clearState',
@@ -336,32 +339,43 @@ describe('apps', () => {
     assert.equal(stackLink('p 1'), 'edge://e2e/stack?name=p%201')
   })
 
-  it('reinstalls on a downgrade only on a device this run leased', async () => {
+  it('uninstalls the app before every install, so a downgrade installs', async () => {
     const { ctx, fake, devices, lines } = setup()
     const file = await localBuild(ctx, { id: 41, platform: 'ios' })
     await devices.lease(IOS, { ttlSec: 60, label: 'l' })
     fake.devices.downgrade = true
-    await installBuild(ctx, IOS, file)
+    await installBuild(ctx, IOS, file, IOS_APP)
+    assert.deepEqual(fake.devices.uninstalls, [
+      { device: IOS, appId: 'co.edgesecure.app', platform: 'ios' }
+    ])
     const installs = fake.devices.seen.filter(row => row.path.endsWith('/apps'))
-    assert.equal(installs.length, 2)
-    assert.notEqual(installs[0].requestId, installs[1].requestId)
-    assert.ok(lines.some(line => /a downgrade.*reinstall/.test(line)))
-    // Without the run's own lease, the downgrade fails the install:
-    const unleased = {
-      ...ctx,
-      devices: { ...devices, leaseOf: () => undefined }
-    }
-    fake.devices.downgrade = true
-    await assert.rejects(
-      installBuild(unleased, IOS, file),
-      /INSTALL_FAILED_VERSION_DOWNGRADE/
+    assert.equal(installs.length, 1)
+    assert.ok(lines.includes(`${IOS}: uninstalled co.edgesecure.app`))
+    // An app that is not there is passed over, and the build installs:
+    fake.devices.uninstallError =
+      'uninstall: co.edgesecure.app is not installed'
+    await installBuild(ctx, IOS, file, IOS_APP)
+    assert.ok(
+      lines.some(line =>
+        /uninstall co\.edgesecure\.app passed over: .*not installed/.test(line)
+      )
     )
-    // Another install error is thrown as it is:
-    fake.devices.fail = ({ path }) =>
-      path.endsWith('/apps')
+    assert.equal(fake.devices.uninstalls.length, 2)
+    // An uninstall refused for another reason than the device's is thrown:
+    fake.devices.fail = ({ method }) =>
+      method === 'DELETE'
+        ? { status: 409, code: 'LEASE_EXPIRED', message: 'lease gone' }
+        : undefined
+    await assert.rejects(installBuild(ctx, IOS, file, IOS_APP), /lease gone/)
+    // An install error is thrown as it is:
+    fake.devices.fail = ({ method, path }) =>
+      method === 'POST' && path.endsWith('/apps')
         ? { status: 502, code: 'DEVICE_ERROR', message: 'devicectl failed' }
         : undefined
-    await assert.rejects(installBuild(ctx, IOS, file), /devicectl failed/)
+    await assert.rejects(
+      installBuild(ctx, IOS, file, IOS_APP),
+      /devicectl failed/
+    )
   })
 
   it('retries a kill or a launch once after a detach and a re-attach, as a new call', async () => {
@@ -370,7 +384,8 @@ describe('apps', () => {
     await installBuild(
       ctx,
       IOS,
-      await localBuild(ctx, { id: 41, platform: 'ios' })
+      await localBuild(ctx, { id: 41, platform: 'ios' }),
+      IOS_APP
     )
     let launches = 0
     fake.devices.fail = ({ path }) =>
@@ -418,7 +433,8 @@ describe('apps', () => {
     await installBuild(
       ctx,
       IOS,
-      await localBuild(ctx, { id: 41, platform: 'ios' })
+      await localBuild(ctx, { id: 41, platform: 'ios' }),
+      IOS_APP
     )
     fake.devices.fail = ({ path }) =>
       path.endsWith('/killApp')
@@ -450,7 +466,8 @@ describe('apps', () => {
     await installBuild(
       ctx,
       IOS,
-      await localBuild(ctx, { id: 41, platform: 'ios' })
+      await localBuild(ctx, { id: 41, platform: 'ios' }),
+      IOS_APP
     )
     const phone = fake.devices.phones.find(row => row.id === IOS)
     assert.ok(phone != null)
@@ -491,7 +508,8 @@ describe('apps', () => {
     await installBuild(
       ctx,
       IOS,
-      await localBuild(ctx, { id: 41, platform: 'ios' })
+      await localBuild(ctx, { id: 41, platform: 'ios' }),
+      IOS_APP
     )
     fake.devices.visible = () => false
     await assert.rejects(
