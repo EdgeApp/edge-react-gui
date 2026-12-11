@@ -64,6 +64,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  server?.closeAllConnections()
   if (server != null) await new Promise(resolve => server?.close(resolve))
   server = undefined
 })
@@ -113,6 +114,9 @@ describe('route', () => {
     expect((await route(deps, 'POST', at('/push/notify'), noBody)).status).toBe(
       404
     )
+    expect(
+      (await route(deps, 'POST', at('/rates/coinrank'), noBody)).status
+    ).toBe(404)
     expect(
       await route(deps, 'DELETE', at('/login/api-keys/%E0%A4%A'), noBody)
     ).toEqual({ status: 400, body: { error: 'bad apiKey escape' } })
@@ -183,6 +187,8 @@ describe('httpProbe', () => {
     const base = await listen()
     const port = Number(new URL(base).port)
     expect(await httpProbe(port)).toBe(true)
+    // Node 18 (Travis) waits out the probe's keep-alive connection on close:
+    server?.closeAllConnections()
     await new Promise(resolve => server?.close(resolve))
     server = undefined
     expect(await httpProbe(port)).toBe(false)
@@ -261,6 +267,27 @@ describe('config and main', () => {
     expect(() =>
       asStackConfig({ ...base, rates: { ...rates, unit: '' } })
     ).toThrow('rates.unit')
+    const withCoinrank = {
+      ...rates,
+      redisUrl: 'redis://127.0.0.1:6379/0',
+      defaultCoinrank: { markets: [] }
+    }
+    expect(asStackConfig({ ...base, rates: withCoinrank }).rates).toEqual({
+      ...rates,
+      coinrank: {
+        redisUrl: 'redis://127.0.0.1:6379/0',
+        defaultCoinrank: { markets: [] }
+      }
+    })
+    expect(() =>
+      asStackConfig({
+        ...base,
+        rates: { ...withCoinrank, defaultCoinrank: { markets: 1 } }
+      })
+    ).toThrow('config: rates.defaultCoinrank.markets must be an array')
+    expect(() =>
+      asStackConfig({ ...base, rates: { ...withCoinrank, redisUrl: '' } })
+    ).toThrow('config: rates.redisUrl')
     const push = { url: 'http://127.0.0.1:8060', adminKey: 'k' }
     expect(asStackConfig({ ...base, push }).push).toEqual(push)
     expect(() => asStackConfig({ ...base, push: { url: 'u' } })).toThrow(
