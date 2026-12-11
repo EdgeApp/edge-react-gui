@@ -2,6 +2,7 @@ import type { EdgeCorePluginsInit, JsonObject } from 'edge-core-js'
 
 import { CONFIG } from '../config'
 import { pluginMaps } from '../pluginMaps'
+import { stackSwapInit } from './e2eStack'
 
 // Read a plugin init from the pluginMaps map, falling back to a default
 // enablement value when the plugin is absent from the config/keys files.
@@ -129,7 +130,9 @@ function buildSwapPlugins(): EdgeCorePluginsInit {
     fallback: boolean | JsonObject = false
   ): boolean | JsonObject => swap[id] ?? fallback
 
-  return {
+  // With a saved test stack, every enabled plugin also gets the stack's info
+  // and rates servers (`stackSwapInit`):
+  return withStackServers({
     // Centralized Swaps
     changehero: swapInit('changehero'),
     changenow: swapInit('changenow'),
@@ -166,7 +169,15 @@ function buildSwapPlugins(): EdgeCorePluginsInit {
     cosmosibc: true,
     fantomsonicupgrade: true,
     transfer: true
+  })
+}
+
+function withStackServers(plugins: EdgeCorePluginsInit): EdgeCorePluginsInit {
+  const out: EdgeCorePluginsInit = {}
+  for (const [id, init] of Object.entries(plugins)) {
+    out[id] = stackSwapInit(init)
   }
+  return out
 }
 
 export function buildAllPlugins(): EdgeCorePluginsInit {

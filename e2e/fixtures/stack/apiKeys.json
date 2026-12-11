@@ -1,0 +1,14 @@
+{
+  "app": {
+    "apiKey": "75694771c9c863a46ae9fa04626ca99d2270ca04e298036ebdd5c7b2c969bc74",
+    "apiSecret": "7081a21f10168d61fc20a29132789aca8228a6f0ef9fef9427c9407bd6b93607"
+  },
+  "harness": {
+    "apiKey": "17b63dbbe292fa2e0a3dd189733c65843ac09934aadb944c4f65f4f3c7c2d459",
+    "apiSecret": "0ebe0a100c6ffa56911960ea47a530f2b1b185a279555416f360b2ce126ec419"
+  },
+  "cli": {
+    "apiKey": "f17cd560b64998747c37f443995194a2e6db5ef9f6f1abea312881f4c63ddbcd",
+    "apiSecret": "f84fbff408db57f93bded6ec1848f7de61a63fb92f91937fd4356e9f87639186"
+  }
+}
