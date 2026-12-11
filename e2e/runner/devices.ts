@@ -197,8 +197,13 @@ export interface DevicesClient {
   upload: (deviceId: string, file: string) => Promise<string>
   install: (
     deviceId: string,
-    opts: { app: string; reinstall?: boolean }
+    opts: { app: string }
   ) => Promise<{ appId?: string }>
+  /** Uninstalls an app (`DELETE …/apps/{appId}`). */
+  uninstall: (
+    deviceId: string,
+    opts: { appId: string; platform: string }
+  ) => Promise<void>
   artifact: (deviceId: string, path: string) => Promise<Buffer>
   stream: (
     deviceId: string,
@@ -648,15 +653,22 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
     upload,
     install: async (deviceId, opts) => {
       const answer = await jsonCall('POST', devicePath(deviceId, 'apps'), {
-        body: {
-          app: opts.app,
-          ...(opts.reinstall === true ? { reinstall: true } : {})
-        },
+        body: { app: opts.app },
         device: deviceId,
         requestId: true
       })
       blobs.set(deviceId, opts.app)
       return { appId: answer.appId }
+    },
+    uninstall: async (deviceId, opts) => {
+      await call(
+        'DELETE',
+        devicePath(
+          deviceId,
+          `apps/${segment(opts.appId)}?platform=${segment(opts.platform)}`
+        ),
+        { device: deviceId, requestId: true }
+      )
     },
     artifact,
     stream,
