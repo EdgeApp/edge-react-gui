@@ -1,0 +1,188 @@
+import { execFile } from 'node:child_process'
+import { timingSafeEqual } from 'node:crypto'
+import {
+  createServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse
+} from 'node:http'
+
+import { loadStackConfig } from './config.ts'
+import { makeCouchClient } from './couch.ts'
+import {
+  type ControlDeps,
+  couchFind,
+  createApiKey,
+  deleteApiKey,
+  health,
+  notifyPush,
+  type Reply,
+  restoreWorld,
+  serverLog,
+  setFixedRates,
+  UnitsNotReady
+} from './routes.ts'
+
+/** A restore may carry a whole world inline. */
+const MAX_BODY_BYTES = 16 * 1024 * 1024
+
+class BodyError extends Error {}
+
+async function readJson(request: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of request) {
+    size += (chunk as Buffer).length
+    if (size > MAX_BODY_BYTES) throw new BodyError('body too large')
+    chunks.push(chunk as Buffer)
+  }
+  if (size === 0) return {}
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    throw new BodyError('body is not JSON')
+  }
+}
+
+/** Compares the bearer token in constant time. */
+export function hasToken(header: string | undefined, token: string): boolean {
+  const match = /^Bearer (.+)$/.exec(header ?? '')
+  if (match == null) return false
+  const given = Buffer.from(match[1])
+  const expected = Buffer.from(token)
+  return given.length === expected.length && timingSafeEqual(given, expected)
+}
+
+/** Routes one request to its handler. Exported for the tests. */
+export async function route(
+  deps: ControlDeps,
+  method: string,
+  url: URL,
+  readBody: () => Promise<unknown>
+): Promise<Reply> {
+  const { pathname, searchParams } = url
+  if (method === 'GET' && pathname === '/health') return await health(deps)
+  if (method === 'POST' && pathname === '/world/restore') {
+    return await restoreWorld(deps, await readBody())
+  }
+  if (method === 'POST' && pathname === '/couch/find') {
+    return await couchFind(deps, await readBody())
+  }
+  if (method === 'POST' && pathname === '/rates/fixed') {
+    return await setFixedRates(deps, await readBody())
+  }
+  if (method === 'POST' && pathname === '/push/notify') {
+    return await notifyPush(deps, await readBody())
+  }
+  if (method === 'POST' && pathname === '/login/api-keys') {
+    return await createApiKey(deps, await readBody())
+  }
+  const keyMatch = /^\/login\/api-keys\/([^/]+)$/.exec(pathname)
+  if (method === 'DELETE' && keyMatch != null) {
+    let apiKey: string
+    try {
+      apiKey = decodeURIComponent(keyMatch[1])
+    } catch {
+      return { status: 400, body: { error: 'bad apiKey escape' } }
+    }
+    return await deleteApiKey(
+      deps,
+      apiKey,
+      searchParams.get('appId') ?? undefined
+    )
+  }
+  if (method === 'GET' && pathname === '/server-log') {
+    return serverLog(deps, searchParams.get('unit'), searchParams.get('since'))
+  }
+  return { status: 404, body: { error: `No route ${method} ${pathname}` } }
+}
+
+export function makeControlServer(deps: ControlDeps): Server {
+  return createServer((request: IncomingMessage, response: ServerResponse) => {
+    const send = (reply: Reply): void => {
+      response.writeHead(reply.status, { 'content-type': 'application/json' })
+      response.end(JSON.stringify(reply.body) + '\n')
+    }
+    if (!hasToken(request.headers.authorization, deps.config.token)) {
+      send({ status: 401, body: { error: 'unauthorized' } })
+      return
+    }
+    const url = new URL(request.url ?? '/', 'http://control')
+    route(
+      deps,
+      request.method ?? 'GET',
+      url,
+      async () => await readJson(request)
+    )
+      .then(send)
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error)
+        const status =
+          error instanceof BodyError
+            ? 400
+            : error instanceof UnitsNotReady
+            ? 503
+            : 500
+        send({ status, body: { error: message } })
+      })
+  })
+}
+
+/** Asks systemd for a unit's state; `is-active` exits non-zero for any state but active. */
+export async function systemdUnitState(unit: string): Promise<string> {
+  return await new Promise(resolve => {
+    execFile('systemctl', ['is-active', unit], (_error, stdout) => {
+      const state = String(stdout).trim()
+      resolve(state === '' ? 'unknown' : state)
+    })
+  })
+}
+
+/** Restarts a unit; the control server runs as root on the stack. */
+export async function systemdRestart(unit: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    execFile('systemctl', ['restart', unit], error => {
+      if (error != null) reject(new Error(`systemctl restart ${unit} failed`))
+      else resolve()
+    })
+  })
+}
+
+/** Whether anything answers HTTP on a local port, whatever its status. */
+export async function httpProbe(port: number): Promise<boolean> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => {
+    controller.abort()
+  }, 2000)
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/`, {
+      signal: controller.signal
+    })
+    await response.arrayBuffer()
+    return true
+  } catch {
+    return false
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** `node e2e/stack/server.js --config <file>` */
+export function main(argv: string[]): Server {
+  const at = argv.indexOf('--config')
+  if (at < 0 || argv[at + 1] == null) {
+    throw new Error('Usage: node e2e/stack/server.js --config <file>')
+  }
+  const config = loadStackConfig(argv[at + 1])
+  const server = makeControlServer({
+    config,
+    couch: makeCouchClient(config.couchUrl),
+    unitState: systemdUnitState,
+    restartUnit: systemdRestart,
+    probe: httpProbe
+  })
+  server.listen(config.port, '127.0.0.1', () => {
+    console.log(`e2e control server on 127.0.0.1:${config.port}`)
+  })
+  return server
+}
