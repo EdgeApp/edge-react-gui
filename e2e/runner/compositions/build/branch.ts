@@ -1,4 +1,4 @@
-// The build branch: `e2e-build_<identifier>_<hash8>` on EdgeApp/edge-react-gui,
+// The build branch: `e2e-build_<identifier>_<hash8>_<run4>` on EdgeApp/edge-react-gui,
 // the GUI commit with the composition's root pins, committed by the runner
 // and pushed with the machine's own git credentials (a plain `git push`,
 // the developer's own access, never a token). `builds prune` deletes old ones the same way.
@@ -206,9 +206,11 @@ export async function pushBuildBranch(
   }
 }
 
-/** The identifier inside `e2e-build_<identifier>_<hash8>`. */
+/** The identifier inside `e2e-build_<identifier>_<hash8>[_<run4>]`. */
 export function identifierOfBranch(branch: string): string {
-  return branch.replace(/^e2e-build_/, '').replace(/_[0-9a-f]{8}$/, '')
+  return branch
+    .replace(/^e2e-build_/, '')
+    .replace(/_[0-9a-f]{8}(_[1-9A-HJ-NP-Za-km-z]{4})?$/, '')
 }
 
 /** Deletes `e2e-build_*` branches whose tips are older than 14 days. */
