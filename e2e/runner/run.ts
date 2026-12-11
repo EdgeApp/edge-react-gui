@@ -547,7 +547,7 @@ export async function runTest(
           setPhase(next, roleName, device.device.id)
         }
       }
-      await installBuild(ctx, device.device.id, file)
+      await installBuild(ctx, device.device.id, file, { appId, platform })
       await pointAtStack(ctx, {
         deviceId: device.device.id,
         platform,
