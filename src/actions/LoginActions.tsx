@@ -357,6 +357,8 @@ function navigateToExistingAccountHome(
   })
 }
 
+// TODO: Remove NavigationBase dependency. Requires inversion of navigation
+// control for v7 migration.
 export function getRootNavigation(navigation: NavigationBase): NavigationBase {
   while (true) {
     const parent: NavigationBase = navigation.getParent()
@@ -365,6 +367,8 @@ export function getRootNavigation(navigation: NavigationBase): NavigationBase {
   }
 }
 
+// TODO: Remove NavigationBase dependency. Requires inversion of navigation
+// control for v7 migration.
 export function logoutRequest(
   navigation: NavigationBase,
   opts: {
