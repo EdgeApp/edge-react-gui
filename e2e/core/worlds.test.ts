@@ -197,6 +197,8 @@ function makeFakeControl(
     deleteApiKey: async () => {},
     setFixedRates: async () => {},
     setCoinrank: async () => {},
+    putDocs: async () => {},
+    removeDocs: async () => {},
     notifyPush: async () => ({ status: 200 }),
     serverLog: async unit => ({ unit, from: 0, to: 0, text: '' })
   }

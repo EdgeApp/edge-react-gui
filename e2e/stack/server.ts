@@ -13,6 +13,8 @@ import { makeRedisClient } from './redis.ts'
 import {
   type ControlDeps,
   couchFind,
+  couchPutDocs,
+  couchRemoveDocs,
   createApiKey,
   deleteApiKey,
   health,
@@ -70,6 +72,12 @@ export async function route(
   }
   if (method === 'POST' && pathname === '/couch/find') {
     return await couchFind(deps, await readBody())
+  }
+  if (method === 'POST' && pathname === '/couch/docs') {
+    return await couchPutDocs(deps, await readBody())
+  }
+  if (method === 'POST' && pathname === '/couch/remove') {
+    return await couchRemoveDocs(deps, await readBody())
   }
   if (method === 'POST' && pathname === '/rates/fixed') {
     return await setFixedRates(deps, await readBody())

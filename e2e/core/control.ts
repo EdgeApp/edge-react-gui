@@ -54,6 +54,13 @@ export interface ControlClient {
     files?: WorldFiles
   ) => Promise<{ restored: Record<string, number> }>
   find: (db: string, selector: object) => Promise<CouchDoc[]>
+  /**
+   * Writes documents into a stack database (not a system one), replacing
+   * any with the same `_id`, as a test seeds what a server reads.
+   */
+  putDocs: (db: string, docs: CouchDoc[]) => Promise<void>
+  /** Deletes documents by id; an id the database does not hold is passed over. */
+  removeDocs: (db: string, ids: string[]) => Promise<void>
   createApiKey: (key: {
     apiKey: string
     apiSecret: string
@@ -195,6 +202,12 @@ export function makeControlClient(
           selector
         })
       ).docs,
+    putDocs: async (db, docs) => {
+      await call<unknown>('POST', '/couch/docs', { db, docs })
+    },
+    removeDocs: async (db, ids) => {
+      await call<unknown>('POST', '/couch/remove', { db, ids })
+    },
     createApiKey: async key => {
       await call<unknown>('POST', '/login/api-keys', key)
     },
