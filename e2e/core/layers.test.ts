@@ -176,6 +176,7 @@ beforeEach(() => {
     createApiKey: async () => {},
     deleteApiKey: async () => {},
     setFixedRates: async () => {},
+    setCoinrank: async () => {},
     notifyPush: async () => ({ status: 200 }),
     serverLog: async (unit, since = 0) => {
       const from = since === 'end' ? accessLog.length : since

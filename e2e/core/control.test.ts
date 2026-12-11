@@ -91,6 +91,8 @@ describe('makeControlClient', () => {
       { unit: 'caddy', from: 5, to: 9, text: 'line' },
       { fixedRates: {}, restarted: ['rates'] },
       { fixedRates: {}, restarted: ['rates'] },
+      { markets: 1, cleared: 0 },
+      { markets: 0, cleared: 1 },
       { status: 200, reply: {} }
     ]
     const fakeFetch = (async (url: any, init: any) => {
@@ -114,6 +116,18 @@ describe('makeControlClient', () => {
     expect(await control.serverLog('caddy', 5)).toMatchObject({ to: 9 })
     await control.setFixedRates({ default: 5, overrides: [] })
     await control.setFixedRates(null)
+    await control.setCoinrank({
+      markets: [
+        {
+          assetId: 'bitcoin',
+          currencyCode: 'BTC',
+          currencyName: 'Bitcoin',
+          rank: 1,
+          price: 10000
+        }
+      ]
+    })
+    await control.setCoinrank(null)
     expect(
       await control.notifyPush({ loginId: 'AAAB', title: 't', body: 'b' })
     ).toMatchObject({ status: 200 })
@@ -127,11 +141,27 @@ describe('makeControlClient', () => {
       'GET https://control.p01.example.com/server-log?unit=caddy&since=5',
       'POST https://control.p01.example.com/rates/fixed',
       'POST https://control.p01.example.com/rates/fixed',
+      'POST https://control.p01.example.com/rates/coinrank',
+      'POST https://control.p01.example.com/rates/coinrank',
       'POST https://control.p01.example.com/push/notify'
     ])
     expect(calls[6].body).toBe('{"fixedRates":{"default":5,"overrides":[]}}')
     expect(calls[7].body).toBe('{"fixedRates":null}')
-    expect(calls[8].body).toBe('{"loginId":"AAAB","title":"t","body":"b"}')
+    expect(JSON.parse(calls[8].body ?? '')).toEqual({
+      coinrank: {
+        markets: [
+          {
+            assetId: 'bitcoin',
+            currencyCode: 'BTC',
+            currencyName: 'Bitcoin',
+            rank: 1,
+            price: 10000
+          }
+        ]
+      }
+    })
+    expect(calls[9].body).toBe('{"coinrank":null}')
+    expect(calls[10].body).toBe('{"loginId":"AAAB","title":"t","body":"b"}')
     expect(calls.every(call => call.auth === 'Bearer tok')).toBe(true)
     expect(calls[1].body).toBe('{"world":"hello"}')
   })
