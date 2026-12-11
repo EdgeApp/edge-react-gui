@@ -319,6 +319,7 @@ exports[`FioAddressSettingsComponent should render with loading props 1`] = `
                   "includeFontPadding": false,
                 },
                 {
+                  "flexShrink": 1,
                   "fontFamily": "Quicksand-Medium",
                   "fontSize": 27,
                 },

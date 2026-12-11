@@ -67,6 +67,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
     marginTop: theme.rem(1)
   },
   title: {
+    // Shrinks (with EdgeText's adjustsFontSizeToFit) instead of pushing the
+    // tertiary action past the right edge on narrow screens or long titles:
+    flexShrink: 1,
     fontSize: theme.rem(1.2),
     fontFamily: theme.fontFaceMedium
   }

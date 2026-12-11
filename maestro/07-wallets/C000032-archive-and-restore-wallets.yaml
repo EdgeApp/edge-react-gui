@@ -22,12 +22,17 @@ tags:
 
 
 # Archive wallets
-- evalScript: ${output.walletNames = ["My Bitcoin", "My Bitcoin Cash", "My Dash", "My Ether", "My Litecoin"]}
+# Default wallets from create-account.yaml, aligned with walletCurrencyCodes below
+- evalScript: ${output.walletNames = ["My Bitcoin", "My Ether", "My Solana", "My Tron", "My HyperEVM", "My Litecoin", "My Dash"]}
 - evalScript: ${output.index = 0}
 - tapOn: Assets
 - repeat:
     times: ${output.walletNames.length - 1}
     commands:
+      - scrollUntilVisible:
+          element: ${".*" + output.walletNames[output.index]}
+          direction: DOWN
+          centerElement: true
       - tapOn: ${".*" + output.walletNames[output.index]}
       - tapOn: 
           id: gearIcon
@@ -36,13 +41,13 @@ tags:
       - assertVisible: "Archive Wallet"
       - assertVisible: ${"Are you sure you want to archive " + output.walletNames[output.index] + "?"}
       - assertVisible: Cancel
-      # Check if "My Ether" wallet
+      # Wallets on chains with tokens
       - runFlow:
           when:
-            true: ${output.walletNames[output.index] == "My Ether"}
+            true: ${["My Ether", "My HyperEVM", "My Solana", "My Tron"].includes(output.walletNames[output.index])}
           commands: 
             - assertVisible: "Archiving this wallet will also archive any enabled tokens for this wallet."
-          label: "Extra message for Ether wallets"
+          label: "Extra message for wallets with tokens"
       # Archive
       - tapOn: Archive
       - assertNotVisible: ${".*" + output.walletNames[output.index]}
@@ -53,6 +58,10 @@ tags:
 # Unable to archive last wallet
 - runFlow:
     commands: 
+      - scrollUntilVisible:
+          element: ${".*" + output.walletNames[output.index]}
+          direction: DOWN
+          centerElement: true
       - longPressOn: ${".*" + output.walletNames[output.index]}
       - tapOn: ".*Archive Wallet"
       - assertVisible: "Cannot Archive Wallet"
@@ -79,13 +88,20 @@ tags:
 - tapOn: Restore Wallets
 - assertVisible: "Restore Wallets"
 
-# Toggle on wallets to restore
-- evalScript: ${output.walletCurrencyCodes = ["BTC", "BCH", "DASH", "ETH", "LTC"]}
+# Toggle on wallets to restore, searching so each row is on screen
+- evalScript: ${output.walletCurrencyCodes = ["BTC", "ETH", "SOL", "TRX", "HYPE", "LTC", "DASH"]}
 - evalScript: ${output.index = 0}
 - repeat:
     times: ${output.walletCurrencyCodes.length - 1}
     commands:
-      - tapOn: ${output.walletCurrencyCodes[output.index]}
+      - tapOn: Search Wallets
+      - inputText: ${output.walletCurrencyCodes[output.index]}
+      # Index 0 is the search box text, index 1 is the wallet row
+      - tapOn:
+          text: ${output.walletCurrencyCodes[output.index]}
+          index: 1
+      - tapOn:
+          id: "undefined.clearIcon"
       - evalScript: ${output.index++}
 - tapOn: Restore
 
@@ -101,6 +117,9 @@ tags:
 - repeat:
     times: ${output.walletNames.length}
     commands:
+      - scrollUntilVisible:
+          element: "Total Balance.*"
+          direction: UP
       - scrollUntilVisible:
           element: ${".*" + output.walletNames[output.index]}
           direction: DOWN

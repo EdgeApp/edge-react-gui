@@ -19,9 +19,15 @@ export const edgeConfig: AppConfig = {
   defaultWallets: [
     { pluginId: 'bitcoin', tokenId: null },
     { pluginId: 'ethereum', tokenId: null },
+    { pluginId: 'solana', tokenId: null },
+    { pluginId: 'tron', tokenId: null },
+    { pluginId: 'hyperevm', tokenId: null },
     { pluginId: 'litecoin', tokenId: null },
-    { pluginId: 'bitcoincash', tokenId: null },
     { pluginId: 'dash', tokenId: null }
+  ],
+  priorityWallets: [
+    { pluginId: 'monero', tokenId: null },
+    { pluginId: 'zcash', tokenId: null }
   ],
   forceCloseUrl:
     'https://support.edge.app/hc/en-us/articles/26702768694811-How-to-force-close-Edge-Android-and-iOS',

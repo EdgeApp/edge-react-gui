@@ -1,8 +1,10 @@
 import { describe, expect, it } from '@jest/globals'
-import { render } from '@testing-library/react-native'
+import { fireEvent, render } from '@testing-library/react-native'
 import * as React from 'react'
 
 import { CreateWalletSelectCryptoScene } from '../../components/scenes/CreateWalletSelectCryptoScene'
+import { avaxCurrencyInfo } from '../../util/fake/fakeAvaxInfo'
+import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
 import { makeFakeCurrencyConfig } from '../../util/fake/fakeCurrencyConfig'
 import { ethCurrencyInfo } from '../../util/fake/fakeEthInfo'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
@@ -80,6 +82,120 @@ describe('CreateWalletSelectCrypto', () => {
     )
 
     expect(rendered.toJSON()).toMatchSnapshot()
+    rendered.unmount()
+  })
+
+  it('lists defaults, then priority assets, and selects only the defaults', () => {
+    const state: FakeState = {
+      core: {
+        account: {
+          currencyConfig: {
+            bitcoin: makeFakeCurrencyConfig(btcCurrencyInfo),
+            ethereum: makeFakeCurrencyConfig(ethCurrencyInfo),
+            avalanche: makeFakeCurrencyConfig(avaxCurrencyInfo)
+          },
+          currencyWallets: {},
+          watch: () => () => {}
+        }
+      }
+    }
+
+    const rendered = render(
+      <FakeProviders initialState={state}>
+        <CreateWalletSelectCryptoScene
+          {...fakeEdgeAppSceneProps('createWalletSelectCrypto', {
+            defaultSelection: [{ pluginId: 'avalanche', tokenId: null }],
+            prioritySelection: [{ pluginId: 'ethereum', tokenId: null }],
+            disableLegacy: true
+          })}
+        />
+      </FakeProviders>
+    )
+
+    const rowIds = rendered
+      .getAllByTestId(/^createWalletRow\./)
+      .map(row => row.props.testID)
+    expect(rowIds).toEqual([
+      'createWalletRow.create-wallet:avalanche-avalanche',
+      'createWalletRow.create-wallet:ethereum-ethereum',
+      'createWalletRow.create-wallet:bitcoin-bitcoin'
+    ])
+    const switchValues = rendered
+      .getAllByRole('switch')
+      .map(toggle => toggle.props.value)
+    expect(switchValues).toEqual([true, false, false])
+    rendered.unmount()
+  })
+
+  it('clears every selection with Deselect All in the new-account flow', () => {
+    const state: FakeState = {
+      core: {
+        account: {
+          currencyConfig: {
+            bitcoin: makeFakeCurrencyConfig(btcCurrencyInfo),
+            ethereum: makeFakeCurrencyConfig(ethCurrencyInfo),
+            avalanche: makeFakeCurrencyConfig(avaxCurrencyInfo)
+          },
+          currencyWallets: {},
+          watch: () => () => {}
+        }
+      }
+    }
+
+    const rendered = render(
+      <FakeProviders initialState={state}>
+        <CreateWalletSelectCryptoScene
+          {...fakeEdgeAppSceneProps('createWalletSelectCrypto', {
+            newAccountFlow: async () => {},
+            defaultSelection: [
+              { pluginId: 'bitcoin', tokenId: null },
+              { pluginId: 'ethereum', tokenId: null }
+            ],
+            disableLegacy: true
+          })}
+        />
+      </FakeProviders>
+    )
+
+    const switchValues = (): boolean[] =>
+      rendered.getAllByRole('switch').map(toggle => toggle.props.value)
+    expect(switchValues()).toEqual([true, true, false])
+
+    expect(rendered.getByTestId('moreWalletsHint')).toBeTruthy()
+    fireEvent.press(rendered.getByTestId('deselectAllButton'))
+
+    expect(switchValues()).toEqual([false, false, false])
+    expect(rendered.queryByTestId('deselectAllButton')).toBeNull()
+    expect(rendered.queryByTestId('nextButton')).toBeNull()
+    rendered.unmount()
+  })
+
+  it('has no Deselect All or more-wallets hint outside the new-account flow', () => {
+    const state: FakeState = {
+      core: {
+        account: {
+          currencyConfig: {
+            bitcoin: makeFakeCurrencyConfig(btcCurrencyInfo)
+          },
+          currencyWallets: {},
+          watch: () => () => {}
+        }
+      }
+    }
+
+    const rendered = render(
+      <FakeProviders initialState={state}>
+        <CreateWalletSelectCryptoScene
+          {...fakeEdgeAppSceneProps('createWalletSelectCrypto', {
+            defaultSelection: [{ pluginId: 'bitcoin', tokenId: null }],
+            disableLegacy: true
+          })}
+        />
+      </FakeProviders>
+    )
+
+    expect(rendered.queryByTestId('deselectAllButton')).toBeNull()
+    expect(rendered.queryByTestId('moreWalletsHint')).toBeNull()
     rendered.unmount()
   })
 })

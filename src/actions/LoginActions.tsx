@@ -28,6 +28,7 @@ import type {
   NavigationBase,
   RootSceneProps
 } from '../types/routerTypes'
+import type { AppConfig, EdgeAsset } from '../types/types'
 import { isAgentTestMode } from '../util/agentTestMode'
 import { allPlugins } from '../util/corePlugins'
 import {
@@ -286,10 +287,12 @@ async function navigateToNewAccountFlow(
   // Ensure the creation reason is available before creating wallets:
   const accountReferralCurrencyCodes =
     getState().account.accountReferral.currencyCodes
-  const defaultSelection =
-    accountReferralCurrencyCodes != null
-      ? currencyCodesToEdgeAssets(account, accountReferralCurrencyCodes)
-      : config.defaultWallets
+  const { defaultSelection, prioritySelection } = getNewAccountWalletSelection(
+    accountReferralCurrencyCodes == null
+      ? undefined
+      : currencyCodesToEdgeAssets(account, accountReferralCurrencyCodes),
+    config
+  )
   const fiatCurrencyCode = 'iso:' + defaultFiat
 
   // Ensure we have initialized the account settings first so we can begin
@@ -328,10 +331,28 @@ async function navigateToNewAccountFlow(
       params: {
         newAccountFlow,
         defaultSelection,
+        prioritySelection,
         disableLegacy: true
       }
     }
   })
+}
+
+/**
+ * Picks the assets the new-account wallet picker selects and pins.
+ * A referral's assets replace the app defaults and get no pinned extras.
+ */
+export function getNewAccountWalletSelection(
+  referralAssets: EdgeAsset[] | undefined,
+  appConfig: Pick<AppConfig, 'defaultWallets' | 'priorityWallets'>
+): { defaultSelection: EdgeAsset[]; prioritySelection: EdgeAsset[] } {
+  if (referralAssets != null) {
+    return { defaultSelection: referralAssets, prioritySelection: [] }
+  }
+  return {
+    defaultSelection: appConfig.defaultWallets,
+    prioritySelection: appConfig.priorityWallets ?? []
+  }
 }
 
 /**
@@ -357,6 +378,8 @@ function navigateToExistingAccountHome(
   })
 }
 
+// TODO: Remove NavigationBase dependency. Requires inversion of navigation
+// control for v7 migration.
 export function getRootNavigation(navigation: NavigationBase): NavigationBase {
   while (true) {
     const parent: NavigationBase = navigation.getParent()
@@ -365,6 +388,8 @@ export function getRootNavigation(navigation: NavigationBase): NavigationBase {
   }
 }
 
+// TODO: Remove NavigationBase dependency. Requires inversion of navigation
+// control for v7 migration.
 export function logoutRequest(
   navigation: NavigationBase,
   opts: {
