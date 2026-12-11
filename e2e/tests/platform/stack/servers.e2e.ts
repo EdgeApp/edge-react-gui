@@ -41,6 +41,8 @@ function yesterdayHistory(now: number): RateHistoryEntry[] {
 /**
  * Markets prices no other source answers, in USD: the rates server converts
  * them to euros through the fixed rates (0.9), so `€18,000` proves that too.
+ * Each converts to a whole number of euros: Markets truncates a price, so a
+ * float a hair under one (3000 to 2699.99…) would show a euro less.
  */
 const COINRANK: CoinrankInput = {
   markets: [
@@ -58,7 +60,7 @@ const COINRANK: CoinrankInput = {
       currencyCode: 'ETH',
       currencyName: 'Ethereum',
       rank: 2,
-      price: 3000,
+      price: 5000,
       marketCap: 300e9,
       percentChange: { hours24: -3.5 }
     }
@@ -310,7 +312,7 @@ export default defineHarness({
             { text: '\\+7\\.5%' },
             { text: '$400 B' },
             { text: 'ETH' },
-            { text: '$3,000' },
+            { text: '$5,000' },
             { text: '-3.5%' }
           ]
         })
@@ -325,7 +327,7 @@ export default defineHarness({
         await openMarkets(ctx)
         await ctx.checkpoint('markets-eur', {
           on: 'phone',
-          expect: [{ text: '€18,000' }, { text: '€2,700' }]
+          expect: [{ text: '€18,000' }, { text: '€4,500' }]
         })
       } finally {
         await control.setCoinrank(null)
