@@ -197,6 +197,13 @@ import { EditableAmountTile } from '../tiles/EditableAmountTile'
 // TODO: Check contentPadding
 
 const SCROLL_TO_END_DELAY_MS = 150
+/**
+ * How long to wait before building the transaction again after a wallet that
+ * holds sends while it syncs refused one as not yet spendable.
+ */
+const PENDING_FUNDS_RETRY_MS = 5000
+/** How many times to build again before leaving the refusal on screen. */
+const PENDING_FUNDS_RETRY_MAX = 12
 
 // Error names an engine assigns when the node explicitly refused the
 // transaction. Nothing was accepted, so the existing copy for these can name
@@ -312,6 +319,13 @@ const SendComponent: React.FC<Props> = props => {
     new WeakMap<EdgeSpendTarget, TileFioRecipient>()
   )
   const makeSpendCounter = React.useRef<number>(0)
+  const pendingFundsRetryTimer = React.useRef<
+    ReturnType<typeof setTimeout> | undefined
+  >(undefined)
+  const pendingFundsRetries = React.useRef<number>(0)
+  const isPendingFundsRetry = React.useRef<boolean>(false)
+  const [pendingFundsRetryNonce, setPendingFundsRetryNonce] =
+    useState<number>(0)
   const scrollViewRef = React.useRef<KeyboardAwareScrollViewRef>(null)
   const isSendingRef = React.useRef<boolean>(false)
 
@@ -3917,12 +3931,18 @@ const SendComponent: React.FC<Props> = props => {
     // Retire any quote request still in flight, so its answer is closed
     // rather than stored on a scene that is gone:
     swapQuoteGeneration.current++
+    clearTimeout(pendingFundsRetryTimer.current)
     if (onBack != null) onBack()
   })
 
   // Calculate the transaction
   useAsyncEffect(
     async () => {
+      // Any other change replaces a scheduled retry and starts its count over:
+      clearTimeout(pendingFundsRetryTimer.current)
+      const isRetry = isPendingFundsRetry.current
+      isPendingFundsRetry.current = false
+      if (!isRetry) pendingFundsRetries.current = 0
       // Once a broadcast has been attempted the transaction may already be on
       // the network. Re-quoting would be meaningless, and the success path
       // below clears `error`, which is the only explanation the user has for
@@ -3969,7 +3989,8 @@ const SendComponent: React.FC<Props> = props => {
       }
       pendingInsufficientFees.current = undefined
       try {
-        setProcessingAmountChanged(true)
+        // A retry keeps the fee row steady instead of flashing "calculating":
+        if (!isRetry) setProcessingAmountChanged(true)
         if (spendInfo.spendTargets[0].publicAddress == null) {
           setEdgeTransaction(null)
           setMaxSpendSetter(-1)
@@ -4098,6 +4119,20 @@ const SendComponent: React.FC<Props> = props => {
               ? pendingFundsError.message
               : lstrings.send_funds_not_spendable_error_message
           )
+          // A wallet that holds sends while it syncs can still refuse for a
+          // short while after the sync completes. Build again on a timer
+          // rather than leave the refusal up until the user edits the amount:
+          if (
+            getSpecialCurrencyInfo(pluginId).isSpendBlockedWhileSyncing ===
+              true &&
+            pendingFundsRetries.current < PENDING_FUNDS_RETRY_MAX
+          ) {
+            pendingFundsRetries.current++
+            pendingFundsRetryTimer.current = setTimeout(() => {
+              isPendingFundsRetry.current = true
+              setPendingFundsRetryNonce(nonce => nonce + 1)
+            }, PENDING_FUNDS_RETRY_MS)
+          }
         }
 
         // Only set hasPendingTx to true when pending tx error occurs;
@@ -4130,7 +4165,8 @@ const SendComponent: React.FC<Props> = props => {
       pinSpendingLimitsEnabled,
       pinValue,
       swapSendActive,
-      syncBlocked
+      syncBlocked,
+      pendingFundsRetryNonce
     ],
     'SendComponent'
   )
