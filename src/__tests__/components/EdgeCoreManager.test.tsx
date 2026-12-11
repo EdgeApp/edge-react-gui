@@ -58,23 +58,43 @@ jest.mock(
 )
 
 // The native imports EdgeCoreManager pulls in:
-jest.mock('edge-currency-accountbased/rn', () => ({
-  debugUri: 'accountbased-debug',
-  makePluginIo: () => ({}),
-  pluginUri: 'accountbased'
-}))
-jest.mock('edge-currency-accountbased/rn-monero', () => ({
-  makeMoneroIo: () => ({})
-}))
-jest.mock('edge-currency-accountbased/rn-piratechain', () => ({
-  makePiratechainIo: () => ({})
-}))
-jest.mock('edge-currency-accountbased/rn-zano', () => ({
-  makeZanoIo: () => ({})
-}))
-jest.mock('edge-currency-accountbased/rn-zcash', () => ({
-  makeZcashIo: () => ({})
-}))
+jest.mock(
+  'edge-currency-accountbased/rn',
+  () => ({
+    debugUri: 'accountbased-debug',
+    makePluginIo: () => ({}),
+    pluginUri: 'accountbased'
+  }),
+  { virtual: true }
+)
+jest.mock(
+  'edge-currency-accountbased/rn-monero',
+  () => ({
+    makeMoneroIo: () => ({})
+  }),
+  { virtual: true }
+)
+jest.mock(
+  'edge-currency-accountbased/rn-piratechain',
+  () => ({
+    makePiratechainIo: () => ({})
+  }),
+  { virtual: true }
+)
+jest.mock(
+  'edge-currency-accountbased/rn-zano',
+  () => ({
+    makeZanoIo: () => ({})
+  }),
+  { virtual: true }
+)
+jest.mock(
+  'edge-currency-accountbased/rn-zcash',
+  () => ({
+    makeZcashIo: () => ({})
+  }),
+  { virtual: true }
+)
 jest.mock('edge-currency-plugins', () => ({
   debugUri: 'currency-plugins-debug',
   makePluginIo: () => ({}),
