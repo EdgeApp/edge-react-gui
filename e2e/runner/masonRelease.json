@@ -1,0 +1,6 @@
+{
+  "$about": "The mason-cli releases the runner takes: the newest published release in `range` (minor and patch releases, never the next major), listed from `releases` and fetched from `download`/v<version>/, each bundle checked against that release's SHA256SUMS.cli. Used when MASON_CLI_BIN is not set.",
+  "range": "^2.3.0",
+  "releases": "https://api.github.com/repos/EdgeApp/mason/releases?per_page=100",
+  "download": "https://github.com/EdgeApp/mason/releases/download"
+}

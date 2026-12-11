@@ -1,0 +1,4 @@
+{
+  "ios-phone": { "platform": "ios" },
+  "android-phone": { "platform": "android" }
+}
