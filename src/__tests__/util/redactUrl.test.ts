@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals'
 
-import { redactUrl } from '../../util/redactUrl'
+import { redactUrl, redactUrlsInText } from '../../util/redactUrl'
 
 describe('redactUrl', () => {
   it('hides the sell order id and keeps the rest of the URL', () => {
@@ -95,5 +95,22 @@ describe('redactUrl', () => {
   it('leaves a path that reads like a secret unchanged', () => {
     const url = 'https://example.com/session=abc/sell?amount=1'
     expect(redactUrl(url)).toBe(url)
+  })
+})
+
+describe('redactUrlsInText', () => {
+  it('keeps only the scheme and host of each URL', () => {
+    expect(
+      redactUrlsInText(
+        'Error: https://user:pass@rpc.example.com:8545/v2/KEY failed, then wss://node.example.org?token=KEY#KEY timed out'
+      )
+    ).toBe(
+      'Error: https://rpc.example.com:8545 failed, then wss://node.example.org timed out'
+    )
+  })
+
+  it('leaves text without a URL unchanged', () => {
+    const text = 'PendingFundsError: Funds are not spendable yet (1/2)'
+    expect(redactUrlsInText(text)).toBe(text)
   })
 })

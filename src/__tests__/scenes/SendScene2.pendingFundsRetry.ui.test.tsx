@@ -8,8 +8,10 @@ import {
   type EdgeCurrencyEngine,
   type EdgeCurrencyPlugin,
   type EdgeCurrencyWallet,
+  InsufficientFundsError,
   lockEdgeCorePlugins,
   makeFakeEdgeWorld,
+  NoAmountSpecifiedError,
   PendingFundsError
 } from 'edge-core-js'
 import * as React from 'react'
@@ -27,6 +29,7 @@ import { fakeRootState } from '../../util/fake/fakeRootState'
 import { fakeEdgeAppSceneProps } from '../../util/fake/fakeSceneProps'
 import fakeUser from '../../util/fake/fakeUserDump.json'
 import { zecCurrencyInfo } from '../../util/fake/fakeZecInfo'
+import * as logger from '../../util/logger'
 
 jest.useRealTimers()
 
@@ -56,6 +59,8 @@ const REFUSAL = 'Funds are not spendable yet'
  */
 let makeSpendCalls = 0
 let makeSpendRefusals: string[] = []
+/** Other errors the next builds throw, in order. */
+let makeSpendErrors: Error[] = []
 /** The amount each build asked for. */
 let builtAmounts: Array<string | undefined> = []
 /** Holds the answer to a maximum-amount request until it resolves. */
@@ -74,6 +79,8 @@ const refusingPlugin: EdgeCurrencyPlugin = {
       builtAmounts.push(spendInfo.spendTargets[0].nativeAmount)
       const refusal = makeSpendRefusals.shift()
       if (refusal != null) throw new PendingFundsError(refusal)
+      const error = makeSpendErrors.shift()
+      if (error != null) throw error
       return await makeSpend(spendInfo, opts)
     }
     return Object.assign(engine, {
@@ -190,6 +197,9 @@ describe('SendScene2 after a wallet finishes syncing', () => {
   it('builds again on its own when the engine refuses as not yet spendable', async () => {
     makeSpendCalls = 0
     makeSpendRefusals = [REFUSAL]
+    const logActivity = jest
+      .spyOn(logger, 'logActivity')
+      .mockImplementation(() => undefined)
     const rendered = renderSend()
 
     await settleInAct(() => makeSpendCalls > 0, 4000)
@@ -201,6 +211,17 @@ describe('SendScene2 after a wallet finishes syncing', () => {
     expect(makeSpendCalls).toBe(2)
     await settleInAct(() => rendered.queryByText(REFUSAL) == null, 2000)
     expect(rendered.queryByText(REFUSAL)).toBe(null)
+
+    // The refusal reaches the log once, with the chain and the error name:
+    const spendLogs = logActivity.mock.calls.filter(
+      ([message]) =>
+        typeof message === 'string' &&
+        message.startsWith('SendScene2 makeSpend failed')
+    )
+    expect(spendLogs).toEqual([
+      [`SendScene2 makeSpend failed (zcash): PendingFundsError: ${REFUSAL}`]
+    ])
+    logActivity.mockRestore()
     rendered.unmount()
   }, 30000)
 
@@ -247,5 +268,74 @@ describe('SendScene2 after a wallet finishes syncing', () => {
     await settleInAct(() => builtAmounts.length > 0, 4000)
     expect(builtAmounts).toEqual(['777'])
     rendered.unmount()
+  }, 30000)
+
+  it('logs each new build failure once, without the RPC key', async () => {
+    const rpcError = new Error('No reply from https://rpc.example.com/v2/KEY')
+    const rpcLog = [
+      'SendScene2 makeSpend failed (zcash): Error: No reply from https://rpc.example.com'
+    ]
+    const logActivity = jest
+      .spyOn(logger, 'logActivity')
+      .mockImplementation(() => undefined)
+    const spendLogs = (): unknown[] =>
+      logActivity.mock.calls.filter(
+        ([message]) =>
+          typeof message === 'string' &&
+          message.startsWith('SendScene2 makeSpend failed')
+      )
+    makeSpendCalls = 0
+    makeSpendRefusals = []
+    makeSpendErrors = [rpcError]
+    maxSpendableGate = Promise.resolve()
+    const rendered = renderSend()
+    await settleInAct(() => spendLogs().length > 0, 4000)
+    expect(spendLogs()).toEqual([rpcLog])
+
+    const { onAmountsChanged } = await openAmountModal(rendered)
+    let typed = 1000
+    /** Types a new amount, and waits until its build has settled. */
+    const buildAgain = async (error?: Error): Promise<void> => {
+      makeSpendErrors = error == null ? [] : [error]
+      const calls = makeSpendCalls
+      await act(async () => {
+        onAmountsChanged({
+          nativeAmount: String(++typed),
+          exchangeAmount: '',
+          fiatAmount: '',
+          fieldChanged: 'crypto'
+        })
+      })
+      await settleInAct(() => makeSpendCalls > calls, 4000)
+      expect(makeSpendCalls).toBe(calls + 1)
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 50))
+      })
+    }
+
+    // The same failure again adds nothing:
+    await buildAgain(rpcError)
+    expect(spendLogs()).toEqual([rpcLog])
+
+    // A build that worked logs how often it failed, and it is news again:
+    const repeatLog = [
+      'SendScene2 makeSpend failed 2 times in all (zcash): Error: No reply from https://rpc.example.com'
+    ]
+    await buildAgain()
+    expect(spendLogs()).toEqual([rpcLog, repeatLog])
+    await buildAgain(rpcError)
+    expect(spendLogs()).toEqual([rpcLog, repeatLog, rpcLog])
+
+    // The scene explains these in full:
+    await buildAgain(new InsufficientFundsError({ tokenId: null }))
+    await buildAgain(new NoAmountSpecifiedError())
+    await buildAgain(new Error('Unexpected pending transactions'))
+    expect(spendLogs()).toEqual([rpcLog, repeatLog, rpcLog])
+
+    // Leaving the scene logs the count of a failure still repeating:
+    await buildAgain(rpcError)
+    rendered.unmount()
+    expect(spendLogs()).toEqual([rpcLog, repeatLog, rpcLog, repeatLog])
+    logActivity.mockRestore()
   }, 30000)
 })

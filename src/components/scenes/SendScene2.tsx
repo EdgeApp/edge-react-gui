@@ -126,6 +126,7 @@ import {
   parseOwnNetworkPayment,
   peekPaymentUri
 } from '../../util/paymentUri'
+import { redactUrlsInText } from '../../util/redactUrl'
 import {
   disableAssetsCover,
   getStealthDisableAssets,
@@ -313,6 +314,11 @@ const SendComponent: React.FC<Props> = props => {
     new WeakMap<EdgeSpendTarget, TileFioRecipient>()
   )
   const makeSpendCounter = React.useRef<number>(0)
+  // The last makeSpend failure written to the log, so a retry or a repeated
+  // edit that fails the same way does not log it again:
+  const spendFailure = React.useRef<
+    { walletId: string; line: string; count: number } | undefined
+  >(undefined)
   const scrollViewRef = React.useRef<KeyboardAwareScrollViewRef>(null)
   const isSendingRef = React.useRef<boolean>(false)
 
@@ -1633,6 +1639,28 @@ const SendComponent: React.FC<Props> = props => {
         onPress={handleAddressAmountPress(index)}
       />
     )
+  }
+
+  /** Logs how often the last failure repeated, and forgets it. */
+  const endSpendFailure = (): void => {
+    const last = spendFailure.current
+    spendFailure.current = undefined
+    if (last == null || last.count < 2) return
+    logActivity(
+      `SendScene2 makeSpend failed ${last.count} times in all ${last.line}`
+    )
+  }
+
+  /** Logs a failed build once, and counts it while the same one repeats. */
+  const logSpendFailure = (line: string): void => {
+    const last = spendFailure.current
+    if (last != null && last.walletId === walletId && last.line === line) {
+      ++last.count
+      return
+    }
+    endSpendFailure()
+    spendFailure.current = { walletId, line, count: 1 }
+    logActivity(`SendScene2 makeSpend failed ${line}`)
   }
 
   const handleResetSendTransaction = (spendTarget: EdgeSpendTarget) => () => {
@@ -3932,6 +3960,7 @@ const SendComponent: React.FC<Props> = props => {
     // Retire any quote request still in flight, so its answer is closed
     // rather than stored on a scene that is gone:
     swapQuoteGeneration.current++
+    endSpendFailure()
     if (onBack != null) onBack()
   })
 
@@ -4056,9 +4085,28 @@ const SendComponent: React.FC<Props> = props => {
         // Only the plain send's own error: a swap error belongs to the quote
         // effect, and a makeSpend that succeeded says nothing about it.
         clearPlainSendError()
+        endSpendFailure()
       } catch (err: unknown) {
         let error = err
-        const insufficientFunds = asMaybeInsufficientFundsError(error)
+        const insufficientFunds = asMaybeInsufficientFundsError(err)
+        const isTxPending =
+          err instanceof Error &&
+          err.message === 'Unexpected pending transactions'
+
+        // Record why the transaction could not be built. Errors the scene
+        // already explains in full (no amount, insufficient funds, Ethereum's
+        // pending transactions) stay out of the log. A network error can quote
+        // an RPC URL with its API key, and users share their logs:
+        if (
+          insufficientFunds == null &&
+          !isTxPending &&
+          asMaybeNoAmountSpecifiedError(err) == null
+        ) {
+          const failure = redactUrlsInText(
+            err instanceof Error ? `${err.name}: ${err.message}` : String(err)
+          )
+          logSpendFailure(`(${pluginId}): ${failure}`)
+        }
         if (insufficientFunds != null) {
           const errorCurrencyCode = getCurrencyCode(
             coreWallet,
@@ -4099,10 +4147,6 @@ const SendComponent: React.FC<Props> = props => {
             }
           }
         }
-
-        const isTxPending =
-          error instanceof Error &&
-          error.message === 'Unexpected pending transactions'
 
         // A wallet whose balance exists but is not spendable yet reports it
         // this way, and the generic error card blames the network for it.
