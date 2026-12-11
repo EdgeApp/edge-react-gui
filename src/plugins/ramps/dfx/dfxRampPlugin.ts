@@ -13,6 +13,7 @@ import {
   createExternalRampPlugin,
   type DirectionSupportData
 } from '../utils/createExternalRampPlugin'
+import { makeDfxLiveCheck } from './dfxAssetFlags'
 import { fetchDfxSellCryptoAmount } from './dfxQuote'
 import { asInitOptions } from './dfxRampTypes'
 import { openDfxSell } from './dfxSell'
@@ -239,10 +240,31 @@ export const dfxRampPlugin: RampPluginFactory = config => {
     config
   )
 
+  // DFX opens buys and sells of each asset on its own schedule, so DFX is
+  // offered only for the ones its live flags have turned on. The flags are
+  // read only once the country, fiat and asset checks pass, so a request
+  // DFX can't take anyway waits on no network request:
+  const isDfxLive = makeDfxLiveCheck()
+
   return {
     ...plugin,
+    checkSupport: async request => {
+      const result = await plugin.checkSupport(request)
+      if (!result.supported) return result
+      const isLive = await isDfxLive(
+        request.cryptoAsset.pluginId,
+        request.direction
+      )
+      return isLive ? result : { supported: false }
+    },
     fetchQuotes: async (request, opts) => {
       const quotes = await plugin.fetchQuotes(request, opts)
+      if (quotes.length === 0) return quotes
+      const isLive = await isDfxLive(
+        request.wallet.currencyInfo.pluginId,
+        request.direction
+      )
+      if (!isLive) return []
       if (request.direction !== 'sell') return quotes
       return quotes.map(quote => ({
         ...quote,
