@@ -3,9 +3,11 @@ import { readFileSync } from 'node:fs'
 import type { CoinrankInput } from '../stack/coinrank'
 import type { CouchDoc } from '../stack/couch'
 import type { FixedRates } from '../stack/fixedRates'
+import type { RateHistoryEntry } from '../stack/rateHistory'
 import type { WorldFiles } from '../stack/world'
 
 export type { CoinrankInput } from '../stack/coinrank'
+export type { RateHistoryEntry } from '../stack/rateHistory'
 export type { FixedRates } from '../stack/fixedRates'
 
 export type StackService = 'login' | 'sync' | 'info' | 'control'
@@ -72,6 +74,12 @@ export interface ControlClient {
    * convert through the fixed rates); `null` puts the stack's own back.
    */
   setCoinrank: (coinrank: CoinrankInput | null) => Promise<void>
+  /**
+   * Writes stored rate history (USD per unit, per five-minute slot), which
+   * the rates server answers rates older than a minute from, replacing what
+   * an earlier call wrote; `null` removes it.
+   */
+  setRateHistory: (history: RateHistoryEntry[] | null) => Promise<void>
   /** Sends a push to a login (base64) through the stack's push server. */
   notifyPush: (push: {
     loginId: string
@@ -214,6 +222,9 @@ export function makeControlClient(
     },
     setCoinrank: async coinrank => {
       await call<unknown>('POST', '/rates/coinrank', { coinrank })
+    },
+    setRateHistory: async history => {
+      await call<unknown>('POST', '/rates/history', { history })
     },
     notifyPush: async push =>
       await call<{ status: number }>('POST', '/push/notify', push)

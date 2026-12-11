@@ -477,6 +477,8 @@ describe('manifest', () => {
     expect(parsed.scenarios.map((s: { id: string }) => s.id)).toEqual([
       'accounts/login/wallets#hello',
       'platform/devices/tour#tour',
+      'platform/stack/servers#history',
+      'platform/stack/servers#markets',
       'platform/stack/servers#prices',
       'platform/stack/servers#push'
     ])
@@ -504,6 +506,8 @@ describe('select', () => {
     expect(selectScenarios(SPECS, ['src/util/e2eStack.ts'], REPO)).toEqual([
       'accounts/login/wallets#hello',
       'platform/stack/servers#prices',
+      'platform/stack/servers#history',
+      'platform/stack/servers#markets',
       'platform/stack/servers#push'
     ])
     expect(selectScenarios(SPECS, ['e2e/core/checkpoint.ts'], REPO)).toEqual([

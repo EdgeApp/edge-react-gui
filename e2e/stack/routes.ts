@@ -13,6 +13,7 @@ import { asCoinrank, type Coinrank, writeCoinrank } from './coinrank.ts'
 import type { StackConfig, StackUnit } from './config.ts'
 import { type CouchClient, type CouchDoc, purgeBatches } from './couch.ts'
 import { asFixedRates, type FixedRates } from './fixedRates.ts'
+import { asRateHistory, HISTORY_MARK, RATES_DATA } from './rateHistory.ts'
 import type { RedisClient } from './redis.ts'
 import {
   asWorldFiles,
@@ -562,6 +563,65 @@ export async function seedCoinrank(
       await sleep(1000)
     }
   }
+}
+
+// ---------------------------------------------------------------------
+// POST /rates/history
+// ---------------------------------------------------------------------
+
+/**
+ * Writes stored rate history, `{ history: [{ from, to, crypto, fiat }] }`,
+ * into `rates_data`, replacing what an earlier call wrote; `{ history: null }`
+ * removes it. The rates server reads the rows on each request, so nothing
+ * restarts. A row the stack holds that no test wrote is never overwritten:
+ * the call is refused before anything changes.
+ */
+export async function setRateHistory(
+  deps: ControlDeps,
+  body: unknown
+): Promise<Reply> {
+  if (deps.config.rates == null) {
+    return notFound('this stack has no rates server')
+  }
+  const raw = asObject(body)
+  if (!('history' in raw)) return badRequest('history is required')
+  let docs: CouchDoc[]
+  try {
+    docs = raw.history === null ? [] : asRateHistory(raw.history)
+  } catch (error: unknown) {
+    return badRequest((error as Error).message)
+  }
+
+  const { couch } = deps
+  const written = new Map<string, string>()
+  for (const doc of await couch.find(RATES_DATA, { [HISTORY_MARK]: true }, [
+    '_id',
+    '_rev'
+  ])) {
+    if (doc._rev != null) written.set(doc._id, doc._rev)
+  }
+  for (const doc of docs) {
+    if (written.has(doc._id)) continue
+    if ((await couch.get(RATES_DATA, doc._id)) != null) {
+      return {
+        status: 409,
+        body: { error: `${RATES_DATA} already holds ${doc._id}` }
+      }
+    }
+  }
+
+  const ids = new Set(docs.map(doc => doc._id))
+  let removed = 0
+  for (const [id, rev] of written) {
+    if (ids.has(id)) continue
+    await couch.remove(RATES_DATA, id, rev)
+    removed++
+  }
+  for (const doc of docs) {
+    const rev = written.get(doc._id)
+    await couch.put(RATES_DATA, rev == null ? doc : { ...doc, _rev: rev })
+  }
+  return ok({ written: docs.length, removed })
 }
 
 // ---------------------------------------------------------------------

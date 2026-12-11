@@ -1,4 +1,5 @@
 import type { EdgeE2eContext } from '../../../core/context'
+import type { CoinrankInput, RateHistoryEntry } from '../../../core/control'
 import { defineHarness } from '../../../core/e2eSpec'
 import { launchCleared } from '../../../rigs/launch'
 import { signInWithPassword } from '../../../rigs/login'
@@ -17,6 +18,50 @@ const FIXED_RATES = {
   overrides: [
     { rate: 2500, pluginId: 'ethereum', tokenId: null },
     { rate: 0.9, fiatCurrency: 'iso:EUR' }
+  ]
+}
+
+/**
+ * Yesterday's stored USD prices: Bitcoin up 25% since ($8,000 to $10,000) and
+ * Ethereum down 50% ($5,000 to $2,500). The app asks for yesterday's price at
+ * its local hour, floored, a day ago; rows from 26 to 22 hours ago cover that
+ * hour in any time zone and across an hour turning over during the run.
+ */
+function yesterdayHistory(now: number): RateHistoryEntry[] {
+  const hour = 60 * 60 * 1000
+  return [
+    {
+      from: new Date(now - 26 * hour).toISOString(),
+      to: new Date(now - 22 * hour).toISOString(),
+      crypto: { bitcoin: 8000, ethereum: 5000 }
+    }
+  ]
+}
+
+/**
+ * Markets prices no other source answers, in USD: the rates server converts
+ * them to euros through the fixed rates (0.9), so `€18,000` proves that too.
+ */
+const COINRANK: CoinrankInput = {
+  markets: [
+    {
+      assetId: 'bitcoin',
+      currencyCode: 'BTC',
+      currencyName: 'Bitcoin',
+      rank: 1,
+      price: 20000,
+      marketCap: 400e9,
+      percentChange: { hours24: 7.5 }
+    },
+    {
+      assetId: 'ethereum',
+      currencyCode: 'ETH',
+      currencyName: 'Ethereum',
+      rank: 2,
+      price: 3000,
+      marketCap: 300e9,
+      percentChange: { hours24: -3.5 }
+    }
   ]
 }
 
@@ -106,15 +151,38 @@ async function chooseCurrency(
   await openAssets(ctx, 'phone')
 }
 
+/** Opens Markets from the side menu and waits for its first row. */
+async function openMarkets(ctx: EdgeE2eContext): Promise<void> {
+  const device = ctx.device('phone')
+  await openSideMenu(ctx, 'phone')
+  await tapFirm(device, { text: 'Markets' })
+  await device.assertVisible({ text: 'BTC', timeout: 60000 })
+}
+
+/** Throws unless the app asked the stack for each `[host, method, path]`. */
+function requireAsked(
+  lines: AccessLine[],
+  asks: Array<[string, string | undefined, string, string]>
+): void {
+  const missing = asks
+    .filter(([, host, method, path]) => !appAsked(lines, host, method, path))
+    .map(([name, , method, path]) => `${method} ${path} on the ${name} host`)
+  if (missing.length > 0) {
+    throw new Error(`The app never sent ${missing.join(' or ')}`)
+  }
+}
+
 /**
- * The app on a stack gets its prices from the stack's fixed-rates server and
- * registers with its capture-only push server. No golden: the wallet list
- * shows prices and live notification cards.
+ * The app on a stack gets its prices from the stack's fixed-rates server,
+ * yesterday's from the rates server's stored history, Markets from the
+ * coinrank the stack writes into Redis, and registers with its capture-only
+ * push server. No golden: the screens show prices, changes and live
+ * notification cards.
  */
 export default defineHarness({
   id: 'platform/stack/servers',
   title:
-    'The app shows the stack’s fixed prices, and a push to its login is captured',
+    'The app shows the stack’s fixed prices, stored history and markets, and a push to its login is captured',
   kind: 'e2e',
   covers: [
     'src/util/e2eStack.ts',
@@ -124,6 +192,10 @@ export default defineHarness({
     'src/actions/NotificationActions.ts',
     'src/actions/DeviceReferralActions.ts',
     'src/components/themed/WalletListCurrencyRow.tsx',
+    'src/components/text/AssetChangeText.tsx',
+    'src/actions/ExchangeRateActions.ts',
+    'src/components/scenes/CoinRankingScene.tsx',
+    'src/components/rows/CoinRankRow.tsx',
     'src/components/scenes/DefaultFiatSettingScene.tsx',
     'e2e/stack/routes.ts'
   ],
@@ -146,7 +218,7 @@ export default defineHarness({
   stack: 'isolated',
   fixtures: ['hello'],
   apps: ['edge-ios', 'edge-android'],
-  minutes: 8,
+  minutes: 10,
   scenarios: {
     async prices(ctx) {
       const { control, hosts } = ctx.stack
@@ -180,21 +252,83 @@ export default defineHarness({
         // The app asks for its install reason (`GET /ref`) only on its first
         // launch, before the stack link is saved, so its events prove the
         // referral host instead:
-        const lines = accessLines(
-          (await control.serverLog('caddy', since)).text
+        requireAsked(
+          accessLines((await control.serverLog('caddy', since)).text),
+          [
+            ['rates', hosts.rates, 'POST', '/v3/rates'],
+            ['referral', hosts.referral, 'POST', '/api/v1/event']
+          ]
         )
-        const missing = [
-          appAsked(lines, hosts.rates, 'POST', '/v3/rates')
-            ? undefined
-            : 'POST /v3/rates on the rates host',
-          appAsked(lines, hosts.referral, 'POST', '/api/v1/event')
-            ? undefined
-            : 'POST /api/v1/event on the referral host'
-        ].filter(text => text != null)
-        if (missing.length > 0) {
-          throw new Error(`The app never sent ${missing.join(' or ')}`)
-        }
       } finally {
+        await control.setFixedRates(null)
+      }
+    },
+
+    async history(ctx) {
+      const { control } = ctx.stack
+      await control.setFixedRates(FIXED_RATES)
+      try {
+        await control.setRateHistory(yesterdayHistory(Date.now()))
+
+        await launchCleared(ctx, 'phone')
+        await signInWithPassword(ctx, ctx.account('user'), 'phone')
+        await dismissModals(ctx, 'phone')
+        await openAssets(ctx, 'phone')
+        // Each row's 24-hour change compares today's fixed price with
+        // yesterday's stored one. A `+` is a regex character, so it is escaped:
+        await ctx.checkpoint('history-changes', {
+          on: 'phone',
+          expect: [
+            { text: '$10,000' },
+            { text: '\\+25%' },
+            { text: '$2,500' },
+            { text: '-50%' }
+          ]
+        })
+      } finally {
+        await control.setRateHistory(null)
+        await control.setFixedRates(null)
+      }
+    },
+
+    async markets(ctx) {
+      const { control, hosts } = ctx.stack
+      await control.setFixedRates(FIXED_RATES)
+      try {
+        await control.setCoinrank(COINRANK)
+        const { to: since } = await control.serverLog('caddy', 'end')
+
+        await launchCleared(ctx, 'phone')
+        await signInWithPassword(ctx, ctx.account('user'), 'phone')
+        await dismissModals(ctx, 'phone')
+        await openMarkets(ctx)
+        await ctx.checkpoint('markets-usd', {
+          on: 'phone',
+          expect: [
+            { text: 'BTC' },
+            { text: '$20,000' },
+            { text: '\\+7\\.5%' },
+            { text: '$400 B' },
+            { text: 'ETH' },
+            { text: '$3,000' },
+            { text: '-3.5%' }
+          ]
+        })
+        requireAsked(
+          accessLines((await control.serverLog('caddy', since)).text),
+          [['rates', hosts.rates, 'GET', '/v2/coinrank']]
+        )
+
+        // In euros the rates server converts the list through the fixed rates:
+        await goBack(ctx, 'phone')
+        await chooseCurrency(ctx, 'EUR', 'Euro')
+        await openMarkets(ctx)
+        await ctx.checkpoint('markets-eur', {
+          on: 'phone',
+          expect: [{ text: '€18,000' }, { text: '€2,700' }]
+        })
+      } finally {
+        await control.setCoinrank(null)
         await control.setFixedRates(null)
       }
     },

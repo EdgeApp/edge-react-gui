@@ -37,6 +37,7 @@ import {
   serverLog,
   setCoinrank,
   setFixedRates,
+  setRateHistory,
   UnitsNotReady
 } from './routes'
 import { stringifyJsonl, type WorldAccounts } from './world'
@@ -950,5 +951,107 @@ describe('setCoinrank and seedCoinrank', () => {
     expect(stored().markets).toHaveLength(1)
     failures = 5
     await expect(seedCoinrank(deps, 3)).rejects.toThrow('ECONNREFUSED')
+  })
+})
+
+describe('setRateHistory', () => {
+  const row = (id: string): string => `2026-12-10T10:${id}:00.000Z`
+
+  beforeEach(() => {
+    deps.config.rates = {
+      configFile: join(dir, 'serverConfig.json'),
+      unit: 'edge-e2e-rates',
+      port: 8050,
+      defaultFixedRates: { default: 10000, overrides: [] }
+    }
+  })
+
+  it('writes marked rows, replaces them on the next call, and removes them on null', async () => {
+    expect(
+      await setRateHistory(deps, {
+        history: [
+          {
+            from: '2026-12-10T10:00:00Z',
+            to: '2026-12-10T10:05:00Z',
+            crypto: { bitcoin: 8000 }
+          }
+        ]
+      })
+    ).toEqual({ status: 200, body: { written: 2, removed: 0 } })
+    expect(couch.winner('rates_data', row('00'))).toMatchObject({
+      crypto: { bitcoin: { USD: 8000 } },
+      fiat: {},
+      e2eHistory: true
+    })
+
+    expect(
+      await setRateHistory(deps, {
+        history: [
+          {
+            from: '2026-12-10T10:05:00Z',
+            to: '2026-12-10T10:10:00Z',
+            crypto: { bitcoin: 9000 }
+          }
+        ]
+      })
+    ).toEqual({ status: 200, body: { written: 2, removed: 1 } })
+    expect(couch.winner('rates_data', row('00'))).toBeUndefined()
+    expect(couch.winner('rates_data', row('05'))).toMatchObject({
+      crypto: { bitcoin: { USD: 9000 } }
+    })
+    expect(restarted).toEqual([])
+
+    expect(await setRateHistory(deps, { history: null })).toEqual({
+      status: 200,
+      body: { written: 0, removed: 2 }
+    })
+    expect(couch.winner('rates_data', row('05'))).toBeUndefined()
+    expect(couch.winner('rates_data', row('10'))).toBeUndefined()
+  })
+
+  it('refuses to overwrite a row no test wrote, before changing anything', async () => {
+    await setRateHistory(deps, {
+      history: [{ from: '2026-12-10T10:00:00Z', crypto: { bitcoin: 1 } }]
+    })
+    couch.seed('rates_data', {
+      _id: row('10'),
+      _rev: '1-a',
+      crypto: {},
+      fiat: {}
+    })
+    expect(
+      await setRateHistory(deps, {
+        history: [
+          {
+            from: '2026-12-10T10:05:00Z',
+            to: '2026-12-10T10:10:00Z',
+            crypto: { bitcoin: 2 }
+          }
+        ]
+      })
+    ).toEqual({
+      status: 409,
+      body: { error: `rates_data already holds ${row('10')}` }
+    })
+    expect(couch.winner('rates_data', row('00'))).toMatchObject({
+      crypto: { bitcoin: { USD: 1 } }
+    })
+    expect(couch.winner('rates_data', row('05'))).toBeUndefined()
+  })
+
+  it('answers bad bodies and stacks without a rates server', async () => {
+    expect(await setRateHistory(deps, {})).toEqual({
+      status: 400,
+      body: { error: 'history is required' }
+    })
+    expect(await setRateHistory(deps, { history: {} })).toEqual({
+      status: 400,
+      body: { error: 'history must be an array' }
+    })
+    deps.config.rates = undefined
+    expect(await setRateHistory(deps, { history: null })).toEqual({
+      status: 404,
+      body: { error: 'this stack has no rates server' }
+    })
   })
 })

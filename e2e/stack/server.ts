@@ -23,6 +23,7 @@ import {
   serverLog,
   setCoinrank,
   setFixedRates,
+  setRateHistory,
   UnitsNotReady
 } from './routes.ts'
 
@@ -76,6 +77,9 @@ export async function route(
   }
   if (method === 'POST' && pathname === '/rates/coinrank') {
     return await setCoinrank(deps, await readBody())
+  }
+  if (method === 'POST' && pathname === '/rates/history') {
+    return await setRateHistory(deps, await readBody())
   }
   if (method === 'POST' && pathname === '/push/notify') {
     return await notifyPush(deps, await readBody())
