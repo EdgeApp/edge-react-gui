@@ -25,6 +25,7 @@ import {
   type EdgeTokenId,
   lockEdgeCorePlugins,
   makeFakeEdgeWorld,
+  PendingFundsError,
   SwapCurrencyError
 } from 'edge-core-js'
 import * as React from 'react'
@@ -54,6 +55,7 @@ import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 import { fakeRootState } from '../../util/fake/fakeRootState'
 import { fakeEdgeAppSceneProps } from '../../util/fake/fakeSceneProps'
 import fakeUser from '../../util/fake/fakeUserDump.json'
+import { zecCurrencyInfo } from '../../util/fake/fakeZecInfo'
 import { asHoudiniChains, type HoudiniChains } from '../../util/houdiniChains'
 import { withStatedAsset } from '../../util/paymentUri'
 import { getStealthProviderName } from '../../util/stealthSwap'
@@ -230,13 +232,17 @@ const fakeHoudiniQuotes: {
   enabled: boolean
   /** What an approval resolves to. With none, approving throws. */
   result?: EdgeSwapResult
-} = { enabled: false }
+  /** What the next quote requests throw, in order. */
+  refusals: Error[]
+} = { enabled: false, refusals: [] }
 const fakeHoudiniPlugin: EdgeSwapPlugin = {
   swapInfo: { pluginId: 'houdini', displayName: 'Houdini', supportEmail: '' },
   async fetchSwapQuote(request) {
     quotedDestinations.push(
       await request.toWallet.getAddresses({ tokenId: null })
     )
+    const refusal = fakeHoudiniQuotes.refusals.shift()
+    if (refusal != null) throw refusal
     if (!fakeHoudiniQuotes.enabled) {
       throw new SwapCurrencyError(fakeHoudiniPlugin.swapInfo, request)
     }
@@ -258,24 +264,6 @@ const fakeHoudiniPlugin: EdgeSwapPlugin = {
       },
       close: async () => {}
     }
-  }
-}
-
-const zecCurrencyInfo: EdgeCurrencyInfo = {
-  ...btcCurrencyInfo,
-  assetDisplayName: 'Zcash',
-  chainDisplayName: 'Zcash',
-  currencyCode: 'ZEC',
-  displayName: 'Zcash',
-  pluginId: 'zcash',
-  walletType: 'wallet:zcash',
-  denominations: [{ name: 'ZEC', multiplier: '100000000', symbol: 'Z' }],
-  defaultSettings: {
-    customFeeSettings: [],
-    publicAddress: 't1Zcash111111111111111111111111111',
-    networkFee: '400',
-    parentNetworkFee: '',
-    balances: { ZEC: '10' }
   }
 }
 
@@ -442,13 +430,16 @@ afterAll(async () => {
 })
 
 /**
- * Waits in act scopes, for up to four seconds, until `done` holds. A quote or
+ * Waits in act scopes, four seconds unless told, until `done` holds. A quote or
  * a wallet pick settles on its own promise chain, and only an act scope that
  * closes over it delivers it. waitFor polls outside act, so an update landing
  * between its polls never renders.
  */
-async function settleInAct(done: () => boolean): Promise<void> {
-  const deadline = Date.now() + 4000
+async function settleInAct(
+  done: () => boolean,
+  ms: number = 4000
+): Promise<void> {
+  const deadline = Date.now() + ms
   while (!done() && Date.now() < deadline) {
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 20))
@@ -463,6 +454,7 @@ describe('SendScene2 recipient network', () => {
     mockShowToast.mockClear()
     fakeHoudiniQuotes.enabled = false
     fakeHoudiniQuotes.result = undefined
+    fakeHoudiniQuotes.refusals = []
   })
 
   interface RenderedSend {
