@@ -1,0 +1,205 @@
+// The local pack: the Masonfile's pack steps run by the runner itself in a
+// module-cache worktree, uploaded to the Edge dev Space with DEV_SPACE, which
+// the runner reads from Mason with the tester key (testingSecrets.ts). A
+// native module packs only on a provisioned Mac.
+
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync
+} from 'node:fs'
+import { join } from 'node:path'
+
+import { CacheContext, gitIn, worktree } from '../cache'
+import { RunnerConfig } from '../../config'
+import { Blocked, HarnessFault } from '../../errors'
+import { Exec } from '../../exec'
+import { SpacesClient } from '../../spaces'
+import type { Space } from '../../testingSecrets'
+import type { PackRecord, PlannedModule } from './packs'
+import {
+  applyPins,
+  installCommands,
+  integrity,
+  tarballName,
+  withPath
+} from './tarball'
+
+export interface LocalPackContext {
+  cache: CacheContext
+  exec: Exec
+  /** The runner's own environment, which every command inherits. */
+  env: NodeJS.ProcessEnv
+  platform: NodeJS.Platform
+  /** The dev Space's public address. */
+  devSpace: RunnerConfig['devSpace']
+  /** The dev Space's key, bucket and region (DEV_SPACE); blocks when Mason has none. */
+  devKey: () => Promise<Space>
+  /** An S3 client for a Space. */
+  s3For: (space: Space) => SpacesClient
+  fetchFn: typeof fetch
+  say: (line: string) => void
+  now: () => Date
+}
+
+/** Where `npm pack` leaves the tarball, inside the worktree. */
+export const PACK_DIR = '.e2e-pack'
+
+const recipeOf = (
+  m: PlannedModule
+): NonNullable<PlannedModule['spec']['pack']> => {
+  if (m.spec.pack == null)
+    throw new HarnessFault(`modules.json has no pack recipe for ${m.module}`)
+  return m.spec.pack
+}
+
+/**
+ * The checks before any work, for a local pack the pack cache misses: the
+ * dev Space's key (DEV_SPACE), and for a native module a provisioned Mac.
+ */
+export async function checkLocalPack(
+  ctx: LocalPackContext,
+  m: PlannedModule
+): Promise<void> {
+  await ctx.devKey()
+  const recipe = recipeOf(m)
+  if (!recipe.native) return
+  const message = `${m.module}@${
+    m.ref
+  } has no Mason pack workflow; rebase onto ${String(
+    m.spec.packBranch
+  )} or run on a Mac`
+  if (ctx.platform !== 'darwin') throw new Blocked(message)
+  const missing: string[] = []
+  if ((ctx.env.ANDROID_HOME ?? '') === '') missing.push('ANDROID_HOME')
+  for (const command of recipe.requires ?? []) {
+    const found = await ctx.exec('sh', ['-c', `command -v ${command}`], {
+      env: ctx.env
+    })
+    if (found.code !== 0) missing.push(command)
+  }
+  if (missing.length > 0)
+    throw new Blocked(`${message} (this Mac lacks ${missing.join(', ')})`)
+}
+
+/** GETs the served tarball, answering its integrity. */
+async function servedIntegrity(
+  ctx: LocalPackContext,
+  url: string
+): Promise<string> {
+  const response = await ctx.fetchFn(url)
+  if (response.status !== 200)
+    throw new HarnessFault(`GET ${url} answered ${response.status}`)
+  return integrity(new Uint8Array(await response.arrayBuffer()))
+}
+
+/** Packs one branch module locally, answering its pack record. */
+export async function localPack(
+  ctx: LocalPackContext,
+  m: PlannedModule
+): Promise<PackRecord> {
+  const dev = await ctx.devKey()
+  const devS3 = ctx.s3For(dev)
+  const recipe = recipeOf(m)
+  const commit = m.commit as string
+  const name = tarballName(m.package, m.version, commit, m.pins)
+  const url = `${ctx.devSpace.publicBase}/${name}`
+  const record = (sha512: string, uploaded: boolean): PackRecord => ({
+    url,
+    sha512,
+    version: m.version,
+    commit,
+    pins: m.pins,
+    uploaded,
+    module: m.module,
+    via: 'local',
+    recordedAt: ctx.now().toISOString()
+  })
+
+  if (await devS3.objectExists(dev.key, dev.bucket, name)) {
+    ctx.say(`  ${m.module}: ${name} is already on the dev Space; not packing`)
+    return record(await servedIntegrity(ctx, url), false)
+  }
+
+  const dir = await worktree(ctx.cache, m.module, commit, m.label)
+  const env: NodeJS.ProcessEnv = {
+    ...ctx.env,
+    ...recipe.env,
+    HUSKY: '0',
+    CI: 'true'
+  }
+  const step = async (title: string, command: string): Promise<string> => {
+    ctx.say(`  ${m.module}: ${title}`)
+    const result = await ctx.exec(
+      'sh',
+      ['-c', withPath(command, recipe.path)],
+      {
+        cwd: dir,
+        env
+      }
+    )
+    if (result.code !== 0) {
+      const tail = (result.stderr + result.stdout).trim().split('\n').slice(-5)
+      throw new HarnessFault(
+        `pack ${m.module}@${m.ref} failed at ${title} (exit ${
+          result.code
+        }): ${tail.join(' / ')}`
+      )
+    }
+    return result.stdout
+  }
+
+  ctx.say(`  ${m.module}: reset the worktree`)
+  await gitIn(ctx.cache, ['reset', '--quiet', '--hard', commit], dir)
+  await gitIn(ctx.cache, ['clean', '-ffdxq', '-e', 'node_modules'], dir)
+  const pinned = Object.keys(m.pins).length > 0
+  if (pinned) {
+    const pkgPath = join(dir, 'package.json')
+    const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
+    writeFileSync(
+      pkgPath,
+      `${JSON.stringify(applyPins(pkg, m.pins), null, 2)}\n`
+    )
+    for (const [pkgName, pin] of Object.entries(m.pins))
+      ctx.say(`  ${m.module}: pinned ${pkgName} to ${pin}`)
+  }
+  for (const command of installCommands(recipe.installer, pinned))
+    await step(`install: ${command}`, command)
+  for (const command of recipe.build) await step(`build: ${command}`, command)
+  for (const command of recipe.commands ?? [])
+    await step(`check ${command}`, `command -v ${command}`)
+  mkdirSync(join(dir, PACK_DIR), { recursive: true })
+  await step('npm pack', `npm pack --pack-destination ${PACK_DIR}`)
+  const packed = readdirSync(join(dir, PACK_DIR)).filter(file =>
+    file.endsWith('.tgz')
+  )
+  if (packed.length !== 1) {
+    throw new HarnessFault(
+      `npm pack left ${packed.length} tarballs in ${PACK_DIR} for ${m.module}`
+    )
+  }
+  renameSync(join(dir, PACK_DIR, packed[0]), join(dir, PACK_DIR, name))
+  const bytes = readFileSync(join(dir, PACK_DIR, name))
+  const sha512 = integrity(bytes)
+
+  if (await devS3.objectExists(dev.key, dev.bucket, name))
+    throw new Error(`${name} appeared on the dev Space; not overwriting it`)
+  ctx.say(`  ${m.module}: upload ${url}`)
+  await devS3.putObject(
+    dev.key,
+    dev.bucket,
+    name,
+    bytes,
+    'application/octet-stream',
+    { acl: 'public-read' }
+  )
+  const served = await servedIntegrity(ctx, url)
+  if (served !== sha512) {
+    throw new HarnessFault(
+      `${url} serves other bytes than were uploaded (${served}, not ${sha512})`
+    )
+  }
+  return record(sha512, true)
+}

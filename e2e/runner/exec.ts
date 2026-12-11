@@ -1,0 +1,266 @@
+// Child processes, by one contract: `exec(file, args, { input, cwd, env })`
+// answers `{ code, stdout, stderr }` and never throws. A spawn failure answers
+// code 127. Scripts and secrets travel on stdin, never in argv.
+//
+// `relayRemote` reaches a Mason test machine by its id alone, through the
+// `mason` binary's `ssh` and `scp` (masonCli.ts) on the work key (`relayEnvOf`): no
+// address, no key file.
+
+import { spawn } from 'node:child_process'
+import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+
+import { Blocked, HarnessFault } from './errors'
+import { MasonTarget } from './mason'
+import { resolvedMasonBin } from './masonCli'
+
+export interface ExecResult {
+  code: number
+  stdout: string
+  stderr: string
+}
+
+export interface ExecOptions {
+  input?: string | Buffer
+  cwd?: string
+  env?: NodeJS.ProcessEnv
+  timeoutMs?: number
+}
+
+export type Exec = (
+  file: string,
+  args: string[],
+  options?: ExecOptions
+) => Promise<ExecResult>
+
+/** Runs a child process, answering its exit code and output. */
+export const execFile: Exec = async (file, args, options = {}) =>
+  await new Promise(resolve => {
+    const child = spawn(file, args, {
+      cwd: options.cwd,
+      env: options.env ?? process.env,
+      stdio: ['pipe', 'pipe', 'pipe']
+    })
+    const stdout: Buffer[] = []
+    const stderr: Buffer[] = []
+    let timer: NodeJS.Timeout | undefined
+    if (options.timeoutMs != null) {
+      timer = setTimeout(() => child.kill('SIGKILL'), options.timeoutMs)
+    }
+    child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk))
+    child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk))
+    child.on('error', error => {
+      if (timer != null) clearTimeout(timer)
+      resolve({ code: 127, stdout: '', stderr: String(error.message) })
+    })
+    child.on('close', code => {
+      if (timer != null) clearTimeout(timer)
+      resolve({
+        code: code ?? 1,
+        stdout: Buffer.concat(stdout).toString('utf8'),
+        stderr: Buffer.concat(stderr).toString('utf8')
+      })
+    })
+    child.stdin.on('error', () => undefined)
+    child.stdin.end(options.input ?? '')
+  })
+
+/**
+ * Runs a child process on this terminal (stdin, stdout and stderr its own),
+ * answering its exit code; a spawn failure answers 127. For `stack ssh`.
+ */
+export const execInherit = async (
+  file: string,
+  args: string[],
+  env: NodeJS.ProcessEnv
+): Promise<number> =>
+  await new Promise(resolve => {
+    const child = spawn(file, args, { env, stdio: 'inherit' })
+    child.on('error', () => resolve(127))
+    child.on('close', code => resolve(code ?? 1))
+  })
+
+/** Throws when a command failed, naming it without its arguments. */
+export function mustSucceed(
+  what: string,
+  result: ExecResult,
+  options: { lines?: number } = {}
+): string {
+  if (result.code !== 0) {
+    const { lines } = options
+    if (lines == null) {
+      const tail = (result.stderr || result.stdout).trim().split('\n').slice(-5)
+      throw new Error(
+        `${what} failed (exit ${result.code}): ${tail.join(' / ')}`
+      )
+    }
+    // A script's failure: the last lines of both streams, one per line.
+    const tail = `${result.stdout}\n${result.stderr}`
+      .trim()
+      .split('\n')
+      .slice(-lines)
+      .join('\n')
+    throw new Error(`${what} failed (exit ${result.code}):\n${tail}`)
+  }
+  return result.stdout
+}
+
+export interface Remote {
+  /** Runs a command as root, with `input` on its stdin. */
+  ssh: (command: string, input?: string | Buffer) => Promise<ExecResult>
+  /** Copies a local file to a machine path. */
+  copyTo: (localPath: string, remotePath: string) => Promise<ExecResult>
+  /** Mirrors a local directory into a machine directory. */
+  syncTo: (localDir: string, remoteDir: string) => Promise<ExecResult>
+  /** Copies a machine file back to a local path. */
+  copyBack: (remotePath: string, localPath: string) => Promise<ExecResult>
+  /** Waits until ssh answers, up to `tries` attempts. */
+  waitForSsh: (tries: number, pause: () => Promise<void>) => Promise<void>
+}
+
+/** A Mason test machine's id, as Mason names one. */
+export const MACHINE_ID = /^tm-[a-z2-7]{10}$/
+
+/**
+ * The environment the `mason` binary runs with: the caller's, with
+ * MASON_URL, MASON_PIN and MASON_API_KEY from the resolved work target
+ * (whether it came from the variables or a `mason login` target), and
+ * MASON_TARGET, MASON_CONFIG and MASON_SECRETS_KEY cleared. The CLI reads a
+ * target before MASON_URL, so the relay always uses the owner's work key on
+ * the one master, and it never sees the tester key.
+ */
+export function relayEnvOf(
+  target: MasonTarget,
+  base: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base }
+  for (const name of [
+    'MASON_TARGET',
+    'MASON_CONFIG',
+    'MASON_SECRETS_KEY',
+    'MASON_PIN'
+  ])
+    delete env[name]
+  env.MASON_URL = target.origin
+  env.MASON_API_KEY = target.key
+  if (target.pin != null) env.MASON_PIN = target.pin
+  return env
+}
+
+export interface RelayOptions {
+  /** Resolves the `mason` binary (masonCli.ts's, by default). */
+  masonBin?: () => Promise<string>
+  /** Where the `mason ssh-config` block is written (a new temporary directory by default). */
+  blockDir?: () => string
+}
+
+/**
+ * The `Remote` of Mason test machine `machineId`, through Mason's SSH
+ * relay: `ssh` is `mason ssh <id> -- <command>`, `copyTo` and `copyBack`
+ * are `mason scp`, and `syncTo` is rsync over `ssh -F <block>`, the block
+ * `mason ssh-config` prints, written once. Its destination names the
+ * machine as both user and host (`<id>@<id>:<dir>/`): the block names no
+ * User for an OpenSSH older than 10.2, and the relay takes only the machine
+ * id as the login.
+ */
+export function relayRemote(
+  machineId: string,
+  relayEnv: NodeJS.ProcessEnv,
+  exec: Exec,
+  options: RelayOptions = {}
+): Remote {
+  if (!MACHINE_ID.test(machineId))
+    throw new Blocked(`${machineId} is not a Mason test machine id`)
+  const masonBin =
+    options.masonBin ?? (async () => await resolvedMasonBin({ env: relayEnv }))
+  const blockDir =
+    options.blockDir ?? (() => mkdtempSync(join(tmpdir(), 'edge-e2e-relay-')))
+  const mason = async (
+    args: string[],
+    input?: string | Buffer
+  ): Promise<ExecResult> =>
+    await exec(await masonBin(), args, { input, env: relayEnv })
+  let block: Promise<string> | undefined
+  const blockPath = async (): Promise<string> => {
+    if (block == null) {
+      block = (async () => {
+        const text = mustSucceed(
+          'mason ssh-config',
+          await mason(['ssh-config'])
+        )
+        const path = join(blockDir(), 'ssh-config')
+        writePrivate(path, text)
+        return path
+      })()
+      block.catch(() => {
+        block = undefined
+      })
+    }
+    return await block
+  }
+  const ssh = async (
+    command: string,
+    input?: string | Buffer
+  ): Promise<ExecResult> =>
+    await mason(['ssh', machineId, '--', command], input)
+  return {
+    ssh,
+    copyTo: async (localPath, remotePath) =>
+      await mason(['scp', localPath, `${machineId}:${remotePath}`]),
+    syncTo: async (localDir, remoteDir) => {
+      const path = await blockPath()
+      // rsync splits -e on spaces and honours quotes, but not a backslash:
+      if (path.includes("'"))
+        throw new Blocked(
+          `the ssh-config block's path ${path} contains a quote, which rsync's remote-shell option cannot carry`
+        )
+      return await exec(
+        'rsync',
+        [
+          '-a',
+          '--delete',
+          '--exclude',
+          'node_modules',
+          '-e',
+          ['ssh', '-F', path].map(part => `'${part}'`).join(' '),
+          `${localDir.replace(/\/$/, '')}/`,
+          `${machineId}@${machineId}:${remoteDir.replace(/\/$/, '')}/`
+        ],
+        { env: relayEnv }
+      )
+    },
+    copyBack: async (remotePath, localPath) =>
+      await mason(['scp', `${machineId}:${remotePath}`, localPath]),
+    waitForSsh: async (tries, pause) => {
+      let last: ExecResult | undefined
+      for (let i = 0; i < tries; ++i) {
+        last = await ssh('true')
+        if (last.code === 0) return
+        if (last.code === 127)
+          throw new HarnessFault(
+            `could not run mason to reach ${machineId}: ${last.stderr.trim()}`
+          )
+        await pause()
+      }
+      throw new HarnessFault(
+        `${machineId} never answered through mason ssh: ${(
+          last?.stderr ?? ''
+        ).trim()}`
+      )
+    }
+  }
+}
+
+/** Quotes a string for a POSIX shell. */
+export function shellQuote(text: string): string {
+  return `'${text.replace(/'/g, `'\\''`)}'`
+}
+
+/** Writes a file at mode 0600 atomically, making its directory 0700. */
+export function writePrivate(path: string, text: string): void {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  const temporary = `${path}.new`
+  writeFileSync(temporary, text, { mode: 0o600 })
+  renameSync(temporary, path)
+}

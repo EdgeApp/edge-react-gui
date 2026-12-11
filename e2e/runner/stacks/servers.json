@@ -1,0 +1,75 @@
+{
+  "$about": "The servers a stack runs, pinned at commits on their default branches (master; main for the change server). All run on Node 24 unless a server shown to fail there names another `node` (with the failure written beside it). `databases` are the CouchDB names each server owns; a trailing * is a prefix. `stack up` refuses two servers that declare the same name. `pre` runs before a server starts (its database setup), each of `daemons` runs as its own unit, and `after` names extra units a server starts after. The rates and push servers are pinned at their open PR branches' heads (paul/fixedRates, paul/pushCaptureOnly) until those merge.",
+  "login": {
+    "module": "edge-login-server",
+    "commit": "cbae9637b703bf4fe792f1590948997ff6fca301",
+    "port": 8010,
+    "install": "npm ci --ignore-scripts",
+    "build": "npm run build",
+    "main": "lib/index.js",
+    "databases": ["login-*"]
+  },
+  "sync": {
+    "module": "edge-sync-server",
+    "commit": "a8eb80cb31f197670eee0208c6958f1a85bbb7d8",
+    "port": 8020,
+    "install": "npx --yes yarn@1 install --frozen-lockfile --ignore-scripts",
+    "build": "npx --yes yarn@1 build.lib",
+    "main": "lib/index.js",
+    "databases": ["sync_settings", "sync_store"]
+  },
+  "info": {
+    "module": "edge-info-server",
+    "commit": "6d1fcd22afee151e6f6e099f6ace7ce10f54dd3f",
+    "port": 8030,
+    "install": "npm ci --ignore-scripts",
+    "build": "npm run build",
+    "main": "lib/indexInfo.js",
+    "databases": ["info_data", "info_exposedkeys", "info_keys", "info_attestation_keys"]
+  },
+  "change": {
+    "module": "edge-change-server",
+    "commit": "bd687a7f40ace1769934cc17a40f62002586ab3e",
+    "port": 8040,
+    "install": "npx --yes yarn@1 install --frozen-lockfile --ignore-scripts",
+    "build": "npx --yes yarn@1 build",
+    "main": "lib/index.js",
+    "databases": []
+  },
+  "rates": {
+    "module": "edge-rates-server",
+    "commit": "91a2f4d65e36eb806f1611680d766c640753e91c",
+    "port": 8050,
+    "install": "npx --yes yarn@1 install --frozen-lockfile --ignore-scripts",
+    "build": "npx --yes yarn@1 build.lib && cp ./src/utils/currencyCodeMaps.json ./lib/utils/currencyCodeMaps.json",
+    "main": "lib/v3/index.js",
+    "pre": "lib/v3/setupDatabases.js",
+    "databases": ["rates_settings", "rates_data"]
+  },
+  "push": {
+    "module": "edge-push-server",
+    "commit": "af0ac6459d4a4421346b688355fe052baeb3c08e",
+    "port": 8060,
+    "install": "npx --yes yarn@1 install --frozen-lockfile --ignore-scripts",
+    "build": "npx --yes yarn@1 build",
+    "main": "lib/server/index.js",
+    "pre": "lib/cli/cli.js --version",
+    "after": ["rabbitmq-server.service"],
+    "daemons": [
+      { "name": "publish", "main": "lib/daemons/publishDaemon.js" },
+      { "name": "price-level", "main": "lib/daemons/priceLevelDaemon.js" },
+      { "name": "price-change", "main": "lib/daemons/priceChangeDaemon.js" }
+    ],
+    "databases": ["push-*", "db_api_keys", "db_devices", "db_user_settings"]
+  },
+  "referral": {
+    "module": "edge-referral-server",
+    "commit": "b8f8a81317cc4369dcbda0b2a9dee804ed37c147",
+    "port": 8070,
+    "install": "npx --yes yarn@1 install --frozen-lockfile --ignore-scripts",
+    "build": "npx --yes yarn@1 build.server",
+    "main": "lib/server/indexReferral.js",
+    "pre": "lib/server/dbInit.js",
+    "databases": ["referral_*"]
+  }
+}

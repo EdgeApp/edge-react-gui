@@ -131,6 +131,8 @@ export default [
       'Masonfile.*',
       'android/*',
       'artifacts/*',
+      // The end-to-end runner, as copied from edge-tester:
+      'e2e/runner/**',
       'ios/*',
       'src/plugins/contracts/*',
       'src/controllers/edgeProvider/client/rolledUp.js',

@@ -1,0 +1,862 @@
+import assert from 'node:assert/strict'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, it } from 'node:test'
+
+import {
+  appIds,
+  cacheOf,
+  main,
+  parseArgs,
+  readStackRef,
+  runDepsOf,
+  wiringOf
+} from './cli'
+import { NO_TARGET } from './mason'
+import { forgetAll } from './redact'
+import { IPHONE, PINNED, startBench } from './test/fakeBench'
+import {
+  fakeMason,
+  TEST_SECRETS,
+  TEST_TESTER_KEY,
+  TEST_WORK_KEY
+} from './test/fakeMason'
+import { BUILD, fixtureCheckout, STACK } from './test/fakeRun'
+import { fakeSpaces, testConfig } from './test/fakes'
+
+afterEach(() => forgetAll())
+
+/** No key, secret value or Space key reaches a printed line. */
+function noSecrets(lines: string[]): void {
+  for (const value of [
+    TEST_WORK_KEY,
+    TEST_TESTER_KEY,
+    ...Object.values(TEST_SECRETS)
+  ])
+    for (const line of lines) assert.ok(!line.includes(value), line)
+}
+
+async function served(settings: object = {}): Promise<any> {
+  const fake = fakeMason()
+  fake.devices.addPhone({ id: 'phone-1@lab', platform: 'ios' })
+  fake.devices.addPhone({ id: 'phone-2@lab', platform: 'android' })
+  fake.devices.addPhone({
+    id: 'bare-3@lab',
+    platform: 'android',
+    capabilities: undefined
+  })
+  const server = await fake.serve()
+  const home = mkdtempSync(join(tmpdir(), 'edge-e2e-cli-run-'))
+  const configFile = join(home, 'local.json')
+  writeFileSync(
+    configFile,
+    JSON.stringify({
+      runsDir: join(home, 'runs'),
+      buildsDir: join(home, 'builds'),
+      stacksDir: join(home, 'stacks'),
+      apps: { 'edge-ios': 'co.edgesecure.app' },
+      ...settings
+    })
+  )
+  const lines: string[] = []
+  const env: Record<string, string> = {
+    HOME: home,
+    EDGE_E2E_CONFIG: configFile,
+    MASON_URL: server.url,
+    MASON_PIN: server.pin,
+    MASON_API_KEY: TEST_WORK_KEY,
+    MASON_SECRETS_KEY: TEST_TESTER_KEY
+  }
+  return { fake, server, home, lines, env, configFile }
+}
+
+describe('the run, devices and goldens commands', () => {
+  it('runs a scenario end to end against the served fake, and prints the result path', async () => {
+    const s = await served()
+    try {
+      const { testFile } = fixtureCheckout()
+      const handle = join(s.home, 'handle.json')
+      writeFileSync(handle, JSON.stringify(STACK))
+      const code = await main(
+        [
+          'run',
+          testFile,
+          '--scenario',
+          'hello',
+          '--surface',
+          'ios-app',
+          '--stack',
+          handle,
+          '--app',
+          'edge-ios=co.edgesecure.app'
+        ],
+        {
+          env: s.env,
+          print: line => s.lines.push(line),
+          run: {
+            build: async () => ({
+              ...BUILD,
+              builds: {
+                ios: s.fake.addBuild({
+                  branch: 'b',
+                  commit: 'c'.repeat(40),
+                  platform: 'ios'
+                }),
+                android: s.fake.addBuild({
+                  branch: 'b',
+                  commit: 'c'.repeat(40),
+                  platform: 'android'
+                })
+              }
+            }),
+            control: () => ({
+              health: async () => ({ active: true, units: {} }),
+              registerKey: async () => ({}),
+              restoreWorld: async () => ({})
+            }),
+            sleep: async () => undefined
+          }
+        }
+      )
+      assert.equal(code, 0, s.lines.join('\n'))
+      const resultLine = s.lines.find((line: string) =>
+        line.startsWith('result: ')
+      ) as string
+      const json = JSON.parse(
+        readFileSync(resultLine.slice('result: '.length), 'utf8')
+      )
+      assert.equal(json.status, 'passed')
+      assert.equal(json.runner.devices.phone.id, 'phone-1@lab')
+      assert.equal(s.fake.devices.leases.size, 0)
+      // The build came down from the fake builds server, with the key and pin:
+      assert.ok(
+        s.fake.requests.some(
+          (row: any) =>
+            /\/api\/v2\/builds\/100\/download$/.test(row.path) &&
+            row.authorization === `Bearer ${TEST_WORK_KEY}`
+        )
+      )
+      noSecrets(s.lines)
+    } finally {
+      await s.server.close()
+    }
+  })
+
+  it('blocks an excluded-only run before any the builds server or stack call', async () => {
+    const s = await served()
+    try {
+      const { testFile } = fixtureCheckout()
+      const code = await main(
+        [
+          'run',
+          testFile,
+          '--surface',
+          'ios-app',
+          '--exclude-devices',
+          'phone-1@lab'
+        ],
+        {
+          env: s.env,
+          print: line => s.lines.push(line)
+        }
+      )
+      assert.equal(code, 2)
+      assert.ok(
+        s.lines.includes(
+          'blocked: no physical ios-phone that is not excluded (excluded: phone-1@lab)'
+        )
+      )
+      // Only the testing secrets were read, with the tester key:
+      assert.deepEqual(
+        s.fake.requests.filter(
+          (row: any) =>
+            !row.path.startsWith('/api/v2/projects/edge-tester/secrets')
+        ),
+        []
+      )
+      assert.equal(s.fake.runs.length, 0)
+    } finally {
+      await s.server.close()
+    }
+  })
+
+  it('exits 2 for a blocked run and on bad arguments', async () => {
+    const s = await served()
+    try {
+      const { testFile } = fixtureCheckout()
+      const run = async (
+        args: string[],
+        env: Record<string, string> = s.env
+      ): Promise<number> =>
+        await main(args, {
+          env,
+          print: line => s.lines.push(line)
+        })
+      assert.equal(await run(['run']), 2)
+      assert.equal(await run(['run', testFile, '--app', 'nope']), 2)
+      assert.match(
+        s.lines[s.lines.length - 1],
+        /--app takes <kind>=<id>, not nope/
+      )
+      const { MASON_API_KEY: _, ...noWorkKey } = s.env
+      assert.equal(await run(['run', testFile, '--stack', 'p07'], noWorkKey), 2)
+      assert.ok(
+        s.lines.some((line: string) => line.includes(NO_TARGET)),
+        s.lines.join('\n')
+      )
+      assert.equal(await run(['run', testFile, '--secrets-file', 'x']), 2)
+      assert.match(
+        s.lines[s.lines.length - 1],
+        /^blocked: there is no secrets file: the runner reads its testing secrets from Mason's edge-tester project with your tester key \(MASON_SECRETS_KEY\)$/
+      )
+    } finally {
+      await s.server.close()
+    }
+  })
+
+  it('exits 3 for a version 1 harness, before any device call', async () => {
+    const s = await served()
+    try {
+      const { testFile } = fixtureCheckout({ version: 1 })
+      const code = await main(['run', testFile, '--stack', 'p07'], {
+        env: s.env,
+        print: line => s.lines.push(line)
+      })
+      assert.equal(code, 3)
+      assert.ok(
+        s.lines.some((line: string) =>
+          line.includes(
+            'harness is version 1; this runner writes version 2 handoffs'
+          )
+        )
+      )
+      assert.deepEqual(s.fake.devices.seen, [])
+    } finally {
+      await s.server.close()
+    }
+  })
+
+  it('lists the devices with class, features, holder and exclusion', async () => {
+    const s = await served({ excludeDevices: ['phone-2@lab'] })
+    try {
+      const run = async (args: string[]): Promise<number> =>
+        await main(args, {
+          env: s.env,
+          print: line => s.lines.push(line)
+        })
+      s.fake.devices.leases.set('lease-9@lab', {
+        id: 'lease-9@lab',
+        device: 'phone-1@lab',
+        holder: 'key:other',
+        label: 'e8-busy',
+        ttlSec: 60,
+        state: 'active'
+      })
+      s.fake.devices.phones[0].lease = 'lease-9@lab'
+      assert.equal(await run(['devices']), 0)
+      assert.deepEqual(s.lines, [
+        'phone-1@lab  ios-phone  []  leased by key:other (e8-busy)',
+        'phone-2@lab  android-phone  []  free  excluded',
+        'bare-3@lab  (no class)  []  free'
+      ])
+      s.fake.devices.phones.length = 0
+      s.lines.length = 0
+      assert.equal(await run(['devices']), 0)
+      assert.deepEqual(s.lines, ['127.0.0.1 lists no device'])
+      assert.equal(await run(['devices', 'extra']), 2)
+    } finally {
+      await s.server.close()
+    }
+    const unset = await served()
+    await unset.server.close()
+    const { MASON_URL: _, MASON_API_KEY: _key, ...noTarget } = unset.env
+    assert.equal(
+      await main(['devices'], {
+        env: noTarget,
+        print: line => unset.lines.push(line)
+      }),
+      2
+    )
+    assert.equal(unset.lines[0], `blocked: ${NO_TARGET}`)
+  })
+
+  it('checks the work key and the tester key over the pinned connection in secrets check', async () => {
+    const s = await served()
+    try {
+      const run = async (): Promise<number> =>
+        await main(['secrets', 'check'], {
+          env: s.env,
+          print: line => s.lines.push(line)
+        })
+      assert.equal(await run(), 0, s.lines.join('\n'))
+      assert.ok(s.lines.includes('testDevices.read: 3 device(s) listed'))
+      assert.ok(
+        s.lines.includes(
+          'testDevices.lease: present (the check leased nothing)'
+        )
+      )
+      assert.ok(s.lines.includes('TESTING_SPACE: present'))
+      noSecrets(s.lines)
+      assert.equal(s.fake.devices.leases.size, 0)
+      s.lines.length = 0
+      s.fake.devices.permissions = ['testDevices.read']
+      assert.equal(await run(), 2)
+      assert.ok(
+        s.lines.some((line: string) =>
+          /^testDevices\.lease: .*answered 403 to POST leases: your work key \(MASON_API_KEY\) needs testDevices\.lease/.test(
+            line
+          )
+        )
+      )
+    } finally {
+      await s.server.close()
+    }
+  })
+
+  it('merges and drops goldens stages', async () => {
+    const s = await served()
+    await s.server.close()
+    const s3 = fakeSpaces()
+    const key = { accessKey: 'TESTACCESS', secretKey: 'test-space-secret-0001' }
+    await s3.putObject(
+      key,
+      'fixture-bucket',
+      'goldens/paul_x/edge/a.11.png',
+      Buffer.from('a')
+    )
+    const run = async (args: string[]): Promise<number> =>
+      await main(args, {
+        env: s.env,
+        print: line => s.lines.push(line),
+        masonTransport: s.fake.transport,
+        s3For: () => s3
+      })
+    assert.equal(
+      await run([
+        'goldens',
+        'merge',
+        '--from',
+        'paul_x',
+        '--to',
+        'develop',
+        '--dry-run'
+      ]),
+      0
+    )
+    assert.match(s.lines[0], /^dry run: would copy 1 of 1/)
+    assert.equal(await run(['goldens', 'drop', '--stage', 'paul_x']), 2)
+    assert.match(
+      s.lines[s.lines.length - 1],
+      /^blocked: goldens\/paul_x\/ was never promoted/
+    )
+    assert.equal(
+      await run(['goldens', 'merge', '--from', 'paul_x', '--to', 'develop']),
+      0
+    )
+    assert.equal(await run(['goldens', 'drop', '--stage', 'paul_x']), 0)
+    assert.equal(await run(['goldens', 'drop', '--stage', 'develop']), 2)
+    assert.equal(await run(['goldens', 'merge', '--from', 'paul_x']), 2)
+    assert.equal(await run(['goldens', 'drop']), 2)
+    assert.equal(await run(['goldens', 'promote']), 2)
+  })
+
+  it('merges only onto a parent in the checkout goldens.json, from --checkout or the cwd', async () => {
+    const s = await served()
+    await s.server.close()
+    const s3 = fakeSpaces()
+    const key = { accessKey: 'TESTACCESS', secretKey: 'test-space-secret-0001' }
+    const gui = mkdtempSync(join(tmpdir(), 'edge-e2e-gui-suite-'))
+    mkdirSync(join(gui, 'e2e', 'tests'), { recursive: true })
+    writeFileSync(
+      join(gui, 'e2e', 'goldens.json'),
+      JSON.stringify({ directory: 'edge', parents: { '*': ['staging'] } })
+    )
+    await s3.putObject(
+      key,
+      'fixture-bucket',
+      'goldens/paul_x/edge/a.11.png',
+      Buffer.from('a')
+    )
+    const run = async (args: string[], cwd?: string): Promise<number> =>
+      await main(args, {
+        env: s.env,
+        print: line => s.lines.push(line),
+        masonTransport: s.fake.transport,
+        s3For: () => s3,
+        cwd
+      })
+    assert.equal(
+      await run([
+        'goldens',
+        'merge',
+        '--from',
+        'paul_x',
+        '--to',
+        'develop',
+        '--checkout',
+        gui
+      ]),
+      2
+    )
+    assert.match(
+      s.lines[s.lines.length - 1],
+      /develop is not in paul_x > staging/
+    )
+    assert.equal(
+      await run(
+        ['goldens', 'merge', '--from', 'paul_x', '--to', 'develop'],
+        join(gui, 'e2e', 'tests')
+      ),
+      2
+    )
+    assert.equal(
+      await run(
+        [
+          'goldens',
+          'merge',
+          '--from',
+          'paul_x',
+          '--to',
+          'staging',
+          '--dry-run'
+        ],
+        join(gui, 'e2e', 'tests')
+      ),
+      0
+    )
+    // Outside any checkout, the default chain:
+    assert.equal(
+      await run(
+        [
+          'goldens',
+          'merge',
+          '--from',
+          'paul_x',
+          '--to',
+          'develop',
+          '--dry-run'
+        ],
+        tmpdir()
+      ),
+      0
+    )
+  })
+
+  it('checks TESTING_SPACE up front on every run, IP_API with stack up, and nothing for DigitalOcean', async () => {
+    const mason = fakeMason()
+    const env = {
+      MASON_URL: 'https://mason.example.test',
+      MASON_API_KEY: TEST_WORK_KEY,
+      MASON_SECRETS_KEY: TEST_TESTER_KEY
+    }
+    const depsFor = (): ReturnType<typeof runDepsOf> => {
+      const deps = { masonTransport: mason.transport }
+      return runDepsOf(
+        testConfig(),
+        wiringOf(env, deps),
+        deps,
+        () => undefined,
+        env
+      )
+    }
+    assert.ok(
+      !mason.secrets['edge-tester'].some(
+        variant => variant.name === 'DIGITALOCEAN'
+      )
+    )
+    assert.deepEqual(
+      await depsFor().checkKeys({
+        goldens: false,
+        stack: 'reuse',
+        specSecrets: []
+      }),
+      {}
+    )
+    mason.secrets['edge-tester'] = mason.secrets['edge-tester'].filter(
+      variant => variant.name !== 'IP_API'
+    )
+    await assert.rejects(
+      depsFor().checkKeys({ goldens: false, stack: 'up', specSecrets: [] }),
+      /secret ipApi is not among Mason's edge-tester secrets \(IP_API\)/
+    )
+    assert.deepEqual(
+      await depsFor().checkKeys({
+        goldens: false,
+        stack: 'reuse',
+        specSecrets: []
+      }),
+      {}
+    )
+    mason.secrets['edge-tester'] = mason.secrets['edge-tester'].filter(
+      variant => variant.name !== 'TESTING_SPACE'
+    )
+    await assert.rejects(
+      depsFor().checkKeys({ goldens: false, stack: 'reuse', specSecrets: [] }),
+      /secret testingSpace is not among Mason's edge-tester secrets \(TESTING_SPACE\)/
+    )
+  })
+
+  it('refuses the old server flags as unknown, and ignores the EDGE_E2E_* server variables', async () => {
+    const s = await served()
+    const other = await served()
+    try {
+      const run = async (
+        args: string[],
+        env: Record<string, string>
+      ): Promise<number> =>
+        await main(args, { env, print: line => s.lines.push(line) })
+      const { testFile } = fixtureCheckout()
+      for (const flag of [
+        '--mason-url',
+        '--mason-pin',
+        '--devices-url',
+        '--devices-pin'
+      ]) {
+        assert.equal(await run(['run', testFile, flag, 'x'], s.env), 2)
+        assert.match(
+          s.lines[s.lines.length - 1],
+          new RegExp(`^blocked: unknown flag ${flag}\n`)
+        )
+      }
+      // Variables naming another server reach nothing; the work target decides:
+      const { MASON_URL: _, MASON_API_KEY: _key, ...noTarget } = s.env
+      const named = {
+        EDGE_E2E_MASON_URL: other.server.url,
+        EDGE_E2E_MASON_PIN: other.server.pin,
+        EDGE_E2E_DEVICES_URL: other.server.url,
+        EDGE_E2E_DEVICES_PIN: other.server.pin
+      }
+      assert.equal(await run(['devices'], { ...noTarget, ...named }), 2)
+      assert.equal(s.lines[s.lines.length - 1], `blocked: ${NO_TARGET}`)
+      assert.equal(await run(['devices'], { ...s.env, ...named }), 0)
+      assert.deepEqual(other.fake.requests, [])
+      assert.deepEqual(other.fake.devices.seen, [])
+    } finally {
+      await s.server.close()
+      await other.server.close()
+    }
+  })
+
+  it('parses run flags: repeated --app, comma lists, and a greedy --accept-goldens', () => {
+    const known = [
+      'app',
+      'exclude-devices',
+      'accept-goldens',
+      'scenario',
+      'dry-run'
+    ]
+    const parsed = parseArgs(
+      [
+        '--accept-goldens',
+        'wallets-listed',
+        'settings-scrolled',
+        'x/tour.e2e.ts',
+        '--app',
+        'edge-ios=a',
+        '--app=edge-android=b',
+        '--exclude-devices',
+        'p1@lab,p2@lab',
+        '--exclude-devices=p3@lab',
+        '--dry-run',
+        '--scenario',
+        'tour'
+      ],
+      known
+    )
+    assert.deepEqual(parsed.positional, ['x/tour.e2e.ts'])
+    assert.deepEqual(parsed.lists, {
+      'accept-goldens': ['wallets-listed', 'settings-scrolled'],
+      app: ['edge-ios=a', 'edge-android=b'],
+      'exclude-devices': ['p1@lab', 'p2@lab', 'p3@lab']
+    })
+    assert.deepEqual(parsed.flags, { 'dry-run': 'true', scenario: 'tour' })
+    assert.deepEqual(parseArgs(['--accept-goldens=a,b'], known).lists, {
+      'accept-goldens': ['a', 'b']
+    })
+    assert.throws(
+      () => parseArgs(['--accept-goldens', '--scenario', 'x'], known),
+      /--accept-goldens needs a value/
+    )
+    assert.deepEqual(appIds(['edge-ios=co.edgesecure.app']), {
+      'edge-ios': 'co.edgesecure.app'
+    })
+    assert.throws(() => appIds(['edge-ios=']), /--app takes <kind>=<id>/)
+  })
+
+  it('fetches a module from moduleRemotes when the settings name one', () => {
+    const config = {
+      ...testConfig(),
+      moduleRemotes: { 'edge-react-gui': '/repos/gui.git' }
+    }
+    const cache = cacheOf(config, {}, () => undefined)
+    assert.equal(cache.remoteFor?.('edge-react-gui'), '/repos/gui.git')
+    assert.match(
+      cache.remoteFor?.('edge-core-js') ?? '',
+      /github\.com.*edge-core-js\.git$/
+    )
+    assert.equal(
+      cacheOf(testConfig(), {}, () => undefined).remoteFor,
+      undefined
+    )
+  })
+
+  it('reads a stack from a handle file, keeping the four handle fields only', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-ref-'))
+    const ctx = {
+      stacksDir: dir,
+      source: 'MASON_API_KEY' as const,
+      machines: undefined as any,
+      relayFor: undefined as any
+    }
+    const handle = join(dir, 'handle.json')
+    // A full record, as `stack up` writes it, secrets and machine included:
+    writeFileSync(
+      handle,
+      JSON.stringify({
+        version: 2,
+        id: 'e2e-paul_x-20261204-120000',
+        machine: 'tm-aaaaaaaaaa',
+        couch: { port: 5984, user: 'admin', password: 'test-couch-0001' },
+        ...STACK
+      })
+    )
+    const read = await readStackRef(ctx, handle)
+    assert.deepEqual(Object.keys(read).sort(), [
+      'commits',
+      'control',
+      'hosts',
+      'name'
+    ])
+    assert.deepEqual(read, STACK)
+    const { commits, ...noCommits } = STACK
+    writeFileSync(handle, JSON.stringify(noCommits))
+    assert.deepEqual(await readStackRef(ctx, handle), {
+      ...noCommits,
+      commits: {}
+    })
+    writeFileSync(handle, JSON.stringify({ name: 'p01' }))
+    await assert.rejects(readStackRef(ctx, handle), /holds no stack handle/)
+    writeFileSync(handle, '{ nope')
+    await assert.rejects(readStackRef(ctx, handle), /is not a JSON handle file/)
+    await assert.rejects(
+      readStackRef(ctx, 'p01'),
+      /--stack takes a stack id or a handle file, not p01/
+    )
+    assert.equal(commits != null, true)
+  })
+
+  it('wires the real run dependencies', async () => {
+    const s = await served()
+    try {
+      const config = JSON.parse(readFileSync(s.configFile, 'utf8'))
+      const full = { ...testConfig(), ...config }
+      const deps = runDepsOf(
+        full,
+        wiringOf(s.env, {}),
+        {},
+        line => s.lines.push(line),
+        s.env
+      )
+      assert.deepEqual(
+        await deps.checkKeys({
+          goldens: true,
+          stack: 'reuse',
+          specSecrets: []
+        }),
+        {}
+      )
+      assert.equal(deps.devices(), deps.devices())
+      assert.equal((await deps.devices().list()).length, 3)
+      const build = s.fake.addBuild({
+        branch: 'b',
+        commit: 'c'.repeat(40),
+        platform: 'ios'
+      })
+      const file = join(s.home, 'edge.ipa')
+      await deps.download(build.id, file)
+      assert.ok(readFileSync(file).equals(s.fake.buildBytes(build.id)))
+      assert.equal(typeof (await deps.goldens()).get, 'function')
+      assert.equal(typeof deps.control(STACK).restoreWorld, 'function')
+      await deps.sleep(1)
+      assert.ok(deps.now() instanceof Date)
+      const bare = { HOME: s.home }
+      const noUrl = runDepsOf(
+        full,
+        wiringOf(bare, {}),
+        {},
+        () => undefined,
+        bare
+      )
+      await assert.rejects(noUrl.download(1, file), (error: Error) => {
+        assert.equal(error.message, NO_TARGET)
+        return true
+      })
+      const { testFile } = fixtureCheckout()
+      assert.equal(deps.load(testFile).spec.id, 'accounts/login/wallets')
+    } finally {
+      await s.server.close()
+    }
+  })
+})
+
+describe('the fake bench', () => {
+  it('serves a whole run on fixed ports, and scripts its failures', async () => {
+    const out = mkdtempSync(join(tmpdir(), 'edge-e2e-bench-'))
+    const { checkout, testFile } = fixtureCheckout()
+    const bench = await startBench({ out, pinInto: checkout })
+    const runOnce = async (
+      extra: string[] = [],
+      env: Record<string, string> = {
+        EDGE_E2E_CONFIG: join(out, 'config.json'),
+        ...bench.servers
+      }
+    ): Promise<{ code: number; lines: string[] }> => {
+      const lines: string[] = []
+      const code = await main(
+        [
+          'run',
+          testFile,
+          '--scenario',
+          'hello',
+          '--surface',
+          'ios-app',
+          '--stack',
+          join(out, 'stack.json'),
+          '--app',
+          'edge-ios=co.edgesecure.app',
+          ...extra
+        ],
+        {
+          env: { HOME: out, ...env },
+          print: line => lines.push(line),
+          s3For: bench.s3For,
+          run: {
+            build: async () => ({
+              ...BUILD,
+              builds: {
+                ios: bench.fake.addBuild({
+                  branch: 'b',
+                  commit: 'c'.repeat(40),
+                  platform: 'ios'
+                }),
+                android: bench.fake.addBuild({
+                  branch: 'b',
+                  commit: 'c'.repeat(40),
+                  platform: 'android'
+                })
+              }
+            })
+          }
+        }
+      )
+      return { code, lines }
+    }
+    try {
+      const first = await runOnce()
+      assert.equal(first.code, 0, first.lines.join('\n'))
+      assert.ok(
+        existsSync(
+          join(checkout, 'e2e', 'goldens', 'edge', `${PINNED[0]}.sha256`)
+        )
+      )
+      // servers.env holds the runner environment for the fake:
+      const env = readFileSync(join(out, 'servers.env'), 'utf8')
+      assert.deepEqual(
+        Object.fromEntries(
+          env
+            .trim()
+            .split('\n')
+            .map(line => line.split(/=(.*)/s, 2))
+        ),
+        bench.servers
+      )
+      // Without them, the run blocks before any request:
+      const bare = await runOnce([], {
+        EDGE_E2E_CONFIG: join(out, 'config.json')
+      })
+      assert.equal(bare.code, 2)
+      assert.ok(bare.lines.includes(`blocked: ${NO_TARGET}`))
+      const excluded = await runOnce(['--exclude-devices', IPHONE])
+      assert.equal(excluded.code, 2)
+      assert.ok(
+        excluded.lines.some(
+          line =>
+            line ===
+            `blocked: no physical ios-phone that is not excluded (excluded: ${IPHONE})`
+        )
+      )
+    } finally {
+      await bench.close()
+    }
+    const stepOut = mkdtempSync(join(tmpdir(), 'edge-e2e-bench-'))
+    const stepBench = await startBench({
+      out: stepOut,
+      fail: 'step-outage',
+      ports: { mason: 47_310, control: 47_311, bucket: 47_312 }
+    })
+    try {
+      const lines: string[] = []
+      const code = await main(
+        [
+          'run',
+          testFile,
+          '--surface',
+          'ios-app',
+          '--stack',
+          join(stepOut, 'stack.json')
+        ],
+        {
+          env: {
+            HOME: stepOut,
+            EDGE_E2E_CONFIG: join(stepOut, 'config.json'),
+            ...stepBench.servers
+          },
+          print: line => lines.push(line),
+          s3For: stepBench.s3For,
+          run: {
+            build: async () => ({
+              ...BUILD,
+              builds: {
+                ios: stepBench.fake.addBuild({
+                  branch: 'b',
+                  commit: 'c'.repeat(40),
+                  platform: 'ios'
+                }),
+                android: stepBench.fake.addBuild({
+                  branch: 'b',
+                  commit: 'c'.repeat(40),
+                  platform: 'android'
+                })
+              }
+            })
+          }
+        }
+      )
+      assert.equal(code, 3, lines.join('\n'))
+      const resultLine = lines.find(line =>
+        line.startsWith('result: ')
+      ) as string
+      const json = JSON.parse(
+        readFileSync(resultLine.slice('result: '.length), 'utf8')
+      )
+      assert.deepEqual(
+        json.runner.masonOutage,
+        {
+          code: 'PEER_UNAVAILABLE',
+          call: `${IPHONE} tapOn`,
+          during: 'scenario'
+        },
+        lines.join('\n')
+      )
+    } finally {
+      await stepBench.close()
+    }
+  })
+})

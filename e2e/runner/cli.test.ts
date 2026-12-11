@@ -1,0 +1,1060 @@
+import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, it } from 'node:test'
+
+import {
+  cacheOf,
+  contextOf,
+  main,
+  parseArgs,
+  runDepsOf,
+  serverRefs,
+  ttlOf,
+  USAGE,
+  wiringOf
+} from './cli'
+import { defaultConfig } from './config'
+import { machinesClient } from './machines'
+import { NO_TARGET } from './mason'
+import { forgetAll } from './redact'
+import { imageNameOf, imageScriptOf } from './stacks/image'
+import { StackContext } from './stacks/pool'
+import {
+  FakeMason,
+  fakeMason,
+  TEST_MASON_URL,
+  TEST_SECRETS,
+  TEST_TESTER_KEY,
+  TEST_WORK_KEY,
+  testTarget,
+  WORK_PERMISSIONS
+} from './test/fakeMason'
+import {
+  addPool,
+  FAKE_MASON_BIN,
+  fakeAcme,
+  fakeRegistry,
+  fakeRelay,
+  fakeSpaces,
+  fakeStack,
+  FIXTURE_GIT_ENV,
+  guiCheckout,
+  lookupIn,
+  moduleWorld,
+  scriptedExec,
+  serverRepo,
+  testConfig
+} from './test/fakes'
+
+afterEach(() => forgetAll())
+
+const now = (): Date => new Date('2026-12-01T10:00:00Z')
+
+/** The runner environment: the fake's address and a developer's two keys. */
+const MASON_ENV = {
+  MASON_URL: TEST_MASON_URL,
+  MASON_API_KEY: TEST_WORK_KEY,
+  MASON_SECRETS_KEY: TEST_TESTER_KEY
+}
+
+/** Developer B's work key. */
+const KEY_B = 'test-work-key-b-0002'
+
+/** Drops a name from the fake's edge-tester secrets. */
+const without = (mason: FakeMason, name: string): void => {
+  mason.secrets['edge-tester'] = mason.secrets['edge-tester'].filter(
+    variant => variant.name !== name
+  )
+}
+
+async function harness(): Promise<any> {
+  const home = mkdtempSync(join(tmpdir(), 'edge-e2e-cli-'))
+  const configFile = join(home, 'local.json')
+  writeFileSync(configFile, JSON.stringify({ cacheDir: join(home, 'cache') }))
+  const repo = serverRepo()
+  const stack = fakeStack()
+  const acme = fakeAcme(now)
+  const lines: string[] = []
+  const mason = fakeMason()
+  addPool(mason)
+  mason.principals.set(KEY_B, {
+    permissions: WORK_PERMISSIONS,
+    projects: ['edge-react-gui']
+  })
+  const relay = fakeRelay(mason)
+  const s3 = fakeSpaces()
+  mason.snapshots.push({
+    id: 'snap-image',
+    name: imageNameOf(
+      repo.serversJsonText,
+      imageScriptOf(repo.servers),
+      'fixture-1-fixture-account'
+    ),
+    machine: 'tm-aaaaaaaaaa',
+    region: 'fixture-1',
+    regions: ['fixture-1'],
+    state: 'available',
+    mode: 'stop',
+    steps: []
+  })
+  const interactive: Array<{ file: string; args: string[]; key?: string }> = []
+  // The machines client and relay of the key the run's environment names:
+  const contextFor = (key: string): Partial<StackContext> => ({
+    machines: machinesClient({
+      target: testTarget({ key }),
+      transport: mason.transport,
+      sleep: async () => undefined,
+      pollMs: 0
+    }),
+    relayFor: relay.relayFor(key),
+    exec: relay.exec,
+    cache: repo.cache(join(home, 'cache')),
+    servers: repo.servers,
+    serversJsonText: repo.serversJsonText,
+    now,
+    pause: async () => undefined,
+    pollTries: 5,
+    confirmTries: 2,
+    host: 'bench',
+    fetchFn: relay.fetchFn(stack.fetchFn),
+    lookup: lookupIn(mason),
+    acmeFor: acme.acmeFor
+  })
+  const run = async (
+    args: string[],
+    env: Record<string, string> = MASON_ENV,
+    homeDir = home
+  ): Promise<number> =>
+    await main(args, {
+      env: { HOME: homeDir, EDGE_E2E_CONFIG: configFile, ...env },
+      print: line => lines.push(line),
+      masonTransport: mason.transport,
+      s3For: () => s3,
+      context: contextFor(env.MASON_API_KEY ?? ''),
+      masonBin: async () => FAKE_MASON_BIN,
+      interactive: async (file, runArgs, runEnv) => {
+        interactive.push({ file, args: runArgs, key: runEnv.MASON_API_KEY })
+        return 0
+      }
+    })
+  // run's readStack, wired as `e2e run --stack <id>` wires it:
+  const readStackAs = async (
+    env: Record<string, string>,
+    homeDir = home
+  ): Promise<unknown> => {
+    const runEnv = { HOME: homeDir, EDGE_E2E_CONFIG: configFile, ...env }
+    const deps = {
+      masonTransport: mason.transport,
+      context: contextFor(env.MASON_API_KEY ?? '')
+    }
+    return await runDepsOf(
+      testConfig(),
+      wiringOf(runEnv, deps),
+      deps,
+      line => lines.push(line),
+      runEnv
+    ).readStack(UP_ID)
+  }
+  // run's stackUp, wired as `e2e run [--fixed-rates <file>]` wires it:
+  const stackUpAs = async (
+    checkout: string,
+    fixedRates?: string
+  ): Promise<{ id: string }> => {
+    const runEnv = { HOME: home, EDGE_E2E_CONFIG: configFile, ...MASON_ENV }
+    const deps = {
+      masonTransport: mason.transport,
+      s3For: () => s3,
+      context: contextFor(TEST_WORK_KEY)
+    }
+    return await runDepsOf(
+      testConfig(),
+      wiringOf(runEnv, deps),
+      deps,
+      line => lines.push(line),
+      runEnv,
+      fixedRates
+    ).stackUp(checkout, [])
+  }
+  return {
+    stackUpAs,
+    run,
+    lines,
+    relay,
+    stack,
+    repo,
+    home,
+    mason,
+    s3,
+    interactive,
+    readStackAs
+  }
+}
+
+const UP_ID = 'e2e-checkout-20261201-100000'
+
+describe('the e2e CLI', () => {
+  it('brings a stack up, lists it, prints its handle, and takes it down', async () => {
+    const { run, lines, mason, home } = await harness()
+    const gui = guiCheckout()
+    assert.equal(
+      await run([
+        'stack',
+        'up',
+        '--checkout',
+        gui.path,
+        '--api-keys',
+        gui.apiKeysPath
+      ]),
+      0,
+      lines.join('\n')
+    )
+    assert.equal(lines[lines.length - 1], `stack: ${UP_ID} p01`)
+    const handle = join(home, '.cache', 'edge-e2e', 'stacks', `${UP_ID}.json`)
+    assert.ok(
+      lines.includes(`${UP_ID} is up on p01. Handle: ${handle}`),
+      lines.join('\n')
+    )
+    assert.equal(statSync(handle).mode & 0o777, 0o600)
+    const machine = mason.machines[0]
+    assert.equal(machine.request.ttlMinutes, 1440)
+    assert.equal(machine.request.minCores, 4)
+    assert.equal(machine.request.minMemoryGb, 8)
+    lines.length = 0
+    assert.equal(await run(['stack', 'status']), 0)
+    assert.match(
+      lines[0],
+      new RegExp(
+        `^p01: yours, machine ${machine.id} \\(ready\\), stack ${UP_ID}, `
+      )
+    )
+    assert.equal(lines[1], 'p02: free')
+    lines.length = 0
+    assert.equal(await run(['stack', 'handle', UP_ID]), 0)
+    assert.deepEqual(lines, [handle])
+    assert.equal(await run(['stack', 'down', UP_ID]), 0)
+    assert.equal(machine.state, 'destroyed')
+    assert.ok(!existsSync(handle))
+    assert.ok(
+      existsSync(
+        join(home, '.cache', 'edge-e2e', 'stack-logs', UP_ID, 'login.log')
+      )
+    )
+    lines.length = 0
+    assert.equal(await run(['stack', 'reap']), 0)
+    assert.deepEqual(lines, ['Nothing to reap.'])
+  })
+
+  it('takes --name and --ttl, and refuses a bad --ttl before any request', async () => {
+    const { run, lines, mason } = await harness()
+    const gui = guiCheckout()
+    const args = [
+      'stack',
+      'up',
+      '--checkout',
+      gui.path,
+      '--api-keys',
+      gui.apiKeysPath
+    ]
+    assert.equal(await run([...args, '--name', 'p07', '--ttl', '30']), 0)
+    assert.equal(lines[lines.length - 1], `stack: ${UP_ID} p07`)
+    assert.equal(mason.machines[0].request.ttlMinutes, 30)
+    const before = mason.requests.length
+    for (const ttl of ['4', '1.5', 'soon', '-10']) {
+      assert.equal(await run([...args, '--ttl', ttl]), 2)
+      assert.equal(
+        lines[lines.length - 1],
+        `blocked: --ttl takes a whole number of minutes, 5 or more, not ${ttl}`
+      )
+    }
+    assert.equal(mason.requests.length, before)
+    assert.equal(ttlOf(undefined), undefined)
+    assert.equal(ttlOf('5'), 5)
+  })
+
+  it('names a stack after its first server branch', async () => {
+    const { run, lines, stack, repo } = await harness()
+    stack.commits = { info: repo.branchCommit }
+    const gui = guiCheckout()
+    assert.equal(
+      await run([
+        'stack',
+        'up',
+        '--checkout',
+        gui.path,
+        '--api-keys',
+        gui.apiKeysPath,
+        '--with',
+        'edge-info-server=jon/infoChange'
+      ]),
+      0
+    )
+    assert.equal(
+      lines[lines.length - 1],
+      'stack: e2e-jon_infoChange-20261201-100000 p01'
+    )
+  })
+
+  it("reads up's secrets from Mason with the tester key, and blocks a missing one or a missing checkout before any machine", async () => {
+    const { run, lines, mason, s3 } = await harness()
+    const gui = guiCheckout()
+    const args = [
+      'stack',
+      'up',
+      '--checkout',
+      gui.path,
+      '--api-keys',
+      gui.apiKeysPath
+    ]
+    assert.equal(await run(args), 0)
+    // IP_API and TESTING_SPACE, each fetched by id with the tester key:
+    const fetched = (mason as FakeMason).requests.filter(request =>
+      /^\/api\/v2\/projects\/edge-tester\/secrets\/./.test(request.path)
+    )
+    assert.equal(fetched.length, 2)
+    assert.ok(
+      fetched.every(
+        request => request.authorization === `Bearer ${TEST_TESTER_KEY}`
+      )
+    )
+    // The certificate went to TESTING_SPACE's bucket:
+    assert.ok(
+      [...s3.objects.keys()].some(name =>
+        name.startsWith('fixture-bucket/certs/')
+      )
+    )
+    for (const value of Object.values(TEST_SECRETS))
+      for (const line of lines) assert.ok(!line.includes(value), line)
+    assert.equal(await run(['stack', 'down', UP_ID]), 0)
+    const made = (): number =>
+      mason.requests.filter(
+        (request: any) =>
+          request.method === 'POST' && request.path === '/api/v2/test-machines'
+      ).length
+    const before = made()
+    without(mason, 'IP_API')
+    assert.equal(await run(args), 2)
+    assert.equal(
+      lines[lines.length - 1],
+      "blocked: secret ipApi is not among Mason's edge-tester secrets (IP_API)"
+    )
+    // The tester key, before anything is made:
+    const { MASON_SECRETS_KEY: _, ...noTester } = MASON_ENV
+    assert.equal(await run(args, noTester), 2)
+    assert.match(
+      lines[lines.length - 1],
+      /^blocked: no tester key: set MASON_SECRETS_KEY/
+    )
+    assert.equal(await run(['stack', 'up']), 2)
+    assert.match(lines[lines.length - 1], /needs --checkout/)
+    assert.equal(await run([...args, 'stray']), 2)
+    assert.match(lines[lines.length - 1], /^blocked: stack up takes no stray/)
+    assert.equal(
+      await run([
+        'stack',
+        'up',
+        '--checkout',
+        gui.path,
+        '--with',
+        'edge-core-js=jon/x'
+      ]),
+      2
+    )
+    assert.match(
+      lines[lines.length - 1],
+      /takes --with only for edge-login-server, edge-sync-server, edge-info-server, edge-change-server, edge-rates-server, edge-push-server, edge-referral-server/
+    )
+    assert.equal(made(), before)
+  })
+
+  it('takes stack up --fixed-rates <file>, and blocks a bad one before any machine', async () => {
+    const { run, lines, mason, relay } = await harness()
+    const gui = guiCheckout()
+    const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-cli-rates-'))
+    const file = join(dir, 'rates.json')
+    writeFileSync(
+      file,
+      JSON.stringify({
+        default: 25000,
+        overrides: [{ rate: 0.8, fiatCurrency: 'iso:GBP' }]
+      })
+    )
+    const args = [
+      'stack',
+      'up',
+      '--checkout',
+      gui.path,
+      '--api-keys',
+      gui.apiKeysPath
+    ]
+    assert.equal(
+      await run([...args, '--fixed-rates', file]),
+      0,
+      lines.join('\n')
+    )
+    assert.ok(lines.includes(`Fixed rates: ${file}.`), lines.join('\n'))
+    const deploy =
+      relay.calls.find((call: any) => call.command?.includes('e2e-deploy.sh'))
+        ?.input ?? ''
+    assert.match(deploy, /"default": 25000,/)
+    assert.match(deploy, /"fiatCurrency": "iso:GBP"/)
+    assert.equal(await run(['stack', 'down', UP_ID]), 0)
+    const made = (): number =>
+      mason.requests.filter(
+        (request: any) =>
+          request.method === 'POST' && request.path === '/api/v2/test-machines'
+      ).length
+    const before = made()
+    writeFileSync(
+      file,
+      JSON.stringify({
+        default: 1,
+        overrides: [{ rate: 1, fiatCurrency: 'iso:USD' }]
+      })
+    )
+    assert.equal(await run([...args, '--fixed-rates', file]), 2)
+    assert.equal(
+      lines[lines.length - 1],
+      `blocked: ${file}: fixedRates.overrides[0].fiatCurrency cannot be iso:USD, which is 1 by definition`
+    )
+    assert.equal(made(), before)
+  })
+
+  it('passes run --fixed-rates <file> to the stack run brings up, and refuses it with --stack', async () => {
+    const { run, lines, mason, relay, stackUpAs } = await harness()
+    const gui = guiCheckout()
+    const file = join(
+      mkdtempSync(join(tmpdir(), 'edge-e2e-cli-rates-')),
+      'r.json'
+    )
+    writeFileSync(file, JSON.stringify({ default: 42000 }))
+    const up = await stackUpAs(gui.path, file)
+    assert.equal(up.id, UP_ID)
+    assert.ok(lines.includes(`Fixed rates: ${file}.`), lines.join('\n'))
+    const deploy =
+      relay.calls.find((call: any) => call.command?.includes('e2e-deploy.sh'))
+        ?.input ?? ''
+    assert.match(deploy, /"default": 42000,/)
+    assert.equal(await run(['stack', 'down', UP_ID]), 0)
+    // run refuses --fixed-rates with --stack, before any request:
+    const before = mason.requests.length
+    assert.equal(
+      await run(['run', 'x.e2e.ts', '--stack', UP_ID, '--fixed-rates', file]),
+      2
+    )
+    assert.match(
+      lines[lines.length - 1],
+      /^blocked: --fixed-rates sets the rates of the stack run brings up, so it cannot go with --stack/
+    )
+    assert.equal(mason.requests.length, before)
+    // The usage names it for run and stack up:
+    assert.match(USAGE, /e2e run .*\[--fixed-rates <file>\] --app/)
+    assert.match(
+      USAGE,
+      /e2e stack up .*\[--api-keys <file>\] \[--fixed-rates <file>\]/
+    )
+  })
+
+  it('has no spaces setup: the bucket and its key are TESTING_SPACE', async () => {
+    const { run, lines, mason } = await harness()
+    assert.equal(await run(['spaces', 'setup']), 2)
+    assert.match(lines[lines.length - 1], /^blocked: usage: /)
+    assert.equal(mason.requests.length, 0)
+  })
+
+  it('reuses the stack image, and builds a missing one', async () => {
+    const { run, lines, mason } = await harness()
+    assert.equal(await run(['stack', 'image']), 0)
+    assert.match(
+      lines[lines.length - 1],
+      /^image: edge-e2e-stack-[0-9a-f]{12}-fixture-1-fixture-account$/
+    )
+    assert.equal(mason.machines.length, 0)
+    const name = mason.snapshots[0].name
+    mason.snapshots.splice(0)
+    assert.equal(await run(['stack', 'image']), 0)
+    assert.equal(lines[lines.length - 1], `image: ${name}`)
+    assert.equal(mason.machines.length, 1)
+    assert.deepEqual(mason.machines[0].labels, [
+      'edge-e2e-image',
+      'e2e-image-20261201-100000'
+    ])
+    assert.notEqual(mason.machines[0].state, 'ready')
+  })
+
+  it('takes a stack down, lists, reaps and reads handles with no tester key and no secret', async () => {
+    const { run, lines, mason } = await harness()
+    const gui = guiCheckout()
+    assert.equal(
+      await run([
+        'stack',
+        'up',
+        '--checkout',
+        gui.path,
+        '--api-keys',
+        gui.apiKeysPath
+      ]),
+      0
+    )
+    const { MASON_SECRETS_KEY: _, ...noTester } = MASON_ENV
+    for (const name of ['TESTING_SPACE', 'IP_API', 'DEV_SPACE'])
+      without(mason, name)
+    const secretReads = (): number =>
+      mason.requests.filter((request: any) => request.path.includes('/secrets'))
+        .length
+    const before = secretReads()
+    lines.length = 0
+    assert.equal(await run(['stack', 'status'], noTester), 0)
+    assert.equal(await run(['stack', 'handle', UP_ID], noTester), 0)
+    assert.equal(await run(['stack', 'reap'], noTester), 0)
+    assert.equal(await run(['stack', 'image'], noTester), 0)
+    assert.equal(await run(['stack', 'down', UP_ID], noTester), 0)
+    assert.ok(
+      !lines.some((line: string) => line.startsWith('blocked')),
+      lines.join('\n')
+    )
+    assert.equal(secretReads(), before)
+    assert.equal(mason.machines[0].state, 'destroyed')
+  })
+
+  it("keeps a stack to its own key: B's status, handle, down and ssh, and a second client of A", async () => {
+    const { run, lines, mason, home, interactive, readStackAs } =
+      await harness()
+    const gui = guiCheckout()
+    assert.equal(
+      await run([
+        'stack',
+        'up',
+        '--checkout',
+        gui.path,
+        '--api-keys',
+        gui.apiKeysPath
+      ]),
+      0
+    )
+    const machine = mason.machines[0]
+    const B = { ...MASON_ENV, MASON_API_KEY: KEY_B }
+    const notAmong = `blocked: no stack ${UP_ID} among the machines of your work key (MASON_API_KEY): a stack is reached only with the key that brought it up. One you lost ends at its TTL; an admin can destroy it sooner (mason machine destroy <tm-id>)`
+    lines.length = 0
+    assert.equal(await run(['stack', 'status'], B), 0)
+    assert.equal(lines[0], `p01: held by machine ${machine.id}`)
+    for (const command of ['handle', 'down', 'ssh']) {
+      assert.equal(await run(['stack', command, UP_ID], B), 2)
+      assert.equal(lines[lines.length - 1], notAmong)
+    }
+    // run --stack reads the handle the same way:
+    await assert.rejects(
+      readStackAs(B),
+      (error: Error) => `blocked: ${error.message}` === notAmong
+    )
+    assert.equal(machine.state, 'ready')
+    assert.equal(interactive.length, 0)
+    // A's own ssh runs the pinned mason with A's key, forwards and command:
+    assert.equal(
+      await run([
+        'stack',
+        'ssh',
+        UP_ID,
+        '--forward',
+        '5984:5984',
+        '--',
+        'systemctl',
+        'status'
+      ]),
+      0
+    )
+    assert.deepEqual(interactive, [
+      {
+        file: FAKE_MASON_BIN,
+        args: [
+          'ssh',
+          machine.id,
+          '--forward',
+          '5984:5984',
+          '--',
+          'systemctl',
+          'status'
+        ],
+        key: TEST_WORK_KEY
+      }
+    ])
+    // As yarn v1 passes it on, with the first `--` dropped:
+    assert.equal(
+      await run([
+        'stack',
+        'ssh',
+        UP_ID,
+        '--forward',
+        '15984:5984',
+        'sleep',
+        '20'
+      ]),
+      0
+    )
+    assert.deepEqual(interactive[1].args, [
+      'ssh',
+      machine.id,
+      '--forward',
+      '15984:5984',
+      '--',
+      'sleep',
+      '20'
+    ])
+    assert.equal(await run(['stack', 'ssh', UP_ID, 'ls', '--', '-la']), 0)
+    assert.deepEqual(interactive[2].args, [
+      'ssh',
+      machine.id,
+      '--',
+      'ls',
+      '-la'
+    ])
+    assert.equal(await run(['stack', 'ssh', UP_ID, '--forward', 'couch']), 2)
+    assert.match(
+      lines[lines.length - 1],
+      /--forward takes <local port>:<remote port>, not couch/
+    )
+    assert.equal(await run(['stack', 'ssh']), 2)
+    assert.match(lines[lines.length - 1], /stack ssh needs one stack id/)
+    // A second client of A, with an empty cache:
+    const a2 = mkdtempSync(join(tmpdir(), 'edge-e2e-cli-a2-'))
+    assert.deepEqual(
+      Object.keys((await readStackAs(MASON_ENV, a2)) as object).sort(),
+      ['commits', 'control', 'hosts', 'name']
+    )
+    lines.length = 0
+    assert.equal(await run(['stack', 'handle', UP_ID], MASON_ENV, a2), 0)
+    const copy = join(a2, '.cache', 'edge-e2e', 'stacks', `${UP_ID}.json`)
+    assert.deepEqual(lines, [copy])
+    assert.equal(statSync(copy).mode & 0o777, 0o600)
+    assert.equal(await run(['stack', 'down', UP_ID], MASON_ENV, a2), 0)
+    assert.equal(machine.state, 'destroyed')
+    assert.ok(
+      existsSync(join(home, '.cache', 'edge-e2e', 'stacks', `${UP_ID}.json`))
+    )
+    // After the down, A's own commands block the same way:
+    for (const command of ['handle', 'down', 'ssh']) {
+      assert.equal(await run(['stack', command, UP_ID]), 2)
+      assert.equal(lines[lines.length - 1], notAmong)
+    }
+    await assert.rejects(
+      readStackAs(MASON_ENV),
+      (error: Error) => `blocked: ${error.message}` === notAmong
+    )
+  })
+
+  it('hands the stack commands a module cache, and refuses the bucket to a command that did not fetch it', () => {
+    const config = defaultConfig({ HOME: tmpdir() })
+    const print = (): void => undefined
+    const ctx = contextOf(
+      config,
+      { target: () => NO_TARGET } as any,
+      {},
+      {},
+      print,
+      { HOME: '/fixture-home' }
+    )
+    assert.equal('token' in ctx.cache, false)
+    assert.equal(ctx.cache.remoteFor, undefined)
+    assert.equal(ctx.stacksDir, '/fixture-home/.cache/edge-e2e/stacks')
+    assert.equal(ctx.logsDir, '/fixture-home/.cache/edge-e2e/stack-logs')
+    assert.throws(() => ctx.bucket, /did not fetch TESTING_SPACE/)
+    assert.throws(() => ctx.spaceKey, /did not fetch TESTING_SPACE/)
+    assert.throws(() => ctx.s3, /did not fetch TESTING_SPACE/)
+  })
+
+  it('reports usage with exit 2', async () => {
+    const { run, lines } = await harness()
+    assert.equal(await run(['stack', 'down']), 2)
+    assert.equal(await run(['stack', 'down', 'e2e-x-20261201-100000']), 2)
+    assert.match(
+      lines[lines.length - 1],
+      /^blocked: no stack e2e-x-20261201-100000 among/
+    )
+    assert.equal(await run(['stack', 'handle', 'a', 'b']), 2)
+    assert.equal(await run(['stack', 'status', 'x']), 2)
+    assert.equal(await run(['stack', 'reap', 'x']), 2)
+    assert.equal(await run(['stack', 'image', 'x']), 2)
+    assert.equal(await run(['stack', 'nope']), 2)
+    assert.equal(await run(['other']), 2)
+    assert.equal(await run(['stack', 'up', '--bogus', 'x']), 2)
+    assert.match(lines[lines.length - 1], /unknown flag --bogus/)
+  })
+})
+
+describe('argument parsing', () => {
+  it('reads flags, inline values and repeated --with', () => {
+    const parsed = parseArgs(
+      ['--checkout=/x', '--with', 'a=b', '--with', 'c=d', 'pos'],
+      ['checkout', 'with']
+    )
+    assert.deepEqual(parsed, {
+      positional: ['pos'],
+      flags: { checkout: '/x' },
+      withs: ['a=b', 'c=d'],
+      lists: {}
+    })
+    assert.throws(
+      () => parseArgs(['--checkout'], ['checkout']),
+      /needs a value/
+    )
+    // A flag is never another flag's value; an inline one may start with --:
+    assert.throws(
+      () => parseArgs(['--checkout', '--name', 'p03'], ['checkout', 'name']),
+      /--checkout needs a value/
+    )
+    assert.equal(
+      parseArgs(['--checkout=--odd'], ['checkout']).flags.checkout,
+      '--odd'
+    )
+  })
+
+  it('maps server modules to servers', () => {
+    assert.deepEqual(
+      serverRefs(['edge-info-server=jon/x', 'edge-login-server=develop']),
+      { info: 'jon/x', login: 'develop' }
+    )
+    assert.deepEqual(
+      serverRefs([
+        'edge-rates-server=jon/rates',
+        'edge-push-server=jon/push',
+        'edge-referral-server=jon/referral'
+      ]),
+      { rates: 'jon/rates', push: 'jon/push', referral: 'jon/referral' }
+    )
+    assert.throws(
+      () => serverRefs(['edge-info-server']),
+      /takes <module>=<ref>/
+    )
+    assert.throws(
+      () => serverRefs(['edge-info-server=']),
+      /takes <module>=<ref>/
+    )
+    assert.throws(
+      () => serverRefs(['edge-core-js=x']),
+      /stack up takes --with only for edge-login-server, edge-sync-server, edge-info-server, edge-change-server, edge-rates-server, edge-push-server, edge-referral-server, not edge-core-js$/
+    )
+  })
+})
+
+describe('e2e build and builds prune', () => {
+  const world = moduleWorld()
+
+  function buildHarness(): {
+    run: (args: string[], env?: Record<string, string>) => Promise<number>
+    lines: string[]
+    exec: ReturnType<typeof scriptedExec>
+    mason: ReturnType<typeof fakeMason>
+  } {
+    const home = mkdtempSync(join(tmpdir(), 'edge-e2e-cli-build-'))
+    const configFile = join(home, 'local.json')
+    writeFileSync(configFile, JSON.stringify({ cacheDir: join(home, 'cache') }))
+    const exec = scriptedExec()
+    const mason = fakeMason()
+    const dev = fakeSpaces()
+    const lines: string[] = []
+    const testing = fakeSpaces()
+    const run = async (
+      args: string[],
+      env: Record<string, string> = MASON_ENV
+    ): Promise<number> =>
+      await main(args, {
+        env: { HOME: home, EDGE_E2E_CONFIG: configFile, ...env },
+        print: line => lines.push(line),
+        s3For: space => (space.key.accessKey === 'DEVACCESS' ? dev : testing),
+        cache: {
+          exec: exec.exec,
+          remoteFor: module => world.origins[module]
+        },
+        masonTransport: mason.transport,
+        build: {
+          exec: exec.exec,
+          env: { ...FIXTURE_GIT_ENV },
+          platform: 'linux',
+          fetchFn: fakeRegistry(world.registry, name =>
+            dev.objects.get(`fixture-bucket/${name}`)
+          ).fetchFn,
+          pause: async () => undefined
+        }
+      })
+    return { run, lines, exec, mason }
+  }
+
+  it('prints the composition and the final build line, exit 0', async () => {
+    const h = buildHarness()
+    const code = await h.run([
+      'build',
+      '--with',
+      'edge-react-gui=paul/e2eStackSwitch',
+      '--with',
+      'edge-core-js=jon/fixLogin',
+      '--with',
+      'edge-info-server=jon/x'
+    ])
+    assert.equal(code, 0, h.lines.join('\n'))
+    assert.ok(
+      h.lines.includes(
+        `edge-react-gui paul/e2eStackSwitch owner paul ${world.commits.gui}`
+      )
+    )
+    assert.ok(
+      h.lines.some(line =>
+        line.startsWith(
+          `edge-core-js jon/fixLogin owner jon ${world.commits.coreFix} https://balls.edge.app/edge-core-js-2.56.0-`
+        )
+      )
+    )
+    assert.match(
+      h.lines[h.lines.length - 1],
+      /^build: e2e-build_jon_fixLogin_[0-9a-f]{8}@[0-9a-f]{8} run run-1 ios \d+ android \d+ \(built\)$/
+    )
+    // The module cache fetched with the runner's own git access, and no secret was printed or passed:
+    const fetches = h.exec.calls.filter(
+      call => call.file === 'git' && call.args[0] === 'fetch'
+    )
+    assert.ok(fetches.length > 0)
+    for (const call of fetches)
+      assert.equal(call.env?.GIT_CONFIG_VALUE_0, undefined)
+    for (const secret of [
+      TEST_WORK_KEY,
+      TEST_TESTER_KEY,
+      TEST_SECRETS.DEV_SPACE,
+      TEST_SECRETS.TESTING_SPACE
+    ]) {
+      for (const line of h.lines) assert.ok(!line.includes(secret), line)
+      for (const call of h.exec.calls)
+        assert.ok(!call.args.join(' ').includes(secret))
+    }
+    assert.ok(
+      h.mason.requests
+        .filter(request => request.path.startsWith('/api/v2/builds'))
+        .every(request => request.authorization === `Bearer ${TEST_WORK_KEY}`)
+    )
+
+    const again = buildHarness()
+    again.mason.builds.push(...h.mason.builds)
+    assert.equal(
+      await again.run([
+        'build',
+        '--with',
+        'edge-react-gui=paul/e2eStackSwitch',
+        '--with',
+        'edge-core-js=jon/fixLogin'
+      ]),
+      0
+    )
+    assert.match(again.lines[again.lines.length - 1], /\(reused\)$/)
+  })
+
+  it('refuses --secrets-file on any command, before any request', async () => {
+    const h = buildHarness()
+    for (const args of [
+      ['build', '--secrets-file', 'x'],
+      ['run', 'x.e2e.ts', '--secrets-file', 'x'],
+      ['secrets', 'check', '--secrets-file=x']
+    ]) {
+      assert.equal(await h.run(args), 2)
+      assert.match(
+        h.lines[h.lines.length - 1],
+        /^blocked: there is no secrets file: /
+      )
+    }
+    assert.equal(h.mason.requests.length, 0)
+  })
+
+  it('exits 2 when blocked and 3 on a harness error', async () => {
+    const h = buildHarness()
+    assert.equal(await h.run(['build', '--with', 'edge-react-gui=develop']), 2)
+    assert.equal(
+      h.lines[h.lines.length - 1],
+      "blocked: develop has no e2e build variant; it needs edge-react-gui's M2"
+    )
+    assert.equal(await h.run(['build']), 2)
+    assert.match(h.lines[h.lines.length - 1], /build needs --checkout/)
+    assert.equal(await h.run(['build', 'extra']), 2)
+    assert.equal(
+      await h.run(['build', '--with', 'edge-react-gui=master'], {}),
+      2
+    )
+    assert.equal(h.lines[h.lines.length - 1], `blocked: ${NO_TARGET}`)
+    h.mason.finishStatus = 'failed'
+    h.mason.finishReason = 'ios archive failed'
+    assert.equal(await h.run(['build', '--with', 'edge-react-gui=master']), 3)
+    assert.match(
+      h.lines[h.lines.length - 1],
+      /^harness-error: build failed \(Mason run run-\d+\): ios archive failed https:\/\/mason\.example\.test\/runs\/run-\d+$/
+    )
+  })
+
+  it('prunes build branches', async () => {
+    const h = buildHarness()
+    assert.equal(await h.run(['builds', 'prune']), 0)
+    assert.match(
+      h.lines[h.lines.length - 1],
+      /^builds prune: deleted 0, kept \d+$/
+    )
+  })
+
+  it('hands the stack commands module cache the SSH remotes, with no token', () => {
+    const home = mkdtempSync(join(tmpdir(), 'edge-e2e-cli-cache-'))
+    const cache = cacheOf(
+      { ...testConfig(), cacheDir: join(home, 'cache') },
+      {},
+      () => undefined
+    )
+    assert.equal('token' in cache, false)
+    assert.equal(cache.dir, join(home, 'cache'))
+  })
+})
+
+describe('e2e secrets check', () => {
+  async function check(
+    env: Record<string, string> = MASON_ENV,
+    setup: (mason: FakeMason) => void = () => undefined
+  ): Promise<{ code: number; lines: string[]; mason: FakeMason }> {
+    const mason = fakeMason()
+    setup(mason)
+    const lines: string[] = []
+    const home = mkdtempSync(join(tmpdir(), 'edge-e2e-cli-check-'))
+    const code = await main(['secrets', 'check'], {
+      env: { HOME: home, ...env },
+      print: line => lines.push(line),
+      masonTransport: mason.transport
+    })
+    return { code, lines, mason }
+  }
+
+  const noValues = (lines: string[]): void => {
+    for (const value of [
+      TEST_WORK_KEY,
+      TEST_TESTER_KEY,
+      ...Object.values(TEST_SECRETS)
+    ])
+      for (const line of lines) assert.ok(!line.includes(value), line)
+  }
+
+  it('prints each key, permission and name by state, with no value, exit 0', async () => {
+    const { code, lines } = await check()
+    assert.equal(code, 0, lines.join('\n'))
+    assert.equal(
+      lines[0],
+      `work key: MASON_API_KEY on ${new URL(TEST_MASON_URL).origin}`
+    )
+    assert.ok(
+      lines.some(line =>
+        /^testDevices\.read: \d+ device\(s\) listed$/.test(line)
+      )
+    )
+    assert.ok(lines.some(line => line.startsWith('testDevices.lease: present')))
+    assert.ok(lines.includes('builds.read: ok'))
+    assert.ok(lines.includes('testMachines.lease: ok, 0 machine(s) of yours'))
+    assert.ok(
+      lines.includes(
+        "work key and edge-tester's secrets: refused (403), as it should be"
+      )
+    )
+    assert.ok(
+      lines.includes(
+        `tester key: MASON_SECRETS_KEY on ${new URL(TEST_MASON_URL).origin}`
+      )
+    )
+    for (const name of ['TESTING_SPACE', 'DEV_SPACE', 'IP_API'])
+      assert.ok(lines.includes(`${name}: present`), name)
+    assert.ok(!lines.some(line => line.includes('DIGITALOCEAN')))
+    assert.ok(!lines.some(line => line.startsWith('WARNING')))
+    noValues(lines)
+  })
+
+  it("counts the work key's own live machines through machines.ts's list", async () => {
+    const { code, lines, mason } = await check(MASON_ENV, fake => {
+      fake.addMachine(TEST_WORK_KEY, { state: 'ready' })
+      fake.addMachine(TEST_WORK_KEY, { state: 'destroyed' })
+      fake.addMachine(TEST_WORK_KEY, { state: 'destroying' })
+      fake.addMachine(TEST_TESTER_KEY, { state: 'ready' })
+    })
+    assert.equal(code, 0, lines.join('\n'))
+    assert.ok(lines.includes('testMachines.lease: ok, 1 machine(s) of yours'))
+    const asked = mason.requests.filter(request =>
+      request.path.startsWith('/api/v2/test-machines')
+    )
+    assert.deepEqual(
+      asked.map(request => request.path),
+      ['/api/v2/test-machines']
+    )
+  })
+
+  it('exits 2 when the work key lacks testMachines.lease', async () => {
+    const { code, lines } = await check(MASON_ENV, fake => {
+      const work = fake.principals.get(TEST_WORK_KEY)
+      if (work == null) throw new Error('no work principal')
+      work.permissions = work.permissions.filter(
+        permission => permission !== 'testMachines.lease'
+      )
+    })
+    assert.equal(code, 2)
+    assert.ok(
+      lines.includes(
+        'testMachines.lease: Mason answered 403: your work key (MASON_API_KEY) needs testMachines.lease'
+      ),
+      lines.join('\n')
+    )
+  })
+
+  it('warns, still exit 0, when the work key can list and read the secrets', async () => {
+    const { code, lines } = await check(MASON_ENV, mason => {
+      const work = mason.principals.get(TEST_WORK_KEY)
+      if (work == null) throw new Error('no work principal')
+      work.permissions = [...work.permissions, 'secrets.read']
+      work.projects = [...work.projects, 'edge-tester']
+    })
+    assert.equal(code, 0, lines.join('\n'))
+    const warnings = lines.filter(line => line.startsWith('WARNING: '))
+    assert.equal(warnings.length, 2)
+    assert.match(warnings[0], /can list edge-tester's secret names$/)
+    assert.match(
+      warnings[1],
+      /can read edge-tester's secrets; make a work key without secrets\.read/
+    )
+    noValues(lines)
+  })
+
+  it('exits 2 with a missing name, a missing target, no tester key or a refused one', async () => {
+    const missing = await check(MASON_ENV, mason => without(mason, 'IP_API'))
+    assert.equal(missing.code, 2)
+    assert.ok(missing.lines.includes('IP_API: missing'))
+
+    const noTarget = await check({})
+    assert.equal(noTarget.code, 2)
+    assert.equal(
+      noTarget.lines[noTarget.lines.length - 1],
+      `blocked: ${NO_TARGET}`
+    )
+    assert.equal(noTarget.mason.requests.length, 0)
+
+    const { MASON_SECRETS_KEY: _, ...noTester } = MASON_ENV
+    const noKey = await check(noTester)
+    assert.equal(noKey.code, 2)
+    assert.match(
+      noKey.lines[noKey.lines.length - 1],
+      /^blocked: no tester key: set MASON_SECRETS_KEY/
+    )
+
+    const refused = await check({
+      ...MASON_ENV,
+      MASON_SECRETS_KEY: TEST_WORK_KEY
+    })
+    assert.equal(refused.code, 2)
+    assert.match(
+      refused.lines[refused.lines.length - 1],
+      /^blocked: Mason answered 403 for .* with your tester key \(MASON_SECRETS_KEY\); it needs projects\.read and secrets\.read on edge-tester$/
+    )
+    noValues(refused.lines)
+
+    const unknown = await check({ ...MASON_ENV, MASON_SECRETS_KEY: 'nobody' })
+    assert.equal(unknown.code, 2)
+    assert.equal(
+      unknown.lines[unknown.lines.length - 1],
+      'blocked: Mason refused your tester key (MASON_SECRETS_KEY) (401)'
+    )
+  })
+})

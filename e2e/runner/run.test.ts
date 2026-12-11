@@ -1,0 +1,1264 @@
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { describe, it } from 'node:test'
+
+import { readStackRef, runDepsOf, wiringOf } from './cli'
+import { Containment } from './contain'
+import { EXIT_CODES } from './errors'
+import { objectKey, sha256Of } from './goldens'
+import { loadCheckout } from './load'
+import { forgetAll, hide, remember } from './redact'
+import {
+  compositionOf,
+  failedOnlyOnGoldens,
+  hideValues,
+  pickSurface,
+  runTest
+} from './run'
+import {
+  fakeMason,
+  TEST_MASON_URL,
+  TEST_TESTER_KEY,
+  TEST_WORK_KEY
+} from './test/fakeMason'
+import { BUILD, fixtureCheckout, runDeps, STACK } from './test/fakeRun'
+
+const IOS = 'phone-1@lab'
+const ANDROID = 'phone-2@lab'
+
+function bench(spec?: string): {
+  fake: ReturnType<typeof fakeMason>
+  deps: ReturnType<typeof runDeps>
+  testFile: string
+  checkout: string
+} {
+  const fake = fakeMason()
+  fake.devices.addPhone({ id: IOS, platform: 'ios' })
+  fake.devices.addPhone({ id: ANDROID, platform: 'android' })
+  const { checkout, testFile } = fixtureCheckout({ spec })
+  const deps = runDeps(fake, { load: file => loadCheckout(file) })
+  return { fake, deps, testFile, checkout }
+}
+
+const result = (runDir: string): any =>
+  JSON.parse(readFileSync(join(runDir, 'result.json'), 'utf8'))
+
+const options = (testFile: string, extra: object = {}): any => ({
+  file: testFile,
+  withs: [],
+  excludeDevices: [],
+  acceptGoldens: [],
+  apps: {},
+  ...extra
+})
+
+const spec = (scenario: string, extra = ''): string => `
+export default {
+  id: 'accounts/login/wallets',
+  fixtures: ['hello'],
+  ${extra}
+  surfaces: {
+    'ios-app': { devices: [{ role: 'phone', needs: { class: 'ios-phone' }, simulator: 'never' }] },
+    'android-app': { devices: [{ role: 'phone', needs: { class: 'android-phone' }, simulator: 'never' }] }
+  },
+  scenarios: { hello: ${scenario} }
+}
+`
+
+describe('run', () => {
+  it("hands the harness a stack record's four handle fields only", async () => {
+    const { deps, testFile } = bench()
+    const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-record-'))
+    const file = join(dir, 'stack.json')
+    // The record `stack up` writes on the machine, secrets and all:
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 2,
+        id: 'e2e-paul_x-20261204-120000',
+        machine: 'tm-aaaaaaaaaa',
+        couch: { port: 5984, user: 'admin', password: 'test-couch-0001' },
+        createdAt: '2026-12-04T12:00:00.000Z',
+        upAt: '2026-12-04T12:05:00.000Z',
+        expiresAt: '2026-12-05T12:00:00.000Z',
+        ...STACK
+      })
+    )
+    deps.readStack = async ref =>
+      await readStackRef(
+        {
+          stacksDir: dir,
+          source: 'MASON_API_KEY',
+          machines: undefined as any,
+          relayFor: undefined as any
+        },
+        ref
+      )
+    const answer = await runTest(deps, options(testFile, { stack: file }))
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.deepEqual(result(answer.runDir).handoffStackKeys, [
+      'commits',
+      'control',
+      'hosts',
+      'name'
+    ])
+  })
+
+  it('passes: leases, installs, points, runs, releases, and merges runner into result.json', async () => {
+    const { fake, deps, testFile, checkout } = bench()
+    const answer = await runTest(
+      deps,
+      options(testFile, { stack: '/ledger.json' })
+    )
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.equal(answer.exitCode, 0)
+    const json = result(answer.runDir)
+    assert.equal(json.status, 'passed')
+    assert.equal(json.surface, 'ios-app')
+    assert.deepEqual(json.composition, { 'edge-react-gui': 'c'.repeat(40) })
+    assert.deepEqual(json.build, {
+      masonRunId: 'run-9',
+      buildId: '41',
+      branch: 'paul/e2eHarness'
+    })
+    assert.deepEqual(json.stack, { name: 'p07', commits: STACK.commits })
+    assert.deepEqual(json.runner.devices, {
+      phone: { id: IOS, lease: 'lease-1@lab', class: 'ios-phone', os: 'ios26' }
+    })
+    // The handoff names the device's OS, from Mason's listing (26.1 → 26):
+    assert.deepEqual(json.handoffDevices, {
+      phone: {
+        id: IOS,
+        deviceClass: 'ios-phone',
+        lease: 'lease-1@lab',
+        os: 'ios',
+        osMajor: 26
+      }
+    })
+    assert.equal(json.runner.setupFailed, undefined)
+    assert.deepEqual(json.goldens, {
+      dir: join(answer.runDir, 'goldens-in'),
+      stage: 'paul_e2eHarness'
+    })
+    // The lease is labelled with the run id, and released:
+    const lease = fake.devices.seen.find(row => row.path === 'leases')
+    assert.ok(lease != null)
+    assert.match(
+      deps.lines.find(line => line.includes('leased')) ?? '',
+      /phone: leased phone-1@lab \(lease lease-1@lab, "edge-e2e 20261204-120000-[0-9a-f]{4}"\)/
+    )
+    assert.equal(fake.devices.leases.size, 0)
+    assert.ok(deps.lines.includes('released phone-1@lab (lease lease-1@lab)'))
+    // The order of the device calls:
+    assert.deepEqual(
+      fake.devices.seen
+        .filter(row => !/blobs|^devices$/.test(row.path))
+        .map(row => `${row.method} ${row.path.replace(`devices/${IOS}/`, '')}`),
+      [
+        'POST leases',
+        'POST apps',
+        'POST attach',
+        'POST commands/clearState',
+        'POST commands/openLink',
+        'POST commands/assertVisible',
+        'POST commands/killApp',
+        'POST commands/launchApp',
+        'POST attach',
+        'POST commands/tapOn',
+        'POST commands/assertVisible',
+        'DELETE leases/lease-1@lab',
+        // The sweep for a lease an outage left behind:
+        'GET leases'
+      ]
+    )
+    // A stack it took is not taken down; the fixtures were restored:
+    assert.deepEqual(deps.events, ['build', 'restore hello', 'download 41'])
+    assert.equal(existsSync(join(answer.runDir, 'goldens-in')), true)
+    assert.equal(checkout.length > 0, true)
+  })
+
+  it('brings a stack up and takes it down after the releases, in reverse order', async () => {
+    const twoRoles = `
+export default {
+  id: 'accounts/login/pair',
+  surfaces: {
+    'ios-app': { devices: [
+      { role: 'sender', needs: { class: 'ios-phone' }, simulator: 'never' },
+      { role: 'receiver', needs: { class: 'ios-phone' }, simulator: 'never' }
+    ] }
+  },
+  scenarios: { pair: async () => 'failed' }
+}
+`
+    const { fake, deps, testFile } = bench(twoRoles)
+    fake.devices.addPhone({ id: 'phone-3@lab', platform: 'ios' })
+    const answer = await runTest(
+      deps,
+      options(testFile, { surface: 'ios-app' })
+    )
+    assert.equal(answer.status, 'failed')
+    assert.equal(answer.exitCode, 1)
+    const releases = deps.lines.filter(
+      line => line.startsWith('released') || line.startsWith('stack e2e-')
+    )
+    assert.deepEqual(releases, [
+      'released phone-3@lab (lease lease-2@lab)',
+      'released phone-1@lab (lease lease-1@lab)',
+      'stack e2e-paul_e2eHarness-20261204-120000 is down'
+    ])
+    assert.deepEqual(deps.events.slice(0, 2), ['build', 'stack up'])
+    assert.equal(
+      deps.events[deps.events.length - 1],
+      'stack down e2e-paul_e2eHarness-20261204-120000'
+    )
+  })
+
+  for (const [status, code] of [
+    ['blocked', 2],
+    ['harness-error', 3],
+    ['unbaselined', 4],
+    ['needs-review', 4]
+  ] as const) {
+    it(`answers the harness's ${status} with exit ${code}`, async () => {
+      const { deps, testFile } = bench(spec(`async () => '${status}'`))
+      const answer = await runTest(deps, options(testFile, { stack: 'p07' }))
+      assert.equal(answer.status, status)
+      assert.equal(answer.exitCode, code)
+      assert.equal(EXIT_CODES[status], code)
+      assert.equal(result(answer.runDir).status, status)
+    })
+  }
+
+  it('contains a stray rejection as a harness error, and still releases', async () => {
+    // The stray event goes through a stand-in for the process, so the test
+    // runner's own handler never sees it:
+    const events = new EventEmitter()
+    ;(globalThis as any).edgeE2eStrayTarget = events
+    const stray = `async () => {
+      setImmediate(() => globalThis.edgeE2eStrayTarget.emit('unhandledRejection', new Error('nobody awaited this')))
+      await new Promise(() => undefined)
+    }`
+    const { fake, deps, testFile } = bench(spec(stray))
+    deps.containment = new Containment({ proc: events as any })
+    const answer = await runTest(deps, options(testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'harness-error')
+    assert.equal(answer.exitCode, 3)
+    assert.match(
+      answer.reason ?? '',
+      /an unhandled rejection during the scenario: nobody awaited this/
+    )
+    assert.equal(fake.devices.leases.size, 0)
+    const json = result(answer.runDir)
+    assert.equal(json.status, 'harness-error')
+    assert.deepEqual(json.runner.devices.phone.id, IOS)
+  })
+
+  it('records a Mason outage mid-step as runner.masonOutage, exit 3', async () => {
+    const { fake, deps, testFile } = bench()
+    fake.devices.fail = ({ path }) =>
+      path.endsWith('/tapOn')
+        ? { status: 503, code: 'PEER_UNAVAILABLE', message: 'relinking' }
+        : undefined
+    const answer = await runTest(deps, options(testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'harness-error')
+    assert.equal(answer.exitCode, 3)
+    const json = result(answer.runDir)
+    assert.deepEqual(json.runner.masonOutage, {
+      code: 'PEER_UNAVAILABLE',
+      call: `${IOS} tapOn`,
+      during: 'scenario'
+    })
+    assert.match(
+      json.reason,
+      /^Mason was away \(PEER_UNAVAILABLE\) during phone-1@lab tapOn, away mid-step/
+    )
+    assert.equal(fake.devices.leases.size, 0)
+  })
+
+  it('rides out a listing outage', async () => {
+    const { fake, deps, testFile } = bench()
+    let listings = 0
+    fake.devices.fail = ({ path }) =>
+      path === 'devices' && ++listings <= 5
+        ? { status: 503, code: 'PEER_UNAVAILABLE', message: 'relinking' }
+        : undefined
+    const answer = await runTest(deps, options(testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.ok(
+      deps.lines.some(line => line.includes('Mason is away (PEER_UNAVAILABLE'))
+    )
+  })
+
+  it('blocks at once when every iOS phone is excluded, before any build, stack or lease', async () => {
+    const { fake, deps, testFile } = bench()
+    const answer = await runTest(
+      deps,
+      options(testFile, { excludeDevices: [IOS] })
+    )
+    // No build, no stack, no restore, no download:
+    assert.deepEqual(deps.events, [])
+    assert.deepEqual(
+      fake.devices.seen.map(row => `${row.method} ${row.path}`),
+      ['GET devices', 'GET leases']
+    )
+    assert.equal(answer.status, 'blocked')
+    assert.equal(answer.exitCode, 2)
+    assert.equal(
+      answer.reason,
+      `no physical ios-phone that is not excluded (excluded: ${IOS})`
+    )
+    assert.equal(
+      fake.devices.seen.filter(
+        row => row.method === 'POST' && row.path === 'leases'
+      ).length,
+      0
+    )
+    assert.deepEqual(result(answer.runDir).runner.setupFailed, {
+      phase: 'lease',
+      role: 'phone'
+    })
+    // The settings' list counts too:
+    const second = bench()
+    second.deps.config.excludeDevices = [IOS]
+    assert.equal(
+      (await runTest(second.deps, options(second.testFile, { stack: 'p07' })))
+        .status,
+      'blocked'
+    )
+    assert.deepEqual(second.deps.events, [])
+  })
+
+  it('blocks at once when the target has no device of the class, before any build', async () => {
+    const { fake, deps, testFile } = bench()
+    fake.devices.phones.splice(0, 1)
+    const answer = await runTest(
+      deps,
+      options(testFile, { surface: 'ios-app' })
+    )
+    assert.equal(answer.status, 'blocked')
+    assert.equal(answer.reason, 'no ios-phone on mason.example.test')
+    assert.deepEqual(deps.events, [])
+    // A simulator or a cloud phone of the class is no match either:
+    fake.devices.addPhone({
+      id: 'sim-1@lab',
+      platform: 'ios',
+      kind: 'simulator'
+    })
+    const again = await runTest(deps, options(testFile, { surface: 'ios-app' }))
+    assert.equal(again.reason, 'no ios-phone on mason.example.test')
+  })
+
+  it('does not block on a phone that is only busy: it builds, then waits for it', async () => {
+    const { fake, deps, testFile } = bench()
+    fake.devices.leases.set('lease-9@lab', {
+      id: 'lease-9@lab',
+      device: IOS,
+      holder: 'key:other',
+      label: 'someone',
+      ttlSec: 60,
+      state: 'active'
+    })
+    fake.devices.phones[0].lease = 'lease-9@lab'
+    deps.config.deviceWaitMinutes = 1
+    const answer = await runTest(
+      deps,
+      options(testFile, { surface: 'ios-app' })
+    )
+    assert.deepEqual(deps.events.slice(0, 3), [
+      'build',
+      'stack up',
+      'restore hello'
+    ])
+    assert.equal(answer.status, 'blocked')
+    assert.equal(answer.reason, 'no free ios-phone on mason.example.test')
+    assert.ok(
+      deps.lines.includes(
+        'no free ios-phone on mason.example.test yet; waiting up to 1 min'
+      )
+    )
+  })
+
+  const PHASES: Array<[string, (b: ReturnType<typeof bench>) => void, object]> =
+    [
+      [
+        'build',
+        b => {
+          b.deps.build = async () => {
+            throw new Error('the build broke')
+          }
+        },
+        {}
+      ],
+      [
+        'stack',
+        b => {
+          b.deps.readStack = () => {
+            throw new Error('no ledger')
+          }
+        },
+        {}
+      ],
+      [
+        'restore',
+        b => {
+          b.deps.control = () => ({
+            health: async () => ({ active: true, units: {} }),
+            registerKey: async () => ({}),
+            restoreWorld: async () => {
+              throw new Error('restore failed')
+            }
+          })
+        },
+        {}
+      ],
+      [
+        'lease',
+        b => {
+          b.fake.devices.fail = ({ path }) =>
+            path === 'leases'
+              ? { status: 502, code: 'DEVICE_ERROR', message: 'x' }
+              : undefined
+        },
+        { role: 'phone' }
+      ],
+      [
+        'installApp',
+        b => {
+          b.fake.devices.fail = ({ path }) =>
+            path.endsWith('/apps')
+              ? { status: 502, code: 'DEVICE_ERROR', message: 'devicectl' }
+              : undefined
+        },
+        { role: 'phone', device: IOS }
+      ],
+      [
+        'clearState',
+        b => {
+          b.fake.devices.fail = ({ path }) =>
+            path.endsWith('/clearState')
+              ? { status: 422, code: 'COMMAND_FAILED', message: 'x' }
+              : undefined
+        },
+        { role: 'phone', device: IOS }
+      ],
+      [
+        'stackLink',
+        b => {
+          b.fake.devices.visible = () => false
+        },
+        { role: 'phone', device: IOS }
+      ],
+      [
+        'launch',
+        b => {
+          b.fake.devices.fail = ({ path }) =>
+            path.endsWith('/launchApp')
+              ? { status: 502, code: 'DEVICE_ERROR', message: 'x' }
+              : undefined
+        },
+        { role: 'phone', device: IOS }
+      ]
+    ]
+  for (const [phase, breakIt, where] of PHASES) {
+    it(`records setupFailed in the ${phase} phase`, async () => {
+      const b = bench()
+      breakIt(b)
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.equal(answer.status, 'harness-error', answer.reason)
+      const json = result(answer.runDir)
+      assert.deepEqual(json.runner.setupFailed, { phase, ...where })
+      assert.equal(json.spec, 'accounts/login/wallets')
+      assert.equal(b.fake.devices.leases.size, 0)
+    })
+  }
+
+  it('fetches a declared secret from Mason with the others, by name, and blocks one Mason lacks', async () => {
+    const b = bench(spec('async () => undefined', "secrets: ['ipApi'],"))
+    const withWiring = (): void => {
+      const env = {
+        MASON_URL: TEST_MASON_URL,
+        MASON_API_KEY: TEST_WORK_KEY,
+        MASON_SECRETS_KEY: TEST_TESTER_KEY
+      }
+      const cli = { masonTransport: b.fake.transport }
+      b.deps.checkKeys = runDepsOf(
+        b.deps.config,
+        wiringOf(env, cli),
+        cli,
+        () => undefined,
+        env
+      ).checkKeys
+    }
+    withWiring()
+    let answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'blocked')
+    assert.equal(
+      answer.reason,
+      "the spec declares the secret ipApi, which Mason's edge-tester project does not hold"
+    )
+    assert.deepEqual(b.deps.events, [])
+    b.fake.addSecret('ipApi', 'test-declared-0001')
+    withWiring()
+    b.fake.requests.length = 0
+    answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'passed', answer.reason)
+    // The list, then each needed default variant by id, all with the tester key:
+    const reads = b.fake.requests.filter(request =>
+      request.path.startsWith('/api/v2/projects/edge-tester/secrets')
+    )
+    assert.ok(
+      reads.every(
+        request => request.authorization === `Bearer ${TEST_TESTER_KEY}`
+      )
+    )
+    const byId = new Map(
+      b.fake.secrets['edge-tester'].map(variant => [
+        `/api/v2/projects/edge-tester/secrets/${variant.id}`,
+        variant.name
+      ])
+    )
+    assert.deepEqual(
+      reads.map(request => byId.get(request.path) ?? 'list'),
+      ['list', 'TESTING_SPACE', 'ipApi']
+    )
+  })
+
+  it('records setupFailed in the handoff phase, blocked', async () => {
+    const b = bench(spec('async () => undefined', "secrets: ['ipApi'],"))
+    b.deps.checkKeys = async () => ({ ipApi: 'test-ip-key-0001' })
+    const harness = loadCheckout(b.testFile)
+    b.deps.load = () => ({
+      ...harness,
+      harness: {
+        ...harness.harness,
+        handoffProblem: () => 'the handoff lacks something'
+      }
+    })
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'blocked')
+    assert.deepEqual(result(answer.runDir).runner.setupFailed, {
+      phase: 'handoff'
+    })
+    assert.equal(b.fake.devices.leases.size, 0)
+  })
+
+  it('blocks on a missing app id, secret or surface before anything is procured', async () => {
+    const b = bench(spec('async () => undefined', "secrets: ['ipApi'],"))
+    b.deps.config.apps = {}
+    let answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(
+      answer.reason,
+      'no app id for edge-ios: pass --app edge-ios=<id>, or set apps.edge-ios in the settings'
+    )
+    answer = await runTest(
+      b.deps,
+      options(b.testFile, {
+        stack: 'p07',
+        apps: { 'edge-ios': 'co.edgesecure.app' }
+      })
+    )
+    assert.equal(
+      answer.reason,
+      "the spec declares the secret ipApi, which Mason's edge-tester project does not hold"
+    )
+    answer = await runTest(
+      b.deps,
+      options(b.testFile, {
+        stack: 'p07',
+        surface: 'web',
+        apps: { 'edge-ios': 'x' }
+      })
+    )
+    assert.match(
+      answer.reason ?? '',
+      /the spec has no surface web; it has ios-app, android-app/
+    )
+    assert.equal(answer.exitCode, 2)
+    assert.deepEqual(b.deps.events, [])
+    // An android surface by name:
+    b.deps.config.apps = { 'edge-android': 'co.edgesecure.app' }
+    b.deps.checkKeys = async () => ({ ipApi: 'test-ip-key-0001' })
+    const android = await runTest(
+      b.deps,
+      options(b.testFile, { stack: 'p07', surface: 'android-app' })
+    )
+    assert.equal(android.status, 'passed', android.reason)
+    assert.equal(result(android.runDir).runner.devices.phone.id, ANDROID)
+  })
+
+  it('blocks a load that fails, writing no result outside a run directory', async () => {
+    const b = bench()
+    b.deps.load = () => {
+      throw Object.assign(new Error('harness is version 1'), {
+        name: 'HarnessFault'
+      })
+    }
+    const answer = await runTest(b.deps, options(b.testFile))
+    assert.equal(answer.status, 'harness-error')
+    assert.equal(answer.exitCode, 3)
+    assert.equal(answer.runDir, '')
+  })
+
+  it('fetches the pinned goldens and accepts candidates into the run stage', async () => {
+    const accepting = `async ctx => {
+      const { mkdirSync, writeFileSync } = require('node:fs')
+      const { dirname, join } = require('node:path')
+      const file = join(ctx.handoff.runDir, 'goldens', 'accounts/login/wallets#hello/wallets-listed-ios-phone-ios26.png')
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, 'a new capture')
+      return 'unbaselined'
+    }`
+    const b = bench(spec(accepting))
+    const pinned = 'accounts/login/wallets#hello/wallets-listed-ios-phone-ios26'
+    const pin = join(b.checkout, 'e2e', 'goldens', 'edge', `${pinned}.sha256`)
+    mkdirSync(dirname(pin), { recursive: true })
+    const old = Buffer.from('the old golden')
+    writeFileSync(pin, `${sha256Of(old)}\n`)
+    b.deps.store.objects.set(
+      objectKey('master', 'edge', pinned, sha256Of(old)),
+      old
+    )
+    const answer = await runTest(
+      b.deps,
+      options(b.testFile, { stack: 'p07', acceptGoldens: ['wallets-listed'] })
+    )
+    assert.equal(answer.status, 'unbaselined')
+    assert.equal(answer.exitCode, 4)
+    assert.ok(
+      readFileSync(join(answer.runDir, 'goldens-in', `${pinned}.png`)).equals(
+        old
+      )
+    )
+    const sha = sha256Of(Buffer.from('a new capture'))
+    assert.equal(readFileSync(pin, 'utf8'), `${sha}\n`)
+    assert.ok(
+      b.deps.store.objects.has(
+        objectKey('paul_e2eHarness', 'edge', pinned, sha)
+      )
+    )
+    assert.deepEqual(result(answer.runDir).runner.accepted, [pinned])
+    // Into develop: refused before anything is leased.
+    const d = bench(spec(accepting))
+    d.deps.build = async () => ({
+      ...BUILD,
+      composition: {
+        ...BUILD.composition,
+        gui: { ...BUILD.composition.gui, ref: 'develop' }
+      }
+    })
+    const refused = await runTest(
+      d.deps,
+      options(d.testFile, { stack: 'p07', acceptGoldens: ['wallets-listed'] })
+    )
+    assert.equal(refused.status, 'blocked')
+    assert.match(refused.reason ?? '', /never develop/)
+    assert.deepEqual(result(refused.runDir).runner.setupFailed, {
+      phase: 'build'
+    })
+  })
+
+  it('picks the first surface whose classes the target lists, and blocks when none is', () => {
+    const needs: any = {
+      surfaces: [
+        {
+          surface: 'ios-app',
+          roles: [{ role: 'phone', class: 'ios-phone' }],
+          apps: ['edge-ios']
+        },
+        {
+          surface: 'android-app',
+          roles: [{ role: 'phone', class: 'android-phone' }],
+          apps: ['edge-android']
+        }
+      ]
+    }
+    assert.equal(
+      pickSurface(needs, new Set(['android-phone'])).surface,
+      'android-app'
+    )
+    assert.throws(
+      () => pickSurface(needs, new Set()),
+      /lists no device for any surface \(ios-app: ios-phone; android-app: android-phone\)/
+    )
+    assert.deepEqual(
+      compositionOf({
+        ...BUILD,
+        composition: {
+          ...BUILD.composition,
+          modules: [
+            { module: 'edge-core-js', ref: 'x', commit: 'f'.repeat(40) } as any,
+            {
+              module: 'edge-sync-client',
+              ref: '1.2.3',
+              registry: { version: '1.2.3' }
+            } as any,
+            { module: 'zcash-native', ref: 'r' } as any
+          ]
+        }
+      }),
+      {
+        'edge-react-gui': 'c'.repeat(40),
+        'edge-core-js': 'f'.repeat(40),
+        'edge-sync-client': 'npm:1.2.3',
+        'zcash-native': 'npm:r'
+      }
+    )
+  })
+
+  it('blocks a role whose class does not run on its surface', async () => {
+    const odd = `
+export default {
+  id: 'x/y/z',
+  surfaces: { 'ios-app': { devices: [{ role: 'phone', needs: { class: 'android-phone' }, simulator: 'never' }] } },
+  scenarios: { z: async () => undefined }
+}
+`
+    const b = bench(odd)
+    const answer = await runTest(
+      b.deps,
+      options(b.testFile, { surface: 'ios-app', stack: 'p07' })
+    )
+    assert.equal(
+      answer.reason,
+      "role phone's class android-phone does not run on ios-app"
+    )
+  })
+
+  it('releases a lease granted under its label that it never got the answer for', async () => {
+    const { fake, deps, testFile } = bench()
+    const inner = fake.transport
+    fake.transport = async request => {
+      const answer = await inner(request)
+      if (
+        request.method === 'POST' &&
+        request.url.pathname.endsWith('/leases')
+      ) {
+        // A person's lease carrying this run's label, which is not the run's:
+        const label = JSON.parse(String(request.body)).holder
+        fake.devices.leases.set('lease-8@lab', {
+          id: 'lease-8@lab',
+          device: 'phone-2@lab',
+          holder: 'account:7',
+          label,
+          ttlSec: 60,
+          state: 'active'
+        })
+        // The grant is made, but its answer never reaches the run:
+        return {
+          status: 502,
+          headers: { 'x-maestro-error-code': 'DEVICE_ERROR' },
+          body: Buffer.from('{}')
+        }
+      }
+      return answer
+    }
+    const answer = await runTest(deps, options(testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'harness-error')
+    assert.ok(
+      deps.lines.includes(
+        'released phone-1@lab (lease lease-1@lab, granted to this run without its answer reaching it)'
+      ),
+      deps.lines.join('\n')
+    )
+    // Only the account's lease is left:
+    assert.deepEqual([...fake.devices.leases.keys()], ['lease-8@lab'])
+    // Another key's lease under another label is left alone too:
+    const second = bench()
+    second.fake.devices.leases.set('lease-9@lab', {
+      id: 'lease-9@lab',
+      device: 'phone-2@lab',
+      holder: 'key:other',
+      label: 'edge-e2e someone-else',
+      ttlSec: 60,
+      state: 'active'
+    })
+    await runTest(second.deps, options(second.testFile, { stack: 'p07' }))
+    assert.ok(second.fake.devices.leases.has('lease-9@lab'))
+  })
+
+  it('lists the leases once more when the first listing fails, and releases each on its own', async () => {
+    const once = bench()
+    let listings = 0
+    once.fake.devices.fail = ({ method, path }) =>
+      method === 'GET' && path === 'leases' && ++listings === 1
+        ? { status: 400, code: 'USAGE', message: 'no' }
+        : undefined
+    await runTest(once.deps, options(once.testFile, { stack: 'p07' }))
+    assert.equal(listings, 2)
+    assert.deepEqual(
+      once.deps.lines.filter(line => line.startsWith('could not list')),
+      [
+        "could not list this run's leases (trying once more): GET leases: USAGE: no"
+      ]
+    )
+    const twice = bench()
+    twice.fake.devices.fail = ({ method, path }) =>
+      method === 'GET' && path === 'leases'
+        ? { status: 400, code: 'USAGE', message: 'no' }
+        : undefined
+    await runTest(twice.deps, options(twice.testFile, { stack: 'p07' }))
+    assert.equal(
+      twice.deps.lines.filter(line => line.startsWith('could not list')).length,
+      2
+    )
+    // One release that fails does not stop the next:
+    const both = bench()
+    const inner = both.fake.transport
+    both.fake.transport = async request => {
+      const answer = await inner(request)
+      if (
+        request.method === 'POST' &&
+        request.url.pathname.endsWith('/leases')
+      ) {
+        // A second lease of this run's, as an earlier lost answer left it:
+        const label = JSON.parse(String(request.body)).holder
+        both.fake.devices.leases.set('lease-7@lab', {
+          id: 'lease-7@lab',
+          device: 'phone-2@lab',
+          holder: 'key:mine',
+          label,
+          ttlSec: 60,
+          state: 'active'
+        })
+        return {
+          status: 502,
+          headers: { 'x-maestro-error-code': 'DEVICE_ERROR' },
+          body: Buffer.from('{}')
+        }
+      }
+      return answer
+    }
+    both.fake.devices.fail = ({ method, path }) =>
+      method === 'DELETE' && path === 'leases/lease-1@lab'
+        ? { status: 400, code: 'USAGE', message: 'stuck' }
+        : undefined
+    await runTest(both.deps, options(both.testFile, { stack: 'p07' }))
+    assert.ok(
+      both.deps.lines.some(line =>
+        line.startsWith('could not release phone-1@lab (lease lease-1@lab): ')
+      )
+    )
+    assert.ok(
+      both.deps.lines.includes(
+        'released phone-2@lab (lease lease-7@lab, granted to this run without its answer reaching it)'
+      )
+    )
+  })
+
+  it('ends blocked (exit 2) when the devices target refuses the key mid-scenario', async () => {
+    const { fake, deps, testFile } = bench()
+    fake.devices.fail = ({ path }) => {
+      if (path.endsWith('/commands/tapOn'))
+        fake.devices.key = 'a-revoked-key-0001'
+      return undefined
+    }
+    const answer = await runTest(deps, options(testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'blocked')
+    assert.equal(answer.exitCode, 2)
+    assert.match(
+      answer.reason ?? '',
+      /answered 401 to POST devices\/phone-1@lab\/commands\/assertVisible: your work key \(MASON_API_KEY\) needs testDevices\.lease/
+    )
+  })
+
+  it('hides every remembered secret in result.json', async () => {
+    remember('test-secret-in-a-reason-0001')
+    try {
+      const { deps, testFile } = bench(
+        spec(
+          "async () => { throw new Error('saw test-secret-in-a-reason-0001') }"
+        )
+      )
+      const answer = await runTest(deps, options(testFile, { stack: 'p07' }))
+      assert.equal(answer.status, 'failed')
+      const text = readFileSync(join(answer.runDir, 'result.json'), 'utf8')
+      assert.equal(text.includes('test-secret-in-a-reason-0001'), false)
+      assert.match(text, /saw <hidden>/)
+      assert.equal(answer.reason, 'saw <hidden>')
+    } finally {
+      forgetAll()
+    }
+  })
+
+  it('checks the testing key up front only when the scenario has pins or accepts goldens', async () => {
+    const asked: boolean[] = []
+    const plain = bench()
+    plain.deps.checkKeys = async needs => {
+      asked.push(needs.goldens)
+      return {}
+    }
+    await runTest(plain.deps, options(plain.testFile, { stack: 'p07' }))
+    await runTest(
+      plain.deps,
+      options(plain.testFile, {
+        stack: 'p07',
+        acceptGoldens: ['wallets-listed']
+      })
+    )
+    const pinned = bench()
+    const pin = join(
+      pinned.checkout,
+      'e2e',
+      'goldens',
+      'edge',
+      'accounts/login/wallets#hello/wallets-listed-android-phone-android16.sha256'
+    )
+    mkdirSync(dirname(pin), { recursive: true })
+    writeFileSync(pin, `${'a'.repeat(64)}\n`)
+    pinned.deps.checkKeys = async needs => {
+      asked.push(needs.goldens)
+      throw Object.assign(
+        new Error(
+          "secret testingSpace is not among Mason's edge-tester secrets (TESTING_SPACE)"
+        ),
+        { name: 'Blocked' }
+      )
+    }
+    // An Android pin counts for the Android surface only:
+    pinned.deps.config.apps = { 'edge-android': 'co.edgesecure.app' }
+    const blocked = await runTest(
+      pinned.deps,
+      options(pinned.testFile, { stack: 'p07', surface: 'android-app' })
+    )
+    assert.deepEqual(asked, [false, true, true])
+    assert.equal(blocked.status, 'blocked')
+    assert.equal(pinned.deps.events.length, 0)
+    pinned.deps.config.apps = { 'edge-ios': 'co.edgesecure.app' }
+    await runTest(
+      pinned.deps,
+      options(pinned.testFile, { stack: 'p07', surface: 'ios-app' })
+    )
+    assert.deepEqual(asked, [false, true, true, false])
+  })
+
+  it('accepts no goldens after a Mason outage or a refused key', async () => {
+    const writing = `async ctx => {
+      const { mkdirSync, writeFileSync } = require('node:fs')
+      const { dirname, join } = require('node:path')
+      const file = join(ctx.handoff.runDir, 'goldens', 'accounts/login/wallets#hello/wallets-listed-ios-phone-ios26.png')
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, 'a capture')
+      for (const text of ['x', 'y'])
+        try { await ctx.device('phone').tapOn({ text }) } catch (error) {}
+      return 'unbaselined'
+    }`
+    const outage = bench(spec(writing))
+    outage.fake.devices.fail = ({ path }) =>
+      path.endsWith('/tapOn')
+        ? { status: 503, code: 'PEER_UNAVAILABLE', message: 'relinking' }
+        : undefined
+    const one = await runTest(
+      outage.deps,
+      options(outage.testFile, {
+        stack: 'p07',
+        acceptGoldens: ['wallets-listed']
+      })
+    )
+    assert.equal(one.status, 'harness-error')
+    assert.equal(outage.deps.store.objects.size, 0)
+    assert.ok(
+      outage.deps.lines.some(line => line.startsWith('not accepting goldens'))
+    )
+    const refused = bench(spec(writing))
+    refused.fake.devices.fail = ({ path }) => {
+      if (path.endsWith('/tapOn'))
+        refused.fake.devices.key = 'a-revoked-key-0001'
+      return undefined
+    }
+    const two = await runTest(
+      refused.deps,
+      options(refused.testFile, {
+        stack: 'p07',
+        acceptGoldens: ['wallets-listed']
+      })
+    )
+    assert.equal(two.status, 'blocked')
+    assert.equal(refused.deps.store.objects.size, 0, two.reason)
+  })
+
+  it('redacts each string of result.json before it is written as JSON', () => {
+    remember('test-secret-with-"quote"-0001')
+    try {
+      assert.deepEqual(
+        hideValues({
+          a: ['x test-secret-with-"quote"-0001'],
+          b: 1,
+          c: null,
+          d: { e: 'test-secret-with-"quote"-0001' }
+        }),
+        {
+          a: ['x <hidden>'],
+          b: 1,
+          c: null,
+          d: { e: '<hidden>' }
+        }
+      )
+      // The JSON text holds it escaped, which hide() on the text alone misses:
+      assert.equal(
+        hide(JSON.stringify({ e: 'test-secret-with-"quote"-0001' })).includes(
+          '<hidden>'
+        ),
+        false
+      )
+    } finally {
+      forgetAll()
+    }
+  })
+
+  it('accepts goldens only from a run that passed, waits for review, or failed only on goldens', async () => {
+    const writing = (outcome: string): string => `async ctx => {
+      const { mkdirSync, writeFileSync } = require('node:fs')
+      const { dirname, join } = require('node:path')
+      const file = join(ctx.handoff.runDir, 'goldens', 'accounts/login/wallets#hello/wallets-listed-ios-phone-ios26.png')
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, 'a capture')
+      ${outcome}
+    }`
+    const failed = bench(spec(writing("throw new Error('the app crashed')")))
+    const answer = await runTest(
+      failed.deps,
+      options(failed.testFile, {
+        stack: 'p07',
+        acceptGoldens: ['wallets-listed']
+      })
+    )
+    assert.equal(answer.status, 'failed')
+    assert.equal(failed.deps.store.objects.size, 0)
+    assert.ok(
+      failed.deps.lines.includes(
+        'not accepting goldens: the run is failed, not only on golden layers'
+      )
+    )
+    assert.equal(
+      JSON.parse(readFileSync(join(answer.runDir, 'result.json'), 'utf8'))
+        .runner.accepted,
+      undefined
+    )
+    const passed = bench(spec(writing('')))
+    await runTest(
+      passed.deps,
+      options(passed.testFile, {
+        stack: 'p07',
+        acceptGoldens: ['wallets-listed']
+      })
+    )
+    assert.equal(passed.deps.store.objects.size, 1)
+  })
+
+  it("fetches only the pins for the leased device's class and OS major", async () => {
+    const b = bench()
+    const write = (key: string, bytes: Buffer): void => {
+      const pin = join(b.checkout, 'e2e', 'goldens', 'edge', `${key}.sha256`)
+      mkdirSync(dirname(pin), { recursive: true })
+      writeFileSync(pin, `${sha256Of(bytes)}\n`)
+      b.deps.store.objects.set(
+        objectKey('develop', 'edge', key, sha256Of(bytes)),
+        bytes
+      )
+    }
+    write(
+      'accounts/login/wallets#hello/wallets-listed-ios-phone-ios26',
+      Buffer.from('on 26')
+    )
+    write(
+      'accounts/login/wallets#hello/wallets-listed-ios-phone-ios27',
+      Buffer.from('on 27')
+    )
+    write(
+      'accounts/login/wallets#hello/wallets-listed-android-phone-android16',
+      Buffer.from('android')
+    )
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'passed', answer.reason)
+    const dir = join(
+      answer.runDir,
+      'goldens-in',
+      'accounts',
+      'login',
+      'wallets#hello'
+    )
+    assert.deepEqual(readdirSync(dir), ['wallets-listed-ios-phone-ios26.png'])
+    assert.ok(
+      readFileSync(join(dir, 'wallets-listed-ios-phone-ios26.png')).equals(
+        Buffer.from('on 26')
+      )
+    )
+    // On iOS 27 the other pin is the one:
+    const c = bench()
+    c.fake.devices.phones[0].osVersion = '27.0.1'
+    const pin = join(
+      c.checkout,
+      'e2e',
+      'goldens',
+      'edge',
+      'accounts/login/wallets#hello/wallets-listed-ios-phone-ios27.sha256'
+    )
+    mkdirSync(dirname(pin), { recursive: true })
+    writeFileSync(pin, `${sha256Of(Buffer.from('on 27'))}\n`)
+    c.deps.store.objects.set(
+      objectKey(
+        'master',
+        'edge',
+        'accounts/login/wallets#hello/wallets-listed-ios-phone-ios27',
+        sha256Of(Buffer.from('on 27'))
+      ),
+      Buffer.from('on 27')
+    )
+    const on27 = await runTest(c.deps, options(c.testFile, { stack: 'p07' }))
+    assert.equal(on27.status, 'passed', on27.reason)
+    assert.ok(
+      existsSync(
+        join(
+          on27.runDir,
+          'goldens-in',
+          'accounts',
+          'login',
+          'wallets#hello',
+          'wallets-listed-ios-phone-ios27.png'
+        )
+      )
+    )
+    // A pin for the device's OS that no stage holds blocks after the lease, naming it, and the lease is released:
+    const d = bench()
+    const missing = join(
+      d.checkout,
+      'e2e',
+      'goldens',
+      'edge',
+      'accounts/login/wallets#hello/wallets-listed-ios-phone-ios26.sha256'
+    )
+    mkdirSync(dirname(missing), { recursive: true })
+    writeFileSync(missing, `${'b'.repeat(64)}\n`)
+    const blocked = await runTest(d.deps, options(d.testFile, { stack: 'p07' }))
+    assert.equal(blocked.status, 'blocked')
+    assert.match(
+      blocked.reason ?? '',
+      /golden accounts\/login\/wallets#hello\/wallets-listed-ios-phone-ios26 is pinned at b{64}/
+    )
+    assert.equal(d.fake.devices.leases.size, 0)
+  })
+
+  it("blocks a device with no OS version: the harness needs each role's OS", async () => {
+    const plain = bench()
+    plain.fake.devices.phones[0].osVersion = undefined
+    const blocked = await runTest(
+      plain.deps,
+      options(plain.testFile, { stack: 'p07' })
+    )
+    assert.equal(blocked.status, 'blocked')
+    assert.equal(
+      blocked.reason,
+      `${IOS} reports no OS version; the harness needs each role's OS (and its goldens' keys, <class>-<os><major>, need it too)`
+    )
+    assert.deepEqual(result(blocked.runDir).runner.setupFailed, {
+      phase: 'lease',
+      role: 'phone'
+    })
+    assert.equal(plain.fake.devices.leases.size, 0)
+  })
+
+  it('tells a failure from golden layers alone', () => {
+    const golden = { status: 'failed', problems: ['golden k: SIZE_MISMATCH'] }
+    assert.equal(
+      failedOnlyOnGoldens({
+        status: 'failed',
+        reason: 'failed: a',
+        checkpoints: [golden, { status: 'passed', problems: [] }]
+      }),
+      true
+    )
+    assert.equal(
+      failedOnlyOnGoldens({
+        status: 'failed',
+        reason: 'failed: a',
+        checkpoints: [
+          { status: 'failed', problems: ['golden k', 'AI check failed: x'] }
+        ]
+      }),
+      false
+    )
+    assert.equal(
+      failedOnlyOnGoldens({
+        status: 'failed',
+        reason: 'the app crashed',
+        checkpoints: [golden]
+      }),
+      false
+    )
+    assert.equal(
+      failedOnlyOnGoldens({
+        status: 'failed',
+        reason: 'failed: a',
+        checkpoints: []
+      }),
+      false
+    )
+    assert.equal(
+      failedOnlyOnGoldens({
+        status: 'failed',
+        reason: 'failed: a',
+        checkpoints: [{ status: 'failed' }]
+      }),
+      false
+    )
+    assert.equal(failedOnlyOnGoldens({ status: 'passed' }), false)
+    assert.equal(failedOnlyOnGoldens(undefined), false)
+  })
+
+  it('says a release or a stack down that fails, and keeps its answer', async () => {
+    const b = bench()
+    b.deps.stackDown = async () => {
+      throw new Error('machine stuck')
+    }
+    b.fake.devices.fail = ({ method }) =>
+      method === 'DELETE'
+        ? { status: 409, code: 'LEASE_EXPIRED', message: 'gone' }
+        : undefined
+    const answer = await runTest(b.deps, options(b.testFile))
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.ok(
+      b.deps.lines.some(line =>
+        /^could not release phone-1@lab: .*LEASE_EXPIRED/.test(line)
+      )
+    )
+    assert.ok(
+      b.deps.lines.some(
+        line =>
+          line ===
+          'could not take down e2e-paul_e2eHarness-20261204-120000: machine stuck'
+      )
+    )
+  })
+
+  it('writes result.json itself when the harness wrote none', async () => {
+    const b = bench()
+    const loaded = loadCheckout(b.testFile)
+    b.deps.load = () => ({
+      ...loaded,
+      harness: { ...loaded.harness, runScenario: async () => ({}) }
+    })
+    const answer = await runTest(
+      b.deps,
+      options(b.testFile, { stack: 'p07', runDir: join(b.checkout, 'my-run') })
+    )
+    assert.equal(answer.runDir, join(b.checkout, 'my-run'))
+    assert.equal(answer.status, 'harness-error')
+    const json = result(answer.runDir)
+    assert.equal(json.status, 'harness-error')
+    assert.equal(json.spec, 'accounts/login/wallets')
+    assert.equal(json.runner.devices.phone.id, IOS)
+  })
+})

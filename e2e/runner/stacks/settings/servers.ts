@@ -1,0 +1,244 @@
+// The seven servers' config files and the CouchDB documents a stack writes
+// before they start. Each is a pure builder; the deploy script delivers the
+// results on SSH stdin.
+
+import { FixedRates } from '../fixedRates'
+import { hostOf, Service } from '../names'
+import { Servers } from '../stackServers'
+import { COUCH_PORT, RABBIT_PORT } from './layout'
+
+export interface StackSecrets {
+  couchPassword: string
+  controlToken: string
+  syncApiKey: string
+  /**
+   * The control server's admin key on the push server (`db_api_keys`). Held
+   * only in the control server's config, never in a handle or a log.
+   */
+  pushAdminKey: string
+}
+
+export const COUCH_ADMIN = 'admin'
+
+export const couchUrl = (secrets: StackSecrets): string =>
+  `http://${COUCH_ADMIN}:${encodeURIComponent(
+    secrets.couchPassword
+  )}@127.0.0.1:${COUCH_PORT}`
+
+export const urlOf = (
+  service: Exclude<Service, 'control'>,
+  name: string
+): string => `https://${hostOf(service, name)}`
+
+/** A server's loopback URL on the stack machine. */
+export const loopbackOf = (port: number): string => `http://127.0.0.1:${port}`
+
+/** edge-login-server's loginServerConfig.json (read from its working directory). */
+export function loginConfigOf(
+  name: string,
+  servers: Servers,
+  secrets: StackSecrets
+): object {
+  return {
+    instanceCount: 2,
+    listenHost: '127.0.0.1',
+    listenPort: servers.login.port,
+    metricsHost: '127.0.0.1',
+    metricsPort: servers.login.port + 1,
+    publicUri: urlOf('login', name),
+    couchUris: {
+      local: {
+        url: `http://127.0.0.1:${COUCH_PORT}`,
+        username: COUCH_ADMIN,
+        password: secrets.couchPassword
+      }
+    },
+    dataCluster: 'local',
+    logClusters: ['local'],
+    redisUri: 'redis://127.0.0.1:6379/0',
+    hasSecrets: true,
+    hasArchives: true
+  }
+}
+
+/** The raised per-IP limits: every run reaches a stack from the bench's few IPs. */
+export const STACK_IP_PER_MINUTE = 600
+export const STACK_IP_PER_DAY = 20000
+
+/** login-settings/settings, written before the login server first starts. */
+export function loginSettingsOf(
+  name: string,
+  secrets: StackSecrets,
+  ipApiKey: string
+): object {
+  return {
+    _id: 'settings',
+    infoServers: [urlOf('info', name)],
+    syncServers: [urlOf('sync', name)],
+    syncApiKey: secrets.syncApiKey,
+    slackUri: '',
+    ipApiKey,
+    ipPerMinute: STACK_IP_PER_MINUTE,
+    ipPerDay: STACK_IP_PER_DAY,
+    ipValidationBypass: []
+  }
+}
+
+/** edge-sync-server's config file (named by CONFIG). */
+export function syncConfigOf(servers: Servers, secrets: StackSecrets): object {
+  return {
+    couchUri: couchUrl(secrets),
+    couchSharding: { q: 1, n: 1 },
+    httpPort: servers.sync.port,
+    instanceCount: 2,
+    maxTimestampHistoryAge: 2592000000,
+    maxPageSize: 100
+  }
+}
+
+/** sync_settings/access_settings: no whitelist, so the login server's key is accepted. */
+export function syncAccessSettingsOf(): object {
+  return { _id: 'access_settings', ipWhitelist: {}, apiKeyWhitelist: {} }
+}
+
+/** edge-info-server's serverConfig.json (read from its working directory). */
+export function infoConfigOf(servers: Servers, secrets: StackSecrets): object {
+  return {
+    dbFullpath: couchUrl(secrets),
+    httpPort: servers.info.port,
+    httpHost: '127.0.0.1',
+    infoServerAddress: '',
+    infoServerApiKey: ''
+  }
+}
+
+/**
+ * edge-change-server's changeServerConfig.json (read from its working
+ * directory). It runs with no Alchemy token and no service keys, so only the
+ * chains it polls on public RPC nodes report changes.
+ */
+export function changeConfigOf(name: string, servers: Servers): object {
+  return {
+    instanceCount: 2,
+    listenHost: '127.0.0.1',
+    listenPort: servers.change.port,
+    metricsHost: '127.0.0.1',
+    metricsPort: servers.change.port + 1,
+    publicUri: urlOf('change', name),
+    alchemyAuthToken: '',
+    serviceKeys: {}
+  }
+}
+
+/**
+ * edge-rates-server's serverConfig.json (read from its working directory).
+ * `fixedRates` answers every rate from the config and the stack's
+ * `rates_data` history, so no provider engine runs and no provider key
+ * exists on the stack.
+ */
+export function ratesConfigOf(
+  name: string,
+  servers: Servers,
+  secrets: StackSecrets,
+  fixedRates: FixedRates
+): object {
+  return {
+    couchUri: couchUrl(secrets),
+    httpPort: servers.rates.port,
+    httpHost: '127.0.0.1',
+    infoServerAddress: urlOf('info', name),
+    ratesServerAddress: loopbackOf(servers.rates.port),
+    slackWebhookUrl: '',
+    fixedRates
+  }
+}
+
+/**
+ * edge-push-server's pushServerConfig.json (read from its working
+ * directory). `captureOnly` records each would-be push in `push-captures`
+ * instead of sending it, so the stack has no Firebase credential.
+ * RabbitMQ's guest user works on loopback only, and the broker listens on
+ * loopback alone. `frameMax=8192`: RabbitMQ 4 refuses the client's default
+ * 4096-byte frame, and 3.x (Ubuntu's archive) takes 8192 as well.
+ */
+export function pushConfigOf(servers: Servers, secrets: StackSecrets): object {
+  return {
+    listenHost: '127.0.0.1',
+    listenPort: servers.push.port,
+    amqpUri: `amqp://guest:guest@127.0.0.1:${RABBIT_PORT}?frameMax=8192`,
+    couchUri: couchUrl(secrets),
+    captureOnly: true
+  }
+}
+
+/** push-settings/services: the price daemons read the stack's own rates server. */
+export function pushServicesOf(servers: Servers): object {
+  return {
+    _id: 'services',
+    ratesServer: loopbackOf(servers.rates.port),
+    infuraProjectId: '',
+    ipApiKey: '',
+    slackUri: null
+  }
+}
+
+/** db_api_keys/<pushAdminKey>: the control server's admin key on the push server. */
+export function pushControlKeyOf(secrets: StackSecrets): object {
+  return { _id: secrets.pushAdminKey, appId: 'edge-e2e-control', admin: true }
+}
+
+/**
+ * edge-referral-server's serverConfig.json (read from its working
+ * directory). Its optional services stay unset, so its routes answer with no
+ * seed.
+ */
+export function referralConfigOf(
+  servers: Servers,
+  secrets: StackSecrets
+): object {
+  return {
+    listenHost: '127.0.0.1',
+    listenPort: servers.referral.port,
+    couchUri: couchUrl(secrets),
+    assetsHostname: '',
+    edgeReportsServer: '',
+    edgeReportsApiKey: '',
+    googleAnalyticsId: '',
+    ipApiKey: '',
+    posthogProjectApiKey: ''
+  }
+}
+
+/** The clusters edgeServersInternal lists for one service on a stack. */
+const clusterOf = (url: string, value: unknown = true): object => ({
+  clusters: [{ location: 'e2e', servers: { [url]: value } }]
+})
+
+/**
+ * Rewrites the info server's default edgeServersInternal document so its
+ * login, info, sync, rates and referral lists name only the stack's hosts.
+ * `logsServers` keeps its default. A rates entry keeps the defaults' shape
+ * (an empty username and password).
+ */
+export function edgeServersInternalOf(defaults: any, name: string): object {
+  const data = defaults?.data ?? {}
+  const servers = data.servers ?? {}
+  return {
+    ...defaults,
+    _id: 'edgeServersInternal',
+    data: {
+      ...data,
+      servers: {
+        ...servers,
+        loginServers: clusterOf(urlOf('login', name)),
+        infoServers: clusterOf(urlOf('info', name)),
+        syncServers: clusterOf(urlOf('sync', name)),
+        ratesServers: clusterOf(urlOf('rates', name), {
+          username: '',
+          password: ''
+        }),
+        referralServers: clusterOf(urlOf('referral', name))
+      }
+    }
+  }
+}
