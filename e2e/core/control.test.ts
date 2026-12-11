@@ -93,6 +93,8 @@ describe('makeControlClient', () => {
       { fixedRates: {}, restarted: ['rates'] },
       { markets: 1, cleared: 0 },
       { markets: 0, cleared: 1 },
+      { written: 1 },
+      { removed: 1 },
       { status: 200, reply: {} }
     ]
     const fakeFetch = (async (url: any, init: any) => {
@@ -128,6 +130,10 @@ describe('makeControlClient', () => {
       ]
     })
     await control.setCoinrank(null)
+    await control.putDocs('rates_data', [
+      { _id: '2026-12-10T10:00:00.000Z', crypto: {}, fiat: {} }
+    ])
+    await control.removeDocs('rates_data', ['2026-12-10T10:00:00.000Z'])
     expect(
       await control.notifyPush({ loginId: 'AAAB', title: 't', body: 'b' })
     ).toMatchObject({ status: 200 })
@@ -143,6 +149,8 @@ describe('makeControlClient', () => {
       'POST https://control.p01.example.com/rates/fixed',
       'POST https://control.p01.example.com/rates/coinrank',
       'POST https://control.p01.example.com/rates/coinrank',
+      'POST https://control.p01.example.com/couch/docs',
+      'POST https://control.p01.example.com/couch/remove',
       'POST https://control.p01.example.com/push/notify'
     ])
     expect(calls[6].body).toBe('{"fixedRates":{"default":5,"overrides":[]}}')
@@ -161,7 +169,15 @@ describe('makeControlClient', () => {
       }
     })
     expect(calls[9].body).toBe('{"coinrank":null}')
-    expect(calls[10].body).toBe('{"loginId":"AAAB","title":"t","body":"b"}')
+    expect(JSON.parse(calls[10].body ?? '')).toEqual({
+      db: 'rates_data',
+      docs: [{ _id: '2026-12-10T10:00:00.000Z', crypto: {}, fiat: {} }]
+    })
+    expect(JSON.parse(calls[11].body ?? '')).toEqual({
+      db: 'rates_data',
+      ids: ['2026-12-10T10:00:00.000Z']
+    })
+    expect(calls[12].body).toBe('{"loginId":"AAAB","title":"t","body":"b"}')
     expect(calls.every(call => call.auth === 'Bearer tok')).toBe(true)
     expect(calls[1].body).toBe('{"world":"hello"}')
   })
