@@ -275,6 +275,7 @@ exports[`Request should render a blank scene with loaded props 1`] = `
               "includeFontPadding": false,
             },
             {
+              "flexShrink": 1,
               "fontFamily": "Quicksand-Medium",
               "fontSize": 27,
             },

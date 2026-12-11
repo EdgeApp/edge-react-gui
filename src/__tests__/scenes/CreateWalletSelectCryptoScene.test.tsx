@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals'
-import { render } from '@testing-library/react-native'
+import { fireEvent, render } from '@testing-library/react-native'
 import * as React from 'react'
 
 import { CreateWalletSelectCryptoScene } from '../../components/scenes/CreateWalletSelectCryptoScene'
@@ -124,6 +124,76 @@ describe('CreateWalletSelectCrypto', () => {
       .getAllByRole('switch')
       .map(toggle => toggle.props.value)
     expect(switchValues).toEqual([true, false, false])
+    rendered.unmount()
+  })
+
+  it('clears every selection with Deselect All in the new-account flow', () => {
+    const state: FakeState = {
+      core: {
+        account: {
+          currencyConfig: {
+            bitcoin: makeFakeCurrencyConfig(btcCurrencyInfo),
+            ethereum: makeFakeCurrencyConfig(ethCurrencyInfo),
+            avalanche: makeFakeCurrencyConfig(avaxCurrencyInfo)
+          },
+          currencyWallets: {},
+          watch: () => () => {}
+        }
+      }
+    }
+
+    const rendered = render(
+      <FakeProviders initialState={state}>
+        <CreateWalletSelectCryptoScene
+          {...fakeEdgeAppSceneProps('createWalletSelectCrypto', {
+            newAccountFlow: async () => {},
+            defaultSelection: [
+              { pluginId: 'bitcoin', tokenId: null },
+              { pluginId: 'ethereum', tokenId: null }
+            ],
+            disableLegacy: true
+          })}
+        />
+      </FakeProviders>
+    )
+
+    const switchValues = (): boolean[] =>
+      rendered.getAllByRole('switch').map(toggle => toggle.props.value)
+    expect(switchValues()).toEqual([true, true, false])
+
+    fireEvent.press(rendered.getByTestId('deselectAllButton'))
+
+    expect(switchValues()).toEqual([false, false, false])
+    expect(rendered.queryByTestId('deselectAllButton')).toBeNull()
+    expect(rendered.queryByTestId('nextButton')).toBeNull()
+    rendered.unmount()
+  })
+
+  it('has no Deselect All outside the new-account flow', () => {
+    const state: FakeState = {
+      core: {
+        account: {
+          currencyConfig: {
+            bitcoin: makeFakeCurrencyConfig(btcCurrencyInfo)
+          },
+          currencyWallets: {},
+          watch: () => () => {}
+        }
+      }
+    }
+
+    const rendered = render(
+      <FakeProviders initialState={state}>
+        <CreateWalletSelectCryptoScene
+          {...fakeEdgeAppSceneProps('createWalletSelectCrypto', {
+            defaultSelection: [{ pluginId: 'bitcoin', tokenId: null }],
+            disableLegacy: true
+          })}
+        />
+      </FakeProviders>
+    )
+
+    expect(rendered.queryByTestId('deselectAllButton')).toBeNull()
     rendered.unmount()
   })
 })

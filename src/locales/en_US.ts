@@ -921,6 +921,7 @@ const strings = {
   string_raw_keys: 'Raw Keys',
   string_verify: 'Verify',
   title_create_wallet_select_crypto: 'Choose Wallets to Add',
+  create_wallet_deselect_all: 'Deselect All',
   title_create_wallet_select_fiat: 'Select Fiat',
   title_change_mining_fee: 'Change Mining Fee',
   title_change_password: 'Change Password',

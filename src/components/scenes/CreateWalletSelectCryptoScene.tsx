@@ -136,6 +136,10 @@ const CreateWalletSelectCryptoComponent: React.FC<Props> = (props: Props) => {
     return newItem as MainWalletCreateItem
   }
 
+  const handleDeselectAllPress = useHandler(() => {
+    setSelectedItems(new Set<string>())
+  })
+
   const handleCreateWalletToggle = useHandler(async (key: string) => {
     setSelectedItems(state => {
       const copy = new Set(state)
@@ -434,6 +438,18 @@ const CreateWalletSelectCryptoComponent: React.FC<Props> = (props: Props) => {
               splitSourceWalletId == null
                 ? lstrings.title_create_wallet_select_crypto
                 : lstrings.fragment_wallets_split_wallet
+            }
+            tertiary={
+              newAccountFlow == null || selectedItems.size === 0 ? null : (
+                <EdgeButton
+                  type="tertiary"
+                  mini
+                  layout="column"
+                  label={lstrings.create_wallet_deselect_all}
+                  onPress={handleDeselectAllPress}
+                  testID="deselectAllButton"
+                />
+              )
             }
             withTopMargin
           />
