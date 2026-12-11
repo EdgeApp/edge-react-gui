@@ -52,6 +52,7 @@ import type { Dispatch, RootState, ThunkAction } from '../types/reduxTypes'
 import type { NavigationBase } from '../types/routerTypes'
 import type { EdgeAsset, LinkPromoTab } from '../types/types'
 import { CryptoAmount } from '../util/CryptoAmount'
+import { saveE2eStackFromLink } from '../util/e2eStack'
 import { logEvent } from '../util/tracking'
 import { base58ToUuid, isEmail } from '../util/utils'
 import { activatePromotion } from './AccountReferralActions'
@@ -102,9 +103,13 @@ export const deepLinkReadinessRank: Record<DeepLinkReadiness, number> = {
 export function getDeepLinkReadiness(link: DeepLink): DeepLinkReadiness {
   switch (link.type) {
     // We can always handle recovery links, and there is nothing to wait for
-    // when there is nothing to do:
+    // when there is nothing to do. A test stack needs nothing loaded either,
+    // so its link is followed in any state, signed in or not. The runner
+    // sends it on the welcome screen of a cleared app, but whatever the app
+    // caches from a stack service must carry its stack (`cacheStackTag`):
     case 'passwordRecovery':
     case 'noop':
+    case 'e2eStack':
       return 'loggedOut'
 
     // These write the account referral state, which would clobber the real
@@ -353,6 +358,19 @@ async function handleLink(
         })
       )
       break
+
+    case 'e2eStack': {
+      const { title, message } = await saveE2eStackFromLink(link.name, disklet)
+      await Airship.show<'ok' | undefined>(bridge => (
+        <ButtonsModal
+          bridge={bridge}
+          title={title}
+          message={message}
+          buttons={{ ok: { label: lstrings.string_ok } }}
+        />
+      ))
+      break
+    }
 
     case 'plugin': {
       const { pluginId, path, query } = link

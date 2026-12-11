@@ -11,24 +11,32 @@ import { getVersion } from 'react-native-device-info'
 import { CONFIG } from '../config'
 import { config } from '../theme/appConfig'
 import { initAttestation } from './attestation'
+import { stackOr } from './e2eStack'
 import { willSignInfoRollup } from './edgeApiSigner'
 import { INFO_TEST_SERVER, shouldUseTestServers } from './maestro'
 import { runOnce } from './runOnce'
 import { asyncWaterfall, getOsVersion, shuffleArray } from './utils'
 import { checkAppVersion } from './versionCheck'
-// `CONFIG.INFO_SERVER` (from config.json) overrides the production info servers,
-// e.g. to point a debug build at a local info server. Absent in production
-// builds.
-const INFO_SERVERS =
-  CONFIG.INFO_SERVER != null && CONFIG.INFO_SERVER.length > 0
-    ? CONFIG.INFO_SERVER
-    : shouldUseTestServers()
-    ? [INFO_TEST_SERVER]
-    : ['https://info1.edge.app', 'https://info2.edge.app']
+
+const INFO_SERVERS = ['https://info1.edge.app', 'https://info2.edge.app']
 const RATES_SERVERS = ['https://rates3.edge.app', 'https://rates4.edge.app']
 const RATES_SERVER_V2 = ['https://rates1.edge.app', 'https://rates2.edge.app']
 
 const INFO_FETCH_INTERVAL = 5 * 60 * 1000 // 5 minutes
+
+/**
+ * The info servers off a test stack, read on each call. `CONFIG.INFO_SERVER`
+ * (from config.json) overrides the production info servers, e.g. to point a
+ * debug build at a local info server; otherwise a build that uses test
+ * servers asks the tester host. The lists are never joined, since a request
+ * picks any server from its list.
+ */
+function infoServers(): string[] {
+  if (CONFIG.INFO_SERVER != null && CONFIG.INFO_SERVER.length > 0) {
+    return CONFIG.INFO_SERVER
+  }
+  return shouldUseTestServers() ? [INFO_TEST_SERVER] : INFO_SERVERS
+}
 
 export async function fetchWaterfall(
   servers: string[],
@@ -96,7 +104,14 @@ export const fetchInfo = async (
   timeout?: number,
   doFetch?: EdgeFetchFunction
 ): Promise<EdgeFetchResponse> => {
-  return await multiFetch(INFO_SERVERS, path, options, timeout, doFetch)
+  // Resolved per call, once the saved test stack (if any) is known:
+  return await multiFetch(
+    await stackOr('info', infoServers()),
+    path,
+    options,
+    timeout,
+    doFetch
+  )
 }
 export const fetchRates = async (
   path: string,
@@ -104,7 +119,11 @@ export const fetchRates = async (
   timeout?: number,
   doFetch?: EdgeFetchFunction
 ): Promise<EdgeFetchResponse> => {
-  const servers = path.startsWith('v2') ? RATES_SERVER_V2 : RATES_SERVERS
+  // A stack's one rates server answers both the v2 and the v3 routes:
+  const servers = await stackOr(
+    'rates',
+    path.startsWith('v2') ? RATES_SERVER_V2 : RATES_SERVERS
+  )
   return await multiFetch(servers, path, options, timeout, doFetch)
 }
 export const fetchReferral = async (
@@ -114,7 +133,7 @@ export const fetchReferral = async (
   doFetch?: EdgeFetchFunction
 ): Promise<EdgeFetchResponse> => {
   return await multiFetch(
-    config.referralServers ?? [],
+    await stackOr('referral', config.referralServers ?? []),
     path,
     options,
     timeout,
@@ -128,7 +147,7 @@ export const fetchPush = async (
   doFetch?: EdgeFetchFunction
 ): Promise<EdgeFetchResponse> => {
   return await multiFetch(
-    config.notificationServers,
+    await stackOr('push', config.notificationServers),
     path,
     options,
     timeout,

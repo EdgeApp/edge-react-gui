@@ -5,12 +5,16 @@ export interface FakeFetchCall {
   body?: unknown
 }
 
-/** A fetch Response with the parts API helpers read: ok, status and text. */
+/**
+ * A fetch Response with the parts API helpers read: ok, status, and the body
+ * as text or as JSON.
+ */
 export const makeTextResponse = (status: number, body: unknown): Response =>
   ({
     ok: status >= 200 && status < 300,
     status,
-    text: async () => JSON.stringify(body)
+    text: async () => JSON.stringify(body),
+    json: async () => body
   } as unknown as Response)
 
 /**
