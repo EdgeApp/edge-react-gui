@@ -1,0 +1,35 @@
+{
+  "world": "hello",
+  "accounts": [
+    {
+      "role": "user",
+      "username": "e2e-hello-user",
+      "password": "Hello-Fixture-Pass-2026",
+      "pin": "2580",
+      "ipValidation": "bypass",
+      "loginId": "0k6B5Nk3LhhzEnhCJ98kkvAGlG4d+QxgMNuT7AbV8YY=",
+      "loginIds": [
+        "0k6B5Nk3LhhzEnhCJ98kkvAGlG4d+QxgMNuT7AbV8YY="
+      ],
+      "repos": [
+        "Ae9xcy9k7z5YjMGeQnz8qwwcLeAnQneLx4N31tJbb4K8",
+        "D1BhKQpkaZUCLX7VLyYwCYe6nZ59Ao8GZVF3cRzBZ9pH",
+        "FzEyAbteqbtEuDba3QP6MXDkZxm5qhKJbwVLUMZ7oDLZ"
+      ],
+      "wallets": [
+        {
+          "name": "My Bitcoin",
+          "type": "wallet:bitcoin",
+          "id": "8DqTnYbd5GeMqg8zHLCVYkxUFfUgv0efcBf0hLGHPEM=",
+          "receiveAddress": "bc1qfkd3l3qn6u7jztph4jf2333xt6h30weuzejzhn"
+        },
+        {
+          "name": "My Ethereum",
+          "type": "wallet:ethereum",
+          "id": "3b3g2d1/tkZFhzvAuNtCEn/+nCr7zbOFY7v/hteJQqQ=",
+          "receiveAddress": "0x4817f165F0E67F1060EcbfF7cd4E3630C410949D"
+        }
+      ]
+    }
+  ]
+}
