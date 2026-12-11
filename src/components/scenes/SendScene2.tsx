@@ -324,6 +324,9 @@ const SendComponent: React.FC<Props> = props => {
   >(undefined)
   const pendingFundsRetries = React.useRef<number>(0)
   const isPendingFundsRetry = React.useRef<boolean>(false)
+  // The last makeSpend failure written to the log, so a retry or a repeated
+  // edit that fails the same way does not log it again:
+  const lastLoggedSpendError = React.useRef<string | undefined>(undefined)
   const [pendingFundsRetryNonce, setPendingFundsRetryNonce] =
     useState<number>(0)
   const scrollViewRef = React.useRef<KeyboardAwareScrollViewRef>(null)
@@ -4057,8 +4060,26 @@ const SendComponent: React.FC<Props> = props => {
         // Only the plain send's own error: a swap error belongs to the quote
         // effect, and a makeSpend that succeeded says nothing about it.
         clearPlainSendError()
+        lastLoggedSpendError.current = undefined
       } catch (err: unknown) {
         let error = err
+        // Record why the transaction could not be built. Errors the scene
+        // already explains in full (no amount, insufficient funds, Ethereum's
+        // pending transactions) stay out of the log:
+        const failure =
+          err instanceof Error ? `${err.name}: ${err.message}` : String(err)
+        if (
+          asMaybeInsufficientFundsError(err) == null &&
+          asMaybeNoAmountSpecifiedError(err) == null &&
+          !(
+            err instanceof Error &&
+            err.message === 'Unexpected pending transactions'
+          ) &&
+          failure !== lastLoggedSpendError.current
+        ) {
+          lastLoggedSpendError.current = failure
+          logActivity(`SendScene2 makeSpend failed (${pluginId}): ${failure}`)
+        }
         const insufficientFunds = asMaybeInsufficientFundsError(error)
         if (insufficientFunds != null) {
           const errorCurrencyCode = getCurrencyCode(

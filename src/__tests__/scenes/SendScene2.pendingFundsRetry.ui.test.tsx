@@ -22,6 +22,7 @@ import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 import { fakeRootState } from '../../util/fake/fakeRootState'
 import { fakeEdgeAppSceneProps } from '../../util/fake/fakeSceneProps'
 import fakeUser from '../../util/fake/fakeUserDump.json'
+import * as logger from '../../util/logger'
 
 jest.useRealTimers()
 
@@ -123,6 +124,9 @@ async function settleInAct(done: () => boolean, ms: number): Promise<void> {
 describe('SendScene2 after a wallet finishes syncing', () => {
   it('builds again on its own when the engine refuses as not yet spendable', async () => {
     if (zecWallet == null) throw new Error('No wallet')
+    const logActivity = jest
+      .spyOn(logger, 'logActivity')
+      .mockImplementation(() => undefined)
 
     const rootState: FakeState = {
       ...fakeRootState,
@@ -155,6 +159,17 @@ describe('SendScene2 after a wallet finishes syncing', () => {
     expect(makeSpendCalls).toBe(2)
     await settleInAct(() => rendered.queryByText(REFUSAL) == null, 2000)
     expect(rendered.queryByText(REFUSAL)).toBe(null)
+
+    // The refusal reaches the log once, with the chain and the error name:
+    const spendLogs = logActivity.mock.calls.filter(
+      ([message]) =>
+        typeof message === 'string' &&
+        message.startsWith('SendScene2 makeSpend failed')
+    )
+    expect(spendLogs).toEqual([
+      [`SendScene2 makeSpend failed (zcash): PendingFundsError: ${REFUSAL}`]
+    ])
+    logActivity.mockRestore()
     rendered.unmount()
   }, 30000)
 })
