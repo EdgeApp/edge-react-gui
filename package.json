@@ -34,6 +34,7 @@
     "extractSigningCert": "node -r sucrase/register scripts/extractSigningCert.ts",
     "configure": "node -r sucrase/register scripts/configure.ts",
     "deploy": "node -r sucrase/register scripts/deploy.ts",
+    "e2e": "node -r sucrase/register e2e/cli.ts",
     "fix-kotlin": "cd android; ./gradlew :app:ktlintFormat",
     "fix-java": "cd android; ./format-java.sh",
     "fix-swift": "swift-format format -i ios/*.swift ios/edge/*.swift",
