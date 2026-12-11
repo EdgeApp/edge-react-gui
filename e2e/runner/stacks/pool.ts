@@ -1,0 +1,1073 @@
+// Edge test stacks, each a Mason test machine owned by the work key that
+// brought it up, holding one of the pool's address pairs (p01 … p32 are
+// `*.p01.edgetest.co` … `*.p32.edgetest.co`):
+//
+//   stack up [--name pNN] [--ttl <minutes>] [--with <server>=<ref>…]
+//       [--fixed-rates <file>]
+//   stack down <id>
+//   stack status
+//   stack reap
+//   stack handle <id>
+//   stack ssh <id> [--forward <local>:<remote>]… [-- <command>…]
+//
+// Mason is the record: nothing about a stack is kept on this machine but
+// caches. Mason shows a machine only to the key that made it (or an admin),
+// so every command here acts on the work key's own live machines
+// (`machines.list()`), and a stack another key brought up is out of reach,
+// as an id that never existed is.
+//
+// `up` reaps first, then, in order:
+//
+//   1. the stack image (image.ts), a Mason snapshot, built when missing;
+//   2. the stack's secrets: CouchDB's admin password, the control token, the
+//      login server's syncApiKey, the control server's push admin key;
+//   3. a pool name: the stack's machine is made from the image with the
+//      name's address pair. Mason holds the pair in the machine's own
+//      transaction, so the pair is the lock, shared by every developer: a
+//      422 on a pair taken first moves to the next name. The machine is
+//      labelled `edge-e2e-stack`, the stack id and `name:pNN`, with a TTL
+//      (24 hours by default), so Mason ends a stack nobody took down;
+//   4. the certificate naming the name's eight hosts (certs.ts);
+//   5. the control server and worlds from the GUI checkout (rsync over the
+//      relay), any server at another ref (git archive from the module
+//      cache), then the deploy script (settings/deploy.ts) on stdin;
+//   6. `/health` until every unit is active; the fixture's keys registered
+//      through the control server; `/health` again; the baseline check;
+//   7. last, the handle (`StackRecord`) at /etc/edge-e2e/handle.json on the
+//      machine, mode 0600. Its presence is what "up" means.
+//
+// On any failure `up` runs `down` before it reports.
+//
+// A stack runs seven servers (login, sync, info, change, rates, push,
+// referral), the push server's publish, price-level and price-change
+// daemons, and the control server. The rates server answers from the
+// stack's fixed rates: `--fixed-rates <file>`, else the checkout's
+// e2e/fixtures/stack/fixedRates.json, else the built-in default
+// (fixedRates.ts). The push server records each push in `push-captures`
+// instead of sending it.
+
+import { randomBytes } from 'node:crypto'
+import { lookup as dnsLookup } from 'node:dns/promises'
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { archive, type CacheContext, resolveRef } from '../compositions/cache'
+import type { RunnerConfig } from '../config'
+import { Blocked, HarnessFault, MasonError } from '../errors'
+import { type Exec, type Remote, writePrivate } from '../exec'
+import type { StackHandle } from '../harness'
+import type { AddressPair, Machine, Machines } from '../machines'
+import { remember } from '../redact'
+import type { SpaceKey, SpacesClient } from '../spaces'
+import { type ApiKeyPair, baselineCheck } from './baseline'
+import { type AcmeClient, ensureCertificate } from './certs'
+import { type FixedRates, readFixedRates } from './fixedRates'
+import {
+  ensureImage,
+  type ImageContext,
+  imageNameOf,
+  imageScriptOf,
+  must,
+  placeOf,
+  UPLOAD_DIR
+} from './image'
+import {
+  hostOf,
+  IMAGE_LABEL,
+  isPoolName,
+  nameLabelOf,
+  pairNameOf,
+  parseStackId,
+  POOL,
+  poolNameOfPair,
+  STACK_LABEL,
+  stackId
+} from './names'
+import { controlClient, type ControlTarget, waitHealthy } from './restore'
+import { deployScriptOf } from './settings/deploy'
+import { initScriptOf, serviceUnitsOf } from './settings/droplet'
+import {
+  CONTROL_DIR,
+  HANDLE_FILE,
+  logOf,
+  LOGS,
+  serverDir,
+  WORLDS_DIR
+} from './settings/layout'
+import { edgeServersInternalOf, type StackSecrets } from './settings/servers'
+import { SERVER_NAMES, type ServerName, type Servers } from './stackServers'
+
+export type { StackHandle }
+
+/** A machine labelled `edge-e2e-stack` with no handle is a leftover once this old. */
+export const LEFTOVER_MS = 2 * 60 * 60 * 1000
+/** An image builder is a leftover once this old (its TTL is two hours). */
+export const BUILDER_LEFTOVER_MS = 2 * 60 * 60 * 1000
+
+/** The handle, kept on the stack's machine. */
+export interface StackRecord {
+  version: 2
+  id: string
+  name: string
+  /** The Mason test machine, `tm-…`. */
+  machine: string
+  hosts: StackHandle['hosts']
+  control: { url: string; token: string }
+  /** CouchDB, reached through the relay (`stack ssh <id> --forward <local>:5984`). */
+  couch: { port: 5984; user: 'admin'; password: string }
+  commits: Record<string, string>
+  createdAt: string
+  upAt: string
+  expiresAt: string
+}
+
+export interface StackContext {
+  /** Mason's machines, pairs and snapshots, on the work key. */
+  machines: Machines
+  /** A machine's Remote, through Mason's relay on the work key. */
+  relayFor: (machineId: string) => Remote
+  /** The work key's source (`MASON_API_KEY`, or a config file's target), for refusals. */
+  source: string
+  s3: SpacesClient
+  spaceKey: SpaceKey
+  /** The testing bucket the certificates live in (TESTING_SPACE's). */
+  bucket: string
+  config: RunnerConfig
+  exec: Exec
+  cache: CacheContext
+  servers: Servers
+  serversJsonText: string
+  say: (line: string) => void
+  now: () => Date
+  pause: () => Promise<void>
+  pollTries: number
+  confirmTries: number
+  /** This computer's name, in a machine's purpose. */
+  host: string
+  fetchFn: typeof fetch
+  /** Answers the IPv4 address a host name resolves to here. */
+  lookup: (host: string) => Promise<string | undefined>
+  acmeFor?: (accountKey: string) => AcmeClient
+  /** Where handle copies go (`~/.cache/edge-e2e/stacks`). */
+  stacksDir: string
+  /** Where `down` copies logs back to (`~/.cache/edge-e2e/stack-logs`). */
+  logsDir: string
+  /** Where server sources are packed (a new temporary directory each time). */
+  scratchDir: () => string
+  /** How old a handle-less stack machine must be for reap to take it. */
+  leftoverMs: number
+}
+
+export interface UpOptions {
+  identifier: string
+  checkout: string
+  name?: string
+  /** Minutes until Mason ends the stack; the settings' stackTtlMinutes by default. */
+  ttlMinutes?: number
+  /** Servers at another ref than servers.json's pin. */
+  refs?: Partial<Record<ServerName, string>>
+  /** `--fixed-rates <file>`: the stack's fixed rates, over the checkout's own. */
+  fixedRatesFile?: string
+  ipApiKey: string
+  apiKeys: Record<'app' | 'harness' | 'cli', ApiKeyPair>
+}
+
+// ---- Preflight ----
+
+/** Reads the GUI checkout's API-key fixture, blocking on a bad shape. */
+export function readApiKeys(
+  path: string
+): Record<'app' | 'harness' | 'cli', ApiKeyPair> {
+  if (!existsSync(path))
+    throw new Blocked(`the API-key fixture ${path} is missing`)
+  let json: any
+  try {
+    json = JSON.parse(readFileSync(path, 'utf8'))
+  } catch (error) {
+    throw new Blocked(`the API-key fixture ${path} is not valid JSON`)
+  }
+  const out: any = {}
+  for (const role of ['app', 'harness', 'cli']) {
+    const pair = json?.[role]
+    const ok =
+      typeof pair?.apiKey === 'string' &&
+      /^\S+$/.test(pair.apiKey) &&
+      typeof pair?.apiSecret === 'string' &&
+      /^([0-9a-f]{2}){1,32}$/.test(pair.apiSecret)
+    if (!ok)
+      throw new Blocked(
+        `the API-key fixture ${path} has no valid "${role}" key pair`
+      )
+    remember(pair.apiSecret)
+    out[role] = { apiKey: pair.apiKey, apiSecret: pair.apiSecret }
+  }
+  return out
+}
+
+/** Blocks when the GUI checkout lacks the control server. */
+export function checkCheckout(checkout: string): void {
+  if (!existsSync(join(checkout, 'e2e', 'stack', 'server.js'))) {
+    throw new Blocked(
+      `${checkout} has no e2e/stack/server.js (the control server); use a checkout of paul/e2eHarness or a branch cut from it`
+    )
+  }
+}
+
+// ---- The caller's own machines ----
+
+/** The refusal for an id that is not among the work key's machines. */
+export function notAmong(id: string, source: string): Blocked {
+  return new Blocked(
+    `no stack ${id} among the machines of your work key (${source}): a stack is reached only with the key that brought it up. One you lost ends at its TTL; an admin can destroy it sooner (mason machine destroy <tm-id>)`
+  )
+}
+
+/** Blocks on a string that is not a stack id. */
+function checkId(id: string): void {
+  if (parseStackId(id) == null) throw new Blocked(`${id} is not a stack id`)
+}
+
+/** The stack's own machine: the caller's live machine labelled with the id, or the refusal. */
+export async function stackMachine(
+  ctx: Pick<StackContext, 'machines' | 'source'>,
+  id: string
+): Promise<Machine> {
+  checkId(id)
+  const mine = await ctx.machines.list()
+  const machine = mine.find(
+    item => item.labels.includes(STACK_LABEL) && item.labels.includes(id)
+  )
+  if (machine == null) throw notAmong(id, ctx.source)
+  return machine
+}
+
+/** The pool name a machine holds, from its pair or its `name:` label. */
+const nameOf = (machine: Machine): string | undefined =>
+  (machine.addressPair == null
+    ? undefined
+    : poolNameOfPair(machine.addressPair.name)) ??
+  machine.labels.find(label => label.startsWith('name:'))?.slice('name:'.length)
+
+/** The stack id among a machine's labels. */
+const idOf = (machine: Machine): string | undefined =>
+  machine.labels.find(label => parseStackId(label) != null)
+
+const iso = (ms: number): string => new Date(ms).toISOString()
+
+// ---- The handle ----
+
+/** The harness's four-field handle of a record: no password, machine or time. */
+export function handleOf(record: StackRecord | StackHandle): StackHandle {
+  return {
+    name: record.name,
+    hosts: record.hosts,
+    control: record.control,
+    commits: record.commits ?? {}
+  }
+}
+
+/** The local copy of a stack's handle. */
+export const handlePath = (
+  ctx: Pick<StackContext, 'stacksDir'>,
+  id: string
+): string => join(ctx.stacksDir, `${id}.json`)
+
+/** Remembers a record's secrets, so no line or file shows them. */
+function rememberRecord(record: StackRecord): void {
+  remember(record.control?.token)
+  remember(record.couch?.password)
+}
+
+/**
+ * Reads the handle off the caller's own stack machine over `mason ssh`,
+ * copies it to `~/.cache/edge-e2e/stacks/<id>.json` (mode 0600), and
+ * answers it with the copy's path.
+ */
+export async function readHandle(
+  ctx: Pick<StackContext, 'machines' | 'source' | 'relayFor' | 'stacksDir'>,
+  id: string
+): Promise<{ record: StackRecord; path: string }> {
+  const machine = await stackMachine(ctx, id)
+  const read = await ctx.relayFor(machine.id).ssh(`cat ${HANDLE_FILE}`)
+  if (read.code !== 0)
+    throw new Blocked(
+      `stack ${id} (machine ${machine.id}, ${
+        machine.state
+      }) has no handle: it is not up${
+        read.stderr.trim() === '' ? '' : ` (${read.stderr.trim()})`
+      }`
+    )
+  let record: StackRecord
+  try {
+    record = JSON.parse(read.stdout)
+  } catch (error) {
+    throw new HarnessFault(`stack ${id}'s handle on ${machine.id} is not JSON`)
+  }
+  rememberRecord(record)
+  if (record.id !== id || record.machine !== machine.id)
+    throw new HarnessFault(
+      `the handle on ${machine.id} names ${String(record.id)} on ${String(
+        record.machine
+      )}, not ${id}`
+    )
+  const path = handlePath(ctx, id)
+  writePrivate(path, `${JSON.stringify(record, null, 2)}\n`)
+  return { record, path }
+}
+
+// ---- Pool names ----
+
+/** Answers who holds a name, as the caller may see it. */
+function holderOf(pair: AddressPair, mine: Machine[]): string {
+  const own = mine.find(machine => machine.id === pair.machine)
+  if (own != null) {
+    const id = idOf(own)
+    return id == null
+      ? `your machine ${own.id}`
+      : `your stack ${id} (machine ${own.id})`
+  }
+  return pair.machine == null ? pair.state : `machine ${pair.machine}`
+}
+
+/** Blocks on a wanted name that is held, naming its holder as the caller may see it. */
+function heldRefusal(
+  name: string,
+  pair: AddressPair | undefined,
+  mine: Machine[]
+): Blocked {
+  if (pair == null)
+    return new Blocked(
+      `${name} is not imported into Mason's address pairs (${pairNameOf(
+        name
+      )}); an admin imports it (e2e/runner/README.md, Adding a pool name)`
+    )
+  const own = mine.find(machine => machine.id === pair.machine)
+  if (own != null) {
+    const id = idOf(own)
+    return new Blocked(
+      id == null
+        ? `${name} is held by your machine ${own.id}`
+        : `${name} is held by your stack ${id}`
+    )
+  }
+  if (pair.machine != null)
+    return new Blocked(`${name} is held by machine ${pair.machine}, not yours`)
+  return new Blocked(
+    `${name} is ${pair.state}${pair.reason == null ? '' : `: ${pair.reason}`}`
+  )
+}
+
+/** A Mason 422 naming an address pair that is not free. */
+const pairTaken = (error: unknown): boolean =>
+  error instanceof MasonError &&
+  error.status === 422 &&
+  /address pair/i.test(error.sentence)
+
+/** The pool's pairs, by pool name. */
+async function poolPairs(
+  ctx: Pick<StackContext, 'machines'>
+): Promise<{ all: AddressPair[]; byName: Map<string, AddressPair> }> {
+  const all = await ctx.machines.addresses()
+  const byName = new Map<string, AddressPair>()
+  for (const pair of all) {
+    const name = poolNameOfPair(pair.name)
+    if (name != null) byName.set(name, pair)
+  }
+  return { all, byName }
+}
+
+/**
+ * Makes the stack's machine with a pool name's address pair: `wanted`,
+ * else the lowest free name. A pair another caller took first moves on to
+ * the next name; with `wanted` it blocks, naming the holder.
+ */
+async function claim(
+  ctx: StackContext,
+  id: string,
+  options: {
+    wanted?: string
+    image: string
+    ttlMinutes: number
+    onCreated: (machine: Machine) => void
+  }
+): Promise<{ name: string; machine: Machine }> {
+  const tried = new Set<string>()
+  for (;;) {
+    const { byName } = await poolPairs(ctx)
+    const name =
+      options.wanted ??
+      POOL.find(
+        candidate =>
+          byName.get(candidate)?.state === 'free' && !tried.has(candidate)
+      )
+    if (name == null) {
+      const mine = await ctx.machines.list()
+      throw new Blocked(
+        `no free pool name: ${POOL.map(item => {
+          const pair = byName.get(item)
+          return `${item} ${
+            pair == null ? 'not imported' : holderOf(pair, mine)
+          }`
+        }).join(', ')}`
+      )
+    }
+    tried.add(name)
+    const pair = byName.get(name)
+    if (options.wanted != null && pair?.state !== 'free')
+      throw heldRefusal(name, pair, await ctx.machines.list())
+    try {
+      const machine = await ctx.machines.make(
+        {
+          fromSnapshot: options.image,
+          addressPairName: pairNameOf(name),
+          labels: [STACK_LABEL, id, nameLabelOf(name)],
+          ttlMinutes: options.ttlMinutes,
+          minCores: ctx.config.stackCores,
+          minMemoryGb: ctx.config.stackMemoryGb,
+          purpose: `edge-e2e stack ${id} on ${name}, from ${ctx.host}`.slice(
+            0,
+            200
+          ),
+          initScript: initScriptOf()
+        },
+        { onCreated: options.onCreated }
+      )
+      return { name, machine }
+    } catch (error) {
+      if (!pairTaken(error)) throw error
+      if (options.wanted != null)
+        throw heldRefusal(
+          name,
+          (await poolPairs(ctx)).byName.get(name),
+          await ctx.machines.list()
+        )
+      ctx.say(`Another caller took ${name} first; trying the next name.`)
+    }
+  }
+}
+
+// ---- The image ----
+
+/** The image builder's context, packing into `scratch` (made on first use). */
+export function imageContextOf(
+  ctx: StackContext,
+  scratch: () => string
+): ImageContext {
+  return {
+    machines: ctx.machines,
+    say: ctx.say,
+    pause: ctx.pause,
+    pollTries: ctx.pollTries,
+    relayFor: ctx.relayFor,
+    host: ctx.host,
+    pack: async server =>
+      await archive(
+        ctx.cache,
+        ctx.servers[server].module,
+        ctx.servers[server].commit,
+        scratch()
+      )
+  }
+}
+
+/**
+ * Answers the stack image's snapshot name, building it when missing, for
+ * `stack up` and `stack image` alike. `id` labels a builder. The server
+ * sources it packs are not kept.
+ */
+export async function stackImage(
+  ctx: StackContext,
+  id: string
+): Promise<string> {
+  const { place, region } = placeOf((await poolPairs(ctx)).all)
+  const script = imageScriptOf(ctx.servers)
+  const name = imageNameOf(ctx.serversJsonText, script, place)
+  let scratch: string | undefined
+  try {
+    return await ensureImage(
+      imageContextOf(ctx, () => {
+        scratch = scratch ?? ctx.scratchDir()
+        return scratch
+      }),
+      { name, script, servers: ctx.servers, region, id }
+    )
+  } finally {
+    if (scratch != null) rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+// ---- up ----
+
+const secret = (bytes = 24): string => {
+  const value = randomBytes(bytes).toString('hex')
+  remember(value)
+  return value
+}
+
+/** Brings a stack up, answering its record. */
+export async function up(
+  ctx: StackContext,
+  options: UpOptions
+): Promise<StackRecord> {
+  // Everything that can block, before anything is made:
+  checkCheckout(options.checkout)
+  const fixed = readFixedRates(options.checkout, options.fixedRatesFile)
+  if (options.name != null && !isPoolName(options.name))
+    throw new Blocked(`${options.name} is not a pool name (p01 … p32)`)
+  const ttlMinutes = options.ttlMinutes ?? ctx.config.stackTtlMinutes
+  const servers: Record<
+    string,
+    { module: string; commit: string; ref?: string }
+  > = {}
+  for (const server of SERVER_NAMES) {
+    const spec = ctx.servers[server]
+    const ref = options.refs?.[server]
+    servers[server] =
+      ref == null
+        ? { module: spec.module, commit: spec.commit }
+        : {
+            module: spec.module,
+            ref,
+            commit: await resolveRef(ctx.cache, spec.module, ref)
+          }
+  }
+
+  // Reap first (the caller's own leftovers), then a wanted name that is
+  // held blocks, before anything is made:
+  await reap(ctx)
+  if (options.name != null) {
+    const pair = (await poolPairs(ctx)).byName.get(options.name)
+    if (pair?.state !== 'free')
+      throw heldRefusal(options.name, pair, await ctx.machines.list())
+  }
+  const id = stackId(options.identifier, ctx.now())
+  const createdAt = ctx.now().toISOString()
+  ctx.say(`Bringing up ${id}.`)
+  ctx.say(`Fixed rates: ${fixed.source}.`)
+  try {
+    return await build(
+      ctx,
+      id,
+      createdAt,
+      servers,
+      ttlMinutes,
+      options,
+      fixed.fixedRates
+    )
+  } catch (error) {
+    ctx.say(`up failed: ${(error as Error).message}`)
+    try {
+      await down(ctx, id, { quiet: true })
+    } catch (downError) {
+      ctx.say(
+        `down after the failed up also failed: ${(downError as Error).message}`
+      )
+    }
+    throw error
+  }
+}
+
+async function build(
+  ctx: StackContext,
+  id: string,
+  createdAt: string,
+  servers: Record<string, { module: string; commit: string; ref?: string }>,
+  ttlMinutes: number,
+  options: UpOptions,
+  fixedRates: FixedRates
+): Promise<StackRecord> {
+  // 1. The image:
+  const image = await stackImage(ctx, id)
+
+  // 2. The stack's secrets:
+  const secrets: StackSecrets = {
+    couchPassword: secret(),
+    controlToken: secret(),
+    syncApiKey: secret(),
+    // Held only in the control server's config; secret() remembers it, so
+    // the redactor hides it from every line:
+    pushAdminKey: secret(16)
+  }
+
+  // 3. A pool name and its machine:
+  const { name, machine } = await claim(ctx, id, {
+    wanted: options.name,
+    image,
+    ttlMinutes,
+    onCreated: made => {
+      ctx.say(
+        `Created machine ${made.id} for ${id}; waiting until it is ready.`
+      )
+    }
+  })
+  const ip = machine.addressPair?.ip
+  if (ip == null)
+    throw new HarnessFault(`machine ${machine.id} came up with no address pair`)
+  ctx.say(`machine ${machine.id} is up on ${name} (${ip}).`)
+  const box = ctx.relayFor(machine.id)
+  await box.waitForSsh(ctx.pollTries, ctx.pause)
+
+  // 4. The certificate, once the name's hosts reach this machine:
+  for (const service of ['control', 'login'] as const)
+    await waitResolves(ctx, hostOf(service, name), ip)
+  const certificate = await ensureCertificate(
+    {
+      s3: ctx.s3,
+      spaceKey: ctx.spaceKey,
+      bucket: ctx.bucket,
+      now: ctx.now,
+      say: ctx.say,
+      remote: box,
+      fetchFn: ctx.fetchFn,
+      acmeFor: ctx.acmeFor,
+      pause: ctx.pause,
+      challengeTries: ctx.pollTries
+    },
+    name
+  )
+
+  // 5. Files, then the deploy:
+  must(
+    await box.ssh(
+      `mkdir -p ${CONTROL_DIR}/e2e/stack ${WORLDS_DIR} ${UPLOAD_DIR}`
+    ),
+    'making the stack directories'
+  )
+  must(
+    await box.syncTo(
+      join(options.checkout, 'e2e', 'stack'),
+      `${CONTROL_DIR}/e2e/stack`
+    ),
+    'copying the control server'
+  )
+  const worlds = join(options.checkout, 'e2e', 'fixtures', 'worlds')
+  if (existsSync(worlds))
+    must(await box.syncTo(worlds, WORLDS_DIR), 'copying the worlds')
+  // Which GUI commit the control server and worlds came from, read as they
+  // were copied; rsync copies the working tree, so mark uncommitted changes:
+  let controlCommit: string | undefined
+  const controlHead = await ctx.exec('git', ['rev-parse', 'HEAD'], {
+    cwd: options.checkout
+  })
+  if (controlHead.code === 0) {
+    const changes = await ctx.exec(
+      'git',
+      ['status', '--porcelain', '--', 'e2e/stack', 'e2e/fixtures/worlds'],
+      { cwd: options.checkout }
+    )
+    const dirty = changes.code !== 0 || changes.stdout.trim() !== ''
+    controlCommit = `${controlHead.stdout.trim()}${dirty ? '-dirty' : ''}`
+  }
+  const rebuild = SERVER_NAMES.filter(
+    server => servers[server].commit !== ctx.servers[server].commit
+  )
+  if (rebuild.length > 0) {
+    const scratch = ctx.scratchDir()
+    try {
+      for (const server of rebuild) {
+        const { module, commit } = servers[server]
+        const tarball = await archive(ctx.cache, module, commit, scratch)
+        must(
+          await box.copyTo(tarball, `${UPLOAD_DIR}/${server}.tar.gz`),
+          `copying ${server}'s source`
+        )
+        must(
+          await box.ssh(
+            `cat > ${UPLOAD_DIR}/${server}.tar.gz.commit`,
+            `${commit}\n`
+          ),
+          `recording ${server}'s commit`
+        )
+        ctx.say(
+          `${server} runs ${module} at ${
+            servers[server].ref ?? commit
+          } (${commit.slice(0, 8)}).`
+        )
+      }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  }
+  const deploy = deployScriptOf({
+    name,
+    servers: ctx.servers,
+    rebuild,
+    secrets,
+    ipApiKey: options.ipApiKey,
+    certificate,
+    fixedRates,
+    edgeServersInternal: edgeServersInternalOf(
+      await infoDefaultsOf(box, rebuild.includes('info')),
+      name
+    )
+  })
+  must(
+    await box.ssh(
+      'umask 077 && cat > /root/e2e-deploy.sh && bash /root/e2e-deploy.sh > /root/e2e-deploy.log 2>&1; code=$?; rm -f /root/e2e-deploy.sh; tail -n 40 /root/e2e-deploy.log; exit $code',
+      deploy
+    ),
+    'the deploy'
+  )
+
+  // 6. Health, keys, health, baseline:
+  const control: ControlTarget = {
+    url: `https://${hostOf('control', name)}`,
+    token: secrets.controlToken
+  }
+  const client = controlClient(control, ctx.fetchFn)
+  // Healthy means each server also answers through Caddy, not only that
+  // systemd calls its unit active (a key route restarts login and info):
+  const answering = {
+    tries: ctx.pollTries,
+    pause: ctx.pause,
+    hosts: SERVER_NAMES.map(service => `https://${hostOf(service, name)}`),
+    fetchFn: ctx.fetchFn
+  }
+  await waitHealthy(client, answering)
+  for (const role of ['app', 'harness', 'cli'] as const) {
+    await client.registerKey({ ...options.apiKeys[role], appId: 'edge' })
+    ctx.say(`Registered the fixture's ${role} key.`)
+  }
+  const health = await waitHealthy(client, answering)
+  await baselineCheck({
+    loginUrl: `https://${hostOf('login', name)}`,
+    key: options.apiKeys.harness,
+    fetchFn: ctx.fetchFn
+  })
+  ctx.say(
+    'The baseline check created and deleted an account with the harness key.'
+  )
+
+  // 7. The handle, last:
+  const commits: Record<string, string> = {}
+  for (const server of SERVER_NAMES)
+    commits[server] = health.units?.[server]?.commit ?? servers[server].commit
+  if (controlCommit != null) commits.control = controlCommit
+  const record: StackRecord = {
+    version: 2,
+    id,
+    name,
+    machine: machine.id,
+    hosts: {
+      login: `https://${hostOf('login', name)}`,
+      sync: `https://${hostOf('sync', name)}`,
+      info: `https://${hostOf('info', name)}`,
+      change: `https://${hostOf('change', name)}`,
+      rates: `https://${hostOf('rates', name)}`,
+      push: `https://${hostOf('push', name)}`,
+      referral: `https://${hostOf('referral', name)}`,
+      control: control.url
+    },
+    control,
+    couch: { port: 5984, user: 'admin', password: secrets.couchPassword },
+    commits,
+    createdAt,
+    upAt: ctx.now().toISOString(),
+    expiresAt: iso(machine.expiresAt)
+  }
+  const text = `${JSON.stringify(record, null, 2)}\n`
+  must(
+    await box.ssh(
+      `umask 077 && mkdir -p ${HANDLE_FILE.replace(
+        /\/[^/]+$/,
+        ''
+      )} && cat > ${HANDLE_FILE}.new && chmod 600 ${HANDLE_FILE}.new && mv ${HANDLE_FILE}.new ${HANDLE_FILE}`,
+      text
+    ),
+    'writing the handle'
+  )
+  const path = handlePath(ctx, id)
+  writePrivate(path, text)
+  ctx.say(`${id} is up on ${name}. Handle: ${path}`)
+  return record
+}
+
+/** The info server's default edgeServersInternal, read on the machine from its source. */
+async function infoDefaultsOf(box: Remote, rebuilt: boolean): Promise<any> {
+  const file = 'src/defaultJson/dbInfo/edgeServersInternal.json'
+  const read = await box.ssh(
+    rebuilt
+      ? `tar -xzOf ${UPLOAD_DIR}/info.tar.gz ${file}`
+      : `cat ${serverDir('info')}/${file}`
+  )
+  must(read, "reading the info server's edgeServersInternal")
+  try {
+    return JSON.parse(read.stdout)
+  } catch (error) {
+    throw new HarnessFault(
+      "the info server's edgeServersInternal on the stack is not JSON"
+    )
+  }
+}
+
+/** Waits until a host name resolves here to the stack's address pair. */
+async function waitResolves(
+  ctx: StackContext,
+  host: string,
+  ip: string
+): Promise<void> {
+  for (let i = 0; i < ctx.pollTries; ++i) {
+    if ((await ctx.lookup(host)) === ip) return
+    await ctx.pause()
+  }
+  throw new HarnessFault(`${host} never resolved to ${ip}`)
+}
+
+// ---- down ----
+
+/**
+ * Blocks unless every machine about to be destroyed carries the stack id's
+ * label: nothing of another stack, or of no stack, goes with this one.
+ */
+export function guardMachines(id: string, machines: Machine[]): void {
+  const stray = machines.filter(machine => !machine.labels.includes(id))
+  if (stray.length > 0)
+    throw new Blocked(
+      `refusing to take down ${stray
+        .map(machine => machine.id)
+        .join(', ')} for ${id}: not labelled with it`
+    )
+}
+
+/**
+ * Takes the caller's stack down: copies its logs back, destroys its
+ * machine (which frees its pair) and any other of the caller's machines
+ * labelled with the id, re-reads each until Mason calls it destroyed, and
+ * deletes the local handle copy. A stack another key brought up is refused
+ * as an unknown id is.
+ */
+export async function down(
+  ctx: StackContext,
+  id: string,
+  options: { quiet?: boolean } = {}
+): Promise<void> {
+  checkId(id)
+  const mine = await ctx.machines.list()
+  const labelled = mine.filter(machine => machine.labels.includes(id))
+  // The machine the local handle copy names, if there is one:
+  const cached = cachedMachine(ctx, id)
+  const extra =
+    cached == null || labelled.some(machine => machine.id === cached)
+      ? []
+      : mine.filter(machine => machine.id === cached)
+  const doomed = [...labelled, ...extra]
+  if (doomed.length === 0) {
+    if (options.quiet === true) return
+    throw notAmong(id, ctx.source)
+  }
+  guardMachines(id, doomed)
+  const stack = doomed.find(machine => machine.labels.includes(STACK_LABEL))
+  const problems: string[] = []
+
+  // 1. The logs, while the machine is there:
+  if (stack != null && stack.state === 'ready') {
+    const box = ctx.relayFor(stack.id)
+    const dir = join(ctx.logsDir, id)
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    let copied = 0
+    const units = [...serviceUnitsOf(ctx.servers), 'control' as const]
+    for (const unit of units) {
+      const got = await box.copyBack(logOf(unit), join(dir, `${unit}.log`))
+      if (got.code !== 0) ctx.say(`Could not copy ${unit}'s log back.`)
+      else ++copied
+    }
+    const caddy = await box.copyBack(
+      '/var/log/caddy/edge-e2e-access.log',
+      join(dir, 'caddy-access.log')
+    )
+    if (caddy.code !== 0) ctx.say("Could not copy Caddy's access log back.")
+    else ++copied
+    ctx.say(
+      copied === 0
+        ? "Copied none of the stack's logs back."
+        : `Copied ${copied} of the stack's ${
+            units.length + 1
+          } logs to ${dir} (from ${LOGS}).`
+    )
+  }
+
+  // 2 and 3. The stack's machine first (it frees the pair), then the rest:
+  const order =
+    stack == null ? doomed : [stack, ...doomed.filter(m => m !== stack)]
+  for (const machine of order) {
+    try {
+      await ctx.machines.destroy(machine.id)
+    } catch (error) {
+      problems.push(`destroying ${machine.id}: ${(error as Error).message}`)
+    }
+  }
+
+  // 4. Confirm each by id:
+  let left: string[] = order.map(machine => machine.id)
+  for (let i = 0; i < ctx.confirmTries && left.length > 0; ++i) {
+    if (i > 0) await ctx.pause()
+    const still: string[] = []
+    for (const machineId of left) {
+      try {
+        const now = await ctx.machines.get(machineId)
+        if (now.state !== 'destroyed') still.push(machineId)
+      } catch (error) {
+        if (!(error instanceof MasonError && error.status === 404))
+          still.push(machineId)
+      }
+    }
+    left = still
+  }
+  if (problems.length > 0 || left.length > 0)
+    throw new HarnessFault(
+      `${id} is not all gone: ${[
+        ...problems,
+        ...left.map(machineId => `${machineId} is not destroyed yet`)
+      ].join('; ')}; run stack down again`
+    )
+
+  // 5. The local copy:
+  rmSync(handlePath(ctx, id), { force: true })
+  ctx.say(
+    `${id} is down: ${order.map(machine => machine.id).join(', ')} destroyed${
+      stack == null ? '' : `; ${nameOf(stack) ?? 'its name'} is free`
+    }.`
+  )
+}
+
+/** The machine the local handle copy names, if a copy exists. */
+function cachedMachine(
+  ctx: Pick<StackContext, 'stacksDir'>,
+  id: string
+): string | undefined {
+  try {
+    const record = JSON.parse(readFileSync(handlePath(ctx, id), 'utf8'))
+    rememberRecord(record)
+    return typeof record?.machine === 'string' ? record.machine : undefined
+  } catch (error) {
+    return undefined
+  }
+}
+
+// ---- status and reap ----
+
+/**
+ * One line per pool name with its Mason address pair, as the caller's key
+ * may see it, then the caller's own stack machines that hold no pool name
+ * and its image builders.
+ */
+export async function status(ctx: StackContext): Promise<string[]> {
+  const [{ byName }, mine] = await Promise.all([
+    poolPairs(ctx),
+    ctx.machines.list()
+  ])
+  const lines: string[] = []
+  const shown = new Set<string>()
+  for (const name of POOL) {
+    const pair = byName.get(name)
+    if (pair == null) {
+      lines.push(`${name}: not imported`)
+      continue
+    }
+    if (pair.state === 'free') {
+      lines.push(`${name}: free`)
+      continue
+    }
+    // Mason's pair holds a machine while `pending` (claimed) or `assigned`:
+    if (pair.machine != null) {
+      const own = mine.find(machine => machine.id === pair.machine)
+      if (own != null) {
+        shown.add(own.id)
+        lines.push(
+          `${name}: yours, machine ${own.id} (${own.state}), stack ${
+            idOf(own) ?? '(no id)'
+          }, "${own.purpose}", since ${iso(own.createdAt)}, ends ${iso(
+            own.expiresAt
+          )}`
+        )
+      } else {
+        lines.push(`${name}: held by machine ${pair.machine ?? '(unknown)'}`)
+      }
+      continue
+    }
+    lines.push(
+      `${name}: ${pair.state}${pair.reason == null ? '' : ` (${pair.reason})`}`
+    )
+  }
+  for (const machine of mine) {
+    if (shown.has(machine.id)) continue
+    if (machine.labels.includes(STACK_LABEL))
+      lines.push(
+        `stack ${idOf(machine) ?? '(no id)'}: machine ${machine.id} (${
+          machine.state
+        }) holds no pool name, since ${iso(machine.createdAt)}, ends ${iso(
+          machine.expiresAt
+        )}`
+      )
+    else if (machine.labels.includes(IMAGE_LABEL))
+      lines.push(
+        `image builder ${machine.id} (${machine.state}) for ${
+          idOf(machine) ?? '(no id)'
+        }, since ${iso(machine.createdAt)}, ends ${iso(machine.expiresAt)}`
+      )
+  }
+  return lines
+}
+
+/** The leftover age `EDGE_E2E_LEFTOVER_MS` sets, in milliseconds; a non-number is ignored. */
+export function leftoverMsOf(env: NodeJS.ProcessEnv): number {
+  const text = env.EDGE_E2E_LEFTOVER_MS
+  const value = text == null || text.trim() === '' ? NaN : Number(text)
+  return Number.isFinite(value) && value >= 0 ? value : LEFTOVER_MS
+}
+
+/**
+ * Destroys, among the caller's own machines only, a stack machine with no
+ * handle older than `leftoverMs` (a stack whose `up` died), and an image
+ * builder older than two hours. An up stack is left to its TTL or its
+ * `down`. Answers what it destroyed.
+ */
+export async function reap(ctx: StackContext): Promise<string[]> {
+  const gone: string[] = []
+  const now = ctx.now().getTime()
+  for (const machine of await ctx.machines.list()) {
+    const age = now - machine.createdAt
+    const id = idOf(machine) ?? '(no id)'
+    let why: string | undefined
+    if (machine.labels.includes(STACK_LABEL)) {
+      if (!(age > ctx.leftoverMs)) continue
+      if (machine.state === 'ready') {
+        const has = await ctx.relayFor(machine.id).ssh(`test -f ${HANDLE_FILE}`)
+        if (has.code === 0) continue
+        if (has.code !== 1) {
+          ctx.say(
+            `Could not tell whether ${id} (machine ${machine.id}) is up; left it.`
+          )
+          continue
+        }
+      }
+      why = 'a stack machine with no handle'
+    } else if (machine.labels.includes(IMAGE_LABEL)) {
+      if (!(age > BUILDER_LEFTOVER_MS)) continue
+      why = 'an image builder'
+    } else continue
+    try {
+      await ctx.machines.destroy(machine.id)
+      gone.push(`${id} (machine ${machine.id})`)
+      ctx.say(
+        `Reaped ${id}: ${why}, machine ${machine.id}, ${Math.round(
+          age / 60000
+        )} minutes old.`
+      )
+    } catch (error) {
+      ctx.say(
+        `reap could not destroy ${machine.id}: ${(error as Error).message}`
+      )
+    }
+  }
+  return gone
+}
+
+/** Real defaults for the lookup the waits use. */
+export async function lookupV4(host: string): Promise<string | undefined> {
+  try {
+    return (await dnsLookup(host, { family: 4 })).address
+  } catch (error) {
+    return undefined
+  }
+}

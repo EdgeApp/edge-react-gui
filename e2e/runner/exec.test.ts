@@ -1,0 +1,369 @@
+import assert from 'node:assert/strict'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { describe, it } from 'node:test'
+
+import {
+  type Exec,
+  execFile,
+  execInherit,
+  type ExecOptions,
+  MACHINE_ID,
+  mustSucceed,
+  relayEnvOf,
+  relayRemote,
+  shellQuote,
+  writePrivate
+} from './exec'
+
+interface Call {
+  file: string
+  args: string[]
+  options?: ExecOptions
+}
+
+function recorder(codes: number[] = []): { exec: Exec; calls: Call[] } {
+  const calls: Call[] = []
+  const exec: Exec = async (file, args, options) => {
+    calls.push({ file, args, options })
+    const code = codes.shift() ?? 0
+    return {
+      code,
+      stdout: '',
+      stderr: code === 0 ? '' : `refused ${calls.length}\n`
+    }
+  }
+  return { exec, calls }
+}
+
+describe('execFile', () => {
+  it('answers stdout and code 0', async () => {
+    const result = await execFile('/bin/echo', ['hello', 'world'])
+    assert.deepEqual(result, { code: 0, stdout: 'hello world\n', stderr: '' })
+  })
+
+  it('answers a non-zero exit code', async () => {
+    const result = await execFile('/bin/sh', ['-c', 'echo oops >&2; exit 3'])
+    assert.equal(result.code, 3)
+    assert.equal(result.stderr, 'oops\n')
+  })
+
+  it('passes input on stdin', async () => {
+    const result = await execFile('cat', [], { input: 'from stdin' })
+    assert.equal(result.stdout, 'from stdin')
+    const buffer = await execFile('cat', [], { input: Buffer.from('bytes') })
+    assert.equal(buffer.stdout, 'bytes')
+  })
+
+  it('honours cwd and env', async () => {
+    const result = await execFile(
+      '/bin/sh',
+      ['-c', 'pwd; echo $E2E_TEST_VALUE'],
+      {
+        cwd: '/',
+        env: { PATH: '/usr/bin:/bin', E2E_TEST_VALUE: 'set-here' }
+      }
+    )
+    assert.equal(result.stdout, '/\nset-here\n')
+  })
+
+  it('answers 127 for a missing binary', async () => {
+    const result = await execFile('/nonexistent/binary-e2e', [])
+    assert.equal(result.code, 127)
+    assert.match(result.stderr, /ENOENT/)
+  })
+
+  it('kills a command past timeoutMs', async () => {
+    const started = Date.now()
+    const result = await execFile('sleep', ['5'], { timeoutMs: 100 })
+    assert.notEqual(result.code, 0)
+    assert.ok(Date.now() - started < 3000)
+  })
+})
+
+describe('mustSucceed', () => {
+  it('answers stdout on success', () => {
+    assert.equal(
+      mustSucceed('thing', { code: 0, stdout: 'out', stderr: '' }),
+      'out'
+    )
+  })
+
+  it('throws naming the command with the last stderr lines', () => {
+    const stderr = ['one', 'two', 'three', 'four', 'five', 'six', 'seven'].join(
+      '\n'
+    )
+    assert.throws(
+      () => mustSucceed('git fetch', { code: 128, stdout: '', stderr }),
+      {
+        message:
+          'git fetch failed (exit 128): three / four / five / six / seven'
+      }
+    )
+  })
+
+  it('falls back to stdout when stderr is empty', () => {
+    assert.throws(
+      () =>
+        mustSucceed('make', { code: 2, stdout: 'only stdout\n', stderr: '' }),
+      {
+        message: 'make failed (exit 2): only stdout'
+      }
+    )
+  })
+})
+
+describe('shellQuote', () => {
+  it('quotes plain text and a single quote', () => {
+    assert.equal(shellQuote('plain'), `'plain'`)
+    assert.equal(shellQuote(`it's`), `'it'\\''s'`)
+  })
+
+  it('round-trips through a shell', async () => {
+    const text = `a 'quoted' $HOME "x"`
+    const result = await execFile('/bin/sh', [
+      '-c',
+      `printf %s ${shellQuote(text)}`
+    ])
+    assert.equal(result.stdout, text)
+  })
+})
+
+describe('execInherit', () => {
+  it("answers the child's exit code, and 127 for a missing binary", async () => {
+    assert.equal(await execInherit('true', [], process.env), 0)
+    assert.equal(await execInherit('sh', ['-c', 'exit 3'], process.env), 3)
+    assert.equal(
+      await execInherit('/nonexistent/edge-e2e-binary', [], process.env),
+      127
+    )
+  })
+})
+
+describe('writePrivate', () => {
+  it('makes its directory 0700 and the file 0600', () => {
+    const root = mkdtempSync(join(tmpdir(), 'edge-e2e-private-'))
+    const path = join(root, 'deep', 'er', 'file.txt')
+    writePrivate(path, 'private text')
+    assert.equal(statSync(dirname(path)).mode & 0o777, 0o700)
+    assert.equal(statSync(path).mode & 0o777, 0o600)
+    assert.equal(readFileSync(path, 'utf8'), 'private text')
+  })
+})
+
+describe('relayRemote', () => {
+  const ID = 'tm-abcdefgh23'
+  const BIN = '/opt/mason-cli-2.2.0/bin/mason'
+  const BLOCK = '# mason ssh-config block\nHost tm-*\n'
+  const fromVariables = {
+    origin: 'https://mason.example.test:4443',
+    key: 'test-work-key-0001',
+    pin: 'sha256//fixture',
+    source: 'MASON_API_KEY'
+  }
+  const fromLogin = {
+    origin: 'https://mason.example.test',
+    key: 'test-login-key-0001',
+    source: '/home/edge-e2e/.mason/config.json#test'
+  }
+  const caller = {
+    HOME: '/home/edge-e2e',
+    PATH: '/usr/bin:/bin',
+    MASON_TARGET: 'other',
+    MASON_CONFIG: '/elsewhere/config.json',
+    MASON_SECRETS_KEY: 'test-tester-key-0001',
+    MASON_PIN: 'sha256//stale',
+    MASON_URL: 'https://stale.example.test',
+    MASON_API_KEY: 'stale-key'
+  }
+
+  function relay(codes: number[] = []): {
+    calls: Call[]
+    blockDir: string
+    remote: ReturnType<typeof relayRemote>
+    env: NodeJS.ProcessEnv
+  } {
+    const { exec, calls } = recorder(codes)
+    const answering: Exec = async (file, args, options) => {
+      const result = await exec(file, args, options)
+      return args[0] === 'ssh-config' ? { ...result, stdout: BLOCK } : result
+    }
+    const blockDir = mkdtempSync(join(tmpdir(), 'edge-e2e-relay-test-'))
+    const env = relayEnvOf(fromVariables, caller)
+    return {
+      calls,
+      blockDir,
+      env,
+      remote: relayRemote(ID, env, answering, {
+        masonBin: async () => BIN,
+        blockDir: () => blockDir
+      })
+    }
+  }
+
+  it('gives mason the work target, with the target, config and tester key cleared', () => {
+    for (const target of [fromVariables, fromLogin]) {
+      const env = relayEnvOf(target, caller)
+      assert.equal(env.MASON_URL, target.origin)
+      assert.equal(env.MASON_API_KEY, target.key)
+      assert.equal(env.MASON_PIN, 'pin' in target ? target.pin : undefined)
+      for (const name of ['MASON_TARGET', 'MASON_CONFIG', 'MASON_SECRETS_KEY'])
+        assert.equal(name in env, false, name)
+      assert.equal(env.HOME, '/home/edge-e2e')
+      assert.equal(env.PATH, '/usr/bin:/bin')
+    }
+    // The caller's own environment is left alone:
+    assert.equal(caller.MASON_TARGET, 'other')
+    assert.equal('MASON_URL' in relayEnvOf(fromLogin), true)
+  })
+
+  it('runs the pinned binary for ssh, copyTo and copyBack, with that environment', async () => {
+    const { calls, remote: host, env } = relay()
+    await host.ssh('uname -a', 'stdin text')
+    await host.copyTo('/local/a.txt', '/root/a.txt')
+    await host.copyBack('/root/b.txt', '/local/b.txt')
+    assert.deepEqual(
+      calls.map(call => [call.file, call.args]),
+      [
+        [BIN, ['ssh', ID, '--', 'uname -a']],
+        [BIN, ['scp', '/local/a.txt', `${ID}:/root/a.txt`]],
+        [BIN, ['scp', `${ID}:/root/b.txt`, '/local/b.txt']]
+      ]
+    )
+    assert.equal(calls[0].options?.input, 'stdin text')
+    for (const call of calls) assert.equal(call.options?.env, env)
+    // No IP, no key file:
+    for (const call of calls) {
+      assert.ok(!call.args.includes('-i'))
+      assert.ok(
+        !call.args.some(
+          arg => arg.includes('@') || /\d+\.\d+\.\d+\.\d+/.test(arg)
+        )
+      )
+    }
+  })
+
+  it('syncs with ssh -F <block> to <id>@<id>:<dir>/, writing the block once', async () => {
+    const { calls, remote: host, blockDir, env } = relay()
+    await host.syncTo('/local/dir/', '/srv/dir')
+    await host.syncTo('/local/other', '/srv/other/')
+    const block = join(blockDir, 'ssh-config')
+    assert.equal(readFileSync(block, 'utf8'), BLOCK)
+    assert.equal(statSync(block).mode & 0o777, 0o600)
+    assert.deepEqual(
+      calls.map(call => [call.file, call.args]),
+      [
+        [BIN, ['ssh-config']],
+        [
+          'rsync',
+          [
+            '-a',
+            '--delete',
+            '--exclude',
+            'node_modules',
+            '-e',
+            `'ssh' '-F' '${block}'`,
+            '/local/dir/',
+            `${ID}@${ID}:/srv/dir/`
+          ]
+        ],
+        [
+          'rsync',
+          [
+            '-a',
+            '--delete',
+            '--exclude',
+            'node_modules',
+            '-e',
+            `'ssh' '-F' '${block}'`,
+            '/local/other/',
+            `${ID}@${ID}:/srv/other/`
+          ]
+        ]
+      ]
+    )
+    for (const call of calls) assert.equal(call.options?.env, env)
+    const destination = calls[1].args[calls[1].args.length - 1]
+    assert.ok(!destination.startsWith(`${ID}:`))
+    assert.equal(destination.split('@')[0], ID)
+  })
+
+  it('refuses a block path rsync cannot carry, and a failed ssh-config', async () => {
+    const quoted = mkdtempSync(join(tmpdir(), "edge-e2e-it's-"))
+    const { exec } = recorder()
+    const host = relayRemote(ID, {}, exec, {
+      masonBin: async () => BIN,
+      blockDir: () => quoted
+    })
+    await assert.rejects(host.syncTo('/a', '/b'), {
+      name: 'Blocked',
+      message: /contains a quote/
+    })
+    const failing = relayRemote(ID, {}, recorder([1, 0]).exec, {
+      masonBin: async () => BIN,
+      blockDir: () => quoted
+    })
+    await assert.rejects(
+      failing.syncTo('/a', '/b'),
+      /mason ssh-config failed \(exit 1\)/
+    )
+  })
+
+  it('waitForSsh retries until the relay answers', async () => {
+    const { calls, remote: host } = relay([255, 255, 0])
+    let pauses = 0
+    await host.waitForSsh(5, async () => {
+      pauses++
+    })
+    assert.equal(calls.length, 3)
+    assert.equal(pauses, 2)
+    for (const call of calls)
+      assert.deepEqual(call.args, ['ssh', ID, '--', 'true'])
+
+    const never = relay([255, 255])
+    await assert.rejects(
+      never.remote.waitForSsh(2, async () => undefined),
+      {
+        name: 'HarnessFault',
+        message: new RegExp(
+          `^${ID} never answered through mason ssh: refused 2$`
+        )
+      }
+    )
+    const missing = relay([127])
+    await assert.rejects(
+      missing.remote.waitForSsh(5, async () => undefined),
+      { name: 'HarnessFault', message: /^could not run mason/ }
+    )
+    assert.equal(missing.calls.length, 1)
+  })
+
+  it('takes only a Mason machine id', () => {
+    assert.match(ID, MACHINE_ID)
+    assert.throws(() => relayRemote('192.0.2.1', {}, recorder().exec), {
+      name: 'Blocked'
+    })
+  })
+
+  it("resolves the pinned binary from the relay environment's MASON_CLI_BIN", async () => {
+    const root = mkdtempSync(join(tmpdir(), 'edge-e2e-relay-bin-'))
+    mkdirSync(join(root, 'bin'))
+    mkdirSync(join(root, 'drivers'))
+    writeFileSync(join(root, 'bin', 'mason'), '')
+    const { exec, calls } = recorder()
+    const host = relayRemote(
+      ID,
+      { MASON_CLI_BIN: join(root, 'bin', 'mason'), HOME: root },
+      exec
+    )
+    await host.ssh('true')
+    assert.equal(calls[0].file, join(root, 'bin', 'mason'))
+  })
+})

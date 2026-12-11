@@ -91,6 +91,8 @@ DerivedData
 # Android/IntelliJ
 #
 build/
+# The end-to-end runner's composition builders are code, not output:
+!/e2e/runner/compositions/build/
 .idea
 .gradle
 local.properties

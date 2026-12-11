@@ -122,6 +122,22 @@ export default [
     }
   },
 
+  // The end-to-end runner's tests run on node:test, which awaits the
+  // promises its describe and it return:
+  {
+    files: ['e2e/runner/**/*.test.ts'],
+    rules: {
+      '@typescript-eslint/no-floating-promises': [
+        'error',
+        {
+          allowForKnownSafeCalls: [
+            { from: 'package', package: 'node:test', name: ['describe', 'it'] }
+          ]
+        }
+      ]
+    }
+  },
+
   // Global ignores need to be in their own block:
   {
     ignores: [

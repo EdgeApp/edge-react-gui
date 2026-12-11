@@ -1,0 +1,583 @@
+import assert from 'node:assert/strict'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { describe, it } from 'node:test'
+
+import {
+  acceptGoldens,
+  chainOf,
+  checkAccept,
+  DEFAULT_SUITE,
+  dropStage,
+  fetchGoldens,
+  goldenKey,
+  goldenStore,
+  goldenVariant,
+  mergeStages,
+  objectKey,
+  osMajorOf,
+  parseGoldenKey,
+  pinFile,
+  pinsFor,
+  readSuite,
+  scenarioPrefix,
+  sha256Of,
+  stageOf,
+  writePin
+} from './goldens'
+import { memoryStore } from './test/fakeRun'
+
+const PREFIX = scenarioPrefix('platform/devices/tour', 'tour')
+const KEY = `${PREFIX}wallets-listed-ios-phone-ios26`
+const IMAGE = Buffer.from('a golden png')
+
+function checkout(goldensJson?: unknown): string {
+  const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-goldens-'))
+  mkdirSync(join(dir, 'e2e'))
+  if (goldensJson !== undefined)
+    writeFileSync(
+      join(dir, 'e2e', 'goldens.json'),
+      typeof goldensJson === 'string'
+        ? goldensJson
+        : JSON.stringify(goldensJson)
+    )
+  return dir
+}
+
+describe('goldens', () => {
+  it('reads goldens.json in either shape, and defaults without one', () => {
+    assert.deepEqual(readSuite(checkout()), DEFAULT_SUITE)
+    assert.deepEqual(
+      readSuite(
+        checkout({
+          directory: 'edge',
+          parents: { develop: ['master'], '*': ['develop', 'master'] }
+        })
+      ),
+      DEFAULT_SUITE
+    )
+    assert.deepEqual(
+      readSuite(
+        checkout({
+          dir: 'edge',
+          stages: {
+            develop: { parents: ['master'] },
+            master: {},
+            '*': { parents: ['develop', 'master'] }
+          }
+        })
+      ),
+      {
+        directory: 'edge',
+        parents: {
+          develop: ['master'],
+          master: [],
+          '*': ['develop', 'master']
+        }
+      }
+    )
+    assert.throws(() => readSuite(checkout('{ nope')), /is not JSON/)
+    assert.throws(
+      () => readSuite(checkout({ directory: '../x', parents: {} })),
+      /names no goldens directory/
+    )
+    assert.throws(
+      () => readSuite(checkout({ directory: 'edge' })),
+      /names no goldens directory/
+    )
+  })
+
+  it('forms and reads golden keys per class and OS major', () => {
+    assert.equal(goldenVariant('ios-phone', 'ios', 26), 'ios-phone-ios26')
+    assert.equal(
+      goldenKey(
+        'platform/devices/tour',
+        'tour',
+        'settings-scrolled',
+        goldenVariant('android-phone', 'android', 16)
+      ),
+      'platform/devices/tour#tour/settings-scrolled-android-phone-android16'
+    )
+    assert.deepEqual(
+      parseGoldenKey(
+        'platform/devices/tour#tour/settings-scrolled-ios-phone-ios27'
+      ),
+      {
+        specId: 'platform/devices/tour',
+        scenario: 'tour',
+        checkpoint: 'settings-scrolled',
+        deviceClass: 'ios-phone',
+        os: 'ios',
+        osMajor: 27
+      }
+    )
+    // The form before OS-aware goldens is not one:
+    assert.equal(
+      parseGoldenKey('platform/devices/tour#tour/settings-scrolled-ios-phone'),
+      undefined
+    )
+    assert.equal(parseGoldenKey('nonsense'), undefined)
+    assert.equal(osMajorOf('26.6'), 26)
+    assert.equal(osMajorOf('16'), 16)
+    assert.equal(osMajorOf(undefined), undefined)
+    assert.equal(osMajorOf('beta'), undefined)
+  })
+
+  it('matches pins by class and OS major, or by bare class for any OS', () => {
+    const gui = checkout()
+    const sha = sha256Of(IMAGE)
+    for (const variant of [
+      'ios-phone-ios26',
+      'ios-phone-ios27',
+      'android-phone-android16'
+    ])
+      writePin(gui, DEFAULT_SUITE, `${PREFIX}wallets-listed-${variant}`, sha)
+    writePin(gui, DEFAULT_SUITE, `${PREFIX}wallets-listed-ios-phone`, sha)
+    const keys = (variants: string[]): string[] =>
+      pinsFor(gui, DEFAULT_SUITE, PREFIX, variants).map(pin =>
+        pin.goldenKey.slice(PREFIX.length)
+      )
+    assert.deepEqual(keys(['ios-phone-ios26']), [
+      'wallets-listed-ios-phone-ios26'
+    ])
+    assert.deepEqual(keys(['ios-phone-ios27', 'android-phone-android16']), [
+      'wallets-listed-android-phone-android16',
+      'wallets-listed-ios-phone-ios27'
+    ])
+    assert.deepEqual(keys(['ios-phone']), [
+      'wallets-listed-ios-phone-ios26',
+      'wallets-listed-ios-phone-ios27'
+    ])
+    assert.deepEqual(keys(['ios-phone-ios25']), [])
+  })
+
+  it("accepts into the new pin path, per the leased device's OS", async () => {
+    const gui = checkout()
+    const runDir = join(gui, 'run')
+    const key = `${PREFIX}settings-scrolled-android-phone-android16`
+    const candidate = join(runDir, 'goldens', `${key}.png`)
+    mkdirSync(dirname(candidate), { recursive: true })
+    writeFileSync(candidate, IMAGE)
+    const store = memoryStore()
+    const accepted = await acceptGoldens(store, {
+      checkout: gui,
+      suite: DEFAULT_SUITE,
+      stage: 'paul_x',
+      prefix: PREFIX,
+      variants: ['android-phone-android16'],
+      runDir,
+      accept: ['settings-scrolled']
+    })
+    assert.equal(
+      accepted[0].file,
+      join(
+        gui,
+        'e2e',
+        'goldens',
+        'edge',
+        'platform',
+        'devices',
+        'tour#tour',
+        'settings-scrolled-android-phone-android16.sha256'
+      )
+    )
+    assert.ok(
+      store.objects.has(objectKey('paul_x', 'edge', key, sha256Of(IMAGE)))
+    )
+  })
+
+  it('looks up a stage, then its parents in order', () => {
+    assert.deepEqual(chainOf(DEFAULT_SUITE, 'paul_e2eHarness'), [
+      'paul_e2eHarness',
+      'develop',
+      'master'
+    ])
+    assert.deepEqual(chainOf(DEFAULT_SUITE, 'develop'), ['develop', 'master'])
+    assert.deepEqual(chainOf(DEFAULT_SUITE, 'master'), ['master'])
+    assert.deepEqual(chainOf({ directory: 'edge', parents: {} }, 'x'), ['x'])
+    assert.equal(stageOf('paul/e2eHarness'), 'paul_e2eHarness')
+    assert.equal(objectKey('s', 'edge', 'k', 'ab'), 'goldens/s/edge/k.ab.png')
+  })
+
+  it('fetches only the scenario pins for the run classes, from its own stage and then its parents', async () => {
+    const gui = checkout()
+    const sha = sha256Of(IMAGE)
+    writePin(gui, DEFAULT_SUITE, KEY, sha)
+    writePin(
+      gui,
+      DEFAULT_SUITE,
+      `${PREFIX}wallets-listed-android-phone-android16`,
+      sha256Of(Buffer.from('android'))
+    )
+    writePin(
+      gui,
+      DEFAULT_SUITE,
+      'accounts/login/wallets#hello/wallets-listed-ios-phone-ios26',
+      sha256Of(Buffer.from('other spec'))
+    )
+    assert.deepEqual(pinsFor(gui, DEFAULT_SUITE, PREFIX, ['ios-phone-ios26']), [
+      { goldenKey: KEY, sha }
+    ])
+    const store = memoryStore()
+    store.objects.set(objectKey('develop', 'edge', KEY, sha), IMAGE)
+    const dir = join(gui, 'run', 'goldens-in')
+    const lines: string[] = []
+    const fetched = await fetchGoldens(store, {
+      checkout: gui,
+      suite: DEFAULT_SUITE,
+      stage: 'paul_x',
+      prefix: PREFIX,
+      variants: ['ios-phone-ios26'],
+      dir,
+      say: line => lines.push(line)
+    })
+    assert.deepEqual(fetched, [{ goldenKey: KEY, sha, from: 'develop' }])
+    assert.ok(readFileSync(join(dir, `${KEY}.png`)).equals(IMAGE))
+    assert.deepEqual(lines, [`goldens: 1 under ${PREFIX} from develop`])
+    // The branch's own stage wins over develop:
+    store.objects.set(objectKey('paul_x', 'edge', KEY, sha), IMAGE)
+    assert.equal(
+      (
+        await fetchGoldens(store, {
+          checkout: gui,
+          suite: DEFAULT_SUITE,
+          stage: 'paul_x',
+          prefix: PREFIX,
+          variants: ['ios-phone-ios26'],
+          dir
+        })
+      )[0].from,
+      'paul_x'
+    )
+    // None pinned:
+    const none: string[] = []
+    assert.deepEqual(
+      await fetchGoldens(store, {
+        checkout: gui,
+        suite: DEFAULT_SUITE,
+        stage: 'paul_x',
+        prefix: 'x#y/',
+        variants: ['ios-phone-ios26'],
+        dir,
+        say: line => none.push(line)
+      }),
+      []
+    )
+    assert.deepEqual(none, ['goldens: none pinned under x#y/'])
+  })
+
+  it('blocks naming a pin no stage holds, and refuses bytes that do not match', async () => {
+    const gui = checkout()
+    const sha = sha256Of(IMAGE)
+    writePin(gui, DEFAULT_SUITE, KEY, sha)
+    const store = memoryStore()
+    await assert.rejects(
+      fetchGoldens(store, {
+        checkout: gui,
+        suite: DEFAULT_SUITE,
+        stage: 'paul_x',
+        prefix: PREFIX,
+        variants: ['ios-phone-ios26'],
+        dir: join(gui, 'in')
+      }),
+      (error: Error) => {
+        assert.equal(error.name, 'Blocked')
+        assert.equal(
+          error.message,
+          `golden ${KEY} is pinned at ${sha}, which no stage of paul_x > develop > master holds`
+        )
+        return true
+      }
+    )
+    store.objects.set(
+      objectKey('master', 'edge', KEY, sha),
+      Buffer.from('tampered')
+    )
+    await assert.rejects(
+      fetchGoldens(store, {
+        checkout: gui,
+        suite: DEFAULT_SUITE,
+        stage: 'paul_x',
+        prefix: PREFIX,
+        variants: ['ios-phone-ios26'],
+        dir: join(gui, 'in')
+      }),
+      /do not match its pin/
+    )
+    const bad = pinFile(gui, DEFAULT_SUITE, KEY)
+    writeFileSync(bad, 'not a hash\n')
+    assert.throws(
+      () => pinsFor(gui, DEFAULT_SUITE, PREFIX, ['ios-phone-ios26']),
+      /holds no SHA-256/
+    )
+  })
+
+  it('accepts into the run stage only, rewrites the pin, and refuses develop and master', async () => {
+    const gui = checkout()
+    const runDir = join(gui, 'run')
+    const candidate = join(runDir, 'goldens', `${KEY}.png`)
+    mkdirSync(dirname(candidate), { recursive: true })
+    writeFileSync(candidate, IMAGE)
+    const store = memoryStore()
+    const lines: string[] = []
+    const accepted = await acceptGoldens(store, {
+      checkout: gui,
+      suite: DEFAULT_SUITE,
+      stage: 'paul_e2eHarness',
+      prefix: PREFIX,
+      variants: ['ios-phone-ios26'],
+      runDir,
+      accept: ['wallets-listed', 'settings-scrolled'],
+      say: line => lines.push(line)
+    })
+    const sha = sha256Of(IMAGE)
+    assert.deepEqual(
+      accepted.map(row => [row.goldenKey, row.sha, row.before]),
+      [[KEY, sha, undefined]]
+    )
+    assert.deepEqual(
+      [...store.objects.keys()],
+      [objectKey('paul_e2eHarness', 'edge', KEY, sha)]
+    )
+    assert.equal(
+      readFileSync(pinFile(gui, DEFAULT_SUITE, KEY), 'utf8'),
+      `${sha}\n`
+    )
+    assert.ok(
+      lines.some(
+        line =>
+          line ===
+          'nothing to accept for settings-scrolled: no candidate in this run'
+      )
+    )
+    // Again, over the pin it wrote:
+    const again = await acceptGoldens(store, {
+      checkout: gui,
+      suite: DEFAULT_SUITE,
+      stage: 'paul_e2eHarness',
+      prefix: PREFIX,
+      variants: ['ios-phone-ios26'],
+      runDir,
+      accept: ['wallets-listed']
+    })
+    assert.equal(again[0].before, sha)
+    for (const stage of ['develop', 'master']) {
+      assert.throws(() => {
+        checkAccept(stage, ['wallets-listed'])
+      }, new RegExp(`never ${stage}`))
+      await assert.rejects(
+        acceptGoldens(store, {
+          checkout: gui,
+          suite: DEFAULT_SUITE,
+          stage,
+          prefix: PREFIX,
+          variants: ['ios-phone-ios26'],
+          runDir,
+          accept: ['wallets-listed']
+        }),
+        /writes the run's own stage only/
+      )
+    }
+    checkAccept('develop', [])
+    // A bucket that does not read back:
+    const lossy = { ...memoryStore(), get: async () => undefined }
+    await assert.rejects(
+      acceptGoldens(lossy, {
+        checkout: gui,
+        suite: DEFAULT_SUITE,
+        stage: 'paul_x',
+        prefix: PREFIX,
+        variants: ['ios-phone-ios26'],
+        runDir,
+        accept: ['wallets-listed']
+      }),
+      /did not read back/
+    )
+  })
+
+  it('merge --dry-run changes nothing; merge copies onto the parent, empties the stage and records it', async () => {
+    const store = memoryStore()
+    store.objects.set('goldens/paul_x/edge/a.11.png', Buffer.from('a'))
+    store.objects.set('goldens/paul_x/edge/b.22.png', Buffer.from('b'))
+    store.objects.set('goldens/develop/edge/b.22.png', Buffer.from('b'))
+    const before = new Map(store.objects)
+    const lines: string[] = []
+    assert.deepEqual(
+      await mergeStages(store, {
+        from: 'paul_x',
+        to: 'develop',
+        dryRun: true,
+        say: line => lines.push(line)
+      }),
+      { objects: 2, copied: 0 }
+    )
+    assert.deepEqual(store.objects, before)
+    assert.deepEqual(lines, [
+      'dry run: would copy 1 of 2 object(s) from paul_x to develop, then empty goldens/paul_x/',
+      '  goldens/paul_x/edge/a.11.png'
+    ])
+    const done = await mergeStages(store, {
+      from: 'paul_x',
+      to: 'develop',
+      now: () => new Date('2026-12-04T12:00:00Z')
+    })
+    assert.deepEqual(done, { objects: 2, copied: 1 })
+    assert.deepEqual([...store.objects.keys()].sort(), [
+      'goldens/develop/edge/a.11.png',
+      'goldens/develop/edge/b.22.png',
+      'promotions/paul_x.json'
+    ])
+    assert.deepEqual(
+      JSON.parse(String(store.objects.get('promotions/paul_x.json'))),
+      {
+        from: 'paul_x',
+        to: 'develop',
+        objects: 2,
+        copied: 1,
+        at: '2026-12-04T12:00:00.000Z'
+      }
+    )
+    await assert.rejects(
+      mergeStages(store, { from: 'develop', to: 'develop' }),
+      /two different stages/
+    )
+    await assert.rejects(
+      mergeStages(store, { from: 'develop', to: 'paul_x' }),
+      /copies a stage onto one of its parents only: paul_x is not in develop > master \(e2e\/goldens\.json\)/
+    )
+    // Only onto a stage of from's chain, from goldens.json:
+    await assert.rejects(
+      mergeStages(store, { from: 'paul_x', to: 'paul_y' }),
+      /paul_y is not in paul_x > develop > master/
+    )
+    await assert.rejects(
+      mergeStages(store, { from: 'master', to: 'develop' }),
+      /develop is not in master/
+    )
+    const custom = { directory: 'edge', parents: { '*': ['staging'] } }
+    store.objects.set('goldens/paul_z/edge/c.33.png', Buffer.from('c'))
+    assert.deepEqual(
+      await mergeStages(store, {
+        from: 'paul_z',
+        to: 'staging',
+        suite: custom
+      }),
+      { objects: 1, copied: 1 }
+    )
+    await assert.rejects(
+      mergeStages(store, { from: 'paul_z', to: 'develop', suite: custom }),
+      /develop is not in paul_z > staging/
+    )
+    const vanishing = {
+      ...memoryStore(),
+      list: async () => ['goldens/a/edge/x.png']
+    }
+    await assert.rejects(
+      mergeStages(vanishing, { from: 'a', to: 'develop' }),
+      /vanished/
+    )
+  })
+
+  it('drop refuses a stage with no promotion, and develop and master; then deletes it', async () => {
+    const store = memoryStore()
+    store.objects.set('goldens/paul_x/edge/a.11.png', Buffer.from('a'))
+    await assert.rejects(
+      dropStage(store, { stage: 'paul_x' }),
+      /goldens\/paul_x\/ was never promoted \(no promotions\/paul_x\.json\); it is kept/
+    )
+    for (const stage of ['develop', 'master'])
+      await assert.rejects(
+        dropStage(store, { stage }),
+        new RegExp(`never deletes ${stage}`)
+      )
+    store.objects.set('promotions/paul_x.json', Buffer.from('{}'))
+    await assert.rejects(
+      dropStage(store, { stage: 'paul_x' }),
+      /names no stage it promoted to/
+    )
+    store.objects.set('promotions/paul_x.json', Buffer.from('{ not json'))
+    await assert.rejects(
+      dropStage(store, { stage: 'paul_x' }),
+      /names no stage/
+    )
+    store.objects.set(
+      'promotions/paul_x.json',
+      Buffer.from(JSON.stringify({ from: 'paul_x', to: 'develop' }))
+    )
+    store.objects.set('goldens/develop/edge/a.11.png', Buffer.from('a'))
+    const lines: string[] = []
+    assert.equal(
+      await dropStage(store, {
+        stage: 'paul_x',
+        say: line => lines.push(line)
+      }),
+      1
+    )
+    assert.equal(store.objects.has('goldens/paul_x/edge/a.11.png'), false)
+    assert.equal(store.objects.has('goldens/develop/edge/a.11.png'), true)
+    assert.deepEqual(lines, ['dropped goldens/paul_x/ (1 object(s))'])
+  })
+
+  it('drop keeps a stage holding an image accepted after its promotion', async () => {
+    const store = memoryStore()
+    await mergeStages(store, { from: 'paul_x', to: 'develop' })
+    // Accepted after the merge, so in no promoted stage:
+    store.objects.set('goldens/paul_x/edge/late.44.png', Buffer.from('late'))
+    await assert.rejects(
+      dropStage(store, { stage: 'paul_x' }),
+      /goldens\/paul_x\/ holds 1 object\(s\) not in develop, accepted after its promotion; kept: goldens\/paul_x\/edge\/late\.44\.png/
+    )
+    assert.equal(store.objects.has('goldens/paul_x/edge/late.44.png'), true)
+  })
+
+  it('reaches the bucket through the Spaces client', async () => {
+    const calls: string[] = []
+    const s3: any = {
+      getObject: async (key: unknown, bucket: string, object: string) => {
+        calls.push(`get ${bucket}/${object}`)
+        return undefined
+      },
+      putObject: async (
+        key: unknown,
+        bucket: string,
+        object: string,
+        body: Buffer,
+        type: string
+      ) => {
+        calls.push(`put ${bucket}/${object} ${type}`)
+      },
+      listObjects: async (key: unknown, bucket: string, prefix: string) => {
+        calls.push(`list ${bucket}/${prefix}`)
+        return []
+      },
+      deleteObject: async (key: unknown, bucket: string, object: string) => {
+        calls.push(`delete ${bucket}/${object}`)
+      }
+    }
+    const store = goldenStore(
+      s3,
+      { accessKey: 'a', secretKey: 'b' },
+      'fixture-bucket'
+    )
+    await store.get('k')
+    await store.put('k', Buffer.from('x'))
+    await store.put('j', Buffer.from('x'), 'application/json')
+    await store.list('p/')
+    await store.remove('k')
+    assert.deepEqual(calls, [
+      'get fixture-bucket/k',
+      'put fixture-bucket/k image/png',
+      'put fixture-bucket/j application/json',
+      'list fixture-bucket/p/',
+      'delete fixture-bucket/k'
+    ])
+    assert.equal(existsSync(pinFile('/nowhere', DEFAULT_SUITE, 'x')), false)
+  })
+})
