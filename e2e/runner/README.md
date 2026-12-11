@@ -386,16 +386,20 @@ pinsIntegrity: "<sorted JSON>" }` on the module's branch (a tag or commit
 - **Peer ranges.** A version outside a consumer's `peerDependencies` range
   blocks before any work, naming the consumer; name a consumer branch that
   widens it, and both are packed, the native first.
-- **The build branch** `e2e-build_<identifier>_<hash8>` takes the identifier
-  of the first module named by branch, in `modules.json` order, else the GUI
-  ref's. It is the GUI commit with the root pins (only `package.json` and
+- **The build branch** `e2e-build_<identifier>_<hash8>_<run4>` takes the
+  identifier of the first module named by branch, in `modules.json` order,
+  else the GUI ref's, and ends in a run id of four random base58 characters.
+  A branch of the composition already on origin is reused (one whose builds
+  are complete first, else the newest, whose run in flight is joined); only
+  with none is a new one pushed, under a new run id, so two runs that start
+  one composition at once push two branches instead of racing on one. It is the GUI commit with the root pins (only `package.json` and
   `package-lock.json`, the body listing each module, ref, owner, commit and
   tarball or version), committed by this machine's own git identity (the
   runner sets no author; a machine with none blocks before any work) and
   pushed with a plain `git push` and this machine's own git credentials,
   which need push on EdgeApp/edge-react-gui (on a machine that rewrites
   `https://github.com/` to SSH, that is its SSH key). No token is used to
-  push. The branch name holds the hash, so it is never
+  push. The branch name holds the hash and the run id, so it is never
   force-pushed.
 - **Builds.** With no app dependency named, the build is the GUI ref's own
   `e2e` build, requested when the builds server has none. Otherwise the builds server builds the

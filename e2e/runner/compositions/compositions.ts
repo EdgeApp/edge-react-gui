@@ -2,12 +2,12 @@
 // branch, tag, commit or published npm version of any module in
 // modules.json; this file parses those, finds the GUI ref, resolves each ref
 // in the module cache (or on the npm registry), and names the composition:
-// its hash and its build branch, `e2e-build_<identifier>_<hash8>`.
+// its hash and its build branch, `e2e-build_<identifier>_<hash8>_<run4>`.
 //
 // Unnamed modules are never resolved, fetched or checked: the app keeps its
 // own versions of them.
 
-import { createHash } from 'node:crypto'
+import { createHash, randomInt } from 'node:crypto'
 import { existsSync } from 'node:fs'
 
 import { Blocked, HarnessFault } from '../errors'
@@ -292,11 +292,23 @@ export function compositionHash(
   return createHash('sha256').update(JSON.stringify(pairs)).digest('hex')
 }
 
+/** The base58 alphabet: no 0, O, I or l. */
+export const BASE58 =
+  '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+
+/** A build branch's run id: four random base58 characters. */
+export function newRunId(): string {
+  let id = ''
+  for (let i = 0; i < 4; i++) id += BASE58[randomInt(BASE58.length)]
+  return id
+}
+
 /**
- * The build branch: the identifier of the first module named by branch, in
- * modules.json order (so flag order does not matter), else the GUI ref's.
+ * The composition's build branch prefix, `e2e-build_<identifier>_<hash8>`:
+ * the identifier of the first module named by branch, in modules.json order
+ * (so flag order does not matter), else the GUI ref's.
  */
-export function buildBranchOf(
+export function buildBranchPrefixOf(
   composition: Composition,
   kept: Array<{ module: string; identifier: string; commit?: string }>,
   hash: string,
@@ -308,4 +320,18 @@ export function buildBranchOf(
     .sort((a, b) => order.indexOf(a.module) - order.indexOf(b.module))[0]
   const identifier = first?.identifier ?? composition.gui.identifier
   return `e2e-build_${identifier}_${hash.slice(0, 8)}`
+}
+
+/**
+ * One build's branch, `e2e-build_<identifier>_<hash8>_<run4>`. The run id
+ * keeps two runs that build one composition at once off each other's branch.
+ */
+export function buildBranchOf(
+  composition: Composition,
+  kept: Array<{ module: string; identifier: string; commit?: string }>,
+  hash: string,
+  runId: string = newRunId(),
+  modules: Modules = MODULES
+): string {
+  return `${buildBranchPrefixOf(composition, kept, hash, modules)}_${runId}`
 }

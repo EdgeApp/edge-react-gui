@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { before, describe, it } from 'node:test'
 
 import { defaultConfig } from '../../config'
-import { Blocked } from '../../errors'
+import { Blocked, HarnessFault } from '../../errors'
 import { forgetAll } from '../../redact'
 import { type FakeMason, fakeMason, testTarget } from '../../test/fakeMason'
 import {
@@ -59,11 +59,14 @@ function harness(
     platform?: NodeJS.Platform
     devKey?: boolean
     fresh?: boolean
+    /** Another harness's world, to see the branches it pushed. */
+    world?: ReturnType<typeof moduleWorld>
   } = {}
 ): Harness {
   forgetAll()
   // A fresh world has no build branches pushed by earlier tests:
-  const world = options.fresh === true ? moduleWorld() : shared
+  const world =
+    options.world ?? (options.fresh === true ? moduleWorld() : shared)
   const exec = scriptedExec()
   const mason = fakeMason()
   const testing = fakeSpaces()
@@ -231,8 +234,11 @@ describe('a build branch', () => {
     }
     const answer = await h.build([GUI_BRANCH, 'edge-core-js=jon/fixLogin'])
     assert.equal(answer.reused, false)
-    assert.match(answer.branch, /^e2e-build_jon_fixLogin_[0-9a-f]{8}$/)
-    assert.ok(answer.hash?.startsWith(answer.branch.slice(-8)) === true)
+    assert.match(
+      answer.branch,
+      /^e2e-build_jon_fixLogin_[0-9a-f]{8}_[1-9A-HJ-NP-Za-km-z]{4}$/
+    )
+    assert.ok(answer.hash?.startsWith(answer.branch.slice(-13, -5)) === true)
     assert.ok(recordedBeforePush)
     assert.deepEqual(h.pushes(), [
       `push --quiet origin HEAD:refs/heads/${answer.branch}`
@@ -424,36 +430,41 @@ describe('a build branch', () => {
     assert.ok(!h.exec.calls.some(call => call.file === 'sh'))
   })
 
-  it('after a rejected push, uses the branch the other machine pushed and joins its run', async () => {
-    const h = harness()
+  it('names a new branch with the run id, and faults when origin already has it', async () => {
+    const h = harness({ fresh: true })
+    h.ctx.runId = () => 'Zz9a'
     const inner = h.exec.exec
-    let theirs = ''
     h.ctx.exec = async (file, args, options) => {
       if (file === 'git' && args[0] === 'push' && !args.includes('--dry-run')) {
         const branch = args[args.length - 1].replace('HEAD:refs/heads/', '')
-        theirs = world.pushGui(branch, { 'theirs.txt': 'theirs\n' })
-        h.mason.addRun({
-          branch,
-          requested_commit: theirs,
-          status: 'queued',
-          params: { e2e: true }
-        })
+        h.world.pushGui(branch, { 'theirs.txt': 'theirs\n' })
       }
       return await inner(file, args, options)
     }
-    const answer = await h.build([
-      GUI_BRANCH,
-      'edge-core-js=2.57.0',
-      'edge-login-ui-rn=3.1.0'
-    ])
-    assert.equal(answer.commit, theirs)
-    assert.ok(
-      h.lines.some(line =>
-        line.endsWith('was pushed by another machine first; using it')
-      )
+    await assert.rejects(
+      h.build([GUI_BRANCH, 'edge-core-js=2.57.0', 'edge-login-ui-rn=3.1.0']),
+      (e: Error) =>
+        e instanceof HarnessFault &&
+        /^origin refused e2e-build_paul_e2eStackSwitch_[0-9a-f]{8}_Zz9a: it already exists$/.test(
+          e.message
+        )
     )
-    assert.ok(h.lines.some(line => line.startsWith('joining Mason run ')))
     assert.deepEqual(h.posts(), [])
+  })
+
+  it('reuses the branch with complete builds over a newer one without', async () => {
+    const h = harness({ fresh: true })
+    h.ctx.runId = () => 'AAAA'
+    const first = await h.build([GUI_BRANCH, 'edge-core-js=2.57.0'])
+    assert.ok(first.branch.endsWith('_AAAA'))
+    const prefix = first.branch.slice(0, -5)
+    h.world.pushGui(`${prefix}_BBBB`, { 'newer.txt': 'newer\n' })
+    const again = harness({ world: h.world })
+    again.mason.builds.push(...h.mason.builds)
+    const answer = await again.build([GUI_BRANCH, 'edge-core-js=2.57.0'])
+    assert.equal(answer.reused, true)
+    assert.equal(answer.branch, first.branch)
+    assert.deepEqual(again.posts(), [])
   })
 
   it('names the branch alike in any flag order', async () => {

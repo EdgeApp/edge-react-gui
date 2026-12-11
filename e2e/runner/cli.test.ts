@@ -767,7 +767,7 @@ describe('e2e build and builds prune', () => {
     )
     assert.match(
       h.lines[h.lines.length - 1],
-      /^build: e2e-build_jon_fixLogin_[0-9a-f]{8}@[0-9a-f]{8} run run-1 ios \d+ android \d+ \(built\)$/
+      /^build: e2e-build_jon_fixLogin_[0-9a-f]{8}_[1-9A-HJ-NP-Za-km-z]{4}@[0-9a-f]{8} run run-1 ios \d+ android \d+ \(built\)$/
     )
     // The module cache fetched with the runner's own git access, and no secret was printed or passed:
     const fetches = h.exec.calls.filter(

@@ -118,7 +118,10 @@ describe('the build branch', () => {
   it('commits only the pinned package.json and lockfile, and pushes with no token', async () => {
     forgetAll()
     const { ctx, exec, lines, composition, plan, hash, branch } = await setup()
-    assert.match(branch, /^e2e-build_paul_e2eStackSwitch_[0-9a-f]{8}$/)
+    assert.match(
+      branch,
+      /^e2e-build_paul_e2eStackSwitch_[0-9a-f]{8}_[1-9A-HJ-NP-Za-km-z]{4}$/
+    )
     await checkPushAccess(ctx, composition.gui.commit, branch)
     const pushed = await pushBuildBranch(ctx, {
       composition,
@@ -189,6 +192,15 @@ describe('the build branch', () => {
       )
     )
     assert.equal(identifierOfBranch(branch), 'paul_e2eStackSwitch')
+    // A branch from before run ids, and one whose identifier ends like a hash:
+    assert.equal(
+      identifierOfBranch('e2e-build_paul_e2eStackSwitch_0e5ac28a'),
+      'paul_e2eStackSwitch'
+    )
+    assert.equal(
+      identifierOfBranch('e2e-build_paul_x_0e5ac28a_0e5a_abcdef01_Zz9a'),
+      'paul_x_0e5ac28a_0e5a'
+    )
   })
 
   it('blocks a machine whose credentials cannot push', async () => {

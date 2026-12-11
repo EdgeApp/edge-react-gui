@@ -1,14 +1,18 @@
 // Building a composition: resolve, reuse, pack, push, build, answer the
 // build. With no app dependency named (or every one dropped as the app's
-// own) the build is the GUI ref's own `e2e` build. Otherwise it is the build
-// branch's, made once: an existing branch is reused, and a missing one is
-// packed, pushed and built after every check that can block has passed.
+// own) the build is the GUI ref's own `e2e` build. Otherwise it is a build
+// branch's, `e2e-build_<identifier>_<hash8>_<run4>`: a branch of this
+// composition is reused (one with complete builds first, else the newest);
+// with none, a new branch with its own run id is packed, pushed and built
+// after every check that can block has passed. Two runs that find none at
+// once push two branches, never one branch twice.
 
 import { HarnessFault } from '../../errors'
 import type { Space } from '../../testingSecrets'
-import { branchTip, fetchOrigin, showFile } from '../cache'
+import { branchesWithPrefix, fetchOrigin, showFile } from '../cache'
 import {
   buildBranchOf,
+  buildBranchPrefixOf,
   type Composition,
   compositionHash,
   GUI
@@ -47,6 +51,8 @@ export interface BuildContext extends LocalPackContext, BranchContext {
   testingKey: () => Promise<Space>
   pause: () => Promise<void>
   buildTimeoutMinutes: number
+  /** A new build branch's run id (tests pin it); four random base58 characters by default. */
+  runId?: () => string
 }
 
 export interface BuildAnswer {
@@ -152,15 +158,42 @@ export async function buildComposition(
     gui.commit,
     plan.modules.map(m => [m.module, m.value])
   )
-  const branch = buildBranchOf(composition, plan.modules, hash)
   for (const line of compositionLines(composition, plan.modules)) ctx.say(line)
   ctx.say(`composition ${hash}`)
-  ctx.say(`build branch ${branch}`)
 
+  // A branch of this composition is reused: one whose builds are complete,
+  // else the newest (its run in flight joined, or its build requested):
   await fetchOrigin(ctx.cache, GUI)
-  const tip = await branchTip(ctx.cache, GUI, branch)
-  if (tip != null)
-    return await buildOnBranch(ctx, composition, branch, tip, hash)
+  const prefix = buildBranchPrefixOf(composition, plan.modules, hash)
+  const existing = await branchesWithPrefix(ctx.cache, GUI, prefix)
+  for (const item of existing) {
+    const found = await findE2eBuilds(ctx.mason, item.branch, item.commit)
+    if (isComplete(found)) {
+      ctx.say(`build branch ${item.branch}`)
+      return {
+        composition,
+        hash,
+        branch: item.branch,
+        commit: item.commit,
+        run: found.ios.run ?? found.android.run ?? '-',
+        builds: found,
+        reused: true
+      }
+    }
+  }
+  if (existing.length > 0) {
+    ctx.say(`build branch ${existing[0].branch}`)
+    return await buildOnBranch(
+      ctx,
+      composition,
+      existing[0].branch,
+      existing[0].commit,
+      hash
+    )
+  }
+
+  const branch = buildBranchOf(composition, plan.modules, hash, ctx.runId?.())
+  ctx.say(`build branch ${branch}`)
 
   // The pack cache's read is the testing key's check:
   const testing = await ctx.testingKey()
@@ -194,12 +227,8 @@ export async function buildComposition(
     branch
   })
   if (!pushed.pushed) {
-    await fetchOrigin(ctx.cache, GUI)
-    const theirs = await branchTip(ctx.cache, GUI, branch)
-    if (theirs == null)
-      throw new HarnessFault(`origin refused ${branch} but does not have it`)
-    ctx.say(`${branch} was pushed by another machine first; using it`)
-    return await buildOnBranch(ctx, composition, branch, theirs, hash)
+    // Only a run id drawn twice for one composition lands here:
+    throw new HarnessFault(`origin refused ${branch}: it already exists`)
   }
   return await requestBuild(ctx, composition, branch, pushed.commit, hash)
 }

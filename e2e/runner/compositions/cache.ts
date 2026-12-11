@@ -176,6 +176,37 @@ export async function branchTip(
   return result.code === 0 ? result.stdout.trim() : undefined
 }
 
+/**
+ * The branches named `<prefix>` or `<prefix>_<suffix>` in the bare clone,
+ * with their tips, newest commit first.
+ */
+export async function branchesWithPrefix(
+  ctx: CacheContext,
+  module: string,
+  prefix: string
+): Promise<Array<{ branch: string; commit: string }>> {
+  const path = await clone(ctx, module)
+  const result = await ctx.exec(
+    'git',
+    [
+      'for-each-ref',
+      '--sort=-committerdate',
+      '--format=%(refname:lstrip=2) %(objectname)',
+      `refs/heads/${prefix}`,
+      `refs/heads/${prefix}_*`
+    ],
+    { cwd: path, env: gitEnv() }
+  )
+  if (result.code !== 0) return []
+  return result.stdout
+    .split('\n')
+    .filter(line => line.trim() !== '')
+    .map(line => {
+      const [branch, commit] = line.trim().split(' ')
+      return { branch, commit }
+    })
+}
+
 /** Whether a commit is an ancestor of (or is) a branch's tip in the bare clone. */
 export async function isAncestor(
   ctx: CacheContext,

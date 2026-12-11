@@ -15,6 +15,7 @@ import { type Exec, execFile, type ExecOptions, mustSucceed } from '../exec'
 import { forgetAll } from '../redact'
 import {
   archive,
+  branchesWithPrefix,
   branchTip,
   type CacheContext,
   clone,
@@ -296,6 +297,10 @@ describe('cache', () => {
     assert.equal(await branchTip(ctx, MODULE, 'jon/fix'), fix)
     assert.equal(await branchTip(ctx, MODULE, 'jon/none'), undefined)
     assert.equal(await branchTip(ctx, MODULE, 'v1.0.0'), undefined)
+    assert.deepEqual(await branchesWithPrefix(ctx, MODULE, 'jon/fix'), [
+      { branch: 'jon/fix', commit: fix }
+    ])
+    assert.deepEqual(await branchesWithPrefix(ctx, MODULE, 'jon/none'), [])
     assert.equal(await isAncestor(ctx, MODULE, second, 'jon/fix'), true)
     assert.equal(await isAncestor(ctx, MODULE, fix, 'jon/fix'), true)
     assert.equal(await isAncestor(ctx, MODULE, fix, 'main'), false)
