@@ -9,6 +9,7 @@ import {
 
 import { loadStackConfig } from './config.ts'
 import { makeCouchClient } from './couch.ts'
+import { makeRedisClient } from './redis.ts'
 import {
   type ControlDeps,
   couchFind,
@@ -18,7 +19,9 @@ import {
   notifyPush,
   type Reply,
   restoreWorld,
+  seedCoinrank,
   serverLog,
+  setCoinrank,
   setFixedRates,
   UnitsNotReady
 } from './routes.ts'
@@ -70,6 +73,9 @@ export async function route(
   }
   if (method === 'POST' && pathname === '/rates/fixed') {
     return await setFixedRates(deps, await readBody())
+  }
+  if (method === 'POST' && pathname === '/rates/coinrank') {
+    return await setCoinrank(deps, await readBody())
   }
   if (method === 'POST' && pathname === '/push/notify') {
     return await notifyPush(deps, await readBody())
@@ -174,15 +180,30 @@ export function main(argv: string[]): Server {
     throw new Error('Usage: node e2e/stack/server.js --config <file>')
   }
   const config = loadStackConfig(argv[at + 1])
-  const server = makeControlServer({
+  const redisUrl = config.rates?.coinrank?.redisUrl
+  const deps: ControlDeps = {
     config,
     couch: makeCouchClient(config.couchUrl),
     unitState: systemdUnitState,
     restartUnit: systemdRestart,
-    probe: httpProbe
-  })
+    probe: httpProbe,
+    ...(redisUrl == null ? {} : { redis: makeRedisClient(redisUrl) })
+  }
+  const server = makeControlServer(deps)
   server.listen(config.port, '127.0.0.1', () => {
     console.log(`e2e control server on 127.0.0.1:${config.port}`)
   })
+  seedCoinrank(deps).then(
+    seeded => {
+      if (seeded) console.log("coinrank: the stack's own written to redis")
+    },
+    (error: unknown) => {
+      console.error(
+        `coinrank: not written: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      )
+    }
+  )
   return server
 }
