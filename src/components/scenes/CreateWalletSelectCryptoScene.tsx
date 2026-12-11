@@ -13,6 +13,7 @@ import { useHandler } from '../../hooks/useHandler'
 import { useWatch } from '../../hooks/useWatch'
 import { lstrings } from '../../locales/strings'
 import {
+  arrangeCreateWalletList,
   filterWalletCreateItemListBySearchText,
   getCreateWalletList,
   type MainWalletCreateItem,
@@ -99,19 +100,10 @@ const CreateWalletSelectCryptoComponent: React.FC<Props> = (props: Props) => {
     disableLegacy
   })
 
-  const createWalletList = React.useMemo(() => {
-    const preselectedList: WalletCreateItem[] = []
-    for (const edgeTokenId of defaultSelection) {
-      const i = createList.findIndex(
-        item =>
-          item.pluginId === edgeTokenId.pluginId &&
-          item.tokenId === edgeTokenId.tokenId
-      )
-      if (i === -1) continue
-      preselectedList.push(createList.splice(i, 1)[0])
-    }
-    return [...preselectedList, ...createList]
-  }, [createList, defaultSelection])
+  const createWalletList = React.useMemo(
+    () => arrangeCreateWalletList(createList, defaultSelection),
+    [createList, defaultSelection]
+  )
 
   const filteredCreateWalletList = React.useMemo(
     () => [

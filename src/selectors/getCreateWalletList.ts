@@ -225,6 +225,27 @@ export const getCreateWalletList = (
 }
 
 /**
+ * Moves the default assets to the top of a create list, in the order given.
+ * Assets missing from the list are skipped. Returns a new array and leaves
+ * the input list untouched.
+ */
+export const arrangeCreateWalletList = (
+  createList: WalletCreateItem[],
+  defaultSelection: EdgeAsset[]
+): WalletCreateItem[] => {
+  const remaining = [...createList]
+  const defaultItems: WalletCreateItem[] = []
+  for (const asset of defaultSelection) {
+    const index = remaining.findIndex(
+      item => item.pluginId === asset.pluginId && item.tokenId === asset.tokenId
+    )
+    if (index === -1) continue
+    defaultItems.push(remaining.splice(index, 1)[0])
+  }
+  return [...defaultItems, ...remaining]
+}
+
+/**
  * Breaks a display name into the forms a search term may match by prefix: the
  * whole name with its whitespace squashed out, plus each of its words in two
  * forms. Words split on whitespace keep their punctuation, so a query that
