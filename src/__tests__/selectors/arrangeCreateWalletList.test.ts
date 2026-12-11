@@ -67,6 +67,35 @@ describe('arrangeCreateWalletList', () => {
     )
   })
 
+  it('lists priority assets right after the defaults', () => {
+    const out = arrangeCreateWalletList(
+      createList,
+      [{ pluginId: 'litecoin', tokenId: null }],
+      [
+        { pluginId: 'solana', tokenId: null },
+        { pluginId: 'ethereum', tokenId: null }
+      ]
+    )
+    expect(keysOf(out)).toEqual(
+      keysOf([litecoin, solana, ethereum, bitcoin, usdc])
+    )
+  })
+
+  it('keeps a priority asset that is also a default with the defaults', () => {
+    const out = arrangeCreateWalletList(
+      createList,
+      [{ pluginId: 'solana', tokenId: null }],
+      [
+        { pluginId: 'monero', tokenId: null },
+        { pluginId: 'solana', tokenId: null },
+        { pluginId: 'litecoin', tokenId: null }
+      ]
+    )
+    expect(keysOf(out)).toEqual(
+      keysOf([solana, litecoin, bitcoin, ethereum, usdc])
+    )
+  })
+
   it('places a duplicated default once', () => {
     const out = arrangeCreateWalletList(createList, [
       { pluginId: 'bitcoin', tokenId: null },

@@ -406,6 +406,11 @@ export interface AppConfig {
   configName: string
   darkTheme: Theme
   defaultWallets: EdgeAsset[]
+  /**
+   * Assets the new-account wallet picker lists right after the defaults,
+   * unselected. Not used for referral accounts.
+   */
+  priorityWallets?: EdgeAsset[]
   forceCloseUrl: string
   ip2faSite: string
   knowledgeBase: string

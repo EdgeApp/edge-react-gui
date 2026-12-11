@@ -225,24 +225,32 @@ export const getCreateWalletList = (
 }
 
 /**
- * Moves the default assets to the top of a create list, in the order given.
- * Assets missing from the list are skipped. Returns a new array and leaves
- * the input list untouched.
+ * Moves the default assets to the top of a create list, followed by the
+ * priority assets, each in the order given. Assets missing from the list are
+ * skipped, and a priority asset that is also a default stays with the
+ * defaults. Returns a new array and leaves the input list untouched.
  */
 export const arrangeCreateWalletList = (
   createList: WalletCreateItem[],
-  defaultSelection: EdgeAsset[]
+  defaultSelection: EdgeAsset[],
+  prioritySelection: EdgeAsset[] = []
 ): WalletCreateItem[] => {
   const remaining = [...createList]
-  const defaultItems: WalletCreateItem[] = []
-  for (const asset of defaultSelection) {
-    const index = remaining.findIndex(
-      item => item.pluginId === asset.pluginId && item.tokenId === asset.tokenId
-    )
-    if (index === -1) continue
-    defaultItems.push(remaining.splice(index, 1)[0])
+  const takeItems = (assets: EdgeAsset[]): WalletCreateItem[] => {
+    const out: WalletCreateItem[] = []
+    for (const asset of assets) {
+      const index = remaining.findIndex(
+        item =>
+          item.pluginId === asset.pluginId && item.tokenId === asset.tokenId
+      )
+      if (index === -1) continue
+      out.push(remaining.splice(index, 1)[0])
+    }
+    return out
   }
-  return [...defaultItems, ...remaining]
+  const defaultItems = takeItems(defaultSelection)
+  const priorityItems = takeItems(prioritySelection)
+  return [...defaultItems, ...priorityItems, ...remaining]
 }
 
 /**

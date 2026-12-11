@@ -49,6 +49,8 @@ export interface CreateWalletSelectCryptoParams {
     items: WalletCreateItem[]
   ) => Promise<void>
   defaultSelection?: EdgeAsset[]
+  /** Assets listed right after the defaults, but not selected */
+  prioritySelection?: EdgeAsset[]
   disableLegacy?: boolean
   splitPluginIds?: string[]
   splitSourceWalletId?: string
@@ -64,6 +66,7 @@ const CreateWalletSelectCryptoComponent: React.FC<Props> = (props: Props) => {
   const {
     newAccountFlow,
     defaultSelection = [],
+    prioritySelection = [],
     disableLegacy = false,
     splitPluginIds = [],
     splitSourceWalletId
@@ -101,8 +104,9 @@ const CreateWalletSelectCryptoComponent: React.FC<Props> = (props: Props) => {
   })
 
   const createWalletList = React.useMemo(
-    () => arrangeCreateWalletList(createList, defaultSelection),
-    [createList, defaultSelection]
+    () =>
+      arrangeCreateWalletList(createList, defaultSelection, prioritySelection),
+    [createList, defaultSelection, prioritySelection]
   )
 
   const filteredCreateWalletList = React.useMemo(

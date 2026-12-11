@@ -3,6 +3,8 @@ import { render } from '@testing-library/react-native'
 import * as React from 'react'
 
 import { CreateWalletSelectCryptoScene } from '../../components/scenes/CreateWalletSelectCryptoScene'
+import { avaxCurrencyInfo } from '../../util/fake/fakeAvaxInfo'
+import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
 import { makeFakeCurrencyConfig } from '../../util/fake/fakeCurrencyConfig'
 import { ethCurrencyInfo } from '../../util/fake/fakeEthInfo'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
@@ -80,6 +82,48 @@ describe('CreateWalletSelectCrypto', () => {
     )
 
     expect(rendered.toJSON()).toMatchSnapshot()
+    rendered.unmount()
+  })
+
+  it('lists defaults, then priority assets, and selects only the defaults', () => {
+    const state: FakeState = {
+      core: {
+        account: {
+          currencyConfig: {
+            bitcoin: makeFakeCurrencyConfig(btcCurrencyInfo),
+            ethereum: makeFakeCurrencyConfig(ethCurrencyInfo),
+            avalanche: makeFakeCurrencyConfig(avaxCurrencyInfo)
+          },
+          currencyWallets: {},
+          watch: () => () => {}
+        }
+      }
+    }
+
+    const rendered = render(
+      <FakeProviders initialState={state}>
+        <CreateWalletSelectCryptoScene
+          {...fakeEdgeAppSceneProps('createWalletSelectCrypto', {
+            defaultSelection: [{ pluginId: 'avalanche', tokenId: null }],
+            prioritySelection: [{ pluginId: 'ethereum', tokenId: null }],
+            disableLegacy: true
+          })}
+        />
+      </FakeProviders>
+    )
+
+    const rowIds = rendered
+      .getAllByTestId(/^createWalletRow\./)
+      .map(row => row.props.testID)
+    expect(rowIds).toEqual([
+      'createWalletRow.create-wallet:avalanche-avalanche',
+      'createWalletRow.create-wallet:ethereum-ethereum',
+      'createWalletRow.create-wallet:bitcoin-bitcoin'
+    ])
+    const switchValues = rendered
+      .getAllByRole('switch')
+      .map(toggle => toggle.props.value)
+    expect(switchValues).toEqual([true, false, false])
     rendered.unmount()
   })
 })
