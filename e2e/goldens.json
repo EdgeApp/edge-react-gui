@@ -1,0 +1,7 @@
+{
+  "directory": "edge",
+  "parents": {
+    "develop": ["master"],
+    "*": ["develop", "master"]
+  }
+}
