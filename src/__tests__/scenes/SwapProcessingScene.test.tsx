@@ -5,6 +5,7 @@ import {
   type EdgeCurrencyWallet,
   type EdgeSwapQuote,
   type EdgeSwapRequest,
+  PendingFundsError,
   SwapAboveLimitError,
   SwapCurrencyError
 } from 'edge-core-js'
@@ -311,5 +312,23 @@ describe('SwapProcessingScene "to" quote fallback', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(showToast).not.toHaveBeenCalled()
     expect(shownErrorMessage(navigate)).toBeDefined()
+  })
+})
+
+describe('SwapProcessingScene pending funds', () => {
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  it('tells the user to wait when a syncing non-EVM wallet refuses to spend', async () => {
+    const { navigate } = await renderScene({
+      fetchSwapQuotes: async () => {
+        throw new PendingFundsError('')
+      }
+    })
+
+    expect(shownErrorMessage(navigate)).toEqual(
+      lstrings.send_funds_not_spendable_error_message
+    )
   })
 })
