@@ -1,6 +1,7 @@
 import { gt, gte } from 'biggystring'
 import {
   asMaybeInsufficientFundsError,
+  asMaybePendingFundsError,
   asMaybeSwapAboveLimitError,
   asMaybeSwapBelowLimitError,
   asMaybeSwapCurrencyError,
@@ -26,6 +27,7 @@ import { getSpecialCurrencyInfo } from '../../constants/WalletAndCurrencyConstan
 import { useSwapRequestOptions } from '../../hooks/swap/useSwapRequestOptions'
 import { useHandler } from '../../hooks/useHandler'
 import { useLinkPromoRelease } from '../../hooks/useLinkPromoRelease'
+import { useSyncBlockedSpend } from '../../hooks/useSyncBlockedSpend'
 import { useTabBlur } from '../../hooks/useTabBlur'
 import { useWatch } from '../../hooks/useWatch'
 import { lstrings } from '../../locales/strings'
@@ -62,6 +64,7 @@ import { KavButtons } from '../buttons/KavButtons'
 import { SceneButtons } from '../buttons/SceneButtons'
 import { AlertCardUi4 } from '../cards/AlertCard'
 import { EdgeCard } from '../cards/EdgeCard'
+import { SyncBlockedCard } from '../cards/SyncBlockedCard'
 import {
   EdgeAnim,
   fadeInDown30,
@@ -168,6 +171,8 @@ export const SwapCreateScene: React.FC<Props> = props => {
     toWalletId == null ? undefined : currencyWallets[toWalletId]
   const fromWallet: EdgeCurrencyWallet | undefined =
     fromWalletId == null ? undefined : currencyWallets[fromWalletId]
+  // A source wallet that cannot spend until its sync completes gets no quote:
+  const syncBlocked = useSyncBlockedSpend(fromWallet)
   const fromDisplayDenom = useSelector(state =>
     fromWallet == null
       ? undefined
@@ -236,6 +241,7 @@ export const SwapCreateScene: React.FC<Props> = props => {
     zeroString(inputNativeAmount) ||
     // Don't show next button if the amount exceeds the balance:
     checkAmountExceedsBalance()
+  const isNextDisabled = isNextHidden || syncBlocked
 
   //
   // Effects
@@ -283,6 +289,10 @@ export const SwapCreateScene: React.FC<Props> = props => {
 
     // Unknown error, clear it no matter what the user changes.
     if (!(error instanceof Error) || error.name == null) {
+      clearError = true
+    }
+    // The funds may be spendable by now, or the wallet may be another one:
+    else if (asMaybePendingFundsError(error) != null) {
       clearError = true
     }
     // Amount related errors
@@ -583,6 +593,7 @@ export const SwapCreateScene: React.FC<Props> = props => {
   )
 
   const handleMaxPress = useHandler(() => {
+    if (syncBlocked) return
     if (toWallet == null) {
       showWarning(lstrings.exchange_select_receiving_wallet, {
         trackError: false
@@ -614,6 +625,7 @@ export const SwapCreateScene: React.FC<Props> = props => {
   const handleNext = useHandler(() => {
     // Should only happen if the user initiated the swap from the keyboard
     if (fromWallet == null || toWallet == null) return
+    if (syncBlocked) return
 
     if (zeroString(inputNativeAmount)) {
       showToast(
@@ -704,6 +716,8 @@ export const SwapCreateScene: React.FC<Props> = props => {
     const { minimumPopupModals } = fromWalletSpecialCurrencyInfo
     const primaryNativeBalance = fromWalletBalanceMap.get(fromTokenId) ?? '0'
 
+    if (syncBlocked) return <SyncBlockedCard />
+
     if (
       minimumPopupModals != null &&
       primaryNativeBalance < minimumPopupModals.minimumNativeBalance
@@ -753,7 +767,7 @@ export const SwapCreateScene: React.FC<Props> = props => {
             primary={{
               label: lstrings.string_next_capitalized,
               onPress: handleNext,
-              disabled: isNextHidden
+              disabled: isNextDisabled
             }}
             tertiary={{
               label: lstrings.string_cancel_cap,
@@ -785,7 +799,7 @@ export const SwapCreateScene: React.FC<Props> = props => {
                 onSelectWallet={handleFromSelectWallet}
                 placeholders={[
                   isNextHidden ? lstrings.string_tap_to_edit : fromCurrencyCode,
-                  isNextHidden ? '' : lstrings.string_tap_next_for_quote
+                  isNextDisabled ? '' : lstrings.string_tap_next_for_quote
                 ]}
                 tokenId={fromTokenId}
                 wallet={fromWallet}
@@ -829,7 +843,7 @@ export const SwapCreateScene: React.FC<Props> = props => {
                 onSelectWallet={handleToSelectWallet}
                 placeholders={[
                   isNextHidden ? lstrings.string_tap_to_edit : toCurrencyCode,
-                  isNextHidden ? '' : lstrings.string_tap_next_for_quote
+                  isNextDisabled ? '' : lstrings.string_tap_next_for_quote
                 ]}
                 tokenId={toTokenId}
                 wallet={toWallet}
@@ -863,7 +877,7 @@ export const SwapCreateScene: React.FC<Props> = props => {
           ) : null}
           <EdgeAnim enter={fadeInDown60}>{renderAlert()}</EdgeAnim>
           <EdgeAnim enter={fadeInDown90}>
-            {isNextHidden || isKeyboardOpen ? null : (
+            {isNextDisabled || isKeyboardOpen ? null : (
               <SceneButtons
                 primary={{
                   label: lstrings.string_next_capitalized,

@@ -565,11 +565,23 @@ describe('SwapCreateScene Stealth Swap bans', () => {
     pluginId: 'litecoin',
     walletType: 'wallet:litecoin'
   })
+  // A chain that cannot spend until its sync completes:
+  const zecConfig = makeFakeCurrencyConfig({
+    ...btcCurrencyInfo,
+    currencyCode: 'ZEC',
+    displayName: 'Zcash',
+    pluginId: 'zcash',
+    walletType: 'wallet:zcash'
+  })
+  let zecSyncRatio = 0.5
   const makeWallet = (
     id: string,
     currencyConfig: typeof btcConfig
   ): EdgeCurrencyWallet =>
     ({
+      get syncStatus() {
+        return { totalRatio: zecSyncRatio }
+      },
       balanceMap: new Map([[null, '100000000']]),
       balances: { [currencyConfig.currencyInfo.currencyCode]: '100000000' },
       currencyConfig,
@@ -591,6 +603,7 @@ describe('SwapCreateScene Stealth Swap bans', () => {
     reasonShown: (currencyCode: string) => boolean
     stealthArmed: () => boolean
     stealthDimmed: () => boolean
+    syncCardShown: () => boolean
     toggleStealth: () => void
     unmount: () => void
   }
@@ -615,12 +628,14 @@ describe('SwapCreateScene Stealth Swap bans', () => {
           currencyConfig: {
             bitcoin: btcConfig,
             ethereum: ethConfig,
-            litecoin: ltcConfig
+            litecoin: ltcConfig,
+            zcash: zecConfig
           },
           currencyWallets: {
             btc: makeWallet('btc', btcConfig),
             eth: makeWallet('eth', ethConfig),
-            ltc: makeWallet('ltc', ltcConfig)
+            ltc: makeWallet('ltc', ltcConfig),
+            zec: makeWallet('zec', zecConfig)
           },
           swapConfig: {},
           watch: () => () => {}
@@ -695,6 +710,8 @@ describe('SwapCreateScene Stealth Swap bans', () => {
       stealthArmed: () =>
         rendered.queryByText(stealthInfo(), { exact: false }) != null,
       stealthDimmed: () => toggleProps().disabled === true,
+      syncCardShown: () =>
+        rendered.queryByText(lstrings.wallet_sync_blocked_title) != null,
       toggleStealth: () => {
         fireEvent.press(rendered.getByText(lstrings.stealth_swap_toggle))
       },
@@ -810,6 +827,43 @@ describe('SwapCreateScene Stealth Swap bans', () => {
       tokenId: null
     })
     expect(toAssets).toContainEqual({ pluginId: 'ethereum', tokenId: null })
+    scene.unmount()
+  })
+
+  it('holds a quote while the source wallet syncs', () => {
+    zecSyncRatio = 0.5
+    const scene = renderScene({})
+    scene.pickPair('zec', 'eth')
+    expect(scene.syncCardShown()).toBe(true)
+
+    scene.pressMax()
+    expect(scene.navigate).not.toHaveBeenCalledWith(
+      'swapProcessing',
+      expect.anything()
+    )
+
+    // The same scene quotes once the sync completes:
+    zecSyncRatio = 1
+    scene.pickPair('btc', 'eth')
+    scene.pickPair('zec', 'eth')
+    expect(scene.syncCardShown()).toBe(false)
+    scene.pressMax()
+    expect(scene.navigate).toHaveBeenCalledWith(
+      'swapProcessing',
+      expect.anything()
+    )
+    scene.unmount()
+  })
+
+  it('quotes a syncing wallet on a chain without the sync hold', () => {
+    zecSyncRatio = 0.5
+    const scene = renderScene({})
+    expect(scene.syncCardShown()).toBe(false)
+    scene.pressMax()
+    expect(scene.navigate).toHaveBeenCalledWith(
+      'swapProcessing',
+      expect.anything()
+    )
     scene.unmount()
   })
 })
