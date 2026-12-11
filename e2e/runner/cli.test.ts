@@ -8,6 +8,7 @@ import {
   cacheOf,
   contextOf,
   main,
+  NO_CHECKOUT,
   parseArgs,
   runDepsOf,
   serverRefs,
@@ -100,6 +101,8 @@ async function harness(): Promise<any> {
     steps: []
   })
   const interactive: Array<{ file: string; args: string[]; key?: string }> = []
+  // The checkout the CLI runs, as the runner would run its own:
+  const gui = guiCheckout()
   // The machines client and relay of the key the run's environment names:
   const contextFor = (key: string): Partial<StackContext> => ({
     machines: machinesClient({
@@ -130,6 +133,7 @@ async function harness(): Promise<any> {
     await main(args, {
       env: { HOME: homeDir, EDGE_E2E_CONFIG: configFile, ...env },
       print: line => lines.push(line),
+      checkout: gui.path,
       masonTransport: mason.transport,
       s3For: () => s3,
       context: contextFor(env.MASON_API_KEY ?? ''),
@@ -178,6 +182,7 @@ async function harness(): Promise<any> {
     ).stackUp(checkout, [])
   }
   return {
+    gui,
     stackUpAs,
     run,
     lines,
@@ -196,17 +201,9 @@ const UP_ID = 'e2e-checkout-20261201-100000'
 
 describe('the e2e CLI', () => {
   it('brings a stack up, lists it, prints its handle, and takes it down', async () => {
-    const { run, lines, mason, home } = await harness()
-    const gui = guiCheckout()
+    const { gui, run, lines, mason, home } = await harness()
     assert.equal(
-      await run([
-        'stack',
-        'up',
-        '--checkout',
-        gui.path,
-        '--api-keys',
-        gui.apiKeysPath
-      ]),
+      await run(['stack', 'up', '--api-keys', gui.apiKeysPath]),
       0,
       lines.join('\n')
     )
@@ -247,16 +244,8 @@ describe('the e2e CLI', () => {
   })
 
   it('takes --name and --ttl, and refuses a bad --ttl before any request', async () => {
-    const { run, lines, mason } = await harness()
-    const gui = guiCheckout()
-    const args = [
-      'stack',
-      'up',
-      '--checkout',
-      gui.path,
-      '--api-keys',
-      gui.apiKeysPath
-    ]
+    const { gui, run, lines, mason } = await harness()
+    const args = ['stack', 'up', '--api-keys', gui.apiKeysPath]
     assert.equal(await run([...args, '--name', 'p07', '--ttl', '30']), 0)
     assert.equal(lines[lines.length - 1], `stack: ${UP_ID} p07`)
     assert.equal(mason.machines[0].request.ttlMinutes, 30)
@@ -274,15 +263,12 @@ describe('the e2e CLI', () => {
   })
 
   it('names a stack after its first server branch', async () => {
-    const { run, lines, stack, repo } = await harness()
+    const { gui, run, lines, stack, repo } = await harness()
     stack.commits = { info: repo.branchCommit }
-    const gui = guiCheckout()
     assert.equal(
       await run([
         'stack',
         'up',
-        '--checkout',
-        gui.path,
         '--api-keys',
         gui.apiKeysPath,
         '--with',
@@ -296,17 +282,9 @@ describe('the e2e CLI', () => {
     )
   })
 
-  it("reads up's secrets from Mason with the tester key, and blocks a missing one or a missing checkout before any machine", async () => {
-    const { run, lines, mason, s3 } = await harness()
-    const gui = guiCheckout()
-    const args = [
-      'stack',
-      'up',
-      '--checkout',
-      gui.path,
-      '--api-keys',
-      gui.apiKeysPath
-    ]
+  it("reads up's secrets from Mason with the tester key, and blocks a missing one or a --checkout before any machine", async () => {
+    const { gui, run, lines, mason, s3 } = await harness()
+    const args = ['stack', 'up', '--api-keys', gui.apiKeysPath]
     assert.equal(await run(args), 0)
     // IP_API and TESTING_SPACE, each fetched by id with the tester key:
     const fetched = (mason as FakeMason).requests.filter(request =>
@@ -346,21 +324,11 @@ describe('the e2e CLI', () => {
       lines[lines.length - 1],
       /^blocked: no tester key: set MASON_SECRETS_KEY/
     )
-    assert.equal(await run(['stack', 'up']), 2)
-    assert.match(lines[lines.length - 1], /needs --checkout/)
+    assert.equal(await run(['stack', 'up', '--checkout', gui.path]), 2)
+    assert.equal(lines[lines.length - 1], `blocked: ${NO_CHECKOUT}`)
     assert.equal(await run([...args, 'stray']), 2)
     assert.match(lines[lines.length - 1], /^blocked: stack up takes no stray/)
-    assert.equal(
-      await run([
-        'stack',
-        'up',
-        '--checkout',
-        gui.path,
-        '--with',
-        'edge-core-js=jon/x'
-      ]),
-      2
-    )
+    assert.equal(await run(['stack', 'up', '--with', 'edge-core-js=jon/x']), 2)
     assert.match(
       lines[lines.length - 1],
       /takes --with only for edge-login-server, edge-sync-server, edge-info-server, edge-change-server, edge-rates-server, edge-push-server, edge-referral-server/
@@ -369,8 +337,7 @@ describe('the e2e CLI', () => {
   })
 
   it('takes stack up --fixed-rates <file>, and blocks a bad one before any machine', async () => {
-    const { run, lines, mason, relay } = await harness()
-    const gui = guiCheckout()
+    const { gui, run, lines, mason, relay } = await harness()
     const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-cli-rates-'))
     const file = join(dir, 'rates.json')
     writeFileSync(
@@ -380,14 +347,7 @@ describe('the e2e CLI', () => {
         overrides: [{ rate: 0.8, fiatCurrency: 'iso:GBP' }]
       })
     )
-    const args = [
-      'stack',
-      'up',
-      '--checkout',
-      gui.path,
-      '--api-keys',
-      gui.apiKeysPath
-    ]
+    const args = ['stack', 'up', '--api-keys', gui.apiKeysPath]
     assert.equal(
       await run([...args, '--fixed-rates', file]),
       0,
@@ -422,8 +382,7 @@ describe('the e2e CLI', () => {
   })
 
   it('passes run --fixed-rates <file> to the stack run brings up, and refuses it with --stack', async () => {
-    const { run, lines, mason, relay, stackUpAs } = await harness()
-    const gui = guiCheckout()
+    const { gui, run, lines, mason, relay, stackUpAs } = await harness()
     const file = join(
       mkdtempSync(join(tmpdir(), 'edge-e2e-cli-rates-')),
       'r.json'
@@ -484,19 +443,8 @@ describe('the e2e CLI', () => {
   })
 
   it('takes a stack down, lists, reaps and reads handles with no tester key and no secret', async () => {
-    const { run, lines, mason } = await harness()
-    const gui = guiCheckout()
-    assert.equal(
-      await run([
-        'stack',
-        'up',
-        '--checkout',
-        gui.path,
-        '--api-keys',
-        gui.apiKeysPath
-      ]),
-      0
-    )
+    const { gui, run, lines, mason } = await harness()
+    assert.equal(await run(['stack', 'up', '--api-keys', gui.apiKeysPath]), 0)
     const { MASON_SECRETS_KEY: _, ...noTester } = MASON_ENV
     for (const name of ['TESTING_SPACE', 'IP_API', 'DEV_SPACE'])
       without(mason, name)
@@ -519,20 +467,9 @@ describe('the e2e CLI', () => {
   })
 
   it("keeps a stack to its own key: B's status, handle, down and ssh, and a second client of A", async () => {
-    const { run, lines, mason, home, interactive, readStackAs } =
+    const { gui, run, lines, mason, home, interactive, readStackAs } =
       await harness()
-    const gui = guiCheckout()
-    assert.equal(
-      await run([
-        'stack',
-        'up',
-        '--checkout',
-        gui.path,
-        '--api-keys',
-        gui.apiKeysPath
-      ]),
-      0
-    )
+    assert.equal(await run(['stack', 'up', '--api-keys', gui.apiKeysPath]), 0)
     const machine = mason.machines[0]
     const B = { ...MASON_ENV, MASON_API_KEY: KEY_B }
     const notAmong = `blocked: no stack ${UP_ID} among the machines of your work key (MASON_API_KEY): a stack is reached only with the key that brought it up. One you lost ends at its TTL; an admin can destroy it sooner (mason machine destroy <tm-id>)`
@@ -579,7 +516,7 @@ describe('the e2e CLI', () => {
         key: TEST_WORK_KEY
       }
     ])
-    // As yarn v1 passes it on, with the first `--` dropped:
+    // As npm run passes it on when it has taken the only `--`:
     assert.equal(
       await run([
         'stack',
@@ -685,28 +622,22 @@ describe('the e2e CLI', () => {
 describe('argument parsing', () => {
   it('reads flags, inline values and repeated --with', () => {
     const parsed = parseArgs(
-      ['--checkout=/x', '--with', 'a=b', '--with', 'c=d', 'pos'],
-      ['checkout', 'with']
+      ['--stack=/x', '--with', 'a=b', '--with', 'c=d', 'pos'],
+      ['stack', 'with']
     )
     assert.deepEqual(parsed, {
       positional: ['pos'],
-      flags: { checkout: '/x' },
+      flags: { stack: '/x' },
       withs: ['a=b', 'c=d'],
       lists: {}
     })
-    assert.throws(
-      () => parseArgs(['--checkout'], ['checkout']),
-      /needs a value/
-    )
+    assert.throws(() => parseArgs(['--stack'], ['stack']), /needs a value/)
     // A flag is never another flag's value; an inline one may start with --:
     assert.throws(
-      () => parseArgs(['--checkout', '--name', 'p03'], ['checkout', 'name']),
-      /--checkout needs a value/
+      () => parseArgs(['--stack', '--name', 'p03'], ['stack', 'name']),
+      /--stack needs a value/
     )
-    assert.equal(
-      parseArgs(['--checkout=--odd'], ['checkout']).flags.checkout,
-      '--odd'
-    )
+    assert.equal(parseArgs(['--stack=--odd'], ['stack']).flags.stack, '--odd')
   })
 
   it('maps server modules to servers', () => {
@@ -761,6 +692,8 @@ describe('e2e build and builds prune', () => {
       await main(args, {
         env: { HOME: home, EDGE_E2E_CONFIG: configFile, ...env },
         print: line => lines.push(line),
+        // A checkout that is not there: a build with no --with for the GUI blocks on it.
+        checkout: join(home, 'gui'),
         s3For: space => (space.key.accessKey === 'DEVACCESS' ? dev : testing),
         cache: {
           exec: exec.exec,
@@ -870,7 +803,10 @@ describe('e2e build and builds prune', () => {
       "blocked: develop has no e2e build variant; it needs edge-react-gui's M2"
     )
     assert.equal(await h.run(['build']), 2)
-    assert.match(h.lines[h.lines.length - 1], /build needs --checkout/)
+    assert.match(
+      h.lines[h.lines.length - 1],
+      /^blocked: the checkout .*gui does not exist$/
+    )
     assert.equal(await h.run(['build', 'extra']), 2)
     assert.equal(
       await h.run(['build', '--with', 'edge-react-gui=master'], {}),

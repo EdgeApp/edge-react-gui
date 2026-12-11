@@ -145,7 +145,6 @@ export const NAMES_THE_PROJECT = [
   'cli.ts',
   'cliRun.test.ts',
   'compositions/build/compose.test.ts',
-  'copy.test.ts',
   'harness.ts',
   'run.test.ts',
   'run.ts',
@@ -371,7 +370,9 @@ describe('the scans catch what they ban', () => {
       `const k = 'https://balls.edge.app/x'`,
       `const m = '${'root' + '@203.0.113.7'}'`,
       `const n = '${'10.' + '10.8.1'}'`,
-      `const o = '${'https://fixture-bucket.fixture-1.digitalocean' + 'spaces.com'}'`
+      `const o = '${
+        'https://fixture-bucket.fixture-1.digitalocean' + 'spaces.com'
+      }'`
     ].join('\n')
     const file = join(dir, 'planted.ts')
     writeFileSync(file, planted)

@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { goldenPinPath } from '../core/goldens'
-import { type Handoff, HARNESS_VERSION } from '../core/harness'
+import type { Handoff } from '../core/harness'
 
 /** The stack's info host, whose request in the access log shows a launch reached the stack. */
 export const INFO_HOST = 'info.p01.example.com'
@@ -14,7 +14,6 @@ export const INFO_HOST = 'info.p01.example.com'
  */
 export function makeHandoff(dir: string, over: Partial<Handoff> = {}): Handoff {
   return {
-    version: HARNESS_VERSION,
     devices: {
       phone: {
         id: 'device-1',

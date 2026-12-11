@@ -18,7 +18,6 @@ import {
   dropStage,
   fetchGoldens,
   goldenKey,
-  goldensCheckoutOf,
   goldenStore,
   goldenVariant,
   mergeStages,
@@ -533,16 +532,6 @@ describe('goldens', () => {
       /goldens\/paul_x\/ holds 1 object\(s\) not in develop, accepted after its promotion; kept: goldens\/paul_x\/edge\/late\.44\.png/
     )
     assert.equal(store.objects.has('goldens/paul_x/edge/late.44.png'), true)
-  })
-
-  it('finds the GUI checkout holding e2e/goldens.json above a directory', () => {
-    const gui = checkout({ directory: 'edge', parents: {} })
-    mkdirSync(join(gui, 'e2e', 'tests', 'deep'), { recursive: true })
-    assert.equal(goldensCheckoutOf(join(gui, 'e2e', 'tests', 'deep')), gui)
-    assert.equal(
-      goldensCheckoutOf(mkdtempSync(join(tmpdir(), 'edge-e2e-none-'))),
-      undefined
-    )
   })
 
   it('reaches the bucket through the Spaces client', async () => {

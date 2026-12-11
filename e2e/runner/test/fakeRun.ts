@@ -1,9 +1,9 @@
-// Test helpers for the run: a fixture GUI checkout holding a version 2 (or
-// 1) harness, written into a temporary directory and loaded through its own
-// `node_modules/sucrase` (a link to this repository's); an in-memory goldens
-// bucket; and a run's dependencies over the fake devices target.
+// Test helpers for the run: a fixture GUI checkout holding a harness of its
+// own, written into a temporary directory and loaded through this process's
+// sucrase, which the runner already runs under; an in-memory goldens bucket;
+// and a run's dependencies over the fake devices target.
 
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -11,19 +11,15 @@ import type { BuildAnswer } from '../compositions/build/compose'
 import type { MasonBuild } from '../compositions/build/mason'
 import { devicesClient } from '../devices'
 import type { GoldenStore } from '../goldens'
-import type { StackHandle } from '../harness'
+import type { HarnessModule, StackHandle } from '../harness'
 import type { RunDeps } from '../run'
 import { FakeMason, testTarget } from './fakeMason'
 import { testConfig } from './fakes'
 
-const ROOT = join(__dirname, '..', '..', '..')
-
-/** The fixture harness: the plan's v2 exports, recording each attach. */
-export const FIXTURE_HARNESS = (version: number): string => `
+/** The fixture harness: the harness's exports, recording each attach. */
+export const FIXTURE_HARNESS = `
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-
-export const HARNESS_VERSION = ${version}
 
 const APP = { 'ios-app': 'edge-ios', 'android-app': 'edge-android' }
 const PLATFORM = { 'ios-app': 'ios', 'android-app': 'android' }
@@ -118,27 +114,24 @@ export default {
 `
 
 /** A fixture GUI checkout: its harness, a test file and `node_modules/sucrase`. */
-export function fixtureCheckout(
-  options: { version?: number; sucrase?: boolean; spec?: string } = {}
-): { checkout: string; testFile: string } {
+export function fixtureCheckout(options: { spec?: string } = {}): {
+  checkout: string
+  testFile: string
+  harness: HarnessModule
+} {
   const checkout = mkdtempSync(join(tmpdir(), 'edge-e2e-gui-'))
   const write = (path: string, text: string): void => {
     mkdirSync(dirname(join(checkout, path)), { recursive: true })
     writeFileSync(join(checkout, path), text)
   }
   write('package.json', '{ "name": "edge-react-gui-fixture" }\n')
-  write('e2e/core/harness.ts', FIXTURE_HARNESS(options.version ?? 2))
+  write('e2e/core/harness.ts', FIXTURE_HARNESS)
   write('e2e/tests/accounts/login/wallets.e2e.ts', options.spec ?? FIXTURE_SPEC)
-  if (options.sucrase !== false) {
-    mkdirSync(join(checkout, 'node_modules'))
-    symlinkSync(
-      join(ROOT, 'node_modules', 'sucrase'),
-      join(checkout, 'node_modules', 'sucrase')
-    )
-  }
   return {
     checkout,
-    testFile: join(checkout, 'e2e/tests/accounts/login/wallets.e2e.ts')
+    testFile: join(checkout, 'e2e/tests/accounts/login/wallets.e2e.ts'),
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    harness: require(join(checkout, 'e2e', 'core', 'harness.ts'))
   }
 }
 

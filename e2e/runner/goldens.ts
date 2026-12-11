@@ -35,7 +35,7 @@ import {
   readFileSync,
   writeFileSync
 } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 
 import { Blocked, HarnessFault } from './errors'
 import { SpaceKey, SpacesClient } from './spaces'
@@ -174,17 +174,6 @@ export function readSuite(checkout: string): Suite {
   )
     throw new HarnessFault(`${file} names no goldens directory and parents`)
   return { directory, parents }
-}
-
-/** The GUI checkout at or above `dir`: the nearest folder holding `e2e/goldens.json`. */
-export function goldensCheckoutOf(dir: string): string | undefined {
-  let at = resolve(dir)
-  for (;;) {
-    if (existsSync(join(at, 'e2e', 'goldens.json'))) return at
-    const up = dirname(at)
-    if (up === at) return undefined
-    at = up
-  }
 }
 
 /**

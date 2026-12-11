@@ -1,17 +1,18 @@
-// `yarn e2e <command>` (`npx yarn@1 e2e …` where yarn is not installed):
+// `npm run -s e2e -- <command>`, through e2e/cli.ts, in the checkout the
+// runner runs: its tests, harness, control server and branch.
 //
-//   run <gui checkout>/e2e/tests/<…>.e2e.ts [--scenario s] [--surface ios-app|android-app]
+//   run e2e/tests/<…>.e2e.ts [--scenario s] [--surface ios-app|android-app]
 //       [--stack <id|handle file>] [--with <module>=<ref>…] [--exclude-devices id@mesh,…]
 //       [--accept-goldens <checkpoint>…] [--run-dir <dir>] [--fixed-rates <file>] --app <kind>=<id>…
 //                                   one scenario on leased phones (run.ts)
 //   devices                         the work target's devices, classes and holders
-//   goldens merge --from <stage> --to <stage> [--dry-run] [--checkout <gui>]
+//   goldens merge --from <stage> --to <stage> [--dry-run]
 //   goldens drop --stage <stage>
-//   build [--checkout <gui>] [--with <module>=<ref>…]
+//   build [--with <module>=<ref>…]
 //                                   the composition's e2e build on Mason, made once
 //   builds prune                    delete e2e-build_* branches older than 14 days
 //   stack image                     build the stack image (a Mason snapshot) if it is missing
-//   stack up --checkout <gui> [--name pNN] [--ttl <minutes>] [--with <server module>=<ref>…]
+//   stack up [--name pNN] [--ttl <minutes>] [--with <server module>=<ref>…]
 //       [--api-keys <file>] [--fixed-rates <file>]
 //   stack down <id>
 //   stack status
@@ -36,8 +37,16 @@ import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { BranchContext, pruneBuilds } from './compositions/build/branch'
-import { BuildAnswer, buildComposition, BuildContext } from './compositions/build/compose'
-import { downloadTo, masonClient, MasonTransport } from './compositions/build/mason'
+import {
+  BuildAnswer,
+  buildComposition,
+  BuildContext
+} from './compositions/build/compose'
+import {
+  downloadTo,
+  masonClient,
+  MasonTransport
+} from './compositions/build/mason'
 import { CacheContext, remoteOf } from './compositions/cache'
 import { capabilitiesOf } from './capabilities'
 import {
@@ -58,16 +67,14 @@ import { checkDevicesKey, DevicesClient, devicesClient } from './devices'
 import { Blocked, errorLine, EXIT_CODES, MasonError, statusOf } from './errors'
 import { execFile, execInherit, relayEnvOf, relayRemote } from './exec'
 import {
-  DEFAULT_SUITE,
   dropStage,
-  goldensCheckoutOf,
   GoldenStore,
   goldenStore,
   mergeStages,
   readSuite
 } from './goldens'
-import { StackHandle } from './harness'
-import { loadCheckout } from './load'
+import { HarnessModule, StackHandle } from './harness'
+import { CHECKOUT, loadSpec } from './load'
 import { Machines, machinesClient } from './machines'
 import {
   MasonTarget,
@@ -143,28 +150,33 @@ export interface CliDeps {
   run?: Partial<RunDeps>
   /** The CA a build download's signed storage is checked against (tests only). */
   downloadCa?: string
-  /** The directory `goldens merge` looks for a GUI checkout above (the cwd). */
-  cwd?: string
+  /** The checkout the runner runs: its own, unless a test names a fixture's. */
+  checkout?: string
+  /** The harness `run` hands specs to: the checkout's own, unless a test names a fixture's. */
+  harness?: HarnessModule
 }
 
-export const USAGE = `usage: e2e run <gui checkout>/e2e/tests/<…>.e2e.ts [--scenario s] [--surface ios-app|android-app] [--stack <id|handle file>] [--with <module>=<ref>…] [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] [--fixed-rates <file>] --app <kind>=<id>…
+export const USAGE = `usage: e2e run e2e/tests/<…>.e2e.ts [--scenario s] [--surface ios-app|android-app] [--stack <id|handle file>] [--with <module>=<ref>…] [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] [--fixed-rates <file>] --app <kind>=<id>…
        e2e devices
-       e2e goldens merge --from <stage> --to <stage> [--dry-run] [--checkout <gui checkout>]
+       e2e goldens merge --from <stage> --to <stage> [--dry-run]
        e2e goldens drop --stage <stage>
-       e2e build [--checkout <gui checkout>] [--with <module>=<ref>…]
+       e2e build [--with <module>=<ref>…]
        e2e builds prune
        e2e stack image
-       e2e stack up --checkout <gui checkout> [--name pNN] [--ttl <minutes>] [--with <server module>=<ref>…] [--api-keys <file>] [--fixed-rates <file>]
+       e2e stack up [--name pNN] [--ttl <minutes>] [--with <server module>=<ref>…] [--api-keys <file>] [--fixed-rates <file>]
        e2e stack down <id>
        e2e stack status
        e2e stack reap
        e2e stack handle <id>
        e2e stack ssh <id> [--forward <local>:<remote>]… [-- <command>…]
        e2e secrets check
-Every command reaches Mason with your work key (MASON_API_KEY with MASON_URL and MASON_PIN,
+The runner runs the checkout it is in. Every command reaches Mason with your work key (MASON_API_KEY with MASON_URL and MASON_PIN,
 or a mason login target) and reads the testing secrets with your tester key (MASON_SECRETS_KEY).`
 
 /** The refusal of `--secrets-file`, on any command. */
+export const NO_CHECKOUT =
+  'the runner runs the checkout it is in: drop --checkout, and run npm run e2e in the checkout you mean'
+
 export const NO_SECRETS_FILE = `there is no secrets file: the runner reads its testing secrets from Mason's ${PROJECT} project with your tester key (MASON_SECRETS_KEY)`
 
 interface Parsed {
@@ -210,7 +222,7 @@ export function parseArgs(args: string[], known: string[]): Parsed {
       continue
     }
     const value = inline ?? args[++i]
-    // A flag's value is never another flag ("--checkout --name p03"):
+    // A flag's value is never another flag ("--name --ttl 30"):
     if (value == null || (inline == null && value.startsWith('--'))) {
       throw new Blocked(`--${flag} needs a value`)
     }
@@ -547,7 +559,8 @@ export function runDepsOf(
     say: print,
     now: () => new Date(),
     sleep: async ms => await new Promise(resolve => setTimeout(resolve, ms)),
-    load: file => loadCheckout(file),
+    load: file =>
+      loadSpec(file, { checkout: deps.checkout, harness: deps.harness }),
     checkKeys: async needs => {
       wiring.target()
       const values = await wiring.secrets.get(
@@ -734,6 +747,9 @@ export async function main(
       )
     )
       throw new Blocked(NO_SECRETS_FILE)
+    if (args.some(arg => arg === '--checkout' || arg.startsWith('--checkout=')))
+      throw new Blocked(NO_CHECKOUT)
+    const checkout = deps.checkout ?? CHECKOUT
     const [group, command, ...rest] = args
     const config = loadConfig(env)
     const wiring = wiringOf(env, deps)
@@ -799,13 +815,7 @@ export async function main(
       return 0
     }
     if (group === 'goldens') {
-      const parsed = parseArgs(rest, [
-        'from',
-        'to',
-        'dry-run',
-        'stage',
-        'checkout'
-      ])
+      const parsed = parseArgs(rest, ['from', 'to', 'dry-run', 'stage'])
       if (parsed.positional.length > 0) throw new Blocked(USAGE)
       if (command !== 'merge' && command !== 'drop') throw new Blocked(USAGE)
       const space = await wiring.secrets.space(SECRETS.testingSpace)
@@ -814,14 +824,11 @@ export async function main(
         const { from, to } = parsed.flags
         if (from == null || to == null)
           throw new Blocked(`goldens merge needs --from and --to\n${USAGE}`)
-        // The parent chain is the GUI's e2e/goldens.json: --checkout's, else
-        // the checkout the cwd is in, else the suite's default chain.
-        const checkout =
-          parsed.flags.checkout ?? goldensCheckoutOf(deps.cwd ?? process.cwd())
+        // The parent chain is this checkout's e2e/goldens.json:
         await mergeStages(store, {
           from,
           to,
-          suite: checkout == null ? DEFAULT_SUITE : readSuite(checkout),
+          suite: readSuite(checkout),
           dryRun: parsed.flags['dry-run'] === 'true',
           say: print
         })
@@ -838,15 +845,11 @@ export async function main(
       return await secretsCheck(wiring, deps, env, print)
     }
     if (group === 'build') {
-      const parsed = parseArgs(args.slice(1), ['checkout', 'with'])
+      const parsed = parseArgs(args.slice(1), ['with'])
       if (parsed.positional.length > 0) throw new Blocked(USAGE)
       const named = parseWiths(parsed.withs)
       const ctx = buildContextOf(config, wiring, deps, print)
-      const composition = await resolveComposition(
-        ctx,
-        named,
-        parsed.flags.checkout
-      )
+      const composition = await resolveComposition(ctx, named, checkout)
       const answer = await buildComposition(ctx, composition)
       print(
         `build: ${answer.branch}@${answer.commit.slice(0, 8)} run ${
@@ -865,7 +868,6 @@ export async function main(
     switch (command) {
       case 'up': {
         const parsed = parseArgs(rest, [
-          'checkout',
           'name',
           'ttl',
           'with',
@@ -877,11 +879,6 @@ export async function main(
             `stack up takes no ${parsed.positional[0]}\n${USAGE}`
           )
         }
-        const checkout = parsed.flags.checkout
-        if (checkout == null)
-          throw new Blocked(
-            `stack up needs --checkout <gui checkout>\n${USAGE}`
-          )
         const record = await stackUpFor(config, wiring, deps, print, env, {
           checkout,
           withs: parsed.withs,
@@ -924,8 +921,8 @@ export async function main(
         return 0
       }
       case 'ssh': {
-        // yarn v1 drops the first `--` (and the flags before it), so words
-        // after the id are the command too; one with flags follows a `--`.
+        // Words after the id are the command too, for when npm run has taken
+        // the only `--`; a command with flags follows a `--`.
         const dash = rest.indexOf('--')
         const own = dash < 0 ? rest : rest.slice(0, dash)
         const parsed = parseArgs(own, ['forward'])

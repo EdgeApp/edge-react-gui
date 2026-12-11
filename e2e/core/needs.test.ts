@@ -22,7 +22,6 @@ import {
 import {
   type Handoff,
   handoffProblem,
-  HARNESS_VERSION,
   normalizedNeeds,
   pickSurface
 } from './harness'
@@ -73,7 +72,6 @@ const twoSurfaces: EdgeE2eSpec = {
 
 function handoff(over: Partial<Handoff> = {}): Handoff {
   return {
-    version: HARNESS_VERSION,
     devices: {
       buyer: {
         id: 'd1',

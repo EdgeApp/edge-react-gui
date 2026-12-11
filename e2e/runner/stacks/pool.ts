@@ -2,7 +2,7 @@
 // brought it up, holding one of the pool's address pairs (p01 … p32 are
 // `*.p01.edgetest.co` … `*.p32.edgetest.co`):
 //
-//   stack up [--name pNN] [--ttl <minutes>] --checkout <gui> [--with <server>=<ref>…]
+//   stack up [--name pNN] [--ttl <minutes>] [--with <server>=<ref>…]
 //       [--fixed-rates <file>]
 //   stack down <id>
 //   stack status

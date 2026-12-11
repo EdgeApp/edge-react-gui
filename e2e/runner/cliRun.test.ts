@@ -14,11 +14,13 @@ import {
   appIds,
   cacheOf,
   main,
+  NO_CHECKOUT,
   parseArgs,
   readStackRef,
   runDepsOf,
   wiringOf
 } from './cli'
+import { CHECKOUT } from './load'
 import { NO_TARGET } from './mason'
 import { forgetAll } from './redact'
 import { IPHONE, PINNED, startBench } from './test/fakeBench'
@@ -81,7 +83,7 @@ describe('the run, devices and goldens commands', () => {
   it('runs a scenario end to end against the served fake, and prints the result path', async () => {
     const s = await served()
     try {
-      const { testFile } = fixtureCheckout()
+      const { testFile, checkout, harness } = fixtureCheckout()
       const handle = join(s.home, 'handle.json')
       writeFileSync(handle, JSON.stringify(STACK))
       const code = await main(
@@ -100,6 +102,8 @@ describe('the run, devices and goldens commands', () => {
         {
           env: s.env,
           print: line => s.lines.push(line),
+          checkout,
+          harness,
           run: {
             build: async () => ({
               ...BUILD,
@@ -152,7 +156,7 @@ describe('the run, devices and goldens commands', () => {
   it('blocks an excluded-only run before any the builds server or stack call', async () => {
     const s = await served()
     try {
-      const { testFile } = fixtureCheckout()
+      const { testFile, checkout, harness } = fixtureCheckout()
       const code = await main(
         [
           'run',
@@ -164,7 +168,9 @@ describe('the run, devices and goldens commands', () => {
         ],
         {
           env: s.env,
-          print: line => s.lines.push(line)
+          print: line => s.lines.push(line),
+          checkout,
+          harness
         }
       )
       assert.equal(code, 2)
@@ -190,14 +196,16 @@ describe('the run, devices and goldens commands', () => {
   it('exits 2 for a blocked run and on bad arguments', async () => {
     const s = await served()
     try {
-      const { testFile } = fixtureCheckout()
+      const { testFile, checkout, harness } = fixtureCheckout()
       const run = async (
         args: string[],
         env: Record<string, string> = s.env
       ): Promise<number> =>
         await main(args, {
           env,
-          print: line => s.lines.push(line)
+          print: line => s.lines.push(line),
+          checkout,
+          harness
         })
       assert.equal(await run(['run']), 2)
       assert.equal(await run(['run', testFile, '--app', 'nope']), 2)
@@ -221,21 +229,20 @@ describe('the run, devices and goldens commands', () => {
     }
   })
 
-  it('exits 3 for a version 1 harness, before any device call', async () => {
+  it('blocks a test file from another checkout, before any device call', async () => {
     const s = await served()
     try {
-      const { testFile } = fixtureCheckout({ version: 1 })
+      const { testFile } = fixtureCheckout()
       const code = await main(['run', testFile, '--stack', 'p07'], {
         env: s.env,
         print: line => s.lines.push(line)
       })
-      assert.equal(code, 3)
+      assert.equal(code, 2)
       assert.ok(
-        s.lines.some((line: string) =>
-          line.includes(
-            'harness is version 1; this runner writes version 2 handoffs'
-          )
-        )
+        s.lines.includes(
+          `blocked: ${testFile} is not in this checkout (${CHECKOUT}); the runner runs the checkout it is in, so run npm run e2e in the checkout that holds it`
+        ),
+        s.lines.join('\n')
       )
       assert.deepEqual(s.fake.devices.seen, [])
     } finally {
@@ -367,7 +374,7 @@ describe('the run, devices and goldens commands', () => {
     assert.equal(await run(['goldens', 'promote']), 2)
   })
 
-  it('merges only onto a parent in the checkout goldens.json, from --checkout or the cwd', async () => {
+  it("merges only onto a parent in the checkout's goldens.json, and refuses --checkout", async () => {
     const s = await served()
     await s.server.close()
     const s3 = fakeSpaces()
@@ -384,25 +391,16 @@ describe('the run, devices and goldens commands', () => {
       'goldens/paul_x/edge/a.11.png',
       Buffer.from('a')
     )
-    const run = async (args: string[], cwd?: string): Promise<number> =>
+    const run = async (args: string[]): Promise<number> =>
       await main(args, {
         env: s.env,
         print: line => s.lines.push(line),
         masonTransport: s.fake.transport,
         s3For: () => s3,
-        cwd
+        checkout: gui
       })
     assert.equal(
-      await run([
-        'goldens',
-        'merge',
-        '--from',
-        'paul_x',
-        '--to',
-        'develop',
-        '--checkout',
-        gui
-      ]),
+      await run(['goldens', 'merge', '--from', 'paul_x', '--to', 'develop']),
       2
     )
     assert.match(
@@ -410,43 +408,35 @@ describe('the run, devices and goldens commands', () => {
       /develop is not in paul_x > staging/
     )
     assert.equal(
-      await run(
-        ['goldens', 'merge', '--from', 'paul_x', '--to', 'develop'],
-        join(gui, 'e2e', 'tests')
-      ),
-      2
-    )
-    assert.equal(
-      await run(
-        [
-          'goldens',
-          'merge',
-          '--from',
-          'paul_x',
-          '--to',
-          'staging',
-          '--dry-run'
-        ],
-        join(gui, 'e2e', 'tests')
-      ),
+      await run([
+        'goldens',
+        'merge',
+        '--from',
+        'paul_x',
+        '--to',
+        'staging',
+        '--dry-run'
+      ]),
       0
     )
-    // Outside any checkout, the default chain:
-    assert.equal(
-      await run(
-        [
-          'goldens',
-          'merge',
-          '--from',
-          'paul_x',
-          '--to',
-          'develop',
-          '--dry-run'
-        ],
-        tmpdir()
-      ),
-      0
-    )
+    for (const args of [
+      [
+        'goldens',
+        'merge',
+        '--from',
+        'paul_x',
+        '--to',
+        'staging',
+        '--checkout',
+        gui
+      ],
+      ['run', 'e2e/tests/x.e2e.ts', `--checkout=${gui}`],
+      ['build', '--checkout', gui],
+      ['stack', 'up', '--checkout', gui]
+    ]) {
+      assert.equal(await run(args), 2)
+      assert.equal(s.lines[s.lines.length - 1], `blocked: ${NO_CHECKOUT}`)
+    }
   })
 
   it('checks TESTING_SPACE up front on every run, IP_API with stack up, and nothing for DigitalOcean', async () => {
@@ -698,8 +688,11 @@ describe('the run, devices and goldens commands', () => {
         assert.equal(error.message, NO_TARGET)
         return true
       })
-      const { testFile } = fixtureCheckout()
-      assert.equal(deps.load(testFile).spec.id, 'accounts/login/wallets')
+      assert.equal(
+        deps.load(join(CHECKOUT, 'e2e/tests/accounts/login/wallets.e2e.ts'))
+          .spec.id,
+        'accounts/login/wallets'
+      )
     } finally {
       await s.server.close()
     }
@@ -709,7 +702,7 @@ describe('the run, devices and goldens commands', () => {
 describe('the fake bench', () => {
   it('serves a whole run on fixed ports, and scripts its failures', async () => {
     const out = mkdtempSync(join(tmpdir(), 'edge-e2e-bench-'))
-    const { checkout, testFile } = fixtureCheckout()
+    const { checkout, testFile, harness } = fixtureCheckout()
     const bench = await startBench({ out, pinInto: checkout })
     const runOnce = async (
       extra: string[] = [],
@@ -736,6 +729,8 @@ describe('the fake bench', () => {
         {
           env: { HOME: out, ...env },
           print: line => lines.push(line),
+          checkout,
+          harness,
           s3For: bench.s3For,
           run: {
             build: async () => ({
@@ -813,6 +808,8 @@ describe('the fake bench', () => {
           join(stepOut, 'stack.json')
         ],
         {
+          checkout,
+          harness,
           env: {
             HOME: stepOut,
             EDGE_E2E_CONFIG: join(stepOut, 'config.json'),

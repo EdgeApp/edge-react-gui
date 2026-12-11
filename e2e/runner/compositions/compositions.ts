@@ -204,7 +204,7 @@ export async function guiRefOf(
   }
   if (checkout == null) {
     throw new Blocked(
-      `build needs --checkout <gui checkout>, or --with ${GUI}=<branch>`
+      `build needs the checkout's branch, or --with ${GUI}=<branch>`
     )
   }
   if (!existsSync(checkout))

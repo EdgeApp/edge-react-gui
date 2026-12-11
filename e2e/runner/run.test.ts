@@ -16,7 +16,7 @@ import { readStackRef, runDepsOf, wiringOf } from './cli'
 import { Containment } from './contain'
 import { EXIT_CODES } from './errors'
 import { objectKey, sha256Of } from './goldens'
-import { loadCheckout } from './load'
+import { loadSpec } from './load'
 import { forgetAll, hide, remember } from './redact'
 import {
   compositionOf,
@@ -45,8 +45,10 @@ function bench(spec?: string): {
   const fake = fakeMason()
   fake.devices.addPhone({ id: IOS, platform: 'ios' })
   fake.devices.addPhone({ id: ANDROID, platform: 'android' })
-  const { checkout, testFile } = fixtureCheckout({ spec })
-  const deps = runDeps(fake, { load: file => loadCheckout(file) })
+  const { checkout, testFile, harness } = fixtureCheckout({ spec })
+  const deps = runDeps(fake, {
+    load: file => loadSpec(file, { checkout, harness })
+  })
   return { fake, deps, testFile, checkout }
 }
 
@@ -539,7 +541,7 @@ export default {
   it('records setupFailed in the handoff phase, blocked', async () => {
     const b = bench(spec('async () => undefined', "secrets: ['ipApi'],"))
     b.deps.checkKeys = async () => ({ ipApi: 'test-ip-key-0001' })
-    const harness = loadCheckout(b.testFile)
+    const harness = b.deps.load(b.testFile)
     b.deps.load = () => ({
       ...harness,
       harness: {
@@ -1245,7 +1247,7 @@ export default {
 
   it('writes result.json itself when the harness wrote none', async () => {
     const b = bench()
-    const loaded = loadCheckout(b.testFile)
+    const loaded = b.deps.load(b.testFile)
     b.deps.load = () => ({
       ...loaded,
       harness: { ...loaded.harness, runScenario: async () => ({}) }

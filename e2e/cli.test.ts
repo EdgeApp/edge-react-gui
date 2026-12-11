@@ -23,7 +23,13 @@ import {
 import baseX from 'base-x'
 import type { EdgeContext } from 'edge-core-js'
 
-import { type CliDeps, defaultDeps, main, parseArgs } from './cli'
+import {
+  type CliDeps,
+  defaultDeps,
+  main,
+  parseArgs,
+  RUNNER_COMMANDS
+} from './cli'
 
 const base58 = baseX(
   '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
@@ -71,12 +77,14 @@ let dir: string
 let lines: string[]
 let deps: CliDeps
 let paths: string[]
+let forwarded: string[][]
 
 beforeEach(() => {
   jest.useRealTimers()
   dir = mkdtempSync(join(tmpdir(), 'cli-test-'))
   lines = []
   paths = []
+  forwarded = []
   mkdirSync(join(dir, 'worlds', 'tiny'), { recursive: true })
   writeFileSync(join(dir, 'stack.json'), JSON.stringify(stack))
   writeFileSync(
@@ -147,7 +155,11 @@ beforeEach(() => {
       world: () => ({ accounts: [] })
     },
     changedSince: ref => (ref === 'origin/develop' ? ['src/thing/a.ts'] : []),
-    cwd: dir
+    cwd: dir,
+    runner: async argv => {
+      forwarded.push(argv)
+      return 4
+    }
   }
 })
 afterEach(() => {
@@ -375,6 +387,30 @@ describe('main', () => {
       )
     ).toBe(3)
     expect(lines.at(-1)).toMatch(/^error: ENOENT/)
+  })
+
+  it("hands the runner's commands to the runner as typed, with its exit code", async () => {
+    expect(RUNNER_COMMANDS).toEqual([
+      'run',
+      'stack',
+      'build',
+      'builds',
+      'devices',
+      'goldens',
+      'secrets'
+    ])
+    for (const command of RUNNER_COMMANDS) {
+      const argv = [command, 'x', '--with', 'a=b', '--', 'uname', '-a']
+      expect(await main(argv, deps)).toBe(4)
+      expect(forwarded.at(-1)).toEqual(argv)
+    }
+    // The authoring commands stay here, and the usage names the runner's:
+    expect(await main(['list'], deps)).toBe(0)
+    expect(await main(['nope'], deps)).toBe(2)
+    expect(lines.at(-1)).toMatch(
+      /npm run -s e2e -- run\|stack\|build\|builds\|devices\|goldens\|secrets … +\(the runner: e2e\/runner\/README\.md\)$/
+    )
+    expect(forwarded).toHaveLength(RUNNER_COMMANDS.length)
   })
 
   it('defaults to the fixtures beside the CLI', () => {

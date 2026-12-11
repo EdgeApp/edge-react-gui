@@ -461,6 +461,8 @@ describe('the wallet row swipe', () => {
 })
 
 describe('lint', () => {
+  // Built, so this file, which e2e/core's runner rule also reads, imports no runner:
+  const RUNNER = ['run', 'ner'].join('')
   it('rejects each banned shape', () => {
     const cases: Array<[string, string]> = [
       ["import { exec } from 'node:child_process'", 'node-import'],
@@ -478,6 +480,9 @@ describe('lint', () => {
         'node-tooling-import'
       ],
       ["import { main } from '../../cli'", 'node-tooling-import'],
+      [`import { loadSpec } from '../../${RUNNER}/load'`, 'runner-import'],
+      [`import type { Handoff } from '../${RUNNER}/harness'`, 'runner-import'],
+      [`const cli = require('../../../e2e/${RUNNER}/cli')`, 'runner-import'],
       ["import core from 'edge-core-js/lib/node/index.js'", 'edge-core-js'],
       ["const sim = '0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d'", 'device-id'],
       ["const sim = '0A1B2C3D-4E5F-6A7B-8C9D-0E1F2A3B4C5D'", 'device-id'],
@@ -567,6 +572,11 @@ describe('lint', () => {
     writeFileSync(join(dir, 'rigs', 'o.cjs'), "require('node:os')\n")
     writeFileSync(join(dir, 'rigs', 'notes.md'), 'process.env')
     writeFileSync(join(dir, 'core', 'c.ts'), 'process.env.FINE_HERE')
+    // e2e/core is held to the runner rule alone:
+    writeFileSync(
+      join(dir, 'core', 'd.ts'),
+      `import 'node:fs'\nimport { main } from '../${RUNNER}/cli'\n`
+    )
     expect(lintTree(dir)).toEqual([
       {
         file: join('tests', 'a', 'b.e2e.ts'),
@@ -597,6 +607,12 @@ describe('lint', () => {
         line: 1,
         rule: 'node-import',
         text: "import 'node:net'"
+      },
+      {
+        file: join('core', 'd.ts'),
+        line: 2,
+        rule: 'runner-import',
+        text: `from '../${RUNNER}/cli'`
       }
     ])
     expect(lintTree(join(dir, 'none'))).toEqual([])

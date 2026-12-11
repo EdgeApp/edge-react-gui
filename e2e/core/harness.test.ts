@@ -407,20 +407,7 @@ describe('runScenario checks the handoff first', () => {
     })
   })
 
-  it('is a harness error on a version mismatch, an unknown scenario or a failed attach', async () => {
-    const old = await runScenario(
-      hello,
-      'hello',
-      { ...handoff(), version: 1 as 2 },
-      live(),
-      { control }
-    )
-    expect(old).toMatchObject({
-      status: 'harness-error',
-      reason: 'Handoff version 1, harness 2'
-    })
-    expect(exitCodeFor(old.status)).toBe(3)
-
+  it('is a harness error on an unknown scenario or a failed attach', async () => {
     const unknown = await runScenario(hello, 'nope', handoff(), live(), {
       control
     })

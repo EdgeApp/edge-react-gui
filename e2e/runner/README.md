@@ -2,13 +2,16 @@
 
 Edge's end-to-end tests live in edge-react-gui's `e2e/`. They hold app
 navigation, their declared needs and their expected results. Everything
-about where a test runs is here: the Edge test stacks, the compositions of
+about where a test runs is here, in `e2e/runner/`: the Edge test stacks, the compositions of
 modules and their builds on the builds server, the packs, the keys, and the
 run: leasing phones through Mason's test devices, installing the build,
 pointing it at a stack, running one scenario, and the goldens.
 
-Run every command from the repository root. edge-tester uses yarn v1; where
-`yarn` is not installed, run `npx yarn@1 …` instead.
+Run every command as `npm run -s e2e -- <command>` in the edge-react-gui
+checkout you mean to test, after `npm ci` there. The runner runs the checkout
+it is in: its specs, its harness, its branch and its fixtures. It refuses
+`--checkout`; to test another checkout, run it there. Paths are from the
+checkout's root.
 
 ## Quick start
 
@@ -22,30 +25,31 @@ Run every command from the repository root. edge-tester uses yarn v1; where
    ```
 
    Or `mason login` for the work key, and `MASON_SECRETS_KEY` alone.
+
 2. Your own GitHub access: an SSH agent or key that reads EdgeApp's
    repositories, and a git identity, for `--with` builds, which push a
    build branch.
-3. `yarn e2e secrets check`, then `yarn e2e run …`.
+3. `npm run -s e2e -- secrets check`, then `npm run -s e2e -- run …`.
 
 ```sh
-yarn e2e run <gui checkout>/e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
+npm run -s e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
   [--scenario s] [--surface ios-app|android-app] [--stack <stack id|handle file>] [--with <module>=<ref>…] \
   [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] \
   [--fixed-rates <file>] --app <kind>=<id>…
-yarn e2e devices                           # the test devices' phones, classes and holders
-yarn e2e goldens merge --from <stage> --to <stage> [--dry-run] [--checkout <gui checkout>]
-yarn e2e goldens drop --stage <stage>
-yarn e2e build [--checkout <gui checkout>] [--with <module>=<ref>…]
-yarn e2e builds prune                      # delete e2e-build_* branches older than 14 days
-yarn e2e stack image                       # make the stack image if it is missing
-yarn e2e stack up --checkout <gui checkout> [--name pNN] [--ttl <minutes>] [--with <server module>=<ref>…] [--api-keys <file>] [--fixed-rates <file>]
-yarn e2e stack down <stack id>
-yarn e2e stack status
-yarn e2e stack reap
-yarn e2e stack handle <stack id>           # copy the stack's handle here, print its path
-yarn e2e stack ssh <stack id> [--forward <local>:<remote>]… [-- <command>…]
-yarn e2e secrets check                     # your two Mason keys and the testing secrets (names only)
-yarn test:e2e                              # unit tests, 90% line coverage or more
+npm run -s e2e -- devices                    # the test devices' phones, classes and holders
+npm run -s e2e -- goldens merge --from <stage> --to <stage> [--dry-run]
+npm run -s e2e -- goldens drop --stage <stage>
+npm run -s e2e -- build [--with <module>=<ref>…]
+npm run -s e2e -- builds prune               # delete e2e-build_* branches older than 14 days
+npm run -s e2e -- stack image                # make the stack image if it is missing
+npm run -s e2e -- stack up [--name pNN] [--ttl <minutes>] [--with <server module>=<ref>…] [--api-keys <file>] [--fixed-rates <file>]
+npm run -s e2e -- stack down <stack id>
+npm run -s e2e -- stack status
+npm run -s e2e -- stack reap
+npm run -s e2e -- stack handle <stack id>    # copy the stack's handle here, print its path
+npm run -s e2e -- stack ssh <stack id> [--forward <local>:<remote>]… [-- <command>…]
+npm run -s e2e -- secrets check              # your two Mason keys and the testing secrets (names only)
+npm run test:runner                          # the runner's unit tests, 90% line coverage or more
 ```
 
 Exit codes: 0 done (passed), 1 failed, 2 blocked (a missing key, setting,
@@ -61,7 +65,7 @@ and the old server flags and `EDGE_E2E_*` server variables are gone.
 - **The work key**, for builds, runs, packs, test devices and your stacks'
   test machines: `MASON_API_KEY` with `MASON_URL` and, for a master with a
   self-signed certificate, `MASON_PIN` (`sha256//<base64 SHA-256 of the
-  SPKI>`); else the target `mason login` saved in `~/.mason/config.json` (or
+SPKI>`); else the target `mason login` saved in `~/.mason/config.json` (or
   the file `MASON_CONFIG` names): `MASON_TARGET`, else its `defaults.test`,
   else its `defaults.builds`. `MASON_API_KEY` without `MASON_URL` blocks, and
   so does no target at all. It needs `builds.read`, `projects.read`,
@@ -114,18 +118,18 @@ There is no secrets file. The shared service credentials live in Mason's
 fetches only the names it needs, by id, with the tester key, and writes none
 of them to disk.
 
-| Secret | Holds | Used by |
-| --- | --- | --- |
+| Secret          | Holds                                                         | Used by                                                                                                       |
+| --------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `TESTING_SPACE` | Space JSON `{ accessKeyId, secretAccessKey, bucket, region }` | every run and `goldens` command (the goldens), `stack up` (certificates), a build that packs (the pack cache) |
-| `DEV_SPACE` | Space JSON, as above | a build that packs a module locally |
-| `IP_API` | the ip-api key a stack's servers use | `stack up`, and a run that brings its own stack |
+| `DEV_SPACE`     | Space JSON, as above                                          | a build that packs a module locally                                                                           |
+| `IP_API`        | the ip-api key a stack's servers use                          | `stack up`, and a run that brings its own stack                                                               |
 
 `stack down`, `status`, `reap`, `handle`, `ssh` and `image` fetch none, so
 they run with the work key alone. A secret a spec declares is read from the
 same project. A missing name blocks, naming it: `secret ipApi is not among
 Mason's edge-tester secrets (IP_API)`.
 
-`yarn e2e secrets check` prints, by name only: the work key's source and
+`npm run -s e2e -- secrets check` prints, by name only: the work key's source and
 origin; `testDevices.read` with the number of devices listed;
 `testDevices.lease`, by asking for a lease of a device that cannot exist,
 which a key with the permission is refused as `DEVICE_NOT_FOUND`, so nothing
@@ -152,7 +156,7 @@ tool.
 
 - **Capabilities.** Each phone's node device configuration in Mason (Test
   devices → Nodes) holds `{ "class": "ios-phone" | "android-phone",
-  "features": [] }`; anything Edge-specific goes under an `edge` key.
+"features": [] }`; anything Edge-specific goes under an `edge` key.
   `classes.json` lists the classes. A phone with no `class` matches
   nothing.
 - **Matching.** Physical phones only (`kind: device`), of the role's class
@@ -166,7 +170,7 @@ tool.
 - **Leases** are taken without an attach, labelled `edge-e2e <run id>` (the
   lease's holder is the key), renewed at two thirds of `leaseSeconds`, and
   released at the end.
-- **`yarn e2e devices`** lists each phone: its id, class, features, its
+- **`npm run -s e2e -- devices`** lists each phone: its id, class, features, its
   lease holder and label or `free`, and `excluded`.
 
 For one-shot steps by hand, use the `mason` CLI with `--target` on every
@@ -194,9 +198,9 @@ is kept here or in the bucket.
   override `{ rate, fiatCurrency }` (`iso:XXX`, never `iso:USD`) is units of
   that fiat per USD, and every other fiat is 1:1 with USD. Every pair is a
   ratio of those values. `stack up` (and a `run` that brings its own stack)
-  takes them from `--fixed-rates <file>`, else the GUI checkout's
+  takes them from `--fixed-rates <file>`, else the checkout's
   `e2e/fixtures/stack/fixedRates.json`, else `{ "default": 10000,
-  "overrides": [] }`, and blocks on a bad shape, naming the field. A spec
+"overrides": [] }`, and blocks on a bad shape, naming the field. A spec
   changes a running stack's with the control server's `POST /rates/fixed`
   (`null` puts the stack's own back), which rewrites the rates server's
   config and restarts it. Historical rates come from the stack's
@@ -219,7 +223,7 @@ is kept here or in the bucket.
   asks Mason for a machine holding it. A pair another caller took first
   moves it to the next name; with `--name` it blocks, naming the holder
   (`pNN is held by your stack <id>`, or `pNN is held by machine <tm-id>, not
-  yours`). With no free pair it blocks, naming each holder.
+yours`). With no free pair it blocks, naming each holder.
 - **Ids.** A stack is `e2e-<identifier>-<YYYYMMDD-HHMMSS>`, from the
   identifier (Compositions and builds) of the first `--with` ref, else of the
   checkout's branch. The machine carries it as a label, beside
@@ -230,16 +234,15 @@ is kept here or in the bucket.
   share your stacks by using the same work key. An id that is not among your
   machines blocks `handle`, `ssh`, `down` and `run --stack` alike, whether
   it is another developer's or never existed: `no stack <id> among the
-  machines of your work key (<source>): a stack is reached only with the key
-  that brought it up. One you lost ends at its TTL; an admin can destroy it
-  sooner (mason machine destroy <tm-id>)`. An admin finds it with `mason
-  machine list --all --target <admin target>`.
+machines of your work key (<source>): a stack is reached only with the key
+that brought it up. One you lost ends at its TTL; an admin can destroy it
+sooner (mason machine destroy <tm-id>)`. An admin finds it with `mason
+machine list --all --target <admin target>`.
 - **The handle** is `/etc/edge-e2e/handle.json` on the machine (root, mode
   0600), written last, once the stack is healthy: its presence is what "up"
   means. It holds the hosts, the control server's URL and token, the
   CouchDB admin password and the server commits. `stack handle <id>` reads it
-  over `mason ssh`, copies it to `~/.cache/edge-e2e/stacks/<id>.json` (mode
-  0600) and prints that path; `run --stack <id>` does the same itself, from
+  over `mason ssh`, copies it to `~/.cache/edge-e2e/stacks/<id>.json` (mode 0600) and prints that path; `run --stack <id>` does the same itself, from
   any computer holding your work key. The harness gets its four fields
   `name`, `hosts`, `control` and `commits`, never the password. The control
   server's admin key on the push server is in neither: it is only in the
@@ -262,20 +265,19 @@ is kept here or in the bucket.
   rebuilds one at a branch, tag or commit of its origin; the rates, push and
   referral servers are `edge-rates-server`, `edge-push-server` and
   `edge-referral-server`.
-- **API keys.** Once the servers answer, `stack up` registers the GUI
+- **API keys.** Once the servers answer, `stack up` registers the
   checkout's fixture keys (`e2e/fixtures/stack/apiKeys.json`, or the file
   `--api-keys` names) through the control server, then checks that the
   harness key creates and deletes an account.
 - **The firewall** admits 80 and 443 from anywhere, and SSH only from
   Mason's relay. CouchDB listens on the machine alone: reach it with `stack
-  ssh <id> --forward 15984:5984 sleep 600`, then
+ssh <id> --forward 15984:5984 sleep 600`, then
   `http://admin:<the handle's couch.password>@127.0.0.1:15984`.
 - **`stack ssh`** runs the pinned `mason ssh` to your machine with your work
-  key. yarn v1 drops the first `--`, and with it every flag before it, so
-  the words after the id are the command:
-  `yarn e2e stack ssh <id> --forward 15984:5984 sleep 600`. A command with
-  flags of its own needs both: `yarn e2e stack ssh <id> -- --forward
-  15984:5984 -- ls -la`.
+  key. The words after the id are the command:
+  `npm run -s e2e -- stack ssh <id> --forward 15984:5984 sleep 600`. A
+  command with flags of its own follows a second `--`:
+  `npm run -s e2e -- stack ssh <id> --forward 15984:5984 -- ls -la`.
 - **Down** copies the logs back into `~/.cache/edge-e2e/stack-logs/<id>/`,
   destroys the machine (which frees its pair) and any other machine of yours
   labelled with the id, confirms each is destroyed, and deletes the local
@@ -296,10 +298,10 @@ with the testing team's DigitalOcean token, raises `POOL_SIZE` in
 
 ## Machine sizes
 
-| Machine | Size | Set by |
-| --- | --- | --- |
-| A stack | at least 4 cores and 8 GB | the settings `stackCores` and `stackMemoryGb` |
-| The image builder | Mason's default | the image is made from it |
+| Machine           | Size                      | Set by                                        |
+| ----------------- | ------------------------- | --------------------------------------------- |
+| A stack           | at least 4 cores and 8 GB | the settings `stackCores` and `stackMemoryGb` |
+| The image builder | Mason's default           | the image is made from it                     |
 
 Mason places a stack in the region of its address pair; the image builder
 asks for the region of the pool's pairs, and a builder placed anywhere else
@@ -307,7 +309,7 @@ is destroyed and the image blocked.
 
 ## Compositions and builds
 
-`yarn e2e build` answers the builds server's `e2e` build of the app, for iOS and
+`npm run -s e2e -- build` answers the builds server's `e2e` build of the app, for iOS and
 Android, for a composition of modules, building it once and reusing it from
 any machine after that.
 
@@ -319,7 +321,7 @@ any machine after that.
   servers (`edge-login-server`, `edge-sync-server`, `edge-info-server`,
   `edge-change-server`), with where each is pinned and its pack project on
   the builds server.
-- **The GUI ref** is `--with edge-react-gui=<branch>`, or the `--checkout`'s
+- **The GUI ref** is `--with edge-react-gui=<branch>`, or the checkout's
   branch at its `HEAD`, which must already be on origin. The GUI always runs
   on a branch, and its `Masonfile.ts` must declare the `e2e` param.
 - **`--with <module>=<ref>`** names a branch, tag or commit of any module in
@@ -343,11 +345,12 @@ any machine after that.
   Masonfiles name tarballs, and recorded in the pack cache (`packs/` in the
   testing bucket), so any machine reuses it. A pack takes one of two
   paths:
+
   - **On the builds server**, when the commit's `Masonfile.ts` carries the pack workflow
     (declares the `pack`, `pins` and `pinsIntegrity` params, as each
     module's `paul/masonPack` and branches cut from it do). The runner
     requests a `build` run with `params: { pack: true, pins: "<sorted JSON>",
-    pinsIntegrity: "<sorted JSON>" }` on the module's branch (a tag or commit
+pinsIntegrity: "<sorted JSON>" }` on the module's branch (a tag or commit
     on its default branch). `pinsIntegrity` holds each pin's sha512, from
     the deeper pack's record or the registry, and the Masonfile checks its
     lockfile against it before any build command runs; it takes a pin only
@@ -366,9 +369,10 @@ any machine after that.
   together, beside the local packs; the next level starts once all of them
   have settled. A pack that fails ends the build after its siblings'
   records are written. Each pack prints one line with its path (`mason run
-  <id>`, `local` or `cache`) and its time. A named version is pinned from
+<id>`, `local` or `cache`) and its time. A named version is pinned from
   npm with no pack. A named module the app already runs is dropped, with a
   line saying so.
+
 - **Pins.** A packed tarball or named version is pinned in every dependency
   section that names the module except `peerDependencies`.
 - **Peer ranges.** A version outside a consumer's `peerDependencies` range
@@ -394,17 +398,16 @@ any machine after that.
   error naming the Mason run; a GUI ref without the `e2e` param is blocked.
 - **Nodes.** The runner names no Mason node, for builds or packs: each
   requested commit's Masonfile selectors decide where its stages run.
-- **Prune.** `yarn e2e builds prune` deletes `e2e-build_*` branches whose
+- **Prune.** `npm run -s e2e -- builds prune` deletes `e2e-build_*` branches whose
   tips are more than 14 days old, with the same git credentials. Tarballs and
   pack-cache records stay.
 
 ## The run
 
-`yarn e2e run` runs one scenario of one GUI test file on leased phones
-against a stack, and writes `<run dir>/result.json`. The test file and its
-checkout's `e2e/core/harness.ts` are loaded through that checkout's own
-`node_modules/sucrase` (run `npm ci` there first); a harness of another
-version than 2 is a harness error. In order:
+`npm run -s e2e -- run` runs one scenario of one test file of this checkout on
+leased phones against a stack, and writes `<run dir>/result.json`. The runner
+imports this checkout's `e2e/core/harness.ts` and loads the test file beside
+it; a test file of another checkout blocks. In order:
 
 1. The needs: the spec's surfaces, roles, apps, fixtures and secrets. The
    surface is `--surface`, else the first whose device classes the devices
@@ -418,7 +421,7 @@ version than 2 is a harness error. In order:
    physical phone of its class blocks at once (`no <class> on <target>`),
    and so does one whose every match is excluded, naming them. A phone that
    is only busy does not block here; the lease step waits for it.
-3. The composition's build, as `yarn e2e build` makes it (`--with`).
+3. The composition's build, as `npm run -s e2e -- build` makes it (`--with`).
 4. The stack: `--stack <stack id or handle file>` takes one already up
    (a stack id is read off your own machine, as `stack handle` reads it);
    otherwise the run brings one up with the composition's servers and takes
@@ -441,7 +444,7 @@ version than 2 is a harness error. In order:
    with the installed build as its `appFile` and writes `result.json`. A
    stray rejection in the scenario is that run's harness error.
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
-   go into the run's stage and their pin files are rewritten in the GUI
+   go into the run's stage and their pin files are rewritten in the
    checkout (never committed).
 10. Every lease is released, in reverse order, and a stack the run brought
     up is taken down, whatever happened.
@@ -482,10 +485,9 @@ the directory and each stage's parents. A branch's stage is its name with
   candidates (`<run dir>/goldens/<goldenKey>.png`) into the run's own stage
   and rewrites their pins in the checkout. It never accepts into `develop`
   or `master`, and never commits: commit the pin yourself.
-- **`goldens merge --from <stage> --to <stage> [--dry-run] [--checkout <gui>]`**
-  copies a stage onto one of its parents in `e2e/goldens.json` (the
-  `--checkout`'s, else the GUI checkout the working directory is in, else
-  develop over master), empties it, and records `promotions/<from>.json`.
+- **`goldens merge --from <stage> --to <stage> [--dry-run]`**
+  copies a stage onto one of its parents in the checkout's `e2e/goldens.json`
+  (develop over master when it has none), empties it, and records `promotions/<from>.json`.
   `--dry-run` says what it would copy and changes nothing.
 - **`goldens drop --stage <stage>`** deletes a stage only once a promotion
   recorded it, and never `develop` or `master`. An object that is not also
@@ -499,21 +501,21 @@ no credentials. Unknown keys are ignored (the retired `keysDir`, `mason`,
 `devicesMason`, `testingSpace`, `benchIps`, `stacksDir`, `region` and `size`
 among them), and a missing file means every default.
 
-| Key | Default | For |
-| --- | --- | --- |
-| `stackTtlMinutes` | 1440 | how long Mason keeps a stack, unless `--ttl` says otherwise |
-| `stackCores` | 4 | a stack machine's minimum cores |
-| `stackMemoryGb` | 8 | a stack machine's minimum memory |
-| `devSpace` | `publicBase` `https://balls.edge.app` | the public base local packs are fetched from (their bucket and key are `DEV_SPACE`'s) |
-| `cacheDir` | `~/.cache/edge-e2e/modules` | the module cache |
-| `buildTimeoutMinutes` | 90 | the wait for each pack and build run |
-| `apps` | none | default app ids, by app kind |
-| `deviceWaitMinutes` | 20 | the wait for a free device |
-| `excludeDevices` | none | devices the runner never leases (below) |
-| `leaseSeconds` | 7200 | each device lease's window, renewed at two thirds of it |
-| `runsDir` | `~/.cache/edge-e2e/runs` | each run's directory, when `--run-dir` names none |
-| `buildsDir` | `~/.cache/edge-e2e/builds` | builds downloaded from the builds server, one folder per build id |
-| `moduleRemotes` | none | module → a git URL or path its cache clone fetches instead of GitHub (a fake bench's local GUI repository; empty on a runner machine) |
+| Key                   | Default                               | For                                                                                                                                   |
+| --------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `stackTtlMinutes`     | 1440                                  | how long Mason keeps a stack, unless `--ttl` says otherwise                                                                           |
+| `stackCores`          | 4                                     | a stack machine's minimum cores                                                                                                       |
+| `stackMemoryGb`       | 8                                     | a stack machine's minimum memory                                                                                                      |
+| `devSpace`            | `publicBase` `https://balls.edge.app` | the public base local packs are fetched from (their bucket and key are `DEV_SPACE`'s)                                                 |
+| `cacheDir`            | `~/.cache/edge-e2e/modules`           | the module cache                                                                                                                      |
+| `buildTimeoutMinutes` | 90                                    | the wait for each pack and build run                                                                                                  |
+| `apps`                | none                                  | default app ids, by app kind                                                                                                          |
+| `deviceWaitMinutes`   | 20                                    | the wait for a free device                                                                                                            |
+| `excludeDevices`      | none                                  | devices the runner never leases (below)                                                                                               |
+| `leaseSeconds`        | 7200                                  | each device lease's window, renewed at two thirds of it                                                                               |
+| `runsDir`             | `~/.cache/edge-e2e/runs`              | each run's directory, when `--run-dir` names none                                                                                     |
+| `buildsDir`           | `~/.cache/edge-e2e/builds`            | builds downloaded from the builds server, one folder per build id                                                                     |
+| `moduleRemotes`       | none                                  | module → a git URL or path its cache clone fetches instead of GitHub (a fake bench's local GUI repository; empty on a runner machine) |
 
 Stack handle copies and logs go to `~/.cache/edge-e2e/stacks/` and
 `~/.cache/edge-e2e/stack-logs/`: caches only, so losing them loses nothing.

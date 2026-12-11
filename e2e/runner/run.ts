@@ -58,7 +58,6 @@ import {
 import {
   AppKind,
   Handoff,
-  makeHandoff,
   NormalizedNeeds,
   readNeeds,
   scenarioOf,
@@ -521,7 +520,7 @@ export async function runTest(
 
     // 9. The handoff and the scenario:
     setPhase('handoff')
-    const handoff = makeHandoff({
+    const handoff: Handoff = {
       devices: handoffDevices,
       apps,
       stack,
@@ -532,7 +531,7 @@ export async function runTest(
       ...(needs.secrets.length === 0 ? {} : { secrets }),
       goldens: { dir: goldensIn, stage },
       runDir
-    })
+    }
     const problem = harness.handoffProblem(spec, scenario, handoff)
     if (problem != null) throw new Blocked(problem)
     phase = undefined

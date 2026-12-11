@@ -238,7 +238,7 @@ describe('resolution', () => {
     )
     await assert.rejects(
       resolveComposition(ctx, parseWiths(['edge-core-js=jon/fixLogin'])),
-      /build needs --checkout <gui checkout>, or --with edge-react-gui=<branch>/
+      /build needs the checkout's branch, or --with edge-react-gui=<branch>/
     )
   })
 

@@ -2,22 +2,24 @@
 
 A test here holds three things only: the app navigation, as Mason device
 commands on the devices it is handed; the scenario's declared needs; and its
-expected results. Where it runs is not its business. The runner lives in
-edge-tester (`src/e2e/`). It imports a test file, procures what its spec
-declares (a stack at `https://<service>.<pool name>.edgetest.co`, phones leased
-through Mason, the app's `e2e` build), and calls `runScenario` in
-`core/harness.ts` with what it got:
+expected results. Where it runs is not its business. The runner lives beside
+it, in `runner/`. It imports a test file, procures what its spec declares (a
+stack at `https://<service>.<pool name>.edgetest.co`, phones leased through
+Mason, the app's `e2e` build), and calls `runScenario` in `core/harness.ts`
+with what it got:
 
 ```sh
-# in edge-tester
-npx yarn@1 e2e run <this checkout>/e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
+npm run -s e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
   [--scenario s] [--surface s] [--with <module>=<ref>]… \
   --app edge-ios=<app id> --app edge-android=<app id>
 ```
 
-Its flags, exit codes, keys and goldens commands are in edge-tester's
-`src/e2e/README.md`. This directory never leases, installs or deploys
-anything. Its own command line keeps the authoring commands:
+Its flags, exit codes, keys and goldens commands are in
+[`runner/README.md`](runner/README.md). The runner runs the checkout it is in:
+`npm run -s e2e -- <command>` hands `run`, `stack`, `build`, `builds`,
+`devices`, `goldens` and `secrets` to it. Nothing outside `runner/` leases,
+installs or deploys anything, and the rest of the command line is the
+authoring commands:
 
 ```sh
 npm run -s e2e -- list [--surface s] [--json]
@@ -28,15 +30,16 @@ npm run -s e2e -- select --changed <file>… | --base <ref>
 npm run -s e2e -- world build|verify <world> --stack <handle file>
 ```
 
-| Path | Holds |
-| --- | --- |
-| `tests/` | the specs, `<category>/<feature>/<behaviour>.e2e.ts` |
-| `rigs/` | navigation shared by specs: `launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu` |
-| `core/` | the spec, the harness, its context, checkpoints, goldens and media, world tooling, `validate`, the lint, `manifest` and `select` |
-| `fixtures/` | `stack/apiKeys.json`, `stack/fixedRates.json`, and one folder per world under `worlds/` |
-| `goldens.json`, `goldens/edge/` | the goldens' folder and stage parents, and one pin per golden checkpoint |
-| `manifest.json` | every spec's id, scenarios, surfaces, needs, `covers` and minutes |
-| `stack/` | the control server, copied onto every stack |
+| Path                            | Holds                                                                                                                               |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                |
+| `rigs/`                         | navigation shared by specs: `launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`                              |
+| `core/`                         | the spec, the harness, its context, checkpoints, goldens and media, world tooling, `validate`, the lint, `manifest` and `select`    |
+| `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it |
+| `fixtures/`                     | `stack/apiKeys.json`, `stack/fixedRates.json`, and one folder per world under `worlds/`                                             |
+| `goldens.json`, `goldens/edge/` | the goldens' folder and stage parents, and one pin per golden checkpoint                                                            |
+| `manifest.json`                 | every spec's id, scenarios, surfaces, needs, `covers` and minutes                                                                   |
+| `stack/`                        | the control server, copied onto every stack                                                                                         |
 
 ## Writing a spec
 
@@ -73,11 +76,14 @@ each a problem. `validate --strict` also holds every `.ts`, `.tsx`, `.js`,
 the no-infra rule. It
 rejects:
 
-- an import (a type-only one included), with or without `node:`, of `child_process`, `net`, `http`, `https`, `http2`, `tls`, `dns`, `dgram`, `worker_threads`, `os`, `fs` or `process`, or of `edge-core-js`, anything from `stack/`, or the Node-only `core/worlds`, `core/edgeNode` and `cli`;
+- an import (a type-only one included), with or without `node:`, of `child_process`, `net`, `http`, `https`, `http2`, `tls`, `dns`, `dgram`, `worker_threads`, `os`, `fs` or `process`, or of `edge-core-js`, anything from `stack/` or `runner/`, or the Node-only `core/worlds`, `core/edgeNode` and `cli`;
 - any read of `process.env`, through optional chaining, an alias or the global object;
 - a hostname or IP outside a selector's visible text, a port, a device id or serial shape, an app id or a home path;
 - a `compare: 'ai'` without a `prompt`, and a golden `maxDifferingPercent` above 0.1 without a `reason` or above 1;
 - a golden pin that names no golden checkpoint of any spec: a key without its OS major (the old `…-<device class>` form) or with an OS its class does not run, an unknown spec, scenario or checkpoint, a class none of the spec's surfaces use, or a checkpoint with no `golden`.
+
+`core/` is held to one rule of these: it may not import `runner/`. The runner
+imports `core/harness.ts`, never the other way round.
 
 It fails, too, when `manifest.json` differs from the specs: run `manifest`.
 
@@ -109,7 +115,7 @@ The harness writes `result.json` whatever happens: `passed` (exit 0), `failed`
 device, the stack or the harness broke), or `unbaselined` and `needs-review`
 (4, waiting for a person).
 
-The runner's `Handoff` (`core/harness.ts`, `HARNESS_VERSION` 2) gives each
+The runner's `Handoff` (`core/harness.ts`) gives each
 role's device as `{ id, deviceClass, lease, os, osMajor }`. `os` is `ios` or
 `android`, and `osMajor` is a positive integer (26 for iOS 26.4) from Mason's
 device listing; the golden key names both. A device on the chosen surface

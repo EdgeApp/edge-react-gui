@@ -40,8 +40,8 @@ import {
 } from './result'
 
 /**
- * The runner imports only this file and the test, so the types and error
- * classes it needs or may meet come from here. A `DeviceError` of the
+ * The runner (`e2e/runner/`) imports this file and the test, so the types and
+ * error classes it needs or may meet come from here. A `DeviceError` of the
  * runner's own class counts too, matched by name.
  */
 export { ControlError, DeviceError, isProgrammingError }
@@ -53,9 +53,6 @@ export type {
   Platform,
   RunResult
 }
-
-/** The runner checks this before it calls `runScenario`. */
-export const HARNESS_VERSION = 2
 
 /** How the harness reaches Mason: the runner's adapter over its device API. */
 export interface MasonClient {
@@ -85,7 +82,6 @@ export interface HandoffDevice {
 
 /** Everything the runner hands the harness for one scenario. */
 export interface Handoff {
-  version: 2
   /** Role → the Mason device id, the lease the runner holds on it, and its OS. */
   devices: Record<string, HandoffDevice>
   apps: Partial<Record<AppKind, string>>
@@ -314,12 +310,6 @@ export async function runScenario(
   }
 
   try {
-    const version: unknown = handoff.version
-    if (version !== HARNESS_VERSION) {
-      throw new HarnessError(
-        `Handoff version ${JSON.stringify(version)}, harness ${HARNESS_VERSION}`
-      )
-    }
     const run = spec.scenarios[scenario]
     if (run == null) {
       throw new HarnessError(`${spec.id} has no scenario ${scenario}`)

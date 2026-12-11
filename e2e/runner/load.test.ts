@@ -1,22 +1,36 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
 import { readNeeds, scenarioOf } from './harness'
-import { checkoutOf, HANDOFF_VERSION, loadCheckout } from './load'
+import { CHECKOUT, HARNESS, loadSpec } from './load'
 import { fixtureCheckout } from './test/fakeRun'
 
 describe('load', () => {
-  it("loads the spec and the v2 harness through the checkout's sucrase", () => {
-    const { checkout, testFile } = fixtureCheckout()
-    assert.equal(checkoutOf(testFile), checkout)
-    const loaded = loadCheckout(testFile)
-    assert.equal(HANDOFF_VERSION, 2)
+  it("loads a spec of this checkout with this checkout's harness", () => {
+    const file = join(
+      CHECKOUT,
+      'e2e',
+      'tests',
+      'accounts',
+      'login',
+      'wallets.e2e.ts'
+    )
+    const loaded = loadSpec(file)
+    assert.equal(loaded.checkout, CHECKOUT)
+    assert.equal(loaded.harness, HARNESS)
+    assert.equal(loaded.spec.id, 'accounts/login/wallets')
+    assert.equal(typeof HARNESS.runScenario, 'function')
+  })
+
+  it("loads a fixture checkout's spec with the harness it is handed", () => {
+    const { checkout, testFile, harness } = fixtureCheckout()
+    const loaded = loadSpec(testFile, { checkout, harness })
     assert.equal(loaded.checkout, checkout)
     assert.equal(loaded.spec.id, 'accounts/login/wallets')
-    assert.equal(loaded.harness.HARNESS_VERSION, 2)
+    assert.equal(loaded.harness, harness)
     const needs = readNeeds(loaded.harness, loaded.spec)
     assert.deepEqual(
       needs.surfaces.map(surface => [
@@ -42,65 +56,47 @@ describe('load', () => {
     )
   })
 
-  it('refuses a version 1 harness as a harness error (exit 3)', () => {
-    const { testFile } = fixtureCheckout({ version: 1 })
+  it('blocks a test file that is missing or in another checkout', () => {
+    const { checkout, testFile } = fixtureCheckout()
     assert.throws(
-      () => loadCheckout(testFile),
-      (error: Error) => {
-        assert.equal(error.name, 'HarnessFault')
-        assert.match(
-          error.message,
-          /harness is version 1; this runner writes version 2 handoffs/
-        )
-        return true
-      }
+      () => loadSpec(join(CHECKOUT, 'missing.e2e.ts')),
+      /the test file .* does not exist/
     )
-  })
-
-  it("blocks without the checkout's sucrase, a test file or a harness", () => {
-    const { testFile, checkout } = fixtureCheckout({ sucrase: false })
     assert.throws(
-      () => loadCheckout(testFile),
+      () => loadSpec(testFile),
       (error: Error) =>
         error.name === 'Blocked' &&
-        error.message.includes(
-          'has no node_modules/sucrase: run npm ci there first'
-        )
-    )
-    assert.throws(
-      () => loadCheckout(join(checkout, 'missing.e2e.ts')),
-      /the test file .* does not exist/
+        error.message ===
+          `${testFile} is not in this checkout (${CHECKOUT}); the runner runs the checkout it is in, so run npm run e2e in the checkout that holds it`
     )
     const lone = mkdtempSync(join(tmpdir(), 'edge-e2e-lone-'))
     writeFileSync(join(lone, 'x.e2e.ts'), 'export default {}')
     assert.throws(
-      () => checkoutOf(join(lone, 'x.e2e.ts')),
-      /is in no GUI checkout: no e2e\/core\/harness\.ts above it/
+      () => loadSpec(join(lone, 'x.e2e.ts'), { checkout }),
+      /is not in this checkout/
     )
   })
 
   it('refuses a harness missing an export, and a test file with no spec', () => {
-    const { checkout, testFile } = fixtureCheckout({
+    const { checkout, testFile, harness } = fixtureCheckout({
       spec: 'export const x = 1\n'
     })
     assert.throws(
-      () => loadCheckout(testFile),
+      () => loadSpec(testFile, { checkout, harness }),
       /exports no spec as its default/
     )
-    writeFileSync(
-      join(checkout, 'e2e', 'core', 'harness.ts'),
-      'export const HARNESS_VERSION = 2\nexport function runScenario() {}\n'
-    )
     const fresh = fixtureCheckout()
-    writeFileSync(
-      join(fresh.checkout, 'e2e', 'core', 'harness.ts'),
-      'export const HARNESS_VERSION = 2\nexport function runScenario() {}\n'
-    )
+    const partial: any = { runScenario: () => undefined }
     assert.throws(
-      () => loadCheckout(fresh.testFile),
-      /exports no normalizedNeeds/
+      () =>
+        loadSpec(fresh.testFile, {
+          checkout: fresh.checkout,
+          harness: partial
+        }),
+      (error: Error) =>
+        error.name === 'HarnessFault' &&
+        error.message === 'e2e/core/harness.ts exports no normalizedNeeds'
     )
-    mkdirSync(join(fresh.checkout, 'other'))
   })
 
   it('refuses needs with no surfaces', () => {

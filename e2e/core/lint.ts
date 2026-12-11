@@ -30,6 +30,9 @@ const IMPORT = String.raw`(?:\bfrom|\bimport|\brequire\s*\(|\bimport\s*\()\s*['"
 
 const imports = (target: string): RegExp => new RegExp(IMPORT + target + `['"]`)
 
+/** The rule `e2e/core` is held to as well: it may not import `e2e/runner/`. */
+const RUNNER_IMPORT = 'runner-import'
+
 /** A string that is a host or URL, not text that happens to mention one. */
 const HOST_STRING = String.raw`['"\x60](?:[a-z][a-z0-9+.-]*:\/\/)?`
 const HOST_END = String.raw`(?=['"\x60\/:])`
@@ -53,6 +56,11 @@ const RULES: Rule[] = [
   {
     rule: 'stack-import',
     pattern: imports(String.raw`[^'"]*\/stack(?:\/[^'"]*)?`)
+  },
+  {
+    // The runner imports the harness, never the other way round:
+    rule: RUNNER_IMPORT,
+    pattern: imports(String.raw`(?:[^'"]*\/)?runner(?:\/[^'"]*)?`)
   },
   {
     // These load edge-core-js, its plugins and Node's resolver hook:
@@ -244,19 +252,25 @@ export function lintCheckpoints(file: string, text: string): LintViolation[] {
 
 /**
  * Lints every `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts` and `.cts`
- * file under `e2e/tests` and `e2e/rigs` of an `e2e` directory.
+ * file under `e2e/tests` and `e2e/rigs` of an `e2e` directory, and holds
+ * `e2e/core` to the one rule that it may not import the runner.
  */
 export function lintTree(e2eDir: string): LintViolation[] {
-  const files = ['tests', 'rigs'].flatMap(sub =>
+  const sources = (sub: string): string[] =>
     walkFiles(join(e2eDir, sub), name =>
       /\.(?:tsx?|jsx?|mjs|cjs|mts|cts)$/.test(name)
     )
-  )
-  return files.flatMap(path => {
+  const specSide = ['tests', 'rigs'].flatMap(sources).flatMap(path => {
     const file = relative(e2eDir, path)
     const text = readFileSync(path, 'utf8')
     return [...lintText(file, text), ...lintCheckpoints(file, text)]
   })
+  const core = sources('core').flatMap(path =>
+    lintText(relative(e2eDir, path), readFileSync(path, 'utf8')).filter(
+      violation => violation.rule === RUNNER_IMPORT
+    )
+  )
+  return [...specSide, ...core]
 }
 
 /**

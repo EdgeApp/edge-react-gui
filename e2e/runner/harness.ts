@@ -1,8 +1,7 @@
-// The runner's side of the GUI harness, version 2 (edge-react-gui
-// `e2e/core/harness.ts`, R1 at 05804f88d2). These types are the runner's own
-// copy of that file's, since edge-tester imports nothing from a GUI checkout
-// but the test file and that harness entry, and that only at run time
-// (load.ts). realHarness.test.ts runs both specs through the real one.
+// The runner's side of the harness, `e2e/core/harness.ts`, which load.ts
+// imports: the shapes the runner reads and writes, kept as loose as the
+// runner's own reading of them (a spec is any object with an id and
+// scenarios). realHarness.test.ts runs both specs through the real harness.
 
 import { Blocked, HarnessFault } from './errors'
 
@@ -45,7 +44,6 @@ export interface StackHandle {
 }
 
 export interface Handoff {
-  version: 2
   /**
    * Role → the Mason device id, the lease id, its class, and the OS its
    * goldens are drawn on (`os` and `osMajor`, from Mason's listing; absent
@@ -77,7 +75,6 @@ export interface Handoff {
 
 /** What the harness entry exports. */
 export interface HarnessModule {
-  HARNESS_VERSION: number
   normalizedNeeds: (spec: Spec) => NormalizedNeeds
   handoffProblem: (
     spec: Spec,
@@ -131,9 +128,4 @@ export function scenarioOf(spec: Spec, named?: string): string {
       )}); name one with --scenario`
     )
   return names[0]
-}
-
-/** The v2 handoff, from what the run procured. */
-export function makeHandoff(parts: Omit<Handoff, 'version'>): Handoff {
-  return { version: 2, ...parts }
 }

@@ -26,6 +26,18 @@ import {
 import { isWorldName, readWorld } from './stack/world'
 
 const E2E_DIR = __dirname
+
+/** The runner's commands, which this command line hands to `runner/cli.ts` as typed. */
+export const RUNNER_COMMANDS = [
+  'run',
+  'stack',
+  'build',
+  'builds',
+  'devices',
+  'goldens',
+  'secrets'
+]
+
 const USAGE = `Usage:
   npm run -s e2e -- list [--surface s] [--json]
   npm run -s e2e -- needs <test file | spec id> --json
@@ -33,7 +45,10 @@ const USAGE = `Usage:
   npm run -s e2e -- manifest
   npm run -s e2e -- select --changed <file>… | --base <ref>
   npm run -s e2e -- world build <world> --stack <handle file> [--api-keys <file>]
-  npm run -s e2e -- world verify <world> --stack <handle file> [--api-keys <file>]`
+  npm run -s e2e -- world verify <world> --stack <handle file> [--api-keys <file>]
+  npm run -s e2e -- ${RUNNER_COMMANDS.join(
+    '|'
+  )} …   (the runner: e2e/runner/README.md)`
 
 export interface CliDeps {
   log: (line: string) => void
@@ -52,6 +67,8 @@ export interface CliDeps {
   changedSince: (ref: string) => string[]
   /** Where the caller typed the command, for paths given relative to it. */
   cwd: string
+  /** The runner's command line, given a runner command and its arguments. */
+  runner: (argv: string[]) => Promise<number>
 }
 
 export const defaultDeps: CliDeps = {
@@ -67,6 +84,11 @@ export const defaultDeps: CliDeps = {
   loaders: defaultLoaders,
   // npm runs scripts from the package root, and records where it was called:
   cwd: process.env.INIT_CWD ?? process.cwd(),
+  // Loaded only for a runner command, so the authoring commands never load it:
+  runner: async argv =>
+    await (
+      require('./runner/cli') as { main: (argv: string[]) => Promise<number> }
+    ).main(argv),
   changedSince: ref =>
     execFileSync('git', ['diff', '--name-only', `${ref}...HEAD`], {
       cwd: dirname(E2E_DIR),
@@ -305,6 +327,7 @@ export async function main(
   argv: string[],
   deps: CliDeps = defaultDeps
 ): Promise<number> {
+  if (RUNNER_COMMANDS.includes(argv[0])) return await deps.runner(argv)
   try {
     const { args, flags } = parseArgs(argv)
     const [command, ...rest] = args

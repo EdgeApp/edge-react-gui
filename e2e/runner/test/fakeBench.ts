@@ -1,7 +1,7 @@
 // A fake bench for E-R2: a fake Mason (the builds server's builds and runs, and a
 // devices target with one iPhone and one Android phone), a fake control
 // server and a fake testing bucket, on fixed local ports, and the files a
-// run reads, so `yarn e2e run` drives the real runner against them:
+// run reads, so `npm run e2e -- run` drives the real runner against them:
 //
 //   node -r sucrase/register e2e/runner/test/fakeBench.ts --out <dir>
 //     [--fail listing-outage|step-outage|exclude-ios] [--pin-into <gui checkout>]
