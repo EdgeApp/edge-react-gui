@@ -1,0 +1,203 @@
+{
+  "scenarios": [
+    {
+      "id": "accounts/login/wallets#hello",
+      "title": "A fixture account signs in on a stack and sees its wallets",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/WalletListScene.tsx",
+        "src/components/scenes/LoginScene.tsx",
+        "src/util/e2eStack.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "spec": "accounts/login/wallets",
+      "file": "e2e/tests/accounts/login/wallets.e2e.ts"
+    },
+    {
+      "id": "platform/devices/tour#tour",
+      "title": "A tour of every device tool on the wallet list and Settings",
+      "kind": "e2e",
+      "covers": [
+        "e2e/core/**",
+        "e2e/rigs/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "spec": "platform/devices/tour",
+      "file": "e2e/tests/platform/devices/tour.e2e.ts"
+    },
+    {
+      "id": "platform/stack/servers#prices",
+      "title": "The app shows the stack’s fixed prices, and a push to its login is captured",
+      "kind": "e2e",
+      "covers": [
+        "src/util/e2eStack.ts",
+        "src/util/network.ts",
+        "src/util/PushClient/PushClient.ts",
+        "src/util/corePlugins.ts",
+        "src/actions/NotificationActions.ts",
+        "src/actions/DeviceReferralActions.ts",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/components/scenes/DefaultFiatSettingScene.tsx",
+        "e2e/stack/routes.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "spec": "platform/stack/servers",
+      "file": "e2e/tests/platform/stack/servers.e2e.ts"
+    },
+    {
+      "id": "platform/stack/servers#push",
+      "title": "The app shows the stack’s fixed prices, and a push to its login is captured",
+      "kind": "e2e",
+      "covers": [
+        "src/util/e2eStack.ts",
+        "src/util/network.ts",
+        "src/util/PushClient/PushClient.ts",
+        "src/util/corePlugins.ts",
+        "src/actions/NotificationActions.ts",
+        "src/actions/DeviceReferralActions.ts",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/components/scenes/DefaultFiatSettingScene.tsx",
+        "e2e/stack/routes.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "spec": "platform/stack/servers",
+      "file": "e2e/tests/platform/stack/servers.e2e.ts"
+    }
+  ]
+}
