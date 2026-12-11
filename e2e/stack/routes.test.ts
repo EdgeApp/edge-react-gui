@@ -28,6 +28,8 @@ import type { RedisClient } from './redis'
 import {
   type ControlDeps,
   couchFind,
+  couchPutDocs,
+  couchRemoveDocs,
   createApiKey,
   deleteApiKey,
   health,
@@ -950,5 +952,90 @@ describe('setCoinrank and seedCoinrank', () => {
     expect(stored().markets).toHaveLength(1)
     failures = 5
     await expect(seedCoinrank(deps, 3)).rejects.toThrow('ECONNREFUSED')
+  })
+})
+
+describe('couchPutDocs and couchRemoveDocs', () => {
+  const id = '2026-12-10T10:00:00.000Z'
+
+  it('writes new documents, replaces stored ones, and deletes them by id', async () => {
+    couch.seed('rates_data', {
+      _id: id,
+      _rev: '1-a',
+      crypto: { bitcoin: { USD: 1 } },
+      fiat: {}
+    })
+    expect(
+      await couchPutDocs(deps, {
+        db: 'rates_data',
+        docs: [
+          {
+            _id: id,
+            _rev: '9-stale',
+            crypto: { bitcoin: { USD: 8000 } },
+            fiat: {}
+          },
+          { _id: 'other', crypto: {}, fiat: {} }
+        ]
+      })
+    ).toEqual({ status: 200, body: { written: 2 } })
+    expect(couch.winner('rates_data', id)).toMatchObject({
+      crypto: { bitcoin: { USD: 8000 } }
+    })
+    expect(couch.winner('rates_data', 'other')).toBeDefined()
+    expect(restarted).toEqual([])
+
+    expect(
+      await couchRemoveDocs(deps, {
+        db: 'rates_data',
+        ids: [id, 'other', 'missing']
+      })
+    ).toEqual({ status: 200, body: { removed: 2 } })
+    expect(couch.winner('rates_data', id)).toBeUndefined()
+    expect(couch.winner('rates_data', 'other')).toBeUndefined()
+  })
+
+  it.each([
+    [{ docs: [] }, 'db must be a database name'],
+    [{ db: '_users', docs: [] }, 'db must be a database name'],
+    [{ db: 'Rates', docs: [] }, 'db must be a database name'],
+    [{ db: 'rates_data' }, 'docs must be documents, each with an _id'],
+    [
+      { db: 'rates_data', docs: [1] },
+      'docs must be documents, each with an _id'
+    ],
+    [
+      { db: 'rates_data', docs: [[]] },
+      'docs must be documents, each with an _id'
+    ],
+    [
+      { db: 'rates_data', docs: [{}] },
+      'docs must be documents, each with an _id'
+    ],
+    [
+      { db: 'rates_data', docs: [{ _id: '' }] },
+      'docs must be documents, each with an _id'
+    ],
+    [
+      { db: 'rates_data', docs: [{ _id: '_design/x' }] },
+      'docs must be documents, each with an _id'
+    ]
+  ])('refuses to put %j', async (body, error) => {
+    expect(await couchPutDocs(deps, body)).toEqual({
+      status: 400,
+      body: { error }
+    })
+  })
+
+  it.each([
+    [{ ids: [] }, 'db must be a database name'],
+    [{ db: 'rates_data' }, 'ids must be an array of document ids'],
+    [{ db: 'rates_data', ids: [''] }, 'ids must be an array of document ids'],
+    [{ db: 'rates_data', ids: [1] }, 'ids must be an array of document ids']
+  ])('refuses to remove %j', async (body, error) => {
+    expect(await couchRemoveDocs(deps, body)).toEqual({
+      status: 400,
+      body: { error }
+    })
   })
 })

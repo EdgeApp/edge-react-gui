@@ -94,8 +94,8 @@
       "file": "e2e/tests/platform/devices/tour.e2e.ts"
     },
     {
-      "id": "platform/stack/servers#prices",
-      "title": "The app shows the stack’s fixed prices, and a push to its login is captured",
+      "id": "platform/stack/servers#history",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, and a push to its login is captured",
       "kind": "e2e",
       "covers": [
         "src/util/e2eStack.ts",
@@ -105,6 +105,10 @@
         "src/actions/NotificationActions.ts",
         "src/actions/DeviceReferralActions.ts",
         "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/components/text/AssetChangeText.tsx",
+        "src/actions/ExchangeRateActions.ts",
+        "src/components/scenes/CoinRankingScene.tsx",
+        "src/components/rows/CoinRankRow.tsx",
         "src/components/scenes/DefaultFiatSettingScene.tsx",
         "e2e/stack/routes.ts"
       ],
@@ -142,13 +146,127 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 8,
+      "minutes": 10,
+      "spec": "platform/stack/servers",
+      "file": "e2e/tests/platform/stack/servers.e2e.ts"
+    },
+    {
+      "id": "platform/stack/servers#markets",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, and a push to its login is captured",
+      "kind": "e2e",
+      "covers": [
+        "src/util/e2eStack.ts",
+        "src/util/network.ts",
+        "src/util/PushClient/PushClient.ts",
+        "src/util/corePlugins.ts",
+        "src/actions/NotificationActions.ts",
+        "src/actions/DeviceReferralActions.ts",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/components/text/AssetChangeText.tsx",
+        "src/actions/ExchangeRateActions.ts",
+        "src/components/scenes/CoinRankingScene.tsx",
+        "src/components/rows/CoinRankRow.tsx",
+        "src/components/scenes/DefaultFiatSettingScene.tsx",
+        "e2e/stack/routes.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "spec": "platform/stack/servers",
+      "file": "e2e/tests/platform/stack/servers.e2e.ts"
+    },
+    {
+      "id": "platform/stack/servers#prices",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, and a push to its login is captured",
+      "kind": "e2e",
+      "covers": [
+        "src/util/e2eStack.ts",
+        "src/util/network.ts",
+        "src/util/PushClient/PushClient.ts",
+        "src/util/corePlugins.ts",
+        "src/actions/NotificationActions.ts",
+        "src/actions/DeviceReferralActions.ts",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/components/text/AssetChangeText.tsx",
+        "src/actions/ExchangeRateActions.ts",
+        "src/components/scenes/CoinRankingScene.tsx",
+        "src/components/rows/CoinRankRow.tsx",
+        "src/components/scenes/DefaultFiatSettingScene.tsx",
+        "e2e/stack/routes.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
       "spec": "platform/stack/servers",
       "file": "e2e/tests/platform/stack/servers.e2e.ts"
     },
     {
       "id": "platform/stack/servers#push",
-      "title": "The app shows the stack’s fixed prices, and a push to its login is captured",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, and a push to its login is captured",
       "kind": "e2e",
       "covers": [
         "src/util/e2eStack.ts",
@@ -158,6 +276,10 @@
         "src/actions/NotificationActions.ts",
         "src/actions/DeviceReferralActions.ts",
         "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/components/text/AssetChangeText.tsx",
+        "src/actions/ExchangeRateActions.ts",
+        "src/components/scenes/CoinRankingScene.tsx",
+        "src/components/rows/CoinRankRow.tsx",
         "src/components/scenes/DefaultFiatSettingScene.tsx",
         "e2e/stack/routes.ts"
       ],
@@ -195,7 +317,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 8,
+      "minutes": 10,
       "spec": "platform/stack/servers",
       "file": "e2e/tests/platform/stack/servers.e2e.ts"
     }

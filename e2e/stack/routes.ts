@@ -244,6 +244,82 @@ export async function couchFind(
 }
 
 // ---------------------------------------------------------------------
+// POST /couch/docs, POST /couch/remove
+// ---------------------------------------------------------------------
+
+/**
+ * CouchDB's rule for a database name, which leaves out the system
+ * databases (`_users`, `_replicator`…).
+ */
+const DB_NAME = /^[a-z][a-z0-9_$()+/-]*$/
+
+function asDbName(raw: unknown): string | undefined {
+  return typeof raw === 'string' && DB_NAME.test(raw) ? raw : undefined
+}
+
+/**
+ * Writes documents into a database, as a test seeds what a server reads:
+ * `{ db, docs: [{ _id, … }] }`. A document that exists is replaced, so a
+ * test need not know its revision. Nothing restarts; a server that reads the
+ * database on each request sees the documents at once.
+ */
+export async function couchPutDocs(
+  deps: ControlDeps,
+  body: unknown
+): Promise<Reply> {
+  const { db: rawDb, docs } = asObject(body)
+  const db = asDbName(rawDb)
+  if (db == null) return badRequest('db must be a database name')
+  if (
+    !Array.isArray(docs) ||
+    docs.some((doc: unknown) => {
+      const id = asObject(doc)._id
+      return typeof id !== 'string' || id === '' || id.startsWith('_')
+    })
+  ) {
+    return badRequest('docs must be documents, each with an _id')
+  }
+  const { couch } = deps
+  for (const doc of docs as CouchDoc[]) {
+    const { _rev: _given, ...fields } = doc
+    const stored = await couch.get(db, doc._id)
+    await couch.put(
+      db,
+      stored?._rev == null ? fields : { ...fields, _rev: stored._rev }
+    )
+  }
+  return ok({ written: docs.length })
+}
+
+/**
+ * Deletes documents by id, `{ db, ids }`, as a test removes what it seeded.
+ * An id the database does not hold is passed over.
+ */
+export async function couchRemoveDocs(
+  deps: ControlDeps,
+  body: unknown
+): Promise<Reply> {
+  const { db: rawDb, ids } = asObject(body)
+  const db = asDbName(rawDb)
+  if (db == null) return badRequest('db must be a database name')
+  if (
+    !Array.isArray(ids) ||
+    ids.some(id => typeof id !== 'string' || id === '')
+  ) {
+    return badRequest('ids must be an array of document ids')
+  }
+  const { couch } = deps
+  let removed = 0
+  for (const id of ids as string[]) {
+    const stored = await couch.get(db, id)
+    if (stored?._rev == null) continue
+    await couch.remove(db, id, stored._rev)
+    removed++
+  }
+  return ok({ removed })
+}
+
+// ---------------------------------------------------------------------
 // POST /login/api-keys, DELETE /login/api-keys/:apiKey
 // ---------------------------------------------------------------------
 
