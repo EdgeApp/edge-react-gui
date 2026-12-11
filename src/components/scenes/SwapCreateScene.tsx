@@ -253,6 +253,15 @@ export const SwapCreateScene: React.FC<Props> = props => {
     })
   }, [dispatch, navigation])
 
+  // The sync card explains a wallet that cannot spend yet, and the refusal it
+  // stands in for is out of date once the sync completes:
+  const isErrorPendingFunds =
+    asMaybePendingFundsError(errorDisplayInfo?.error) != null
+  React.useEffect(() => {
+    if (!syncBlocked || !isErrorPendingFunds) return
+    navigation.setParams({ errorDisplayInfo: undefined })
+  }, [isErrorPendingFunds, navigation, syncBlocked])
+
   // This tab stays mounted, so a caller can navigate here with `stealth` long
   // after the first render. The param is consumed rather than kept: the other
   // `setParams` calls on this scene merge into the route params, and a

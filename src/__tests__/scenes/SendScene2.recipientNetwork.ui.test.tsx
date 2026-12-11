@@ -1317,6 +1317,23 @@ describe('SendScene2 recipient network', () => {
       expect(quotedDestinations).toHaveLength(1)
       scene.unmount()
     })
+
+    it('quotes again on its own when the wallet refuses as not yet spendable', async () => {
+      const notSpendable = lstrings.send_funds_not_spendable_error_message
+      const scene = await renderZcashSwapSend()
+      fakeHoudiniQuotes.refusals = [new PendingFundsError('')]
+      await scene.enterSendAmount(ONE_ZEC)
+      await settleInAct(() => scene.shows(notSpendable))
+      expect(scene.shows(notSpendable)).toBe(true)
+      expect(quotedDestinations).toHaveLength(1)
+
+      // No edit from the user: the scene asks the provider again by itself.
+      await settleInAct(scene.sliderLive, 8000)
+      expect(scene.sliderLive()).toBe(true)
+      expect(scene.shows(notSpendable)).toBe(false)
+      expect(quotedDestinations).toHaveLength(2)
+      scene.unmount()
+    }, 30000)
   })
 
   describe('with a pasted Zcash address the provider quotes', () => {

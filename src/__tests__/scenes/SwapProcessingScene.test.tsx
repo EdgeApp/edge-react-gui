@@ -5,11 +5,13 @@ import {
   type EdgeCurrencyWallet,
   type EdgeSwapQuote,
   type EdgeSwapRequest,
+  PendingFundsError,
   SwapAboveLimitError,
   SwapCurrencyError
 } from 'edge-core-js'
 import * as React from 'react'
 
+import { showPendingTxModal } from '../../components/modals/PendingTxModal'
 import {
   SwapProcessingScene,
   type ToQuoteFallback
@@ -28,6 +30,11 @@ import {
 jest.mock('../../components/services/AirshipInstance', () => ({
   ...jest.requireActual<object>('../../components/services/AirshipInstance'),
   showToast: jest.fn()
+}))
+
+jest.mock('../../components/modals/PendingTxModal', () => ({
+  ...jest.requireActual<object>('../../components/modals/PendingTxModal'),
+  showPendingTxModal: jest.fn(async () => undefined)
 }))
 
 jest.useRealTimers()
@@ -311,5 +318,46 @@ describe('SwapProcessingScene "to" quote fallback', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(showToast).not.toHaveBeenCalled()
     expect(shownErrorMessage(navigate)).toBeDefined()
+  })
+})
+
+describe('SwapProcessingScene pending funds', () => {
+  afterEach(() => {
+    jest.restoreAllMocks()
+    jest.mocked(showPendingTxModal).mockClear()
+  })
+
+  it('tells the user to wait when a syncing non-EVM wallet refuses to spend', async () => {
+    const { navigate } = await renderScene({
+      fetchSwapQuotes: async () => {
+        throw new PendingFundsError('')
+      }
+    })
+
+    expect(shownErrorMessage(navigate)).toEqual(
+      lstrings.send_funds_not_spendable_error_message
+    )
+    expect(showPendingTxModal).not.toHaveBeenCalled()
+  })
+
+  it('offers to speed up the stuck transaction of an EVM wallet', async () => {
+    const evmWallet = toWallet
+    const { navigate } = await renderScene({
+      fetchSwapQuotes: async () => {
+        throw new PendingFundsError('')
+      },
+      swapRequest: {
+        ...fromRequest,
+        fromWallet: evmWallet,
+        toWallet: fromWallet
+      }
+    })
+
+    // The modal explains the refusal, so the create scene gets no error card:
+    expect(navigate).toHaveBeenCalledTimes(1)
+    expect(shownErrorMessage(navigate)).toBeUndefined()
+    expect(jest.mocked(showPendingTxModal).mock.calls).toEqual([
+      [evmWallet, null, expect.anything()]
+    ])
   })
 })
