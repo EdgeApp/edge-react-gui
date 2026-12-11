@@ -1,15 +1,12 @@
 // Verify the finished files, not merely the checkout used to build them.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 
 const [target, dir, number] = process.argv.slice(2)
 assert.match(number ?? '', /^[1-9][0-9]*$/)
 assert.ok(target === 'android' || target === 'ios-simulator')
-const app = 'app.edge.intercomqa'
+const app = 'app.edge.develop'
 const isAndroid = target === 'android'
 const file = join(
   dir,
@@ -66,9 +63,3 @@ if (isAndroid) {
 for (const marker of [app, 'edge-chat-qa-install-v1', 'intercom_user_jwt']) {
   assert.ok(bundle.includes(marker), 'Missing QA code in embedded JS')
 }
-const hash = createHash('sha256')
-for await (const chunk of createReadStream(file)) hash.update(chunk)
-await writeFile(
-  file + '.sha256',
-  hash.digest('hex') + '  ' + basename(file) + '\n'
-)

@@ -144,16 +144,22 @@ describe('Masonfile', () => {
       )
       if (workflows.length === 2) {
         expect(workflows[1][2]).toEqual({
-          triggers: [{ request: true }],
-          keep: { artifactDays: 7 }
+          triggers: [{ request: true }]
         })
       }
     }
   })
 
-  it('builds only a private QA APK and Simulator ZIP, with no release signing or publication', async () => {
+  it('publishes verified QA outputs to the named Develop variant with a shared reserved number', async () => {
     const { m, calls } = recordSetup('jared/build-handoff')
     setup(m)
+    expect(calls.filter(([op]) => op === 'buildNumber')).toEqual(
+      ['co.edgesecure.app', 'app.edge.develop'].map(app => [
+        'buildNumber',
+        app,
+        { format: 'YYMMDDCC', timeZone: 'America/Los_Angeles', block: 1 }
+      ])
+    )
     const qa = calls.find(
       ([op, name]) => op === 'parallel' && name === 'qa'
     )?.[2] as Record<string, any>
@@ -164,7 +170,7 @@ describe('Masonfile', () => {
       )
       expect(stage.configs).toEqual(['develop'])
       expect(stage.secrets).toEqual(['edgeKey.json'])
-      expect(stage.publishes).toBeUndefined()
+      expect(stage.publishes).toEqual(['app.edge.develop'])
       expect(stage.apple).toBeUndefined()
       expect(stage.buildNumbers).toBeUndefined()
       const { ctx, calls: actions } = recordStage('jared/build-handoff')
@@ -176,9 +182,23 @@ describe('Masonfile', () => {
           ? 'Edge-Chat-QA.apk'
           : 'Edge-Chat-QA-Simulator.zip')
       expect(actions).toEqual([
+        ['getBuildNumber', 'app.edge.develop'],
         ['writeSecretFile', 'edgeKey.json', '.'],
-        ['exec', 'bash', ['scripts/build-intercom-qa.sh', target, '42'], { color: false }],
-        ['save', 'intercom-qa-' + target, [file, file + '.sha256']]
+        [
+          'exec', 'bash', ['scripts/build-intercom-qa.sh', target, '26103001'],
+          { color: false }
+        ],
+        [
+          'publish',
+          {
+            app: 'app.edge.develop',
+            variant: 'intercom-qa',
+            platform: target === 'android' ? 'android' : 'ios',
+            path: file,
+            buildNumber: '26103001',
+            changelog: expect.stringContaining('QA only')
+          }
+        ]
       ])
     }
   })

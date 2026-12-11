@@ -66,6 +66,7 @@ import { join } from 'node:path'
 // node, which lacks it, never runs a branch's setup).
 
 const APP = 'co.edgesecure.app'
+const DEVELOP_APP = 'app.edge.develop'
 
 /**
  * The app ID a branch builds: develop and beta have their own, as their
@@ -73,7 +74,7 @@ const APP = 'co.edgesecure.app'
  * sets its own bundle ID (and Apple team).
  */
 export function appFor(branch: string): string {
-  if (branch === 'develop') return 'app.edge.develop'
+  if (branch === 'develop') return DEVELOP_APP
   if (branch === 'beta') return 'app.edge.beta'
   if (branch === 'coinhub') return 'app.coinhubatm.wallet'
   return APP
@@ -185,11 +186,10 @@ export function setup(m: Setup) {
   // number. A master run takes three (26102901 to 26102903), leaving room
   // for the per-ABI APKs' version codes; other branches take one.
   const app = appFor(m.branch)
-  m.buildNumber(app, {
-    format: 'YYMMDDCC',
-    timeZone: 'America/Los_Angeles',
-    block: m.branch === 'master' ? 3 : 1
-  })
+  const numbers = { format: 'YYMMDDCC', timeZone: 'America/Los_Angeles' }
+  m.buildNumber(app, { ...numbers, block: m.branch === 'master' ? 3 : 1 })
+  const isQaHandoff = m.branch === 'jared/build-handoff'
+  if (isQaHandoff) m.buildNumber(DEVELOP_APP, { ...numbers, block: 1 })
 
   // As the Jenkinsfile's branches did: these build on every push, and any
   // other branch on request. The master's rule (`*` automatic) is the ceiling.
@@ -335,14 +335,15 @@ export function setup(m: Setup) {
       )
     }
   )
-  // Explicit request only: private side-by-side builds, not release artifacts.
-  if (m.branch === 'jared/build-handoff') {
+  // Explicit request only; the regular branch and Develop workflows stay unchanged.
+  if (isQaHandoff) {
     m.workflow(
       'intercom-qa',
-      { triggers: [{ request: true }], keep: { artifactDays: 7 } },
+      { triggers: [{ request: true }] },
       w => {
         const qa = {
           configs: ['develop'],
+          publishes: [DEVELOP_APP],
           secrets: ['edgeKey.json'],
           env: { SENTRY_DISABLE_AUTO_UPLOAD: 'true' },
           timeout: '3h' as const,
@@ -379,24 +380,32 @@ export async function buildIntercomQaSimulator(ctx: Stage) {
   await buildIntercomQa(ctx, 'ios-simulator')
 }
 
-/** Keep the QA bundle and checksum with this run, not in the install catalog. */
+/** Publish only the verified app file, as a named variant of Edge Develop. */
 async function buildIntercomQa(
   ctx: Stage,
   target: 'android' | 'ios-simulator'
 ) {
   // Same native API signer as the project's existing app builds. No Messenger
   // token, release keystore, Apple profile or Sentry upload key is requested.
+  const buildNumber = ctx.getBuildNumber(DEVELOP_APP)
   await ctx.writeSecretFile('edgeKey.json', '.')
   // CocoaPods' Node probes require plain (uncolored) output.
   await ctx.exec(
     'bash',
-    ['scripts/build-intercom-qa.sh', target, String(ctx.run.number)],
+    ['scripts/build-intercom-qa.sh', target, buildNumber],
     { color: false }
   )
   const file =
     'build/intercom-qa/' +
     (target === 'android' ? 'Edge-Chat-QA.apk' : 'Edge-Chat-QA-Simulator.zip')
-  await ctx.artifacts.save('intercom-qa-' + target, [file, file + '.sha256'])
+  await ctx.publish({
+    app: DEVELOP_APP,
+    variant: 'intercom-qa',
+    platform: target === 'android' ? 'android' : 'ios',
+    path: file,
+    buildNumber,
+    changelog: 'Intercom QA only — use a clean test device or Simulator.'
+  })
 }
 
 /** The Jest suite, prepared as the Jenkinsfile's preTest runs it. */

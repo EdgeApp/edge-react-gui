@@ -11,24 +11,15 @@
 
      defaultConfig {
 -        applicationId "co.edgesecure.app"
-+        applicationId "app.edge.intercomqa"
++        applicationId "app.edge.develop"
          minSdkVersion rootProject.ext.minSdkVersion
          targetSdkVersion rootProject.ext.targetSdkVersion
-@@ -189,4 +191,8 @@
-     }
-     buildTypes {
-+        debug {
-+            // Use the repository test keystore across ephemeral QA workers.
-+            signingConfig signingConfigs.release
-+        }
-         release {
-             // Caution! In production, you need to generate your own keystore file.
 --- a/android/app/src/main/AndroidManifest.xml
 +++ b/android/app/src/main/AndroidManifest.xml
 @@ -52,48 +52,8 @@
        android:windowSoftInputMode="adjustResize"
        android:theme="@style/BootTheme">
-+      <!-- Isolated QA slot: do not intercept wallet/payment links intended for Edge. -->
++      <!-- Intercom QA build: do not intercept wallet/payment links intended for Edge. -->
        <intent-filter>
          <action android:name="android.intent.action.MAIN" />
          <category android:name="android.intent.category.LAUNCHER" />
@@ -89,7 +80,7 @@
 @@ -1,3 +1,3 @@
  <resources>
 -    <string name="app_name">Edge</string>
-+    <string name="app_name">Edge Chat QA</string>
++    <string name="app_name">Edge Develop Chat QA</string>
  </resources>
 --- a/android/app/google-services.sample.json
 +++ b/android/app/google-services.sample.json
@@ -97,7 +88,7 @@
          "mobilesdk_app_id": "1:75822264012:android:82de38b26fb9e235",
          "android_client_info": {
 -          "package_name": "co.edgesecure.app"
-+          "package_name": "app.edge.intercomqa"
++          "package_name": "app.edge.develop"
          }
        },
 --- a/ios/edge.xcodeproj/project.pbxproj
@@ -106,14 +97,14 @@
  				OTHER_LDFLAGS = "$(inherited)";
  				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
 -				PRODUCT_BUNDLE_IDENTIFIER = co.edgesecure.app;
-+				PRODUCT_BUNDLE_IDENTIFIER = app.edge.intercomqa;
++				PRODUCT_BUNDLE_IDENTIFIER = app.edge.develop;
  				PRODUCT_NAME = Edge;
  				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 @@ -589,5 +589,5 @@
  				OTHER_LDFLAGS = "$(inherited)";
  				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
 -				PRODUCT_BUNDLE_IDENTIFIER = co.edgesecure.app;
-+				PRODUCT_BUNDLE_IDENTIFIER = app.edge.intercomqa;
++				PRODUCT_BUNDLE_IDENTIFIER = app.edge.develop;
  				PRODUCT_NAME = Edge;
  				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 --- a/ios/edge/GoogleService-Info.sample.plist
@@ -122,7 +113,7 @@
  	<string>1</string>
  	<key>BUNDLE_ID</key>
 -	<string>co.edgesecure.app</string>
-+	<string>app.edge.intercomqa</string>
++	<string>app.edge.develop</string>
  	<key>PROJECT_ID</key>
  	<string>edge-wallet</string>
 --- a/ios/edge/Info.plist
@@ -131,14 +122,14 @@
  	<string>en</string>
  	<key>CFBundleDisplayName</key>
 -	<string>$(PRODUCT_NAME)</string>
-+	<string>Edge Chat QA</string>
++	<string>Edge Develop Chat QA</string>
  	<key>CFBundleExecutable</key>
  	<string>$(EXECUTABLE_NAME)</string>
 @@ -31,27 +31,8 @@
  			<string>Editor</string>
  			<key>CFBundleURLName</key>
 -			<string>co.edgesecure.app</string>
-+			<string>app.edge.intercomqa</string>
++			<string>app.edge.develop</string>
  			<key>CFBundleURLSchemes</key>
  			<array>
 -				<string>edge</string>

@@ -3,6 +3,7 @@ import { getBundleId } from 'react-native-device-info'
 import RNFS from 'react-native-fs'
 import { base64url } from 'rfc4648'
 
+import { CONFIG } from '../config'
 import { makeUuid } from './rnUtils'
 
 export const QA_DIR = 'edge-chat-qa-install-v1'
@@ -111,7 +112,8 @@ export async function getQaMessengerIdentity(
   apiBase: string
 ): Promise<QaMessengerIdentity | undefined> {
   if (
-    getBundleId() !== 'app.edge.intercomqa' ||
+    !CONFIG.ENABLE_INTERCOM_QA ||
+    getBundleId() !== 'app.edge.develop' ||
     appId !== 'ourx4xix' ||
     siteUri !== 'https://support.edge.app/hc/en-us?chat=open' ||
     apiBase !== 'https://api-iam.intercom.io'

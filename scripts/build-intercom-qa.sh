@@ -2,7 +2,7 @@
 # Run only in the disposable checkout of a requested intercom-qa stage.
 set -euo pipefail
 target="${1:?expected android or ios-simulator}"
-number="${2:?expected Mason run number}"
+number="${2:?expected reserved Develop build number}"
 case "$target" in android|ios-simulator) ;; *) exit 2 ;; esac
 [[ "$number" =~ ^[1-9][0-9]*$ ]]
 cd "$(dirname "$0")/.."
@@ -13,12 +13,13 @@ for file in config.json keys.json android/app/google-services.json ios/edge/Goog
 done
 test -s edgeKey.json
 git apply deployPatches/intercom-qa/packaging.patch
+cp deployPatches/intercom-qa/config.json config.json
 npm ci
 npm run prepare
 mkdir -p "$out"
 export SENTRY_DISABLE_AUTO_UPLOAD=true SENTRY_DISABLE_NATIVE_DEBUG_UPLOAD=true
 if [[ "$target" == android ]]; then
-  # Keep the debug slot accessible for private, per-install QA fixture injection.
+  # Debug signing only; run-as is needed for the per-install QA fixture.
   node -r sucrase/register -e "require('./Masonfile.ts').setAndroidVersion('.', require('./package.json').version, process.argv[1]).catch(e => { console.error(e); process.exitCode=1 })" "$number"
   (cd android && ./gradlew :app:assembleDebug -PreactNativeArchitectures=arm64-v8a)
   cp android/app/build/outputs/apk/debug/app-debug.apk "$out/Edge-Chat-QA.apk"

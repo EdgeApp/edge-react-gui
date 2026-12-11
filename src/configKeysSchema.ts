@@ -130,6 +130,7 @@ export const asConfigJson = asObject({
   // the notification cards, and keeps warnings out of the LogBox toast.
   AGENT_TEST_MODE: asOptional(asBoolean, false),
   ENABLE_FIAT_SANDBOX: asOptional(asBoolean, false),
+  ENABLE_INTERCOM_QA: asOptional(asBoolean, false),
   ENABLE_MAESTRO_BUILD: asOptional(asBoolean, false),
   ENABLE_TEST_SERVERS: asOptional(asBoolean),
   INFO_SERVER: asOptional(asArray(asString)),

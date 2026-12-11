@@ -1,25 +1,28 @@
 # In-app Intercom identity — QA build only
 
-Build ID (both platforms):
-`app.edge.intercomqa`. This is a separate Android app / iOS Simulator app, not a
-production change. Do not distribute these binaries outside private QA, use customer profiles, or
-include the Messenger Unified Secret or a JWT in Git, the build, logs, or chat.
+**Build and download.** Request `intercom-qa` on the exact merged commit of
+`jared/build-handoff`. Both stages publish to the existing Mason catalog app
+`app.edge.develop`, variant `intercom-qa`: Android arm64 APK and arm64 iOS
+Simulator ZIP. Select the matching run/commit, branch, platform and variant;
+verify each file's size and SHA-256 against its catalog entry before installing.
+These are catalog builds for testers who can see the app and branch, not private
+run artifacts. The ZIP is not for a physical iPhone. There is no push trigger, default variant,
+production release signing, or TestFlight upload. No merge into Develop is needed.
 
-**Mason handoff.** After merging into `jared/build-handoff`, request workflow
-`intercom-qa` at the merged upstream commit. Do not request the normal
-`build` workflow for this experiment. The QA workflow produces an arm64 Android
-APK and an arm64 iOS Simulator ZIP in the run's private artifacts. No push
-trigger, install-catalog publication, release signing, or TestFlight upload.
-Both stages use the project's existing native Edge API signer, not an Intercom
-key. No JWT or device fixture belongs in Mason.
+**Install only on a clean QA target.** These files use the same app ID as
+ordinary Edge Develop, not a separate slot. Do not install over an existing
+Develop wallet or uninstall it to resolve a signing conflict. Use a fresh
+emulator, Simulator, or dedicated empty Android device and throwaway accounts.
+The APK is debuggable for QA fixture provisioning and is not signed with the
+Develop release certificate. Only distribute within the authorized QA audience;
+do not put a customer identity, Messenger signing secret, JWT or fixture in
+Mason. The native Edge API signer is not an Intercom credential.
 
-Retrieve only the artifacts for the requested commit and successful stages;
-verify the enclosed SHA-256 before installing into the separate QA slot.
-The ZIP is for Simulator, not a physical iPhone. Use only throwaway QA
-accounts for account-switch or device-authorization checks.
-
-**What runs.** Help and Authorize Device use the existing Web Messenger page.
-The QA adapter is restricted to this app slot and Edge's existing support
+**What runs.** The Intercom experiment is off by default, including in
+normal Develop and Beta builds. Only this workflow seeds
+`ENABLE_INTERCOM_QA: true`, with live Edge servers (no Maestro/tester flag).
+Help and Authorize Device use the existing Web Messenger page.
+The QA adapter also checks the Develop app ID and Edge's existing support
 origin/workspace/API. On the first Live Chat open it makes a random synthetic
 identity in private, non-backed-up app storage; it is independent of account,
 wallet, username, email and Lock ID. Existing build/authorization context is
