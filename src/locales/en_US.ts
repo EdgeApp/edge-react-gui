@@ -1834,6 +1834,9 @@ const strings = {
   send_address_expired_error_message: 'Payment Address Expired',
   send_funds_not_spendable_error_message:
     'These funds are not spendable yet. Wait for the wallet to finish syncing, then try again.',
+  wallet_sync_blocked_title: 'Wallet Syncing',
+  wallet_sync_blocked_message:
+    'This wallet is still syncing. Sending, swapping and staking from it will be available once syncing completes.',
 
   // Request Scene
   request_balance: 'You have %s',
