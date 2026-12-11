@@ -47,6 +47,16 @@ import * as tracking from '../../util/tracking'
 
 jest.useRealTimers()
 
+// Whether the source wallet reads as still syncing on a chain that holds
+// spends until its sync completes:
+let mockSyncBlocked = false
+const mockHooks = {
+  useSyncBlockedSpend: (): boolean => mockSyncBlocked
+}
+jest.mock('../../hooks/useSyncBlockedSpend', () => ({
+  useSyncBlockedSpend: () => mockHooks.useSyncBlockedSpend()
+}))
+
 const dummySwapInfo: EdgeSwapInfo = {
   pluginId: '',
   displayName: '',
@@ -346,6 +356,46 @@ describe('SwapConfirmationScene', () => {
 
         unmount()
       }
+    })
+
+    it('holds the slider while the source wallet syncs', () => {
+      if (btcWallet == null || ethWallet == null) return
+      const quote = makeQuote(
+        jest.fn(async () => {
+          throw new Error('unreachable')
+        })
+      )
+      const props = fakeSwapTabSceneProps('swapConfirmation', {
+        quotes: [quote],
+        selectedQuote: quote,
+        onApprove: () => undefined,
+        swapRequest: quote.request,
+        swapRequestOptions: {}
+      })
+      const scene = (): React.JSX.Element => (
+        <FakeProviders initialState={{ ...fakeRootState, core: { account } }}>
+          <SwapConfirmationScene {...props} />
+        </FakeProviders>
+      )
+
+      mockSyncBlocked = true
+      const rendered = render(scene())
+      const slider = (): { disabled?: boolean; disabledText?: string } =>
+        rendered.UNSAFE_getByType(SafeSlider).props
+      expect(slider().disabled).toBe(true)
+      expect(slider().disabledText).toBe(lstrings.wallet_sync_blocked_slider)
+      expect(rendered.queryByText(lstrings.wallet_sync_blocked_title)).not.toBe(
+        null
+      )
+
+      // The slider re-arms in place once the sync completes:
+      mockSyncBlocked = false
+      rendered.rerender(scene())
+      expect(slider().disabled).toBe(false)
+      expect(rendered.queryByText(lstrings.wallet_sync_blocked_title)).toBe(
+        null
+      )
+      rendered.unmount()
     })
 
     it('requotes an expired quote without approving it', async () => {
