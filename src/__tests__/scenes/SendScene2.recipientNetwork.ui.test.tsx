@@ -282,8 +282,10 @@ const zecCurrencyInfo: EdgeCurrencyInfo = {
 /**
  * Zcash wallets list a unified, a shielded and a transparent address, the
  * unified one first, as the real engine does. Each wallet gets its own set,
- * so two of them are told apart.
+ * so two of them are told apart, and lists its own sync report in
+ * `zecSyncReports`.
  */
+const zecSyncReports: Array<(totalRatio: number) => void> = []
 const makeZcashPlugin = (): EdgeCurrencyPlugin => {
   const plugin = makeParsingPlugin(zecCurrencyInfo, ZCASH_ADDRESS)
   let engineCount = 0
@@ -307,7 +309,17 @@ const makeZcashPlugin = (): EdgeCurrencyPlugin => {
         }
       ]
       const getAddresses = async (): Promise<EdgeAddress[]> => addresses
-      return Object.assign(engine, { getAddresses })
+      // Report the wallet synced once it starts: Zcash holds sends while it
+      // syncs.
+      zecSyncReports.push(totalRatio => {
+        opts.callbacks.onSyncStatusChanged({ totalRatio })
+      })
+      const startEngine = engine.startEngine.bind(engine)
+      const startSynced = async (): Promise<void> => {
+        await startEngine()
+        opts.callbacks.onSyncStatusChanged({ totalRatio: 1 })
+      }
+      return Object.assign(engine, { getAddresses, startEngine: startSynced })
     }
   }
 }
@@ -412,7 +424,18 @@ beforeAll(async () => {
   xrpWallet = await account.createCurrencyWallet('wallet:ripple', {
     fiatCurrencyCode: 'iso:USD'
   })
-})
+
+  // Core applies the engines' synced reports on its own update queue:
+  const zecWallets = [zecWallet, otherZecWallet]
+  await waitFor(
+    () => {
+      for (const wallet of zecWallets) {
+        expect(wallet.syncStatus.totalRatio).toBe(1)
+      }
+    },
+    { timeout: 10000 }
+  )
+}, 30000)
 
 afterAll(async () => {
   await context?.close()
@@ -1266,6 +1289,42 @@ describe('SendScene2 recipient network', () => {
     )
     expect(scene.shows(ZCASH_TRANSPARENT_WARNING)).toBe(false)
     scene.unmount()
+  })
+
+  describe('from a Zcash wallet', () => {
+    /** Renders a Zcash send that pays out Bitcoin, with no amount yet. */
+    const renderZcashSwapSend = async (): Promise<RenderedSend> => {
+      fakeHoudiniQuotes.enabled = true
+      const scene = renderSend(zecWallet)
+      await scene.pickRecipientAsset('Bitcoin')
+      expect(await scene.enterCrossChainAddress(BTC_ADDRESS)).toBe(true)
+      quotedDestinations.length = 0
+      return scene
+    }
+
+    it('holds the swap quote until the wallet finishes syncing', async () => {
+      const [reportSync] = zecSyncReports
+      const scene = await renderZcashSwapSend()
+      try {
+        reportSync(0.5)
+        await settleInAct(() => scene.shows(lstrings.wallet_sync_blocked_title))
+        expect(scene.shows(lstrings.wallet_sync_blocked_title)).toBe(true)
+
+        await scene.enterSendAmount(ONE_ZEC)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 200))
+        })
+        expect(quotedDestinations).toEqual([])
+      } finally {
+        reportSync(1)
+      }
+
+      // The quote goes out on its own once the sync completes:
+      await settleInAct(scene.sliderLive)
+      expect(scene.sliderLive()).toBe(true)
+      expect(quotedDestinations).toHaveLength(1)
+      scene.unmount()
+    })
   })
 
   describe('with a pasted Zcash address the provider quotes', () => {
