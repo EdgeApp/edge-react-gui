@@ -1,8 +1,16 @@
-import { asArray, asNumber, asObject, asOptional, asString } from 'cleaners'
+import {
+  asArray,
+  asJSON,
+  asNumber,
+  asObject,
+  asOptional,
+  asString
+} from 'cleaners'
 import { makeReactNativeDisklet } from 'disklet'
 import type { EdgeAccount } from 'edge-core-js'
 
 import type { ThunkAction } from '../types/reduxTypes'
+import { cacheFitsStack, cacheStackTag, loadE2eStack } from '../util/e2eStack'
 import {
   asCryptoAsset,
   asRatesParams,
@@ -66,6 +74,18 @@ const asExchangeRateCacheFile = asObject({
   cryptoPairs: asArray(asCryptoFiatPair),
   fiatPairs: asArray(asFiatFiatPair)
 })
+
+/**
+ * The file's text as saved: the cache, plus the e2e test stack whose rates
+ * server filled it, or missing for the other servers. See `cacheFitsStack`
+ * in `e2eStack.ts`.
+ */
+const asSavedExchangeRateCacheFile = asJSON(
+  asObject({
+    ...asExchangeRateCacheFile.shape,
+    stack: asOptional(asString)
+  })
+)
 
 // Exported for unit tests
 export type ExchangeRateCache = ReturnType<typeof asExchangeRateCache>
@@ -138,8 +158,11 @@ export function updateExchangeRates(): ThunkAction<Promise<void>> {
 
 /**
  * Loads the exchange rate cache from disk, and deletes expired entries.
+ * A cache from other servers than this launch's is skipped, so an e2e build
+ * that has switched test stacks shows only its stack's rates.
+ * Exported for unit tests.
  */
-async function loadExchangeRateCache(): Promise<ExchangeRateCacheFile> {
+export async function loadExchangeRateCache(): Promise<ExchangeRateCacheFile> {
   const now = Date.now()
   const out: ExchangeRateCacheFile = {
     cryptoPairs: [],
@@ -147,9 +170,11 @@ async function loadExchangeRateCache(): Promise<ExchangeRateCacheFile> {
     rates: { crypto: {}, fiat: {} }
   }
 
-  const raw = await disklet.getText(EXCHANGE_RATES_FILENAME)
-  const json = JSON.parse(raw)
-  const { cryptoPairs, fiatPairs, rates } = asExchangeRateCacheFile(json)
+  await loadE2eStack()
+  const { cryptoPairs, fiatPairs, rates, stack } = asSavedExchangeRateCacheFile(
+    await disklet.getText(EXCHANGE_RATES_FILENAME)
+  )
+  if (!cacheFitsStack(stack)) return out
 
   // Keep un-expired asset pairs:
   const cryptoPairsMap = new Map<string, CryptoFiatPair>()
@@ -500,9 +525,23 @@ async function fetchExchangeRates(
     fiatPairs: fiatPairCache
   }
 
-  // Write the cache to disk:
+  await saveExchangeRateCache(exchangeRateCache)
+}
+
+/**
+ * Writes the cache to disk, tagged with the test stack this launch's servers
+ * belong to (untagged without one). The tag reads the loaded stack, so this
+ * needs `loadE2eStack()` first, as `loadExchangeRateCache` does before any
+ * save. Never rejects. Exported for unit tests.
+ */
+export async function saveExchangeRateCache(
+  cache: ExchangeRateCacheFile
+): Promise<void> {
   await disklet
-    .setText(EXCHANGE_RATES_FILENAME, JSON.stringify(exchangeRateCache))
+    .setText(
+      EXCHANGE_RATES_FILENAME,
+      JSON.stringify({ ...cache, stack: cacheStackTag() })
+    )
     .catch((error: unknown) => {
       datelog('Error saving exchange rate cache:', String(error))
     })
