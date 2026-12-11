@@ -53,6 +53,7 @@ import { formatFiatString } from '../../hooks/useFiatText'
 import { useHandler } from '../../hooks/useHandler'
 import { useIconColor } from '../../hooks/useIconColor'
 import { useMount } from '../../hooks/useMount'
+import { useSyncBlockedSpend } from '../../hooks/useSyncBlockedSpend'
 import { useUnmount } from '../../hooks/useUnmount'
 import { useWatch } from '../../hooks/useWatch'
 import { lstrings } from '../../locales/strings'
@@ -146,6 +147,7 @@ import {
 import { AlertCardUi4 } from '../cards/AlertCard'
 import { EdgeCard } from '../cards/EdgeCard'
 import { ErrorCard, I18nError } from '../cards/ErrorCard'
+import { SyncBlockedCard } from '../cards/SyncBlockedCard'
 import type { AccentColors } from '../common/DotsBackground'
 import { EdgeAnim } from '../common/EdgeAnim'
 import { SceneWrapper } from '../common/SceneWrapper'
@@ -529,6 +531,9 @@ const SendComponent: React.FC<Props> = props => {
   const currencyWallets = useWatch(account, 'currencyWallets')
   const coreWallet = currencyWallets[walletId]
   const { pluginId, memoOptions = [] } = coreWallet.currencyInfo
+  // Some engines refuse every spend until their scan completes. The scene
+  // stops building one and explains why instead of surfacing their refusal:
+  const syncBlocked = useSyncBlockedSpend(coreWallet)
 
   const userSettings = useWatch(coreWallet.currencyConfig, 'userSettings')
   const isNymActive =
@@ -3945,6 +3950,23 @@ const SendComponent: React.FC<Props> = props => {
         clearPlainSendError()
         return
       }
+      // A wallet still syncing on a chain that cannot spend before its scan
+      // completes gets no transaction to confirm. The effect runs again once
+      // the sync finishes, which re-arms the slider without leaving the scene:
+      if (syncBlocked) {
+        makeSpendCounter.current++
+        setEdgeTransaction(null)
+        clearPlainSendError()
+        setProcessingAmountChanged(false)
+        flipInputModalRef.current?.setError(
+          lstrings.wallet_sync_blocked_message
+        )
+        flipInputModalRef.current?.setFees({
+          feeNativeAmount: '',
+          feeTokenId: null
+        })
+        return
+      }
       pendingInsufficientFees.current = undefined
       try {
         setProcessingAmountChanged(true)
@@ -4107,7 +4129,8 @@ const SendComponent: React.FC<Props> = props => {
       walletId,
       pinSpendingLimitsEnabled,
       pinValue,
-      swapSendActive
+      swapSendActive,
+      syncBlocked
     ],
     'SendComponent'
   )
@@ -4141,6 +4164,13 @@ const SendComponent: React.FC<Props> = props => {
         // stealth attempt stayed on screen over the plain same-asset send the
         // user just switched to.
         clearSwapError()
+        return
+      }
+      // No order to quote while the wallet cannot spend. The quote follows
+      // once the sync finishes:
+      if (syncBlocked) {
+        setSwapQuote(undefined)
+        setFetchingSwapQuote(false)
         return
       }
       const toAddress = spendInfo.spendTargets[0].publicAddress
@@ -4395,7 +4425,8 @@ const SendComponent: React.FC<Props> = props => {
       recipientWalletAddresses,
       swapDisablePlugins,
       swapDisableAssets,
-      swapQuoteNonce
+      swapQuoteNonce,
+      syncBlocked
     ],
     'SendComponent:swapQuote'
   )
@@ -4491,6 +4522,13 @@ const SendComponent: React.FC<Props> = props => {
   // outside the swap-send branch above.
   if (addressExpired) {
     disableSlider = true
+  }
+
+  // Applied last to give its label priority: nothing else can be fixed
+  // until the sync is done.
+  if (syncBlocked) {
+    disableSlider = true
+    disabledText = lstrings.wallet_sync_blocked_slider
   }
 
   const accentColors: AccentColors = {
@@ -4621,6 +4659,7 @@ const SendComponent: React.FC<Props> = props => {
                 {renderAuthentication()}
               </EdgeCard>
             </EdgeAnim>
+            {syncBlocked ? <SyncBlockedCard /> : null}
             {renderPendingTransactionWarning()}
             {renderSwapSendWarning()}
             {renderZcashTransparentWarning()}

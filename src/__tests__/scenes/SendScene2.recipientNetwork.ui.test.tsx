@@ -307,7 +307,14 @@ const makeZcashPlugin = (): EdgeCurrencyPlugin => {
         }
       ]
       const getAddresses = async (): Promise<EdgeAddress[]> => addresses
-      return Object.assign(engine, { getAddresses })
+      // Report the wallet synced once it starts: Zcash holds sends while it
+      // syncs.
+      const startEngine = engine.startEngine.bind(engine)
+      const startSynced = async (): Promise<void> => {
+        await startEngine()
+        opts.callbacks.onSyncStatusChanged({ totalRatio: 1 })
+      }
+      return Object.assign(engine, { getAddresses, startEngine: startSynced })
     }
   }
 }
@@ -412,7 +419,18 @@ beforeAll(async () => {
   xrpWallet = await account.createCurrencyWallet('wallet:ripple', {
     fiatCurrencyCode: 'iso:USD'
   })
-})
+
+  // Core applies the engines' synced reports on its own update queue:
+  const zecWallets = [zecWallet, otherZecWallet]
+  await waitFor(
+    () => {
+      for (const wallet of zecWallets) {
+        expect(wallet.syncStatus.totalRatio).toBe(1)
+      }
+    },
+    { timeout: 10000 }
+  )
+}, 30000)
 
 afterAll(async () => {
   await context?.close()

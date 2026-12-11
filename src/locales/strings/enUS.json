@@ -1420,6 +1420,7 @@
   "send_funds_not_spendable_error_message": "These funds are not spendable yet. Wait for the wallet to finish syncing, then try again.",
   "wallet_sync_blocked_title": "Wallet Syncing",
   "wallet_sync_blocked_message": "This wallet is still syncing. Sending, swapping and staking from it will be available once syncing completes.",
+  "wallet_sync_blocked_slider": "Waiting for Sync",
   "request_balance": "You have %s",
   "exchange_same_address_upgrade": "Asset Upgrade",
   "exchange_generic_error_title": "Exchange Error",

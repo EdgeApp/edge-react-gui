@@ -1837,6 +1837,7 @@ const strings = {
   wallet_sync_blocked_title: 'Wallet Syncing',
   wallet_sync_blocked_message:
     'This wallet is still syncing. Sending, swapping and staking from it will be available once syncing completes.',
+  wallet_sync_blocked_slider: 'Waiting for Sync',
 
   // Request Scene
   request_balance: 'You have %s',
