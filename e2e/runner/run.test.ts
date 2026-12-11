@@ -169,6 +169,7 @@ describe('run', () => {
         .map(row => `${row.method} ${row.path.replace(`devices/${IOS}/`, '')}`),
       [
         'POST leases',
+        'DELETE apps/co.edgesecure.app?platform=ios',
         'POST apps',
         'POST attach',
         'POST commands/clearState',
@@ -1298,8 +1299,8 @@ export default {
     b.deps.stackDown = async () => {
       throw new Error('machine stuck')
     }
-    b.fake.devices.fail = ({ method }) =>
-      method === 'DELETE'
+    b.fake.devices.fail = ({ method, path }) =>
+      method === 'DELETE' && path.startsWith('leases/')
         ? { status: 409, code: 'LEASE_EXPIRED', message: 'gone' }
         : undefined
     const answer = await runTest(b.deps, options(b.testFile))

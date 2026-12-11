@@ -3,9 +3,11 @@
 //
 //   1. the build is downloaded from the builds server once per build id into
 //      `<buildsDir>/<build id>/` and reused from there;
-//   2. it is uploaded to the device's node as a blob and installed. A
-//      downgrade (`DEVICE_ERROR` naming one) is installed again with
-//      `reinstall: true`, only on a device this run holds a lease on;
+//   2. it is uploaded to the device's node as a blob; the app is uninstalled
+//      (an app that is not there, or any other device error, is said and
+//      passed over), then the build is installed. Uninstalling first is the
+//      standard flow, so a device that holds a newer build (a downgrade) or
+//      one signed by another key takes the run's build alike;
 //   3. the app is attached, with that blob as its `appFile`;
 //   4. `clearState`;
 //   5. `openLink edge://e2e/stack?name=<pNN>`. On Android, when other apps
@@ -35,7 +37,7 @@ export type AppPhase = 'installApp' | 'clearState' | 'stackLink' | 'launch'
 export interface AppsContext {
   devices: Pick<
     DevicesClient,
-    'upload' | 'install' | 'attach' | 'detach' | 'leaseOf'
+    'upload' | 'install' | 'uninstall' | 'attach' | 'detach'
   >
   buildsDir: string
   /** Downloads a build from the builds server to a file (build/mason.ts downloadTo). */
@@ -283,44 +285,37 @@ export async function localBuild(
   return file
 }
 
-/** Android's refusal of a build older than the one the device holds. */
-const DOWNGRADE = /DOWNGRADE|downgrade/
-
 /**
- * Uploads the build to the device's node and installs it; a downgrade is
- * installed again with `reinstall: true` on a device this run leased.
- * Answers the blob ref.
+ * Uploads the build to the device's node, uninstalls the app, then installs
+ * the build. Answers the blob ref.
  */
 export async function installBuild(
   ctx: AppsContext,
   deviceId: string,
-  file: string
+  file: string,
+  app: { appId: string; platform: string }
 ): Promise<string> {
   ctx.onStep?.('installApp')
-  const app = await ctx.devices.upload(deviceId, file)
+  const blob = await ctx.devices.upload(deviceId, file)
   ctx.say(
-    `${deviceId}: uploaded ${app.replace(
+    `${deviceId}: uploaded ${blob.replace(
       /^blob:sha256:(.{12}).*\//,
       'blob:sha256:$1…/'
     )}`
   )
   try {
-    await ctx.devices.install(deviceId, { app })
+    await ctx.devices.uninstall(deviceId, app)
+    ctx.say(`${deviceId}: uninstalled ${app.appId}`)
   } catch (error) {
     const { code, message } = error as { code?: string; message?: string }
-    if (
-      code !== 'DEVICE_ERROR' ||
-      !DOWNGRADE.test(String(message)) ||
-      ctx.devices.leaseOf(deviceId) == null
-    )
-      throw error
+    if (code !== 'DEVICE_ERROR') throw error
     ctx.say(
-      `${deviceId}: holds a newer build (a downgrade); installing again with reinstall`
+      `${deviceId}: uninstall ${app.appId} passed over: ${String(message)}`
     )
-    await ctx.devices.install(deviceId, { app, reinstall: true })
   }
+  await ctx.devices.install(deviceId, { app: blob })
   ctx.say(`${deviceId}: installed`)
-  return app
+  return blob
 }
 
 const messageOf = (error: unknown): string =>

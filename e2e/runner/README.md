@@ -448,8 +448,9 @@ it; a test file of another checkout blocks. In order:
    major, fetched into `<run dir>/goldens-in/` (Goldens). Then, for each
    phone, the build: downloaded from the builds server
    once per build id into `buildsDir`, uploaded to the phone's node as a
-   blob and installed; a downgrade is installed again with `reinstall` on
-   the run's own lease. Then `clearState`, the stack link
+   blob; the app is uninstalled (an app that is not there is passed over),
+   then the build is installed, so a phone that holds a newer build takes
+   the run's alike. Then `clearState`, the stack link
    `edge://e2e/stack?name=<pNN>`, a wait for "Test stack set", and a kill
    and a launch (each retried once after a re-attach, as a new call).
 8. The handoff to the harness's `runScenario`, which attaches each phone

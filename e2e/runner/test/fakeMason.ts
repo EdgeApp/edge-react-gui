@@ -493,8 +493,12 @@ export interface FakeDevices {
    */
   visible?: (phone: FakePhone, selector: any) => boolean
   aiVerdict: 'pass' | 'unsure' | 'fail'
-  /** The next install that is not a reinstall is refused as a downgrade. */
+  /** The next install is refused as a downgrade unless the app was uninstalled first. */
   downgrade: boolean
+  /** The next uninstall fails with this device error (as for an app that is not there). */
+  uninstallError?: string
+  /** Every uninstall, in order. */
+  uninstalls: Array<{ device: string; appId: string; platform?: string }>
   screenshotPng: Buffer
   streamChunk: Buffer
   addPhone: (
@@ -626,6 +630,7 @@ export function fakeDevices(): FakeDevices {
     replies: new Map(),
     aiVerdict: 'pass',
     downgrade: false,
+    uninstalls: [],
     screenshotPng: PNG,
     chooserRows: CHOOSER_ROWS,
     streamChunk: MP4_CHUNK,
@@ -840,7 +845,7 @@ function answerDevices(
       return remember(
         deviceError('USAGE', `the blob ${String(parsed?.app)} was never sent`)
       )
-    if (devices.downgrade && parsed?.reinstall !== true) {
+    if (devices.downgrade) {
       devices.downgrade = false
       return remember(
         deviceError('DEVICE_ERROR', 'install: INSTALL_FAILED_VERSION_DOWNGRADE')
@@ -850,6 +855,24 @@ function answerDevices(
     return remember(
       json(200, { ok: true, device: phone.id, appId: 'co.edgesecure.app' })
     )
+  }
+  const uninstall = /^apps\/([^/?]+)$/.exec(rest)
+  if (method === 'DELETE' && uninstall != null) {
+    const appId = decodeURIComponent(uninstall[1])
+    const platform = new URLSearchParams(query).get('platform')
+    devices.uninstalls.push({
+      device: phone.id,
+      appId,
+      ...(platform == null ? {} : { platform })
+    })
+    if (devices.uninstallError != null) {
+      const message = devices.uninstallError
+      devices.uninstallError = undefined
+      return remember(deviceError('DEVICE_ERROR', message))
+    }
+    devices.downgrade = false
+    phone.installed = undefined
+    return remember(json(200, { ok: true, device: phone.id, appId }))
   }
   if (method === 'POST' && rest === 'attach') {
     if (parsed?.appFile != null) {
