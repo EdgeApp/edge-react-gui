@@ -161,6 +161,7 @@ describe('CreateWalletSelectCrypto', () => {
       rendered.getAllByRole('switch').map(toggle => toggle.props.value)
     expect(switchValues()).toEqual([true, true, false])
 
+    expect(rendered.getByTestId('moreWalletsHint')).toBeTruthy()
     fireEvent.press(rendered.getByTestId('deselectAllButton'))
 
     expect(switchValues()).toEqual([false, false, false])
@@ -169,7 +170,7 @@ describe('CreateWalletSelectCrypto', () => {
     rendered.unmount()
   })
 
-  it('has no Deselect All outside the new-account flow', () => {
+  it('has no Deselect All or more-wallets hint outside the new-account flow', () => {
     const state: FakeState = {
       core: {
         account: {
@@ -194,6 +195,7 @@ describe('CreateWalletSelectCrypto', () => {
     )
 
     expect(rendered.queryByTestId('deselectAllButton')).toBeNull()
+    expect(rendered.queryByTestId('moreWalletsHint')).toBeNull()
     rendered.unmount()
   })
 })

@@ -709,6 +709,7 @@
   "string_verify": "Verify",
   "title_create_wallet_select_crypto": "Choose Wallets to Add",
   "create_wallet_deselect_all": "Deselect All",
+  "create_wallet_more_wallets_hint": "Scroll down to see more wallets.",
   "title_create_wallet_select_fiat": "Select Fiat",
   "title_change_mining_fee": "Change Mining Fee",
   "title_change_password": "Change Password",

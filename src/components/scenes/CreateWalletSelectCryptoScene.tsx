@@ -34,7 +34,7 @@ import {
   type WalletListResult
 } from '../modals/WalletListModal'
 import { Airship, showError } from '../services/AirshipInstance'
-import { useTheme } from '../services/ThemeContext'
+import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { CreateWalletSelectCryptoRow } from '../themed/CreateWalletSelectCryptoRow'
 import { EdgeText } from '../themed/EdgeText'
 import { SceneHeader } from '../themed/SceneHeader'
@@ -74,6 +74,7 @@ const CreateWalletSelectCryptoComponent: React.FC<Props> = (props: Props) => {
 
   const dispatch = useDispatch()
   const theme = useTheme()
+  const styles = getStyles(theme)
 
   const countryCode = useSelector(state => state.ui.countryCode)
   const account = useSelector(state => state.core.account)
@@ -452,7 +453,18 @@ const CreateWalletSelectCryptoComponent: React.FC<Props> = (props: Props) => {
               )
             }
             withTopMargin
-          />
+          >
+            {newAccountFlow == null ? null : (
+              <EdgeText
+                disableFontScaling
+                numberOfLines={2}
+                style={styles.moreWalletsHint}
+                testID="moreWalletsHint"
+              >
+                {lstrings.create_wallet_more_wallets_hint}
+              </EdgeText>
+            )}
+          </SceneHeader>
           <SimpleTextInput
             verticalRem={0.5}
             horizontalRem={1}
@@ -488,6 +500,14 @@ const CreateWalletSelectCryptoComponent: React.FC<Props> = (props: Props) => {
     </SceneWrapper>
   )
 }
+
+const getStyles = cacheStyles((theme: Theme) => ({
+  moreWalletsHint: {
+    color: theme.secondaryText,
+    fontSize: theme.rem(0.75),
+    marginTop: theme.rem(0.5)
+  }
+}))
 
 export const CreateWalletSelectCryptoScene = React.memo(
   CreateWalletSelectCryptoComponent
