@@ -8,7 +8,7 @@
 appId: ${MAESTRO_APP_ID}
 env:
     BALANCE: ".*0.000086.*"
-    WALLET_NAME: "My Bitcoin Cash 2"
+    WALLET_NAME: "My Bitcoin Cash"
     ASSET_NAME: "Bitcoin Cash"
 tags:
 - all

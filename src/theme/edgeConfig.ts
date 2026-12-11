@@ -19,8 +19,10 @@ export const edgeConfig: AppConfig = {
   defaultWallets: [
     { pluginId: 'bitcoin', tokenId: null },
     { pluginId: 'ethereum', tokenId: null },
+    { pluginId: 'solana', tokenId: null },
+    { pluginId: 'tron', tokenId: null },
+    { pluginId: 'hyperevm', tokenId: null },
     { pluginId: 'litecoin', tokenId: null },
-    { pluginId: 'bitcoincash', tokenId: null },
     { pluginId: 'dash', tokenId: null }
   ],
   priorityWallets: [
