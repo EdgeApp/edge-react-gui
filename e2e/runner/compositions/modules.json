@@ -1,0 +1,208 @@
+{
+  "edge-react-gui": {
+    "kind": "app",
+    "repo": "EdgeApp/edge-react-gui"
+  },
+  "edge-core-js": {
+    "kind": "dependency",
+    "repo": "EdgeApp/edge-core-js",
+    "package": "edge-core-js",
+    "pinnedInto": ["root"],
+    "masonProject": "edge-core-js",
+    "defaultBranch": "master",
+    "packBranch": "paul/masonPack",
+    "pack": {
+      "installer": "npm",
+      "native": false,
+      "build": []
+    }
+  },
+  "edge-sync-client": {
+    "kind": "dependency",
+    "repo": "EdgeApp/edge-sync-client",
+    "package": "edge-sync-client",
+    "pinnedInto": ["edge-core-js"],
+    "masonProject": "edge-sync-client",
+    "defaultBranch": "master",
+    "packBranch": "paul/masonPack",
+    "pack": {
+      "installer": "yarn",
+      "native": false,
+      "build": []
+    }
+  },
+  "edge-login-ui-rn": {
+    "kind": "dependency",
+    "repo": "EdgeApp/edge-login-ui-rn",
+    "package": "edge-login-ui-rn",
+    "pinnedInto": ["root"],
+    "masonProject": "edge-login-ui-rn",
+    "defaultBranch": "master",
+    "packBranch": "paul/masonPack",
+    "pack": {
+      "installer": "npm",
+      "native": false,
+      "build": []
+    }
+  },
+  "edge-currency-accountbased": {
+    "kind": "dependency",
+    "repo": "EdgeApp/edge-currency-accountbased",
+    "package": "edge-currency-accountbased",
+    "pinnedInto": ["root"],
+    "masonProject": "edge-currency-accountbased",
+    "defaultBranch": "master",
+    "packBranch": "paul/masonPack",
+    "pack": {
+      "installer": "npm",
+      "native": false,
+      "build": [],
+      "env": {
+        "NODE_OPTIONS": "--max-old-space-size=8192"
+      }
+    }
+  },
+  "edge-currency-plugins": {
+    "kind": "dependency",
+    "repo": "EdgeApp/edge-currency-plugins",
+    "package": "edge-currency-plugins",
+    "pinnedInto": ["root"],
+    "masonProject": "edge-currency-plugins",
+    "defaultBranch": "master",
+    "packBranch": "paul/masonPack",
+    "pack": {
+      "installer": "npm",
+      "native": false,
+      "build": []
+    }
+  },
+  "edge-exchange-plugins": {
+    "kind": "dependency",
+    "repo": "EdgeApp/edge-exchange-plugins",
+    "package": "edge-exchange-plugins",
+    "pinnedInto": ["root"],
+    "masonProject": "edge-exchange-plugins",
+    "defaultBranch": "master",
+    "packBranch": "paul/masonPack",
+    "pack": {
+      "installer": "npm",
+      "native": false,
+      "build": []
+    }
+  },
+  "react-native-monero": {
+    "kind": "native",
+    "repo": "EdgeApp/react-native-monero",
+    "package": "react-native-monero",
+    "pinnedInto": ["root", "*"],
+    "masonProject": "react-native-monero",
+    "defaultBranch": "main",
+    "packBranch": "paul/masonPack",
+    "pack": {
+      "installer": "npm",
+      "native": true,
+      "build": [
+        "mkdir -p .mason-bin && ln -sf \"$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-objcopy\" .mason-bin/llvm-objcopy",
+        "test -x .mason-tools/bin/m4 || (mkdir -p .mason-tools/src && cd .mason-tools/src && curl -fsSLO https://ftp.gnu.org/gnu/m4/m4-1.4.21.tar.xz && echo \"f25c6ab51548a73a75558742fb031e0625d6485fe5f9155949d6486a2408ab66  m4-1.4.21.tar.xz\" | shasum -a 256 -c - && tar -xf m4-1.4.21.tar.xz && cd m4-1.4.21 && ./configure --quiet --prefix=\"$(cd ../.. && pwd)\" && make -s && make -s install)",
+        "test -x .mason-tools/bin/autoreconf || (mkdir -p .mason-tools/src && cd .mason-tools/src && curl -fsSLO https://ftp.gnu.org/gnu/autoconf/autoconf-2.73.tar.gz && echo \"259ddfa3bddc799cfb81489cc0f17dfdf1bd6d1505dda53c0f45ff60d6a4f9a7  autoconf-2.73.tar.gz\" | shasum -a 256 -c - && tar -xf autoconf-2.73.tar.gz && cd autoconf-2.73 && ./configure --quiet --prefix=\"$(cd ../.. && pwd)\" && make -s && make -s install)",
+        "test -x .mason-tools/bin/automake || (mkdir -p .mason-tools/src && cd .mason-tools/src && curl -fsSLO https://ftp.gnu.org/gnu/automake/automake-1.20.tar.xz && echo \"f6f34dad4cbe395715762b0710f7c511e39bd5cf777e6b95818ccbecf7714248  automake-1.20.tar.xz\" | shasum -a 256 -c - && tar -xf automake-1.20.tar.xz && cd automake-1.20 && ./configure --quiet --prefix=\"$(cd ../.. && pwd)\" && make -s && make -s install)",
+        "test -x .mason-tools/bin/libtoolize || (mkdir -p .mason-tools/src && cd .mason-tools/src && curl -fsSLO https://ftp.gnu.org/gnu/libtool/libtool-2.6.2.tar.xz && echo \"2ef1067c16c97db930fd740cc9bc3d3ba9a583804ae5ac42cc3e8719e49e191e  libtool-2.6.2.tar.xz\" | shasum -a 256 -c - && tar -xf libtool-2.6.2.tar.xz && cd libtool-2.6.2 && ./configure --quiet --prefix=\"$(cd ../.. && pwd)\" && make -s && make -s install)",
+        "test -x .mason-tools/bin/pkg-config || (mkdir -p .mason-tools/src && cd .mason-tools/src && curl -fsSLO https://distfiles.ariadne.space/pkgconf/pkgconf-3.0.11.tar.xz && echo \"d0cd841bc8e55b9da888106c00dc256d05b7d1d8e5a46f4be4eb4c5125bd2dc4  pkgconf-3.0.11.tar.xz\" | shasum -a 256 -c - && tar -xf pkgconf-3.0.11.tar.xz && cd pkgconf-3.0.11 && ./configure --quiet --prefix=\"$(cd ../.. && pwd)\" && make -s && make -s install && ln -sf pkgconf ../../bin/pkg-config)"
+      ],
+      "path": [
+        "$PWD/.mason-tools/bin",
+        "$PWD/.mason-bin",
+        "$ANDROID_HOME/cmake/3.22.1/bin"
+      ],
+      "commands": [
+        "m4",
+        "autoreconf",
+        "automake",
+        "libtoolize",
+        "pkg-config",
+        "cmake",
+        "llvm-objcopy"
+      ],
+      "env": {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "url.https://github.com/.insteadOf",
+        "GIT_CONFIG_VALUE_0": "git@github.com:"
+      },
+      "requires": ["xcodebuild"]
+    }
+  },
+  "react-native-zano": {
+    "kind": "native",
+    "repo": "EdgeApp/react-native-zano",
+    "package": "react-native-zano",
+    "pinnedInto": ["root", "*"],
+    "masonProject": "react-native-zano",
+    "defaultBranch": "main",
+    "packBranch": "paul/masonPack",
+    "pack": {
+      "installer": "npm",
+      "native": true,
+      "build": [
+        "mkdir -p .mason-bin && ln -sf \"$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-objcopy\" .mason-bin/llvm-objcopy",
+        "test -x .mason-bin/git-lfs || (mkdir -p .mason-bin && curl -fsSL -o .mason-bin/git-lfs.zip https://github.com/git-lfs/git-lfs/releases/download/v3.8.1/git-lfs-darwin-arm64-v3.8.1.zip && echo \"0ba10e897e0496412cd86eacaed4ed554c97ddc29bc5c709d28faa5eaaa2222c  .mason-bin/git-lfs.zip\" | shasum -a 256 -c - && unzip -jo .mason-bin/git-lfs.zip git-lfs-3.8.1/git-lfs -d .mason-bin && rm .mason-bin/git-lfs.zip)"
+      ],
+      "path": ["$PWD/.mason-bin", "$ANDROID_HOME/cmake/3.22.1/bin"],
+      "commands": ["cmake", "llvm-objcopy", "git-lfs"],
+      "env": {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "url.https://github.com/.insteadOf",
+        "GIT_CONFIG_VALUE_0": "git@github.com:"
+      },
+      "requires": ["xcodebuild"]
+    }
+  },
+  "zcash-native": {
+    "kind": "native",
+    "repo": "EdgeApp/zcash-native",
+    "package": "zcash-native",
+    "pinnedInto": ["root", "*"],
+    "masonProject": "zcash-native",
+    "defaultBranch": "master",
+    "packBranch": "paul/masonPack",
+    "pack": {
+      "installer": "npm",
+      "native": true,
+      "build": [
+        "cd rust && rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-linux-android armv7-linux-androideabi",
+        "npm run build-native-ios",
+        "cargo install cargo-ndk --locked --version 4.1.2",
+        "npm run build-native-android",
+        "npm run build-native-host"
+      ],
+      "requires": ["xcodebuild", "rustup", "cargo"]
+    }
+  },
+  "edge-login-server": {
+    "kind": "server",
+    "repo": "EdgeApp/edge-login-server"
+  },
+  "edge-sync-server": {
+    "kind": "server",
+    "repo": "EdgeApp/edge-sync-server"
+  },
+  "edge-info-server": {
+    "kind": "server",
+    "repo": "EdgeApp/edge-info-server"
+  },
+  "edge-change-server": {
+    "kind": "server",
+    "repo": "EdgeApp/edge-change-server"
+  },
+  "edge-rates-server": {
+    "kind": "server",
+    "repo": "EdgeApp/edge-rates-server"
+  },
+  "edge-push-server": {
+    "kind": "server",
+    "repo": "EdgeApp/edge-push-server"
+  },
+  "edge-referral-server": {
+    "kind": "server",
+    "repo": "EdgeApp/edge-referral-server"
+  }
+}
