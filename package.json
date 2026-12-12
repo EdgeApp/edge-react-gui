@@ -55,6 +55,7 @@
     "split-baked-and-server-keys": "node -r sucrase/register scripts/splitBakedAndServerKeys.js",
     "start": "react-native start",
     "test": "NODE_ENV=test TZ=America/Los_Angeles jest",
+    "nettest": "NODE_ENV=test TZ=America/Los_Angeles jest --config jest.nettest.config.js",
     "typechain": "rm -rf './src/plugins/contracts/' && typechain --target ethers-v5 --out-dir ./src/plugins/contracts/ './src/plugins/abis/*.json'",
     "theme": "node -r sucrase/register ./scripts/themeServer.ts",
     "updateVersion": "node -r sucrase/register scripts/updateVersion.ts",
