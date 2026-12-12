@@ -281,6 +281,7 @@ function addRevolutCrypto(
       case 'DOT':
       case 'ETH':
       case 'LTC':
+      case 'MATIC':
       case 'POL':
       case 'SOL':
       case 'XLM':

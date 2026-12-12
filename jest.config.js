@@ -15,6 +15,8 @@ module.exports = {
   // msw -> node export conditions (the RN preset's react-native condition nulls them).
   resolver: './scripts/jestResolver.js',
   setupFilesAfterEnv: ['./jestSetup.js'],
+  // Live contract tests run through jest.nettest.config.js instead:
+  testPathIgnorePatterns: ['/node_modules/', '\\.nettest\\.ts$'],
   transformIgnorePatterns: [
     '<rootDir>/node_modules/(?!(@react-native|react-native|@react-navigation|zcashname-sdk|@noble/ed25519))'
   ]
