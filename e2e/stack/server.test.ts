@@ -117,9 +117,12 @@ describe('route', () => {
     expect(
       (await route(deps, 'POST', at('/rates/coinrank'), noBody)).status
     ).toBe(404)
+    expect((await route(deps, 'POST', at('/couch/docs'), noBody)).status).toBe(
+      400
+    )
     expect(
-      (await route(deps, 'POST', at('/rates/history'), noBody)).status
-    ).toBe(404)
+      (await route(deps, 'POST', at('/couch/remove'), noBody)).status
+    ).toBe(400)
     expect(
       await route(deps, 'DELETE', at('/login/api-keys/%E0%A4%A'), noBody)
     ).toEqual({ status: 400, body: { error: 'bad apiKey escape' } })

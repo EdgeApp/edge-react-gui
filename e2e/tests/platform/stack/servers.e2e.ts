@@ -1,6 +1,11 @@
 import type { EdgeE2eContext } from '../../../core/context'
-import type { CoinrankInput, RateHistoryEntry } from '../../../core/control'
+import type { CoinrankInput } from '../../../core/control'
 import { defineHarness } from '../../../core/e2eSpec'
+import {
+  rateHistoryDocs,
+  type RateHistoryEntry,
+  RATES_DATA
+} from '../../../core/rateHistory'
 import { launchCleared } from '../../../rigs/launch'
 import { signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
@@ -268,9 +273,11 @@ export default defineHarness({
 
     async history(ctx) {
       const { control } = ctx.stack
+      // Yesterday's prices are plain rows in the rates server's database:
+      const rows = rateHistoryDocs(yesterdayHistory(Date.now()))
       await control.setFixedRates(FIXED_RATES)
       try {
-        await control.setRateHistory(yesterdayHistory(Date.now()))
+        await control.putDocs(RATES_DATA, rows)
 
         await launchCleared(ctx, 'phone')
         await signInWithPassword(ctx, ctx.account('user'), 'phone')
@@ -288,7 +295,10 @@ export default defineHarness({
           ]
         })
       } finally {
-        await control.setRateHistory(null)
+        await control.removeDocs(
+          RATES_DATA,
+          rows.map(row => row._id)
+        )
         await control.setFixedRates(null)
       }
     },

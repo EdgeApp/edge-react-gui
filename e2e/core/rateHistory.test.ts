@@ -1,10 +1,10 @@
 import { describe, expect, it } from '@jest/globals'
 
-import { asRateHistory, MAX_HISTORY_SLOTS } from './rateHistory'
+import { MAX_HISTORY_SLOTS, rateHistoryDocs } from './rateHistory'
 
-describe('asRateHistory', () => {
+describe('rateHistoryDocs', () => {
   it('expands a range into one row per five-minute slot, floored', () => {
-    const docs = asRateHistory([
+    const docs = rateHistoryDocs([
       {
         from: '2026-12-10T10:03:00Z',
         to: '2026-12-10T10:14:59Z',
@@ -20,13 +20,12 @@ describe('asRateHistory', () => {
     expect(docs[0]).toEqual({
       _id: '2026-12-10T10:00:00.000Z',
       crypto: { bitcoin: { USD: 8000 } },
-      fiat: { EUR: { USD: 1.25 } },
-      e2eHistory: true
+      fiat: { EUR: { USD: 1.25 } }
     })
   })
 
   it('writes from alone as one slot, and lets a later entry win', () => {
-    const docs = asRateHistory([
+    const docs = rateHistoryDocs([
       { from: '2026-12-10T10:05:00Z', crypto: { bitcoin: 1, ethereum: 2 } },
       {
         from: '2026-12-10T10:00:00Z',
@@ -45,11 +44,11 @@ describe('asRateHistory', () => {
 
   it('accepts token keys and an empty history', () => {
     expect(
-      asRateHistory([
+      rateHistoryDocs([
         { from: '2026-12-10T10:00:00Z', crypto: { ethereum_a0b8: 1 } }
       ])[0].crypto
     ).toEqual({ ethereum_a0b8: { USD: 1 } })
-    expect(asRateHistory([])).toEqual([])
+    expect(rateHistoryDocs([])).toEqual([])
   })
 
   it.each([
@@ -101,6 +100,6 @@ describe('asRateHistory', () => {
       `history spans more than ${MAX_HISTORY_SLOTS} five-minute slots`
     ]
   ])('refuses %j', (raw, message) => {
-    expect(() => asRateHistory(raw)).toThrow(message)
+    expect(() => rateHistoryDocs(raw as any)).toThrow(message)
   })
 })

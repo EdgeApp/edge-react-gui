@@ -1,11 +1,13 @@
-import type { CouchDoc } from './couch.ts'
+import type { CouchDoc } from '../stack/couch'
 
 /**
  * Stored rate history for a stack's rates server. In fixed-rates mode it
  * answers every rate older than a minute from the `rates_data` rows, one
- * per five minutes, each value falling back to the fixed rates on its own;
- * a test writes rows to make yesterday's price (the wallet list's 24-hour
- * change, a transaction's historical value) differ from today's.
+ * per five minutes, each value falling back to the fixed rates on its own.
+ * A test turns entries into rows with `rateHistoryDocs`, writes them with
+ * `control.putDocs(RATES_DATA, docs)` and removes them by id afterwards, so
+ * yesterday's price (the wallet list's 24-hour change, a transaction's
+ * historical value) differs from today's.
  */
 export interface RateHistoryEntry {
   /** The first five-minute slot, as an ISO date; floored to its slot. */
@@ -19,8 +21,6 @@ export interface RateHistoryEntry {
 }
 
 export const RATES_DATA = 'rates_data'
-/** Marks the rows a test wrote, so the next write or a reset removes them. */
-export const HISTORY_MARK = 'e2eHistory'
 /** One week of five-minute slots. */
 export const MAX_HISTORY_SLOTS = 2016
 
@@ -57,16 +57,16 @@ function asRates(
 
 /**
  * Checks a history and expands it into `rates_data` rows, one per slot,
- * keyed by the slot's ISO date. A later entry's values win in a slot two
- * entries share.
+ * keyed by the slot's ISO date, as the rates server stores them. A later
+ * entry's values win in a slot two entries share.
  */
-export function asRateHistory(raw: unknown): CouchDoc[] {
+export function rateHistoryDocs(raw: RateHistoryEntry[]): CouchDoc[] {
   if (!Array.isArray(raw)) throw new Error('history must be an array')
   const slots = new Map<
     number,
     { crypto: Record<string, number>; fiat: Record<string, number> }
   >()
-  raw.forEach((entry: unknown, i) => {
+  raw.forEach((entry: unknown, i: number) => {
     const field = `history[${i}]`
     if (entry == null || typeof entry !== 'object' || Array.isArray(entry)) {
       throw new Error(`${field} must be an object`)
@@ -102,7 +102,6 @@ export function asRateHistory(raw: unknown): CouchDoc[] {
     .map(([time, slot]) => ({
       _id: new Date(time).toISOString(),
       crypto: usd(slot.crypto),
-      fiat: usd(slot.fiat),
-      [HISTORY_MARK]: true
+      fiat: usd(slot.fiat)
     }))
 }

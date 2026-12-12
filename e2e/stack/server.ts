@@ -13,6 +13,8 @@ import { makeRedisClient } from './redis.ts'
 import {
   type ControlDeps,
   couchFind,
+  couchPutDocs,
+  couchRemoveDocs,
   createApiKey,
   deleteApiKey,
   health,
@@ -23,7 +25,6 @@ import {
   serverLog,
   setCoinrank,
   setFixedRates,
-  setRateHistory,
   UnitsNotReady
 } from './routes.ts'
 
@@ -72,14 +73,17 @@ export async function route(
   if (method === 'POST' && pathname === '/couch/find') {
     return await couchFind(deps, await readBody())
   }
+  if (method === 'POST' && pathname === '/couch/docs') {
+    return await couchPutDocs(deps, await readBody())
+  }
+  if (method === 'POST' && pathname === '/couch/remove') {
+    return await couchRemoveDocs(deps, await readBody())
+  }
   if (method === 'POST' && pathname === '/rates/fixed') {
     return await setFixedRates(deps, await readBody())
   }
   if (method === 'POST' && pathname === '/rates/coinrank') {
     return await setCoinrank(deps, await readBody())
-  }
-  if (method === 'POST' && pathname === '/rates/history') {
-    return await setRateHistory(deps, await readBody())
   }
   if (method === 'POST' && pathname === '/push/notify') {
     return await notifyPush(deps, await readBody())

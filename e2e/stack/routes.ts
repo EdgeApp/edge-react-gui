@@ -13,7 +13,6 @@ import { asCoinrank, type Coinrank, writeCoinrank } from './coinrank.ts'
 import type { StackConfig, StackUnit } from './config.ts'
 import { type CouchClient, type CouchDoc, purgeBatches } from './couch.ts'
 import { asFixedRates, type FixedRates } from './fixedRates.ts'
-import { asRateHistory, HISTORY_MARK, RATES_DATA } from './rateHistory.ts'
 import type { RedisClient } from './redis.ts'
 import {
   asWorldFiles,
@@ -242,6 +241,82 @@ export async function couchFind(
   }
   const docs = await deps.couch.find(db, selector, fields as string[])
   return ok({ docs })
+}
+
+// ---------------------------------------------------------------------
+// POST /couch/docs, POST /couch/remove
+// ---------------------------------------------------------------------
+
+/**
+ * CouchDB's rule for a database name, which leaves out the system
+ * databases (`_users`, `_replicator`…).
+ */
+const DB_NAME = /^[a-z][a-z0-9_$()+/-]*$/
+
+function asDbName(raw: unknown): string | undefined {
+  return typeof raw === 'string' && DB_NAME.test(raw) ? raw : undefined
+}
+
+/**
+ * Writes documents into a database, as a test seeds what a server reads:
+ * `{ db, docs: [{ _id, … }] }`. A document that exists is replaced, so a
+ * test need not know its revision. Nothing restarts; a server that reads the
+ * database on each request sees the documents at once.
+ */
+export async function couchPutDocs(
+  deps: ControlDeps,
+  body: unknown
+): Promise<Reply> {
+  const { db: rawDb, docs } = asObject(body)
+  const db = asDbName(rawDb)
+  if (db == null) return badRequest('db must be a database name')
+  if (
+    !Array.isArray(docs) ||
+    docs.some((doc: unknown) => {
+      const id = asObject(doc)._id
+      return typeof id !== 'string' || id === '' || id.startsWith('_')
+    })
+  ) {
+    return badRequest('docs must be documents, each with an _id')
+  }
+  const { couch } = deps
+  for (const doc of docs as CouchDoc[]) {
+    const { _rev: _given, ...fields } = doc
+    const stored = await couch.get(db, doc._id)
+    await couch.put(
+      db,
+      stored?._rev == null ? fields : { ...fields, _rev: stored._rev }
+    )
+  }
+  return ok({ written: docs.length })
+}
+
+/**
+ * Deletes documents by id, `{ db, ids }`, as a test removes what it seeded.
+ * An id the database does not hold is passed over.
+ */
+export async function couchRemoveDocs(
+  deps: ControlDeps,
+  body: unknown
+): Promise<Reply> {
+  const { db: rawDb, ids } = asObject(body)
+  const db = asDbName(rawDb)
+  if (db == null) return badRequest('db must be a database name')
+  if (
+    !Array.isArray(ids) ||
+    ids.some(id => typeof id !== 'string' || id === '')
+  ) {
+    return badRequest('ids must be an array of document ids')
+  }
+  const { couch } = deps
+  let removed = 0
+  for (const id of ids as string[]) {
+    const stored = await couch.get(db, id)
+    if (stored?._rev == null) continue
+    await couch.remove(db, id, stored._rev)
+    removed++
+  }
+  return ok({ removed })
 }
 
 // ---------------------------------------------------------------------
@@ -563,65 +638,6 @@ export async function seedCoinrank(
       await sleep(1000)
     }
   }
-}
-
-// ---------------------------------------------------------------------
-// POST /rates/history
-// ---------------------------------------------------------------------
-
-/**
- * Writes stored rate history, `{ history: [{ from, to, crypto, fiat }] }`,
- * into `rates_data`, replacing what an earlier call wrote; `{ history: null }`
- * removes it. The rates server reads the rows on each request, so nothing
- * restarts. A row the stack holds that no test wrote is never overwritten:
- * the call is refused before anything changes.
- */
-export async function setRateHistory(
-  deps: ControlDeps,
-  body: unknown
-): Promise<Reply> {
-  if (deps.config.rates == null) {
-    return notFound('this stack has no rates server')
-  }
-  const raw = asObject(body)
-  if (!('history' in raw)) return badRequest('history is required')
-  let docs: CouchDoc[]
-  try {
-    docs = raw.history === null ? [] : asRateHistory(raw.history)
-  } catch (error: unknown) {
-    return badRequest((error as Error).message)
-  }
-
-  const { couch } = deps
-  const written = new Map<string, string>()
-  for (const doc of await couch.find(RATES_DATA, { [HISTORY_MARK]: true }, [
-    '_id',
-    '_rev'
-  ])) {
-    if (doc._rev != null) written.set(doc._id, doc._rev)
-  }
-  for (const doc of docs) {
-    if (written.has(doc._id)) continue
-    if ((await couch.get(RATES_DATA, doc._id)) != null) {
-      return {
-        status: 409,
-        body: { error: `${RATES_DATA} already holds ${doc._id}` }
-      }
-    }
-  }
-
-  const ids = new Set(docs.map(doc => doc._id))
-  let removed = 0
-  for (const [id, rev] of written) {
-    if (ids.has(id)) continue
-    await couch.remove(RATES_DATA, id, rev)
-    removed++
-  }
-  for (const doc of docs) {
-    const rev = written.get(doc._id)
-    await couch.put(RATES_DATA, rev == null ? doc : { ...doc, _rev: rev })
-  }
-  return ok({ written: docs.length, removed })
 }
 
 // ---------------------------------------------------------------------

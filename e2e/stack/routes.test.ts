@@ -28,6 +28,8 @@ import type { RedisClient } from './redis'
 import {
   type ControlDeps,
   couchFind,
+  couchPutDocs,
+  couchRemoveDocs,
   createApiKey,
   deleteApiKey,
   health,
@@ -37,7 +39,6 @@ import {
   serverLog,
   setCoinrank,
   setFixedRates,
-  setRateHistory,
   UnitsNotReady
 } from './routes'
 import { stringifyJsonl, type WorldAccounts } from './world'
@@ -954,104 +955,87 @@ describe('setCoinrank and seedCoinrank', () => {
   })
 })
 
-describe('setRateHistory', () => {
-  const row = (id: string): string => `2026-12-10T10:${id}:00.000Z`
+describe('couchPutDocs and couchRemoveDocs', () => {
+  const id = '2026-12-10T10:00:00.000Z'
 
-  beforeEach(() => {
-    deps.config.rates = {
-      configFile: join(dir, 'serverConfig.json'),
-      unit: 'edge-e2e-rates',
-      port: 8050,
-      defaultFixedRates: { default: 10000, overrides: [] }
-    }
-  })
-
-  it('writes marked rows, replaces them on the next call, and removes them on null', async () => {
-    expect(
-      await setRateHistory(deps, {
-        history: [
-          {
-            from: '2026-12-10T10:00:00Z',
-            to: '2026-12-10T10:05:00Z',
-            crypto: { bitcoin: 8000 }
-          }
-        ]
-      })
-    ).toEqual({ status: 200, body: { written: 2, removed: 0 } })
-    expect(couch.winner('rates_data', row('00'))).toMatchObject({
-      crypto: { bitcoin: { USD: 8000 } },
-      fiat: {},
-      e2eHistory: true
-    })
-
-    expect(
-      await setRateHistory(deps, {
-        history: [
-          {
-            from: '2026-12-10T10:05:00Z',
-            to: '2026-12-10T10:10:00Z',
-            crypto: { bitcoin: 9000 }
-          }
-        ]
-      })
-    ).toEqual({ status: 200, body: { written: 2, removed: 1 } })
-    expect(couch.winner('rates_data', row('00'))).toBeUndefined()
-    expect(couch.winner('rates_data', row('05'))).toMatchObject({
-      crypto: { bitcoin: { USD: 9000 } }
-    })
-    expect(restarted).toEqual([])
-
-    expect(await setRateHistory(deps, { history: null })).toEqual({
-      status: 200,
-      body: { written: 0, removed: 2 }
-    })
-    expect(couch.winner('rates_data', row('05'))).toBeUndefined()
-    expect(couch.winner('rates_data', row('10'))).toBeUndefined()
-  })
-
-  it('refuses to overwrite a row no test wrote, before changing anything', async () => {
-    await setRateHistory(deps, {
-      history: [{ from: '2026-12-10T10:00:00Z', crypto: { bitcoin: 1 } }]
-    })
+  it('writes new documents, replaces stored ones, and deletes them by id', async () => {
     couch.seed('rates_data', {
-      _id: row('10'),
+      _id: id,
       _rev: '1-a',
-      crypto: {},
+      crypto: { bitcoin: { USD: 1 } },
       fiat: {}
     })
     expect(
-      await setRateHistory(deps, {
-        history: [
+      await couchPutDocs(deps, {
+        db: 'rates_data',
+        docs: [
           {
-            from: '2026-12-10T10:05:00Z',
-            to: '2026-12-10T10:10:00Z',
-            crypto: { bitcoin: 2 }
-          }
+            _id: id,
+            _rev: '9-stale',
+            crypto: { bitcoin: { USD: 8000 } },
+            fiat: {}
+          },
+          { _id: 'other', crypto: {}, fiat: {} }
         ]
       })
-    ).toEqual({
-      status: 409,
-      body: { error: `rates_data already holds ${row('10')}` }
+    ).toEqual({ status: 200, body: { written: 2 } })
+    expect(couch.winner('rates_data', id)).toMatchObject({
+      crypto: { bitcoin: { USD: 8000 } }
     })
-    expect(couch.winner('rates_data', row('00'))).toMatchObject({
-      crypto: { bitcoin: { USD: 1 } }
-    })
-    expect(couch.winner('rates_data', row('05'))).toBeUndefined()
+    expect(couch.winner('rates_data', 'other')).toBeDefined()
+    expect(restarted).toEqual([])
+
+    expect(
+      await couchRemoveDocs(deps, {
+        db: 'rates_data',
+        ids: [id, 'other', 'missing']
+      })
+    ).toEqual({ status: 200, body: { removed: 2 } })
+    expect(couch.winner('rates_data', id)).toBeUndefined()
+    expect(couch.winner('rates_data', 'other')).toBeUndefined()
   })
 
-  it('answers bad bodies and stacks without a rates server', async () => {
-    expect(await setRateHistory(deps, {})).toEqual({
+  it.each([
+    [{ docs: [] }, 'db must be a database name'],
+    [{ db: '_users', docs: [] }, 'db must be a database name'],
+    [{ db: 'Rates', docs: [] }, 'db must be a database name'],
+    [{ db: 'rates_data' }, 'docs must be documents, each with an _id'],
+    [
+      { db: 'rates_data', docs: [1] },
+      'docs must be documents, each with an _id'
+    ],
+    [
+      { db: 'rates_data', docs: [[]] },
+      'docs must be documents, each with an _id'
+    ],
+    [
+      { db: 'rates_data', docs: [{}] },
+      'docs must be documents, each with an _id'
+    ],
+    [
+      { db: 'rates_data', docs: [{ _id: '' }] },
+      'docs must be documents, each with an _id'
+    ],
+    [
+      { db: 'rates_data', docs: [{ _id: '_design/x' }] },
+      'docs must be documents, each with an _id'
+    ]
+  ])('refuses to put %j', async (body, error) => {
+    expect(await couchPutDocs(deps, body)).toEqual({
       status: 400,
-      body: { error: 'history is required' }
+      body: { error }
     })
-    expect(await setRateHistory(deps, { history: {} })).toEqual({
+  })
+
+  it.each([
+    [{ ids: [] }, 'db must be a database name'],
+    [{ db: 'rates_data' }, 'ids must be an array of document ids'],
+    [{ db: 'rates_data', ids: [''] }, 'ids must be an array of document ids'],
+    [{ db: 'rates_data', ids: [1] }, 'ids must be an array of document ids']
+  ])('refuses to remove %j', async (body, error) => {
+    expect(await couchRemoveDocs(deps, body)).toEqual({
       status: 400,
-      body: { error: 'history must be an array' }
-    })
-    deps.config.rates = undefined
-    expect(await setRateHistory(deps, { history: null })).toEqual({
-      status: 404,
-      body: { error: 'this stack has no rates server' }
+      body: { error }
     })
   })
 })
