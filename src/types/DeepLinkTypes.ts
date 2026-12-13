@@ -10,6 +10,7 @@
  * The `edge://` protocol supports the following link types:
  *
  *   - buy: Buy flow entry, optionally pinning a ramp provider / payment type
+ *   - e2e: End-to-end test stack (`e2e/stack?name=p07`), in e2e test builds only
  *   - edge: Edge login
  *   - exchange: Buy / sell / swap entry with the asset(s) pre-selected
  *   - pay: Payment request
@@ -86,6 +87,19 @@ export interface PaymentRedirectLink {
   providerId?: string
   asset?: EdgeAsset
   transactionId?: string
+}
+
+/**
+ * Points an end-to-end test build at a test stack from its next launch:
+ *
+ *   edge://e2e/stack?name=p07
+ *
+ * Only builds with `ENABLE_E2E_STACKS` accept it; every other build treats it
+ * as an unknown link.
+ */
+export interface E2eStackLink {
+  type: 'e2eStack'
+  name: string
 }
 
 export interface EdgeLoginLink {
@@ -259,6 +273,7 @@ export type DeepLink =
   | AffiliateLink
   | AztecoLink
   | SceneLink
+  | E2eStackLink
   | EdgeLoginLink
   | FiatPluginLink
   | FiatProviderLink

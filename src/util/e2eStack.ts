@@ -1,0 +1,270 @@
+import { asJSON, asObject } from 'cleaners'
+import { type Disklet, makeReactNativeDisklet } from 'disklet'
+import type { EdgeContextOptions, JsonObject } from 'edge-core-js'
+import { sprintf } from 'sprintf-js'
+
+import { CONFIG } from '../config'
+import { lstrings } from '../locales/strings'
+import {
+  INFO_TEST_SERVER,
+  LOGIN_TEST_SERVER,
+  shouldUseTestServers,
+  SYNC_TEST_SERVER
+} from './maestro'
+
+/**
+ * End-to-end test stacks. A build with `ENABLE_E2E_STACKS` (only the
+ * Masonfile's e2e variant) accepts `edge://e2e/stack?name=p07`, which saves
+ * the stack's name in the app's documents. From the next launch, the app
+ * talks only to that stack's seven servers under `E2E_STACK_DOMAIN`, ahead of
+ * every other server setting: edge-core-js's login, info, sync and change
+ * servers; the app's own info, rates, push and referral requests; and the
+ * info and rates servers the swap plugins are handed.
+ *
+ * The file is read once, before the keys warm-up and the core context, and
+ * cached, so the running app keeps the servers it started with until it is
+ * restarted.
+ */
+
+export const E2E_STACK_DOMAIN = 'edgetest.co'
+export const E2E_STACK_FILE = 'e2eStack.json'
+
+export interface E2eStackServers {
+  loginServer: string
+  infoServer: string
+  syncServer: string
+  changeServer: string
+  ratesServer: string
+  pushServer: string
+  referralServer: string
+}
+
+/** The stack services the app's own requests can be sent to. */
+export type E2eStackService = 'rates' | 'push' | 'referral'
+
+/** The server options `buildContextOptions` hands edge-core-js. */
+export type CoreServers = Pick<
+  EdgeContextOptions,
+  'loginServer' | 'infoServer' | 'syncServer' | 'changeServer'
+>
+
+let loading: Promise<string | null> | undefined
+let cachedName: string | null = null
+
+/** A stack name: `p` and two digits. */
+export function isE2eStackName(name: unknown): name is string {
+  return typeof name === 'string' && /^p\d{2}$/.test(name)
+}
+
+function asE2eStackName(raw: unknown): string {
+  if (!isE2eStackName(raw)) throw new TypeError('Invalid test stack name')
+  return raw
+}
+
+const asE2eStackFile = asJSON(asObject({ name: asE2eStackName }))
+
+/**
+ * Reads the saved stack once, caches its name and resolves with it. Never
+ * rejects: a missing, unreadable or malformed file, or a bad name, is no
+ * stack. Without the flag nothing is read, and no disklet is made.
+ *
+ * The read is single-flighted for the whole launch, so `disklet` is used only
+ * by the first call; a later call resolves with that first read, whatever
+ * disklet it passes.
+ */
+export async function loadE2eStack(disklet?: Disklet): Promise<string | null> {
+  if (!CONFIG.ENABLE_E2E_STACKS) return null
+  loading ??= readE2eStack(disklet ?? makeReactNativeDisklet()).then(name => {
+    cachedName = name
+    return name
+  })
+  return await loading
+}
+
+async function readE2eStack(disklet: Disklet): Promise<string | null> {
+  // A file that cannot be read, a missing one included, is no stack and logs
+  // nothing:
+  const text = await disklet.getText(E2E_STACK_FILE).catch(() => undefined)
+  if (text == null) return null
+  try {
+    return asE2eStackFile(text).name
+  } catch (error: unknown) {
+    console.warn('loadE2eStack: ignoring e2eStack.json', String(error))
+    return null
+  }
+}
+
+/** The stack this launch uses, or null. */
+export function e2eStackName(): string | null {
+  return CONFIG.ENABLE_E2E_STACKS ? cachedName : null
+}
+
+/**
+ * Saves a stack for the next launch. The stack cache is left alone, so the
+ * running app keeps reporting the servers it really uses until it restarts.
+ * The keys cache needs no clearing: its entries carry the stack they came
+ * from (see `keysCacheFitsStack`), so the next launch ignores what this
+ * launch's servers answered, even an answer that lands after the save. The
+ * core's saved logins from the old servers stay listed: a run that needs a
+ * clean app clears it before sending the link.
+ */
+export async function saveE2eStack(
+  name: string,
+  disklet: Disklet
+): Promise<void> {
+  if (!CONFIG.ENABLE_E2E_STACKS) {
+    throw new Error('Test stacks are disabled in this build')
+  }
+  if (!isE2eStackName(name)) throw new Error('Invalid test stack name')
+  await disklet.setText(E2E_STACK_FILE, JSON.stringify({ name }))
+}
+
+/**
+ * The tag for keys this launch caches: the stack whose servers it uses, or
+ * undefined for the other servers. Always undefined without the flag, so
+ * those builds write the cache as they always have.
+ */
+export function keysCacheStack(): string | undefined {
+  return e2eStackName() ?? undefined
+}
+
+/**
+ * Whether a keys cache tagged `stack` came from this launch's servers. A
+ * background refresh can land after a stack is saved, tagged with the stack
+ * it was fetched from, and this keeps the next launch from applying it.
+ * Untagged keys are the other servers', which fit only a launch without a
+ * stack. Needs `loadE2eStack()` first, as the keys warm-up does. Without the
+ * flag the launch has no stack, so only an untagged cache fits: a stack's
+ * cache left by an `e2e` build of the same app is dropped.
+ */
+export function keysCacheFitsStack(stack: string | undefined): boolean {
+  return (stack ?? null) === e2eStackName()
+}
+
+/** Saves the stack an `edge://e2e/stack` link names, and says what to do next. */
+export async function saveE2eStackFromLink(
+  name: string,
+  disklet: Disklet
+): Promise<{ title: string; message: string }> {
+  await saveE2eStack(name, disklet)
+  return {
+    title: sprintf(lstrings.e2e_stack_set_1s, name),
+    message: lstrings.e2e_stack_restart_message
+  }
+}
+
+/** The saved stack's hosts, or null without the flag or a saved stack. */
+export function e2eStackServers(): E2eStackServers | null {
+  const name = e2eStackName()
+  return name == null ? null : stackServers(name)
+}
+
+function stackServers(name: string): E2eStackServers {
+  const host = (service: string): string =>
+    `${service}.${name}.${E2E_STACK_DOMAIN}`
+  return {
+    loginServer: `https://${host('login')}`,
+    infoServer: `https://${host('info')}`,
+    syncServer: `https://${host('sync')}`,
+    changeServer: `wss://${host('change')}`,
+    ratesServer: `https://${host('rates')}`,
+    pushServer: `https://${host('push')}`,
+    referralServer: `https://${host('referral')}`
+  }
+}
+
+/**
+ * The servers edge-core-js uses: a saved stack's, ahead of everything else;
+ * otherwise the tester hosts when the build uses them, with config.json's
+ * LOGIN_SERVER and INFO_SERVER over those. No servers means production.
+ */
+export function chooseCoreServers(): CoreServers {
+  const name = e2eStackName()
+  if (name != null) {
+    console.log(`Using test stack ${name}`)
+    const { loginServer, infoServer, syncServer, changeServer } =
+      stackServers(name)
+    return { loginServer, infoServer, syncServer, changeServer }
+  }
+
+  const out: CoreServers = {}
+  if (shouldUseTestServers()) {
+    console.log('Using test servers')
+    out.infoServer = INFO_TEST_SERVER
+    out.loginServer = LOGIN_TEST_SERVER
+    out.syncServer = SYNC_TEST_SERVER
+  }
+  if (CONFIG.LOGIN_SERVER != null && CONFIG.LOGIN_SERVER.length > 0) {
+    out.loginServer = CONFIG.LOGIN_SERVER
+  }
+  if (CONFIG.INFO_SERVER != null && CONFIG.INFO_SERVER.length > 0) {
+    out.infoServer = CONFIG.INFO_SERVER
+  }
+  return out
+}
+
+/**
+ * The info servers the app's own requests use, once the saved stack is
+ * known: the stack's info host alone, or else exactly one of config.json's
+ * INFO_SERVER, the tester host or the production hosts. The lists are never
+ * joined, since a request picks any server from its list.
+ */
+export async function infoServerList(): Promise<string[]> {
+  await loadE2eStack()
+  const stack = e2eStackServers()
+  if (stack != null) return [stack.infoServer]
+  // `CONFIG.INFO_SERVER` (from config.json) overrides the production info
+  // servers, e.g. to point a debug build at a local info server.
+  if (CONFIG.INFO_SERVER != null && CONFIG.INFO_SERVER.length > 0) {
+    return CONFIG.INFO_SERVER
+  }
+  if (shouldUseTestServers()) return [INFO_TEST_SERVER]
+  return ['https://info1.edge.app', 'https://info2.edge.app']
+}
+
+/**
+ * The servers one of the app's own requests goes to, once the saved stack is
+ * known: the stack's host alone, or `fallback` without a stack or the flag.
+ */
+export async function stackOr(
+  service: E2eStackService,
+  fallback: string[]
+): Promise<string[]> {
+  await loadE2eStack()
+  const stack = e2eStackServers()
+  if (stack == null) return fallback
+  switch (service) {
+    case 'rates':
+      return [stack.ratesServer]
+    case 'push':
+      return [stack.pushServer]
+    case 'referral':
+      return [stack.referralServer]
+  }
+}
+
+/**
+ * A swap plugin's init, given the stack's info and rates servers when a stack
+ * is saved, so edge-exchange-plugins asks the stack and never production.
+ * A disabled plugin (`false`) stays disabled, and without a stack the init
+ * is returned unchanged. Reads the cached stack, so it needs
+ * `loadE2eStack()` first, as the keys warm-up does before plugins are built.
+ */
+export function stackSwapInit(
+  init: boolean | JsonObject
+): boolean | JsonObject {
+  const stack = e2eStackServers()
+  if (stack == null || init === false) return init
+  return {
+    ...(init === true ? {} : init),
+    infoServers: [stack.infoServer],
+    ratesServers: [stack.ratesServer],
+    ratesServersV3: [stack.ratesServer]
+  }
+}
+
+/** The Help footer's stack line, or null without a stack. */
+export function e2eStackLabel(): string | null {
+  const name = e2eStackName()
+  return name == null ? null : sprintf(lstrings.e2e_stack_label_1s, name)
+}

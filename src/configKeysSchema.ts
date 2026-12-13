@@ -131,6 +131,9 @@ export const asConfigJson = asObject({
   AGENT_TEST_MODE: asOptional(asBoolean, false),
   ENABLE_FIAT_SANDBOX: asOptional(asBoolean, false),
   ENABLE_MAESTRO_BUILD: asOptional(asBoolean, false),
+  // End-to-end test builds only (the Masonfile's e2e variant): accept the
+  // edge://e2e/stack link and point the app at the test stack it saves.
+  ENABLE_E2E_STACKS: asOptional(asBoolean, false),
   ENABLE_TEST_SERVERS: asOptional(asBoolean),
   INFO_SERVER: asOptional(asArray(asString)),
   // Optional override of the login server URL(s), e.g. for pointing a debug
