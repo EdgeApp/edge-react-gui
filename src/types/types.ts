@@ -271,10 +271,7 @@ const asDeviceSettingsInner = asObject({
       assuranceLevel: asMaybe(asString),
       // Whether the request this answer came from carried an attestation
       // token. Missing on caches written before the field existed.
-      attested: asMaybe(asBoolean),
-      // The e2e test stack whose servers gave these keys, or missing for the
-      // other servers. See `keysCacheFitsStack` in `e2eStack.ts`.
-      stack: asMaybe(asString)
+      attested: asMaybe(asBoolean)
     })
   )
 })

@@ -1,9 +1,4 @@
-import type {
-  EdgeCurrencyInfo,
-  EdgeCurrencyWallet,
-  EdgeToken,
-  EdgeTokenId
-} from 'edge-core-js'
+import type { EdgeCurrencyWallet, EdgeToken, EdgeTokenId } from 'edge-core-js'
 import * as React from 'react'
 import { View } from 'react-native'
 import { sprintf } from 'sprintf-js'
@@ -45,12 +40,6 @@ interface Props {
    */
   testIdPrefix?: string
 
-  /**
-   * The row's whole `testID`, when the component that renders it has already
-   * built one with `walletRowTestId`. It takes the place of `testIdPrefix`.
-   */
-  testID?: string
-
   // Callbacks:
   onLongPress?: () => void
   onPress?: (
@@ -60,52 +49,13 @@ interface Props {
   ) => Promise<void> | void
 }
 
-/** A currency row's token: the one it was given, or else its `tokenId`'s. */
-export function resolveRowToken(
-  wallet: EdgeCurrencyWallet,
-  tokenId: EdgeTokenId,
-  token?: EdgeToken
-): EdgeToken | undefined {
-  return (
-    token ??
-    (tokenId == null ? undefined : wallet.currencyConfig.allTokens[tokenId])
-  )
-}
-
-/**
- * The code a currency row shows: the token's display name for chains whose
- * tokens are known by name, else the currency code.
- */
-export function getDisplayCurrencyCode(
-  currencyInfo: EdgeCurrencyInfo,
-  token?: EdgeToken
-): string {
-  const { showTokenNames = false } =
-    SPECIAL_CURRENCY_INFO[currencyInfo.pluginId] ?? {}
-  if (token == null) return currencyInfo.currencyCode
-  return showTokenNames ? token.displayName : token.currencyCode
-}
-
-/**
- * A currency row's `testID`, `<prefix>.<wallet name>.<display code>`. Controls
- * that belong to the row (its swipe actions) add a suffix to it.
- */
-export function walletRowTestId(
-  walletName: string,
-  displayCurrencyCode: string,
-  testIdPrefix: string = 'walletListRow'
-): string {
-  return `${testIdPrefix}.${walletName}.${displayCurrencyCode}`
-}
-
 const WalletListCurrencyRowComponent: React.FC<Props> = props => {
   const {
     customAsset,
     token,
     tokenId,
     wallet,
-    testIdPrefix,
-    testID,
+    testIdPrefix = 'walletListRow',
 
     // Callbacks:
     onLongPress,
@@ -170,9 +120,10 @@ const WalletListCurrencyRowComponent: React.FC<Props> = props => {
   }
 
   // Non-custom (normal) asset
-  const { currencyInfo } = wallet
-  const tokenFromId = resolveRowToken(wallet, tokenId, token)
-  const { denominations } = tokenFromId ?? currencyInfo
+  const { currencyConfig, currencyInfo } = wallet
+  const allTokens = currencyConfig.allTokens
+  const tokenFromId = token ?? (tokenId == null ? null : allTokens[tokenId])
+  const { currencyCode, denominations } = tokenFromId ?? currencyInfo
   const [denomination] = denominations
 
   // Wallet name and compromised flag:
@@ -208,7 +159,11 @@ const WalletListCurrencyRowComponent: React.FC<Props> = props => {
     />
   )
 
-  const displayCurrencyCode = getDisplayCurrencyCode(currencyInfo, tokenFromId)
+  let displayCurrencyCode = currencyCode
+  const { showTokenNames = false } = SPECIAL_CURRENCY_INFO[pluginId] ?? {}
+  if (showTokenNames && tokenFromId != null) {
+    displayCurrencyCode = tokenFromId.displayName
+  }
 
   const iconNode = (
     <CryptoIcon
@@ -246,9 +201,7 @@ const WalletListCurrencyRowComponent: React.FC<Props> = props => {
       // This row renders in the wallet list and in the wallet picker, and the
       // picker floats over a list whose rows repeat its names, so the prefix
       // is what tells a picker row from the covered row behind it.
-      testID={
-        testID ?? walletRowTestId(walletName, displayCurrencyCode, testIdPrefix)
-      }
+      testID={`${testIdPrefix}.${walletName}.${displayCurrencyCode}`}
     >
       <EdgeCard
         icon={iconNode}

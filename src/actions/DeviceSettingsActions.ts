@@ -7,7 +7,6 @@ import {
   type DeviceSettings,
   type ThemeMode
 } from '../types/types'
-import { keysCacheFitsStack, keysCacheStack } from '../util/e2eStack'
 import { raceTimeout, TIMED_OUT } from '../util/raceTimeout'
 
 const disklet = makeReactNativeDisklet()
@@ -44,16 +43,8 @@ let writeChain: Promise<void> = Promise.resolve()
 
 export const getDeviceSettings = (): DeviceSettings => deviceSettings
 
-/**
- * The keys cache, unless it came from other servers than this launch's: an
- * e2e build that has switched test stacks fetches its keys afresh.
- */
-export const getKeysCache = (): DeviceSettings['keysCache'] => {
-  const { keysCache } = deviceSettings
-  return keysCache != null && keysCacheFitsStack(keysCache.stack)
-    ? keysCache
-    : undefined
-}
+export const getKeysCache = (): DeviceSettings['keysCache'] =>
+  deviceSettings.keysCache
 
 const enqueuePersist = (): void => {
   const write = writeChain.then(async () => {
@@ -154,13 +145,10 @@ export const writeIsSurveyDiscoverShown = async (
   await patchDeviceSettings({ isSurveyDiscoverShown })
 }
 
-/** Caches keys, tagged with the test stack this launch's servers belong to. */
 export const writeKeysCache = async (
-  keysCache: Omit<NonNullable<DeviceSettings['keysCache']>, 'stack'>
+  keysCache: NonNullable<DeviceSettings['keysCache']>
 ): Promise<void> => {
-  await patchDeviceSettings({
-    keysCache: { ...keysCache, stack: keysCacheStack() }
-  })
+  await patchDeviceSettings({ keysCache })
 }
 
 const readDeviceSettings = async (): Promise<DeviceSettings> => {
