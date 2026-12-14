@@ -201,10 +201,10 @@ Phones are leased from the work target's master (serving
 tool.
 
 - **Capabilities.** Each phone's node device configuration in Mason (Test
-  devices → Nodes) holds `{ "class": "ios-phone" | "android-phone",
-"features": [] }`; anything Edge-specific goes under an `edge` key.
-  `classes.json` lists the classes. A phone with no `class` matches
-  nothing.
+  devices → Nodes) holds `{ "class": "<class>", "features": [] }`, its
+  class one of the keys `classes.json` lists (such as `ios-phone`);
+  anything Edge-specific goes under an `edge` key. A phone with no `class`
+  matches nothing.
 - **Matching.** Physical phones only (`kind: device`), of the role's class
   with every feature it needs, never one `excludeDevices` or
   `--exclude-devices` names. The node with fewer active leases goes first,
