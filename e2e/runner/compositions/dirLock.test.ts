@@ -29,6 +29,7 @@ import {
   lockRunId,
   type LockUse,
   pidAlive,
+  PROCESS_STARTED,
   processStarted,
   readHolder,
   setLockRunId,
@@ -304,7 +305,7 @@ describe('dirLock', () => {
     assert.ok(started != null)
     assert.ok(Math.abs(started - (Date.now() - process.uptime() * 1000)) < 2000)
     assert.equal(processStarted(999999), undefined)
-    const own = new Date(Date.now() - process.uptime() * 1000).toISOString()
+    const own = PROCESS_STARTED.toISOString()
     // This process, noted with its own start, lives:
     assert.equal(
       holderAlive({ runId: 'run-a', pid: process.pid, started: own, at: AT }),
@@ -336,7 +337,7 @@ describe('dirLock', () => {
   })
 
   it('keeps a lock live while the child its step ran lives', async () => {
-    const own = new Date(Date.now() - process.uptime() * 1000).toISOString()
+    const own = PROCESS_STARTED.toISOString()
     // The holder is gone but its git lives on:
     const orphaned: LockHolder = {
       runId: 'run-killed',
