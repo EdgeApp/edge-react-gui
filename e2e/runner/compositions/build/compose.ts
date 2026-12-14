@@ -8,10 +8,12 @@
 // started at once take turns on its claim (`<cache>/claims/<key>/`), held
 // from finding no complete build until the build is requested: the first
 // packs, pushes and requests the build (or requests it on the branch it
-// found), and the others find its branch and join its run, so the
-// composition is packed and built once. A claim holder's failure is the
-// failure of the runs that waited for it (cache.ts's `claim`), unless it is
-// a failure of the holder's own setup.
+// found), and the others find its branch and join its run, or reuse its
+// builds once that run has finished (ensureBuildRun), so the composition
+// is packed and built once. A claim holder's failure is the failure of the
+// runs that waited for it (cache.ts's `claim`), unless it is a failure of
+// the holder's own setup, or of its look at whether that work is still to
+// do (ownSetup, ownLook).
 
 import { createHash } from 'node:crypto'
 
@@ -24,6 +26,7 @@ import {
   claim,
   fetchOrigin,
   fileAt,
+  ownLook,
   ownSetup
 } from '../cache'
 import {
@@ -174,12 +177,13 @@ async function ensureBuildRun(
     params: request.params
   }
   if (reused != null) {
-    const joined = await activeRun(ctx.mason, run)
+    // Looks, whose failure is this run's alone (ownLook):
+    const joined = await ownLook(async () => await activeRun(ctx.mason, run))
     if (joined != null) {
       ctx.say(`joining Mason run ${joined}`)
       return { branch, commit, run: joined }
     }
-    const done = await reused()
+    const done = await ownLook(reused)
     if (done != null) return done
   }
   // (ensureRun looks for a run in flight once more before it requests one)
@@ -252,14 +256,18 @@ export async function buildComposition(
   // joined or its builds reused if that run just finished (ensureBuildRun),
   // and builds nothing itself. Only a run that found no branch fetches
   // origin again, to see one another run pushed; one that found a branch
-  // fetched seconds ago, and looks again for its builds:
+  // fetched seconds ago, and looks again for its builds. A look that fails
+  // fails this run alone (ownLook):
   const claimed = await claimComposition<Claimed>(
     ctx,
     { key: hash, label: `composition ${hash.slice(0, 8)}` },
     async () => {
-      const again = await findBranch(ctx, composition, plan, hash, request, {
-        fetch: found == null
-      })
+      const again = await ownLook(
+        async () =>
+          await findBranch(ctx, composition, plan, hash, request, {
+            fetch: found == null
+          })
+      )
       if (again == null)
         return await packAndRequest(ctx, composition, plan, hash, request)
       if ('builds' in again) return again
@@ -312,8 +320,8 @@ export const ownRefClaimKey = (
  * waiter waits while the holder's process lives, up to `buildTimeoutMinutes`
  * (the holder may be packing native modules), takes over a claim whose
  * process is gone, and fails at once with the holder's error when the holder
- * failed after this run began (not when its own setup failed: the waiter
- * then runs its own checks).
+ * failed while this run waited (not when its own setup or its look failed:
+ * the waiter then runs its own checks and looks itself).
  */
 async function claimComposition<T>(
   ctx: BuildContext,

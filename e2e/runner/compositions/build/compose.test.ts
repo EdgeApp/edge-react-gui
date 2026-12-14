@@ -1268,3 +1268,113 @@ describe('a build whose run finishes as a run looks for it', () => {
     assert.deepEqual(again.posts(), [])
   })
 })
+
+/**
+ * Three runs of one composition on one machine. The holder's pack install
+ * (holding no clone lock, so a run fetching is not held up behind it) and
+ * its build request wait until both other runs wait on its claim, so neither
+ * finds its branch before it waits; once the request is made, the next Mason
+ * call or git command that `blip` picks fails, once.
+ */
+function threeRuns(blip: {
+  mason?: (request: MasonHttpRequest) => boolean
+  git?: (args: string[]) => boolean
+}): { runs: Harness[]; blipped: () => boolean } {
+  const a = harness({ fresh: true })
+  const runs = [a, harness({ machine: a }), harness({ machine: a })]
+  let requested = false
+  let blipped = false
+  const blips = (picked: boolean): boolean => {
+    if (!requested || blipped || !picked) return false
+    blipped = true
+    return true
+  }
+  const othersWait = async (h: Harness): Promise<void> => {
+    for (const other of runs) if (other !== h) await untilWaiting(other)
+  }
+  for (const h of runs) {
+    const transport = h.mason.transport
+    h.ctx.mason = masonClient({
+      target: testTarget(),
+      request: async (request: MasonHttpRequest) => {
+        if (request.method === 'POST') {
+          await othersWait(h)
+          const answer = await transport(request)
+          requested = true
+          return answer
+        }
+        if (blips(blip.mason?.(request) === true))
+          return {
+            status: 500,
+            headers: {},
+            body: Buffer.from('{"error":"connection reset"}')
+          }
+        return await transport(request)
+      }
+    })
+    const inner = h.exec.exec
+    h.ctx.exec = async (file, args, options) => {
+      if (file === 'sh' && args[1].includes('npm ci')) await othersWait(h)
+      return await inner(file, args, options)
+    }
+    h.ctx.cache.exec = async (file, args, options) =>
+      file === 'git' && blips(blip.git?.(args) === true)
+        ? {
+            code: 128,
+            stdout: '',
+            stderr: 'fatal: the remote end hung up unexpectedly\n'
+          }
+        : await inner(file, args, options)
+  }
+  return { runs, blipped: () => blipped }
+}
+
+/** Splits settled builds into their errors and the runs they answered. */
+function settled(
+  results: Array<PromiseSettledResult<{ run: string; branch: string }>>
+): { failed: unknown[]; built: Array<{ run: string; branch: string }> } {
+  const failed: unknown[] = []
+  const built: Array<{ run: string; branch: string }> = []
+  for (const result of results)
+    if (result.status === 'rejected') failed.push(result.reason)
+    else built.push(result.value)
+  return { failed, built }
+}
+
+describe("a claim's waiter whose look fails", () => {
+  it("fails that run alone: the run after it still joins the holder's run", async () => {
+    const { runs, blipped } = threeRuns({
+      mason: request =>
+        request.method === 'GET' && request.url.pathname === '/api/v2/runs'
+    })
+    const { failed, built } = settled(
+      await Promise.allSettled(runs.map(async h => await h.build([GUI_BRANCH])))
+    )
+    assert.equal(blipped(), true)
+    assert.equal(runs[0].posts().length, 1)
+    // The run whose look failed fails with its own error, and alone:
+    assert.equal(failed.length, 1, String(failed))
+    assert.match(
+      String(failed[0]),
+      /^HarnessFault: Mason answered 500 to GET \/api\/v2\/runs\?.*: connection reset$/
+    )
+    assert.equal(built.length, 2)
+    assert.equal(built[0].run, built[1].run)
+  })
+
+  it("fails that run alone on a build branch: the run after it finds the holder's branch", async () => {
+    const { runs, blipped } = threeRuns({ git: args => args[0] === 'fetch' })
+    const withs = [GUI_BRANCH, 'edge-core-js=jon/fixLogin']
+    const { failed, built } = settled(
+      await Promise.allSettled(runs.map(async h => await h.build(withs)))
+    )
+    assert.equal(blipped(), true)
+    assert.equal(runs[0].posts().length, 1)
+    assert.equal(runs.flatMap(h => h.pushes()).length, 1)
+    assert.equal(failed.length, 1, String(failed))
+    assert.match(String(failed[0]), /git fetch failed .*hung up unexpectedly/)
+    assert.equal(built.length, 2)
+    assert.equal(built[0].branch, built[1].branch)
+    assert.equal(built[0].run, built[1].run)
+  })
+})
