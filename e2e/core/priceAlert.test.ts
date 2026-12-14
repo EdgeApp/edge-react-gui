@@ -7,7 +7,6 @@ import {
   priceChangeReport,
   publishFailures,
   publishReport,
-  pushDeviceOf,
   type PushUnit,
   sendFailures,
   waitForSend
@@ -116,19 +115,6 @@ describe('sendFailures', () => {
         'mine'
       )
     ).toEqual([CAPTURED, UNKNOWN, disabled])
-  })
-})
-
-describe('pushDeviceOf', () => {
-  it("skips an earlier run's device and one with no token", () => {
-    const docs = [
-      { _id: 'stale', deviceToken: 'old-token' },
-      { _id: 'empty', deviceToken: '' },
-      { _id: 'none' },
-      { _id: 'mine', deviceToken: 'fake-token' }
-    ]
-    expect(pushDeviceOf(docs, new Set(['stale']))).toBe(docs[3])
-    expect(pushDeviceOf(docs.slice(0, 3), new Set(['stale']))).toBeUndefined()
   })
 })
 

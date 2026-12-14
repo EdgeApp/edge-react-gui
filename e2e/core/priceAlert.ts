@@ -1,4 +1,3 @@
-import type { CouchDoc } from '../stack/couch'
 import type { RateHistoryEntry } from './rateHistory'
 import { HarnessError } from './result'
 import { poll, type PollOptions } from './serverChecks'
@@ -48,24 +47,6 @@ export function priceAlertRate(
     )
   }
   return price * (1 + (2 * hourlyChange) / 100)
-}
-
-/**
- * This launch's push device among the login's: not one an earlier run left
- * on a stack reused with --stack (`earlier`), whose token is stale, and one
- * with a token. The app registers '' when Firebase gave it no token, and
- * the push server then drops the push without a log line.
- */
-export function pushDeviceOf(
-  docs: CouchDoc[],
-  earlier: Set<string>
-): CouchDoc | undefined {
-  return docs.find(
-    doc =>
-      !earlier.has(doc._id) &&
-      typeof doc.deviceToken === 'string' &&
-      doc.deviceToken !== ''
-  )
 }
 
 /** The push server's units whose logs say what became of a price alert. */

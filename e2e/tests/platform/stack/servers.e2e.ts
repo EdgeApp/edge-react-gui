@@ -11,7 +11,6 @@ import {
   checkDelivered,
   priceAlertHistory,
   priceAlertRate,
-  pushDeviceOf,
   type PushUnit,
   waitForSend
 } from '../../../core/priceAlert'
@@ -677,13 +676,9 @@ export default defineHarness({
 
         // Logging in registers the device, with its Firebase token, and
         // turns on a price alert for each wallet asset (the app's default):
-        const device = await poll(
-          'push device with a token for the login',
-          async () =>
-            pushDeviceOf(
-              await control.find('push-devices', holdsLogin),
-              earlier
-            )
+        const device = await pollPushDevice(
+          async () => await control.find('push-devices', holdsLogin),
+          earlier
         )
         const alert = await poll('Bitcoin price alert', async () => {
           const docs = await control.find('push-events', {
