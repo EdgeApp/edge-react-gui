@@ -1,6 +1,7 @@
 import { drupe } from '@edge.app/drupe'
 
 import { infoServerData } from '../../util/network'
+import { removeIsoPrefix } from '../../util/utils'
 import type {
   FiatPaymentType,
   FiatPluginRegionCode
@@ -17,7 +18,10 @@ export interface RampConstraintParams {
 }
 
 /**
- * Domestic payment schemes and the countries they work in.
+ * Domestic payment schemes and the countries they work in. iDEAL, the Dutch
+ * scheme, is left out on purpose: this table gates every ramp plugin, other
+ * providers' iDEAL stays ungated, and Paybis gates its own iDEAL in its
+ * block below.
  */
 const DOMESTIC_SCHEME_COUNTRIES: Partial<Record<FiatPaymentType, string[]>> = {
   bancomatpay: ['IT'],
@@ -28,6 +32,14 @@ const DOMESTIC_SCHEME_COUNTRIES: Partial<Record<FiatPaymentType, string[]>> = {
   mbway: ['PT'],
   multibanco: ['PT'],
   swish: ['SE']
+}
+
+/**
+ * The countries Paybis offers Klarna in, by fiat currency code.
+ */
+const PAYBIS_KLARNA_COUNTRIES: Record<string, string[] | undefined> = {
+  EUR: ['AT', 'BE', 'DE', 'ES', 'FI', 'NL'],
+  SEK: ['SE']
 }
 
 /**
@@ -121,6 +133,20 @@ export function* constraintGenerator(
     if (params.direction === 'sell') {
       yield params.regionCode.countryCode === 'US'
       yield params.paymentType === 'credit'
+    }
+
+    // Paybis offers iDEAL in the Netherlands only
+    if (params.paymentType === 'ideal') {
+      yield params.regionCode.countryCode === 'NL'
+    }
+
+    // Paybis offers Klarna with EUR and SEK only, each in its own countries.
+    // The fiat code may come with or without its iso: prefix, as the Paybis
+    // plugin accepts both.
+    if (params.paymentType === 'klarna') {
+      const fiatCurrencyCode = removeIsoPrefix(params.fiatCurrencyCode)
+      const forCountries = PAYBIS_KLARNA_COUNTRIES[fiatCurrencyCode] ?? []
+      yield forCountries.includes(params.regionCode.countryCode)
     }
   }
 
