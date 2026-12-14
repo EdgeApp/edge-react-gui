@@ -42,6 +42,7 @@ import {
 } from './branch'
 import { checkLocalPack, type LocalPackContext } from './localPack'
 import {
+  activeRun,
   type E2eRequest,
   e2eRequestOf,
   ensureRun,
@@ -54,6 +55,7 @@ import {
   refuseE2eBranch,
   requireE2eParam,
   runBuilds,
+  type RunRequest,
   type WaitContext,
   waitRun
 } from './mason'
@@ -150,23 +152,44 @@ const reusedAnswer = (
 })
 
 /**
- * Joins the build run in flight for a branch commit (`ensureRun`, which
- * matches on its params, `production` among them), else requests one. Not
- * mason.ts's `requestRun`, which always posts a new run.
+ * Joins the build run in flight for a branch commit (`activeRun`, which
+ * matches on its params, `production` among them), else requests one
+ * (`ensureRun`; not mason.ts's `requestRun`, which always posts a new run).
+ * A run in flight when the caller looked for complete builds may have
+ * finished since, and is in flight no more: so when none is, `reused` (the
+ * caller's look for complete builds) looks again before a build is
+ * requested, and a build that just finished is reused, not built twice.
  */
 async function ensureBuildRun(
   ctx: BuildContext,
   composition: Composition,
   { branch, commit }: Branch,
-  request: E2eRequest
-): Promise<Requested> {
-  const run = await ensureRun(
+  request: E2eRequest,
+  reused?: () => Promise<BuildAnswer | undefined>
+): Promise<Claimed> {
+  const run: RunRequest = {
+    project: GUI_PROJECT,
+    branch,
+    commit,
+    params: request.params
+  }
+  if (reused != null) {
+    const joined = await activeRun(ctx.mason, run)
+    if (joined != null) {
+      ctx.say(`joining Mason run ${joined}`)
+      return { branch, commit, run: joined }
+    }
+    const done = await reused()
+    if (done != null) return done
+  }
+  // (ensureRun looks for a run in flight once more before it requests one)
+  const id = await ensureRun(
     waitContext(ctx),
-    { project: GUI_PROJECT, branch, commit, params: request.params },
+    run,
     'build',
     composition.gui.ref
   )
-  return { branch, commit, run }
+  return { branch, commit, run: id }
 }
 
 /** Answers a claim's reused builds, or waits for the build it requested. */
@@ -226,9 +249,10 @@ export async function buildComposition(
   // Otherwise claim the composition, so runs of it started at once pack,
   // push and request it once. Under the claim the branch is looked for
   // again: a run that waited finds the claimer's branch, its run in flight
-  // joined (ensureRun), and builds nothing itself. Only a run that found no
-  // branch fetches origin again, to see one another run pushed; one that
-  // found a branch fetched seconds ago, and looks again for its builds:
+  // joined or its builds reused if that run just finished (ensureBuildRun),
+  // and builds nothing itself. Only a run that found no branch fetches
+  // origin again, to see one another run pushed; one that found a branch
+  // fetched seconds ago, and looks again for its builds:
   const claimed = await claimComposition<Claimed>(
     ctx,
     { key: hash, label: `composition ${hash.slice(0, 8)}` },
@@ -239,7 +263,23 @@ export async function buildComposition(
       if (again == null)
         return await packAndRequest(ctx, composition, plan, hash, request)
       if ('builds' in again) return again
-      return await ensureBuildRun(ctx, composition, again, request)
+      return await ensureBuildRun(
+        ctx,
+        composition,
+        again,
+        request,
+        async () => {
+          const builds = await findE2eBuilds(
+            ctx.mason,
+            again.branch,
+            again.commit,
+            request.app
+          )
+          return isComplete(builds)
+            ? reusedAnswer(composition, hash, again, builds)
+            : undefined
+        }
+      )
     }
   )
   return await answerOf(ctx, composition, hash, claimed)
@@ -325,8 +365,7 @@ async function buildOwnRef(
       key: ownRefClaimKey(composition),
       label: `composition ${own.branch}@${own.commit.slice(0, 8)}`
     },
-    async () =>
-      (await reused()) ?? (await ensureBuildRun(ctx, composition, own, request))
+    async () => await ensureBuildRun(ctx, composition, own, request, reused)
   )
   return await answerOf(ctx, composition, undefined, claimed)
 }

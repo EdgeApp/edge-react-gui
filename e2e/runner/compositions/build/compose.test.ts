@@ -1099,3 +1099,72 @@ describe('a build branch with no complete builds', () => {
     assert.deepEqual([...a.pushes(), ...b.pushes()], [])
   })
 })
+
+/**
+ * Finishes `run` (publishing its builds) as `h` first lists the runs in
+ * flight: after `h` looked for complete builds, and before it would
+ * request a build.
+ */
+function finishOnFirstLook(
+  h: Harness,
+  run: ReturnType<FakeMason['addRun']>
+): void {
+  const transport = h.mason.transport
+  h.ctx.mason = masonClient({
+    target: testTarget(),
+    request: async (request: MasonHttpRequest) => {
+      if (
+        request.method === 'GET' &&
+        request.url.pathname === '/api/v2/runs' &&
+        ['queued', 'running'].includes(run.status)
+      )
+        // The fake finishes a run on its first poll:
+        await transport({
+          method: 'GET',
+          url: new URL(`/api/v2/runs/${run.id}`, request.url),
+          headers: {}
+        })
+      return await transport(request)
+    }
+  })
+}
+
+describe('a build whose run finishes as a run looks for it', () => {
+  it("reuses the GUI ref's own build, with no request", async () => {
+    const h = harness({ fresh: true })
+    const inFlight = h.mason.addRun({
+      branch: 'paul/e2eStackSwitch',
+      requested_commit: h.world.commits.gui,
+      status: 'running',
+      params: { e2e: true }
+    })
+    finishOnFirstLook(h, inFlight)
+    const answer = await h.build([GUI_BRANCH])
+    assert.equal(inFlight.status, 'succeeded')
+    assert.equal(answer.reused, true)
+    assert.equal(answer.run, inFlight.id)
+    assert.deepEqual(h.posts(), [])
+  })
+
+  it("reuses a build branch's build, with no request", async () => {
+    const h = harness({ fresh: true })
+    h.ctx.run4 = () => 'AAAA'
+    const withs = [GUI_BRANCH, 'edge-core-js=2.57.0']
+    const first = await h.build(withs)
+    // A fresh Mason: the branch has no builds, and its run is in flight:
+    const again = harness({ world: h.world })
+    const inFlight = again.mason.addRun({
+      branch: first.branch,
+      requested_commit: first.commit,
+      status: 'running',
+      params: h.posts()[0].params
+    })
+    finishOnFirstLook(again, inFlight)
+    const answer = await again.build(withs)
+    assert.equal(inFlight.status, 'succeeded')
+    assert.equal(answer.branch, first.branch)
+    assert.equal(answer.reused, true)
+    assert.equal(answer.run, inFlight.id)
+    assert.deepEqual(again.posts(), [])
+  })
+})
