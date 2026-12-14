@@ -212,6 +212,10 @@ export function parseArgs(args: string[], known: string[]): Parsed {
     if (!known.includes(flag))
       throw new Blocked(`unknown flag --${flag}\n${USAGE}`)
     if (SWITCHES.includes(flag)) {
+      // A switch is on, or `=true` or `=false`: any other value is a typo,
+      // never read as off:
+      if (inline != null && inline !== 'true' && inline !== 'false')
+        throw new Blocked(`--${flag} takes no value, or =true or =false`)
       out.flags[flag] = inline ?? 'true'
       continue
     }

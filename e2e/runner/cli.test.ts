@@ -736,6 +736,18 @@ describe('argument parsing', () => {
       /--stack needs a value/
     )
     assert.equal(parseArgs(['--stack=--odd'], ['stack']).flags.stack, '--odd')
+    // A switch is on, =true or =false, and refuses any other value:
+    assert.equal(parseArgs(['--dry-run'], ['dry-run']).flags['dry-run'], 'true')
+    for (const value of ['true', 'false'])
+      assert.equal(
+        parseArgs([`--dry-run=${value}`], ['dry-run']).flags['dry-run'],
+        value
+      )
+    for (const value of ['1', 'yes', ''])
+      assert.throws(() => parseArgs([`--dry-run=${value}`], ['dry-run']), {
+        name: 'Blocked',
+        message: '--dry-run takes no value, or =true or =false'
+      })
   })
 
   it('maps server modules to servers', () => {

@@ -650,7 +650,7 @@ export const noE2e = (ref: string): Blocked =>
 export function requireE2eParam(
   masonfile: string | undefined,
   ref: string
-): void {
+): asserts masonfile is string {
   if (masonfile == null || !E2E_PARAM.test(masonfile)) throw noE2e(ref)
 }
 
