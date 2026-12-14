@@ -726,11 +726,21 @@ describe('a build branch', () => {
   })
 
   it('fails a run that waited on a composition with the error its claimer hit, packing once', async () => {
-    const a = harness({ fresh: true })
-    const b = harness({ machine: a })
-    for (const h of [a, b])
-      h.exec.fail = { match: 'npm ci', code: 1, output: 'ERR! broken' }
-    const withs = [GUI_BRANCH, 'edge-core-js=jon/fixLogin']
+    const { a, b, withs } = twoRuns()
+    // The claimer's install fails only once the other run waits on its
+    // claim (a run that comes after the failure does the work itself):
+    for (const [me, other] of [
+      [a, b],
+      [b, a]
+    ]) {
+      me.exec.fail = { match: 'npm ci', code: 1, output: 'ERR! broken' }
+      const inner = me.exec.exec
+      me.ctx.exec = async (file, args, options) => {
+        if (file === 'sh' && args[1].includes('npm ci'))
+          await untilWaiting(other)
+        return await inner(file, args, options)
+      }
+    }
     const results = await Promise.allSettled([a.build(withs), b.build(withs)])
     const errors = results.map(result =>
       result.status === 'rejected' ? (result.reason as Error) : undefined

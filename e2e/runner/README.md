@@ -486,9 +486,13 @@ any machine after that.
   `buildTimeoutMinutes`, then finds that build and reuses it or joins its
   run. A holder that fails records its error in the claim, and the runs
   that waited for it fail at once with that error, naming its run, instead
-  of trying the same pack in turn; a failure of the holder's own setup (its
-  keys, this Mac's tools, its push access) is not recorded, so a waiter
-  runs its own checks. A local pack holds a claim on its
+  of trying the same pack in turn (a run that comes to the claim after the
+  failure did not wait for it, and does the work itself); a failure of the
+  holder's own setup (its keys, this Mac's tools, its push access) is not
+  recorded, so a waiter runs its own checks, nor is a failure of its look
+  at whether the work is still to do (a fetch, a listing of builds or
+  runs, a look at the dev Space), so a waiter looks itself and one run's
+  network blip fails that run alone. A local pack holds a claim on its
   tarball (`<cacheDir>/claims/pack-<tarball>/`) from its first look at the
   dev Space through its upload, so two compositions that share a module
   pack it once. A tarball another machine uploads while a pack runs is

@@ -37,6 +37,7 @@ import {
   MAINTENANCE_TIMEOUT_MS,
   NETWORK_IDLE_MS,
   NETWORK_TIMEOUT_MS,
+  ownLook,
   ownSetup,
   remoteOf,
   removeWorktree,
@@ -694,8 +695,8 @@ process.stdin.on('data', chunk => {
       'done'
     )
     assert.equal(existsSync(claimPath), false)
-    // A holder that fails records it; a waiter that began before then fails
-    // at once with that error, naming the holder's run:
+    // A holder that fails records it; a run that waited for the claim
+    // meanwhile fails at once with that error, naming the holder's run:
     const clock = fakeClock(new Date().toISOString())
     const timed = { ...ctx, lock: { now: clock.now, pause: clock.pause } }
     let release: () => void = () => {}
@@ -734,18 +735,11 @@ process.stdin.on('data', chunk => {
     })
     assert.equal(worked, false)
     assert.ok(lines.some(line => line.startsWith('thing: waiting for run')))
-    // A run that begins after the failure tries again, and its success
-    // clears the record:
+    // A run that asks for the claim after the failure, though its process
+    // began before it, did not wait for it: it does the work itself, and
+    // its success clears the record:
     await clock.pause(1000)
-    assert.equal(
-      await claim(
-        timed,
-        'thing',
-        { ...use, since: clock.now() },
-        async () => 'again'
-      ),
-      'again'
-    )
+    assert.equal(await claim(timed, 'thing', use, async () => 'again'), 'again')
     assert.equal(
       existsSync(join(ctx.dir, 'claims', 'thing', 'failed.json')),
       false
@@ -842,6 +836,32 @@ process.stdin.on('data', chunk => {
     release()
     await assert.rejects(holder, /lacks ANDROID_HOME/)
     assert.equal(await waiter, 'built')
+    assert.equal(existsSync(failedPath), false)
+  })
+
+  it("records no failure of a holder's look, so a run that waited looks itself", async () => {
+    const ctx = contextOf()
+    const use = { label: 'thing', step: 'its work', waitMs: 60 * 60 * 1000 }
+    const failedPath = join(ctx.dir, 'claims', 'look', 'failed.json')
+    let release: () => void = () => {}
+    const held = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const holder = claim(ctx, 'look', use, async () => {
+      await held
+      await ownLook(async () => {
+        throw new Error('socket hang up')
+      })
+    })
+    const waiter = claim(
+      { ...ctx, lock: { pollMs: 10 } },
+      'look',
+      use,
+      async () => 'found'
+    )
+    release()
+    await assert.rejects(holder, /socket hang up/)
+    assert.equal(await waiter, 'found')
     assert.equal(existsSync(failedPath), false)
   })
 

@@ -17,7 +17,13 @@ import { Blocked, HarnessFault } from '../../errors'
 import type { Exec } from '../../exec'
 import type { SpacesClient } from '../../spaces'
 import type { Space } from '../../testingSecrets'
-import { type CacheContext, claim, discardWorktree, worktree } from '../cache'
+import {
+  type CacheContext,
+  claim,
+  discardWorktree,
+  ownLook,
+  worktree
+} from '../cache'
 import { newRunId } from '../compositions'
 import type { PackRecord, PlannedModule } from './packs'
 import {
@@ -140,12 +146,17 @@ export async function localPack(
     `pack-${name}`,
     { label: `pack ${name}`, step: 'its pack', waitMs: PACK_CLAIM_WAIT_MS },
     async () => {
-      if (await devS3.objectExists(dev.key, dev.bucket, name)) {
+      // A look that fails (the dev Space unreachable a moment) is this
+      // run's own, which the runs waiting on the claim do not inherit:
+      const found = await ownLook(async () => {
+        if (!(await devS3.objectExists(dev.key, dev.bucket, name)))
+          return undefined
         ctx.say(
           `  ${m.module}: ${name} is already on the dev Space; not packing`
         )
         return record(await servedIntegrity(ctx, url), false)
-      }
+      })
+      if (found != null) return found
 
       // The run's own worktree, made fresh here and removed after the pack:
       const dir = await worktree(

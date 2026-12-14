@@ -302,6 +302,46 @@ describe('the local pack', () => {
     )
   })
 
+  it('passes no run’s failed look at the dev Space to the runs waiting for the tarball', async () => {
+    const one = harness()
+    const two = harness({ machine: one })
+    const three = harness({ machine: one })
+    two.ctx.run4 = () => 'Run2'
+    three.ctx.run4 = () => 'Run3'
+    // Once the tarball is up, the next look at the dev Space hits a blip:
+    let blipped = false
+    for (const h of [one, two, three])
+      h.ctx.s3For = () => ({
+        ...h.dev,
+        objectExists: async (...args) => {
+          if (h.dev.puts.length > 0 && !blipped) {
+            blipped = true
+            throw new Error('socket hang up')
+          }
+          return await h.dev.objectExists(...args)
+        }
+      })
+    const m = core()
+    const results = await Promise.allSettled(
+      [one, two, three].map(async h => await localPack(h.ctx, m))
+    )
+    assert.equal(one.dev.puts.length, 1)
+    // The run whose look failed fails alone; the other waiter finds the
+    // tarball the holder uploaded:
+    const failed: unknown[] = []
+    const uploaded: boolean[] = []
+    for (const result of results)
+      if (result.status === 'rejected') failed.push(result.reason)
+      else uploaded.push(result.value.uploaded)
+    assert.equal(failed.length, 1, String(failed))
+    assert.match(String(failed[0]), /socket hang up/)
+    assert.deepEqual(
+      uploaded.filter(up => up),
+      [true]
+    )
+    assert.equal(uploaded.length, 2)
+  })
+
   it('takes a tarball that appeared on the dev Space while it packed as a cache hit, uploading nothing', async () => {
     const { ctx, dev, lines, exec } = harness()
     const m = core()

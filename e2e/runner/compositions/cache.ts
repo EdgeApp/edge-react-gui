@@ -155,6 +155,17 @@ export async function ownSetup<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * Runs a claim holder's look at whether the shared work is still to do (a
+ * fetch, a listing of builds or runs, a look at the dev Space), marking
+ * what it throws as this run's own, as ownSetup does: a claim does not pass
+ * it to its waiters, who look again themselves, so one run's network blip
+ * fails that run alone.
+ */
+export async function ownLook<T>(fn: () => Promise<T>): Promise<T> {
+  return await ownSetup(fn)
+}
+
 const errorText = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
 
@@ -164,24 +175,25 @@ const errorText = (error: unknown): string =>
  * on one machine do a shared piece of work once: the first does it, and the
  * others wait, then find it done. When `fn` fails, its holder records the
  * failure in the claim (`failed.json`, written whole or not at all) before
- * letting go; a failure of its own setup (ownSetup) is not recorded, so a
- * waiter runs its own checks. A run that takes the claim after a failure
- * recorded since it began (`since`, by default when this process started:
- * a runner process is one run) fails at once with that error, naming the
- * run that hit it, rather than doing the same failing work again. A success
- * clears the record, and so does a read that finds it unreadable.
+ * letting go; a failure of its own setup (ownSetup) or of its look at
+ * whether the work is still to do (ownLook) is not recorded, so a waiter
+ * runs its own checks and looks itself. A run that takes the claim after a
+ * failure recorded while it waited for it (since it asked for the claim)
+ * fails at once with that error, naming the run that hit it, rather than
+ * doing the same failing work again; a run that asks after the failure was
+ * recorded did not wait for it, and does the work itself. A success clears
+ * the record, and so does a read that finds it unreadable.
  */
 export async function claim<T>(
   ctx: CacheContext,
   key: string,
-  use: { label: string; step: string; waitMs: number; since?: Date },
+  use: { label: string; step: string; waitMs: number },
   fn: () => Promise<T>
 ): Promise<T> {
   const dir = join(ctx.dir, 'claims', key)
   const failedPath = join(dir, 'failed.json')
   mkdirSync(dir, { recursive: true })
   const now = ctx.lock?.now ?? (() => new Date())
-  const since = (use.since ?? PROCESS_STARTED).getTime()
   const recorded = (): ClaimFailure | undefined => {
     if (!existsSync(failedPath)) return undefined
     try {
@@ -208,6 +220,8 @@ export async function claim<T>(
       )
     }
   }
+  // A failure recorded from here on is one this run waited through:
+  const since = now().getTime()
   return await withDirLock(
     dir,
     async holder => {
