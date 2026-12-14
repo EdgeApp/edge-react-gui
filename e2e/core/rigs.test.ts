@@ -57,7 +57,11 @@ describe('launchOffStack', () => {
     expect(
       device.steps().filter(step => step.startsWith('clearState'))
     ).toEqual([`clearState ${APP}`])
-    expect(logs).toHaveLength(1)
+    expect(logs).toEqual([
+      `launch after clearState: try 1 of ${OFF_STACK_TRIES} failed (Installation In progress); launching again in ${
+        OFF_STACK_RETRY_MS / 1000
+      } s`
+    ])
   })
 
   it('fails as the last try did when no launch reaches the welcome screen', async () => {

@@ -48,8 +48,11 @@ export async function launchOffStack(
       return
     } catch (error: unknown) {
       if (tries >= OFF_STACK_TRIES) throw error
+      // The launch, or the welcome screen after it; the step's error says
+      // which:
+      const why = error instanceof Error ? error.message : String(error)
       ctx.log(
-        `no welcome screen after clearState (try ${tries} of ${OFF_STACK_TRIES}); launching again in ${
+        `launch after clearState: try ${tries} of ${OFF_STACK_TRIES} failed (${why}); launching again in ${
           OFF_STACK_RETRY_MS / 1000
         } s`
       )
