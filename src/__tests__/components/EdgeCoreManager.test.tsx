@@ -16,6 +16,7 @@ import {
   flushMicrotasks,
   makeDeferredStackDisklet,
   P07_SERVERS,
+  P07_SWAP_LISTS,
   setFakeServerConfig
 } from '../../util/fake/fakeE2eStack'
 import {
@@ -291,11 +292,7 @@ describe('EdgeCoreManager boot order', () => {
       // never rebuilds the plugins itself. The swap plugins still get the
       // stack's servers, since the context builds them after the stack read:
       const plugins = props.plugins as Record<string, unknown>
-      expect(plugins.transfer).toEqual({
-        infoServers: ['https://info.p07.edgetest.co'],
-        ratesServers: ['https://rates.p07.edgetest.co'],
-        ratesServersV3: ['https://rates.p07.edgetest.co']
-      })
+      expect(plugins.transfer).toEqual(P07_SWAP_LISTS)
       rendered.unmount()
     },
     BOOT_TIMEOUT_MS

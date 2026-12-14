@@ -1,16 +1,21 @@
 import { type Disklet, makeMemoryDisklet } from 'disklet'
 
 import type * as ConfigModule from '../../config'
+import { CONFIG } from '../../config'
+import type { ConfigJson } from '../../configKeysSchema'
 import { E2E_STACK_FILE } from '../e2eStack'
 
 /** The server settings an e2e stack test case can turn on. */
-export interface FakeServerConfig {
-  ENABLE_E2E_STACKS?: boolean
-  ENABLE_MAESTRO_BUILD?: boolean
-  ENABLE_TEST_SERVERS?: boolean
-  LOGIN_SERVER?: string[]
-  INFO_SERVER?: string[]
-}
+export type FakeServerConfig = Partial<
+  Pick<
+    ConfigJson,
+    | 'ENABLE_E2E_STACKS'
+    | 'ENABLE_MAESTRO_BUILD'
+    | 'ENABLE_TEST_SERVERS'
+    | 'LOGIN_SERVER'
+    | 'INFO_SERVER'
+  >
+>
 
 /**
  * Sets every server setting in a fresh registry's CONFIG: each one off or
@@ -29,6 +34,23 @@ export function setFakeServerConfig(
     INFO_SERVER: undefined,
     ...overrides
   })
+}
+
+/**
+ * Runs `body` with the app's `CONFIG.ENABLE_E2E_STACKS` set as given, and
+ * puts the old value back after, even when `body` throws.
+ */
+export async function withE2eStacks<T>(
+  enabled: boolean,
+  body: () => T | Promise<T>
+): Promise<T> {
+  const before = CONFIG.ENABLE_E2E_STACKS
+  CONFIG.ENABLE_E2E_STACKS = enabled
+  try {
+    return await body()
+  } finally {
+    CONFIG.ENABLE_E2E_STACKS = before
+  }
 }
 
 /** A memory disklet, holding the saved stack's file when given its text. */
@@ -84,4 +106,11 @@ export const P07_ALL_SERVERS = {
   pushServer: 'https://push.p07.edgetest.co',
   referralServer: 'https://referral.p07.edgetest.co',
   logsServer: 'https://logs.p07.edgetest.co'
+}
+
+/** The lists `stackSwapInit` gives an enabled swap plugin for stack p07. */
+export const P07_SWAP_LISTS = {
+  infoServers: [P07_ALL_SERVERS.infoServer],
+  ratesServers: [P07_ALL_SERVERS.ratesServer],
+  ratesServersV3: [P07_ALL_SERVERS.ratesServer]
 }

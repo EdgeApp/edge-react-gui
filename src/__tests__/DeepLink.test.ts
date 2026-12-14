@@ -7,24 +7,10 @@ import {
   launchDeepLink
 } from '../actions/DeepLinkingActions'
 import { Airship } from '../components/services/AirshipInstance'
-import { CONFIG } from '../config'
 import { defaultAccount } from '../reducers/CoreReducer'
 import type { DeepLink } from '../types/DeepLinkTypes'
 import { parseDeepLink } from '../util/DeepLinkParser'
-
-/** Runs `body` with the end-to-end test stack flag set as given. */
-async function withE2eStacks<T>(
-  enabled: boolean,
-  body: () => T | Promise<T>
-): Promise<T> {
-  const before = CONFIG.ENABLE_E2E_STACKS
-  CONFIG.ENABLE_E2E_STACKS = enabled
-  try {
-    return await body()
-  } finally {
-    CONFIG.ENABLE_E2E_STACKS = before
-  }
-}
+import { withE2eStacks } from '../util/fake/fakeE2eStack'
 
 /**
  * Generates deep link unit tests using a simple table format.

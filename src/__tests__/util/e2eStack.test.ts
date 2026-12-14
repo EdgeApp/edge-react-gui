@@ -10,6 +10,7 @@ import {
   makeStackDisklet,
   P07_ALL_SERVERS,
   P07_SERVERS,
+  P07_SWAP_LISTS,
   setFakeServerConfig
 } from '../../util/fake/fakeE2eStack'
 import {
@@ -508,11 +509,7 @@ describe('stackOr', () => {
 })
 
 describe('stackSwapInit', () => {
-  const lists = {
-    infoServers: ['https://info.p07.edgetest.co'],
-    ratesServers: ['https://rates.p07.edgetest.co'],
-    ratesServersV3: ['https://rates.p07.edgetest.co']
-  }
+  const lists = P07_SWAP_LISTS
 
   it('gives an enabled plugin the stack’s info and rates lists', async () => {
     const { e2eStack } = freshModules(

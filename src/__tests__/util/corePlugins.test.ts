@@ -7,6 +7,7 @@ import { currencyPlugins, utxoPlugins } from '../../util/corePlugins'
 import type * as E2eStackModule from '../../util/e2eStack'
 import {
   makeStackDisklet,
+  P07_SWAP_LISTS,
   setFakeServerConfig
 } from '../../util/fake/fakeE2eStack'
 
@@ -90,11 +91,7 @@ describe('swap plugins on a test stack', () => {
     const { core, stack } = await load('{"name":"p07"}')
     await stack.loadE2eStack()
     core.rebuildAllPlugins()
-    const lists = {
-      infoServers: ['https://info.p07.edgetest.co'],
-      ratesServers: ['https://rates.p07.edgetest.co'],
-      ratesServersV3: ['https://rates.p07.edgetest.co']
-    }
+    const lists = P07_SWAP_LISTS
     const swaps = Object.entries(core.swapPlugins)
     expect(swaps.length).toBeGreaterThan(0)
     for (const [id, init] of swaps) {
