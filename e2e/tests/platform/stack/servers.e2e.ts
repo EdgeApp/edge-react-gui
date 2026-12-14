@@ -266,8 +266,11 @@ export default defineHarness({
   scenarios: {
     async prices(ctx) {
       const { control, hosts } = ctx.stack
-      await control.setFixedRates(FIXED_RATES)
       try {
+        // The route writes the rates before it restarts the rates server,
+        // so they are set inside the `try`: a restart that fails still
+        // leaves them for the `finally` to clear:
+        await control.setFixedRates(FIXED_RATES)
         const { to: since } = await control.serverLog('caddy', 'end')
 
         await launchCleared(ctx, 'phone')
@@ -385,16 +388,21 @@ export default defineHarness({
     async push(ctx) {
       const { control } = ctx.stack
       const { loginId } = ctx.account('user')
+      // A stack reused with --stack keeps earlier runs' devices, which still
+      // hold the login; none of them is this launch's:
+      const holdsLogin = { loginIds: { $elemMatch: { $eq: loginId } } }
+      const earlier = new Set(
+        (await control.find('push-devices', holdsLogin)).map(doc => doc._id)
+      )
       await launchCleared(ctx, 'phone')
       await signInWithPassword(ctx, ctx.account('user'), 'phone')
       await dismissModals(ctx, 'phone')
 
-      const device = await poll('push device for the login', async () => {
-        const docs = await control.find('push-devices', {
-          loginIds: { $elemMatch: { $eq: loginId } }
-        })
-        return docs[0]
-      })
+      const device = await poll('push device for the login', async () =>
+        (
+          await control.find('push-devices', holdsLogin)
+        ).find(doc => !earlier.has(doc._id))
+      )
       ctx.log(`push device ${device._id} holds the login`)
 
       const title = 'E2E push'
