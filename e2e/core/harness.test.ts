@@ -676,13 +676,16 @@ describe('what is not the app', () => {
   })
 
   describe('a system screen', () => {
-    const shadeSpec = (text: string): typeof hello => ({
+    const shadeSpec = (
+      text: string,
+      screen = ['Bitcoin is up 5%']
+    ): typeof hello => ({
       ...hello,
       scenarios: {
         shade: async (ctx: EdgeE2eContext) => {
           await launchCleared(ctx, 'phone')
           device.foregroundApp = async () => 'test.launcher'
-          device.screen.splice(0, device.screen.length, 'Bitcoin is up 5%')
+          device.screen.splice(0, device.screen.length, ...screen)
           await ctx.checkpoint('shade', {
             systemScreen: true,
             expect: [{ text }]
@@ -702,6 +705,20 @@ describe('what is not the app', () => {
       expect(result.status).toBe('passed')
       expect(device.steps()).toContain('assertVisible Bitcoin is up 5%')
       expect(existsSync(join(dir, 'run', 'shade-phone.png'))).toBe(true)
+    })
+
+    it("passes beside another app's notification with an error text", async () => {
+      const result = await runScenario(
+        shadeSpec('Bitcoin is up 5%', [
+          'Backup Error: the upload failed',
+          'Bitcoin is up 5%'
+        ]),
+        'shade',
+        handoff(),
+        live(),
+        { control }
+      )
+      expect(result.status).toBe('passed')
     })
 
     it('fails when its expect is not on the screen', async () => {
