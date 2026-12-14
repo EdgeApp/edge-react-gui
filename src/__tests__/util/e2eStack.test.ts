@@ -244,7 +244,7 @@ describe('saveE2eStack', () => {
     expect(
       await e2eStack.saveE2eStackFromLink('p07', disklet, {
         loggedIn: false,
-        localUsers: 0
+        localUserCount: 0
       })
     ).toEqual({
       title: 'Test stack set: p07',
@@ -257,9 +257,9 @@ describe('saveE2eStack', () => {
 
   it('refuses the link while logged in or with a saved login, saving nothing', async () => {
     for (const state of [
-      { loggedIn: true, localUsers: 1 },
-      { loggedIn: false, localUsers: 1 },
-      { loggedIn: true, localUsers: 0 }
+      { loggedIn: true, localUserCount: 1 },
+      { loggedIn: false, localUserCount: 1 },
+      { loggedIn: true, localUserCount: 0 }
     ]) {
       const disklet = makeMemoryDisklet()
       const { e2eStack } = freshModules(disklet, { ENABLE_E2E_STACKS: true })
@@ -268,7 +268,7 @@ describe('saveE2eStack', () => {
       ).toEqual({
         title: 'Test stack not set',
         message:
-          'A test stack can only be set on an app with no saved logins. Clear the app’s data, then open the link again.'
+          "A test stack can only be set on an app with no saved logins. Clear the app's data, then open the link again."
       })
       expect(await disklet.list()).toEqual({})
     }

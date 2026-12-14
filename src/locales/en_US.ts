@@ -1283,7 +1283,7 @@ const strings = {
   // The same link while a login is saved on the device, or logged in:
   e2e_stack_refused_title: 'Test stack not set',
   e2e_stack_refused_message:
-    'A test stack can only be set on an app with no saved logins. Clear the app’s data, then open the link again.',
+    "A test stack can only be set on an app with no saved logins. Clear the app's data, then open the link again.",
   // The Help footer line of a build pointed at an end-to-end test stack:
   e2e_stack_label_1s: 'Test stack: %1$s',
   payment_redirect_checking_order: 'Checking sell order...',

@@ -6,6 +6,7 @@ import {
 } from '../../actions/DeepLinkingActions'
 import { Airship } from '../../components/services/AirshipInstance'
 import { saveE2eStackFromLink } from '../../util/e2eStack'
+import { fakeDeepLinkState } from '../../util/fake/fakeDeepLinkState'
 
 jest.mock('../../util/e2eStack', () => ({
   ...jest.requireActual<Record<string, unknown>>('../../util/e2eStack'),
@@ -19,26 +20,18 @@ const save = jest.mocked(saveE2eStackFromLink)
 const showSpy = jest.spyOn(Airship, 'show')
 
 /** The app's state: an account logged in or not, and the device's saved logins. */
-function makeState(loggedIn: boolean | undefined, localUsers: number): any {
-  return {
-    core: {
-      // Logged out, the core reducer's placeholder account has no `loggedIn`:
-      account: {
-        ...(loggedIn == null ? {} : { loggedIn }),
-        currencyWallets: {},
-        watch: () => () => {}
-      },
-      context: {
-        clientId: '1111111111111111',
-        localUsers: Array.from({ length: localUsers }, (_, i) => ({
-          loginId: `login${i}`,
-          username: `user${i}`
-        }))
-      },
-      disklet: { the: 'disklet' }
+function makeState(loggedIn: boolean | undefined, localUserCount: number): any {
+  return fakeDeepLinkState({
+    // Logged out, the core reducer's placeholder account has no `loggedIn`:
+    account: loggedIn == null ? {} : { loggedIn },
+    context: {
+      localUsers: Array.from({ length: localUserCount }, (_, i) => ({
+        loginId: `login${i}`,
+        username: `user${i}`
+      }))
     },
-    ui: { settings: { defaultIsoFiat: 'iso:USD' } }
-  }
+    disklet: { the: 'disklet' }
+  })
 }
 
 describe('launchDeepLink e2eStack', () => {
@@ -50,9 +43,9 @@ describe('launchDeepLink e2eStack', () => {
 
   it('hands the stack link what the app holds, and shows the answer', async () => {
     for (const [loggedIn, users, expected] of [
-      [undefined, 0, { loggedIn: false, localUsers: 0 }],
-      [false, 2, { loggedIn: false, localUsers: 2 }],
-      [true, 1, { loggedIn: true, localUsers: 1 }]
+      [undefined, 0, { loggedIn: false, localUserCount: 0 }],
+      [false, 2, { loggedIn: false, localUserCount: 2 }],
+      [true, 1, { loggedIn: true, localUserCount: 1 }]
     ] as const) {
       save.mockClear()
       const state = makeState(loggedIn, users)

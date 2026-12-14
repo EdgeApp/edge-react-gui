@@ -367,7 +367,7 @@ async function handleLink(
         {
           // The placeholder account before a login has no `loggedIn`:
           loggedIn: Boolean(account.loggedIn),
-          localUsers: context.localUsers?.length ?? 0
+          localUserCount: context.localUsers?.length ?? 0
         }
       )
       await Airship.show<'ok' | undefined>(bridge => (

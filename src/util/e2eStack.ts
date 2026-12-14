@@ -190,8 +190,8 @@ export function cacheFitsStack(stack: string | undefined): boolean {
 export interface E2eStackLinkState {
   /** An account is logged in. */
   loggedIn: boolean
-  /** The logins saved on this device (`context.localUsers`). */
-  localUsers: number
+  /** How many logins are saved on this device (`context.localUsers.length`). */
+  localUserCount: number
 }
 
 /**
@@ -207,7 +207,7 @@ export async function saveE2eStackFromLink(
   disklet: Disklet,
   state: E2eStackLinkState
 ): Promise<{ title: string; message: string }> {
-  if (state.loggedIn || state.localUsers > 0) {
+  if (state.loggedIn || state.localUserCount > 0) {
     return {
       title: lstrings.e2e_stack_refused_title,
       message: lstrings.e2e_stack_refused_message
