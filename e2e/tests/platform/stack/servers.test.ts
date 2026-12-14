@@ -38,7 +38,7 @@ function contextOf(
 }
 
 describe('the stack servers spec', () => {
-  it.each(['prices', 'history', 'markets', 'swapQuote'])(
+  it.each(['prices', 'history', 'markets', 'swapQuote', 'pushReal'])(
     '%s clears the fixed rates when setting them fails after the write',
     async scenario => {
       // The route writes the rates, then a restart that never answers fails:

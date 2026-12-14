@@ -660,8 +660,8 @@ export default defineHarness({
       const earlier = new Set(
         (await control.find('push-devices', holdsLogin)).map(doc => doc._id)
       )
-      await control.setFixedRates(FIXED_RATES)
       try {
+        await control.setFixedRates(FIXED_RATES)
         await launchCleared(ctx, 'phone')
         await signInWithPassword(ctx, ctx.account('user'), 'phone')
         // The push needs the permission: Enable on the login's sheet, then
