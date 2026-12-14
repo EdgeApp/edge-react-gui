@@ -750,12 +750,34 @@ describe('a build branch', () => {
       )
   })
 
-  it('makes one build request for two runs of a composition that both look before either requests', async () => {
+  it('makes one build request for two runs of a composition that both find no build branch', async () => {
     const a = harness({ fresh: true })
     const b = harness({ machine: a })
     a.ctx.run4 = () => 'AAAA'
     b.ctx.run4 = () => 'BBBB'
     const withs = [GUI_BRANCH, 'edge-core-js=jon/fixLogin']
+    const waiting = (h: Harness): boolean =>
+      h.lines.some(line => / waiting for run .* build request$/.test(line))
+    // Neither run makes its branch (its first step, `npm install`, holds no
+    // lock) until the other waits on the claim, so both look for a build
+    // branch before either exists:
+    for (const [me, other] of [
+      [a, b],
+      [b, a]
+    ]) {
+      const inner = me.exec.exec
+      const held: typeof inner = async (file, args, options) => {
+        if (file === 'npm' && args.includes('--package-lock-only')) {
+          // (for at most 2 s, so a run that never waits fails the test)
+          const until = Date.now() + 2000
+          while (!waiting(other) && Date.now() < until)
+            await new Promise(resolve => setTimeout(resolve, 5))
+        }
+        return await inner(file, args, options)
+      }
+      me.ctx.exec = held
+      me.ctx.cache.exec = held
+    }
     const [one, two] = await racing(a, b, async h => await h.build(withs))
     assert.equal(a.posts().length, 1)
     assert.equal(one.branch, two.branch)
