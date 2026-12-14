@@ -25,7 +25,7 @@ import {
   STACK_LINK_RETRY_MS,
   STACK_LINK_TRIES
 } from './apps'
-import { type DevicesClient, devicesClient } from './devices'
+import { DeviceError, type DevicesClient, devicesClient } from './devices'
 import { type FakeMason, fakeMason, testTarget } from './test/fakeMason'
 
 const IOS = 'phone-1@lab'
@@ -609,6 +609,54 @@ describe('apps', () => {
         ? { status: 403, code: 'FORBIDDEN', message: 'key refused' }
         : undefined
     await assert.rejects(installBuild(ctx, IOS, file, IOS_APP), /key refused/)
+    // A Mason outage leaves the uninstall's outcome unknown, so it is thrown
+    // and nothing is installed:
+    const installsBefore = fake.devices.seen.filter(
+      row => row.method === 'POST' && row.path.endsWith('/apps')
+    ).length
+    for (const code of ['DAEMON_UNAVAILABLE', 'PEER_UNAVAILABLE']) {
+      fake.devices.fail = ({ method }) =>
+        method === 'DELETE'
+          ? { status: 503, code, message: 'Mason is away' }
+          : undefined
+      await assert.rejects(
+        installBuild(ctx, IOS, file, IOS_APP),
+        (error: any) => error instanceof DeviceError && error.code === code
+      )
+    }
+    fake.devices.fail = undefined
+    const { uninstall } = ctx.devices
+    // A bare 503, with no code of its own (the client names it HTTP_503):
+    const bare = new DeviceError('HTTP_503', 'answered 503', undefined, [], 503)
+    ctx.devices.uninstall = async () => {
+      throw bare
+    }
+    await assert.rejects(installBuild(ctx, IOS, file, IOS_APP), bare)
+    // Any error but Mason's own answer (a dropped connection after the
+    // client's retries) is thrown as it is:
+    const hangUp = new Error('socket hang up')
+    ctx.devices.uninstall = async () => {
+      throw hangUp
+    }
+    await assert.rejects(installBuild(ctx, IOS, file, IOS_APP), hangUp)
+    assert.equal(
+      fake.devices.seen.filter(
+        row => row.method === 'POST' && row.path.endsWith('/apps')
+      ).length,
+      installsBefore
+    )
+    // A passed-over answer whose data is null says no data:
+    ctx.devices.uninstall = async () => {
+      throw new DeviceError('COMMAND_FAILED', 'gone', null, [], 404)
+    }
+    await installBuild(ctx, IOS, file, IOS_APP)
+    ctx.devices.uninstall = uninstall
+    assert.ok(
+      lines.includes(
+        `${IOS}: uninstall co.edgesecure.app passed over: gone (HTTP 404)`
+      ),
+      lines.join('\n')
+    )
     // An install error is thrown as it is:
     fake.devices.fail = ({ method, path }) =>
       method === 'POST' && path.endsWith('/apps')
@@ -742,6 +790,37 @@ describe('apps', () => {
       lines.join('\n')
     )
     assert.ok(lines.includes(`${IOS}: Test stack set`))
+  })
+
+  it('opens the link again when the screen cannot be read after a missed "Test stack set"', async () => {
+    const { ctx, fake, devices, lines } = setup()
+    await devices.lease(IOS, { ttlSec: 60, label: 'l' })
+    await installBuild(
+      ctx,
+      IOS,
+      await localBuild(ctx, { id: 41, platform: 'ios' }),
+      IOS_APP
+    )
+    const phone = fake.devices.phones.find(row => row.id === IOS)
+    assert.ok(phone != null)
+    phone.linksLost = 1
+    let reads = 0
+    fake.devices.fail = ({ method, path }) =>
+      method === 'GET' && path.endsWith('/hierarchy') && ++reads === 1
+        ? { status: 500, code: 'COMMAND_FAILED', message: 'no screen yet' }
+        : undefined
+    await pointAtStack(ctx, {
+      deviceId: IOS,
+      platform: 'ios',
+      appId: 'co.edgesecure.app',
+      stackName: 'p07'
+    })
+    fake.devices.fail = undefined
+    assert.equal(reads, 1)
+    assert.equal(phone.stackSet, true)
+    const links = fake.devices.commands.filter(row => row.name === 'openLink')
+    assert.equal(links.length, 2)
+    assert.ok(lines.includes(`${IOS}: Test stack set`), lines.join('\n'))
   })
 
   it('stops when the link never shows "Test stack set"', async () => {

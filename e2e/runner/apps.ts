@@ -10,11 +10,11 @@
 //   2. it is uploaded to the device's node as a blob; the app is uninstalled,
 //      and so is the other Edge app (co.edgesecure.app beside a develop
 //      build, app.edge.develop beside a production one), which takes the same
-//      edge:// links (any answer but a lease or key refusal, as for an app
-//      that is not there, is said in full and passed over); then the build is
-//      installed. Uninstalling first is the standard flow, so a device that
-//      holds a newer build (a downgrade) or one signed by another key takes
-//      the run's build alike;
+//      edge:// links (any answer but a lease or key refusal or a Mason outage,
+//      as for an app that is not there, is said in full and passed over); then
+//      the build is installed. Uninstalling first is the standard flow, so a
+//      device that holds a newer build (a downgrade) or one signed by another
+//      key takes the run's build alike;
 //   3. the app is attached, with that blob as its `appFile`;
 //   4. `clearState`;
 //   5. `openLink edge://e2e/stack?name=<pNN>`. On Android, when other apps
@@ -27,7 +27,10 @@
 //      with <name>" offers "Just once" for that app itself, and lists it
 //      nowhere else, so the run taps "Just once" there instead of a row.
 //      Mason's openLink cannot name a package yet (EdgeApp/mason#24);
-//   6. a wait for "Test stack set";
+//   6. a wait for "Test stack set", opening the link again up to
+//      STACK_LINK_TRIES times. A "Test stack not set" answer (the app still
+//      holds a login after clearState) stops the run at once as a harness
+//      error, without another try;
 //   7. `killApp`, then `launchApp`. A failed kill or launch is tried once
 //      more, as a new call with a new request id, after a detach and a
 //      re-attach.
@@ -42,6 +45,7 @@ import { DEVELOP_APP, PRODUCTION_APP } from './compositions/build/mason'
 import { type LockOptions, withDirLock } from './compositions/dirLock'
 import { DeviceError, type DevicesClient, type EdgeDevice } from './devices'
 import { HarnessFault } from './errors'
+import { outageOf } from './masonOutage'
 
 export type AppPhase = 'installApp' | 'clearState' | 'stackLink' | 'launch'
 
@@ -83,14 +87,12 @@ export const CHOOSER_WAIT_MS = 5000
 export const CHOOSER_SCROLLS = 3
 const CHOOSER_POLL_MS = 500
 
-/** The name Android's chooser shows for an installed Edge app. */
-export const chooserAppOf = (appId: string): string =>
-  appId === DEVELOP_APP ? CHOOSER_DEVELOP_APP : CHOOSER_PRODUCTION_APP
 /**
  * How many times the stack link is opened before "Test stack set" counts as
  * missing, and the wait between tries. clearState on a physical iPhone
  * uninstalls and reinstalls the app, and a link opened while the reinstall is
- * still "In progress" goes nowhere.
+ * still "In progress" goes nowhere. A "Test stack not set" answer is not
+ * tried again: the run stops at once as a harness error.
  */
 export const STACK_LINK_TRIES = 3
 export const STACK_LINK_RETRY_MS = 5000
@@ -118,6 +120,10 @@ function nodesWithText(
 
 /** Android's label view for each app row in the chooser. */
 const CHOOSER_ROW_ID = 'android:id/text1'
+
+/** The name Android's chooser shows for an installed Edge app. */
+export const chooserAppOf = (appId: string): string =>
+  appId === DEVELOP_APP ? CHOOSER_DEVELOP_APP : CHOOSER_PRODUCTION_APP
 
 /** The chooser's title when Android remembers an app as the last choice. */
 export const chooserRemembered = (name: string): string =>
@@ -361,7 +367,10 @@ export const otherEdgeApp = (appId: string): string | undefined =>
     ? DEVELOP_APP
     : undefined
 
-/** Uninstall answers that fail the setup: the lease or the key is the trouble. */
+/**
+ * Uninstall answers that fail the setup: the lease or the key is the trouble
+ * (a Mason outage, `outageOf`, is thrown too).
+ */
 const UNINSTALL_FATAL = new Set([
   'LEASE_REQUIRED',
   'LEASE_EXPIRED',
@@ -374,7 +383,7 @@ const uninstallAnswer = (error: DeviceError): string =>
   [
     error.message,
     `(HTTP ${error.status})`,
-    ...(error.data === undefined ? [] : [`data ${JSON.stringify(error.data)}`])
+    ...(error.data == null ? [] : [`data ${JSON.stringify(error.data)}`])
   ].join(' ')
 
 /**
@@ -402,8 +411,11 @@ export async function installBuild(
       ctx.say(`${deviceId}: uninstalled ${appId}`)
     } catch (error) {
       if (!(error instanceof DeviceError)) throw error
-      // A lost lease or a refused key fails the install alike, so it is thrown:
-      if (UNINSTALL_FATAL.has(error.code)) throw error
+      // A lost lease or a refused key fails the install alike, and after a
+      // Mason outage the uninstall's outcome is unknown (a step is never sent
+      // again), so each is thrown:
+      if (UNINSTALL_FATAL.has(error.code) || outageOf(error) != null)
+        throw error
       // Anything else Mason answers is passed over, its whole answer said, since
       // no one has yet seen what it answers for an app that is not there:
       ctx.say(
@@ -454,9 +466,10 @@ async function appStep(
 
 /**
  * Attaches the installed app and points it at the stack: clearState, the
- * stack link, the wait for "Test stack set", then a kill and a launch so
- * its fresh launch reads the saved stack. Answers the device the launch
- * ran on.
+ * stack link, the wait for "Test stack set" (up to STACK_LINK_TRIES links; a
+ * "Test stack not set" refusal is a HarnessFault at once, with no other
+ * try), then a kill and a launch so its fresh launch reads the saved stack.
+ * Answers the device the launch ran on.
  */
 export async function pointAtStack(
   ctx: AppsContext,

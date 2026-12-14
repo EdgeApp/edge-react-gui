@@ -421,7 +421,10 @@ export interface FakePhone {
     appFile?: string
     typingFrequency?: number
   }
-  /** The stack link was opened since the last clearState. */
+  /**
+   * The app saved the stack from the link ("Test stack set") since the last
+   * clearState.
+   */
   stackSet: boolean
   /**
    * The app holds a login clearState does not clear, so it answers the

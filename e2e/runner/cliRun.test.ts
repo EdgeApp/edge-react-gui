@@ -167,6 +167,71 @@ describe('the run, devices and goldens commands', () => {
     }
   })
 
+  it('hands --production to the build, and production: false without it', async () => {
+    const s = await served()
+    try {
+      const { testFile, checkout, harness } = fixtureCheckout()
+      const handle = join(s.home, 'handle.json')
+      writeFileSync(handle, JSON.stringify(STACK))
+      const buildOptions: unknown[] = []
+      for (const extra of [[], ['--production']]) {
+        const code = await main(
+          [
+            'run',
+            testFile,
+            '--scenario',
+            'hello',
+            '--surface',
+            'ios-app',
+            '--stack',
+            handle,
+            ...extra
+          ],
+          {
+            env: s.env,
+            print: line => s.lines.push(line),
+            checkout,
+            harness,
+            run: {
+              build: async (_withs, _checkout, options) => {
+                buildOptions.push(options)
+                return {
+                  ...BUILD,
+                  builds: {
+                    ios: s.fake.addBuild({
+                      branch: 'b',
+                      commit: 'c'.repeat(40),
+                      platform: 'ios'
+                    }),
+                    android: s.fake.addBuild({
+                      branch: 'b',
+                      commit: 'c'.repeat(40),
+                      platform: 'android'
+                    })
+                  }
+                }
+              },
+              control: () => ({
+                health: async () => ({ active: true, units: {} }),
+                registerKey: async () => ({}),
+                restoreWorld: async () => ({})
+              }),
+              sleep: async () => undefined
+            }
+          }
+        )
+        assert.equal(code, 0, s.lines.join('\n'))
+      }
+      // The develop app's build, unless the run asks for production:
+      assert.deepEqual(buildOptions, [
+        { production: false },
+        { production: true }
+      ])
+    } finally {
+      await s.server.close()
+    }
+  })
+
   it('blocks an excluded-only run before any the builds server or stack call', async () => {
     const s = await served()
     try {
@@ -783,74 +848,6 @@ describe('the run, devices and goldens commands', () => {
 })
 
 describe('the fake bench', () => {
-  it('hands --production to the build, and production: false without it', async () => {
-    const out = mkdtempSync(join(tmpdir(), 'edge-e2e-bench-'))
-    const { checkout, testFile, harness } = fixtureCheckout()
-    const bench = await startBench({
-      out,
-      pinInto: checkout,
-      ports: { mason: 47_320, control: 47_321, bucket: 47_322 }
-    })
-    const buildOptions: unknown[] = []
-    try {
-      for (const extra of [[], ['--production']]) {
-        const lines: string[] = []
-        const code = await main(
-          [
-            'run',
-            testFile,
-            '--scenario',
-            'hello',
-            '--surface',
-            'ios-app',
-            '--stack',
-            join(out, 'stack.json'),
-            ...extra
-          ],
-          {
-            env: {
-              HOME: out,
-              EDGE_E2E_CONFIG: join(out, 'config.json'),
-              ...bench.servers
-            },
-            print: line => lines.push(line),
-            checkout,
-            harness,
-            s3For: bench.s3For,
-            run: {
-              build: async (_withs, _checkout, options) => {
-                buildOptions.push(options)
-                return {
-                  ...BUILD,
-                  builds: {
-                    ios: bench.fake.addBuild({
-                      branch: 'b',
-                      commit: 'c'.repeat(40),
-                      platform: 'ios'
-                    }),
-                    android: bench.fake.addBuild({
-                      branch: 'b',
-                      commit: 'c'.repeat(40),
-                      platform: 'android'
-                    })
-                  }
-                }
-              }
-            }
-          }
-        )
-        assert.equal(code, 0, lines.join('\n'))
-      }
-      // The develop app's build, unless the run asks for production:
-      assert.deepEqual(buildOptions, [
-        { production: false },
-        { production: true }
-      ])
-    } finally {
-      await bench.close()
-    }
-  })
-
   it('serves a whole run on fixed ports, and scripts its failures', async () => {
     const out = mkdtempSync(join(tmpdir(), 'edge-e2e-bench-'))
     const { checkout, testFile, harness } = fixtureCheckout()

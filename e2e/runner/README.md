@@ -573,12 +573,15 @@ it; a test file of another checkout blocks. In order:
    once per build id into `buildsDir` (holding `<buildsDir>/<id>/edge-e2e.lock`
    and writing the run's own `.part`, so runs installing one build at once
    download it once), uploaded to the phone's node as a blob; the app and
-   the other Edge app are uninstalled (any answer but a lease or key refusal,
-   as for an app that is not there, is printed in full and passed over), then
-   the build is installed, so a phone that holds a newer build takes the run's
-   alike. Then `clearState`, the stack link
-   `edge://e2e/stack?name=<pNN>`, a wait for "Test stack set", and a kill
-   and a launch (each retried once after a re-attach, as a new call).
+   the other Edge app are uninstalled (any answer but a lease or key refusal
+   or a Mason outage, as for an app that is not there, is printed in full and
+   passed over), then the build is installed, so a phone that holds a newer
+   build takes the run's alike. Then `clearState`, the stack link
+   `edge://e2e/stack?name=<pNN>`, a wait for "Test stack set" (the link is
+   opened up to three times; a "Test stack not set" refusal, from an app
+   that still holds a login after `clearState`, stops the run at once as a
+   harness error, with no other try), and a kill and a launch (each retried
+   once after a re-attach, as a new call).
 8. The handoff to the harness's `runScenario`, which attaches each phone
    with the installed build as its `appFile` and writes `result.json`. A
    stray rejection in the scenario is that run's harness error.
@@ -648,7 +651,7 @@ default.
 | `devSpace`            | `publicBase` `https://balls.edge.app` | the public base local packs are fetched from (their bucket and key are `DEV_SPACE`'s)                                                 |
 | `cacheDir`            | `~/.cache/edge-e2e/modules`           | the module cache                                                                                                                      |
 | `buildTimeoutMinutes` | 90                                    | the wait for each pack and build run                                                                                                  |
-| `apps`                | none                                  | app ids, by app kind, over the build's bundle ids (App ids)                                                                           |
+| `apps`                | none                                  | app ids, by app kind, for a build whose record names none; one naming another app than the build's blocks (App ids)                   |
 | `deviceWaitMinutes`   | 20                                    | the wait for a free device                                                                                                            |
 | `excludeDevices`      | none                                  | devices the runner never leases (below)                                                                                               |
 | `leaseSeconds`        | 7200                                  | each device lease's window, renewed at two thirds of it                                                                               |
