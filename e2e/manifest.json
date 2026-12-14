@@ -156,6 +156,8 @@
         "src/actions/DeepLinkingActions.tsx",
         "src/util/DeepLinkParser.ts",
         "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
         "e2e/stack/routes.ts"
@@ -222,6 +224,8 @@
         "src/actions/DeepLinkingActions.tsx",
         "src/util/DeepLinkParser.ts",
         "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
         "e2e/stack/routes.ts"
@@ -288,6 +292,8 @@
         "src/actions/DeepLinkingActions.tsx",
         "src/util/DeepLinkParser.ts",
         "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
         "e2e/stack/routes.ts"
@@ -354,6 +360,8 @@
         "src/actions/DeepLinkingActions.tsx",
         "src/util/DeepLinkParser.ts",
         "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
         "e2e/stack/routes.ts"
@@ -420,6 +428,8 @@
         "src/actions/DeepLinkingActions.tsx",
         "src/util/DeepLinkParser.ts",
         "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
         "e2e/stack/routes.ts"
@@ -486,6 +496,8 @@
         "src/actions/DeepLinkingActions.tsx",
         "src/util/DeepLinkParser.ts",
         "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
         "e2e/stack/routes.ts"
@@ -552,6 +564,8 @@
         "src/actions/DeepLinkingActions.tsx",
         "src/util/DeepLinkParser.ts",
         "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
         "e2e/stack/routes.ts"
@@ -618,6 +632,8 @@
         "src/actions/DeepLinkingActions.tsx",
         "src/util/DeepLinkParser.ts",
         "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
         "e2e/stack/routes.ts"

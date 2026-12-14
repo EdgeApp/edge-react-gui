@@ -235,6 +235,8 @@ export default defineHarness({
     'src/actions/DeepLinkingActions.tsx',
     'src/util/DeepLinkParser.ts',
     'e2e/core/logUploads.ts',
+    'e2e/core/priceAlert.ts',
+    'e2e/core/rateHistory.ts',
     'e2e/core/serverChecks.ts',
     'e2e/core/stackLink.ts',
     'e2e/stack/routes.ts'
@@ -655,7 +657,10 @@ export default defineHarness({
         await dismissModals(ctx, 'phone', { notifications: 'enable' })
 
         // Logging in registers the device, with its Firebase token, and
-        // turns on a price alert for each wallet asset (the app's default):
+        // turns on a price alert for each wallet asset (the app's default).
+        // The app registers '' when Firebase gave it no token, and the push
+        // server then drops the push without a log line, so only a real
+        // token will do:
         const device = await poll(
           'push device with a token for the login',
           async () =>
@@ -663,7 +668,9 @@ export default defineHarness({
               await control.find('push-devices', holdsLogin)
             ).find(
               doc =>
-                !earlier.has(doc._id) && typeof doc.deviceToken === 'string'
+                !earlier.has(doc._id) &&
+                typeof doc.deviceToken === 'string' &&
+                doc.deviceToken !== ''
             )
         )
         const alert = await poll('Bitcoin price alert', async () => {
@@ -755,11 +762,30 @@ export default defineHarness({
             expect: [{ text: BITCOIN_UP }]
           })
         } catch (error: unknown) {
-          // A push the push server failed to send is why the shade lacks it:
-          const why = await publishOutcome()
+          // A push the push server failed to send is why the shade lacks it.
+          // A log that cannot be read is noted on the checkpoint's own error:
+          let why: string
+          try {
+            why = await publishOutcome()
+          } catch (readError: unknown) {
+            if (error instanceof Error) {
+              error.message += `\nthe publish log could not be read: ${
+                readError instanceof Error
+                  ? readError.message
+                  : String(readError)
+              }`
+            }
+            throw error
+          }
           if (why === '') throw error
-          throw new Error(
-            `${error instanceof Error ? error.message : String(error)}\n${why}`
+          // This lib has no Error options, so the cause is set by hand:
+          throw Object.assign(
+            new Error(
+              `${
+                error instanceof Error ? error.message : String(error)
+              }\n${why}`
+            ),
+            { cause: error }
           )
         }
         const why = await publishOutcome()

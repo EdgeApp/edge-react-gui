@@ -29,10 +29,12 @@ export async function dismissModals(
     timeout: ELEMENT_TIMEOUT_MS
   })
   if (enable) {
-    // The phone's prompt (iOS, and Android 13 or later). The whole text, so
-    // iOS's "Don't Allow" never matches:
+    // The phone's prompt (iOS, and Android 13 or later). On a phone Mason
+    // matches `text` as a regular expression when it looks like one, and
+    // ignores the web-only `textRegex`. The anchors take the whole label, so
+    // "Don't Allow" never matches:
     await device.tapOn({
-      textRegex: '^Allow$',
+      text: '^Allow$',
       optional: true,
       timeout: ELEMENT_TIMEOUT_MS
     })

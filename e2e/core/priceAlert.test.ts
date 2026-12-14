@@ -81,4 +81,20 @@ describe('publishFailures', () => {
       )
     ).toEqual([captured, unknown, disabled])
   })
+
+  it("finds the device's message the daemon failed to handle, not another's", () => {
+    // As the publish daemon's catch logs it: the queued message as text,
+    // with the device id inside, then the error:
+    const failedLine = (deviceId: string): string =>
+      JSON.stringify({
+        level: 40,
+        msg: 'Failed to handle message',
+        body: JSON.stringify({ deviceId, message: { title: 'BTC' } }),
+        error: { message: 'Failed to parse private key' }
+      })
+    const failed = failedLine('mine')
+    expect(
+      publishFailures([sent, failed, failedLine('stale')].join('\n'), 'mine')
+    ).toEqual([failed])
+  })
 })

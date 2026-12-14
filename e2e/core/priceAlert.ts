@@ -49,11 +49,15 @@ export function priceAlertRate(
 
 /**
  * The lines of the push server's publish log, read from before the price
- * moved, that say a push did not reach Firebase: any capture (a delivering
- * stack never captures), and a send error or a disabled token for the
- * device. The publish daemon logs `Send to device: <id>` before it calls
- * Firebase and these after, so a caller reads the log again once the send
- * has settled, and a successful send logs nothing.
+ * moved, that show the push was not delivered: any capture (a delivering
+ * stack never captures), and for the device a send error (`Unknown error`,
+ * which includes Firebase refusing the message), a token Firebase called
+ * unregistered (`Disabling device`), or a failure before the send
+ * (`Failed to handle message`, whose `body` names the device: its sender
+ * could not be built, or a CouchDB read failed). The publish daemon logs
+ * `Send to device: <id>` before any of these, so a caller reads the log
+ * again once the send has settled. A successful send logs nothing, and so
+ * does a dropped one, so only the phone shows that a push was delivered.
  */
 export function publishFailures(log: string, deviceId: string): string[] {
   return log
@@ -62,6 +66,8 @@ export function publishFailures(log: string, deviceId: string): string[] {
       line =>
         line.includes('Captured push') ||
         (line.includes(deviceId) &&
-          (line.includes('Unknown error') || line.includes('Disabling device')))
+          (line.includes('Unknown error') ||
+            line.includes('Disabling device') ||
+            line.includes('Failed to handle message')))
     )
 }

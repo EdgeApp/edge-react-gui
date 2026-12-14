@@ -237,8 +237,9 @@ export async function restoreWorld(
 // ---------------------------------------------------------------------
 
 /**
- * A read-back query. Any database but a sealed one, since the dump of a
- * world reads them all.
+ * A read-back query, of any database but `db_api_keys`, which holds a
+ * delivering stack's Firebase sender: specs read the push, rates and logs
+ * databases, and a world's dump reads the login and sync ones.
  */
 export async function couchFind(
   deps: ControlDeps,
@@ -477,9 +478,12 @@ export async function createApiKey(
   layers.push({ comment: name, apiKeys: [name], keys: {} })
   await couch.put(INFO_KEYS, { ...partner, apiKeys, layers })
 
-  // The push server reads its keys live, so its row needs no restart. A
-  // delivering stack's deploy wrote the app key's row with its Firebase
-  // sender (`adminsdk`), which the row keeps:
+  // The push server's API reads the key's row live, so the row needs no
+  // restart. A delivering stack's deploy wrote the app key's row with its
+  // Firebase sender (`adminsdk`), which the row keeps. The publish daemon
+  // caches each key's sender (none included) from its first send for the
+  // key until it restarts, so `adminsdk` must be in the row before then, as
+  // the deploy writes it before it starts the units:
   if (deps.config.push != null) {
     const row = await couch.get(PUSH_API_KEYS, apiKey)
     await couch.put(PUSH_API_KEYS, {
