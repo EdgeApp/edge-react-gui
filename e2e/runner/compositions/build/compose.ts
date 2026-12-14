@@ -99,9 +99,11 @@ const waitContext = (ctx: BuildContext): WaitContext => ({
 
 /**
  * Blocks unless the GUI commit's Masonfile declares the e2e param (and the
- * production param, for a production composition), and, for a build of the
- * GUI ref itself (`ownRef`), unless the ref is a branch its Masonfile builds
- * e2e on; answers the request's params and the app its builds are.
+ * production param, for a production composition), and unless the ref is a
+ * branch its Masonfile builds e2e on, for a build of the GUI ref itself
+ * (`ownRef`), or, for a build branch, unless it is made from coinhub
+ * (refuseE2eBranch); answers the request's params and the app its builds
+ * are.
  */
 async function e2eRequest(
   ctx: BuildContext,
@@ -112,9 +114,11 @@ async function e2eRequest(
   // A commit with no Masonfile has no e2e param:
   const masonfile = await fileAt(ctx.cache, GUI, commit, 'Masonfile.ts')
   requireE2eParam(masonfile, ref)
-  // A build branch is no store branch, so only the GUI ref's own build can
-  // be refused:
-  if (options.ownRef) refuseE2eBranch(masonfile, ref)
+  // The Masonfile refuses a branch by its name. A build branch made from a
+  // store branch builds (its `e2e-build_…` name is no store branch's, and its
+  // tree is Edge's); one made from coinhub keeps coinhub's project, whose
+  // develop deploy patches fail to apply, so it is blocked as coinhub is:
+  refuseE2eBranch(masonfile, ref, options)
   const request = e2eRequestOf(masonfile, composition.production, ref)
   ctx.say(`e2e app ${request.app}`)
   return request

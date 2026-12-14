@@ -1094,9 +1094,9 @@ describe('the develop app, or production with --production', () => {
     assert.equal(h.posts().length, 1)
   })
 
-  it('never blocks a build branch made from a store branch or coinhub, which Mason builds', async () => {
+  it('never blocks a build branch made from a store branch, which Mason builds', async () => {
     const h = harness({ fresh: true })
-    for (const branch of ['master', 'beta', 'staging', 'coinhub']) {
+    for (const branch of ['master', 'beta', 'staging']) {
       h.world.pushGui(branch, { 'Masonfile.ts': DEVELOP_MASONFILE })
       const answer = await h.build([
         `edge-react-gui=${branch}`,
@@ -1110,7 +1110,33 @@ describe('the develop app, or production with --production', () => {
         params: { e2e: true, production: false }
       })
     }
-    assert.equal(h.posts().length, 4)
+    assert.equal(h.posts().length, 3)
+  })
+
+  it('blocks a build branch made from coinhub, whose project it keeps, before any pack or push', async () => {
+    const h = harness({ fresh: true })
+    h.world.pushGui('coinhub', { 'Masonfile.ts': DEVELOP_MASONFILE })
+    for (const production of [false, true]) {
+      await assert.rejects(
+        h.build(['edge-react-gui=coinhub', 'edge-core-js=jon/fixLogin'], {
+          production
+        }),
+        (error: Error) => {
+          assert.ok(error instanceof Blocked)
+          assert.equal(
+            error.message,
+            'coinhub refuses the e2e variant: its Masonfile builds e2e on no store branch, nor coinhub (refuseE2eOn); run e2e from another branch'
+          )
+          return true
+        }
+      )
+    }
+    assert.deepEqual(h.pushes(), [])
+    assert.deepEqual(
+      h.exec.calls.filter(call => call.command?.startsWith('npm') === true),
+      []
+    )
+    assert.deepEqual(h.mason.requests, [])
   })
 
   it('blocks --production on a Masonfile without the production param', async () => {

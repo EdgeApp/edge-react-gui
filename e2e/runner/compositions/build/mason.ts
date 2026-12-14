@@ -763,13 +763,30 @@ export const noE2e = (ref: string): Blocked =>
 export const E2E_REFUSED_BRANCHES = ['master', 'beta', 'staging', 'coinhub']
 
 /**
- * Blocks a build of the GUI ref itself on a branch its Masonfile refuses
- * the e2e variant on, before Mason is asked: the run's setup would fail on a
- * worker, a harness error after a queued run. A Masonfile without the
- * production param, from before the refusal, refuses no branch.
+ * The refused branches whose tree is not Edge's: coinhub's project builds
+ * CoinHub's wallet, which the develop app's deploy patches do not apply to,
+ * so a build branch made from it keeps that project and fails on a worker.
  */
-export function refuseE2eBranch(masonfile: string, ref: string): void {
-  if (PRODUCTION_PARAM.test(masonfile) && E2E_REFUSED_BRANCHES.includes(ref))
+const OTHER_APP_BRANCHES = ['coinhub']
+
+/**
+ * Blocks a build on a branch its Masonfile refuses the e2e variant on,
+ * before Mason is asked (and before any pack or push): the run's setup would
+ * fail on a worker, a harness error after a queued run. A build of the GUI
+ * ref itself (`ownRef`) is blocked on every refused branch. A build branch
+ * (`ref` is the GUI ref it was made from) is blocked when made from coinhub,
+ * whose project it keeps, but not when made from a store branch: Mason
+ * refuses a store branch by its name, which an `e2e-build_…` branch does not
+ * carry, and its tree is Edge's. A Masonfile without the production param,
+ * from before the refusal, refuses no branch.
+ */
+export function refuseE2eBranch(
+  masonfile: string,
+  ref: string,
+  options: { ownRef: boolean }
+): void {
+  const refused = options.ownRef ? E2E_REFUSED_BRANCHES : OTHER_APP_BRANCHES
+  if (PRODUCTION_PARAM.test(masonfile) && refused.includes(ref))
     throw new Blocked(
       `${ref} refuses the e2e variant: its Masonfile builds e2e on no store branch, nor coinhub (refuseE2eOn); run e2e from another branch`
     )

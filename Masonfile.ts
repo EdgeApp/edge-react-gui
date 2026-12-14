@@ -231,8 +231,11 @@ export const STORE_BRANCHES = ['master', 'beta', 'staging']
  * Every branch that refuses the e2e variant: the store branches, and
  * coinhub, whose project builds CoinHub's wallet (app.coinhubatm.wallet), so
  * the develop app's deploy patches do not apply to it, and whose version,
- * as on master and beta, has no suffix. The e2e runner blocks the same
- * branches before it asks Mason (e2e/runner/compositions/build/mason.ts).
+ * as on master and beta, has no suffix. The e2e runner blocks a build of
+ * any of these branches before it asks Mason, and a build branch made from
+ * coinhub, which keeps its project; a build branch made from a store branch
+ * builds, as this refuses a store branch by its name
+ * (e2e/runner/compositions/build/mason.ts).
  */
 export const E2E_REFUSED_BRANCHES = [...STORE_BRANCHES, 'coinhub']
 
