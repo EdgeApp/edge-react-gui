@@ -553,13 +553,37 @@ describe('apps', () => {
       )
     )
     assert.equal(fake.devices.uninstalls.length, 4)
+    // Any other answer is passed over too, said in full (message, HTTP status
+    // and data), since what Mason answers for a missing app is not yet known:
+    let refusals = 0
+    fake.devices.fail = ({ method }) =>
+      method === 'DELETE' && refusals++ === 0
+        ? {
+            status: 404,
+            code: 'COMMAND_FAILED',
+            message: 'no such bundle',
+            data: { exitCode: 3 }
+          }
+        : undefined
+    await installBuild(ctx, IOS, file, IOS_APP)
+    fake.devices.fail = undefined
+    assert.ok(
+      lines.includes(
+        `${IOS}: uninstall co.edgesecure.app passed over: ` +
+          `DELETE devices/${IOS}/apps/co.edgesecure.app: COMMAND_FAILED: ` +
+          'no such bundle (HTTP 404) data {"exitCode":3}'
+      ),
+      lines.join('\n')
+    )
+    // (the refused call is answered before the fake records it)
+    assert.equal(fake.devices.uninstalls.length, 5)
     // A develop run uninstalls the production app beside its own:
     await installBuild(ctx, IOS, file, {
       ...IOS_APP,
       appId: 'app.edge.develop'
     })
     assert.deepEqual(
-      fake.devices.uninstalls.slice(4).map(row => row.appId),
+      fake.devices.uninstalls.slice(5).map(row => row.appId),
       ['app.edge.develop', 'co.edgesecure.app']
     )
     // Any other app uninstalls only itself:
@@ -568,15 +592,20 @@ describe('apps', () => {
       appId: 'com.example.other'
     })
     assert.deepEqual(
-      fake.devices.uninstalls.slice(6).map(row => row.appId),
+      fake.devices.uninstalls.slice(7).map(row => row.appId),
       ['com.example.other']
     )
-    // An uninstall refused for another reason than the device's is thrown:
+    // A lost lease or a refused key is thrown, as the install would fail alike:
     fake.devices.fail = ({ method }) =>
       method === 'DELETE'
         ? { status: 409, code: 'LEASE_EXPIRED', message: 'lease gone' }
         : undefined
     await assert.rejects(installBuild(ctx, IOS, file, IOS_APP), /lease gone/)
+    fake.devices.fail = ({ method }) =>
+      method === 'DELETE'
+        ? { status: 403, code: 'FORBIDDEN', message: 'key refused' }
+        : undefined
+    await assert.rejects(installBuild(ctx, IOS, file, IOS_APP), /key refused/)
     // An install error is thrown as it is:
     fake.devices.fail = ({ method, path }) =>
       method === 'POST' && path.endsWith('/apps')

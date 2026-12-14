@@ -466,6 +466,8 @@ export interface FakeFailure {
   message: string
   /** The step Mason names in the envelope (`tapOn: id="x"`). */
   step?: string
+  /** The answer's own data, beside its error. */
+  data?: unknown
   /** Answer with the code header only, no body. */
   bare?: boolean
 }
@@ -552,6 +554,7 @@ export const envelope = (failure: FakeFailure): MasonHttpResponse =>
         {
           ok: false,
           exitCode: 1,
+          ...(failure.data === undefined ? {} : { data: failure.data }),
           error: {
             code: failure.code,
             message: failure.message,

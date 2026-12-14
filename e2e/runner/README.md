@@ -551,9 +551,10 @@ it; a test file of another checkout blocks. In order:
    once per build id into `buildsDir` (holding `<buildsDir>/<id>/edge-e2e.lock`
    and writing the run's own `.part`, so runs installing one build at once
    download it once), uploaded to the phone's node as a blob; the app and
-   the other Edge app are uninstalled (an app that is not there is passed
-   over), then the build is installed, so a phone that holds a newer build takes
-   the run's alike. Then `clearState`, the stack link
+   the other Edge app are uninstalled (any answer but a lease or key refusal,
+   as for an app that is not there, is printed in full and passed over), then
+   the build is installed, so a phone that holds a newer build takes the run's
+   alike. Then `clearState`, the stack link
    `edge://e2e/stack?name=<pNN>`, a wait for "Test stack set", and a kill
    and a launch (each retried once after a re-attach, as a new call).
 8. The handoff to the harness's `runScenario`, which attaches each phone

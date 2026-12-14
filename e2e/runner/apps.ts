@@ -10,10 +10,11 @@
 //   2. it is uploaded to the device's node as a blob; the app is uninstalled,
 //      and so is the other Edge app (co.edgesecure.app beside a develop
 //      build, app.edge.develop beside a production one), which takes the same
-//      edge:// links (an app that is not there, or any other device error, is
-//      said and passed over); then the build is installed. Uninstalling first
-//      is the standard flow, so a device that holds a newer build (a
-//      downgrade) or one signed by another key takes the run's build alike;
+//      edge:// links (any answer but a lease or key refusal, as for an app
+//      that is not there, is said in full and passed over); then the build is
+//      installed. Uninstalling first is the standard flow, so a device that
+//      holds a newer build (a downgrade) or one signed by another key takes
+//      the run's build alike;
 //   3. the app is attached, with that blob as its `appFile`;
 //   4. `clearState`;
 //   5. `openLink edge://e2e/stack?name=<pNN>`. On Android, when other apps
@@ -42,7 +43,7 @@ import {
   lockRunId,
   withDirLock
 } from './compositions/dirLock'
-import type { DevicesClient, EdgeDevice } from './devices'
+import { DeviceError, type DevicesClient, type EdgeDevice } from './devices'
 import { HarnessFault } from './errors'
 
 export type AppPhase = 'installApp' | 'clearState' | 'stackLink' | 'launch'
@@ -365,6 +366,22 @@ export const otherEdgeApp = (appId: string): string | undefined =>
     ? DEVELOP_APP
     : undefined
 
+/** Uninstall answers that fail the setup: the lease or the key is the trouble. */
+const UNINSTALL_FATAL = new Set([
+  'LEASE_REQUIRED',
+  'LEASE_EXPIRED',
+  'LEASE_NOT_STARTED',
+  'FORBIDDEN'
+])
+
+/** A passed-over uninstall's whole answer: message, HTTP status and data. */
+const uninstallAnswer = (error: DeviceError): string =>
+  [
+    error.message,
+    `(HTTP ${error.status})`,
+    ...(error.data === undefined ? [] : [`data ${JSON.stringify(error.data)}`])
+  ].join(' ')
+
 /**
  * Uploads the build to the device's node, uninstalls the app and the other
  * Edge app, then installs the build. Answers the blob ref.
@@ -389,9 +406,14 @@ export async function installBuild(
       await ctx.devices.uninstall(deviceId, { appId, platform: app.platform })
       ctx.say(`${deviceId}: uninstalled ${appId}`)
     } catch (error) {
-      const { code, message } = error as { code?: string; message?: string }
-      if (code !== 'DEVICE_ERROR') throw error
-      ctx.say(`${deviceId}: uninstall ${appId} passed over: ${String(message)}`)
+      if (!(error instanceof DeviceError)) throw error
+      // A lost lease or a refused key fails the install alike, so it is thrown:
+      if (UNINSTALL_FATAL.has(error.code)) throw error
+      // Anything else Mason answers is passed over, its whole answer said, since
+      // no one has yet seen what it answers for an app that is not there:
+      ctx.say(
+        `${deviceId}: uninstall ${appId} passed over: ${uninstallAnswer(error)}`
+      )
     }
   }
   await ctx.devices.install(deviceId, { app: blob })
