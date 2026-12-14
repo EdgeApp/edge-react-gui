@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
-import { type Disklet, makeMemoryDisklet } from 'disklet'
+import type { Disklet } from 'disklet'
 
 import {
   type LogOutput,
@@ -9,8 +9,12 @@ import {
 } from '../../actions/LogActions'
 import type * as ConfigModule from '../../config'
 import { lstrings } from '../../locales/strings'
+import type * as E2eStackModule from '../../util/e2eStack'
+import { E2E_STACK_FILE } from '../../util/e2eStack'
 import {
   type FakeServerConfig,
+  makeStackDisklet,
+  P07_ALL_SERVERS,
   setFakeServerConfig
 } from '../../util/fake/fakeE2eStack'
 
@@ -20,16 +24,17 @@ interface LogActionsModule {
   sendLogs: typeof sendLogs
 }
 
-// `makeReactNativeDisklet()` is where `loadE2eStack()` reads the saved stack.
-// Each launch below points it at its own disklet:
-let mockCaseDisklet: Disklet | undefined
+// Modules that make a disklet as they load (`ExchangeRateActions`) get an
+// empty one, and so does a `loadE2eStack()` given none, as in the `sendLogs`
+// cases when config.json enables stacks. Each launch below reads the stack
+// from its own disklet instead:
 jest.mock('disklet', () => {
   const actual = jest.requireActual<{ makeMemoryDisklet: () => Disklet }>(
     'disklet'
   )
   return {
     ...actual,
-    makeReactNativeDisklet: () => mockCaseDisklet ?? actual.makeMemoryDisklet()
+    makeReactNativeDisklet: () => actual.makeMemoryDisklet()
   }
 })
 
@@ -86,21 +91,25 @@ describe('sendLogs', () => {
 })
 
 /**
- * A new launch: `config`, the stack cache and LogActions loaded fresh, with
- * the app's documents in `disklet`.
+ * A new launch: `config`, the stack cache and LogActions loaded fresh, and
+ * the saved stack read from the app's documents in `disklet`, as the app
+ * reads it at launch. Each launch keeps the stack it read, whatever the
+ * documents hold later.
  */
-function launch(
+async function launch(
   disklet: Disklet,
   flags: FakeServerConfig = {}
-): LogActionsModule {
+): Promise<LogActionsModule> {
   let out: LogActionsModule | undefined
+  let e2eStack: typeof E2eStackModule | undefined
   jest.isolateModules(() => {
-    mockCaseDisklet = disklet
     const config: typeof ConfigModule = require('../../config')
     setFakeServerConfig(config.CONFIG, flags)
+    e2eStack = require('../../util/e2eStack')
     out = require('../../actions/LogActions')
   })
-  if (out == null) throw new Error('no modules')
+  if (out == null || e2eStack == null) throw new Error('no modules')
+  await e2eStack.loadE2eStack(disklet)
   return out
 }
 
@@ -108,29 +117,27 @@ describe('the log upload address', () => {
   const realFetch = global.fetch
   afterEach(() => {
     global.fetch = realFetch
-    mockCaseDisklet = undefined
   })
   const PRODUCTION = 'https://logs1.edge.app/v1/log/'
-  const P07 = 'https://logs.p07.edgetest.co/v1/log/'
-
-  const stackDisklet = async (): Promise<Disklet> => {
-    const disklet = makeMemoryDisklet()
-    await disklet.setText('e2eStack.json', '{"name":"p07"}')
-    return disklet
-  }
+  const P07 = `${P07_ALL_SERVERS.logsServer}/v1/log/`
+  const P07_FILE = '{"name":"p07"}'
 
   it('is production off a stack', async () => {
-    const actions = launch(makeMemoryDisklet(), { ENABLE_E2E_STACKS: true })
+    const actions = await launch(await makeStackDisklet(), {
+      ENABLE_E2E_STACKS: true
+    })
     expect(await actions.logsUri()).toBe(PRODUCTION)
   })
 
   it('is production without the flag, even with a saved stack', async () => {
-    const actions = launch(await stackDisklet())
+    const actions = await launch(await makeStackDisklet(P07_FILE))
     expect(await actions.logsUri()).toBe(PRODUCTION)
   })
 
   it("is the stack's logs server on a stack, and the upload goes there", async () => {
-    const actions = launch(await stackDisklet(), { ENABLE_E2E_STACKS: true })
+    const actions = await launch(await makeStackDisklet(P07_FILE), {
+      ENABLE_E2E_STACKS: true
+    })
     expect(await actions.logsUri()).toBe(P07)
     mockFetch(200, '')
     await actions.sendLogs(makeLog(), false)
@@ -141,7 +148,9 @@ describe('the log upload address', () => {
   })
 
   it('names the address in a refusal', async () => {
-    const actions = launch(await stackDisklet(), { ENABLE_E2E_STACKS: true })
+    const actions = await launch(await makeStackDisklet(P07_FILE), {
+      ENABLE_E2E_STACKS: true
+    })
     mockFetch(500, 'oops')
     const error = await actions
       .sendLogs(makeLog(), false)
@@ -149,12 +158,34 @@ describe('the log upload address', () => {
     expect((error as Error).message).toBe(`${P07} returned status 500`)
   })
 
+  it('logs the address when the upload cannot reach it', async () => {
+    const actions = await launch(await makeStackDisklet(P07_FILE), {
+      ENABLE_E2E_STACKS: true
+    })
+    const failure = new TypeError('Network request failed')
+    global.fetch = jest.fn(async () => {
+      throw failure
+    }) as unknown as typeof fetch
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      await expect(actions.sendLogs(makeLog(), false)).rejects.toBe(failure)
+      expect(log).toHaveBeenCalledWith(
+        '====== SENDING LOGS FAILURE ======',
+        P07,
+        failure
+      )
+    } finally {
+      log.mockRestore()
+    }
+  })
+
   it('is production again once the stack is cleared and the app restarts', async () => {
-    const disklet = await stackDisklet()
-    const onStack = launch(disklet, { ENABLE_E2E_STACKS: true })
+    const disklet = await makeStackDisklet(P07_FILE)
+    const onStack = await launch(disklet, { ENABLE_E2E_STACKS: true })
+    await disklet.delete(E2E_STACK_FILE)
+    const cleared = await launch(disklet, { ENABLE_E2E_STACKS: true })
+    // The running app keeps the stack it launched with:
     expect(await onStack.logsUri()).toBe(P07)
-    await disklet.delete('e2eStack.json')
-    const cleared = launch(disklet, { ENABLE_E2E_STACKS: true })
     expect(await cleared.logsUri()).toBe(PRODUCTION)
     mockFetch(200, '')
     await cleared.sendLogs(makeLog(), false)

@@ -326,7 +326,7 @@ export const sendLogs = async (
       return response
     })
     .catch((error: unknown) => {
-      console.log(`====== SENDING LOGS FAILURE ======`, error)
+      console.log(`====== SENDING LOGS FAILURE ======`, uri, error)
       throw error
     })
 }
