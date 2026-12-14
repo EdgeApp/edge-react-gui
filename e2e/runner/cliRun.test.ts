@@ -936,8 +936,7 @@ describe('the fake bench', () => {
     const stepOut = mkdtempSync(join(tmpdir(), 'edge-e2e-bench-'))
     const stepBench = await startBench({
       out: stepOut,
-      fail: 'step-outage',
-      ports: { mason: 47_310, control: 47_311, bucket: 47_312 }
+      fail: 'step-outage'
     })
     try {
       const lines: string[] = []
@@ -995,6 +994,58 @@ describe('the fake bench', () => {
       )
     } finally {
       await stepBench.close()
+    }
+  })
+
+  it('starts benches at once on ports the OS assigns, and hands those out', async () => {
+    const outs = [0, 1].map(() =>
+      mkdtempSync(join(tmpdir(), 'edge-e2e-bench-'))
+    )
+    const started = await Promise.allSettled(
+      outs.map(async out => await startBench({ out }))
+    )
+    const benches = started.flatMap(result =>
+      result.status === 'fulfilled' ? [result.value] : []
+    )
+    try {
+      for (const result of started)
+        if (result.status === 'rejected') throw result.reason
+      const urls: string[] = []
+      for (const [index, bench] of benches.entries()) {
+        const out = outs[index]
+        const stack = JSON.parse(readFileSync(join(out, 'stack.json'), 'utf8'))
+        // The stack handle's control URL reaches this bench's control server:
+        const health = await fetch(`${stack.control.url}/health`, {
+          headers: { authorization: `Bearer ${stack.control.token}` }
+        })
+        assert.deepEqual(await health.json(), { active: true, units: {} })
+        // The S3 client reaches this bench's bucket, which holds the pin's image:
+        const sha = readFileSync(
+          join(out, 'pins', 'edge', `${PINNED[0]}.sha256`),
+          'utf8'
+        ).trim()
+        assert.equal(
+          await bench
+            .s3For()
+            .objectExists(
+              { accessKey: 'fixture-access', secretKey: 'fixture-secret' },
+              'fixture-bucket',
+              `goldens/develop/edge/${PINNED[0]}.${sha}.png`
+            ),
+          true
+        )
+        // servers.env names the bound Mason URL:
+        assert.ok(
+          readFileSync(join(out, 'servers.env'), 'utf8')
+            .split('\n')
+            .includes(`MASON_URL=${bench.servers.MASON_URL}`)
+        )
+        urls.push(bench.servers.MASON_URL, stack.control.url)
+      }
+      for (const url of urls) assert.match(url, /^https?:\/\/127\.0\.0\.1:\d+$/)
+      assert.equal(new Set(urls).size, 4)
+    } finally {
+      for (const bench of benches) await bench.close()
     }
   })
 })

@@ -1,7 +1,8 @@
 // A fake bench for the runner's own end-to-end check: a fake Mason (the builds server's builds and runs, and a
 // devices target with one iPhone and one Android phone), a fake control
-// server and a fake testing bucket, on fixed local ports, and the files a
-// run reads, so `npm run e2e -- run` drives the real runner against them:
+// server and a fake testing bucket, on local ports (PORTS when started by
+// hand, ports the OS assigns when a test starts it), and the files a run
+// reads, so `npm run e2e -- run` drives the real runner against them:
 //
 //   node -r sucrase/register e2e/runner/test/fakeBench.ts --out <dir>
 //     [--fail listing-outage|step-outage|exclude-ios] [--pin-into <gui checkout>]
@@ -50,12 +51,16 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { dirname, join, relative } from 'node:path'
 
 import { type SpacesClient, spacesClient } from '../spaces'
 import { fakeMason, PNG, TEST_TESTER_KEY } from './fakeMason'
 
+/** The fixed ports of a bench started by hand. */
 export const PORTS = { mason: 47_300, control: 47_301, bucket: 47_302 }
+/** Port 0 for each server: the OS assigns a free port, so benches can run at once. */
+const ANY_PORTS: typeof PORTS = { mason: 0, control: 0, bucket: 0 }
 export const IPHONE = 'iphone-1@bench'
 export const PIXEL = 'pixel-1@bench'
 const CONTROL_TOKEN = 'fake-control-token-0001'
@@ -74,10 +79,12 @@ const readBody = async (req: IncomingMessage): Promise<Buffer> => {
   return Buffer.concat(chunks)
 }
 
-const listen = async (server: Server, port: number): Promise<void> => {
+/** Listens on 127.0.0.1 and returns the bound port: with port 0, the one the OS chose. */
+const listen = async (server: Server, port: number): Promise<number> => {
   await new Promise<void>(resolve => {
     server.listen(port, '127.0.0.1', resolve)
   })
+  return (server.address() as AddressInfo).port
 }
 
 /** The fake control server: health, restore, the access log, and the rest answered empty. */
@@ -194,7 +201,7 @@ export async function startBench(options: {
   pinInto?: string
   /** A GUI checkout whose HEAD becomes the local remote's `fake-bench` branch. */
   checkout?: string
-  /** Other ports than PORTS (tests). */
+  /** The ports to listen on; by default the OS assigns each one (tests). */
   ports?: typeof PORTS
 }): Promise<{
   close: () => Promise<void>
@@ -203,7 +210,7 @@ export async function startBench(options: {
   /** The S3 client for any Space: the fake bucket. */
   s3For: () => SpacesClient
 }> {
-  const { out, fail, ports = PORTS } = options
+  const { out, fail, ports = ANY_PORTS } = options
   const fake = fakeMason()
   fake.devices.addPhone({ id: IPHONE, platform: 'ios', name: 'Bench iPhone' })
   fake.devices.addPhone({
@@ -279,11 +286,13 @@ export async function startBench(options: {
     moduleRemotes = { 'edge-react-gui': remote }
   }
 
+  // Everything below names the bound ports, which differ from `ports` when
+  // the OS assigned them:
   const mason = await fake.serve(ports.mason)
   const control = controlServer()
-  await listen(control, ports.control)
+  const controlPort = await listen(control, ports.control)
   const bucket = bucketServer(objects)
-  await listen(bucket, ports.bucket)
+  const bucketPort = await listen(bucket, ports.bucket)
 
   write(
     join(out, 'servers.env'),
@@ -314,7 +323,7 @@ export async function startBench(options: {
       control: HOST('control')
     },
     control: {
-      url: `http://127.0.0.1:${ports.control}`,
+      url: `http://127.0.0.1:${controlPort}`,
       token: CONTROL_TOKEN
     },
     commits: {}
@@ -324,7 +333,7 @@ export async function startBench(options: {
     servers: serversEnv(mason, fake.devices.key),
     s3For: () =>
       spacesClient({
-        endpoint: `http://127.0.0.1:${ports.bucket}`,
+        endpoint: `http://127.0.0.1:${bucketPort}`,
         region: 'fixture-1'
       }),
     close: async () => {
@@ -355,7 +364,8 @@ if (require.main === module) {
     out,
     fail: flag('fail'),
     pinInto: flag('pin-into'),
-    checkout: flag('checkout')
+    checkout: flag('checkout'),
+    ports: PORTS
   }).then(
     ({ close }) => {
       console.log(
