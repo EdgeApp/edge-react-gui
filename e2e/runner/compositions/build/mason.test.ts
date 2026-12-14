@@ -30,6 +30,7 @@ import {
   BUILDS_OUTAGE_MS,
   DEVELOP_APP,
   downloadTo,
+  E2E_REFUSED_BRANCHES,
   e2eRequestOf,
   ensureRun,
   findE2eBuilds,
@@ -338,6 +339,21 @@ describe('build requests', () => {
       app: PRODUCTION_APP,
       params: { e2e: true, production: true }
     })
+  })
+
+  it("refuses the e2e variant on the branches this checkout's Masonfile refuses", async () => {
+    // The runner's list must be the Masonfile's, which only a worker runs.
+    // Masonfile.ts is typed by @mason/types, outside this project, so it is
+    // loaded by path, untyped:
+    const masonfile: {
+      E2E_REFUSED_BRANCHES: string[]
+      refuseE2eOn: (branch: string) => void
+    } = await import(join(__dirname, '..', '..', '..', '..', 'Masonfile.ts'))
+    assert.deepEqual(E2E_REFUSED_BRANCHES, masonfile.E2E_REFUSED_BRANCHES)
+    for (const branch of E2E_REFUSED_BRANCHES)
+      assert.throws(() => {
+        masonfile.refuseE2eOn(branch)
+      }, new RegExp(`^Error: The e2e variant is refused on ${branch}: `))
   })
 
   it('blocks an unknown e2e param, and other refusals are harness errors', async () => {

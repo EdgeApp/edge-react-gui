@@ -51,6 +51,7 @@ import {
   type MasonBuild,
   type MasonClient,
   type Platform,
+  refuseE2eBranch,
   requireE2eParam,
   runBuilds,
   type WaitContext,
@@ -93,17 +94,22 @@ const waitContext = (ctx: BuildContext): WaitContext => ({
 
 /**
  * Blocks unless the GUI commit's Masonfile declares the e2e param (and the
- * production param, for a production composition); answers the request's
- * params and the app its builds are.
+ * production param, for a production composition), and, for a build of the
+ * GUI ref itself (`ownRef`), unless the ref is a branch its Masonfile builds
+ * e2e on; answers the request's params and the app its builds are.
  */
 async function e2eRequest(
   ctx: BuildContext,
-  composition: Composition
+  composition: Composition,
+  options: { ownRef: boolean }
 ): Promise<E2eRequest> {
   const { ref, commit } = composition.gui
   // A commit with no Masonfile has no e2e param:
   const masonfile = await fileAt(ctx.cache, GUI, commit, 'Masonfile.ts')
   requireE2eParam(masonfile, ref)
+  // A build branch is no store branch, so only the GUI ref's own build can
+  // be refused:
+  if (options.ownRef) refuseE2eBranch(masonfile, ref)
   const request = e2eRequestOf(masonfile, composition.production, ref)
   ctx.say(`e2e app ${request.app}`)
   return request
@@ -119,7 +125,10 @@ interface Requested {
 /** What a claim answers: complete builds to reuse, or a build to wait for. */
 type Claimed = BuildAnswer | Requested
 
-/** A branch with no complete builds, to build on. */
+/**
+ * A branch and the commit its builds are for: one to build on, or one whose
+ * complete builds are reused.
+ */
 interface Branch {
   branch: string
   commit: string
@@ -140,8 +149,12 @@ const reusedAnswer = (
   reused: true
 })
 
-/** Requests the build of a branch commit, or joins its run in flight. */
-async function requestRun(
+/**
+ * Joins the build run in flight for a branch commit (`ensureRun`, which
+ * matches on its params, `production` among them), else requests one. Not
+ * mason.ts's `requestRun`, which always posts a new run.
+ */
+async function ensureBuildRun(
   ctx: BuildContext,
   composition: Composition,
   { branch, commit }: Branch,
@@ -190,7 +203,7 @@ export async function buildComposition(
   for (const line of plan?.dropped ?? []) ctx.say(line)
   if (plan == null || plan.modules.length === 0) {
     for (const line of compositionLines(composition, [])) ctx.say(line)
-    const request = await e2eRequest(ctx, composition)
+    const request = await e2eRequest(ctx, composition, { ownRef: true })
     return await buildOwnRef(ctx, composition, request)
   }
 
@@ -204,7 +217,7 @@ export async function buildComposition(
 
   // A build branch keeps the GUI commit's Masonfile, which says which app
   // the request builds:
-  const request = await e2eRequest(ctx, composition)
+  const request = await e2eRequest(ctx, composition, { ownRef: false })
 
   // A branch of this composition with complete builds is reused at once:
   const found = await findBranch(ctx, composition, plan, hash, request)
@@ -213,16 +226,20 @@ export async function buildComposition(
   // Otherwise claim the composition, so runs of it started at once pack,
   // push and request it once. Under the claim the branch is looked for
   // again: a run that waited finds the claimer's branch, its run in flight
-  // joined (ensureRun), and builds nothing itself:
+  // joined (ensureRun), and builds nothing itself. Only a run that found no
+  // branch fetches origin again, to see one another run pushed; one that
+  // found a branch fetched seconds ago, and looks again for its builds:
   const claimed = await claimComposition<Claimed>(
     ctx,
     { key: hash, label: `composition ${hash.slice(0, 8)}` },
     async () => {
-      const again = await findBranch(ctx, composition, plan, hash, request)
+      const again = await findBranch(ctx, composition, plan, hash, request, {
+        fetch: found == null
+      })
       if (again == null)
         return await packAndRequest(ctx, composition, plan, hash, request)
       if ('builds' in again) return again
-      return await requestRun(ctx, composition, again, request)
+      return await ensureBuildRun(ctx, composition, again, request)
     }
   )
   return await answerOf(ctx, composition, hash, claimed)
@@ -309,7 +326,7 @@ async function buildOwnRef(
       label: `composition ${own.branch}@${own.commit.slice(0, 8)}`
     },
     async () =>
-      (await reused()) ?? (await requestRun(ctx, composition, own, request))
+      (await reused()) ?? (await ensureBuildRun(ctx, composition, own, request))
   )
   return await answerOf(ctx, composition, undefined, claimed)
 }
@@ -317,16 +334,17 @@ async function buildOwnRef(
 /**
  * The composition's build branch on origin: one whose builds are complete,
  * answered as reused, else the newest, answered for the caller to build on.
- * Undefined when there is none.
+ * Undefined when there is none. Fetches origin first unless `fetch` is false.
  */
 async function findBranch(
   ctx: BuildContext,
   composition: Composition,
   plan: PackPlan,
   hash: string,
-  request: E2eRequest
+  request: E2eRequest,
+  options: { fetch: boolean } = { fetch: true }
 ): Promise<BuildAnswer | Branch | undefined> {
-  await fetchOrigin(ctx.cache, GUI)
+  if (options.fetch) await fetchOrigin(ctx.cache, GUI)
   const prefix = buildBranchPrefixOf(composition, plan.modules, hash)
   const existing = await branchesWithPrefix(ctx.cache, GUI, prefix)
   for (const item of existing) {
@@ -407,7 +425,7 @@ async function packAndRequest(
     // Only a `<run4>` drawn twice for one composition lands here:
     throw new HarnessFault(`origin refused ${branch}: it already exists`)
   }
-  return await requestRun(
+  return await ensureBuildRun(
     ctx,
     composition,
     { branch, commit: pushed.commit },

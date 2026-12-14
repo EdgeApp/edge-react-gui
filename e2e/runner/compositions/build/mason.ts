@@ -715,6 +715,25 @@ export const noE2e = (ref: string): Blocked =>
     `${ref} has no e2e build variant: its Masonfile declares no e2e param`
   )
 
+/**
+ * The branches whose Masonfile refuses the e2e variant (Masonfile.ts's
+ * E2E_REFUSED_BRANCHES, refuseE2eOn): the store branches, and coinhub.
+ */
+export const E2E_REFUSED_BRANCHES = ['master', 'beta', 'staging', 'coinhub']
+
+/**
+ * Blocks a build of the GUI ref itself on a branch its Masonfile refuses
+ * the e2e variant on, before Mason is asked: the run's setup would fail on a
+ * worker, a harness error after a queued run. A Masonfile without the
+ * production param, from before the refusal, refuses no branch.
+ */
+export function refuseE2eBranch(masonfile: string, ref: string): void {
+  if (PRODUCTION_PARAM.test(masonfile) && E2E_REFUSED_BRANCHES.includes(ref))
+    throw new Blocked(
+      `${ref} refuses the e2e variant: its Masonfile builds e2e on no store branch, nor coinhub (refuseE2eOn); run e2e from another branch`
+    )
+}
+
 /** Blocks unless the GUI commit's Masonfile declares the e2e param. */
 export function requireE2eParam(
   masonfile: string | undefined,

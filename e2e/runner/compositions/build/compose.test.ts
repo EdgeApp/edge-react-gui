@@ -11,6 +11,7 @@ import { type FakeMason, fakeMason, testTarget } from '../../test/fakeMason'
 import {
   DEV_SPACE,
   DEVELOP_MASONFILE,
+  E2E_MASONFILE,
   fakeRegistry,
   fakeSpaces,
   FIXTURE_GIT_ENV,
@@ -963,6 +964,37 @@ describe('the develop app, or production with --production', () => {
     }
   })
 
+  it('blocks a store branch or coinhub, as its Masonfile refuses it, before any Mason request', async () => {
+    const h = harness({ fresh: true })
+    for (const branch of ['master', 'beta', 'staging', 'coinhub']) {
+      h.world.pushGui(branch, { 'Masonfile.ts': DEVELOP_MASONFILE })
+      for (const production of [false, true]) {
+        await assert.rejects(
+          h.build([`edge-react-gui=${branch}`], { production }),
+          (error: Error) => {
+            assert.ok(error instanceof Blocked)
+            assert.match(
+              error.message,
+              new RegExp(
+                `^${branch} refuses the e2e variant: .*; run e2e from another branch$`
+              )
+            )
+            return true
+          }
+        )
+      }
+    }
+    assert.deepEqual(h.mason.requests, [])
+    // A Masonfile from before the refusal (no production param) refuses no
+    // branch:
+    h.world.pushGui('beta', {
+      'Masonfile.ts': E2E_MASONFILE,
+      'beta.txt': 'before the refusal\n'
+    })
+    await h.build(['edge-react-gui=beta'])
+    assert.equal(h.posts().length, 1)
+  })
+
   it('blocks --production on a Masonfile without the production param', async () => {
     const h = harness()
     await assert.rejects(
@@ -1007,6 +1039,32 @@ describe('the develop app, or production with --production', () => {
 })
 
 describe('a build branch with no complete builds', () => {
+  it('fetches origin once for a run that finds the branch, not again under the claim', async () => {
+    const h = harness({ fresh: true })
+    h.ctx.run4 = () => 'AAAA'
+    const withs = [GUI_BRANCH, 'edge-core-js=2.57.0']
+    const first = await h.build(withs)
+    // A fresh Mason: the branch has no builds, and no run in flight:
+    const again = harness({ world: h.world })
+    const fetches = (): number =>
+      again.exec.calls.filter(
+        call => call.file === 'git' && call.args.includes('fetch')
+      ).length
+    const composition = await resolveComposition(
+      {
+        cache: again.ctx.cache,
+        exec: again.exec.exec,
+        fetchFn: again.ctx.fetchFn
+      },
+      parseWiths(withs)
+    )
+    const resolved = fetches()
+    const answer = await buildComposition(again.ctx, composition)
+    assert.equal(answer.branch, first.branch)
+    assert.equal(again.posts().length, 1)
+    assert.equal(fetches() - resolved, 1)
+  })
+
   it('makes one build request for two runs of it started at once on one machine', async () => {
     const h = harness({ fresh: true })
     h.ctx.run4 = () => 'AAAA'

@@ -153,12 +153,16 @@ An e2e build is the develop app, `app.edge.develop`: the GUI's Masonfile
 builds an `e2e` run with the develop profile's configs (its Firebase files,
 `config.json` and keys), deploy patches (bundle id and display name), build
 number, ad hoc signing and Android keystore, as a `develop` branch build
-has, on any branch but a store branch. `--production` on `run` or `build` asks for the
-production app, `co.edgesecure.app`, with the default configs instead: the
-request sends `production: true`, and the composition is keyed on it, so a
-develop build is never reused for a production run, nor the reverse. A GUI
-commit whose Masonfile predates the develop app (no `production` param)
-builds `co.edgesecure.app` for every e2e run, and blocks `--production`.
+has, on any branch but a store branch or `coinhub`. `--production` on
+`run` or `build` asks for the production app, `co.edgesecure.app`, with
+the default configs instead: the request sends `production: true`. Reuse
+keeps only builds whose recorded bundle id is the requested app
+(`findE2eBuilds`), so a develop build is never reused for a production
+run, nor the reverse; `production` is also part of the composition's
+hash, so with an app dependency named a production composition has its
+own build branch and claim. A GUI commit whose Masonfile predates the
+develop app (no `production` param) builds `co.edgesecure.app` for every
+e2e run, and the runner blocks `--production` for it.
 
 Both apps take `edge://` links, and a phone may hold either from an earlier
 run, so a run uninstalls the other Edge app (`co.edgesecure.app` for a
@@ -166,7 +170,9 @@ develop run, `app.edge.develop` for a production one) beside its own before
 installing. On Android's "Open with" chooser it taps the installed app's own
 name, `Edge Develop` or `Edge`, or "Just once" on a chooser titled "Open
 with" that name. The Masonfile refuses the e2e variant on a store branch
-(`master`, `beta`, `staging`), and signs every e2e APK, develop or
+(`master`, `beta`, `staging`) and on `coinhub` (whose project builds
+CoinHub's wallet), and the runner blocks a build of such a branch itself
+before it asks Mason. The Masonfile signs every e2e APK, develop or
 production, with the develop keystore, so no e2e APK can upgrade a store
 install of Edge. That holds for Android only: a `--production` run's iOS
 build is `co.edgesecure.app` signed ad hoc on Edge's team, which replaces
@@ -530,7 +536,8 @@ pinsIntegrity: "<sorted JSON>" }` on the module's branch (a tag or commit
   app Mason did not record, is never reused. A run already queued or
   running for the same commit is joined rather than requested again. The runner waits up to
   `buildTimeoutMinutes`, polling every 30 seconds. A failed run is a harness
-  error naming the Mason run; a GUI ref without the `e2e` param is blocked.
+  error naming the Mason run; a GUI ref without the `e2e` param is blocked,
+  and so is a build of a store branch or `coinhub` itself.
 - **Nodes.** The runner names no Mason node, for builds or packs: each
   requested commit's Masonfile selectors decide where its stages run.
 - **Prune.** `npm run -s e2e -- builds prune` deletes `e2e-build_*` branches whose

@@ -10,6 +10,8 @@
 import { createHash, randomInt } from 'node:crypto'
 import { existsSync } from 'node:fs'
 
+import { base16 } from 'rfc4648'
+
 import { Blocked, HarnessFault } from '../errors'
 import type { Exec } from '../exec'
 import { identifierOf, ownerOf } from '../stacks/names'
@@ -156,7 +158,9 @@ export interface Composition {
   /**
    * Whether the build is the production app, co.edgesecure.app, rather than
    * the develop app, app.edge.develop (`--production`). Part of the hash, so
-   * a develop build is never reused for a production run.
+   * a production composition has its own build branch and claim. What keeps
+   * a develop build from a production run, and the reverse, is reuse's
+   * filter on the build's recorded app (`findE2eBuilds`).
    */
   production: boolean
 }
@@ -301,7 +305,9 @@ export function compositionHash(
     ...values,
     ...(production ? [['production', 'true'] as [string, string]] : [])
   ].sort((a, b) => byCodeUnit(a[0], b[0]))
-  return createHash('sha256').update(JSON.stringify(pairs)).digest('hex')
+  return base16
+    .stringify(createHash('sha256').update(JSON.stringify(pairs)).digest())
+    .toLowerCase()
 }
 
 /** The base58 alphabet: no 0, O, I or l. */
