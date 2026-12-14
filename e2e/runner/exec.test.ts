@@ -87,6 +87,26 @@ describe('execFile', () => {
     assert.ok(Date.now() - started < 3000)
     assert.match(result.stderr, /sleep timed out after 100 ms\n$/)
   })
+
+  it('answers a killed command at once, though a process it started holds its output', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-exec-'))
+    const pidFile = join(dir, 'grandchild')
+    const started = Date.now()
+    const result = await execFile(
+      'sh',
+      ['-c', `echo before; sleep 30 & echo $! > ${pidFile}; wait`],
+      { timeoutMs: 300 }
+    )
+    const took = Date.now() - started
+    const grandchild = Number(readFileSync(pidFile, 'utf8').trim())
+    try {
+      process.kill(grandchild, 'SIGKILL')
+    } catch {}
+    assert.ok(took < 3000, `answered after ${took} ms`)
+    assert.notEqual(result.code, 0)
+    assert.equal(result.stdout, 'before\n')
+    assert.match(result.stderr, /sh timed out after 300 ms\n$/)
+  })
 })
 
 describe('mustSucceed', () => {

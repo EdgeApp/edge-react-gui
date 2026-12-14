@@ -37,8 +37,11 @@ export type Exec = (
 
 /**
  * Runs a child process, answering its exit code and output. A child that
- * outlives `timeoutMs` is killed, and its stderr ends by saying so. A child
- * started under a clone's lock is recorded in it (dirLock.ts's noteChild).
+ * outlives `timeoutMs` is killed, and its stderr ends by saying so. A killed
+ * child is answered as soon as it exits, with what it wrote by then: a
+ * process it started (git's ssh, say) may hold its output open for long
+ * after, and is left behind. A child started under a clone's lock is
+ * recorded in it (dirLock.ts's noteChild).
  */
 export const execFile: Exec = async (file, args, options = {}) =>
   await new Promise(resolve => {
@@ -51,28 +54,41 @@ export const execFile: Exec = async (file, args, options = {}) =>
     const stdout: Buffer[] = []
     const stderr: Buffer[] = []
     let timer: NodeJS.Timeout | undefined
-    let timedOut = ''
+    let timeoutNote = ''
+    let settled = false
+    const settle = (code: number | null): void => {
+      if (settled) return
+      settled = true
+      if (timer != null) clearTimeout(timer)
+      resolve({
+        code: code ?? 1,
+        stdout: Buffer.concat(stdout).toString('utf8'),
+        stderr: Buffer.concat(stderr).toString('utf8') + timeoutNote
+      })
+    }
     const { timeoutMs } = options
     if (timeoutMs != null) {
       timer = setTimeout(() => {
-        timedOut = `\n${file} timed out after ${timeoutMs} ms\n`
+        timeoutNote = `\n${file} timed out after ${timeoutMs} ms\n`
         child.kill('SIGKILL')
       }, timeoutMs)
     }
     child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk))
     child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk))
     child.on('error', error => {
+      if (settled) return
+      settled = true
       if (timer != null) clearTimeout(timer)
       resolve({ code: 127, stdout: '', stderr: String(error.message) })
     })
-    child.on('close', code => {
-      if (timer != null) clearTimeout(timer)
-      resolve({
-        code: code ?? 1,
-        stdout: Buffer.concat(stdout).toString('utf8'),
-        stderr: Buffer.concat(stderr).toString('utf8') + timedOut
-      })
+    child.on('exit', code => {
+      if (timeoutNote === '') return
+      // Killed: stop waiting for the pipes a grandchild may still hold.
+      child.stdout.destroy()
+      child.stderr.destroy()
+      settle(code)
     })
+    child.on('close', settle)
     child.stdin.on('error', () => undefined)
     child.stdin.end(options.input ?? '')
   })
