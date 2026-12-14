@@ -44,7 +44,7 @@ export interface MasonHttpRequest {
   abortAfterMs?: number
   /**
    * How long the connection may go with nothing sent or received, from the
-   * connect until the answer's headers, before the request fails with
+   * connect to the end of the answer's body, before the request fails with
    * ETIMEDOUT (default: no limit).
    */
   idleMs?: number
@@ -125,12 +125,20 @@ function bounded(req: ClientRequest, idleMs: number | undefined): void {
   })
 }
 
-/** Reads a response to its end, or for `abortAfterMs` and then stops. */
+/**
+ * Reads a response to its end, or for `abortAfterMs` and then stops. A body
+ * that goes `idleMs` with nothing received fails with ETIMEDOUT.
+ */
 async function readResponse(
   response: IncomingMessage,
-  abortAfterMs?: number
+  abortAfterMs?: number,
+  idleMs?: number
 ): Promise<MasonHttpResponse> {
   return await new Promise((resolve, reject) => {
+    if (idleMs != null)
+      response.setTimeout(idleMs, () => {
+        response.destroy(idleError(idleMs))
+      })
     const chunks: Buffer[] = []
     let settled = false
     const settle = (): void => {
@@ -185,9 +193,12 @@ export const httpsTransport: MasonTransport = async request => {
         ...(socket == null ? {} : { createConnection: () => socket })
       },
       response => {
-        // The answer's headers are in; its body is read as it was:
+        // The answer's headers are in; its body has an idle time of its own:
         req.setTimeout(0)
-        readResponse(response, request.abortAfterMs).then(resolve, reject)
+        readResponse(response, request.abortAfterMs, request.idleMs).then(
+          resolve,
+          reject
+        )
       }
     )
     bounded(req, request.idleMs)
@@ -245,8 +256,24 @@ async function openGet(
   })
 }
 
-const errorText = async (response: IncomingMessage): Promise<string> => {
-  const text = (await readResponse(response)).body.toString('utf8')
+/**
+ * The error an answer's body gives. A body that goes `idleMs` with nothing
+ * received, or breaks off, is said as such.
+ */
+const errorText = async (
+  response: IncomingMessage,
+  idleMs?: number
+): Promise<string> => {
+  let text: string
+  try {
+    text = (await readResponse(response, undefined, idleMs)).body.toString(
+      'utf8'
+    )
+  } catch (error) {
+    return `its body broke off (${
+      error instanceof Error ? error.message : String(error)
+    })`
+  }
   try {
     return String(JSON.parse(text)?.error ?? '')
   } catch (error) {

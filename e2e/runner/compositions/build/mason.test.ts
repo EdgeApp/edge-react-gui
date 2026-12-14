@@ -1366,6 +1366,48 @@ describe('a builds server that never answers', () => {
     }
   )
 
+  it(
+    'fails a call whose body stalls after its headers, past its idle time',
+    { timeout: 10_000 },
+    async () => {
+      const { key, cert } = selfSignedPair('mason.example.test')
+      const pin = spkiPin(Buffer.from(cert))
+      // The headers and the start of the body, then nothing:
+      const stalling = createServer({ key, cert }, (req, res) => {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.write('{"rows": [')
+      })
+      // A call with no bound on its body would wait for good; the server
+      // lets go after 3 s, so such a call fails this test instead:
+      const cutoff = setTimeout(() => {
+        stalling.closeAllConnections()
+      }, 3000)
+      try {
+        const port = await listening(stalling)
+        const started = Date.now()
+        await assert.rejects(
+          httpsTransport({
+            method: 'GET',
+            url: new URL(`https://127.0.0.1:${port}/api/v2/runs`),
+            headers: {},
+            pin,
+            idleMs: 100
+          }),
+          (error: NodeJS.ErrnoException) => {
+            assert.equal(error.code, 'ETIMEDOUT')
+            assert.equal(error.message, 'no answer for 0.1 s')
+            return true
+          }
+        )
+        assert.ok(Date.now() - started < 3000)
+      } finally {
+        clearTimeout(cutoff)
+        stalling.closeAllConnections()
+        await closing(stalling)
+      }
+    }
+  )
+
   it('gives every builds server call an idle time', async () => {
     const seen: MasonHttpRequest[] = []
     const client = masonClient({

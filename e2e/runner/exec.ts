@@ -112,7 +112,20 @@ export const execInherit = async (
     })
   })
 
-/** Throws when a command failed, naming it without its arguments. */
+/**
+ * A line as a terminal shows it: one a progress meter redrew with `\r`
+ * shows only its last state.
+ */
+const shown = (line: string): string =>
+  line
+    .split('\r')
+    .filter(part => part.trim() !== '')
+    .slice(-1)[0] ?? ''
+
+/**
+ * Throws when a command failed, naming it without its arguments, with the
+ * last lines it wrote as a terminal shows them.
+ */
 export function mustSucceed(
   what: string,
   result: ExecResult,
@@ -124,6 +137,7 @@ export function mustSucceed(
       const tail = (result.stderr !== '' ? result.stderr : result.stdout)
         .trim()
         .split('\n')
+        .map(shown)
         .slice(-5)
       throw new Error(
         `${what} failed (exit ${result.code}): ${tail.join(' / ')}`
@@ -133,6 +147,7 @@ export function mustSucceed(
     const tail = `${result.stdout}\n${result.stderr}`
       .trim()
       .split('\n')
+      .map(shown)
       .slice(-lines)
       .join('\n')
     throw new Error(`${what} failed (exit ${result.code}):\n${tail}`)

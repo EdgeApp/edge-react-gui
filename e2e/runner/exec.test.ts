@@ -130,6 +130,30 @@ describe('mustSucceed', () => {
     )
   })
 
+  it('shows a line a progress meter redrew in its last state', () => {
+    const stderr = [
+      'remote: Counting objects:  50% (1/2)\rremote: Counting objects: 100% (2/2), done.',
+      'Receiving objects:  10% (1/10)\rReceiving objects:  20% (2/10)\r',
+      'fatal: the remote end hung up unexpectedly'
+    ].join('\n')
+    assert.throws(
+      () => mustSucceed('git fetch', { code: 128, stdout: '', stderr }),
+      {
+        message:
+          'git fetch failed (exit 128): remote: Counting objects: 100% (2/2), done. / Receiving objects:  20% (2/10) / fatal: the remote end hung up unexpectedly'
+      }
+    )
+    assert.throws(
+      () =>
+        mustSucceed(
+          'script',
+          { code: 1, stdout: 'a 1%\ra 99%\na done', stderr: '' },
+          { lines: 5 }
+        ),
+      { message: 'script failed (exit 1):\na 99%\na done' }
+    )
+  })
+
   it('falls back to stdout when stderr is empty', () => {
     assert.throws(
       () =>
