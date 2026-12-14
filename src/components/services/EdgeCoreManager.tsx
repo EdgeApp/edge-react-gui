@@ -56,9 +56,12 @@ import { cacheStyles, type Theme, useTheme } from './ThemeContext'
 // Start the disk reads and signed infoRollup fetch during bundle evaluation so
 // they overlap the rest of startup. The WebView is gated behind keys and does
 // not overlap. The warm-up is two single-flighted steps, the saved test stack
-// and then the keys, so no info request goes out before the app knows which
-// servers to use. The effect below awaits the same two promises in turn,
-// which by then have usually already resolved.
+// and then the keys, because the keys step reads the loaded stack without
+// waiting for it: the keys cache is used only when its stack tag matches
+// (`keysCacheFitsStack`), a fresh cache is tagged with it (`keysCacheStack`),
+// and the plugins it rebuilds take the stack's servers (`stackSwapInit`).
+// The effect below awaits the same two promises in turn, which by then have
+// usually already resolved.
 loadE2eStack()
   .then(async () => {
     await initializeKeys()

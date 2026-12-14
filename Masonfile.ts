@@ -596,8 +596,7 @@ async function archiveIos(ctx: Stage, stash: string): Promise<string> {
 /**
  * Signs the stashed archive ad hoc with the stage's distribution certificate
  * and ad hoc profile, so the devices registered on the host can install it,
- * and publishes it. The unsigned archive carries no entitlements, so the
- * project's are given; the profile decides aps-environment.
+ * and publishes it.
  */
 export async function signIos(ctx: Stage) {
   return await resignAndPublish(ctx, {
@@ -615,7 +614,11 @@ export async function signIosE2e(ctx: Stage) {
   })
 }
 
-/** Resigns a stashed archive ad hoc under the branch's app and publishes it. */
+/**
+ * Resigns a stashed archive ad hoc under the branch's app and publishes it.
+ * The unsigned archive carries no entitlements, so the project's are given;
+ * the profile decides aps-environment.
+ */
 async function resignAndPublish(
   ctx: Stage,
   options: { stash: string; built: string; variant?: string }

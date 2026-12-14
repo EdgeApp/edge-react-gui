@@ -61,7 +61,6 @@ export async function flushMicrotasks(): Promise<void> {
   for (let i = 0; i < 50; i++) await Promise.resolve()
 }
 
-/** The hosts stack p07 gives edge-core-js. */
 /** The core servers `chooseCoreServers()` gives for stack p07. */
 export const P07_SERVERS = {
   loginServer: 'https://login.p07.edgetest.co',
