@@ -91,12 +91,14 @@ describe('swap plugins on a test stack', () => {
     const { core, stack } = await load('{"name":"p07"}')
     await stack.loadE2eStack()
     core.rebuildAllPlugins()
-    const lists = P07_SWAP_LISTS
     const swaps = Object.entries(core.swapPlugins)
     expect(swaps.length).toBeGreaterThan(0)
     for (const [id, init] of swaps) {
       if (init === false) continue
-      expect({ id, init }).toEqual({ id, init: expect.objectContaining(lists) })
+      expect({ id, init }).toEqual({
+        id,
+        init: expect.objectContaining(P07_SWAP_LISTS)
+      })
     }
     // A plugin the build turns off stays off:
     expect(core.swapPlugins.spookySwap).toBe(false)

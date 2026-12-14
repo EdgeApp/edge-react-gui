@@ -1,6 +1,5 @@
 import { type Disklet, makeMemoryDisklet } from 'disklet'
 
-import type * as ConfigModule from '../../config'
 import { CONFIG } from '../../config'
 import type { ConfigJson } from '../../configKeysSchema'
 import { E2E_STACK_FILE } from '../e2eStack'
@@ -23,7 +22,7 @@ export type FakeServerConfig = Partial<
  * that config.json or an earlier case left there.
  */
 export function setFakeServerConfig(
-  config: typeof ConfigModule.CONFIG,
+  config: typeof CONFIG,
   overrides: FakeServerConfig = {}
 ): void {
   Object.assign(config, {
@@ -37,8 +36,10 @@ export function setFakeServerConfig(
 }
 
 /**
- * Runs `body` with the app's `CONFIG.ENABLE_E2E_STACKS` set as given, and
- * puts the old value back after, even when `body` throws.
+ * Runs `body` with `CONFIG.ENABLE_E2E_STACKS` set as given, and puts the old
+ * value back after, even when `body` throws. This is the test file's shared
+ * registry's CONFIG; a case that loads its modules in a fresh registry sets
+ * that registry's CONFIG with `setFakeServerConfig` instead.
  */
 export async function withE2eStacks<T>(
   enabled: boolean,

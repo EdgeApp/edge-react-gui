@@ -509,8 +509,6 @@ describe('stackOr', () => {
 })
 
 describe('stackSwapInit', () => {
-  const lists = P07_SWAP_LISTS
-
   it('gives an enabled plugin the stack’s info and rates lists', async () => {
     const { e2eStack } = freshModules(
       await makeStackDisklet('{"name":"p07"}'),
@@ -519,9 +517,9 @@ describe('stackSwapInit', () => {
       }
     )
     await e2eStack.loadE2eStack()
-    expect(e2eStack.stackSwapInit(true)).toEqual(lists)
+    expect(e2eStack.stackSwapInit(true)).toEqual(P07_SWAP_LISTS)
     expect(e2eStack.stackSwapInit({ apiKey: 'k', infoServers: ['x'] })).toEqual(
-      { apiKey: 'k', ...lists }
+      { apiKey: 'k', ...P07_SWAP_LISTS }
     )
     expect(e2eStack.stackSwapInit(false)).toBe(false)
   })
