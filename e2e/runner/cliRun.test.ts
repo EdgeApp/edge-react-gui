@@ -843,7 +843,7 @@ describe('the run, devices and goldens commands', () => {
 })
 
 describe('the fake bench', () => {
-  it('serves a whole run on fixed ports, and scripts its failures', async () => {
+  it('serves a whole run, and scripts its failures', async () => {
     const out = mkdtempSync(join(tmpdir(), 'edge-e2e-bench-'))
     const { checkout, testFile, harness } = fixtureCheckout()
     const bench = await startBench({ out, pinInto: checkout })
