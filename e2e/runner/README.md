@@ -352,8 +352,77 @@ any machine after that.
   app dependency's `<commit>`, `<commit>-p<pinsHash6>` or `npm:<version>`,
   sorted by module. Servers are not part of it.
 - **The module cache** (`cacheDir`, default `~/.cache/edge-e2e/modules`)
-  holds one clone per repository, a worktree per commit, and `node_modules`
-  once per lockfile.
+  holds one clone per repository and the worktrees runs make in them. Every
+  checkout on the machine shares it, so every git command that writes to a
+  clone (its objects, refs, config or worktrees) or reaches origin from it
+  (a fetch, origin's `set-url`, a worktree's add or removal, the build
+  branch's add, commit and push, a prune's delete) holds that clone's
+  `edge-e2e.lock` for that one command, never across the npm, pack, Mason
+  or stack work between commands. A fetch or push under the lock is killed
+  once it goes 5 minutes with nothing arriving or leaving (a fetch and the
+  build branch's push run with `--progress`, so one still moving says so at
+  least once a second; a fetch runs without `--quiet`, which would silence
+  it while its pack arrives), and after an hour in any case: a stalled one lets
+  the lock go, and a slow one that still moves catches the cache up. git
+  runs no automatic maintenance in the background, where it would outlive
+  the lock; a fetch runs it under the lock instead, for up to 30 minutes,
+  as best effort (a maintenance that fails or runs out of time is said,
+  and the fetch stands; one that runs out of time is killed with its
+  process group, so the gc it started stops too, and the
+  `objects/maintenance.lock` the kill leaves is removed once that group is
+  gone, so the next maintenance runs). The lock names the run (for `run`, the runner's
+  run id, `<stamp>-<hex4>`; for `build`, `builds prune` and `stack up`,
+  which have none, `pid-<pid>`), its pid and when that process started,
+  the git it is running and, for a git with a time limit, when that git
+  must end. Runs started at once, from one checkout or several worktrees,
+  take turns on git: a waiting run looks again at least once a second,
+  with jitter, for up to 10 minutes, or while the holder lives until 10
+  minutes past the moment its git must end (so a slow fetch still within
+  its hour never makes the others give up), and otherwise blocks naming
+  the run that holds it. A lock is taken over when
+  its process is gone (its pid is dead, or now names a process that started
+  later, as after a reboot) and so is the git it ran; one waiter at a time
+  takes over, and only the lock it found stale. The worktrees a run writes
+  in are its own, labelled with its build branch's `<run4>` (the build
+  branch's `build-<hash8>_<run4>`, a local pack's `<label>_<run4>`), made
+  fresh and removed when done: their files first, with no lock, then git's
+  removal of the rest under it. Each is locked in git naming the run's
+  process, so a run that adds a worktree first removes those of runs that
+  are gone (killed or interrupted before cleaning up), and those an older
+  runner left unlocked once they have gone a day untouched. Every removal
+  git refuses (of one whose `.git` is gone, among others) is said with
+  git's reason, and the worktree is unlocked and its directory deleted. A
+  worktree's label is never reused: a run that finds its label's directory
+  there already fails as a harness error rather than share it.
+- **One build per composition.** Runs of one composition on a machine
+  build it once. A run that finds no build branch (with no module
+  `--with`, no complete build of its GUI ref) claims the composition
+  (`<cacheDir>/claims/<key>/edge-e2e.lock`, the same lock; the key is the
+  composition hash, or for a composition with no module `--with` its GUI
+  ref and commit) and holds the claim until its build is requested:
+  through its packs and push, or just the request. A run that waits for
+  the claim waits while its holder's process lives, up to
+  `buildTimeoutMinutes`, or that long past the moment a holder that packs
+  names in the claim for the end of its packs and push (from their
+  limits: for each level of packs, the longer of `buildTimeoutMinutes`
+  for the builds server's packs and an hour for each local pack, then an
+  hour for the push), then finds that build and reuses it or joins its
+  run. A holder that fails records its error in the claim, and the runs
+  that waited for it fail at once with that error, naming its run, instead
+  of trying the same pack in turn (a run that comes to the claim after the
+  failure did not wait for it, and does the work itself); a failure of the
+  holder's own setup (its keys, this Mac's tools, its push access) is not
+  recorded, so a waiter runs its own checks, nor is a failure of its look
+  at whether the work is still to do (a fetch, a listing of builds or
+  runs, a look at the dev Space), so a waiter looks itself and one run's
+  network blip fails that run alone. A local pack holds a claim on its
+  tarball (`<cacheDir>/claims/pack-<tarball>/`) from its first look at the
+  dev Space through its upload, so two compositions that share a module
+  pack it once. A tarball another machine uploads while a pack runs is
+  used as already packed.
+  A local pack's steps run for an hour in all at most, its claim names
+  when that hour ends, and a run waiting for it waits up to an hour past
+  that while its holder lives.
 - **Packs.** Each named branch is packed once per commit (and pins), deepest
   first, named `<package>-<version>-<commit8>[-p<pinsHash6>].tgz` as the
   Masonfiles name tarballs, and recorded in the pack cache (`packs/` in the
@@ -394,18 +463,21 @@ pinsIntegrity: "<sorted JSON>" }` on the module's branch (a tag or commit
   widens it, and both are packed, the native first.
 - **The build branch** `e2e-build_<identifier>_<hash8>_<run4>` takes the
   identifier of the first module named by branch, in `modules.json` order,
-  else the GUI ref's, and ends in a run id of four random base58 characters.
+  else the GUI ref's, and ends in a `<run4>` of four random base58
+  characters (not the runner's run id).
   A branch of the composition already on origin is reused (one whose builds
-  are complete first, else the newest, whose run in flight is joined); only
-  with none is a new one pushed, under a new run id, so two runs that start
-  one composition at once push two branches instead of racing on one. It is the GUI commit with the root pins (only `package.json` and
+  are complete first, else the newest, built, its run in flight joined);
+  only with none is a new one pushed, under a new `<run4>`,
+  by the run that holds the composition's claim, so runs on one machine
+  push one branch and join its run, and runs on two machines that start one
+  composition at once push two branches instead of racing on one. It is the GUI commit with the root pins (only `package.json` and
   `package-lock.json`, the body listing each module, ref, owner, commit and
   tarball or version), committed by this machine's own git identity (the
   runner sets no author; a machine with none blocks before any work) and
   pushed with a plain `git push` and this machine's own git credentials,
   which need push on EdgeApp/edge-react-gui (on a machine that rewrites
   `https://github.com/` to SSH, that is its SSH key). No token is used to
-  push. The branch name holds the hash and the run id, so it is never
+  push. The branch name holds the hash and the `<run4>`, so it is never
   force-pushed.
 - **Builds.** With no app dependency named, the build is the GUI ref's own
   `e2e` build, requested when the builds server has none. Otherwise the builds server builds the
@@ -453,9 +525,13 @@ it; a test file of another checkout blocks. In order:
 7. The scenario's pinned goldens for each leased phone's class and OS
    major, fetched into `<run dir>/goldens-in/` (Goldens). Then, for each
    phone, the build: downloaded from the builds server
-   once per build id into `buildsDir`, uploaded to the phone's node as a
-   blob; the app is uninstalled (an app that is not there is passed over),
-   then the build is installed, so a phone that holds a newer build takes
+   once per build id into `buildsDir`, within an hour (holding
+   `<buildsDir>/<id>/edge-e2e.lock`, which another run waits for until
+   half an hour past that hour,
+   and writing the run's own `.part`, so runs installing one build at once
+   download it once), uploaded to the phone's node as a blob; the app is
+   uninstalled (an app that is not there is passed over), then the build is
+   installed, so a phone that holds a newer build takes
    the run's alike. Then `clearState`, the stack link
    `edge://e2e/stack?name=<pNN>`, a wait for "Test stack set", and a kill
    and a launch (each retried once after a re-attach, as a new call).

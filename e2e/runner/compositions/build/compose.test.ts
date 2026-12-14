@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { before, describe, it } from 'node:test'
 
 import { defaultConfig } from '../../config'
 import { Blocked, HarnessFault } from '../../errors'
 import { forgetAll } from '../../redact'
+import { fakeClock } from '../../test/fakeClock'
 import { type FakeMason, fakeMason, testTarget } from '../../test/fakeMason'
 import {
   DEV_SPACE,
@@ -18,8 +21,9 @@ import {
 } from '../../test/fakes'
 import type { CacheContext } from '../cache'
 import { parseWiths, resolveComposition } from '../compositions'
-import { buildComposition, type BuildContext } from './compose'
-import { masonClient } from './mason'
+import { LOCK_FILE, type LockHolder, readHolder } from '../dirLock'
+import { buildComposition, type BuildContext, ownRefClaimKey } from './compose'
+import { masonClient, type MasonHttpRequest } from './mason'
 import { packCacheKey, planPacks } from './packs'
 
 const config = defaultConfig({ HOME: '/nowhere' })
@@ -61,18 +65,26 @@ function harness(
     fresh?: boolean
     /** Another harness's world, to see the branches it pushed. */
     world?: ReturnType<typeof moduleWorld>
+    /** Another run on the same machine: its world, module cache, Mason and Spaces. */
+    machine?: Harness
   } = {}
 ): Harness {
   forgetAll()
+  const other = options.machine
   // A fresh world has no build branches pushed by earlier tests:
   const world =
-    options.world ?? (options.fresh === true ? moduleWorld() : shared)
+    other?.world ??
+    options.world ??
+    (options.fresh === true ? moduleWorld() : shared)
   const exec = scriptedExec()
-  const mason = fakeMason()
-  const testing = fakeSpaces()
-  const dev = fakeSpaces()
+  const mason = other?.mason ?? fakeMason()
+  const testing = other?.testing ?? fakeSpaces()
+  const dev = other?.dev ?? fakeSpaces()
   const lines: string[] = []
-  const cache: CacheContext = { ...world.cache(), exec: exec.exec }
+  const cache: CacheContext = {
+    ...world.cache(other?.ctx.cache.dir),
+    exec: exec.exec
+  }
   let clock = Date.parse('2026-12-01T10:00:00Z')
   const fetchFn = fakeRegistry(world.registry, name =>
     dev.objects.get(`${DEV_SPACE.bucket}/${name}`)
@@ -132,6 +144,146 @@ function harness(
 
 const GUI_BRANCH = 'edge-react-gui=paul/e2eStackSwitch'
 
+/**
+ * Plants another live run's claim on the composition `withs` resolve to (as
+ * a run resolves it), answering the claim's lock file.
+ */
+async function holdClaim(
+  h: Harness,
+  withs: string[],
+  holder: LockHolder
+): Promise<string> {
+  const composition = await resolveComposition(
+    { cache: h.ctx.cache, exec: h.exec.exec, fetchFn: h.ctx.fetchFn },
+    parseWiths(withs)
+  )
+  const dir = join(h.ctx.cache.dir, 'claims', ownRefClaimKey(composition))
+  mkdirSync(dir, { recursive: true })
+  const lock = join(dir, LOCK_FILE)
+  writeFileSync(lock, JSON.stringify(holder))
+  return lock
+}
+
+/** The line a run says when it waits on another run's composition claim. */
+const WAITING = /: waiting for run .* to finish its build request$/
+
+/** Whether a run has waited on another run's composition claim. */
+const waited = (h: Harness): boolean => h.lines.some(line => WAITING.test(line))
+
+/**
+ * How long a test waits for a run to reach a step it waits for: past it the
+ * test fails, naming the step, rather than hanging.
+ */
+const STEP_WITHIN_MS = 20_000
+
+/**
+ * Resolves once `done` answers true, looking every 5 ms; throws, naming
+ * `what`, once `withinMs` has passed without it.
+ */
+async function until(
+  done: () => boolean,
+  what: string,
+  withinMs: number = STEP_WITHIN_MS
+): Promise<void> {
+  const ends = Date.now() + withinMs
+  while (!done()) {
+    if (Date.now() >= ends)
+      throw new Error(`waited ${withinMs} ms for ${what}, in vain`)
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+}
+
+/** Resolves once run `h` waits on another run's composition claim (until). */
+async function untilWaiting(
+  h: Harness,
+  options: { withinMs?: number } = {}
+): Promise<void> {
+  await until(
+    () => waited(h),
+    'a run to wait on the composition claim',
+    options.withinMs
+  )
+}
+
+/**
+ * Two runs on one machine, each with its own `<run4>`, and a composition
+ * with a module `--with` for them to build.
+ */
+function twoRuns(): { a: Harness; b: Harness; withs: string[] } {
+  const a = harness({ fresh: true })
+  const b = harness({ machine: a })
+  a.ctx.run4 = () => 'AAAA'
+  b.ctx.run4 = () => 'BBBB'
+  return { a, b, withs: [GUI_BRANCH, 'edge-core-js=jon/fixLogin'] }
+}
+
+/**
+ * Runs `build` for two runs at once, holding each run's build request until
+ * the other run has reached its own request, waits on the composition's
+ * claim, or has finished: without a claim, both look for a run in flight
+ * before either requests one, and both request. A request held for
+ * STEP_WITHIN_MS fails. With `heldMs`, waiting on the claim releases
+ * nothing: a request is held until the other run requests or finishes, or
+ * for `heldMs`, so a claim let go before its holder's request lets the
+ * other run request too.
+ */
+async function racing<T>(
+  a: Harness,
+  b: Harness,
+  build: (h: Harness) => Promise<T>,
+  options: { heldMs?: number } = {}
+): Promise<T[]> {
+  const { heldMs } = options
+  const ready = new Set<Harness>()
+  let wake: Array<() => void> = []
+  const mark = (h: Harness): void => {
+    ready.add(h)
+    for (const resolve of wake) resolve()
+    wake = []
+  }
+  const readied = async (h: Harness): Promise<void> => {
+    const ends = Date.now() + (heldMs ?? STEP_WITHIN_MS)
+    while (!ready.has(h) && Date.now() < ends)
+      await new Promise<void>(resolve => {
+        wake.push(resolve)
+        setTimeout(resolve, ends - Date.now()).unref()
+      })
+    if (heldMs == null && !ready.has(h))
+      throw new Error(
+        `held a build request ${STEP_WITHIN_MS} ms for the other run, which neither requested, waited on the claim nor finished`
+      )
+  }
+  for (const [me, other] of [
+    [a, b],
+    [b, a]
+  ]) {
+    me.ctx.mason = masonClient({
+      target: testTarget(),
+      request: async (request: MasonHttpRequest) => {
+        if (request.method === 'POST') {
+          mark(me)
+          await readied(other)
+        }
+        return await me.mason.transport(request)
+      }
+    })
+    const say = me.ctx.say
+    me.ctx.say = line => {
+      say(line)
+      if (heldMs == null && WAITING.test(line)) mark(me)
+    }
+  }
+  return await Promise.all(
+    [a, b].map(async h => {
+      try {
+        return await build(h)
+      } finally {
+        mark(h)
+      }
+    })
+  )
+}
+
 describe("the GUI ref's own build", () => {
   it('reuses complete builds with no request', async () => {
     const h = harness()
@@ -177,6 +329,116 @@ describe("the GUI ref's own build", () => {
     assert.deepEqual(h.pushes(), [])
   })
 
+  it('makes one build request for two runs of one GUI commit started at once on one machine', async () => {
+    const a = harness({ fresh: true })
+    const b = harness({ machine: a })
+    const [first, second] = await Promise.all([
+      a.build([GUI_BRANCH]),
+      b.build([GUI_BRANCH])
+    ])
+    assert.equal(first.run, second.run)
+    assert.equal(a.posts().length, 1)
+    assert.deepEqual(
+      [first.builds.ios.id, first.builds.android.id],
+      [second.builds.ios.id, second.builds.android.id]
+    )
+    // One requested the build; the other, after its claim, reused or joined
+    // that run and requested none:
+    assert.deepEqual(
+      [first.reused, second.reused].filter(reused => !reused).length,
+      1
+    )
+    assert.equal(
+      [...a.lines, ...b.lines].filter(line =>
+        line.startsWith('requested Mason run')
+      ).length,
+      1
+    )
+  })
+
+  it('makes one build request when the second run looks before the first run’s request lands', async () => {
+    const a = harness({ fresh: true })
+    const b = harness({ machine: a })
+    const [first, second] = await racing(
+      a,
+      b,
+      async h => await h.build([GUI_BRANCH])
+    )
+    assert.equal(a.posts().length, 1)
+    assert.equal(first.run, second.run)
+    // The run that came second waited on the composition's claim, and said so:
+    assert.ok(
+      [...a.lines, ...b.lines].some(
+        line =>
+          WAITING.test(line) &&
+          /^composition paul\/e2eStackSwitch@[0-9a-f]{8}: /.test(line)
+      )
+    )
+  })
+
+  it('keeps waiting past 10 minutes on a live claim, then reuses what its holder built', async () => {
+    const h = harness({ fresh: true })
+    const gui = h.world.commits.gui
+    const lock = await holdClaim(h, [GUI_BRANCH], {
+      runId: 'other',
+      pid: 4242,
+      at: '2026-12-01T09:59:00Z'
+    })
+    const clock = fakeClock('2026-12-01T10:00:00Z')
+    let finished = false
+    h.ctx.cache.lock = {
+      // The holder's process lives throughout:
+      alive: () => true,
+      now: clock.now,
+      pause: async ms => {
+        await clock.pause(ms)
+        // The holder's build finishes after 25 minutes:
+        if (!finished && clock.elapsed() > 25 * 60 * 1000) {
+          finished = true
+          for (const platform of ['ios', 'android'] as const)
+            h.mason.addBuild({
+              branch: 'paul/e2eStackSwitch',
+              commit: gui,
+              platform,
+              run: 'run-other'
+            })
+          unlinkSync(lock)
+        }
+      }
+    }
+    const answer = await h.build([GUI_BRANCH])
+    assert.equal(finished, true)
+    assert.equal(answer.reused, true)
+    assert.equal(answer.run, 'run-other')
+    assert.deepEqual(h.posts(), [])
+    assert.equal(existsSync(lock), false)
+  })
+
+  it('blocks once a live claim outlasts buildTimeoutMinutes, naming its run', async () => {
+    const h = harness({ fresh: true })
+    await holdClaim(h, [GUI_BRANCH], {
+      runId: 'other',
+      pid: 4242,
+      at: '2026-12-01T09:59:00Z'
+    })
+    const clock = fakeClock()
+    h.ctx.cache.lock = {
+      alive: () => true,
+      now: clock.now,
+      pause: clock.pause
+    }
+    await assert.rejects(h.build([GUI_BRANCH]), (error: Error) => {
+      assert.ok(error instanceof Blocked)
+      assert.match(
+        error.message,
+        /locked by run other \(pid 4242.*waited 90 minutes for its build request/
+      )
+      return true
+    })
+    assert.ok(clock.elapsed() >= 90 * 60 * 1000)
+    assert.deepEqual(h.posts(), [])
+  })
+
   it('joins a run in flight with defaulted params, as after a timeout', async () => {
     const h = harness()
     const inFlight = h.mason.addRun({
@@ -205,6 +467,32 @@ describe("the GUI ref's own build", () => {
       }
     )
     assert.deepEqual(h.posts(), [])
+  })
+
+  it('passes on a failure to read the Masonfile, other than its absence', async () => {
+    const broken = harness()
+    broken.exec.gitAnswers.push({
+      match: ':Masonfile.ts',
+      result: { code: 128, stdout: '', stderr: 'fatal: unable to read tree' }
+    })
+    await assert.rejects(broken.build([GUI_BRANCH]), (error: Error) => {
+      assert.equal(error.name, 'Error')
+      assert.match(error.message, /^git show failed .*unable to read tree/)
+      return true
+    })
+    const absent = harness()
+    absent.exec.gitAnswers.push({
+      match: ':Masonfile.ts',
+      result: {
+        code: 128,
+        stdout: '',
+        stderr: "fatal: path 'Masonfile.ts' does not exist in 'abc'"
+      }
+    })
+    await assert.rejects(
+      absent.build([GUI_BRANCH]),
+      /paul\/e2eStackSwitch has no e2e build variant/
+    )
   })
 
   it("builds the GUI ref when every named dependency is the app's own, with no push", async () => {
@@ -241,7 +529,7 @@ describe('a build branch', () => {
     assert.ok(answer.hash?.startsWith(answer.branch.slice(-13, -5)) === true)
     assert.ok(recordedBeforePush)
     assert.deepEqual(h.pushes(), [
-      `push --quiet origin HEAD:refs/heads/${answer.branch}`
+      `push --quiet --progress origin HEAD:refs/heads/${answer.branch}`
     ])
     assert.deepEqual(h.posts(), [
       {
@@ -430,9 +718,47 @@ describe('a build branch', () => {
     assert.ok(!h.exec.calls.some(call => call.file === 'sh'))
   })
 
+  it('fails a run that waited on a composition with the error its claimer hit, packing once', async () => {
+    const { a, b, withs } = twoRuns()
+    // The claimer's install fails only once the other run waits on its
+    // claim (a run that comes after the failure does the work itself):
+    for (const [me, other] of [
+      [a, b],
+      [b, a]
+    ]) {
+      me.exec.fail = { match: 'npm ci', code: 1, output: 'ERR! broken' }
+      const inner = me.exec.exec
+      me.ctx.exec = async (file, args, options) => {
+        if (file === 'sh' && args[1].includes('npm ci'))
+          await untilWaiting(other)
+        return await inner(file, args, options)
+      }
+    }
+    const results = await Promise.allSettled([a.build(withs), b.build(withs)])
+    const errors = results.map(result =>
+      result.status === 'rejected' ? (result.reason as Error) : undefined
+    )
+    assert.ok(errors.every(error => error?.name === 'HarnessFault'))
+    const messages = errors.map(error => error!.message).sort()
+    assert.match(
+      messages[0],
+      /^composition [0-9a-f]{8}: run .* failed it at .* while this run waited: pack edge-core-js@jon\/fixLogin failed at install/
+    )
+    assert.match(
+      messages[1],
+      /^pack edge-core-js@jon\/fixLogin failed at install/
+    )
+    // One pack attempt between them, and no request:
+    const installs = [...a.exec.calls, ...b.exec.calls].filter(
+      call => call.command?.startsWith('npm ci') === true
+    )
+    assert.equal(installs.length, 1)
+    assert.deepEqual(a.posts(), [])
+  })
+
   it('names a new branch with the run id, and faults when origin already has it', async () => {
     const h = harness({ fresh: true })
-    h.ctx.runId = () => 'Zz9a'
+    h.ctx.run4 = () => 'Zz9a'
     const inner = h.exec.exec
     h.ctx.exec = async (file, args, options) => {
       if (file === 'git' && args[0] === 'push' && !args.includes('--dry-run')) {
@@ -452,9 +778,178 @@ describe('a build branch', () => {
     assert.deepEqual(h.posts(), [])
   })
 
+  it('packs and builds a composition once for two runs of it started at once on one machine', async () => {
+    const { a, b, withs } = twoRuns()
+    const [first, second] = await Promise.all([a.build(withs), b.build(withs)])
+    // One branch, one pack, one push, one build request, both runs on it:
+    assert.equal(first.hash, second.hash)
+    assert.equal(first.branch, second.branch)
+    assert.equal(first.run, second.run)
+    assert.equal(a.dev.puts.length, 1)
+    assert.equal([...a.pushes(), ...b.pushes()].length, 1)
+    assert.equal(a.posts().length, 1)
+    const claimer = a.pushes().length === 1 ? a : b
+    const waiter = claimer === a ? b : a
+    // The claimer built it; the run that waited joined its run:
+    assert.equal((claimer === a ? first : second).reused, false)
+    assert.ok(!waiter.lines.some(line => line.startsWith('pack ')))
+    // The claimer packed and committed in worktrees of its own run, removed
+    // once done:
+    const run4 = claimer === a ? 'AAAA' : 'BBBB'
+    const added = claimer.exec.calls
+      .filter(call => call.args[0] === 'worktree' && call.args[1] === 'add')
+      .map(call => String(call.args[call.args.length - 2]))
+    assert.equal(added.length, 2)
+    assert.match(added[0], new RegExp(`/edge-core-js/[^/]+_${run4}$`))
+    assert.match(
+      added[1],
+      new RegExp(`/build-${first.hash!.slice(0, 8)}_${run4}$`)
+    )
+    for (const dir of added)
+      assert.ok(
+        claimer.exec.calls.some(
+          call =>
+            call.args[0] === 'worktree' &&
+            call.args[1] === 'remove' &&
+            call.args.includes(dir)
+        ),
+        dir
+      )
+  })
+
+  it('makes one build request for two runs of a composition that both find no build branch', async () => {
+    const { a, b, withs } = twoRuns()
+    // Neither run makes its branch (its first step, `npm install`, holds no
+    // lock) until the other waits on the claim, so both look for a build
+    // branch before either exists (a run that never waits fails the test):
+    for (const [me, other] of [
+      [a, b],
+      [b, a]
+    ]) {
+      const inner = me.exec.exec
+      const held: typeof inner = async (file, args, options) => {
+        if (file === 'npm' && args.includes('--package-lock-only'))
+          await untilWaiting(other)
+        return await inner(file, args, options)
+      }
+      me.ctx.exec = held
+      me.ctx.cache.exec = held
+    }
+    // Each run's request is held until the other requests or finishes, or
+    // for 2 s: a waiter that could take the claim before the holder's
+    // request would find its branch with no run, and request one too.
+    const [one, two] = await racing(a, b, async h => await h.build(withs), {
+      heldMs: 2000
+    })
+    assert.equal(a.posts().length, 1)
+    assert.equal(one.branch, two.branch)
+    assert.equal(one.run, two.run)
+    assert.equal([...a.pushes(), ...b.pushes()].length, 1)
+    // The run that came second waited on the composition's claim, and said so:
+    assert.ok(
+      [...a.lines, ...b.lines].some(
+        line => WAITING.test(line) && /^composition [0-9a-f]{8}: /.test(line)
+      )
+    )
+  })
+
+  it("lets a run that waited do the build when the holder's own setup failed", async () => {
+    const { a, b, withs } = twoRuns()
+    // Run A holds the claim, and cannot push from this shell: its push
+    // check fails once run B waits on the claim.
+    const inner = a.exec.exec
+    a.ctx.exec = async (file, args, options) => {
+      if (file === 'git' && args.includes('--dry-run')) {
+        await untilWaiting(b)
+        return {
+          code: 128,
+          stdout: '',
+          stderr: 'fatal: could not read Username'
+        }
+      }
+      return await inner(file, args, options)
+    }
+    const first = a.build(withs)
+    await until(
+      () => a.lines.some(line => line.startsWith('build branch e2e-build')),
+      'run A to name its build branch'
+    )
+    const second = b.build(withs)
+    await assert.rejects(first, (error: Error) => {
+      assert.equal(error.name, 'Blocked')
+      assert.match(error.message, /cannot push to EdgeApp\/edge-react-gui/)
+      return true
+    })
+    // Run B ran its own checks, which pass, and built:
+    const built = await second
+    assert.equal(built.reused, false)
+    assert.match(built.branch, /_BBBB$/)
+    assert.equal(a.posts().length, 1)
+    assert.equal(b.pushes().length, 1)
+  })
+
+  it('waits past buildTimeoutMinutes for a holder whose two levels of packs are within their limits, then joins its run', async () => {
+    const { a, b } = twoRuns()
+    // edge-sync-client is pinned into edge-core-js, so they pack in two
+    // levels, one after the other:
+    const withs = [
+      GUI_BRANCH,
+      'edge-core-js=master',
+      'edge-sync-client=paul/sync'
+    ]
+    const clock = fakeClock('2026-12-01T10:00:00Z')
+    a.ctx.cache.lock = { now: clock.now }
+    b.ctx.cache.lock = {
+      now: clock.now,
+      pause: async () => {
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
+    }
+    // Each of run A's local packs runs 60 minutes, once run B waits on the
+    // composition's claim: two levels, past B's own 90.
+    const noted: LockHolder[] = []
+    const inner = a.exec.exec
+    a.ctx.exec = async (file, args, options) => {
+      if (file === 'sh' && args[1].includes('npm pack')) {
+        await untilWaiting(b)
+        const line = a.lines.find(line => /^composition [0-9a-f]+$/.test(line))
+        const key = String(line).slice('composition '.length)
+        const holder = readHolder(
+          join(a.ctx.cache.dir, 'claims', key, LOCK_FILE)
+        )
+        if (holder != null) noted.push(holder)
+        await clock.pause(60 * 60 * 1000)
+      }
+      return await inner(file, args, options)
+    }
+    const first = a.build(withs)
+    await until(
+      () => a.lines.some(line => line.startsWith('build branch e2e-build')),
+      'run A to name its build branch'
+    )
+    const [built, joined] = await Promise.all([first, b.build(withs)])
+    assert.ok(clock.elapsed() >= 120 * 60 * 1000)
+    assert.equal(built.reused, false)
+    assert.equal(joined.branch, built.branch)
+    assert.equal(joined.run, built.run)
+    // One push and one build request, both run A's:
+    assert.equal(a.posts().length, 1)
+    assert.equal(a.pushes().length, 1)
+    assert.deepEqual(b.pushes(), [])
+    // Its claim named when its packs and push must end: two levels of
+    // buildTimeoutMinutes (longer than a local pack's hour), then an hour
+    // for the push.
+    assert.equal(noted.length, 2)
+    for (const holder of noted)
+      assert.equal(
+        Date.parse(String(holder.until)) - Date.parse(holder.at),
+        (2 * 90 + 60) * 60 * 1000
+      )
+  })
+
   it('reuses the branch with complete builds over a newer one without', async () => {
     const h = harness({ fresh: true })
-    h.ctx.runId = () => 'AAAA'
+    h.ctx.run4 = () => 'AAAA'
     const first = await h.build([GUI_BRANCH, 'edge-core-js=2.57.0'])
     assert.ok(first.branch.endsWith('_AAAA'))
     const prefix = first.branch.slice(0, -5)

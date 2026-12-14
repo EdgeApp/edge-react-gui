@@ -3,6 +3,7 @@ import {
   createReadStream,
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   writeFileSync
 } from 'node:fs'
@@ -23,6 +24,7 @@ import {
   testTarget
 } from '../../test/fakeMason'
 import { E2E_MASONFILE, OLD_MASONFILE } from '../../test/fakes'
+import { claim } from '../cache'
 import {
   activeRun,
   BUILDS_OUTAGE_MS,
@@ -812,6 +814,178 @@ describe('the transport and the build download', () => {
     }
   })
 
+  it(
+    'writes the part file it is given, and breaks off a download that stalls anywhere, an error answer included',
+    { timeout: 10_000 },
+    async () => {
+      // The idle time of the cases whose body stalls. It bounds the
+      // handshake and the headers too, so it is one a loaded machine's
+      // handshake fits in (only the body can use it up), and under the 3 s
+      // after which the error answer's server lets go:
+      const BODY_IDLE_MS = 1000
+      const { key, cert } = selfSignedPair('mason.example.test')
+      const server = createServer({ key, cert }, (req, res) => {
+        // No headers, ever:
+        if (req.url === '/silent') return
+        if (req.url === '/hop') {
+          res.writeHead(302, {
+            location: `https://127.0.0.1:${
+              (server.address() as any).port
+            }/silent`
+          })
+          res.end()
+          return
+        }
+        if (req.url === '/refusal') {
+          // An error answer whose body stalls (let go after 3 s, so a read
+          // with no bound fails the test rather than hanging it):
+          res.writeHead(500, { 'content-type': 'application/json' })
+          res.write('{"error":"half')
+          setTimeout(() => res.socket?.destroy(), 3000).unref()
+          return
+        }
+        res.writeHead(200, { 'content-type': 'application/octet-stream' })
+        if (req.url === '/whole') res.end('whole build')
+        // Else one chunk, then nothing:
+        else res.write('half a build')
+      })
+      // A host that takes the connection and never starts the handshake:
+      const muted: Array<{ destroy: () => void }> = []
+      const mute = createTcpServer(socket => muted.push(socket))
+      await new Promise<void>(resolve => mute.listen(0, '127.0.0.1', resolve))
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+      const base = `https://127.0.0.1:${(server.address() as any).port}`
+      const pin = spkiPin(Buffer.from(cert))
+      const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-download-'))
+      try {
+        const path = join(dir, 'whole.ipa')
+        const part = join(dir, 'whole.ipa.run-1.part')
+        await downloadTo({
+          url: new URL(`${base}/whole`),
+          key: KEY,
+          pin,
+          path,
+          part
+        })
+        assert.deepEqual(readdirSync(dir), ['whole.ipa'])
+        assert.equal(readFileSync(path, 'utf8'), 'whole build')
+        // A body that stalls after its headers, a 200's and an error's:
+        await assert.rejects(
+          downloadTo({
+            url: new URL(`${base}/stall`),
+            key: KEY,
+            pin,
+            path: join(dir, 'stalled.ipa'),
+            part: join(dir, 'stalled.ipa.run-1.part'),
+            idleMs: BODY_IDLE_MS
+          }),
+          /the download of \/stall broke off: nothing arrived for 1 s/
+        )
+        const refused = Date.now()
+        await assert.rejects(
+          downloadTo({
+            url: new URL(`${base}/refusal`),
+            key: KEY,
+            pin,
+            path: join(dir, 'refused.ipa'),
+            idleMs: BODY_IDLE_MS
+          }),
+          (error: Error) => {
+            assert.equal(
+              error.message,
+              'the builds server answered 500 to the download of /refusal: its body broke off (no answer for 1 s)'
+            )
+            return true
+          }
+        )
+        assert.ok(Date.now() - refused < 3000)
+        // Before the body: the handshake, the builds server's headers and
+        // the signed storage's:
+        const stalls = [
+          `https://127.0.0.1:${(mute.address() as any).port}/handshake`,
+          `${base}/silent`,
+          `${base}/hop`
+        ]
+        for (const url of stalls) {
+          const started = Date.now()
+          await assert.rejects(
+            downloadTo({
+              url: new URL(url),
+              key: KEY,
+              pin,
+              path: join(dir, 'never.ipa'),
+              ca: cert,
+              idleMs: 100
+            }),
+            /no answer for 0\.1 s/,
+            url
+          )
+          assert.ok(Date.now() - started < 3000, url)
+        }
+        assert.deepEqual(readdirSync(dir), ['whole.ipa'])
+      } finally {
+        for (const socket of muted) socket.destroy()
+        await new Promise<void>(resolve =>
+          mute.close(() => {
+            resolve()
+          })
+        )
+        server.closeAllConnections()
+        await new Promise<void>(resolve =>
+          server.close(() => {
+            resolve()
+          })
+        )
+      }
+    }
+  )
+
+  it(
+    'breaks off a body still arriving past its timeoutMs',
+    { timeout: 10_000 },
+    async () => {
+      const { key, cert } = selfSignedPair('mason.example.test')
+      // A body that never stalls: a byte every 20 ms, for 3 s at most.
+      const server = createServer({ key, cert }, (req, res) => {
+        res.writeHead(200, { 'content-type': 'application/octet-stream' })
+        const drip = setInterval(() => res.write('.'), 20)
+        setTimeout(() => {
+          clearInterval(drip)
+          res.end()
+        }, 3000).unref()
+        res.on('close', () => {
+          clearInterval(drip)
+        })
+      })
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+      const base = `https://127.0.0.1:${(server.address() as any).port}`
+      const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-download-'))
+      try {
+        const started = Date.now()
+        await assert.rejects(
+          downloadTo({
+            url: new URL(`${base}/trickle`),
+            key: KEY,
+            pin: spkiPin(Buffer.from(cert)),
+            path: join(dir, 'trickled.ipa'),
+            idleMs: 1000,
+            timeoutMs: 300
+          }),
+          /^HarnessFault: the download of \/trickle broke off: it was still arriving after 0\.3 s$/
+        )
+        assert.ok(Date.now() - started < 3000)
+        assert.deepEqual(readdirSync(dir), [])
+      } finally {
+        server.closeAllConnections()
+        await new Promise<void>(resolve =>
+          server.close(() => {
+            resolve()
+          })
+        )
+      }
+    }
+  )
+
   it('refuses a redirect with no location, and a second redirect', async () => {
     const { key, cert } = selfSignedPair('mason.example.test')
     let hop = 0
@@ -1260,6 +1434,31 @@ describe('a builds server that never answers', () => {
     assert.deepEqual(
       seen.map(request => request.idleMs),
       [MASON_IDLE_MS, MASON_IDLE_MS]
+    )
+  })
+
+  it("takes a refused key for this run's own failure, which a claim does not pass on", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-claim-'))
+    const refusing = masonClient({
+      target: testTarget(),
+      request: async () => ({ status: 401, headers: {}, body: Buffer.from('') })
+    })
+    await assert.rejects(
+      claim(
+        {
+          dir,
+          exec: async () => ({ code: 0, stdout: '', stderr: '' }),
+          say: () => {}
+        },
+        'composition',
+        { label: 'composition', step: 'its build request', waitMs: 1000 },
+        async () => await refusing.call('GET', '/api/v2/runs', 'runs.read')
+      ),
+      /Mason answered 401 to GET \/api\/v2\/runs: .* needs runs\.read/
+    )
+    assert.equal(
+      existsSync(join(dir, 'claims', 'composition', 'failed.json')),
+      false
     )
   })
 })

@@ -11,10 +11,12 @@ import { type Exec, mustSucceed } from '../../exec'
 import {
   type CacheContext,
   clone,
+  discardWorktree,
   fetchOrigin,
   gitEnv,
   gitIn,
-  removeWorktree,
+  locked,
+  NETWORK_LIMITS,
   worktree
 } from '../cache'
 import { type Composition, GUI } from '../compositions'
@@ -23,6 +25,9 @@ import { applyPins } from './tarball'
 
 /** Build branches older than this are pruned. */
 export const PRUNE_DAYS = 14
+
+/** How many branches one prune push deletes. */
+export const PRUNE_BATCH = 50
 
 export interface BranchContext {
   cache: CacheContext
@@ -57,7 +62,8 @@ export async function checkPushAccess(
       'origin',
       `${guiCommit}:refs/heads/${branch}`
     ],
-    { cwd: path, env: pushEnv(ctx) }
+    // It reaches origin, and may run under a composition's claim:
+    { cwd: path, env: pushEnv(ctx), ...NETWORK_LIMITS }
   )
   if (result.code !== 0) {
     throw new Blocked(
@@ -112,10 +118,10 @@ export function compositionLines(
 }
 
 /**
- * Commits the GUI commit with the root pins on a reset `build-<hash8>`
- * worktree and pushes it. Answers the commit, or `pushed: false` when origin
- * refused it because another machine pushed the branch first. The worktree
- * is removed afterwards, whatever happened.
+ * Commits the GUI commit with the root pins in this run's own new
+ * `build-<hash8>_<run4>` worktree and pushes it. Answers the commit, or
+ * `pushed: false` when origin refused it because another machine pushed the
+ * branch first. The worktree is removed afterwards, whatever happened.
  */
 export async function pushBuildBranch(
   ctx: BranchContext,
@@ -124,19 +130,22 @@ export async function pushBuildBranch(
     plan: PackPlan
     hash: string
     branch: string
+    /** The build branch's `<run4>`, which labels the run's worktree. */
+    run4: string
   }
 ): Promise<{ commit: string; pushed: boolean }> {
-  const { composition, plan, hash, branch } = input
+  const { composition, plan, hash, branch, run4 } = input
   const { gui } = composition
+  // Each run has its own worktree, made fresh at the GUI commit: two runs
+  // building one composition at once never reset each other's files, and no
+  // lock spans the npm install below.
   const dir = await worktree(
     ctx.cache,
     GUI,
     gui.commit,
-    `build-${hash.slice(0, 8)}`
+    `build-${hash.slice(0, 8)}_${run4}`
   )
   try {
-    await gitIn(ctx.cache, ['reset', '--quiet', '--hard', gui.commit], dir)
-    await gitIn(ctx.cache, ['clean', '-ffdxq', '-e', 'node_modules'], dir)
     const pkgPath = join(dir, 'package.json')
     const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
     writeFileSync(
@@ -162,7 +171,21 @@ export async function pushBuildBranch(
         )}`
       )
     }
-    await gitIn(ctx.cache, ['add', 'package.json', 'package-lock.json'], dir)
+    // A git command that writes to the clone (add and commit write its
+    // objects) or reaches origin from it (the push) holds the clone's lock
+    // for that command alone. Reads, and the npm install in this run's own
+    // worktree, take none:
+    const clonePath = await clone(ctx.cache, GUI)
+    const step = async <T>(fn: () => Promise<T>): Promise<T> =>
+      await locked(ctx.cache, clonePath, fn)
+    await step(
+      async () =>
+        await gitIn(
+          ctx.cache,
+          ['add', 'package.json', 'package-lock.json'],
+          dir
+        )
+    )
     const body = [
       ...compositionLines(composition, plan.modules),
       '',
@@ -170,29 +193,41 @@ export async function pushBuildBranch(
     ].join('\n')
     mustSucceed(
       'git commit',
-      await ctx.exec(
-        'git',
-        [
-          'commit',
-          '--quiet',
-          '--no-verify',
-          '--no-gpg-sign',
-          '--allow-empty',
-          '-m',
-          `e2e build ${identifierOfBranch(branch)}`,
-          '-m',
-          body
-        ],
-        // The machine's own git account commits, as it pushes: no override.
-        { cwd: dir, env: gitEnv(ctx.env) }
+      await step(
+        async () =>
+          await ctx.exec(
+            'git',
+            [
+              'commit',
+              '--quiet',
+              '--no-verify',
+              '--no-gpg-sign',
+              '--allow-empty',
+              '-m',
+              `e2e build ${identifierOfBranch(branch)}`,
+              '-m',
+              body
+            ],
+            // The machine's own git account commits, as it pushes: no override.
+            { cwd: dir, env: gitEnv(ctx.env) }
+          )
       )
     )
     const commit = (await gitIn(ctx.cache, ['rev-parse', 'HEAD'], dir)).trim()
     ctx.say(`build branch: push ${branch}`)
-    const push = await ctx.exec(
-      'git',
-      ['push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`],
-      { cwd: dir, env: pushEnv(ctx) }
+    const push = await step(
+      async () =>
+        await ctx.exec(
+          'git',
+          [
+            'push',
+            '--quiet',
+            '--progress',
+            'origin',
+            `HEAD:refs/heads/${branch}`
+          ],
+          { cwd: dir, env: pushEnv(ctx), ...NETWORK_LIMITS }
+        )
     )
     if (push.code !== 0) {
       const text = push.stderr !== '' ? push.stderr : push.stdout
@@ -202,7 +237,7 @@ export async function pushBuildBranch(
     }
     return { commit, pushed: true }
   } finally {
-    await removeWorktree(ctx.cache, GUI, dir).catch(() => undefined)
+    await discardWorktree(ctx.cache, GUI, dir)
   }
 }
 
@@ -213,9 +248,91 @@ export function identifierOfBranch(branch: string): string {
     .replace(/_[0-9a-f]{8}(_[1-9A-HJ-NP-Za-km-z]{4})?$/, '')
 }
 
-/** Deletes `e2e-build_*` branches whose tips are older than 14 days. */
+/** What git said of one branch a prune's push did not delete. */
+interface Refused {
+  branch: string
+  why: string
+}
+
+/** git's error lines: what it said, rather than only its last line. */
+const errorLines = (text: string): string =>
+  text
+    .split('\n')
+    .map(line => line.trim())
+    .filter(line => line !== '')
+    .join(' / ')
+
+/**
+ * Deletes a batch of branches on origin in one `push --porcelain --delete`
+ * under the clone's lock, answering those it deleted, those already gone
+ * (git refuses the whole push for one, so the push is made again without
+ * them) and those origin refused, each with git's reason.
+ */
+async function deleteBatch(
+  ctx: BranchContext,
+  path: string,
+  branches: string[]
+): Promise<{ deleted: string[]; gone: string[]; refused: Refused[] }> {
+  const gone: string[] = []
+  let left = branches
+  for (;;) {
+    const result = await locked(
+      ctx.cache,
+      path,
+      async () =>
+        await ctx.exec(
+          'git',
+          ['push', '--porcelain', 'origin', '--delete', ...left],
+          { cwd: path, env: pushEnv(ctx), ...NETWORK_LIMITS }
+        )
+    )
+    if (result.code === 0) return { deleted: left, gone, refused: [] }
+    const missing = [
+      ...result.stderr.matchAll(
+        /unable to delete '([^']+)': remote ref does not exist/g
+      )
+    ]
+      .map(match => match[1])
+      .filter(branch => left.includes(branch))
+    if (missing.length > 0) {
+      gone.push(...missing)
+      left = left.filter(branch => !missing.includes(branch))
+      if (left.length === 0) return { deleted: [], gone, refused: [] }
+      continue
+    }
+    // Each ref's outcome: `<flag>\t:refs/heads/<branch>\t<summary>`.
+    const outcome = new Map<string, { ok: boolean; summary: string }>()
+    for (const line of result.stdout.split('\n')) {
+      const match = /^(.)\t:refs\/heads\/([^\t]+)\t(.*)$/.exec(line)
+      if (match != null)
+        outcome.set(match[2], { ok: match[1] === '-', summary: match[3] })
+    }
+    const said = errorLines(
+      result.stderr !== '' ? result.stderr : result.stdout
+    )
+    return {
+      deleted: left.filter(branch => outcome.get(branch)?.ok === true),
+      gone,
+      refused: left
+        .filter(branch => outcome.get(branch)?.ok !== true)
+        .map(branch => ({
+          branch,
+          why: outcome.get(branch)?.summary ?? said
+        }))
+    }
+  }
+}
+
+/**
+ * Deletes `e2e-build_*` branches whose tips are older than 14 days, up to
+ * `batchSize` (PRUNE_BATCH) in one push, each push holding the clone's
+ * lock. A branch already gone from origin (another prune's) counts as
+ * deleted. Every batch is tried; the branches origin refused are thrown at
+ * the end, each with what git said of it.
+ */
 export async function pruneBuilds(
-  ctx: BranchContext
+  ctx: BranchContext,
+  batchSize: number = PRUNE_BATCH
 ): Promise<{ deleted: string[]; kept: number }> {
   const path = await fetchOrigin(ctx.cache, GUI)
   const listing = await gitIn(
@@ -228,38 +345,44 @@ export async function pruneBuilds(
     path
   )
   const cutoff = ctx.now().getTime() - PRUNE_DAYS * 24 * 3600 * 1000
-  const deleted: string[] = []
+  const stale: Array<{ branch: string; at: number }> = []
   let kept = 0
   for (const line of listing.split('\n')) {
     if (line.trim() === '') continue
     const [branch, stamp] = line.trim().split(' ')
     const at = Number(stamp) * 1000
-    if (at >= cutoff) {
-      kept++
-      continue
-    }
-    const result = await ctx.exec(
-      'git',
-      ['push', '--quiet', 'origin', '--delete', branch],
-      {
-        cwd: path,
-        env: pushEnv(ctx)
-      }
+    if (at >= cutoff) kept++
+    else stale.push({ branch, at })
+  }
+  const deleted: string[] = []
+  const refused: Refused[] = []
+  for (let i = 0; i < stale.length; i += batchSize) {
+    const batch = stale.slice(i, i + batchSize)
+    const done = await deleteBatch(
+      ctx,
+      path,
+      batch.map(item => item.branch)
     )
-    if (result.code !== 0) {
-      throw new HarnessFault(
-        `deleting ${branch} failed: ${lastLine(
-          result.stderr !== '' ? result.stderr : result.stdout
-        )}`
-      )
+    for (const { branch, at } of batch) {
+      if (done.deleted.includes(branch))
+        ctx.say(
+          `deleted ${branch} (${Math.floor(
+            (ctx.now().getTime() - at) / (24 * 3600 * 1000)
+          )} days old)`
+        )
+      else if (done.gone.includes(branch))
+        ctx.say(`deleted ${branch} (already gone from origin)`)
+      else continue
+      deleted.push(branch)
     }
-    deleted.push(branch)
-    ctx.say(
-      `deleted ${branch} (${Math.floor(
-        (ctx.now().getTime() - at) / (24 * 3600 * 1000)
-      )} days old)`
-    )
+    refused.push(...done.refused)
   }
   ctx.say(`builds prune: deleted ${deleted.length}, kept ${kept}`)
+  if (refused.length > 0)
+    throw new HarnessFault(
+      refused
+        .map(({ branch, why }) => `deleting ${branch} failed: ${why}`)
+        .join('; ')
+    )
   return { deleted, kept }
 }

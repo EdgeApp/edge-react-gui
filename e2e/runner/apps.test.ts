@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -273,6 +280,111 @@ describe('apps', () => {
       /after 3 scrolls \(rows at 0,86160 1080x200\)/
     )
     assert.equal(commands.filter(line => line.startsWith('swipe')).length, 3)
+  })
+
+  it('downloads one build once for two runs installing it at once, each getting the whole file', async () => {
+    const { ctx, fake } = setup()
+    const bytes = fake.buildBytes(44)
+    const parts: string[] = []
+    // A slow download, written in two halves, so the other run looks while
+    // it is half written:
+    ctx.download = async (id: number, path: string, part: string) => {
+      ctx.downloads.push(id)
+      parts.push(part)
+      writeFileSync(part, bytes.subarray(0, bytes.length / 2))
+      await new Promise(resolve => setTimeout(resolve, 50))
+      writeFileSync(part, bytes)
+      renameSync(part, path)
+    }
+    const run = (runId: string): Parameters<typeof localBuild>[0] => ({
+      ...ctx,
+      lock: { runId, pollMs: 10 }
+    })
+    const [a, b] = await Promise.all([
+      localBuild(run('RunA'), { id: 44, platform: 'ios' }),
+      localBuild(run('RunB'), { id: 44, platform: 'ios' })
+    ])
+    assert.equal(a, b)
+    assert.deepEqual(ctx.downloads, [44])
+    assert.ok(readFileSync(a).equals(bytes))
+    // The download went to its run's own part file, gone once renamed:
+    assert.equal(parts.length, 1)
+    assert.match(parts[0], /44\/edge-44\.ipa\.Run[AB]\.part$/)
+    assert.deepEqual(readdirSync(join(ctx.buildsDir, '44')), ['edge-44.ipa'])
+  })
+
+  it('names in its lock when its download must end, and a run waiting for it waits until then', async () => {
+    const { ctx, fake } = setup()
+    const bytes = fake.buildBytes(47)
+    const lockPath = join(ctx.buildsDir, '47', 'edge-e2e.lock')
+    let t = Date.parse('2026-12-13T16:00:00.000Z')
+    const start = t
+    let lock: { at: string; until?: string } | undefined
+    let done: () => void = () => {}
+    const ended = new Promise<void>(resolve => {
+      done = resolve
+    })
+    // Run A's slow download ends a minute before the time its lock names:
+    ctx.download = async (id: number, path: string, part: string) => {
+      ctx.downloads.push(id)
+      lock = JSON.parse(readFileSync(lockPath, 'utf8'))
+      await ended
+      writeFileSync(part, bytes)
+      renameSync(part, path)
+    }
+    const timed = (runId: string): Parameters<typeof localBuild>[0] => ({
+      ...ctx,
+      lock: {
+        runId,
+        alive: () => true,
+        now: () => new Date(t),
+        random: () => 0.9999999,
+        pause: async (ms: number) => {
+          t += ms
+          const until = Date.parse(lock?.until ?? '')
+          if (t >= until - 60_000) done()
+          await new Promise(resolve => setImmediate(resolve))
+        }
+      }
+    })
+    const first = localBuild(timed('RunA'), { id: 47, platform: 'ios' })
+    const second = localBuild(timed('RunB'), { id: 47, platform: 'ios' })
+    assert.equal(await second, await first)
+    assert.deepEqual(ctx.downloads, [47])
+    // Run B waited past its own wait (half an hour), as long as run A's
+    // download could still run:
+    const at = Date.parse(lock?.at ?? '')
+    const until = Date.parse(lock?.until ?? '')
+    assert.ok(until - at > 30 * 60 * 1000, JSON.stringify(lock))
+    assert.ok(t - start >= until - at - 60_000)
+  })
+
+  it('removes the part file a gone run left, under the lock, before it downloads', async () => {
+    const { ctx } = setup()
+    const dir = join(ctx.buildsDir, '46')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'edge-46.ipa.20261201-0900-dead.part'), 'half')
+    // An older runner, which takes no lock, may still be writing its own:
+    writeFileSync(join(dir, 'edge-46.ipa.part'), 'older')
+    const file = await localBuild(ctx, { id: 46, platform: 'ios' })
+    assert.deepEqual(readdirSync(dir).sort(), [
+      'edge-46.ipa',
+      'edge-46.ipa.part'
+    ])
+    assert.equal(file, join(dir, 'edge-46.ipa'))
+  })
+
+  it('leaves no part file and no build after a failed download', async () => {
+    const { ctx } = setup()
+    ctx.download = async (_id: number, _path: string, part: string) => {
+      writeFileSync(part, 'half')
+      throw new Error('connection reset')
+    }
+    await assert.rejects(
+      localBuild(ctx, { id: 45, platform: 'android' }),
+      /connection reset/
+    )
+    assert.deepEqual(readdirSync(join(ctx.buildsDir, '45')), [])
   })
 
   it('downloads a build once per build id and reuses it', async () => {

@@ -500,6 +500,22 @@ describe('Mason pack runs', () => {
     }
   })
 
+  it("throws a failure to read a module's Masonfile other than its absence", async () => {
+    const cache = world.cache()
+    const { plan } = await planOf([
+      'edge-react-gui=paul/e2eStackSwitch',
+      'edge-core-js=paul/masonPack'
+    ])
+    const core = plan.modules[0]
+    const inner = cache.exec
+    cache.exec = async (file, args, options) =>
+      args.some(arg => arg.endsWith(':Masonfile.ts'))
+        ? { code: 128, stdout: '', stderr: 'fatal: unable to read tree' }
+        : await inner(file, args, options)
+    await assert.rejects(packPathOf(cache, core), /unable to read tree/)
+    assert.equal(core.packPath, undefined)
+  })
+
   it('requests each pack with its pins, deepest first, and records the upload output', async () => {
     const h = await onMason([
       'edge-react-gui=paul/e2eStackSwitch',
