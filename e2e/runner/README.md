@@ -351,8 +351,28 @@ any machine after that.
   app dependency's `<commit>`, `<commit>-p<pinsHash6>` or `npm:<version>`,
   sorted by module. Servers are not part of it.
 - **The module cache** (`cacheDir`, default `~/.cache/edge-e2e/modules`)
-  holds one clone per repository, a worktree per commit, and `node_modules`
-  once per lockfile.
+  holds one clone per repository and the worktrees runs make in them. Every
+  checkout on the machine shares it, so every git
+  command that writes to a clone (a fetch, a worktree's add or removal, the
+  build branch's add, commit and push, a prune's delete) holds that clone's
+  `edge-e2e.lock` for that one command, never across the npm, pack, Mason or
+  stack work between commands. The lock names the run id and pid holding
+  it. Runs started at once, from one checkout or several worktrees, take
+  turns on git: a waiting run looks again at least once a second, with
+  jitter, for up to 10 minutes, takes over a lock whose process is gone,
+  and otherwise blocks naming the run that holds it. The worktrees a run
+  writes in (the build branch's `build-<hash8>_<run id>`, a local pack's
+  `<label>_<run id>`) are its own, and it removes them when done.
+- **One build per composition.** Runs of one composition on a machine
+  build it once. A run that finds no build claims the composition
+  (`<cacheDir>/claims/<key>/edge-e2e.lock`, the same lock; the key is the
+  composition hash, or for a composition with no module `--with` its GUI
+  ref and commit) and holds the claim until its build is requested:
+  through its packs and push, or just the request. A run that waits for
+  the claim waits while its holder's process lives, up to
+  `buildTimeoutMinutes`, then finds that build and reuses it or joins its
+  run. A tarball another run uploads while a pack runs is used as already
+  packed.
 - **Packs.** Each named branch is packed once per commit (and pins), deepest
   first, named `<package>-<version>-<commit8>[-p<pinsHash6>].tgz` as the
   Masonfiles name tarballs, and recorded in the pack cache (`packs/` in the
@@ -452,9 +472,11 @@ it; a test file of another checkout blocks. In order:
 7. The scenario's pinned goldens for each leased phone's class and OS
    major, fetched into `<run dir>/goldens-in/` (Goldens). Then, for each
    phone, the build: downloaded from the builds server
-   once per build id into `buildsDir`, uploaded to the phone's node as a
-   blob; the app is uninstalled (an app that is not there is passed over),
-   then the build is installed, so a phone that holds a newer build takes
+   once per build id into `buildsDir` (holding `<buildsDir>/<id>/edge-e2e.lock`
+   and writing the run's own `.part`, so runs installing one build at once
+   download it once), uploaded to the phone's node as a blob; the app is
+   uninstalled (an app that is not there is passed over), then the build is
+   installed, so a phone that holds a newer build takes
    the run's alike. Then `clearState`, the stack link
    `edge://e2e/stack?name=<pNN>`, a wait for "Test stack set", and a kill
    and a launch (each retried once after a re-attach, as a new call).

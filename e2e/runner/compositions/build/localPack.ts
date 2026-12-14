@@ -17,7 +17,8 @@ import { Blocked, HarnessFault } from '../../errors'
 import type { Exec } from '../../exec'
 import type { SpacesClient } from '../../spaces'
 import type { Space } from '../../testingSecrets'
-import { type CacheContext, gitIn, worktree } from '../cache'
+import { type CacheContext, gitIn, removeWorktree, worktree } from '../cache'
+import { newRunId } from '../compositions'
 import type { PackRecord, PlannedModule } from './packs'
 import {
   applyPins,
@@ -42,6 +43,12 @@ export interface LocalPackContext {
   fetchFn: typeof fetch
   say: (line: string) => void
   now: () => Date
+  /**
+   * The run's id (four base58 characters, tests pin it), which names its
+   * build branch and labels the worktrees it packs in, so two runs never
+   * share one; a fresh id when not given.
+   */
+  runId?: () => string
 }
 
 /** Where `npm pack` leaves the tarball, inside the worktree. */
@@ -123,7 +130,44 @@ export async function localPack(
     return record(await servedIntegrity(ctx, url), false)
   }
 
-  const dir = await worktree(ctx.cache, m.module, commit, m.label)
+  // The run's own worktree, made here and removed after the pack:
+  const dir = await worktree(
+    ctx.cache,
+    m.module,
+    commit,
+    `${String(m.label)}_${ctx.runId?.() ?? newRunId()}`
+  )
+  try {
+    return await packIn(ctx, m, dir, {
+      dev,
+      devS3,
+      recipe,
+      commit,
+      name,
+      url,
+      record
+    })
+  } finally {
+    await removeWorktree(ctx.cache, m.module, dir).catch(() => undefined)
+  }
+}
+
+/** Installs, builds, packs and uploads a module in its run's worktree. */
+async function packIn(
+  ctx: LocalPackContext,
+  m: PlannedModule,
+  dir: string,
+  input: {
+    dev: Space
+    devS3: SpacesClient
+    recipe: ReturnType<typeof recipeOf>
+    commit: string
+    name: string
+    url: string
+    record: (sha512: string, uploaded: boolean) => PackRecord
+  }
+): Promise<PackRecord> {
+  const { dev, devS3, recipe, commit, name, url, record } = input
   const env: NodeJS.ProcessEnv = {
     ...ctx.env,
     ...recipe.env,
@@ -184,8 +228,14 @@ export async function localPack(
   const bytes = readFileSync(join(dir, PACK_DIR, name))
   const sha512 = integrity(bytes)
 
-  if (await devS3.objectExists(dev.key, dev.bucket, name))
-    throw new Error(`${name} appeared on the dev Space; not overwriting it`)
+  // Another run packed the same commit and pins meanwhile: its tarball is
+  // the one to use (the name fixes its contents), as before packing:
+  if (await devS3.objectExists(dev.key, dev.bucket, name)) {
+    ctx.say(
+      `  ${m.module}: ${name} appeared on the dev Space while packing; using it`
+    )
+    return record(await servedIntegrity(ctx, url), false)
+  }
   ctx.say(`  ${m.module}: upload ${url}`)
   await devS3.putObject(
     dev.key,

@@ -14,6 +14,7 @@ import {
   fetchOrigin,
   gitEnv,
   gitIn,
+  locked,
   removeWorktree,
   worktree
 } from '../cache'
@@ -128,11 +129,14 @@ export async function pushBuildBranch(
 ): Promise<{ commit: string; pushed: boolean }> {
   const { composition, plan, hash, branch } = input
   const { gui } = composition
+  // Each run has its own worktree, labelled with its run id (the branch's
+  // last part): two runs building one composition at once never reset each
+  // other's files, and no lock spans the npm install below.
   const dir = await worktree(
     ctx.cache,
     GUI,
     gui.commit,
-    `build-${hash.slice(0, 8)}`
+    `build-${hash.slice(0, 8)}_${branch.split('_').pop() ?? ''}`
   )
   try {
     await gitIn(ctx.cache, ['reset', '--quiet', '--hard', gui.commit], dir)
@@ -162,7 +166,19 @@ export async function pushBuildBranch(
         )}`
       )
     }
-    await gitIn(ctx.cache, ['add', 'package.json', 'package-lock.json'], dir)
+    // Each git command that writes to the bare clone holds its lock for
+    // that command alone:
+    const clonePath = await clone(ctx.cache, GUI)
+    const step = async <T>(fn: () => Promise<T>): Promise<T> =>
+      await locked(ctx.cache, clonePath, fn)
+    await step(
+      async () =>
+        await gitIn(
+          ctx.cache,
+          ['add', 'package.json', 'package-lock.json'],
+          dir
+        )
+    )
     const body = [
       ...compositionLines(composition, plan.modules),
       '',
@@ -170,29 +186,35 @@ export async function pushBuildBranch(
     ].join('\n')
     mustSucceed(
       'git commit',
-      await ctx.exec(
-        'git',
-        [
-          'commit',
-          '--quiet',
-          '--no-verify',
-          '--no-gpg-sign',
-          '--allow-empty',
-          '-m',
-          `e2e build ${identifierOfBranch(branch)}`,
-          '-m',
-          body
-        ],
-        // The machine's own git account commits, as it pushes: no override.
-        { cwd: dir, env: gitEnv(ctx.env) }
+      await step(
+        async () =>
+          await ctx.exec(
+            'git',
+            [
+              'commit',
+              '--quiet',
+              '--no-verify',
+              '--no-gpg-sign',
+              '--allow-empty',
+              '-m',
+              `e2e build ${identifierOfBranch(branch)}`,
+              '-m',
+              body
+            ],
+            // The machine's own git account commits, as it pushes: no override.
+            { cwd: dir, env: gitEnv(ctx.env) }
+          )
       )
     )
     const commit = (await gitIn(ctx.cache, ['rev-parse', 'HEAD'], dir)).trim()
     ctx.say(`build branch: push ${branch}`)
-    const push = await ctx.exec(
-      'git',
-      ['push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`],
-      { cwd: dir, env: pushEnv(ctx) }
+    const push = await step(
+      async () =>
+        await ctx.exec(
+          'git',
+          ['push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`],
+          { cwd: dir, env: pushEnv(ctx) }
+        )
     )
     if (push.code !== 0) {
       const text = push.stderr !== '' ? push.stderr : push.stdout
@@ -238,13 +260,18 @@ export async function pruneBuilds(
       kept++
       continue
     }
-    const result = await ctx.exec(
-      'git',
-      ['push', '--quiet', 'origin', '--delete', branch],
-      {
-        cwd: path,
-        env: pushEnv(ctx)
-      }
+    const result = await locked(
+      ctx.cache,
+      path,
+      async () =>
+        await ctx.exec(
+          'git',
+          ['push', '--quiet', 'origin', '--delete', branch],
+          {
+            cwd: path,
+            env: pushEnv(ctx)
+          }
+        )
     )
     if (result.code !== 0) {
       throw new HarnessFault(

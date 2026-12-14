@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -273,6 +273,49 @@ describe('apps', () => {
       /after 3 scrolls \(rows at 0,86160 1080x200\)/
     )
     assert.equal(commands.filter(line => line.startsWith('swipe')).length, 3)
+  })
+
+  it('downloads one build once for two runs installing it at once, each getting the whole file', async () => {
+    const { ctx, fake } = setup()
+    const bytes = fake.buildBytes(44)
+    const parts: string[] = []
+    // A slow download, written in two halves, so the other run looks while
+    // it is half written:
+    ctx.download = async (id: number, path: string) => {
+      ctx.downloads.push(id)
+      parts.push(path)
+      writeFileSync(path, bytes.subarray(0, bytes.length / 2))
+      await new Promise(resolve => setTimeout(resolve, 50))
+      writeFileSync(path, bytes)
+    }
+    const run = (runId: string): any => ({
+      ...ctx,
+      lock: { runId, pollMs: 10 }
+    })
+    const [a, b] = await Promise.all([
+      localBuild(run('RunA'), { id: 44, platform: 'ios' }),
+      localBuild(run('RunB'), { id: 44, platform: 'ios' })
+    ])
+    assert.equal(a, b)
+    assert.deepEqual(ctx.downloads, [44])
+    assert.ok(readFileSync(a).equals(bytes))
+    // The download went to its run's own part file, gone once renamed:
+    assert.equal(parts.length, 1)
+    assert.match(parts[0], /44\/edge-44\.ipa\.Run[AB]\.part$/)
+    assert.deepEqual(readdirSync(join(ctx.buildsDir, '44')), ['edge-44.ipa'])
+  })
+
+  it('leaves no part file and no build after a failed download', async () => {
+    const { ctx } = setup()
+    ctx.download = async (_id: number, path: string) => {
+      writeFileSync(path, 'half')
+      throw new Error('connection reset')
+    }
+    await assert.rejects(
+      localBuild(ctx, { id: 45, platform: 'android' }),
+      /connection reset/
+    )
+    assert.deepEqual(readdirSync(join(ctx.buildsDir, '45')), [])
   })
 
   it('downloads a build once per build id and reuses it', async () => {

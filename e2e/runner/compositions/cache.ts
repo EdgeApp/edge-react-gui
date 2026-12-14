@@ -1,17 +1,30 @@
 // The module cache, `~/.cache/edge-e2e/modules/<repo>`: one bare clone per
-// repository, one worktree per commit, and `node_modules` once per lockfile
-// hash. It resolves refs to commits and archives a commit for a stack machine.
+// repository, and the worktrees runs make in them (each its own, labelled
+// with its run id). It resolves refs to commits and archives a commit for a
+// stack machine.
 //
 // It fetches over SSH with the developer's own GitHub access (an SSH agent or
 // key that can read EdgeApp's repositories); the runner holds no GitHub
 // token. A clone that fails for want of that access blocks, saying so.
+//
+// Every git step that writes to a bare clone holds its lock (cloneLock.ts),
+// so runs started at once from any checkout take turns on git. A new clone
+// is made beside its place and renamed into it, so two first clones never
+// collide either.
 
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync
+} from 'node:fs'
 import { join } from 'node:path'
 
 import { Blocked } from '../errors'
 import { type Exec, mustSucceed } from '../exec'
+import { type LockOptions, withCloneLock } from './cloneLock'
 
 export const GITHUB_OWNER = 'EdgeApp'
 
@@ -21,6 +34,17 @@ export interface CacheContext {
   say: (line: string) => void
   /** Overrides where a module is fetched from (tests use a local repository). */
   remoteFor?: (module: string) => string
+  /** The clone lock's wait, clock and holder (tests shorten them). */
+  lock?: LockOptions
+}
+
+/** Runs `fn` holding a bare clone's lock. */
+export async function locked<T>(
+  ctx: CacheContext,
+  clonePath: string,
+  fn: () => Promise<T>
+): Promise<T> {
+  return await withCloneLock(clonePath, fn, { say: ctx.say, ...ctx.lock })
 }
 
 /** The URL a module is fetched from: always the SSH remote. */
@@ -60,33 +84,43 @@ export async function clone(
   module: string
 ): Promise<string> {
   const path = join(ctx.dir, `${module}.git`)
+  const remote = ctx.remoteFor?.(module)
   if (!existsSync(path)) {
     mkdirSync(ctx.dir, { recursive: true })
     ctx.say(`Cloning ${module} into the module cache.`)
-    const remote = ctx.remoteFor?.(module)
+    // Cloned beside its place and renamed in, so a run cloning it at the
+    // same moment keeps whichever clone landed first:
+    const tmp = `${path}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`
     try {
       await git(ctx, [
         'clone',
         '--bare',
         '--quiet',
         remote ?? remoteOf(module),
-        path
+        tmp
       ])
     } catch (error) {
+      rmSync(tmp, { recursive: true, force: true })
       if (remote == null) throw noGithubAccess(module)
       throw error
     }
-  } else {
-    await git(
-      ctx,
-      [
-        'remote',
-        'set-url',
-        'origin',
-        ctx.remoteFor?.(module) ?? remoteOf(module)
-      ],
-      path
-    )
+    try {
+      renameSync(tmp, path)
+    } catch (error) {
+      rmSync(tmp, { recursive: true, force: true })
+      if (!existsSync(path)) throw error
+    }
+    return path
+  }
+  const url = remote ?? remoteOf(module)
+  const current = await ctx.exec('git', ['remote', 'get-url', 'origin'], {
+    cwd: path,
+    env: gitEnv()
+  })
+  if (current.code !== 0 || current.stdout.trim() !== url) {
+    await locked(ctx, path, async () => {
+      await git(ctx, ['remote', 'set-url', 'origin', url], path)
+    })
   }
   return path
 }
@@ -97,18 +131,20 @@ export async function fetchOrigin(
   module: string
 ): Promise<string> {
   const path = await clone(ctx, module)
-  await git(
-    ctx,
-    [
-      'fetch',
-      '--quiet',
-      '--prune',
-      'origin',
-      '+refs/heads/*:refs/heads/*',
-      '+refs/tags/*:refs/tags/*'
-    ],
-    path
-  )
+  await locked(ctx, path, async () => {
+    await git(
+      ctx,
+      [
+        'fetch',
+        '--quiet',
+        '--prune',
+        'origin',
+        '+refs/heads/*:refs/heads/*',
+        '+refs/tags/*:refs/tags/*'
+      ],
+      path
+    )
+  })
   return path
 }
 
@@ -136,6 +172,25 @@ export async function resolveRef(
   throw new Blocked(`${module} has no branch, tag or commit ${ref} on origin`)
 }
 
+/** Fetches a commit into a bare clone unless it is there already. */
+async function fetchCommit(
+  ctx: CacheContext,
+  path: string,
+  commit: string
+): Promise<void> {
+  const has = async (): Promise<boolean> =>
+    (
+      await ctx.exec('git', ['cat-file', '-e', `${commit}^{commit}`], {
+        cwd: path
+      })
+    ).code === 0
+  if (await has()) return
+  await locked(ctx, path, async () => {
+    if (!(await has()))
+      await git(ctx, ['fetch', '--quiet', 'origin', commit], path)
+  })
+}
+
 /** Writes `git archive` of a commit to a tarball, answering its path. */
 export async function archive(
   ctx: CacheContext,
@@ -146,11 +201,7 @@ export async function archive(
   if (!SHA.test(commit))
     throw new Error(`archive needs a full commit, not ${commit}`)
   const path = await clone(ctx, module)
-  const has = await ctx.exec('git', ['cat-file', '-e', `${commit}^{commit}`], {
-    cwd: path
-  })
-  if (has.code !== 0)
-    await git(ctx, ['fetch', '--quiet', 'origin', commit], path)
+  await fetchCommit(ctx, path, commit)
   mkdirSync(outDir, { recursive: true })
   const out = join(outDir, `${module}-${commit.slice(0, 8)}.tar.gz`)
   await git(
@@ -240,12 +291,15 @@ export async function worktree(
   const path = await clone(ctx, module)
   const out = join(ctx.dir, 'worktrees', module, label)
   if (!existsSync(out)) {
-    mkdirSync(join(ctx.dir, 'worktrees', module), { recursive: true })
-    await git(
-      ctx,
-      ['worktree', 'add', '--detach', '--quiet', out, commit],
-      path
-    )
+    await locked(ctx, path, async () => {
+      if (existsSync(out)) return
+      mkdirSync(join(ctx.dir, 'worktrees', module), { recursive: true })
+      await git(
+        ctx,
+        ['worktree', 'add', '--detach', '--quiet', out, commit],
+        path
+      )
+    })
   }
   return out
 }
@@ -257,7 +311,9 @@ export async function removeWorktree(
   path: string
 ): Promise<void> {
   const clonePath = await clone(ctx, module)
-  await git(ctx, ['worktree', 'remove', '--force', path], clonePath)
+  await locked(ctx, clonePath, async () => {
+    await git(ctx, ['worktree', 'remove', '--force', path], clonePath)
+  })
 }
 
 /** The hash `node_modules` is installed once per. */
@@ -281,10 +337,6 @@ export async function showFile(
   path: string
 ): Promise<string> {
   const clonePath = await clone(ctx, module)
-  const has = await ctx.exec('git', ['cat-file', '-e', `${commit}^{commit}`], {
-    cwd: clonePath
-  })
-  if (has.code !== 0)
-    await git(ctx, ['fetch', '--quiet', 'origin', commit], clonePath)
+  await fetchCommit(ctx, clonePath, commit)
   return await git(ctx, ['show', `${commit}:${path}`], clonePath)
 }

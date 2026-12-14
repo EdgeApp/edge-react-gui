@@ -2,7 +2,11 @@
 // the stack (over devices.ts), in order:
 //
 //   1. the build is downloaded from the builds server once per build id into
-//      `<buildsDir>/<build id>/` and reused from there;
+//      `<buildsDir>/<build id>/` and reused from there. Runs on one machine
+//      share that directory: a download holds its lock (the module cache's
+//      primitive, `<build dir>/edge-e2e.lock`) and writes a file of its own
+//      run's, renamed into place once whole, so runs installing one build
+//      at once download it once and never truncate each other's file;
 //   2. it is uploaded to the device's node as a blob; the app is uninstalled
 //      (an app that is not there, or any other device error, is said and
 //      passed over), then the build is installed. Uninstalling first is the
@@ -26,9 +30,14 @@
 //
 // `onStep` hears each phase as it begins, for the run's `setupFailed`.
 
-import { existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
+import {
+  type LockOptions,
+  lockRunId,
+  withCloneLock
+} from './compositions/cloneLock'
 import type { DevicesClient, EdgeDevice } from './devices'
 import { HarnessFault } from './errors'
 
@@ -46,7 +55,12 @@ export interface AppsContext {
   onStep?: (phase: AppPhase) => void
   /** Waits between looks for Android's chooser (tests pass a fake). */
   sleep?: (ms: number) => Promise<void>
+  /** The build directory lock's options (tests pass fakes). */
+  lock?: LockOptions
 }
+
+/** How long a run waits for another run's download of the same build. */
+export const BUILD_LOCK_WAIT_MS = 30 * 60 * 1000
 
 export const STACK_SET = 'Test stack set'
 
@@ -260,29 +274,57 @@ const EXTENSIONS: Record<string, string> = { ios: 'ipa', android: 'apk' }
 
 /**
  * The build's file, downloaded once per build id into `<buildsDir>/<id>/`
- * and reused after that (a partial download is never taken for one).
+ * and reused after that (a partial download is never taken for one). The
+ * download holds the directory's lock and writes this run's own
+ * `<file>.<run id>.part`, renamed into place once whole; a run that waited
+ * for the lock finds the finished file and reuses it.
  */
 export async function localBuild(
-  ctx: Pick<AppsContext, 'buildsDir' | 'download' | 'say'>,
+  ctx: Pick<AppsContext, 'buildsDir' | 'download' | 'say' | 'lock'>,
   build: { id: number; platform: string }
 ): Promise<string> {
   const dir = join(ctx.buildsDir, String(build.id))
-  const kept = existsSync(dir)
-    ? readdirSync(dir).find(name => /\.(ipa|apk)$/.test(name))
-    : undefined
-  if (kept != null) {
-    ctx.say(`build ${build.id}: reusing ${join(dir, kept)}`)
-    return join(dir, kept)
+  const kept = (): string | undefined => {
+    const name = existsSync(dir)
+      ? readdirSync(dir).find(name => /\.(ipa|apk)$/.test(name))
+      : undefined
+    return name == null ? undefined : join(dir, name)
   }
+  const reuse = (path: string): string => {
+    ctx.say(`build ${build.id}: reusing ${path}`)
+    return path
+  }
+  const before = kept()
+  if (before != null) return reuse(before)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const file = join(
+  return await withCloneLock(
     dir,
-    `edge-${build.id}.${EXTENSIONS[build.platform] ?? 'app'}`
+    async () => {
+      const after = kept()
+      if (after != null) return reuse(after)
+      const file = join(
+        dir,
+        `edge-${build.id}.${EXTENSIONS[build.platform] ?? 'app'}`
+      )
+      const part = `${file}.${ctx.lock?.runId ?? lockRunId()}.part`
+      ctx.say(`build ${build.id}: downloading from the builds server`)
+      try {
+        await ctx.download(build.id, part)
+        renameSync(part, file)
+      } finally {
+        rmSync(part, { force: true })
+      }
+      ctx.say(`build ${build.id}: downloaded`)
+      return file
+    },
+    {
+      say: ctx.say,
+      waitMs: BUILD_LOCK_WAIT_MS,
+      ...ctx.lock,
+      label: `build ${build.id}`,
+      step: 'its download'
+    }
   )
-  ctx.say(`build ${build.id}: downloading from the builds server`)
-  await ctx.download(build.id, file)
-  ctx.say(`build ${build.id}: downloaded`)
-  return file
 }
 
 /**

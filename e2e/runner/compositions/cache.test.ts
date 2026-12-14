@@ -169,7 +169,7 @@ describe('cache', () => {
     )
   })
 
-  it('clones bare once, then only resets the remote', async () => {
+  it('clones bare once, then resets the remote only when it moved', async () => {
     const { exec, calls } = recording()
     const ctx = contextOf(exec)
     const path = await clone(ctx, MODULE)
@@ -183,13 +183,18 @@ describe('cache', () => {
       'true'
     )
     assert.equal(await clone(ctx, MODULE), path)
+    const moved = { ...ctx, remoteFor: () => `${source}/.` }
+    assert.equal(await clone(moved, MODULE), path)
     assert.deepEqual(
       calls.map(call => call.args.slice(0, 2)),
       [
         ['clone', '--bare'],
+        ['remote', 'get-url'],
+        ['remote', 'get-url'],
         ['remote', 'set-url']
       ]
     )
+    assert.equal(existsSync(join(path, 'edge-e2e.lock')), false)
   })
 
   it('resolves branches, nested branches, tags and shas', async () => {

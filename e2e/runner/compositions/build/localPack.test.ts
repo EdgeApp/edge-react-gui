@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync
+} from 'node:fs'
 import { join } from 'node:path'
 import { before, describe, it } from 'node:test'
 
@@ -78,7 +84,8 @@ function harness(
           served.get(name) ?? dev.objects.get(`${DEV_SPACE.bucket}/${name}`)
       ).fetchFn,
       say: line => lines.push(line),
-      now: () => new Date('2026-12-01T10:00:00Z')
+      now: () => new Date('2026-12-01T10:00:00Z'),
+      runId: () => 'Run1'
     }
   }
 }
@@ -130,6 +137,16 @@ describe('the local pack', () => {
     forgetAll()
     const { ctx, exec, dev, lines } = harness()
     const m = core({ 'edge-sync-client': SYNC_URL })
+    // What the worktree held when npm pack ran (it is removed afterwards):
+    let pinned: any
+    const inner = ctx.exec
+    ctx.exec = async (file, args, options) => {
+      if (file === 'sh' && args[1].startsWith('npm pack'))
+        pinned = JSON.parse(
+          readFileSync(join(options!.cwd!, 'package.json'), 'utf8')
+        )
+      return await inner(file, args, options)
+    }
     const record = await localPack(ctx, m)
     const shells = exec.calls.filter(call => call.file === 'sh')
     assert.deepEqual(
@@ -146,13 +163,16 @@ describe('the local pack', () => {
       assert.equal(call.env?.ANDROID_HOME, RUNNER_ENV.ANDROID_HOME)
       assert.equal(call.env?.HUSKY, '0')
       assert.equal(call.env?.CI, 'true')
-      assert.ok(call.cwd?.endsWith(`edge-core-js/${String(m.label)}`) === true)
+      // The run's own worktree, labelled with its run id:
+      assert.ok(
+        call.cwd?.endsWith(`edge-core-js/${String(m.label)}_Run1`) === true
+      )
     }
     const dir = shells[0].cwd!
-    const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
-    assert.equal(pkg.dependencies['edge-sync-client'], SYNC_URL)
+    assert.equal(pinned.dependencies['edge-sync-client'], SYNC_URL)
+    // Removed once packed:
+    assert.equal(existsSync(dir), false)
     const name = m.url.slice(devSpace.publicBase.length + 1)
-    assert.deepEqual(readdirSync(join(dir, PACK_DIR)), [name])
     assert.deepEqual(dev.puts, [
       {
         name: `${DEV_SPACE.bucket}/${name}`,
@@ -160,7 +180,7 @@ describe('the local pack', () => {
         acl: 'public-read'
       }
     ])
-    const bytes = readFileSync(join(dir, PACK_DIR, name))
+    const bytes = dev.objects.get(`${DEV_SPACE.bucket}/${name}`)!
     assert.deepEqual(record, {
       url: m.url,
       sha512: integrity(bytes),
@@ -177,27 +197,37 @@ describe('the local pack', () => {
     )
   })
 
-  it('resets a worktree a failed attempt left, and packs to exactly one tarball', async () => {
-    const { ctx, exec } = harness()
+  it('packs in its own worktree, resetting what a failed attempt of its run left, and never another run’s', async () => {
+    const { ctx, exec, dev } = harness()
     const m = core()
-    const dir = await worktree(ctx.cache, m.module, m.commit!, m.label)
-    mkdirSync(join(dir, PACK_DIR), { recursive: true })
-    writeFileSync(join(dir, PACK_DIR, 'edge-core-js-2.56.0-stale.tgz'), 'stale')
-    writeFileSync(
-      join(dir, 'package.json'),
-      '{"name":"edge-core-js","version":"9.9.9"}\n'
-    )
-    mkdirSync(join(dir, 'node_modules'))
-    writeFileSync(join(dir, 'node_modules', 'kept'), 'kept')
+    const leftover = async (label: string): Promise<string> => {
+      const dir = await worktree(ctx.cache, m.module, m.commit!, label)
+      mkdirSync(join(dir, PACK_DIR), { recursive: true })
+      writeFileSync(
+        join(dir, PACK_DIR, 'edge-core-js-2.56.0-stale.tgz'),
+        'stale'
+      )
+      writeFileSync(
+        join(dir, 'package.json'),
+        '{"name":"edge-core-js","version":"9.9.9"}\n'
+      )
+      return dir
+    }
+    const mine = await leftover(`${String(m.label)}_Run1`)
+    const other = await leftover(`${String(m.label)}_Run2`)
     const record = await localPack(ctx, m)
     assert.equal(record.version, '2.56.0')
-    assert.deepEqual(readdirSync(join(dir, PACK_DIR)), [
-      m.url.slice(devSpace.publicBase.length + 1)
-    ])
-    assert.equal(
-      readFileSync(join(dir, 'node_modules', 'kept'), 'utf8'),
-      'kept'
+    // One tarball, the clean one, uploaded from this run's worktree:
+    const name = m.url.slice(devSpace.publicBase.length + 1)
+    assert.deepEqual(
+      dev.puts.map(put => put.name),
+      [`${DEV_SPACE.bucket}/${name}`]
     )
+    assert.equal(existsSync(mine), false)
+    // Another run's worktree is left as it was:
+    assert.deepEqual(readdirSync(join(other, PACK_DIR)), [
+      'edge-core-js-2.56.0-stale.tgz'
+    ])
     assert.deepEqual(
       exec.calls.filter(call => call.file === 'sh').map(call => call.command),
       [
@@ -205,6 +235,16 @@ describe('the local pack', () => {
         'npm pack --pack-destination .e2e-pack'
       ]
     )
+  })
+
+  it('removes its worktree when a step fails, and draws a run id when given none', async () => {
+    const { ctx, exec } = harness()
+    ctx.runId = undefined
+    exec.fail = { match: 'npm ci', code: 1, output: 'ERR! broken' }
+    await assert.rejects(localPack(ctx, core()), /failed at install/)
+    const dir = exec.calls.find(call => call.file === 'sh')!.cwd!
+    assert.match(dir, /_[1-9A-HJ-NP-Za-km-z]{4}$/)
+    assert.equal(existsSync(dir), false)
   })
 
   it('records an existing name without building or uploading', async () => {
@@ -219,15 +259,31 @@ describe('the local pack', () => {
     assert.deepEqual(dev.puts, [])
   })
 
-  it('refuses to upload over a name that appeared meanwhile', async () => {
-    const { ctx, dev } = harness()
-    let asks = 0
-    ctx.s3For = () => ({ ...dev, objectExists: async () => ++asks > 1 })
-    await assert.rejects(
-      localPack(ctx, core()),
-      /appeared on the dev Space; not overwriting it/
-    )
+  it('takes a tarball that appeared on the dev Space while it packed as a cache hit, uploading nothing', async () => {
+    const { ctx, dev, lines, exec } = harness()
+    const m = core()
+    const name = m.url.slice(devSpace.publicBase.length + 1)
+    // Another run uploads the same name while this one runs npm pack:
+    const inner = ctx.exec
+    ctx.exec = async (file, args, options) => {
+      const result = await inner(file, args, options)
+      if (file === 'sh' && args[1].startsWith('npm pack'))
+        dev.objects.set(`${DEV_SPACE.bucket}/${name}`, Buffer.from('theirs'))
+      return result
+    }
+    const record = await localPack(ctx, m)
+    assert.equal(record.uploaded, false)
+    assert.equal(record.sha512, integrity(Buffer.from('theirs')))
+    assert.equal(record.url, m.url)
     assert.deepEqual(dev.puts, [])
+    assert.ok(
+      lines.includes(
+        `  edge-core-js: ${name} appeared on the dev Space while packing; using it`
+      )
+    )
+    // Its worktree is removed all the same:
+    const dir = exec.calls.find(call => call.file === 'sh')!.cwd!
+    assert.equal(existsSync(dir), false)
   })
 
   it('fails a step as a harness error naming it, with its last lines', async () => {

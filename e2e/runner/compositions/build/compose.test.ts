@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { before, describe, it } from 'node:test'
 
 import { defaultConfig } from '../../config'
@@ -17,8 +19,13 @@ import {
   TESTING_SPACE
 } from '../../test/fakes'
 import type { CacheContext } from '../cache'
-import { parseWiths, resolveComposition } from '../compositions'
-import { buildComposition, type BuildContext } from './compose'
+import { LOCK_FILE } from '../cloneLock'
+import {
+  type Composition,
+  parseWiths,
+  resolveComposition
+} from '../compositions'
+import { buildComposition, type BuildContext, ownRefClaimKey } from './compose'
 import { masonClient } from './mason'
 import { packCacheKey, planPacks } from './packs'
 
@@ -61,18 +68,26 @@ function harness(
     fresh?: boolean
     /** Another harness's world, to see the branches it pushed. */
     world?: ReturnType<typeof moduleWorld>
+    /** Another run on the same machine: its world, module cache, Mason and Spaces. */
+    machine?: Harness
   } = {}
 ): Harness {
   forgetAll()
+  const other = options.machine
   // A fresh world has no build branches pushed by earlier tests:
   const world =
-    options.world ?? (options.fresh === true ? moduleWorld() : shared)
+    other?.world ??
+    options.world ??
+    (options.fresh === true ? moduleWorld() : shared)
   const exec = scriptedExec()
-  const mason = fakeMason()
-  const testing = fakeSpaces()
-  const dev = fakeSpaces()
+  const mason = other?.mason ?? fakeMason()
+  const testing = other?.testing ?? fakeSpaces()
+  const dev = other?.dev ?? fakeSpaces()
   const lines: string[] = []
-  const cache: CacheContext = { ...world.cache(), exec: exec.exec }
+  const cache: CacheContext = {
+    ...world.cache(other?.ctx.cache.dir),
+    exec: exec.exec
+  }
   let clock = Date.parse('2026-12-01T10:00:00Z')
   const fetchFn = fakeRegistry(world.registry, name =>
     dev.objects.get(`${DEV_SPACE.bucket}/${name}`)
@@ -175,6 +190,110 @@ describe("the GUI ref's own build", () => {
     ])
     assert.equal(answer.builds.android.run, answer.run)
     assert.deepEqual(h.pushes(), [])
+  })
+
+  it('makes one build request for two runs of one GUI commit started at once on one machine', async () => {
+    const a = harness({ fresh: true })
+    const b = harness({ machine: a })
+    const [first, second] = await Promise.all([
+      a.build([GUI_BRANCH]),
+      b.build([GUI_BRANCH])
+    ])
+    assert.equal(first.run, second.run)
+    assert.equal(a.posts().length, 1)
+    assert.deepEqual(
+      [first.builds.ios.id, first.builds.android.id],
+      [second.builds.ios.id, second.builds.android.id]
+    )
+    // One requested the build; the other, after its claim, reused or joined
+    // that run and requested none:
+    assert.deepEqual(
+      [first.reused, second.reused].filter(reused => !reused).length,
+      1
+    )
+    assert.equal(
+      [...a.lines, ...b.lines].filter(line =>
+        line.startsWith('requested Mason run')
+      ).length,
+      1
+    )
+  })
+
+  it('keeps waiting past 10 minutes on a live claim, then reuses what its holder built', async () => {
+    const h = harness({ fresh: true })
+    const gui = h.world.commits.gui
+    const key = ownRefClaimKey({
+      gui: { ref: 'paul/e2eStackSwitch', commit: gui },
+      production: false
+    } as unknown as Composition)
+    const dir = join(h.ctx.cache.dir, 'claims', key)
+    mkdirSync(dir, { recursive: true })
+    const lock = join(dir, LOCK_FILE)
+    writeFileSync(
+      lock,
+      JSON.stringify({ runId: 'other', pid: 4242, at: '2026-12-01T09:59:00Z' })
+    )
+    let clock = Date.parse('2026-12-01T10:00:00Z')
+    const start = clock
+    let finished = false
+    h.ctx.cache.lock = {
+      // The holder's process lives throughout:
+      alive: () => true,
+      now: () => new Date(clock),
+      pause: async ms => {
+        clock += ms
+        // The holder's build finishes after 25 minutes:
+        if (!finished && clock - start > 25 * 60 * 1000) {
+          finished = true
+          for (const platform of ['ios', 'android'] as const)
+            h.mason.addBuild({
+              branch: 'paul/e2eStackSwitch',
+              commit: gui,
+              platform,
+              run: 'run-other'
+            })
+          unlinkSync(lock)
+        }
+      }
+    }
+    const answer = await h.build([GUI_BRANCH])
+    assert.equal(finished, true)
+    assert.equal(answer.reused, true)
+    assert.equal(answer.run, 'run-other')
+    assert.deepEqual(h.posts(), [])
+    assert.equal(existsSync(lock), false)
+  })
+
+  it('blocks once a live claim outlasts buildTimeoutMinutes, naming its run', async () => {
+    const h = harness({ fresh: true })
+    const key = ownRefClaimKey({
+      gui: { ref: 'paul/e2eStackSwitch', commit: h.world.commits.gui },
+      production: false
+    } as unknown as Composition)
+    const dir = join(h.ctx.cache.dir, 'claims', key)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, LOCK_FILE),
+      JSON.stringify({ runId: 'other', pid: 4242, at: '2026-12-01T09:59:00Z' })
+    )
+    let clock = 0
+    h.ctx.cache.lock = {
+      alive: () => true,
+      now: () => new Date(clock),
+      pause: async ms => {
+        clock += ms
+      }
+    }
+    await assert.rejects(h.build([GUI_BRANCH]), (error: Error) => {
+      assert.ok(error instanceof Blocked)
+      assert.match(
+        error.message,
+        /locked by run other \(pid 4242.*waited 90 minutes for its build request/
+      )
+      return true
+    })
+    assert.ok(clock >= 90 * 60 * 1000)
+    assert.deepEqual(h.posts(), [])
   })
 
   it('joins a run in flight with defaulted params, as after a timeout', async () => {
@@ -450,6 +569,49 @@ describe('a build branch', () => {
         )
     )
     assert.deepEqual(h.posts(), [])
+  })
+
+  it('packs and builds a composition once for two runs of it started at once on one machine', async () => {
+    const a = harness({ fresh: true })
+    const b = harness({ machine: a })
+    a.ctx.runId = () => 'AAAA'
+    b.ctx.runId = () => 'BBBB'
+    const withs = [GUI_BRANCH, 'edge-core-js=jon/fixLogin']
+    const [first, second] = await Promise.all([a.build(withs), b.build(withs)])
+    // One branch, one pack, one push, one build request, both runs on it:
+    assert.equal(first.hash, second.hash)
+    assert.equal(first.branch, second.branch)
+    assert.equal(first.run, second.run)
+    assert.equal(a.dev.puts.length, 1)
+    assert.equal([...a.pushes(), ...b.pushes()].length, 1)
+    assert.equal(a.posts().length, 1)
+    const claimer = a.pushes().length === 1 ? a : b
+    const waiter = claimer === a ? b : a
+    // The claimer built it; the run that waited joined its run:
+    assert.equal((claimer === a ? first : second).reused, false)
+    assert.ok(!waiter.lines.some(line => line.startsWith('pack ')))
+    // The claimer packed and committed in worktrees of its own run, removed
+    // once done:
+    const runId = claimer === a ? 'AAAA' : 'BBBB'
+    const added = claimer.exec.calls
+      .filter(call => call.args[0] === 'worktree' && call.args[1] === 'add')
+      .map(call => String(call.args[4]))
+    assert.equal(added.length, 2)
+    assert.match(added[0], new RegExp(`/edge-core-js/[^/]+_${runId}$`))
+    assert.match(
+      added[1],
+      new RegExp(`/build-${first.hash!.slice(0, 8)}_${runId}$`)
+    )
+    for (const dir of added)
+      assert.ok(
+        claimer.exec.calls.some(
+          call =>
+            call.args[0] === 'worktree' &&
+            call.args[1] === 'remove' &&
+            call.args.includes(dir)
+        ),
+        dir
+      )
   })
 
   it('reuses the branch with complete builds over a newer one without', async () => {
