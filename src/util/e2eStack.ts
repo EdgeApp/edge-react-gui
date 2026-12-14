@@ -23,9 +23,7 @@ import { raceTimeout, TIMED_OUT } from './raceTimeout'
  * uploads; and the info and rates servers the swap plugins are handed (used
  * only by an edge-exchange-plugins that reads them: see `stackSwapInit`).
  * Every other request stays where it was: the CDN, and the currency
- * plugins', swap providers' and ramp providers' own hosts. The link is
- * refused, saving nothing, while an account is logged in or a login is saved
- * (`saveE2eStackFromLink`).
+ * plugins', swap providers' and ramp providers' own hosts.
  *
  * The file is read once, before the keys warm-up and the core context, and
  * cached, so the running app keeps the servers it started with until it is
