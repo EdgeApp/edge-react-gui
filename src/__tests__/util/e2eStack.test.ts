@@ -268,7 +268,7 @@ describe('saveE2eStack', () => {
       ).toEqual({
         title: 'Test stack not set',
         message:
-          "A test stack can only be set on an app with no saved logins. Clear the app's data, then open the link again."
+          'A test stack can only be set on an app with no saved logins. Delete and reinstall the app, or clear its data, then open the link again.'
       })
       expect(await disklet.list()).toEqual({})
     }
