@@ -2,7 +2,6 @@ import { describe, expect, it, jest } from '@jest/globals'
 
 import type { EdgeE2eContext } from '../../../core/context'
 import type { ControlClient } from '../../../core/control'
-import type { CouchDoc } from '../../../stack/couch'
 import spec from './servers.e2e'
 
 // The scenarios' device steps do nothing here; only their stack calls are
@@ -19,6 +18,10 @@ jest.mock('../../../rigs/modals', () => ({
   ...jest.requireActual<object>('../../../rigs/modals'),
   dismissModals: jest.fn(async () => {})
 }))
+
+// A test may not import the stack's own modules, so its document type
+// comes from the control client's:
+type CouchDoc = Awaited<ReturnType<ControlClient['find']>>[number]
 
 const LOGIN_ID = 'bG9naW4='
 
