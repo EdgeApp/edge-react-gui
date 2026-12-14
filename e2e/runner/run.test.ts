@@ -782,7 +782,7 @@ export default {
     assert.equal(result(android.runDir).runner.devices.phone.id, ANDROID)
   })
 
-  it("takes each app id from --app, else the settings, else the build's bundle id", async () => {
+  it("takes each app id from --app, else the settings, else the build's bundle id, and blocks an override naming another app", async () => {
     const appIds = (b: ReturnType<typeof bench>): string[] =>
       b.fake.devices.commands
         .filter(command => command.name === 'clearState')
@@ -804,9 +804,42 @@ export default {
     )
     assert.equal(answer.status, 'passed', answer.reason)
     assert.deepEqual(appIds(recorded), ['co.edgesecure.e2e'])
-    // The settings come before the build, and --app before both:
+    // An override that names the recorded app is taken:
+    const same = bench()
+    same.deps.build = async () => withBundle('co.edgesecure.app')
+    answer = await runTest(same.deps, options(same.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.deepEqual(appIds(same), ['co.edgesecure.app'])
+    // One that names another app blocks, before a stack or a lease: the
+    // build installs the recorded app, not the override's.
+    const other = bench()
+    other.deps.build = async () => withBundle('app.edge.develop')
+    answer = await runTest(
+      other.deps,
+      options(other.testFile, { stack: 'p07' })
+    )
+    assert.equal(answer.status, 'blocked')
+    assert.equal(
+      answer.reason,
+      `the settings' apps.edge-ios (co.edgesecure.app) names another app than Mason's ios build ${BUILD.builds.ios.id}, which is app.edge.develop: drop it, or add or drop --production`
+    )
+    answer = await runTest(
+      other.deps,
+      options(other.testFile, {
+        stack: 'p07',
+        apps: { 'edge-ios': 'co.edgesecure.given' }
+      })
+    )
+    assert.equal(answer.status, 'blocked')
+    assert.match(
+      String(answer.reason),
+      /^--app edge-ios=co\.edgesecure\.given names another app than Mason's ios build/
+    )
+    assert.deepEqual(appIds(other), [])
+    assert.equal(other.fake.devices.leases.size, 0)
+    // A build with no recorded app takes the settings, and --app before them:
     const set = bench()
-    set.deps.build = async () => withBundle('co.edgesecure.e2e')
+    set.deps.build = async () => withBundle('')
     answer = await runTest(set.deps, options(set.testFile, { stack: 'p07' }))
     assert.equal(answer.status, 'passed', answer.reason)
     answer = await runTest(
@@ -934,6 +967,29 @@ export default {
     assert.deepEqual(result(refused.runDir).runner.setupFailed, {
       phase: 'build'
     })
+    // With --production: refused before the build, since a stage's goldens
+    // are the develop app's.
+    const p = bench(spec(accepting))
+    let built = false
+    p.deps.build = async () => {
+      built = true
+      return BUILD
+    }
+    const production = await runTest(
+      p.deps,
+      options(p.testFile, {
+        stack: 'p07',
+        acceptGoldens: ['wallets-listed'],
+        production: true
+      })
+    )
+    assert.equal(production.status, 'blocked')
+    assert.equal(
+      production.reason,
+      "--accept-goldens is refused with --production: a stage's goldens are the develop app's"
+    )
+    assert.equal(built, false)
+    assert.equal(p.fake.devices.leases.size, 0)
   })
 
   it('picks the first surface whose classes the target lists, and blocks when none is', () => {

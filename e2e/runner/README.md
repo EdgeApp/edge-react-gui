@@ -152,7 +152,7 @@ An e2e build is the develop app, `app.edge.develop`: the GUI's Masonfile
 builds an `e2e` run with the develop profile's configs (its Firebase files,
 `config.json` and keys), deploy patches (bundle id and display name), build
 number, ad hoc signing and Android keystore, as a `develop` branch build
-has, on whatever branch. `--production` on `run` or `build` asks for the
+has, on any branch but a store branch. `--production` on `run` or `build` asks for the
 production app, `co.edgesecure.app`, with the default configs instead: the
 request sends `production: true`, and the composition is keyed on it, so a
 develop build is never reused for a production run, nor the reverse. A GUI
@@ -166,17 +166,32 @@ installing. On Android's "Open with" chooser it taps the installed app's own
 name, `Edge Develop` or `Edge`, or "Just once" on a chooser titled "Open
 with" that name. The Masonfile refuses the e2e variant on a store branch
 (`master`, `beta`, `staging`), and signs every e2e APK, develop or
-production, with the develop keystore, so no e2e build can upgrade a store
-install of Edge.
+production, with the develop keystore, so no e2e APK can upgrade a store
+install of Edge. That holds for Android only: a `--production` run's iOS
+build is `co.edgesecure.app` signed ad hoc on Edge's team, which replaces
+an App Store Edge, keeping its data, on any phone in the ad hoc profile.
+Install one only on a test phone.
+
+A stack's info server allows App Attest for `co.edgesecure.app` alone (its
+built-in list; a stack writes no `appAttestation` document), so a default
+run's develop app never completes App Attest on a stack: it is refused at
+`v1/attest/apple` on every launch and uses the unattested key path.
+
+A stage's goldens are drawn by the develop app. A `--production` run is
+checked against the same pins, so a checkpoint the two apps draw
+differently fails on it, and it cannot `--accept-goldens` (refused before
+the build).
 
 ### App ids
 
 Each app's id is the bundle id Mason recorded on the `e2e` build the run
 installs, so a run needs none. `--app <kind>=<id>` (`edge-ios`,
-`edge-android`) overrides it, and so does the settings file's `apps`
-(Settings), `--app` first. A build whose record names no bundle id, with
-neither override, blocks once the build is found, before a stack or a phone
-is taken.
+`edge-android`) names it for a build whose record has no bundle id, and so
+does the settings file's `apps` (Settings), `--app` first. An override that
+names another app than the build's recorded one blocks (drop it, or add or
+drop `--production`), as does a build whose record names no bundle id with
+neither override, once the build is found, before a stack or a phone is
+taken.
 
 ## Devices through Mason
 
@@ -484,11 +499,14 @@ pinsIntegrity: "<sorted JSON>" }` on the module's branch (a tag or commit
   `https://github.com/` to SSH, that is its SSH key). No token is used to
   push. The branch name holds the hash and the `<run4>`, so it is never
   force-pushed.
-- **Builds.** With no app dependency named, the build is the GUI ref's own
-  `e2e` build, requested when the builds server has none. Otherwise the builds server builds the
-  build branch with `params: { e2e: true, production: <--production> }`, unless it already has an `e2e`
-  build of the run's app (Which app a run installs) for that commit. A run already queued or running for the same
-  commit is joined rather than requested again. The runner waits up to
+- **Builds.** With no app dependency named, the builds server builds the
+  GUI ref itself; otherwise it builds the build branch. Either way the
+  request sends `params: { e2e: true, production: <--production> }`, or
+  `{ e2e: true }` alone for a Masonfile with no `production` param (Which
+  app a run installs), and is made only when the branch has no `e2e` build
+  of the run's app for that commit: a build of the other app, or one whose
+  app Mason did not record, is never reused. A run already queued or
+  running for the same commit is joined rather than requested again. The runner waits up to
   `buildTimeoutMinutes`, polling every 30 seconds. A failed run is a harness
   error naming the Mason run; a GUI ref without the `e2e` param is blocked.
 - **Nodes.** The runner names no Mason node, for builds or packs: each
@@ -549,7 +567,7 @@ it; a test file of another checkout blocks. In order:
 
 The runner merges its own `runner` object into `result.json`: `devices`
 (role → device id, lease id, class), `apps` (app kind → the app id it
-installed), `setupFailed` (`{ phase, role, device }`
+used), `setupFailed` (`{ phase, role, device }`
 when setup broke: `build`, `stack`, `restore`, `lease`, `installApp`,
 `clearState`, `stackLink`, `launch` or `handoff`), and `masonOutage`. When
 setup fails before the harness runs, the runner writes `result.json` itself.

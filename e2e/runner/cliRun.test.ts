@@ -747,11 +747,78 @@ describe('the run, devices and goldens commands', () => {
 })
 
 describe('the fake bench', () => {
+  it('hands --production to the build, and production: false without it', async () => {
+    const out = mkdtempSync(join(tmpdir(), 'edge-e2e-bench-'))
+    const { checkout, testFile, harness } = fixtureCheckout()
+    const bench = await startBench({
+      out,
+      pinInto: checkout,
+      ports: { mason: 47_320, control: 47_321, bucket: 47_322 }
+    })
+    const buildOptions: unknown[] = []
+    try {
+      for (const extra of [[], ['--production']]) {
+        const lines: string[] = []
+        const code = await main(
+          [
+            'run',
+            testFile,
+            '--scenario',
+            'hello',
+            '--surface',
+            'ios-app',
+            '--stack',
+            join(out, 'stack.json'),
+            ...extra
+          ],
+          {
+            env: {
+              HOME: out,
+              EDGE_E2E_CONFIG: join(out, 'config.json'),
+              ...bench.servers
+            },
+            print: line => lines.push(line),
+            checkout,
+            harness,
+            s3For: bench.s3For,
+            run: {
+              build: async (_withs, _checkout, options) => {
+                buildOptions.push(options)
+                return {
+                  ...BUILD,
+                  builds: {
+                    ios: bench.fake.addBuild({
+                      branch: 'b',
+                      commit: 'c'.repeat(40),
+                      platform: 'ios'
+                    }),
+                    android: bench.fake.addBuild({
+                      branch: 'b',
+                      commit: 'c'.repeat(40),
+                      platform: 'android'
+                    })
+                  }
+                }
+              }
+            }
+          }
+        )
+        assert.equal(code, 0, lines.join('\n'))
+      }
+      // The develop app's build, unless the run asks for production:
+      assert.deepEqual(buildOptions, [
+        { production: false },
+        { production: true }
+      ])
+    } finally {
+      await bench.close()
+    }
+  })
+
   it('serves a whole run on fixed ports, and scripts its failures', async () => {
     const out = mkdtempSync(join(tmpdir(), 'edge-e2e-bench-'))
     const { checkout, testFile, harness } = fixtureCheckout()
     const bench = await startBench({ out, pinInto: checkout })
-    const buildOptions: unknown[] = []
     const runOnce = async (
       extra: string[] = [],
       env: Record<string, string> = {
@@ -781,24 +848,21 @@ describe('the fake bench', () => {
           harness,
           s3For: bench.s3For,
           run: {
-            build: async (_withs, _checkout, options) => {
-              buildOptions.push(options)
-              return {
-                ...BUILD,
-                builds: {
-                  ios: bench.fake.addBuild({
-                    branch: 'b',
-                    commit: 'c'.repeat(40),
-                    platform: 'ios'
-                  }),
-                  android: bench.fake.addBuild({
-                    branch: 'b',
-                    commit: 'c'.repeat(40),
-                    platform: 'android'
-                  })
-                }
+            build: async () => ({
+              ...BUILD,
+              builds: {
+                ios: bench.fake.addBuild({
+                  branch: 'b',
+                  commit: 'c'.repeat(40),
+                  platform: 'ios'
+                }),
+                android: bench.fake.addBuild({
+                  branch: 'b',
+                  commit: 'c'.repeat(40),
+                  platform: 'android'
+                })
               }
-            }
+            })
           }
         }
       )
@@ -807,11 +871,6 @@ describe('the fake bench', () => {
     try {
       const first = await runOnce()
       assert.equal(first.code, 0, first.lines.join('\n'))
-      // The develop app's build, unless the run asks for production:
-      assert.deepEqual(buildOptions, [{ production: false }])
-      const production = await runOnce(['--production'])
-      assert.equal(production.code, 0, production.lines.join('\n'))
-      assert.deepEqual(buildOptions.at(-1), { production: true })
       assert.ok(
         existsSync(
           join(checkout, 'e2e', 'goldens', 'edge', `${PINNED[0]}.sha256`)
