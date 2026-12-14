@@ -625,6 +625,18 @@ describe('select', () => {
         ])
       )
     }
+    // The swap scenes, the quote window and the error card whose texts and
+    // times swapQuote's waits copy select it:
+    for (const file of [
+      'src/components/scenes/SwapProcessingScene.tsx',
+      'src/hooks/swap/useSwapRequestOptions.ts',
+      'src/components/progress-indicators/CancellableProcessingScene.tsx',
+      'src/util/swapErrorDisplay.ts'
+    ]) {
+      expect(selectScenarios(SPECS, [file], REPO)).toEqual(
+        expect.arrayContaining(['platform/stack/servers#swapQuote'])
+      )
+    }
     // `./` and an absolute path name the same file (one only hello covers):
     expect(
       selectScenarios(SPECS, ['./src/components/scenes/LoginScene.tsx'], REPO)
