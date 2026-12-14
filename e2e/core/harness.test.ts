@@ -675,6 +675,50 @@ describe('what is not the app', () => {
     expect(result.status).toBe('passed')
   })
 
+  describe('a system screen', () => {
+    const shadeSpec = (text: string): typeof hello => ({
+      ...hello,
+      scenarios: {
+        shade: async (ctx: EdgeE2eContext) => {
+          await launchCleared(ctx, 'phone')
+          device.foregroundApp = async () => 'test.launcher'
+          device.screen.splice(0, device.screen.length, 'Bitcoin is up 5%')
+          await ctx.checkpoint('shade', {
+            systemScreen: true,
+            expect: [{ text }]
+          })
+        }
+      }
+    })
+
+    it('checks its expect and saves its screenshot with another app in front', async () => {
+      const result = await runScenario(
+        shadeSpec('Bitcoin is up 5%'),
+        'shade',
+        handoff(),
+        live(),
+        { control }
+      )
+      expect(result.status).toBe('passed')
+      expect(device.steps()).toContain('assertVisible Bitcoin is up 5%')
+      expect(existsSync(join(dir, 'run', 'shade-phone.png'))).toBe(true)
+    })
+
+    it('fails when its expect is not on the screen', async () => {
+      const result = await runScenario(
+        shadeSpec('Ethereum is up 5%'),
+        'shade',
+        handoff(),
+        live(),
+        { control }
+      )
+      expect(result.status).toBe('failed')
+      expect(result.reason).toBe(
+        'Checkpoint shade: not visible: {"text":"Ethereum is up 5%"}'
+      )
+    })
+  })
+
   it('is a harness error for a DeviceError of the runner, matched by name', async () => {
     class RunnerDeviceError extends Error {
       name = 'DeviceError'
