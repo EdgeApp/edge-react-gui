@@ -31,6 +31,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { NPM_PIN } from '../core/composition'
 import { type AppPhase, installBuild, localBuild, pointAtStack } from './apps'
 import {
   capabilitiesOf,
@@ -802,7 +803,7 @@ export function compositionOf(build: BuildAnswer): Record<string, string> {
   }
   for (const module of build.composition.modules)
     out[module.module] =
-      module.commit ?? `npm:${module.registry?.version ?? module.ref}`
+      module.commit ?? `${NPM_PIN}${module.registry?.version ?? module.ref}`
   return out
 }
 

@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 
+import { npmPinned } from '../core/composition'
 import { readStackRef, runDepsOf, wiringOf } from './cli'
 import { lockRunId, setLockRunId } from './compositions/dirLock'
 import { Containment } from './contain'
@@ -1077,29 +1078,30 @@ export default {
       () => pickSurface(needs, new Set()),
       /lists no device for any surface \(ios-app: ios-phone; android-app: android-phone\)/
     )
-    assert.deepEqual(
-      compositionOf({
-        ...BUILD,
-        composition: {
-          ...BUILD.composition,
-          modules: [
-            { module: 'edge-core-js', ref: 'x', commit: 'f'.repeat(40) } as any,
-            {
-              module: 'edge-sync-client',
-              ref: '1.2.3',
-              registry: { version: '1.2.3' }
-            } as any,
-            { module: 'zcash-native', ref: 'r' } as any
-          ]
-        }
-      }),
-      {
-        'edge-react-gui': 'c'.repeat(40),
-        'edge-core-js': 'f'.repeat(40),
-        'edge-sync-client': 'npm:1.2.3',
-        'zcash-native': 'npm:r'
+    const composed = compositionOf({
+      ...BUILD,
+      composition: {
+        ...BUILD.composition,
+        modules: [
+          { module: 'edge-core-js', ref: 'x', commit: 'f'.repeat(40) } as any,
+          {
+            module: 'edge-sync-client',
+            ref: '1.2.3',
+            registry: { version: '1.2.3' }
+          } as any,
+          { module: 'zcash-native', ref: 'r' } as any
+        ]
       }
-    )
+    })
+    assert.deepEqual(composed, {
+      'edge-react-gui': 'c'.repeat(40),
+      'edge-core-js': 'f'.repeat(40),
+      'edge-sync-client': 'npm:1.2.3',
+      'zcash-native': 'npm:r'
+    })
+    // A spec reads the same format through core's npmPinned:
+    assert.equal(npmPinned(composed, 'edge-sync-client'), true)
+    assert.equal(npmPinned(composed, 'edge-core-js'), false)
   })
 
   it('blocks a role whose class does not run on its surface', async () => {
