@@ -187,7 +187,8 @@ describe('goldens', () => {
     for (const variant of [
       'ios-phone-ios26',
       'ios-phone-ios27',
-      'android-phone-android16'
+      'android-phone-android16',
+      'ios-phone-plus-ios26'
     ])
       writePin(gui, DEFAULT_SUITE, `${PREFIX}wallets-listed-${variant}`, sha)
     writePin(gui, DEFAULT_SUITE, `${PREFIX}wallets-listed-ios-phone`, sha)
@@ -207,6 +208,13 @@ describe('goldens', () => {
       'wallets-listed-ios-phone-ios27'
     ])
     assert.deepEqual(keys(['ios-phone-ios25']), [])
+    // The larger iPhone's pin is its own: the iPhone 15 runs above skip it.
+    assert.deepEqual(keys(['ios-phone-plus-ios26']), [
+      'wallets-listed-ios-phone-plus-ios26'
+    ])
+    assert.deepEqual(keys(['ios-phone-plus']), [
+      'wallets-listed-ios-phone-plus-ios26'
+    ])
   })
 
   it("accepts into the new pin path, per the leased device's OS", async () => {

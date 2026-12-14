@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { DEVICE_CLASSES as HARNESS_CLASSES } from '../core/e2eSpec'
+import { CLASS_OS } from '../core/goldens'
 import {
   capabilitiesOf,
   CLASSES,
   describeNeed,
+  DEVICE_CLASSES,
   matches,
   platformOf
 } from './capabilities'
@@ -78,6 +81,15 @@ describe('capabilities', () => {
       capabilitiesOf(phone('b@lab', {}, { class: 'ios-phone' })),
       { class: 'ios-phone', features: [] }
     )
+  })
+
+  it("lists the harness's classes, each on the OS the harness gives it", () => {
+    // The harness may not import classes.json, so a class added to one list
+    // alone fails here rather than on a device run:
+    assert.deepEqual([...DEVICE_CLASSES].sort(), [...HARNESS_CLASSES].sort())
+    for (const cls of HARNESS_CLASSES) {
+      assert.equal(platformOf(cls), CLASS_OS[cls], cls)
+    }
   })
 
   it('matches the larger iPhone only to a role that needs it', () => {
