@@ -117,6 +117,33 @@ async function openNotifications(ctx: EdgeE2eContext): Promise<void> {
 }
 
 /**
+ * Runs a scenario's cleanup steps in order, each one whether or not an
+ * earlier one failed, and logs each failure. After a body that threw, the
+ * body's error says what the run found, so it is the one that ends the
+ * run; after a body that passed, the first failure is thrown.
+ */
+async function cleanUp(
+  ctx: EdgeE2eContext,
+  bodyPassed: boolean,
+  steps: Array<() => Promise<void>>
+): Promise<void> {
+  let failure: { error: unknown } | undefined
+  for (const step of steps) {
+    try {
+      await step()
+    } catch (error: unknown) {
+      ctx.log(
+        `cleanup failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      )
+      failure ??= { error }
+    }
+  }
+  if (bodyPassed && failure != null) throw failure.error
+}
+
+/**
  * From the welcome screen, opens the password sign-in scene's Help and
  * scrolls to the end of the modal, its footer: the version, the build and,
  * when the app runs on a saved stack, "Test stack: <name>" as its last
@@ -666,6 +693,7 @@ export default defineHarness({
       const earlier = new Set(
         (await control.find('push-devices', holdsLogin)).map(doc => doc._id)
       )
+      let passed = false
       try {
         await control.setFixedRates(FIXED_RATES)
         await launchCleared(ctx, 'phone')
@@ -763,14 +791,21 @@ export default defineHarness({
           },
           device._id
         )
+        passed = true
       } finally {
-        if (rows.length > 0) {
-          await control.removeDocs(
-            RATES_DATA,
-            rows.map(row => row._id)
-          )
-        }
-        await control.setFixedRates(null)
+        await cleanUp(ctx, passed, [
+          async () => {
+            if (rows.length > 0) {
+              await control.removeDocs(
+                RATES_DATA,
+                rows.map(row => row._id)
+              )
+            }
+          },
+          async () => {
+            await control.setFixedRates(null)
+          }
+        ])
       }
     }
   }

@@ -149,8 +149,16 @@ describe('the stack servers spec', () => {
     })
   })
 
-  it('pushReal blames the stack, quoting its push logs, when no push is sent', async () => {
-    // This launch's device registers once the app is up, with its alert:
+  /**
+   * pushReal on a stack where this launch's device registers once the app
+   * is up, with its Bitcoin alert, and the push server's units log `logs`
+   * once the price has moved. The cleanup calls are `cleanup`'s.
+   */
+  function pushRealContext(
+    logs: Record<string, string>,
+    cleanup: Pick<ControlClient, 'removeDocs' | 'setFixedRates'>,
+    runLog: string[]
+  ): EdgeE2eContext & { checkpoint: jest.Mock } {
     let deviceReads = 0
     const find = jest.fn(async (db: string): Promise<CouchDoc[]> => {
       if (db === 'push-devices') {
@@ -169,28 +177,35 @@ describe('the stack servers spec', () => {
         }
       ]
     })
-    // The price-change daemon never decides, and nothing is published:
     const serverLog = jest.fn(async (unit: string, since?: number | 'end') =>
       since === 'end'
         ? { from: 0, to: 7, text: '' }
-        : { from: 7, to: 15, text: unit === 'push-publish' ? '' : 'started\n' }
+        : { from: 7, to: 15, text: logs[unit] ?? '' }
     )
+    const ctx = contextOf(
+      {
+        ...cleanup,
+        find,
+        serverLog,
+        putDocs: jest.fn(async () => {})
+      } as unknown as Partial<ControlClient>,
+      runLog
+    )
+    ctx.device = (() => ({
+      pressKey: async () => {},
+      swipe: async () => {}
+    })) as unknown as EdgeE2eContext['device']
+    return ctx
+  }
+
+  // The price-change daemon never decides, and nothing is published:
+  const NO_SEND = { 'push-price-change': 'started\n' }
+
+  it('pushReal blames the stack, quoting its push logs, when no push is sent', async () => {
     const setFixedRates = jest.fn(async () => {})
     const removeDocs = jest.fn(async () => {})
     const logs: string[] = []
-    const ctx = contextOf(
-      {
-        find,
-        serverLog,
-        setFixedRates,
-        removeDocs,
-        putDocs: jest.fn(async () => {})
-      } as unknown as Partial<ControlClient>,
-      logs
-    )
-    ctx.device = (() => ({
-      pressKey: async () => {}
-    })) as unknown as EdgeE2eContext['device']
+    const ctx = pushRealContext(NO_SEND, { setFixedRates, removeDocs }, logs)
 
     // jestSetup fakes the timers, so the polls' waits are run here:
     const done = spec.scenarios.pushReal(ctx).catch((error: unknown) => error)
@@ -205,6 +220,52 @@ describe('the stack servers spec', () => {
     )
     expect(logs).toContain('push-price-change log:\nstarted\n')
     expect(setFixedRates).toHaveBeenLastCalledWith(null)
+    expect(removeDocs).toHaveBeenCalled()
+  })
+
+  it('pushReal keeps its own error, and runs every cleanup step, when its cleanup fails too', async () => {
+    const setFixedRates = jest.fn(async (rates: unknown) => {
+      if (rates == null) throw new Error('UnitsNotReady')
+    })
+    const removeDocs = jest.fn(async () => {
+      throw new Error('POST /couch/remove: 502')
+    })
+    const logs: string[] = []
+    const ctx = pushRealContext(NO_SEND, { setFixedRates, removeDocs }, logs)
+
+    const done = spec.scenarios.pushReal(ctx).catch((error: unknown) => error)
+    await jest.advanceTimersByTimeAsync(2000 + 58000)
+    const error = await done
+    expect(error).toBeInstanceOf(HarnessError)
+    expect((error as Error).message).toContain(
+      'No push sent to the device by the publish daemon within 58 s'
+    )
+    expect(logs).toContain('cleanup failed: POST /couch/remove: 502')
+    expect(logs).toContain('cleanup failed: UnitsNotReady')
+    expect(setFixedRates).toHaveBeenLastCalledWith(null)
+  })
+
+  it('pushReal fails on a cleanup step that fails after it passed', async () => {
+    const setFixedRates = jest.fn(async (rates: unknown) => {
+      if (rates == null) throw new Error('UnitsNotReady')
+    })
+    const removeDocs = jest.fn(async () => {})
+    const ctx = pushRealContext(
+      {
+        'push-price-change': 'Sending price change\n',
+        'push-publish': 'Send to device: mine\n'
+      },
+      { setFixedRates, removeDocs },
+      []
+    )
+
+    await expect(spec.scenarios.pushReal(ctx)).rejects.toThrow(
+      /^UnitsNotReady$/
+    )
+    expect(ctx.checkpoint).toHaveBeenCalledWith(
+      'push-real-shade',
+      expect.anything()
+    )
     expect(removeDocs).toHaveBeenCalled()
   })
 })
