@@ -315,8 +315,8 @@ export default defineHarness({
       const { control } = ctx.stack
       // Yesterday's prices are plain rows in the rates server's database:
       const rows = rateHistoryDocs(yesterdayHistory(Date.now()))
-      await control.setFixedRates(FIXED_RATES)
       try {
+        await control.setFixedRates(FIXED_RATES)
         await control.putDocs(RATES_DATA, rows)
 
         await launchCleared(ctx, 'phone')
@@ -345,8 +345,8 @@ export default defineHarness({
 
     async markets(ctx) {
       const { control, hosts } = ctx.stack
-      await control.setFixedRates(FIXED_RATES)
       try {
+        await control.setFixedRates(FIXED_RATES)
         await control.setCoinrank(COINRANK)
         const { to: since } = await control.serverLog('caddy', 'end')
 
