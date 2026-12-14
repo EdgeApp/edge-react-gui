@@ -1,6 +1,6 @@
 // The run against this checkout's harness (e2e/core/harness.ts) and specs:
 // the hello world and the tour, on the fake devices target, with a local fake
-// control server.
+// control server, and the larger iPhone's test's needs.
 
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -33,6 +33,14 @@ const TOUR = join(
   'platform',
   'devices',
   'tour.e2e.ts'
+)
+const LARGE = join(
+  CHECKOUT,
+  'e2e',
+  'tests',
+  'platform',
+  'devices',
+  'largePhone.e2e.ts'
 )
 const IOS = 'phone-1@lab'
 
@@ -76,7 +84,7 @@ describe('the real harness', () => {
     ...extra
   })
 
-  it('loads both specs and reads their needs through the harness', () => {
+  it('loads the specs and reads their needs through the harness', () => {
     for (const file of [HELLO, TOUR]) {
       const loaded = loadSpec(file)
       const needs = readNeeds(loaded.harness, loaded.spec)
@@ -93,6 +101,18 @@ describe('the real harness', () => {
       )
       assert.deepEqual(needs.fixtures, ['hello'])
     }
+    // The larger iPhone's test needs only the Plus, on the iOS surface:
+    const large = loadSpec(LARGE)
+    const needs = readNeeds(large.harness, large.spec)
+    assert.deepEqual(
+      needs.surfaces.map(surface => [
+        surface.surface,
+        surface.roles.map(role => role.class),
+        surface.apps
+      ]),
+      [['ios-app', ['ios-phone-plus'], ['edge-ios']]]
+    )
+    assert.deepEqual(needs.fixtures, ['hello'])
   })
 
   it('passes the hello world, with its checkpoint layers in result.json', async () => {

@@ -1,4 +1,5 @@
 {
   "ios-phone": { "platform": "ios" },
-  "android-phone": { "platform": "android" }
+  "android-phone": { "platform": "android" },
+  "ios-phone-plus": { "platform": "ios" }
 }

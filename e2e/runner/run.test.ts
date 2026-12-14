@@ -34,7 +34,13 @@ import {
   TEST_TESTER_KEY,
   TEST_WORK_KEY
 } from './test/fakeMason'
-import { BUILD, fixtureCheckout, runDeps, STACK } from './test/fakeRun'
+import {
+  BUILD,
+  FIXTURE_SPEC,
+  fixtureCheckout,
+  runDeps,
+  STACK
+} from './test/fakeRun'
 
 const IOS = 'phone-1@lab'
 const ANDROID = 'phone-2@lab'
@@ -558,6 +564,86 @@ export default {
     })
     const again = await runTest(deps, options(testFile, { surface: 'ios-app' }))
     assert.equal(again.reason, 'no ios-phone on mason.example.test')
+  })
+
+  it('leases the larger iPhone only for a role that needs it', async () => {
+    const plusSpec = FIXTURE_SPEC.replace(
+      "{ role: 'phone', needs: { class: 'ios-phone' }",
+      "{ role: 'phone', needs: { class: 'ios-phone-plus' }"
+    )
+    assert.notEqual(plusSpec, FIXTURE_SPEC)
+    // No Plus on the target: blocked at once, naming the class.
+    const missing = bench(plusSpec)
+    const blocked = await runTest(
+      missing.deps,
+      options(missing.testFile, { surface: 'ios-app', stack: 'p07' })
+    )
+    assert.equal(blocked.status, 'blocked')
+    assert.equal(blocked.reason, 'no ios-phone-plus on mason.example.test')
+    assert.deepEqual(missing.deps.events, [])
+
+    // A Plus that is attached but busy is waited for, after the build:
+    const busy = bench(plusSpec)
+    busy.fake.devices.addPhone({
+      id: 'plus-3@lab',
+      platform: 'ios',
+      capabilities: { class: 'ios-phone-plus', features: [] }
+    })
+    busy.fake.devices.leases.set('lease-9@lab', {
+      id: 'lease-9@lab',
+      device: 'plus-3@lab',
+      holder: 'key:other',
+      label: 'someone',
+      ttlSec: 60,
+      state: 'active'
+    })
+    busy.fake.devices.phones.find(p => p.id === 'plus-3@lab')!.lease =
+      'lease-9@lab'
+    busy.deps.config.deviceWaitMinutes = 1
+    const waited = await runTest(
+      busy.deps,
+      options(busy.testFile, { surface: 'ios-app', stack: 'p07' })
+    )
+    assert.equal(busy.deps.events[0], 'build')
+    assert.equal(waited.reason, 'no free ios-phone-plus on mason.example.test')
+    assert.ok(
+      busy.deps.lines.includes(
+        'no free ios-phone-plus on mason.example.test yet; waiting up to 1 min'
+      )
+    )
+
+    // With a Plus beside the iPhone, the Plus role takes the Plus:
+    const plus = bench(plusSpec)
+    plus.fake.devices.addPhone({
+      id: 'plus-3@lab',
+      platform: 'ios',
+      capabilities: { class: 'ios-phone-plus', features: [] }
+    })
+    const ran = await runTest(
+      plus.deps,
+      options(plus.testFile, { surface: 'ios-app', stack: 'p07' })
+    )
+    assert.equal(ran.status, 'passed', ran.reason)
+    assert.equal(result(ran.runDir).runner.devices.phone.id, 'plus-3@lab')
+    assert.equal(
+      result(ran.runDir).runner.devices.phone.class,
+      'ios-phone-plus'
+    )
+
+    // And an ios-phone role never takes it, even listed first:
+    const iphone = bench()
+    iphone.fake.devices.phones.unshift({
+      ...iphone.fake.devices.phones[0],
+      id: 'plus-0@lab',
+      name: 'plus-0',
+      capabilities: { class: 'ios-phone-plus', features: [] }
+    })
+    const hello = await runTest(
+      iphone.deps,
+      options(iphone.testFile, { surface: 'ios-app', stack: 'p07' })
+    )
+    assert.equal(hello.status, 'passed', hello.reason)
+    assert.equal(result(hello.runDir).runner.devices.phone.id, IOS)
   })
 
   it('does not block on a phone that is only busy: it builds, then waits for it', async () => {
