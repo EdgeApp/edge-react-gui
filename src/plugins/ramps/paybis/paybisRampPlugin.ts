@@ -54,10 +54,7 @@ import type {
   FiatPaymentType,
   SaveTxActionParams
 } from '../../gui/fiatPluginTypes'
-import type {
-  FiatProviderAssetMap,
-  FiatProviderSupportedRegions
-} from '../../gui/fiatProviderTypes'
+import type { FiatProviderSupportedRegions } from '../../gui/fiatProviderTypes'
 import { FiatProviderError } from '../../gui/fiatProviderTypes'
 import { assert, isWalletTestnet } from '../../gui/pluginUtils'
 import {
@@ -68,7 +65,6 @@ import {
   RETURN_URL_SUCCESS,
   validateRegion
 } from '../../gui/providers/common'
-import { addTokenToArray } from '../../gui/util/providerUtils'
 import { rampDeeplinkManager, type RampLink } from '../rampDeeplinkHandler'
 import type {
   RampApproveQuoteParams,
@@ -127,8 +123,6 @@ const asPaymentMethodId = asValue(
   'method-id-mass-pay-credit-card-out',
   'method-id_bridgerpay_revolutpay',
   'method-id-trustly',
-  'fake-id-googlepay',
-  'fake-id-applepay',
   'method-id_bridgerpay_directa24_pse',
   'method-id_bridgerpay_directa24_colombia_payout',
   'method-id_bridgerpay_directa24_spei',
@@ -353,8 +347,6 @@ const PAYMENT_METHOD_MAP: Record<PaymentMethodId, FiatPaymentType> = {
   'method-id-mass-pay-out': 'credit', // Legacy US card payout slug (now retired by Paybis)
   'method-id-mass-pay-credit-card-out': 'credit', // Current US card payout slug
   'method-id_bridgerpay_revolutpay': 'revolut',
-  'fake-id-googlepay': 'googlepay',
-  'fake-id-applepay': 'applepay',
   'method-id_bridgerpay_directa24_pse': 'pse',
   'method-id_bridgerpay_directa24_colombia_payout': 'colombiabank',
   'method-id_bridgerpay_directa24_spei': 'spei',
@@ -487,13 +479,6 @@ export const paybisRampPlugin: RampPluginFactory = (
   // Store actual payout method IDs from API response (varies by user's IP/region)
   const sellPayoutMethodIds: Partial<Record<FiatPaymentType, PaymentMethodId>> =
     {}
-  const allowedCurrencyCodes: Record<
-    FiatDirection,
-    Partial<Record<FiatPaymentType, FiatProviderAssetMap>>
-  > = {
-    buy: { credit: { providerId: pluginId, fiat: {}, crypto: {} } },
-    sell: { credit: { providerId: pluginId, fiat: {}, crypto: {} } }
-  }
 
   const initializeBuyPairs = async (): Promise<void> => {
     if (state == null) throw new Error('Plugin not initialized')
@@ -507,52 +492,6 @@ export const paybisRampPlugin: RampPluginFactory = (
         apiKey
       })
       paybisPairs.buy = asPaybisBuyPairs(response)
-    }
-
-    if (paybisPairs.buy != null) {
-      const ccMethod = paybisPairs.buy.data.find(
-        pair => pair.name === 'method-id-credit-card'
-      )
-      if (ccMethod != null) {
-        paybisPairs.buy.data.push({
-          name: 'fake-id-googlepay',
-          pairs: ccMethod.pairs
-        })
-        paybisPairs.buy.data.push({
-          name: 'fake-id-applepay',
-          pairs: ccMethod.pairs
-        })
-      }
-
-      for (const paymentMethodPairs of paybisPairs.buy.data) {
-        const { name, pairs } = paymentMethodPairs
-        if (name == null) continue
-        const edgePaymentType = PAYMENT_METHOD_MAP[name]
-        if (edgePaymentType == null) continue
-        for (const pair of pairs) {
-          const { from, to } = pair
-
-          let paymentMethodObj = allowedCurrencyCodes.buy[edgePaymentType]
-          if (paymentMethodObj == null) {
-            paymentMethodObj = { providerId: pluginId, crypto: {}, fiat: {} }
-            allowedCurrencyCodes.buy[edgePaymentType] = paymentMethodObj
-          }
-          paymentMethodObj.fiat[`iso:${from}`] = true
-
-          for (const code of to) {
-            const edgeTokenId = PAYBIS_TO_EDGE_CURRENCY_MAP[code.currencyCode]
-            if (edgeTokenId != null) {
-              const { pluginId: currencyPluginId } = edgeTokenId
-              let tokens = paymentMethodObj.crypto[currencyPluginId]
-              if (tokens == null) {
-                tokens = []
-                paymentMethodObj.crypto[currencyPluginId] = tokens
-              }
-              addTokenToArray({ tokenId: edgeTokenId.tokenId }, tokens)
-            }
-          }
-        }
-      }
     }
   }
 
@@ -572,36 +511,12 @@ export const paybisRampPlugin: RampPluginFactory = (
 
     if (paybisPairs.sell != null) {
       for (const paymentMethodPairs of paybisPairs.sell.data) {
-        const { name, pairs } = paymentMethodPairs
+        const { name } = paymentMethodPairs
         if (name == null) continue
         const edgePaymentType = PAYMENT_METHOD_MAP[name]
         if (edgePaymentType == null) continue
         // Store the actual method ID from API (varies by region/IP)
         sellPayoutMethodIds[edgePaymentType] = name
-        for (const pair of pairs) {
-          const { fromAssetId, to } = pair
-
-          let paymentMethodObj = allowedCurrencyCodes.sell[edgePaymentType]
-          if (paymentMethodObj == null) {
-            paymentMethodObj = { providerId: pluginId, crypto: {}, fiat: {} }
-            allowedCurrencyCodes.sell[edgePaymentType] = paymentMethodObj
-          }
-
-          const edgeTokenId = PAYBIS_TO_EDGE_CURRENCY_MAP[fromAssetId]
-          if (edgeTokenId == null) continue
-          const { pluginId: currencyPluginId } = edgeTokenId
-
-          let tokens = paymentMethodObj.crypto[currencyPluginId]
-          if (tokens == null) {
-            tokens = []
-            paymentMethodObj.crypto[currencyPluginId] = tokens
-          }
-          addTokenToArray({ tokenId: edgeTokenId.tokenId }, tokens)
-
-          for (const fiat of to) {
-            paymentMethodObj.fiat[`iso:${fiat}`] = true
-          }
-        }
       }
     }
   }
