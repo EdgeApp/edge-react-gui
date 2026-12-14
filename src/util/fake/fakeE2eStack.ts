@@ -1,6 +1,7 @@
 import { type Disklet, makeMemoryDisklet } from 'disklet'
 
 import type * as ConfigModule from '../../config'
+import { E2E_STACK_FILE } from '../e2eStack'
 
 /** The server settings an e2e stack test case can turn on. */
 export interface FakeServerConfig {
@@ -30,6 +31,13 @@ export function setFakeServerConfig(
   })
 }
 
+/** A memory disklet, holding the saved stack's file when given its text. */
+export async function makeStackDisklet(file?: string): Promise<Disklet> {
+  const disklet = makeMemoryDisklet()
+  if (file != null) await disklet.setText(E2E_STACK_FILE, file)
+  return disklet
+}
+
 /**
  * A disklet whose `e2eStack.json` read waits until `release()`, then gives
  * `file`, or fails as a missing file without one. Every other file reads as
@@ -47,7 +55,7 @@ export function makeDeferredStackDisklet(file?: string): {
     release = resolve
   })
   disklet.getText = async (path: string) => {
-    if (path !== 'e2eStack.json') throw new Error(`No file ${path}`)
+    if (path !== E2E_STACK_FILE) throw new Error(`No file ${path}`)
     await released
     read = true
     if (file == null) throw new Error(`No file ${path}`)

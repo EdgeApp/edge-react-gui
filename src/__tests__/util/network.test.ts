@@ -7,6 +7,7 @@ import {
   type FakeServerConfig,
   flushMicrotasks,
   makeDeferredStackDisklet,
+  makeStackDisklet,
   setFakeServerConfig
 } from '../../util/fake/fakeE2eStack'
 import { makeTextResponse } from '../../util/fake/fakeFetch'
@@ -87,8 +88,7 @@ describe('fetchInfo', () => {
 
 describe('rates, push and referral servers', () => {
   it('sends rates, push and referral only to a saved stack', async () => {
-    const disklet = makeMemoryDisklet()
-    await disklet.setText('e2eStack.json', '{"name":"p07"}')
+    const disklet = await makeStackDisklet('{"name":"p07"}')
     const { network } = freshModules(disklet, { ENABLE_E2E_STACKS: true })
     const { fetch, urls } = makeRecordingFetch()
     await network.fetchRates('v3/rates', undefined, 5000, fetch)

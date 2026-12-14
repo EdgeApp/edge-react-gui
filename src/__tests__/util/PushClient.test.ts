@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
-import { type Disklet, makeMemoryDisklet } from 'disklet'
+import type { Disklet } from 'disklet'
 import type { EdgeAccount } from 'edge-core-js'
 
-import { setFakeServerConfig } from '../../util/fake/fakeE2eStack'
+import {
+  makeStackDisklet,
+  setFakeServerConfig
+} from '../../util/fake/fakeE2eStack'
 import {
   type FakeFetchCall,
   installFakeFetch,
@@ -33,8 +36,7 @@ async function load(file?: string): Promise<{
   push: typeof PushClientModule
   pushServerUri: string
 }> {
-  const disklet = makeMemoryDisklet()
-  if (file != null) await disklet.setText('e2eStack.json', file)
+  const disklet = await makeStackDisklet(file)
   let out: { push: typeof PushClientModule; pushServerUri: string } | undefined
   jest.isolateModules(() => {
     mockCaseDisklet = disklet
