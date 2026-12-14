@@ -1,11 +1,14 @@
 import { describe, expect, it, jest } from '@jest/globals'
-import { type Disklet, makeMemoryDisklet } from 'disklet'
+import type { Disklet } from 'disklet'
 
 import { isUtxoPluginId } from '../../constants/WalletAndCurrencyConstants'
 import type * as CorePluginsModule from '../../util/corePlugins'
 import { currencyPlugins, utxoPlugins } from '../../util/corePlugins'
 import type * as E2eStackModule from '../../util/e2eStack'
-import { setFakeServerConfig } from '../../util/fake/fakeE2eStack'
+import {
+  makeStackDisklet,
+  setFakeServerConfig
+} from '../../util/fake/fakeE2eStack'
 
 // `loadE2eStack()` reads the app's documents; each case gives its own, and
 // modules that make a disklet as they load get an empty one:
@@ -68,8 +71,7 @@ describe('swap plugins on a test stack', () => {
   async function load(
     file?: string
   ): Promise<{ core: typeof CorePluginsModule; stack: typeof E2eStackModule }> {
-    const disklet = makeMemoryDisklet()
-    if (file != null) await disklet.setText('e2eStack.json', file)
+    const disklet = await makeStackDisklet(file)
     let core: typeof CorePluginsModule | undefined
     let stack: typeof E2eStackModule | undefined
     jest.isolateModules(() => {
