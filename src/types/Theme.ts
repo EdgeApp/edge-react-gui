@@ -441,17 +441,24 @@ export interface Theme {
 
   paymentTypeLogoApplePay: ImageProp
   paymentTypeLogoAuspost: ImageProp
+  paymentTypeLogoBancomatPay: ImageProp
+  paymentTypeLogoBancontact: ImageProp
   paymentTypeLogoBankTransfer: ImageProp
+  paymentTypeLogoBelfius: ImageProp
+  paymentTypeLogoBlik: ImageProp
   paymentTypeLogoCash: ImageProp
   paymentTypeLogoCashApp: ImageProp
   paymentTypeLogoCreditCard: ImageProp
   paymentTypeLogoDebitCard: ImageProp
+  paymentTypeLogoEps: ImageProp
   paymentTypeLogoFasterPayments: ImageProp
   paymentTypeLogoGiftCard: ImageProp
   paymentTypeLogoGooglePay: ImageProp
   paymentTypeLogoIdeal: ImageProp
   paymentTypeLogoInterac: ImageProp
   paymentTypeLogoKlarna: ImageProp
+  paymentTypeLogoMbWay: ImageProp
+  paymentTypeLogoMultibanco: ImageProp
   paymentTypeLogoPayid: ImageProp
   paymentTypeLogoPaynow: ImageProp
   paymentTypeLogoPaypal: ImageProp
@@ -459,6 +466,7 @@ export interface Theme {
   paymentTypeLogoPoli: ImageProp
   paymentTypeLogoRevolut: ImageProp
   paymentTypeLogoSofort: ImageProp
+  paymentTypeLogoSwish: ImageProp
   paymentTypeLogoUpi: ImageProp
   paymentTypeLogoVenmo: ImageProp
   paymentTypeLogoVietQr: ImageProp
