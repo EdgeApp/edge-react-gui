@@ -11,6 +11,7 @@ import {
   main,
   NO_CHECKOUT,
   parseArgs,
+  pushOf,
   runDepsOf,
   serverRefs,
   ttlOf,
@@ -19,6 +20,7 @@ import {
 } from './cli'
 import type { BuildAnswer } from './compositions/build/compose'
 import { defaultConfig, loadConfig } from './config'
+import type { PushMode, StackHandle } from './harness'
 import { machinesClient } from './machines'
 import { NO_TARGET } from './mason'
 import { forgetAll } from './redact'
@@ -27,11 +29,13 @@ import type { StackContext } from './stacks/pool'
 import {
   type FakeMason,
   fakeMason,
+  TEST_FIREBASE_KEY_LINE,
   TEST_MASON_URL,
   TEST_SECRETS,
   TEST_TESTER_KEY,
   TEST_WORK_KEY,
   testTarget,
+  without,
   WORK_PERMISSIONS
 } from './test/fakeMason'
 import {
@@ -72,17 +76,14 @@ const MASON_ENV = {
 /** Developer B's work key. */
 const KEY_B = 'test-work-key-b-0002'
 
-/** Drops a name from the fake's fixture-project secrets. */
-const without = (mason: FakeMason, name: string): void => {
-  mason.secrets['fixture-project'] = mason.secrets['fixture-project'].filter(
-    variant => variant.name !== name
-  )
-}
-
 /** A CLI wired to the fakes, and the fakes, for one test. */
 interface Harness {
   gui: { path: string; apiKeysPath: string }
-  stackUpAs: (checkout: string, fixedRates?: string) => Promise<{ id: string }>
+  stackUpAs: (
+    checkout: string,
+    fixedRates?: string,
+    push?: PushMode
+  ) => Promise<{ id: string; handle: StackHandle }>
   run: (
     args: string[],
     env?: Record<string, string>,
@@ -194,11 +195,13 @@ async function harness(): Promise<Harness> {
       runEnv
     ).readStack(UP_ID)
   }
-  // run's stackUp, wired as `e2e run [--fixed-rates <file>]` wires it:
+  // run's stackUp, wired as `e2e run [--fixed-rates <file>]` wires it, for
+  // a scenario of the given push mode:
   const stackUpAs = async (
     checkout: string,
-    fixedRates?: string
-  ): Promise<{ id: string }> => {
+    fixedRates?: string,
+    push?: PushMode
+  ): Promise<{ id: string; handle: StackHandle }> => {
     const runEnv = { HOME: home, EDGE_E2E_CONFIG: configFile, ...MASON_ENV }
     const deps = {
       masonTransport: mason.transport,
@@ -212,7 +215,7 @@ async function harness(): Promise<Harness> {
       line => lines.push(line),
       runEnv,
       fixedRates
-    ).stackUp(checkout, [])
+    ).stackUp(checkout, [], push)
   }
   return {
     gui,
@@ -312,6 +315,88 @@ describe('the e2e CLI', () => {
     assert.equal(
       lines[lines.length - 1],
       'stack: e2e-jon_infoChange-20261201-100000-a1b2 p01'
+    )
+  })
+
+  it('brings a stack up delivering with --push deliver, fetching PUSH_FIREBASE_ADMIN only then and printing no value', async () => {
+    const { gui, run, lines, mason, relay } = await harness()
+    const secretFetches = (): string[] =>
+      mason.requests
+        .filter(request =>
+          /^\/api\/v2\/projects\/fixture-project\/secrets\/./.test(request.path)
+        )
+        .map(request => request.path)
+    const deployOf = (): string =>
+      relay.calls
+        .filter(call => call.command?.includes('e2e-deploy.sh') === true)
+        .map(call => call.input ?? '')
+        .pop() ?? ''
+    const args = ['stack', 'up', '--api-keys', gui.apiKeysPath]
+    // Capture-only, the default, reads no Firebase key:
+    assert.equal(await run(args), 0)
+    assert.equal(secretFetches().length, 2)
+    assert.ok(lines.includes('Push: capture-only.'))
+    assert.ok(deployOf().includes('"captureOnly": true'))
+    assert.equal(await run(['stack', 'down', UP_ID]), 0)
+
+    lines.length = 0
+    assert.equal(await run([...args, '--push', 'deliver']), 0)
+    assert.equal(secretFetches().length, 5)
+    assert.ok(
+      lines.includes('Push: deliver (the app key sends through Firebase).')
+    )
+    const deploy = deployOf()
+    assert.ok(deploy.includes('"captureOnly": false'))
+    assert.ok(deploy.includes('"adminsdk": {'))
+    assert.ok(deploy.includes(TEST_FIREBASE_KEY_LINE))
+    for (const value of [
+      ...Object.values(TEST_SECRETS),
+      TEST_FIREBASE_KEY_LINE,
+      'test-firebase-key-id-0001'
+    ])
+      for (const line of lines) assert.ok(!line.includes(value), line)
+    assert.equal(await run(['stack', 'down', UP_ID]), 0)
+
+    // A value that is no service account blocks before any machine:
+    without(mason, 'PUSH_FIREBASE_ADMIN')
+    mason.addSecret('PUSH_FIREBASE_ADMIN', 'not-a-service-account-0001')
+    const machines = mason.machines.length
+    assert.equal(await run([...args, '--push', 'deliver']), 2)
+    assert.equal(
+      lines[lines.length - 1],
+      "blocked: secret PUSH_FIREBASE_ADMIN is not a Firebase service account's JSON key: it is not JSON"
+    )
+    assert.equal(mason.machines.length, machines)
+    assert.equal(await run([...args, '--push', 'loud']), 2)
+    assert.equal(
+      lines[lines.length - 1],
+      'blocked: --push takes capture or deliver, not loud'
+    )
+  })
+
+  it("brings up a deliver run's stack delivering, and reads its handle back with push", async () => {
+    const { gui, run, relay, stackUpAs, readStackAs } = await harness()
+    const up = await stackUpAs(gui.path, undefined, 'deliver')
+    assert.equal(up.id, UP_ID)
+    const deploy =
+      relay.calls.find(call => call.command?.includes('e2e-deploy.sh') === true)
+        ?.input ?? ''
+    assert.ok(deploy.includes('"captureOnly": false'))
+    assert.ok(deploy.includes('"adminsdk": {'))
+    assert.equal(up.handle.push, 'deliver')
+    // run --stack reads the record on the machine, and keeps its push:
+    const read = (await readStackAs(MASON_ENV)) as StackHandle
+    assert.equal(read.push, 'deliver')
+    assert.equal(await run(['stack', 'down', UP_ID]), 0)
+  })
+
+  it('reads --push: capture by default, or deliver', () => {
+    assert.equal(pushOf(undefined), 'capture')
+    assert.equal(pushOf('capture'), 'capture')
+    assert.equal(pushOf('deliver'), 'deliver')
+    assert.throws(
+      () => pushOf('send'),
+      /--push takes capture or deliver, not send/
     )
   })
 
@@ -1024,7 +1109,12 @@ describe('e2e secrets check', () => {
         `tester key: MASON_SECRETS_KEY on ${new URL(TEST_MASON_URL).origin}`
       )
     )
-    for (const name of ['TESTING_SPACE', 'DEV_SPACE', 'IP_API'])
+    for (const name of [
+      'TESTING_SPACE',
+      'DEV_SPACE',
+      'IP_API',
+      'PUSH_FIREBASE_ADMIN'
+    ])
       assert.ok(lines.includes(`${name}: present`), name)
     assert.ok(!lines.some(line => line.includes('DIGITALOCEAN')))
     assert.ok(!lines.some(line => line.startsWith('WARNING')))

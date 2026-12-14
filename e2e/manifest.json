@@ -95,7 +95,7 @@
     },
     {
       "id": "platform/stack/servers#helpStack",
-      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, a real price alert reaches the phone, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
       "kind": "e2e",
       "covers": [
         "src/util/e2eStack.ts",
@@ -121,6 +121,8 @@
         "src/actions/DeepLinkingActions.tsx",
         "src/util/DeepLinkParser.ts",
         "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
         "e2e/stack/routes.ts"
@@ -165,7 +167,7 @@
     },
     {
       "id": "platform/stack/servers#history",
-      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, a real price alert reaches the phone, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
       "kind": "e2e",
       "covers": [
         "src/util/e2eStack.ts",
@@ -191,6 +193,8 @@
         "src/actions/DeepLinkingActions.tsx",
         "src/util/DeepLinkParser.ts",
         "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
         "e2e/stack/routes.ts"
@@ -235,7 +239,7 @@
     },
     {
       "id": "platform/stack/servers#logs",
-      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, a real price alert reaches the phone, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
       "kind": "e2e",
       "covers": [
         "src/util/e2eStack.ts",
@@ -261,6 +265,8 @@
         "src/actions/DeepLinkingActions.tsx",
         "src/util/DeepLinkParser.ts",
         "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
         "e2e/stack/routes.ts"
@@ -305,7 +311,7 @@
     },
     {
       "id": "platform/stack/servers#markets",
-      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, a real price alert reaches the phone, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
       "kind": "e2e",
       "covers": [
         "src/util/e2eStack.ts",
@@ -331,6 +337,8 @@
         "src/actions/DeepLinkingActions.tsx",
         "src/util/DeepLinkParser.ts",
         "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
         "e2e/stack/routes.ts"
@@ -375,7 +383,7 @@
     },
     {
       "id": "platform/stack/servers#prices",
-      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, a real price alert reaches the phone, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
       "kind": "e2e",
       "covers": [
         "src/util/e2eStack.ts",
@@ -401,6 +409,8 @@
         "src/actions/DeepLinkingActions.tsx",
         "src/util/DeepLinkParser.ts",
         "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
         "e2e/stack/routes.ts"
@@ -445,7 +455,7 @@
     },
     {
       "id": "platform/stack/servers#push",
-      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, a real price alert reaches the phone, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
       "kind": "e2e",
       "covers": [
         "src/util/e2eStack.ts",
@@ -471,6 +481,80 @@
         "src/actions/DeepLinkingActions.tsx",
         "src/util/DeepLinkParser.ts",
         "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
+        "e2e/core/serverChecks.ts",
+        "e2e/core/stackLink.ts",
+        "e2e/stack/routes.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "spec": "platform/stack/servers",
+      "file": "e2e/tests/platform/stack/servers.e2e.ts"
+    },
+    {
+      "id": "platform/stack/servers#pushReal",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, a real price alert reaches the phone, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
+      "kind": "e2e",
+      "covers": [
+        "src/util/e2eStack.ts",
+        "src/util/network.ts",
+        "src/util/PushClient/PushClient.ts",
+        "src/util/corePlugins.ts",
+        "src/actions/NotificationActions.ts",
+        "src/actions/DeviceReferralActions.ts",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/components/text/AssetChangeText.tsx",
+        "src/actions/ExchangeRateActions.ts",
+        "src/components/scenes/CoinRankingScene.tsx",
+        "src/components/rows/CoinRankRow.tsx",
+        "src/components/scenes/DefaultFiatSettingScene.tsx",
+        "src/actions/LogActions.tsx",
+        "src/components/modals/LogsModal.tsx",
+        "src/components/scenes/SwapCreateScene.tsx",
+        "src/components/scenes/SwapProcessingScene.tsx",
+        "src/hooks/swap/useSwapRequestOptions.ts",
+        "src/components/progress-indicators/CancellableProcessingScene.tsx",
+        "src/util/swapErrorDisplay.ts",
+        "src/components/modals/HelpModal.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
         "e2e/stack/routes.ts"
@@ -515,7 +599,7 @@
     },
     {
       "id": "platform/stack/servers#swapQuote",
-      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, a real price alert reaches the phone, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
       "kind": "e2e",
       "covers": [
         "src/util/e2eStack.ts",
@@ -541,6 +625,8 @@
         "src/actions/DeepLinkingActions.tsx",
         "src/util/DeepLinkParser.ts",
         "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
         "e2e/stack/routes.ts"

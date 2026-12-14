@@ -2,6 +2,10 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { execFile } from '../../exec'
+import {
+  TEST_FIREBASE_ADMIN,
+  TEST_FIREBASE_KEY_LINE
+} from '../../test/fakeMason'
 import type { Coinrank } from '../coinrank'
 import type { FixedRates } from '../fixedRates'
 import { pinnedServers } from '../stackServers'
@@ -34,6 +38,7 @@ import {
   loginConfigOf,
   loginSettingsOf,
   logsConfigOf,
+  pushAppKeyOf,
   pushConfigOf,
   pushControlKeyOf,
   pushServicesOf,
@@ -225,6 +230,24 @@ describe('settings: server configs', () => {
     })
     assert.equal(config.captureOnly, true)
     assert.equal(RABBIT_PORT, 5672)
+    // A delivering stack sends:
+    assert.equal(
+      (pushConfigOf(servers, secrets, true) as any).captureOnly,
+      false
+    )
+    assert.equal(
+      (pushConfigOf(servers, secrets, false) as any).captureOnly,
+      true
+    )
+  })
+
+  it("builds a delivering stack's app key document with its Firebase sender", () => {
+    assert.deepEqual(pushAppKeyOf('appKey01', TEST_FIREBASE_ADMIN), {
+      _id: 'appKey01',
+      appId: 'edge',
+      admin: false,
+      adminsdk: TEST_FIREBASE_ADMIN
+    })
   })
 
   it("builds the push services document on the stack's rates server", () => {
@@ -793,6 +816,42 @@ describe('settings: deploy script', () => {
     assert.equal(script.includes('slackWebhookUrl": "http'), false)
     assert.equal(unitOf('control'), 'edge-e2e-control')
     assert.ok(script.trimEnd().endsWith('echo "deploy: ok"'))
+  })
+
+  it('delivers pushes through the app key only when the stack delivers', () => {
+    const capture = deployScriptOf(input())
+    assert.ok(capture.includes('"captureOnly": true'))
+    assert.equal(capture.includes('adminsdk'), false)
+    assert.equal(capture.includes('"_id": "appKey01"'), false)
+
+    const deliver = deployScriptOf({
+      ...input(),
+      delivery: { appApiKey: 'appKey01', firebaseAdmin: TEST_FIREBASE_ADMIN }
+    })
+    assert.ok(deliver.includes('"captureOnly": false'))
+    assert.equal(deliver.includes('"captureOnly": true'), false)
+    // The app key's row, POSTed from a file, after the control key's:
+    const row = deliver.indexOf('"_id": "appKey01"')
+    assert.ok(row > deliver.indexOf(`"_id": "${secrets.pushAdminKey}"`))
+    assert.ok(deliver.includes('"adminsdk": {'))
+    // The service account is only ever in a heredoc's body, never in a command:
+    const bodies = heredocBodies(deliver)
+    deliver.split('\n').forEach((line, i) => {
+      if (line.includes(TEST_FIREBASE_KEY_LINE)) assert.ok(bodies[i], line)
+    })
+    assert.ok(deliver.includes(TEST_FIREBASE_KEY_LINE))
+    const appKeyPost = deliver.indexOf(
+      'couch POST /db_api_keys @/root/e2e-doc.json >/dev/null',
+      row
+    )
+    assert.ok(appKeyPost > row)
+    // The file that held the key is removed after the last document's POST,
+    // and nothing writes it again:
+    const rm = '\nrm -f /root/e2e-doc.json\n'
+    const removed = deliver.indexOf(rm)
+    assert.ok(removed > appKeyPost)
+    assert.ok(deliver.lastIndexOf('couch POST /') < removed)
+    assert.equal(deliver.indexOf('/root/e2e-doc.json', removed + rm.length), -1)
   })
 
   it('picks a heredoc marker absent from the text', () => {

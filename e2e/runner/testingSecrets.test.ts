@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { generateKeyPairSync } from 'node:crypto'
 import { afterEach, describe, it } from 'node:test'
 
 import type { MasonTransport } from './compositions/build/mason'
@@ -7,6 +8,7 @@ import {
   fakeMason,
   SECRETS_PROJECT,
   spaceJson,
+  TEST_FIREBASE_ADMIN,
   TEST_SECRETS,
   TEST_TESTER_KEY,
   TEST_WORK_KEY,
@@ -15,6 +17,7 @@ import {
 import {
   checkTestingSecrets,
   fetchTestingSecrets,
+  firebaseAdminOf,
   neededSecrets,
   oneProject,
   SECRETS,
@@ -477,6 +480,131 @@ describe('neededSecrets', () => {
   })
 })
 
+describe('neededSecrets for a delivering stack', () => {
+  it('names PUSH_FIREBASE_ADMIN only when the run or stack up makes a delivering stack', () => {
+    assert.deepEqual(neededSecrets({ command: 'stack up', push: 'deliver' }), [
+      'IP_API',
+      'TESTING_SPACE',
+      'PUSH_FIREBASE_ADMIN'
+    ])
+    assert.deepEqual(
+      neededSecrets({ command: 'run', stack: 'up', push: 'deliver' }),
+      ['TESTING_SPACE', 'IP_API', 'PUSH_FIREBASE_ADMIN']
+    )
+    // Capture-only, the default, and a stack the run only takes, fetch none:
+    for (const options of [
+      { command: 'stack up', push: 'capture' },
+      { command: 'stack up' },
+      { command: 'run', stack: 'up', push: 'capture' },
+      { command: 'run', stack: 'up' },
+      { command: 'run', stack: 'reuse', push: 'deliver' },
+      { command: 'goldens', push: 'deliver' }
+    ] as const)
+      assert.ok(
+        !neededSecrets(options).includes('PUSH_FIREBASE_ADMIN'),
+        JSON.stringify(options)
+      )
+  })
+})
+
+describe('firebaseAdminOf', () => {
+  it('parses the service account and hides its value and its secret fields', () => {
+    const admin = firebaseAdminOf(TEST_SECRETS.PUSH_FIREBASE_ADMIN) as Record<
+      string,
+      string
+    >
+    assert.equal(admin.project_id, 'fixture-firebase')
+    assert.equal(hide(TEST_SECRETS.PUSH_FIREBASE_ADMIN), '<hidden>')
+    assert.equal(hide(`key ${admin.private_key}`), 'key <hidden>')
+    // As a JSON string, the way a deploy script or a document would carry it:
+    assert.equal(
+      hide(`"private_key":${JSON.stringify(admin.private_key)}`),
+      '"private_key":"<hidden>"'
+    )
+    assert.equal(hide(admin.private_key_id), '<hidden>')
+    assert.equal(hide(admin.client_email), '<hidden>')
+    assert.equal(hide(admin.client_id), '<hidden>')
+    // The cert URL ends in the email, URL-encoded:
+    assert.equal(
+      hide(admin.client_x509_cert_url),
+      'https://www.googleapis.com/robot/v1/metadata/x509/<hidden>'
+    )
+  })
+
+  it('leaves its public fields visible, so a Firebase error can be read', () => {
+    const admin = firebaseAdminOf(TEST_SECRETS.PUSH_FIREBASE_ADMIN) as Record<
+      string,
+      string
+    >
+    for (const name of [
+      'type',
+      'project_id',
+      'auth_uri',
+      'token_uri',
+      'auth_provider_x509_cert_url',
+      'universe_domain'
+    ])
+      assert.equal(hide(admin[name]), admin[name], name)
+    const error = `POST https://fcm.googleapis.com/v1/projects/${admin.project_id}/messages:send: 403`
+    assert.equal(hide(error), error)
+  })
+
+  it('refuses a value that is not a service account key, naming the field and no value', () => {
+    const blocked = (value: string, why: string): void => {
+      assert.throws(
+        () => firebaseAdminOf(value),
+        (error: Error) =>
+          error.name === 'Blocked' &&
+          error.message ===
+            `secret PUSH_FIREBASE_ADMIN is not a Firebase service account's JSON key: ${why}`
+      )
+    }
+    const fields = (changes: object): string =>
+      JSON.stringify({ ...TEST_FIREBASE_ADMIN, ...changes })
+    blocked('not json', 'it is not JSON')
+    blocked('null', 'it is not a JSON object')
+    blocked('"a string"', 'it is not a JSON object')
+    blocked('[]', 'it is not a JSON object')
+    blocked(fields({ private_key: undefined }), 'it has no private_key')
+    blocked(fields({ client_email: '' }), 'it has no client_email')
+    blocked(fields({ project_id: 7 }), 'it has no project_id')
+    blocked(
+      fields({ private_key: 'not-a-pem-0001' }),
+      'its private_key is not a PEM private key (ERR_OSSL_UNSUPPORTED)'
+    )
+    const ec = generateKeyPairSync('ec', {
+      namedCurve: 'prime256v1',
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+    }).privateKey
+    blocked(
+      fields({ private_key: ec }),
+      'its private_key is not an RSA key (ec)'
+    )
+  })
+
+  it('refuses a private key whose newlines were escaped once more, as a paste does', () => {
+    const escaped = TEST_FIREBASE_ADMIN.private_key.replace(/\n/g, '\\n')
+    assert.throws(
+      () =>
+        firebaseAdminOf(
+          JSON.stringify({ ...TEST_FIREBASE_ADMIN, private_key: escaped })
+        ),
+      (error: Error) =>
+        error.name === 'Blocked' &&
+        error.message.startsWith(
+          "secret PUSH_FIREBASE_ADMIN is not a Firebase service account's JSON key: its private_key is not a PEM private key"
+        ) &&
+        error.message.endsWith('; its newlines are escaped as \\n') &&
+        !error.message.includes(escaped.split('\\n')[1])
+    )
+    // Unescaped, it is the RSA key the push server reads:
+    assert.doesNotThrow(() =>
+      firebaseAdminOf(JSON.stringify(TEST_FIREBASE_ADMIN))
+    )
+  })
+})
+
 describe('checkTestingSecrets', () => {
   it('answers present, missing and no default variant, names only', async () => {
     const fake = fakeMason()
@@ -494,7 +622,8 @@ describe('checkTestingSecrets', () => {
       [
         { name: 'TESTING_SPACE', state: 'present' },
         { name: 'DEV_SPACE', state: 'missing' },
-        { name: 'IP_API', state: 'no default variant' }
+        { name: 'IP_API', state: 'no default variant' },
+        { name: 'PUSH_FIREBASE_ADMIN', state: 'present' }
       ]
     )
     // Only the list was read:
