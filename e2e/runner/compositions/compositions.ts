@@ -10,6 +10,8 @@
 import { createHash, randomInt } from 'node:crypto'
 import { existsSync } from 'node:fs'
 
+import { base16 } from 'rfc4648'
+
 import { Blocked, HarnessFault } from '../errors'
 import type { Exec } from '../exec'
 import { identifierOf, ownerOf } from '../stacks/names'
@@ -153,6 +155,14 @@ export interface Composition {
   modules: ResolvedModule[]
   /** Server refs: `build` accepts and ignores them. */
   servers: NamedRef[]
+  /**
+   * Whether the build is the production app, co.edgesecure.app, rather than
+   * the develop app, app.edge.develop (`--production`). Part of the hash, so
+   * a production composition has its own build branch and claim. What keeps
+   * a develop build from a production run, and the reverse, is reuse's
+   * filter on the build's recorded app (`findE2eBuilds`).
+   */
+  production: boolean
 }
 
 export interface CompositionContext {
@@ -238,7 +248,8 @@ export async function guiRefOf(
 export async function resolveComposition(
   ctx: CompositionContext,
   named: NamedRef[],
-  checkout?: string
+  checkout?: string,
+  options: { production?: boolean } = {}
 ): Promise<Composition> {
   const modules = ctx.modules ?? MODULES
   checkPinTargets(named, modules)
@@ -272,24 +283,31 @@ export async function resolveComposition(
       owner: ownerOf(gui.ref)
     },
     modules: out,
-    servers: named.filter(item => modules[item.module].kind === 'server')
+    servers: named.filter(item => modules[item.module].kind === 'server'),
+    production: options.production === true
   }
 }
 
 /**
  * The composition's hash: SHA-256 hex of the JSON of [module, value] pairs
  * sorted by module, the GUI's commit among them. Each app dependency's value
- * is `<commit>`, `<commit>-p<pinsHash6>` or `npm:<version>`.
+ * is `<commit>`, `<commit>-p<pinsHash6>` or `npm:<version>`. A production
+ * composition adds the pair `["production", "true"]`, so its hash is its own;
+ * a develop composition's hash is the one it always had.
  */
 export function compositionHash(
   guiCommit: string,
-  values: Array<[string, string]>
+  values: Array<[string, string]>,
+  production: boolean = false
 ): string {
   const pairs: Array<[string, string]> = [
     [GUI, guiCommit] as [string, string],
-    ...values
+    ...values,
+    ...(production ? [['production', 'true'] as [string, string]] : [])
   ].sort((a, b) => byCodeUnit(a[0], b[0]))
-  return createHash('sha256').update(JSON.stringify(pairs)).digest('hex')
+  return base16
+    .stringify(createHash('sha256').update(JSON.stringify(pairs)).digest())
+    .toLowerCase()
 }
 
 /** The base58 alphabet: no 0, O, I or l. */

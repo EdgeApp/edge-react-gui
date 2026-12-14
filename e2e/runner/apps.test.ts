@@ -13,18 +13,20 @@ import { describe, it } from 'node:test'
 
 import {
   type AppPhase,
+  chooserAppOf,
   chooserRow,
   chooserTitle,
   chooserTree,
   installBuild,
   localBuild,
+  otherEdgeApp,
   pickChooserApp,
   pointAtStack,
   STACK_LINK_RETRY_MS,
   STACK_LINK_TRIES,
   stackLink
 } from './apps'
-import { type DevicesClient, devicesClient } from './devices'
+import { DeviceError, type DevicesClient, devicesClient } from './devices'
 import { type FakeMason, fakeMason, testTarget } from './test/fakeMason'
 
 const IOS = 'phone-1@lab'
@@ -72,7 +74,8 @@ async function pointAndroid(
   chooser: boolean,
   rows?: Array<{ text: string; bounds: any }>,
   delay = 0,
-  title?: string
+  title?: string,
+  appId: string = ANDROID_APP.appId
 ): Promise<{
   commands: string[]
   error?: Error
@@ -87,13 +90,13 @@ async function pointAndroid(
   if (rows != null) fake.devices.chooserRows = rows
   await devices.lease(ANDROID, { ttlSec: 60, label: 'l' })
   const file = await localBuild(ctx, { id: 42, platform: 'android' })
-  await installBuild(ctx, ANDROID, file, ANDROID_APP)
+  await installBuild(ctx, ANDROID, file, { ...ANDROID_APP, appId })
   let error: Error | undefined
   try {
     await pointAtStack(ctx, {
       deviceId: ANDROID,
       platform: 'android',
-      appId: 'co.edgesecure.app',
+      appId,
       stackName: 'p07'
     })
   } catch (caught) {
@@ -132,6 +135,51 @@ describe('apps', () => {
     )
   })
 
+  it('taps "Edge Develop" for the develop app, on a chooser naming another app last', async () => {
+    const { commands, error, stackSet, lines } = await pointAndroid(
+      true,
+      undefined,
+      0,
+      'Open with Edge',
+      'app.edge.develop'
+    )
+    assert.equal(error, undefined)
+    assert.equal(stackSet, true)
+    // The "Edge Develop" row, at the top of the list:
+    assert.equal(commands[1], 'tapOn {"point":"540,2500"}')
+    assert.ok(
+      lines.some(line =>
+        line.includes('"Open with" chooser; tapping "Edge Develop"')
+      )
+    )
+  })
+
+  it('taps "Just once" for the develop app on a chooser titled exactly "Open with Edge Develop"', async () => {
+    const { commands, error, stackSet, lines } = await pointAndroid(
+      true,
+      undefined,
+      0,
+      'Open with Edge Develop',
+      'app.edge.develop'
+    )
+    assert.equal(error, undefined)
+    assert.equal(stackSet, true)
+    assert.equal(commands[1], 'tapOn {"text":"Just once"}')
+    assert.ok(
+      lines.some(line =>
+        line.includes('"Open with Edge Develop" chooser; tapping "Just once"')
+      )
+    )
+  })
+
+  it('names the installed app in the chooser and the other Edge app it uninstalls', () => {
+    assert.equal(chooserAppOf('app.edge.develop'), 'Edge Develop')
+    assert.equal(chooserAppOf('co.edgesecure.app'), 'Edge')
+    assert.equal(otherEdgeApp('app.edge.develop'), 'co.edgesecure.app')
+    assert.equal(otherEdgeApp('co.edgesecure.app'), 'app.edge.develop')
+    assert.equal(otherEdgeApp('com.example.other'), undefined)
+  })
+
   it('searches the rows on a bare "Open with" chooser, as on one naming another app', async () => {
     const { commands, error, stackSet } = await pointAndroid(
       true,
@@ -160,19 +208,25 @@ describe('apps', () => {
         }
       ]
     }
-    assert.equal(chooserRow(tree, { width: 1080, height: 3200 }), undefined)
+    assert.equal(
+      chooserRow(tree, { width: 1080, height: 3200 }, 'Edge'),
+      undefined
+    )
     // An exact "Edge" in the chooser that is no row label is not one either:
     tree.children[1].children.push({
       text: 'Edge',
       bounds: { x: 0, y: 700, width: 100, height: 100 }
     } as any)
-    assert.equal(chooserRow(tree, { width: 1080, height: 3200 }), undefined)
+    assert.equal(
+      chooserRow(tree, { width: 1080, height: 3200 }, 'Edge'),
+      undefined
+    )
     tree.children[1].children.push({
       text: 'Edge',
       id: 'android:id/text1',
       bounds: { x: 0, y: 900, width: 100, height: 100 }
     } as any)
-    assert.deepEqual(chooserRow(tree, { width: 1080, height: 3200 }), {
+    assert.deepEqual(chooserRow(tree, { width: 1080, height: 3200 }, 'Edge'), {
       x: 0,
       y: 900,
       width: 100,
@@ -199,10 +253,84 @@ describe('apps', () => {
           slept++
         }
       },
-      device
+      device,
+      'Edge'
     )
     assert.equal(reads, 1)
     assert.equal(slept, 0)
+  })
+
+  it('stops looking for a chooser once the app refuses the link', async () => {
+    let slept = 0
+    let reads = 0
+    const device: any = {
+      id: 'pixel-1@lab',
+      hierarchy: async () => {
+        reads++
+        return { children: [{ text: 'Test stack not set' }] }
+      }
+    }
+    await pickChooserApp(
+      {
+        say: () => undefined,
+        sleep: async () => {
+          slept++
+        }
+      },
+      device,
+      'Edge Develop'
+    )
+    assert.equal(reads, 1)
+    assert.equal(slept, 0)
+  })
+
+  it('stops at once with a harness error when the app refuses the stack link', async () => {
+    for (const platform of ['ios', 'android'] as const) {
+      const { ctx, fake, devices } = setup()
+      const id = platform === 'ios' ? IOS : ANDROID
+      if (platform === 'android')
+        fake.devices.addPhone({ id, platform, linkChooser: true })
+      await devices.lease(id, { ttlSec: 60, label: 'l' })
+      await installBuild(ctx, id, await localBuild(ctx, { id: 41, platform }), {
+        appId: 'app.edge.develop',
+        platform
+      })
+      const phone = fake.devices.phones.find(row => row.id === id)
+      assert.ok(phone != null)
+      // A login clearState left behind:
+      phone.refusesStack = true
+      const slept: number[] = []
+      await assert.rejects(
+        pointAtStack(
+          {
+            ...ctx,
+            sleep: async (ms: number) => {
+              slept.push(ms)
+            }
+          },
+          {
+            deviceId: id,
+            platform,
+            appId: 'app.edge.develop',
+            stackName: 'p07'
+          }
+        ),
+        (error: Error) => {
+          assert.equal(error.name, 'HarnessFault')
+          assert.equal(
+            error.message,
+            `app.edge.develop on ${id} refused the stack link ("Test stack not set"): it still holds a logged-in account or a saved login after clearState`
+          )
+          return true
+        }
+      )
+      // One link, no retry and no wait for a chooser that never comes:
+      assert.equal(
+        fake.devices.commands.filter(row => row.name === 'openLink').length,
+        1
+      )
+      assert.deepEqual(slept, [])
+    }
   })
 
   it('opens the stack link straight in the app when no chooser comes up', async () => {
@@ -425,6 +553,7 @@ describe('apps', () => {
       [
         'POST leases',
         'DELETE apps/co.edgesecure.app?platform=ios',
+        'DELETE apps/app.edge.develop?platform=ios',
         'POST apps',
         'POST attach',
         'POST commands/clearState',
@@ -457,8 +586,10 @@ describe('apps', () => {
     await devices.lease(IOS, { ttlSec: 60, label: 'l' })
     fake.devices.downgrade = true
     await installBuild(ctx, IOS, file, IOS_APP)
+    // The run's app, then the other Edge app, which takes the same links:
     assert.deepEqual(fake.devices.uninstalls, [
-      { device: IOS, appId: 'co.edgesecure.app', platform: 'ios' }
+      { device: IOS, appId: 'co.edgesecure.app', platform: 'ios' },
+      { device: IOS, appId: 'app.edge.develop', platform: 'ios' }
     ])
     const installs = fake.devices.seen.filter(row => row.path.endsWith('/apps'))
     assert.equal(installs.length, 1)
@@ -472,13 +603,108 @@ describe('apps', () => {
         /uninstall co\.edgesecure\.app passed over: .*not installed/.test(line)
       )
     )
-    assert.equal(fake.devices.uninstalls.length, 2)
-    // An uninstall refused for another reason than the device's is thrown:
+    assert.equal(fake.devices.uninstalls.length, 4)
+    // Any other answer is passed over too, said in full (message, HTTP status
+    // and data), since what Mason answers for a missing app is not yet known:
+    let refusals = 0
+    fake.devices.fail = ({ method }) =>
+      method === 'DELETE' && refusals++ === 0
+        ? {
+            status: 404,
+            code: 'COMMAND_FAILED',
+            message: 'no such bundle',
+            data: { exitCode: 3 }
+          }
+        : undefined
+    await installBuild(ctx, IOS, file, IOS_APP)
+    fake.devices.fail = undefined
+    assert.ok(
+      lines.includes(
+        `${IOS}: uninstall co.edgesecure.app passed over: ` +
+          `DELETE devices/${IOS}/apps/co.edgesecure.app: COMMAND_FAILED: ` +
+          'no such bundle (HTTP 404) data {"exitCode":3}'
+      ),
+      lines.join('\n')
+    )
+    // (the refused call is answered before the fake records it)
+    assert.equal(fake.devices.uninstalls.length, 5)
+    // A develop run uninstalls the production app beside its own:
+    await installBuild(ctx, IOS, file, {
+      ...IOS_APP,
+      appId: 'app.edge.develop'
+    })
+    assert.deepEqual(
+      fake.devices.uninstalls.slice(5).map(row => row.appId),
+      ['app.edge.develop', 'co.edgesecure.app']
+    )
+    // Any other app uninstalls only itself:
+    await installBuild(ctx, IOS, file, {
+      ...IOS_APP,
+      appId: 'com.example.other'
+    })
+    assert.deepEqual(
+      fake.devices.uninstalls.slice(7).map(row => row.appId),
+      ['com.example.other']
+    )
+    // A lost lease or a refused key is thrown, as the install would fail alike:
     fake.devices.fail = ({ method }) =>
       method === 'DELETE'
         ? { status: 409, code: 'LEASE_EXPIRED', message: 'lease gone' }
         : undefined
     await assert.rejects(installBuild(ctx, IOS, file, IOS_APP), /lease gone/)
+    fake.devices.fail = ({ method }) =>
+      method === 'DELETE'
+        ? { status: 403, code: 'FORBIDDEN', message: 'key refused' }
+        : undefined
+    await assert.rejects(installBuild(ctx, IOS, file, IOS_APP), /key refused/)
+    // A Mason outage leaves the uninstall's outcome unknown, so it is thrown
+    // and nothing is installed:
+    const installsBefore = fake.devices.seen.filter(
+      row => row.method === 'POST' && row.path.endsWith('/apps')
+    ).length
+    for (const code of ['DAEMON_UNAVAILABLE', 'PEER_UNAVAILABLE']) {
+      fake.devices.fail = ({ method }) =>
+        method === 'DELETE'
+          ? { status: 503, code, message: 'Mason is away' }
+          : undefined
+      await assert.rejects(
+        installBuild(ctx, IOS, file, IOS_APP),
+        (error: any) => error instanceof DeviceError && error.code === code
+      )
+    }
+    fake.devices.fail = undefined
+    const { uninstall } = ctx.devices
+    // A bare 503, with no code of its own (the client names it HTTP_503):
+    const bare = new DeviceError('HTTP_503', 'answered 503', undefined, [], 503)
+    ctx.devices.uninstall = async () => {
+      throw bare
+    }
+    await assert.rejects(installBuild(ctx, IOS, file, IOS_APP), bare)
+    // Any error but Mason's own answer (a dropped connection after the
+    // client's retries) is thrown as it is:
+    const hangUp = new Error('socket hang up')
+    ctx.devices.uninstall = async () => {
+      throw hangUp
+    }
+    await assert.rejects(installBuild(ctx, IOS, file, IOS_APP), hangUp)
+    assert.equal(
+      fake.devices.seen.filter(
+        row => row.method === 'POST' && row.path.endsWith('/apps')
+      ).length,
+      installsBefore
+    )
+    // A passed-over answer whose data is null says no data:
+    ctx.devices.uninstall = async () => {
+      throw new DeviceError('COMMAND_FAILED', 'gone', null, [], 404)
+    }
+    await installBuild(ctx, IOS, file, IOS_APP)
+    ctx.devices.uninstall = uninstall
+    assert.ok(
+      lines.includes(
+        `${IOS}: uninstall co.edgesecure.app passed over: gone (HTTP 404)`
+      ),
+      lines.join('\n')
+    )
     // An install error is thrown as it is:
     fake.devices.fail = ({ method, path }) =>
       method === 'POST' && path.endsWith('/apps')
@@ -612,6 +838,37 @@ describe('apps', () => {
       lines.join('\n')
     )
     assert.ok(lines.includes(`${IOS}: Test stack set`))
+  })
+
+  it('opens the link again when the screen cannot be read after a missed "Test stack set"', async () => {
+    const { ctx, fake, devices, lines } = setup()
+    await devices.lease(IOS, { ttlSec: 60, label: 'l' })
+    await installBuild(
+      ctx,
+      IOS,
+      await localBuild(ctx, { id: 41, platform: 'ios' }),
+      IOS_APP
+    )
+    const phone = fake.devices.phones.find(row => row.id === IOS)
+    assert.ok(phone != null)
+    phone.linksLost = 1
+    let reads = 0
+    fake.devices.fail = ({ method, path }) =>
+      method === 'GET' && path.endsWith('/hierarchy') && ++reads === 1
+        ? { status: 500, code: 'COMMAND_FAILED', message: 'no screen yet' }
+        : undefined
+    await pointAtStack(ctx, {
+      deviceId: IOS,
+      platform: 'ios',
+      appId: 'co.edgesecure.app',
+      stackName: 'p07'
+    })
+    fake.devices.fail = undefined
+    assert.equal(reads, 1)
+    assert.equal(phone.stackSet, true)
+    const links = fake.devices.commands.filter(row => row.name === 'openLink')
+    assert.equal(links.length, 2)
+    assert.ok(lines.includes(`${IOS}: Test stack set`), lines.join('\n'))
   })
 
   it('stops when the link never shows "Test stack set"', async () => {

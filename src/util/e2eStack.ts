@@ -27,6 +27,9 @@ import { raceTimeout, TIMED_OUT } from './raceTimeout'
  * The file is read once, before the keys warm-up and the core context, and
  * cached, so the running app keeps the servers it started with until it is
  * restarted.
+ *
+ * The link is refused, saving nothing, while an account is logged in or a
+ * login is saved (`saveE2eStackFromLink`).
  */
 
 export const E2E_STACK_DOMAIN = 'edgetest.co'
@@ -145,8 +148,8 @@ export function e2eStackName(): string | null {
  * that lands after the save. The install reason is dropped only while the
  * device has no logins: once anyone has logged in it is kept whatever its
  * tag, as on develop, so a device that has signed in keeps the old servers'
- * reason. The core's saved logins from the old servers also stay listed: a
- * run that needs a clean app clears it before sending the link.
+ * reason. Nothing here checks for logins: `saveE2eStackFromLink` refuses
+ * a link while an account is logged in or a login is saved.
  */
 export async function saveE2eStack(
   name: string,
@@ -184,11 +187,33 @@ export function cacheFitsStack(stack: string | undefined): boolean {
   return (stack ?? null) === e2eStackName()
 }
 
-/** Saves the stack an `edge://e2e/stack` link names, and says what to do next. */
+/** What the app holds when a stack link arrives. */
+export interface E2eStackLinkState {
+  /** An account is logged in. */
+  loggedIn: boolean
+  /** How many logins are saved on this device (`context.localUsers.length`). */
+  localUserCount: number
+}
+
+/**
+ * Saves the stack an `edge://e2e/stack` link names, and says what to do
+ * next. The link comes from a web page, a QR code or a push as easily as
+ * from the runner, which clears the app first, so it is refused while an
+ * account is logged in or a login is saved: from the next launch those
+ * logins would go to the stack's login server and fail, and only clearing
+ * the app's data would undo it.
+ */
 export async function saveE2eStackFromLink(
   name: string,
-  disklet: Disklet
+  disklet: Disklet,
+  state: E2eStackLinkState
 ): Promise<{ title: string; message: string }> {
+  if (state.loggedIn || state.localUserCount > 0) {
+    return {
+      title: lstrings.e2e_stack_refused_title,
+      message: lstrings.e2e_stack_refused_message
+    }
+  }
   await saveE2eStack(name, disklet)
   return {
     title: sprintf(lstrings.e2e_stack_set_1s, name),

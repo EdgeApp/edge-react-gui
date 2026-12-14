@@ -10,6 +10,8 @@ import { fakeClock } from '../../test/fakeClock'
 import { type FakeMason, fakeMason, testTarget } from '../../test/fakeMason'
 import {
   DEV_SPACE,
+  DEVELOP_MASONFILE,
+  E2E_MASONFILE,
   fakeRegistry,
   fakeSpaces,
   FIXTURE_GIT_ENV,
@@ -52,7 +54,8 @@ interface Harness {
   dev: ReturnType<typeof fakeSpaces>
   lines: string[]
   build: (
-    withs: string[]
+    withs: string[],
+    options?: { production?: boolean }
   ) => Promise<Awaited<ReturnType<typeof buildComposition>>>
   posts: () => any[]
   pushes: () => string[]
@@ -118,12 +121,14 @@ function harness(
     testing,
     dev,
     lines,
-    build: async withs =>
+    build: async (withs, options) =>
       await buildComposition(
         ctx,
         await resolveComposition(
           { cache, exec: exec.exec, fetchFn },
-          parseWiths(withs)
+          parseWiths(withs),
+          undefined,
+          options
         )
       ),
     posts: () =>
@@ -309,7 +314,9 @@ describe("the GUI ref's own build", () => {
     )
     assert.deepEqual(h.posts(), [])
     assert.deepEqual(h.lines, [
-      `edge-react-gui paul/e2eStackSwitch owner paul ${world.commits.gui}`
+      `edge-react-gui paul/e2eStackSwitch owner paul ${world.commits.gui}`,
+      // Its Masonfile has no production param: its e2e builds are production's.
+      'e2e app co.edgesecure.app'
     ])
   })
 
@@ -978,5 +985,550 @@ describe('a build branch', () => {
     ])
     assert.equal(one.branch, two.branch)
     assert.equal(one.hash, two.hash)
+  })
+})
+
+describe('the develop app, or production with --production', () => {
+  let commit: string
+  const BRANCH = 'paul/devApp'
+  before(() => {
+    commit = world.pushGui(BRANCH, { 'Masonfile.ts': DEVELOP_MASONFILE })
+  })
+  const add = (
+    h: Harness,
+    bundleId: string | undefined,
+    run: string
+  ): Array<{ id: number }> =>
+    ['ios', 'android'].map(platform =>
+      h.mason.addBuild({ branch: BRANCH, commit, platform, run, bundleId })
+    )
+
+  it('requests the develop app, never reusing a production build', async () => {
+    const h = harness()
+    add(h, 'co.edgesecure.app', 'run-prod')
+    const answer = await h.build([`edge-react-gui=${BRANCH}`])
+    assert.equal(answer.reused, false)
+    assert.deepEqual(h.posts(), [
+      {
+        project: 'edge-react-gui',
+        branch: BRANCH,
+        commit,
+        params: { e2e: true, production: false }
+      }
+    ])
+    assert.ok(h.lines.includes('e2e app app.edge.develop'))
+  })
+
+  it('reuses a develop build for a develop run', async () => {
+    const h = harness()
+    const [ios, android] = add(h, 'app.edge.develop', 'run-dev')
+    const answer = await h.build([`edge-react-gui=${BRANCH}`])
+    assert.equal(answer.reused, true)
+    assert.deepEqual(
+      [answer.builds.ios.id, answer.builds.android.id],
+      [ios.id, android.id]
+    )
+    assert.deepEqual(h.posts(), [])
+  })
+
+  it('builds the develop app, then reuses that build, on the GUI ref and on a build branch', async () => {
+    for (const withs of [
+      [`edge-react-gui=${BRANCH}`],
+      [`edge-react-gui=${BRANCH}`, 'edge-core-js=2.57.0']
+    ]) {
+      const h = harness({ fresh: true })
+      h.world.pushGui(BRANCH, { 'Masonfile.ts': DEVELOP_MASONFILE })
+      const built = await h.build(withs)
+      assert.equal(built.reused, false)
+      assert.deepEqual(
+        h.posts().map(post => post.params),
+        [{ e2e: true, production: false }]
+      )
+      // Mason publishes what the Masonfile builds for that request:
+      assert.deepEqual(
+        h.mason.builds.map(build => build.bundleId),
+        ['app.edge.develop', 'app.edge.develop']
+      )
+
+      const again = harness({ world: h.world })
+      again.mason.builds.push(...h.mason.builds)
+      const reused = await again.build(withs)
+      assert.equal(reused.reused, true)
+      assert.equal(reused.branch, built.branch)
+      assert.equal(reused.commit, built.commit)
+      assert.deepEqual(again.pushes(), [])
+      // Found at once, before the claim, by its app: it asked Mason only
+      // for builds, and requested none:
+      assert.deepEqual(
+        [
+          ...new Set(
+            again.mason.requests.map(
+              ({ method, path }) => `${method} ${path.split('?')[0]}`
+            )
+          )
+        ],
+        ['GET /api/v2/builds']
+      )
+    }
+  })
+
+  it('requests the production app with --production, never reusing a develop build', async () => {
+    const h = harness()
+    add(h, 'app.edge.develop', 'run-dev')
+    const answer = await h.build([`edge-react-gui=${BRANCH}`], {
+      production: true
+    })
+    assert.equal(answer.reused, false)
+    assert.deepEqual(h.posts(), [
+      {
+        project: 'edge-react-gui',
+        branch: BRANCH,
+        commit,
+        params: { e2e: true, production: true }
+      }
+    ])
+    assert.ok(h.lines.includes('e2e app co.edgesecure.app'))
+  })
+
+  it('reuses a production build for a production run', async () => {
+    const h = harness()
+    add(h, 'app.edge.develop', 'run-dev')
+    const [ios] = add(h, 'co.edgesecure.app', 'run-prod')
+    const answer = await h.build([`edge-react-gui=${BRANCH}`], {
+      production: true
+    })
+    assert.equal(answer.reused, true)
+    assert.equal(answer.builds.ios.id, ios.id)
+    assert.equal(answer.run, 'run-prod')
+    assert.deepEqual(h.posts(), [])
+  })
+
+  it('never reuses a build whose app Mason did not record, for either app', async () => {
+    for (const production of [false, true]) {
+      const h = harness()
+      add(h, undefined, 'run-unrecorded')
+      const answer = await h.build([`edge-react-gui=${BRANCH}`], {
+        production
+      })
+      assert.equal(answer.reused, false)
+      assert.deepEqual(h.posts(), [
+        {
+          project: 'edge-react-gui',
+          branch: BRANCH,
+          commit,
+          params: { e2e: true, production }
+        }
+      ])
+    }
+  })
+
+  it('blocks a store branch or coinhub, as its Masonfile refuses it, before any Mason request', async () => {
+    const h = harness({ fresh: true })
+    for (const branch of ['master', 'beta', 'staging', 'coinhub']) {
+      h.world.pushGui(branch, { 'Masonfile.ts': DEVELOP_MASONFILE })
+      for (const production of [false, true]) {
+        await assert.rejects(
+          h.build([`edge-react-gui=${branch}`], { production }),
+          (error: Error) => {
+            assert.ok(error instanceof Blocked)
+            assert.match(
+              error.message,
+              new RegExp(
+                `^${branch} refuses the e2e variant: .*; run e2e from another branch$`
+              )
+            )
+            return true
+          }
+        )
+      }
+    }
+    assert.deepEqual(h.mason.requests, [])
+    // A Masonfile from before the refusal (no production param) refuses no
+    // branch:
+    h.world.pushGui('beta', {
+      'Masonfile.ts': E2E_MASONFILE,
+      'beta.txt': 'before the refusal\n'
+    })
+    await h.build(['edge-react-gui=beta'])
+    assert.equal(h.posts().length, 1)
+  })
+
+  it('never blocks a build branch made from a store branch, which Mason builds', async () => {
+    const h = harness({ fresh: true })
+    for (const branch of ['master', 'beta', 'staging']) {
+      h.world.pushGui(branch, { 'Masonfile.ts': DEVELOP_MASONFILE })
+      const answer = await h.build([
+        `edge-react-gui=${branch}`,
+        'edge-core-js=2.57.0'
+      ])
+      assert.match(answer.branch, /^e2e-build_/)
+      assert.deepEqual(h.posts().at(-1), {
+        project: 'edge-react-gui',
+        branch: answer.branch,
+        commit: answer.commit,
+        params: { e2e: true, production: false }
+      })
+    }
+    assert.equal(h.posts().length, 3)
+  })
+
+  it('blocks a build branch made from coinhub, whose project it keeps, before any pack or push', async () => {
+    const h = harness({ fresh: true })
+    h.world.pushGui('coinhub', { 'Masonfile.ts': DEVELOP_MASONFILE })
+    for (const production of [false, true]) {
+      await assert.rejects(
+        h.build(['edge-react-gui=coinhub', 'edge-core-js=jon/fixLogin'], {
+          production
+        }),
+        (error: Error) => {
+          assert.ok(error instanceof Blocked)
+          assert.equal(
+            error.message,
+            'coinhub refuses the e2e variant: its Masonfile builds e2e on no store branch, nor coinhub (refuseE2eOn); run e2e from another branch'
+          )
+          return true
+        }
+      )
+    }
+    assert.deepEqual(h.pushes(), [])
+    assert.deepEqual(
+      h.exec.calls.filter(call => call.command?.startsWith('npm') === true),
+      []
+    )
+    assert.deepEqual(h.mason.requests, [])
+  })
+
+  it('blocks --production on a Masonfile without the production param', async () => {
+    const h = harness()
+    await assert.rejects(
+      h.build([GUI_BRANCH], { production: true }),
+      (e: Error) =>
+        e instanceof Blocked &&
+        e.message.startsWith(
+          'paul/e2eStackSwitch has no production e2e build: its Masonfile declares no production param'
+        )
+    )
+    assert.deepEqual(h.posts(), [])
+  })
+
+  it('keys a build branch on --production, and requests that app on it', async () => {
+    const develop = harness({ fresh: true })
+    develop.world.pushGui(BRANCH, { 'Masonfile.ts': DEVELOP_MASONFILE })
+    develop.ctx.run4 = () => 'DDDD'
+    const dev = await develop.build([
+      `edge-react-gui=${BRANCH}`,
+      'edge-core-js=2.57.0'
+    ])
+    assert.deepEqual(develop.posts().at(-1)?.params, {
+      e2e: true,
+      production: false
+    })
+
+    const production = harness({ world: develop.world })
+    production.ctx.run4 = () => 'PPPP'
+    const prod = await production.build(
+      [`edge-react-gui=${BRANCH}`, 'edge-core-js=2.57.0'],
+      { production: true }
+    )
+    // Its own hash, so its own branch: the develop branch is not reused.
+    assert.notEqual(prod.hash, dev.hash)
+    assert.ok(prod.branch.endsWith('_PPPP'))
+    assert.equal(prod.reused, false)
+    assert.deepEqual(production.posts().at(-1)?.params, {
+      e2e: true,
+      production: true
+    })
+  })
+})
+
+describe('a build branch with no complete builds', () => {
+  it('fetches origin once for a run that finds the branch, not again under the claim', async () => {
+    const h = harness({ fresh: true })
+    h.ctx.run4 = () => 'AAAA'
+    const withs = [GUI_BRANCH, 'edge-core-js=2.57.0']
+    const first = await h.build(withs)
+    // A fresh Mason: the branch has no builds, and no run in flight:
+    const again = harness({ world: h.world })
+    const fetches = (): number =>
+      again.exec.calls.filter(
+        call => call.file === 'git' && call.args.includes('fetch')
+      ).length
+    const composition = await resolveComposition(
+      {
+        cache: again.ctx.cache,
+        exec: again.exec.exec,
+        fetchFn: again.ctx.fetchFn
+      },
+      parseWiths(withs)
+    )
+    const resolved = fetches()
+    const answer = await buildComposition(again.ctx, composition)
+    assert.equal(answer.branch, first.branch)
+    assert.equal(again.posts().length, 1)
+    assert.equal(fetches() - resolved, 1)
+  })
+
+  it('makes one build request for two runs of it started at once on one machine', async () => {
+    const h = harness({ fresh: true })
+    h.ctx.run4 = () => 'AAAA'
+    const withs = [GUI_BRANCH, 'edge-core-js=2.57.0']
+    const first = await h.build(withs)
+    // A fresh Mason: the branch has no builds, and no run in flight:
+    const a = harness({ world: h.world })
+    const b = harness({ machine: a })
+    const [one, two] = await racing(a, b, async h => await h.build(withs))
+    assert.equal(a.posts().length, 1)
+    assert.equal(one.branch, first.branch)
+    assert.equal(two.branch, first.branch)
+    assert.equal(one.run, two.run)
+    assert.deepEqual([...a.pushes(), ...b.pushes()], [])
+  })
+})
+
+/**
+ * Finishes `run` (publishing its builds) as `h` first lists the runs in
+ * flight: after `h` looked for complete builds, and before it would
+ * request a build.
+ */
+function finishOnFirstLook(
+  h: Harness,
+  run: ReturnType<FakeMason['addRun']>
+): void {
+  const transport = h.mason.transport
+  h.ctx.mason = masonClient({
+    target: testTarget(),
+    request: async (request: MasonHttpRequest) => {
+      if (
+        request.method === 'GET' &&
+        request.url.pathname === '/api/v2/runs' &&
+        ['queued', 'running'].includes(run.status)
+      )
+        // The fake finishes a run on its first poll:
+        await transport({
+          method: 'GET',
+          url: new URL(`/api/v2/runs/${run.id}`, request.url),
+          headers: {}
+        })
+      return await transport(request)
+    }
+  })
+}
+
+describe('a build whose run finishes as a run looks for it', () => {
+  it("reuses the GUI ref's own build, with no request", async () => {
+    const h = harness({ fresh: true })
+    const inFlight = h.mason.addRun({
+      branch: 'paul/e2eStackSwitch',
+      requested_commit: h.world.commits.gui,
+      status: 'running',
+      params: { e2e: true }
+    })
+    finishOnFirstLook(h, inFlight)
+    const answer = await h.build([GUI_BRANCH])
+    assert.equal(inFlight.status, 'succeeded')
+    assert.equal(answer.reused, true)
+    assert.equal(answer.run, inFlight.id)
+    assert.deepEqual(h.posts(), [])
+  })
+
+  it("reuses a build branch's build, with no request", async () => {
+    const h = harness({ fresh: true })
+    h.ctx.run4 = () => 'AAAA'
+    const withs = [GUI_BRANCH, 'edge-core-js=2.57.0']
+    const first = await h.build(withs)
+    // A fresh Mason: the branch has no builds, and its run is in flight:
+    const again = harness({ world: h.world })
+    const inFlight = again.mason.addRun({
+      branch: first.branch,
+      requested_commit: first.commit,
+      status: 'running',
+      params: h.posts()[0].params
+    })
+    finishOnFirstLook(again, inFlight)
+    const answer = await again.build(withs)
+    assert.equal(inFlight.status, 'succeeded')
+    assert.equal(answer.branch, first.branch)
+    assert.equal(answer.reused, true)
+    assert.equal(answer.run, inFlight.id)
+    assert.deepEqual(again.posts(), [])
+  })
+})
+
+/**
+ * Three runs of one composition on one machine. The holder's pack install
+ * (holding no clone lock, so a run fetching is not held up behind it) and
+ * its build request wait until both other runs wait on its claim, so neither
+ * finds its branch before it waits; once the request is made, the next Mason
+ * call or git command that `blip` picks fails, once.
+ */
+function threeRuns(blip: {
+  mason?: (request: MasonHttpRequest) => boolean
+  git?: (args: string[]) => boolean
+}): { runs: Harness[]; blipped: () => boolean } {
+  const a = harness({ fresh: true })
+  const runs = [a, harness({ machine: a }), harness({ machine: a })]
+  let requested = false
+  let blipped = false
+  const blips = (picked: boolean): boolean => {
+    if (!requested || blipped || !picked) return false
+    blipped = true
+    return true
+  }
+  const othersWait = async (h: Harness): Promise<void> => {
+    for (const other of runs) if (other !== h) await untilWaiting(other)
+  }
+  for (const h of runs) {
+    const transport = h.mason.transport
+    h.ctx.mason = masonClient({
+      target: testTarget(),
+      request: async (request: MasonHttpRequest) => {
+        if (request.method === 'POST') {
+          await othersWait(h)
+          const answer = await transport(request)
+          requested = true
+          return answer
+        }
+        if (blips(blip.mason?.(request) === true))
+          return {
+            status: 500,
+            headers: {},
+            body: Buffer.from('{"error":"connection reset"}')
+          }
+        return await transport(request)
+      }
+    })
+    const inner = h.exec.exec
+    h.ctx.exec = async (file, args, options) => {
+      if (file === 'sh' && args[1].includes('npm ci')) await othersWait(h)
+      return await inner(file, args, options)
+    }
+    h.ctx.cache.exec = async (file, args, options) =>
+      file === 'git' && blips(blip.git?.(args) === true)
+        ? {
+            code: 128,
+            stdout: '',
+            stderr: 'fatal: the remote end hung up unexpectedly\n'
+          }
+        : await inner(file, args, options)
+  }
+  return { runs, blipped: () => blipped }
+}
+
+/** Splits settled builds into their errors and the runs they answered. */
+function settled(
+  results: Array<PromiseSettledResult<{ run: string; branch: string }>>
+): { failed: unknown[]; built: Array<{ run: string; branch: string }> } {
+  const failed: unknown[] = []
+  const built: Array<{ run: string; branch: string }> = []
+  for (const result of results)
+    if (result.status === 'rejected') failed.push(result.reason)
+    else built.push(result.value)
+  return { failed, built }
+}
+
+describe("a claim's waiter whose look fails", () => {
+  it("fails that run alone: the run after it still joins the holder's run", async () => {
+    const { runs, blipped } = threeRuns({
+      mason: request =>
+        request.method === 'GET' && request.url.pathname === '/api/v2/runs'
+    })
+    const { failed, built } = settled(
+      await Promise.allSettled(runs.map(async h => await h.build([GUI_BRANCH])))
+    )
+    assert.equal(blipped(), true)
+    assert.equal(runs[0].posts().length, 1)
+    // The run whose look failed fails with its own error, and alone:
+    assert.equal(failed.length, 1, String(failed))
+    assert.match(
+      String(failed[0]),
+      /^HarnessFault: Mason answered 500 to GET \/api\/v2\/runs\?.*: connection reset$/
+    )
+    assert.equal(built.length, 2)
+    assert.equal(built[0].run, built[1].run)
+  })
+
+  it("fails that run alone on a build branch: the run after it finds the holder's branch", async () => {
+    const { runs, blipped } = threeRuns({ git: args => args[0] === 'fetch' })
+    const withs = [GUI_BRANCH, 'edge-core-js=jon/fixLogin']
+    const { failed, built } = settled(
+      await Promise.allSettled(runs.map(async h => await h.build(withs)))
+    )
+    assert.equal(blipped(), true)
+    assert.equal(runs[0].posts().length, 1)
+    assert.equal(runs.flatMap(h => h.pushes()).length, 1)
+    assert.equal(failed.length, 1, String(failed))
+    assert.match(String(failed[0]), /git fetch failed .*hung up unexpectedly/)
+    assert.equal(built.length, 2)
+    assert.equal(built[0].branch, built[1].branch)
+    assert.equal(built[0].run, built[1].run)
+  })
+
+  /**
+   * Builds a composition with a module `--with` in two runs: run A takes
+   * the claim, and the look that `failOnce` makes fail (once, when run B
+   * waits on the claim) fails run A alone. Run B then takes the claim and
+   * packs, pushes and builds itself.
+   */
+  async function holderLookFails(
+    failOnce: (a: Harness, fail: () => Promise<boolean>) => void,
+    error: RegExp
+  ): Promise<void> {
+    const { a, b, withs } = twoRuns()
+    let failed = false
+    failOnce(a, async () => {
+      if (failed) return false
+      failed = true
+      await untilWaiting(b)
+      return true
+    })
+    const first = a.build(withs)
+    await until(
+      () => a.lines.some(line => line.startsWith('build branch e2e-build')),
+      'run A to take the claim'
+    )
+    const [one, two] = await Promise.allSettled([first, b.build(withs)])
+    assert.equal(failed, true)
+    // Run A fails with its own look's error, and alone:
+    if (one.status !== 'rejected') assert.fail('run A built')
+    assert.match(String(one.reason), error)
+    if (two.status === 'rejected') throw two.reason
+    assert.match(two.value.branch, /_BBBB$/)
+    assert.deepEqual(a.pushes(), [])
+    assert.equal(b.pushes().length, 1)
+    assert.equal(a.posts().length, 1)
+  }
+
+  it('fails a holder alone when its read of the pack cache fails, and the run that waited packs and builds', async () => {
+    await holderLookFails((a, fail) => {
+      const s3For = a.ctx.s3For
+      a.ctx.s3For = space => {
+        const client = s3For(space)
+        if (space !== TESTING_SPACE) return client
+        return {
+          ...client,
+          getObject: async (...args) => {
+            if (await fail())
+              throw new HarnessFault(
+                `Spaces GET ${args[2]} failed: socket hang up`
+              )
+            return await client.getObject(...args)
+          }
+        }
+      }
+    }, /^HarnessFault: Spaces GET packs\/edge-core-js\/.* failed: socket hang up$/)
+  })
+
+  it('fails a holder alone when its look at how a module packs fails, and the run that waited packs and builds', async () => {
+    await holderLookFails((a, fail) => {
+      const exec = a.ctx.cache.exec
+      a.ctx.cache.exec = async (file, args, options) =>
+        file === 'git' &&
+        args[0] === 'show' &&
+        args[1].endsWith(':Masonfile.ts') &&
+        options?.cwd?.endsWith('edge-core-js.git') === true &&
+        (await fail())
+          ? { code: 128, stdout: '', stderr: 'fatal: unable to read tree\n' }
+          : await exec(file, args, options)
+    }, /^Error: git show failed \(exit 128\): fatal: unable to read tree$/)
   })
 })

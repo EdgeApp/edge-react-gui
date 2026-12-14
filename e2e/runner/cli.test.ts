@@ -6,6 +6,7 @@ import { afterEach, describe, it } from 'node:test'
 
 import {
   cacheOf,
+  type CliDeps,
   contextOf,
   main,
   NO_CHECKOUT,
@@ -16,7 +17,8 @@ import {
   USAGE,
   wiringOf
 } from './cli'
-import { defaultConfig } from './config'
+import type { BuildAnswer } from './compositions/build/compose'
+import { defaultConfig, loadConfig } from './config'
 import { machinesClient } from './machines'
 import { NO_TARGET } from './mason'
 import { forgetAll } from './redact'
@@ -34,6 +36,7 @@ import {
 } from './test/fakeMason'
 import {
   addPool,
+  DEVELOP_MASONFILE,
   FAKE_MASON_BIN,
   fakeAcme,
   fakeRegistry,
@@ -714,6 +717,11 @@ describe('e2e build and builds prune', () => {
 
   function buildHarness(): {
     run: (args: string[], env?: Record<string, string>) => Promise<number>
+    /** `e2e run`'s build dep, wired as `main` wires it for a run. */
+    runBuild: (
+      withs: string[],
+      options: { production?: boolean }
+    ) => Promise<BuildAnswer>
     lines: string[]
     exec: ReturnType<typeof scriptedExec>
     mason: ReturnType<typeof fakeMason>
@@ -726,32 +734,46 @@ describe('e2e build and builds prune', () => {
     const dev = fakeSpaces()
     const lines: string[] = []
     const testing = fakeSpaces()
+    const depsOf = (env: Record<string, string>): CliDeps => ({
+      env: { HOME: home, EDGE_E2E_CONFIG: configFile, ...env },
+      print: line => lines.push(line),
+      // A checkout that is not there: a build with no --with for the GUI blocks on it.
+      checkout: join(home, 'gui'),
+      s3For: space => (space.key.accessKey === 'DEVACCESS' ? dev : testing),
+      cache: {
+        exec: exec.exec,
+        remoteFor: module => world.origins[module]
+      },
+      masonTransport: mason.transport,
+      build: {
+        exec: exec.exec,
+        env: { ...FIXTURE_GIT_ENV },
+        platform: 'linux',
+        fetchFn: fakeRegistry(world.registry, name =>
+          dev.objects.get(`fixture-bucket/${name}`)
+        ).fetchFn,
+        pause: async () => undefined
+      }
+    })
     const run = async (
       args: string[],
       env: Record<string, string> = MASON_ENV
-    ): Promise<number> =>
-      await main(args, {
-        env: { HOME: home, EDGE_E2E_CONFIG: configFile, ...env },
-        print: line => lines.push(line),
-        // A checkout that is not there: a build with no --with for the GUI blocks on it.
-        checkout: join(home, 'gui'),
-        s3For: space => (space.key.accessKey === 'DEVACCESS' ? dev : testing),
-        cache: {
-          exec: exec.exec,
-          remoteFor: module => world.origins[module]
-        },
-        masonTransport: mason.transport,
-        build: {
-          exec: exec.exec,
-          env: { ...FIXTURE_GIT_ENV },
-          platform: 'linux',
-          fetchFn: fakeRegistry(world.registry, name =>
-            dev.objects.get(`fixture-bucket/${name}`)
-          ).fetchFn,
-          pause: async () => undefined
-        }
-      })
-    return { run, lines, exec, mason }
+    ): Promise<number> => await main(args, depsOf(env))
+    const runBuild = async (
+      withs: string[],
+      options: { production?: boolean }
+    ): Promise<BuildAnswer> => {
+      const deps = depsOf(MASON_ENV)
+      const env = deps.env ?? {}
+      return await runDepsOf(
+        loadConfig(env),
+        wiringOf(env, deps),
+        deps,
+        line => lines.push(line),
+        env
+      ).build(withs, join(home, 'gui'), options)
+    }
+    return { run, runBuild, lines, exec, mason }
   }
 
   it('prints the composition and the final build line, exit 0', async () => {
@@ -821,6 +843,64 @@ describe('e2e build and builds prune', () => {
       0
     )
     assert.match(again.lines[again.lines.length - 1], /\(reused\)$/)
+  })
+
+  it('builds the production app with --production, the develop app without', async () => {
+    world.pushGui('paul/devApp', { 'Masonfile.ts': DEVELOP_MASONFILE })
+    for (const production of [false, true]) {
+      const h = buildHarness()
+      const code = await h.run([
+        'build',
+        '--with',
+        'edge-react-gui=paul/devApp',
+        ...(production ? ['--production'] : [])
+      ])
+      assert.equal(code, 0, h.lines.join('\n'))
+      assert.ok(
+        h.lines.includes(
+          `e2e app ${production ? 'co.edgesecure.app' : 'app.edge.develop'}`
+        )
+      )
+      const posts = h.mason.requests.filter(
+        request => request.method === 'POST'
+      )
+      assert.deepEqual(
+        posts.map(post => post.body.params),
+        [{ e2e: true, production }]
+      )
+    }
+    // A Masonfile from before the develop app has no production build:
+    const old = buildHarness()
+    assert.equal(
+      await old.run([
+        'build',
+        '--with',
+        'edge-react-gui=paul/e2eStackSwitch',
+        '--production'
+      ]),
+      2
+    )
+    assert.ok(
+      old.lines.some(line => line.includes('declares no production param')),
+      old.lines.join('\n')
+    )
+  })
+
+  it("hands run's --production to the build it requests, through runDepsOf", async () => {
+    world.pushGui('paul/devApp', { 'Masonfile.ts': DEVELOP_MASONFILE })
+    for (const production of [false, true]) {
+      const h = buildHarness()
+      const answer = await h.runBuild(['edge-react-gui=paul/devApp'], {
+        production
+      })
+      assert.equal(answer.composition.production, production)
+      assert.deepEqual(
+        h.mason.requests
+          .filter(request => request.method === 'POST')
+          .map(post => post.body.params),
+        [{ e2e: true, production }]
+      )
+    }
   })
 
   it('refuses --secrets-file on any command, before any request', async () => {

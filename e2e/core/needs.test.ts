@@ -310,7 +310,25 @@ describe('goldens', () => {
   it("reads goldens.json's directory and stage parents", () => {
     expect(readGoldenSuite(E2E_DIR)).toEqual({
       directory: 'edge',
-      parents: { develop: ['master'], '*': ['develop', 'master'] }
+      parents: {
+        develop: ['master'],
+        // This run's stages, until Paul merges paul/e2eTesting:
+        paul_e2eTesting: ['develop', 'master'],
+        paul_e2eHarness: ['paul_e2eTesting', 'develop', 'master'],
+        paul_e2eTestingRunnerApp: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_e2eTestingAppBuild: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        '*': ['develop', 'master']
+      }
     })
     expect(() => readGoldenSuite(dir)).toThrow(
       /goldens.json cannot be read: .*ENOENT/

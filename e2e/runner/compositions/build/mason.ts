@@ -665,11 +665,16 @@ function newestPerPlatform(rows: MasonBuild[]): E2eBuilds {
   return out
 }
 
-/** The e2e builds of a commit on a branch, newest per platform. */
+/**
+ * The e2e builds of `app` at a commit on a branch, newest per platform: a
+ * develop build is never reused for a production run, nor the reverse. A
+ * build whose app Mason did not record is not reused.
+ */
 export async function findE2eBuilds(
   client: MasonClient,
   branch: string,
-  commit: string
+  commit: string,
+  app: string
 ): Promise<E2eBuilds> {
   const rows: MasonBuild[] = await getOk(
     client,
@@ -677,7 +682,9 @@ export async function findE2eBuilds(
       branch
     )}&variant=e2e&limit=50`
   )
-  return newestPerPlatform(rows.filter(row => row.commit === commit))
+  return newestPerPlatform(
+    rows.filter(row => row.commit === commit && row.bundleId === app)
+  )
 }
 
 /** The e2e builds a finished run published; a missing platform is a harness error. */
@@ -704,12 +711,86 @@ export async function runBuilds(
 // ---- requests ----------------------------------------------------------------
 
 const E2E_PARAM = /\be2e\s*:\s*\{[^}]*type\s*:\s*'boolean'/
+const PRODUCTION_PARAM = /\bproduction\s*:\s*\{[^}]*type\s*:\s*'boolean'/
+
+/** The app an e2e build is, unless the run asks for production. */
+export const DEVELOP_APP = 'app.edge.develop'
+/** The app a `--production` e2e build is, and any e2e build of a Masonfile without the production param. */
+export const PRODUCTION_APP = 'co.edgesecure.app'
+
+/** An e2e run's request params, and the app its builds are. */
+export interface E2eRequest {
+  app: string
+  params: Record<string, unknown>
+}
+
+/**
+ * The params an e2e build request sends, and the app it builds, by the
+ * GUI commit's Masonfile. A Masonfile with the production param builds the
+ * develop app unless asked for production; the request always says which,
+ * so a develop request never joins a production run in flight. One without
+ * it (before the develop app) builds the production app, and cannot be
+ * asked for it.
+ */
+export function e2eRequestOf(
+  masonfile: string,
+  production: boolean,
+  ref: string
+): E2eRequest {
+  if (!PRODUCTION_PARAM.test(masonfile)) {
+    if (production)
+      throw new Blocked(
+        `${ref} has no production e2e build: its Masonfile declares no production param (its e2e builds are always ${PRODUCTION_APP}); drop --production`
+      )
+    return { app: PRODUCTION_APP, params: { e2e: true } }
+  }
+  return {
+    app: production ? PRODUCTION_APP : DEVELOP_APP,
+    params: { e2e: true, production }
+  }
+}
 
 /** The block for a GUI ref whose Masonfile has no e2e param. */
 export const noE2e = (ref: string): Blocked =>
   new Blocked(
     `${ref} has no e2e build variant: its Masonfile declares no e2e param`
   )
+
+/**
+ * The branches whose Masonfile refuses the e2e variant (Masonfile.ts's
+ * E2E_REFUSED_BRANCHES, refuseE2eOn): the store branches, and coinhub.
+ */
+export const E2E_REFUSED_BRANCHES = ['master', 'beta', 'staging', 'coinhub']
+
+/**
+ * The refused branches whose tree is not Edge's: coinhub's project builds
+ * CoinHub's wallet, which the develop app's deploy patches do not apply to,
+ * so a build branch made from it keeps that project and fails on a worker.
+ */
+const OTHER_APP_BRANCHES = ['coinhub']
+
+/**
+ * Blocks a build on a branch its Masonfile refuses the e2e variant on,
+ * before Mason is asked (and before any pack or push): the run's setup would
+ * fail on a worker, a harness error after a queued run. A build of the GUI
+ * ref itself (`ownRef`) is blocked on every refused branch. A build branch
+ * (`ref` is the GUI ref it was made from) is blocked when made from coinhub,
+ * whose project it keeps, but not when made from a store branch: Mason
+ * refuses a store branch by its name, which an `e2e-build_…` branch does not
+ * carry, and its tree is Edge's. A Masonfile without the production param,
+ * from before the refusal, refuses no branch.
+ */
+export function refuseE2eBranch(
+  masonfile: string,
+  ref: string,
+  options: { ownRef: boolean }
+): void {
+  const refused = options.ownRef ? E2E_REFUSED_BRANCHES : OTHER_APP_BRANCHES
+  if (PRODUCTION_PARAM.test(masonfile) && refused.includes(ref))
+    throw new Blocked(
+      `${ref} refuses the e2e variant: its Masonfile builds e2e on no store branch, nor coinhub (refuseE2eOn); run e2e from another branch`
+    )
+}
 
 /** Blocks unless the GUI commit's Masonfile declares the e2e param. */
 export function requireE2eParam(
