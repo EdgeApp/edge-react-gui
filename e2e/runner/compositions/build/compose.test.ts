@@ -900,3 +900,21 @@ describe('the develop app, or production with --production', () => {
     })
   })
 })
+
+describe('a build branch with no complete builds', () => {
+  it('makes one build request for two runs of it started at once on one machine', async () => {
+    const h = harness({ fresh: true })
+    h.ctx.runId = () => 'AAAA'
+    const withs = [GUI_BRANCH, 'edge-core-js=2.57.0']
+    const first = await h.build(withs)
+    // A fresh Mason: the branch has no builds, and no run in flight:
+    const a = harness({ world: h.world })
+    const b = harness({ machine: a })
+    const [one, two] = await racing(a, b, async h => await h.build(withs))
+    assert.equal(a.posts().length, 1)
+    assert.equal(one.branch, first.branch)
+    assert.equal(two.branch, first.branch)
+    assert.equal(one.run, two.run)
+    assert.deepEqual([...a.pushes(), ...b.pushes()], [])
+  })
+})
