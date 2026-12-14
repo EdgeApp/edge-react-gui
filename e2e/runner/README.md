@@ -447,8 +447,9 @@ any machine after that.
   runner left unlocked once they have gone a day untouched; a removal that
   fails is said, and one git refuses (its `.git` gone) is deleted.
 - **One build per composition.** Runs of one composition on a machine
-  build it once. A run that finds no build branch (with no module
-  `--with`, no complete build of its GUI ref) claims the composition
+  build it once. A run that finds no complete build (no build branch, or
+  with a module `--with` only branches with no complete builds) claims the
+  composition
   (`<cacheDir>/claims/<key>/edge-e2e.lock`, the same lock; the key is the
   composition hash, or for a composition with no module `--with` its GUI
   ref, commit and app) and holds the claim until its build is requested:
@@ -507,8 +508,8 @@ pinsIntegrity: "<sorted JSON>" }` on the module's branch (a tag or commit
   else the GUI ref's, and ends in a `<run4>` of four random base58
   characters (not the runner's run id).
   A branch of the composition already on origin is reused (one whose builds
-  are complete first, else the newest, built, its run in flight joined);
-  only with none is a new one pushed, under a new `<run4>`,
+  are complete first, else the newest, built under the claim, its run in
+  flight joined); only with none is a new one pushed, under a new `<run4>`,
   by the run that holds the composition's claim, so runs on one machine
   push one branch and join its run, and runs on two machines that start one
   composition at once push two branches instead of racing on one. It is the GUI commit with the root pins (only `package.json` and

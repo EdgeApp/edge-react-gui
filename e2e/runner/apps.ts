@@ -39,10 +39,7 @@ import { join } from 'node:path'
 
 import { stackLinkOf } from '../core/stackLink'
 import { DEVELOP_APP, PRODUCTION_APP } from './compositions/build/mason'
-import {
-  type LockOptions,
-  withDirLock
-} from './compositions/dirLock'
+import { type LockOptions, withDirLock } from './compositions/dirLock'
 import { DeviceError, type DevicesClient, type EdgeDevice } from './devices'
 import { HarnessFault } from './errors'
 

@@ -957,7 +957,7 @@ describe('the develop app, or production with --production', () => {
   it('keys a build branch on --production, and requests that app on it', async () => {
     const develop = harness({ fresh: true })
     develop.world.pushGui(BRANCH, { 'Masonfile.ts': DEVELOP_MASONFILE })
-    develop.ctx.runId = () => 'DDDD'
+    develop.ctx.run4 = () => 'DDDD'
     const dev = await develop.build([
       `edge-react-gui=${BRANCH}`,
       'edge-core-js=2.57.0'
@@ -968,7 +968,7 @@ describe('the develop app, or production with --production', () => {
     })
 
     const production = harness({ world: develop.world })
-    production.ctx.runId = () => 'PPPP'
+    production.ctx.run4 = () => 'PPPP'
     const prod = await production.build(
       [`edge-react-gui=${BRANCH}`, 'edge-core-js=2.57.0'],
       { production: true }
@@ -987,7 +987,7 @@ describe('the develop app, or production with --production', () => {
 describe('a build branch with no complete builds', () => {
   it('makes one build request for two runs of it started at once on one machine', async () => {
     const h = harness({ fresh: true })
-    h.ctx.runId = () => 'AAAA'
+    h.ctx.run4 = () => 'AAAA'
     const withs = [GUI_BRANCH, 'edge-core-js=2.57.0']
     const first = await h.build(withs)
     // A fresh Mason: the branch has no builds, and no run in flight:

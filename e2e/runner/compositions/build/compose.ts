@@ -6,10 +6,10 @@
 // with none, a new branch with its own `<run4>` is packed, pushed and built
 // after every check that can block has passed. Runs of one composition
 // started at once take turns on its claim (`<cache>/claims/<key>/`), held
-// from finding no build branch (for the GUI ref's own build, no complete
-// build) until the build is requested: the first packs, pushes and
-// requests the build, and the others find its branch and join its run, so
-// the composition is packed and built once. A claim holder's failure is the
+// from finding no complete build until the build is requested: the first
+// packs, pushes and requests the build (or requests it on the branch it
+// found), and the others find its branch and join its run, so the
+// composition is packed and built once. A claim holder's failure is the
 // failure of the runs that waited for it (cache.ts's `claim`), unless it is
 // a failure of the holder's own setup.
 
@@ -23,8 +23,8 @@ import {
   branchesWithPrefix,
   claim,
   fetchOrigin,
-  ownSetup,
-  showFile
+  fileAt,
+  ownSetup
 } from '../cache'
 import {
   buildBranchOf,
@@ -101,18 +101,8 @@ async function e2eRequest(
   composition: Composition
 ): Promise<E2eRequest> {
   const { ref, commit } = composition.gui
-  const masonfile = await showFile(
-    ctx.cache,
-    GUI,
-    commit,
-    'Masonfile.ts'
-  ).catch((error: unknown) => {
-    // A commit with no Masonfile has no e2e param; any other failure (a
-    // fetch, the clone's lock) is its own:
-    if (/does not exist in|exists on disk, but not in/.test(String(error)))
-      return undefined
-    throw error
-  })
+  // A commit with no Masonfile has no e2e param:
+  const masonfile = await fileAt(ctx.cache, GUI, commit, 'Masonfile.ts')
   requireE2eParam(masonfile, ref)
   const request = e2eRequestOf(masonfile, composition.production, ref)
   ctx.say(`e2e app ${request.app}`)
@@ -261,13 +251,12 @@ export const ownRefClaimKey = (
 
 /**
  * Runs `fn` holding a composition's claim, `<cache>/claims/<key>/` (cache.ts's
- * `claim`), from finding no build branch (for the GUI ref's own build, no
- * complete build) until the build is requested. A waiter waits while the
- * holder's process lives, up to `buildTimeoutMinutes` (the holder may be
- * packing native modules), takes over a claim whose process is gone, and
- * fails at once with the holder's error when the holder failed after this
- * run began (not when its own setup failed: the waiter then runs its own
- * checks).
+ * `claim`), from finding no complete build until the build is requested. A
+ * waiter waits while the holder's process lives, up to `buildTimeoutMinutes`
+ * (the holder may be packing native modules), takes over a claim whose
+ * process is gone, and fails at once with the holder's error when the holder
+ * failed after this run began (not when its own setup failed: the waiter
+ * then runs its own checks).
  */
 async function claimComposition<T>(
   ctx: BuildContext,
