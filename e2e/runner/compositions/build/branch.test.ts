@@ -433,7 +433,7 @@ describe("the GUI clone's lock", () => {
       'commit --quiet',
       'push --quiet',
       'worktree remove',
-      'fetch --quiet'
+      'fetch --progress'
     ])
       assert.ok(commands.includes(command), command)
   })

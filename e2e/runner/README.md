@@ -444,7 +444,8 @@ any machine after that.
   or stack work between commands. A fetch or push under the lock is killed
   once it goes 5 minutes with nothing arriving or leaving (a fetch and the
   build branch's push run with `--progress`, so one still moving says so at
-  least once a second), and after an hour in any case: a stalled one lets
+  least once a second; a fetch runs without `--quiet`, which would silence
+  it while its pack arrives), and after an hour in any case: a stalled one lets
   the lock go, and a slow one that still moves catches the cache up. git
   runs no automatic maintenance in the background, where it would outlive
   the lock; a fetch runs it under the lock instead, for up to 30 minutes,

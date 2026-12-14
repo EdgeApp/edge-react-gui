@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
@@ -421,11 +422,11 @@ describe('cache', () => {
       assert.deepEqual(
         checked.writes.map(write => write.command.split(' ').slice(0, 2)),
         [
-          ['fetch', '--quiet'],
+          ['fetch', '--progress'],
           ['-c', 'maintenance.autoDetach=false'],
           ['remote', 'set-url'],
           ['remote', 'set-url'],
-          ['fetch', '--quiet'],
+          ['fetch', '--progress'],
           ['worktree', 'prune'],
           ['worktree', 'add'],
           ['worktree', 'remove']
@@ -458,6 +459,75 @@ describe('cache', () => {
     } finally {
       setLockRunId(undefined)
     }
+  })
+
+  it('keeps a locked fetch whose pack is still arriving, writing all the while', async () => {
+    // A source whose new commit is 300 objects of random bytes (1.5 MB,
+    // which no compression shrinks), sent by an upload-pack that passes on
+    // 2 KB every 4 ms, so its pack takes about 3 s to arrive:
+    const slow = join(base, 'slow')
+    mkdirSync(slow)
+    const slowGit = async (...args: string[]): Promise<string> =>
+      mustSucceed(
+        `git ${args[0]}`,
+        await execFile('git', args, { cwd: slow, env: fixtureEnv })
+      )
+    await slowGit('init', '--quiet', '--initial-branch=main')
+    writeFileSync(join(slow, 'README.md'), 'slow\n')
+    await slowGit('add', '.')
+    await slowGit('commit', '--quiet', '--no-gpg-sign', '-m', 'first')
+    const throttle = join(base, 'throttle.js')
+    writeFileSync(
+      throttle,
+      `let queue = Promise.resolve()
+process.stdin.on('data', chunk => {
+  queue = queue.then(async () => {
+    for (let at = 0; at < chunk.length; at += 2048) {
+      process.stdout.write(chunk.subarray(at, at + 2048))
+      await new Promise(resolve => setTimeout(resolve, 4))
+    }
+  })
+})
+`
+    )
+    const uploadPack = join(base, 'slow-upload-pack')
+    writeFileSync(
+      uploadPack,
+      `#!/bin/sh\ngit upload-pack "$@" | "${process.execPath}" "${throttle}"\n`
+    )
+    chmodSync(uploadPack, 0o755)
+    // The run's fetches may go 1 s with nothing written:
+    const ctx = {
+      ...contextOf(
+        async (file, args, options) =>
+          await execFile(
+            file,
+            args,
+            options?.idleMs == null ? options : { ...options, idleMs: 1000 }
+          )
+      ),
+      remoteFor: () => slow
+    }
+    const path = await fetchOrigin(ctx, MODULE)
+    mustSucceed(
+      'git config',
+      await execFile(
+        'git',
+        ['config', 'remote.origin.uploadpack', uploadPack],
+        { cwd: path, env: fixtureEnv }
+      )
+    )
+    for (let i = 0; i < 300; i++)
+      writeFileSync(join(slow, `blob-${i}`), randomBytes(5000))
+    await slowGit('add', '.')
+    await slowGit('commit', '--quiet', '--no-gpg-sign', '-m', 'many')
+    const tip = (await slowGit('rev-parse', 'HEAD')).trim()
+    const started = Date.now()
+    await fetchOrigin(ctx, MODULE)
+    // Well past the idle time, so a fetch silent while its pack arrives
+    // would have been killed:
+    assert.ok(Date.now() - started > 2000, `took ${Date.now() - started} ms`)
+    assert.equal(await branchTip(ctx, MODULE, 'main'), tip)
   })
 
   it('says a maintenance that fails, and keeps the fetch before it', async () => {

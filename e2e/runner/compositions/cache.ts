@@ -15,9 +15,9 @@
 // git. Only git's own work is held: the files of a worktree being removed
 // are deleted before the lock is taken. A step that reaches the network
 // under the lock is killed once it goes NETWORK_IDLE_MS with nothing
-// written (a fetch runs with `--progress`, so one still receiving writes),
-// so a stalled one releases the lock, and after NETWORK_TIMEOUT_MS in any
-// case. git runs no automatic maintenance (it would go on in
+// written (a fetch runs with `--progress` and without `--quiet`, so one
+// still receiving its pack writes), so a stalled one releases the lock, and
+// after NETWORK_TIMEOUT_MS in any case. git runs no automatic maintenance (it would go on in
 // the background after the lock is released); a fetch runs it in the
 // foreground instead, under the lock, as best effort, for up to
 // MAINTENANCE_TIMEOUT_MS: one that fails is said, and the fetch stands.
@@ -74,7 +74,9 @@ export interface CacheContext {
  * it runs with `--progress`, which writes at least once a second while
  * anything arrives or leaves, so only a stalled one goes this long silent
  * and lets go of the lock it holds. A slow one that still moves goes on,
- * so a cache far behind on a slow link catches up.
+ * so a cache far behind on a slow link catches up. A fetch runs without
+ * `--quiet`: with it, git writes nothing while the pack arrives (index-pack
+ * runs without its progress), however steadily it moves.
  */
 export const NETWORK_IDLE_MS = 5 * 60 * 1000
 
@@ -358,7 +360,6 @@ export async function fetchOrigin(
       ctx,
       [
         'fetch',
-        '--quiet',
         '--progress',
         '--prune',
         'origin',
@@ -446,7 +447,7 @@ async function fetchCommit(
     if (!(await has()))
       await git(
         ctx,
-        ['fetch', '--quiet', '--progress', 'origin', commit],
+        ['fetch', '--progress', 'origin', commit],
         path,
         NETWORK_LIMITS
       )
