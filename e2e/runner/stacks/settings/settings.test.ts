@@ -330,7 +330,8 @@ describe('settings: server configs', () => {
     assert.deepEqual(hostsOf(doc.data.servers.referralServers), [
       'https://referral.p03.edgetest.co'
     ])
-    // The app's log uploads go to the stack's own logs server:
+    // The info server names the stack's own logs server, no production one
+    // (the app's uploads follow its saved stack, not this list):
     assert.deepEqual(hostsOf(doc.data.servers.logsServers), [
       'https://logs.p03.edgetest.co'
     ])

@@ -38,7 +38,7 @@ export interface NormalizedNeeds {
 
 export interface StackHandle {
   name: string
-  /** A stack from before the rates, push, referral and logs servers lacks those four. */
+  /** A stack lacks the hosts of the servers it predates: rates, push, referral or logs. */
   hosts: Record<'login' | 'sync' | 'info' | 'change' | 'control', string> &
     Partial<Record<'rates' | 'push' | 'referral' | 'logs', string>>
   control: { url: string; token: string }

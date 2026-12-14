@@ -233,11 +233,14 @@ nine hosts, `login`, `sync`, `info`, `change`, `rates`, `push`, `referral`,
 `logs` and `control`. The change server answers edge-core-js's WebSocket at
 `wss://change.<pNN>.edgetest.co`; it runs with no Alchemy token and no
 service keys, so only the chains it polls on public RPC nodes report
-changes. The info server's `edgeServersInternal` names the stack's own
-login, info, sync, rates, referral and logs hosts, so an e2e build's log
-uploads land on the stack's edge-logs-server (its `logs_records` database,
-read with `control.find`), never on `logs1.edge.app`. Mason is the record: no ledger
-is kept here or in the bucket.
+changes. An e2e build's log uploads follow the stack the app saved from
+its stack link (`logsServer`, `src/util/e2eStack.ts`), so they land on the
+stack's edge-logs-server (its `logs_records` database, read with
+`control.find`), never on `logs1.edge.app`. The info server's
+`edgeServersInternal` names the stack's own login, info, sync, rates,
+referral and logs hosts; its `logsServers` is rewritten only so that it
+names no production host. Mason is the record: no ledger is kept here or
+in the bucket.
 
 - **Fixed rates.** The rates server answers every rate from the stack's
   fixed rates, with no provider and no provider key: `default` is the USD
@@ -323,8 +326,9 @@ machine list --all --target <admin target>`.
 - **Certificates** are one per name for its nine hosts, issued over ACME
   HTTP-01 on the machine's `:80` and kept in the testing bucket
   (`TESTING_SPACE`) under `certs/`, reused until 30 days before they end.
-  One naming fewer hosts (each name's first ones named five) is issued
-  again on that name's next `stack up`.
+  One naming fewer hosts is issued again on that name's next `stack up`:
+  each name's certificate from before the logs server names eight (the
+  first ones named five), so each is re-issued once.
 - **Servers** run at their `stacks/servers.json` pins, each its own
   systemd unit `edge-e2e-<server>` (the push daemons `edge-e2e-push-<daemon>`)
   logging to `/var/log/edge-e2e/<unit>.log`. `--with <server module>=<ref>`

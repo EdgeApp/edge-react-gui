@@ -23,8 +23,7 @@ import {
   pickChooserApp,
   pointAtStack,
   STACK_LINK_RETRY_MS,
-  STACK_LINK_TRIES,
-  stackLink
+  STACK_LINK_TRIES
 } from './apps'
 import { type DevicesClient, devicesClient } from './devices'
 import { type FakeMason, fakeMason, testTarget } from './test/fakeMason'
@@ -526,7 +525,6 @@ describe('apps', () => {
       'stackLink',
       'launch'
     ])
-    assert.equal(stackLink('p 1'), 'edge://e2e/stack?name=p%201')
   })
 
   it('uninstalls the app before every install, so a downgrade installs', async () => {

@@ -252,7 +252,7 @@ describe('stack up', () => {
       machine.id
     )
 
-    // The certificate is in the bucket, naming the eight hosts:
+    // The certificate is in the bucket, naming the nine hosts:
     assert.ok(w.s3.objects.has(`fixture-bucket/${certPaths('p01').cert}`))
 
     // The deploy came on stdin and carried the stack's own settings; the

@@ -9,8 +9,9 @@
 //
 // `ensureCertificate` reuses a stored certificate with 30 days or more left
 // that names every one of the nine hosts (a wildcard `*.<name>` one does).
-// A stored one naming fewer (each name's first ones named five) is
-// re-issued.
+// A stored one naming fewer is re-issued: each name's certificate from
+// before the logs server names eight (the first ones named five), so each
+// is re-issued once.
 // Otherwise it issues a new one through the stack's own machine:
 //
 //   1. Caddy is started there with a bootstrap Caddyfile serving only `:80`
