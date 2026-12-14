@@ -932,6 +932,47 @@ describe('the develop app, or production with --production', () => {
     assert.deepEqual(h.posts(), [])
   })
 
+  it('builds the develop app, then reuses that build, on the GUI ref and on a build branch', async () => {
+    for (const withs of [
+      [`edge-react-gui=${BRANCH}`],
+      [`edge-react-gui=${BRANCH}`, 'edge-core-js=2.57.0']
+    ]) {
+      const h = harness({ fresh: true })
+      h.world.pushGui(BRANCH, { 'Masonfile.ts': DEVELOP_MASONFILE })
+      const built = await h.build(withs)
+      assert.equal(built.reused, false)
+      assert.deepEqual(
+        h.posts().map(post => post.params),
+        [{ e2e: true, production: false }]
+      )
+      // Mason publishes what the Masonfile builds for that request:
+      assert.deepEqual(
+        h.mason.builds.map(build => build.bundleId),
+        ['app.edge.develop', 'app.edge.develop']
+      )
+
+      const again = harness({ world: h.world })
+      again.mason.builds.push(...h.mason.builds)
+      const reused = await again.build(withs)
+      assert.equal(reused.reused, true)
+      assert.equal(reused.branch, built.branch)
+      assert.equal(reused.commit, built.commit)
+      assert.deepEqual(again.pushes(), [])
+      // Found at once, before the claim, by its app: it asked Mason only
+      // for builds, and requested none:
+      assert.deepEqual(
+        [
+          ...new Set(
+            again.mason.requests.map(
+              ({ method, path }) => `${method} ${path.split('?')[0]}`
+            )
+          )
+        ],
+        ['GET /api/v2/builds']
+      )
+    }
+  })
+
   it('requests the production app with --production, never reusing a develop build', async () => {
     const h = harness()
     add(h, 'app.edge.develop', 'run-dev')

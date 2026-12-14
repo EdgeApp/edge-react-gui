@@ -14,7 +14,9 @@
 // A requested run starts `queued`; each GET of it counts a poll, and after
 // `pollsToFinish` polls (unless `hold` keeps it running) it ends
 // `finishStatus` (or the reason `failRun` gives) and, when that succeeded,
-// publishes an e2e build of its commit for each of `publish`. A pack run
+// publishes an e2e build of its commit for each of `publish`, of the app the
+// Masonfile builds: app.edge.develop when the run sent `production: false`,
+// else co.edgesecure.app (as before the production param). A pack run
 // (`params.pack` true) instead ends with `build` and `upload` stages, the
 // upload stage's output being the Masonfile's pack record.
 
@@ -1733,7 +1735,11 @@ export function fakeMason(): FakeMason {
                 branch: run.branch,
                 commit: run.requested_commit,
                 platform,
-                run: run.id
+                run: run.id,
+                bundleId:
+                  run.params.production === false
+                    ? 'app.edge.develop'
+                    : 'co.edgesecure.app'
               })
             }
           }
