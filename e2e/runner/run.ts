@@ -6,11 +6,16 @@
 //      whose classes the devices target lists);
 //   3. check the work target and fetch the testing secrets the run needs
 //      from Mason (the spec's declared ones included) before anything is
-//      procured; a missing one blocks, naming it;
+//      procured; a missing one blocks, naming it, and so does a malformed
+//      PUSH_FIREBASE_ADMIN for a delivering stack the run brings up. A
+//      `--stack` handle is read here too, and refused when its push mode is
+//      not the one the scenario's `stackOptions` ask for;
 //   4. resolve and build the composition (the builds server), and take each
 //      app's id (appIdsOf); a missing one, or an override naming another app
 //      than the build's, blocks;
-//   5. bring up the stack with the composition's servers, or take `--stack`;
+//   5. bring up the stack with the composition's servers, or read the
+//      `--stack` handle again (the build can take until its timeout, and
+//      the stack can go meanwhile) and check its push mode once more;
 //   6. restore the declared fixtures through the control server;
 //   7. lease each role's device, noting its OS (`os`, `osMajor`) for the
 //      handoff and its goldens;
@@ -69,6 +74,8 @@ import {
   type AppKind,
   type Handoff,
   type NormalizedNeeds,
+  type PushMode,
+  pushModeOf,
   readNeeds,
   scenarioOf,
   type StackHandle,
@@ -124,12 +131,15 @@ export interface RunDeps {
    * with the tester key (testingSecrets.ts `neededSecrets`), the spec's
    * declared ones among them; a missing one blocks. Answers the declared
    * secrets by name. `goldens` is true when the scenario has pinned goldens
-   * or the run accepts some; `stack` is `up` when the run brings its own.
+   * or the run accepts some; `stack` is `up` when the run brings its own;
+   * `push` is the scenario's stack's push mode (`deliver` needs the
+   * Firebase key when the run brings its stack).
    */
   checkKeys: (needs: {
     goldens: boolean
     stack: 'up' | 'reuse'
     specSecrets: string[]
+    push?: PushMode
   }) => Promise<Record<string, string>>
   devices: () => DevicesClient
   build: (
@@ -139,10 +149,14 @@ export interface RunDeps {
   ) => Promise<BuildAnswer>
   stackUp: (
     checkout: string,
-    withs: string[]
+    withs: string[],
+    push?: PushMode
   ) => Promise<{ id: string; handle: StackHandle }>
   stackDown: (id: string) => Promise<void>
-  /** The harness's four-field handle of a stack id or handle file. */
+  /**
+   * The harness's handle of a stack id or handle file: its four fields,
+   * and `push` on a delivering stack.
+   */
   readStack: (ref: string) => Promise<StackHandle>
   control: (handle: StackHandle) => ControlClient
   goldens: () => Promise<GoldenStore>
@@ -379,6 +393,7 @@ export async function runTest(
 
     // 2–3. The needs, the keys, the surface and the secrets:
     const needs = readNeeds(harness, spec)
+    const push = pushModeOf(needs, scenario)
     const suite = readSuite(checkout)
     const prefix = scenarioPrefix(spec.id, scenario)
     watch = new MasonWatch(deps.devices(), {
@@ -409,7 +424,8 @@ export async function runTest(
           surface.roles.map(role => role.class)
         ).length > 0,
       stack: options.stack != null ? 'reuse' : 'up',
-      specSecrets: needs.secrets
+      specSecrets: needs.secrets,
+      push
     })
     const platform = SURFACE_PLATFORM[surface.surface]
     partial.surface = surface.surface
@@ -446,6 +462,25 @@ export async function runTest(
         )
     }
     phase = undefined
+    // A stack taken with --stack is read now, before any build: a scenario
+    // on a stack of the other push mode would wait for a push the stack
+    // never captures, or never sends:
+    const takeStack = async (ref: string): Promise<StackHandle> => {
+      const given = await deps.readStack(ref)
+      const mode: PushMode = given.push === 'deliver' ? 'deliver' : 'capture'
+      if (mode !== push)
+        throw new Blocked(
+          push === 'deliver'
+            ? `${spec.id}#${scenario} needs a stack that delivers pushes; ${given.name} is capture-only (bring one up with stack up --push deliver)`
+            : `${spec.id}#${scenario} needs a capture-only stack; ${given.name} delivers pushes through Firebase (bring one up with stack up, without --push deliver)`
+        )
+      return given
+    }
+    if (options.stack != null) {
+      setPhase('stack')
+      await takeStack(options.stack)
+      phase = undefined
+    }
 
     // A production run is checked against the stage's goldens, which the
     // develop app draws; it never rewrites them:
@@ -477,10 +512,12 @@ export async function runTest(
     setPhase('stack')
     let stack: StackHandle
     if (options.stack != null) {
-      stack = await deps.readStack(options.stack)
+      // Read again after the build, so a stack that expired, was reaped or
+      // was taken down meanwhile blocks here, naming it:
+      stack = await takeStack(options.stack)
       say(`stack: ${stack.name} (taken, not brought up)`)
     } else {
-      const up = await deps.stackUp(checkout, options.withs)
+      const up = await deps.stackUp(checkout, options.withs, push)
       stackId = up.id
       stack = up.handle
       say(`stack: ${stack.name} (${up.id})`)

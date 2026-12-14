@@ -665,6 +665,64 @@ describe('validate', () => {
     expect(findSpecFiles(join(dir, 'none'))).toEqual([])
   })
 
+  it("checks each scenario's stack options", () => {
+    const file = writeTree()
+    expect(
+      validateSpec(
+        { ...good, stackOptions: { go: { push: 'deliver' } } },
+        file,
+        dir,
+        loaders
+      )
+    ).toEqual([])
+    expect(
+      validateSpec({ ...good, stackOptions: { go: {} } }, file, dir, loaders)
+    ).toEqual([])
+    expect(
+      validateSpec({ ...good, stackOptions: 'deliver' }, file, dir, loaders)
+    ).toEqual(['stackOptions must map scenarios to options'])
+    expect(
+      validateSpec(
+        {
+          ...good,
+          stackOptions: {
+            gone: { push: 'deliver' },
+            go: { push: 'loud', size: 'large' }
+          }
+        },
+        file,
+        dir,
+        loaders
+      )
+    ).toEqual([
+      'stackOptions names no scenario gone',
+      'stackOptions.go has no option size',
+      'stackOptions.go.push must be capture or deliver'
+    ])
+    expect(
+      validateSpec({ ...good, stackOptions: { go: null } }, file, dir, loaders)
+    ).toEqual(['stackOptions.go must be an object'])
+    // A list is not a map, at either level:
+    expect(
+      validateSpec({ ...good, stackOptions: ['deliver'] }, file, dir, loaders)
+    ).toEqual(['stackOptions must map scenarios to options'])
+    expect(
+      validateSpec({ ...good, stackOptions: { go: [] } }, file, dir, loaders)
+    ).toEqual(['stackOptions.go must be an object'])
+    // A name every object inherits is no scenario:
+    expect(
+      validateSpec(
+        { ...good, stackOptions: { toString: {}, constructor: {} } },
+        file,
+        dir,
+        loaders
+      )
+    ).toEqual([
+      'stackOptions names no scenario toString',
+      'stackOptions names no scenario constructor'
+    ])
+  })
+
   it('accepts a good spec and lists each problem of a bad one', () => {
     const file = writeTree()
     expect(validateSpec(good, file, dir, loaders)).toEqual([])

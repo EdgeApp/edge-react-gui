@@ -3,7 +3,7 @@
 // `*.p01.edgetest.co` … `*.p32.edgetest.co`):
 //
 //   stack up [--name pNN] [--ttl <minutes>] [--with <server>=<ref>…]
-//       [--fixed-rates <file>]
+//       [--fixed-rates <file>] [--push deliver]
 //   stack down <id>
 //   stack status
 //   stack reap
@@ -45,8 +45,9 @@
 // e2e/fixtures/stack/fixedRates.json, else the built-in default
 // (fixedRates.ts). Its coinrank is the checkout's
 // e2e/fixtures/stack/coinrank.json (coinrank.ts), which the control server
-// writes into Redis. The push server records each push in `push-captures`
-// instead of sending it.
+// writes into Redis. By default the push server records each push in
+// `push-captures` instead of sending it; a `--push deliver` stack sends it
+// through Firebase, with the app key's `adminsdk` service account.
 
 import { randomBytes } from 'node:crypto'
 import { lookup as dnsLookup } from 'node:dns/promises'
@@ -57,7 +58,7 @@ import { archive, type CacheContext, resolveRef } from '../compositions/cache'
 import type { RunnerConfig } from '../config'
 import { Blocked, HarnessFault, MasonError } from '../errors'
 import { type Exec, type Remote, writePrivate } from '../exec'
-import type { StackHandle } from '../harness'
+import type { PushMode, StackHandle } from '../harness'
 import type { AddressPair, Machine, Machines } from '../machines'
 import { remember } from '../redact'
 import type { SpaceKey, SpacesClient } from '../spaces'
@@ -87,7 +88,7 @@ import {
   stackId
 } from './names'
 import { controlClient, type ControlTarget, waitHealthy } from './restore'
-import { deployScriptOf } from './settings/deploy'
+import { type DeployInput, deployScriptOf } from './settings/deploy'
 import { initScriptOf, serviceUnitsOf } from './settings/droplet'
 import {
   CONTROL_DIR,
@@ -97,7 +98,11 @@ import {
   serverDir,
   WORLDS_DIR
 } from './settings/layout'
-import { edgeServersInternalOf, type StackSecrets } from './settings/servers'
+import {
+  APP_KEY_APP_ID,
+  edgeServersInternalOf,
+  type StackSecrets
+} from './settings/servers'
 import { SERVER_NAMES, type ServerName, type Servers } from './stackServers'
 
 export type { StackHandle }
@@ -119,6 +124,8 @@ export interface StackRecord {
   /** CouchDB, reached through the relay (`stack ssh <id> --forward <local>:5984`). */
   couch: { port: 5984; user: 'admin'; password: string }
   commits: Record<string, string>
+  /** `deliver` when the push server sends through Firebase; absent for capture-only. */
+  push?: 'deliver'
   createdAt: string
   upAt: string
   expiresAt: string
@@ -175,6 +182,10 @@ export interface UpOptions {
   fixedRatesFile?: string
   ipApiKey: string
   apiKeys: Record<'app' | 'harness' | 'cli', ApiKeyPair>
+  /** The push server's mode: `capture` (the default) or `deliver`. */
+  push?: PushMode
+  /** PUSH_FIREBASE_ADMIN, parsed: a `deliver` stack's sender. */
+  firebaseAdmin?: object
 }
 
 // ---- Preflight ----
@@ -261,13 +272,18 @@ const iso = (ms: number): string => new Date(ms).toISOString()
 
 // ---- The handle ----
 
-/** The harness's four-field handle of a record: no password, machine or time. */
+/**
+ * The harness's handle of a record: `name`, `hosts`, `control` and
+ * `commits`, and `push: 'deliver'` on a delivering stack only. No password,
+ * machine or time.
+ */
 export function handleOf(record: StackRecord | StackHandle): StackHandle {
   return {
     name: record.name,
     hosts: record.hosts,
     control: record.control,
-    commits: record.commits ?? {}
+    commits: record.commits ?? {},
+    ...(record.push === 'deliver' ? { push: 'deliver' as const } : {})
   }
 }
 
@@ -520,6 +536,19 @@ export async function up(
   const ranked = readCoinrank(options.checkout)
   if (options.name != null && !isPoolName(options.name))
     throw new Blocked(`${options.name} is not a pool name (p01 … p32)`)
+  // A delivering stack's sender, checked once here: the push server's
+  // config and the record both follow it, so they never disagree.
+  let delivery: DeployInput['delivery']
+  if (options.push === 'deliver') {
+    if (options.firebaseAdmin == null)
+      throw new Blocked(
+        'a delivering stack needs PUSH_FIREBASE_ADMIN, which this stack up did not fetch'
+      )
+    delivery = {
+      appApiKey: options.apiKeys.app.apiKey,
+      firebaseAdmin: options.firebaseAdmin
+    }
+  }
   const ttlMinutes = options.ttlMinutes ?? ctx.config.stackTtlMinutes
   const servers: Record<
     string,
@@ -551,6 +580,11 @@ export async function up(
   ctx.say(`Bringing up ${id}.`)
   ctx.say(`Fixed rates: ${fixed.source}.`)
   ctx.say(`Coinrank: ${ranked.source}.`)
+  ctx.say(
+    delivery != null
+      ? 'Push: deliver (the app key sends through Firebase).'
+      : 'Push: capture-only.'
+  )
   try {
     return await build(
       ctx,
@@ -559,6 +593,7 @@ export async function up(
       servers,
       ttlMinutes,
       options,
+      delivery,
       fixed.fixedRates,
       ranked.coinrank
     )
@@ -582,6 +617,7 @@ async function build(
   servers: Record<string, { module: string; commit: string; ref?: string }>,
   ttlMinutes: number,
   options: UpOptions,
+  delivery: DeployInput['delivery'],
   fixedRates: FixedRates,
   coinrank: Coinrank
 ): Promise<StackRecord> {
@@ -706,6 +742,7 @@ async function build(
     certificate,
     fixedRates,
     coinrank,
+    delivery,
     edgeServersInternal: edgeServersInternalOf(
       await infoDefaultsOf(box, rebuild.includes('info')),
       name
@@ -713,7 +750,7 @@ async function build(
   })
   must(
     await box.ssh(
-      'umask 077 && cat > /root/e2e-deploy.sh && bash /root/e2e-deploy.sh > /root/e2e-deploy.log 2>&1; code=$?; rm -f /root/e2e-deploy.sh; tail -n 40 /root/e2e-deploy.log; exit $code',
+      'umask 077 && cat > /root/e2e-deploy.sh && bash /root/e2e-deploy.sh > /root/e2e-deploy.log 2>&1; code=$?; rm -f /root/e2e-deploy.sh /root/e2e-doc.json; tail -n 40 /root/e2e-deploy.log; exit $code',
       deploy
     ),
     'the deploy'
@@ -735,7 +772,10 @@ async function build(
   }
   await waitHealthy(client, answering)
   for (const role of ['app', 'harness', 'cli'] as const) {
-    await client.registerKey({ ...options.apiKeys[role], appId: 'edge' })
+    await client.registerKey({
+      ...options.apiKeys[role],
+      appId: APP_KEY_APP_ID
+    })
     ctx.say(`Registered the fixture's ${role} key.`)
   }
   const health = await waitHealthy(client, answering)
@@ -772,6 +812,7 @@ async function build(
     control,
     couch: { port: 5984, user: 'admin', password: secrets.couchPassword },
     commits,
+    ...(delivery != null ? { push: 'deliver' as const } : {}),
     createdAt,
     upAt: ctx.now().toISOString(),
     expiresAt: iso(machine.expiresAt)

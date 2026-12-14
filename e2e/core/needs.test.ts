@@ -141,11 +141,19 @@ describe('normalizedNeeds', () => {
       fixtures: ['hello'],
       secrets: ['partner'],
       stack: 'isolated',
+      stackOptions: {},
       minutes: 5
     })
     expect(normalizedNeeds({ ...hello, fixtures: undefined }).fixtures).toEqual(
       []
     )
+  })
+
+  it("passes each scenario's stack options on, a copy of the spec's", () => {
+    const stackOptions = { hello: { push: 'deliver' as const } }
+    const needs = normalizedNeeds({ ...hello, stackOptions })
+    expect(needs.stackOptions).toEqual({ hello: { push: 'deliver' } })
+    expect(needs.stackOptions).not.toBe(stackOptions)
   })
 })
 
@@ -501,6 +509,7 @@ describe('manifest', () => {
       'platform/stack/servers#markets',
       'platform/stack/servers#prices',
       'platform/stack/servers#push',
+      'platform/stack/servers#pushReal',
       'platform/stack/servers#swapQuote'
     ])
     expect(manifestProblem(dir, SPECS)).toBe(
@@ -532,7 +541,8 @@ describe('select', () => {
       'platform/stack/servers#push',
       'platform/stack/servers#logs',
       'platform/stack/servers#swapQuote',
-      'platform/stack/servers#helpStack'
+      'platform/stack/servers#helpStack',
+      'platform/stack/servers#pushReal'
     ])
     expect(selectScenarios(SPECS, ['e2e/core/checkpoint.ts'], REPO)).toEqual([
       'platform/devices/tour#tour'

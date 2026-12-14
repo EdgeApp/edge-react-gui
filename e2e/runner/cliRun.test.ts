@@ -31,7 +31,8 @@ import {
   fakeMason,
   TEST_SECRETS,
   TEST_TESTER_KEY,
-  TEST_WORK_KEY
+  TEST_WORK_KEY,
+  without
 } from './test/fakeMason'
 import { BUILD, fixtureCheckout, STACK } from './test/fakeRun'
 import { fakeSpaces, testConfig } from './test/fakes'
@@ -557,9 +558,48 @@ describe('the run, devices and goldens commands', () => {
       }),
       {}
     )
-    mason.secrets['fixture-project'] = mason.secrets['fixture-project'].filter(
-      variant => variant.name !== 'IP_API'
+    // A deliver scenario's own stack needs the Firebase key; one it takes does not:
+    const firebaseReads = (): number =>
+      mason.requests.filter(
+        request =>
+          request.path.includes('/secrets/') &&
+          mason.secrets['fixture-project'].some(
+            variant =>
+              variant.name === 'PUSH_FIREBASE_ADMIN' &&
+              request.path.endsWith(`/${variant.id}`)
+          )
+      ).length
+    await depsFor().checkKeys({
+      goldens: false,
+      stack: 'reuse',
+      specSecrets: [],
+      push: 'deliver'
+    })
+    await depsFor().checkKeys({ goldens: false, stack: 'up', specSecrets: [] })
+    assert.equal(firebaseReads(), 0)
+    await depsFor().checkKeys({
+      goldens: false,
+      stack: 'up',
+      specSecrets: [],
+      push: 'deliver'
+    })
+    assert.equal(firebaseReads(), 1)
+    // A value that is no service account blocks here, before any build:
+    without(mason, 'PUSH_FIREBASE_ADMIN')
+    mason.addSecret('PUSH_FIREBASE_ADMIN', 'not-a-service-account-0001')
+    await assert.rejects(
+      depsFor().checkKeys({
+        goldens: false,
+        stack: 'up',
+        specSecrets: [],
+        push: 'deliver'
+      }),
+      (error: Error) =>
+        error.name === 'Blocked' &&
+        error.message ===
+          "secret PUSH_FIREBASE_ADMIN is not a Firebase service account's JSON key: it is not JSON"
     )
+    without(mason, 'IP_API')
     await assert.rejects(
       depsFor().checkKeys({ goldens: false, stack: 'up', specSecrets: [] }),
       /secret ipApi is not among Mason's fixture-project secrets \(IP_API\)/
@@ -572,9 +612,7 @@ describe('the run, devices and goldens commands', () => {
       }),
       {}
     )
-    mason.secrets['fixture-project'] = mason.secrets['fixture-project'].filter(
-      variant => variant.name !== 'TESTING_SPACE'
-    )
+    without(mason, 'TESTING_SPACE')
     await assert.rejects(
       depsFor().checkKeys({ goldens: false, stack: 'reuse', specSecrets: [] }),
       /secret testingSpace is not among Mason's fixture-project secrets \(TESTING_SPACE\)/
@@ -685,7 +723,7 @@ describe('the run, devices and goldens commands', () => {
     )
   })
 
-  it('reads a stack from a handle file, keeping the four handle fields only', async () => {
+  it("reads a stack from a handle file, keeping the handle's fields only", async () => {
     const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-ref-'))
     const ctx = {
       stacksDir: dir,
@@ -713,6 +751,22 @@ describe('the run, devices and goldens commands', () => {
       'name'
     ])
     assert.deepEqual(read, STACK)
+    // A delivering stack's record keeps its push mode:
+    writeFileSync(
+      handle,
+      JSON.stringify({
+        version: 2,
+        id: 'e2e-paul_x-20261204-120000',
+        machine: 'tm-aaaaaaaaaa',
+        couch: { port: 5984, user: 'admin', password: 'test-couch-0001' },
+        ...STACK,
+        push: 'deliver'
+      })
+    )
+    assert.deepEqual(await readStackRef(ctx, handle), {
+      ...STACK,
+      push: 'deliver'
+    })
     const { commits, ...noCommits } = STACK
     writeFileSync(handle, JSON.stringify(noCommits))
     assert.deepEqual(await readStackRef(ctx, handle), {

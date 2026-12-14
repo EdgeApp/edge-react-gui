@@ -15,8 +15,11 @@
 // Nothing is written to disk. Only the names a command needs are fetched
 // (`neededSecrets`), and the tester key is resolved only when one is needed.
 
+import { createPrivateKey } from 'node:crypto'
+
 import type { MasonTransport } from './compositions/build/mason'
 import { Blocked, HarnessFault } from './errors'
+import type { PushMode } from './harness'
 import {
   masonJson,
   type MasonTarget,
@@ -34,7 +37,13 @@ export const SECRETS = {
   /** The Edge dev Space local packs upload to. */
   devSpace: 'DEV_SPACE',
   /** The ip-api pro key a stack's servers use. */
-  ipApi: 'IP_API'
+  ipApi: 'IP_API',
+  /**
+   * The Firebase service account (FCM only) a delivering stack's push
+   * server sends with, as the app key's `adminsdk`. Fetched only for a
+   * `push: 'deliver'` stack.
+   */
+  pushFirebaseAdmin: 'PUSH_FIREBASE_ADMIN'
 } as const
 
 export type SecretName = (typeof SECRETS)[keyof typeof SECRETS]
@@ -97,6 +106,80 @@ export function spaceKeyOf(
   }
 }
 
+/**
+ * The fields of a Firebase service account's key that are hidden: the key
+ * and its id, which are the credential, and `client_email` and `client_id`,
+ * which name the account. The rest (`type`, `project_id`, the URIs,
+ * `universe_domain`) stay visible, so a Firebase error that names the
+ * project or googleapis.com can still be read. `client_x509_cert_url` ends
+ * in the email, URL-encoded, which is hidden there too.
+ */
+const FIREBASE_SECRET_FIELDS = [
+  'private_key',
+  'private_key_id',
+  'client_email',
+  'client_id'
+]
+
+/** The fields PUSH_FIREBASE_ADMIN must hold as text. */
+const FIREBASE_REQUIRED_FIELDS = ['private_key', 'client_email', 'project_id']
+
+/**
+ * Parses PUSH_FIREBASE_ADMIN, a Firebase service account's JSON key, and
+ * remembers for redaction the whole value and each secret field, as text,
+ * as the JSON string it is written back as (the private key's newlines
+ * escaped), and URL-encoded. Its `private_key` must be an RSA key in PEM,
+ * which the push server's Firebase library can read: a key whose newlines
+ * were escaped once more when it was pasted blocks here, before any build
+ * or machine, instead of failing every send. A refusal names the field at
+ * fault and never its value.
+ */
+export function firebaseAdminOf(value: string): object {
+  const refuse = (why: string): Blocked =>
+    new Blocked(
+      `secret ${SECRETS.pushFirebaseAdmin} is not a Firebase service account's JSON key: ${why}`
+    )
+  let json: any
+  try {
+    json = JSON.parse(value)
+  } catch (error) {
+    throw refuse('it is not JSON')
+  }
+  if (json == null || typeof json !== 'object' || Array.isArray(json))
+    throw refuse('it is not a JSON object')
+  for (const name of FIREBASE_REQUIRED_FIELDS) {
+    if (typeof json[name] !== 'string' || json[name] === '')
+      throw refuse(`it has no ${name}`)
+  }
+  remember(value)
+  for (const name of FIREBASE_SECRET_FIELDS) {
+    const field: unknown = json[name]
+    if (typeof field !== 'string') continue
+    remember(field)
+    remember(JSON.stringify(field).slice(1, -1))
+    remember(encodeURIComponent(field))
+  }
+  // Only the error's code is quoted: it never carries the key.
+  const privateKey: string = json.private_key
+  let keyType: string | undefined
+  try {
+    keyType = createPrivateKey(privateKey).asymmetricKeyType
+  } catch (error: unknown) {
+    const code = (error as { code?: unknown }).code
+    const escaped = privateKey.includes('\\n')
+      ? '; its newlines are escaped as \\n'
+      : ''
+    throw refuse(
+      `its private_key is not a PEM private key${
+        typeof code === 'string' ? ` (${code})` : ''
+      }${escaped}`
+    )
+  }
+  if (keyType !== 'rsa')
+    throw refuse(`its private_key is not an RSA key (${String(keyType)})`)
+  return json
+}
+
 export type SecretsCommand =
   | 'run'
   | 'build'
@@ -113,21 +196,26 @@ export type SecretsCommand =
  * The names a command fetches. `stack` is a run's stack: `up` when it brings
  * its own, `reuse` with `--stack`. `packs` is true when the composition
  * packs a module locally. A stack is a Mason machine on the work key, so
- * only `up` (its servers' IP_API, its certificate's TESTING_SPACE) needs a
- * testing secret; every other stack command runs on the work key alone.
+ * only `up` (its servers' IP_API, its certificate's TESTING_SPACE, and a
+ * delivering stack's PUSH_FIREBASE_ADMIN) needs a testing secret; every
+ * other stack command runs on the work key alone.
  */
 export function neededSecrets(options: {
   command: SecretsCommand
   stack?: 'up' | 'reuse'
   packs?: boolean
   specSecrets?: string[]
+  /** The stack's push mode; only `deliver` needs the Firebase key. */
+  push?: PushMode
 }): string[] {
   const { command, stack, packs = false, specSecrets = [] } = options
+  const deliver = options.push === 'deliver'
   const names: string[] = []
   switch (command) {
     case 'run':
       names.push(SECRETS.testingSpace)
       if (stack === 'up') names.push(SECRETS.ipApi)
+      if (stack === 'up' && deliver) names.push(SECRETS.pushFirebaseAdmin)
       if (packs) names.push(SECRETS.devSpace)
       break
     case 'build':
@@ -138,6 +226,7 @@ export function neededSecrets(options: {
       break
     case 'stack up':
       names.push(SECRETS.ipApi, SECRETS.testingSpace)
+      if (deliver) names.push(SECRETS.pushFirebaseAdmin)
       break
     default:
       break
