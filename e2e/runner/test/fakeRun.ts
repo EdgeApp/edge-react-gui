@@ -188,6 +188,7 @@ export const BUILD: BuildAnswer = {
       commit: 'c'.repeat(40)
     },
     modules: [],
+    production: false,
     servers: []
   },
   branch: 'paul/e2eHarness',

@@ -35,11 +35,11 @@ checkout's root.
 npm run -s e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
   [--scenario s] [--surface ios-app|android-app] [--stack <stack id|handle file>] [--with <module>=<ref>…] \
   [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] \
-  [--fixed-rates <file>] [--app <kind>=<id>…]
+  [--fixed-rates <file>] [--app <kind>=<id>…] [--production]
 npm run -s e2e -- devices                    # the test devices' phones, classes and holders
 npm run -s e2e -- goldens merge --from <stage> --to <stage> [--dry-run]
 npm run -s e2e -- goldens drop --stage <stage>
-npm run -s e2e -- build [--with <module>=<ref>…]
+npm run -s e2e -- build [--with <module>=<ref>…] [--production]
 npm run -s e2e -- builds prune               # delete e2e-build_* branches older than 14 days
 npm run -s e2e -- stack image                # make the stack image if it is missing
 npm run -s e2e -- stack up [--name pNN] [--ttl <minutes>] [--with <server module>=<ref>…] [--api-keys <file>] [--fixed-rates <file>]
@@ -146,14 +146,60 @@ each testing secret's state (`present`, `missing`, `no default variant`). It exi
 target or tester key, when Mason refuses one, or when a secret is not
 present; a warning leaves the exit code alone.
 
+### Which app a run installs
+
+An e2e build is the develop app, `app.edge.develop`: the GUI's Masonfile
+builds an `e2e` run with the develop profile's configs (its Firebase files,
+`config.json` and keys), deploy patches (bundle id and display name), build
+number, ad hoc signing and Android keystore, as a `develop` branch build
+has, on any branch but a store branch or `coinhub`. `--production` on
+`run` or `build` asks for the production app, `co.edgesecure.app`, with
+the default configs instead: the request sends `production: true`. Reuse
+keeps only builds whose recorded bundle id is the requested app
+(`findE2eBuilds`), so a develop build is never reused for a production
+run, nor the reverse; `production` is also part of the composition's
+hash, so with an app dependency named a production composition has its
+own build branch and claim. A GUI commit whose Masonfile predates the
+develop app (no `production` param) builds `co.edgesecure.app` for every
+e2e run, and the runner blocks `--production` for it.
+
+Both apps take `edge://` links, and a phone may hold either from an earlier
+run, so a run uninstalls the other Edge app (`co.edgesecure.app` for a
+develop run, `app.edge.develop` for a production one) beside its own before
+installing. On Android's "Open with" chooser it taps the installed app's own
+name, `Edge Develop` or `Edge`, or "Just once" on a chooser titled "Open
+with" that name. The Masonfile refuses the e2e variant on a store branch
+(`master`, `beta`, `staging`) and on `coinhub` (whose project builds
+CoinHub's wallet), and the runner blocks a build of such a branch itself
+before it asks Mason, and a build branch made from `coinhub`, which keeps
+its project; a build branch made from a store branch builds, as the
+Masonfile refuses a store branch by its name. The Masonfile signs every e2e APK, develop or
+production, with the develop keystore, so no e2e APK can upgrade a store
+install of Edge. That holds for Android only: a `--production` run's iOS
+build is `co.edgesecure.app` signed ad hoc on Edge's team, which replaces
+an App Store Edge, keeping its data, on any phone in the ad hoc profile.
+Install one only on a test phone.
+
+A stack's info server allows App Attest for `co.edgesecure.app` alone (its
+built-in list; a stack writes no `appAttestation` document), so a default
+run's develop app never completes App Attest on a stack: it is refused at
+`v1/attest/apple` on every launch and uses the unattested key path.
+
+A stage's goldens are drawn by the develop app. A `--production` run is
+checked against the same pins, so a checkpoint the two apps draw
+differently fails on it, and it cannot `--accept-goldens` (refused before
+the build).
+
 ### App ids
 
 Each app's id is the bundle id Mason recorded on the `e2e` build the run
 installs, so a run needs none. `--app <kind>=<id>` (`edge-ios`,
-`edge-android`) overrides it, and so does the settings file's `apps`
-(Settings), `--app` first. A build whose record names no bundle id, with
-neither override, blocks once the build is found, before a stack or a phone
-is taken.
+`edge-android`) names it for a build whose record has no bundle id, and so
+does the settings file's `apps` (Settings), `--app` first. An override that
+names another app than the build's recorded one blocks (drop it, or add or
+drop `--production`), as does a build whose record names no bundle id with
+neither override, once the build is found, before a stack or a phone is
+taken.
 
 ## Devices through Mason
 
@@ -350,7 +396,8 @@ any machine after that.
   `develop`. No branch name is assumed to start with anyone's name.
 - **The composition's hash** is the SHA-256 of the GUI commit and each named
   app dependency's `<commit>`, `<commit>-p<pinsHash6>` or `npm:<version>`,
-  sorted by module. Servers are not part of it.
+  sorted by module, with `production` added for a `--production` run.
+  Servers are not part of it.
 - **The module cache** (`cacheDir`, default `~/.cache/edge-e2e/modules`)
   holds one clone per repository and the worktrees runs make in them. Every
   checkout on the machine shares it, so every git command that writes to a
@@ -395,11 +442,12 @@ any machine after that.
   worktree's label is never reused: a run that finds its label's directory
   there already fails as a harness error rather than share it.
 - **One build per composition.** Runs of one composition on a machine
-  build it once. A run that finds no build branch (with no module
-  `--with`, no complete build of its GUI ref) claims the composition
+  build it once. A run that finds no complete build (no build branch, or
+  with a module `--with` only branches with no complete builds) claims the
+  composition
   (`<cacheDir>/claims/<key>/edge-e2e.lock`, the same lock; the key is the
   composition hash, or for a composition with no module `--with` its GUI
-  ref and commit) and holds the claim until its build is requested:
+  ref, commit and app) and holds the claim until its build is requested:
   through its packs and push, or just the request. A run that waits for
   the claim waits while its holder's process lives, up to
   `buildTimeoutMinutes`, or that long past the moment a holder that packs
@@ -466,8 +514,8 @@ pinsIntegrity: "<sorted JSON>" }` on the module's branch (a tag or commit
   else the GUI ref's, and ends in a `<run4>` of four random base58
   characters (not the runner's run id).
   A branch of the composition already on origin is reused (one whose builds
-  are complete first, else the newest, built, its run in flight joined);
-  only with none is a new one pushed, under a new `<run4>`,
+  are complete first, else the newest, built under the claim, its run in
+  flight joined); only with none is a new one pushed, under a new `<run4>`,
   by the run that holds the composition's claim, so runs on one machine
   push one branch and join its run, and runs on two machines that start one
   composition at once push two branches instead of racing on one. It is the GUI commit with the root pins (only `package.json` and
@@ -479,13 +527,18 @@ pinsIntegrity: "<sorted JSON>" }` on the module's branch (a tag or commit
   `https://github.com/` to SSH, that is its SSH key). No token is used to
   push. The branch name holds the hash and the `<run4>`, so it is never
   force-pushed.
-- **Builds.** With no app dependency named, the build is the GUI ref's own
-  `e2e` build, requested when the builds server has none. Otherwise the builds server builds the
-  build branch with `params: { e2e: true }`, unless it already has an `e2e`
-  build for that commit. A run already queued or running for the same
-  commit is joined rather than requested again. The runner waits up to
+- **Builds.** With no app dependency named, the builds server builds the
+  GUI ref itself; otherwise it builds the build branch. Either way the
+  request sends `params: { e2e: true, production: <--production> }`, or
+  `{ e2e: true }` alone for a Masonfile with no `production` param (Which
+  app a run installs), and is made only when the branch has no `e2e` build
+  of the run's app for that commit: a build of the other app, or one whose
+  app Mason did not record, is never reused. A run already queued or
+  running for the same commit is joined rather than requested again. The runner waits up to
   `buildTimeoutMinutes`, polling every 30 seconds. A failed run is a harness
-  error naming the Mason run; a GUI ref without the `e2e` param is blocked.
+  error naming the Mason run; a GUI ref without the `e2e` param is blocked,
+  and so is a build of a store branch or `coinhub` itself, or of a build
+  branch made from `coinhub`.
 - **Nodes.** The runner names no Mason node, for builds or packs: each
   requested commit's Masonfile selectors decide where its stages run.
 - **Prune.** `npm run -s e2e -- builds prune` deletes `e2e-build_*` branches whose
@@ -529,12 +582,16 @@ it; a test file of another checkout blocks. In order:
    `<buildsDir>/<id>/edge-e2e.lock`, which another run waits for until
    half an hour past that hour,
    and writing the run's own `.part`, so runs installing one build at once
-   download it once), uploaded to the phone's node as a blob; the app is
-   uninstalled (an app that is not there is passed over), then the build is
-   installed, so a phone that holds a newer build takes
-   the run's alike. Then `clearState`, the stack link
-   `edge://e2e/stack?name=<pNN>`, a wait for "Test stack set", and a kill
-   and a launch (each retried once after a re-attach, as a new call).
+   download it once), uploaded to the phone's node as a blob; the app and
+   the other Edge app are uninstalled (any answer but a lease or key refusal
+   or a Mason outage, as for an app that is not there, is printed in full and
+   passed over), then the build is installed, so a phone that holds a newer
+   build takes the run's alike. Then `clearState`, the stack link
+   `edge://e2e/stack?name=<pNN>`, a wait for "Test stack set" (the link is
+   opened up to three times; a "Test stack not set" refusal, from an app
+   that still holds a login after `clearState`, stops the run at once as a
+   harness error, with no other try), and a kill and a launch (each retried
+   once after a re-attach, as a new call).
 8. The handoff to the harness's `runScenario`, which attaches each phone
    with the installed build as its `appFile` and writes `result.json`. A
    stray rejection in the scenario is that run's harness error.
@@ -545,7 +602,8 @@ it; a test file of another checkout blocks. In order:
     up is taken down, whatever happened.
 
 The runner merges its own `runner` object into `result.json`: `devices`
-(role → device id, lease id, class), `setupFailed` (`{ phase, role, device }`
+(role → device id, lease id, class), `apps` (app kind → the app id it
+used), `setupFailed` (`{ phase, role, device }`
 when setup broke: `build`, `stack`, `restore`, `lease`, `installApp`,
 `clearState`, `stackLink`, `launch` or `handoff`), and `masonOutage`. When
 setup fails before the harness runs, the runner writes `result.json` itself.
@@ -603,7 +661,7 @@ default.
 | `devSpace`            | `publicBase` `https://balls.edge.app` | the public base local packs are fetched from (their bucket and key are `DEV_SPACE`'s)                                                 |
 | `cacheDir`            | `~/.cache/edge-e2e/modules`           | the module cache                                                                                                                      |
 | `buildTimeoutMinutes` | 90                                    | the wait for each pack and build run                                                                                                  |
-| `apps`                | none                                  | app ids, by app kind, over the build's bundle ids (App ids)                                                                           |
+| `apps`                | none                                  | app ids, by app kind, for a build whose record names none; one naming another app than the build's blocks (App ids)                   |
 | `deviceWaitMinutes`   | 20                                    | the wait for a free device                                                                                                            |
 | `excludeDevices`      | none                                  | devices the runner never leases (below)                                                                                               |
 | `leaseSeconds`        | 7200                                  | each device lease's window, renewed at two thirds of it                                                                               |

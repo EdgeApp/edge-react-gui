@@ -151,6 +151,9 @@ describe('the run, devices and goldens commands', () => {
       )
       assert.equal(json.status, 'passed')
       assert.equal(json.runner.devices.phone.id, 'phone-1@lab')
+      // The app id it installed, recorded and printed:
+      assert.deepEqual(json.runner.apps, { 'edge-ios': 'co.edgesecure.app' })
+      assert.ok(s.lines.includes('app edge-ios: co.edgesecure.app'))
       assert.equal(s.fake.devices.leases.size, 0)
       // The build came down from the fake builds server, with the key and pin:
       assert.ok(
@@ -161,6 +164,71 @@ describe('the run, devices and goldens commands', () => {
         )
       )
       noSecrets(s.lines)
+    } finally {
+      await s.server.close()
+    }
+  })
+
+  it('hands --production to the build, and production: false without it', async () => {
+    const s = await served()
+    try {
+      const { testFile, checkout, harness } = fixtureCheckout()
+      const handle = join(s.home, 'handle.json')
+      writeFileSync(handle, JSON.stringify(STACK))
+      const buildOptions: unknown[] = []
+      for (const extra of [[], ['--production']]) {
+        const code = await main(
+          [
+            'run',
+            testFile,
+            '--scenario',
+            'hello',
+            '--surface',
+            'ios-app',
+            '--stack',
+            handle,
+            ...extra
+          ],
+          {
+            env: s.env,
+            print: line => s.lines.push(line),
+            checkout,
+            harness,
+            run: {
+              build: async (_withs, _checkout, options) => {
+                buildOptions.push(options)
+                return {
+                  ...BUILD,
+                  builds: {
+                    ios: s.fake.addBuild({
+                      branch: 'b',
+                      commit: 'c'.repeat(40),
+                      platform: 'ios'
+                    }),
+                    android: s.fake.addBuild({
+                      branch: 'b',
+                      commit: 'c'.repeat(40),
+                      platform: 'android'
+                    })
+                  }
+                }
+              },
+              control: () => ({
+                health: async () => ({ active: true, units: {} }),
+                registerKey: async () => ({}),
+                restoreWorld: async () => ({})
+              }),
+              sleep: async () => undefined
+            }
+          }
+        )
+        assert.equal(code, 0, s.lines.join('\n'))
+      }
+      // The develop app's build, unless the run asks for production:
+      assert.deepEqual(buildOptions, [
+        { production: false },
+        { production: true }
+      ])
     } finally {
       await s.server.close()
     }
@@ -760,7 +828,7 @@ describe('the run, devices and goldens commands', () => {
 })
 
 describe('the fake bench', () => {
-  it('serves a whole run on fixed ports, and scripts its failures', async () => {
+  it('serves a whole run, and scripts its failures', async () => {
     const out = mkdtempSync(join(tmpdir(), 'edge-e2e-bench-'))
     const { checkout, testFile, harness } = fixtureCheckout()
     const bench = await startBench({ out, pinInto: checkout })

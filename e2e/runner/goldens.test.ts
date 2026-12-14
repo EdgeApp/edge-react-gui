@@ -52,6 +52,39 @@ function checkout(goldensJson?: unknown): string {
 }
 
 describe('goldens', () => {
+  it("puts this run's shared stages on its lanes' chains, in the checkout's own goldens.json", () => {
+    const suite = readSuite(join(__dirname, '..', '..'))
+    const lanes = ['paul_e2eTestingAppBuild', 'paul_e2eTestingRunnerApp']
+    for (const lane of lanes)
+      assert.deepEqual(chainOf(suite, lane), [
+        lane,
+        'paul_e2eTesting',
+        'paul_e2eHarness',
+        'develop',
+        'master'
+      ])
+    assert.deepEqual(chainOf(suite, 'paul_e2eHarness'), [
+      'paul_e2eHarness',
+      'paul_e2eTesting',
+      'develop',
+      'master'
+    ])
+    // The stage both merge into still falls back to develop and master:
+    assert.deepEqual(chainOf(suite, 'paul_e2eTesting'), [
+      'paul_e2eTesting',
+      'develop',
+      'master'
+    ])
+    // Every other branch keeps develop, then master:
+    assert.deepEqual(chainOf(suite, 'jon_fixLogin'), [
+      'jon_fixLogin',
+      'develop',
+      'master'
+    ])
+    assert.deepEqual(chainOf(suite, 'develop'), ['develop', 'master'])
+    assert.deepEqual(chainOf(suite, 'master'), ['master'])
+  })
+
   it('reads goldens.json in either shape, and defaults without one', () => {
     assert.deepEqual(readSuite(checkout()), DEFAULT_SUITE)
     assert.deepEqual(
