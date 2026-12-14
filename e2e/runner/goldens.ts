@@ -37,6 +37,7 @@ import {
 } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 
+import { CLASSES } from './capabilities'
 import { Blocked, HarnessFault } from './errors'
 import type { SpaceKey, SpacesClient } from './spaces'
 
@@ -86,10 +87,7 @@ export function parseGoldenKey(key: string):
       osMajor: number
     }
   | undefined {
-  const match =
-    /^([\w-]+(?:\/[\w-]+)*)#([\w-]+)\/([\w-]+?)-((?:ios|android)-phone)-(ios|android)(\d+)$/.exec(
-      key
-    )
+  const match = GOLDEN_KEY.exec(key)
   if (match == null) return undefined
   const [, specId, scenario, checkpoint, deviceClass, os, major] = match
   return {
@@ -101,6 +99,13 @@ export function parseGoldenKey(key: string):
     osMajor: Number(major)
   }
 }
+
+/** A golden key, its class one of `classes.json`'s (longest first, so `ios-phone-plus` is never read as `ios-phone`). */
+const GOLDEN_KEY = new RegExp(
+  `^([\\w-]+(?:/[\\w-]+)*)#([\\w-]+)/([\\w-]+?)-(${Object.keys(CLASSES)
+    .sort((a, b) => b.length - a.length)
+    .join('|')})-(ios|android)(\\d+)$`
+)
 
 /** An OS version's major number (`26.6` is 26, `16` is 16), or undefined. */
 export function osMajorOf(version: unknown): number | undefined {

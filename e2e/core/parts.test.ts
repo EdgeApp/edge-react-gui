@@ -828,6 +828,39 @@ describe('validate', () => {
     ])
   })
 
+  it('lets an iOS role need the larger iPhone, and no Android role', () => {
+    const file = writeTree()
+    expect(
+      validateSpec(
+        {
+          ...good,
+          surfaces: {
+            'ios-app': {
+              devices: [phone('ios-phone-plus', 'p'), phone('ios-phone', 'q')]
+            }
+          }
+        },
+        file,
+        dir,
+        loaders
+      )
+    ).toEqual([])
+    expect(
+      validateSpec(
+        {
+          ...good,
+          apps: ['edge-android'],
+          surfaces: {
+            'android-app': { devices: [phone('ios-phone-plus', 'p')] }
+          }
+        },
+        file,
+        dir,
+        loaders
+      )
+    ).toEqual(['android-app: role p needs a android-phone, not ios-phone-plus'])
+  })
+
   it('reports a world.ts that does not load, and goes on', () => {
     const file = writeTree()
     expect(
@@ -868,6 +901,7 @@ describe('validate', () => {
     expect(report.problems).toEqual([])
     expect(report.specs.map(({ spec }) => spec.id)).toEqual([
       'accounts/login/wallets',
+      'platform/devices/largePhone',
       'platform/devices/tour',
       'platform/stack/servers'
     ])

@@ -157,6 +157,24 @@ describe('goldens', () => {
       undefined
     )
     assert.equal(parseGoldenKey('nonsense'), undefined)
+    // The larger iPhone's class is its own, never read as ios-phone:
+    assert.deepEqual(
+      parseGoldenKey(
+        'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-ios26'
+      ),
+      {
+        specId: 'platform/devices/largePhone',
+        scenario: 'walletList',
+        checkpoint: 'wallet-list',
+        deviceClass: 'ios-phone-plus',
+        os: 'ios',
+        osMajor: 26
+      }
+    )
+    assert.equal(
+      parseGoldenKey('platform/devices/tour#tour/x-ipad-ios26'),
+      undefined
+    )
     assert.equal(osMajorOf('26.6'), 26)
     assert.equal(osMajorOf('16'), 16)
     assert.equal(osMajorOf(undefined), undefined)

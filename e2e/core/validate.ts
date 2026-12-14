@@ -3,7 +3,9 @@ import { join, relative, sep } from 'node:path'
 
 import {
   APP_KINDS,
+  CLASS_SURFACE,
   DEVICE_CLASSES,
+  type DeviceClass,
   type EdgeE2eSpec,
   FEATURES,
   KINDS,
@@ -182,7 +184,10 @@ function surfaceProblems(surface: string, needs: unknown): string[] {
     const wanted = SURFACE_CLASS[surface as Surface]
     if (!(DEVICE_CLASSES as readonly unknown[]).includes(cls)) {
       problems.push(`${surface}: role ${name} has unknown class ${String(cls)}`)
-    } else if (wanted != null && cls !== wanted) {
+    } else if (
+      wanted != null &&
+      CLASS_SURFACE[cls as DeviceClass] !== (surface as Surface)
+    ) {
       problems.push(
         `${surface}: role ${name} needs a ${wanted}, not ${String(cls)}`
       )

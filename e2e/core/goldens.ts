@@ -30,7 +30,8 @@ export interface GoldenSuite {
 /** The OS each device class runs: a golden's key names it with its major. */
 export const CLASS_OS: Record<DeviceClass, Platform> = {
   'ios-phone': 'ios',
-  'android-phone': 'android'
+  'android-phone': 'android',
+  'ios-phone-plus': 'ios'
 }
 
 /** Whether `os` is the OS `deviceClass` runs. */

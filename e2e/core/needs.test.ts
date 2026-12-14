@@ -8,9 +8,16 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 
 import hello from '../tests/accounts/login/wallets.e2e'
+import largePhone from '../tests/platform/devices/largePhone.e2e'
 import tour from '../tests/platform/devices/tour.e2e'
 import servers from '../tests/platform/stack/servers.e2e'
-import type { EdgeE2eSpec } from './e2eSpec'
+import {
+  CLASS_SURFACE,
+  classSurface,
+  DEVICE_CLASSES,
+  type EdgeE2eSpec,
+  SURFACE_CLASS
+} from './e2eSpec'
 import {
   goldenKey,
   goldenPinPath,
@@ -45,6 +52,10 @@ const SPECS = [
   {
     file: join(E2E_DIR, 'tests/platform/stack/servers.e2e.ts'),
     spec: servers
+  },
+  {
+    file: join(E2E_DIR, 'tests/platform/devices/largePhone.e2e.ts'),
+    spec: largePhone
   }
 ]
 
@@ -302,6 +313,43 @@ describe('goldens', () => {
     )
   })
 
+  it('keys the larger iPhone by its own class', () => {
+    const key = goldenKey(
+      'platform/devices/largePhone',
+      'walletList',
+      'wallet-list',
+      'ios-phone-plus',
+      'ios',
+      26
+    )
+    expect(key).toBe(
+      'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-ios26'
+    )
+    expect(parseGoldenKey(key)).toEqual({
+      specId: 'platform/devices/largePhone',
+      scenario: 'walletList',
+      checkpoint: 'wallet-list',
+      deviceClass: 'ios-phone-plus',
+      os: 'ios',
+      osMajor: 26
+    })
+    expect(
+      parseGoldenKey(
+        'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-android16'
+      )
+    ).toBeUndefined()
+  })
+
+  it('sends both iPhone classes to the iOS surface, the iPhone 15 by default', () => {
+    expect(DEVICE_CLASSES).toContain('ios-phone-plus')
+    expect(classSurface('ios-phone')).toBe('ios-app')
+    expect(classSurface('ios-phone-plus')).toBe('ios-app')
+    expect(classSurface('android-phone')).toBe('android-app')
+    expect(SURFACE_CLASS['ios-app']).toBe('ios-phone')
+    expect(() => classSurface('ipad' as never)).toThrow('No surface runs ipad')
+    for (const cls of DEVICE_CLASSES) expect(CLASS_SURFACE[cls]).toBeDefined()
+  })
+
   it('rejects a key with an unknown class, no OS major, or an OS its class does not run', () => {
     for (const key of [
       'platform/devices/tour#tour/x-tablet-ios26',
@@ -417,6 +465,8 @@ describe('the golden and AI lint', () => {
       'platform/devices/tour#tour/welcome-ios-phone-ios27',
       'platform/devices/tour#tour/welcome-android-phone-android17',
       'platform/devices/tour#tour/settings-scrolled-android-phone-android16',
+      // The larger iPhone's golden is a golden checkpoint of its own:
+      'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-ios26',
       // A checkpoint with no golden any more (its screen shows prices):
       'platform/devices/tour#tour/wallets-listed-android-phone-android17',
       'platform/devices/tour#tour/wallets-listed-ios-phone',
@@ -502,6 +552,7 @@ describe('manifest', () => {
     })
     expect(parsed.scenarios.map((s: { id: string }) => s.id)).toEqual([
       'accounts/login/wallets#hello',
+      'platform/devices/largePhone#walletList',
       'platform/devices/tour#tour',
       'platform/stack/servers#helpStack',
       'platform/stack/servers#history',

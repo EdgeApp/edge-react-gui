@@ -34,7 +34,12 @@ const phone = (
 
 describe('capabilities', () => {
   it('reads class and features, and matches both', () => {
-    assert.deepEqual(Object.keys(CLASSES), ['ios-phone', 'android-phone'])
+    assert.deepEqual(Object.keys(CLASSES), [
+      'ios-phone',
+      'android-phone',
+      'ios-phone-plus'
+    ])
+    assert.equal(platformOf('ios-phone-plus'), 'ios')
     assert.equal(platformOf('ios-phone'), 'ios')
     assert.equal(platformOf('android-phone'), 'android')
     assert.equal(platformOf('apple-tv'), undefined)
@@ -73,6 +78,26 @@ describe('capabilities', () => {
       capabilitiesOf(phone('b@lab', {}, { class: 'ios-phone' })),
       { class: 'ios-phone', features: [] }
     )
+  })
+
+  it('matches the larger iPhone only to a role that needs it', () => {
+    const plus = phone('plus@lab', {}, { class: 'ios-phone-plus' })
+    const iphone = phone('iphone@lab')
+    const PLUS = { class: 'ios-phone-plus', features: [] }
+    assert.equal(matches(plus, PLUS), true)
+    assert.equal(matches(iphone, PLUS), false)
+    // An ios-phone role never gets the Plus, even when it is the only free phone:
+    assert.equal(matches(plus, IOS), false)
+    assert.deepEqual(
+      candidates([plus, iphone], IOS).map(device => device.id),
+      ['iphone@lab']
+    )
+    assert.deepEqual(
+      candidates([plus, iphone], PLUS).map(device => device.id),
+      ['plus@lab']
+    )
+    assert.deepEqual(candidates([plus], IOS), [])
+    assert.equal(describeNeed(PLUS), 'ios-phone-plus')
   })
 
   it('a device with no class matches nothing', () => {

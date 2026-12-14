@@ -5,7 +5,11 @@ import type { EdgeE2eContext } from './context'
 export const SURFACES = ['ios-app', 'android-app'] as const
 export type Surface = (typeof SURFACES)[number]
 
-export const DEVICE_CLASSES = ['ios-phone', 'android-phone'] as const
+export const DEVICE_CLASSES = [
+  'ios-phone',
+  'android-phone',
+  'ios-phone-plus'
+] as const
 export type DeviceClass = (typeof DEVICE_CLASSES)[number]
 
 /** No feature yet: the list grows with the tests that need one. */
@@ -39,8 +43,18 @@ export const SURFACE_PLATFORM: Record<Surface, Platform> = {
 }
 
 /** The surface a device class runs: one each today. */
+/**
+ * The surface each class's devices run. A surface may run several classes
+ * (the larger iPhone runs `ios-app`); SURFACE_CLASS is its default one.
+ */
+export const CLASS_SURFACE: Record<DeviceClass, Surface> = {
+  'ios-phone': 'ios-app',
+  'android-phone': 'android-app',
+  'ios-phone-plus': 'ios-app'
+}
+
 export function classSurface(deviceClass: DeviceClass): Surface {
-  const found = SURFACES.find(surface => SURFACE_CLASS[surface] === deviceClass)
+  const found = CLASS_SURFACE[deviceClass]
   if (found == null) throw new Error(`No surface runs ${deviceClass}`)
   return found
 }

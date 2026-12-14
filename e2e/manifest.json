@@ -48,6 +48,41 @@
       "file": "e2e/tests/accounts/login/wallets.e2e.ts"
     },
     {
+      "id": "platform/devices/largePhone#walletList",
+      "title": "The wallet list on the larger iPhone",
+      "kind": "e2e",
+      "covers": [
+        "e2e/runner/classes.json",
+        "e2e/core/e2eSpec.ts",
+        "src/components/scenes/WalletListScene.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone-plus"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "spec": "platform/devices/largePhone",
+      "file": "e2e/tests/platform/devices/largePhone.e2e.ts"
+    },
+    {
       "id": "platform/devices/tour#tour",
       "title": "A tour of every device tool on the wallet list and Settings",
       "kind": "e2e",
