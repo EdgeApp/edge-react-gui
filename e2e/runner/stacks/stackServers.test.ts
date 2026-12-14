@@ -31,29 +31,31 @@ function customJson(): any {
       ...spec('edge-push-server', 8060, ['push-*', 'db_api_keys']),
       daemons: [{ name: 'publish', main: 'lib/daemons/publishDaemon.js' }]
     },
-    referral: spec('edge-referral-server', 8070, ['referral_*'])
+    referral: spec('edge-referral-server', 8070, ['referral_*']),
+    logs: spec('edge-logs-server', 8080, ['logs_records', 'logs_login'])
   }
 }
 
 describe('servers', () => {
   it('reads servers.json', () => {
     const servers = pinnedServers()
-    const seven = [
+    const eight = [
       'login',
       'sync',
       'info',
       'change',
       'rates',
       'push',
-      'referral'
+      'referral',
+      'logs'
     ]
-    assert.deepEqual(SERVER_NAMES, seven)
-    assert.deepEqual(Object.keys(servers), seven)
+    assert.deepEqual(SERVER_NAMES, eight)
+    assert.deepEqual(Object.keys(servers), eight)
     for (const name of SERVER_NAMES)
       assert.match(servers[name].commit, SHA, name)
     assert.deepEqual(
       SERVER_NAMES.map(name => servers[name].port),
-      [8010, 8020, 8030, 8040, 8050, 8060, 8070]
+      [8010, 8020, 8030, 8040, 8050, 8060, 8070, 8080]
     )
     assert.equal(servers.login.module, 'edge-login-server')
     assert.equal(servers.sync.module, 'edge-sync-server')
@@ -102,6 +104,22 @@ describe('servers', () => {
         servers[name].install,
         /yarn@1 install --frozen-lockfile --ignore-scripts$/
       )
+  })
+
+  it('reads the logs server: master at 07d947c2, its database setup as pre', () => {
+    const { logs } = pinnedServers()
+    assert.equal(logs.module, 'edge-logs-server')
+    assert.equal(logs.commit, '07d947c257b13f56baece01d9646449351dc8421')
+    assert.equal(logs.main, 'lib/indexApi.js')
+    assert.equal(logs.pre, 'lib/bin/setupDatabases.js')
+    assert.match(
+      logs.install,
+      /yarn@1 install --frozen-lockfile --ignore-scripts$/
+    )
+    assert.match(logs.build, /yarn@1 build\.lib$/)
+    // The two databases its src/bin/setupDatabases.ts creates:
+    assert.deepEqual(logs.databases, ['logs_records', 'logs_login'])
+    assert.equal(logs.daemons, undefined)
   })
 
   it('refuses a badly named daemon and a duplicate one', () => {
@@ -232,6 +250,7 @@ describe('servers', () => {
     assert.equal(serverOfModule(servers, 'edge-rates-server'), 'rates')
     assert.equal(serverOfModule(servers, 'edge-push-server'), 'push')
     assert.equal(serverOfModule(servers, 'edge-referral-server'), 'referral')
+    assert.equal(serverOfModule(servers, 'edge-logs-server'), 'logs')
     assert.equal(serverOfModule(servers, 'edge-core-js'), undefined)
   })
 

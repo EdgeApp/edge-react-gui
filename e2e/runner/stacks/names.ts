@@ -108,6 +108,7 @@ export type Service =
   | 'rates'
   | 'push'
   | 'referral'
+  | 'logs'
   | 'control'
 export const SERVICES: Service[] = [
   'login',
@@ -117,6 +118,7 @@ export const SERVICES: Service[] = [
   'rates',
   'push',
   'referral',
+  'logs',
   'control'
 ]
 export function hostOf(service: Service, name: string): string {

@@ -10,6 +10,7 @@ export type ServerName =
   | 'rates'
   | 'push'
   | 'referral'
+  | 'logs'
 export const SERVER_NAMES: ServerName[] = [
   'login',
   'sync',
@@ -17,7 +18,8 @@ export const SERVER_NAMES: ServerName[] = [
   'change',
   'rates',
   'push',
-  'referral'
+  'referral',
+  'logs'
 ]
 
 /** A process a server runs beside its HTTP server, as its own unit. */

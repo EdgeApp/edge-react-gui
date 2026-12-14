@@ -1,6 +1,6 @@
-// One certificate per pool name, naming the eight hosts a stack serves
-// (`login`, `sync`, `info`, `change`, `rates`, `push`, `referral` and
-// `control.<name>.edgetest.co`),
+// One certificate per pool name, naming the nine hosts a stack serves
+// (`login`, `sync`, `info`, `change`, `rates`, `push`, `referral`, `logs`
+// and `control.<name>.edgetest.co`),
 // issued with ACME HTTP-01 and kept in the testing bucket (TESTING_SPACE):
 //
 //   certs/account.pem        the ACME account key (made once)
@@ -8,9 +8,10 @@
 //   certs/<name>/key.pem     its private key
 //
 // `ensureCertificate` reuses a stored certificate with 30 days or more left
-// that names every one of the eight hosts (a wildcard `*.<name>` one does).
-// A stored one naming fewer (each name's first ones named five) is
-// re-issued.
+// that names every one of the nine hosts (a wildcard `*.<name>` one does).
+// A stored one naming fewer is re-issued: each name's certificate from
+// before the logs server names eight (the first ones named five), so each
+// is re-issued once.
 // Otherwise it issues a new one through the stack's own machine:
 //
 //   1. Caddy is started there with a bootstrap Caddyfile serving only `:80`
@@ -84,7 +85,7 @@ export const certPaths = (name: string): { cert: string; key: string } => ({
 })
 export const ACCOUNT_PATH = 'certs/account.pem'
 
-/** The eight hosts a pool name's certificate names. */
+/** The nine hosts a pool name's certificate names. */
 export const hostsOf = (name: string): string[] =>
   SERVICES.map(service => hostOf(service, name))
 
@@ -183,7 +184,7 @@ async function served(
   }
 }
 
-/** Answers a certificate naming a pool name's eight hosts with 30 days or more left, issuing one when needed. */
+/** Answers a certificate naming a pool name's nine hosts with 30 days or more left, issuing one when needed. */
 export async function ensureCertificate(
   ctx: CertContext,
   name: string

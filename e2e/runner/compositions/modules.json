@@ -204,5 +204,9 @@
   "edge-referral-server": {
     "kind": "server",
     "repo": "EdgeApp/edge-referral-server"
+  },
+  "edge-logs-server": {
+    "kind": "server",
+    "repo": "EdgeApp/edge-logs-server"
   }
 }

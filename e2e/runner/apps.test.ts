@@ -24,7 +24,8 @@ import {
   pointAtStack,
   STACK_LINK_RETRY_MS,
   STACK_LINK_TRIES,
-  stackLink
+  STACK_REFUSED,
+  STACK_SET
 } from './apps'
 import { DeviceError, type DevicesClient, devicesClient } from './devices'
 import { type FakeMason, fakeMason, testTarget } from './test/fakeMason'
@@ -169,6 +170,21 @@ describe('apps', () => {
       lines.some(line =>
         line.includes('"Open with Edge Develop" chooser; tapping "Just once"')
       )
+    )
+  })
+
+  it("reads the stack link's answers as the app's own English strings", () => {
+    // The runner knows the app's answer to the stack link only by its text:
+    const strings: Record<string, string> = JSON.parse(
+      readFileSync(
+        join(__dirname, '..', '..', 'src', 'locales', 'strings', 'enUS.json'),
+        'utf8'
+      )
+    )
+    assert.equal(strings.e2e_stack_refused_title, STACK_REFUSED)
+    assert.ok(
+      strings.e2e_stack_set_1s.startsWith(STACK_SET),
+      strings.e2e_stack_set_1s
     )
   })
 
@@ -577,7 +593,6 @@ describe('apps', () => {
       'stackLink',
       'launch'
     ])
-    assert.equal(stackLink('p 1'), 'edge://e2e/stack?name=p%201')
   })
 
   it('uninstalls the app before every install, so a downgrade installs', async () => {

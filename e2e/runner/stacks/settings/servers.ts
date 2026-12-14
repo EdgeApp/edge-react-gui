@@ -1,4 +1,4 @@
-// The seven servers' config files and the CouchDB documents a stack writes
+// The eight servers' config files and the CouchDB documents a stack writes
 // before they start. Each is a pure builder; the deploy script delivers the
 // results on SSH stdin.
 
@@ -209,6 +209,28 @@ export function referralConfigOf(
   }
 }
 
+/**
+ * edge-logs-server's config.json (read from its working directory, by its
+ * server and by its database setup, the unit's `pre`). It has no Slack
+ * webhook, so a refused upload is only answered, never posted. Every field
+ * the server defaults is written, so its config check finds nothing to add
+ * and never rewrites the file.
+ */
+export function logsConfigOf(
+  name: string,
+  servers: Servers,
+  secrets: StackSecrets
+): object {
+  return {
+    listenHost: '127.0.0.1',
+    listenPort: servers.logs.port,
+    payloadLimitMb: '16mb',
+    couchDbFullpath: couchUrl(secrets),
+    infoServerAddress: urlOf('info', name),
+    infoServerApiKey: ''
+  }
+}
+
 /** The clusters edgeServersInternal lists for one service on a stack. */
 const clusterOf = (url: string, value: unknown = true): object => ({
   clusters: [{ location: 'e2e', servers: { [url]: value } }]
@@ -216,9 +238,9 @@ const clusterOf = (url: string, value: unknown = true): object => ({
 
 /**
  * Rewrites the info server's default edgeServersInternal document so its
- * login, info, sync, rates and referral lists name only the stack's hosts.
- * `logsServers` keeps its default. A rates entry keeps the defaults' shape
- * (an empty username and password).
+ * login, info, sync, rates, referral and logs lists name only the stack's
+ * hosts. A rates entry keeps the defaults' shape (an empty username and
+ * password).
  */
 export function edgeServersInternalOf(defaults: any, name: string): object {
   const data = defaults?.data ?? {}
@@ -237,7 +259,8 @@ export function edgeServersInternalOf(defaults: any, name: string): object {
           username: '',
           password: ''
         }),
-        referralServers: clusterOf(urlOf('referral', name))
+        referralServers: clusterOf(urlOf('referral', name)),
+        logsServers: clusterOf(urlOf('logs', name))
       }
     }
   }
