@@ -881,7 +881,7 @@ describe('the transport and the build download', () => {
   })
 
   it(
-    'writes the part file it is given, and breaks off a download that stalls anywhere',
+    'writes the part file it is given, and breaks off a download that stalls anywhere, an error answer included',
     { timeout: 10_000 },
     async () => {
       const { key, cert } = selfSignedPair('mason.example.test')
@@ -895,6 +895,14 @@ describe('the transport and the build download', () => {
             }/silent`
           })
           res.end()
+          return
+        }
+        if (req.url === '/refusal') {
+          // An error answer whose body stalls (let go after 3 s, so a read
+          // with no bound fails the test rather than hanging it):
+          res.writeHead(500, { 'content-type': 'application/json' })
+          res.write('{"error":"half')
+          setTimeout(() => res.socket?.destroy(), 3000).unref()
           return
         }
         res.writeHead(200, { 'content-type': 'application/octet-stream' })
@@ -933,6 +941,24 @@ describe('the transport and the build download', () => {
           }),
           /the download of \/stall broke off: nothing arrived for 0\.1 s/
         )
+        const refused = Date.now()
+        await assert.rejects(
+          downloadTo({
+            url: new URL(`${base}/refusal`),
+            key: KEY,
+            pin,
+            path: join(dir, 'refused.ipa'),
+            idleMs: 100
+          }),
+          (error: Error) => {
+            assert.equal(
+              error.message,
+              'the builds server answered 500 to the download of /refusal: its body broke off (no answer for 0.1 s)'
+            )
+            return true
+          }
+        )
+        assert.ok(Date.now() - refused < 3000)
         // Before the body: the handshake, the builds server's headers and
         // the signed storage's:
         const stalls = [

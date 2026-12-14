@@ -287,9 +287,10 @@ const errorText = async (
  * kept in a Space, to the signed URL with normal CA verification and no
  * `Authorization`. The body streams to `part` (default `<path>.part`),
  * renamed once whole. Each step, from the connect and the handshake through
- * both requests' headers to the end of the body, is broken off once it goes
- * `idleMs` (default DOWNLOAD_IDLE_MS) with nothing received, so a stalled
- * download fails rather than holding its build's lock. The signed URL is never logged or put in an
+ * both requests' headers to the end of the body (an error answer's too), is
+ * broken off once it goes `idleMs` (default DOWNLOAD_IDLE_MS) with nothing
+ * received, so a stalled download fails rather than holding its build's
+ * lock. The signed URL is never logged or put in an
  * error. `ca` replaces the system CAs for the redirect's host (tests only).
  */
 export async function downloadTo(options: {
@@ -355,7 +356,7 @@ export async function downloadTo(options: {
     }
   } else if (response.statusCode !== 200) {
     const status = response.statusCode ?? 0
-    const why = await errorText(response)
+    const why = await errorText(response, idleMs)
     if (status === 401 || status === 403)
       throw new Blocked(
         `Mason answered ${status} to ${what}: ${
