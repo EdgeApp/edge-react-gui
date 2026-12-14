@@ -609,7 +609,8 @@ export async function writeSecrets(
 export async function buildIos(ctx: Stage) {
   await prepare(ctx, IOS_SECRETS)
   const version = await archiveIos(ctx, UNSIGNED_IOS)
-  // The sign stage reserves no number of its own, so it names the build by this.
+  // The testflight stage reserves no number of its own, so it names the
+  // build by this.
   return { version, build: ctx.getBuildNumber(appFor(profileOf(ctx.run))) }
 }
 

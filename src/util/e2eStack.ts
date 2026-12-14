@@ -146,8 +146,8 @@ export function e2eStackName(): string | null {
  * that lands after the save. The install reason is dropped only while the
  * device has no logins: once anyone has logged in it is kept whatever its
  * tag, as on develop, so a device that has signed in keeps the old servers'
- * reason. The core's saved logins from the old servers also stay listed: a
- * run that needs a clean app clears it before sending the link.
+ * reason. Nothing here checks for logins: `saveE2eStackFromLink` refuses
+ * a link while an account is logged in or a login is saved.
  */
 export async function saveE2eStack(
   name: string,

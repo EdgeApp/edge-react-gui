@@ -103,9 +103,10 @@ export const deepLinkReadinessRank: Record<DeepLinkReadiness, number> = {
 export function getDeepLinkReadiness(link: DeepLink): DeepLinkReadiness {
   switch (link.type) {
     // We can always handle recovery links, and there is nothing to wait for
-    // when there is nothing to do. A test stack needs nothing loaded either,
-    // so its link is followed in any state, signed in or not. The runner
-    // sends it on the welcome screen of a cleared app, but whatever the app
+    // when there is nothing to do. A test stack needs nothing loaded either:
+    // `handleLink` refuses its link while an account is logged in or a login
+    // is saved, so it only switches a device that has never signed in. Such
+    // a device can still hold caches from its last stack, so whatever the app
     // caches from a stack service must carry its stack (`cacheStackTag`):
     case 'passwordRecovery':
     case 'noop':
