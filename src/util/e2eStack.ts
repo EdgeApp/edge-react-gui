@@ -139,9 +139,10 @@ export function e2eStackName(): string | null {
 /**
  * Saves a stack for the next launch. The stack cache is left alone, so the
  * running app keeps reporting the servers it really uses until it restarts.
- * The keys and install-reason caches need no clearing: they carry the stack
- * they came from (see `cacheFitsStack`), so the next launch ignores what this
- * launch's servers answered, even an answer that lands after the save. The
+ * The keys, install-reason and exchange-rate caches need no clearing: they
+ * carry the stack they came from (see `cacheFitsStack`), so the next launch
+ * ignores what this launch's servers answered, even an answer that lands
+ * after the save. The
  * core's saved logins from the old servers stay listed: a run that needs a
  * clean app clears it before sending the link.
  */
@@ -158,9 +159,9 @@ export async function saveE2eStack(
 
 /**
  * The tag for what this launch caches from a stack service (the keys, the
- * install reason): the stack whose servers it uses, or undefined for the
- * other servers. Always undefined without the flag, so those builds write
- * their caches as they always have.
+ * install reason, the exchange rates): the stack whose servers it uses, or
+ * undefined for the other servers. Always undefined without the flag, so
+ * those builds write their caches as they always have.
  */
 export function cacheStackTag(): string | undefined {
   return e2eStackName() ?? undefined
@@ -171,9 +172,9 @@ export function cacheStackTag(): string | undefined {
  * land after a stack is saved, tagged with the stack it was fetched from, and
  * this keeps the next launch from using it. An untagged cache is the other
  * servers', which fits only a launch without a stack. Needs `loadE2eStack()`
- * first, as the keys warm-up and the install-reason load do. Without the flag
- * the launch has no stack, so only an untagged cache fits: a stack's cache
- * left by an `e2e` build of the same app is dropped.
+ * first, as the keys warm-up and the install-reason and rates loads do.
+ * Without the flag the launch has no stack, so only an untagged cache fits:
+ * a stack's cache left by an `e2e` build of the same app is dropped.
  */
 export function cacheFitsStack(stack: string | undefined): boolean {
   return (stack ?? null) === e2eStackName()
@@ -297,9 +298,9 @@ export async function stackOr(
  * production, so until a release reads them a stack run gets the stack's
  * lists only with `--with edge-exchange-plugins=paul/e2eTesting` (see
  * e2e/runner/README.md). A disabled plugin (`false`) stays disabled, and
- * without a stack the init is returned unchanged. Reads the cached stack, so it needs
- * `loadE2eStack()` first: `buildContextOptions` rebuilds the plugins after
- * it, on every keys tier, before it hands them to the core.
+ * without a stack the init is returned unchanged. Reads the cached stack, so
+ * it needs `loadE2eStack()` first: `buildContextOptions` rebuilds the
+ * plugins after it, on every keys tier, before it hands them to the core.
  */
 export function stackSwapInit(
   init: boolean | JsonObject
