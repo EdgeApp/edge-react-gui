@@ -19,6 +19,7 @@ import { Blocked, statusOf } from '../errors'
 import { type Exec, execFile, type ExecOptions, mustSucceed } from '../exec'
 import { forgetAll } from '../redact'
 import { fakeClock } from '../test/fakeClock'
+import { fixtureGit } from '../test/fakes'
 import { lockChecked } from '../test/lockChecks'
 import {
   archive,
@@ -45,7 +46,7 @@ import {
   showFile,
   worktree
 } from './cache'
-import { LOCK_FILE, setLockRunId } from './dirLock'
+import { LOCK_FILE, pidAlive, setLockRunId } from './dirLock'
 
 const MODULE = 'edge-fake-module'
 const base = mkdtempSync(join(tmpdir(), 'edge-e2e-cache-'))
@@ -553,6 +554,72 @@ process.stdin.on('data', chunk => {
       lines.filter(line => line.includes('maintenance')),
       [said, said]
     )
+  })
+
+  it('kills a maintenance at its limit with the gc it started, and removes the lock it left, so the next one runs', async () => {
+    const maintained = join(base, 'maintained')
+    mkdirSync(maintained)
+    fixtureGit(maintained, 'init', '--quiet', '--initial-branch=main')
+    let commits = 0
+    const commit = (): void => {
+      commits++
+      writeFileSync(join(maintained, `f${commits}`), `${commits}\n`)
+      fixtureGit(maintained, 'add', `f${commits}`)
+      fixtureGit(maintained, 'commit', '--quiet', '-m', `c${commits}`)
+    }
+    commit()
+    const gcPid = join(base, 'maintained-gc.pid')
+    let stalls = true
+    const lines: string[] = []
+    const ctx: CacheContext = {
+      ...contextOf(async (file, args, options) => {
+        if (!stalls || args.join(' ') !== MAINTENANCE.join(' '))
+          return await execFile(file, args, options)
+        // As git's maintenance does, it takes its lock and starts a gc,
+        // which here runs past the maintenance's limit:
+        return await execFile(
+          'sh',
+          [
+            '-c',
+            `: > objects/maintenance.lock; sleep 30 & echo $! > ${gcPid}; wait`
+          ],
+          { ...options, timeoutMs: 1000 }
+        )
+      }),
+      remoteFor: () => maintained,
+      say: line => lines.push(line)
+    }
+    let gc: number | undefined
+    try {
+      const path = await fetchOrigin(ctx, MODULE)
+      gc = Number(readFileSync(gcPid, 'utf8').trim())
+      const lock = join(path, 'objects', 'maintenance.lock')
+      // The gc died with it, and the lock it left is gone, said:
+      assert.equal(pidAlive(gc), false)
+      assert.equal(existsSync(lock), false)
+      assert.deepEqual(
+        lines.filter(line => line.includes('maintenance')),
+        [
+          `module cache: git maintenance in ${path} failed (exit 1): sh timed out after 1000 ms`,
+          `module cache: removed ${lock}, which the killed maintenance left, so the next one runs`
+        ]
+      )
+      // So git's own maintenance runs after the next fetches: with its
+      // thresholds low, it repacks the packs they leave.
+      stalls = false
+      fixtureGit(path, 'config', 'gc.autoPackLimit', '2')
+      fixtureGit(path, 'config', 'fetch.unpackLimit', '1')
+      for (let i = 0; i < 3; i++) {
+        commit()
+        await fetchOrigin(ctx, MODULE)
+      }
+      const packs = readdirSync(join(path, 'objects', 'pack')).filter(name =>
+        name.endsWith('.pack')
+      )
+      assert.ok(packs.length <= 2, `${packs.length} packs`)
+    } finally {
+      if (gc != null && pidAlive(gc)) process.kill(gc, 'SIGKILL')
+    }
   })
 
   it('removes the worktrees of runs that are gone when it adds one, and says a failed removal', async () => {

@@ -20,7 +20,8 @@
 // after NETWORK_TIMEOUT_MS in any case. git runs no automatic maintenance (it would go on in
 // the background after the lock is released); a fetch runs it in the
 // foreground instead, under the lock, as best effort, for up to
-// MAINTENANCE_TIMEOUT_MS: one that fails is said, and the fetch stands.
+// MAINTENANCE_TIMEOUT_MS: one that fails is said, and the fetch stands,
+// and one that runs out of time is killed with the gc it started.
 // The lock names when its git step must end at the latest, and a run
 // waiting for it counts its own 10 minutes from then, so it never gives up
 // on a slow step that is still within its limits. A new clone is made
@@ -392,19 +393,37 @@ export async function fetchOrigin(
  * Runs a clone's automatic maintenance (a repack once git's thresholds are
  * passed) to its end, or for MAINTENANCE_TIMEOUT_MS at most. It is best
  * effort: a maintenance that fails (a disk too full for a repack, say) or
- * runs out of time is said, and the fetch before it stands.
+ * runs out of time is said, and the fetch before it stands. One that runs
+ * out of time is killed with its process group, so the gc and repack it
+ * started stop too, before the clone's lock goes. A kill runs none of
+ * git's cleanup, and the `objects/maintenance.lock` it leaves would make
+ * every later maintenance pass for done while it does nothing; so once
+ * the group is gone it is removed, still under the clone's lock, and said.
  */
 async function maintain(ctx: CacheContext, path: string): Promise<void> {
   const result = await ctx.exec('git', MAINTENANCE, {
     cwd: path,
     env: gitEnv(),
-    timeoutMs: MAINTENANCE_TIMEOUT_MS
+    timeoutMs: MAINTENANCE_TIMEOUT_MS,
+    group: true
   })
   try {
     mustSucceed(`git maintenance in ${path}`, result)
   } catch (error) {
     ctx.say(`module cache: ${errorText(error)}`)
   }
+  const lock = join(path, 'objects', 'maintenance.lock')
+  if (result.killed == null || !existsSync(lock)) return
+  if (result.killed === 'lingering') {
+    ctx.say(
+      `module cache: a process of the killed maintenance still runs, so ${lock} stays, and later maintenance does nothing until it is removed`
+    )
+    return
+  }
+  rmSync(lock, { force: true })
+  ctx.say(
+    `module cache: removed ${lock}, which the killed maintenance left, so the next one runs`
+  )
 }
 
 /** The clone's automatic maintenance, run before the lock goes. */

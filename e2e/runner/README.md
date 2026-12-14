@@ -452,7 +452,10 @@ any machine after that.
   runs no automatic maintenance in the background, where it would outlive
   the lock; a fetch runs it under the lock instead, for up to 30 minutes,
   as best effort (a maintenance that fails or runs out of time is said,
-  and the fetch stands). The lock names the run (for `run`, the runner's
+  and the fetch stands; one that runs out of time is killed with its
+  process group, so the gc it started stops too, and the
+  `objects/maintenance.lock` the kill leaves is removed once that group is
+  gone, so the next maintenance runs). The lock names the run (for `run`, the runner's
   run id, `<stamp>-<hex4>`; for `build`, `builds prune` and `stack up`,
   which have none, `pid-<pid>`), its pid and when that process started,
   the git it is running and, for a git with a time limit, when that git

@@ -10,11 +10,13 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 
+import { pidAlive } from './compositions/dirLock'
 import {
   type Exec,
   execFile,
   execInherit,
   type ExecOptions,
+  type ExecResult,
   MACHINE_ID,
   mustSucceed,
   relayEnvOf,
@@ -149,6 +151,32 @@ describe('execFile', () => {
     assert.notEqual(result.code, 0)
     assert.equal(result.stdout, 'before\n')
     assert.match(result.stderr, /sh timed out after 300 ms\n$/)
+  })
+
+  it('kills the process group of a command run as one, and answers once the group is gone', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-exec-'))
+    const pidFile = join(dir, 'grandchild')
+    const run = async (group: boolean): Promise<[ExecResult, number]> => {
+      const result = await execFile(
+        'sh',
+        ['-c', `sleep 30 & echo $! > ${pidFile}; wait`],
+        { timeoutMs: 500, group }
+      )
+      return [result, Number(readFileSync(pidFile, 'utf8').trim())]
+    }
+    const [grouped, killed] = await run(true)
+    // Without `group`, only the child is killed:
+    const [alone, left] = await run(false)
+    try {
+      assert.equal(grouped.killed, 'gone')
+      assert.match(grouped.stderr, /^\nsh timed out after 500 ms\n$/)
+      assert.equal(pidAlive(killed), false)
+      assert.equal(alone.killed, 'gone')
+      assert.equal(pidAlive(left), true)
+    } finally {
+      for (const pid of [killed, left])
+        if (pidAlive(pid)) process.kill(pid, 'SIGKILL')
+    }
   })
 
   it('answers a command that exits on its own, though a process it started holds its output', async () => {
