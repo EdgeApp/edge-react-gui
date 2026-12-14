@@ -48,8 +48,8 @@ export interface E2eStackServers {
   referralServer: string
 }
 
-/** The stack services the app's own requests can be sent to. */
-export type E2eStackService = 'rates' | 'push' | 'referral'
+/** The stack services `stackOr` resolves for the app's own requests. */
+export type E2eStackService = 'info' | 'rates' | 'push' | 'referral'
 
 /** The server options `buildContextOptions` hands edge-core-js. */
 export type CoreServers = Pick<
@@ -239,25 +239,6 @@ export function chooseCoreServers(): CoreServers {
 }
 
 /**
- * The info servers the app's own requests use, once the saved stack is
- * known: the stack's info host alone, or else exactly one of config.json's
- * INFO_SERVER, the tester host or the production hosts. The lists are never
- * joined, since a request picks any server from its list.
- */
-export async function infoServerList(): Promise<string[]> {
-  await loadE2eStack()
-  const stack = e2eStackServers()
-  if (stack != null) return [stack.infoServer]
-  // `CONFIG.INFO_SERVER` (from config.json) overrides the production info
-  // servers, e.g. to point a debug build at a local info server.
-  if (CONFIG.INFO_SERVER != null && CONFIG.INFO_SERVER.length > 0) {
-    return CONFIG.INFO_SERVER
-  }
-  if (shouldUseTestServers()) return [INFO_TEST_SERVER]
-  return ['https://info1.edge.app', 'https://info2.edge.app']
-}
-
-/**
  * The servers one of the app's own requests goes to, once the saved stack is
  * known: the stack's host alone, or `fallback` without a stack or the flag.
  */
@@ -269,6 +250,8 @@ export async function stackOr(
   const stack = e2eStackServers()
   if (stack == null) return fallback
   switch (service) {
+    case 'info':
+      return [stack.infoServer]
     case 'rates':
       return [stack.ratesServer]
     case 'push':

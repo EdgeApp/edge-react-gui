@@ -8,18 +8,35 @@ import { asInfoRollup, type InfoRollup } from 'edge-info-server'
 import { Platform } from 'react-native'
 import { getVersion } from 'react-native-device-info'
 
+import { CONFIG } from '../config'
 import { config } from '../theme/appConfig'
 import { initAttestation } from './attestation'
-import { infoServerList, stackOr } from './e2eStack'
+import { stackOr } from './e2eStack'
 import { willSignInfoRollup } from './edgeApiSigner'
+import { INFO_TEST_SERVER, shouldUseTestServers } from './maestro'
 import { runOnce } from './runOnce'
 import { asyncWaterfall, getOsVersion, shuffleArray } from './utils'
 import { checkAppVersion } from './versionCheck'
 
+const INFO_SERVERS = ['https://info1.edge.app', 'https://info2.edge.app']
 const RATES_SERVERS = ['https://rates3.edge.app', 'https://rates4.edge.app']
 const RATES_SERVER_V2 = ['https://rates1.edge.app', 'https://rates2.edge.app']
 
 const INFO_FETCH_INTERVAL = 5 * 60 * 1000 // 5 minutes
+
+/**
+ * The info servers off a test stack, read on each call. `CONFIG.INFO_SERVER`
+ * (from config.json) overrides the production info servers, e.g. to point a
+ * debug build at a local info server; otherwise a build that uses test
+ * servers asks the tester host. The lists are never joined, since a request
+ * picks any server from its list.
+ */
+function infoServers(): string[] {
+  if (CONFIG.INFO_SERVER != null && CONFIG.INFO_SERVER.length > 0) {
+    return CONFIG.INFO_SERVER
+  }
+  return shouldUseTestServers() ? [INFO_TEST_SERVER] : INFO_SERVERS
+}
 
 export async function fetchWaterfall(
   servers: string[],
@@ -89,7 +106,7 @@ export const fetchInfo = async (
 ): Promise<EdgeFetchResponse> => {
   // Resolved per call, once the saved test stack (if any) is known:
   return await multiFetch(
-    await infoServerList(),
+    await stackOr('info', infoServers()),
     path,
     options,
     timeout,

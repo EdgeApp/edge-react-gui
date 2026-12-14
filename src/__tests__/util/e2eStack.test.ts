@@ -7,7 +7,6 @@ import type * as E2eStackModule from '../../util/e2eStack'
 import {
   type FakeServerConfig,
   flushMicrotasks,
-  makeDeferredStackDisklet,
   makeStackDisklet,
   P07_ALL_SERVERS,
   P07_SERVERS,
@@ -329,66 +328,6 @@ describe('chooseCoreServers', () => {
   })
 })
 
-describe('infoServerList', () => {
-  it('gives the stack’s info host alone', async () => {
-    const { e2eStack } = freshModules(
-      await makeStackDisklet('{"name":"p07"}'),
-      {
-        ENABLE_E2E_STACKS: true,
-        ENABLE_TEST_SERVERS: true,
-        INFO_SERVER: ['http://info.local']
-      }
-    )
-    expect(await e2eStack.infoServerList()).toEqual([
-      'https://info.p07.edgetest.co'
-    ])
-  })
-
-  it('gives config.json’s INFO_SERVER alone, even with test servers on', async () => {
-    const { e2eStack } = freshModules(await makeStackDisklet(), {
-      ENABLE_E2E_STACKS: true,
-      ENABLE_TEST_SERVERS: true,
-      INFO_SERVER: ['http://info.local']
-    })
-    expect(await e2eStack.infoServerList()).toEqual(['http://info.local'])
-  })
-
-  it('gives the tester host alone when the build uses test servers', async () => {
-    for (const flags of [
-      { ENABLE_TEST_SERVERS: true },
-      { ENABLE_TEST_SERVERS: true, INFO_SERVER: [] },
-      { ENABLE_MAESTRO_BUILD: true }
-    ]) {
-      const { e2eStack } = freshModules(await makeStackDisklet(), flags)
-      expect(await e2eStack.infoServerList()).toEqual([INFO_TEST_SERVER])
-    }
-  })
-
-  it('gives the two production hosts alone otherwise', async () => {
-    const { e2eStack } = freshModules(await makeStackDisklet(), {
-      ENABLE_E2E_STACKS: true
-    })
-    expect(await e2eStack.infoServerList()).toEqual([
-      'https://info1.edge.app',
-      'https://info2.edge.app'
-    ])
-  })
-
-  it('waits for the saved stack to be read', async () => {
-    const { disklet, release } = makeDeferredStackDisklet('{"name":"p07"}')
-    const { e2eStack } = freshModules(disklet, { ENABLE_E2E_STACKS: true })
-    let servers: string[] | undefined
-    const pending = e2eStack.infoServerList().then(list => {
-      servers = list
-    })
-    await flushMicrotasks()
-    expect(servers).toBe(undefined)
-    release()
-    await pending
-    expect(servers).toEqual(['https://info.p07.edgetest.co'])
-  })
-})
-
 describe('the keys cache', () => {
   const keys = {
     keys: { a: 1 },
@@ -502,13 +441,16 @@ describe('the keys cache', () => {
 describe('stackOr', () => {
   const fallback = ['https://fallback.example.test']
 
-  it('gives the stack’s host for rates, push and referral', async () => {
+  it('gives the stack’s host for info, rates, push and referral', async () => {
     const { e2eStack } = freshModules(
       await makeStackDisklet('{"name":"p07"}'),
       {
         ENABLE_E2E_STACKS: true
       }
     )
+    expect(await e2eStack.stackOr('info', fallback)).toEqual([
+      'https://info.p07.edgetest.co'
+    ])
     expect(await e2eStack.stackOr('rates', fallback)).toEqual([
       'https://rates.p07.edgetest.co'
     ])
@@ -524,6 +466,7 @@ describe('stackOr', () => {
     const { e2eStack } = freshModules(await makeStackDisklet(), {
       ENABLE_E2E_STACKS: true
     })
+    expect(await e2eStack.stackOr('info', fallback)).toBe(fallback)
     expect(await e2eStack.stackOr('rates', fallback)).toBe(fallback)
     expect(await e2eStack.stackOr('push', fallback)).toBe(fallback)
     expect(await e2eStack.stackOr('referral', fallback)).toBe(fallback)
