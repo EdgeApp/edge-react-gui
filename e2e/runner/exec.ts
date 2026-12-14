@@ -39,13 +39,22 @@ export type Exec = (
 ) => Promise<ExecResult>
 
 /**
+ * How long a child that exited on its own may still hold its call for its
+ * output. A process it started (an ssh master, say) may keep its stdout or
+ * stderr open for long after; the call is answered with what came by then.
+ */
+export const EXIT_DRAIN_MS = 500
+
+/**
  * Runs a child process, answering its exit code and output. A child that
  * outlives `timeoutMs`, or goes `idleMs` with nothing written to stdout or
  * stderr, is killed, and its stderr ends by saying which. A killed child is
- * answered as soon as it exits, with what it wrote by then: a process it
- * started (git's ssh, say) may hold its output open for long after, and is
- * left behind. A child started under a clone's lock is recorded in it,
- * with the moment `timeoutMs` ends it (dirLock.ts's noteChild).
+ * answered as soon as it exits, and one that exits on its own within
+ * EXIT_DRAIN_MS, with what it wrote by then: a process it started (git's
+ * ssh, say) may hold its output open for long after, and is left behind.
+ * So the limits bound the whole call, whatever its child started. A child
+ * started under a clone's lock is recorded in it, with the moment
+ * `timeoutMs` ends it (dirLock.ts's noteChild).
  */
 export const execFile: Exec = async (file, args, options = {}) =>
   await new Promise(resolve => {
@@ -59,11 +68,15 @@ export const execFile: Exec = async (file, args, options = {}) =>
     const stderr: Buffer[] = []
     let timer: NodeJS.Timeout | undefined
     let idle: NodeJS.Timeout | undefined
+    let drain: NodeJS.Timeout | undefined
     let timeoutNote = ''
+    let killed = false
+    let exited = false
     let settled = false
     const stopTimers = (): void => {
       clearTimeout(timer)
       clearTimeout(idle)
+      clearTimeout(drain)
     }
     const settle = (code: number | null): void => {
       if (settled) return
@@ -75,8 +88,16 @@ export const execFile: Exec = async (file, args, options = {}) =>
         stderr: Buffer.concat(stderr).toString('utf8') + timeoutNote
       })
     }
+    // Stops waiting for the pipes a process the child started may still
+    // hold, and answers:
+    const finish = (code: number | null): void => {
+      child.stdout.destroy()
+      child.stderr.destroy()
+      settle(code)
+    }
     const kill = (note: string): void => {
-      if (timeoutNote !== '') return
+      if (killed) return
+      killed = true
       timeoutNote = `\n${note}\n`
       child.kill('SIGKILL')
     }
@@ -88,7 +109,7 @@ export const execFile: Exec = async (file, args, options = {}) =>
     }
     // Each chunk of output starts the idle time again:
     const active = (): void => {
-      if (idleMs == null || settled) return
+      if (idleMs == null || settled || exited) return
       clearTimeout(idle)
       idle = setTimeout(() => {
         kill(`${file} wrote nothing for ${idleMs} ms`)
@@ -110,11 +131,19 @@ export const execFile: Exec = async (file, args, options = {}) =>
       resolve({ code: 127, stdout: '', stderr: String(error.message) })
     })
     child.on('exit', code => {
-      if (timeoutNote === '') return
-      // Killed: stop waiting for the pipes a grandchild may still hold.
-      child.stdout.destroy()
-      child.stderr.destroy()
-      settle(code)
+      exited = true
+      if (killed) {
+        finish(code)
+        return
+      }
+      // Exited on its own: its pipes are read until they close, or for
+      // EXIT_DRAIN_MS and one more poll (which reads what it left in them).
+      stopTimers()
+      drain = setTimeout(() => {
+        setImmediate(() => {
+          finish(code)
+        })
+      }, EXIT_DRAIN_MS)
     })
     child.on('close', settle)
     child.stdin.on('error', () => undefined)

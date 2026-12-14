@@ -150,6 +150,27 @@ describe('execFile', () => {
     assert.equal(result.stdout, 'before\n')
     assert.match(result.stderr, /sh timed out after 300 ms\n$/)
   })
+
+  it('answers a command that exits on its own, though a process it started holds its output', async () => {
+    // The sleeper keeps sh's stdout and stderr open for 4 s after sh exits:
+    const started = Date.now()
+    const result = await execFile('sh', ['-c', '(sleep 4) & exit 0'], {
+      idleMs: 300,
+      timeoutMs: 600
+    })
+    const took = Date.now() - started
+    assert.ok(took < 3000, `answered after ${took} ms`)
+    assert.deepEqual(result, { code: 0, stdout: '', stderr: '' })
+    // With no limits too, keeping what it wrote before it exited:
+    const again = Date.now()
+    const wrote = await execFile('sh', [
+      '-c',
+      'echo before; echo note >&2; (sleep 4) & exit 3'
+    ])
+    const tookAgain = Date.now() - again
+    assert.ok(tookAgain < 3000, `answered after ${tookAgain} ms`)
+    assert.deepEqual(wrote, { code: 3, stdout: 'before\n', stderr: 'note\n' })
+  })
 })
 
 describe('mustSucceed', () => {
