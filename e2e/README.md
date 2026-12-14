@@ -50,6 +50,7 @@ npm run -s e2e -- world build|verify <world> --stack <handle file>
   - A surface's roles may need any class that runs it (`CLASS_SURFACE`): `ios-app` runs `ios-phone` (the iPhone 15, its default) and `ios-phone-plus` (the larger iPhone 15 Plus); `android-app` runs `android-phone`. The runner leases a phone only of the exact class a role needs, so an `ios-phone` role never gets the Plus.
   - To ask for the larger phone, give the iOS surface's role `{ role: 'phone', needs: { class: 'ios-phone-plus' }, simulator: 'never' }`, as `tests/platform/devices/largePhone.e2e.ts` does. Its goldens are keyed by that class (`…-ios-phone-plus-ios26`), so they are never compared with an iPhone 15's, and the first run accepts them with `--accept-goldens`.
 - `stack: 'isolated'`, a pool stack of the test's own.
+- `stackOptions` (optional): what a scenario's stack needs beyond the default, `{ <scenario>: { push: 'deliver' } }`. That scenario's stack sends pushes through Firebase to the phone; every other scenario's stack captures them. Validation refuses an entry that names no scenario, or an unknown option or push mode. See the runner README's Delivering push.
 - `fixtures`: the worlds the runner restores before the scenario; `apps`: `edge-ios` and `edge-android`, whose ids the caller passes; `secrets`: the third-party keys the test reads with `ctx.secret`, none today.
 - `minutes`, and `scenarios`, named functions of the context.
 

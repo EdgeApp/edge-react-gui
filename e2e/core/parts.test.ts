@@ -702,6 +702,25 @@ describe('validate', () => {
     expect(
       validateSpec({ ...good, stackOptions: { go: null } }, file, dir, loaders)
     ).toEqual(['stackOptions.go must be an object'])
+    // A list is not a map, at either level:
+    expect(
+      validateSpec({ ...good, stackOptions: ['deliver'] }, file, dir, loaders)
+    ).toEqual(['stackOptions must map scenarios to options'])
+    expect(
+      validateSpec({ ...good, stackOptions: { go: [] } }, file, dir, loaders)
+    ).toEqual(['stackOptions.go must be an object'])
+    // A name every object inherits is no scenario:
+    expect(
+      validateSpec(
+        { ...good, stackOptions: { toString: {}, constructor: {} } },
+        file,
+        dir,
+        loaders
+      )
+    ).toEqual([
+      'stackOptions names no scenario toString',
+      'stackOptions names no scenario constructor'
+    ])
   })
 
   it('accepts a good spec and lists each problem of a bad one', () => {

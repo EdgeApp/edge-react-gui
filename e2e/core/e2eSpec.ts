@@ -77,14 +77,21 @@ export interface DeviceRole {
   simulator: 'never'
 }
 
+/** How a stack's push server treats a push: see `StackOptions`. */
+export const PUSH_MODES = ['capture', 'deliver'] as const
+export type PushMode = (typeof PUSH_MODES)[number]
+
 /**
  * What a scenario needs of the stack the runner brings up for it. `push`:
  * `capture` (the default) records each push in `push-captures`; `deliver`
  * sends it through Firebase to the phone.
  */
 export interface StackOptions {
-  push?: 'capture' | 'deliver'
+  push?: PushMode
 }
+
+/** Every option `StackOptions` has. */
+export const STACK_OPTIONS: ReadonlyArray<keyof StackOptions> = ['push']
 
 /** The contract every end-to-end test declares. */
 export interface EdgeE2eSpec {

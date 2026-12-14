@@ -9,6 +9,8 @@ import {
   type EdgeE2eSpec,
   FEATURES,
   KINDS,
+  PUSH_MODES,
+  STACK_OPTIONS,
   type Surface,
   SURFACE_APP,
   SURFACES
@@ -123,25 +125,35 @@ export function validateSpec(
 /** Each scenario's stack options: a scenario the spec has, and a known push mode. */
 function stackOptionsProblems(spec: Partial<EdgeE2eSpec>): string[] {
   if (spec.stackOptions == null) return []
-  if (typeof spec.stackOptions !== 'object') {
+  if (
+    typeof spec.stackOptions !== 'object' ||
+    Array.isArray(spec.stackOptions)
+  ) {
     return ['stackOptions must map scenarios to options']
   }
+  const scenarios = spec.scenarios ?? {}
   const problems: string[] = []
   for (const [name, options] of Object.entries(spec.stackOptions)) {
-    if (spec.scenarios?.[name] == null) {
+    if (!Object.prototype.hasOwnProperty.call(scenarios, name)) {
       problems.push(`stackOptions names no scenario ${name}`)
     }
-    if (options == null || typeof options !== 'object') {
+    if (
+      options == null ||
+      typeof options !== 'object' ||
+      Array.isArray(options)
+    ) {
       problems.push(`stackOptions.${name} must be an object`)
       continue
     }
     for (const key of Object.keys(options)) {
-      if (key !== 'push')
+      if (!(STACK_OPTIONS as readonly string[]).includes(key))
         problems.push(`stackOptions.${name} has no option ${key}`)
     }
     const push: unknown = (options as { push?: unknown }).push
-    if (push != null && push !== 'capture' && push !== 'deliver') {
-      problems.push(`stackOptions.${name}.push must be capture or deliver`)
+    if (push != null && !(PUSH_MODES as readonly unknown[]).includes(push)) {
+      problems.push(
+        `stackOptions.${name}.push must be ${PUSH_MODES.join(' or ')}`
+      )
     }
   }
   return problems
