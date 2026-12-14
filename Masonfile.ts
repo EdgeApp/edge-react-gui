@@ -1,4 +1,4 @@
-import type { Setup, Stage, Tools } from '@mason/types'
+import type { SequenceStage, Setup, Stage, Tools } from '@edge.app/mason-types'
 import { createHash } from 'node:crypto'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -325,7 +325,7 @@ export function setup(m: Setup) {
 
   // The stages each variant's chain is made of, so the e2e chains copy them
   // with only their secrets and run changed:
-  const iosBuild = {
+  const iosBuild: SequenceStage = {
     name: 'build',
     on: MAC,
     tools: { node: '22', xcode: '>=26', cocoapods: '1.16.2' },
@@ -335,8 +335,8 @@ export function setup(m: Setup) {
     ...limits,
     buildNumbers: [app],
     run: buildIos
-  } as const
-  const iosSign = {
+  }
+  const iosSign: SequenceStage = {
     name: 'sign',
     on: MAC,
     // Only the stashed archive: no repository on the signing Mac.
@@ -346,8 +346,8 @@ export function setup(m: Setup) {
     activityTimeout: '30m',
     publishes: [app],
     run: signIos
-  } as const
-  const androidMaestroBuild = {
+  }
+  const androidMaestroBuild: SequenceStage = {
     name: 'build',
     on: [LINUX, MAC],
     tools: ANDROID_TOOLS,
@@ -357,8 +357,8 @@ export function setup(m: Setup) {
     ...limits,
     buildNumbers: [app],
     run: buildAndroidMaestro
-  } as const
-  const androidMaestroSign = {
+  }
+  const androidMaestroSign: SequenceStage = {
     name: 'sign',
     on: ANDROID_SIGNER,
     checkout: false,
@@ -369,7 +369,7 @@ export function setup(m: Setup) {
     activityTimeout: '10m',
     publishes: [app],
     run: signAndroidMaestro
-  } as const
+  }
 
   // As the Jenkinsfile's branches did: these build on every push, and any
   // other branch on request. The master's rule (`*` automatic) is the ceiling.

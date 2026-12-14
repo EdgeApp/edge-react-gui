@@ -25,12 +25,21 @@
 // as `appFile`, with `noAppInstall: true`, so `clearState` on a physical
 // iPhone (an uninstall and a reinstall) has the build to reinstall.
 //
-// When Mason's JavaScript client reaches a target (`Mason.connect`), this
-// file swaps its transport for that client; no other module changes.
+// Its shapes are Mason's, from `@edge.app/mason-types/testing`. Its HTTP stays
+// the runner's own: `@edge.app/mason`'s `Mason.connect` reaches a target too,
+// but its transport is not exported, so the tests' fake could not stand in
+// for it, and the request-id rule, the refusals, redaction and the outage
+// ride above all go through the runner's own transport.
 
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
+
+import type {
+  DeviceInfo,
+  DeviceLease,
+  Lease as MasonLease
+} from '@edge.app/mason-types/testing'
 
 import {
   httpsTransport,
@@ -80,35 +89,17 @@ export class DeviceError extends Error {
   }
 }
 
-/** A device as `GET devices` lists it, in the fields the runner reads. */
-export interface MasonDevice {
-  id: string
-  platform?: string
-  kind?: string
-  name?: string
-  /** The OS version, `26.6` or `16`. */
-  osVersion?: string
-  ready?: boolean
-  attached?: boolean
-  busy?: boolean
-  available?: boolean
-  lease?: { holder?: string; label?: string; expiresAt?: string }
-  capabilities?: unknown
-  hub?: string
-  localId?: string
-  location?: string
-}
+/**
+ * A device as `GET devices` lists it: Mason's `DeviceInfo`, in which the
+ * runner relies only on `id` (fakes and older masters leave the rest out).
+ */
+export type MasonDevice = Pick<DeviceInfo, 'id'> &
+  Partial<Omit<DeviceInfo, 'id' | 'lease'>> & {
+    lease?: Partial<DeviceLease>
+  }
 
-export interface Lease {
-  id: string
-  device: string
-  holder?: string
-  label?: string
-  state?: string
-  startsAt?: string
-  expiresAt?: string
-  ttlSec?: number
-}
+/** Mason's `Lease`, in which the runner relies only on `id` and `device`. */
+export type Lease = Pick<MasonLease, 'id' | 'device'> & Partial<MasonLease>
 
 /** The answer to a command: Mason's step result. */
 export interface StepResult {
