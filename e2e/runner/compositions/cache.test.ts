@@ -131,13 +131,37 @@ describe('cache', () => {
       remoteOf('edge-core-js'),
       'git@github.com:EdgeApp/edge-core-js.git'
     )
+    // In English, and with no automatic maintenance:
     assert.deepEqual(gitEnv({ PATH: '/bin' }), {
       PATH: '/bin',
-      GIT_TERMINAL_PROMPT: '0'
+      GIT_TERMINAL_PROMPT: '0',
+      LC_ALL: 'C',
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'maintenance.auto',
+      GIT_CONFIG_VALUE_0: 'false'
     })
+    // Added after any config the environment carries:
+    assert.deepEqual(
+      gitEnv({
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'core.pager',
+        GIT_CONFIG_VALUE_0: 'cat'
+      }),
+      {
+        GIT_TERMINAL_PROMPT: '0',
+        LC_ALL: 'C',
+        GIT_CONFIG_COUNT: '2',
+        GIT_CONFIG_KEY_0: 'core.pager',
+        GIT_CONFIG_VALUE_0: 'cat',
+        GIT_CONFIG_KEY_1: 'maintenance.auto',
+        GIT_CONFIG_VALUE_1: 'false'
+      }
+    )
     assert.equal(
-      Object.keys(gitEnv()).some(name => name.startsWith('GIT_CONFIG_')),
-      Object.keys(process.env).some(name => name.startsWith('GIT_CONFIG_'))
+      Object.values(gitEnv()).some(
+        value => value?.includes('extraheader') === true
+      ),
+      false
     )
   })
 

@@ -906,8 +906,11 @@ describe('e2e build and builds prune', () => {
       call => call.file === 'git' && call.args[0] === 'fetch'
     )
     assert.ok(fetches.length > 0)
-    for (const call of fetches)
-      assert.equal(call.env?.GIT_CONFIG_VALUE_0, undefined)
+    // (its one config is maintenance.auto, never a header):
+    for (const call of fetches) {
+      assert.equal(call.env?.GIT_CONFIG_KEY_0, 'maintenance.auto')
+      assert.equal(call.env?.GIT_CONFIG_VALUE_0, 'false')
+    }
     for (const secret of [
       TEST_WORK_KEY,
       TEST_TESTER_KEY,

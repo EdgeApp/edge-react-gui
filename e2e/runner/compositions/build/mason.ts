@@ -15,7 +15,7 @@
 
 import { createHash, X509Certificate } from 'node:crypto'
 import { createWriteStream, renameSync, rmSync } from 'node:fs'
-import type { IncomingMessage } from 'node:http'
+import type { ClientRequest, IncomingMessage } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { isIP } from 'node:net'
 import { Readable } from 'node:stream'
@@ -41,6 +41,12 @@ export interface MasonHttpRequest {
    * answers what it read (`GET …/stream` never ends on its own).
    */
   abortAfterMs?: number
+  /**
+   * How long the connection may go with nothing sent or received, from the
+   * connect until the answer's headers, before the request fails with
+   * ETIMEDOUT (default: no limit).
+   */
+  idleMs?: number
 }
 
 export interface MasonHttpResponse {
@@ -65,11 +71,22 @@ export function spkiPin(raw: Buffer): string {
 
 export const PIN_MISMATCH = "Mason's certificate does not match its pin"
 
-/** A TLS connection whose certificate matches the pin, checked before anything is sent. */
+/** The error of a connection that went `ms` with nothing sent or received. */
+export const idleError = (ms: number): Error =>
+  Object.assign(new Error(`no answer for ${ms / 1000} s`), {
+    code: 'ETIMEDOUT'
+  })
+
+/**
+ * A TLS connection whose certificate matches the pin, checked before
+ * anything is sent. A connect or handshake that goes `idleMs` with nothing
+ * received fails.
+ */
 export async function pinnedSocket(
   url: URL,
   pin: string,
-  mismatch = PIN_MISMATCH
+  mismatch = PIN_MISMATCH,
+  idleMs?: number
 ): Promise<TLSSocket> {
   return await new Promise((resolve, reject) => {
     const host = url.hostname.replace(/^\[|\]$/g, '')
@@ -80,8 +97,13 @@ export async function pinnedSocket(
       rejectUnauthorized: false,
       ALPNProtocols: ['http/1.1']
     })
+    if (idleMs != null)
+      socket.setTimeout(idleMs, () => {
+        socket.destroy(idleError(idleMs))
+      })
     socket.once('error', reject)
     socket.once('secureConnect', () => {
+      socket.setTimeout(0)
       const raw = socket.getPeerCertificate()?.raw
       if (raw == null || spkiPin(raw) !== pin) {
         socket.destroy()
@@ -91,6 +113,14 @@ export async function pinnedSocket(
       socket.off('error', reject)
       resolve(socket)
     })
+  })
+}
+
+/** Fails a request that goes `idleMs` with nothing sent or received. */
+function bounded(req: ClientRequest, idleMs: number | undefined): void {
+  if (idleMs == null) return
+  req.setTimeout(idleMs, () => {
+    req.destroy(idleError(idleMs))
   })
 }
 
@@ -139,7 +169,12 @@ export const httpsTransport: MasonTransport = async request => {
   const socket =
     request.pin == null
       ? undefined
-      : await pinnedSocket(request.url, request.pin, request.pinMismatch)
+      : await pinnedSocket(
+          request.url,
+          request.pin,
+          request.pinMismatch,
+          request.idleMs
+        )
   return await new Promise((resolve, reject) => {
     const req = httpsRequest(
       request.url,
@@ -149,9 +184,12 @@ export const httpsTransport: MasonTransport = async request => {
         ...(socket == null ? {} : { createConnection: () => socket })
       },
       response => {
+        // The answer's headers are in; its body is read as it was:
+        req.setTimeout(0)
         readResponse(response, request.abortAfterMs).then(resolve, reject)
       }
     )
+    bounded(req, request.idleMs)
     req.on('error', reject)
     const { body } = request
     if (body instanceof Readable) {
@@ -175,7 +213,12 @@ export const DOWNLOAD_IDLE_MS = 2 * 60 * 1000
 /** Opens a GET and answers its response once the headers arrive. */
 async function openGet(
   url: URL,
-  options: { headers: Record<string, string>; socket?: TLSSocket; ca?: string }
+  options: {
+    headers: Record<string, string>
+    socket?: TLSSocket
+    ca?: string
+    idleMs?: number
+  }
 ): Promise<IncomingMessage> {
   const { socket } = options
   return await new Promise((resolve, reject) => {
@@ -187,8 +230,12 @@ async function openGet(
         ...(socket == null ? {} : { createConnection: () => socket }),
         ...(options.ca == null ? {} : { ca: options.ca })
       },
-      resolve
+      response => {
+        req.setTimeout(0)
+        resolve(response)
+      }
     )
+    bounded(req, options.idleMs)
     req.on('error', reject)
     req.end()
   })
@@ -408,6 +455,13 @@ export async function rideBuilds(
   }
 }
 
+/**
+ * How long a builds server call may go with nothing sent or received before
+ * it fails (a read then rides it out as an outage): a call made under a
+ * composition's claim never holds it for longer.
+ */
+export const MASON_IDLE_MS = 2 * 60 * 1000
+
 export interface MasonClient {
   /** The work target's origin, for run links. */
   url: string
@@ -465,7 +519,8 @@ export function masonClient(options: {
           headers,
           body: text,
           pin,
-          pinMismatch: pinMismatchOf(target)
+          pinMismatch: pinMismatchOf(target),
+          idleMs: MASON_IDLE_MS
         })
       // Reads ride out the builds server being away; a POST is sent once (it may have
       // been taken), and its caller decides what to do next:

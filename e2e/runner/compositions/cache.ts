@@ -153,11 +153,26 @@ export function remoteOf(module: string): string {
   return `git@github.com:${GITHUB_OWNER}/${module}.git`
 }
 
-/** git's environment: the developer's own, never prompting. */
+/**
+ * git's environment: the developer's own, never prompting, with its
+ * messages in English (the runner reads some) and no automatic maintenance
+ * (`maintenance.auto=false`, added to any config the environment carries),
+ * which would go on in the background after the command that started it
+ * is done.
+ */
 export function gitEnv(
   base: NodeJS.ProcessEnv = process.env
 ): NodeJS.ProcessEnv {
-  return { ...base, GIT_TERMINAL_PROMPT: '0' }
+  const given = Number(base.GIT_CONFIG_COUNT ?? 0)
+  const count = Number.isInteger(given) && given > 0 ? given : 0
+  return {
+    ...base,
+    GIT_TERMINAL_PROMPT: '0',
+    LC_ALL: 'C',
+    GIT_CONFIG_COUNT: String(count + 1),
+    [`GIT_CONFIG_KEY_${count}`]: 'maintenance.auto',
+    [`GIT_CONFIG_VALUE_${count}`]: 'false'
+  }
 }
 
 /** The block a clone that failed for want of GitHub access raises. */

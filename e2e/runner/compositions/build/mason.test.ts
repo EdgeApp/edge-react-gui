@@ -8,6 +8,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { createServer } from 'node:https'
+import { createServer as createTcpServer, type Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
@@ -33,8 +34,10 @@ import {
   findE2eBuilds,
   formatDuration,
   httpsTransport,
+  MASON_IDLE_MS,
   type MasonClient,
   masonClient,
+  type MasonHttpRequest,
   networkCode,
   packRecordOf,
   type PackRequest,
@@ -1244,6 +1247,78 @@ describe('riding out the builds server being away', () => {
         'c'
       ),
       /refused the build request \(400\)/
+    )
+  })
+})
+
+describe('a builds server that never answers', () => {
+  const listening = async (server: Server): Promise<number> => {
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    return (server.address() as any).port
+  }
+  const closing = async (server: Server): Promise<void> => {
+    await new Promise<void>(resolve =>
+      server.close(() => {
+        resolve()
+      })
+    )
+  }
+
+  it(
+    'fails a call past its idle time, from the connect to the headers',
+    { timeout: 10_000 },
+    async () => {
+      const { key, cert } = selfSignedPair('mason.example.test')
+      const pin = spkiPin(Buffer.from(cert))
+      const sockets: Array<{ destroy: () => void }> = []
+      // Takes the request and never answers it:
+      const silent = createServer({ key, cert }, () => {})
+      silent.on('connection', socket => sockets.push(socket))
+      // Takes the connection and never starts the handshake:
+      const mute = createTcpServer(socket => sockets.push(socket))
+      try {
+        const silentPort = await listening(silent)
+        const mutePort = await listening(mute)
+        for (const port of [silentPort, mutePort]) {
+          const started = Date.now()
+          await assert.rejects(
+            httpsTransport({
+              method: 'GET',
+              url: new URL(`https://127.0.0.1:${port}/api/v2/runs`),
+              headers: {},
+              pin,
+              idleMs: 100
+            }),
+            (error: NodeJS.ErrnoException) => {
+              assert.equal(error.code, 'ETIMEDOUT')
+              assert.equal(error.message, 'no answer for 0.1 s')
+              return true
+            }
+          )
+          assert.ok(Date.now() - started < 3000)
+        }
+      } finally {
+        for (const socket of sockets) socket.destroy()
+        await closing(silent)
+        await closing(mute)
+      }
+    }
+  )
+
+  it('gives every builds server call an idle time', async () => {
+    const seen: MasonHttpRequest[] = []
+    const client = masonClient({
+      target: testTarget(),
+      request: async request => {
+        seen.push(request)
+        return { status: 200, headers: {}, body: Buffer.from('{}') }
+      }
+    })
+    await client.call('GET', '/api/v2/runs', 'runs.read')
+    await client.call('POST', '/api/v2/runs', 'runs.write', {})
+    assert.deepEqual(
+      seen.map(request => request.idleMs),
+      [MASON_IDLE_MS, MASON_IDLE_MS]
     )
   })
 })

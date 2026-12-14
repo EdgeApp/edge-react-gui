@@ -107,7 +107,9 @@ function assertNoToken(exec: Setup['exec'], lines: string[]): void {
   for (const call of pushes) {
     assert.ok(!call.args.join(' ').includes(TOKEN))
     for (const [name, value] of Object.entries(call.env ?? {})) {
-      assert.ok(!/^GIT_CONFIG_(COUNT|KEY_|VALUE_)/.test(name), name)
+      // No config carries a header (gitEnv sets maintenance.auto alone):
+      if (name.startsWith('GIT_CONFIG_KEY_'))
+        assert.equal(value, 'maintenance.auto', name)
       assert.ok(!String(value).includes(TOKEN), name)
       assert.ok(
         !String(value).includes(
