@@ -104,9 +104,10 @@ export function getDeepLinkReadiness(link: DeepLink): DeepLinkReadiness {
   switch (link.type) {
     // We can always handle recovery links, and there is nothing to wait for
     // when there is nothing to do. A test stack needs nothing loaded either:
-    // `handleLink` refuses its link while an account is logged in or a login
-    // is saved, so it only switches a device that has never signed in. Such
-    // a device can still hold caches from its last stack, so whatever the app
+    // `saveE2eStackFromLink` refuses its link while an account is logged in
+    // or a login is saved, so it only switches a device with no logged-in
+    // account and no saved login (one never signed in, or cleared). Such a
+    // device can still hold caches from its last stack, so whatever the app
     // caches from a stack service must carry its stack (`cacheStackTag`):
     case 'passwordRecovery':
     case 'noop':
@@ -367,7 +368,7 @@ async function handleLink(
         {
           // The placeholder account before a login has no `loggedIn`:
           loggedIn: Boolean(account.loggedIn),
-          localUserCount: context.localUsers?.length ?? 0
+          localUserCount: context.localUsers.length
         }
       )
       await Airship.show<'ok' | undefined>(bridge => (

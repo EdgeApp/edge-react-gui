@@ -30,6 +30,9 @@ import { raceTimeout, TIMED_OUT } from './raceTimeout'
  * The file is read once, before the keys warm-up and the core context, and
  * cached, so the running app keeps the servers it started with until it is
  * restarted.
+ *
+ * The link is refused, saving nothing, while an account is logged in or a
+ * login is saved (`saveE2eStackFromLink`).
  */
 
 export const E2E_STACK_DOMAIN = 'edgetest.co'
