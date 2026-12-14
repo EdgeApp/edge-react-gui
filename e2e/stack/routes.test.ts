@@ -637,6 +637,44 @@ describe('API keys on a stack with a push server', () => {
     expect(couch.winner('db_api_keys', 'e2eKeyTwo')?.adminsdk).toBeUndefined()
   })
 
+  describe('the Couch routes never touch the Firebase sender', () => {
+    const adminsdk = { private_key: 'fake-private-key', client_email: 'e@x' }
+    const row = { _id: 'e2eKeyOne', _rev: '1-a', appId: 'edge', adminsdk }
+    const refused = {
+      status: 403,
+      body: { error: 'db_api_keys is not open to the Couch routes' }
+    }
+
+    beforeEach(() => {
+      couch.seed('db_api_keys', row)
+    })
+
+    it('refuses to find in db_api_keys', async () => {
+      expect(
+        await couchFind(deps, { db: 'db_api_keys', selector: {} })
+      ).toEqual(refused)
+    })
+
+    it('refuses to write to db_api_keys', async () => {
+      expect(
+        await couchPutDocs(deps, {
+          db: 'db_api_keys',
+          docs: [{ _id: 'e2eKeyOne', appId: 'edge' }]
+        })
+      ).toEqual(refused)
+      expect(couch.winner('db_api_keys', 'e2eKeyOne')?.adminsdk).toEqual(
+        adminsdk
+      )
+    })
+
+    it('refuses to remove from db_api_keys', async () => {
+      expect(
+        await couchRemoveDocs(deps, { db: 'db_api_keys', ids: ['e2eKeyOne'] })
+      ).toEqual(refused)
+      expect(couch.winner('db_api_keys', 'e2eKeyOne')).toBeDefined()
+    })
+  })
+
   it('finds a key that only the push server holds', async () => {
     couch.seed('db_api_keys', {
       _id: 'lonely',
