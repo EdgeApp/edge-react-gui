@@ -166,9 +166,11 @@ async function openHelpFooter(
 }
 
 /**
- * Opens the stack link again. Android remembers the runner's choice of Edge
- * for edge:// links and asks once more, offering "Just once" for Edge
- * itself.
+ * Opens the stack link again. When another app also takes edge:// links,
+ * Android asks again, titled with the app chosen last, the runner's Edge,
+ * and offers "Just once" for it. With no other handler (the runner
+ * uninstalls the other Edge app) it opens the link directly, so the tap is
+ * optional.
  */
 async function reopenStackLink(
   ctx: EdgeE2eContext,
