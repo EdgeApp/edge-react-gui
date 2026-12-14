@@ -411,13 +411,17 @@ export default defineHarness({
         title,
         body: 'Captured, not delivered'
       })
-      // The app registered its device above, and the push is the harness's
-      // own, so a capture that never comes is the stack's fault:
+      // This launch registered its device above, and the push is the
+      // harness's own, so a capture of it for that device that never comes
+      // is the stack's fault. An earlier run's captures, and this push's for
+      // an earlier run's device, do not answer:
       const captures = await poll(
         'capture of the push',
         async () => {
           const docs = await control.find('push-captures', { loginId, title })
-          return docs.length > 0 ? docs : undefined
+          return docs.some(doc => doc.deviceId === device._id)
+            ? docs
+            : undefined
         },
         {
           waitsOn: 'stack',
@@ -509,8 +513,8 @@ export default defineHarness({
           }`
         )
       }
-      await control.setFixedRates(FIXED_RATES)
       try {
+        await control.setFixedRates(FIXED_RATES)
         await launchCleared(ctx, 'phone')
         await signInWithPassword(ctx, ctx.account('user'), 'phone')
         await dismissModals(ctx, 'phone')

@@ -1,0 +1,104 @@
+import { describe, expect, it, jest } from '@jest/globals'
+
+import type { EdgeE2eContext } from '../../../core/context'
+import type { ControlClient } from '../../../core/control'
+import type { CouchDoc } from '../../../stack/couch'
+import spec from './servers.e2e'
+
+// The scenarios' device steps do nothing here; only their stack calls are
+// under test:
+jest.mock('../../../rigs/launch', () => ({
+  ...jest.requireActual<object>('../../../rigs/launch'),
+  launchCleared: jest.fn(async () => {})
+}))
+jest.mock('../../../rigs/login', () => ({
+  ...jest.requireActual<object>('../../../rigs/login'),
+  signInWithPassword: jest.fn(async () => {})
+}))
+jest.mock('../../../rigs/modals', () => ({
+  ...jest.requireActual<object>('../../../rigs/modals'),
+  dismissModals: jest.fn(async () => {})
+}))
+
+const LOGIN_ID = 'bG9naW4='
+
+function contextOf(
+  control: Partial<ControlClient>,
+  logs: string[] = []
+): EdgeE2eContext & { checkpoint: jest.Mock } {
+  return {
+    device: () => ({}),
+    platform: () => 'android',
+    account: () => ({ role: 'user', loginId: LOGIN_ID }),
+    stack: { name: 'p01', hosts: {}, control },
+    composition: { 'edge-exchange-plugins': 'paul/e2eTesting' },
+    checkpoint: jest.fn(async () => {}),
+    log: (line: string) => logs.push(line)
+  } as unknown as EdgeE2eContext & { checkpoint: jest.Mock }
+}
+
+describe('the stack servers spec', () => {
+  it.each(['prices', 'history', 'markets', 'swapQuote'])(
+    '%s clears the fixed rates when setting them fails after the write',
+    async scenario => {
+      // The route writes the rates, then a restart that never answers fails:
+      const setFixedRates = jest.fn(async (rates: unknown) => {
+        if (rates != null) throw new Error('UnitsNotReady')
+      })
+      const ctx = contextOf({
+        setFixedRates,
+        setCoinrank: jest.fn(async () => {}),
+        removeDocs: jest.fn(async () => {}),
+        find: jest.fn(async () => [])
+      })
+      await expect(spec.scenarios[scenario](ctx)).rejects.toThrow(
+        'UnitsNotReady'
+      )
+      expect(setFixedRates).toHaveBeenLastCalledWith(null)
+    }
+  )
+
+  it('push checks this launch’s device and its capture on a reused stack', async () => {
+    const title = 'E2E push'
+    const capture = (_id: string, deviceId: string): CouchDoc => ({
+      _id,
+      loginId: LOGIN_ID,
+      title,
+      deviceId,
+      outcome: 'captured',
+      hasToken: true
+    })
+    // An earlier run left its device, still holding the login, and its
+    // capture; this launch's device registers once the app is up:
+    const devices: CouchDoc[] = [{ _id: 'earlier', loginIds: [LOGIN_ID] }]
+    const captures: CouchDoc[] = [capture('earlier-run', 'earlier')]
+    let deviceReads = 0
+    let captureReads = 0
+    const find = jest.fn(async (db: string): Promise<CouchDoc[]> => {
+      if (db === 'push-devices') {
+        if (++deviceReads === 2)
+          devices.push({ _id: 'this', loginIds: [LOGIN_ID] })
+        return [...devices]
+      }
+      // The push is captured for the earlier device first, and for this
+      // launch's on a later read:
+      if (++captureReads === 2) captures.push(capture('this-run', 'this'))
+      return [...captures]
+    })
+    const notifyPush = jest.fn(async () => {
+      captures.push(capture('this-push', 'earlier'))
+      return { status: 200 }
+    })
+    const logs: string[] = []
+    const ctx = contextOf({ find, notifyPush }, logs)
+
+    // jestSetup fakes the timers, so the poll's two-second wait is run here:
+    const done = spec.scenarios.push(ctx)
+    await jest.advanceTimersByTimeAsync(2000)
+    await done
+    expect(logs).toContain('push device this holds the login')
+    expect(ctx.checkpoint).toHaveBeenCalledWith('push-captured', {
+      on: 'phone'
+    })
+  })
+})

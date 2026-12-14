@@ -10,9 +10,12 @@ import { hierarchyTexts } from '../core/device'
 export const QUOTE_SEARCH_TITLE = 'Hang tight'
 
 /**
- * How long the quote search may take: edge-core-js waits up to 20 s for a
- * slow plugin, a plugin asking a stale thornode can take longer, and a
- * "to" request no plugin could route is searched again as a "from" one.
+ * How long the quote search may take: two of the GUI's searches. Each ends
+ * within the `noResponseMs` the swap scene passes to `fetchSwapQuotes`
+ * (60 s, `src/hooks/swap/useSwapRequestOptions.ts`), and a "to" request no
+ * plugin could route is searched again as a "from" one
+ * (`SwapProcessingScene`'s fallback). A longer `noResponseMs` needs a
+ * longer wait here.
  */
 export const QUOTE_SEARCH_MS = 120000
 
