@@ -16,6 +16,17 @@ describe('paymentTypeUtils', () => {
       expect(getPaymentTypeDisplayName('vietqr')).toBe('VietQR')
     })
 
+    it('should return the brand spelling for the domestic schemes', () => {
+      expect(getPaymentTypeDisplayName('bancomatpay')).toBe('BANCOMAT Pay')
+      expect(getPaymentTypeDisplayName('bancontact')).toBe('Bancontact')
+      expect(getPaymentTypeDisplayName('belfius')).toBe('Belfius')
+      expect(getPaymentTypeDisplayName('blik')).toBe('BLIK')
+      expect(getPaymentTypeDisplayName('eps')).toBe('eps')
+      expect(getPaymentTypeDisplayName('mbway')).toBe('MB WAY')
+      expect(getPaymentTypeDisplayName('multibanco')).toBe('MULTIBANCO')
+      expect(getPaymentTypeDisplayName('swish')).toBe('Swish')
+    })
+
     it('should return original value for unknown payment types', () => {
       expect(getPaymentTypeDisplayName('unknown')).toBe('unknown')
       expect(getPaymentTypeDisplayName('newpaymenttype')).toBe('newpaymenttype')
