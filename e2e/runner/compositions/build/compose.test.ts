@@ -1462,4 +1462,73 @@ describe("a claim's waiter whose look fails", () => {
     assert.equal(built[0].branch, built[1].branch)
     assert.equal(built[0].run, built[1].run)
   })
+
+  /**
+   * Builds a composition with a module `--with` in two runs: run A takes
+   * the claim, and the look that `failOnce` makes fail (once, when run B
+   * waits on the claim) fails run A alone. Run B then takes the claim and
+   * packs, pushes and builds itself.
+   */
+  async function holderLookFails(
+    failOnce: (a: Harness, fail: () => Promise<boolean>) => void,
+    error: RegExp
+  ): Promise<void> {
+    const { a, b, withs } = twoRuns()
+    let failed = false
+    failOnce(a, async () => {
+      if (failed) return false
+      failed = true
+      await untilWaiting(b)
+      return true
+    })
+    const first = a.build(withs)
+    await until(
+      () => a.lines.some(line => line.startsWith('build branch e2e-build')),
+      'run A to take the claim'
+    )
+    const [one, two] = await Promise.allSettled([first, b.build(withs)])
+    assert.equal(failed, true)
+    // Run A fails with its own look's error, and alone:
+    if (one.status !== 'rejected') assert.fail('run A built')
+    assert.match(String(one.reason), error)
+    if (two.status === 'rejected') throw two.reason
+    assert.match(two.value.branch, /_BBBB$/)
+    assert.deepEqual(a.pushes(), [])
+    assert.equal(b.pushes().length, 1)
+    assert.equal(a.posts().length, 1)
+  }
+
+  it('fails a holder alone when its read of the pack cache fails, and the run that waited packs and builds', async () => {
+    await holderLookFails((a, fail) => {
+      const s3For = a.ctx.s3For
+      a.ctx.s3For = space => {
+        const client = s3For(space)
+        if (space !== TESTING_SPACE) return client
+        return {
+          ...client,
+          getObject: async (...args) => {
+            if (await fail())
+              throw new HarnessFault(
+                `Spaces GET ${args[2]} failed: socket hang up`
+              )
+            return await client.getObject(...args)
+          }
+        }
+      }
+    }, /^HarnessFault: Spaces GET packs\/edge-core-js\/.* failed: socket hang up$/)
+  })
+
+  it('fails a holder alone when its look at how a module packs fails, and the run that waited packs and builds', async () => {
+    await holderLookFails((a, fail) => {
+      const exec = a.ctx.cache.exec
+      a.ctx.cache.exec = async (file, args, options) =>
+        file === 'git' &&
+        args[0] === 'show' &&
+        args[1].endsWith(':Masonfile.ts') &&
+        options?.cwd?.endsWith('edge-core-js.git') === true &&
+        (await fail())
+          ? { code: 128, stdout: '', stderr: 'fatal: unable to read tree\n' }
+          : await exec(file, args, options)
+    }, /^Error: git show failed \(exit 128\): fatal: unable to read tree$/)
+  })
 })

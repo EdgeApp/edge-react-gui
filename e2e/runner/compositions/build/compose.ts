@@ -451,10 +451,15 @@ async function packAndRequest(
     key: testing.key,
     bucket: testing.bucket
   }
+  // The pack cache's reads, like the looks below at how each module packs,
+  // look at what is still to do: a failure of theirs is this run's alone
+  // too (ownLook).
   const cached = new Map<string, PackRecord>()
   for (const level of plan.levels) {
     for (const m of level) {
-      const record = await readPackRecord(packCache, m)
+      const record = await ownLook(
+        async () => await readPackRecord(packCache, m)
+      )
       if (record != null) cached.set(m.module, record)
     }
   }
@@ -464,7 +469,10 @@ async function packAndRequest(
   // (a pack on the builds server needs neither DEV_SPACE nor a Mac)
   for (const level of plan.levels)
     for (const m of level)
-      if (!cached.has(m.module) && (await packPathOf(ctx.cache, m)) === 'local')
+      if (
+        !cached.has(m.module) &&
+        (await ownLook(async () => await packPathOf(ctx.cache, m))) === 'local'
+      )
         await ownSetup(async () => {
           await checkLocalPack(ctx, m)
         })
