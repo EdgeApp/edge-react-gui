@@ -115,7 +115,7 @@
     "edge-core-js": "https://balls.edge.app/edge-core-js-2.55.1-450381de.tgz",
     "edge-currency-accountbased": "^4.108.0",
     "edge-currency-plugins": "^3.18.0",
-    "edge-exchange-plugins": "^2.64.0",
+    "edge-exchange-plugins": "https://balls.edge.app/edge-exchange-plugins-2.64.0-d588a153.tgz",
     "edge-info-server": "^3.16.1",
     "edge-login-ui-rn": "^4.2.0",
     "ethers": "^5.7.2",
