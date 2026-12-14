@@ -85,7 +85,7 @@ describe('loadE2eStack', () => {
     expect(e2eStack.e2eStackName()).toBe('p07')
   })
 
-  it('builds all seven hosts under edgetest.co, with wss for change', async () => {
+  it('builds every host under edgetest.co, with wss for change', async () => {
     const { e2eStack } = freshModules(
       await makeStackDisklet('{"name":"p07"}'),
       {

@@ -37,7 +37,9 @@ import { getExchangeRateCacheDump } from './ExchangeRateActions'
 
 /**
  * Where log uploads go: the saved test stack's logs server, else production.
- * Resolved on each upload, as the push client does.
+ * A function, not a constant, because the saved stack is read asynchronously
+ * from the app's documents. It is read once per launch, so every upload goes
+ * to this launch's stack until the app restarts.
  */
 export async function logsUri(): Promise<string> {
   const [server] = await stackOr('logs', ['https://logs1.edge.app'])
