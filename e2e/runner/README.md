@@ -209,6 +209,18 @@ Phones are leased from the work target's master (serving
 `devices.ts` talks to it; no runner file runs maestro-d or a native device
 tool.
 
+- **Mason from npm.** The runner takes Mason from this checkout's
+  devDependencies: the device and lease shapes from
+  `@edge.app/mason-types/testing`, and the `mason` binary it runs (`mason
+ssh`, `mason scp`, `mason ssh-config`) from `@edge.app/mason`, which
+  bundles it for macOS on Apple silicon and Linux x64. Nothing is downloaded,
+  and a `mason` on your PATH is never used. To run another build of Mason,
+  set `MASON_CLI_BIN` to its bundle's `bin/mason`, with its `drivers/`
+  beside `bin/`. `devices.ts` keeps its own HTTP client on the runner's
+  transport (`Mason.connect` reaches a target too, but its transport cannot
+  be swapped for the tests' fake), and the builds, runs, packs and secrets
+  routes are the master's own REST, which the package does not cover.
+
 - **Capabilities.** Each phone's node device configuration in Mason (Test
   devices → Nodes) holds `{ "class": "<class>", "features": [] }`, its
   class one of the keys `classes.json` lists (such as `ios-phone`);
@@ -371,7 +383,7 @@ machine list --all --target <admin target>`.
   Mason's relay. CouchDB listens on the machine alone: reach it with `stack
 ssh <id> --forward 15984:5984 sleep 600`, then
   `http://admin:<the handle's couch.password>@127.0.0.1:15984`.
-- **`stack ssh`** runs the pinned `mason ssh` to your machine with your work
+- **`stack ssh`** runs `@edge.app/mason`'s `mason ssh` to your machine with your work
   key. The words after the id are the command:
   `npm run -s e2e -- stack ssh <id> --forward 15984:5984 sleep 600`. A
   command with flags of its own follows a second `--`:
