@@ -308,7 +308,7 @@ export function compositionHash(
 export const BASE58 =
   '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
 
-/** A build branch's run id: four random base58 characters. */
+/** A build branch's `<run4>`: four random base58 characters. */
 export function newRunId(): string {
   let id = ''
   for (let i = 0; i < 4; i++) id += BASE58[randomInt(BASE58.length)]
@@ -335,15 +335,16 @@ export function buildBranchPrefixOf(
 }
 
 /**
- * One build's branch, `e2e-build_<identifier>_<hash8>_<run4>`. The run id
- * keeps two runs that build one composition at once off each other's branch.
+ * One build's branch, `e2e-build_<identifier>_<hash8>_<run4>`. The
+ * `<run4>` keeps two runs that build one composition at once off each
+ * other's branch.
  */
 export function buildBranchOf(
   composition: Composition,
   kept: Array<{ module: string; identifier: string; commit?: string }>,
   hash: string,
-  runId: string = newRunId(),
+  run4: string = newRunId(),
   modules: Modules = MODULES
 ): string {
-  return `${buildBranchPrefixOf(composition, kept, hash, modules)}_${runId}`
+  return `${buildBranchPrefixOf(composition, kept, hash, modules)}_${run4}`
 }

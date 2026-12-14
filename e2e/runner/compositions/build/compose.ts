@@ -399,7 +399,7 @@ async function packAndRequest(
     run4: runId
   })
   if (!pushed.pushed) {
-    // Only a run id drawn twice for one composition lands here:
+    // Only a `<run4>` drawn twice for one composition lands here:
     throw new HarnessFault(`origin refused ${branch}: it already exists`)
   }
   return await requestRun(
