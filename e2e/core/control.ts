@@ -9,8 +9,8 @@ export type { CoinrankInput } from '../stack/coinrank'
 export type { FixedRates } from '../stack/fixedRates'
 
 export type StackService = 'login' | 'sync' | 'info' | 'control'
-/** Hosts a stack from before the rates, push and referral servers lacks. */
-export type NewerStackService = 'rates' | 'push' | 'referral'
+/** Hosts a stack from before the rates, push, referral and logs servers lacks. */
+export type NewerStackService = 'rates' | 'push' | 'referral' | 'logs'
 
 /**
  * A running stack, as the runner hands it over. `world build|verify --stack`
@@ -132,7 +132,8 @@ export function asStackHandle(raw: unknown): StackHandle {
       control: asUrl(hosts.control, 'stack.hosts.control'),
       ...optionalHost(hosts, 'rates'),
       ...optionalHost(hosts, 'push'),
-      ...optionalHost(hosts, 'referral')
+      ...optionalHost(hosts, 'referral'),
+      ...optionalHost(hosts, 'logs')
     },
     control: {
       url: asText(control.url, 'stack.control.url'),

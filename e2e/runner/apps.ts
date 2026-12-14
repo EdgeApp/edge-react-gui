@@ -40,6 +40,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { stackLinkOf } from '../core/stackLink'
 import { DEVELOP_APP, PRODUCTION_APP } from './compositions/build/mason'
 import { type LockOptions, withDirLock } from './compositions/dirLock'
 import { DeviceError, type DevicesClient, type EdgeDevice } from './devices'
@@ -305,10 +306,6 @@ export async function pickChooserApp(
   await device.tapOn({ text: CHOOSER_ONCE, optional: true })
 }
 
-/** The app's stack link. */
-export const stackLink = (stackName: string): string =>
-  `edge://e2e/stack?name=${encodeURIComponent(stackName)}`
-
 const EXTENSIONS: Record<string, string> = { ios: 'ipa', android: 'apk' }
 
 /**
@@ -508,7 +505,7 @@ export async function pointAtStack(
   ctx.say(`${deviceId}: clearState ${appId}`)
   await device.clearState({ appId })
   ctx.onStep?.('stackLink')
-  const link = stackLink(options.stackName)
+  const link = stackLinkOf(options.stackName)
   const sleep =
     ctx.sleep ??
     (async (ms: number) => {

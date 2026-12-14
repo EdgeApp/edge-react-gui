@@ -27,7 +27,7 @@
 //      422 on a pair taken first moves to the next name. The machine is
 //      labelled `edge-e2e-stack`, the stack id and `name:pNN`, with a TTL
 //      (24 hours by default), so Mason ends a stack nobody took down;
-//   4. the certificate naming the name's eight hosts (certs.ts);
+//   4. the certificate naming the name's nine hosts (certs.ts);
 //   5. the control server and worlds from the GUI checkout (rsync over the
 //      relay), any server at another ref (git archive from the module
 //      cache), then the deploy script (settings/deploy.ts) on stdin;
@@ -38,8 +38,8 @@
 //
 // On any failure `up` runs `down` before it reports.
 //
-// A stack runs seven servers (login, sync, info, change, rates, push,
-// referral), the push server's publish, price-level and price-change
+// A stack runs eight servers (login, sync, info, change, rates, push,
+// referral, logs), the push server's publish, price-level and price-change
 // daemons, and the control server. The rates server answers from the
 // stack's fixed rates: `--fixed-rates <file>`, else the checkout's
 // e2e/fixtures/stack/fixedRates.json, else the built-in default
@@ -766,6 +766,7 @@ async function build(
       rates: `https://${hostOf('rates', name)}`,
       push: `https://${hostOf('push', name)}`,
       referral: `https://${hostOf('referral', name)}`,
+      logs: `https://${hostOf('logs', name)}`,
       control: control.url
     },
     control,

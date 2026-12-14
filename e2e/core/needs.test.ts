@@ -495,10 +495,13 @@ describe('manifest', () => {
     expect(parsed.scenarios.map((s: { id: string }) => s.id)).toEqual([
       'accounts/login/wallets#hello',
       'platform/devices/tour#tour',
+      'platform/stack/servers#helpStack',
       'platform/stack/servers#history',
+      'platform/stack/servers#logs',
       'platform/stack/servers#markets',
       'platform/stack/servers#prices',
-      'platform/stack/servers#push'
+      'platform/stack/servers#push',
+      'platform/stack/servers#swapQuote'
     ])
     expect(manifestProblem(dir, SPECS)).toBe(
       'manifest.json is stale: run npm run -s e2e -- manifest'
@@ -526,7 +529,10 @@ describe('select', () => {
       'platform/stack/servers#prices',
       'platform/stack/servers#history',
       'platform/stack/servers#markets',
-      'platform/stack/servers#push'
+      'platform/stack/servers#push',
+      'platform/stack/servers#logs',
+      'platform/stack/servers#swapQuote',
+      'platform/stack/servers#helpStack'
     ])
     expect(selectScenarios(SPECS, ['e2e/core/checkpoint.ts'], REPO)).toEqual([
       'platform/devices/tour#tour'
@@ -535,6 +541,32 @@ describe('select', () => {
       selectScenarios(SPECS, ['e2e/tests/accounts/login/wallets.e2e.ts'], REPO)
     ).toEqual(['accounts/login/wallets#hello'])
     expect(selectScenarios(SPECS, ['README.md'], REPO)).toEqual([])
+    // The stack link's notice and refusal, and the helpers only the stack
+    // servers' scenarios use, select them:
+    for (const file of [
+      'src/actions/DeepLinkingActions.tsx',
+      'e2e/core/logUploads.ts',
+      'e2e/core/stackLink.ts'
+    ]) {
+      expect(selectScenarios(SPECS, [file], REPO)).toEqual(
+        expect.arrayContaining([
+          'platform/stack/servers#logs',
+          'platform/stack/servers#helpStack'
+        ])
+      )
+    }
+    // The swap scenes, the quote window and the error card whose texts and
+    // times swapQuote's waits copy select it:
+    for (const file of [
+      'src/components/scenes/SwapProcessingScene.tsx',
+      'src/hooks/swap/useSwapRequestOptions.ts',
+      'src/components/progress-indicators/CancellableProcessingScene.tsx',
+      'src/util/swapErrorDisplay.ts'
+    ]) {
+      expect(selectScenarios(SPECS, [file], REPO)).toEqual(
+        expect.arrayContaining(['platform/stack/servers#swapQuote'])
+      )
+    }
     // `./` and an absolute path name the same file (one only hello covers):
     expect(
       selectScenarios(SPECS, ['./src/components/scenes/LoginScene.tsx'], REPO)

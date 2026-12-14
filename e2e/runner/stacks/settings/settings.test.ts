@@ -33,6 +33,7 @@ import {
   infoConfigOf,
   loginConfigOf,
   loginSettingsOf,
+  logsConfigOf,
   pushConfigOf,
   pushControlKeyOf,
   pushServicesOf,
@@ -246,6 +247,20 @@ describe('settings: server configs', () => {
     })
   })
 
+  it('builds the logs server config on the stack, with no Slack webhook', () => {
+    const config: any = logsConfigOf('p01', servers, secrets)
+    assert.deepEqual(config, {
+      listenHost: '127.0.0.1',
+      listenPort: 8080,
+      payloadLimitMb: '16mb',
+      couchDbFullpath: couchUrl(secrets),
+      infoServerAddress: 'https://info.p01.edgetest.co',
+      infoServerApiKey: ''
+    })
+    assert.equal(config.listenPort, servers.logs.port)
+    assert.equal('slackWebhookUrl' in config, false)
+  })
+
   it('builds the referral server config with no services', () => {
     assert.deepEqual(referralConfigOf(servers, secrets), {
       listenHost: '127.0.0.1',
@@ -295,12 +310,13 @@ describe('settings: server configs', () => {
     assert.deepEqual(hostsOf(doc.data.servers.referralServers), [
       'https://referral.p03.edgetest.co'
     ])
-    // logsServers keeps its default:
-    assert.deepEqual(
-      doc.data.servers.logsServers,
-      defaultsFixture.data.servers.logsServers
-    )
+    // The info server names the stack's own logs server, no production one
+    // (the app's uploads follow its saved stack, not this list):
+    assert.deepEqual(hostsOf(doc.data.servers.logsServers), [
+      'https://logs.p03.edgetest.co'
+    ])
     assert.equal(JSON.stringify(doc).includes('login.example.com'), false)
+    assert.equal(JSON.stringify(doc).includes('logs.example.com'), false)
     assert.equal(JSON.stringify(doc).includes('rates.example.com'), false)
     const empty: any = edgeServersInternalOf(undefined, 'p04')
     assert.deepEqual(hostsOf(empty.data.servers.loginServers), [
@@ -314,7 +330,7 @@ describe('settings: stack machine files', () => {
     // login sends it to sync as X-Api-Key; Caddy hides Authorization itself.
     const caddy = caddyfileOf('p01', servers)
     const logs = caddy.match(/\tlog \{[\s\S]*?\n\t\}/g) ?? []
-    assert.equal(logs.length, 8)
+    assert.equal(logs.length, 9)
     for (const log of logs) {
       assert.match(
         log,
@@ -342,6 +358,7 @@ describe('settings: stack machine files', () => {
         'rates.p01.edgetest.co {',
         'push.p01.edgetest.co {',
         'referral.p01.edgetest.co {',
+        'logs.p01.edgetest.co {',
         'control.p01.edgetest.co {'
       ]
     )
@@ -377,9 +394,10 @@ describe('settings: stack machine files', () => {
       '8050',
       '8060',
       '8070',
+      '8080',
       '8090'
     ])
-    assert.equal(sites.length, 8)
+    assert.equal(sites.length, 9)
   })
 
   it('proxies the change server, WebSocket upgrades included', () => {
@@ -402,7 +420,8 @@ describe('settings: stack machine files', () => {
       'change',
       'rates',
       'push',
-      'referral'
+      'referral',
+      'logs'
     ] as const) {
       const unit = serverUnitOf(name, servers)
       assert.match(unit, /^Restart=always$/m)
@@ -430,6 +449,14 @@ describe('settings: stack machine files', () => {
       /^After=network-online\.target couchdb\.service redis-server\.service\nWants=network-online\.target$/m
     )
     assert.equal(/^ExecStartPre=/m.test(serverUnitOf('login', servers)), false)
+  })
+
+  it('runs the logs database setup first, from the config in its directory', () => {
+    const logs = serverUnitOf('logs', servers)
+    assert.match(
+      logs,
+      /^WorkingDirectory=\/srv\/edge-e2e\/logs\nEnvironment=NODE_ENV=production\nExecStartPre=\/opt\/edge-e2e\/node\/24\/bin\/node \/srv\/edge-e2e\/logs\/lib\/bin\/setupDatabases\.js\nExecStart=\/opt\/edge-e2e\/node\/24\/bin\/node \/srv\/edge-e2e\/logs\/lib\/indexApi\.js$/m
+    )
   })
 
   it('starts the push server after RabbitMQ, and runs the rates and referral database setups first', () => {
@@ -508,6 +535,7 @@ describe('settings: stack machine files', () => {
       'rates',
       'push',
       'referral',
+      'logs',
       'push-publish',
       'push-price-level',
       'push-price-change'
@@ -521,7 +549,7 @@ describe('settings: stack machine files', () => {
     assert.match(unit, /^Restart=always$/m)
   })
 
-  it('builds the control config: ten units, and the rates and push blocks', () => {
+  it('builds the control config: eleven units, and the rates and push blocks', () => {
     const ports: Record<string, number> = {
       login: 8010,
       sync: 8020,
@@ -529,7 +557,8 @@ describe('settings: stack machine files', () => {
       change: 8040,
       rates: 8050,
       push: 8060,
-      referral: 8070
+      referral: 8070,
+      logs: 8080
     }
     const config: any = controlConfigOf(secrets, servers, FIXED, COINRANK)
     assert.deepEqual(config, {
@@ -566,7 +595,7 @@ describe('settings: stack machine files', () => {
         adminKey: secrets.pushAdminKey
       }
     })
-    assert.equal(config.units.length, 10)
+    assert.equal(config.units.length, 11)
   })
 
   it('serves only the challenge directory before the certificate exists', () => {
@@ -595,7 +624,7 @@ describe('settings: deploy script', () => {
     // Found on a real stack: the info unit was active before info_keys existed.
     assert.match(
       deployScriptOf(input([])),
-      /for port in 8010 8020 8030 8040 8050 8060 8070; do/
+      /for port in 8010 8020 8030 8040 8050 8060 8070 8080; do/
     )
   })
 
@@ -664,6 +693,7 @@ describe('settings: deploy script', () => {
       '/srv/edge-e2e/rates/serverConfig.json',
       '/srv/edge-e2e/push/pushServerConfig.json',
       '/srv/edge-e2e/referral/serverConfig.json',
+      '/srv/edge-e2e/logs/config.json',
       '/etc/edge-e2e/control.json',
       '/etc/caddy/Caddyfile',
       '/etc/caddy/edge-e2e/cert.pem',
@@ -676,6 +706,7 @@ describe('settings: deploy script', () => {
         'rates',
         'push',
         'referral',
+        'logs',
         'push-publish',
         'push-price-level',
         'push-price-change',
@@ -727,12 +758,12 @@ describe('settings: deploy script', () => {
     )
     assert.ok(
       script.includes(
-        'systemctl enable --now edge-e2e-login edge-e2e-sync edge-e2e-info edge-e2e-change edge-e2e-rates edge-e2e-push edge-e2e-referral edge-e2e-push-publish edge-e2e-push-price-level edge-e2e-push-price-change edge-e2e-control\n'
+        'systemctl enable --now edge-e2e-login edge-e2e-sync edge-e2e-info edge-e2e-change edge-e2e-rates edge-e2e-push edge-e2e-referral edge-e2e-logs edge-e2e-push-publish edge-e2e-push-price-level edge-e2e-push-price-change edge-e2e-control\n'
       )
     )
     assert.ok(
       script.includes(
-        'for unit in edge-e2e-login edge-e2e-sync edge-e2e-info edge-e2e-change edge-e2e-rates edge-e2e-push edge-e2e-referral edge-e2e-push-publish edge-e2e-push-price-level edge-e2e-push-price-change edge-e2e-control rabbitmq-server caddy; do'
+        'for unit in edge-e2e-login edge-e2e-sync edge-e2e-info edge-e2e-change edge-e2e-rates edge-e2e-push edge-e2e-referral edge-e2e-logs edge-e2e-push-publish edge-e2e-push-price-level edge-e2e-push-price-change edge-e2e-control rabbitmq-server caddy; do'
       )
     )
     assert.ok(
@@ -746,7 +777,20 @@ describe('settings: deploy script', () => {
     assert.ok(script.includes('https://login.p01.edgetest.co'))
     assert.equal(script.includes('login.example.com'), false)
     assert.ok(script.includes('https://rates.p01.edgetest.co'))
-    assert.ok(script.includes('logs.example.com'))
+    // The info server lists the stack's logs server, not the default's:
+    assert.ok(script.includes('https://logs.p01.edgetest.co'))
+    assert.equal(script.includes('logs.example.com'), false)
+    // The logs server's config, owned by the service user, names no Slack:
+    assert.match(
+      script,
+      /^cat > \/srv\/edge-e2e\/logs\/config\.json <<'E2E_EOF_\d+'\n\{\n {2}"listenHost": "127\.0\.0\.1",\n {2}"listenPort": 8080,/m
+    )
+    assert.ok(
+      script.includes(
+        'chmod 600 /srv/edge-e2e/logs/config.json\nchown edge:edge /srv/edge-e2e/logs/config.json\n'
+      )
+    )
+    assert.equal(script.includes('slackWebhookUrl": "http'), false)
     assert.equal(unitOf('control'), 'edge-e2e-control')
     assert.ok(script.trimEnd().endsWith('echo "deploy: ok"'))
   })

@@ -42,12 +42,13 @@ describe('stack handles', () => {
     expect(asStackHandle({ ...stack, commits: undefined }).commits).toEqual({})
   })
 
-  it('reads the rates, push and referral hosts when a stack has them', () => {
+  it('reads the rates, push, referral and logs hosts when a stack has them', () => {
     const hosts = {
       ...stack.hosts,
       rates: 'https://rates.p01.example.com',
       push: 'https://push.p01.example.com',
-      referral: 'https://referral.p01.example.com'
+      referral: 'https://referral.p01.example.com',
+      logs: 'https://logs.p01.example.com'
     }
     expect(asStackHandle({ ...stack, hosts }).hosts).toEqual(hosts)
     // An older stack's handle has none of them:
@@ -55,6 +56,9 @@ describe('stack handles', () => {
     expect(() =>
       asStackHandle({ ...stack, hosts: { ...hosts, push: 'push.p01' } })
     ).toThrow('stack.hosts.push must be an https URL')
+    expect(() =>
+      asStackHandle({ ...stack, hosts: { ...hosts, logs: 'logs.p01' } })
+    ).toThrow('stack.hosts.logs must be an https URL')
   })
 
   it('names what is missing', () => {

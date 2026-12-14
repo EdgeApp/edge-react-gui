@@ -133,6 +133,7 @@ describe('names', () => {
     assert.equal(hostOf('rates', 'p07'), 'rates.p07.edgetest.co')
     assert.equal(hostOf('push', 'p07'), 'push.p07.edgetest.co')
     assert.equal(hostOf('referral', 'p07'), 'referral.p07.edgetest.co')
+    assert.equal(hostOf('logs', 'p07'), 'logs.p07.edgetest.co')
     assert.deepEqual(SERVICES, [
       'login',
       'sync',
@@ -141,6 +142,7 @@ describe('names', () => {
       'rates',
       'push',
       'referral',
+      'logs',
       'control'
     ])
   })

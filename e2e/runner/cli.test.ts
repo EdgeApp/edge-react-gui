@@ -693,9 +693,15 @@ describe('argument parsing', () => {
       serverRefs([
         'edge-rates-server=jon/rates',
         'edge-push-server=jon/push',
-        'edge-referral-server=jon/referral'
+        'edge-referral-server=jon/referral',
+        'edge-logs-server=jon/logs'
       ]),
-      { rates: 'jon/rates', push: 'jon/push', referral: 'jon/referral' }
+      {
+        rates: 'jon/rates',
+        push: 'jon/push',
+        referral: 'jon/referral',
+        logs: 'jon/logs'
+      }
     )
     assert.throws(
       () => serverRefs(['edge-info-server']),
@@ -707,7 +713,7 @@ describe('argument parsing', () => {
     )
     assert.throws(
       () => serverRefs(['edge-core-js=x']),
-      /stack up takes --with only for edge-login-server, edge-sync-server, edge-info-server, edge-change-server, edge-rates-server, edge-push-server, edge-referral-server, not edge-core-js$/
+      /stack up takes --with only for edge-login-server, edge-sync-server, edge-info-server, edge-change-server, edge-rates-server, edge-push-server, edge-referral-server, edge-logs-server, not edge-core-js$/
     )
   })
 })

@@ -8,6 +8,12 @@ import {
 } from '../rigs/launch'
 import { openPasswordSignIn } from '../rigs/login'
 import { openSettings, SETTINGS_SCROLL_MS } from '../rigs/sideMenu'
+import {
+  endQuoteSearch,
+  EXCHANGE_ERROR,
+  QUOTE_SEARCH_MS,
+  QUOTE_SEARCH_TITLE
+} from '../rigs/swap'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
 import type { EdgeE2eContext } from './context'
 import { DeviceError } from './device'
@@ -136,5 +142,60 @@ describe('openPasswordSignIn', () => {
     const byId = makeFakeDevice({ screen: ['alreadyHaveAccountButton'] })
     await openPasswordSignIn(contextOf(byId), 'phone')
     expect(byId.steps()).toContain('tapOn alreadyHaveAccountButton')
+  })
+})
+
+describe('endQuoteSearch', () => {
+  it('waits for the search to end, then answers the error card from one read', async () => {
+    const device = makeFakeDevice({
+      screen: ['Exchange', EXCHANGE_ERROR, 'thornode: 503', 'Next']
+    })
+    expect(await endQuoteSearch(contextOf(device), 'phone')).toEqual([
+      EXCHANGE_ERROR,
+      'thornode: 503'
+    ])
+    expect(device.steps()).toEqual([
+      `assertNotVisible ${QUOTE_SEARCH_TITLE}`,
+      'waitForAnimationToEnd',
+      'hierarchy'
+    ])
+    expect(device.log[0].params).toEqual({
+      text: QUOTE_SEARCH_TITLE,
+      timeout: QUOTE_SEARCH_MS
+    })
+  })
+
+  it('finds a card whose title and message share one label', async () => {
+    const card = `${EXCHANGE_ERROR}, thornode: 503`
+    const device = makeFakeDevice({ screen: [card, 'Next'] })
+    expect(await endQuoteSearch(contextOf(device), 'phone')).toEqual([
+      card,
+      'Next'
+    ])
+  })
+
+  it('answers undefined when the search ends anywhere else', async () => {
+    const device = makeFakeDevice({
+      screen: ['Confirm Quote', 'Slide to Confirm']
+    })
+    expect(await endQuoteSearch(contextOf(device), 'phone')).toBeUndefined()
+  })
+
+  it('fails as the step did while the search goes on', async () => {
+    const device = makeFakeDevice({ screen: [QUOTE_SEARCH_TITLE] })
+    await expect(
+      endQuoteSearch(contextOf(device), 'phone')
+    ).rejects.toMatchObject({ code: 'COMMAND_FAILED' })
+    expect(device.steps()).not.toContain('hierarchy')
+  })
+
+  it("lets the screen read's own error through", async () => {
+    const device = makeFakeDevice({
+      screen: [EXCHANGE_ERROR],
+      faults: { hierarchy: 'DEVICE_LOST' }
+    })
+    await expect(
+      endQuoteSearch(contextOf(device), 'phone')
+    ).rejects.toMatchObject({ code: 'DEVICE_LOST' })
   })
 })

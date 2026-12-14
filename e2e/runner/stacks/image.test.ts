@@ -59,7 +59,7 @@ describe('the image script', () => {
     assert.doesNotMatch(script, /sync && npm ci/)
   })
 
-  it('installs all seven servers, the rates, push and referral ones included', () => {
+  it('installs all eight servers, the rates, push, referral and logs ones included', () => {
     for (const name of SERVER_NAMES) {
       assert.ok(
         script.includes(
@@ -69,7 +69,12 @@ describe('the image script', () => {
       )
       assert.ok(script.includes(`> /srv/edge-e2e/${name}/.e2e-commit`), name)
     }
-    assert.equal(SERVER_NAMES.length, 7)
+    assert.equal(SERVER_NAMES.length, 8)
+    assert.ok(
+      script.includes(
+        'cd /srv/edge-e2e/logs && npx --yes yarn@1 install --frozen-lockfile --ignore-scripts && npx --yes yarn@1 build.lib'
+      )
+    )
     assert.ok(
       script.includes(
         'cd /srv/edge-e2e/rates && npx --yes yarn@1 install --frozen-lockfile --ignore-scripts && npx --yes yarn@1 build.lib && cp ./src/utils/currencyCodeMaps.json ./lib/utils/currencyCodeMaps.json'
