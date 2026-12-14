@@ -1,5 +1,5 @@
 {
-  "$about": "The servers a stack runs, pinned at commits on their default branches (master; main for the change server). All run on Node 24 unless a server shown to fail there names another `node` (with the failure written beside it). `databases` are the CouchDB names each server owns; a trailing * is a prefix. `stack up` refuses two servers that declare the same name. `pre` runs before a server starts (its database setup), each of `daemons` runs as its own unit, and `after` names extra units a server starts after. The rates and push servers are pinned at their open PR branches' heads (paul/fixedRates, paul/pushCaptureOnly) until those merge.",
+  "$about": "The servers a stack runs, pinned at commits on their default branches (master; main for the change server). All run on Node 24 unless a server shown to fail there names another `node` (with the failure written beside it). `databases` are the CouchDB names each server owns; a trailing * is a prefix. `stack up` refuses two servers that declare the same name. `pre` runs before a server starts (its database setup), each of `daemons` runs as its own unit, and `after` names extra units a server starts after. The rates and push servers are pinned at their paul/e2eTesting heads until those merge.",
   "login": {
     "module": "edge-login-server",
     "commit": "cbae9637b703bf4fe792f1590948997ff6fca301",
@@ -38,7 +38,7 @@
   },
   "rates": {
     "module": "edge-rates-server",
-    "commit": "91a2f4d65e36eb806f1611680d766c640753e91c",
+    "commit": "77033bfd55a02c367fdc9ffc0cd18163fbdef91e",
     "port": 8050,
     "install": "npx --yes yarn@1 install --frozen-lockfile --ignore-scripts",
     "build": "npx --yes yarn@1 build.lib && cp ./src/utils/currencyCodeMaps.json ./lib/utils/currencyCodeMaps.json",
@@ -48,7 +48,7 @@
   },
   "push": {
     "module": "edge-push-server",
-    "commit": "af0ac6459d4a4421346b688355fe052baeb3c08e",
+    "commit": "cd67509c4910a3945c2b53b96de634f927ce1ea4",
     "port": 8060,
     "install": "npx --yes yarn@1 install --frozen-lockfile --ignore-scripts",
     "build": "npx --yes yarn@1 build",
