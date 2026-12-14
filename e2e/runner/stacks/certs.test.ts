@@ -20,7 +20,7 @@ import {
 
 const DAY = 24 * 3600 * 1000
 const now = new Date('2026-12-01T10:00:00Z')
-const EIGHT = [
+const NINE = [
   'login.p07.edgetest.co',
   'sync.p07.edgetest.co',
   'info.p07.edgetest.co',
@@ -28,8 +28,11 @@ const EIGHT = [
   'rates.p07.edgetest.co',
   'push.p07.edgetest.co',
   'referral.p07.edgetest.co',
+  'logs.p07.edgetest.co',
   'control.p07.edgetest.co'
 ]
+/** The hosts each pool name's certificate named before the logs server. */
+const EIGHT = NINE.filter(host => !host.startsWith('logs.'))
 /** The hosts each pool name's certificate named before the rates, push and referral servers. */
 const FIVE = [
   'login.p07.edgetest.co',
@@ -93,28 +96,30 @@ describe('certificates', () => {
     assert.equal(needsRenewal(new Date(now.getTime() + 29 * DAY), now), true)
   })
 
-  it('names the eight hosts, and matches a one-label wildcard', () => {
-    assert.deepEqual(hostsOf('p07'), EIGHT)
+  it('names the nine hosts, and matches a one-label wildcard', () => {
+    assert.deepEqual(hostsOf('p07'), NINE)
     assert.ok(covers('*.p07.edgetest.co', 'login.p07.edgetest.co'))
     assert.ok(covers('LOGIN.p07.edgetest.co', 'login.p07.edgetest.co'))
     assert.equal(covers('*.p07.edgetest.co', 'a.b.p07.edgetest.co'), false)
     assert.equal(covers('*.p08.edgetest.co', 'login.p07.edgetest.co'), false)
     assert.equal(covers('*.p07.edgetest.co', 'p07.edgetest.co'), false)
     assert.ok(namesEveryHost({ commonName: '*.p07.edgetest.co' }, 'p07'))
-    assert.ok(namesEveryHost({ altNames: EIGHT }, 'p07'))
-    assert.equal(namesEveryHost({ altNames: EIGHT.slice(0, 7) }, 'p07'), false)
+    assert.ok(namesEveryHost({ altNames: NINE }, 'p07'))
+    assert.equal(namesEveryHost({ altNames: NINE.slice(0, 8) }, 'p07'), false)
+    // A certificate from before the logs server names every host but logs:
+    assert.equal(namesEveryHost({ altNames: EIGHT }, 'p07'), false)
     assert.equal(namesEveryHost({ altNames: FIVE }, 'p07'), false)
   })
 
-  it('issues through HTTP-01 on the machine, naming exactly the eight hosts, into the bucket', async () => {
+  it('issues through HTTP-01 on the machine, naming exactly the nine hosts, into the bucket', async () => {
     const { ctx, acme: fake, s3, relay, machine, fetched } = setup()
     const cert = await ensureCertificate(ctx, 'p07')
     assert.equal(fake.issued, 1)
     assert.deepEqual(fake.priorities, [['http-01']])
-    // The request, and the certificate, name exactly the eight hosts:
-    assert.deepEqual([...fake.requested[0]].sort(), [...EIGHT].sort())
+    // The request, and the certificate, name exactly the nine hosts:
+    assert.deepEqual([...fake.requested[0]].sort(), [...NINE].sort())
     const info = acme.crypto.readCertificateInfo(cert.cert)
-    assert.deepEqual([...info.domains.altNames].sort(), [...EIGHT].sort())
+    assert.deepEqual([...info.domains.altNames].sort(), [...NINE].sort())
     assert.ok(s3.objects.has(`fixture-bucket/${certPaths('p07').cert}`))
     assert.ok(s3.objects.has(`fixture-bucket/${certPaths('p07').key}`))
     assert.ok(s3.objects.has(`fixture-bucket/${ACCOUNT_PATH}`))
@@ -134,11 +139,11 @@ describe('certificates', () => {
       command.startsWith('umask 022 && cat > ')
     )
     const removes = commands.filter(command => command.startsWith('rm -f'))
-    assert.equal(writes.length, 8)
-    assert.equal(removes.length, 8)
+    assert.equal(writes.length, 9)
+    assert.equal(removes.length, 9)
     assert.deepEqual(
       fetched.map(url => new URL(url).host).sort(),
-      [...EIGHT].sort()
+      [...NINE].sort()
     )
     assert.ok(fetched.every(url => url.startsWith('http://')))
     assert.deepEqual(
@@ -216,7 +221,7 @@ describe('certificates', () => {
     assert.equal(stored?.coversHosts, false)
     const cert = await ensureCertificate(ctx, 'p07')
     assert.equal(fake.issued, 1)
-    assert.deepEqual([...fake.requested[0]].sort(), [...EIGHT].sort())
+    assert.deepEqual([...fake.requested[0]].sort(), [...NINE].sort())
     assert.notEqual(cert.key, 'old key')
   })
 

@@ -216,9 +216,10 @@ describe('stack up', () => {
       rates: 'https://rates.p01.edgetest.co',
       push: 'https://push.p01.edgetest.co',
       referral: 'https://referral.p01.edgetest.co',
+      logs: 'https://logs.p01.edgetest.co',
       control: 'https://control.p01.edgetest.co'
     })
-    assert.equal(Object.keys(record.hosts).length, 8)
+    assert.equal(Object.keys(record.hosts).length, 9)
     assert.equal(record.control.url, 'https://control.p01.edgetest.co')
     assert.deepEqual(
       { port: record.couch.port, user: record.couch.user },
@@ -252,7 +253,7 @@ describe('stack up', () => {
       machine.id
     )
 
-    // The certificate is in the bucket, naming the eight hosts:
+    // The certificate is in the bucket, naming the nine hosts:
     assert.ok(w.s3.objects.has(`fixture-bucket/${certPaths('p01').cert}`))
 
     // The deploy came on stdin and carried the stack's own settings; the
@@ -307,7 +308,8 @@ describe('stack up', () => {
       'GET change/',
       'GET rates/',
       'GET push/',
-      'GET referral/'
+      'GET referral/',
+      'GET logs/'
     ]
     assert.deepEqual(paths, [
       'GET control/health',
@@ -370,6 +372,7 @@ describe('stack up', () => {
       'rates',
       'push',
       'referral',
+      'logs',
       'push-publish',
       'push-price-level',
       'push-price-change',
@@ -377,7 +380,7 @@ describe('stack up', () => {
     ])
       assert.ok(existsSync(join(w.ctx.logsDir, record.id, `${log}.log`)), log)
     assert.ok(
-      w.lines.some(line => line.startsWith("Copied 12 of the stack's 12 logs")),
+      w.lines.some(line => line.startsWith("Copied 13 of the stack's 13 logs")),
       w.lines.join('\n')
     )
     assert.ok(!existsSync(local))

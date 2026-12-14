@@ -34,6 +34,7 @@ import {
   infoConfigOf,
   loginConfigOf,
   loginSettingsOf,
+  logsConfigOf,
   pushConfigOf,
   pushControlKeyOf,
   pushServicesOf,
@@ -177,6 +178,11 @@ ${heredoc(
   )}${heredoc(
     `${serverDir('referral')}/serverConfig.json`,
     json(referralConfigOf(servers, secrets)),
+    '600',
+    owner
+  )}${heredoc(
+    `${serverDir('logs')}/config.json`,
+    json(logsConfigOf(name, servers, secrets)),
     '600',
     owner
   )}
