@@ -301,6 +301,13 @@ describe('EdgeCoreManager boot order', () => {
   it(
     'holds nothing and sets no stack host without the flag',
     async () => {
+      // No stack file is read, so this case fakes the clock timers again
+      // (not the queues the boot's promises run on). Its info requests go
+      // to the production hosts, whose staggered retries would otherwise
+      // leave real timers running after the file ends:
+      jest.useFakeTimers({
+        doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask']
+      })
       const { React, rtl, ecm, requests, stackReads } = boot(false)
       // Nothing waits on the stack file, which is never read:
       await rtl.waitFor(() => {
