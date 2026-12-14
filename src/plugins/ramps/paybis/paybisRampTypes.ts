@@ -1,7 +1,5 @@
 import { asArray, asMaybe, asObject, asOptional, asString } from 'cleaners'
 
-import { asPaymentMethodId } from './paybisPaymentMethods'
-
 export const asInitOptions = asObject({
   apiKey: asString,
   apiUrl: asOptional(asString, 'https://widget-api.paybis.com'),
@@ -11,7 +9,6 @@ export const asInitOptions = asObject({
 })
 
 const asCurrencyAndCode = asObject({
-  currency: asString,
   currencyCode: asString
 })
 
@@ -21,6 +18,15 @@ const asPaymentMethodPair = asObject({
 })
 
 export const asPaymentMethodPairs = asObject({
-  name: asMaybe(asPaymentMethodId),
+  // Any ID, unlike the sell pairs: the methods Edge maps by display name
+  // carry IDs that asPaymentMethodId does not list
+  name: asMaybe(asString),
+  displayName: asMaybe(asString),
   pairs: asArray(asPaymentMethodPair)
 })
+
+/**
+ * A buy method from Paybis's buy-pairs reply: its method ID (`name`), its
+ * display name, and the crypto currencies it buys with each fiat.
+ */
+export type PaybisBuyMethod = ReturnType<typeof asPaymentMethodPairs>

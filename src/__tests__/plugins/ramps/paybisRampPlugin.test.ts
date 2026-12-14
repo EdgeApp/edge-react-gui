@@ -12,21 +12,34 @@ import {
   type EdgeTransaction,
   PendingFundsError
 } from 'edge-core-js'
+import SafariView from 'react-native-safari-view'
 
 import type { SendScene2Params } from '../../../components/scenes/SendScene2'
 import {
   showError,
   showToast
 } from '../../../components/services/AirshipInstance'
+import type { FiatPaymentType } from '../../../plugins/gui/fiatPluginTypes'
 import { FiatProviderError } from '../../../plugins/gui/fiatProviderTypes'
 import { RETURN_URL_PAYMENT } from '../../../plugins/gui/providers/common'
 import type { FiatPluginOpenWebViewParams } from '../../../plugins/gui/scenes/FiatPluginWebView'
 import { paybisRampPlugin } from '../../../plugins/ramps/paybis/paybisRampPlugin'
 import type {
+  RampCheckSupportRequest,
   RampPlugin,
   RampPluginConfig,
-  RampQuoteRequest
+  RampQuoteRequest,
+  SettlementRange
 } from '../../../plugins/ramps/rampPluginTypes'
+import {
+  type FakeFetchCall,
+  installFakeFetch
+} from '../../../util/fake/fakeFetch'
+import {
+  type FakePaybisBuyMethod,
+  fakePaybisDisplayNameBuyMethods,
+  fakePaybisLiveBuyMethods
+} from '../../../util/fake/fakePaybisBuyPairs'
 
 jest.mock('../../../components/services/AirshipInstance', () => ({
   ...jest.requireActual<object>('../../../components/services/AirshipInstance'),
@@ -65,11 +78,32 @@ interface FakeLimit {
 
 const CREDIT_BUY = 'method-id-credit-card'
 const CREDIT_SELL = 'method-id-mass-pay-credit-card-out'
+const REVOLUT_BUY = 'method-id_bridgerpay_revolutpay'
+const DISPLAY_NAME_IDS = fakePaybisDisplayNameBuyMethods.map(
+  method => method.name
+)
 
-let quoteBodies: QuoteBody[] = []
+const INSTANT_SETTLEMENT: SettlementRange = {
+  min: { value: 0, unit: 'minutes' },
+  max: { value: 24, unit: 'hours' }
+}
+const KLARNA_SETTLEMENT: SettlementRange = {
+  min: { value: 5, unit: 'minutes' },
+  max: { value: 24, unit: 'hours' }
+}
+
+let fakeFetch: ReturnType<typeof installFakeFetch>
 let limit: FakeLimit | undefined
-const realFetch = global.fetch
+/** The buy methods of the fake API's buy-pairs reply. */
+let buyMethods: FakePaybisBuyMethod[] = fakePaybisLiveBuyMethods
+/** Method IDs the fake API quotes; any other ID gets an error entry. */
+let answeredIds: string[] = [CREDIT_BUY, CREDIT_SELL]
+/** Error messages for named method IDs, in place of the default one. */
+let errorMessages: Partial<Record<string, string>> = {}
+/** The fake API's payment-details reply waits for this to settle. */
+let paymentDetailsHeld: Promise<void> = Promise.resolve()
 
+/** A reply with the json() that paybisFetch reads, unlike makeTextResponse. */
 const jsonResponse = (body: unknown): Response =>
   ({
     ok: true,
@@ -90,7 +124,7 @@ const quoteMethod = (body: QuoteBody): object => {
 }
 
 const quoteResponse = (body: QuoteBody): object => {
-  const methodId = body.paymentMethod ?? body.payoutMethod
+  const methodId = body.paymentMethod ?? body.payoutMethod ?? ''
   const isSell = body.payoutMethod != null
   const base = {
     id: 'quote-id',
@@ -107,8 +141,8 @@ const quoteResponse = (body: QuoteBody): object => {
   }
 
   let message: string | undefined
-  if (methodId !== CREDIT_BUY && methodId !== CREDIT_SELL) {
-    message = 'Payment method is not available'
+  if (!answeredIds.includes(methodId)) {
+    message = errorMessages[methodId] ?? 'Payment method is not available'
   } else if (
     limit != null &&
     gt(body.amount, limit.accepted ?? limit.reported)
@@ -132,22 +166,11 @@ const quoteResponse = (body: QuoteBody): object => {
     : { ...base, paymentMethods: [quoteMethod(body)] }
 }
 
-const fakeFetch = async (
-  url: string,
-  options?: { body?: string }
-): Promise<Response> => {
-  const { pathname } = new URL(url)
+/** Answers the plugin's requests as the Paybis API would. */
+const fakePaybisApi = async (call: FakeFetchCall): Promise<Response> => {
+  const { pathname } = new URL(call.url)
   if (pathname.endsWith('/currency/pairs/buy-crypto')) {
-    return jsonResponse({
-      data: [
-        {
-          name: CREDIT_BUY,
-          pairs: [
-            { from: 'USD', to: [{ currency: 'BTC', currencyCode: 'BTC' }] }
-          ]
-        }
-      ]
-    })
+    return jsonResponse({ data: buyMethods })
   }
   if (pathname.endsWith('/currency/pairs/sell-crypto')) {
     return jsonResponse({
@@ -160,14 +183,13 @@ const fakeFetch = async (
     return jsonResponse({ hasTransactions: true })
   }
   if (pathname.endsWith('/quote')) {
-    const body: QuoteBody = JSON.parse(options?.body ?? '{}')
-    quoteBodies.push(body)
-    return jsonResponse(quoteResponse(body))
+    return jsonResponse(quoteResponse(call.body as QuoteBody))
   }
   if (pathname.endsWith('/v2/public/request')) {
     return jsonResponse({ requestId: 'request-id', oneTimeToken: 'ott' })
   }
   if (pathname.endsWith('/payment-details')) {
+    await paymentDetailsHeld
     return jsonResponse({
       assetId: 'BTC',
       blockchain: 'bitcoin',
@@ -177,8 +199,17 @@ const fakeFetch = async (
       amount: '0.001'
     })
   }
-  throw new Error(`Unexpected fetch ${url}`)
+  throw new Error(`Unexpected fetch ${call.url}`)
 }
+
+/** The parsed bodies of the requests the plugin sent to a path. */
+const bodiesSentTo = (path: string): unknown[] =>
+  fakeFetch.calls
+    .filter(call => new URL(call.url).pathname.endsWith(path))
+    .map(call => call.body)
+
+/** The plugin's quote requests. */
+const quoteBodies = (): QuoteBody[] => bodiesSentTo('/quote') as QuoteBody[]
 
 const makePlugin = (
   // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
@@ -237,17 +268,66 @@ const getProviderError = async (
   return providerErrors[0]
 }
 
-describe('paybisRampPlugin fetchQuotes over-limit handling', () => {
+/** A Bitcoin buy of a fiat amount, in the country and paid with the fiat. */
+const makeBuyRequest = (
+  countryCode: string,
+  fiat: string,
+  exchangeAmount = '200'
+): RampQuoteRequest =>
+  makeRequest({
+    amountQuery: { exchangeAmount },
+    amountType: 'fiat',
+    direction: 'buy',
+    fiatCurrencyCode: `iso:${fiat}`,
+    regionCode: { countryCode }
+  })
+
+const sortStrings = (list: string[]): string[] =>
+  [...list].sort((a, b) => a.localeCompare(b))
+
+const broadcastTx = jest.fn(async (tx: EdgeTransaction) => tx)
+
+/** The Bitcoin wallet a quote is approved for, buy or sell. */
+const coreWallet = {
+  id: 'wallet-id',
+  currencyInfo: { pluginId: 'bitcoin' },
+  currencyConfig: {
+    currencyInfo: {
+      pluginId: 'bitcoin',
+      denominations: [{ name: 'BTC', multiplier: '100000000' }]
+    }
+  },
+  getReceiveAddress: async () => ({ publicAddress: 'receive-address' }),
+  broadcastTx
+} as unknown as EdgeCurrencyWallet
+
+/**
+ * Runs the calling describe's tests on real timers, since the plugin waits
+ * for an animation frame before it signs a request.
+ */
+const withRealTimers = (): void => {
   beforeEach(() => {
-    quoteBodies = []
-    limit = undefined
-    global.fetch = fakeFetch as typeof global.fetch
+    jest.useRealTimers()
   })
-
   afterEach(() => {
-    global.fetch = realFetch
+    jest.useFakeTimers()
   })
+}
 
+beforeEach(() => {
+  limit = undefined
+  buyMethods = fakePaybisLiveBuyMethods
+  answeredIds = [CREDIT_BUY, CREDIT_SELL]
+  errorMessages = {}
+  paymentDetailsHeld = Promise.resolve()
+  fakeFetch = installFakeFetch(fakePaybisApi)
+})
+
+afterEach(() => {
+  fakeFetch.restore()
+})
+
+describe('paybisRampPlugin fetchQuotes over-limit handling', () => {
   it('re-quotes a sell max below a crypto ceiling', async () => {
     limit = { reported: '0.22910004', currencyCode: 'BTC' }
     const quotes = await makePlugin().fetchQuotes(
@@ -255,7 +335,7 @@ describe('paybisRampPlugin fetchQuotes over-limit handling', () => {
     )
 
     const expected = floor(mul('0.22910004', '0.995'), -8)
-    expect(quoteBodies.map(body => body.amount)).toEqual(['1.5', expected])
+    expect(quoteBodies().map(body => body.amount)).toEqual(['1.5', expected])
     expect(quotes).toHaveLength(1)
     expect(quotes[0].cryptoAmount).toBe(expected)
   })
@@ -270,7 +350,7 @@ describe('paybisRampPlugin fetchQuotes over-limit handling', () => {
       })
     )
 
-    const creditAmounts = quoteBodies
+    const creditAmounts = quoteBodies()
       .filter(body => body.paymentMethod === CREDIT_BUY)
       .map(body => body.amount)
     // credit, applepay, and googlepay all quote through the card method
@@ -299,7 +379,7 @@ describe('paybisRampPlugin fetchQuotes over-limit handling', () => {
       errorAmount: 20000,
       displayCurrencyCode: 'USD'
     })
-    expect(quoteBodies).toHaveLength(1)
+    expect(quoteBodies()).toHaveLength(1)
   })
 
   it('throws overLimit on the first attempt for a non-max request', async () => {
@@ -315,7 +395,7 @@ describe('paybisRampPlugin fetchQuotes over-limit handling', () => {
       errorAmount: 0.22910004,
       displayCurrencyCode: 'BTC'
     })
-    expect(quoteBodies).toHaveLength(1)
+    expect(quoteBodies()).toHaveLength(1)
   })
 
   it('throws overLimit when the re-quote is still over the ceiling', async () => {
@@ -327,32 +407,19 @@ describe('paybisRampPlugin fetchQuotes over-limit handling', () => {
     )
 
     expect(error.quoteError.errorType).toBe('overLimit')
-    expect(quoteBodies).toHaveLength(2)
+    expect(quoteBodies()).toHaveLength(2)
   })
 })
 
 describe('paybisRampPlugin sell payment redirect', () => {
   const paymentUrl = `${RETURN_URL_PAYMENT}?requestId=request-id`
   const navigate = jest.fn((route: string, params: unknown) => {})
-  const broadcastTx = jest.fn(async (tx: EdgeTransaction) => tx)
   // Popping the widget closes its WebView, as the scene's beforeRemove does:
   const pop = jest.fn(() => {
     const webViews = paramsFor<FiatPluginOpenWebViewParams>('guiPluginWebView')
     webViews[webViews.length - 1]?.onClose()
   })
 
-  const coreWallet = {
-    id: 'wallet-id',
-    currencyInfo: { pluginId: 'bitcoin' },
-    currencyConfig: {
-      currencyInfo: {
-        pluginId: 'bitcoin',
-        denominations: [{ name: 'BTC', multiplier: '100000000' }]
-      }
-    },
-    getReceiveAddress: async () => ({ publicAddress: 'receive-address' }),
-    broadcastTx
-  } as unknown as EdgeCurrencyWallet
   // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
   const signedTx = { txid: 'txid' } as EdgeTransaction
 
@@ -400,24 +467,19 @@ describe('paybisRampPlugin sell payment redirect', () => {
     return webView
   }
 
+  withRealTimers()
+
   beforeEach(() => {
-    quoteBodies = []
-    limit = undefined
-    global.fetch = fakeFetch as typeof global.fetch
     navigate.mockClear()
     pop.mockClear()
     broadcastTx.mockReset()
     broadcastTx.mockImplementation(async (tx: EdgeTransaction) => tx)
     jest.mocked(showError).mockClear()
     jest.mocked(showToast).mockClear()
-    // The plugin waits for an animation frame before signing:
-    jest.useRealTimers()
   })
 
   afterEach(() => {
     expect(showError).not.toHaveBeenCalled()
-    global.fetch = realFetch
-    jest.useFakeTimers()
   })
 
   it('opens the send scene once for a refused redirect, and Back closes the widget', async () => {
@@ -491,15 +553,9 @@ describe('paybisRampPlugin sell payment redirect', () => {
   it('opens nothing when the user leaves the widget during the payment-details fetch', async () => {
     const webView = await openWidget()
     let releaseDetails = (): void => {}
-    const detailsHeld = new Promise<void>(resolve => {
+    paymentDetailsHeld = new Promise<void>(resolve => {
       releaseDetails = resolve
     })
-    global.fetch = (async (url: string, options?: { body?: string }) => {
-      if (new URL(url).pathname.endsWith('/payment-details')) {
-        await detailsHeld
-      }
-      return await fakeFetch(url, options)
-    }) as typeof global.fetch
 
     expect(webView.onShouldStartLoad?.(paymentUrl)).toBe(false)
     await settle()
@@ -514,17 +570,11 @@ describe('paybisRampPlugin sell payment redirect', () => {
   it('opens nothing when the payment-details fetch fails after the user left the widget', async () => {
     const webView = await openWidget()
     let failDetails = (): void => {}
-    const detailsHeld = new Promise<void>((resolve, reject) => {
+    paymentDetailsHeld = new Promise<void>((resolve, reject) => {
       failDetails = () => {
         reject(new Error('payment-details failed'))
       }
     })
-    global.fetch = (async (url: string, options?: { body?: string }) => {
-      if (new URL(url).pathname.endsWith('/payment-details')) {
-        await detailsHeld
-      }
-      return await fakeFetch(url, options)
-    }) as typeof global.fetch
 
     expect(webView.onShouldStartLoad?.(paymentUrl)).toBe(false)
     await settle()
@@ -627,5 +677,221 @@ describe('paybisRampPlugin sell payment redirect', () => {
     expectReopenedOnce()
     expect(showError).toHaveBeenCalledTimes(1)
     jest.mocked(showError).mockClear()
+  })
+})
+
+describe('paybisRampPlugin display-name buy methods', () => {
+  /**
+   * Each country and fiat, with the display-name types it quotes and the
+   * method IDs it quotes them under.
+   */
+  const methodQuotes: Array<[string, string, FiatPaymentType[], string[]]> = [
+    ['PL', 'PLN', ['blik'], ['test-id-blik']],
+    ['AT', 'EUR', ['eps', 'klarna'], ['test-id-eps', 'test-id-klarna-eur']],
+    [
+      'PT',
+      'EUR',
+      ['mbway', 'multibanco'],
+      ['test-id-mbway', 'test-id-multibanco']
+    ],
+    ['SE', 'SEK', ['klarna', 'swish'], ['test-id-klarna-sek', 'test-id-swish']],
+    [
+      'BE',
+      'EUR',
+      ['bancontact', 'belfius', 'klarna'],
+      ['test-id-bancontact', 'test-id-belfius', 'test-id-klarna-eur']
+    ],
+    ['IT', 'EUR', ['bancomatpay'], ['test-id-bancomatpay']],
+    ['NL', 'EUR', ['ideal', 'klarna'], ['test-id-ideal', 'test-id-klarna-eur']]
+  ]
+
+  /** Countries and fiats where these method IDs are never quoted. */
+  const unquotedMethods: Array<[string, string, string[]]> = [
+    ['DE', 'PLN', ['test-id-blik']],
+    [
+      'SE',
+      'EUR',
+      ['test-id-klarna-eur', 'test-id-klarna-sek', 'test-id-swish']
+    ],
+    ['PT', 'EUR', ['test-id-klarna-eur', 'test-id-klarna-sek']]
+  ]
+
+  it.each(methodQuotes)(
+    'quotes in %s with %s the types %j under the IDs from the pairs reply',
+    async (countryCode, fiat, paymentTypes, methodIds) => {
+      buyMethods = [
+        ...fakePaybisLiveBuyMethods,
+        ...fakePaybisDisplayNameBuyMethods
+      ]
+      answeredIds = DISPLAY_NAME_IDS
+      const quotes = await makePlugin().fetchQuotes(
+        makeBuyRequest(countryCode, fiat)
+      )
+
+      expect(sortStrings(quotes.map(quote => quote.paymentType))).toEqual(
+        sortStrings(paymentTypes)
+      )
+      const displayNameBodies = quoteBodies().filter(body =>
+        DISPLAY_NAME_IDS.includes(body.paymentMethod ?? '')
+      )
+      expect(
+        sortStrings(displayNameBodies.map(body => body.paymentMethod ?? ''))
+      ).toEqual(sortStrings(methodIds))
+      for (const body of displayNameBodies) {
+        expect(body.currencyCodeFrom).toBe(fiat)
+      }
+      for (const quote of quotes) {
+        expect(quote.settlementRange).toEqual(
+          quote.paymentType === 'klarna'
+            ? KLARNA_SETTLEMENT
+            : INSTANT_SETTLEMENT
+        )
+      }
+    }
+  )
+
+  it.each(unquotedMethods)(
+    'sends no quote request in %s with %s for %j',
+    async (countryCode, fiat, methodIds) => {
+      buyMethods = [
+        ...fakePaybisLiveBuyMethods,
+        ...fakePaybisDisplayNameBuyMethods
+      ]
+      answeredIds = [CREDIT_BUY, ...DISPLAY_NAME_IDS]
+      const quotes = await makePlugin().fetchQuotes(
+        makeBuyRequest(countryCode, fiat)
+      )
+
+      expect(quotes.map(quote => quote.paymentType)).toContain('credit')
+      const quotedIds = quoteBodies().map(body => body.paymentMethod)
+      for (const methodId of methodIds) {
+        expect(quotedIds).not.toContain(methodId)
+      }
+    }
+  )
+
+  it('sends no quote request for a crypto the method does not list', async () => {
+    // The card lists Litecoin with PLN, while BLIK lists only Bitcoin:
+    buyMethods = [
+      {
+        name: CREDIT_BUY,
+        displayName: 'Credit/Debit Card',
+        pairs: [{ from: 'PLN', to: [{ currencyCode: 'LTC' }] }]
+      },
+      ...fakePaybisDisplayNameBuyMethods
+    ]
+    answeredIds = [CREDIT_BUY, ...DISPLAY_NAME_IDS]
+    const quotes = await makePlugin().fetchQuotes({
+      ...makeBuyRequest('PL', 'PLN'),
+      // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+      wallet: { currencyInfo: { pluginId: 'litecoin' } } as EdgeCurrencyWallet,
+      displayCurrencyCode: 'LTC'
+    })
+
+    expect(quotes.map(quote => quote.paymentType)).toContain('credit')
+    expect(quoteBodies().map(body => body.paymentMethod)).not.toContain(
+      'test-id-blik'
+    )
+  })
+
+  it('quotes only the fixed IDs for the recorded live reply in NL with EUR', async () => {
+    answeredIds = [CREDIT_BUY, REVOLUT_BUY]
+    const quotes = await makePlugin().fetchQuotes(makeBuyRequest('NL', 'EUR'))
+
+    // The fixed IDs of the types that pass their gates, card for three:
+    expect(
+      sortStrings(quoteBodies().map(body => body.paymentMethod ?? ''))
+    ).toEqual(
+      sortStrings([
+        CREDIT_BUY,
+        CREDIT_BUY,
+        CREDIT_BUY,
+        'method-id_bridgerpay_directa24_pix',
+        'method-id_bridgerpay_directa24_pse',
+        'method-id_bridgerpay_directa24_spei',
+        REVOLUT_BUY
+      ])
+    )
+    expect(sortStrings(quotes.map(quote => quote.paymentType))).toEqual([
+      'applepay',
+      'credit',
+      'googlepay',
+      'revolut'
+    ])
+  })
+
+  it('supports a Bitcoin buy with PLN in Poland but not in GB, then quotes BLIK on the pairs checkSupport fetched', async () => {
+    buyMethods = fakePaybisDisplayNameBuyMethods
+    answeredIds = ['test-id-blik']
+    const plugin = makePlugin()
+    const request = (countryCode: string): RampCheckSupportRequest => ({
+      direction: 'buy',
+      regionCode: { countryCode },
+      fiatAsset: { currencyCode: 'PLN' },
+      cryptoAsset: { pluginId: 'bitcoin', tokenId: null }
+    })
+
+    expect(await plugin.checkSupport(request('PL'))).toEqual({
+      supported: true,
+      supportedAmountTypes: ['fiat', 'crypto']
+    })
+    expect(await plugin.checkSupport(request('GB'))).toEqual({
+      supported: false
+    })
+
+    // The app quotes only with a plugin whose checkSupport passed, so the
+    // quote runs on the buy pairs that checkSupport fetched:
+    const quotes = await plugin.fetchQuotes(makeBuyRequest('PL', 'PLN'))
+    expect(quotes.map(quote => quote.paymentType)).toEqual(['blik'])
+  })
+
+  it("reports a display-name method's minimum as an under-limit error", async () => {
+    buyMethods = fakePaybisDisplayNameBuyMethods
+    answeredIds = []
+    errorMessages = {
+      'test-id-blik': 'You have to buy or sell at least 20 PLN per order'
+    }
+    const error = await getProviderError(
+      makePlugin().fetchQuotes(makeBuyRequest('PL', 'PLN', '10'))
+    )
+
+    expect(error.quoteError).toMatchObject({
+      errorType: 'underLimit',
+      errorAmount: 20,
+      displayCurrencyCode: 'PLN'
+    })
+  })
+
+  describe('approval', () => {
+    withRealTimers()
+
+    afterEach(() => {
+      jest.restoreAllMocks()
+    })
+
+    it('orders a BLIK quote under its ID and opens the widget', async () => {
+      const showSafariView = jest.spyOn(SafariView, 'show')
+      buyMethods = fakePaybisDisplayNameBuyMethods
+      answeredIds = ['test-id-blik']
+      const [quote] = await makePlugin().fetchQuotes(
+        makeBuyRequest('PL', 'PLN', '1000')
+      )
+      expect(quote.paymentType).toBe('blik')
+
+      await quote.approveQuote({ coreWallet })
+      await quote.closeQuote()
+
+      expect(bodiesSentTo('/v2/public/request')).toEqual([
+        expect.objectContaining({
+          flow: 'buyCrypto',
+          paymentMethod: 'test-id-blik',
+          quoteId: 'quote-id'
+        })
+      ])
+      expect(showSafariView).toHaveBeenCalledTimes(1)
+      expect(showSafariView.mock.calls[0][0].url).toMatch(
+        /^https:\/\/widget\.paybis\.com\?requestId=request-id&/
+      )
+    })
   })
 })
