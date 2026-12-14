@@ -169,14 +169,68 @@ async function holdClaim(
   return lock
 }
 
+/** The line a run says when it waits on another run's composition claim. */
+const WAITING = /: waiting for run .* to finish its build request$/
+
+/** Whether a run has waited on another run's composition claim. */
+const waited = (h: Harness): boolean => h.lines.some(line => WAITING.test(line))
+
+/**
+ * How long a test waits for a run to reach a step it waits for: past it the
+ * test fails, naming the step, rather than hanging.
+ */
+const STEP_WITHIN_MS = 20_000
+
+/**
+ * Resolves once `done` answers true, looking every 5 ms; throws, naming
+ * `what`, once `withinMs` has passed without it.
+ */
+async function until(
+  done: () => boolean,
+  what: string,
+  withinMs: number = STEP_WITHIN_MS
+): Promise<void> {
+  const ends = Date.now() + withinMs
+  while (!done()) {
+    if (Date.now() >= ends)
+      throw new Error(`waited ${withinMs} ms for ${what}, in vain`)
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+}
+
+/** Resolves once run `h` waits on another run's composition claim (until). */
+async function untilWaiting(
+  h: Harness,
+  options: { withinMs?: number } = {}
+): Promise<void> {
+  await until(
+    () => waited(h),
+    'a run to wait on the composition claim',
+    options.withinMs
+  )
+}
+
+/**
+ * Two runs on one machine, each with its own `<run4>`, and a composition
+ * with a module `--with` for them to build.
+ */
+function twoRuns(): { a: Harness; b: Harness; withs: string[] } {
+  const a = harness({ fresh: true })
+  const b = harness({ machine: a })
+  a.ctx.run4 = () => 'AAAA'
+  b.ctx.run4 = () => 'BBBB'
+  return { a, b, withs: [GUI_BRANCH, 'edge-core-js=jon/fixLogin'] }
+}
+
 /**
  * Runs `build` for two runs at once, holding each run's build request until
  * the other run has reached its own request, waits on the composition's
  * claim, or has finished: without a claim, both look for a run in flight
- * before either requests one, and both request. With `heldMs`, waiting on
- * the claim releases nothing: a request is held until the other run
- * requests or finishes, or for `heldMs`, so a claim let go before its
- * holder's request lets the other run request too.
+ * before either requests one, and both request. A request held for
+ * STEP_WITHIN_MS fails. With `heldMs`, waiting on the claim releases
+ * nothing: a request is held until the other run requests or finishes, or
+ * for `heldMs`, so a claim let go before its holder's request lets the
+ * other run request too.
  */
 async function racing<T>(
   a: Harness,
@@ -192,13 +246,17 @@ async function racing<T>(
     for (const resolve of wake) resolve()
     wake = []
   }
-  const until = async (h: Harness): Promise<void> => {
-    const ends = Date.now() + (heldMs ?? Infinity)
+  const readied = async (h: Harness): Promise<void> => {
+    const ends = Date.now() + (heldMs ?? STEP_WITHIN_MS)
     while (!ready.has(h) && Date.now() < ends)
       await new Promise<void>(resolve => {
         wake.push(resolve)
-        if (heldMs != null) setTimeout(resolve, ends - Date.now())
+        setTimeout(resolve, ends - Date.now()).unref()
       })
+    if (heldMs == null && !ready.has(h))
+      throw new Error(
+        `held a build request ${STEP_WITHIN_MS} ms for the other run, which neither requested, waited on the claim nor finished`
+      )
   }
   for (const [me, other] of [
     [a, b],
@@ -209,7 +267,7 @@ async function racing<T>(
       request: async (request: MasonHttpRequest) => {
         if (request.method === 'POST') {
           mark(me)
-          await until(other)
+          await readied(other)
         }
         return await me.mason.transport(request)
       }
@@ -217,11 +275,7 @@ async function racing<T>(
     const say = me.ctx.say
     me.ctx.say = line => {
       say(line)
-      if (
-        heldMs == null &&
-        /: waiting for run .* to finish its build request$/.test(line)
-      )
-        mark(me)
+      if (heldMs == null && WAITING.test(line)) mark(me)
     }
   }
   return await Promise.all(
@@ -319,12 +373,12 @@ describe("the GUI ref's own build", () => {
     )
     assert.equal(a.posts().length, 1)
     assert.equal(first.run, second.run)
-    // The run that came second waited on the claim, and said so:
+    // The run that came second waited on the composition's claim, and said so:
     assert.ok(
-      [...a.lines, ...b.lines].some(line =>
-        /^composition paul\/e2eStackSwitch@[0-9a-f]{8}: waiting for run .* to finish its build request$/.test(
-          line
-        )
+      [...a.lines, ...b.lines].some(
+        line =>
+          WAITING.test(line) &&
+          /^composition paul\/e2eStackSwitch@[0-9a-f]{8}: /.test(line)
       )
     )
   })
@@ -722,11 +776,7 @@ describe('a build branch', () => {
   })
 
   it('packs and builds a composition once for two runs of it started at once on one machine', async () => {
-    const a = harness({ fresh: true })
-    const b = harness({ machine: a })
-    a.ctx.run4 = () => 'AAAA'
-    b.ctx.run4 = () => 'BBBB'
-    const withs = [GUI_BRANCH, 'edge-core-js=jon/fixLogin']
+    const { a, b, withs } = twoRuns()
     const [first, second] = await Promise.all([a.build(withs), b.build(withs)])
     // One branch, one pack, one push, one build request, both runs on it:
     assert.equal(first.hash, second.hash)
@@ -765,28 +815,18 @@ describe('a build branch', () => {
   })
 
   it('makes one build request for two runs of a composition that both find no build branch', async () => {
-    const a = harness({ fresh: true })
-    const b = harness({ machine: a })
-    a.ctx.run4 = () => 'AAAA'
-    b.ctx.run4 = () => 'BBBB'
-    const withs = [GUI_BRANCH, 'edge-core-js=jon/fixLogin']
-    const waiting = (h: Harness): boolean =>
-      h.lines.some(line => / waiting for run .* build request$/.test(line))
+    const { a, b, withs } = twoRuns()
     // Neither run makes its branch (its first step, `npm install`, holds no
     // lock) until the other waits on the claim, so both look for a build
-    // branch before either exists:
+    // branch before either exists (a run that never waits fails the test):
     for (const [me, other] of [
       [a, b],
       [b, a]
     ]) {
       const inner = me.exec.exec
       const held: typeof inner = async (file, args, options) => {
-        if (file === 'npm' && args.includes('--package-lock-only')) {
-          // (for at most 2 s, so a run that never waits fails the test)
-          const until = Date.now() + 2000
-          while (!waiting(other) && Date.now() < until)
-            await new Promise(resolve => setTimeout(resolve, 5))
-        }
+        if (file === 'npm' && args.includes('--package-lock-only'))
+          await untilWaiting(other)
         return await inner(file, args, options)
       }
       me.ctx.exec = held
@@ -802,33 +842,22 @@ describe('a build branch', () => {
     assert.equal(one.branch, two.branch)
     assert.equal(one.run, two.run)
     assert.equal([...a.pushes(), ...b.pushes()].length, 1)
-    // The run that came second waited on the claim, and said so:
+    // The run that came second waited on the composition's claim, and said so:
     assert.ok(
-      [...a.lines, ...b.lines].some(line =>
-        /^composition [0-9a-f]{8}: waiting for run .* to finish its build request$/.test(
-          line
-        )
+      [...a.lines, ...b.lines].some(
+        line => WAITING.test(line) && /^composition [0-9a-f]{8}: /.test(line)
       )
     )
   })
 
   it("lets a run that waited do the build when the holder's own setup failed", async () => {
-    const a = harness({ fresh: true })
-    const b = harness({ machine: a })
-    a.ctx.run4 = () => 'AAAA'
-    b.ctx.run4 = () => 'BBBB'
-    const withs = [GUI_BRANCH, 'edge-core-js=jon/fixLogin']
-    const until = async (done: () => boolean): Promise<void> => {
-      while (!done()) await new Promise(resolve => setTimeout(resolve, 5))
-    }
+    const { a, b, withs } = twoRuns()
     // Run A holds the claim, and cannot push from this shell: its push
     // check fails once run B waits on the claim.
     const inner = a.exec.exec
     a.ctx.exec = async (file, args, options) => {
       if (file === 'git' && args.includes('--dry-run')) {
-        await until(() =>
-          b.lines.some(line => / waiting for run .* build request$/.test(line))
-        )
+        await untilWaiting(b)
         return {
           code: 128,
           stdout: '',
@@ -838,8 +867,9 @@ describe('a build branch', () => {
       return await inner(file, args, options)
     }
     const first = a.build(withs)
-    await until(() =>
-      a.lines.some(line => line.startsWith('build branch e2e-build'))
+    await until(
+      () => a.lines.some(line => line.startsWith('build branch e2e-build')),
+      'run A to name its build branch'
     )
     const second = b.build(withs)
     await assert.rejects(first, (error: Error) => {

@@ -884,6 +884,11 @@ describe('the transport and the build download', () => {
     'writes the part file it is given, and breaks off a download that stalls anywhere, an error answer included',
     { timeout: 10_000 },
     async () => {
+      // The idle time of the cases whose body stalls. It bounds the
+      // handshake and the headers too, so it is one a loaded machine's
+      // handshake fits in (only the body can use it up), and under the 3 s
+      // after which the error answer's server lets go:
+      const BODY_IDLE_MS = 1000
       const { key, cert } = selfSignedPair('mason.example.test')
       const server = createServer({ key, cert }, (req, res) => {
         // No headers, ever:
@@ -930,6 +935,7 @@ describe('the transport and the build download', () => {
         })
         assert.deepEqual(readdirSync(dir), ['whole.ipa'])
         assert.equal(readFileSync(path, 'utf8'), 'whole build')
+        // A body that stalls after its headers, a 200's and an error's:
         await assert.rejects(
           downloadTo({
             url: new URL(`${base}/stall`),
@@ -937,9 +943,9 @@ describe('the transport and the build download', () => {
             pin,
             path: join(dir, 'stalled.ipa'),
             part: join(dir, 'stalled.ipa.run-1.part'),
-            idleMs: 100
+            idleMs: BODY_IDLE_MS
           }),
-          /the download of \/stall broke off: nothing arrived for 0\.1 s/
+          /the download of \/stall broke off: nothing arrived for 1 s/
         )
         const refused = Date.now()
         await assert.rejects(
@@ -948,12 +954,12 @@ describe('the transport and the build download', () => {
             key: KEY,
             pin,
             path: join(dir, 'refused.ipa'),
-            idleMs: 100
+            idleMs: BODY_IDLE_MS
           }),
           (error: Error) => {
             assert.equal(
               error.message,
-              'the builds server answered 500 to the download of /refusal: its body broke off (no answer for 0.1 s)'
+              'the builds server answered 500 to the download of /refusal: its body broke off (no answer for 1 s)'
             )
             return true
           }

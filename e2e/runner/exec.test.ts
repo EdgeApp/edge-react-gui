@@ -110,6 +110,17 @@ describe('execFile', () => {
     assert.ok(Date.now() - started < 3000)
     assert.equal(silent.stdout, 'started\n')
     assert.match(silent.stderr, /sh wrote nothing for 200 ms\n$/)
+    // Never writes at all (a fetch whose connection opens and never
+    // answers), so only the idle time started at its spawn ends it:
+    const mute = Date.now()
+    const never = await execFile('sh', ['-c', 'sleep 5'], {
+      idleMs: 200,
+      timeoutMs: 10_000
+    })
+    assert.notEqual(never.code, 0)
+    assert.ok(Date.now() - mute < 3000)
+    assert.equal(never.stdout, '')
+    assert.match(never.stderr, /^\nsh wrote nothing for 200 ms\n$/)
     // The whole-call limit still holds for one that keeps writing:
     const endless = await execFile(
       'sh',
