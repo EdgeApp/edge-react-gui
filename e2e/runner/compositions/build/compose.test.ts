@@ -1054,6 +1054,25 @@ describe('the develop app, or production with --production', () => {
     assert.equal(h.posts().length, 1)
   })
 
+  it('never blocks a build branch made from a store branch or coinhub, which Mason builds', async () => {
+    const h = harness({ fresh: true })
+    for (const branch of ['master', 'beta', 'staging', 'coinhub']) {
+      h.world.pushGui(branch, { 'Masonfile.ts': DEVELOP_MASONFILE })
+      const answer = await h.build([
+        `edge-react-gui=${branch}`,
+        'edge-core-js=2.57.0'
+      ])
+      assert.match(answer.branch, /^e2e-build_/)
+      assert.deepEqual(h.posts().at(-1), {
+        project: 'edge-react-gui',
+        branch: answer.branch,
+        commit: answer.commit,
+        params: { e2e: true, production: false }
+      })
+    }
+    assert.equal(h.posts().length, 4)
+  })
+
   it('blocks --production on a Masonfile without the production param', async () => {
     const h = harness()
     await assert.rejects(

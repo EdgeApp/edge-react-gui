@@ -1045,8 +1045,13 @@ describe('Masonfile', () => {
 
   it('declares only the e2e chains with the e2e param', () => {
     // A store branch and coinhub refuse the variant (below); every other
-    // branch builds it:
-    for (const branch of ['develop', 'feature/x']) {
+    // branch builds it, a runner's build branch made from one of them (for
+    // a module `--with`) among them:
+    for (const branch of [
+      'develop',
+      'feature/x',
+      'e2e-build_master_0e5ac28a_Zz9a'
+    ]) {
       for (const params of [
         { e2e: true },
         { e2e: true, maestro: true },
