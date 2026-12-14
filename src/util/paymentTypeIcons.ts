@@ -7,11 +7,16 @@ import type { ImageProp, Theme } from '../types/Theme'
 const paymentTypeToThemeKey: Record<FiatPaymentType, keyof Theme | null> = {
   ach: 'paymentTypeLogoBankTransfer', // Using bank transfer as fallback
   applepay: 'paymentTypeLogoApplePay',
+  bancomatpay: 'paymentTypeLogoBancomatPay',
+  bancontact: 'paymentTypeLogoBancontact',
+  belfius: 'paymentTypeLogoBelfius',
+  blik: 'paymentTypeLogoBlik',
   colombiabank: 'paymentTypeLogoBankTransfer', // Using bank transfer as fallback
   cash: 'paymentTypeLogoCash',
   cashapp: 'paymentTypeLogoCashApp',
   credit: 'paymentTypeLogoCreditCard',
   directtobank: 'paymentTypeLogoBankTransfer', // Using bank transfer as fallback
+  eps: 'paymentTypeLogoEps',
   fasterpayments: 'paymentTypeLogoFasterPayments',
   googlepay: 'paymentTypeLogoGooglePay',
   iach: 'paymentTypeLogoBankTransfer', // Using bank transfer as fallback
@@ -19,7 +24,9 @@ const paymentTypeToThemeKey: Record<FiatPaymentType, keyof Theme | null> = {
   interac: 'paymentTypeLogoInterac',
   iobank: 'paymentTypeLogoBankTransfer', // Using bank transfer as fallback
   klarna: 'paymentTypeLogoKlarna',
+  mbway: 'paymentTypeLogoMbWay',
   mexicobank: 'paymentTypeLogoBankTransfer', // Using bank transfer as fallback
+  multibanco: 'paymentTypeLogoMultibanco',
   payid: 'paymentTypeLogoPayid',
   paypal: 'paymentTypeLogoPaypal',
   pix: 'paymentTypeLogoPix',
@@ -27,6 +34,7 @@ const paymentTypeToThemeKey: Record<FiatPaymentType, keyof Theme | null> = {
   revolut: 'paymentTypeLogoRevolut',
   sepa: 'paymentTypeLogoBankTransfer', // Using bank transfer as fallback
   spei: 'paymentTypeLogoBankTransfer', // Using bank transfer as fallback
+  swish: 'paymentTypeLogoSwish',
   turkishbank: 'paymentTypeLogoBankTransfer', // Using bank transfer as fallback
   venmo: 'paymentTypeLogoVenmo',
   vietqr: 'paymentTypeLogoVietQr',

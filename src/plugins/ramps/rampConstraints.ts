@@ -17,6 +17,20 @@ export interface RampConstraintParams {
 }
 
 /**
+ * Domestic payment schemes and the countries they work in.
+ */
+const DOMESTIC_SCHEME_COUNTRIES: Partial<Record<FiatPaymentType, string[]>> = {
+  bancomatpay: ['IT'],
+  bancontact: ['BE'],
+  belfius: ['BE'],
+  blik: ['PL'],
+  eps: ['AT'],
+  mbway: ['PT'],
+  multibanco: ['PT'],
+  swish: ['SE']
+}
+
+/**
  * yield true // enabled
  * yield false // disabled
  */
@@ -86,6 +100,12 @@ export function* constraintGenerator(
       .split(',')
 
     yield forCountries.includes(params.regionCode.countryCode)
+  }
+
+  // Domestic payment schemes work only in their home countries
+  const schemeCountries = DOMESTIC_SCHEME_COUNTRIES[params.paymentType]
+  if (schemeCountries != null) {
+    yield schemeCountries.includes(params.regionCode.countryCode)
   }
 
   //
