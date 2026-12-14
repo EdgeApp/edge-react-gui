@@ -83,7 +83,12 @@ import {
 } from '../utils/constraintUtils'
 import { getSettlementRange } from '../utils/getSettlementRange'
 import { makeSellPaymentRedirect } from '../utils/sellPaymentRedirect'
-import { asInitOptions } from './paybisRampTypes'
+import {
+  asPaymentMethodId,
+  PAYMENT_METHOD_MAP,
+  type PaymentMethodId
+} from './paybisPaymentMethods'
+import { asInitOptions, asPaymentMethodPairs } from './paybisRampTypes'
 
 const pluginId = 'paybis'
 const partnerIcon = `${EDGE_CONTENT_SERVER_URI}/paybis.png`
@@ -115,36 +120,6 @@ const allowedPaymentTypes: AllowedPaymentTypes = {
     pix: true
   }
 }
-
-const asPaymentMethodId = asValue(
-  'method-id-credit-card',
-  'method-id-credit-card-out',
-  'method-id-mass-pay-out',
-  'method-id-mass-pay-credit-card-out',
-  'method-id_bridgerpay_revolutpay',
-  'method-id-trustly',
-  'method-id_bridgerpay_directa24_pse',
-  'method-id_bridgerpay_directa24_colombia_payout',
-  'method-id_bridgerpay_directa24_spei',
-  'method-id_bridgerpay_directa24_mexico_payout',
-  'method-id_bridgerpay_directa24_pix',
-  'method-id_bridgerpay_directa24_pix_payout'
-)
-
-const asCurrencyAndCode = asObject({
-  currency: asString,
-  currencyCode: asString
-})
-
-const asPaymentMethodPair = asObject({
-  from: asString,
-  to: asArray(asCurrencyAndCode)
-})
-
-const asPaymentMethodPairs = asObject({
-  name: asMaybe(asPaymentMethodId),
-  pairs: asArray(asPaymentMethodPair)
-})
 
 const asPaybisBuyPairs = asObject({
   data: asArray(asPaymentMethodPairs)
@@ -224,7 +199,6 @@ const asUserStatus = asObject({
   hasTransactions: asBoolean
 })
 
-type PaymentMethodId = ReturnType<typeof asPaymentMethodId>
 type PaybisBuyPairs = ReturnType<typeof asPaybisBuyPairs>
 type PaybisSellPairs = ReturnType<typeof asPaybisSellPairs>
 
@@ -339,21 +313,6 @@ const EDGE_TO_PAYBIS_CURRENCY_MAP: StringMap = Object.entries(
     [`${edgeToken.pluginId}_${edgeToken.tokenId ?? ''}`]: paybisCc
   }
 }, {})
-
-const PAYMENT_METHOD_MAP: Record<PaymentMethodId, FiatPaymentType> = {
-  'method-id-trustly': 'ach',
-  'method-id-credit-card': 'credit',
-  'method-id-credit-card-out': 'credit',
-  'method-id-mass-pay-out': 'credit', // Legacy US card payout slug (now retired by Paybis)
-  'method-id-mass-pay-credit-card-out': 'credit', // Current US card payout slug
-  'method-id_bridgerpay_revolutpay': 'revolut',
-  'method-id_bridgerpay_directa24_pse': 'pse',
-  'method-id_bridgerpay_directa24_colombia_payout': 'colombiabank',
-  'method-id_bridgerpay_directa24_spei': 'spei',
-  'method-id_bridgerpay_directa24_mexico_payout': 'mexicobank',
-  'method-id_bridgerpay_directa24_pix': 'pix',
-  'method-id_bridgerpay_directa24_pix_payout': 'pix'
-}
 
 // TODO: Deprecate REVERSE_PAYMENT_METHOD_MAP and
 // SELL_REVERSE_PAYMENT_METHOD_MAP. Instead, dynamically generate the reverse
