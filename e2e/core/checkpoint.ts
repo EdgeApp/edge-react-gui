@@ -334,9 +334,9 @@ async function compareAi(
 
 /**
  * Makes `ctx.checkpoint`, TeamStation's layers in order for one role's device:
- * the invariants (no error text, the app in front unless the checkpoint is of
- * a system screen, and on the first checkpoint that the app talks to the
- * stack), then `expect`, then the golden, then the AI check. The first two
+ * the invariants (no error text and the app in front, both unless the
+ * checkpoint is of a system screen, and on the first checkpoint that the app
+ * talks to the stack), then `expect`, then the golden, then the AI check. The first two
  * stop the scenario; a golden or AI miss is recorded and fails the run at its
  * end. Each checkpoint saves a screenshot.
  */
@@ -362,8 +362,12 @@ export function makeCheckpoint(
           : `the app is not in front (${foreground} is)`
       )
     }
-    for (const text of errorTexts(hierarchy)) {
-      problems.push(`error text on screen: ${JSON.stringify(text)}`)
+    // A system screen lists every app's notifications, and the error texts
+    // are Edge's own, so there `expect` alone pins the screen:
+    if (opts.systemScreen !== true) {
+      for (const text of errorTexts(hierarchy)) {
+        problems.push(`error text on screen: ${JSON.stringify(text)}`)
+      }
     }
     if (deps.records.length === 0) {
       const log = await deps.control.serverLog('caddy', deps.launchOffset)

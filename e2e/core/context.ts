@@ -44,8 +44,9 @@ export interface CheckpointOptions {
   on?: string
   /**
    * The screen is the phone's own, such as the notification shade, with the
-   * app behind it: the app need not be in front. Every other layer, `expect`
-   * and the screenshot still run.
+   * app behind it: the app need not be in front, and Edge's error texts are
+   * not looked for, since the screen shows other apps' notifications. Every
+   * other layer, `expect` and the screenshot still run.
    */
   systemScreen?: boolean
   expect?: Expectation[]
