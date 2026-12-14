@@ -123,10 +123,17 @@ jest.mock('../../components/services/Providers', () => ({
 jest.mock('../../components/progress-indicators/LoadingSplashScreen', () => ({
   LoadingSplashScreen: () => null
 }))
+// Each keys-cache read records whether the stack file had been read by then,
+// since the cache is only usable once the launch's stack is known:
+let mockStackIsRead: () => boolean = () => false
+const mockKeysCacheReads: boolean[] = []
 jest.mock('../../actions/DeviceSettingsActions', () => ({
   initDeviceSettings: async () => {},
   awaitDeviceSettingsDisk: async () => {},
-  getKeysCache: () => undefined,
+  getKeysCache: () => {
+    mockKeysCacheReads.push(mockStackIsRead())
+    return undefined
+  },
   writeKeysCache: async () => {}
 }))
 jest.mock('../../util/attestation', () => ({
@@ -175,6 +182,7 @@ let restoreFetch = (): void => {}
 afterEach(() => {
   restoreFetch()
   mockContextProps.splice(0)
+  mockKeysCacheReads.splice(0)
 })
 
 /**
@@ -199,6 +207,7 @@ function boot(flag: boolean, file?: string): Boot {
   restoreFetch = fake.restore
 
   let out: Omit<Boot, 'requests' | 'stackReads' | 'release'> | undefined
+  mockStackIsRead = isRead
   jest.isolateModules(() => {
     mockCaseDisklet = disklet
     const config: typeof ConfigModule = require('../../config')
@@ -266,6 +275,9 @@ describe('EdgeCoreManager boot order', () => {
         expect(request.afterRead).toBe(true)
       }
       expect(stackReads()).toBe(1)
+      // The keys step read its cache only once the stack was known:
+      expect(mockKeysCacheReads.length).toBeGreaterThan(0)
+      expect(mockKeysCacheReads.every(afterRead => afterRead)).toBe(true)
 
       const props = mockContextProps[mockContextProps.length - 1]
       expect({
