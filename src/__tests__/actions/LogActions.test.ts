@@ -1,12 +1,8 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import type { Disklet } from 'disklet'
 
-import {
-  type LogOutput,
-  LogsClockError,
-  type logsUri,
-  sendLogs
-} from '../../actions/LogActions'
+import type * as LogActionsModule from '../../actions/LogActions'
+import { LogsClockError, sendLogs } from '../../actions/LogActions'
 import type * as ConfigModule from '../../config'
 import { lstrings } from '../../locales/strings'
 import type * as E2eStackModule from '../../util/e2eStack'
@@ -18,27 +14,7 @@ import {
   setFakeServerConfig
 } from '../../util/fake/fakeE2eStack'
 
-/** The parts of a freshly loaded LogActions these tests use. */
-interface LogActionsModule {
-  logsUri: typeof logsUri
-  sendLogs: typeof sendLogs
-}
-
-// Modules that make a disklet as they load (`ExchangeRateActions`) get an
-// empty one, and so does a `loadE2eStack()` given none, as in the `sendLogs`
-// cases when config.json enables stacks. Each launch below reads the stack
-// from its own disklet instead:
-jest.mock('disklet', () => {
-  const actual = jest.requireActual<{ makeMemoryDisklet: () => Disklet }>(
-    'disklet'
-  )
-  return {
-    ...actual,
-    makeReactNativeDisklet: () => actual.makeMemoryDisklet()
-  }
-})
-
-const makeLog = (): LogOutput => ({
+const makeLog = (): LogActionsModule.LogOutput => ({
   isoDate: '2026-10-09T12:00:00.000Z',
   uniqueId: 'abc123_info',
   userMessage: '',
@@ -99,8 +75,8 @@ describe('sendLogs', () => {
 async function launch(
   disklet: Disklet,
   flags: FakeServerConfig = {}
-): Promise<LogActionsModule> {
-  let out: LogActionsModule | undefined
+): Promise<typeof LogActionsModule> {
+  let out: typeof LogActionsModule | undefined
   let e2eStack: typeof E2eStackModule | undefined
   jest.isolateModules(() => {
     const config: typeof ConfigModule = require('../../config')
