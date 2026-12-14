@@ -52,7 +52,10 @@ describe('the stack servers spec', () => {
       const ctx = contextOf({
         setFixedRates,
         setCoinrank: jest.fn(async () => {}),
-        removeDocs: jest.fn(async () => {})
+        removeDocs: jest.fn(async () => {}),
+        // pushReal reads the login's earlier push devices before it sets
+        // the rates:
+        find: jest.fn(async () => [])
       })
       await expect(spec.scenarios[scenario](ctx)).rejects.toThrow(
         'UnitsNotReady'
