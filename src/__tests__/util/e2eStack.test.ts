@@ -465,7 +465,7 @@ describe('the keys cache', () => {
 describe('stackOr', () => {
   const fallback = ['https://fallback.example.test']
 
-  it('gives the stack’s host for info, rates, push and referral', async () => {
+  it('gives the stack’s host for info, rates, push, referral and logs', async () => {
     const { e2eStack } = freshModules(
       await makeStackDisklet('{"name":"p07"}'),
       {
@@ -484,6 +484,9 @@ describe('stackOr', () => {
     expect(await e2eStack.stackOr('referral', fallback)).toEqual([
       'https://referral.p07.edgetest.co'
     ])
+    expect(await e2eStack.stackOr('logs', fallback)).toEqual([
+      'https://logs.p07.edgetest.co'
+    ])
   })
 
   it('gives the fallback without a saved stack', async () => {
@@ -494,11 +497,13 @@ describe('stackOr', () => {
     expect(await e2eStack.stackOr('rates', fallback)).toBe(fallback)
     expect(await e2eStack.stackOr('push', fallback)).toBe(fallback)
     expect(await e2eStack.stackOr('referral', fallback)).toBe(fallback)
+    expect(await e2eStack.stackOr('logs', fallback)).toBe(fallback)
   })
 
   it('gives the fallback without the flag, even with a saved stack', async () => {
     const { e2eStack } = freshModules(await makeStackDisklet('{"name":"p07"}'))
     expect(await e2eStack.stackOr('rates', fallback)).toBe(fallback)
+    expect(await e2eStack.stackOr('logs', fallback)).toBe(fallback)
   })
 })
 
