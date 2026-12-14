@@ -326,11 +326,13 @@ export const ownRefClaimKey = (
 /**
  * Runs `fn` holding a composition's claim, `<cache>/claims/<key>/` (cache.ts's
  * `claim`), from finding no complete build until the build is requested. A
- * waiter waits while the holder's process lives, up to `buildTimeoutMinutes`
- * (the holder may be packing native modules), takes over a claim whose
- * process is gone, and fails at once with the holder's error when the holder
- * failed while this run waited (not when its own setup or its look failed:
- * the waiter then runs its own checks and looks itself).
+ * holder that packs names in the claim when its packs and push must end
+ * (`holdMs`, packs.ts's packsAndPushMs). A waiter waits while the holder's
+ * process lives, up to `buildTimeoutMinutes`, or that long past the moment
+ * the holder named; takes over a claim whose process is gone; and fails at
+ * once with the holder's error when the holder failed while this run
+ * waited (not when its own setup or its look failed: the waiter then runs
+ * its own checks and looks itself).
  */
 async function claimComposition<T>(
   ctx: BuildContext,
