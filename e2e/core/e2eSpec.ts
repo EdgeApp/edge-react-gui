@@ -35,15 +35,6 @@ export const SURFACE_APP: Record<Surface, AppKind> = {
   'android-app': 'edge-android'
 }
 
-/**
- * Each surface's default class: the phone its specs' roles name unless they
- * ask for another. A surface may run other classes too (CLASS_SURFACE).
- */
-export const SURFACE_CLASS: Record<Surface, DeviceClass> = {
-  'ios-app': 'ios-phone',
-  'android-app': 'android-phone'
-}
-
 /** The platform each surface's devices run, as Mason attaches them. */
 export const SURFACE_PLATFORM: Record<Surface, Platform> = {
   'ios-app': 'ios',
@@ -51,8 +42,8 @@ export const SURFACE_PLATFORM: Record<Surface, Platform> = {
 }
 
 /**
- * The surface each class's devices run. A surface may run several classes
- * (the larger iPhone runs `ios-app`); SURFACE_CLASS is its default one.
+ * The surface each class's devices run. A surface may run several classes:
+ * `ios-app` runs both the iPhone 15 and the larger iPhone 15 Plus.
  */
 export const CLASS_SURFACE: Record<DeviceClass, Surface> = {
   'ios-phone': 'ios-app',

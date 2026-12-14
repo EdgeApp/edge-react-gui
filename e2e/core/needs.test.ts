@@ -15,8 +15,7 @@ import {
   CLASS_SURFACE,
   classSurface,
   DEVICE_CLASSES,
-  type EdgeE2eSpec,
-  SURFACE_CLASS
+  type EdgeE2eSpec
 } from './e2eSpec'
 import {
   CLASS_OS,
@@ -341,12 +340,11 @@ describe('goldens', () => {
     ).toBeUndefined()
   })
 
-  it('sends both iPhone classes to the iOS surface, the iPhone 15 by default', () => {
+  it('sends both iPhone classes to the iOS surface', () => {
     expect(DEVICE_CLASSES).toContain('ios-phone-plus')
     expect(classSurface('ios-phone')).toBe('ios-app')
     expect(classSurface('ios-phone-plus')).toBe('ios-app')
     expect(classSurface('android-phone')).toBe('android-app')
-    expect(SURFACE_CLASS['ios-app']).toBe('ios-phone')
     expect(CLASS_OS).toEqual({
       'ios-phone': 'ios',
       'android-phone': 'android',
@@ -473,6 +471,9 @@ describe('the golden and AI lint', () => {
       'platform/devices/tour#tour/settings-scrolled-android-phone-android16',
       // The larger iPhone's golden is a golden checkpoint of its own:
       'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-ios26',
+      // A class none of the spec's roles needs, though its surface runs it:
+      'platform/devices/tour#tour/settings-scrolled-ios-phone-plus-ios26',
+      'platform/devices/largePhone#walletList/wallet-list-ios-phone-ios26',
       // A checkpoint with no golden any more (its screen shows prices):
       'platform/devices/tour#tour/wallets-listed-android-phone-android17',
       'platform/devices/tour#tour/wallets-listed-ios-phone',
@@ -495,9 +496,11 @@ describe('the golden and AI lint', () => {
         .sort()
     ).toEqual(
       [
+        'platform/devices/largePhone#walletList/wallet-list-ios-phone-ios26',
         'platform/devices/none#tour/wallets-listed-ios-phone-ios26',
         'platform/devices/tour#nope/wallets-listed-ios-phone-ios26',
         'platform/devices/tour#tour/back-home-ios-phone-ios26',
+        'platform/devices/tour#tour/settings-scrolled-ios-phone-plus-ios26',
         'platform/devices/tour#tour/wallets-listed-android-phone-android17',
         'platform/devices/tour#tour/wallets-listed-ios-phone',
         'platform/devices/tour#tour/wallets-listed-ios-phone-android16',
