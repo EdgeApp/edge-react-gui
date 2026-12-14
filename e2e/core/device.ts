@@ -716,7 +716,11 @@ export interface EdgeDevice {
   openLink: Command<OpenLinkParams>
   launchApp: Command<LaunchAppParams>
   killApp: Command<KillAppParams>
-  /** Erases the app's data. Only the runner calls it, before the stack link. */
+  /**
+   * Erases the app's data, saved stack included. The runner calls it before
+   * the stack link; a spec calls it only through `launchOffStack`
+   * (`rigs/launch.ts`), to check the app off a stack.
+   */
   clearState: Command<ClearStateParams>
   /** A PNG of the screen. */
   screenshot: () => Promise<Uint8Array>

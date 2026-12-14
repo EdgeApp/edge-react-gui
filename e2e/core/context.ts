@@ -65,6 +65,13 @@ export interface EdgeE2eContext {
     hosts: StackHandle['hosts']
     control: ControlClient
   }
+  /**
+   * The modules the app was built from, as result.json records them: module
+   * → commit, or `npm:<version>` for one pinned from npm. A module the run
+   * did not name with `--with` may be absent, on the version this checkout
+   * pins.
+   */
+  composition: Record<string, string>
   /** A third-party key the spec declares in `secrets`. */
   secret: (name: string) => string
   checkpoint: (id: string, opts?: CheckpointOptions) => Promise<void>
@@ -91,6 +98,8 @@ export interface ContextParts {
   apps: Partial<Record<AppKind, string>>
   accounts: WorldAccount[]
   stack: EdgeE2eContext['stack']
+  /** The handoff's composition; none by default. */
+  composition?: Record<string, string>
   /** The spec's declared secret names. */
   declaredSecrets: string[]
   secrets: Record<string, string>
@@ -141,6 +150,7 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
       return found
     },
     stack: parts.stack,
+    composition: parts.composition ?? {},
     secret(name) {
       if (!parts.declaredSecrets.includes(name)) {
         throw new HarnessError(`Secret ${name} is not in the spec's secrets`)

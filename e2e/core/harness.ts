@@ -368,6 +368,7 @@ export async function runScenario(
       apps: handoff.apps,
       accounts,
       stack: { name: handoff.stack.name, hosts: handoff.stack.hosts, control },
+      composition: handoff.composition ?? {},
       declaredSecrets: spec.secrets ?? [],
       secrets: handoff.secrets ?? {},
       runDir: handoff.runDir,
