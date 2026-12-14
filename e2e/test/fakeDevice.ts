@@ -85,6 +85,69 @@ export interface FakeDevice extends EdgeDevice {
 export const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47])
 export const MP4 = Uint8Array.from([0x00, 0x00, 0x00, 0x18])
 
+/**
+ * Selector fields Mason honours only on the web (its
+ * `platformSupportedFields`). Its iOS and Android drivers log that each
+ * "will be ignored", so a selector that leans on one matches
+ * whatever element comes first. The fake refuses them, so a rig that uses
+ * one fails its unit test instead of tapping the wrong element on a phone.
+ */
+const WEB_ONLY_FIELDS = [
+  'textRegex',
+  'textContains',
+  'placeholder',
+  'role',
+  'href',
+  'alt',
+  'title',
+  'name',
+  'testId',
+  'nth'
+]
+
+/** The fields that hold another selector, which a phone also matches. */
+const NESTED_FIELDS = [
+  'childOf',
+  'below',
+  'above',
+  'leftOf',
+  'rightOf',
+  'containsChild',
+  'insideOf'
+]
+
+/** The first web-only field in a selector or the selectors it nests. */
+function webOnlyField(selector: object): string | undefined {
+  const fields = selector as Record<string, unknown>
+  const own = WEB_ONLY_FIELDS.find(field => fields[field] != null)
+  if (own != null) return own
+  const nested: Array<[string, unknown]> = [
+    ...NESTED_FIELDS.map((field): [string, unknown] => [field, fields[field]]),
+    ...(Array.isArray(fields.containsDescendants)
+      ? fields.containsDescendants.map((inner): [string, unknown] => [
+          'containsDescendants',
+          inner
+        ])
+      : [])
+  ]
+  for (const [field, inner] of nested) {
+    if (inner == null || typeof inner !== 'object') continue
+    const found = webOnlyField(inner)
+    if (found != null) return `${field}.${found}`
+  }
+  return undefined
+}
+
+/** Refuses a selector a phone would not match as written. */
+function phoneSelector(command: string, selector: object): void {
+  const field = webOnlyField(selector)
+  if (field != null) {
+    throw new Error(
+      `${command}: Mason ignores ${field} on a phone, so the step would match the first element`
+    )
+  }
+}
+
 function label(selector: ElementSelector & { point?: string }): string {
   return String(selector.text ?? selector.id ?? selector.point ?? '?')
 }
@@ -161,6 +224,7 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
 
     async tapOn(params) {
       step('tapOn', params)
+      phoneSelector('tapOn', params)
       const name = label(params)
       if ((failures[name] ?? 0) > 0) {
         failures[name]--
@@ -195,6 +259,9 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
     },
     async scrollUntilVisible(params) {
       step('scrollUntilVisible', params)
+      if (params.element != null) {
+        phoneSelector('scrollUntilVisible', params.element)
+      }
       if (
         params.element != null &&
         !visible(params.element as ElementSelector)
@@ -207,6 +274,7 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
     },
     async assertVisible(params) {
       step('assertVisible', params)
+      phoneSelector('assertVisible', params)
       if (!visible(params) && params.optional !== true) {
         throw failed(`${label(params)} is not visible`)
       }
@@ -214,6 +282,7 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
     },
     async assertNotVisible(params) {
       step('assertNotVisible', params)
+      phoneSelector('assertNotVisible', params)
       if (visible(params) && params.optional !== true) {
         throw failed(`${label(params)} is visible`)
       }
@@ -221,6 +290,9 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
     },
     async assertScreenshot(params) {
       step('assertScreenshot', params)
+      for (const selector of params.mask ?? []) {
+        phoneSelector('assertScreenshot', selector)
+      }
       // As Mason does, a mask element not on screen fails the step, with no
       // numbers:
       const missing = (params.mask ?? []).find(

@@ -27,6 +27,25 @@ const contextOf = (device: FakeDevice, logs: string[] = []): EdgeE2eContext =>
     log: (line: string) => logs.push(line)
   } as unknown as EdgeE2eContext)
 
+describe('the fake device', () => {
+  it('refuses a selector field Mason ignores on a phone, nested or not', async () => {
+    const device = makeFakeDevice({ screen: ['Allow'] })
+    await expect(
+      device.tapOn({ textRegex: '^Allow$', optional: true })
+    ).rejects.toThrow(
+      'tapOn: Mason ignores textRegex on a phone, so the step would match the first element'
+    )
+    await expect(
+      device.assertVisible({ text: 'Allow', below: { textContains: 'Allo' } })
+    ).rejects.toThrow('Mason ignores below.textContains on a phone')
+    await device.tapOn({
+      text: 'Allow',
+      below: { id: 'sheet' },
+      optional: true
+    })
+  })
+})
+
 describe('launchOffStack', () => {
   it('clears the app, then launches it to the welcome screen', async () => {
     const device = makeFakeDevice({ screen: [WELCOME_TEXT] })
