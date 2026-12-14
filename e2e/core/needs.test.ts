@@ -19,6 +19,7 @@ import {
   SURFACE_CLASS
 } from './e2eSpec'
 import {
+  CLASS_OS,
   goldenKey,
   goldenPinPath,
   listPinKeys,
@@ -346,6 +347,11 @@ describe('goldens', () => {
     expect(classSurface('ios-phone-plus')).toBe('ios-app')
     expect(classSurface('android-phone')).toBe('android-app')
     expect(SURFACE_CLASS['ios-app']).toBe('ios-phone')
+    expect(CLASS_OS).toEqual({
+      'ios-phone': 'ios',
+      'android-phone': 'android',
+      'ios-phone-plus': 'ios'
+    })
     expect(() => classSurface('ipad' as never)).toThrow('No surface runs ipad')
     for (const cls of DEVICE_CLASSES) expect(CLASS_SURFACE[cls]).toBeDefined()
   })

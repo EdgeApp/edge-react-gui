@@ -1,7 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 
-import { DEVICE_CLASSES, type DeviceClass, type Platform } from './e2eSpec'
+import {
+  CLASS_SURFACE,
+  DEVICE_CLASSES,
+  type DeviceClass,
+  type Platform,
+  SURFACE_PLATFORM
+} from './e2eSpec'
 import { walkFiles } from './files'
 
 /**
@@ -27,12 +33,13 @@ export interface GoldenSuite {
   parents: Record<string, string[]>
 }
 
-/** The OS each device class runs: a golden's key names it with its major. */
-export const CLASS_OS: Record<DeviceClass, Platform> = {
-  'ios-phone': 'ios',
-  'android-phone': 'android',
-  'ios-phone-plus': 'ios'
-}
+/**
+ * The OS each device class runs, its surface's platform: a golden's key
+ * names it with its major.
+ */
+export const CLASS_OS = Object.fromEntries(
+  DEVICE_CLASSES.map(c => [c, SURFACE_PLATFORM[CLASS_SURFACE[c]]])
+) as Record<DeviceClass, Platform>
 
 /** Whether `os` is the OS `deviceClass` runs. */
 export function osFitsClass(deviceClass: DeviceClass, os: string): boolean {

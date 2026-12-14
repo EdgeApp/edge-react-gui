@@ -822,7 +822,7 @@ describe('validate', () => {
         loaders
       )
     ).toEqual([
-      'ios-app: role p needs a ios-phone, not android-phone',
+      'ios-app: role p needs ios-phone or ios-phone-plus, not android-phone',
       'ios-app: role q is named twice',
       "ios-app: role r needs simulator: 'never'"
     ])
@@ -858,7 +858,7 @@ describe('validate', () => {
         dir,
         loaders
       )
-    ).toEqual(['android-app: role p needs a android-phone, not ios-phone-plus'])
+    ).toEqual(['android-app: role p needs android-phone, not ios-phone-plus'])
   })
 
   it('reports a world.ts that does not load, and goes on', () => {

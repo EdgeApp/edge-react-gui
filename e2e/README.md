@@ -46,7 +46,7 @@ npm run -s e2e -- world build|verify <world> --stack <handle file>
 `defineHarness({...})` from `core/e2eSpec.ts`:
 
 - `id` (the file's path under `tests/`), `title`, `kind` (`e2e` or `integration`), and `covers`, the globs of the code it proves, which `select` reads.
-- `surfaces`: for `ios-app` and `android-app`, the device roles. A role is `{ role, needs: { class, features? }, simulator: 'never' }`. `class` is one of `DEVICE_CLASSES`, never a device's name; no feature exists yet. Every role is a physical phone: the runner never makes a simulator.
+- `surfaces`: for `ios-app` and `android-app`, the device roles. A role is `{ role, needs: { class, features? }, simulator: 'never' }`. `class` is one of `DEVICE_CLASSES`, never a device's name; a new class goes in `runner/classes.json` too, which the runner leases by. No feature exists yet. Every role is a physical phone: the runner never makes a simulator.
   - A surface's roles may need any class that runs it (`CLASS_SURFACE`): `ios-app` runs `ios-phone` (the iPhone 15, its default) and `ios-phone-plus` (the larger iPhone 15 Plus); `android-app` runs `android-phone`. The runner leases a phone only of the exact class a role needs, so an `ios-phone` role never gets the Plus.
   - To ask for the larger phone, give the iOS surface's role `{ role: 'phone', needs: { class: 'ios-phone-plus' }, simulator: 'never' }`, as `tests/platform/devices/largePhone.e2e.ts` does. Its goldens are keyed by that class (`…-ios-phone-plus-ios26`), so they are never compared with an iPhone 15's, and the first run accepts them with `--accept-goldens`.
 - `stack: 'isolated'`, a pool stack of the test's own.

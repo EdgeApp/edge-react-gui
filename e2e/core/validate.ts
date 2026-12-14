@@ -11,7 +11,6 @@ import {
   KINDS,
   type Surface,
   SURFACE_APP,
-  SURFACE_CLASS,
   SURFACES
 } from './e2eSpec'
 import { walkFiles } from './files'
@@ -158,6 +157,8 @@ function surfaceProblems(surface: string, needs: unknown): string[] {
     (needs as { devices?: unknown } | null)?.devices ?? []
   if (!Array.isArray(devices)) return [`${surface}: devices must be a list`]
   if (devices.length === 0) problems.push(`${surface} needs a device`)
+  // The classes that run the surface; none for an unknown surface:
+  const fitting = DEVICE_CLASSES.filter(c => CLASS_SURFACE[c] === surface)
   const seen = new Set<unknown>()
   for (const raw of devices as unknown[]) {
     if (raw == null || typeof raw !== 'object') {
@@ -181,15 +182,13 @@ function surfaceProblems(surface: string, needs: unknown): string[] {
       problems.push(`${surface}: role ${name} needs simulator: 'never'`)
     }
     const cls = role.needs?.class
-    const wanted = SURFACE_CLASS[surface as Surface]
     if (!(DEVICE_CLASSES as readonly unknown[]).includes(cls)) {
       problems.push(`${surface}: role ${name} has unknown class ${String(cls)}`)
-    } else if (
-      wanted != null &&
-      CLASS_SURFACE[cls as DeviceClass] !== (surface as Surface)
-    ) {
+    } else if (fitting.length > 0 && !fitting.includes(cls as DeviceClass)) {
       problems.push(
-        `${surface}: role ${name} needs a ${wanted}, not ${String(cls)}`
+        `${surface}: role ${name} needs ${fitting.join(' or ')}, not ${String(
+          cls
+        )}`
       )
     }
     const features: unknown = role.needs?.features ?? []

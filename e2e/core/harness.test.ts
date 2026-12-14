@@ -25,13 +25,16 @@ import { launchCleared } from '../rigs/launch'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
 import { makeHandoff } from '../test/handoff'
 import hello from '../tests/accounts/login/wallets.e2e'
+import largePhone from '../tests/platform/devices/largePhone.e2e'
 import type { EdgeE2eContext } from './context'
 import { type ControlClient, ControlError } from './control'
 import { DeviceError } from './device'
 import {
   ControlError as HarnessControlError,
   DeviceError as HarnessDeviceError,
+  deviceOsProblem,
   type Handoff,
+  handoffProblem,
   isProgrammingError,
   type Live,
   pickSurface,
@@ -569,6 +572,69 @@ describe('a single-surface run', () => {
     expect(noSurface.reason).toBe(
       'accounts/login/wallets has no surface android-app'
     )
+  })
+})
+
+describe('the larger iPhone', () => {
+  const plus = (
+    over: Partial<Handoff['devices'][string]> = {}
+  ): Handoff['devices'] => ({
+    phone: {
+      id: 'device-3',
+      deviceClass: 'ios-phone-plus',
+      lease: 'lease-3',
+      os: 'ios',
+      osMajor: 26,
+      ...over
+    }
+  })
+
+  it("runs largePhone's role on a Plus, as iOS with the iOS app", async () => {
+    const devices = plus()
+    expect(
+      handoffProblem(largePhone, 'walletList', handoff({ devices }))
+    ).toBeUndefined()
+    expect(deviceOsProblem(largePhone, 'ios-app', devices)).toBeUndefined()
+    // The context reads the platform and app from the Plus's class:
+    let seen: string[] = []
+    const probe = {
+      ...largePhone,
+      scenarios: {
+        async probe(ctx: EdgeE2eContext) {
+          await launchCleared(ctx, 'phone')
+          seen = [ctx.platform('phone'), ctx.app('phone')]
+        }
+      }
+    }
+    const result = await runScenario(
+      probe,
+      'probe',
+      handoff({ devices }),
+      live(),
+      { control }
+    )
+    expect([result.status, result.surface]).toEqual(['passed', 'ios-app'])
+    expect(seen).toEqual(['ios', 'test.edge.ios'])
+    expect(attaches).toEqual([
+      { id: 'device-3', opts: { platform: 'ios', appId: 'test.edge.ios' } }
+    ])
+  })
+
+  it('refuses an iPhone 15 for its role, and a Plus that is not on iOS', async () => {
+    const reason = 'Role phone needs class ios-phone-plus, not ios-phone'
+    expect(handoffProblem(largePhone, 'walletList', handoff())).toBe(reason)
+    expect(
+      deviceOsProblem(largePhone, 'ios-app', plus({ os: 'android' }))
+    ).toBe('Role phone: os "android" does not fit class ios-phone-plus')
+    const result = await runScenario(
+      largePhone,
+      'walletList',
+      handoff(),
+      live(),
+      { control }
+    )
+    expect(result).toMatchObject({ status: 'blocked', reason })
+    expect(attaches).toEqual([])
   })
 })
 

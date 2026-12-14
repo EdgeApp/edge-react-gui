@@ -5,6 +5,11 @@ import type { EdgeE2eContext } from './context'
 export const SURFACES = ['ios-app', 'android-app'] as const
 export type Surface = (typeof SURFACES)[number]
 
+/**
+ * Every class a role may need. The runner leases by its own list,
+ * `e2e/runner/classes.json`, which core may not import: a new class goes in
+ * both, and the runner's tests hold the two lists equal.
+ */
 export const DEVICE_CLASSES = [
   'ios-phone',
   'android-phone',
@@ -30,7 +35,10 @@ export const SURFACE_APP: Record<Surface, AppKind> = {
   'android-app': 'edge-android'
 }
 
-/** The device class each surface runs on. */
+/**
+ * Each surface's default class: the phone its specs' roles name unless they
+ * ask for another. A surface may run other classes too (CLASS_SURFACE).
+ */
 export const SURFACE_CLASS: Record<Surface, DeviceClass> = {
   'ios-app': 'ios-phone',
   'android-app': 'android-phone'
@@ -42,7 +50,6 @@ export const SURFACE_PLATFORM: Record<Surface, Platform> = {
   'android-app': 'android'
 }
 
-/** The surface a device class runs: one each today. */
 /**
  * The surface each class's devices run. A surface may run several classes
  * (the larger iPhone runs `ios-app`); SURFACE_CLASS is its default one.
@@ -53,6 +60,7 @@ export const CLASS_SURFACE: Record<DeviceClass, Surface> = {
   'ios-phone-plus': 'ios-app'
 }
 
+/** The surface a class's devices run; throws for a class no surface runs. */
 export function classSurface(deviceClass: DeviceClass): Surface {
   const found = CLASS_SURFACE[deviceClass]
   if (found == null) throw new Error(`No surface runs ${deviceClass}`)
