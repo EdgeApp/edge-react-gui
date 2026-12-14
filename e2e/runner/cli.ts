@@ -655,7 +655,7 @@ export function runDepsOf(
       const space = await wiring.secrets.space(SECRETS.testingSpace)
       return goldenStore(s3Of(deps)(space), space.key, space.bucket)
     },
-    download: async (buildId, path) => {
+    download: async (buildId, path, part) => {
       const target = wiring.target()
       await downloadTo({
         url: new URL(`${target.origin}/api/v2/builds/${buildId}/download`),
@@ -664,6 +664,7 @@ export function runDepsOf(
         pinMismatch: pinMismatchOf(target),
         keyName: workKeyOf(target),
         path,
+        part,
         ca: deps.downloadCa
       })
     },

@@ -3,8 +3,8 @@
 //
 //   1. the build is downloaded from the builds server once per build id into
 //      `<buildsDir>/<build id>/` and reused from there. Runs on one machine
-//      share that directory: a download holds its lock (the module cache's
-//      primitive, `<build dir>/edge-e2e.lock`) and writes a file of its own
+//      share that directory: a download holds its lock (dirLock.ts,
+//      `<build dir>/edge-e2e.lock`) and writes one part file, its own
 //      run's, renamed into place once whole, so runs installing one build
 //      at once download it once and never truncate each other's file;
 //   2. it is uploaded to the device's node as a blob; the app is uninstalled,
@@ -33,7 +33,7 @@
 //
 // `onStep` hears each phase as it begins, for the run's `setupFailed`.
 
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { DEVELOP_APP, PRODUCTION_APP } from './compositions/build/mason'
@@ -53,8 +53,11 @@ export interface AppsContext {
     'upload' | 'install' | 'uninstall' | 'attach' | 'detach'
   >
   buildsDir: string
-  /** Downloads a build from the builds server to a file (build/mason.ts downloadTo). */
-  download: (buildId: number, path: string) => Promise<void>
+  /**
+   * Downloads a build from the builds server to a file, through the part
+   * file given, renamed into place once whole (build/mason.ts downloadTo).
+   */
+  download: (buildId: number, path: string, part?: string) => Promise<void>
   say: (line: string) => void
   onStep?: (phase: AppPhase) => void
   /** Waits between looks for Android's chooser (tests pass a fake). */
@@ -299,7 +302,9 @@ const EXTENSIONS: Record<string, string> = { ios: 'ipa', android: 'apk' }
  * and reused after that (a partial download is never taken for one). The
  * download holds the directory's lock and writes this run's own
  * `<file>.<run id>.part`, renamed into place once whole; a run that waited
- * for the lock finds the finished file and reuses it.
+ * for the lock finds the finished file and reuses it. Part files found
+ * there under the lock are a gone run's (only the holder writes one), and
+ * are removed.
  */
 export async function localBuild(
   ctx: Pick<AppsContext, 'buildsDir' | 'download' | 'say' | 'lock'>,
@@ -308,7 +313,7 @@ export async function localBuild(
   const dir = join(ctx.buildsDir, String(build.id))
   const kept = (): string | undefined => {
     const name = existsSync(dir)
-      ? readdirSync(dir).find(name => /\.(ipa|apk)$/.test(name))
+      ? readdirSync(dir).find(file => /\.(ipa|apk)$/.test(file))
       : undefined
     return name == null ? undefined : join(dir, name)
   }
@@ -324,6 +329,10 @@ export async function localBuild(
     async () => {
       const after = kept()
       if (after != null) return reuse(after)
+      for (const left of readdirSync(dir).filter(file =>
+        file.endsWith('.part')
+      ))
+        rmSync(join(dir, left), { force: true })
       const file = join(
         dir,
         `edge-${build.id}.${EXTENSIONS[build.platform] ?? 'app'}`
@@ -331,8 +340,7 @@ export async function localBuild(
       const part = `${file}.${ctx.lock?.runId ?? lockRunId()}.part`
       ctx.say(`build ${build.id}: downloading from the builds server`)
       try {
-        await ctx.download(build.id, part)
-        renameSync(part, file)
+        await ctx.download(build.id, file, part)
       } finally {
         rmSync(part, { force: true })
       }

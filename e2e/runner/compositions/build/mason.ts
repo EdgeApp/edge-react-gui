@@ -169,6 +169,9 @@ export const httpsTransport: MasonTransport = async request => {
 
 const REDIRECTS = [301, 302, 303, 307, 308]
 
+/** How long a build download may go with no bytes before it is broken off. */
+export const DOWNLOAD_IDLE_MS = 2 * 60 * 1000
+
 /** Opens a GET and answers its response once the headers arrive. */
 async function openGet(
   url: URL,
@@ -204,9 +207,11 @@ const errorText = async (response: IncomingMessage): Promise<string> => {
  * Downloads a build from the builds server to `path`: `GET /api/v2/builds/<id>/download`
  * with the key and the pin, then the one redirect the builds server answers for a build
  * kept in a Space, to the signed URL with normal CA verification and no
- * `Authorization`. The body streams to `<path>.part`, renamed once whole.
- * The signed URL is never logged or put in an error. `ca` replaces the
- * system CAs for the redirect's host (tests only).
+ * `Authorization`. The body streams to `part` (default `<path>.part`),
+ * renamed once whole; a body that sends nothing for `idleMs` (default
+ * DOWNLOAD_IDLE_MS) is broken off, so a stalled download fails rather than
+ * holding its build's lock. The signed URL is never logged or put in an
+ * error. `ca` replaces the system CAs for the redirect's host (tests only).
  */
 export async function downloadTo(options: {
   url: URL
@@ -214,6 +219,8 @@ export async function downloadTo(options: {
   pin?: string
   pinMismatch?: string
   path: string
+  part?: string
+  idleMs?: number
   ca?: string
   /** How a refusal names the key (`your work key (<source>)`). */
   keyName?: string
@@ -271,16 +278,28 @@ export async function downloadTo(options: {
       `the builds server answered ${status} to ${what}: ${why}`
     )
   }
-  const part = `${options.path}.part`
+  const part = options.part ?? `${options.path}.part`
+  const idleMs = options.idleMs ?? DOWNLOAD_IDLE_MS
   let bytes = 0
+  let idle: NodeJS.Timeout | undefined
+  const touched = (): void => {
+    clearTimeout(idle)
+    idle = setTimeout(() => {
+      response.destroy(new Error(`nothing arrived for ${idleMs / 1000} s`))
+    }, idleMs)
+  }
+  touched()
   response.on('data', (chunk: Buffer) => {
     bytes += chunk.length
+    touched()
   })
   try {
     await pipeline(response, createWriteStream(part, { mode: 0o600 }))
   } catch (error) {
     rmSync(part, { force: true })
     throw new HarnessFault(`${what} broke off: ${(error as Error).message}`)
+  } finally {
+    clearTimeout(idle)
   }
   renameSync(part, options.path)
   return { bytes }

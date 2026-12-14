@@ -3,6 +3,7 @@ import {
   createReadStream,
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   writeFileSync
 } from 'node:fs'
@@ -808,6 +809,56 @@ describe('the transport and the build download', () => {
       await served.close()
     }
   })
+
+  it(
+    'writes the part file it is given, and breaks off a body that stalls',
+    { timeout: 10_000 },
+    async () => {
+      const { key, cert } = selfSignedPair('mason.example.test')
+      const server = createServer({ key, cert }, (req, res) => {
+        res.writeHead(200, { 'content-type': 'application/octet-stream' })
+        if (req.url === '/whole') res.end('whole build')
+        // Else one chunk, then nothing:
+        else res.write('half a build')
+      })
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+      const base = `https://127.0.0.1:${(server.address() as any).port}`
+      const pin = spkiPin(Buffer.from(cert))
+      const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-download-'))
+      try {
+        const path = join(dir, 'whole.ipa')
+        const part = join(dir, 'whole.ipa.run-1.part')
+        await downloadTo({
+          url: new URL(`${base}/whole`),
+          key: KEY,
+          pin,
+          path,
+          part
+        })
+        assert.deepEqual(readdirSync(dir), ['whole.ipa'])
+        assert.equal(readFileSync(path, 'utf8'), 'whole build')
+        await assert.rejects(
+          downloadTo({
+            url: new URL(`${base}/stall`),
+            key: KEY,
+            pin,
+            path: join(dir, 'stalled.ipa'),
+            part: join(dir, 'stalled.ipa.run-1.part'),
+            idleMs: 100
+          }),
+          /the download of \/stall broke off: nothing arrived for 0\.1 s/
+        )
+        assert.deepEqual(readdirSync(dir), ['whole.ipa'])
+      } finally {
+        server.closeAllConnections()
+        await new Promise<void>(resolve =>
+          server.close(() => {
+            resolve()
+          })
+        )
+      }
+    }
+  )
 
   it('refuses a redirect with no location, and a second redirect', async () => {
     const { key, cert } = selfSignedPair('mason.example.test')

@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -329,14 +336,15 @@ describe('apps', () => {
     const parts: string[] = []
     // A slow download, written in two halves, so the other run looks while
     // it is half written:
-    ctx.download = async (id: number, path: string) => {
+    ctx.download = async (id: number, path: string, part?: string) => {
       ctx.downloads.push(id)
-      parts.push(path)
-      writeFileSync(path, bytes.subarray(0, bytes.length / 2))
+      parts.push(part!)
+      writeFileSync(part!, bytes.subarray(0, bytes.length / 2))
       await new Promise(resolve => setTimeout(resolve, 50))
-      writeFileSync(path, bytes)
+      writeFileSync(part!, bytes)
+      renameSync(part!, path)
     }
-    const run = (runId: string): any => ({
+    const run = (runId: string): Parameters<typeof localBuild>[0] => ({
       ...ctx,
       lock: { runId, pollMs: 10 }
     })
@@ -353,10 +361,20 @@ describe('apps', () => {
     assert.deepEqual(readdirSync(join(ctx.buildsDir, '44')), ['edge-44.ipa'])
   })
 
+  it('removes the part file a gone run left, under the lock, before it downloads', async () => {
+    const { ctx } = setup()
+    const dir = join(ctx.buildsDir, '46')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'edge-46.ipa.20261201-0900-dead.part'), 'half')
+    const file = await localBuild(ctx, { id: 46, platform: 'ios' })
+    assert.deepEqual(readdirSync(dir), ['edge-46.ipa'])
+    assert.equal(file, join(dir, 'edge-46.ipa'))
+  })
+
   it('leaves no part file and no build after a failed download', async () => {
     const { ctx } = setup()
-    ctx.download = async (_id: number, path: string) => {
-      writeFileSync(path, 'half')
+    ctx.download = async (_id: number, _path: string, part?: string) => {
+      writeFileSync(part!, 'half')
       throw new Error('connection reset')
     }
     await assert.rejects(

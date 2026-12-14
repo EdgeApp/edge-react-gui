@@ -149,7 +149,7 @@ export interface RunDeps {
   readStack: (ref: string) => Promise<StackHandle>
   control: (handle: StackHandle) => ControlClient
   goldens: () => Promise<GoldenStore>
-  download: (buildId: number, path: string) => Promise<void>
+  download: (buildId: number, path: string, part?: string) => Promise<void>
   containment?: Containment
 }
 
