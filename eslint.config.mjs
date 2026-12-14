@@ -175,8 +175,9 @@ export default [
   {
     ignores: [
       '**/scratch.*',
-      // Typed by @mason/types, which is not on npm. A pattern rather than
-      // the file's name, which updateEslintWarnings.ts would remove:
+      // Node code outside the app's tsconfig project (tsconfig.masonfile.json
+      // type-checks it), so the type-aware rules cannot parse it. A pattern
+      // rather than the file's name, which updateEslintWarnings.ts would remove:
       'Masonfile.*',
       'android/*',
       'artifacts/*',

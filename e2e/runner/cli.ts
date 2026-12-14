@@ -92,7 +92,7 @@ import {
   workKeyOf,
   workTarget
 } from './mason'
-import { resolvedMasonBin } from './masonCli'
+import { masonCliBin } from './masonCli'
 import { excludedSet, isExcluded } from './mesh'
 import { hide } from './redact'
 import { type RunDeps, runTest } from './run'
@@ -150,7 +150,7 @@ export interface CliDeps {
     args: string[],
     env: NodeJS.ProcessEnv
   ) => Promise<number>
-  /** Resolves the `mason` binary (masonCli.ts: the newest release in its range, by default). */
+  /** Resolves the `mason` binary (masonCli.ts: the one `@edge.app/mason` bundles, by default). */
   masonBin?: (env: NodeJS.ProcessEnv) => Promise<string>
   /** Merged into every module cache context the CLI makes. */
   cache?: Partial<CacheContext>
@@ -1042,7 +1042,7 @@ export async function main(
         const bin = await (
           deps.masonBin ??
           (async (runEnv: NodeJS.ProcessEnv) =>
-            await resolvedMasonBin({ env: runEnv }))
+            await masonCliBin({ env: runEnv }))
         )(relayEnv)
         return await (deps.interactive ?? execInherit)(
           bin,
