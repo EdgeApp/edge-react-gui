@@ -52,8 +52,7 @@ describe('the stack servers spec', () => {
       const ctx = contextOf({
         setFixedRates,
         setCoinrank: jest.fn(async () => {}),
-        removeDocs: jest.fn(async () => {}),
-        find: jest.fn(async () => [])
+        removeDocs: jest.fn(async () => {})
       })
       await expect(spec.scenarios[scenario](ctx)).rejects.toThrow(
         'UnitsNotReady'
