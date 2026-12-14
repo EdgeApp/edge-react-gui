@@ -39,19 +39,20 @@ import {
 import { openPasswordSignIn, signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
 import { goBack, openAssets } from '../../../rigs/navigation'
+import { WALLET_PRICES } from '../../../rigs/prices'
 import { openSettings, openSideMenu } from '../../../rigs/sideMenu'
 import { endQuoteSearch, EXCHANGE_ERROR } from '../../../rigs/swap'
 import { tapFirm } from '../../../rigs/tap'
 
 /**
- * The stack's own prices for this spec, anchored on USD: $10,000 for every
- * crypto asset but Ethereum's $2,500, and 0.9 euros to the dollar. Every
- * other fiat is 1:1 with USD.
+ * The stack's own prices for this spec, anchored on USD: the wallet list's
+ * ($10,000 for every crypto asset but Ethereum's $2,500), and 0.9 euros to
+ * the dollar. Every other fiat is 1:1 with USD.
  */
 const FIXED_RATES = {
-  default: 10000,
+  ...WALLET_PRICES,
   overrides: [
-    { rate: 2500, pluginId: 'ethereum', tokenId: null },
+    ...WALLET_PRICES.overrides,
     { rate: 0.9, fiatCurrency: 'iso:EUR' }
   ]
 }

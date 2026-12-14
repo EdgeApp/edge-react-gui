@@ -847,10 +847,43 @@ describe('validate', () => {
         loaders
       )
     ).toEqual([
-      'ios-app: role p needs a ios-phone, not android-phone',
+      'ios-app: role p needs ios-phone or ios-phone-plus, not android-phone',
       'ios-app: role q is named twice',
       "ios-app: role r needs simulator: 'never'"
     ])
+  })
+
+  it('lets an iOS role need the larger iPhone, and no Android role', () => {
+    const file = writeTree()
+    expect(
+      validateSpec(
+        {
+          ...good,
+          surfaces: {
+            'ios-app': {
+              devices: [phone('ios-phone-plus', 'p'), phone('ios-phone', 'q')]
+            }
+          }
+        },
+        file,
+        dir,
+        loaders
+      )
+    ).toEqual([])
+    expect(
+      validateSpec(
+        {
+          ...good,
+          apps: ['edge-android'],
+          surfaces: {
+            'android-app': { devices: [phone('ios-phone-plus', 'p')] }
+          }
+        },
+        file,
+        dir,
+        loaders
+      )
+    ).toEqual(['android-app: role p needs android-phone, not ios-phone-plus'])
   })
 
   it('reports a world.ts that does not load, and goes on', () => {
@@ -893,6 +926,7 @@ describe('validate', () => {
     expect(report.problems).toEqual([])
     expect(report.specs.map(({ spec }) => spec.id)).toEqual([
       'accounts/login/wallets',
+      'platform/devices/largePhone',
       'platform/devices/tour',
       'platform/stack/servers'
     ])

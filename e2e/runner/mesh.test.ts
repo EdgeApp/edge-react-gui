@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { DEVICE_CLASSES as HARNESS_CLASSES } from '../core/e2eSpec'
+import { CLASS_OS } from '../core/goldens'
 import {
   capabilitiesOf,
   CLASSES,
   describeNeed,
+  DEVICE_CLASSES,
   matches,
   platformOf
 } from './capabilities'
@@ -34,7 +37,12 @@ const phone = (
 
 describe('capabilities', () => {
   it('reads class and features, and matches both', () => {
-    assert.deepEqual(Object.keys(CLASSES), ['ios-phone', 'android-phone'])
+    assert.deepEqual(Object.keys(CLASSES), [
+      'ios-phone',
+      'android-phone',
+      'ios-phone-plus'
+    ])
+    assert.equal(platformOf('ios-phone-plus'), 'ios')
     assert.equal(platformOf('ios-phone'), 'ios')
     assert.equal(platformOf('android-phone'), 'android')
     assert.equal(platformOf('apple-tv'), undefined)
@@ -73,6 +81,35 @@ describe('capabilities', () => {
       capabilitiesOf(phone('b@lab', {}, { class: 'ios-phone' })),
       { class: 'ios-phone', features: [] }
     )
+  })
+
+  it("lists the harness's classes, each on the OS the harness gives it", () => {
+    // The harness may not import classes.json, so a class added to one list
+    // alone fails here rather than on a device run:
+    assert.deepEqual([...DEVICE_CLASSES].sort(), [...HARNESS_CLASSES].sort())
+    for (const cls of HARNESS_CLASSES) {
+      assert.equal(platformOf(cls), CLASS_OS[cls], cls)
+    }
+  })
+
+  it('matches the larger iPhone only to a role that needs it', () => {
+    const plus = phone('plus@lab', {}, { class: 'ios-phone-plus' })
+    const iphone = phone('iphone@lab')
+    const PLUS = { class: 'ios-phone-plus', features: [] }
+    assert.equal(matches(plus, PLUS), true)
+    assert.equal(matches(iphone, PLUS), false)
+    // An ios-phone role never gets the Plus, even when it is the only free phone:
+    assert.equal(matches(plus, IOS), false)
+    assert.deepEqual(
+      candidates([plus, iphone], IOS).map(device => device.id),
+      ['iphone@lab']
+    )
+    assert.deepEqual(
+      candidates([plus, iphone], PLUS).map(device => device.id),
+      ['plus@lab']
+    )
+    assert.deepEqual(candidates([plus], IOS), [])
+    assert.equal(describeNeed(PLUS), 'ios-phone-plus')
   })
 
   it('a device with no class matches nothing', () => {

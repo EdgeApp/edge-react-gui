@@ -157,6 +157,24 @@ describe('goldens', () => {
       undefined
     )
     assert.equal(parseGoldenKey('nonsense'), undefined)
+    // The larger iPhone's class is its own, never read as ios-phone:
+    assert.deepEqual(
+      parseGoldenKey(
+        'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-ios26'
+      ),
+      {
+        specId: 'platform/devices/largePhone',
+        scenario: 'walletList',
+        checkpoint: 'wallet-list',
+        deviceClass: 'ios-phone-plus',
+        os: 'ios',
+        osMajor: 26
+      }
+    )
+    assert.equal(
+      parseGoldenKey('platform/devices/tour#tour/x-ipad-ios26'),
+      undefined
+    )
     assert.equal(osMajorOf('26.6'), 26)
     assert.equal(osMajorOf('16'), 16)
     assert.equal(osMajorOf(undefined), undefined)
@@ -169,7 +187,8 @@ describe('goldens', () => {
     for (const variant of [
       'ios-phone-ios26',
       'ios-phone-ios27',
-      'android-phone-android16'
+      'android-phone-android16',
+      'ios-phone-plus-ios26'
     ])
       writePin(gui, DEFAULT_SUITE, `${PREFIX}wallets-listed-${variant}`, sha)
     writePin(gui, DEFAULT_SUITE, `${PREFIX}wallets-listed-ios-phone`, sha)
@@ -189,6 +208,13 @@ describe('goldens', () => {
       'wallets-listed-ios-phone-ios27'
     ])
     assert.deepEqual(keys(['ios-phone-ios25']), [])
+    // The larger iPhone's pin is its own: the iPhone 15 runs above skip it.
+    assert.deepEqual(keys(['ios-phone-plus-ios26']), [
+      'wallets-listed-ios-phone-plus-ios26'
+    ])
+    assert.deepEqual(keys(['ios-phone-plus']), [
+      'wallets-listed-ios-phone-plus-ios26'
+    ])
   })
 
   it("accepts into the new pin path, per the leased device's OS", async () => {
