@@ -15,8 +15,9 @@ import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 
 import { Blocked } from '../errors'
-import { execFile, mustSucceed } from '../exec'
+import { execFile } from '../exec'
 import { fakeClock } from '../test/fakeClock'
+import { fixtureGit } from '../test/fakes'
 import { FETCH_HOLD_MS, loggingExec } from '../test/lockedFetch'
 import { type CacheContext, fetchOrigin, worktree } from './cache'
 import {
@@ -28,8 +29,10 @@ import {
   type LockOptions,
   lockRunId,
   type LockUse,
+  lstartTime,
   pidAlive,
   PROCESS_STARTED,
+  processAlive,
   processStarted,
   readHolder,
   setLockRunId,
@@ -55,7 +58,7 @@ const ME: LockHolder = { runId: 'run-me', pid: process.pid, at: AT }
 /** withDirLock with the clone lock's lines. */
 const locked = async <T>(
   dir: string,
-  fn: () => Promise<T>,
+  fn: (holder: LockHolder) => Promise<T>,
   options: LockOptions & { children?: boolean } = {}
 ): Promise<T> => await withDirLock(dir, fn, { ...USE, ...options })
 
@@ -227,6 +230,63 @@ describe('dirLock', () => {
       write(dir, { runId: 'run-b', pid: 4242, at: AT })
     })
     assert.equal(readHolder(lockOf(dir))?.runId, 'run-b')
+    // Nor one naming another run of this pid, taken at the same moment:
+    rmSync(lockOf(dir))
+    await locked(dir, async holder => {
+      write(dir, { ...holder, runId: 'run-c' })
+    })
+    assert.equal(readHolder(lockOf(dir))?.runId, 'run-c')
+  })
+
+  it('passes the step the holder it took', async () => {
+    const dir = fresh()
+    const seen = await locked(dir, async holder => holder, { runId: 'run-a' })
+    assert.equal(seen.runId, 'run-a')
+    assert.equal(seen.pid, process.pid)
+    assert.equal(seen.started, PROCESS_STARTED.toISOString())
+  })
+
+  it('notes a child only in a lock that still names this run', async () => {
+    const dir = fresh()
+    const other: LockHolder = { runId: 'run-b', pid: 4242, at: AT }
+    const warnings: string[] = []
+    const warn = (warning: Error): void => {
+      warnings.push(warning.message)
+    }
+    process.on('warning', warn)
+    try {
+      await locked(
+        dir,
+        async () => {
+          // Another run took the lock over meanwhile:
+          write(dir, other)
+          await execFile('true', [])
+        },
+        { children: true }
+      )
+      await new Promise(resolve => setImmediate(resolve))
+    } finally {
+      process.off('warning', warn)
+    }
+    assert.deepEqual(readHolder(lockOf(dir)), other)
+    assert.ok(
+      warnings.some(line => line.includes('the lock no longer names this run'))
+    )
+    // Nor while another run is taking it over (its guard exists):
+    const guarded = fresh()
+    await locked(
+      guarded,
+      async holder => {
+        const guard = `${lockOf(guarded)}.takeover-${holder.pid}-${Date.parse(
+          holder.at
+        )}`
+        writeFileSync(guard, '{}\n')
+        await execFile('true', [])
+        assert.equal(readHolder(lockOf(guarded))?.child, undefined)
+        rmSync(guard)
+      },
+      { children: true }
+    )
   })
 
   it('takes over only the stale lock it read, one run at a time', () => {
@@ -324,6 +384,24 @@ describe('dirLock', () => {
       holderAlive(reused, () => undefined),
       true
     )
+    // A noted start later than ps's is a live holder (ps cuts it to the
+    // second, and a start is noted once node has loaded), however much
+    // later; only a start ps puts later than the noted one is another
+    // process:
+    const noted = { pid: process.pid, started: AT }
+    const at = Date.parse(AT)
+    assert.equal(
+      processAlive(noted, () => at - 5000),
+      true
+    )
+    assert.equal(
+      processAlive(noted, () => at + 1500),
+      true
+    )
+    assert.equal(
+      processAlive(noted, () => at + 5000),
+      false
+    )
     const dir = fresh()
     write(dir, reused)
     const lines: string[] = []
@@ -334,6 +412,47 @@ describe('dirLock', () => {
     assert.equal(holder.runId, 'run-a')
     assert.equal(holder.started, own)
     assert.match(lines[0], /took over .* from run run-old/)
+  })
+
+  it('reads ps in UTC, so a fall-back hour is never misread', () => {
+    const zone = process.env.TZ
+    process.env.TZ = 'America/Los_Angeles'
+    try {
+      assert.equal(
+        lstartTime('Sun Nov  1 09:30:00 2026'),
+        Date.parse('2026-11-01T09:30:00Z')
+      )
+      assert.equal(lstartTime('not a time'), undefined)
+    } finally {
+      if (zone == null) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
+
+  it('asks ps again on each poll, so a pid reused while it waits is seen', async () => {
+    const dir = fresh()
+    const own = PROCESS_STARTED.toISOString()
+    // A holder named by this live pid and its own start:
+    write(dir, { runId: 'run-b', pid: process.pid, started: own, at: AT })
+    let asked = 0
+    const lines: string[] = []
+    const clock = fakeClock()
+    const holder = await acquire(dir, USE, {
+      runId: 'run-a',
+      waitMs: 10_000,
+      now: clock.now,
+      pause: clock.pause,
+      say: line => lines.push(line),
+      // Two polls see the holder's process; then it dies and a new process
+      // takes its pid:
+      started: () =>
+        ++asked <= 2
+          ? PROCESS_STARTED.getTime()
+          : PROCESS_STARTED.getTime() + 60_000
+    })
+    assert.equal(holder.runId, 'run-a')
+    assert.equal(asked, 3)
+    assert.match(lines[1], /took over .* from run run-b/)
   })
 
   it('keeps a lock live while the child its step ran lives', async () => {
@@ -383,28 +502,15 @@ describe('dirLock', () => {
 
   describe('runs on one bare clone', () => {
     const source = join(base, 'source')
-    const env = {
-      ...process.env,
-      GIT_CONFIG_GLOBAL: '/dev/null',
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_AUTHOR_NAME: 'Test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'Test',
-      GIT_COMMITTER_EMAIL: 'test@example.com'
-    }
-    const sourceGit = async (...args: string[]): Promise<string> =>
-      mustSucceed(
-        `git ${args[0]}`,
-        await execFile('git', args, { cwd: source, env })
-      ).trim()
 
-    before(async () => {
+    before(() => {
       mkdirSync(source)
-      await sourceGit('init', '--quiet', '--initial-branch=main')
+      fixtureGit(source, 'init', '--quiet', '--initial-branch=main')
       writeFileSync(join(source, 'README.md'), 'hello\n')
-      await sourceGit('add', 'README.md')
-      await sourceGit('commit', '--quiet', '--no-gpg-sign', '-m', 'first')
-      for (let i = 0; i < 6; i++) await sourceGit('branch', `jon/branch-${i}`)
+      fixtureGit(source, 'add', 'README.md')
+      fixtureGit(source, 'commit', '--quiet', '--no-gpg-sign', '-m', 'first')
+      for (let i = 0; i < 6; i++)
+        fixtureGit(source, 'branch', `jon/branch-${i}`)
     })
 
     /** Answers whether any two fetches in a log overlapped. */

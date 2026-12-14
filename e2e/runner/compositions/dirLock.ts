@@ -1,21 +1,23 @@
 // A directory's lock, `<dir>/edge-e2e.lock`, shared by every run on a
 // machine, whichever checkout or worktree started it.
 //
-// Three things use it, each naming what it locks and what the holder does
+// Four things use it, each naming what it locks and what the holder does
 // for its lines: the module cache's bare clones (cache.ts's `locked`, around
-// each git command that writes to a clone), a composition's claim
-// (compose.ts, from finding no build until it is requested) and a build's
-// download directory (apps.ts).
+// each git command that writes to a clone or reaches origin from it); two
+// kinds of claim, through cache.ts's `claim`: a composition's (compose.ts,
+// from finding no build until it is requested) and a local pack's tarball
+// (localPack.ts, from its first look at the dev Space through the upload);
+// and a build's download directory (apps.ts).
 //
 // The lock is a file made by exclusive create (a hard link of a file already
 // written, so it is never seen half written) holding the run id, the pid and
 // when that process started. A run waits for it, polling at least once a
 // second with jitter, and blocks, naming the run that holds it, when the wait
 // runs out. A lock whose holder is gone is taken over: its pid is dead, or
-// the pid now names a process that started at another time (a reboot or a
-// wrapped pid space reused it). A clone's lock also records each child
-// process its step runs (git), and stays live while that child does, so an
-// orphaned git is never joined by another.
+// the pid now names a process that started later than the one the lock
+// names (a reboot or a wrapped pid space reused it). A clone's lock also
+// records each child process its step runs (git), and stays live while that
+// child does, so an orphaned git is never joined by another.
 //
 // The lock is not re-entrant: a flow that holds a directory's lock and asks
 // for it again (directly, or from promises it started) is a fault, thrown at
@@ -83,6 +85,8 @@ export interface LockOptions {
   pause?: (ms: number) => Promise<void>
   /** Whether a holder's process (or its child) still lives (default: holderAlive). */
   alive?: (holder: LockHolder) => boolean
+  /** When a process started, for the default `alive` (default: processStarted). */
+  started?: (pid: number) => number | undefined
   /** A number in [0, 1) for the wait's jitter (default Math.random). */
   random?: () => number
   say?: (line: string) => void
@@ -114,20 +118,28 @@ export function pidAlive(pid: number): boolean {
   }
 }
 
-/** When a process started (ms, to the second, as ps says), or undefined. */
+/**
+ * When a process started (ms, to the second, as ps says), or undefined. ps
+ * is read in UTC, so the hour a fall-back repeats is never misread.
+ */
 export function processStarted(pid: number): number | undefined {
   try {
     const text = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
-      env: { ...process.env, LC_ALL: 'C' },
+      env: { ...process.env, LC_ALL: 'C', TZ: 'UTC0' },
       stdio: ['ignore', 'pipe', 'ignore']
     })
       .toString()
       .trim()
-    const at = Date.parse(text)
-    return Number.isNaN(at) ? undefined : at
+    return lstartTime(text)
   } catch {
     return undefined
   }
+}
+
+/** The time a `ps -o lstart` line printed in UTC names, or undefined. */
+export function lstartTime(text: string): number | undefined {
+  const at = Date.parse(`${text} GMT`)
+  return Number.isNaN(at) ? undefined : at
 }
 
 /** ps gives a start to the second, and a noted start is a moment late. */
@@ -135,7 +147,11 @@ const START_SLACK_MS = 2000
 
 /**
  * Whether a process a lock names still lives: its pid is alive and, when
- * the lock noted its start, the process with that pid started then.
+ * the lock noted its start, the process with that pid did not start later
+ * than that. A reused pid names a newer process; a live holder's noted
+ * start is always a little after the one ps gives (ps cuts it to the
+ * second, and node notes it once loaded), so only a start ps puts later
+ * than the noted one, by more than the slack, means the holder is gone.
  */
 export function processAlive(
   named: LockProcess,
@@ -144,10 +160,7 @@ export function processAlive(
   if (!pidAlive(named.pid)) return false
   if (named.started == null) return true
   const actual = started(named.pid)
-  return (
-    actual == null ||
-    Math.abs(actual - Date.parse(named.started)) <= START_SLACK_MS
-  )
+  return actual == null || actual <= Date.parse(named.started) + START_SLACK_MS
 }
 
 /** Whether a lock's holder, or the child its step runs, still lives. */
@@ -185,7 +198,9 @@ const holderText = (holder: LockHolder | undefined): string =>
 const sameHolder = (a: LockHolder, b: LockHolder): boolean =>
   a.pid === b.pid && a.at === b.at && a.runId === b.runId
 
-const randomHex = (): string => base16.stringify(randomBytes(4)).toLowerCase()
+/** Eight random hex digits, for a temporary file's name. */
+export const randomHex = (): string =>
+  base16.stringify(randomBytes(4)).toLowerCase()
 
 /** Writes a lock file's text beside it, answering the temporary path. */
 function written(lockPath: string, holder: LockHolder): string {
@@ -208,13 +223,18 @@ function tryCreate(path: string, holder: LockHolder): boolean {
   }
 }
 
+/** The guard file that one holder's lock is rewritten or taken over under. */
+const guardOf = (lockPath: string, holder: LockHolder): string =>
+  `${lockPath}.takeover-${holder.pid}-${Date.parse(holder.at)}`
+
 /**
  * Removes a stale lock, answering whether this run did. Takeovers of one
  * stale holder go one at a time, through an exclusive-create guard named
  * for that holder (`<lock>.takeover-<pid>-<at>`). Under it the lock is read
  * again and removed only if it still names the stale holder. Nothing else
- * can change it meanwhile: a new lock cannot be made while it exists, and
- * the stale holder will not release it. So a live lock is never moved or
+ * can change it meanwhile: a new lock cannot be made while it exists, the
+ * stale holder will not release it, and a holder rewrites its lock (to note
+ * a child) only under the same guard. So a live lock is never moved or
  * removed. A run that finds the guard taken answers false and polls again.
  * The guard lives for one read and one unlink; a run killed between them
  * leaves it, and the stale lock then blocks its waiters, who are told to
@@ -225,7 +245,7 @@ export function takeOver(
   stale: LockHolder,
   me: LockHolder
 ): boolean {
-  const guard = `${lockPath}.takeover-${stale.pid}-${Date.parse(stale.at)}`
+  const guard = guardOf(lockPath, stale)
   if (!tryCreate(guard, me)) return false
   try {
     const current = readHolder(lockPath)
@@ -240,7 +260,7 @@ export function takeOver(
 /** Removes the lock when it is still this holder's. */
 function release(lockPath: string, holder: LockHolder): void {
   const current = readHolder(lockPath)
-  if (current?.pid === holder.pid && current.at === holder.at) {
+  if (current != null && sameHolder(current, holder)) {
     try {
       unlinkSync(lockPath)
     } catch {}
@@ -261,23 +281,21 @@ export async function acquire(
     (async (ms: number) => {
       await new Promise(resolve => setTimeout(resolve, ms))
     })
-  // A process's start never changes while it lives: ps is asked once per pid.
-  const starts = new Map<number, number | undefined>()
-  const startOf = (pid: number): number | undefined => {
-    if (!starts.has(pid)) starts.set(pid, processStarted(pid))
-    return starts.get(pid)
-  }
+  // ps is asked on every poll: a pid that dies and is reused while this run
+  // waits names a new process, which only a fresh answer shows.
+  const startOf = options.started ?? processStarted
   const alive =
     options.alive ?? ((holder: LockHolder) => holderAlive(holder, startOf))
   const random = options.random ?? Math.random
   const waitMs = options.waitMs ?? LOCK_WAIT_MS
   const pollMs = options.pollMs ?? LOCK_POLL_MS
   const pid = options.pid ?? process.pid
+  const runId = options.runId ?? lockRunId()
   const started = now().getTime()
   let told: string | undefined
   for (;;) {
     const holder: LockHolder = {
-      runId: options.runId ?? lockRunId(),
+      runId,
       pid,
       ...(pid === process.pid ? { started: thisStarted } : {}),
       at: now().toISOString()
@@ -323,31 +341,51 @@ const held = new AsyncLocalStorage<Held[]>()
 /**
  * Notes a child process started under the locks this flow holds that
  * record their children (clone locks): the lock then lives while the child
- * does. execFile calls it for every child it spawns.
+ * does. execFile calls it for every child it spawns. The lock file is
+ * rewritten only while it still names this holder, under the guard a
+ * takeover of this holder takes, so a run that took the lock over never
+ * has its lock replaced by this one's.
  */
 export function noteChild(pid: number | undefined): void {
   if (pid == null) return
   for (const entry of held.getStore() ?? []) {
     if (!entry.children) continue
     entry.holder.child = { pid, started: new Date().toISOString() }
-    try {
-      renameSync(written(entry.lockPath, entry.holder), entry.lockPath)
-    } catch (error) {
-      // The lock still holds; only the child goes unrecorded, so say so:
+    // The lock still holds when this fails; only the child goes
+    // unrecorded, so say so:
+    const unrecorded = (why: string): void => {
       process.emitWarning(
-        `could not record child ${pid} in ${entry.lockPath}: ${String(error)}`
+        `could not record child ${pid} in ${entry.lockPath}: ${why}`
       )
+    }
+    const guard = guardOf(entry.lockPath, entry.holder)
+    try {
+      if (!tryCreate(guard, entry.holder)) {
+        unrecorded('another run is taking the lock over')
+        continue
+      }
+      try {
+        const current = readHolder(entry.lockPath)
+        if (current == null || !sameHolder(current, entry.holder))
+          unrecorded('the lock no longer names this run')
+        else renameSync(written(entry.lockPath, entry.holder), entry.lockPath)
+      } finally {
+        unlinkSync(guard)
+      }
+    } catch (error) {
+      unrecorded(String(error))
     }
   }
 }
 
 /**
- * Runs `fn` holding a directory's lock, `<dir>/edge-e2e.lock`. A flow that
- * already holds that lock may not ask for it again: that throws at once.
+ * Runs `fn` holding a directory's lock, `<dir>/edge-e2e.lock`, passing it
+ * the holder the lock names. A flow that already holds that lock may not ask
+ * for it again: that throws at once.
  */
 export async function withDirLock<T>(
   dir: string,
-  fn: () => Promise<T>,
+  fn: (holder: LockHolder) => Promise<T>,
   options: LockOptions & LockUse
 ): Promise<T> {
   const mine = held.getStore() ?? []
@@ -363,7 +401,7 @@ export async function withDirLock<T>(
     children: options.children === true
   }
   try {
-    return await held.run([...mine, entry], fn)
+    return await held.run([...mine, entry], async () => await fn(holder))
   } finally {
     release(entry.lockPath, holder)
   }
