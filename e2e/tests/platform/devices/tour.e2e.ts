@@ -3,7 +3,11 @@ import { launchCleared } from '../../../rigs/launch'
 import { SIGN_IN_TEXT, signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
 import { goBack, openAssets, scrollToEnd } from '../../../rigs/navigation'
-import { openSettings, openSideMenu } from '../../../rigs/sideMenu'
+import {
+  openSettings,
+  openSideMenu,
+  SETTINGS_SCROLL_MS
+} from '../../../rigs/sideMenu'
 import { closeRow, openRowActions, sendActions } from '../../../rigs/walletList'
 
 /** A row near the bottom of Settings, below the first screen on any phone. */
@@ -85,12 +89,10 @@ export default defineHarness({
       // scrollUntilVisible and scroll:
       await openSettings(ctx, 'phone')
       const device = ctx.device('phone')
-      // An iPhone's deep snapshots make this about 80 s there (measured at
-      // the gate), so it gets two minutes:
       await device.scrollUntilVisible({
         element: LAST_SETTINGS_ROW,
         direction: 'DOWN',
-        timeout: 120000
+        timeout: SETTINGS_SCROLL_MS
       })
       // Where that stops varies by a few points each run; the golden needs
       // the list at rest at its end. The tour's only golden is this screen,

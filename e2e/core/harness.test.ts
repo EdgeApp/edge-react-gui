@@ -493,6 +493,20 @@ describe('runScenario checks the handoff first', () => {
     ).toBe('harness-error')
   })
 
+  it("gives a scenario the run's composition", async () => {
+    const seen: Array<Record<string, string>> = []
+    const spec = {
+      ...hello,
+      scenarios: {
+        look: async (ctx: EdgeE2eContext) => {
+          seen.push(ctx.composition)
+        }
+      }
+    }
+    await runScenario(spec, 'look', handoff(), live(), { control })
+    expect(seen).toEqual([{ 'edge-react-gui': 'ddd' }])
+  })
+
   it('uses the handoff control server and the clock by default', async () => {
     const fetchSpy = jest
       .spyOn(globalThis, 'fetch')

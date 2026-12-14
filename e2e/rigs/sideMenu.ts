@@ -20,12 +20,30 @@ export async function openSideMenu(
   })
 }
 
-/** From the open side menu, opens Settings. */
+/**
+ * How long a scroll down Settings may take. An iPhone's deep snapshots make
+ * reaching the rows near its foot about 80 s there (measured at the gate),
+ * so it gets two minutes.
+ */
+export const SETTINGS_SCROLL_MS = 120000
+
+/**
+ * From the open side menu, opens Settings. With `row`, it then scrolls down
+ * to the row with that text, which may be below the fold, and taps it.
+ */
 export async function openSettings(
   ctx: EdgeE2eContext,
-  role?: string
+  role?: string,
+  row?: string
 ): Promise<void> {
   const device = ctx.device(role)
   await tapFirm(device, { text: 'Settings' })
   await device.waitForAnimationToEnd({})
+  if (row == null) return
+  await device.scrollUntilVisible({
+    element: { text: row },
+    direction: 'DOWN',
+    timeout: SETTINGS_SCROLL_MS
+  })
+  await tapFirm(device, { text: row })
 }
