@@ -26,7 +26,7 @@ function savedCache(stack?: string): object {
     rates: {
       crypto: {
         bitcoin: {
-          null: {
+          '': {
             'iso:USD': {
               current: 50000,
               yesterday: 49000,
@@ -65,7 +65,7 @@ async function cachedBitcoinPrice(
   flags: FakeServerConfig
 ): Promise<number | undefined> {
   const cache = await freshRates(disklet, flags).loadExchangeRateCache()
-  return cache.rates.crypto.bitcoin?.null?.['iso:USD']?.current
+  return cache.rates.crypto.bitcoin?.['']?.['iso:USD']?.current
 }
 
 describe('exchange rate cache on a test stack', () => {
@@ -92,12 +92,13 @@ describe('exchange rate cache on a test stack', () => {
 
   it('tags what a stack launch saves', async () => {
     const disklet = await makeStackDisklet('{"name":"p07"}')
+    await disklet.setText(RATES_FILE, JSON.stringify(savedCache('p07')))
     const rates = freshRates(disklet, { ENABLE_E2E_STACKS: true })
-    const cache = await rates.loadExchangeRateCache().catch(() => ({
-      rates: { crypto: {}, fiat: {} },
-      cryptoPairs: [],
-      fiatPairs: []
-    }))
+    // The save tags with the loaded stack, which the load reads first, as
+    // updateExchangeRates does. The file is then removed, so the tag below
+    // can only come from the save:
+    const cache = await rates.loadExchangeRateCache()
+    await disklet.delete(RATES_FILE)
     await rates.saveExchangeRateCache(cache)
     expect(JSON.parse(await disklet.getText(RATES_FILE))).toMatchObject({
       stack: 'p07'

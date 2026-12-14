@@ -99,7 +99,7 @@ async function readE2eStack(disklet: Disklet): Promise<string | null> {
   )
   if (text === TIMED_OUT) {
     console.warn(
-      `loadE2eStack: no answer from e2eStack.json in ${E2E_STACK_READ_TIMEOUT_MS} ms; using no stack`
+      `loadE2eStack: no answer from ${E2E_STACK_FILE} in ${E2E_STACK_READ_TIMEOUT_MS} ms; using no stack`
     )
     return null
   }
@@ -107,7 +107,7 @@ async function readE2eStack(disklet: Disklet): Promise<string | null> {
   try {
     return asE2eStackFile(text).name
   } catch (error: unknown) {
-    console.warn('loadE2eStack: ignoring e2eStack.json', String(error))
+    console.warn(`loadE2eStack: ignoring ${E2E_STACK_FILE}`, String(error))
     return null
   }
 }
@@ -125,7 +125,7 @@ async function readStackText(disklet: Disklet): Promise<string | undefined> {
       .list(E2E_STACK_FILE)
       .catch((): Record<string, string> => ({}))
     if (listing[E2E_STACK_FILE] != null) {
-      console.warn('loadE2eStack: cannot read e2eStack.json', String(error))
+      console.warn(`loadE2eStack: cannot read ${E2E_STACK_FILE}`, String(error))
     }
     return undefined
   }
@@ -139,12 +139,15 @@ export function e2eStackName(): string | null {
 /**
  * Saves a stack for the next launch. The stack cache is left alone, so the
  * running app keeps reporting the servers it really uses until it restarts.
- * The keys, install-reason and exchange-rate caches need no clearing: they
- * carry the stack they came from (see `cacheFitsStack`), so the next launch
- * ignores what this launch's servers answered, even an answer that lands
- * after the save. The
- * core's saved logins from the old servers stay listed: a run that needs a
- * clean app clears it before sending the link.
+ *
+ * The caches filled from stack services carry the stack they came from (see
+ * `cacheFitsStack`), so they need no clearing. The keys and exchange-rate
+ * caches from other servers are dropped at the next launch, even an answer
+ * that lands after the save. The install reason is dropped only while the
+ * device has no logins: once anyone has logged in it is kept whatever its
+ * tag, as on develop, so a device that has signed in keeps the old servers'
+ * reason. The core's saved logins from the old servers also stay listed: a
+ * run that needs a clean app clears it before sending the link.
  */
 export async function saveE2eStack(
   name: string,
@@ -161,7 +164,9 @@ export async function saveE2eStack(
  * The tag for what this launch caches from a stack service (the keys, the
  * install reason, the exchange rates): the stack whose servers it uses, or
  * undefined for the other servers. Always undefined without the flag, so
- * those builds write their caches as they always have.
+ * those builds write their caches as they always have. Reads the cached
+ * stack, so it needs `loadE2eStack()` first, as `cacheFitsStack` does:
+ * before that it gives undefined even on a stack launch.
  */
 export function cacheStackTag(): string | undefined {
   return e2eStackName() ?? undefined

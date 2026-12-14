@@ -1,4 +1,11 @@
-import { asArray, asNumber, asObject, asOptional, asString } from 'cleaners'
+import {
+  asArray,
+  asJSON,
+  asNumber,
+  asObject,
+  asOptional,
+  asString
+} from 'cleaners'
 import { makeReactNativeDisklet } from 'disklet'
 import type { EdgeAccount } from 'edge-core-js'
 
@@ -69,14 +76,16 @@ const asExchangeRateCacheFile = asObject({
 })
 
 /**
- * The file as saved: the cache, plus the e2e test stack whose rates server
- * filled it, or missing for the other servers. See `cacheFitsStack` in
- * `e2eStack.ts`.
+ * The file's text as saved: the cache, plus the e2e test stack whose rates
+ * server filled it, or missing for the other servers. See `cacheFitsStack`
+ * in `e2eStack.ts`.
  */
-const asSavedExchangeRateCacheFile = asObject({
-  ...asExchangeRateCacheFile.shape,
-  stack: asOptional(asString)
-})
+const asSavedExchangeRateCacheFile = asJSON(
+  asObject({
+    ...asExchangeRateCacheFile.shape,
+    stack: asOptional(asString)
+  })
+)
 
 // Exported for unit tests
 export type ExchangeRateCache = ReturnType<typeof asExchangeRateCache>
@@ -162,10 +171,9 @@ export async function loadExchangeRateCache(): Promise<ExchangeRateCacheFile> {
   }
 
   await loadE2eStack()
-  const raw = await disklet.getText(EXCHANGE_RATES_FILENAME)
-  const json = JSON.parse(raw)
-  const { cryptoPairs, fiatPairs, rates, stack } =
-    asSavedExchangeRateCacheFile(json)
+  const { cryptoPairs, fiatPairs, rates, stack } = asSavedExchangeRateCacheFile(
+    await disklet.getText(EXCHANGE_RATES_FILENAME)
+  )
   if (!cacheFitsStack(stack)) return out
 
   // Keep un-expired asset pairs:
@@ -522,7 +530,9 @@ async function fetchExchangeRates(
 
 /**
  * Writes the cache to disk, tagged with the test stack this launch's servers
- * belong to (untagged without one). Never rejects. Exported for unit tests.
+ * belong to (untagged without one). The tag reads the loaded stack, so this
+ * needs `loadE2eStack()` first, as `loadExchangeRateCache` does before any
+ * save. Never rejects. Exported for unit tests.
  */
 export async function saveExchangeRateCache(
   cache: ExchangeRateCacheFile
