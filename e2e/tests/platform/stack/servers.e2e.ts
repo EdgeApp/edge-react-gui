@@ -1,6 +1,7 @@
 import { npmPinned } from '../../../core/composition'
 import type { EdgeE2eContext } from '../../../core/context'
 import type { CoinrankInput } from '../../../core/control'
+import { hierarchyTexts } from '../../../core/device'
 import { defineHarness } from '../../../core/e2eSpec'
 import {
   LOGS_RECORDS,
@@ -105,6 +106,16 @@ const COINRANK: CoinrankInput = {
 /** The notification the hourly Bitcoin alert sends, as the app words it. */
 const BITCOIN_UP = '.*Bitcoin \\(BTC\\) is up.*'
 
+/**
+ * How long the shade is looked at for the alert once the push server has
+ * sent it, and how long apart. Firebase hands an iPhone's push to APNs,
+ * which took up to a minute to show on Jack3's phones.
+ */
+const NOTIFICATION_WAIT_MS = 120000
+const NOTIFICATION_RETRY_MS = 10000
+/** How long a new notification's banner shows before it joins the list. */
+const BANNER_MS = 8000
+
 /** Opens the phone's notification shade (Android) or Notification Center (iOS) from the home screen. */
 async function openNotifications(ctx: EdgeE2eContext): Promise<void> {
   const device = ctx.device('phone')
@@ -114,6 +125,60 @@ async function openNotifications(ctx: EdgeE2eContext): Promise<void> {
     start: ctx.platform('phone') === 'ios' ? '10%, 0%' : '50%, 0%',
     end: ctx.platform('phone') === 'ios' ? '10%, 70%' : '50%, 70%'
   })
+  // A read of the screen while it still slides down can find it closed:
+  await device.waitForAnimationToEnd({})
+}
+
+/**
+ * Opens the shade until it shows `text`, for NOTIFICATION_WAIT_MS: each look
+ * is a read of the screen's elements, which changes nothing on it, and a
+ * shade without the text is put away before the next look. The shade is
+ * left open, for the checkpoint after it, which fails with its screenshot
+ * when the text never showed.
+ *
+ * A look can find the text on the banner the phone shows when the push
+ * lands, which a swipe that starts on it does not get past, and which is
+ * gone a few seconds later. So once the text shows, the shade is put away
+ * and opened again after the banner has joined the list.
+ */
+async function openNotificationsShowing(
+  ctx: EdgeE2eContext,
+  text: string
+): Promise<void> {
+  const pattern = new RegExp(`^(?:${text})$`, 's')
+  const deadline = Date.now() + NOTIFICATION_WAIT_MS
+  for (;;) {
+    await openNotifications(ctx)
+    const texts = hierarchyTexts(await ctx.device('phone').hierarchy())
+    if (texts.some(shown => pattern.test(shown))) {
+      await closeNotifications(ctx)
+      await new Promise(resolve => setTimeout(resolve, BANNER_MS))
+      await openNotifications(ctx)
+      return
+    }
+    if (Date.now() >= deadline) {
+      ctx.log(
+        `no "${text}" in the shade after ${NOTIFICATION_WAIT_MS / 1000} s`
+      )
+      return
+    }
+    await closeNotifications(ctx)
+    await new Promise(resolve => setTimeout(resolve, NOTIFICATION_RETRY_MS))
+  }
+}
+
+/**
+ * Puts the notifications away and leaves the phone on its home screen. On
+ * an iPhone, Notification Center is the Cover Sheet: while it is down the
+ * phone counts as locked, and the next run's stack link fails with "the
+ * device is locked", so a swipe up from the bottom edge puts it away first.
+ */
+async function closeNotifications(ctx: EdgeE2eContext): Promise<void> {
+  const device = ctx.device('phone')
+  if (ctx.platform('phone') === 'ios') {
+    await device.swipe({ start: '50%, 99%', end: '50%, 20%' })
+  }
+  await device.pressKey({ key: 'Home' })
 }
 
 /**
@@ -781,7 +846,7 @@ export default defineHarness({
         // that the send has settled: a delivering stack never captures, and
         // Firebase refused nothing for the device. On a failed shade check
         // the log says why the push never came:
-        await openNotifications(ctx)
+        await openNotificationsShowing(ctx, BITCOIN_UP)
         await checkDelivered(
           async () => {
             await ctx.checkpoint('push-real-shade', {
@@ -800,6 +865,9 @@ export default defineHarness({
         passed = true
       } finally {
         await cleanUp(ctx, passed, [
+          async () => {
+            await closeNotifications(ctx)
+          },
           async () => {
             if (rows.length > 0) {
               await control.removeDocs(

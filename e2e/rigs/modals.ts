@@ -22,8 +22,12 @@ export async function dismissModals(
 ): Promise<void> {
   const device = ctx.device(role)
   const enable = options.notifications === 'enable'
+  // A phone matches `text` against part of a label. Behind the sheet an
+  // iPhone also lists the wallet list's 2FA card, "Secure Your Account,
+  // Enable Two-Factor Authentication …", which lies below the title too, so
+  // Enable takes the button's whole label:
   await device.tapOn({
-    text: enable ? 'Enable' : 'Cancel',
+    text: enable ? '^Enable$' : 'Cancel',
     below: { text: 'Security is Our Priority' },
     optional: true,
     timeout: ELEMENT_TIMEOUT_MS

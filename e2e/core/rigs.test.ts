@@ -241,8 +241,9 @@ describe('dismissModals', () => {
     const device = makeFakeDevice()
     await dismissModals(contextOf(device), 'phone', { notifications: 'enable' })
     expect(taps(device)).toEqual([
+      // By its whole label, not the 2FA card's "Enable Two-Factor …":
       {
-        text: 'Enable',
+        text: '^Enable$',
         below: { text: 'Security is Our Priority' },
         optional: true
       },
