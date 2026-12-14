@@ -1,6 +1,10 @@
 import { describe, expect, it } from '@jest/globals'
 
-import { priceAlertHistory, priceAlertRate } from './priceAlert'
+import {
+  priceAlertHistory,
+  priceAlertRate,
+  publishFailures
+} from './priceAlert'
 import { rateHistoryDocs } from './rateHistory'
 
 const NOW = Date.UTC(2026, 11, 13, 20, 7, 30)
@@ -38,14 +42,43 @@ describe('priceAlertHistory', () => {
 
 describe('priceAlertRate', () => {
   it('moves the price twice the threshold up', () => {
-    expect(priceAlertRate(10000, 3)).toBe(10600)
-    expect(priceAlertRate(2500, 0.5)).toBe(2525)
+    expect(priceAlertRate(10000, 3)).toBeCloseTo(10600)
+    expect(priceAlertRate(2500, 0.5)).toBeCloseTo(2525)
+  })
+
+  it('moves a low price by the same share, unrounded', () => {
+    expect(priceAlertRate(10, 3)).toBeCloseTo(10.6)
+    expect(priceAlertRate(0.4, 3)).toBeCloseTo(0.424)
   })
 
   it('refuses a missing or empty threshold', () => {
+    expect(() => priceAlertRate(10000, undefined)).toThrow(
+      'the alert has no hourlyChange'
+    )
     expect(() => priceAlertRate(10000, NaN)).toThrow(
       "the alert's hourlyChange must be positive, not NaN"
     )
     expect(() => priceAlertRate(10000, 0)).toThrow('not 0')
+  })
+})
+
+describe('publishFailures', () => {
+  const sent = '{"level":30,"msg":"Send to device: mine"}'
+
+  it('finds nothing in a send that logged no outcome', () => {
+    expect(publishFailures(`${sent}\n`, 'mine')).toEqual([])
+  })
+
+  it("finds any capture, and the device's own send errors", () => {
+    const captured = '{"level":30,"captureId":"c1","msg":"Captured push"}'
+    const unknown = '{"level":30,"deviceId":"mine","msg":"Unknown error"}'
+    const disabled = '{"level":30,"msg":"Disabling device: mine"}'
+    const other = '{"level":30,"deviceId":"stale","msg":"Unknown error"}'
+    expect(
+      publishFailures(
+        [sent, captured, unknown, disabled, other].join('\n'),
+        'mine'
+      )
+    ).toEqual([captured, unknown, disabled])
   })
 })

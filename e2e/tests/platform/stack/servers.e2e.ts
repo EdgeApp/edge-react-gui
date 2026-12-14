@@ -7,7 +7,11 @@ import {
   logUploadSelector,
   pickLogUpload
 } from '../../../core/logUploads'
-import { priceAlertHistory, priceAlertRate } from '../../../core/priceAlert'
+import {
+  priceAlertHistory,
+  priceAlertRate,
+  publishFailures
+} from '../../../core/priceAlert'
 import {
   rateHistoryDocs,
   type RateHistoryEntry,
@@ -219,10 +223,11 @@ async function shows(device: EdgeDevice, text: string): Promise<boolean> {
 /**
  * The app on a stack gets its prices from the stack's fixed-rates server,
  * yesterday's from the rates server's stored history, Markets from the
- * coinrank the stack writes into Redis, registers with its capture-only
- * push server, sends its logs to the stack's logs server, and its swap
- * plugins read the stack's info server. No golden: the screens show prices,
- * changes and live notification cards.
+ * coinrank the stack writes into Redis, registers with its push server
+ * (which captures each push in every scenario but `pushReal`, whose stack
+ * delivers the price alert to the phone), sends its logs to the stack's
+ * logs server, and its swap plugins read the stack's info server. No
+ * golden: the screens show prices, changes and live notification cards.
  */
 export default defineHarness({
   id: 'platform/stack/servers',
@@ -637,6 +642,13 @@ export default defineHarness({
       // Bitcoin is the default fixed rate, $10,000:
       const price = FIXED_RATES.default
       let rows: Array<{ _id: string }> = []
+      // A stack reused with --stack keeps earlier runs' devices, whose
+      // tokens are stale, and their price alerts; none of them is this
+      // launch's:
+      const holdsLogin = { loginIds: { $elemMatch: { $eq: loginId } } }
+      const earlier = new Set(
+        (await control.find('push-devices', holdsLogin)).map(doc => doc._id)
+      )
       await control.setFixedRates(FIXED_RATES)
       try {
         await launchCleared(ctx, 'phone')
@@ -647,22 +659,31 @@ export default defineHarness({
 
         // Logging in registers the device, with its Firebase token, and
         // turns on a price alert for each wallet asset (the app's default):
-        await poll('push device with a token for the login', async () => {
-          const docs = await control.find('push-devices', {
-            loginIds: { $elemMatch: { $eq: loginId } }
-          })
-          return docs.find(doc => typeof doc.deviceToken === 'string')
-        })
+        const device = await poll(
+          'push device with a token for the login',
+          async () =>
+            (
+              await control.find('push-devices', holdsLogin)
+            ).find(
+              doc =>
+                !earlier.has(doc._id) && typeof doc.deviceToken === 'string'
+            )
+        )
         const alert = await poll('Bitcoin price alert', async () => {
           const docs = await control.find('push-events', {
-            // The stack is this run's alone, so any Bitcoin alert is the app's:
+            deviceId: device._id,
+            state: 'waiting',
             'trigger.type': 'price-change',
             'trigger.pluginId': 'bitcoin'
           })
           return docs[0]
         })
         const trigger = alert.trigger as { hourlyChange?: number }
-        ctx.log(`price alert ${alert._id}: ${JSON.stringify(alert.trigger)}`)
+        ctx.log(
+          `price alert ${alert._id} on device ${device._id}: ${JSON.stringify(
+            alert.trigger
+          )}`
+        )
 
         // The price an hour and a day ago, then a price past the hourly
         // threshold, which the daemon turns into a push:
@@ -674,15 +695,12 @@ export default defineHarness({
           'push-price-change',
           'end'
         )
-        const docs = rateHistoryDocs(
-          priceAlertHistory(Date.now(), 'bitcoin', price)
-        )
-        rows = docs
-        await control.putDocs(RATES_DATA, docs)
+        rows = rateHistoryDocs(priceAlertHistory(Date.now(), 'bitcoin', price))
+        await control.putDocs(RATES_DATA, rows)
         // In the foreground the push is only an in-app flash, which neither
         // phone posts as a notification, so Edge goes to the background first:
         await ctx.device('phone').pressKey({ key: 'Home' })
-        const moved = priceAlertRate(price, trigger.hourlyChange ?? NaN)
+        const moved = priceAlertRate(price, trigger.hourlyChange)
         await control.setFixedRates({
           ...FIXED_RATES,
           overrides: [
@@ -692,14 +710,21 @@ export default defineHarness({
         })
         ctx.log(`Bitcoin moved from ${price} to ${moved} USD`)
 
-        const sent = await poll('push sent by the publish daemon', async () => {
-          const { text } = await control.serverLog('push-publish', publishFrom)
-          return /Send to (login|device)/.test(text) ? text : undefined
-        })
-        // A delivering stack sends; it never captures, and Firebase took it:
-        if (/Captured push|Unknown error|Disabling device/.test(sent)) {
-          throw new Error(`The push server did not deliver the push:\n${sent}`)
-        }
+        // The publish daemon took the message for this device. It logs that
+        // before it calls Firebase, so the outcome is judged below, once the
+        // phone has had the push:
+        await poll(
+          'push sent to the device by the publish daemon',
+          async () => {
+            const { text } = await control.serverLog(
+              'push-publish',
+              publishFrom
+            )
+            return text.includes(`Send to device: ${device._id}`)
+              ? true
+              : undefined
+          }
+        )
         // The price-change daemon's decision that set it off:
         const { text: change } = await control.serverLog(
           'push-price-change',
@@ -711,13 +736,37 @@ export default defineHarness({
           )
         }
         ctx.log(`push-price-change log:\n${change}`)
-        ctx.log(`push-publish log:\n${sent}`)
 
+        // The publish log again, now that the send has settled: a delivering
+        // stack never captures, and Firebase refused nothing for the device.
+        // On a failed shade check it says why the push never came:
+        const publishOutcome = async (): Promise<string> => {
+          const { text } = await control.serverLog('push-publish', publishFrom)
+          ctx.log(`push-publish log:\n${text}`)
+          const failures = publishFailures(text, device._id)
+          return failures.length === 0
+            ? ''
+            : `The push server did not deliver the push:\n${failures.join(
+                '\n'
+              )}`
+        }
         await openNotifications(ctx)
-        await ctx.checkpoint('push-real-shade', {
-          on: 'phone',
-          expect: [{ text: BITCOIN_UP }]
-        })
+        try {
+          await ctx.checkpoint('push-real-shade', {
+            on: 'phone',
+            systemScreen: true,
+            expect: [{ text: BITCOIN_UP }]
+          })
+        } catch (error: unknown) {
+          // A push the push server failed to send is why the shade lacks it:
+          const why = await publishOutcome()
+          if (why === '') throw error
+          throw new Error(
+            `${error instanceof Error ? error.message : String(error)}\n${why}`
+          )
+        }
+        const why = await publishOutcome()
+        if (why !== '') throw new Error(why)
       } finally {
         if (rows.length > 0) {
           await control.removeDocs(
