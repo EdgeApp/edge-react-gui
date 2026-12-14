@@ -45,6 +45,7 @@ import {
   versionSuffix,
   writeSecrets
 } from './Masonfile'
+import { MAX_SECRET_LEN } from './scripts/makeApiSigner'
 import { stampGradle } from './scripts/updateVersion'
 
 type Call = [string, ...unknown[]]
@@ -1288,7 +1289,10 @@ describe('Masonfile', () => {
     const { root } = recordStage('develop')
     mkdirSync(join(root, 'e2e/fixtures/stack'), { recursive: true })
     const fixture = join(root, 'e2e/fixtures/stack/apiKeys.json')
-    const secret = 'ab'.repeat(32)
+    // The Masonfile keeps its own copy of the embedder's limit, since its
+    // signing stages load it with no checkout; both ends of it are pinned to
+    // the embedder's MAX_SECRET_LEN here:
+    const secret = 'ab'.repeat(MAX_SECRET_LEN)
     const key = 'fixture-app-key'
     const cases: Array<[unknown, string]> = [
       [{}, 'e2e/fixtures/stack/apiKeys.json has no app entry'],
@@ -1308,8 +1312,14 @@ describe('Masonfile', () => {
       [{ app: { apiKey: key, apiSecret: 'abc' } }, 'app.apiSecret'],
       [{ app: { apiKey: key, apiSecret: 'zz' } }, 'app.apiSecret'],
       [{ app: { apiKey: key, apiSecret: '' } }, 'app.apiSecret'],
-      [{ app: { apiKey: key, apiSecret: 'AB'.repeat(32) } }, 'app.apiSecret'],
-      [{ app: { apiKey: key, apiSecret: 'ab'.repeat(33) } }, 'app.apiSecret']
+      [
+        { app: { apiKey: key, apiSecret: 'AB'.repeat(MAX_SECRET_LEN) } },
+        'app.apiSecret'
+      ],
+      [
+        { app: { apiKey: key, apiSecret: 'ab'.repeat(MAX_SECRET_LEN + 1) } },
+        'app.apiSecret'
+      ]
     ]
     for (const [content, field] of cases) {
       writeFileSync(fixture, JSON.stringify(content))
