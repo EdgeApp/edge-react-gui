@@ -8,9 +8,12 @@ import {
   pickLogUpload
 } from '../../../core/logUploads'
 import {
+  checkDelivered,
   priceAlertHistory,
   priceAlertRate,
-  publishFailures
+  pushDeviceOf,
+  type PushUnit,
+  waitForSend
 } from '../../../core/priceAlert'
 import {
   rateHistoryDocs,
@@ -669,20 +672,13 @@ export default defineHarness({
         await dismissModals(ctx, 'phone', { notifications: 'enable' })
 
         // Logging in registers the device, with its Firebase token, and
-        // turns on a price alert for each wallet asset (the app's default).
-        // The app registers '' when Firebase gave it no token, and the push
-        // server then drops the push without a log line, so only a real
-        // token will do:
+        // turns on a price alert for each wallet asset (the app's default):
         const device = await poll(
           'push device with a token for the login',
           async () =>
-            (
-              await control.find('push-devices', holdsLogin)
-            ).find(
-              doc =>
-                !earlier.has(doc._id) &&
-                typeof doc.deviceToken === 'string' &&
-                doc.deviceToken !== ''
+            pushDeviceOf(
+              await control.find('push-devices', holdsLogin),
+              earlier
             )
         )
         const alert = await poll('Bitcoin price alert', async () => {
@@ -729,23 +725,18 @@ export default defineHarness({
         // The publish daemon took the message for this device. It logs that
         // before it calls Firebase, so the outcome is judged below, once the
         // phone has had the push:
-        await poll(
-          'push sent to the device by the publish daemon',
-          async () => {
-            const { text } = await control.serverLog(
-              'push-publish',
-              publishFrom
+        const readLog = async (unit: PushUnit): Promise<string> =>
+          (
+            await control.serverLog(
+              unit,
+              unit === 'push-publish' ? publishFrom : changeFrom
             )
-            return text.includes(`Send to device: ${device._id}`)
-              ? true
-              : undefined
-          }
-        )
+          ).text
+        await waitForSend(device._id, readLog, line => {
+          ctx.log(line)
+        })
         // The price-change daemon's decision that set it off:
-        const { text: change } = await control.serverLog(
-          'push-price-change',
-          changeFrom
-        )
+        const change = await readLog('push-price-change')
         if (!change.includes('Sending price change')) {
           throw new Error(
             `The price-change daemon logged no "Sending price change":\n${change}`
@@ -753,55 +744,26 @@ export default defineHarness({
         }
         ctx.log(`push-price-change log:\n${change}`)
 
-        // The publish log again, now that the send has settled: a delivering
-        // stack never captures, and Firebase refused nothing for the device.
-        // On a failed shade check it says why the push never came:
-        const publishOutcome = async (): Promise<string> => {
-          const { text } = await control.serverLog('push-publish', publishFrom)
-          ctx.log(`push-publish log:\n${text}`)
-          const failures = publishFailures(text, device._id)
-          return failures.length === 0
-            ? ''
-            : `The push server did not deliver the push:\n${failures.join(
-                '\n'
-              )}`
-        }
+        // The notification on the phone, then the publish log again, now
+        // that the send has settled: a delivering stack never captures, and
+        // Firebase refused nothing for the device. On a failed shade check
+        // the log says why the push never came:
         await openNotifications(ctx)
-        try {
-          await ctx.checkpoint('push-real-shade', {
-            on: 'phone',
-            systemScreen: true,
-            expect: [{ text: BITCOIN_UP }]
-          })
-        } catch (error: unknown) {
-          // A push the push server failed to send is why the shade lacks it.
-          // A log that cannot be read is noted on the checkpoint's own error:
-          let why: string
-          try {
-            why = await publishOutcome()
-          } catch (readError: unknown) {
-            if (error instanceof Error) {
-              error.message += `\nthe publish log could not be read: ${
-                readError instanceof Error
-                  ? readError.message
-                  : String(readError)
-              }`
-            }
-            throw error
-          }
-          if (why === '') throw error
-          // This lib has no Error options, so the cause is set by hand:
-          throw Object.assign(
-            new Error(
-              `${
-                error instanceof Error ? error.message : String(error)
-              }\n${why}`
-            ),
-            { cause: error }
-          )
-        }
-        const why = await publishOutcome()
-        if (why !== '') throw new Error(why)
+        await checkDelivered(
+          async () => {
+            await ctx.checkpoint('push-real-shade', {
+              on: 'phone',
+              systemScreen: true,
+              expect: [{ text: BITCOIN_UP }]
+            })
+          },
+          async () => {
+            const text = await readLog('push-publish')
+            ctx.log(`push-publish log:\n${text}`)
+            return text
+          },
+          device._id
+        )
       } finally {
         if (rows.length > 0) {
           await control.removeDocs(

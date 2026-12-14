@@ -2,6 +2,7 @@ import { describe, expect, it, jest } from '@jest/globals'
 
 import type { EdgeE2eContext } from '../../../core/context'
 import type { ControlClient } from '../../../core/control'
+import { HarnessError } from '../../../core/result'
 import spec from './servers.e2e'
 
 // The scenarios' device steps do nothing here; only their stack calls are
@@ -103,5 +104,64 @@ describe('the stack servers spec', () => {
     expect(ctx.checkpoint).toHaveBeenCalledWith('push-captured', {
       on: 'phone'
     })
+  })
+
+  it('pushReal blames the stack, quoting its push logs, when no push is sent', async () => {
+    // This launch's device registers once the app is up, with its alert:
+    let deviceReads = 0
+    const find = jest.fn(async (db: string): Promise<CouchDoc[]> => {
+      if (db === 'push-devices') {
+        return ++deviceReads === 1
+          ? []
+          : [{ _id: 'mine', loginIds: [LOGIN_ID], deviceToken: 'fake-token' }]
+      }
+      return [
+        {
+          _id: 'alert',
+          trigger: {
+            type: 'price-change',
+            pluginId: 'bitcoin',
+            hourlyChange: 3
+          }
+        }
+      ]
+    })
+    // The price-change daemon never decides, and nothing is published:
+    const serverLog = jest.fn(async (unit: string, since?: number | 'end') =>
+      since === 'end'
+        ? { from: 0, to: 7, text: '' }
+        : { from: 7, to: 15, text: unit === 'push-publish' ? '' : 'started\n' }
+    )
+    const setFixedRates = jest.fn(async () => {})
+    const removeDocs = jest.fn(async () => {})
+    const logs: string[] = []
+    const ctx = contextOf(
+      {
+        find,
+        serverLog,
+        setFixedRates,
+        removeDocs,
+        putDocs: jest.fn(async () => {})
+      } as unknown as Partial<ControlClient>,
+      logs
+    )
+    ctx.device = (() => ({
+      pressKey: async () => {}
+    })) as unknown as EdgeE2eContext['device']
+
+    // jestSetup fakes the timers, so the polls' waits are run here:
+    const done = spec.scenarios.pushReal(ctx).catch((error: unknown) => error)
+    await jest.advanceTimersByTimeAsync(2000 + 58000)
+    const error = await done
+    expect(error).toBeInstanceOf(HarnessError)
+    expect((error as Error).message).toContain(
+      'No push sent to the device by the publish daemon within 58 s'
+    )
+    expect((error as Error).message).toContain(
+      'push-price-change logged neither "Sending price change" nor "Failed event"'
+    )
+    expect(logs).toContain('push-price-change log:\nstarted\n')
+    expect(setFixedRates).toHaveBeenLastCalledWith(null)
+    expect(removeDocs).toHaveBeenCalled()
   })
 })
