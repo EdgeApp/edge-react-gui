@@ -75,8 +75,9 @@ const asE2eStackFile = asJSON(asObject({ name: asE2eStackName }))
 
 /**
  * Reads the saved stack once, caches its name and resolves with it. Never
- * rejects: a missing, unreadable or malformed file, or a bad name, is no
- * stack. Without the flag nothing is read, and no disklet is made.
+ * rejects: a missing, unreadable or malformed file, a bad name, or a read
+ * still pending after `E2E_STACK_READ_TIMEOUT_MS` is no stack, for the whole
+ * launch. Without the flag nothing is read, and no disklet is made.
  *
  * The read is single-flighted for the whole launch, so `disklet` is used only
  * by the first call; a later call resolves with that first read, whatever
@@ -290,9 +291,13 @@ export async function stackOr(
 
 /**
  * A swap plugin's init, given the stack's info and rates servers when a stack
- * is saved, so edge-exchange-plugins asks the stack and never production.
- * A disabled plugin (`false`) stays disabled, and without a stack the init
- * is returned unchanged. Reads the cached stack, so it needs
+ * is saved, so an edge-exchange-plugins that reads `infoServers`,
+ * `ratesServers` and `ratesServersV3` asks the stack and not production.
+ * The npm release this app depends on (2.64.0) ignores them and asks
+ * production, so until a release reads them a stack run gets the stack's
+ * lists only with `--with edge-exchange-plugins=paul/e2eTesting` (see
+ * e2e/runner/README.md). A disabled plugin (`false`) stays disabled, and
+ * without a stack the init is returned unchanged. Reads the cached stack, so it needs
  * `loadE2eStack()` first: `buildContextOptions` rebuilds the plugins after
  * it, on every keys tier, before it hands them to the core.
  */

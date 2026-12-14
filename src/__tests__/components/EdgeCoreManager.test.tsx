@@ -104,6 +104,9 @@ jest.mock('edge-exchange-plugins', () => ({
   debugUri: 'exchange-debug',
   pluginUri: 'exchange'
 }))
+// `util/corePlugins` is left unmocked: the real plugin list is built (no
+// plugin loads, since the core is faked), so a case can check the inits a
+// stack gives the swap plugins.
 jest.mock('react-native-bootsplash', () => ({
   __esModule: true,
   default: { hide: async () => {} }
@@ -115,8 +118,6 @@ jest.mock('react-native-device-info', () => ({
   getVersion: () => '1.2.3',
   getSystemVersion: () => '18.0.0'
 }))
-// The real plugin list is built (no plugin loads, since the core is faked),
-// so a case can check the inits a stack gives the swap plugins.
 jest.mock('../../components/services/Providers', () => ({
   Providers: () => null
 }))

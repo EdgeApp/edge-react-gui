@@ -139,7 +139,12 @@ const E2E_ANDROID_SECRETS = ANDROID_SECRETS.filter(
 )
 /** The API keys the end-to-end tests use; the e2e variant embeds `app`. */
 const E2E_FIXTURE = 'e2e/fixtures/stack/apiKeys.json'
-/** The largest API secret scripts/makeApiSigner.ts embeds, in bytes. */
+/**
+ * The largest API secret scripts/makeApiSigner.ts embeds, in bytes: a copy of
+ * its MAX_SECRET_LEN. The sign stages load this file with no checkout, so it
+ * imports nothing from the repository; Masonfile.test.ts pins the two
+ * together.
+ */
 const MAX_SECRET_BYTES = 32
 /**
  * What signing an Android build reads, on the signing node only: each
