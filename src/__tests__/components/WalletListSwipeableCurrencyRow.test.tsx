@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals'
 import { render } from '@testing-library/react-native'
-import type { EdgeToken, EdgeTokenMap } from 'edge-core-js'
+import type { EdgeCurrencyWallet, EdgeToken, EdgeTokenMap } from 'edge-core-js'
 import * as React from 'react'
 
 import {
@@ -9,23 +9,27 @@ import {
   walletRowTestId
 } from '../../components/themed/WalletListCurrencyRow'
 import { WalletListSwipeableCurrencyRow } from '../../components/themed/WalletListSwipeableCurrencyRow'
-import { makeFakeCurrencyWallet } from '../../util/fake/fakeCurrencyWallet'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
+import { fakeWalletsTabSceneProps } from '../../util/fake/fakeSceneProps'
+import {
+  makeTestCurrencyInfo,
+  makeTestWallet
+} from '../../util/fake/fakeSearchTestData'
 
 function makeFakeWallet(
   pluginId: string,
   currencyCode: string,
   tokens?: EdgeTokenMap
-): ReturnType<typeof makeFakeCurrencyWallet> {
-  return makeFakeCurrencyWallet({
-    name: 'My Bitcoin',
-    currencyInfo: {
+): EdgeCurrencyWallet {
+  return makeTestWallet(
+    makeTestCurrencyInfo({
       pluginId,
       currencyCode,
       denominations: [{ name: currencyCode, multiplier: '1' }]
-    },
+    }),
+    'My Bitcoin',
     tokens
-  })
+  )
 }
 
 describe('WalletListSwipeableCurrencyRow', () => {
@@ -44,7 +48,9 @@ describe('WalletListSwipeableCurrencyRow', () => {
     const rendered = render(
       <FakeProviders initialState={fakeState}>
         <WalletListSwipeableCurrencyRow
-          navigation={{} as any}
+          navigation={
+            fakeWalletsTabSceneProps('walletList', undefined).navigation
+          }
           tokenId={null}
           wallet={wallet}
         />

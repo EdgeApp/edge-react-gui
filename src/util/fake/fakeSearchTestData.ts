@@ -1,11 +1,13 @@
 import type {
   EdgeCurrencyInfo,
   EdgeCurrencyWallet,
-  EdgeToken
+  EdgeToken,
+  EdgeTokenMap
 } from 'edge-core-js'
 
 import type { WalletCreateItem } from '../../selectors/getCreateWalletList'
 import type { WalletListItem } from '../../types/types'
+import { makeFakeCurrencyConfig } from './fakeCurrencyConfig'
 
 /**
  * Creates a minimal EdgeCurrencyInfo for testing.
@@ -28,18 +30,23 @@ export const makeTestCurrencyInfo = (
 })
 
 /**
- * Creates a minimal EdgeCurrencyWallet mock for testing.
+ * Creates a minimal EdgeCurrencyWallet mock for testing, with what a wallet
+ * row reads: a currency config holding `tokens`, an empty balance map and
+ * watchers that never fire.
  */
 export const makeTestWallet = (
   currencyInfo: EdgeCurrencyInfo,
-  name: string = 'My Wallet'
+  name: string = 'My Wallet',
+  tokens: EdgeTokenMap = {}
 ): EdgeCurrencyWallet =>
   ({
     id: `wallet-${currencyInfo.pluginId}`,
+    currencyConfig: makeFakeCurrencyConfig(currencyInfo, tokens),
     currencyInfo,
     name,
     balanceMap: new Map(),
-    enabledTokenIds: []
+    enabledTokenIds: [],
+    watch: () => () => {}
   } as unknown as EdgeCurrencyWallet)
 
 /**
