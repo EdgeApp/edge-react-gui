@@ -208,19 +208,25 @@ describe('apps', () => {
         }
       ]
     }
-    assert.equal(chooserRow(tree, { width: 1080, height: 3200 }), undefined)
+    assert.equal(
+      chooserRow(tree, { width: 1080, height: 3200 }, 'Edge'),
+      undefined
+    )
     // An exact "Edge" in the chooser that is no row label is not one either:
     tree.children[1].children.push({
       text: 'Edge',
       bounds: { x: 0, y: 700, width: 100, height: 100 }
     } as any)
-    assert.equal(chooserRow(tree, { width: 1080, height: 3200 }), undefined)
+    assert.equal(
+      chooserRow(tree, { width: 1080, height: 3200 }, 'Edge'),
+      undefined
+    )
     tree.children[1].children.push({
       text: 'Edge',
       id: 'android:id/text1',
       bounds: { x: 0, y: 900, width: 100, height: 100 }
     } as any)
-    assert.deepEqual(chooserRow(tree, { width: 1080, height: 3200 }), {
+    assert.deepEqual(chooserRow(tree, { width: 1080, height: 3200 }, 'Edge'), {
       x: 0,
       y: 900,
       width: 100,
@@ -247,10 +253,84 @@ describe('apps', () => {
           slept++
         }
       },
-      device
+      device,
+      'Edge'
     )
     assert.equal(reads, 1)
     assert.equal(slept, 0)
+  })
+
+  it('stops looking for a chooser once the app refuses the link', async () => {
+    let slept = 0
+    let reads = 0
+    const device: any = {
+      id: 'pixel-1@lab',
+      hierarchy: async () => {
+        reads++
+        return { children: [{ text: 'Test stack not set' }] }
+      }
+    }
+    await pickChooserApp(
+      {
+        say: () => undefined,
+        sleep: async () => {
+          slept++
+        }
+      },
+      device,
+      'Edge Develop'
+    )
+    assert.equal(reads, 1)
+    assert.equal(slept, 0)
+  })
+
+  it('stops at once with a harness error when the app refuses the stack link', async () => {
+    for (const platform of ['ios', 'android'] as const) {
+      const { ctx, fake, devices } = setup()
+      const id = platform === 'ios' ? IOS : ANDROID
+      if (platform === 'android')
+        fake.devices.addPhone({ id, platform, linkChooser: true })
+      await devices.lease(id, { ttlSec: 60, label: 'l' })
+      await installBuild(ctx, id, await localBuild(ctx, { id: 41, platform }), {
+        appId: 'app.edge.develop',
+        platform
+      })
+      const phone = fake.devices.phones.find(row => row.id === id)
+      assert.ok(phone != null)
+      // A login clearState left behind:
+      phone.refusesStack = true
+      const slept: number[] = []
+      await assert.rejects(
+        pointAtStack(
+          {
+            ...ctx,
+            sleep: async (ms: number) => {
+              slept.push(ms)
+            }
+          },
+          {
+            deviceId: id,
+            platform,
+            appId: 'app.edge.develop',
+            stackName: 'p07'
+          }
+        ),
+        (error: Error) => {
+          assert.equal(error.name, 'HarnessFault')
+          assert.equal(
+            error.message,
+            `app.edge.develop on ${id} refused the stack link ("Test stack not set"): it still holds a logged-in account or a saved login after clearState`
+          )
+          return true
+        }
+      )
+      // One link, no retry and no wait for a chooser that never comes:
+      assert.equal(
+        fake.devices.commands.filter(row => row.name === 'openLink').length,
+        1
+      )
+      assert.deepEqual(slept, [])
+    }
   })
 
   it('opens the stack link straight in the app when no chooser comes up', async () => {

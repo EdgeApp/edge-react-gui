@@ -70,27 +70,24 @@ export interface AppsContext {
 export const BUILD_LOCK_WAIT_MS = 30 * 60 * 1000
 
 export const STACK_SET = 'Test stack set'
+/**
+ * The app's answer to the stack link while it holds a logged-in account or
+ * a saved login: it saves no stack.
+ */
+export const STACK_REFUSED = 'Test stack not set'
 
 /** Android's chooser for a link more than one app takes, and the apps' rows. */
 export const CHOOSER_TITLE = 'Open with'
-export const CHOOSER_APP = 'Edge'
+export const CHOOSER_PRODUCTION_APP = 'Edge'
 export const CHOOSER_DEVELOP_APP = 'Edge Develop'
-
-/** The name Android's chooser shows for an installed Edge app. */
-export const chooserAppOf = (appId: string): string =>
-  appId === DEVELOP_APP ? CHOOSER_DEVELOP_APP : CHOOSER_APP
-
-/** The other Edge app, which takes the same links, or none for another app. */
-export const otherEdgeApp = (appId: string): string | undefined =>
-  appId === DEVELOP_APP
-    ? PRODUCTION_APP
-    : appId === PRODUCTION_APP
-    ? DEVELOP_APP
-    : undefined
 export const CHOOSER_ONCE = 'Just once'
 export const CHOOSER_WAIT_MS = 5000
 export const CHOOSER_SCROLLS = 3
 const CHOOSER_POLL_MS = 500
+
+/** The name Android's chooser shows for an installed Edge app. */
+export const chooserAppOf = (appId: string): string =>
+  appId === DEVELOP_APP ? CHOOSER_DEVELOP_APP : CHOOSER_PRODUCTION_APP
 /**
  * How many times the stack link is opened before "Test stack set" counts as
  * missing, and the wait between tries. clearState on a physical iPhone
@@ -184,7 +181,7 @@ export function chooserTree(tree: any): any {
 export function chooserRow(
   tree: any,
   screen: { width: number; height: number } | undefined,
-  name: string = CHOOSER_APP
+  name: string
 ): Bounds | undefined {
   const onScreen = chooserRows(tree, name).filter(({ bounds: b }) => {
     const x = b.x + b.width / 2
@@ -215,16 +212,18 @@ const showsText = (node: any, text: string): boolean =>
   ) != null
 
 /**
- * When Android's "Open with" chooser is on screen, opens the link in this
- * app: a tap on its row's centre, then "Just once" if Android asks.
+ * When Android's "Open with" chooser is on screen, opens the link in the
+ * app the chooser calls `name`: a tap on its row's centre, then "Just once"
+ * if Android asks.
  */
 export async function pickChooserApp(
   ctx: Pick<AppsContext, 'say' | 'sleep'>,
   device: EdgeDevice,
-  name: string = CHOOSER_APP
+  name: string
 ): Promise<void> {
   // The chooser is drawn a moment after the link is opened: look until it
-  // or the app's own answer is on screen, for up to CHOOSER_WAIT_MS.
+  // or the app's own answer, set or refused, is on screen, for up to
+  // CHOOSER_WAIT_MS.
   const sleep =
     ctx.sleep ??
     (async (ms: number) => {
@@ -235,7 +234,8 @@ export async function pickChooserApp(
     let waited = 0;
     waited < CHOOSER_WAIT_MS &&
     chooserTitle(tree) == null &&
-    !showsText(tree, STACK_SET);
+    !showsText(tree, STACK_SET) &&
+    !showsText(tree, STACK_REFUSED);
     waited += CHOOSER_POLL_MS
   ) {
     await sleep(CHOOSER_POLL_MS)
@@ -357,6 +357,14 @@ export async function localBuild(
   )
 }
 
+/** The other Edge app, which takes the same links, or none for another app. */
+export const otherEdgeApp = (appId: string): string | undefined =>
+  appId === DEVELOP_APP
+    ? PRODUCTION_APP
+    : appId === PRODUCTION_APP
+    ? DEVELOP_APP
+    : undefined
+
 /**
  * Uploads the build to the device's node, uninstalls the app and the other
  * Edge app, then installs the build. Answers the blob ref.
@@ -469,6 +477,13 @@ export async function pointAtStack(
       await device.assertVisible({ text: STACK_SET })
       break
     } catch (error) {
+      // The app refused the link: opening it again changes nothing. A
+      // screen that cannot be read is no refusal:
+      const screen = await device.hierarchy().catch(() => undefined)
+      if (showsText(screen, STACK_REFUSED))
+        throw new HarnessFault(
+          `${appId} on ${deviceId} refused the stack link ("${STACK_REFUSED}"): it still holds a logged-in account or a saved login after clearState`
+        )
       if (tries >= STACK_LINK_TRIES) throw error
       ctx.say(
         `${deviceId}: no "${STACK_SET}" after the link (try ${tries} of ${STACK_LINK_TRIES}); opening it again in ${
