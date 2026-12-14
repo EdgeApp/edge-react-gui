@@ -13,7 +13,7 @@ import { satisfies, validRange } from 'semver'
 
 import { Blocked, HarnessFault } from '../../errors'
 import type { SpaceKey, SpacesClient } from '../../spaces'
-import { branchTip, type CacheContext, showFile } from '../cache'
+import { branchTip, type CacheContext, fileAt, showFile } from '../cache'
 import {
   type Composition,
   GUI,
@@ -391,12 +391,8 @@ export async function packPathOf(
   m: PlannedModule
 ): Promise<PackPath> {
   if (m.packPath == null) {
-    const masonfile = await showFile(
-      cache,
-      m.module,
-      m.commit!,
-      'Masonfile.ts'
-    ).catch(() => undefined)
+    // No Masonfile is no pack workflow; any other failure is thrown:
+    const masonfile = await fileAt(cache, m.module, m.commit!, 'Masonfile.ts')
     m.packPath =
       m.spec.masonProject != null && hasPackWorkflow(masonfile)
         ? 'mason'

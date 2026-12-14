@@ -25,6 +25,7 @@ import { connect, type TLSSocket } from 'node:tls'
 import { Blocked, HarnessFault } from '../../errors'
 import { type MasonTarget, pinMismatchOf, workKeyOf } from '../../mason'
 import { remember } from '../../redact'
+import { ownSetupFailure } from '../cache'
 import { sortedPins } from './tarball'
 
 export interface MasonHttpRequest {
@@ -549,10 +550,13 @@ export function masonClient(options: {
       // The only reader of a transport answer here: it decodes the bytes.
       const decoded = answer.body.toString('utf8')
       if (answer.status === 401 || answer.status === 403) {
-        throw new Blocked(
-          `Mason answered ${answer.status} to ${method} ${
-            path.split('?')[0]
-          }: ${workKeyOf(target)} needs ${permission}`
+        // This run's key, not the shared work: a claim does not pass it on.
+        throw ownSetupFailure(
+          new Blocked(
+            `Mason answered ${answer.status} to ${method} ${
+              path.split('?')[0]
+            }: ${workKeyOf(target)} needs ${permission}`
+          )
         )
       }
       let json: any

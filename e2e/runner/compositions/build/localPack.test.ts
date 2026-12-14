@@ -94,7 +94,7 @@ function harness(
       ).fetchFn,
       say: line => lines.push(line),
       now: () => new Date('2026-12-01T10:00:00Z'),
-      runId: () => 'Run1'
+      run4: () => 'Run1'
     }
   }
 }
@@ -256,9 +256,9 @@ describe('the local pack', () => {
     )
   })
 
-  it('removes its worktree when a step fails, and draws a run id when given none', async () => {
+  it('removes its worktree when a step fails, and draws a `<run4>` when given none', async () => {
     const { ctx, exec } = harness()
-    ctx.runId = undefined
+    ctx.run4 = undefined
     exec.fail = { match: 'npm ci', code: 1, output: 'ERR! broken' }
     await assert.rejects(localPack(ctx, core()), /failed at install/)
     const dir = exec.calls.find(call => call.file === 'sh')!.cwd!
@@ -281,7 +281,7 @@ describe('the local pack', () => {
   it('packs one tarball once for two runs on one machine that need it at once', async () => {
     const one = harness()
     const two = harness({ machine: one })
-    two.ctx.runId = () => 'Run2'
+    two.ctx.run4 = () => 'Run2'
     const m = core()
     const [first, second] = await Promise.all([
       localPack(one.ctx, m),

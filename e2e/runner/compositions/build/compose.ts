@@ -6,11 +6,12 @@
 // with none, a new branch with its own `<run4>` is packed, pushed and built
 // after every check that can block has passed. Runs of one composition
 // started at once take turns on its claim (`<cache>/claims/<key>/`), held
-// from finding no complete build until the build is requested: the first
-// packs, pushes and requests the build (or requests it on the branch it
-// found), and the others find its branch and join its run, so the
-// composition is packed and built once. A claim holder's failure is the
-// failure of the runs that waited for it (cache.ts's `claim`).
+// from finding no build branch (for the GUI ref's own build, no complete
+// build) until the build is requested: the first packs, pushes and
+// requests the build, and the others find its branch and join its run, so
+// the composition is packed and built once. A claim holder's failure is the
+// failure of the runs that waited for it (cache.ts's `claim`), unless it is
+// a failure of the holder's own setup.
 
 import { createHash } from 'node:crypto'
 
@@ -18,7 +19,13 @@ import { base16 } from 'rfc4648'
 
 import { HarnessFault } from '../../errors'
 import type { Space } from '../../testingSecrets'
-import { branchesWithPrefix, claim, fetchOrigin, showFile } from '../cache'
+import {
+  branchesWithPrefix,
+  claim,
+  fetchOrigin,
+  ownSetup,
+  showFile
+} from '../cache'
 import {
   buildBranchOf,
   buildBranchPrefixOf,
@@ -254,11 +261,13 @@ export const ownRefClaimKey = (
 
 /**
  * Runs `fn` holding a composition's claim, `<cache>/claims/<key>/` (cache.ts's
- * `claim`), from finding no complete build until the build is requested. A
- * waiter waits while the holder's process lives, up to `buildTimeoutMinutes`
- * (the holder may be packing native modules), takes over a claim whose
- * process is gone, and fails at once with the holder's error when the holder
- * failed after this run began.
+ * `claim`), from finding no build branch (for the GUI ref's own build, no
+ * complete build) until the build is requested. A waiter waits while the
+ * holder's process lives, up to `buildTimeoutMinutes` (the holder may be
+ * packing native modules), takes over a claim whose process is gone, and
+ * fails at once with the holder's error when the holder failed after this
+ * run began (not when its own setup failed: the waiter then runs its own
+ * checks).
  */
 async function claimComposition<T>(
   ctx: BuildContext,
@@ -362,12 +371,15 @@ async function packAndRequest(
   const { gui } = composition
   // One `<run4>` for this run's branch and the worktrees it packs and
   // commits in:
-  const runId = ctx.runId?.() ?? newRunId()
-  const branch = buildBranchOf(composition, plan.modules, hash, runId)
+  const run4 = ctx.run4?.() ?? newRunId()
+  const branch = buildBranchOf(composition, plan.modules, hash, run4)
   ctx.say(`build branch ${branch}`)
 
+  // The checks of this run's own setup (its keys, this Mac's tools, its push
+  // access) run under the claim, but a failure of theirs is not passed to
+  // the runs that wait on it (ownSetup): each runs its own.
   // The pack cache's read is the testing key's check:
-  const testing = await ctx.testingKey()
+  const testing = await ownSetup(async () => await ctx.testingKey())
   const packCache = {
     s3: ctx.s3For(testing),
     key: testing.key,
@@ -387,16 +399,20 @@ async function packAndRequest(
   for (const level of plan.levels)
     for (const m of level)
       if (!cached.has(m.module) && (await packPathOf(ctx.cache, m)) === 'local')
-        await checkLocalPack(ctx, m)
-  await checkPushAccess(ctx, gui.commit, branch)
+        await ownSetup(async () => {
+          await checkLocalPack(ctx, m)
+        })
+  await ownSetup(async () => {
+    await checkPushAccess(ctx, gui.commit, branch)
+  })
 
-  await runPacks({ ...ctx, packCache, runId: () => runId }, plan, cached)
+  await runPacks({ ...ctx, packCache, run4: () => run4 }, plan, cached)
   const pushed = await pushBuildBranch(ctx, {
     composition,
     plan,
     hash,
     branch,
-    run4: runId
+    run4
   })
   if (!pushed.pushed) {
     // Only a `<run4>` drawn twice for one composition lands here:

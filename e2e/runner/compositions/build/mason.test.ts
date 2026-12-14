@@ -24,6 +24,7 @@ import {
   testTarget
 } from '../../test/fakeMason'
 import { E2E_MASONFILE, OLD_MASONFILE } from '../../test/fakes'
+import { claim } from '../cache'
 import {
   activeRun,
   BUILDS_OUTAGE_MS,
@@ -1363,6 +1364,31 @@ describe('a builds server that never answers', () => {
     assert.deepEqual(
       seen.map(request => request.idleMs),
       [MASON_IDLE_MS, MASON_IDLE_MS]
+    )
+  })
+
+  it("takes a refused key for this run's own failure, which a claim does not pass on", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-claim-'))
+    const refusing = masonClient({
+      target: testTarget(),
+      request: async () => ({ status: 401, headers: {}, body: Buffer.from('') })
+    })
+    await assert.rejects(
+      claim(
+        {
+          dir,
+          exec: async () => ({ code: 0, stdout: '', stderr: '' }),
+          say: () => {}
+        },
+        'composition',
+        { label: 'composition', step: 'its build request', waitMs: 1000 },
+        async () => await refusing.call('GET', '/api/v2/runs', 'runs.read')
+      ),
+      /Mason answered 401 to GET \/api\/v2\/runs: .* needs runs\.read/
+    )
+    assert.equal(
+      existsSync(join(dir, 'claims', 'composition', 'failed.json')),
+      false
     )
   })
 })

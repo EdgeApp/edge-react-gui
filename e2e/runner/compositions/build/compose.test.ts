@@ -687,7 +687,7 @@ describe('a build branch', () => {
 
   it('names a new branch with the run id, and faults when origin already has it', async () => {
     const h = harness({ fresh: true })
-    h.ctx.runId = () => 'Zz9a'
+    h.ctx.run4 = () => 'Zz9a'
     const inner = h.exec.exec
     h.ctx.exec = async (file, args, options) => {
       if (file === 'git' && args[0] === 'push' && !args.includes('--dry-run')) {
@@ -710,8 +710,8 @@ describe('a build branch', () => {
   it('packs and builds a composition once for two runs of it started at once on one machine', async () => {
     const a = harness({ fresh: true })
     const b = harness({ machine: a })
-    a.ctx.runId = () => 'AAAA'
-    b.ctx.runId = () => 'BBBB'
+    a.ctx.run4 = () => 'AAAA'
+    b.ctx.run4 = () => 'BBBB'
     const withs = [GUI_BRANCH, 'edge-core-js=jon/fixLogin']
     const [first, second] = await Promise.all([a.build(withs), b.build(withs)])
     // One branch, one pack, one push, one build request, both runs on it:
@@ -728,15 +728,15 @@ describe('a build branch', () => {
     assert.ok(!waiter.lines.some(line => line.startsWith('pack ')))
     // The claimer packed and committed in worktrees of its own run, removed
     // once done:
-    const runId = claimer === a ? 'AAAA' : 'BBBB'
+    const run4 = claimer === a ? 'AAAA' : 'BBBB'
     const added = claimer.exec.calls
       .filter(call => call.args[0] === 'worktree' && call.args[1] === 'add')
       .map(call => String(call.args[call.args.length - 2]))
     assert.equal(added.length, 2)
-    assert.match(added[0], new RegExp(`/edge-core-js/[^/]+_${runId}$`))
+    assert.match(added[0], new RegExp(`/edge-core-js/[^/]+_${run4}$`))
     assert.match(
       added[1],
-      new RegExp(`/build-${first.hash!.slice(0, 8)}_${runId}$`)
+      new RegExp(`/build-${first.hash!.slice(0, 8)}_${run4}$`)
     )
     for (const dir of added)
       assert.ok(
@@ -750,9 +750,73 @@ describe('a build branch', () => {
       )
   })
 
+  it('makes one build request for two runs of a composition that both look before either requests', async () => {
+    const a = harness({ fresh: true })
+    const b = harness({ machine: a })
+    a.ctx.run4 = () => 'AAAA'
+    b.ctx.run4 = () => 'BBBB'
+    const withs = [GUI_BRANCH, 'edge-core-js=jon/fixLogin']
+    const [one, two] = await racing(a, b, async h => await h.build(withs))
+    assert.equal(a.posts().length, 1)
+    assert.equal(one.branch, two.branch)
+    assert.equal(one.run, two.run)
+    assert.equal([...a.pushes(), ...b.pushes()].length, 1)
+    // The run that came second waited on the claim, and said so:
+    assert.ok(
+      [...a.lines, ...b.lines].some(line =>
+        /^composition [0-9a-f]{8}: waiting for run .* to finish its build request$/.test(
+          line
+        )
+      )
+    )
+  })
+
+  it("lets a run that waited do the build when the holder's own setup failed", async () => {
+    const a = harness({ fresh: true })
+    const b = harness({ machine: a })
+    a.ctx.run4 = () => 'AAAA'
+    b.ctx.run4 = () => 'BBBB'
+    const withs = [GUI_BRANCH, 'edge-core-js=jon/fixLogin']
+    const until = async (done: () => boolean): Promise<void> => {
+      while (!done()) await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    // Run A holds the claim, and cannot push from this shell: its push
+    // check fails once run B waits on the claim.
+    const inner = a.exec.exec
+    a.ctx.exec = async (file, args, options) => {
+      if (file === 'git' && args.includes('--dry-run')) {
+        await until(() =>
+          b.lines.some(line => / waiting for run .* build request$/.test(line))
+        )
+        return {
+          code: 128,
+          stdout: '',
+          stderr: 'fatal: could not read Username'
+        }
+      }
+      return await inner(file, args, options)
+    }
+    const first = a.build(withs)
+    await until(() =>
+      a.lines.some(line => line.startsWith('build branch e2e-build'))
+    )
+    const second = b.build(withs)
+    await assert.rejects(first, (error: Error) => {
+      assert.equal(error.name, 'Blocked')
+      assert.match(error.message, /cannot push to EdgeApp\/edge-react-gui/)
+      return true
+    })
+    // Run B ran its own checks, which pass, and built:
+    const built = await second
+    assert.equal(built.reused, false)
+    assert.match(built.branch, /_BBBB$/)
+    assert.equal(a.posts().length, 1)
+    assert.equal(b.pushes().length, 1)
+  })
+
   it('reuses the branch with complete builds over a newer one without', async () => {
     const h = harness({ fresh: true })
-    h.ctx.runId = () => 'AAAA'
+    h.ctx.run4 = () => 'AAAA'
     const first = await h.build([GUI_BRANCH, 'edge-core-js=2.57.0'])
     assert.ok(first.branch.endsWith('_AAAA'))
     const prefix = first.branch.slice(0, -5)

@@ -49,7 +49,7 @@ export interface LocalPackContext {
    * worktrees this run packs in, so two runs never share one; a fresh one
    * when not given.
    */
-  runId?: () => string
+  run4?: () => string
 }
 
 /** Where `npm pack` leaves the tarball, inside the worktree. */
@@ -152,7 +152,7 @@ export async function localPack(
         ctx.cache,
         m.module,
         commit,
-        `${String(m.label)}_${ctx.runId?.() ?? newRunId()}`
+        `${String(m.label)}_${ctx.run4?.() ?? newRunId()}`
       )
       try {
         return await packIn(ctx, m, dir, {
