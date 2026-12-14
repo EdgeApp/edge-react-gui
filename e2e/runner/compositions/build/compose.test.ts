@@ -173,13 +173,18 @@ async function holdClaim(
  * Runs `build` for two runs at once, holding each run's build request until
  * the other run has reached its own request, waits on the composition's
  * claim, or has finished: without a claim, both look for a run in flight
- * before either requests one, and both request.
+ * before either requests one, and both request. With `heldMs`, waiting on
+ * the claim releases nothing: a request is held until the other run
+ * requests or finishes, or for `heldMs`, so a claim let go before its
+ * holder's request lets the other run request too.
  */
 async function racing<T>(
   a: Harness,
   b: Harness,
-  build: (h: Harness) => Promise<T>
+  build: (h: Harness) => Promise<T>,
+  options: { heldMs?: number } = {}
 ): Promise<T[]> {
+  const { heldMs } = options
   const ready = new Set<Harness>()
   let wake: Array<() => void> = []
   const mark = (h: Harness): void => {
@@ -188,7 +193,12 @@ async function racing<T>(
     wake = []
   }
   const until = async (h: Harness): Promise<void> => {
-    while (!ready.has(h)) await new Promise<void>(resolve => wake.push(resolve))
+    const ends = Date.now() + (heldMs ?? Infinity)
+    while (!ready.has(h) && Date.now() < ends)
+      await new Promise<void>(resolve => {
+        wake.push(resolve)
+        if (heldMs != null) setTimeout(resolve, ends - Date.now())
+      })
   }
   for (const [me, other] of [
     [a, b],
@@ -207,7 +217,10 @@ async function racing<T>(
     const say = me.ctx.say
     me.ctx.say = line => {
       say(line)
-      if (/: waiting for run .* to finish its build request$/.test(line))
+      if (
+        heldMs == null &&
+        /: waiting for run .* to finish its build request$/.test(line)
+      )
         mark(me)
     }
   }
@@ -779,7 +792,12 @@ describe('a build branch', () => {
       me.ctx.exec = held
       me.ctx.cache.exec = held
     }
-    const [one, two] = await racing(a, b, async h => await h.build(withs))
+    // Each run's request is held until the other requests or finishes, or
+    // for 2 s: a waiter that could take the claim before the holder's
+    // request would find its branch with no run, and request one too.
+    const [one, two] = await racing(a, b, async h => await h.build(withs), {
+      heldMs: 2000
+    })
     assert.equal(a.posts().length, 1)
     assert.equal(one.branch, two.branch)
     assert.equal(one.run, two.run)
