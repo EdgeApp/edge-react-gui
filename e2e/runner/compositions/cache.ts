@@ -14,8 +14,10 @@
 // (dirLock.ts), so runs started at once from any checkout take turns on
 // git. Only git's own work is held: the files of a worktree being removed
 // are deleted before the lock is taken. A step that reaches the network
-// under the lock is killed after NETWORK_TIMEOUT_MS, so a stalled one
-// releases the lock. git runs no automatic maintenance (it would go on in
+// under the lock is killed once it goes NETWORK_IDLE_MS with nothing
+// written (a fetch runs with `--progress`, so one still receiving writes),
+// so a stalled one releases the lock, and after NETWORK_TIMEOUT_MS in any
+// case. git runs no automatic maintenance (it would go on in
 // the background after the lock is released); a fetch runs it in the
 // foreground instead, under the lock, as best effort: one that fails is
 // said, and the fetch stands. A new clone is made beside its place
@@ -35,7 +37,7 @@ import {
 import { join, sep } from 'node:path'
 
 import { Blocked, HarnessFault } from '../errors'
-import { type Exec, mustSucceed } from '../exec'
+import { type Exec, type ExecOptions, mustSucceed } from '../exec'
 import {
   holderAlive,
   type LockHolder,
@@ -62,8 +64,24 @@ export interface CacheContext {
   lock?: LockOptions
 }
 
-/** How long a git command that reaches origin may hold a clone's lock. */
-export const NETWORK_TIMEOUT_MS = 5 * 60 * 1000
+/**
+ * How long a git command that reaches origin may go with nothing written
+ * before it is killed. Where data flows (a fetch, the build branch's push)
+ * it runs with `--progress`, which writes at least once a second while
+ * anything arrives or leaves, so only a stalled one goes this long silent
+ * and lets go of the lock it holds. A slow one that still moves goes on,
+ * so a cache far behind on a slow link catches up.
+ */
+export const NETWORK_IDLE_MS = 5 * 60 * 1000
+
+/** How long a git command that reaches origin may run in all. */
+export const NETWORK_TIMEOUT_MS = 60 * 60 * 1000
+
+/** The limits of a git command that reaches origin, as `exec` takes them. */
+export const NETWORK_LIMITS = {
+  idleMs: NETWORK_IDLE_MS,
+  timeoutMs: NETWORK_TIMEOUT_MS
+}
 
 /**
  * Runs `fn` holding a bare clone's lock, `<clone>/edge-e2e.lock`, which
@@ -247,14 +265,21 @@ export const noGithubAccess = (module: string): Blocked =>
 
 const SHA = /^[0-9a-f]{40}$/
 
-/** Runs git with the module cache's environment, answering its output or throwing. */
+/**
+ * Runs git with the module cache's environment, answering its output or
+ * throwing. `limits` bounds one that reaches origin (NETWORK_LIMITS).
+ */
 export async function gitIn(
   ctx: CacheContext,
   args: string[],
   cwd?: string,
-  timeoutMs?: number
+  limits?: Pick<ExecOptions, 'idleMs' | 'timeoutMs'>
 ): Promise<string> {
-  const result = await ctx.exec('git', args, { cwd, env: gitEnv(), timeoutMs })
+  const result = await ctx.exec('git', args, {
+    cwd,
+    env: gitEnv(),
+    ...limits
+  })
   return mustSucceed(`git ${args[0]}`, result)
 }
 const git = gitIn
@@ -322,13 +347,14 @@ export async function fetchOrigin(
       [
         'fetch',
         '--quiet',
+        '--progress',
         '--prune',
         'origin',
         '+refs/heads/*:refs/heads/*',
         '+refs/tags/*:refs/tags/*'
       ],
       path,
-      NETWORK_TIMEOUT_MS
+      NETWORK_LIMITS
     )
     await maintain(ctx, path)
   })
@@ -406,9 +432,9 @@ async function fetchCommit(
     if (!(await has()))
       await git(
         ctx,
-        ['fetch', '--quiet', 'origin', commit],
+        ['fetch', '--quiet', '--progress', 'origin', commit],
         path,
-        NETWORK_TIMEOUT_MS
+        NETWORK_LIMITS
       )
   })
 }

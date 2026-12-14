@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { before, describe, it } from 'node:test'
 
-import type { Exec } from '../../exec'
+import type { Exec, ExecOptions } from '../../exec'
 import { forgetAll, hide } from '../../redact'
 import {
   fakeRegistry,
@@ -16,7 +16,11 @@ import {
   scriptedExec
 } from '../../test/fakes'
 import { lockChecked } from '../../test/lockChecks'
-import { type CacheContext, NETWORK_TIMEOUT_MS } from '../cache'
+import {
+  type CacheContext,
+  NETWORK_IDLE_MS,
+  NETWORK_TIMEOUT_MS
+} from '../cache'
 import {
   buildBranchOf,
   type Composition,
@@ -371,10 +375,18 @@ describe('the build commit identity', () => {
 describe("the GUI clone's lock", () => {
   it('is held for each git write of the build branch, and of a prune', async () => {
     const { ctx, composition, plan, hash, branch, run4 } = await setup()
-    const timeouts: Array<number | undefined> = []
+    const limits: Array<{
+      push: string
+      idleMs?: number
+      timeoutMs?: number
+    }> = []
     const timing: Exec = async (file, args, options) => {
-      if (args[0] === 'push' && !args.includes('--dry-run'))
-        timeouts.push(options?.timeoutMs)
+      if (args[0] === 'push')
+        limits.push({
+          push: args.join(' '),
+          idleMs: options?.idleMs,
+          timeoutMs: options?.timeoutMs
+        })
       return await ctx.exec(file, args, options)
     }
     const checked = lockChecked(timing, ctx.cache.dir)
@@ -383,6 +395,8 @@ describe("the GUI clone's lock", () => {
       exec: checked.exec,
       cache: { ...ctx.cache, exec: checked.exec }
     }
+    // The push-access dry run, which runs under the composition's claim:
+    await checkPushAccess(locked, composition.gui.commit, branch)
     const pushed = await pushBuildBranch(locked, {
       composition,
       plan,
@@ -402,9 +416,17 @@ describe("the GUI clone's lock", () => {
     const commands = checked.writes.map(write =>
       write.command.split(' ').slice(0, 2).join(' ')
     )
-    // Each push under the lock is killed past NETWORK_TIMEOUT_MS:
-    assert.ok(timeouts.length >= 1)
-    for (const timeout of timeouts) assert.equal(timeout, NETWORK_TIMEOUT_MS)
+    // Each push, the dry run's included, is killed once it goes
+    // NETWORK_IDLE_MS with nothing written, or past NETWORK_TIMEOUT_MS; the
+    // build branch's push writes its progress:
+    assert.deepEqual(
+      limits.map(({ push }) => push.split(' ').slice(0, 3).join(' ')),
+      ['push --dry-run --quiet', 'push --quiet --progress']
+    )
+    for (const limit of limits) {
+      assert.equal(limit.idleMs, NETWORK_IDLE_MS, limit.push)
+      assert.equal(limit.timeoutMs, NETWORK_TIMEOUT_MS, limit.push)
+    }
     for (const command of [
       'worktree add',
       'add package.json',
@@ -452,8 +474,17 @@ describe('builds prune', () => {
     pushAged('e2e-build_old_00000001', 20)
     pushAged('e2e-build_young_00000002', 3)
     pushAged('jon/oldFeature', 40)
-    // The delete holds the GUI clone's lock:
-    const checked = lockChecked(ctx.exec, ctx.cache.dir)
+    // The delete holds the GUI clone's lock, and is killed once it goes
+    // NETWORK_IDLE_MS with nothing written, or past NETWORK_TIMEOUT_MS:
+    const deleteLimits: Array<Pick<ExecOptions, 'idleMs' | 'timeoutMs'>> = []
+    const checked = lockChecked(async (file, args, options) => {
+      if (args[0] === 'push' && args.includes('--delete'))
+        deleteLimits.push({
+          idleMs: options?.idleMs,
+          timeoutMs: options?.timeoutMs
+        })
+      return await ctx.exec(file, args, options)
+    }, ctx.cache.dir)
     const result = await pruneBuilds({
       ...ctx,
       exec: checked.exec,
@@ -461,6 +492,9 @@ describe('builds prune', () => {
     })
     assert.deepEqual(checked.unlocked(), [])
     assert.ok(checked.writes.some(write => write.command.includes('--delete')))
+    assert.deepEqual(deleteLimits, [
+      { idleMs: NETWORK_IDLE_MS, timeoutMs: NETWORK_TIMEOUT_MS }
+    ])
     assert.deepEqual(result.deleted, ['e2e-build_old_00000001'])
     assert.ok(result.kept >= 1)
     const heads = originGit(

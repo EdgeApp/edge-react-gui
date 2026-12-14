@@ -88,6 +88,38 @@ describe('execFile', () => {
     assert.match(result.stderr, /sleep timed out after 100 ms\n$/)
   })
 
+  it('kills a command that goes idleMs with no output, but not one still writing', async () => {
+    // Writes to stderr every 50 ms for about 1 s, far past its idle time:
+    const writing = await execFile(
+      'sh',
+      [
+        '-c',
+        'for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo $i >&2; sleep 0.05; done; echo done'
+      ],
+      { idleMs: 400, timeoutMs: 10_000 }
+    )
+    assert.equal(writing.code, 0, writing.stderr)
+    assert.equal(writing.stdout, 'done\n')
+    // Writes once, then goes silent:
+    const started = Date.now()
+    const silent = await execFile('sh', ['-c', 'echo started; sleep 5'], {
+      idleMs: 200,
+      timeoutMs: 10_000
+    })
+    assert.notEqual(silent.code, 0)
+    assert.ok(Date.now() - started < 3000)
+    assert.equal(silent.stdout, 'started\n')
+    assert.match(silent.stderr, /sh wrote nothing for 200 ms\n$/)
+    // The whole-call limit still holds for one that keeps writing:
+    const endless = await execFile(
+      'sh',
+      ['-c', 'while true; do echo tick >&2; sleep 0.05; done'],
+      { idleMs: 400, timeoutMs: 300 }
+    )
+    assert.notEqual(endless.code, 0)
+    assert.match(endless.stderr, /sh timed out after 300 ms\n$/)
+  })
+
   it('answers a killed command at once, though a process it started holds its output', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-exec-'))
     const pidFile = join(dir, 'grandchild')

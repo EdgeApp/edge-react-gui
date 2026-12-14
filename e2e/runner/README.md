@@ -442,16 +442,20 @@ any machine after that.
   branch's add, commit and push, a prune's delete) holds that clone's
   `edge-e2e.lock` for that one command, never across the npm, pack, Mason
   or stack work between commands. A fetch or push under the lock is killed
-  after 5 minutes, so a stalled one lets the lock go. git runs no automatic
-  maintenance in the background, where it would outlive the lock; a fetch
-  runs it to its end under the lock instead, as best effort (a maintenance
-  that fails is said, and the fetch stands). The lock names the run (for
-  `run`, the runner's run id, `<stamp>-<hex4>`; for `build`, `builds prune`
-  and `stack up`, which have none, `pid-<pid>`), its pid and when that
-  process started, and the git it is running. Runs started at once, from
-  one checkout or several worktrees, take turns on git: a waiting run looks
-  again at least once a second, with jitter, for up to 10 minutes, and
-  otherwise blocks naming the run that holds it. A lock is taken over when
+  once it goes 5 minutes with nothing arriving or leaving (a fetch and the
+  build branch's push run with `--progress`, so one still moving says so at
+  least once a second), and after an hour in any case: a stalled one lets
+  the lock go, and a slow one that still moves catches the cache up. git
+  runs no automatic maintenance in the background, where it would outlive
+  the lock; a fetch runs it to its end under the lock instead, as best
+  effort (a maintenance that fails is said, and the fetch stands). The
+  lock names the run (for `run`, the runner's run id, `<stamp>-<hex4>`; for
+  `build`, `builds prune` and `stack up`, which have none, `pid-<pid>`),
+  its pid and when that process started, and the git it is running. Runs
+  started at once, from one checkout or several worktrees, take turns on
+  git: a waiting run looks again at least once a second, with jitter, for
+  up to 10 minutes, and otherwise blocks naming the run that holds it. A
+  lock is taken over when
   its process is gone (its pid is dead, or now names a process that started
   later, as after a reboot) and so is the git it ran; one waiter at a time
   takes over, and only the lock it found stale. The worktrees a run writes

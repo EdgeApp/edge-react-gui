@@ -469,7 +469,7 @@ describe('a build branch', () => {
     assert.ok(answer.hash?.startsWith(answer.branch.slice(-13, -5)) === true)
     assert.ok(recordedBeforePush)
     assert.deepEqual(h.pushes(), [
-      `push --quiet origin HEAD:refs/heads/${answer.branch}`
+      `push --quiet --progress origin HEAD:refs/heads/${answer.branch}`
     ])
     assert.deepEqual(h.posts(), [
       {

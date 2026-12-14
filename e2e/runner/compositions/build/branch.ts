@@ -16,7 +16,7 @@ import {
   gitEnv,
   gitIn,
   locked,
-  NETWORK_TIMEOUT_MS,
+  NETWORK_LIMITS,
   worktree
 } from '../cache'
 import { type Composition, GUI } from '../compositions'
@@ -63,7 +63,7 @@ export async function checkPushAccess(
       `${guiCommit}:refs/heads/${branch}`
     ],
     // It reaches origin, and may run under a composition's claim:
-    { cwd: path, env: pushEnv(ctx), timeoutMs: NETWORK_TIMEOUT_MS }
+    { cwd: path, env: pushEnv(ctx), ...NETWORK_LIMITS }
   )
   if (result.code !== 0) {
     throw new Blocked(
@@ -219,8 +219,14 @@ export async function pushBuildBranch(
       async () =>
         await ctx.exec(
           'git',
-          ['push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`],
-          { cwd: dir, env: pushEnv(ctx), timeoutMs: NETWORK_TIMEOUT_MS }
+          [
+            'push',
+            '--quiet',
+            '--progress',
+            'origin',
+            `HEAD:refs/heads/${branch}`
+          ],
+          { cwd: dir, env: pushEnv(ctx), ...NETWORK_LIMITS }
         )
     )
     if (push.code !== 0) {
@@ -277,7 +283,7 @@ async function deleteBatch(
         await ctx.exec(
           'git',
           ['push', '--porcelain', 'origin', '--delete', ...left],
-          { cwd: path, env: pushEnv(ctx), timeoutMs: NETWORK_TIMEOUT_MS }
+          { cwd: path, env: pushEnv(ctx), ...NETWORK_LIMITS }
         )
     )
     if (result.code === 0) return { deleted: left, gone, refused: [] }

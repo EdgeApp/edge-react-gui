@@ -33,6 +33,7 @@ import {
   gitIn,
   isAncestor,
   MAINTENANCE,
+  NETWORK_IDLE_MS,
   NETWORK_TIMEOUT_MS,
   ownSetup,
   remoteOf,
@@ -441,11 +442,15 @@ describe('cache', () => {
         assert.equal(env[`GIT_CONFIG_KEY_${count - 1}`], 'maintenance.auto')
         assert.equal(env[`GIT_CONFIG_VALUE_${count - 1}`], 'false')
       }
-      // A fetch under the lock is killed past NETWORK_TIMEOUT_MS:
+      // A fetch under the lock writes its progress, and is killed once it
+      // goes NETWORK_IDLE_MS with none, or past NETWORK_TIMEOUT_MS:
       const fetches = calls.filter(call => call.args[0] === 'fetch')
       assert.equal(fetches.length, 2)
-      for (const call of fetches)
+      for (const call of fetches) {
+        assert.ok(call.args.includes('--progress'), call.args.join(' '))
+        assert.equal(call.options?.idleMs, NETWORK_IDLE_MS)
         assert.equal(call.options?.timeoutMs, NETWORK_TIMEOUT_MS)
+      }
     } finally {
       setLockRunId(undefined)
     }
