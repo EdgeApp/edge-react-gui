@@ -354,10 +354,8 @@ export function makeCheckpoint(
 
     const hierarchy = await device.hierarchy()
     const foreground = await device.foregroundApp()
-    const inFront =
-      opts.systemScreen === true ||
-      appInFront(hierarchy, foreground, deps.appId(role))
-    if (!inFront) {
+    const inFront = appInFront(hierarchy, foreground, deps.appId(role))
+    if (!inFront && opts.systemScreen !== true) {
       problems.push(
         foreground == null
           ? 'the app is not in front'
@@ -380,9 +378,11 @@ export function makeCheckpoint(
     }
     const invariants = problems.length === 0 ? 'passed' : 'failed'
 
-    // Another app's screen can show nothing this checkpoint expects:
+    // Another app's screen can show nothing an app checkpoint expects; a
+    // system-screen checkpoint runs `expect` with another app in front:
+    const checkExpect = inFront || opts.systemScreen === true
     let expectVerdict: CheckpointRecord['layers']['expect'] = 'not-available'
-    if (inFront) {
+    if (checkExpect) {
       const before = problems.length
       for (const { absent, ...given } of opts.expect ?? []) {
         const selector = { timeout: ELEMENT_TIMEOUT_MS, ...given }
