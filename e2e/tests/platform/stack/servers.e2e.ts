@@ -1,6 +1,6 @@
+import { npmPinned } from '../../../core/composition'
 import type { EdgeE2eContext } from '../../../core/context'
 import type { CoinrankInput } from '../../../core/control'
-import { type EdgeDevice, isStepFailure } from '../../../core/device'
 import { defineHarness } from '../../../core/e2eSpec'
 import {
   LOGS_RECORDS,
@@ -19,7 +19,6 @@ import {
 } from '../../../core/rateHistory'
 import { BlockedError } from '../../../core/result'
 import {
-  type AccessLine,
   accessLines,
   appAsked,
   appRequests,
@@ -38,6 +37,7 @@ import { dismissModals } from '../../../rigs/modals'
 import { goBack, openAssets } from '../../../rigs/navigation'
 import { WALLET_PRICES } from '../../../rigs/prices'
 import { openSettings, openSideMenu } from '../../../rigs/sideMenu'
+import { endQuoteSearch, EXCHANGE_ERROR } from '../../../rigs/swap'
 import { tapFirm } from '../../../rigs/tap'
 
 /**
@@ -116,9 +116,9 @@ async function openNotifications(ctx: EdgeE2eContext): Promise<void> {
 /**
  * From the welcome screen, opens the password sign-in scene's Help and
  * scrolls to the end of the modal, its footer: the version, the build and,
- * in a build on a stack, "Test stack: <name>" as its last line. It scrolls
- * until `line` shows, then once more, so a footer line below `line` is on
- * screen too.
+ * when the app runs on a saved stack, "Test stack: <name>" as its last
+ * line. It scrolls until `line` shows, then once more, so a footer line
+ * below `line` is on screen too.
  */
 async function openHelpFooter(
   ctx: EdgeE2eContext,
@@ -197,30 +197,11 @@ async function sendLogs(ctx: EdgeE2eContext): Promise<void> {
   await device.assertVisible({ text: 'Logs have been sent', timeout: 60000 })
 }
 
-/** The processing scene's text while core asks every swap plugin for a quote. */
-const SEARCHING = 'Searching for the best exchange rate...'
-
 /**
- * How long the quote search may take: edge-core-js waits up to 20 s for a
- * slow plugin, and a plugin asking a stale thornode can take longer.
- */
-const QUOTE_SEARCH_MS = 120000
-
-/** The error card's title for every swap failure but insufficient funds. */
-const EXCHANGE_ERROR = 'Exchange Error'
-
-/** Whether `text` is on screen within 5 s; only a failed step says it is not. */
-async function shows(device: EdgeDevice, text: string): Promise<boolean> {
-  try {
-    await device.assertVisible({ text, timeout: 5000 })
-    return true
-  } catch (error: unknown) {
-    if (!isStepFailure(error)) throw error
-    return false
-  }
-}
-
-/**
+ * Help's footer names the stack the app runs on, the stack link says so
+ * when it saves the stack, and the app refuses the link while an account
+ * is signed in.
+ *
  * The app on a stack gets its prices from the stack's fixed-rates server,
  * yesterday's from the rates server's stored history, Markets from the
  * coinrank the stack writes into Redis, registers with its push server
@@ -420,10 +401,20 @@ export default defineHarness({
         title,
         body: 'Captured, not delivered'
       })
-      const captures = await poll('capture of the push', async () => {
-        const docs = await control.find('push-captures', { loginId, title })
-        return docs.length > 0 ? docs : undefined
-      })
+      // The app registered its device above, and the push is the harness's
+      // own, so a capture that never comes is the stack's fault:
+      const captures = await poll(
+        'capture of the push',
+        async () => {
+          const docs = await control.find('push-captures', { loginId, title })
+          return docs.length > 0 ? docs : undefined
+        },
+        {
+          waitsOn: 'stack',
+          why: () =>
+            "the stack's push server, its RabbitMQ or its publish daemon (unit push-publish) captured nothing"
+        }
+      )
       const mine = captures.filter(doc => doc.deviceId === device._id)
       if (
         mine.length !== 1 ||
@@ -464,20 +455,15 @@ export default defineHarness({
       await sendLogs(ctx)
       await ctx.checkpoint('logs-sent', { on: 'phone' })
 
-      // The info upload carries the logged-in user; the activity one does not:
-      const expected = {
-        startedAt,
-        loginId,
-        platform: ctx.platform('phone'),
-        earlier
-      }
       let problem = ''
       const upload = await poll(
         'log upload on the stack',
         async () => {
+          // The info upload carries the logged-in user; the activity one
+          // does not:
           const picked = pickLogUpload(
             await control.find(LOGS_RECORDS, selector),
-            expected
+            { startedAt, loginId, platform: ctx.platform('phone'), earlier }
           )
           if ('upload' in picked) return picked.upload
           problem = picked.problem
@@ -499,12 +485,14 @@ export default defineHarness({
     // servers; the release this checkout's package.json pins asks
     // production's. So the scenario needs the app built with that change,
     // as e2e/README.md's Compositions section says, and is blocked on a
-    // composition that pins exchange-plugins from npm.
+    // composition that pins exchange-plugins from npm. The block is for now
+    // only: no release has the change yet, and once one does, and
+    // package.json pins it, the block goes.
     async swapQuote(ctx) {
       const { control, hosts } = ctx.stack
       const device = ctx.device('phone')
       const plugins = ctx.composition['edge-exchange-plugins']
-      if (plugins == null || plugins.startsWith('npm:')) {
+      if (npmPinned(ctx.composition, 'edge-exchange-plugins')) {
         throw new BlockedError(
           `swapQuote needs the app built --with edge-exchange-plugins=<a ref whose plugins read the stack's servers> (e2e/README.md, Compositions), not ${
             plugins ?? "this checkout's npm release"
@@ -540,20 +528,29 @@ export default defineHarness({
 
         const { to: since } = await control.serverLog('caddy', 'end')
         await tapFirm(device, { text: 'Next' })
-        let lines: AccessLine[] = []
-        await poll(
-          'swap plugin request to the stack’s info server',
-          async () => {
-            lines = accessLines((await control.serverLog('caddy', since)).text)
-            return appAsked(lines, hosts.info, 'GET', EXCHANGE_INFO)
-              ? true
-              : undefined
-          }
+        await poll('swap plugin request to the stack’s info server', async () =>
+          appAsked(
+            accessLines((await control.serverLog('caddy', since)).text),
+            hosts.info,
+            'GET',
+            EXCHANGE_INFO
+          )
+            ? true
+            : undefined
         )
+        // The search ends on a quote or on an error card (the wallets are
+        // empty, and the stack's exchange info names stale thornodes), and
+        // either outcome passes:
+        const errorCard = await endQuoteSearch(ctx, 'phone')
+
         // The rates half is the scene's price above. A plugin's rates lookup
         // (rango's v3, exolix's v2) needs a quote the empty wallets cannot
         // reach, and the log cannot tell it from the app's own v3 call, so
-        // the rates requests after Next are only recorded:
+        // the rates requests after Next are only recorded. The log is read
+        // once the search has ended, so the record holds all of it:
+        const lines = accessLines(
+          (await control.serverLog('caddy', since)).text
+        )
         const asked = [
           ...appRequests(lines, hosts.info, 'GET', EXCHANGE_INFO),
           ...appRequests(lines, hosts.rates, 'POST', /^\/v[23]\//)
@@ -563,17 +560,16 @@ export default defineHarness({
             asked.map(line => `${line.method} ${line.host}${line.uri}`)
           )}`
         )
-        // The search ends on a quote or on an error card (the wallets are
-        // empty, and the stack's exchange info names stale thornodes), and
-        // either outcome passes. An "Exchange Error" card would fail a
-        // checkpoint's error-text invariant, so that outcome is logged, and
-        // any other is recorded at a checkpoint:
-        await device.assertNotVisible({
-          text: SEARCHING,
-          timeout: QUOTE_SEARCH_MS
-        })
-        if (await shows(device, EXCHANGE_ERROR)) {
-          ctx.log(`the quote ended on an "${EXCHANGE_ERROR}" card`)
+
+        // An "Exchange Error" card would fail a checkpoint's error-text
+        // invariant, so that outcome's texts are logged, and any other is
+        // recorded at a checkpoint:
+        if (errorCard != null) {
+          ctx.log(
+            `the quote ended on an "${EXCHANGE_ERROR}" card: ${JSON.stringify(
+              errorCard
+            )}`
+          )
         } else {
           await ctx.checkpoint('swap-quoted', { on: 'phone' })
         }
@@ -582,11 +578,12 @@ export default defineHarness({
       }
     },
 
-    // Help's footer names the stack ("Test stack: <name>") only in a build
-    // on one, and the stack link (`stackLinkOf`) brings up a notice that it
-    // saved the stack, or, with an account signed in, that it refused it:
-    // `saveE2eStackFromLink` refuses the link while an account is logged in
-    // or a login is saved. It ends with the app cleared and no stack saved.
+    // Help's footer names the stack ("Test stack: <name>") only when the app
+    // runs on a saved stack, and the stack link (`stackLinkOf`) brings up a
+    // notice that it saved the stack, or, with an account signed in, that it
+    // refused it: `saveE2eStackFromLink` refuses the link while an account
+    // is logged in or a login is saved. It ends with the app cleared and no
+    // stack saved.
     async helpStack(ctx) {
       const device = ctx.device('phone')
       const { name } = ctx.stack

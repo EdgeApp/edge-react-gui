@@ -187,6 +187,6 @@ A spec cannot ask for a composition itself, so a scenario that needs one
 says so here and in a comment, reads the run's from `ctx.composition`, and
 its runs pass the `--with`:
 
-- `platform/stack/servers#swapQuote` needs the app built with an edge-exchange-plugins whose swap plugins take the info and rates server lists as init options ("Take the info and rates server lists as init options"), so they ask the stack's info and rates servers. The release this checkout's `package.json` pins asks production's, so the scenario is blocked on a composition that pins exchange-plugins from npm. Until a release has the change, pass `--with edge-exchange-plugins=paul/e2eTesting`, the branch that carries it.
+- `platform/stack/servers#swapQuote` needs the app built with an edge-exchange-plugins whose swap plugins take the info and rates server lists as init options ("Take the info and rates server lists as init options"), so they ask the stack's info and rates servers. The release this checkout's `package.json` pins asks production's, so the scenario is blocked on a composition that pins exchange-plugins from npm, a release with the change included. The block is for now only: no release has the change yet, and once one does and `package.json` pins it, the block goes. Until then, pass `--with edge-exchange-plugins=paul/e2eTesting`, the branch that carries it.
 
 The unit tests of this directory run with `npm test -- --roots e2e`.
