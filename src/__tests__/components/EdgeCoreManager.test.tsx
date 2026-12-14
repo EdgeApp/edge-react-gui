@@ -115,11 +115,8 @@ jest.mock('react-native-device-info', () => ({
   getVersion: () => '1.2.3',
   getSystemVersion: () => '18.0.0'
 }))
-// No currency plugin loads, so their own hosts are out of this test's scope:
-jest.mock('../../util/corePlugins', () => ({
-  allPlugins: {},
-  rebuildAllPlugins: () => {}
-}))
+// The real plugin list is built (no plugin loads, since the core is faked),
+// so a case can check the inits a stack gives the swap plugins.
 jest.mock('../../components/services/Providers', () => ({
   Providers: () => null
 }))
@@ -277,6 +274,15 @@ describe('EdgeCoreManager boot order', () => {
         syncServer: props.syncServer,
         changeServer: props.changeServer
       }).toEqual(P07_SERVERS)
+      // Every server is down, so the keys are the baked-in tier, which
+      // never rebuilds the plugins itself. The swap plugins still get the
+      // stack's servers, since the context builds them after the stack read:
+      const plugins = props.plugins as Record<string, unknown>
+      expect(plugins.transfer).toEqual({
+        infoServers: ['https://info.p07.edgetest.co'],
+        ratesServers: ['https://rates.p07.edgetest.co'],
+        ratesServersV3: ['https://rates.p07.edgetest.co']
+      })
       rendered.unmount()
     },
     BOOT_TIMEOUT_MS
@@ -305,6 +311,9 @@ describe('EdgeCoreManager boot order', () => {
         expect(props[key]).toBe(undefined)
       for (const request of requests)
         expect(request.url.includes('edgetest.co')).toBe(false)
+      // The swap plugins' inits are the plain ones:
+      const plugins = props.plugins as Record<string, unknown>
+      expect(plugins.transfer).toBe(true)
       rendered.unmount()
     },
     BOOT_TIMEOUT_MS

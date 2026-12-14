@@ -41,7 +41,7 @@ import { KEYS } from '../../keys'
 import { lstrings } from '../../locales/strings'
 import { addMetadataToContext } from '../../util/addMetadataToContext'
 import { onAttestationToken } from '../../util/attestation'
-import { allPlugins } from '../../util/corePlugins'
+import { allPlugins, rebuildAllPlugins } from '../../util/corePlugins'
 import { chooseCoreServers, loadE2eStack } from '../../util/e2eStack'
 import { getNativeApiSigner, isUsableApiKey } from '../../util/edgeApiSigner'
 import { fakeUser } from '../../util/fake-user'
@@ -145,6 +145,11 @@ async function buildContextOptions(): Promise<EdgeContextOptions> {
       'EdgeCoreManager: no usable native EdgeApiSigner and no KEYS.EDGE_API_KEY; falling back to the built-in public API key, which is rate limited'
     )
   }
+  // The plugins were first built at module load, before the saved test stack
+  // was read, and only a remote or cached keys payload rebuilds them. Build
+  // them again now, after loadE2eStack(), so the swap plugins get a stack's
+  // servers on every keys tier, the baked-in one included:
+  rebuildAllPlugins()
   return {
     ...(nativeApiSigner != null
       ? { apiSigner: nativeApiSigner }
