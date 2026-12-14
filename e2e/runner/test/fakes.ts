@@ -738,6 +738,17 @@ export const E2E_MASONFILE = `export function setup(m) {
   })
 }
 `
+/** A GUI Masonfile whose e2e builds are the develop app unless asked for production. */
+export const DEVELOP_MASONFILE = `export function setup(m) {
+  m.workflow('build', {
+    params: {
+      e2e: { type: 'boolean', default: false },
+      maestro: { type: 'boolean', default: false },
+      production: { type: 'boolean', default: false }
+    }
+  })
+}
+`
 export const OLD_MASONFILE = `export function setup(m) {
   m.workflow('build', { params: { maestro: { type: 'boolean', default: false } } })
 }

@@ -7,21 +7,24 @@
 //      primitive, `<build dir>/edge-e2e.lock`) and writes a file of its own
 //      run's, renamed into place once whole, so runs installing one build
 //      at once download it once and never truncate each other's file;
-//   2. it is uploaded to the device's node as a blob; the app is uninstalled
-//      (an app that is not there, or any other device error, is said and
-//      passed over), then the build is installed. Uninstalling first is the
-//      standard flow, so a device that holds a newer build (a downgrade) or
-//      one signed by another key takes the run's build alike;
+//   2. it is uploaded to the device's node as a blob; the app is uninstalled,
+//      and so is the other Edge app (co.edgesecure.app beside a develop
+//      build, app.edge.develop beside a production one), which takes the same
+//      edge:// links (an app that is not there, or any other device error, is
+//      said and passed over); then the build is installed. Uninstalling first
+//      is the standard flow, so a device that holds a newer build (a
+//      downgrade) or one signed by another key takes the run's build alike;
 //   3. the app is attached, with that blob as its `appFile`;
 //   4. `clearState`;
 //   5. `openLink edge://e2e/stack?name=<pNN>`. On Android, when other apps
 //      also take edge:// links, Android's "Open with" chooser comes up
-//      instead: the run taps the row whose text is exactly "Edge", by its
-//      bounds (Mason's text selectors match parts of a text, so "Edge" would
-//      also find "Edge Develop"), then "Just once" where Android asks for it.
+//      instead: the run taps the row whose text is exactly the installed
+//      app's name ("Edge Develop" or "Edge", chooserAppOf), by its bounds
+//      (Mason's text selectors match parts of a text, so "Edge" would also
+//      find "Edge Develop"), then "Just once" where Android asks for it.
 //      Android remembers the last choice: a chooser titled exactly "Open
-//      with Edge" offers "Just once" for Edge itself, and lists Edge nowhere
-//      else, so the run taps "Just once" there instead of a row.
+//      with <name>" offers "Just once" for that app itself, and lists it
+//      nowhere else, so the run taps "Just once" there instead of a row.
 //      Mason's openLink cannot name a package yet (EdgeApp/mason#24);
 //   6. a wait for "Test stack set";
 //   7. `killApp`, then `launchApp`. A failed kill or launch is tried once
@@ -33,6 +36,7 @@
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { DEVELOP_APP, PRODUCTION_APP } from './compositions/build/mason'
 import {
   type LockOptions,
   lockRunId,
@@ -64,9 +68,22 @@ export const BUILD_LOCK_WAIT_MS = 30 * 60 * 1000
 
 export const STACK_SET = 'Test stack set'
 
-/** Android's chooser for a link more than one app takes, and this app's row. */
+/** Android's chooser for a link more than one app takes, and the apps' rows. */
 export const CHOOSER_TITLE = 'Open with'
 export const CHOOSER_APP = 'Edge'
+export const CHOOSER_DEVELOP_APP = 'Edge Develop'
+
+/** The name Android's chooser shows for an installed Edge app. */
+export const chooserAppOf = (appId: string): string =>
+  appId === DEVELOP_APP ? CHOOSER_DEVELOP_APP : CHOOSER_APP
+
+/** The other Edge app, which takes the same links, or none for another app. */
+export const otherEdgeApp = (appId: string): string | undefined =>
+  appId === DEVELOP_APP
+    ? PRODUCTION_APP
+    : appId === PRODUCTION_APP
+    ? DEVELOP_APP
+    : undefined
 export const CHOOSER_ONCE = 'Just once'
 export const CHOOSER_WAIT_MS = 5000
 export const CHOOSER_SCROLLS = 3
@@ -104,8 +121,9 @@ function nodesWithText(
 /** Android's label view for each app row in the chooser. */
 const CHOOSER_ROW_ID = 'android:id/text1'
 
-/** The chooser's title when Android remembers this app as the last choice. */
-export const CHOOSER_REMEMBERED = `${CHOOSER_TITLE} ${CHOOSER_APP}`
+/** The chooser's title when Android remembers an app as the last choice. */
+export const chooserRemembered = (name: string): string =>
+  `${CHOOSER_TITLE} ${name}`
 
 /** Whether a node's text is the chooser's title: "Open with", or "Open with <app>". */
 const isTitle = (node: any): boolean =>
@@ -157,14 +175,15 @@ export function chooserTree(tree: any): any {
 
 /**
  * The chooser row to tap: a row label (android:id/text1) whose text is
- * exactly `CHOOSER_APP`, inside the chooser, whose centre is on the
+ * exactly the app's name, inside the chooser, whose centre is on the
  * screen. Undefined when none is.
  */
 export function chooserRow(
   tree: any,
-  screen: { width: number; height: number } | undefined
+  screen: { width: number; height: number } | undefined,
+  name: string = CHOOSER_APP
 ): Bounds | undefined {
-  const onScreen = chooserRows(tree).filter(({ bounds: b }) => {
+  const onScreen = chooserRows(tree, name).filter(({ bounds: b }) => {
     const x = b.x + b.width / 2
     const y = b.y + b.height / 2
     return (
@@ -176,9 +195,12 @@ export function chooserRow(
   return onScreen[0]?.bounds
 }
 
-/** The chooser's exact `CHOOSER_APP` row labels, on screen or not. */
-const chooserRows = (tree: any): Array<{ id?: string; bounds: Bounds }> =>
-  nodesWithText(chooserTree(tree), CHOOSER_APP).filter(
+/** The chooser's row labels exactly `name`, on screen or not. */
+const chooserRows = (
+  tree: any,
+  name: string
+): Array<{ id?: string; bounds: Bounds }> =>
+  nodesWithText(chooserTree(tree), name).filter(
     node => node.id === CHOOSER_ROW_ID
   )
 
@@ -195,7 +217,8 @@ const showsText = (node: any, text: string): boolean =>
  */
 export async function pickChooserApp(
   ctx: Pick<AppsContext, 'say' | 'sleep'>,
-  device: EdgeDevice
+  device: EdgeDevice,
+  name: string = CHOOSER_APP
 ): Promise<void> {
   // The chooser is drawn a moment after the link is opened: look until it
   // or the app's own answer is on screen, for up to CHOOSER_WAIT_MS.
@@ -218,19 +241,18 @@ export async function pickChooserApp(
   // Android titles it "Open with", or "Open with <the app used last>":
   const title = chooserTitle(tree)
   if (title == null) return
-  // Edge was the last choice: "Just once" opens the link in it, and Edge is
+  // The app was the last choice: "Just once" opens the link in it, and it is
   // in no row of the list below:
-  if (title.text === CHOOSER_REMEMBERED) {
-    ctx.say(
-      `${device.id}: "${CHOOSER_REMEMBERED}" chooser; tapping "${CHOOSER_ONCE}"`
-    )
+  const remembered = chooserRemembered(name)
+  if (title.text === remembered) {
+    ctx.say(`${device.id}: "${remembered}" chooser; tapping "${CHOOSER_ONCE}"`)
     await device.tapOn({ text: CHOOSER_ONCE })
     return
   }
   // Android may lay the list out with the row below the fold: scroll the
   // chooser up and look again, a few times.
   const screen = await device.screenSize()
-  let row = chooserRow(tree, screen)
+  let row = chooserRow(tree, screen, name)
   for (let tries = 0; row == null && tries < CHOOSER_SCROLLS; ++tries) {
     if (screen == null) break
     const x = Math.round(screen.width / 2)
@@ -242,16 +264,16 @@ export async function pickChooserApp(
       duration: 400
     })
     tree = await device.hierarchy()
-    row = chooserRow(tree, screen)
+    row = chooserRow(tree, screen, name)
   }
   if (row == null) {
-    const seen = chooserRows(tree)
+    const seen = chooserRows(tree, name)
       .map(({ bounds: b }) => `${b.x},${b.y} ${b.width}x${b.height}`)
       .join('; ')
     throw new HarnessFault(
       `${
         device.id
-      }: Android's "${CHOOSER_TITLE}" chooser shows no "${CHOOSER_APP}" row on its ${
+      }: Android's "${CHOOSER_TITLE}" chooser shows no "${name}" row on its ${
         screen == null ? 'screen' : `${screen.width}x${screen.height} screen`
       } after ${CHOOSER_SCROLLS} scrolls (${
         seen === '' ? 'no such row at all' : `rows at ${seen}`
@@ -261,7 +283,7 @@ export async function pickChooserApp(
   const point = `${Math.round(row.x + row.width / 2)},${Math.round(
     row.y + row.height / 2
   )}`
-  ctx.say(`${device.id}: "${CHOOSER_TITLE}" chooser; tapping "${CHOOSER_APP}"`)
+  ctx.say(`${device.id}: "${CHOOSER_TITLE}" chooser; tapping "${name}"`)
   await device.tapOn({ point })
   await device.tapOn({ text: CHOOSER_ONCE, optional: true })
 }
@@ -328,8 +350,8 @@ export async function localBuild(
 }
 
 /**
- * Uploads the build to the device's node, uninstalls the app, then installs
- * the build. Answers the blob ref.
+ * Uploads the build to the device's node, uninstalls the app and the other
+ * Edge app, then installs the build. Answers the blob ref.
  */
 export async function installBuild(
   ctx: AppsContext,
@@ -345,15 +367,16 @@ export async function installBuild(
       'blob:sha256:$1…/'
     )}`
   )
-  try {
-    await ctx.devices.uninstall(deviceId, app)
-    ctx.say(`${deviceId}: uninstalled ${app.appId}`)
-  } catch (error) {
-    const { code, message } = error as { code?: string; message?: string }
-    if (code !== 'DEVICE_ERROR') throw error
-    ctx.say(
-      `${deviceId}: uninstall ${app.appId} passed over: ${String(message)}`
-    )
+  const other = otherEdgeApp(app.appId)
+  for (const appId of other == null ? [app.appId] : [app.appId, other]) {
+    try {
+      await ctx.devices.uninstall(deviceId, { appId, platform: app.platform })
+      ctx.say(`${deviceId}: uninstalled ${appId}`)
+    } catch (error) {
+      const { code, message } = error as { code?: string; message?: string }
+      if (code !== 'DEVICE_ERROR') throw error
+      ctx.say(`${deviceId}: uninstall ${appId} passed over: ${String(message)}`)
+    }
   }
   await ctx.devices.install(deviceId, { app: blob })
   ctx.say(`${deviceId}: installed`)
@@ -432,7 +455,8 @@ export async function pointAtStack(
   for (let tries = 1; ; ++tries) {
     ctx.say(`${deviceId}: openLink ${link}`)
     await device.openLink({ link })
-    if (platform === 'android') await pickChooserApp(ctx, device)
+    if (platform === 'android')
+      await pickChooserApp(ctx, device, chooserAppOf(appId))
     try {
       await device.assertVisible({ text: STACK_SET })
       break

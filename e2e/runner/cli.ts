@@ -4,11 +4,14 @@
 //   run e2e/tests/<…>.e2e.ts [--scenario s] [--surface ios-app|android-app]
 //       [--stack <id|handle file>] [--with <module>=<ref>…] [--exclude-devices id@mesh,…]
 //       [--accept-goldens <checkpoint>…] [--run-dir <dir>] [--fixed-rates <file>] [--app <kind>=<id>…]
-//                                   one scenario on leased phones (run.ts)
+//       [--production]
+//                                   one scenario on leased phones (run.ts), with the
+//                                   develop app (app.edge.develop), or the production
+//                                   app (co.edgesecure.app) with --production
 //   devices                         the work target's devices, classes and holders
 //   goldens merge --from <stage> --to <stage> [--dry-run]
 //   goldens drop --stage <stage>
-//   build [--with <module>=<ref>…]
+//   build [--with <module>=<ref>…] [--production]
 //                                   the composition's e2e build on Mason, made once
 //   builds prune                    delete e2e-build_* branches older than 14 days
 //   stack image                     build the stack image (a Mason snapshot) if it is missing
@@ -155,11 +158,11 @@ export interface CliDeps {
   harness?: HarnessModule
 }
 
-export const USAGE = `usage: e2e run e2e/tests/<…>.e2e.ts [--scenario s] [--surface ios-app|android-app] [--stack <id|handle file>] [--with <module>=<ref>…] [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] [--fixed-rates <file>] [--app <kind>=<id>…]
+export const USAGE = `usage: e2e run e2e/tests/<…>.e2e.ts [--scenario s] [--surface ios-app|android-app] [--stack <id|handle file>] [--with <module>=<ref>…] [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] [--fixed-rates <file>] [--app <kind>=<id>…] [--production]
        e2e devices
        e2e goldens merge --from <stage> --to <stage> [--dry-run]
        e2e goldens drop --stage <stage>
-       e2e build [--with <module>=<ref>…]
+       e2e build [--with <module>=<ref>…] [--production]
        e2e builds prune
        e2e stack image
        e2e stack up [--name pNN] [--ttl <minutes>] [--with <server module>=<ref>…] [--api-keys <file>] [--fixed-rates <file>]
@@ -188,7 +191,7 @@ interface Parsed {
 }
 
 /** Flags that take no value. */
-const SWITCHES = ['dry-run']
+const SWITCHES = ['dry-run', 'production']
 /** Flags that repeat, each value kept. */
 const REPEATS = ['app', 'exclude-devices', 'accept-goldens', 'forward']
 /** Flags whose value runs on through the next words that are not flags. */
@@ -585,13 +588,14 @@ export function runDepsOf(
       devices = devices ?? devicesOf(wiring, deps)
       return devices
     },
-    build: async (withs, checkout): Promise<BuildAnswer> => {
+    build: async (withs, checkout, options = {}): Promise<BuildAnswer> => {
       // Servers change only the stack; the build takes the app's modules:
       const ctx = buildContextOf(config, wiring, deps, print)
       const composition = await resolveComposition(
         ctx,
         parseWiths(withs),
-        checkout
+        checkout,
+        options
       )
       const answer = await buildComposition(ctx, composition)
       print(
@@ -798,7 +802,8 @@ export async function main(
         'accept-goldens',
         'run-dir',
         'app',
-        'fixed-rates'
+        'fixed-rates',
+        'production'
       ])
       const [file, ...extra] = parsed.positional
       if (file == null || extra.length > 0) throw new Blocked(USAGE)
@@ -819,7 +824,8 @@ export async function main(
           excludeDevices: parsed.lists['exclude-devices'] ?? [],
           acceptGoldens: parsed.lists['accept-goldens'] ?? [],
           runDir: parsed.flags['run-dir'],
-          apps: appIds(parsed.lists.app ?? [])
+          apps: appIds(parsed.lists.app ?? []),
+          production: parsed.flags.production === 'true'
         }
       )
       print(`result: ${join(answer.runDir, 'result.json')}`)
@@ -880,11 +886,13 @@ export async function main(
       return await secretsCheck(wiring, deps, env, print)
     }
     if (group === 'build') {
-      const parsed = parseArgs(args.slice(1), ['with'])
+      const parsed = parseArgs(args.slice(1), ['with', 'production'])
       if (parsed.positional.length > 0) throw new Blocked(USAGE)
       const named = parseWiths(parsed.withs)
       const ctx = buildContextOf(config, wiring, deps, print)
-      const composition = await resolveComposition(ctx, named, checkout)
+      const composition = await resolveComposition(ctx, named, checkout, {
+        production: parsed.flags.production === 'true'
+      })
       const answer = await buildComposition(ctx, composition)
       print(
         `build: ${answer.branch}@${answer.commit.slice(0, 8)} run ${

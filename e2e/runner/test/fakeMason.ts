@@ -321,6 +321,10 @@ function walletListScreen(phone: FakePhone): object {
 const chooserTitleOf = (phone: FakePhone): string =>
   phone.chooserTitle ?? 'Open with Edge Develop'
 
+/** The chooser name of the app attached to a phone: "Edge Develop" or "Edge". */
+const chooserAppOf = (phone: FakePhone): string =>
+  phone.attached?.appId === 'app.edge.develop' ? 'Edge Develop' : 'Edge'
+
 /**
  * The screen while Android's chooser is up: the launcher's own "Edge" icon
  * label behind it (no row: a tap there must never be taken for one), then
@@ -329,9 +333,10 @@ const chooserTitleOf = (phone: FakePhone): string =>
  */
 function chooserScreen(devices: FakeDevices, phone: FakePhone): object {
   const title = chooserTitleOf(phone)
-  const remembered = title === 'Open with Edge'
+  const app = chooserAppOf(phone)
+  const remembered = title === `Open with ${app}`
   const rows = devices.chooserRows.filter(
-    row => !(remembered && row.text === 'Edge')
+    row => !(remembered && row.text === app)
   )
   return {
     type: 'Root',
@@ -1058,7 +1063,7 @@ function answerDevices(
       case 'tapOn': {
         // "Just once" on a chooser that remembers Edge opens the link in it:
         if (phone.chooserOpen === true && parsed?.text === 'Just once') {
-          if (chooserTitleOf(phone) !== 'Open with Edge') {
+          if (chooserTitleOf(phone) !== `Open with ${chooserAppOf(phone)}`) {
             if (parsed?.optional === true) return step()
             return failed('Element not found: Just once')
           }
@@ -1079,7 +1084,7 @@ function answerDevices(
               y < b.y - scrolled + b.height
           )
           phone.chooserOpen = false
-          if (row?.text === 'Edge') phone.stackSet = true
+          if (row?.text === chooserAppOf(phone)) phone.stackSet = true
         }
         return step()
       }

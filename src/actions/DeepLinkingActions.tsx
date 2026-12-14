@@ -358,7 +358,15 @@ async function handleLink(
       break
 
     case 'e2eStack': {
-      const { title, message } = await saveE2eStackFromLink(link.name, disklet)
+      const { title, message } = await saveE2eStackFromLink(
+        link.name,
+        disklet,
+        {
+          // The placeholder account before a login has no `loggedIn`:
+          loggedIn: Boolean(account.loggedIn),
+          localUsers: context.localUsers?.length ?? 0
+        }
+      )
       await Airship.show<'ok' | undefined>(bridge => (
         <ButtonsModal
           bridge={bridge}

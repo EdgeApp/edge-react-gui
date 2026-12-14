@@ -534,11 +534,16 @@ function newestPerPlatform(rows: MasonBuild[]): E2eBuilds {
   return out
 }
 
-/** The e2e builds of a commit on a branch, newest per platform. */
+/**
+ * The e2e builds of a commit on a branch, newest per platform. With `app`,
+ * only builds of that app: a develop build is never reused for a production
+ * run, nor the reverse. A build whose app Mason did not record is not reused.
+ */
 export async function findE2eBuilds(
   client: MasonClient,
   branch: string,
-  commit: string
+  commit: string,
+  app?: string
 ): Promise<E2eBuilds> {
   const rows: MasonBuild[] = await getOk(
     client,
@@ -546,7 +551,11 @@ export async function findE2eBuilds(
       branch
     )}&variant=e2e&limit=50`
   )
-  return newestPerPlatform(rows.filter(row => row.commit === commit))
+  return newestPerPlatform(
+    rows.filter(
+      row => row.commit === commit && (app == null || row.bundleId === app)
+    )
+  )
 }
 
 /** The e2e builds a finished run published; a missing platform is a harness error. */
@@ -573,6 +582,44 @@ export async function runBuilds(
 // ---- requests ----------------------------------------------------------------
 
 const E2E_PARAM = /\be2e\s*:\s*\{[^}]*type\s*:\s*'boolean'/
+const PRODUCTION_PARAM = /\bproduction\s*:\s*\{[^}]*type\s*:\s*'boolean'/
+
+/** The app an e2e build is, unless the run asks for production. */
+export const DEVELOP_APP = 'app.edge.develop'
+/** The app a `--production` e2e build is, and any e2e build of a Masonfile without the production param. */
+export const PRODUCTION_APP = 'co.edgesecure.app'
+
+/** An e2e run's request params, and the app its builds are. */
+export interface E2eRequest {
+  app: string
+  params: Record<string, unknown>
+}
+
+/**
+ * The params an e2e build request sends, and the app it builds, by the
+ * GUI commit's Masonfile. A Masonfile with the production param builds the
+ * develop app unless asked for production; the request always says which,
+ * so a develop request never joins a production run in flight. One without
+ * it (before the develop app) builds the production app, and cannot be
+ * asked for it.
+ */
+export function e2eRequestOf(
+  masonfile: string,
+  production: boolean,
+  ref: string
+): E2eRequest {
+  if (!PRODUCTION_PARAM.test(masonfile)) {
+    if (production)
+      throw new Blocked(
+        `${ref} has no production e2e build: its Masonfile declares no production param (its e2e builds are always ${PRODUCTION_APP}); drop --production`
+      )
+    return { app: PRODUCTION_APP, params: { e2e: true } }
+  }
+  return {
+    app: production ? PRODUCTION_APP : DEVELOP_APP,
+    params: { e2e: true, production }
+  }
+}
 
 /** The block for a GUI ref whose Masonfile has no e2e param. */
 export const noE2e = (ref: string): Blocked =>

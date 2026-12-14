@@ -176,11 +176,33 @@ export function keysCacheFitsStack(stack: string | undefined): boolean {
   return (stack ?? null) === e2eStackName()
 }
 
-/** Saves the stack an `edge://e2e/stack` link names, and says what to do next. */
+/** What the app holds when a stack link arrives. */
+export interface E2eStackLinkState {
+  /** An account is logged in. */
+  loggedIn: boolean
+  /** The logins saved on this device (`context.localUsers`). */
+  localUsers: number
+}
+
+/**
+ * Saves the stack an `edge://e2e/stack` link names, and says what to do
+ * next. The link comes from a web page, a QR code or a push as easily as
+ * from the runner, which clears the app first, so it is refused while an
+ * account is logged in or a login is saved: from the next launch those
+ * logins would go to the stack's login server and fail, and only clearing
+ * the app's data would undo it.
+ */
 export async function saveE2eStackFromLink(
   name: string,
-  disklet: Disklet
+  disklet: Disklet,
+  state: E2eStackLinkState
 ): Promise<{ title: string; message: string }> {
+  if (state.loggedIn || state.localUsers > 0) {
+    return {
+      title: lstrings.e2e_stack_refused_title,
+      message: lstrings.e2e_stack_refused_message
+    }
+  }
   await saveE2eStack(name, disklet)
   return {
     title: sprintf(lstrings.e2e_stack_set_1s, name),

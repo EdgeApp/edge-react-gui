@@ -104,6 +104,8 @@ export interface RunOptions {
   runDir?: string
   /** App kind → app id, over the settings' `apps`. */
   apps: Record<string, string>
+  /** `--production`: the production app's build, not the develop app's. */
+  production?: boolean
 }
 
 export interface RunDeps {
@@ -127,7 +129,11 @@ export interface RunDeps {
     specSecrets: string[]
   }) => Promise<Record<string, string>>
   devices: () => DevicesClient
-  build: (withs: string[], checkout: string) => Promise<BuildAnswer>
+  build: (
+    withs: string[],
+    checkout: string,
+    options?: { production?: boolean }
+  ) => Promise<BuildAnswer>
   stackUp: (
     checkout: string,
     withs: string[]
@@ -150,6 +156,8 @@ export interface RunnerRecord {
   setupFailed?: { phase: SetupPhase; role?: string; device?: string }
   masonOutage?: { code: string; call: string; during: string }
   accepted?: string[]
+  /** App kind → the app id the run installed (app.edge.develop, or co.edgesecure.app with --production). */
+  apps?: Partial<Record<AppKind, string>>
   runDir: string
 }
 
@@ -419,7 +427,9 @@ export async function runTest(
 
     // 4. The composition's build:
     setPhase('build')
-    const build = await deps.build(options.withs, checkout)
+    const build = await deps.build(options.withs, checkout, {
+      production: options.production === true
+    })
     const platformBuild = build.builds[platform]
     partial.composition = compositionOf(build)
     partial.build = {
@@ -431,6 +441,8 @@ export async function runTest(
     checkAccept(stage, options.acceptGoldens)
     const apps = appIdsOf(surface.apps, build, options.apps, config.apps)
     const appId = apps[surface.apps[0] as AppKind]!
+    runner.apps = apps
+    for (const [kind, id] of Object.entries(apps)) say(`app ${kind}: ${id}`)
 
     // 5. The stack:
     setPhase('stack')

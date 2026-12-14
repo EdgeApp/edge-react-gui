@@ -153,6 +153,12 @@ export interface Composition {
   modules: ResolvedModule[]
   /** Server refs: `build` accepts and ignores them. */
   servers: NamedRef[]
+  /**
+   * Whether the build is the production app, co.edgesecure.app, rather than
+   * the develop app, app.edge.develop (`--production`). Part of the hash, so
+   * a develop build is never reused for a production run.
+   */
+  production: boolean
 }
 
 export interface CompositionContext {
@@ -238,7 +244,8 @@ export async function guiRefOf(
 export async function resolveComposition(
   ctx: CompositionContext,
   named: NamedRef[],
-  checkout?: string
+  checkout?: string,
+  options: { production?: boolean } = {}
 ): Promise<Composition> {
   const modules = ctx.modules ?? MODULES
   checkPinTargets(named, modules)
@@ -272,22 +279,27 @@ export async function resolveComposition(
       owner: ownerOf(gui.ref)
     },
     modules: out,
-    servers: named.filter(item => modules[item.module].kind === 'server')
+    servers: named.filter(item => modules[item.module].kind === 'server'),
+    production: options.production === true
   }
 }
 
 /**
  * The composition's hash: SHA-256 hex of the JSON of [module, value] pairs
  * sorted by module, the GUI's commit among them. Each app dependency's value
- * is `<commit>`, `<commit>-p<pinsHash6>` or `npm:<version>`.
+ * is `<commit>`, `<commit>-p<pinsHash6>` or `npm:<version>`. A production
+ * composition adds the pair `["production", "true"]`, so its hash is its own;
+ * a develop composition's hash is the one it always had.
  */
 export function compositionHash(
   guiCommit: string,
-  values: Array<[string, string]>
+  values: Array<[string, string]>,
+  production: boolean = false
 ): string {
   const pairs: Array<[string, string]> = [
     [GUI, guiCommit] as [string, string],
-    ...values
+    ...values,
+    ...(production ? [['production', 'true'] as [string, string]] : [])
   ].sort((a, b) => byCodeUnit(a[0], b[0]))
   return createHash('sha256').update(JSON.stringify(pairs)).digest('hex')
 }

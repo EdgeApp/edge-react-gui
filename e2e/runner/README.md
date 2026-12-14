@@ -35,11 +35,11 @@ checkout's root.
 npm run -s e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
   [--scenario s] [--surface ios-app|android-app] [--stack <stack id|handle file>] [--with <module>=<ref>…] \
   [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] \
-  [--fixed-rates <file>] [--app <kind>=<id>…]
+  [--fixed-rates <file>] [--app <kind>=<id>…] [--production]
 npm run -s e2e -- devices                    # the test devices' phones, classes and holders
 npm run -s e2e -- goldens merge --from <stage> --to <stage> [--dry-run]
 npm run -s e2e -- goldens drop --stage <stage>
-npm run -s e2e -- build [--with <module>=<ref>…]
+npm run -s e2e -- build [--with <module>=<ref>…] [--production]
 npm run -s e2e -- builds prune               # delete e2e-build_* branches older than 14 days
 npm run -s e2e -- stack image                # make the stack image if it is missing
 npm run -s e2e -- stack up [--name pNN] [--ttl <minutes>] [--with <server module>=<ref>…] [--api-keys <file>] [--fixed-rates <file>]
@@ -145,6 +145,29 @@ the work key reaches that project's secrets (refused, as it should be, or a
 each testing secret's state (`present`, `missing`, `no default variant`). It exits 2 without a work
 target or tester key, when Mason refuses one, or when a secret is not
 present; a warning leaves the exit code alone.
+
+### Which app a run installs
+
+An e2e build is the develop app, `app.edge.develop`: the GUI's Masonfile
+builds an `e2e` run with the develop profile's configs (its Firebase files,
+`config.json` and keys), deploy patches (bundle id and display name), build
+number, ad hoc signing and Android keystore, as a `develop` branch build
+has, on whatever branch. `--production` on `run` or `build` asks for the
+production app, `co.edgesecure.app`, with the default configs instead: the
+request sends `production: true`, and the composition is keyed on it, so a
+develop build is never reused for a production run, nor the reverse. A GUI
+commit whose Masonfile predates the develop app (no `production` param)
+builds `co.edgesecure.app` for every e2e run, and blocks `--production`.
+
+Both apps take `edge://` links, and a phone may hold either from an earlier
+run, so a run uninstalls the other Edge app (`co.edgesecure.app` for a
+develop run, `app.edge.develop` for a production one) beside its own before
+installing. On Android's "Open with" chooser it taps the installed app's own
+name, `Edge Develop` or `Edge`, or "Just once" on a chooser titled "Open
+with" that name. The Masonfile refuses the e2e variant on a store branch
+(`master`, `beta`, `staging`), and signs every e2e APK, develop or
+production, with the develop keystore, so no e2e build can upgrade a store
+install of Edge.
 
 ### App ids
 
@@ -349,7 +372,8 @@ any machine after that.
   `develop`. No branch name is assumed to start with anyone's name.
 - **The composition's hash** is the SHA-256 of the GUI commit and each named
   app dependency's `<commit>`, `<commit>-p<pinsHash6>` or `npm:<version>`,
-  sorted by module. Servers are not part of it.
+  sorted by module, with `production` added for a `--production` run.
+  Servers are not part of it.
 - **The module cache** (`cacheDir`, default `~/.cache/edge-e2e/modules`)
   holds one clone per repository and the worktrees runs make in them. Every
   checkout on the machine shares it, so every git
@@ -367,7 +391,7 @@ any machine after that.
   build it once. A run that finds no build claims the composition
   (`<cacheDir>/claims/<key>/edge-e2e.lock`, the same lock; the key is the
   composition hash, or for a composition with no module `--with` its GUI
-  ref and commit) and holds the claim until its build is requested:
+  ref, commit and app) and holds the claim until its build is requested:
   through its packs and push, or just the request. A run that waits for
   the claim waits while its holder's process lives, up to
   `buildTimeoutMinutes`, then finds that build and reuses it or joins its
@@ -428,8 +452,8 @@ pinsIntegrity: "<sorted JSON>" }` on the module's branch (a tag or commit
   force-pushed.
 - **Builds.** With no app dependency named, the build is the GUI ref's own
   `e2e` build, requested when the builds server has none. Otherwise the builds server builds the
-  build branch with `params: { e2e: true }`, unless it already has an `e2e`
-  build for that commit. A run already queued or running for the same
+  build branch with `params: { e2e: true, production: <--production> }`, unless it already has an `e2e`
+  build of the run's app (Which app a run installs) for that commit. A run already queued or running for the same
   commit is joined rather than requested again. The runner waits up to
   `buildTimeoutMinutes`, polling every 30 seconds. A failed run is a harness
   error naming the Mason run; a GUI ref without the `e2e` param is blocked.
@@ -474,9 +498,9 @@ it; a test file of another checkout blocks. In order:
    phone, the build: downloaded from the builds server
    once per build id into `buildsDir` (holding `<buildsDir>/<id>/edge-e2e.lock`
    and writing the run's own `.part`, so runs installing one build at once
-   download it once), uploaded to the phone's node as a blob; the app is
-   uninstalled (an app that is not there is passed over), then the build is
-   installed, so a phone that holds a newer build takes
+   download it once), uploaded to the phone's node as a blob; the app and
+   the other Edge app are uninstalled (an app that is not there is passed
+   over), then the build is installed, so a phone that holds a newer build takes
    the run's alike. Then `clearState`, the stack link
    `edge://e2e/stack?name=<pNN>`, a wait for "Test stack set", and a kill
    and a launch (each retried once after a re-attach, as a new call).
@@ -490,7 +514,8 @@ it; a test file of another checkout blocks. In order:
     up is taken down, whatever happened.
 
 The runner merges its own `runner` object into `result.json`: `devices`
-(role → device id, lease id, class), `setupFailed` (`{ phase, role, device }`
+(role → device id, lease id, class), `apps` (app kind → the app id it
+installed), `setupFailed` (`{ phase, role, device }`
 when setup broke: `build`, `stack`, `restore`, `lease`, `installApp`,
 `clearState`, `stackLink`, `launch` or `handoff`), and `masonOutage`. When
 setup fails before the harness runs, the runner writes `result.json` itself.

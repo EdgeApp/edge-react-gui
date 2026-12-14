@@ -110,7 +110,12 @@ describe('--with parsing', () => {
 
 describe('the composition hash and branch', () => {
   const gui = { ref: 'develop', identifier: 'develop', commit: SHA }
-  const composition: Composition = { gui, modules: [], servers: [] }
+  const composition: Composition = {
+    gui,
+    modules: [],
+    servers: [],
+    production: false
+  }
 
   it('is the same in any order, and changes with any value', () => {
     const a = compositionHash(SHA, [
@@ -132,6 +137,13 @@ describe('the composition hash and branch', () => {
       compositionHash(SHA, [['zcash-native', 'npm:0.1.2']])
     ])
       assert.notEqual(changed, a)
+  })
+
+  it('keys a production composition apart, and keeps a develop one as it was', () => {
+    const values: Array<[string, string]> = [['edge-core-js', 'c1']]
+    const develop = compositionHash(SHA, values)
+    assert.equal(compositionHash(SHA, values, false), develop)
+    assert.notEqual(compositionHash(SHA, values, true), develop)
   })
 
   it('names the branch after the first branch module in modules.json order, else the GUI', () => {

@@ -6,11 +6,13 @@ import { describe, it } from 'node:test'
 
 import {
   type AppPhase,
+  chooserAppOf,
   chooserRow,
   chooserTitle,
   chooserTree,
   installBuild,
   localBuild,
+  otherEdgeApp,
   pickChooserApp,
   pointAtStack,
   STACK_LINK_RETRY_MS,
@@ -65,7 +67,8 @@ async function pointAndroid(
   chooser: boolean,
   rows?: Array<{ text: string; bounds: any }>,
   delay = 0,
-  title?: string
+  title?: string,
+  appId: string = ANDROID_APP.appId
 ): Promise<{
   commands: string[]
   error?: Error
@@ -80,13 +83,13 @@ async function pointAndroid(
   if (rows != null) fake.devices.chooserRows = rows
   await devices.lease(ANDROID, { ttlSec: 60, label: 'l' })
   const file = await localBuild(ctx, { id: 42, platform: 'android' })
-  await installBuild(ctx, ANDROID, file, ANDROID_APP)
+  await installBuild(ctx, ANDROID, file, { ...ANDROID_APP, appId })
   let error: Error | undefined
   try {
     await pointAtStack(ctx, {
       deviceId: ANDROID,
       platform: 'android',
-      appId: 'co.edgesecure.app',
+      appId,
       stackName: 'p07'
     })
   } catch (caught) {
@@ -123,6 +126,51 @@ describe('apps', () => {
         line.includes('"Open with Edge" chooser; tapping "Just once"')
       )
     )
+  })
+
+  it('taps "Edge Develop" for the develop app, on a chooser naming another app last', async () => {
+    const { commands, error, stackSet, lines } = await pointAndroid(
+      true,
+      undefined,
+      0,
+      'Open with Edge',
+      'app.edge.develop'
+    )
+    assert.equal(error, undefined)
+    assert.equal(stackSet, true)
+    // The "Edge Develop" row, at the top of the list:
+    assert.equal(commands[1], 'tapOn {"point":"540,2500"}')
+    assert.ok(
+      lines.some(line =>
+        line.includes('"Open with" chooser; tapping "Edge Develop"')
+      )
+    )
+  })
+
+  it('taps "Just once" for the develop app on a chooser titled exactly "Open with Edge Develop"', async () => {
+    const { commands, error, stackSet, lines } = await pointAndroid(
+      true,
+      undefined,
+      0,
+      'Open with Edge Develop',
+      'app.edge.develop'
+    )
+    assert.equal(error, undefined)
+    assert.equal(stackSet, true)
+    assert.equal(commands[1], 'tapOn {"text":"Just once"}')
+    assert.ok(
+      lines.some(line =>
+        line.includes('"Open with Edge Develop" chooser; tapping "Just once"')
+      )
+    )
+  })
+
+  it('names the installed app in the chooser and the other Edge app it uninstalls', () => {
+    assert.equal(chooserAppOf('app.edge.develop'), 'Edge Develop')
+    assert.equal(chooserAppOf('co.edgesecure.app'), 'Edge')
+    assert.equal(otherEdgeApp('app.edge.develop'), 'co.edgesecure.app')
+    assert.equal(otherEdgeApp('co.edgesecure.app'), 'app.edge.develop')
+    assert.equal(otherEdgeApp('com.example.other'), undefined)
   })
 
   it('searches the rows on a bare "Open with" chooser, as on one naming another app', async () => {
@@ -356,6 +404,7 @@ describe('apps', () => {
       [
         'POST leases',
         'DELETE apps/co.edgesecure.app?platform=ios',
+        'DELETE apps/app.edge.develop?platform=ios',
         'POST apps',
         'POST attach',
         'POST commands/clearState',
@@ -388,8 +437,10 @@ describe('apps', () => {
     await devices.lease(IOS, { ttlSec: 60, label: 'l' })
     fake.devices.downgrade = true
     await installBuild(ctx, IOS, file, IOS_APP)
+    // The run's app, then the other Edge app, which takes the same links:
     assert.deepEqual(fake.devices.uninstalls, [
-      { device: IOS, appId: 'co.edgesecure.app', platform: 'ios' }
+      { device: IOS, appId: 'co.edgesecure.app', platform: 'ios' },
+      { device: IOS, appId: 'app.edge.develop', platform: 'ios' }
     ])
     const installs = fake.devices.seen.filter(row => row.path.endsWith('/apps'))
     assert.equal(installs.length, 1)
@@ -403,7 +454,25 @@ describe('apps', () => {
         /uninstall co\.edgesecure\.app passed over: .*not installed/.test(line)
       )
     )
-    assert.equal(fake.devices.uninstalls.length, 2)
+    assert.equal(fake.devices.uninstalls.length, 4)
+    // A develop run uninstalls the production app beside its own:
+    await installBuild(ctx, IOS, file, {
+      ...IOS_APP,
+      appId: 'app.edge.develop'
+    })
+    assert.deepEqual(
+      fake.devices.uninstalls.slice(4).map(row => row.appId),
+      ['app.edge.develop', 'co.edgesecure.app']
+    )
+    // Any other app uninstalls only itself:
+    await installBuild(ctx, IOS, file, {
+      ...IOS_APP,
+      appId: 'com.example.other'
+    })
+    assert.deepEqual(
+      fake.devices.uninstalls.slice(6).map(row => row.appId),
+      ['com.example.other']
+    )
     // An uninstall refused for another reason than the device's is thrown:
     fake.devices.fail = ({ method }) =>
       method === 'DELETE'

@@ -34,6 +34,7 @@ import {
 } from './test/fakeMason'
 import {
   addPool,
+  DEVELOP_MASONFILE,
   FAKE_MASON_BIN,
   fakeAcme,
   fakeRegistry,
@@ -805,6 +806,47 @@ describe('e2e build and builds prune', () => {
       0
     )
     assert.match(again.lines[again.lines.length - 1], /\(reused\)$/)
+  })
+
+  it('builds the production app with --production, the develop app without', async () => {
+    world.pushGui('paul/devApp', { 'Masonfile.ts': DEVELOP_MASONFILE })
+    for (const production of [false, true]) {
+      const h = buildHarness()
+      const code = await h.run([
+        'build',
+        '--with',
+        'edge-react-gui=paul/devApp',
+        ...(production ? ['--production'] : [])
+      ])
+      assert.equal(code, 0, h.lines.join('\n'))
+      assert.ok(
+        h.lines.includes(
+          `e2e app ${production ? 'co.edgesecure.app' : 'app.edge.develop'}`
+        )
+      )
+      const posts = h.mason.requests.filter(
+        request => request.method === 'POST'
+      )
+      assert.deepEqual(
+        posts.map(post => post.body.params),
+        [{ e2e: true, production }]
+      )
+    }
+    // A Masonfile from before the develop app has no production build:
+    const old = buildHarness()
+    assert.equal(
+      await old.run([
+        'build',
+        '--with',
+        'edge-react-gui=paul/e2eStackSwitch',
+        '--production'
+      ]),
+      2
+    )
+    assert.ok(
+      old.lines.some(line => line.includes('declares no production param')),
+      old.lines.join('\n')
+    )
   })
 
   it('refuses --secrets-file on any command, before any request', async () => {

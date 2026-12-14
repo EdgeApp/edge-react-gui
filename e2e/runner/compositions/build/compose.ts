@@ -34,6 +34,8 @@ import {
 } from './branch'
 import { checkLocalPack, type LocalPackContext } from './localPack'
 import {
+  type E2eRequest,
+  e2eRequestOf,
   ensureRun,
   findE2eBuilds,
   GUI_PROJECT,
@@ -81,12 +83,17 @@ const waitContext = (ctx: BuildContext): WaitContext => ({
   timeoutMinutes: ctx.buildTimeoutMinutes
 })
 
-/** Blocks unless the GUI commit's Masonfile declares the e2e param. */
-async function requireE2e(
+/**
+ * Blocks unless the GUI commit's Masonfile declares the e2e param (and the
+ * production param, for a production composition); answers the request's
+ * params and the app its builds are.
+ */
+async function e2eRequest(
   ctx: BuildContext,
-  ref: string,
+  composition: Composition,
   commit: string
-): Promise<void> {
+): Promise<E2eRequest> {
+  const { ref } = composition.gui
   const masonfile = await showFile(
     ctx.cache,
     GUI,
@@ -94,17 +101,21 @@ async function requireE2e(
     'Masonfile.ts'
   ).catch(() => undefined)
   requireE2eParam(masonfile, ref)
+  const request = e2eRequestOf(masonfile!, composition.production, ref)
+  ctx.say(`e2e app ${request.app}`)
+  return request
 }
 
-/** A branch commit's builds: reused when complete, else built (a run in flight joined). */
+/** A branch commit's builds of the run's app: reused when complete, else built (a run in flight joined). */
 async function buildOnBranch(
   ctx: BuildContext,
   composition: Composition,
   branch: string,
   commit: string,
+  request: E2eRequest,
   hash?: string
 ): Promise<BuildAnswer> {
-  const found = await findE2eBuilds(ctx.mason, branch, commit)
+  const found = await findE2eBuilds(ctx.mason, branch, commit, request.app)
   if (isComplete(found)) {
     return {
       composition,
@@ -116,8 +127,7 @@ async function buildOnBranch(
       reused: true
     }
   }
-  await requireE2e(ctx, composition.gui.ref, commit)
-  return await requestBuild(ctx, composition, branch, commit, hash)
+  return await requestBuild(ctx, composition, branch, commit, request, hash)
 }
 
 async function requestBuild(
@@ -125,12 +135,13 @@ async function requestBuild(
   composition: Composition,
   branch: string,
   commit: string,
+  request: E2eRequest,
   hash?: string
 ): Promise<BuildAnswer> {
   const wait = waitContext(ctx)
   const run = await ensureRun(
     wait,
-    { project: GUI_PROJECT, branch, commit, params: { e2e: true } },
+    { project: GUI_PROJECT, branch, commit, params: request.params },
     'build',
     composition.gui.ref
   )
@@ -159,19 +170,26 @@ export async function buildComposition(
   for (const line of plan?.dropped ?? []) ctx.say(line)
   if (plan == null || plan.modules.length === 0) {
     for (const line of compositionLines(composition, [])) ctx.say(line)
-    return await buildOwnRef(ctx, composition)
+    const request = await e2eRequest(ctx, composition, gui.commit)
+    return await buildOwnRef(ctx, composition, request)
   }
 
   const hash = compositionHash(
     gui.commit,
-    plan.modules.map(m => [m.module, m.value])
+    plan.modules.map(m => [m.module, m.value]),
+    composition.production
   )
   for (const line of compositionLines(composition, plan.modules)) ctx.say(line)
   ctx.say(`composition ${hash}`)
 
+  // A build branch keeps the GUI commit's Masonfile, which says which app
+  // the request builds:
+  const request = await e2eRequest(ctx, composition, gui.commit)
+
   // A branch of this composition is reused (see findBranch):
-  const found = await findBranch(ctx, composition, plan, hash)
-  if (found != null) return await onBranch(ctx, composition, found, hash)
+  const found = await findBranch(ctx, composition, plan, hash, request)
+  if (found != null)
+    return await onBranch(ctx, composition, found, request, hash)
 
   // None yet: claim the composition, so runs of it started at once pack and
   // push it once. A run that waited for the claim finds the claimer's branch
@@ -180,9 +198,9 @@ export async function buildComposition(
     ctx,
     { key: hash, label: `composition ${hash.slice(0, 8)}` },
     async () => {
-      const again = await findBranch(ctx, composition, plan, hash)
+      const again = await findBranch(ctx, composition, plan, hash, request)
       if (again != null) return again
-      return await packAndRequest(ctx, composition, plan, hash)
+      return await packAndRequest(ctx, composition, plan, hash, request)
     }
   )
   if ('requested' in claimed) {
@@ -199,13 +217,22 @@ export async function buildComposition(
       reused: false
     }
   }
-  return await onBranch(ctx, composition, claimed, hash)
+  return await onBranch(ctx, composition, claimed, request, hash)
 }
 
-/** The claim key of a composition with no module `--with`: its GUI ref and commit. */
+/**
+ * The claim key of a composition with no module `--with`: its GUI ref,
+ * commit and app (production or not).
+ */
 export const ownRefClaimKey = (composition: Composition): string =>
   `gui-${createHash('sha256')
-    .update(JSON.stringify([composition.gui.ref, composition.gui.commit]))
+    .update(
+      JSON.stringify([
+        composition.gui.ref,
+        composition.gui.commit,
+        composition.production
+      ])
+    )
     .digest('hex')}`
 
 /**
@@ -231,17 +258,23 @@ async function claimComposition<T>(
 }
 
 /**
- * The GUI ref's own e2e builds: reused when complete, else
+ * The GUI ref's own e2e builds of the run's app: reused when complete, else
  * requested under the composition's claim (a run in flight joined), so runs
  * of it started at once make one request.
  */
 async function buildOwnRef(
   ctx: BuildContext,
-  composition: Composition
+  composition: Composition,
+  request: E2eRequest
 ): Promise<BuildAnswer> {
   const { gui } = composition
   const reused = async (): Promise<BuildAnswer | undefined> => {
-    const found = await findE2eBuilds(ctx.mason, gui.ref, gui.commit)
+    const found = await findE2eBuilds(
+      ctx.mason,
+      gui.ref,
+      gui.commit,
+      request.app
+    )
     if (!isComplete(found)) return undefined
     return {
       composition,
@@ -260,22 +293,19 @@ async function buildOwnRef(
       key: ownRefClaimKey(composition),
       label: `composition ${gui.ref}@${gui.commit.slice(0, 8)}`
     },
-    async () => {
-      const again = await reused()
-      if (again != null) return again
-      await requireE2e(ctx, gui.ref, gui.commit)
-      return await ensureRun(
+    async () =>
+      (await reused()) ??
+      (await ensureRun(
         waitContext(ctx),
         {
           project: GUI_PROJECT,
           branch: gui.ref,
           commit: gui.commit,
-          params: { e2e: true }
+          params: request.params
         },
         'build',
         gui.ref
-      )
-    }
+      ))
   )
   if (typeof claimed !== 'string') return claimed
   await waitRun(waitContext(ctx), 'build', claimed, gui.ref)
@@ -306,10 +336,18 @@ async function onBranch(
   ctx: BuildContext,
   composition: Composition,
   found: Found,
+  request: E2eRequest,
   hash: string
 ): Promise<BuildAnswer> {
   if ('builds' in found) return found
-  return await buildOnBranch(ctx, composition, found.branch, found.commit, hash)
+  return await buildOnBranch(
+    ctx,
+    composition,
+    found.branch,
+    found.commit,
+    request,
+    hash
+  )
 }
 
 /**
@@ -321,13 +359,19 @@ async function findBranch(
   ctx: BuildContext,
   composition: Composition,
   plan: PackPlan,
-  hash: string
+  hash: string,
+  request: E2eRequest
 ): Promise<Found | undefined> {
   await fetchOrigin(ctx.cache, GUI)
   const prefix = buildBranchPrefixOf(composition, plan.modules, hash)
   const existing = await branchesWithPrefix(ctx.cache, GUI, prefix)
   for (const item of existing) {
-    const found = await findE2eBuilds(ctx.mason, item.branch, item.commit)
+    const found = await findE2eBuilds(
+      ctx.mason,
+      item.branch,
+      item.commit,
+      request.app
+    )
     if (isComplete(found)) {
       ctx.say(`build branch ${item.branch}`)
       return {
@@ -354,7 +398,8 @@ async function packAndRequest(
   ctx: BuildContext,
   composition: Composition,
   plan: PackPlan,
-  hash: string
+  hash: string,
+  request: E2eRequest
 ): Promise<Requested> {
   const { gui } = composition
   // One id for this run's branch and the worktrees it packs and commits in:
@@ -377,8 +422,8 @@ async function packAndRequest(
     }
   }
 
-  // Every check that can block, before any pack, push or Mason request:
-  await requireE2e(ctx, gui.ref, gui.commit)
+  // Every check that can block, before any pack, push or Mason request
+  // (the Masonfile's params were checked above):
   // (a pack on the builds server needs neither DEV_SPACE nor a Mac)
   for (const level of plan.levels)
     for (const m of level)
@@ -403,7 +448,7 @@ async function packAndRequest(
       project: GUI_PROJECT,
       branch,
       commit: pushed.commit,
-      params: { e2e: true }
+      params: request.params
     },
     'build',
     gui.ref

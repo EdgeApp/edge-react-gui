@@ -170,6 +170,8 @@ describe('run', () => {
       [
         'POST leases',
         'DELETE apps/co.edgesecure.app?platform=ios',
+        // The other Edge app, which takes the same links:
+        'DELETE apps/app.edge.develop?platform=ios',
         'POST apps',
         'POST attach',
         'POST commands/clearState',

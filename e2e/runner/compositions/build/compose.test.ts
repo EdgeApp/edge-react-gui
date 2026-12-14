@@ -9,6 +9,7 @@ import { forgetAll } from '../../redact'
 import { type FakeMason, fakeMason, testTarget } from '../../test/fakeMason'
 import {
   DEV_SPACE,
+  DEVELOP_MASONFILE,
   fakeRegistry,
   fakeSpaces,
   FIXTURE_GIT_ENV,
@@ -55,7 +56,8 @@ interface Harness {
   dev: ReturnType<typeof fakeSpaces>
   lines: string[]
   build: (
-    withs: string[]
+    withs: string[],
+    options?: { production?: boolean }
   ) => Promise<Awaited<ReturnType<typeof buildComposition>>>
   posts: () => any[]
   pushes: () => string[]
@@ -121,12 +123,14 @@ function harness(
     testing,
     dev,
     lines,
-    build: async withs =>
+    build: async (withs, options) =>
       await buildComposition(
         ctx,
         await resolveComposition(
           { cache, exec: exec.exec, fetchFn },
-          parseWiths(withs)
+          parseWiths(withs),
+          undefined,
+          options
         )
       ),
     posts: () =>
@@ -172,7 +176,9 @@ describe("the GUI ref's own build", () => {
     )
     assert.deepEqual(h.posts(), [])
     assert.deepEqual(h.lines, [
-      `edge-react-gui paul/e2eStackSwitch owner paul ${world.commits.gui}`
+      `edge-react-gui paul/e2eStackSwitch owner paul ${world.commits.gui}`,
+      // Its Masonfile has no production param: its e2e builds are production's.
+      'e2e app co.edgesecure.app'
     ])
   })
 
@@ -645,5 +651,122 @@ describe('a build branch', () => {
     ])
     assert.equal(one.branch, two.branch)
     assert.equal(one.hash, two.hash)
+  })
+})
+
+describe('the develop app, or production with --production', () => {
+  let commit: string
+  const BRANCH = 'paul/devApp'
+  before(() => {
+    commit = world.pushGui(BRANCH, { 'Masonfile.ts': DEVELOP_MASONFILE })
+  })
+  const add = (
+    h: Harness,
+    bundleId: string,
+    run: string
+  ): Array<{ id: number }> =>
+    ['ios', 'android'].map(platform =>
+      h.mason.addBuild({ branch: BRANCH, commit, platform, run, bundleId })
+    )
+
+  it('requests the develop app, never reusing a production build', async () => {
+    const h = harness()
+    add(h, 'co.edgesecure.app', 'run-prod')
+    const answer = await h.build([`edge-react-gui=${BRANCH}`])
+    assert.equal(answer.reused, false)
+    assert.deepEqual(h.posts(), [
+      {
+        project: 'edge-react-gui',
+        branch: BRANCH,
+        commit,
+        params: { e2e: true, production: false }
+      }
+    ])
+    assert.ok(h.lines.includes('e2e app app.edge.develop'))
+  })
+
+  it('reuses a develop build for a develop run', async () => {
+    const h = harness()
+    const [ios, android] = add(h, 'app.edge.develop', 'run-dev')
+    const answer = await h.build([`edge-react-gui=${BRANCH}`])
+    assert.equal(answer.reused, true)
+    assert.deepEqual(
+      [answer.builds.ios.id, answer.builds.android.id],
+      [ios.id, android.id]
+    )
+    assert.deepEqual(h.posts(), [])
+  })
+
+  it('requests the production app with --production, never reusing a develop build', async () => {
+    const h = harness()
+    add(h, 'app.edge.develop', 'run-dev')
+    const answer = await h.build([`edge-react-gui=${BRANCH}`], {
+      production: true
+    })
+    assert.equal(answer.reused, false)
+    assert.deepEqual(h.posts(), [
+      {
+        project: 'edge-react-gui',
+        branch: BRANCH,
+        commit,
+        params: { e2e: true, production: true }
+      }
+    ])
+    assert.ok(h.lines.includes('e2e app co.edgesecure.app'))
+  })
+
+  it('reuses a production build for a production run', async () => {
+    const h = harness()
+    add(h, 'app.edge.develop', 'run-dev')
+    const [ios] = add(h, 'co.edgesecure.app', 'run-prod')
+    const answer = await h.build([`edge-react-gui=${BRANCH}`], {
+      production: true
+    })
+    assert.equal(answer.reused, true)
+    assert.equal(answer.builds.ios.id, ios.id)
+    assert.equal(answer.run, 'run-prod')
+    assert.deepEqual(h.posts(), [])
+  })
+
+  it('blocks --production on a Masonfile without the production param', async () => {
+    const h = harness()
+    await assert.rejects(
+      h.build([GUI_BRANCH], { production: true }),
+      (e: Error) =>
+        e instanceof Blocked &&
+        e.message.startsWith(
+          'paul/e2eStackSwitch has no production e2e build: its Masonfile declares no production param'
+        )
+    )
+    assert.deepEqual(h.posts(), [])
+  })
+
+  it('keys a build branch on --production, and requests that app on it', async () => {
+    const develop = harness({ fresh: true })
+    develop.world.pushGui(BRANCH, { 'Masonfile.ts': DEVELOP_MASONFILE })
+    develop.ctx.runId = () => 'DDDD'
+    const dev = await develop.build([
+      `edge-react-gui=${BRANCH}`,
+      'edge-core-js=2.57.0'
+    ])
+    assert.deepEqual(develop.posts().at(-1)?.params, {
+      e2e: true,
+      production: false
+    })
+
+    const production = harness({ world: develop.world })
+    production.ctx.runId = () => 'PPPP'
+    const prod = await production.build(
+      [`edge-react-gui=${BRANCH}`, 'edge-core-js=2.57.0'],
+      { production: true }
+    )
+    // Its own hash, so its own branch: the develop branch is not reused.
+    assert.notEqual(prod.hash, dev.hash)
+    assert.ok(prod.branch.endsWith('_PPPP'))
+    assert.equal(prod.reused, false)
+    assert.deepEqual(production.posts().at(-1)?.params, {
+      e2e: true,
+      production: true
+    })
   })
 })
