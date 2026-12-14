@@ -13,14 +13,24 @@ import { satisfies, validRange } from 'semver'
 
 import { Blocked, HarnessFault } from '../../errors'
 import type { SpaceKey, SpacesClient } from '../../spaces'
-import { branchTip, type CacheContext, showFile } from '../cache'
+import {
+  branchTip,
+  type CacheContext,
+  fileAt,
+  NETWORK_TIMEOUT_MS,
+  showFile
+} from '../cache'
 import {
   type Composition,
   GUI,
   registryEntry,
   type ResolvedModule
 } from '../compositions'
-import { localPack, type LocalPackContext } from './localPack'
+import {
+  LOCAL_PACK_TIMEOUT_MS,
+  localPack,
+  type LocalPackContext
+} from './localPack'
 import {
   finishPack,
   formatDuration,
@@ -391,12 +401,8 @@ export async function packPathOf(
   m: PlannedModule
 ): Promise<PackPath> {
   if (m.packPath == null) {
-    const masonfile = await showFile(
-      cache,
-      m.module,
-      m.commit!,
-      'Masonfile.ts'
-    ).catch(() => undefined)
+    // No Masonfile is no pack workflow; any other failure is thrown:
+    const masonfile = await fileAt(cache, m.module, m.commit!, 'Masonfile.ts')
     m.packPath =
       m.spec.masonProject != null && hasPackWorkflow(masonfile)
         ? 'mason'
@@ -593,3 +599,30 @@ export async function runPacks(
   }
   return out
 }
+
+/**
+ * How long a composition's claim may be held while its holder runs the
+ * plan's packs and pushes its build branch, derived from those steps'
+ * limits. The claim names the moment it runs out (cache.ts's `claim`), so
+ * a run waiting for it never gives up on a holder still within them. The
+ * levels run one after another, each as long as the longer of its packs on
+ * the builds server (waited for together, up to `buildTimeoutMinutes`) and
+ * its local packs (one after another, up to LOCAL_PACK_TIMEOUT_MS each);
+ * which way a module packs is looked at only under the claim, so each
+ * level counts both. The push then runs for up to NETWORK_TIMEOUT_MS. The
+ * looks, checks and requests around them come within the waiters' own
+ * wait past that moment.
+ */
+export const packsAndPushMs = (
+  plan: PackPlan,
+  buildTimeoutMinutes: number
+): number =>
+  plan.levels.reduce(
+    (sum, level) =>
+      sum +
+      Math.max(
+        buildTimeoutMinutes * 60 * 1000,
+        level.length * LOCAL_PACK_TIMEOUT_MS
+      ),
+    NETWORK_TIMEOUT_MS
+  )

@@ -2,7 +2,11 @@
 // the stack (over devices.ts), in order:
 //
 //   1. the build is downloaded from the builds server once per build id into
-//      `<buildsDir>/<build id>/` and reused from there;
+//      `<buildsDir>/<build id>/` and reused from there. Runs on one machine
+//      share that directory: a download holds its lock (dirLock.ts,
+//      `<build dir>/edge-e2e.lock`) and writes one part file, its own
+//      run's, renamed into place once whole, so runs installing one build
+//      at once download it once and never truncate each other's file;
 //   2. it is uploaded to the device's node as a blob; the app is uninstalled
 //      (an app that is not there, or any other device error, is said and
 //      passed over), then the build is installed. Uninstalling first is the
@@ -26,9 +30,10 @@
 //
 // `onStep` hears each phase as it begins, for the run's `setupFailed`.
 
-import { existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { type LockOptions, withDirLock } from './compositions/dirLock'
 import type { DevicesClient, EdgeDevice } from './devices'
 import { HarnessFault } from './errors'
 
@@ -40,13 +45,32 @@ export interface AppsContext {
     'upload' | 'install' | 'uninstall' | 'attach' | 'detach'
   >
   buildsDir: string
-  /** Downloads a build from the builds server to a file (build/mason.ts downloadTo). */
-  download: (buildId: number, path: string) => Promise<void>
+  /**
+   * Downloads a build from the builds server to a file, through the part
+   * file given, renamed into place once whole, within BUILD_DOWNLOAD_MS
+   * (build/mason.ts downloadTo).
+   */
+  download: (buildId: number, path: string, part: string) => Promise<void>
   say: (line: string) => void
   onStep?: (phase: AppPhase) => void
   /** Waits between looks for Android's chooser (tests pass a fake). */
   sleep?: (ms: number) => Promise<void>
+  /** The build directory lock's options (tests pass fakes). */
+  lock?: LockOptions
 }
+
+/**
+ * How long a run waits for another run's download of the same build, past
+ * the moment that download must end (BUILD_DOWNLOAD_MS).
+ */
+export const BUILD_LOCK_WAIT_MS = 30 * 60 * 1000
+
+/**
+ * How long a build's download may run in all, which `download` is given
+ * (cli.ts): its lock names the moment this runs out, and the runs waiting
+ * for it wait for it.
+ */
+export const BUILD_DOWNLOAD_MS = 60 * 60 * 1000
 
 export const STACK_SET = 'Test stack set'
 
@@ -260,29 +284,66 @@ const EXTENSIONS: Record<string, string> = { ios: 'ipa', android: 'apk' }
 
 /**
  * The build's file, downloaded once per build id into `<buildsDir>/<id>/`
- * and reused after that (a partial download is never taken for one).
+ * and reused after that (a partial download is never taken for one). The
+ * download holds the directory's lock, which names when it must end
+ * (BUILD_DOWNLOAD_MS), and writes this run's own `<file>.<run id>.part`,
+ * renamed into place once whole; a run that waited for the lock finds the
+ * finished file and reuses it. Part files named that way found there under
+ * the lock are a gone run's (only the holder writes one), and are removed;
+ * a bare `<file>.part` is left alone, as an older runner, which takes no
+ * lock, may still be writing it.
  */
 export async function localBuild(
-  ctx: Pick<AppsContext, 'buildsDir' | 'download' | 'say'>,
+  ctx: Pick<AppsContext, 'buildsDir' | 'download' | 'say' | 'lock'>,
   build: { id: number; platform: string }
 ): Promise<string> {
   const dir = join(ctx.buildsDir, String(build.id))
-  const kept = existsSync(dir)
-    ? readdirSync(dir).find(name => /\.(ipa|apk)$/.test(name))
-    : undefined
-  if (kept != null) {
-    ctx.say(`build ${build.id}: reusing ${join(dir, kept)}`)
-    return join(dir, kept)
+  const kept = (): string | undefined => {
+    const name = existsSync(dir)
+      ? readdirSync(dir).find(file => /\.(ipa|apk)$/.test(file))
+      : undefined
+    return name == null ? undefined : join(dir, name)
   }
+  const reuse = (path: string): string => {
+    ctx.say(`build ${build.id}: reusing ${path}`)
+    return path
+  }
+  const before = kept()
+  if (before != null) return reuse(before)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const file = join(
+  const name = `edge-${build.id}.${EXTENSIONS[build.platform] ?? 'app'}`
+  const file = join(dir, name)
+  return await withDirLock(
     dir,
-    `edge-${build.id}.${EXTENSIONS[build.platform] ?? 'app'}`
+    async holder => {
+      const after = kept()
+      if (after != null) return reuse(after)
+      for (const left of readdirSync(dir).filter(
+        entry =>
+          entry.startsWith(`${name}.`) &&
+          entry.endsWith('.part') &&
+          entry !== `${name}.part`
+      ))
+        rmSync(join(dir, left), { force: true })
+      const part = `${file}.${holder.runId}.part`
+      ctx.say(`build ${build.id}: downloading from the builds server`)
+      try {
+        await ctx.download(build.id, file, part)
+      } finally {
+        rmSync(part, { force: true })
+      }
+      ctx.say(`build ${build.id}: downloaded`)
+      return file
+    },
+    {
+      say: ctx.say,
+      waitMs: BUILD_LOCK_WAIT_MS,
+      ...ctx.lock,
+      label: `build ${build.id}`,
+      step: 'its download',
+      holdMs: BUILD_DOWNLOAD_MS
+    }
   )
-  ctx.say(`build ${build.id}: downloading from the builds server`)
-  await ctx.download(build.id, file)
-  ctx.say(`build ${build.id}: downloaded`)
-  return file
 }
 
 /**

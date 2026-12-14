@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync
+} from 'node:fs'
 import { join } from 'node:path'
 import { before, describe, it } from 'node:test'
 
 import { defaultConfig } from '../../config'
 import { forgetAll } from '../../redact'
+import { fakeClock } from '../../test/fakeClock'
 import {
   DEV_SPACE,
   fakeRegistry,
@@ -14,12 +21,16 @@ import {
   notInMason,
   scriptedExec
 } from '../../test/fakes'
+import { lockChecked } from '../../test/lockChecks'
 import { worktree } from '../cache'
 import { MODULES } from '../compositions'
+import { LOCK_FILE, type LockHolder, readHolder } from '../dirLock'
 import {
   checkLocalPack,
+  LOCAL_PACK_TIMEOUT_MS,
   localPack,
   type LocalPackContext,
+  PACK_CLAIM_WAIT_MS,
   PACK_DIR
 } from './localPack'
 import { labelOf, type PlannedModule } from './packs'
@@ -37,21 +48,29 @@ before(() => {
   world = moduleWorld()
 })
 
-function harness(
-  options: { platform?: NodeJS.Platform; devKey?: boolean } = {}
-): {
+interface Harness {
   ctx: LocalPackContext
   exec: ReturnType<typeof scriptedExec>
   dev: ReturnType<typeof fakeSpaces>
   lines: string[]
   served: Map<string, Buffer>
-} {
+}
+
+function harness(
+  options: {
+    platform?: NodeJS.Platform
+    devKey?: boolean
+    /** Another run on the same machine: its module cache and dev Space. */
+    machine?: Harness
+  } = {}
+): Harness {
   const exec = scriptedExec()
-  const dev = fakeSpaces()
+  const other = options.machine
+  const dev = other?.dev ?? fakeSpaces()
   const lines: string[] = []
-  const served = new Map<string, Buffer>()
+  const served = other?.served ?? new Map<string, Buffer>()
   const cache = {
-    ...world.cache(),
+    ...world.cache(other?.ctx.cache.dir),
     exec: exec.exec,
     remoteFor: (module: string) =>
       world.origins[module === 'react-native-monero' ? 'zcash-native' : module]
@@ -78,7 +97,8 @@ function harness(
           served.get(name) ?? dev.objects.get(`${DEV_SPACE.bucket}/${name}`)
       ).fetchFn,
       say: line => lines.push(line),
-      now: () => new Date('2026-12-01T10:00:00Z')
+      now: () => new Date('2026-12-01T10:00:00Z'),
+      run4: () => 'Run1'
     }
   }
 }
@@ -130,6 +150,16 @@ describe('the local pack', () => {
     forgetAll()
     const { ctx, exec, dev, lines } = harness()
     const m = core({ 'edge-sync-client': SYNC_URL })
+    // What the worktree held when npm pack ran (it is removed afterwards):
+    let pinned: any
+    const inner = ctx.exec
+    ctx.exec = async (file, args, options) => {
+      if (file === 'sh' && args[1].startsWith('npm pack'))
+        pinned = JSON.parse(
+          readFileSync(join(options!.cwd!, 'package.json'), 'utf8')
+        )
+      return await inner(file, args, options)
+    }
     const record = await localPack(ctx, m)
     const shells = exec.calls.filter(call => call.file === 'sh')
     assert.deepEqual(
@@ -146,13 +176,16 @@ describe('the local pack', () => {
       assert.equal(call.env?.ANDROID_HOME, RUNNER_ENV.ANDROID_HOME)
       assert.equal(call.env?.HUSKY, '0')
       assert.equal(call.env?.CI, 'true')
-      assert.ok(call.cwd?.endsWith(`edge-core-js/${String(m.label)}`) === true)
+      // The run's own worktree, labelled with its build branch's <run4>:
+      assert.ok(
+        call.cwd?.endsWith(`edge-core-js/${String(m.label)}_Run1`) === true
+      )
     }
     const dir = shells[0].cwd!
-    const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
-    assert.equal(pkg.dependencies['edge-sync-client'], SYNC_URL)
+    assert.equal(pinned.dependencies['edge-sync-client'], SYNC_URL)
+    // Removed once packed:
+    assert.equal(existsSync(dir), false)
     const name = m.url.slice(devSpace.publicBase.length + 1)
-    assert.deepEqual(readdirSync(join(dir, PACK_DIR)), [name])
     assert.deepEqual(dev.puts, [
       {
         name: `${DEV_SPACE.bucket}/${name}`,
@@ -160,7 +193,7 @@ describe('the local pack', () => {
         acl: 'public-read'
       }
     ])
-    const bytes = readFileSync(join(dir, PACK_DIR, name))
+    const bytes = dev.objects.get(`${DEV_SPACE.bucket}/${name}`)!
     assert.deepEqual(record, {
       url: m.url,
       sha512: integrity(bytes),
@@ -177,27 +210,47 @@ describe('the local pack', () => {
     )
   })
 
-  it('resets a worktree a failed attempt left, and packs to exactly one tarball', async () => {
-    const { ctx, exec } = harness()
+  it('packs in its own new worktree, never another run’s', async () => {
+    const { ctx, exec, dev } = harness()
     const m = core()
-    const dir = await worktree(ctx.cache, m.module, m.commit!, m.label)
-    mkdirSync(join(dir, PACK_DIR), { recursive: true })
-    writeFileSync(join(dir, PACK_DIR, 'edge-core-js-2.56.0-stale.tgz'), 'stale')
+    // Another live run's worktree of the same commit, mid-pack:
+    const other = await worktree(
+      ctx.cache,
+      m.module,
+      m.commit!,
+      `${String(m.label)}_Run2`
+    )
+    mkdirSync(join(other, PACK_DIR), { recursive: true })
     writeFileSync(
-      join(dir, 'package.json'),
+      join(other, PACK_DIR, 'edge-core-js-2.56.0-stale.tgz'),
+      'stale'
+    )
+    writeFileSync(
+      join(other, 'package.json'),
       '{"name":"edge-core-js","version":"9.9.9"}\n'
     )
-    mkdirSync(join(dir, 'node_modules'))
-    writeFileSync(join(dir, 'node_modules', 'kept'), 'kept')
+    // Its git writes hold the clone's lock, and its install and pack none:
+    const checked = lockChecked(exec.exec, ctx.cache.dir)
+    ctx.exec = checked.exec
+    ctx.cache.exec = checked.exec
     const record = await localPack(ctx, m)
+    assert.deepEqual(checked.unlocked(), [])
+    assert.equal(checked.work.length, 2)
+    assert.deepEqual(checked.lockedWork(), [])
     assert.equal(record.version, '2.56.0')
-    assert.deepEqual(readdirSync(join(dir, PACK_DIR)), [
-      m.url.slice(devSpace.publicBase.length + 1)
-    ])
-    assert.equal(
-      readFileSync(join(dir, 'node_modules', 'kept'), 'utf8'),
-      'kept'
+    // One tarball, the clean one, uploaded from this run's worktree:
+    const name = m.url.slice(devSpace.publicBase.length + 1)
+    assert.deepEqual(
+      dev.puts.map(put => put.name),
+      [`${DEV_SPACE.bucket}/${name}`]
     )
+    const mine = exec.calls.find(call => call.file === 'sh')!.cwd!
+    assert.match(mine, /_Run1$/)
+    assert.equal(existsSync(mine), false)
+    // Another run's worktree is left as it was:
+    assert.deepEqual(readdirSync(join(other, PACK_DIR)), [
+      'edge-core-js-2.56.0-stale.tgz'
+    ])
     assert.deepEqual(
       exec.calls.filter(call => call.file === 'sh').map(call => call.command),
       [
@@ -205,6 +258,16 @@ describe('the local pack', () => {
         'npm pack --pack-destination .e2e-pack'
       ]
     )
+  })
+
+  it('removes its worktree when a step fails, and draws a `<run4>` when given none', async () => {
+    const { ctx, exec } = harness()
+    ctx.run4 = undefined
+    exec.fail = { match: 'npm ci', code: 1, output: 'ERR! broken' }
+    await assert.rejects(localPack(ctx, core()), /failed at install/)
+    const dir = exec.calls.find(call => call.file === 'sh')!.cwd!
+    assert.match(dir, /_[1-9A-HJ-NP-Za-km-z]{4}$/)
+    assert.equal(existsSync(dir), false)
   })
 
   it('records an existing name without building or uploading', async () => {
@@ -219,15 +282,158 @@ describe('the local pack', () => {
     assert.deepEqual(dev.puts, [])
   })
 
-  it('refuses to upload over a name that appeared meanwhile', async () => {
-    const { ctx, dev } = harness()
-    let asks = 0
-    ctx.s3For = () => ({ ...dev, objectExists: async () => ++asks > 1 })
-    await assert.rejects(
-      localPack(ctx, core()),
-      /appeared on the dev Space; not overwriting it/
+  it('packs one tarball once for two runs on one machine that need it at once', async () => {
+    const one = harness()
+    const two = harness({ machine: one })
+    two.ctx.run4 = () => 'Run2'
+    const m = core()
+    const [first, second] = await Promise.all([
+      localPack(one.ctx, m),
+      localPack(two.ctx, m)
+    ])
+    assert.equal(one.dev.puts.length, 1)
+    // One uploaded it; the other found it on the dev Space:
+    assert.notEqual(first.uploaded, second.uploaded)
+    assert.equal(first.sha512, second.sha512)
+    const packs = [...one.exec.calls, ...two.exec.calls].filter(
+      call => call.command?.startsWith('npm pack') === true
     )
+    assert.equal(packs.length, 1)
+    assert.ok(
+      [...one.lines, ...two.lines].some(line =>
+        /^pack .*: waiting for run .* to finish its pack$/.test(line)
+      )
+    )
+  })
+
+  it('bounds its steps by LOCAL_PACK_TIMEOUT_MS, names their end in its claim, and is waited for until then', async () => {
+    const one = harness()
+    const two = harness({ machine: one })
+    two.ctx.run4 = () => 'Run2'
+    const clock = fakeClock('2026-12-01T10:00:00Z')
+    one.ctx.cache.lock = { now: clock.now }
+    two.ctx.cache.lock = {
+      now: clock.now,
+      pause: async () => {
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
+    }
+    const m = core()
+    const name = m.url.slice(devSpace.publicBase.length + 1)
+    const claimed = join(one.ctx.cache.dir, 'claims', `pack-${name}`, LOCK_FILE)
+    const waiting = (): boolean =>
+      two.lines.some(line =>
+        /^pack .*: waiting for run .* to finish its pack$/.test(line)
+      )
+    const limits: number[] = []
+    let noted: LockHolder | undefined
+    const inner = one.ctx.exec
+    one.ctx.exec = async (file, args, options) => {
+      if (file === 'sh') limits.push(options?.timeoutMs ?? NaN)
+      if (file === 'sh' && args[1].startsWith('npm pack')) {
+        noted = readHolder(claimed)
+        for (let i = 0; !waiting(); i++) {
+          if (i === 2000) throw new Error('run two never waited')
+          await new Promise(resolve => setTimeout(resolve, 5))
+        }
+        // The pack runs past a waiter's own PACK_CLAIM_WAIT_MS, but within
+        // its LOCAL_PACK_TIMEOUT_MS:
+        await clock.pause(90 * 60 * 1000)
+      }
+      return await inner(file, args, options)
+    }
+    const first = localPack(one.ctx, m)
+    for (
+      let i = 0;
+      !one.lines.some(line => line.includes(': install: '));
+      i++
+    ) {
+      if (i === 2000) throw new Error('run one never installed')
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    const [packed, found] = await Promise.all([first, localPack(two.ctx, m)])
+    assert.ok(clock.elapsed() > PACK_CLAIM_WAIT_MS)
+    assert.equal(packed.uploaded, true)
+    assert.equal(found.uploaded, false)
+    assert.equal(one.dev.puts.length, 1)
+    // The claim named the end of the steps' time:
+    assert.equal(
+      Date.parse(String(noted?.until)) - Date.parse(String(noted?.at)),
+      LOCAL_PACK_TIMEOUT_MS
+    )
+    // Each step had what was left of it:
+    assert.equal(limits.length, 2)
+    for (const [i, limit] of limits.entries()) {
+      assert.ok(limit > 0 && limit <= LOCAL_PACK_TIMEOUT_MS, String(limit))
+      if (i > 0) assert.ok(limit <= limits[i - 1])
+    }
+  })
+
+  it('passes no run’s failed look at the dev Space to the runs waiting for the tarball', async () => {
+    const one = harness()
+    const two = harness({ machine: one })
+    const three = harness({ machine: one })
+    two.ctx.run4 = () => 'Run2'
+    three.ctx.run4 = () => 'Run3'
+    // Once the tarball is up, the next look at the dev Space hits a blip:
+    let blipped = false
+    for (const h of [one, two, three])
+      h.ctx.s3For = () => ({
+        ...h.dev,
+        objectExists: async (...args) => {
+          if (h.dev.puts.length > 0 && !blipped) {
+            blipped = true
+            throw new Error('socket hang up')
+          }
+          return await h.dev.objectExists(...args)
+        }
+      })
+    const m = core()
+    const results = await Promise.allSettled(
+      [one, two, three].map(async h => await localPack(h.ctx, m))
+    )
+    assert.equal(one.dev.puts.length, 1)
+    // The run whose look failed fails alone; the other waiter finds the
+    // tarball the holder uploaded:
+    const failed: unknown[] = []
+    const uploaded: boolean[] = []
+    for (const result of results)
+      if (result.status === 'rejected') failed.push(result.reason)
+      else uploaded.push(result.value.uploaded)
+    assert.equal(failed.length, 1, String(failed))
+    assert.match(String(failed[0]), /socket hang up/)
+    assert.deepEqual(
+      uploaded.filter(up => up),
+      [true]
+    )
+    assert.equal(uploaded.length, 2)
+  })
+
+  it('takes a tarball that appeared on the dev Space while it packed as a cache hit, uploading nothing', async () => {
+    const { ctx, dev, lines, exec } = harness()
+    const m = core()
+    const name = m.url.slice(devSpace.publicBase.length + 1)
+    // Another run uploads the same name while this one runs npm pack:
+    const inner = ctx.exec
+    ctx.exec = async (file, args, options) => {
+      const result = await inner(file, args, options)
+      if (file === 'sh' && args[1].startsWith('npm pack'))
+        dev.objects.set(`${DEV_SPACE.bucket}/${name}`, Buffer.from('theirs'))
+      return result
+    }
+    const record = await localPack(ctx, m)
+    assert.equal(record.uploaded, false)
+    assert.equal(record.sha512, integrity(Buffer.from('theirs')))
+    assert.equal(record.url, m.url)
     assert.deepEqual(dev.puts, [])
+    assert.ok(
+      lines.includes(
+        `  edge-core-js: ${name} appeared on the dev Space while packing; using it`
+      )
+    )
+    // Its worktree is removed all the same:
+    const dir = exec.calls.find(call => call.file === 'sh')!.cwd!
+    assert.equal(existsSync(dir), false)
   })
 
   it('fails a step as a harness error naming it, with its last lines', async () => {

@@ -39,6 +39,7 @@ import {
 } from './capabilities'
 import type { BuildAnswer } from './compositions/build/compose'
 import type { Platform } from './compositions/build/mason'
+import { setLockRunId } from './compositions/dirLock'
 import type { RunnerConfig } from './config'
 import { Containment } from './contain'
 import { type DevicesClient, type Lease, masonDevices } from './devices'
@@ -137,7 +138,7 @@ export interface RunDeps {
   readStack: (ref: string) => Promise<StackHandle>
   control: (handle: StackHandle) => ControlClient
   goldens: () => Promise<GoldenStore>
-  download: (buildId: number, path: string) => Promise<void>
+  download: (buildId: number, path: string, part: string) => Promise<void>
   containment?: Containment
 }
 
@@ -334,6 +335,10 @@ export async function runTest(
     const scenario = scenarioOf(spec, options.scenario)
     const runId = `${stamp(started)}-${randomBytes(2).toString('hex')}`
     label = `edge-e2e ${runId}`
+    // Every lock and claim this process takes (the module cache's clones,
+    // composition and pack claims, build downloads) names this run, as does
+    // a build download's part file:
+    setLockRunId(runId)
     runDir =
       options.runDir ??
       join(

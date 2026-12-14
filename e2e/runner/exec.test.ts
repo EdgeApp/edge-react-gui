@@ -10,11 +10,13 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 
+import { pidAlive } from './compositions/dirLock'
 import {
   type Exec,
   execFile,
   execInherit,
   type ExecOptions,
+  type ExecResult,
   MACHINE_ID,
   mustSucceed,
   relayEnvOf,
@@ -85,6 +87,117 @@ describe('execFile', () => {
     const result = await execFile('sleep', ['5'], { timeoutMs: 100 })
     assert.notEqual(result.code, 0)
     assert.ok(Date.now() - started < 3000)
+    assert.match(result.stderr, /sleep timed out after 100 ms\n$/)
+  })
+
+  it('kills a command that goes idleMs with no output, but not one still writing', async () => {
+    // Writes to stderr every 50 ms for about 1 s, far past its idle time:
+    const writing = await execFile(
+      'sh',
+      [
+        '-c',
+        'for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo $i >&2; sleep 0.05; done; echo done'
+      ],
+      { idleMs: 400, timeoutMs: 10_000 }
+    )
+    assert.equal(writing.code, 0, writing.stderr)
+    assert.equal(writing.stdout, 'done\n')
+    // Writes once, then goes silent:
+    const started = Date.now()
+    const silent = await execFile('sh', ['-c', 'echo started; sleep 5'], {
+      idleMs: 200,
+      timeoutMs: 10_000
+    })
+    assert.notEqual(silent.code, 0)
+    assert.ok(Date.now() - started < 3000)
+    assert.equal(silent.stdout, 'started\n')
+    assert.match(silent.stderr, /sh wrote nothing for 200 ms\n$/)
+    // Never writes at all (a fetch whose connection opens and never
+    // answers), so only the idle time started at its spawn ends it:
+    const mute = Date.now()
+    const never = await execFile('sh', ['-c', 'sleep 5'], {
+      idleMs: 200,
+      timeoutMs: 10_000
+    })
+    assert.notEqual(never.code, 0)
+    assert.ok(Date.now() - mute < 3000)
+    assert.equal(never.stdout, '')
+    assert.match(never.stderr, /^\nsh wrote nothing for 200 ms\n$/)
+    // The whole-call limit still holds for one that keeps writing:
+    const endless = await execFile(
+      'sh',
+      ['-c', 'while true; do echo tick >&2; sleep 0.05; done'],
+      { idleMs: 400, timeoutMs: 300 }
+    )
+    assert.notEqual(endless.code, 0)
+    assert.match(endless.stderr, /sh timed out after 300 ms\n$/)
+  })
+
+  it('answers a killed command at once, though a process it started holds its output', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-exec-'))
+    const pidFile = join(dir, 'grandchild')
+    const started = Date.now()
+    const result = await execFile(
+      'sh',
+      ['-c', `echo before; sleep 30 & echo $! > ${pidFile}; wait`],
+      { timeoutMs: 300 }
+    )
+    const took = Date.now() - started
+    const grandchild = Number(readFileSync(pidFile, 'utf8').trim())
+    try {
+      process.kill(grandchild, 'SIGKILL')
+    } catch {}
+    assert.ok(took < 3000, `answered after ${took} ms`)
+    assert.notEqual(result.code, 0)
+    assert.equal(result.stdout, 'before\n')
+    assert.match(result.stderr, /sh timed out after 300 ms\n$/)
+  })
+
+  it('kills the process group of a command run as one, and answers once the group is gone', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-exec-'))
+    const pidFile = join(dir, 'grandchild')
+    const run = async (group: boolean): Promise<[ExecResult, number]> => {
+      const result = await execFile(
+        'sh',
+        ['-c', `sleep 30 & echo $! > ${pidFile}; wait`],
+        { timeoutMs: 500, group }
+      )
+      return [result, Number(readFileSync(pidFile, 'utf8').trim())]
+    }
+    const [grouped, killed] = await run(true)
+    // Without `group`, only the child is killed:
+    const [alone, left] = await run(false)
+    try {
+      assert.equal(grouped.killed, 'gone')
+      assert.match(grouped.stderr, /^\nsh timed out after 500 ms\n$/)
+      assert.equal(pidAlive(killed), false)
+      assert.equal(alone.killed, 'gone')
+      assert.equal(pidAlive(left), true)
+    } finally {
+      for (const pid of [killed, left])
+        if (pidAlive(pid)) process.kill(pid, 'SIGKILL')
+    }
+  })
+
+  it('answers a command that exits on its own, though a process it started holds its output', async () => {
+    // The sleeper keeps sh's stdout and stderr open for 4 s after sh exits:
+    const started = Date.now()
+    const result = await execFile('sh', ['-c', '(sleep 4) & exit 0'], {
+      idleMs: 300,
+      timeoutMs: 600
+    })
+    const took = Date.now() - started
+    assert.ok(took < 3000, `answered after ${took} ms`)
+    assert.deepEqual(result, { code: 0, stdout: '', stderr: '' })
+    // With no limits too, keeping what it wrote before it exited:
+    const again = Date.now()
+    const wrote = await execFile('sh', [
+      '-c',
+      'echo before; echo note >&2; (sleep 4) & exit 3'
+    ])
+    const tookAgain = Date.now() - again
+    assert.ok(tookAgain < 3000, `answered after ${tookAgain} ms`)
+    assert.deepEqual(wrote, { code: 3, stdout: 'before\n', stderr: 'note\n' })
   })
 })
 
