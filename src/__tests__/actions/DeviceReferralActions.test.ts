@@ -21,6 +21,7 @@ jest.mock('disklet', () => ({
 const REFERRAL_FILE = 'utilityServer.json'
 const STACK_REASON = { installerId: 'stack-installer' }
 const SAVED_REASON = { installerId: 'saved-installer' }
+const LOGIN = { username: 'alex-lee', loginId: 'fake-login-id' }
 
 let restoreFetch = (): void => {}
 afterEach(() => {
@@ -34,8 +35,12 @@ afterEach(() => {
  */
 async function loadReason(
   disklet: Disklet,
-  flags: FakeServerConfig
+  flags: FakeServerConfig,
+  localUsers: unknown[] = []
 ): Promise<{ urls: string[]; loaded: unknown }> {
+  // A case that loads twice must not leave its first fake as the "real" one:
+  restoreFetch()
+
   let actions: typeof DeviceReferralModule | undefined
   jest.isolateModules(() => {
     mockCaseDisklet = disklet
@@ -52,7 +57,7 @@ async function loadReason(
     if (action.type === 'DEVICE_REFERRAL_LOADED') loaded = action.data
   }
   const getState = (): unknown => ({
-    core: { context: { localUsers: [] }, disklet }
+    core: { context: { localUsers }, disklet }
   })
   await actions.loadDeviceReferral()(dispatch as any, getState as any)
   return { urls: fake.calls.map(call => call.url), loaded }
@@ -92,6 +97,30 @@ describe('loadDeviceReferral on a test stack', () => {
     })
     expect(urls).toEqual([])
     expect(loaded).toMatchObject(SAVED_REASON)
+  })
+
+  it('keeps a saved reason from other servers once anyone has logged in', async () => {
+    // A stack switched by hand, with the old stack's logins still listed:
+    const onStack = await makeStackDisklet('{"name":"p08"}')
+    await onStack.setText(
+      REFERRAL_FILE,
+      JSON.stringify({ ...SAVED_REASON, stack: 'p07' })
+    )
+    const switched = await loadReason(onStack, { ENABLE_E2E_STACKS: true }, [
+      LOGIN
+    ])
+    expect(switched.urls).toEqual([])
+    expect(switched.loaded).toMatchObject(SAVED_REASON)
+
+    // A build without stacks, installed over an e2e build of the same app:
+    const noStacks = await makeStackDisklet()
+    await noStacks.setText(
+      REFERRAL_FILE,
+      JSON.stringify({ ...SAVED_REASON, stack: 'p07' })
+    )
+    const plain = await loadReason(noStacks, {}, [LOGIN])
+    expect(plain.urls).toEqual([])
+    expect(plain.loaded).toMatchObject(SAVED_REASON)
   })
 
   it('keeps the saved reason, untagged, in a build without stacks', async () => {

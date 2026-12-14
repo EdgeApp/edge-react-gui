@@ -1,4 +1,4 @@
-import { asArray, asObject, asOptional, asString } from 'cleaners'
+import { asArray, asJSON, asObject, asOptional, asString } from 'cleaners'
 
 import type { ThunkAction } from '../types/reduxTypes'
 import type { DeviceReferral } from '../types/ReferralTypes'
@@ -22,23 +22,29 @@ export function loadDeviceReferral(): ThunkAction<Promise<void>> {
     const state = getState()
     const { context, disklet } = state.core
 
-    // First try the disk, unless the saved reason came from other servers
-    // than this launch's. An e2e build fetches it on the launch that saves a
-    // test stack, before the stack is in use, so the stack's launches ask
-    // the stack's referral server again:
+    const hasLogins = context.localUsers.length > 0
+
+    // First try the disk. A saved reason from other servers than this
+    // launch's is fetched again while the device can still be affiliated:
+    // an e2e build fetches it on the launch that saves a test stack, before
+    // the stack is in use, so the stack's launches before any login ask the
+    // stack's referral server. After a login the saved reason is kept, as it
+    // always has been:
     await loadE2eStack()
-    try {
-      const text = await disklet.getText(DEVICE_REFERRAL_FILE)
-      const raw = JSON.parse(text)
-      if (cacheFitsStack(asDiskDeviceReferral(raw).stack)) {
-        const deviceReferral = unpackDeviceReferral(raw)
-        dispatch({ type: 'DEVICE_REFERRAL_LOADED', data: deviceReferral })
-        return
-      }
-    } catch (error: any) {}
+    const saved = await disklet
+      .getText(DEVICE_REFERRAL_FILE)
+      .then(asDeviceReferralFile)
+      .catch(() => undefined)
+    if (saved != null && (hasLogins || cacheFitsStack(saved.stack))) {
+      dispatch({
+        type: 'DEVICE_REFERRAL_LOADED',
+        data: unpackDeviceReferral(saved)
+      })
+      return
+    }
 
     // Do not affiliate this device if we have already logged in:
-    if (context.localUsers.length > 0) return
+    if (hasLogins) return
 
     // Now try the network:
     try {
@@ -47,7 +53,9 @@ export function loadDeviceReferral(): ThunkAction<Promise<void>> {
       if (!reply.ok) {
         throw new Error(`Util server returned status code ${reply.status}`)
       }
-      const deviceReferral = unpackDeviceReferral(await reply.json())
+      const deviceReferral = unpackDeviceReferral(
+        asDiskDeviceReferral(await reply.json())
+      )
       dispatch({ type: 'DEVICE_REFERRAL_LOADED', data: deviceReferral })
       await disklet.setText(
         DEVICE_REFERRAL_FILE,
@@ -62,10 +70,9 @@ export function loadDeviceReferral(): ThunkAction<Promise<void>> {
 }
 
 /**
- * Turns the on-disk data into an DeviceReferral structure.
+ * Turns the cleaned on-disk data into an DeviceReferral structure.
  */
-function unpackDeviceReferral(raw: any): DeviceReferral {
-  const clean = asDiskDeviceReferral(raw)
+function unpackDeviceReferral(clean: DiskDeviceReferral): DeviceReferral {
   const out: DeviceReferral = {
     installerId: clean.installerId,
     currencyCodes: clean.currencyCodes,
@@ -97,3 +104,6 @@ const asDiskDeviceReferral = asObject({
   // Legacy fields:
   currencyCode: asOptional(asString)
 })
+
+type DiskDeviceReferral = ReturnType<typeof asDiskDeviceReferral>
+const asDeviceReferralFile = asJSON(asDiskDeviceReferral)
