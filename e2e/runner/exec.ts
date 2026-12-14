@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path'
 import { noteChild, pidAlive } from './compositions/dirLock'
 import { Blocked, HarnessFault } from './errors'
 import type { MasonTarget } from './mason'
-import { resolvedMasonBin } from './masonCli'
+import { masonCliBin } from './masonCli'
 
 export interface ExecResult {
   code: number
@@ -330,7 +330,7 @@ export function relayRemote(
   if (!MACHINE_ID.test(machineId))
     throw new Blocked(`${machineId} is not a Mason test machine id`)
   const masonBin =
-    options.masonBin ?? (async () => await resolvedMasonBin({ env: relayEnv }))
+    options.masonBin ?? (async () => await masonCliBin({ env: relayEnv }))
   const blockDir =
     options.blockDir ?? (() => mkdtempSync(join(tmpdir(), 'edge-e2e-relay-')))
   const mason = async (

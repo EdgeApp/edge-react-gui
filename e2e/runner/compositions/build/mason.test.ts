@@ -343,8 +343,8 @@ describe('build requests', () => {
 
   it("refuses the e2e variant on the branches this checkout's Masonfile refuses", async () => {
     // The runner's list must be the Masonfile's, which only a worker runs.
-    // Masonfile.ts is typed by @mason/types, outside this project, so it is
-    // loaded by path, untyped:
+    // Masonfile.ts is outside this project (tsconfig.masonfile.json checks
+    // it), so it is loaded by path, untyped:
     const masonfile: {
       E2E_REFUSED_BRANCHES: string[]
       refuseE2eOn: (branch: string) => void
