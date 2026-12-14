@@ -11,6 +11,7 @@ import {
   shouldUseTestServers,
   SYNC_TEST_SERVER
 } from './maestro'
+import { raceTimeout, TIMED_OUT } from './raceTimeout'
 
 /**
  * End-to-end test stacks. A build with `ENABLE_E2E_STACKS` (only the
@@ -30,6 +31,12 @@ import {
 
 export const E2E_STACK_DOMAIN = 'edgetest.co'
 export const E2E_STACK_FILE = 'e2eStack.json'
+/**
+ * How long the launch waits for the saved stack's file, which gates the keys
+ * warm-up and every request to a stack service. A read still pending then is
+ * no stack, so a hung disk cannot hold the app on its splash screen.
+ */
+export const E2E_STACK_READ_TIMEOUT_MS = 10000
 
 export interface E2eStackServers {
   loginServer: string
@@ -84,15 +91,41 @@ export async function loadE2eStack(disklet?: Disklet): Promise<string | null> {
 }
 
 async function readE2eStack(disklet: Disklet): Promise<string | null> {
-  // A file that cannot be read, a missing one included, is no stack and logs
-  // nothing:
-  const text = await disklet.getText(E2E_STACK_FILE).catch(() => undefined)
+  const text = await raceTimeout(
+    readStackText(disklet),
+    E2E_STACK_READ_TIMEOUT_MS
+  )
+  if (text === TIMED_OUT) {
+    console.warn(
+      `loadE2eStack: no answer from e2eStack.json in ${E2E_STACK_READ_TIMEOUT_MS} ms; using no stack`
+    )
+    return null
+  }
   if (text == null) return null
   try {
     return asE2eStackFile(text).name
   } catch (error: unknown) {
     console.warn('loadE2eStack: ignoring e2eStack.json', String(error))
     return null
+  }
+}
+
+/**
+ * The saved file's text, or undefined. A missing file is no stack and logs
+ * nothing; a file that is there but cannot be read is no stack too, and
+ * says why.
+ */
+async function readStackText(disklet: Disklet): Promise<string | undefined> {
+  try {
+    return await disklet.getText(E2E_STACK_FILE)
+  } catch (error: unknown) {
+    const listing = await disklet
+      .list(E2E_STACK_FILE)
+      .catch((): Record<string, string> => ({}))
+    if (listing[E2E_STACK_FILE] != null) {
+      console.warn('loadE2eStack: cannot read e2eStack.json', String(error))
+    }
+    return undefined
   }
 }
 
