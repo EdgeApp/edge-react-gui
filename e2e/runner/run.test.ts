@@ -304,10 +304,8 @@ export default {
       ),
       taken.deps.lines.join('\n')
     )
-    assert.equal(
-      taken.deps.events.some(event => event.startsWith('stack')),
-      false
-    )
+    // It is refused before the build, which can wait up to its timeout:
+    assert.deepEqual(taken.deps.events, [])
     // One that delivers is taken:
     const delivering = bench(deliverSpec)
     delivering.deps.readStack = async () => ({ ...STACK, push: 'deliver' })
@@ -316,6 +314,70 @@ export default {
       options(delivering.testFile, { surface: 'ios-app', stack: 'p01.json' })
     )
     assert.equal(ok.status, 'passed')
+  })
+
+  it('refuses a capture scenario on a --stack that delivers, before the build', async () => {
+    const { deps, testFile } = bench(spec("async () => 'passed'"))
+    deps.readStack = async () => ({ ...STACK, push: 'deliver' })
+    const refused = await runTest(
+      deps,
+      options(testFile, { surface: 'ios-app', stack: 'p01.json' })
+    )
+    assert.equal(refused.status, 'blocked')
+    assert.ok(
+      deps.lines.some(line =>
+        line.includes(
+          'accounts/login/wallets#hello needs a capture-only stack; p07 delivers pushes through Firebase (bring one up with stack up, without --push deliver)'
+        )
+      ),
+      deps.lines.join('\n')
+    )
+    assert.deepEqual(deps.events, [])
+  })
+
+  it("chooses each scenario's push mode from its own stack options", async () => {
+    const twoScenarios = `
+export default {
+  id: 'accounts/login/wallets',
+  fixtures: ['hello'],
+  stackOptions: { other: { push: 'deliver' }, plain: { push: 'capture' } },
+  surfaces: {
+    'ios-app': { devices: [{ role: 'phone', needs: { class: 'ios-phone' }, simulator: 'never' }] }
+  },
+  scenarios: {
+    hello: async () => 'passed',
+    other: async () => 'passed',
+    plain: async () => 'passed'
+  }
+}
+`
+    const modes: Record<string, unknown[]> = {}
+    for (const scenario of ['hello', 'other', 'plain']) {
+      const { deps, testFile } = bench(twoScenarios)
+      const seen: unknown[] = []
+      deps.checkKeys = async needs => {
+        seen.push(needs.push)
+        return {}
+      }
+      deps.stackUp = async (checkout, withs, push) => {
+        seen.push(push)
+        return {
+          id: 'e2e-paul_e2eHarness-20261204-120000',
+          handle: push === 'deliver' ? { ...STACK, push: 'deliver' } : STACK
+        }
+      }
+      const answer = await runTest(
+        deps,
+        options(testFile, { surface: 'ios-app', scenario })
+      )
+      assert.equal(answer.status, 'passed', answer.reason)
+      modes[scenario] = seen
+    }
+    assert.deepEqual(modes, {
+      hello: ['capture', 'capture'],
+      other: ['deliver', 'deliver'],
+      plain: ['capture', 'capture']
+    })
   })
 
   it('keeps a scenario with no stack options on a capture-only stack', async () => {

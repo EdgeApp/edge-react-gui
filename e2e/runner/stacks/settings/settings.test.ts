@@ -226,7 +226,7 @@ describe('settings: server configs', () => {
     })
     assert.equal(config.captureOnly, true)
     assert.equal(RABBIT_PORT, 5672)
-    // A delivering stack's sends:
+    // A delivering stack sends:
     assert.equal(
       (pushConfigOf(servers, secrets, true) as any).captureOnly,
       false

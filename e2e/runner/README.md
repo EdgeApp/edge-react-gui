@@ -123,11 +123,12 @@ Mason project the tester key sees, one default variant (no `configs`) each.
 A command fetches only the names it needs, by id, with the tester key, and
 writes none of them to disk.
 
-| Secret          | Holds                                                         | Used by                                                                                                       |
-| --------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `TESTING_SPACE` | Space JSON `{ accessKeyId, secretAccessKey, bucket, region }` | every run and `goldens` command (the goldens), `stack up` (certificates), a build that packs (the pack cache) |
-| `DEV_SPACE`     | Space JSON, as above                                          | a build that packs a module locally                                                                           |
-| `IP_API`        | the ip-api key a stack's servers use                          | `stack up`, and a run that brings its own stack                                                               |
+| Secret                | Holds                                                         | Used by                                                                                                       |
+| --------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `TESTING_SPACE`       | Space JSON `{ accessKeyId, secretAccessKey, bucket, region }` | every run and `goldens` command (the goldens), `stack up` (certificates), a build that packs (the pack cache) |
+| `DEV_SPACE`           | Space JSON, as above                                          | a build that packs a module locally                                                                           |
+| `IP_API`              | the ip-api key a stack's servers use                          | `stack up`, and a run that brings its own stack                                                               |
+| `PUSH_FIREBASE_ADMIN` | a Firebase service account's JSON key, FCM only               | `stack up --push deliver`, and a run of a deliver scenario that brings its own stack                          |
 
 `stack down`, `status`, `reap`, `handle`, `ssh` and `image` fetch none, so
 they run with the work key alone. A secret a spec declares is read from the
@@ -273,12 +274,19 @@ in the bucket.
 - **Delivering push.** A spec asks for it per scenario,
   `stackOptions: { pushReal: { push: 'deliver' } }`; every other scenario
   keeps capture-only. For such a scenario, `run` fetches
-  `PUSH_FIREBASE_ADMIN` (a Firebase service account's JSON key, held in
-  memory, hidden from every line, never written to a file) and brings its
-  stack up with `captureOnly: false` and a `db_api_keys` row for the app's
-  API key whose `adminsdk` is that key, so pushes reach the phone.
-  `stack up --push deliver` does the same for a hand-made stack, and
-  `run --stack` refuses a deliver scenario on a stack that captures.
+  `PUSH_FIREBASE_ADMIN` (a Firebase service account's JSON key) and brings
+  its stack up with `captureOnly: false` and a `db_api_keys` row for the
+  app's API key whose `adminsdk` is that key, so pushes reach the phone.
+  On this machine the key is held in memory, hidden from every line, and
+  never written to a file. On the stack the deploy passes it through
+  root-only files it removes as it ends (`/root/e2e-deploy.sh`,
+  `/root/e2e-doc.json`), and it then lives only in the push server's
+  `db_api_keys` row, for the stack's life. The control server's Couch
+  routes refuse that database, so no control token reads the key back.
+  `stack up --push deliver` does the same for a hand-made stack, and the
+  handle records `push: 'deliver'`. `run --stack` refuses a deliver
+  scenario on a stack that captures, and any other scenario on a stack that
+  delivers, before any build.
 - **Referral.** The referral server runs with no seed and none of its
   optional services: `GET /ref` answers `NoMatch`, and the promo and partner
   routes answer 404. A world seeds it in `couch/referral_*.jsonl`.
@@ -310,10 +318,12 @@ machine list --all --target <admin target>`.
 - **The handle** is `/etc/edge-e2e/handle.json` on the machine (root, mode
   0600), written last, once the stack is healthy: its presence is what "up"
   means. It holds the hosts, the control server's URL and token, the
-  CouchDB admin password and the server commits. `stack handle <id>` reads it
+  CouchDB admin password, the server commits and, on a delivering stack,
+  `push: 'deliver'`. `stack handle <id>` reads it
   over `mason ssh`, copies it to `~/.cache/edge-e2e/stacks/<id>.json` (mode 0600) and prints that path; `run --stack <id>` does the same itself, from
   any computer holding your work key. The harness gets its four fields
-  `name`, `hosts`, `control` and `commits`, never the password. The control
+  `name`, `hosts`, `control` and `commits`, and `push: 'deliver'` on a
+  delivering stack only, never the password. The control
   server's admin key on the push server is in neither: it is only in the
   control server's config on the machine.
 - **TTL.** Mason ends a stack after `stackTtlMinutes` (1440, a day), or

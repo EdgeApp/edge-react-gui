@@ -516,6 +516,23 @@ describe('the run, devices and goldens commands', () => {
       push: 'deliver'
     })
     assert.equal(firebaseReads(), 1)
+    // A value that is no service account blocks here, before any build:
+    mason.secrets['fixture-project'] = mason.secrets['fixture-project'].filter(
+      variant => variant.name !== 'PUSH_FIREBASE_ADMIN'
+    )
+    mason.addSecret('PUSH_FIREBASE_ADMIN', 'not-a-service-account-0001')
+    await assert.rejects(
+      depsFor().checkKeys({
+        goldens: false,
+        stack: 'up',
+        specSecrets: [],
+        push: 'deliver'
+      }),
+      (error: Error) =>
+        error.name === 'Blocked' &&
+        error.message ===
+          "secret PUSH_FIREBASE_ADMIN is not a Firebase service account's JSON key"
+    )
     mason.secrets['fixture-project'] = mason.secrets['fixture-project'].filter(
       variant => variant.name !== 'IP_API'
     )
@@ -644,7 +661,7 @@ describe('the run, devices and goldens commands', () => {
     )
   })
 
-  it('reads a stack from a handle file, keeping the four handle fields only', async () => {
+  it("reads a stack from a handle file, keeping the handle's fields only", async () => {
     const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-ref-'))
     const ctx = {
       stacksDir: dir,
@@ -672,6 +689,22 @@ describe('the run, devices and goldens commands', () => {
       'name'
     ])
     assert.deepEqual(read, STACK)
+    // A delivering stack's record keeps its push mode:
+    writeFileSync(
+      handle,
+      JSON.stringify({
+        version: 2,
+        id: 'e2e-paul_x-20261204-120000',
+        machine: 'tm-aaaaaaaaaa',
+        couch: { port: 5984, user: 'admin', password: 'test-couch-0001' },
+        ...STACK,
+        push: 'deliver'
+      })
+    )
+    assert.deepEqual(await readStackRef(ctx, handle), {
+      ...STACK,
+      push: 'deliver'
+    })
     const { commits, ...noCommits } = STACK
     writeFileSync(handle, JSON.stringify(noCommits))
     assert.deepEqual(await readStackRef(ctx, handle), {

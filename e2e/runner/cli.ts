@@ -76,7 +76,7 @@ import {
   mergeStages,
   readSuite
 } from './goldens'
-import type { HarnessModule, StackHandle } from './harness'
+import type { HarnessModule, PushMode, StackHandle } from './harness'
 import { CHECKOUT, loadSpec } from './load'
 import { type Machines, machinesClient } from './machines'
 import {
@@ -121,7 +121,6 @@ import {
   firebaseAdminOf,
   listVariants,
   neededSecrets,
-  type PushMode,
   SECRETS,
   secretsProjectOf,
   type Space,
@@ -398,12 +397,11 @@ async function stackUpSecretsOf(
   const values = await wiring.secrets.get(
     neededSecrets({ command: 'stack up', push })
   )
-  const admin = values[SECRETS.pushFirebaseAdmin]
   return {
     testing: await wiring.secrets.space(SECRETS.testingSpace),
     ipApi: values[SECRETS.ipApi],
-    ...(push === 'deliver' && admin != null
-      ? { firebaseAdmin: firebaseAdminOf(admin) }
+    ...(push === 'deliver'
+      ? { firebaseAdmin: firebaseAdminOf(values[SECRETS.pushFirebaseAdmin]) }
       : {})
   }
 }
@@ -551,8 +549,9 @@ async function stackUpFor(
 
 /**
  * A stack handle from a handle file (a stack's record, or the harness's
- * four-field handle), or a stack id: the handle is read off the caller's
- * own machine over the relay, and cached.
+ * handle: its four fields, and `push` on a delivering stack), or a stack
+ * id: the handle is read off the caller's own machine over the relay, and
+ * cached.
  */
 export async function readStackRef(
   ctx: Pick<StackContext, 'machines' | 'source' | 'relayFor' | 'stacksDir'>,
@@ -610,6 +609,10 @@ export function runDepsOf(
         }),
         needs.specSecrets
       )
+      // A malformed Firebase key blocks now, before any build, not at the
+      // stack's bring-up:
+      if (needs.stack === 'up' && needs.push === 'deliver')
+        firebaseAdminOf(values[SECRETS.pushFirebaseAdmin])
       const out: Record<string, string> = {}
       for (const name of needs.specSecrets) out[name] = values[name]
       return out

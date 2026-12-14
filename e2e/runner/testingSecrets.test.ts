@@ -506,7 +506,7 @@ describe('neededSecrets for a delivering stack', () => {
 })
 
 describe('firebaseAdminOf', () => {
-  it('parses the service account and hides its value and each long field', () => {
+  it('parses the service account and hides its value and its secret fields', () => {
     const admin = firebaseAdminOf(TEST_SECRETS.PUSH_FIREBASE_ADMIN) as Record<
       string,
       string
@@ -519,12 +519,27 @@ describe('firebaseAdminOf', () => {
       hide(`"private_key":${JSON.stringify(admin.private_key)}`),
       '"private_key":"<hidden>"'
     )
+    assert.equal(hide(admin.private_key_id), '<hidden>')
     assert.equal(hide(admin.client_email), '<hidden>')
-    // A short field is not remembered, so redaction never hides common text:
-    firebaseAdminOf(
-      JSON.stringify({ ...admin, type: 'sa', universe_domain: 'x' })
-    )
-    assert.equal(hide('type sa'), 'type sa')
+    assert.equal(hide(admin.client_id), '<hidden>')
+  })
+
+  it('leaves its public fields visible, so a Firebase error can be read', () => {
+    const admin = firebaseAdminOf(TEST_SECRETS.PUSH_FIREBASE_ADMIN) as Record<
+      string,
+      string
+    >
+    for (const name of [
+      'type',
+      'project_id',
+      'auth_uri',
+      'token_uri',
+      'auth_provider_x509_cert_url',
+      'universe_domain'
+    ])
+      assert.equal(hide(admin[name]), admin[name], name)
+    const error = `POST https://fcm.googleapis.com/v1/projects/${admin.project_id}/messages:send: 403`
+    assert.equal(hide(error), error)
   })
 
   it('refuses a value that is not a service account key, naming no value', () => {

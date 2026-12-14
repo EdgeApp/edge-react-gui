@@ -6,6 +6,12 @@
 import { Blocked, HarnessFault } from './errors'
 
 export type DeviceClass = string
+
+/**
+ * A stack's push server: `capture` (the default) records each push in
+ * `push-captures`; `deliver` sends it through Firebase.
+ */
+export type PushMode = 'capture' | 'deliver'
 export type SurfaceName = 'ios-app' | 'android-app'
 export type AppKind = 'edge-ios' | 'edge-android'
 
@@ -32,7 +38,7 @@ export interface NormalizedNeeds {
   secrets: string[]
   stack: 'isolated'
   /** Scenario name → its stack's needs (`push: 'deliver'`); absent from an older harness. */
-  stackOptions?: Record<string, { push?: 'capture' | 'deliver' }>
+  stackOptions?: Record<string, { push?: PushMode }>
   minutes: number
 }
 
@@ -122,7 +128,7 @@ export function readNeeds(harness: HarnessModule, spec: Spec): NormalizedNeeds {
 export function pushModeOf(
   needs: Pick<NormalizedNeeds, 'stackOptions'>,
   scenario: string
-): 'capture' | 'deliver' {
+): PushMode {
   return needs.stackOptions?.[scenario]?.push === 'deliver'
     ? 'deliver'
     : 'capture'

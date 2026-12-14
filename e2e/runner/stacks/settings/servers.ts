@@ -189,6 +189,12 @@ export function pushServicesOf(servers: Servers): object {
 }
 
 /**
+ * The app id every fixture key is registered under, and the app key's push
+ * row names: the two must name the same app.
+ */
+export const APP_KEY_APP_ID = 'edge'
+
+/**
  * db_api_keys/<app key>, on a delivering stack: the app's devices register
  * under its key, and the publish daemon sends to them with its `adminsdk`,
  * the Firebase service account. The control server's key registration keeps
@@ -197,7 +203,7 @@ export function pushServicesOf(servers: Servers): object {
 export function pushAppKeyOf(appApiKey: string, firebaseAdmin: object): object {
   return {
     _id: appApiKey,
-    appId: 'edge',
+    appId: APP_KEY_APP_ID,
     admin: false,
     adminsdk: firebaseAdmin
   }

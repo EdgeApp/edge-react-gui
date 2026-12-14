@@ -66,6 +66,7 @@ import {
   type AppKind,
   type Handoff,
   type NormalizedNeeds,
+  type PushMode,
   pushModeOf,
   readNeeds,
   scenarioOf,
@@ -84,7 +85,6 @@ import {
 } from './mesh'
 import { hide } from './redact'
 import { type ControlClient, restoreWorlds } from './stacks/restore'
-import type { PushMode } from './testingSecrets'
 
 export type SetupPhase =
   | 'build'
@@ -145,7 +145,10 @@ export interface RunDeps {
     push?: PushMode
   ) => Promise<{ id: string; handle: StackHandle }>
   stackDown: (id: string) => Promise<void>
-  /** The harness's four-field handle of a stack id or handle file. */
+  /**
+   * The harness's handle of a stack id or handle file: its four fields,
+   * and `push` on a delivering stack.
+   */
   readStack: (ref: string) => Promise<StackHandle>
   control: (handle: StackHandle) => ControlClient
   goldens: () => Promise<GoldenStore>
@@ -447,6 +450,22 @@ export async function runTest(
         )
     }
     phase = undefined
+    // A stack taken with --stack is read now, before any build: a scenario
+    // on a stack of the other push mode would wait for a push the stack
+    // never captures, or never sends:
+    let given: StackHandle | undefined
+    if (options.stack != null) {
+      setPhase('stack')
+      given = await deps.readStack(options.stack)
+      const mode: PushMode = given.push === 'deliver' ? 'deliver' : 'capture'
+      if (mode !== push)
+        throw new Blocked(
+          push === 'deliver'
+            ? `${spec.id}#${scenario} needs a stack that delivers pushes; ${given.name} is capture-only (bring one up with stack up --push deliver)`
+            : `${spec.id}#${scenario} needs a capture-only stack; ${given.name} delivers pushes through Firebase (bring one up with stack up, without --push deliver)`
+        )
+      phase = undefined
+    }
 
     // A production run is checked against the stage's goldens, which the
     // develop app draws; it never rewrites them:
@@ -477,13 +496,8 @@ export async function runTest(
     // 5. The stack:
     setPhase('stack')
     let stack: StackHandle
-    if (options.stack != null) {
-      stack = await deps.readStack(options.stack)
-      // A capture-only stack would capture the push the scenario waits for:
-      if (push === 'deliver' && stack.push !== 'deliver')
-        throw new Blocked(
-          `${spec.id}#${scenario} needs a stack that delivers pushes; ${stack.name} is capture-only (bring one up with stack up --push deliver)`
-        )
+    if (given != null) {
+      stack = given
       say(`stack: ${stack.name} (taken, not brought up)`)
     } else {
       const up = await deps.stackUp(checkout, options.withs, push)

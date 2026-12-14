@@ -17,6 +17,7 @@
 
 import type { MasonTransport } from './compositions/build/mason'
 import { Blocked, HarnessFault } from './errors'
+import type { PushMode } from './harness'
 import {
   masonJson,
   type MasonTarget,
@@ -104,15 +105,23 @@ export function spaceKeyOf(
 }
 
 /**
- * A stack's push server: `capture` (the default) records each push in
- * `push-captures`; `deliver` sends it through Firebase.
+ * The fields of a Firebase service account's key that are secret. The rest
+ * (`type`, `project_id`, the URIs, `universe_domain`) are public, and stay
+ * visible so a Firebase error that names the project or googleapis.com can
+ * still be read.
  */
-export type PushMode = 'capture' | 'deliver'
+const FIREBASE_SECRET_FIELDS = [
+  'private_key',
+  'private_key_id',
+  'client_email',
+  'client_id'
+]
 
 /**
  * Parses PUSH_FIREBASE_ADMIN, a Firebase service account's JSON key, and
- * remembers each of its string fields for redaction, as text and as the
- * JSON string it is written back as (the private key's newlines escaped).
+ * remembers for redaction the whole value and each secret field, as text
+ * and as the JSON string it is written back as (the private key's newlines
+ * escaped).
  */
 export function firebaseAdminOf(value: string): object {
   const refuse = (): Blocked =>
@@ -134,8 +143,9 @@ export function firebaseAdminOf(value: string): object {
   )
     throw refuse()
   remember(value)
-  for (const field of Object.values(json)) {
-    if (typeof field !== 'string' || field.length < 8) continue
+  for (const name of FIREBASE_SECRET_FIELDS) {
+    const field: unknown = json[name]
+    if (typeof field !== 'string') continue
     remember(field)
     remember(JSON.stringify(field).slice(1, -1))
   }
