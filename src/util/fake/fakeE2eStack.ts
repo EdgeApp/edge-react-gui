@@ -105,7 +105,8 @@ export const P07_ALL_SERVERS = {
   ...P07_SERVERS,
   ratesServer: 'https://rates.p07.edgetest.co',
   pushServer: 'https://push.p07.edgetest.co',
-  referralServer: 'https://referral.p07.edgetest.co'
+  referralServer: 'https://referral.p07.edgetest.co',
+  logsServer: 'https://logs.p07.edgetest.co'
 }
 
 /** The lists `stackSwapInit` gives an enabled swap plugin for stack p07. */
