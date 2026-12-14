@@ -142,6 +142,13 @@ describe('the composition hash and branch', () => {
   it('keys a production composition apart, and keeps a develop one as it was', () => {
     const values: Array<[string, string]> = [['edge-core-js', 'c1']]
     const develop = compositionHash(SHA, values)
+    // The hash before production was keyed, the SHA-256 of
+    // [["edge-core-js","c1"],["edge-react-gui",SHA]], so a develop
+    // composition still finds its existing build branches:
+    assert.equal(
+      develop,
+      'c0a3b37248d3292dc0b704f09ab4d5a5af000f9145fc8e2d4c949e63d3be12dc'
+    )
     assert.equal(compositionHash(SHA, values, false), develop)
     assert.notEqual(compositionHash(SHA, values, true), develop)
   })

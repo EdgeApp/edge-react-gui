@@ -91,10 +91,9 @@ const waitContext = (ctx: BuildContext): WaitContext => ({
  */
 async function e2eRequest(
   ctx: BuildContext,
-  composition: Composition,
-  commit: string
+  composition: Composition
 ): Promise<E2eRequest> {
-  const { ref } = composition.gui
+  const { ref, commit } = composition.gui
   const masonfile = await showFile(
     ctx.cache,
     GUI,
@@ -108,7 +107,7 @@ async function e2eRequest(
     throw error
   })
   requireE2eParam(masonfile, ref)
-  const request = e2eRequestOf(masonfile!, composition.production, ref)
+  const request = e2eRequestOf(masonfile, composition.production, ref)
   ctx.say(`e2e app ${request.app}`)
   return request
 }
@@ -194,7 +193,7 @@ export async function buildComposition(
   for (const line of plan?.dropped ?? []) ctx.say(line)
   if (plan == null || plan.modules.length === 0) {
     for (const line of compositionLines(composition, [])) ctx.say(line)
-    const request = await e2eRequest(ctx, composition, gui.commit)
+    const request = await e2eRequest(ctx, composition)
     return await buildOwnRef(ctx, composition, request)
   }
 
@@ -208,7 +207,7 @@ export async function buildComposition(
 
   // A build branch keeps the GUI commit's Masonfile, which says which app
   // the request builds:
-  const request = await e2eRequest(ctx, composition, gui.commit)
+  const request = await e2eRequest(ctx, composition)
 
   // A branch of this composition with complete builds is reused at once:
   const found = await findBranch(ctx, composition, plan, hash, request)
@@ -382,8 +381,8 @@ async function packAndRequest(
     }
   }
 
-  // Every check that can block, before any pack, push or Mason request
-  // (the Masonfile's params were checked above):
+  // Every check that can block, before any pack, push or Mason request.
+  // buildComposition's e2eRequest has already checked the Masonfile's params.
   // (a pack on the builds server needs neither DEV_SPACE nor a Mac)
   for (const level of plan.levels)
     for (const m of level)

@@ -26,7 +26,9 @@ import { E2E_MASONFILE, OLD_MASONFILE } from '../../test/fakes'
 import {
   activeRun,
   BUILDS_OUTAGE_MS,
+  DEVELOP_APP,
   downloadTo,
+  e2eRequestOf,
   ensureRun,
   findE2eBuilds,
   formatDuration,
@@ -38,6 +40,7 @@ import {
   type PackRequest,
   packRunRequest,
   PIN_MISMATCH,
+  PRODUCTION_APP,
   requestPack,
   requestRun,
   requireE2eParam,
@@ -99,7 +102,7 @@ describe('the builds server client', () => {
       target: testTarget({ origin: served.url, pin: served.pin, key: KEY })
     })
     fake.addBuild({ branch: 'develop', commit: COMMIT, platform: 'ios' })
-    const builds = await findE2eBuilds(mason, 'develop', COMMIT)
+    const builds = await findE2eBuilds(mason, 'develop', COMMIT, PRODUCTION_APP)
     assert.equal(builds.ios?.commit, COMMIT)
     assert.equal(fake.requests[0].authorization, `Bearer ${KEY}`)
     assert.equal(hide(`key ${KEY}`), 'key <hidden>')
@@ -132,7 +135,7 @@ describe('the builds server client', () => {
       target: testTarget({ origin: served.url, pin: other, key: KEY })
     })
     await assert.rejects(
-      findE2eBuilds(mason, 'develop', COMMIT),
+      findE2eBuilds(mason, 'develop', COMMIT, PRODUCTION_APP),
       (error: Error) => {
         assert.equal(error.name, 'Blocked')
         assert.equal(
@@ -153,7 +156,7 @@ describe('the builds server client', () => {
       target: testTarget({ origin: served.url, key: KEY })
     })
     await assert.rejects(
-      findE2eBuilds(mason, 'develop', COMMIT),
+      findE2eBuilds(mason, 'develop', COMMIT, PRODUCTION_APP),
       /self[- ]signed/i
     )
     assert.deepEqual(fake.requests, [])
@@ -163,7 +166,7 @@ describe('the builds server client', () => {
     const fake = fakeMason()
     fake.deny = 401
     await assert.rejects(
-      findE2eBuilds(client(fake), 'develop', COMMIT),
+      findE2eBuilds(client(fake), 'develop', COMMIT, PRODUCTION_APP),
       /Mason answered 401 to GET \/api\/v2\/builds: your work key \(MASON_API_KEY\) needs builds\.read/
     )
     fake.deny = 403
@@ -192,7 +195,7 @@ describe('the builds server client', () => {
       })
     })
     await assert.rejects(
-      findE2eBuilds(mason, 'develop', COMMIT),
+      findE2eBuilds(mason, 'develop', COMMIT, PRODUCTION_APP),
       (error: Error) => {
         assert.equal(error.name, 'HarnessFault')
         assert.match(
@@ -238,13 +241,42 @@ describe('builds', () => {
       platform: 'android',
       variant: 'maestro'
     })
-    const found = await findE2eBuilds(client(fake), 'b', COMMIT)
+    const found = await findE2eBuilds(client(fake), 'b', COMMIT, PRODUCTION_APP)
     assert.equal(found.ios?.id, newest.id)
     assert.equal(found.android, undefined)
     assert.match(
       fake.requests[0].path,
       /project=edge-react-gui&branch=b&variant=e2e&limit=50$/
     )
+  })
+
+  it('keeps only builds of the app asked for, never one with no recorded app', async () => {
+    const fake = fakeMason()
+    for (const bundleId of [undefined, '', PRODUCTION_APP])
+      for (const platform of ['ios', 'android'])
+        fake.addBuild({ branch: 'b', commit: COMMIT, platform, bundleId })
+    // No develop build, and the unrecorded ones are not taken for one:
+    assert.deepEqual(
+      await findE2eBuilds(client(fake), 'b', COMMIT, DEVELOP_APP),
+      {}
+    )
+    const develop = fake.addBuild({
+      branch: 'b',
+      commit: COMMIT,
+      platform: 'ios',
+      bundleId: DEVELOP_APP
+    })
+    const found = await findE2eBuilds(client(fake), 'b', COMMIT, DEVELOP_APP)
+    assert.equal(found.ios?.id, develop.id)
+    assert.equal(found.android, undefined)
+    const production = await findE2eBuilds(
+      client(fake),
+      'b',
+      COMMIT,
+      PRODUCTION_APP
+    )
+    assert.equal(production.ios?.bundleId, PRODUCTION_APP)
+    assert.equal(production.android?.bundleId, PRODUCTION_APP)
   })
 
   it("reads a run's builds, and a missing platform is a harness error", async () => {
@@ -284,6 +316,24 @@ describe('build requests', () => {
         requireE2eParam(text, 'develop')
       }, /develop has no e2e build variant: its Masonfile declares no e2e param$/)
     }
+  })
+
+  it("reads this checkout's Masonfile as building the develop app, or production when asked", () => {
+    // The runner decides the app from the Masonfile's text; this repo's own
+    // Masonfile must read as the develop app's, not a pre-develop one:
+    const text = readFileSync(
+      join(__dirname, '..', '..', '..', '..', 'Masonfile.ts'),
+      'utf8'
+    )
+    requireE2eParam(text, 'here')
+    assert.deepEqual(e2eRequestOf(text, false, 'here'), {
+      app: DEVELOP_APP,
+      params: { e2e: true, production: false }
+    })
+    assert.deepEqual(e2eRequestOf(text, true, 'here'), {
+      app: PRODUCTION_APP,
+      params: { e2e: true, production: true }
+    })
   })
 
   it('blocks an unknown e2e param, and other refusals are harness errors', async () => {
@@ -1057,7 +1107,7 @@ describe('riding out the builds server being away', () => {
     )
     // A lookup outside a wait names the read:
     await assert.rejects(
-      findE2eBuilds(mason, 'b', COMMIT),
+      findE2eBuilds(mason, 'b', COMMIT, PRODUCTION_APP),
       /^BuildsOutage|the builds server was unreachable for 5m \(ENOTFOUND\) during GET \/api\/v2\/builds/
     )
     // Any other error is thrown at once:
@@ -1069,7 +1119,7 @@ describe('riding out the builds server being away', () => {
       }
     })
     await assert.rejects(
-      findE2eBuilds(broken, 'b', COMMIT),
+      findE2eBuilds(broken, 'b', COMMIT, PRODUCTION_APP),
       /certificate expired/
     )
     assert.equal(networkCode(new Error('socket hang up')), 'ECONNRESET')

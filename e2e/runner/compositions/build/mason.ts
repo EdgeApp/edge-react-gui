@@ -554,15 +554,15 @@ function newestPerPlatform(rows: MasonBuild[]): E2eBuilds {
 }
 
 /**
- * The e2e builds of a commit on a branch, newest per platform. With `app`,
- * only builds of that app: a develop build is never reused for a production
- * run, nor the reverse. A build whose app Mason did not record is not reused.
+ * The e2e builds of `app` at a commit on a branch, newest per platform: a
+ * develop build is never reused for a production run, nor the reverse. A
+ * build whose app Mason did not record is not reused.
  */
 export async function findE2eBuilds(
   client: MasonClient,
   branch: string,
   commit: string,
-  app?: string
+  app: string
 ): Promise<E2eBuilds> {
   const rows: MasonBuild[] = await getOk(
     client,
@@ -571,9 +571,7 @@ export async function findE2eBuilds(
     )}&variant=e2e&limit=50`
   )
   return newestPerPlatform(
-    rows.filter(
-      row => row.commit === commit && (app == null || row.bundleId === app)
-    )
+    rows.filter(row => row.commit === commit && row.bundleId === app)
   )
 }
 

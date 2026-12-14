@@ -792,7 +792,7 @@ describe('the develop app, or production with --production', () => {
   })
   const add = (
     h: Harness,
-    bundleId: string,
+    bundleId: string | undefined,
     run: string
   ): Array<{ id: number }> =>
     ['ios', 'android'].map(platform =>
@@ -856,6 +856,25 @@ describe('the develop app, or production with --production', () => {
     assert.equal(answer.builds.ios.id, ios.id)
     assert.equal(answer.run, 'run-prod')
     assert.deepEqual(h.posts(), [])
+  })
+
+  it('never reuses a build whose app Mason did not record, for either app', async () => {
+    for (const production of [false, true]) {
+      const h = harness()
+      add(h, undefined, 'run-unrecorded')
+      const answer = await h.build([`edge-react-gui=${BRANCH}`], {
+        production
+      })
+      assert.equal(answer.reused, false)
+      assert.deepEqual(h.posts(), [
+        {
+          project: 'edge-react-gui',
+          branch: BRANCH,
+          commit,
+          params: { e2e: true, production }
+        }
+      ])
+    }
   })
 
   it('blocks --production on a Masonfile without the production param', async () => {
