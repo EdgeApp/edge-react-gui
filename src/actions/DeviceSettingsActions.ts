@@ -7,7 +7,7 @@ import {
   type DeviceSettings,
   type ThemeMode
 } from '../types/types'
-import { keysCacheFitsStack, keysCacheStack } from '../util/e2eStack'
+import { cacheFitsStack, cacheStackTag } from '../util/e2eStack'
 import { raceTimeout, TIMED_OUT } from '../util/raceTimeout'
 
 const disklet = makeReactNativeDisklet()
@@ -50,7 +50,7 @@ export const getDeviceSettings = (): DeviceSettings => deviceSettings
  */
 export const getKeysCache = (): DeviceSettings['keysCache'] => {
   const { keysCache } = deviceSettings
-  return keysCache != null && keysCacheFitsStack(keysCache.stack)
+  return keysCache != null && cacheFitsStack(keysCache.stack)
     ? keysCache
     : undefined
 }
@@ -159,7 +159,7 @@ export const writeKeysCache = async (
   keysCache: Omit<NonNullable<DeviceSettings['keysCache']>, 'stack'>
 ): Promise<void> => {
   await patchDeviceSettings({
-    keysCache: { ...keysCache, stack: keysCacheStack() }
+    keysCache: { ...keysCache, stack: cacheStackTag() }
   })
 }
 

@@ -7,6 +7,7 @@ import {
   asMessageTweak,
   asPluginTweak
 } from '../types/TweakTypes'
+import { cacheFitsStack, cacheStackTag, loadE2eStack } from '../util/e2eStack'
 import { fetchReferral } from '../util/network'
 import { logEvent } from '../util/tracking'
 
@@ -21,12 +22,19 @@ export function loadDeviceReferral(): ThunkAction<Promise<void>> {
     const state = getState()
     const { context, disklet } = state.core
 
-    // First try the disk:
+    // First try the disk, unless the saved reason came from other servers
+    // than this launch's. An e2e build fetches it on the launch that saves a
+    // test stack, before the stack is in use, so the stack's launches ask
+    // the stack's referral server again:
+    await loadE2eStack()
     try {
       const text = await disklet.getText(DEVICE_REFERRAL_FILE)
-      const deviceReferral = unpackDeviceReferral(JSON.parse(text))
-      dispatch({ type: 'DEVICE_REFERRAL_LOADED', data: deviceReferral })
-      return
+      const raw = JSON.parse(text)
+      if (cacheFitsStack(asDiskDeviceReferral(raw).stack)) {
+        const deviceReferral = unpackDeviceReferral(raw)
+        dispatch({ type: 'DEVICE_REFERRAL_LOADED', data: deviceReferral })
+        return
+      }
     } catch (error: any) {}
 
     // Do not affiliate this device if we have already logged in:
@@ -43,7 +51,7 @@ export function loadDeviceReferral(): ThunkAction<Promise<void>> {
       dispatch({ type: 'DEVICE_REFERRAL_LOADED', data: deviceReferral })
       await disklet.setText(
         DEVICE_REFERRAL_FILE,
-        JSON.stringify(deviceReferral)
+        JSON.stringify({ ...deviceReferral, stack: cacheStackTag() })
       )
     } catch (error: any) {
       // If all else fails, we just don't have a reason:
@@ -81,6 +89,10 @@ const asDiskDeviceReferral = asObject({
   currencyCodes: asOptional(asArray(asCurrencyCode)),
   messages: asOptional(asArray(asMessageTweak), () => []),
   plugins: asOptional(asArray(asPluginTweak), () => []),
+
+  // The e2e test stack whose referral server gave this reason, or missing
+  // for the other servers. See `cacheFitsStack` in `e2eStack.ts`:
+  stack: asOptional(asString),
 
   // Legacy fields:
   currencyCode: asOptional(asString)

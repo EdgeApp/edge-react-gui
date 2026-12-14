@@ -58,11 +58,7 @@ afterEach(() => {
 
 /** Records each request and answers an empty login payload. */
 function recordFetch(): FakeFetchCall[] {
-  const fake = installFakeFetch(() =>
-    Object.assign(makeTextResponse(200, { events: [] }), {
-      json: async () => ({ events: [] })
-    })
-  )
+  const fake = installFakeFetch(() => makeTextResponse(200, { events: [] }))
   restoreFetch = fake.restore
   return fake.calls
 }

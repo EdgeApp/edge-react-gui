@@ -58,7 +58,7 @@ import { cacheStyles, type Theme, useTheme } from './ThemeContext'
 // not overlap. The warm-up is two single-flighted steps, the saved test stack
 // and then the keys, because the keys step reads the loaded stack without
 // waiting for it: the keys cache is used only when its stack tag matches
-// (`keysCacheFitsStack`), a fresh cache is tagged with it (`keysCacheStack`),
+// (`cacheFitsStack`), a fresh cache is tagged with it (`cacheStackTag`),
 // and the plugins it rebuilds take the stack's servers (`stackSwapInit`).
 // The effect below awaits the same two promises in turn, which by then have
 // usually already resolved.

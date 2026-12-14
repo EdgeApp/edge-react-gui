@@ -138,8 +138,8 @@ export function e2eStackName(): string | null {
 /**
  * Saves a stack for the next launch. The stack cache is left alone, so the
  * running app keeps reporting the servers it really uses until it restarts.
- * The keys cache needs no clearing: its entries carry the stack they came
- * from (see `keysCacheFitsStack`), so the next launch ignores what this
+ * The keys and install-reason caches need no clearing: they carry the stack
+ * they came from (see `cacheFitsStack`), so the next launch ignores what this
  * launch's servers answered, even an answer that lands after the save. The
  * core's saved logins from the old servers stay listed: a run that needs a
  * clean app clears it before sending the link.
@@ -156,24 +156,25 @@ export async function saveE2eStack(
 }
 
 /**
- * The tag for keys this launch caches: the stack whose servers it uses, or
- * undefined for the other servers. Always undefined without the flag, so
- * those builds write the cache as they always have.
+ * The tag for what this launch caches from a stack service (the keys, the
+ * install reason): the stack whose servers it uses, or undefined for the
+ * other servers. Always undefined without the flag, so those builds write
+ * their caches as they always have.
  */
-export function keysCacheStack(): string | undefined {
+export function cacheStackTag(): string | undefined {
   return e2eStackName() ?? undefined
 }
 
 /**
- * Whether a keys cache tagged `stack` came from this launch's servers. A
- * background refresh can land after a stack is saved, tagged with the stack
- * it was fetched from, and this keeps the next launch from applying it.
- * Untagged keys are the other servers', which fit only a launch without a
- * stack. Needs `loadE2eStack()` first, as the keys warm-up does. Without the
- * flag the launch has no stack, so only an untagged cache fits: a stack's
- * cache left by an `e2e` build of the same app is dropped.
+ * Whether a cache tagged `stack` came from this launch's servers. A fetch can
+ * land after a stack is saved, tagged with the stack it was fetched from, and
+ * this keeps the next launch from using it. An untagged cache is the other
+ * servers', which fits only a launch without a stack. Needs `loadE2eStack()`
+ * first, as the keys warm-up and the install-reason load do. Without the flag
+ * the launch has no stack, so only an untagged cache fits: a stack's cache
+ * left by an `e2e` build of the same app is dropped.
  */
-export function keysCacheFitsStack(stack: string | undefined): boolean {
+export function cacheFitsStack(stack: string | undefined): boolean {
   return (stack ?? null) === e2eStackName()
 }
 
