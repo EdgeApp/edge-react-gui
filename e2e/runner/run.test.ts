@@ -16,7 +16,7 @@ import { npmPinned } from '../core/composition'
 import { readStackRef, runDepsOf, wiringOf } from './cli'
 import { lockRunId, setLockRunId } from './compositions/dirLock'
 import { Containment } from './contain'
-import { EXIT_CODES } from './errors'
+import { Blocked, EXIT_CODES } from './errors'
 import { objectKey, sha256Of } from './goldens'
 import { loadSpec } from './load'
 import { forgetAll, hide, remember } from './redact'
@@ -73,7 +73,12 @@ const options = (testFile: string, extra: object = {}): any => ({
   ...extra
 })
 
-const spec = (scenario: string, extra = ''): string => `
+/** The bench's spec: `hello` runs `scenario`, beside any `others`. */
+const spec = (
+  scenario: string,
+  extra = '',
+  others: Record<string, string> = {}
+): string => `
 export default {
   id: 'accounts/login/wallets',
   fixtures: ['hello'],
@@ -82,7 +87,9 @@ export default {
     'ios-app': { devices: [{ role: 'phone', needs: { class: 'ios-phone' }, simulator: 'never' }] },
     'android-app': { devices: [{ role: 'phone', needs: { class: 'android-phone' }, simulator: 'never' }] }
   },
-  scenarios: { hello: ${scenario} }
+  scenarios: { hello: ${scenario}${Object.entries(others)
+  .map(([name, body]) => `, ${name}: ${body}`)
+  .join('')} }
 }
 `
 
@@ -317,6 +324,40 @@ export default {
     assert.equal(ok.status, 'passed')
   })
 
+  it('reads a --stack handle again after the build, and blocks on a stack gone meanwhile', async () => {
+    const { deps, testFile } = bench(spec("async () => 'passed'"))
+    const reads: string[] = []
+    deps.readStack = async ref => {
+      reads.push(ref)
+      if (reads.length === 1) return STACK
+      // As readStackRef answers a stack id whose machine holds no handle:
+      throw new Blocked('stack p07 has no handle: it is not up')
+    }
+    const answer = await runTest(
+      deps,
+      options(testFile, { surface: 'ios-app', stack: 'p07' })
+    )
+    assert.equal(answer.status, 'blocked')
+    assert.equal(answer.exitCode, 2)
+    assert.match(answer.reason ?? '', /stack p07 has no handle: it is not up/)
+    assert.deepEqual(reads, ['p07', 'p07'])
+    // Read again after the build, before any fixture:
+    assert.deepEqual(deps.events, ['build'])
+
+    // A handle whose push mode changed meanwhile is refused there too:
+    const changed = bench(spec("async () => 'passed'"))
+    let read = 0
+    changed.deps.readStack = async () =>
+      ++read === 1 ? STACK : { ...STACK, push: 'deliver' }
+    const refused = await runTest(
+      changed.deps,
+      options(changed.testFile, { surface: 'ios-app', stack: 'p07' })
+    )
+    assert.equal(refused.status, 'blocked')
+    assert.match(refused.reason ?? '', /needs a capture-only stack; p07/)
+    assert.deepEqual(changed.deps.events, ['build'])
+  })
+
   it('refuses a capture scenario on a --stack that delivers, before the build', async () => {
     const { deps, testFile } = bench(spec("async () => 'passed'"))
     deps.readStack = async () => ({ ...STACK, push: 'deliver' })
@@ -337,24 +378,14 @@ export default {
   })
 
   it("chooses each scenario's push mode from its own stack options", async () => {
-    const twoScenarios = `
-export default {
-  id: 'accounts/login/wallets',
-  fixtures: ['hello'],
-  stackOptions: { other: { push: 'deliver' }, plain: { push: 'capture' } },
-  surfaces: {
-    'ios-app': { devices: [{ role: 'phone', needs: { class: 'ios-phone' }, simulator: 'never' }] }
-  },
-  scenarios: {
-    hello: async () => 'passed',
-    other: async () => 'passed',
-    plain: async () => 'passed'
-  }
-}
-`
+    const perScenarioSpec = spec(
+      "async () => 'passed'",
+      "stackOptions: { other: { push: 'deliver' }, plain: { push: 'capture' } },",
+      { other: "async () => 'passed'", plain: "async () => 'passed'" }
+    )
     const modes: Record<string, unknown[]> = {}
     for (const scenario of ['hello', 'other', 'plain']) {
-      const { deps, testFile } = bench(twoScenarios)
+      const { deps, testFile } = bench(perScenarioSpec)
       const seen: unknown[] = []
       deps.checkKeys = async needs => {
         seen.push(needs.push)

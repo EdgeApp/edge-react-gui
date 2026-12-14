@@ -11,7 +11,8 @@ export type DeviceClass = string
  * A stack's push server: `capture` (the default) records each push in
  * `push-captures`; `deliver` sends it through Firebase.
  */
-export type PushMode = 'capture' | 'deliver'
+export const PUSH_MODES = ['capture', 'deliver'] as const
+export type PushMode = (typeof PUSH_MODES)[number]
 export type SurfaceName = 'ios-app' | 'android-app'
 export type AppKind = 'edge-ios' | 'edge-android'
 

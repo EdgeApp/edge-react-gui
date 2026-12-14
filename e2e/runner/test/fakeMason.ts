@@ -18,7 +18,7 @@
 // (`params.pack` true) instead ends with `build` and `upload` stages, the
 // upload stage's output being the Masonfile's pack record.
 
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { createServer, type Server } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import type { Readable } from 'node:stream'
@@ -228,28 +228,44 @@ export const spaceJson = (
 /** The fake's project of the testing secrets, the one the tester key sees. */
 export const SECRETS_PROJECT = 'fixture-project'
 
+/**
+ * A Firebase service account's JSON key, every field, with made-up values
+ * where a real key's are its own (the URIs are Google's public ones). Its
+ * private key is made fresh for each test process, so no key is ever in
+ * the source, and it is a real RSA key in PEM, as the runner checks.
+ */
+export const TEST_FIREBASE_ADMIN = {
+  type: 'service_account',
+  project_id: 'fixture-firebase',
+  private_key_id: 'test-firebase-key-id-0001',
+  private_key: generateKeyPairSync('rsa', {
+    modulusLength: 1024,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+  }).privateKey,
+  client_email: 'sender@fixture-firebase.iam.example.test',
+  client_id: '000000000000000000001',
+  auth_uri: 'https://accounts.google.com/o/oauth2/auth',
+  token_uri: 'https://oauth2.googleapis.com/token',
+  auth_provider_x509_cert_url: 'https://www.googleapis.com/oauth2/v1/certs',
+  client_x509_cert_url:
+    'https://www.googleapis.com/robot/v1/metadata/x509/sender%40fixture-firebase.iam.example.test',
+  universe_domain: 'googleapis.com'
+}
+
+/**
+ * One line of the fake private key's body: text that is in the key and in
+ * nothing else, so a test can look for the key in a script or a line.
+ */
+export const TEST_FIREBASE_KEY_LINE =
+  TEST_FIREBASE_ADMIN.private_key.split('\n')[1]
+
 /** The testing secrets' values in the fake's secrets project. */
 export const TEST_SECRETS = {
   TESTING_SPACE: spaceJson('TESTACCESS', 'test-space-secret-0001'),
   DEV_SPACE: spaceJson('DEVACCESS', 'test-dev-secret-0001'),
   IP_API: 'test-ip-key-0001',
-  // A Firebase service account's every field, with made-up values where
-  // a real key's are its own (the URIs are Google's public ones):
-  PUSH_FIREBASE_ADMIN: JSON.stringify({
-    type: 'service_account',
-    project_id: 'fixture-firebase',
-    private_key_id: 'test-firebase-key-id-0001',
-    private_key:
-      '-----BEGIN PRIVATE KEY-----\ntest-firebase-private-0001\n-----END PRIVATE KEY-----\n',
-    client_email: 'sender@fixture-firebase.iam.example.test',
-    client_id: '000000000000000000001',
-    auth_uri: 'https://accounts.google.com/o/oauth2/auth',
-    token_uri: 'https://oauth2.googleapis.com/token',
-    auth_provider_x509_cert_url: 'https://www.googleapis.com/oauth2/v1/certs',
-    client_x509_cert_url:
-      'https://www.googleapis.com/robot/v1/metadata/x509/sender%40fixture-firebase.iam.example.test',
-    universe_domain: 'googleapis.com'
-  })
+  PUSH_FIREBASE_ADMIN: JSON.stringify(TEST_FIREBASE_ADMIN)
 }
 
 /** The work target the tests use: the fake's address and the work key. */
@@ -1788,6 +1804,13 @@ export function fakeMason(): FakeMason {
   for (const [name, value] of Object.entries(TEST_SECRETS))
     fake.addSecret(name, value)
   return fake
+}
+
+/** Drops a name from the fake's secrets project, as `addSecret` adds one. */
+export const without = (mason: FakeMason, name: string): void => {
+  mason.secrets[SECRETS_PROJECT] = mason.secrets[SECRETS_PROJECT].filter(
+    variant => variant.name !== name
+  )
 }
 
 /**

@@ -76,7 +76,12 @@ import {
   mergeStages,
   readSuite
 } from './goldens'
-import type { HarnessModule, PushMode, StackHandle } from './harness'
+import {
+  type HarnessModule,
+  PUSH_MODES,
+  type PushMode,
+  type StackHandle
+} from './harness'
 import { CHECKOUT, loadSpec } from './load'
 import { type Machines, machinesClient } from './machines'
 import {
@@ -406,11 +411,13 @@ async function stackUpSecretsOf(
   }
 }
 
-/** Reads `--push <mode>`: `capture` (the default) or `deliver`. */
+/** Reads `--push <mode>`: one of `PUSH_MODES`, `capture` when not given. */
 export function pushOf(text: string | undefined): PushMode {
-  if (text == null || text === 'capture') return 'capture'
-  if (text === 'deliver') return 'deliver'
-  throw new Blocked(`--push takes capture or deliver, not ${text}`)
+  if (text == null) return 'capture'
+  const mode = PUSH_MODES.find(mode => mode === text)
+  if (mode == null)
+    throw new Blocked(`--push takes ${PUSH_MODES.join(' or ')}, not ${text}`)
+  return mode
 }
 
 /**

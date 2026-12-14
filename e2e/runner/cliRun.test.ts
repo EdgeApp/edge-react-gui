@@ -29,7 +29,8 @@ import {
   fakeMason,
   TEST_SECRETS,
   TEST_TESTER_KEY,
-  TEST_WORK_KEY
+  TEST_WORK_KEY,
+  without
 } from './test/fakeMason'
 import { BUILD, fixtureCheckout, STACK } from './test/fakeRun'
 import { fakeSpaces, testConfig } from './test/fakes'
@@ -582,9 +583,7 @@ describe('the run, devices and goldens commands', () => {
     })
     assert.equal(firebaseReads(), 1)
     // A value that is no service account blocks here, before any build:
-    mason.secrets['fixture-project'] = mason.secrets['fixture-project'].filter(
-      variant => variant.name !== 'PUSH_FIREBASE_ADMIN'
-    )
+    without(mason, 'PUSH_FIREBASE_ADMIN')
     mason.addSecret('PUSH_FIREBASE_ADMIN', 'not-a-service-account-0001')
     await assert.rejects(
       depsFor().checkKeys({
@@ -596,11 +595,9 @@ describe('the run, devices and goldens commands', () => {
       (error: Error) =>
         error.name === 'Blocked' &&
         error.message ===
-          "secret PUSH_FIREBASE_ADMIN is not a Firebase service account's JSON key"
+          "secret PUSH_FIREBASE_ADMIN is not a Firebase service account's JSON key: it is not JSON"
     )
-    mason.secrets['fixture-project'] = mason.secrets['fixture-project'].filter(
-      variant => variant.name !== 'IP_API'
-    )
+    without(mason, 'IP_API')
     await assert.rejects(
       depsFor().checkKeys({ goldens: false, stack: 'up', specSecrets: [] }),
       /secret ipApi is not among Mason's fixture-project secrets \(IP_API\)/
@@ -613,9 +610,7 @@ describe('the run, devices and goldens commands', () => {
       }),
       {}
     )
-    mason.secrets['fixture-project'] = mason.secrets['fixture-project'].filter(
-      variant => variant.name !== 'TESTING_SPACE'
-    )
+    without(mason, 'TESTING_SPACE')
     await assert.rejects(
       depsFor().checkKeys({ goldens: false, stack: 'reuse', specSecrets: [] }),
       /secret testingSpace is not among Mason's fixture-project secrets \(TESTING_SPACE\)/

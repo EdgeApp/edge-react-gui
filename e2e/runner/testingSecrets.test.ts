@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { generateKeyPairSync } from 'node:crypto'
 import { afterEach, describe, it } from 'node:test'
 
 import type { MasonTransport } from './compositions/build/mason'
@@ -7,6 +8,7 @@ import {
   fakeMason,
   SECRETS_PROJECT,
   spaceJson,
+  TEST_FIREBASE_ADMIN,
   TEST_SECRETS,
   TEST_TESTER_KEY,
   TEST_WORK_KEY,
@@ -522,6 +524,11 @@ describe('firebaseAdminOf', () => {
     assert.equal(hide(admin.private_key_id), '<hidden>')
     assert.equal(hide(admin.client_email), '<hidden>')
     assert.equal(hide(admin.client_id), '<hidden>')
+    // The cert URL ends in the email, URL-encoded:
+    assert.equal(
+      hide(admin.client_x509_cert_url),
+      'https://www.googleapis.com/robot/v1/metadata/x509/<hidden>'
+    )
   })
 
   it('leaves its public fields visible, so a Firebase error can be read', () => {
@@ -542,20 +549,59 @@ describe('firebaseAdminOf', () => {
     assert.equal(hide(error), error)
   })
 
-  it('refuses a value that is not a service account key, naming no value', () => {
-    for (const value of [
-      'not json',
-      'null',
-      '"a string"',
-      JSON.stringify({ private_key: 'k', client_email: 'e' })
-    ])
+  it('refuses a value that is not a service account key, naming the field and no value', () => {
+    const blocked = (value: string, why: string): void => {
       assert.throws(
         () => firebaseAdminOf(value),
         (error: Error) =>
           error.name === 'Blocked' &&
           error.message ===
-            "secret PUSH_FIREBASE_ADMIN is not a Firebase service account's JSON key"
+            `secret PUSH_FIREBASE_ADMIN is not a Firebase service account's JSON key: ${why}`
       )
+    }
+    const fields = (changes: object): string =>
+      JSON.stringify({ ...TEST_FIREBASE_ADMIN, ...changes })
+    blocked('not json', 'it is not JSON')
+    blocked('null', 'it is not a JSON object')
+    blocked('"a string"', 'it is not a JSON object')
+    blocked('[]', 'it is not a JSON object')
+    blocked(fields({ private_key: undefined }), 'it has no private_key')
+    blocked(fields({ client_email: '' }), 'it has no client_email')
+    blocked(fields({ project_id: 7 }), 'it has no project_id')
+    blocked(
+      fields({ private_key: 'not-a-pem-0001' }),
+      'its private_key is not a PEM private key (ERR_OSSL_UNSUPPORTED)'
+    )
+    const ec = generateKeyPairSync('ec', {
+      namedCurve: 'prime256v1',
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+    }).privateKey
+    blocked(
+      fields({ private_key: ec }),
+      'its private_key is not an RSA key (ec)'
+    )
+  })
+
+  it('refuses a private key whose newlines were escaped once more, as a paste does', () => {
+    const escaped = TEST_FIREBASE_ADMIN.private_key.replace(/\n/g, '\\n')
+    assert.throws(
+      () =>
+        firebaseAdminOf(
+          JSON.stringify({ ...TEST_FIREBASE_ADMIN, private_key: escaped })
+        ),
+      (error: Error) =>
+        error.name === 'Blocked' &&
+        error.message.startsWith(
+          "secret PUSH_FIREBASE_ADMIN is not a Firebase service account's JSON key: its private_key is not a PEM private key"
+        ) &&
+        error.message.endsWith('; its newlines are escaped as \\n') &&
+        !error.message.includes(escaped.split('\\n')[1])
+    )
+    // Unescaped, it is the RSA key the push server reads:
+    assert.doesNotThrow(() =>
+      firebaseAdminOf(JSON.stringify(TEST_FIREBASE_ADMIN))
+    )
   })
 })
 

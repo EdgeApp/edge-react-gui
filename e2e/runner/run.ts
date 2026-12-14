@@ -6,11 +6,16 @@
 //      whose classes the devices target lists);
 //   3. check the work target and fetch the testing secrets the run needs
 //      from Mason (the spec's declared ones included) before anything is
-//      procured; a missing one blocks, naming it;
+//      procured; a missing one blocks, naming it, and so does a malformed
+//      PUSH_FIREBASE_ADMIN for a delivering stack the run brings up. A
+//      `--stack` handle is read here too, and refused when its push mode is
+//      not the one the scenario's `stackOptions` ask for;
 //   4. resolve and build the composition (the builds server), and take each
 //      app's id (appIdsOf); a missing one, or an override naming another app
 //      than the build's, blocks;
-//   5. bring up the stack with the composition's servers, or take `--stack`;
+//   5. bring up the stack with the composition's servers, or read the
+//      `--stack` handle again (the build can take until its timeout, and
+//      the stack can go meanwhile) and check its push mode once more;
 //   6. restore the declared fixtures through the control server;
 //   7. lease each role's device, noting its OS (`os`, `osMajor`) for the
 //      handoff and its goldens;
@@ -460,10 +465,8 @@ export async function runTest(
     // A stack taken with --stack is read now, before any build: a scenario
     // on a stack of the other push mode would wait for a push the stack
     // never captures, or never sends:
-    let given: StackHandle | undefined
-    if (options.stack != null) {
-      setPhase('stack')
-      given = await deps.readStack(options.stack)
+    const takeStack = async (ref: string): Promise<StackHandle> => {
+      const given = await deps.readStack(ref)
       const mode: PushMode = given.push === 'deliver' ? 'deliver' : 'capture'
       if (mode !== push)
         throw new Blocked(
@@ -471,6 +474,11 @@ export async function runTest(
             ? `${spec.id}#${scenario} needs a stack that delivers pushes; ${given.name} is capture-only (bring one up with stack up --push deliver)`
             : `${spec.id}#${scenario} needs a capture-only stack; ${given.name} delivers pushes through Firebase (bring one up with stack up, without --push deliver)`
         )
+      return given
+    }
+    if (options.stack != null) {
+      setPhase('stack')
+      await takeStack(options.stack)
       phase = undefined
     }
 
@@ -503,8 +511,10 @@ export async function runTest(
     // 5. The stack:
     setPhase('stack')
     let stack: StackHandle
-    if (given != null) {
-      stack = given
+    if (options.stack != null) {
+      // Read again after the build, so a stack that expired, was reaped or
+      // was taken down meanwhile blocks here, naming it:
+      stack = await takeStack(options.stack)
       say(`stack: ${stack.name} (taken, not brought up)`)
     } else {
       const up = await deps.stackUp(checkout, options.withs, push)

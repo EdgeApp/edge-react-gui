@@ -15,6 +15,8 @@
 // Nothing is written to disk. Only the names a command needs are fetched
 // (`neededSecrets`), and the tester key is resolved only when one is needed.
 
+import { createPrivateKey } from 'node:crypto'
+
 import type { MasonTransport } from './compositions/build/mason'
 import { Blocked, HarnessFault } from './errors'
 import type { PushMode } from './harness'
@@ -105,10 +107,12 @@ export function spaceKeyOf(
 }
 
 /**
- * The fields of a Firebase service account's key that are secret. The rest
- * (`type`, `project_id`, the URIs, `universe_domain`) are public, and stay
- * visible so a Firebase error that names the project or googleapis.com can
- * still be read.
+ * The fields of a Firebase service account's key that are hidden: the key
+ * and its id, which are the credential, and `client_email` and `client_id`,
+ * which name the account. The rest (`type`, `project_id`, the URIs,
+ * `universe_domain`) stay visible, so a Firebase error that names the
+ * project or googleapis.com can still be read. `client_x509_cert_url` ends
+ * in the email, URL-encoded, which is hidden there too.
  */
 const FIREBASE_SECRET_FIELDS = [
   'private_key',
@@ -117,38 +121,62 @@ const FIREBASE_SECRET_FIELDS = [
   'client_id'
 ]
 
+/** The fields PUSH_FIREBASE_ADMIN must hold as text. */
+const FIREBASE_REQUIRED_FIELDS = ['private_key', 'client_email', 'project_id']
+
 /**
  * Parses PUSH_FIREBASE_ADMIN, a Firebase service account's JSON key, and
- * remembers for redaction the whole value and each secret field, as text
- * and as the JSON string it is written back as (the private key's newlines
- * escaped).
+ * remembers for redaction the whole value and each secret field, as text,
+ * as the JSON string it is written back as (the private key's newlines
+ * escaped), and URL-encoded. Its `private_key` must be an RSA key in PEM,
+ * which the push server's Firebase library can read: a key whose newlines
+ * were escaped once more when it was pasted blocks here, before any build
+ * or machine, instead of failing every send. A refusal names the field at
+ * fault and never its value.
  */
 export function firebaseAdminOf(value: string): object {
-  const refuse = (): Blocked =>
+  const refuse = (why: string): Blocked =>
     new Blocked(
-      `secret ${SECRETS.pushFirebaseAdmin} is not a Firebase service account's JSON key`
+      `secret ${SECRETS.pushFirebaseAdmin} is not a Firebase service account's JSON key: ${why}`
     )
   let json: any
   try {
     json = JSON.parse(value)
   } catch (error) {
-    throw refuse()
+    throw refuse('it is not JSON')
   }
-  if (
-    json == null ||
-    typeof json !== 'object' ||
-    typeof json.private_key !== 'string' ||
-    typeof json.client_email !== 'string' ||
-    typeof json.project_id !== 'string'
-  )
-    throw refuse()
+  if (json == null || typeof json !== 'object' || Array.isArray(json))
+    throw refuse('it is not a JSON object')
+  for (const name of FIREBASE_REQUIRED_FIELDS) {
+    if (typeof json[name] !== 'string' || json[name] === '')
+      throw refuse(`it has no ${name}`)
+  }
   remember(value)
   for (const name of FIREBASE_SECRET_FIELDS) {
     const field: unknown = json[name]
     if (typeof field !== 'string') continue
     remember(field)
     remember(JSON.stringify(field).slice(1, -1))
+    remember(encodeURIComponent(field))
   }
+  // Only the error's code is quoted: it never carries the key.
+  const privateKey: string = json.private_key
+  let keyType: string | undefined
+  try {
+    keyType = createPrivateKey(privateKey).asymmetricKeyType
+  } catch (error: unknown) {
+    const code = (error as { code?: unknown }).code
+    const escaped = privateKey.includes('\\n')
+      ? '; its newlines are escaped as \\n'
+      : ''
+    throw refuse(
+      `its private_key is not a PEM private key${
+        typeof code === 'string' ? ` (${code})` : ''
+      }${escaped}`
+    )
+  }
+  if (keyType !== 'rsa')
+    throw refuse(`its private_key is not an RSA key (${String(keyType)})`)
   return json
 }
 

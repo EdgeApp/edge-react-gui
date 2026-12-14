@@ -748,7 +748,7 @@ async function build(
   })
   must(
     await box.ssh(
-      'umask 077 && cat > /root/e2e-deploy.sh && bash /root/e2e-deploy.sh > /root/e2e-deploy.log 2>&1; code=$?; rm -f /root/e2e-deploy.sh; tail -n 40 /root/e2e-deploy.log; exit $code',
+      'umask 077 && cat > /root/e2e-deploy.sh && bash /root/e2e-deploy.sh > /root/e2e-deploy.log 2>&1; code=$?; rm -f /root/e2e-deploy.sh /root/e2e-doc.json; tail -n 40 /root/e2e-deploy.log; exit $code',
       deploy
     ),
     'the deploy'

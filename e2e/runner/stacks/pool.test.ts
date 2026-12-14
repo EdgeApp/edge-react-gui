@@ -18,6 +18,8 @@ import {
   type FakeMachine,
   type FakeMason,
   fakeMason,
+  TEST_FIREBASE_ADMIN,
+  TEST_FIREBASE_KEY_LINE,
   TEST_WORK_KEY,
   testTarget,
   WORK_PERMISSIONS
@@ -783,26 +785,27 @@ describe('stack up', () => {
     )
     assert.equal(w.mason.machines.length, 0)
 
-    const privateKey = 'test-firebase-private-0001'
-    const firebaseAdmin = {
-      project_id: 'fixture-firebase',
-      private_key: privateKey,
-      client_email: 'sender@fixture-firebase.example.test'
-    }
+    const privateKey = TEST_FIREBASE_KEY_LINE
     const record = await up(w.ctx, {
       ...w.options,
       push: 'deliver',
-      firebaseAdmin
+      firebaseAdmin: TEST_FIREBASE_ADMIN
     })
     assert.equal(record.push, 'deliver')
     assert.equal(handleOf(record).push, 'deliver')
     assert.ok(
       w.lines.includes('Push: deliver (the app key sends through Firebase).')
     )
-    const deploy =
-      w.relay.calls.find(
-        call => call.command?.includes('e2e-deploy.sh') === true
-      )?.input ?? ''
+    const deployCall = w.relay.calls.find(
+      call => call.command?.includes('e2e-deploy.sh') === true
+    )
+    const deploy = deployCall?.input ?? ''
+    // The script, and the document file a failed deploy leaves holding the
+    // key, are removed once the script has run, however it ends:
+    assert.match(
+      deployCall?.command ?? '',
+      /bash \/root\/e2e-deploy\.sh [^;]*; code=\$\?; rm -f \/root\/e2e-deploy\.sh \/root\/e2e-doc\.json;/
+    )
     assert.ok(deploy.includes('"captureOnly": false'))
     assert.ok(deploy.includes(`"_id": "${w.options.apiKeys.app.apiKey}"`))
     assert.ok(deploy.includes(privateKey))

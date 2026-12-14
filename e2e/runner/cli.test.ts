@@ -29,11 +29,13 @@ import type { StackContext } from './stacks/pool'
 import {
   type FakeMason,
   fakeMason,
+  TEST_FIREBASE_KEY_LINE,
   TEST_MASON_URL,
   TEST_SECRETS,
   TEST_TESTER_KEY,
   TEST_WORK_KEY,
   testTarget,
+  without,
   WORK_PERMISSIONS
 } from './test/fakeMason'
 import {
@@ -73,13 +75,6 @@ const MASON_ENV = {
 
 /** Developer B's work key. */
 const KEY_B = 'test-work-key-b-0002'
-
-/** Drops a name from the fake's fixture-project secrets. */
-const without = (mason: FakeMason, name: string): void => {
-  mason.secrets['fixture-project'] = mason.secrets['fixture-project'].filter(
-    variant => variant.name !== name
-  )
-}
 
 /** A CLI wired to the fakes, and the fakes, for one test. */
 interface Harness {
@@ -352,25 +347,23 @@ describe('the e2e CLI', () => {
     const deploy = deployOf()
     assert.ok(deploy.includes('"captureOnly": false'))
     assert.ok(deploy.includes('"adminsdk": {'))
-    assert.ok(deploy.includes('test-firebase-private-0001'))
+    assert.ok(deploy.includes(TEST_FIREBASE_KEY_LINE))
     for (const value of [
       ...Object.values(TEST_SECRETS),
-      'test-firebase-private-0001',
+      TEST_FIREBASE_KEY_LINE,
       'test-firebase-key-id-0001'
     ])
       for (const line of lines) assert.ok(!line.includes(value), line)
     assert.equal(await run(['stack', 'down', UP_ID]), 0)
 
     // A value that is no service account blocks before any machine:
-    mason.secrets['fixture-project'] = mason.secrets['fixture-project'].filter(
-      variant => variant.name !== 'PUSH_FIREBASE_ADMIN'
-    )
+    without(mason, 'PUSH_FIREBASE_ADMIN')
     mason.addSecret('PUSH_FIREBASE_ADMIN', 'not-a-service-account-0001')
     const machines = mason.machines.length
     assert.equal(await run([...args, '--push', 'deliver']), 2)
     assert.equal(
       lines[lines.length - 1],
-      "blocked: secret PUSH_FIREBASE_ADMIN is not a Firebase service account's JSON key"
+      "blocked: secret PUSH_FIREBASE_ADMIN is not a Firebase service account's JSON key: it is not JSON"
     )
     assert.equal(mason.machines.length, machines)
     assert.equal(await run([...args, '--push', 'loud']), 2)
