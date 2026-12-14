@@ -232,7 +232,16 @@ export const SECRETS_PROJECT = 'fixture-project'
 export const TEST_SECRETS = {
   TESTING_SPACE: spaceJson('TESTACCESS', 'test-space-secret-0001'),
   DEV_SPACE: spaceJson('DEVACCESS', 'test-dev-secret-0001'),
-  IP_API: 'test-ip-key-0001'
+  IP_API: 'test-ip-key-0001',
+  // A Firebase service account's shape, with made-up values:
+  PUSH_FIREBASE_ADMIN: JSON.stringify({
+    type: 'service_account',
+    project_id: 'fixture-firebase',
+    private_key_id: 'test-firebase-key-id-0001',
+    private_key:
+      '-----BEGIN PRIVATE KEY-----\ntest-firebase-private-0001\n-----END PRIVATE KEY-----\n',
+    client_email: 'sender@fixture-firebase.iam.example.test'
+  })
 }
 
 /** The work target the tests use: the fake's address and the work key. */

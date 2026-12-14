@@ -21,6 +21,7 @@ import {
   type DeviceClass,
   type EdgeE2eSpec,
   type Platform,
+  type StackOptions,
   type Surface,
   SURFACE_APP,
   SURFACE_PLATFORM
@@ -115,6 +116,8 @@ export interface NormalizedNeeds {
   fixtures: string[]
   secrets: string[]
   stack: 'isolated'
+  /** Scenario name → what its stack needs beyond the default. */
+  stackOptions: Record<string, StackOptions>
   minutes: number
 }
 
@@ -133,6 +136,7 @@ export function normalizedNeeds(spec: EdgeE2eSpec): NormalizedNeeds {
     fixtures: [...(spec.fixtures ?? [])],
     secrets: [...(spec.secrets ?? [])],
     stack: spec.stack,
+    stackOptions: { ...(spec.stackOptions ?? {}) },
     minutes: spec.minutes
   }
 }

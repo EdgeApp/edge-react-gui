@@ -42,7 +42,7 @@ npm run -s e2e -- goldens drop --stage <stage>
 npm run -s e2e -- build [--with <module>=<ref>…] [--production]
 npm run -s e2e -- builds prune               # delete e2e-build_* branches older than 14 days
 npm run -s e2e -- stack image                # make the stack image if it is missing
-npm run -s e2e -- stack up [--name pNN] [--ttl <minutes>] [--with <server module>=<ref>…] [--api-keys <file>] [--fixed-rates <file>]
+npm run -s e2e -- stack up [--name pNN] [--ttl <minutes>] [--with <server module>=<ref>…] [--api-keys <file>] [--fixed-rates <file>] [--push deliver]
 npm run -s e2e -- stack down <stack id>
 npm run -s e2e -- stack status
 npm run -s e2e -- stack reap
@@ -248,9 +248,19 @@ is kept here or in the bucket.
   and runs its delivery decision, but sends nothing: each would-be push is
   a document in the `push-captures` CouchDB database, which a spec reads
   through the control server, and a spec sends one with `POST /push/notify`.
-  There is no Firebase credential on a stack. RabbitMQ, its queue, listens
-  on the machine's loopback alone. The price daemons read the stack's rates,
-  which never cross a threshold unless a world stores history that moves.
+  A capture-only stack has no Firebase credential. RabbitMQ, its queue,
+  listens on the machine's loopback alone. The price daemons read the
+  stack's rates, which never cross a threshold unless a spec stores history
+  that moves.
+- **Delivering push.** A spec asks for it per scenario,
+  `stackOptions: { pushReal: { push: 'deliver' } }`; every other scenario
+  keeps capture-only. For such a scenario, `run` fetches
+  `PUSH_FIREBASE_ADMIN` (a Firebase service account's JSON key, held in
+  memory, hidden from every line, never written to a file) and brings its
+  stack up with `captureOnly: false` and a `db_api_keys` row for the app's
+  API key whose `adminsdk` is that key, so pushes reach the phone.
+  `stack up --push deliver` does the same for a hand-made stack, and
+  `run --stack` refuses a deliver scenario on a stack that captures.
 - **Referral.** The referral server runs with no seed and none of its
   optional services: `GET /ref` answers `NoMatch`, and the promo and partner
   routes answer 404. A world seeds it in `couch/referral_*.jsonl`.

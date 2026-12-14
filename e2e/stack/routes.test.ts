@@ -617,6 +617,26 @@ describe('API keys on a stack with a push server', () => {
     expect(couch.winner('db_api_keys', 'e2eKeyOne')).toBeUndefined()
   })
 
+  it('keeps the Firebase sender a delivering stack wrote on the app key', async () => {
+    const adminsdk = { project_id: 'edge-wallet', client_email: 'e2e@x' }
+    couch.seed('db_api_keys', {
+      _id: 'e2eKeyOne',
+      _rev: '1-a',
+      appId: 'edge',
+      admin: false,
+      adminsdk
+    })
+    await createApiKey(deps, { ...pair, appId: 'edge' })
+    expect(couch.winner('db_api_keys', 'e2eKeyOne')).toMatchObject({
+      appId: 'edge',
+      admin: false,
+      adminsdk
+    })
+    // A key with no sender gets none:
+    await createApiKey(deps, { apiKey: 'e2eKeyTwo', apiSecret: '00ff11' })
+    expect(couch.winner('db_api_keys', 'e2eKeyTwo')?.adminsdk).toBeUndefined()
+  })
+
   it('finds a key that only the push server holds', async () => {
     couch.seed('db_api_keys', {
       _id: 'lonely',

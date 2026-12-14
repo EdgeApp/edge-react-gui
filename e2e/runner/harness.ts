@@ -31,6 +31,8 @@ export interface NormalizedNeeds {
   fixtures: string[]
   secrets: string[]
   stack: 'isolated'
+  /** Scenario name → its stack's needs (`push: 'deliver'`); absent from an older harness. */
+  stackOptions?: Record<string, { push?: 'capture' | 'deliver' }>
   minutes: number
 }
 
@@ -41,6 +43,8 @@ export interface StackHandle {
     Partial<Record<'rates' | 'push' | 'referral' | 'logs', string>>
   control: { url: string; token: string }
   commits: Record<string, string>
+  /** `deliver` when the stack's push server sends through Firebase; absent for capture-only. */
+  push?: 'deliver'
 }
 
 export interface Handoff {
@@ -109,6 +113,19 @@ export function readNeeds(harness: HarnessModule, spec: Spec): NormalizedNeeds {
     fixtures: Array.isArray(needs.fixtures) ? needs.fixtures : [],
     secrets: Array.isArray(needs.secrets) ? needs.secrets : []
   }
+}
+
+/**
+ * The push mode a scenario's stack needs: `deliver` only when the spec's
+ * `stackOptions` says so for it, else `capture`.
+ */
+export function pushModeOf(
+  needs: Pick<NormalizedNeeds, 'stackOptions'>,
+  scenario: string
+): 'capture' | 'deliver' {
+  return needs.stackOptions?.[scenario]?.push === 'deliver'
+    ? 'deliver'
+    : 'capture'
 }
 
 /** The scenario to run: the named one, or the spec's only one. */

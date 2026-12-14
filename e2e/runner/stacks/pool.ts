@@ -61,6 +61,7 @@ import type { StackHandle } from '../harness'
 import type { AddressPair, Machine, Machines } from '../machines'
 import { remember } from '../redact'
 import type { SpaceKey, SpacesClient } from '../spaces'
+import type { PushMode } from '../testingSecrets'
 import { type ApiKeyPair, baselineCheck } from './baseline'
 import { type AcmeClient, ensureCertificate } from './certs'
 import { type Coinrank, readCoinrank } from './coinrank'
@@ -119,6 +120,8 @@ export interface StackRecord {
   /** CouchDB, reached through the relay (`stack ssh <id> --forward <local>:5984`). */
   couch: { port: 5984; user: 'admin'; password: string }
   commits: Record<string, string>
+  /** `deliver` when the push server sends through Firebase; absent for capture-only. */
+  push?: 'deliver'
   createdAt: string
   upAt: string
   expiresAt: string
@@ -173,6 +176,10 @@ export interface UpOptions {
   fixedRatesFile?: string
   ipApiKey: string
   apiKeys: Record<'app' | 'harness' | 'cli', ApiKeyPair>
+  /** The push server's mode: `capture` (the default) or `deliver`. */
+  push?: PushMode
+  /** PUSH_FIREBASE_ADMIN, parsed: a `deliver` stack's sender. */
+  firebaseAdmin?: object
 }
 
 // ---- Preflight ----
@@ -265,7 +272,8 @@ export function handleOf(record: StackRecord | StackHandle): StackHandle {
     name: record.name,
     hosts: record.hosts,
     control: record.control,
-    commits: record.commits ?? {}
+    commits: record.commits ?? {},
+    ...(record.push === 'deliver' ? { push: 'deliver' as const } : {})
   }
 }
 
@@ -518,6 +526,11 @@ export async function up(
   const ranked = readCoinrank(options.checkout)
   if (options.name != null && !isPoolName(options.name))
     throw new Blocked(`${options.name} is not a pool name (p01 … p32)`)
+  const deliver = options.push === 'deliver'
+  if (deliver && options.firebaseAdmin == null)
+    throw new Blocked(
+      'a delivering stack needs PUSH_FIREBASE_ADMIN, which this stack up did not fetch'
+    )
   const ttlMinutes = options.ttlMinutes ?? ctx.config.stackTtlMinutes
   const servers: Record<
     string,
@@ -549,6 +562,11 @@ export async function up(
   ctx.say(`Bringing up ${id}.`)
   ctx.say(`Fixed rates: ${fixed.source}.`)
   ctx.say(`Coinrank: ${ranked.source}.`)
+  ctx.say(
+    deliver
+      ? 'Push: deliver (the app key sends through Firebase).'
+      : 'Push: capture-only.'
+  )
   try {
     return await build(
       ctx,
@@ -704,6 +722,13 @@ async function build(
     certificate,
     fixedRates,
     coinrank,
+    delivery:
+      options.push === 'deliver' && options.firebaseAdmin != null
+        ? {
+            appApiKey: options.apiKeys.app.apiKey,
+            firebaseAdmin: options.firebaseAdmin
+          }
+        : undefined,
     edgeServersInternal: edgeServersInternalOf(
       await infoDefaultsOf(box, rebuild.includes('info')),
       name
@@ -770,6 +795,7 @@ async function build(
     control,
     couch: { port: 5984, user: 'admin', password: secrets.couchPassword },
     commits,
+    ...(options.push === 'deliver' ? { push: 'deliver' as const } : {}),
     createdAt,
     upAt: ctx.now().toISOString(),
     expiresAt: iso(machine.expiresAt)

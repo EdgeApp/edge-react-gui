@@ -16,7 +16,7 @@
 //   builds prune                    delete e2e-build_* branches older than 14 days
 //   stack image                     build the stack image (a Mason snapshot) if it is missing
 //   stack up [--name pNN] [--ttl <minutes>] [--with <server module>=<ref>…]
-//       [--api-keys <file>] [--fixed-rates <file>]
+//       [--api-keys <file>] [--fixed-rates <file>] [--push deliver]
 //   stack down <id>
 //   stack status
 //   stack reap
@@ -118,8 +118,10 @@ import {
   checkTestingSecrets,
   defaultVariantOf,
   fetchVariant,
+  firebaseAdminOf,
   listVariants,
   neededSecrets,
+  type PushMode,
   SECRETS,
   secretsProjectOf,
   type Space,
@@ -165,7 +167,7 @@ export const USAGE = `usage: e2e run e2e/tests/<…>.e2e.ts [--scenario s] [--su
        e2e build [--with <module>=<ref>…] [--production]
        e2e builds prune
        e2e stack image
-       e2e stack up [--name pNN] [--ttl <minutes>] [--with <server module>=<ref>…] [--api-keys <file>] [--fixed-rates <file>]
+       e2e stack up [--name pNN] [--ttl <minutes>] [--with <server module>=<ref>…] [--api-keys <file>] [--fixed-rates <file>] [--push deliver]
        e2e stack down <id>
        e2e stack status
        e2e stack reap
@@ -374,21 +376,39 @@ export function buildContextOf(
   }
 }
 
-/** The bucket `stack up` keeps certificates in, and its servers' IP_API. */
+/**
+ * The bucket `stack up` keeps certificates in, its servers' IP_API, and a
+ * delivering stack's Firebase sender (PUSH_FIREBASE_ADMIN, parsed).
+ */
 export interface StackSecrets {
   testing?: Space
   ipApi?: string
+  firebaseAdmin?: object
 }
 
 /** Fetches `stack up`'s secrets from Mason with the tester key. */
-async function stackUpSecretsOf(wiring: Wiring): Promise<StackSecrets> {
+async function stackUpSecretsOf(
+  wiring: Wiring,
+  push: PushMode = 'capture'
+): Promise<StackSecrets> {
   const values = await wiring.secrets.get(
-    neededSecrets({ command: 'stack up' })
+    neededSecrets({ command: 'stack up', push })
   )
+  const admin = values[SECRETS.pushFirebaseAdmin]
   return {
     testing: await wiring.secrets.space(SECRETS.testingSpace),
-    ipApi: values[SECRETS.ipApi]
+    ipApi: values[SECRETS.ipApi],
+    ...(push === 'deliver' && admin != null
+      ? { firebaseAdmin: firebaseAdminOf(admin) }
+      : {})
   }
+}
+
+/** Reads `--push <mode>`: `capture` (the default) or `deliver`. */
+export function pushOf(text: string | undefined): PushMode {
+  if (text == null || text === 'capture') return 'capture'
+  if (text === 'deliver') return 'deliver'
+  throw new Blocked(`--push takes capture or deliver, not ${text}`)
 }
 
 /**
@@ -494,13 +514,16 @@ async function stackUpFor(
     apiKeys?: string
     /** `--fixed-rates <file>`, over the checkout's own fixedRates.json. */
     fixedRates?: string
+    /** `--push deliver`, or a run's scenario that needs it. */
+    push?: PushMode
   }
 ): Promise<StackRecord> {
   const { checkout } = options
   const refs = serverRefs(options.withs)
-  // up needs IP_API and TESTING_SPACE (its certificate): read them now, so a
-  // missing one blocks before anything is made.
-  const secrets = await stackUpSecretsOf(wiring)
+  // up needs IP_API and TESTING_SPACE (its certificate), and a delivering
+  // stack PUSH_FIREBASE_ADMIN: read them now, so a missing one blocks before
+  // anything is made.
+  const secrets = await stackUpSecretsOf(wiring, options.push)
   const apiKeys = readApiKeys(
     options.apiKeys ??
       join(checkout, 'e2e', 'fixtures', 'stack', 'apiKeys.json')
@@ -516,7 +539,9 @@ async function stackUpFor(
     refs,
     fixedRatesFile: options.fixedRates,
     ipApiKey: secrets.ipApi!,
-    apiKeys
+    apiKeys,
+    push: options.push,
+    firebaseAdmin: secrets.firebaseAdmin
   })
 }
 
@@ -576,7 +601,8 @@ export function runDepsOf(
         neededSecrets({
           command: 'run',
           stack: needs.stack,
-          specSecrets: needs.specSecrets
+          specSecrets: needs.specSecrets,
+          push: needs.push
         }),
         needs.specSecrets
       )
@@ -607,14 +633,15 @@ export function runDepsOf(
       )
       return answer
     },
-    stackUp: async (checkout, withs) => {
+    stackUp: async (checkout, withs, push) => {
       const servers = parseWiths(withs)
         .filter(item => MODULES[item.module].kind === 'server')
         .map(item => `${item.module}=${item.ref}`)
       const record = await stackUpFor(config, wiring, deps, print, env, {
         checkout,
         withs: servers,
-        fixedRates
+        fixedRates,
+        push
       })
       return { id: record.id, handle: handleOf(record) }
     },
@@ -915,7 +942,8 @@ export async function main(
           'ttl',
           'with',
           'api-keys',
-          'fixed-rates'
+          'fixed-rates',
+          'push'
         ])
         if (parsed.positional.length > 0) {
           throw new Blocked(
@@ -928,7 +956,8 @@ export async function main(
           name: parsed.flags.name,
           ttlMinutes: ttlOf(parsed.flags.ttl),
           apiKeys: parsed.flags['api-keys'],
-          fixedRates: parsed.flags['fixed-rates']
+          fixedRates: parsed.flags['fixed-rates'],
+          push: pushOf(parsed.flags.push)
         })
         print(`stack: ${record.id} ${record.name}`)
         return 0

@@ -9,6 +9,7 @@ import {
   logUploadSelector,
   pickLogUpload
 } from '../../../core/logUploads'
+import { priceAlertHistory, priceAlertRate } from '../../../core/priceAlert'
 import {
   rateHistoryDocs,
   type RateHistoryEntry,
@@ -79,6 +80,20 @@ const COINRANK: CoinrankInput = {
       percentChange: { hours24: -3.5 }
     }
   ]
+}
+
+/** The notification the hourly Bitcoin alert sends, as the app words it. */
+const BITCOIN_UP = '.*Bitcoin \\(BTC\\) is up.*'
+
+/** Opens the phone's notification shade (Android) or Notification Center (iOS) from the home screen. */
+async function openNotifications(ctx: EdgeE2eContext): Promise<void> {
+  const device = ctx.device('phone')
+  // Notification Center comes down from the top left on an iPhone; the
+  // shade from anywhere along an Android phone's top edge:
+  await device.swipe({
+    start: ctx.platform('phone') === 'ios' ? '10%, 0%' : '50%, 0%',
+    end: ctx.platform('phone') === 'ios' ? '10%, 70%' : '50%, 70%'
+  })
 }
 
 /**
@@ -257,7 +272,7 @@ const EXCHANGE_INFO = /^\/v1\/exchangeInfo\/[^/]+$/
 export default defineHarness({
   id: 'platform/stack/servers',
   title:
-    'The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack',
+    'The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, a real price alert reaches the phone, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack',
   kind: 'e2e',
   covers: [
     'src/util/e2eStack.ts',
@@ -295,6 +310,8 @@ export default defineHarness({
     }
   },
   stack: 'isolated',
+  // pushReal's stack sends through Firebase; every other scenario's captures:
+  stackOptions: { pushReal: { push: 'deliver' } },
   fixtures: ['hello'],
   apps: ['edge-ios', 'edge-android'],
   minutes: 10,
@@ -639,6 +656,104 @@ export default defineHarness({
         on: 'phone',
         expect: [{ text: 'Build .*' }, { text: 'Test stack: .*', absent: true }]
       })
+    },
+
+    async pushReal(ctx) {
+      const { control } = ctx.stack
+      const { loginId } = ctx.account('user')
+      // Bitcoin is the default fixed rate, $10,000:
+      const price = FIXED_RATES.default
+      let rows: Array<{ _id: string }> = []
+      await control.setFixedRates(FIXED_RATES)
+      try {
+        await launchCleared(ctx, 'phone')
+        await signInWithPassword(ctx, ctx.account('user'), 'phone')
+        // The push needs the permission: Enable on the login's sheet, then
+        // Allow on the phone's prompt (nothing else in the app asks for it):
+        await dismissModals(ctx, 'phone', { notifications: 'enable' })
+
+        // Logging in registers the device, with its Firebase token, and
+        // turns on a price alert for each wallet asset (the app's default):
+        await poll('push device with a token for the login', async () => {
+          const docs = await control.find('push-devices', {
+            loginIds: { $elemMatch: { $eq: loginId } }
+          })
+          return docs.find(doc => typeof doc.deviceToken === 'string')
+        })
+        const alert = await poll('Bitcoin price alert', async () => {
+          const docs = await control.find('push-events', {
+            // The stack is this run's alone, so any Bitcoin alert is the app's:
+            'trigger.type': 'price-change',
+            'trigger.pluginId': 'bitcoin'
+          })
+          return docs[0]
+        })
+        const trigger = alert.trigger as { hourlyChange?: number }
+        ctx.log(`price alert ${alert._id}: ${JSON.stringify(alert.trigger)}`)
+
+        // The price an hour and a day ago, then a price past the hourly
+        // threshold, which the daemon turns into a push:
+        const { to: publishFrom } = await control.serverLog(
+          'push-publish',
+          'end'
+        )
+        const { to: changeFrom } = await control.serverLog(
+          'push-price-change',
+          'end'
+        )
+        const docs = rateHistoryDocs(
+          priceAlertHistory(Date.now(), 'bitcoin', price)
+        )
+        rows = docs
+        await control.putDocs(RATES_DATA, docs)
+        // In the foreground the push is only an in-app flash, which neither
+        // phone posts as a notification, so Edge goes to the background first:
+        await ctx.device('phone').pressKey({ key: 'Home' })
+        const moved = priceAlertRate(price, trigger.hourlyChange ?? NaN)
+        await control.setFixedRates({
+          ...FIXED_RATES,
+          overrides: [
+            { rate: moved, pluginId: 'bitcoin', tokenId: null },
+            ...FIXED_RATES.overrides
+          ]
+        })
+        ctx.log(`Bitcoin moved from ${price} to ${moved} USD`)
+
+        const sent = await poll('push sent by the publish daemon', async () => {
+          const { text } = await control.serverLog('push-publish', publishFrom)
+          return /Send to (login|device)/.test(text) ? text : undefined
+        })
+        // A delivering stack sends; it never captures, and Firebase took it:
+        if (/Captured push|Unknown error|Disabling device/.test(sent)) {
+          throw new Error(`The push server did not deliver the push:\n${sent}`)
+        }
+        // The price-change daemon's decision that set it off:
+        const { text: change } = await control.serverLog(
+          'push-price-change',
+          changeFrom
+        )
+        if (!change.includes('Sending price change')) {
+          throw new Error(
+            `The price-change daemon logged no "Sending price change":\n${change}`
+          )
+        }
+        ctx.log(`push-price-change log:\n${change}`)
+        ctx.log(`push-publish log:\n${sent}`)
+
+        await openNotifications(ctx)
+        await ctx.checkpoint('push-real-shade', {
+          on: 'phone',
+          expect: [{ text: BITCOIN_UP }]
+        })
+      } finally {
+        if (rows.length > 0) {
+          await control.removeDocs(
+            RATES_DATA,
+            rows.map(row => row._id)
+          )
+        }
+        await control.setFixedRates(null)
+      }
     }
   }
 })

@@ -34,6 +34,7 @@ import {
   loginConfigOf,
   loginSettingsOf,
   logsConfigOf,
+  pushAppKeyOf,
   pushConfigOf,
   pushControlKeyOf,
   pushServicesOf,
@@ -225,6 +226,25 @@ describe('settings: server configs', () => {
     })
     assert.equal(config.captureOnly, true)
     assert.equal(RABBIT_PORT, 5672)
+    // A delivering stack's sends:
+    assert.equal(
+      (pushConfigOf(servers, secrets, true) as any).captureOnly,
+      false
+    )
+    assert.equal(
+      (pushConfigOf(servers, secrets, false) as any).captureOnly,
+      true
+    )
+  })
+
+  it("builds a delivering stack's app key document with its Firebase sender", () => {
+    const adminsdk = { project_id: 'fixture-firebase', client_email: 'e@x' }
+    assert.deepEqual(pushAppKeyOf('appKey01', adminsdk), {
+      _id: 'appKey01',
+      appId: 'edge',
+      admin: false,
+      adminsdk
+    })
   })
 
   it("builds the push services document on the stack's rates server", () => {
@@ -792,6 +812,38 @@ describe('settings: deploy script', () => {
     assert.equal(script.includes('slackWebhookUrl": "http'), false)
     assert.equal(unitOf('control'), 'edge-e2e-control')
     assert.ok(script.trimEnd().endsWith('echo "deploy: ok"'))
+  })
+
+  it('delivers pushes through the app key only when the stack delivers', () => {
+    const firebaseAdmin = {
+      project_id: 'fixture-firebase',
+      private_key: 'test-firebase-private-0001',
+      client_email: 'sender@fixture-firebase.example.test'
+    }
+    const capture = deployScriptOf(input())
+    assert.ok(capture.includes('"captureOnly": true'))
+    assert.equal(capture.includes('adminsdk'), false)
+    assert.equal(capture.includes('"_id": "appKey01"'), false)
+
+    const deliver = deployScriptOf({
+      ...input(),
+      delivery: { appApiKey: 'appKey01', firebaseAdmin }
+    })
+    assert.ok(deliver.includes('"captureOnly": false'))
+    assert.equal(deliver.includes('"captureOnly": true'), false)
+    // The app key's row, POSTed from a file, after the control key's:
+    const row = deliver.indexOf('"_id": "appKey01"')
+    assert.ok(row > deliver.indexOf(`"_id": "${secrets.pushAdminKey}"`))
+    assert.ok(deliver.includes('"adminsdk": {'))
+    // The service account is only ever in a heredoc's body, never in a command:
+    const bodies = heredocBodies(deliver)
+    deliver.split('\n').forEach((line, i) => {
+      if (line.includes('test-firebase-private-0001'))
+        assert.ok(bodies[i], line)
+    })
+    assert.ok(
+      deliver.includes('couch POST /db_api_keys @/root/e2e-doc.json >/dev/null')
+    )
   })
 
   it('picks a heredoc marker absent from the text', () => {

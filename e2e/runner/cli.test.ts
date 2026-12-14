@@ -10,6 +10,7 @@ import {
   main,
   NO_CHECKOUT,
   parseArgs,
+  pushOf,
   runDepsOf,
   serverRefs,
   ttlOf,
@@ -309,6 +310,74 @@ describe('the e2e CLI', () => {
     assert.equal(
       lines[lines.length - 1],
       'stack: e2e-jon_infoChange-20261201-100000 p01'
+    )
+  })
+
+  it('brings a stack up delivering with --push deliver, fetching PUSH_FIREBASE_ADMIN only then and printing no value', async () => {
+    const { gui, run, lines, mason, relay } = await harness()
+    const secretFetches = (): string[] =>
+      mason.requests
+        .filter(request =>
+          /^\/api\/v2\/projects\/fixture-project\/secrets\/./.test(request.path)
+        )
+        .map(request => request.path)
+    const deployOf = (): string =>
+      relay.calls
+        .filter(call => call.command?.includes('e2e-deploy.sh') === true)
+        .map(call => call.input ?? '')
+        .pop() ?? ''
+    const args = ['stack', 'up', '--api-keys', gui.apiKeysPath]
+    // Capture-only, the default, reads no Firebase key:
+    assert.equal(await run(args), 0)
+    assert.equal(secretFetches().length, 2)
+    assert.ok(lines.includes('Push: capture-only.'))
+    assert.ok(deployOf().includes('"captureOnly": true'))
+    assert.equal(await run(['stack', 'down', UP_ID]), 0)
+
+    lines.length = 0
+    assert.equal(await run([...args, '--push', 'deliver']), 0)
+    assert.equal(secretFetches().length, 5)
+    assert.ok(
+      lines.includes('Push: deliver (the app key sends through Firebase).')
+    )
+    const deploy = deployOf()
+    assert.ok(deploy.includes('"captureOnly": false'))
+    assert.ok(deploy.includes('"adminsdk": {'))
+    assert.ok(deploy.includes('test-firebase-private-0001'))
+    for (const value of [
+      ...Object.values(TEST_SECRETS),
+      'test-firebase-private-0001',
+      'test-firebase-key-id-0001'
+    ])
+      for (const line of lines) assert.ok(!line.includes(value), line)
+    assert.equal(await run(['stack', 'down', UP_ID]), 0)
+
+    // A value that is no service account blocks before any machine:
+    mason.secrets['fixture-project'] = mason.secrets['fixture-project'].filter(
+      variant => variant.name !== 'PUSH_FIREBASE_ADMIN'
+    )
+    mason.addSecret('PUSH_FIREBASE_ADMIN', 'not-a-service-account-0001')
+    const machines = mason.machines.length
+    assert.equal(await run([...args, '--push', 'deliver']), 2)
+    assert.equal(
+      lines[lines.length - 1],
+      "blocked: secret PUSH_FIREBASE_ADMIN is not a Firebase service account's JSON key"
+    )
+    assert.equal(mason.machines.length, machines)
+    assert.equal(await run([...args, '--push', 'loud']), 2)
+    assert.equal(
+      lines[lines.length - 1],
+      'blocked: --push takes capture or deliver, not loud'
+    )
+  })
+
+  it('reads --push: capture by default, or deliver', () => {
+    assert.equal(pushOf(undefined), 'capture')
+    assert.equal(pushOf('capture'), 'capture')
+    assert.equal(pushOf('deliver'), 'deliver')
+    assert.throws(
+      () => pushOf('send'),
+      /--push takes capture or deliver, not send/
     )
   })
 
@@ -970,7 +1039,12 @@ describe('e2e secrets check', () => {
         `tester key: MASON_SECRETS_KEY on ${new URL(TEST_MASON_URL).origin}`
       )
     )
-    for (const name of ['TESTING_SPACE', 'DEV_SPACE', 'IP_API'])
+    for (const name of [
+      'TESTING_SPACE',
+      'DEV_SPACE',
+      'IP_API',
+      'PUSH_FIREBASE_ADMIN'
+    ])
       assert.ok(lines.includes(`${name}: present`), name)
     assert.ok(!lines.some(line => line.includes('DIGITALOCEAN')))
     assert.ok(!lines.some(line => line.startsWith('WARNING')))

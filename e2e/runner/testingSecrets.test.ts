@@ -15,6 +15,7 @@ import {
 import {
   checkTestingSecrets,
   fetchTestingSecrets,
+  firebaseAdminOf,
   neededSecrets,
   oneProject,
   SECRETS,
@@ -477,6 +478,72 @@ describe('neededSecrets', () => {
   })
 })
 
+describe('neededSecrets for a delivering stack', () => {
+  it('names PUSH_FIREBASE_ADMIN only when the run or stack up makes a delivering stack', () => {
+    assert.deepEqual(neededSecrets({ command: 'stack up', push: 'deliver' }), [
+      'IP_API',
+      'TESTING_SPACE',
+      'PUSH_FIREBASE_ADMIN'
+    ])
+    assert.deepEqual(
+      neededSecrets({ command: 'run', stack: 'up', push: 'deliver' }),
+      ['TESTING_SPACE', 'IP_API', 'PUSH_FIREBASE_ADMIN']
+    )
+    // Capture-only, the default, and a stack the run only takes, fetch none:
+    for (const options of [
+      { command: 'stack up', push: 'capture' },
+      { command: 'stack up' },
+      { command: 'run', stack: 'up', push: 'capture' },
+      { command: 'run', stack: 'up' },
+      { command: 'run', stack: 'reuse', push: 'deliver' },
+      { command: 'goldens', push: 'deliver' }
+    ] as const)
+      assert.ok(
+        !neededSecrets(options).includes('PUSH_FIREBASE_ADMIN'),
+        JSON.stringify(options)
+      )
+  })
+})
+
+describe('firebaseAdminOf', () => {
+  it('parses the service account and hides its value and each long field', () => {
+    const admin = firebaseAdminOf(TEST_SECRETS.PUSH_FIREBASE_ADMIN) as Record<
+      string,
+      string
+    >
+    assert.equal(admin.project_id, 'fixture-firebase')
+    assert.equal(hide(TEST_SECRETS.PUSH_FIREBASE_ADMIN), '<hidden>')
+    assert.equal(hide(`key ${admin.private_key}`), 'key <hidden>')
+    // As a JSON string, the way a deploy script or a document would carry it:
+    assert.equal(
+      hide(`"private_key":${JSON.stringify(admin.private_key)}`),
+      '"private_key":"<hidden>"'
+    )
+    assert.equal(hide(admin.client_email), '<hidden>')
+    // A short field is not remembered, so redaction never hides common text:
+    firebaseAdminOf(
+      JSON.stringify({ ...admin, type: 'sa', universe_domain: 'x' })
+    )
+    assert.equal(hide('type sa'), 'type sa')
+  })
+
+  it('refuses a value that is not a service account key, naming no value', () => {
+    for (const value of [
+      'not json',
+      'null',
+      '"a string"',
+      JSON.stringify({ private_key: 'k', client_email: 'e' })
+    ])
+      assert.throws(
+        () => firebaseAdminOf(value),
+        (error: Error) =>
+          error.name === 'Blocked' &&
+          error.message ===
+            "secret PUSH_FIREBASE_ADMIN is not a Firebase service account's JSON key"
+      )
+  })
+})
+
 describe('checkTestingSecrets', () => {
   it('answers present, missing and no default variant, names only', async () => {
     const fake = fakeMason()
@@ -494,7 +561,8 @@ describe('checkTestingSecrets', () => {
       [
         { name: 'TESTING_SPACE', state: 'present' },
         { name: 'DEV_SPACE', state: 'missing' },
-        { name: 'IP_API', state: 'no default variant' }
+        { name: 'IP_API', state: 'no default variant' },
+        { name: 'PUSH_FIREBASE_ADMIN', state: 'present' }
       ]
     )
     // Only the list was read:

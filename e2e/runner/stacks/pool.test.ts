@@ -773,6 +773,64 @@ describe('stack up', () => {
     assert.equal(hide(`key ${key}`), 'key <hidden>')
   })
 
+  it('brings a delivering stack up only with the Firebase key, which no line, handle or argv shows', async () => {
+    const w = world()
+    await assert.rejects(
+      up(w.ctx, { ...w.options, push: 'deliver' }),
+      blockedWith(
+        /^a delivering stack needs PUSH_FIREBASE_ADMIN, which this stack up did not fetch$/
+      )
+    )
+    assert.equal(w.mason.machines.length, 0)
+
+    const privateKey = 'test-firebase-private-0001'
+    const firebaseAdmin = {
+      project_id: 'fixture-firebase',
+      private_key: privateKey,
+      client_email: 'sender@fixture-firebase.example.test'
+    }
+    const record = await up(w.ctx, {
+      ...w.options,
+      push: 'deliver',
+      firebaseAdmin
+    })
+    assert.equal(record.push, 'deliver')
+    assert.equal(handleOf(record).push, 'deliver')
+    assert.ok(
+      w.lines.includes('Push: deliver (the app key sends through Firebase).')
+    )
+    const deploy =
+      w.relay.calls.find(
+        call => call.command?.includes('e2e-deploy.sh') === true
+      )?.input ?? ''
+    assert.ok(deploy.includes('"captureOnly": false'))
+    assert.ok(deploy.includes(`"_id": "${w.options.apiKeys.app.apiKey}"`))
+    assert.ok(deploy.includes(privateKey))
+    assert.equal(JSON.stringify(record).includes(privateKey), false)
+    assert.equal(
+      readFileSync(handlePath(w.ctx, record.id), 'utf8').includes(privateKey),
+      false
+    )
+    for (const line of w.lines)
+      assert.equal(line.includes(privateKey), false, line)
+    for (const call of w.relay.calls)
+      assert.equal(call.args.join(' ').includes(privateKey), false, 'argv')
+  })
+
+  it('brings a capture-only stack up by default, with no push in its handle', async () => {
+    const w = world()
+    const record = await up(w.ctx, w.options)
+    assert.equal(record.push, undefined)
+    assert.equal('push' in handleOf(record), false)
+    assert.ok(w.lines.includes('Push: capture-only.'))
+    const deploy =
+      w.relay.calls.find(
+        call => call.command?.includes('e2e-deploy.sh') === true
+      )?.input ?? ''
+    assert.ok(deploy.includes('"captureOnly": true'))
+    assert.equal(deploy.includes('adminsdk'), false)
+  })
+
   it('builds the image when it is missing, and destroys the builder', async () => {
     const w = world()
     w.mason.snapshots.length = 0

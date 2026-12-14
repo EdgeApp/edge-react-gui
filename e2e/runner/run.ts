@@ -66,6 +66,7 @@ import {
   type AppKind,
   type Handoff,
   type NormalizedNeeds,
+  pushModeOf,
   readNeeds,
   scenarioOf,
   type StackHandle,
@@ -83,6 +84,7 @@ import {
 } from './mesh'
 import { hide } from './redact'
 import { type ControlClient, restoreWorlds } from './stacks/restore'
+import type { PushMode } from './testingSecrets'
 
 export type SetupPhase =
   | 'build'
@@ -121,12 +123,15 @@ export interface RunDeps {
    * with the tester key (testingSecrets.ts `neededSecrets`), the spec's
    * declared ones among them; a missing one blocks. Answers the declared
    * secrets by name. `goldens` is true when the scenario has pinned goldens
-   * or the run accepts some; `stack` is `up` when the run brings its own.
+   * or the run accepts some; `stack` is `up` when the run brings its own;
+   * `push` is the scenario's stack's push mode (`deliver` needs the
+   * Firebase key when the run brings its stack).
    */
   checkKeys: (needs: {
     goldens: boolean
     stack: 'up' | 'reuse'
     specSecrets: string[]
+    push?: PushMode
   }) => Promise<Record<string, string>>
   devices: () => DevicesClient
   build: (
@@ -136,7 +141,8 @@ export interface RunDeps {
   ) => Promise<BuildAnswer>
   stackUp: (
     checkout: string,
-    withs: string[]
+    withs: string[],
+    push?: PushMode
   ) => Promise<{ id: string; handle: StackHandle }>
   stackDown: (id: string) => Promise<void>
   /** The harness's four-field handle of a stack id or handle file. */
@@ -357,6 +363,7 @@ export async function runTest(
 
     // 2–3. The needs, the keys, the surface, the app ids and secrets:
     const needs = readNeeds(harness, spec)
+    const push = pushModeOf(needs, scenario)
     const suite = readSuite(checkout)
     const prefix = scenarioPrefix(spec.id, scenario)
     watch = new MasonWatch(deps.devices(), {
@@ -387,7 +394,8 @@ export async function runTest(
           surface.roles.map(role => role.class)
         ).length > 0,
       stack: options.stack != null ? 'reuse' : 'up',
-      specSecrets: needs.secrets
+      specSecrets: needs.secrets,
+      push
     })
     const platform = SURFACE_PLATFORM[surface.surface]
     partial.surface = surface.surface
@@ -449,9 +457,14 @@ export async function runTest(
     let stack: StackHandle
     if (options.stack != null) {
       stack = await deps.readStack(options.stack)
+      // A capture-only stack would capture the push the scenario waits for:
+      if (push === 'deliver' && stack.push !== 'deliver')
+        throw new Blocked(
+          `${spec.id}#${scenario} needs a stack that delivers pushes; ${stack.name} is capture-only (bring one up with stack up --push deliver)`
+        )
       say(`stack: ${stack.name} (taken, not brought up)`)
     } else {
-      const up = await deps.stackUp(checkout, options.withs)
+      const up = await deps.stackUp(checkout, options.withs, push)
       stackId = up.id
       stack = up.handle
       say(`stack: ${stack.name} (${up.id})`)

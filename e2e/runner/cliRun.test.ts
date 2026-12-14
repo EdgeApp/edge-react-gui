@@ -490,6 +490,32 @@ describe('the run, devices and goldens commands', () => {
       }),
       {}
     )
+    // A deliver scenario's own stack needs the Firebase key; one it takes does not:
+    const firebaseReads = (): number =>
+      mason.requests.filter(
+        request =>
+          request.path.includes('/secrets/') &&
+          mason.secrets['fixture-project'].some(
+            variant =>
+              variant.name === 'PUSH_FIREBASE_ADMIN' &&
+              request.path.endsWith(`/${variant.id}`)
+          )
+      ).length
+    await depsFor().checkKeys({
+      goldens: false,
+      stack: 'reuse',
+      specSecrets: [],
+      push: 'deliver'
+    })
+    await depsFor().checkKeys({ goldens: false, stack: 'up', specSecrets: [] })
+    assert.equal(firebaseReads(), 0)
+    await depsFor().checkKeys({
+      goldens: false,
+      stack: 'up',
+      specSecrets: [],
+      push: 'deliver'
+    })
+    assert.equal(firebaseReads(), 1)
     mason.secrets['fixture-project'] = mason.secrets['fixture-project'].filter(
       variant => variant.name !== 'IP_API'
     )

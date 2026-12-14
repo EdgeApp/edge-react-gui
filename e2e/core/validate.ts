@@ -79,6 +79,7 @@ export function validateSpec(
   if (spec.secrets != null && !isStringList(spec.secrets)) {
     problems.push('secrets must list names')
   }
+  problems.push(...stackOptionsProblems(spec))
 
   const surfaces = Object.entries(spec.surfaces ?? {})
   if (surfaces.length === 0) problems.push('surfaces must name at least one')
@@ -114,6 +115,33 @@ export function validateSpec(
   }
   for (const world of fixtures as string[]) {
     problems.push(...worldProblems(world, e2eDir, loaders))
+  }
+  return problems
+}
+
+/** Each scenario's stack options: a scenario the spec has, and a known push mode. */
+function stackOptionsProblems(spec: Partial<EdgeE2eSpec>): string[] {
+  if (spec.stackOptions == null) return []
+  if (typeof spec.stackOptions !== 'object') {
+    return ['stackOptions must map scenarios to options']
+  }
+  const problems: string[] = []
+  for (const [name, options] of Object.entries(spec.stackOptions)) {
+    if (spec.scenarios?.[name] == null) {
+      problems.push(`stackOptions names no scenario ${name}`)
+    }
+    if (options == null || typeof options !== 'object') {
+      problems.push(`stackOptions.${name} must be an object`)
+      continue
+    }
+    for (const key of Object.keys(options)) {
+      if (key !== 'push')
+        problems.push(`stackOptions.${name} has no option ${key}`)
+    }
+    const push: unknown = (options as { push?: unknown }).push
+    if (push != null && push !== 'capture' && push !== 'deliver') {
+      problems.push(`stackOptions.${name}.push must be capture or deliver`)
+    }
   }
   return problems
 }

@@ -55,6 +55,15 @@ export interface DeviceRole {
   simulator: 'never'
 }
 
+/**
+ * What a scenario needs of the stack the runner brings up for it. `push`:
+ * `capture` (the default) records each push in `push-captures`; `deliver`
+ * sends it through Firebase to the phone.
+ */
+export interface StackOptions {
+  push?: 'capture' | 'deliver'
+}
+
 /** The contract every end-to-end test declares. */
 export interface EdgeE2eSpec {
   /** `<category>/<feature>/<behaviour>`: the file's path under `e2e/tests/`. */
@@ -66,6 +75,8 @@ export interface EdgeE2eSpec {
   surfaces: Partial<Record<Surface, { devices: DeviceRole[] }>>
   /** A pool stack of the test's own. */
   stack: 'isolated'
+  /** Scenario name → what its stack needs beyond the default. */
+  stackOptions?: Record<string, StackOptions>
   /** The worlds the runner restores before the scenario. */
   fixtures?: string[]
   apps: AppKind[]

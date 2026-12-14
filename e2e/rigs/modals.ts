@@ -1,6 +1,15 @@
 import type { EdgeE2eContext } from '../core/context'
 import { ELEMENT_TIMEOUT_MS } from '../core/device'
 
+export interface DismissOptions {
+  /**
+   * `enable` grants notifications: Enable on the login's "Security is Our
+   * Priority" sheet, then Allow on the phone's own prompt. Only a scenario
+   * that waits for a real push asks for it; the default declines with Cancel.
+   */
+  notifications?: 'cancel' | 'enable'
+}
+
 /**
  * Dismisses what a first login may put up: the notifications sheet, the
  * "How did you discover Edge?" survey and the web3 handle offer. Each is
@@ -8,15 +17,26 @@ import { ELEMENT_TIMEOUT_MS } from '../core/device'
  */
 export async function dismissModals(
   ctx: EdgeE2eContext,
-  role?: string
+  role?: string,
+  options: DismissOptions = {}
 ): Promise<void> {
   const device = ctx.device(role)
+  const enable = options.notifications === 'enable'
   await device.tapOn({
-    text: 'Cancel',
+    text: enable ? 'Enable' : 'Cancel',
     below: { text: 'Security is Our Priority' },
     optional: true,
     timeout: ELEMENT_TIMEOUT_MS
   })
+  if (enable) {
+    // The phone's prompt (iOS, and Android 13 or later). The whole text, so
+    // iOS's "Don't Allow" never matches:
+    await device.tapOn({
+      textRegex: '^Allow$',
+      optional: true,
+      timeout: ELEMENT_TIMEOUT_MS
+    })
+  }
   await device.tapOn({
     text: 'Dismiss',
     below: { text: 'How Did You Discover Edge?' },

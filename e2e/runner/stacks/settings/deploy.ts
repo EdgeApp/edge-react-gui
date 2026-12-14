@@ -35,6 +35,7 @@ import {
   loginConfigOf,
   loginSettingsOf,
   logsConfigOf,
+  pushAppKeyOf,
   pushConfigOf,
   pushControlKeyOf,
   pushServicesOf,
@@ -74,6 +75,12 @@ export interface DeployInput {
   fixedRates: FixedRates
   /** The stack's coinrank, which the control server writes into Redis. */
   coinrank: Coinrank
+  /**
+   * A delivering stack's push sender: the app key and the Firebase service
+   * account its `db_api_keys` row carries. Absent, the push server is
+   * capture-only.
+   */
+  delivery?: { appApiKey: string; firebaseAdmin: object }
 }
 
 const json = (value: object): string => `${JSON.stringify(value, null, 2)}\n`
@@ -93,7 +100,15 @@ export function deployScriptOf(input: DeployInput): string {
     ['sync_settings', syncAccessSettingsOf()],
     ['info_data', input.edgeServersInternal],
     ['push-settings', pushServicesOf(servers)],
-    ['db_api_keys', pushControlKeyOf(secrets)]
+    ['db_api_keys', pushControlKeyOf(secrets)],
+    ...(input.delivery == null
+      ? []
+      : ([
+          [
+            'db_api_keys',
+            pushAppKeyOf(input.delivery.appApiKey, input.delivery.firebaseAdmin)
+          ]
+        ] as Array<[string, object]>))
   ]
   // Each document is POSTed with its _id in the body, so no id (the push
   // admin key is one) is ever in a command line:
@@ -172,7 +187,7 @@ ${heredoc(
     owner
   )}${heredoc(
     `${serverDir('push')}/pushServerConfig.json`,
-    json(pushConfigOf(servers, secrets)),
+    json(pushConfigOf(servers, secrets, input.delivery != null)),
     '600',
     owner
   )}${heredoc(

@@ -458,14 +458,17 @@ export async function createApiKey(
   layers.push({ comment: name, apiKeys: [name], keys: {} })
   await couch.put(INFO_KEYS, { ...partner, apiKeys, layers })
 
-  // The push server reads its keys live, so its row needs no restart:
+  // The push server reads its keys live, so its row needs no restart. A
+  // delivering stack's deploy wrote the app key's row with its Firebase
+  // sender (`adminsdk`), which the row keeps:
   if (deps.config.push != null) {
     const row = await couch.get(PUSH_API_KEYS, apiKey)
     await couch.put(PUSH_API_KEYS, {
       _id: apiKey,
       _rev: row?._rev,
       appId,
-      admin: false
+      admin: false,
+      ...(row?.adminsdk != null ? { adminsdk: row.adminsdk } : {})
     })
   }
 
