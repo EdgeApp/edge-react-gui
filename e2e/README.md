@@ -178,4 +178,9 @@ at any branch. Each module not named stays on the version this checkout uses.
 - a library or native module branch (`--with edge-core-js=jon/myChange`) is packed and built into the app's `e2e` build on Mason;
 - a published version (`--with edge-core-js=2.56.0`) is pinned from npm.
 
+A spec cannot ask for a composition itself, so a scenario that needs one
+says so in a comment, and its runs pass the `--with`:
+
+- `platform/stack/servers#swapQuote` needs `--with edge-exchange-plugins=paul/e2eTesting`: only that branch's swap plugins ask the stack's info and rates servers; the published release asks production's.
+
 The unit tests of this directory run with `npm test -- --roots e2e`.

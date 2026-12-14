@@ -495,10 +495,13 @@ describe('manifest', () => {
     expect(parsed.scenarios.map((s: { id: string }) => s.id)).toEqual([
       'accounts/login/wallets#hello',
       'platform/devices/tour#tour',
+      'platform/stack/servers#helpStack',
       'platform/stack/servers#history',
+      'platform/stack/servers#logs',
       'platform/stack/servers#markets',
       'platform/stack/servers#prices',
-      'platform/stack/servers#push'
+      'platform/stack/servers#push',
+      'platform/stack/servers#swapQuote'
     ])
     expect(manifestProblem(dir, SPECS)).toBe(
       'manifest.json is stale: run npm run -s e2e -- manifest'
@@ -526,7 +529,10 @@ describe('select', () => {
       'platform/stack/servers#prices',
       'platform/stack/servers#history',
       'platform/stack/servers#markets',
-      'platform/stack/servers#push'
+      'platform/stack/servers#push',
+      'platform/stack/servers#logs',
+      'platform/stack/servers#swapQuote',
+      'platform/stack/servers#helpStack'
     ])
     expect(selectScenarios(SPECS, ['e2e/core/checkpoint.ts'], REPO)).toEqual([
       'platform/devices/tour#tour'

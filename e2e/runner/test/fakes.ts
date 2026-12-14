@@ -638,6 +638,16 @@ export function serverRepo(): ServerRepo {
       main: 'lib/server/indexReferral.js',
       pre: 'lib/server/dbInit.js',
       databases: ['referral_*']
+    },
+    logs: {
+      module: 'edge-logs-server',
+      commit: head,
+      port: 8080,
+      install: 'npx --yes yarn@1 install --frozen-lockfile --ignore-scripts',
+      build: 'npx --yes yarn@1 build.lib',
+      main: 'lib/indexApi.js',
+      pre: 'lib/bin/setupDatabases.js',
+      databases: ['logs_records', 'logs_login']
     }
   }
   return {

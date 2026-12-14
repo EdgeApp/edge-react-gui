@@ -67,6 +67,7 @@ export function caddyfileOf(name: string, servers: Servers): string {
     site(hostOf('rates', name), servers.rates.port),
     site(hostOf('push', name), servers.push.port),
     site(hostOf('referral', name), servers.referral.port),
+    site(hostOf('logs', name), servers.logs.port),
     site(hostOf('control', name), CONTROL_PORT),
     challengeSite
   ].join('\n')

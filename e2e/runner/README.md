@@ -210,16 +210,18 @@ call (`mason devices`, `mason lease`, `mason device <id> <command>`,
 
 ## Stacks
 
-A stack is one Mason test machine running seven servers (login, sync,
-info, change, rates, push and referral), the push server's publish,
+A stack is one Mason test machine running eight servers (login, sync,
+info, change, rates, push, referral and logs), the push server's publish,
 price-level and price-change daemons, Redis, RabbitMQ, one CouchDB and the
 GUI's control server, behind Caddy at `https://<service>.<pNN>.edgetest.co`:
-eight hosts, `login`, `sync`, `info`, `change`, `rates`, `push`, `referral`
-and `control`. The change server answers edge-core-js's WebSocket at
+nine hosts, `login`, `sync`, `info`, `change`, `rates`, `push`, `referral`,
+`logs` and `control`. The change server answers edge-core-js's WebSocket at
 `wss://change.<pNN>.edgetest.co`; it runs with no Alchemy token and no
 service keys, so only the chains it polls on public RPC nodes report
 changes. The info server's `edgeServersInternal` names the stack's own
-login, info, sync, rates and referral hosts. Mason is the record: no ledger
+login, info, sync, rates, referral and logs hosts, so an e2e build's log
+uploads land on the stack's edge-logs-server (its `logs_records` database,
+read with `control.find`), never on `logs1.edge.app`. Mason is the record: no ledger
 is kept here or in the bucket.
 
 - **Fixed rates.** The rates server answers every rate from the stack's
@@ -252,6 +254,9 @@ is kept here or in the bucket.
 - **Referral.** The referral server runs with no seed and none of its
   optional services: `GET /ref` answers `NoMatch`, and the promo and partner
   routes answer 404. A world seeds it in `couch/referral_*.jsonl`.
+- **Logs.** edge-logs-server stores each upload (`PUT /v1/log/`) in its
+  `logs_records` database, with `timestamp` in seconds; a spec reads them
+  with `control.find('logs_records', selector)`. It has no Slack webhook.
 
 - **Pool names** `p01` … `p32` are Mason address pairs `*.pNN.edgetest.co`,
   each a reserved IP with its wildcard A record. The pair is the lock between
@@ -290,7 +295,7 @@ machine list --all --target <admin target>`.
   Any developer's `stack up` reuses it; `stack image` makes it when it is
   missing, on a builder machine labelled `edge-e2e-image` that is destroyed
   once the snapshot is taken. Two developers making it at once share one.
-- **Certificates** are one per name for its eight hosts, issued over ACME
+- **Certificates** are one per name for its nine hosts, issued over ACME
   HTTP-01 on the machine's `:80` and kept in the testing bucket
   (`TESTING_SPACE`) under `certs/`, reused until 30 days before they end.
   One naming fewer hosts (each name's first ones named five) is issued
@@ -298,9 +303,9 @@ machine list --all --target <admin target>`.
 - **Servers** run at their `stacks/servers.json` pins, each its own
   systemd unit `edge-e2e-<server>` (the push daemons `edge-e2e-push-<daemon>`)
   logging to `/var/log/edge-e2e/<unit>.log`. `--with <server module>=<ref>`
-  rebuilds one at a branch, tag or commit of its origin; the rates, push and
-  referral servers are `edge-rates-server`, `edge-push-server` and
-  `edge-referral-server`.
+  rebuilds one at a branch, tag or commit of its origin; the rates, push,
+  referral and logs servers are `edge-rates-server`, `edge-push-server`,
+  `edge-referral-server` and `edge-logs-server`.
 - **API keys.** Once the servers answer, `stack up` registers the
   checkout's fixture keys (`e2e/fixtures/stack/apiKeys.json`, or the file
   `--api-keys` names) through the control server, then checks that the

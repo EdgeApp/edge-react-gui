@@ -1,13 +1,22 @@
+// The app's own version: Q lanes run the app built from this checkout's GUI
+// commit (or the app pin, at the same version):
+import packageJson from '../../../../package.json'
 import type { EdgeE2eContext } from '../../../core/context'
 import type { CoinrankInput } from '../../../core/control'
 import { defineHarness } from '../../../core/e2eSpec'
+import {
+  LOGS_RECORDS,
+  logUploadSelector,
+  pickLogUpload
+} from '../../../core/logUploads'
 import {
   rateHistoryDocs,
   type RateHistoryEntry,
   RATES_DATA
 } from '../../../core/rateHistory'
-import { launchCleared } from '../../../rigs/launch'
-import { signInWithPassword } from '../../../rigs/login'
+import { stackLinkOf } from '../../../core/stackLink'
+import { launchCleared, WELCOME_TEXT } from '../../../rigs/launch'
+import { SIGN_IN_TEXT, signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
 import { goBack, openAssets } from '../../../rigs/navigation'
 import { openSettings, openSideMenu } from '../../../rigs/sideMenu'
@@ -72,6 +81,22 @@ const COINRANK: CoinrankInput = {
   ]
 }
 
+/**
+ * Opens Help from the password sign-in scene and scrolls to the modal's
+ * footer, whose last lines are the version, the build and, in a build on a
+ * stack, "Test stack: <name>".
+ */
+async function openHelpFooter(ctx: EdgeE2eContext): Promise<void> {
+  const device = ctx.device('phone')
+  await tapFirm(device, { text: SIGN_IN_TEXT })
+  await tapFirm(device, { text: 'Help' })
+  await device.scrollUntilVisible({
+    element: { text: 'Build .*' },
+    direction: 'DOWN',
+    timeout: 30000
+  })
+}
+
 const POLL_MS = 2000
 const POLL_TRIES = 30
 
@@ -113,22 +138,37 @@ function accessLines(text: string): AccessLine[] {
   return out
 }
 
-/** Whether the app (not the harness, which runs in Node) asked `host` for `path`. */
+/**
+ * The app's (not the harness's, which runs in Node) requests to `host` for
+ * `path`, or for any path `path` matches.
+ */
+function appRequests(
+  lines: AccessLine[],
+  hostUrl: string | undefined,
+  method: string,
+  path: string | RegExp
+): AccessLine[] {
+  if (hostUrl == null) return []
+  const host = new URL(hostUrl).hostname
+  return lines.filter(line => {
+    const uri = line.uri.split('?')[0]
+    return (
+      line.host === host &&
+      line.method === method &&
+      (typeof path === 'string' ? uri === path : path.test(uri)) &&
+      !/node|undici/i.test(line.userAgent)
+    )
+  })
+}
+
+/** Whether the app asked `host` for `path`. */
 function appAsked(
   lines: AccessLine[],
   hostUrl: string | undefined,
   method: string,
-  path: string
+  path: string | RegExp
 ): boolean {
-  if (hostUrl == null) return false
-  const host = new URL(hostUrl).hostname
-  return lines.some(
-    line =>
-      line.host === host &&
-      line.method === method &&
-      line.uri.split('?')[0] === path &&
-      !/node|undici/i.test(line.userAgent)
-  )
+  return appRequests(lines, hostUrl, method, path).length > 0
 }
 
 /** Switches the account's currency through Settings, back to the wallet list. */
@@ -169,7 +209,7 @@ async function openMarkets(ctx: EdgeE2eContext): Promise<void> {
 /** Throws unless the app asked the stack for each `[host, method, path]`. */
 function requireAsked(
   lines: AccessLine[],
-  asks: Array<[string, string | undefined, string, string]>
+  asks: Array<[string, string | undefined, string, string | RegExp]>
 ): void {
   const missing = asks
     .filter(([, host, method, path]) => !appAsked(lines, host, method, path))
@@ -179,17 +219,45 @@ function requireAsked(
   }
 }
 
+/** Sends the logs from Settings, as a user does for support. */
+async function sendLogs(ctx: EdgeE2eContext): Promise<void> {
+  const device = ctx.device('phone')
+  await openSideMenu(ctx, 'phone')
+  await openSettings(ctx, 'phone')
+  // The row is at the foot of Settings:
+  await device.scrollUntilVisible({
+    element: { text: 'Export Logs' },
+    direction: 'DOWN',
+    timeout: 120000
+  })
+  await tapFirm(device, { text: 'Export Logs' })
+  // The send button names the app (`Send to Edge`, or the develop app's name):
+  await tapFirm(device, { text: 'Send to .*' })
+}
+
+/**
+ * The swap plugins' exchange info: lifi, rango, xrpdex, thorchain,
+ * mayaprotocol and swapkit each ask for it (`/v1/exchangeInfo/<appId>`) as
+ * their first quote starts, before any provider is asked, so the request
+ * proves the stack's info server whatever the provider then answers (the
+ * stack's exchange info names stale thornodes, so a thorchain quote fails
+ * after it). The app's own exchange info comes from the info rollup,
+ * another path, so a request here is a plugin's.
+ */
+const EXCHANGE_INFO = /^\/v1\/exchangeInfo\/[^/]+$/
+
 /**
  * The app on a stack gets its prices from the stack's fixed-rates server,
  * yesterday's from the rates server's stored history, Markets from the
- * coinrank the stack writes into Redis, and registers with its capture-only
- * push server. No golden: the screens show prices, changes and live
- * notification cards.
+ * coinrank the stack writes into Redis, registers with its capture-only
+ * push server, sends its logs to the stack's logs server, and its swap
+ * plugins read the stack's info server. No golden: the screens show prices,
+ * changes and live notification cards.
  */
 export default defineHarness({
   id: 'platform/stack/servers',
   title:
-    'The app shows the stack’s fixed prices, stored history and markets, and a push to its login is captured',
+    'The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack',
   kind: 'e2e',
   covers: [
     'src/util/e2eStack.ts',
@@ -204,6 +272,10 @@ export default defineHarness({
     'src/components/scenes/CoinRankingScene.tsx',
     'src/components/rows/CoinRankRow.tsx',
     'src/components/scenes/DefaultFiatSettingScene.tsx',
+    'src/actions/LogActions.tsx',
+    'src/components/modals/LogsModal.tsx',
+    'src/components/scenes/SwapCreateScene.tsx',
+    'src/components/modals/HelpModal.tsx',
     'e2e/stack/routes.ts'
   ],
   surfaces: {
@@ -390,6 +462,183 @@ export default defineHarness({
       }
 
       await ctx.checkpoint('push-captured', { on: 'phone' })
+    },
+
+    async logs(ctx) {
+      const { control, hosts } = ctx.stack
+      const { loginId } = ctx.account('user')
+      const startedAt = Date.now()
+      const { to: since } = await control.serverLog('caddy', 'end')
+
+      await launchCleared(ctx, 'phone')
+      await signInWithPassword(ctx, ctx.account('user'), 'phone')
+      await dismissModals(ctx, 'phone')
+      await sendLogs(ctx)
+      await ctx.checkpoint('logs-sent', {
+        on: 'phone',
+        expect: [{ text: 'Logs have been sent' }]
+      })
+
+      // The info upload carries the logged-in user; the activity one does not:
+      const expected = {
+        startedAt,
+        loginId,
+        platform: ctx.platform('phone'),
+        appVersion: packageJson.version
+      }
+      let problem = ''
+      const upload = await poll('log upload on the stack', async () => {
+        const docs = await control.find(
+          LOGS_RECORDS,
+          logUploadSelector(startedAt, loginId)
+        )
+        const picked = pickLogUpload(docs, expected)
+        if ('upload' in picked) return picked.upload
+        problem = picked.problem
+        return undefined
+      }).catch((error: unknown) => {
+        throw new Error(`${String(error)}: ${problem}`)
+      })
+      ctx.log(`log upload on the stack: ${JSON.stringify(upload)}`)
+
+      // It went to the stack's logs host, not logs1.edge.app:
+      requireAsked(
+        accessLines((await control.serverLog('caddy', since)).text),
+        [['logs', hosts.logs, 'PUT', '/v1/log/']]
+      )
+    },
+
+    // Needs `--with edge-exchange-plugins=paul/e2eTesting` (77fbfc3a or
+    // later): only that branch's plugins read the stack's `infoServers` and
+    // rates servers. The npm release this checkout pins (2.64.0) asks the
+    // production servers, so the poll after Next never sees the stack's info
+    // host, and the scenario fails there.
+    async swapQuote(ctx) {
+      const { control, hosts } = ctx.stack
+      const device = ctx.device('phone')
+      await control.setFixedRates(FIXED_RATES)
+      try {
+        await launchCleared(ctx, 'phone')
+        await signInWithPassword(ctx, ctx.account('user'), 'phone')
+        await dismissModals(ctx, 'phone')
+
+        await tapFirm(device, { text: 'Exchange' })
+        await tapFirm(device, { text: 'Select Source Wallet' })
+        await tapFirm(device, { text: 'My Bitcoin' })
+        await tapFirm(device, { text: 'Select Receiving Wallet' })
+        await tapFirm(device, { text: 'My Ethereum' })
+        // The wallets hold nothing, so the amount is the receiving side's:
+        // a quote "to" an amount is not checked against the balance.
+        await tapFirm(device, { text: 'Tap to edit', index: '1' })
+        await device.inputText({ text: '1' })
+        // The scene prices it from the stack's fixed rates (ETH at $2,500):
+        await ctx.checkpoint('swap-amount', {
+          on: 'phone',
+          expect: [{ text: '.*2,500.*' }]
+        })
+
+        const { to: since } = await control.serverLog('caddy', 'end')
+        await tapFirm(device, { text: 'Next' })
+        let lines: AccessLine[] = []
+        await poll(
+          'swap plugin request to the stack’s info server (built --with edge-exchange-plugins=paul/e2eTesting?)',
+          async () => {
+            lines = accessLines((await control.serverLog('caddy', since)).text)
+            return appAsked(lines, hosts.info, 'GET', EXCHANGE_INFO)
+              ? true
+              : undefined
+          }
+        )
+        // The rates half is the scene's price above. A plugin's rates lookup
+        // (rango's v3, exolix's v2) needs a quote the empty wallets cannot
+        // reach, and the log cannot tell it from the app's own v3 call, so
+        // the rates requests after Next are only recorded:
+        const asked = [
+          ...appRequests(lines, hosts.info, 'GET', EXCHANGE_INFO),
+          ...appRequests(lines, hosts.rates, 'POST', /^\/v[23]\//)
+        ]
+        ctx.log(
+          `after Next the app asked the stack: ${JSON.stringify(
+            asked.map(line => `${line.method} ${line.host}${line.uri}`)
+          )}`
+        )
+        // Whatever the quote's outcome (the wallets are empty), the scene
+        // settles on a quote or an error:
+        await device.waitForAnimationToEnd({})
+        await ctx.checkpoint('swap-quoted', { on: 'phone' })
+      } finally {
+        await control.setFixedRates(null)
+      }
+    },
+
+    // The device check of two Base UI changes: Help's footer names the stack
+    // only in a build on one, and the stack link (`stackLinkOf`) says it
+    // saved the stack, or, signed in, that it refused it (M0's guard; the
+    // `stack-refused` step passes only on a build with M0). It ends with the app's state cleared and no stack saved.
+    async helpStack(ctx) {
+      const device = ctx.device('phone')
+      const appId = ctx.app('phone')
+      const { name } = ctx.stack
+      const stackLine = `Test stack: ${name}`
+
+      // The run's own launch is on the stack, so Help names it:
+      await launchCleared(ctx, 'phone')
+      await openHelpFooter(ctx)
+      await ctx.checkpoint('help-stack', {
+        on: 'phone',
+        expect: [{ text: stackLine }]
+      })
+
+      // The link again, on the welcome screen, brings up its notice. An e2e
+      // build refuses the link while an account is logged in or a login is
+      // saved, so nothing before this signs in:
+      await launchCleared(ctx, 'phone')
+      await ctx.checkpoint('stack-notice-before', {
+        on: 'phone',
+        expect: [{ text: WELCOME_TEXT }]
+      })
+      await device.openLink({ link: stackLinkOf(name) })
+      // Android remembers the runner's choice of Edge for edge:// links and
+      // asks once more, offering "Just once" for Edge itself:
+      await device.tapOn({
+        text: 'Just once',
+        optional: true,
+        platform: 'android',
+        timeout: 5000
+      })
+      await ctx.checkpoint('stack-notice', {
+        on: 'phone',
+        expect: [{ text: `Test stack set: ${name}` }]
+      })
+      await tapFirm(device, { text: 'OK' })
+
+      // Signed in, with the login saved, an e2e build refuses the link (M0's
+      // guard), so a stack is never switched under an account:
+      await signInWithPassword(ctx, ctx.account('user'), 'phone')
+      await dismissModals(ctx, 'phone')
+      await device.openLink({ link: stackLinkOf(name) })
+      await device.tapOn({
+        text: 'Just once',
+        optional: true,
+        platform: 'android',
+        timeout: 5000
+      })
+      await ctx.checkpoint('stack-refused', {
+        on: 'phone',
+        expect: [{ text: 'Test stack not set.*' }]
+      })
+      // The refusal comes in the notice's own modal:
+      await tapFirm(device, { text: 'OK' })
+
+      // Cleared, and launched with no link, the app is on no stack:
+      await device.clearState({ appId })
+      await device.launchApp({ appId })
+      await device.assertVisible({ text: WELCOME_TEXT, timeout: 30000 })
+      await openHelpFooter(ctx)
+      await ctx.checkpoint('help-no-stack', {
+        on: 'phone',
+        expect: [{ text: 'Build .*' }, { text: 'Test stack: .*', absent: true }]
+      })
     }
   }
 })
