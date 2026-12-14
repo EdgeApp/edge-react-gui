@@ -32,6 +32,7 @@ import {
   profileOf,
   RELEASE_KEYSTORE,
   STORE_BRANCHES,
+  E2E_REFUSED_BRANCHES,
   buildIosMaestro,
   buildAndroidMaestro,
   signAndroidMaestro,
@@ -1043,8 +1044,9 @@ describe('Masonfile', () => {
   })
 
   it('declares only the e2e chains with the e2e param', () => {
-    // A store branch refuses the variant (below); every other branch builds it:
-    for (const branch of ['develop', 'coinhub', 'feature/x']) {
+    // A store branch and coinhub refuse the variant (below); every other
+    // branch builds it:
+    for (const branch of ['develop', 'feature/x']) {
       for (const params of [
         { e2e: true },
         { e2e: true, maestro: true },
@@ -1140,9 +1142,15 @@ describe('Masonfile', () => {
     }
   })
 
-  it('refuses the e2e variant on a store branch, before declaring anything', () => {
+  it('refuses the e2e variant on a store branch and coinhub, before declaring anything', () => {
     expect(STORE_BRANCHES).toEqual(['master', 'beta', 'staging'])
-    for (const branch of STORE_BRANCHES) {
+    expect(E2E_REFUSED_BRANCHES).toEqual([
+      'master',
+      'beta',
+      'staging',
+      'coinhub'
+    ])
+    for (const branch of E2E_REFUSED_BRANCHES) {
       for (const params of [
         { e2e: true },
         { e2e: true, production: true },
@@ -1161,18 +1169,24 @@ describe('Masonfile', () => {
     }
   })
 
-  it('refuses an e2e stage on a store branch before it writes a file', async () => {
-    for (const stage of [buildIosE2e, buildAndroidE2e]) {
-      const { calls, ctx, root } = recordStage('master', {
-        e2e: true,
-        production: true
-      })
-      withE2eCheckout(root)
-      await expect(stage(ctx)).rejects.toThrow(
-        'The e2e variant is refused on master'
-      )
-      expect(calls).toEqual([])
-      expect(existsSync(join(root, 'edgeKey.json'))).toBe(false)
+  it('refuses an e2e stage on a store branch or coinhub before it writes a file', async () => {
+    for (const [branch, why] of [
+      ['master', 'would stamp its store version on one'],
+      ['coinhub', 'its project builds another app than Edge']
+    ]) {
+      for (const stage of [buildIosE2e, buildAndroidE2e]) {
+        const { calls, ctx, root } = recordStage(branch, {
+          e2e: true,
+          production: true
+        })
+        withE2eCheckout(root)
+        await expect(stage(ctx)).rejects.toThrow(
+          `The e2e variant is refused on ${branch}: `
+        )
+        await expect(stage(ctx)).rejects.toThrow(why)
+        expect(calls).toEqual([])
+        expect(existsSync(join(root, 'edgeKey.json'))).toBe(false)
+      }
     }
   })
 
@@ -1349,7 +1363,7 @@ describe('Masonfile', () => {
         android: { develop: { androidKeyStore: 'edge-develop-keystore.jks' } }
       }
     }
-    for (const branch of ['develop', 'coinhub', 'feature/x']) {
+    for (const branch of ['develop', 'feature/x']) {
       for (const params of [
         { e2e: true },
         { e2e: true, production: false },

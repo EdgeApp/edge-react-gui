@@ -72,17 +72,21 @@ import { join } from 'node:path'
 // other build sets the flag or carries that key.
 //
 // An e2e run builds the develop app, app.edge.develop, on any branch but a
-// store branch: the develop profile's configs, deploy patches (bundle id and
-// display name), build number and ad hoc signing, as a develop branch build
-// has (profileOf). `production`, which only an e2e run reads, builds the
-// production app, co.edgesecure.app, with the default configs instead. Every
-// e2e APK, develop or production, is signed with the develop keystore from
-// the develop configs (keystoreProfileOf), so none can upgrade a store
-// install of Edge, which carries the release keystore's signature.
+// store branch or coinhub: the develop profile's configs, deploy patches
+// (bundle id and display name), build number and ad hoc signing, as a
+// develop branch build has (profileOf). `production`, which only an e2e run
+// reads, builds the production app, co.edgesecure.app, with the default
+// configs instead. Every e2e APK, develop or production, is signed with the
+// develop keystore from the develop configs (keystoreProfileOf), so none
+// can upgrade a store install of Edge, which carries the release keystore's
+// signature.
 // A store branch (master, beta, staging) refuses `e2e` all the same, as a
 // second guard against an e2e build passing for a store build: whatever app
 // it built, the run would stamp the store branch's version (no suffix on
-// master and beta) and take master's block of build numbers (refuseE2eOn).
+// master and beta) and, on master, take a block of three build numbers.
+// coinhub refuses it too: its project builds CoinHub's wallet, which no
+// develop deploy patch applies to, and its version has no suffix either
+// (refuseE2eOn).
 //
 // This needs a Mason master with stage configs, ctx.writeSecretFile,
 // build-number blocks, published variants, request params (workflow params
@@ -149,6 +153,8 @@ const E2E_FIXTURE = 'e2e/fixtures/stack/apiKeys.json'
  * together.
  */
 const MAX_SECRET_BYTES = 32
+/** The keystore that signs the store builds of co.edgesecure.app. */
+export const RELEASE_KEYSTORE = 'edge-release-keystore.jks'
 /**
  * What signing an Android build reads, on the signing node only: each
  * branch's keystore, alias and password are in deploy-config.json, and the
@@ -156,7 +162,7 @@ const MAX_SECRET_BYTES = 32
  */
 const SIGNING_SECRETS = [
   'deploy-config.json',
-  'edge-release-keystore.jks',
+  RELEASE_KEYSTORE,
   'edge-beta-keystore.jks',
   'edge-develop-keystore.jks',
   'coinhub-keystore.jks',
@@ -221,11 +227,24 @@ export const PRODUCTION_PROFILE = 'e2e-production'
 /** The branches whose builds reach the stores, which never build the e2e variant. */
 export const STORE_BRANCHES = ['master', 'beta', 'staging']
 
-/** Throws when a run asks for the e2e variant on a store branch. */
+/**
+ * Every branch that refuses the e2e variant: the store branches, and
+ * coinhub, whose project builds CoinHub's wallet (app.coinhubatm.wallet), so
+ * the develop app's deploy patches do not apply to it, and whose version,
+ * as on master and beta, has no suffix. The e2e runner blocks the same
+ * branches before it asks Mason (e2e/runner/compositions/build/mason.ts).
+ */
+export const E2E_REFUSED_BRANCHES = [...STORE_BRANCHES, 'coinhub']
+
+/** Throws when a run asks for the e2e variant on a branch that refuses it. */
 export function refuseE2eOn(branch: string): void {
   if (STORE_BRANCHES.includes(branch))
     throw new Error(
-      `The e2e variant is refused on ${branch}: an e2e build must never pass for a store build, and a store branch's run would stamp its store version and build numbers on one. Build e2e from another branch.`
+      `The e2e variant is refused on ${branch}: an e2e build must never pass for a store build, and a store branch's run would stamp its store version on one. Build e2e from another branch.`
+    )
+  if (E2E_REFUSED_BRANCHES.includes(branch))
+    throw new Error(
+      `The e2e variant is refused on ${branch}: its project builds another app than Edge, and its version has no suffix. Build e2e from another branch.`
     )
 }
 
@@ -243,9 +262,6 @@ export function profileOf(run: {
   if (params.e2e !== true) return run.branch
   return params.production === true ? PRODUCTION_PROFILE : 'develop'
 }
-
-/** The keystore that signs the store builds of co.edgesecure.app. */
-export const RELEASE_KEYSTORE = 'edge-release-keystore.jks'
 
 /**
  * The deploy profile whose keystore signs a run's APKs: the run's own profile,
