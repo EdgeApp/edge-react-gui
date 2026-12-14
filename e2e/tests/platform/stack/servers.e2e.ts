@@ -195,15 +195,7 @@ async function chooseCurrency(
 ): Promise<void> {
   const device = ctx.device('phone')
   await openSideMenu(ctx, 'phone')
-  await openSettings(ctx, 'phone')
-  // The row is below the fold on a phone; an iPhone's deep snapshots make
-  // this slow there, so it gets two minutes:
-  await device.scrollUntilVisible({
-    element: { text: 'Default Currency' },
-    direction: 'DOWN',
-    timeout: 120000
-  })
-  await tapFirm(device, { text: 'Default Currency' })
+  await openSettings(ctx, 'phone', 'Default Currency')
   await tapFirm(device, { text: 'Choose a fiat currency' })
   // Typing the code and tapping the row's name keeps the tap off the
   // search field's own text. Choosing a row returns to Settings:
