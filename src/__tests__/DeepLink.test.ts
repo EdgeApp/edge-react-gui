@@ -986,7 +986,7 @@ describe('launchDeepLink e2eStack', function () {
   const makeLoggedOutState = (): any => ({
     core: {
       account: defaultAccount,
-      context: { clientId: '1111111111111111' },
+      context: { clientId: '1111111111111111', localUsers: [] },
       disklet: makeMemoryDisklet()
     },
     ui: { settings: { defaultIsoFiat: 'iso:USD' } }

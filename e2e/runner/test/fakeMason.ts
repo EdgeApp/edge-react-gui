@@ -14,7 +14,9 @@
 // A requested run starts `queued`; each GET of it counts a poll, and after
 // `pollsToFinish` polls (unless `hold` keeps it running) it ends
 // `finishStatus` (or the reason `failRun` gives) and, when that succeeded,
-// publishes an e2e build of its commit for each of `publish`. A pack run
+// publishes an e2e build of its commit for each of `publish`, of the app the
+// Masonfile builds: app.edge.develop when the run sent `production: false`,
+// else co.edgesecure.app (as before the production param). A pack run
 // (`params.pack` true) instead ends with `build` and `upload` stages, the
 // upload stage's output being the Masonfile's pack record.
 
@@ -321,17 +323,23 @@ function walletListScreen(phone: FakePhone): object {
 const chooserTitleOf = (phone: FakePhone): string =>
   phone.chooserTitle ?? 'Open with Edge Develop'
 
+/** The chooser name of the app attached to a phone: "Edge Develop" or "Edge". */
+const chooserAppOf = (phone: FakePhone): string =>
+  phone.attached?.appId === 'app.edge.develop' ? 'Edge Develop' : 'Edge'
+
 /**
  * The screen while Android's chooser is up: the launcher's own "Edge" icon
  * label behind it (no row: a tap there must never be taken for one), then
  * the chooser, its title over its resolver list. A chooser that remembers
- * Edge lists no Edge row, and offers "Just once" and "Always" for it.
+ * the attached app ("Edge" or "Edge Develop") lists no row for it, and
+ * offers "Just once" and "Always" for it.
  */
 function chooserScreen(devices: FakeDevices, phone: FakePhone): object {
   const title = chooserTitleOf(phone)
-  const remembered = title === 'Open with Edge'
+  const app = chooserAppOf(phone)
+  const remembered = title === `Open with ${app}`
   const rows = devices.chooserRows.filter(
-    row => !(remembered && row.text === 'Edge')
+    row => !(remembered && row.text === app)
   )
   return {
     type: 'Root',
@@ -398,8 +406,18 @@ export interface FakePhone {
     appFile?: string
     typingFrequency?: number
   }
-  /** The stack link was opened since the last clearState. */
+  /**
+   * The app saved the stack from the link ("Test stack set") since the last
+   * clearState.
+   */
   stackSet: boolean
+  /**
+   * The app holds a login clearState does not clear, so it answers the
+   * stack link with "Test stack not set" and saves nothing.
+   */
+  refusesStack?: boolean
+  /** The app's "Test stack not set" notice is on screen. */
+  stackRefused?: boolean
   /** Android's "Open with" chooser comes up for an edge:// link. */
   linkChooser?: boolean
   /**
@@ -408,9 +426,10 @@ export interface FakePhone {
    */
   linksLost?: number
   /**
-   * The chooser's title: "Open with Edge Develop" (another app was chosen
-   * last; Edge is a row) by default, "Open with Edge" (Edge was chosen last:
-   * "Just once" opens it, and no row lists it), or a bare "Open with".
+   * The chooser's title: "Open with Edge Develop" by default, "Open with
+   * Edge", or a bare "Open with". A title naming the attached app ("Edge"
+   * or "Edge Develop", chooserAppOf) means that app was chosen last: "Just
+   * once" opens it, and no row lists it. Any other title lists it as a row.
    */
   chooserTitle?: string
   /** The chooser is on screen. */
@@ -443,6 +462,8 @@ export interface FakeFailure {
   message: string
   /** The step Mason names in the envelope (`tapOn: id="x"`). */
   step?: string
+  /** The answer's own data, beside its error. */
+  data?: unknown
   /** Answer with the code header only, no body. */
   bare?: boolean
 }
@@ -529,6 +550,7 @@ export const envelope = (failure: FakeFailure): MasonHttpResponse =>
         {
           ok: false,
           exitCode: 1,
+          ...(failure.data === undefined ? {} : { data: failure.data }),
           error: {
             code: failure.code,
             message: failure.message,
@@ -577,6 +599,13 @@ export const TEST_MASON_URL = 'https://mason.example.test'
 export const TEST_MASON_HOST = new URL(TEST_MASON_URL).hostname
 
 export const STACK_SET = 'Test stack set'
+export const STACK_REFUSED = 'Test stack not set'
+
+/** The app takes the stack link: it saves the stack, or refuses it. */
+function takeStackLink(phone: FakePhone): void {
+  if (phone.refusesStack === true) phone.stackRefused = true
+  else phone.stackSet = true
+}
 
 /** Where the fake says a node keeps its reports (a host path; never served). */
 export const HOST_REPORTS = '/var/fake-mason/reports'
@@ -910,6 +939,8 @@ function answerDevices(
       data:
         phone.chooserOpen === true && chooserDrawn(phone)
           ? chooserScreen(devices, phone)
+          : phone.stackRefused === true
+          ? { type: 'Root', children: [{ type: 'Text', text: STACK_REFUSED }] }
           : phone.signedIn
           ? walletListScreen(phone)
           : { type: 'Root', children: [{ type: 'Text', text: 'My Bitcoin' }] }
@@ -1023,6 +1054,7 @@ function answerDevices(
             'clearState on real iOS devices requires --app-file (attach with appFile)'
           )
         phone.stackSet = false
+        phone.stackRefused = false
         return step()
       case 'openLink': {
         const link = typeof parsed === 'string' ? parsed : parsed?.link
@@ -1034,7 +1066,7 @@ function answerDevices(
         if (phone.linkChooser === true) {
           phone.chooserOpen = true
           phone.chooserScroll = 0
-        } else phone.stackSet = true
+        } else takeStackLink(phone)
         return step()
       }
       case 'swipe': {
@@ -1056,18 +1088,19 @@ function answerDevices(
         return step()
       }
       case 'tapOn': {
-        // "Just once" on a chooser that remembers Edge opens the link in it:
+        // "Just once" on a chooser that remembers the attached app opens the
+        // link in it:
         if (phone.chooserOpen === true && parsed?.text === 'Just once') {
-          if (chooserTitleOf(phone) !== 'Open with Edge') {
+          if (chooserTitleOf(phone) !== `Open with ${chooserAppOf(phone)}`) {
             if (parsed?.optional === true) return step()
             return failed('Element not found: Just once')
           }
           phone.chooserOpen = false
-          phone.stackSet = true
+          takeStackLink(phone)
           return step()
         }
-        // A tap on the chooser opens the row it lands on (this Edge's row
-        // takes the link); elsewhere a tap does nothing the fake tracks:
+        // A tap on the chooser opens the row it lands on (the attached app's
+        // row takes the link); elsewhere a tap does nothing the fake tracks:
         if (phone.chooserOpen === true && typeof parsed?.point === 'string') {
           const [x, y] = parsed.point.split(',').map(Number)
           const scrolled = phone.chooserScroll ?? 0
@@ -1079,7 +1112,7 @@ function answerDevices(
               y < b.y - scrolled + b.height
           )
           phone.chooserOpen = false
-          if (row?.text === 'Edge') phone.stackSet = true
+          if (row?.text === chooserAppOf(phone)) takeStackLink(phone)
         }
         return step()
       }
@@ -1669,7 +1702,11 @@ export function fakeMason(): FakeMason {
                 branch: run.branch,
                 commit: run.requested_commit,
                 platform,
-                run: run.id
+                run: run.id,
+                bundleId:
+                  run.params.production === false
+                    ? 'app.edge.develop'
+                    : 'co.edgesecure.app'
               })
             }
           }

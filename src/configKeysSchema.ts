@@ -132,7 +132,8 @@ export const asConfigJson = asObject({
   ENABLE_FIAT_SANDBOX: asOptional(asBoolean, false),
   ENABLE_MAESTRO_BUILD: asOptional(asBoolean, false),
   // End-to-end test builds only (the Masonfile's e2e variant): accept the
-  // edge://e2e/stack link and point the app at the test stack it saves.
+  // edge://e2e/stack link and point the app at the test stack it saves. The
+  // link is refused while a login is saved or logged in (saveE2eStackFromLink).
   ENABLE_E2E_STACKS: asOptional(asBoolean, false),
   ENABLE_TEST_SERVERS: asOptional(asBoolean),
   INFO_SERVER: asOptional(asArray(asString)),

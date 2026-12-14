@@ -4,10 +4,12 @@
 //   1. load the test file and the harness, and check the harness version;
 //   2. read the needs and pick the surface (`--surface`, else the first
 //      whose classes the devices target lists);
-//   3. check the work target, fetch the testing secrets the run needs from
-//      Mason (the spec's declared ones included) and check the app ids
-//      before anything is procured; a missing one blocks, naming it;
-//   4. resolve and build the composition (the builds server);
+//   3. check the work target and fetch the testing secrets the run needs
+//      from Mason (the spec's declared ones included) before anything is
+//      procured; a missing one blocks, naming it;
+//   4. resolve and build the composition (the builds server), and take each
+//      app's id (appIdsOf); a missing one, or an override naming another app
+//      than the build's, blocks;
 //   5. bring up the stack with the composition's servers, or take `--stack`;
 //   6. restore the declared fixtures through the control server;
 //   7. lease each role's device, noting its OS (`os`, `osMajor`) for the
@@ -22,8 +24,8 @@
 //      stack the run brought up.
 //
 // `runScenario` writes `result.json`; the run then merges its own `runner`
-// object into it (`devices`, `setupFailed`, `masonOutage`). When setup fails
-// before `runScenario`, the run writes `result.json` itself.
+// object into it (`devices`, `apps`, `setupFailed`, `masonOutage`). When
+// setup fails before `runScenario`, the run writes `result.json` itself.
 
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -105,6 +107,8 @@ export interface RunOptions {
   runDir?: string
   /** App kind → app id, over the settings' `apps`. */
   apps: Record<string, string>
+  /** `--production`: the production app's build, not the develop app's. */
+  production?: boolean
 }
 
 export interface RunDeps {
@@ -128,7 +132,11 @@ export interface RunDeps {
     specSecrets: string[]
   }) => Promise<Record<string, string>>
   devices: () => DevicesClient
-  build: (withs: string[], checkout: string) => Promise<BuildAnswer>
+  build: (
+    withs: string[],
+    checkout: string,
+    options?: { production?: boolean }
+  ) => Promise<BuildAnswer>
   stackUp: (
     checkout: string,
     withs: string[]
@@ -151,6 +159,8 @@ export interface RunnerRecord {
   setupFailed?: { phase: SetupPhase; role?: string; device?: string }
   masonOutage?: { code: string; call: string; during: string }
   accepted?: string[]
+  /** App kind → the app id the run used (appIdsOf: --app, the settings' apps, else the build's bundle id). */
+  apps?: Partial<Record<AppKind, string>>
   runDir: string
 }
 
@@ -178,7 +188,9 @@ const KIND_PLATFORM: Record<AppKind, Platform> = {
 /**
  * Each app's id: `--app`, else the settings' `apps`, else the bundle id
  * Mason recorded on the build of that app's platform. A build with none
- * blocks, naming it.
+ * blocks, naming it. An override that names another app than the one Mason
+ * recorded blocks too: it would attach, clear and link an app the build did
+ * not install (the develop app's build, say, with `co.edgesecure.app`).
  */
 export function appIdsOf(
   kinds: readonly string[],
@@ -194,7 +206,22 @@ export function appIdsOf(
       record?.bundleId == null || record.bundleId === ''
         ? undefined
         : record.bundleId
-    const id = given[kind] ?? settings[kind] ?? recorded
+    const override = given[kind] ?? settings[kind]
+    if (
+      record != null &&
+      recorded != null &&
+      override != null &&
+      override !== recorded
+    ) {
+      const named =
+        given[kind] != null
+          ? `--app ${kind}=${override}`
+          : `the settings' apps.${kind} (${override})`
+      throw new Blocked(
+        `${named} names another app than Mason's ${platform} build ${record.id}, which is ${recorded}: drop it, or add or drop --production`
+      )
+    }
+    const id = override ?? recorded
     if (id == null)
       throw new Blocked(
         record == null
@@ -350,7 +377,7 @@ export async function runTest(
     Object.assign(partial, { spec: spec.id, scenario })
     say(`run ${spec.id}#${scenario} in ${runDir}`)
 
-    // 2–3. The needs, the keys, the surface, the app ids and secrets:
+    // 2–3. The needs, the keys, the surface and the secrets:
     const needs = readNeeds(harness, spec)
     const suite = readSuite(checkout)
     const prefix = scenarioPrefix(spec.id, scenario)
@@ -420,9 +447,18 @@ export async function runTest(
     }
     phase = undefined
 
-    // 4. The composition's build:
+    // A production run is checked against the stage's goldens, which the
+    // develop app draws; it never rewrites them:
+    if (options.production === true && options.acceptGoldens.length > 0)
+      throw new Blocked(
+        `--accept-goldens is refused with --production: a stage's goldens are the develop app's`
+      )
+
+    // 4. The composition's build, and the app ids from it:
     setPhase('build')
-    const build = await deps.build(options.withs, checkout)
+    const build = await deps.build(options.withs, checkout, {
+      production: options.production === true
+    })
     const platformBuild = build.builds[platform]
     partial.composition = compositionOf(build)
     partial.build = {
@@ -434,6 +470,8 @@ export async function runTest(
     checkAccept(stage, options.acceptGoldens)
     const apps = appIdsOf(surface.apps, build, options.apps, config.apps)
     const appId = apps[surface.apps[0] as AppKind]!
+    runner.apps = apps
+    for (const [kind, id] of Object.entries(apps)) say(`app ${kind}: ${id}`)
 
     // 5. The stack:
     setPhase('stack')

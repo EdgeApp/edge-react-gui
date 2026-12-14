@@ -95,7 +95,8 @@ export interface PaymentRedirectLink {
  *   edge://e2e/stack?name=p07
  *
  * Only builds with `ENABLE_E2E_STACKS` accept it; every other build treats it
- * as an unknown link.
+ * as an unknown link. Even those refuse it while an account is logged in or
+ * a login is saved, saving nothing (`saveE2eStackFromLink`).
  */
 export interface E2eStackLink {
   type: 'e2eStack'
