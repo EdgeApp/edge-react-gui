@@ -1,18 +1,20 @@
 import assert from 'node:assert/strict'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, describe, it } from 'node:test'
 
-import { Blocked } from '../errors'
+import { Blocked, statusOf } from '../errors'
 import { type Exec, execFile, type ExecOptions, mustSucceed } from '../exec'
 import { forgetAll } from '../redact'
 import { fakeClock } from '../test/fakeClock'
@@ -30,8 +32,9 @@ import {
   GITHUB_OWNER,
   gitIn,
   isAncestor,
-  lockfileHash,
+  MAINTENANCE,
   NETWORK_TIMEOUT_MS,
+  ownSetup,
   remoteOf,
   removeWorktree,
   resolveRef,
@@ -359,26 +362,6 @@ describe('cache', () => {
     )
   })
 
-  it('hashes the lockfile', () => {
-    const dir = (name: string): string => {
-      const path = join(base, 'lock', name)
-      mkdirSync(path, { recursive: true })
-      return path
-    }
-    const npm = dir('npm')
-    writeFileSync(join(npm, 'package-lock.json'), '{"lockfileVersion":3}')
-    writeFileSync(join(npm, 'yarn.lock'), 'ignored')
-    const yarn = dir('yarn')
-    writeFileSync(join(yarn, 'yarn.lock'), '# yarn lockfile v1')
-    const npmHash = lockfileHash(npm)
-    const yarnHash = lockfileHash(yarn)
-    assert.match(npmHash ?? '', /^[0-9a-f]{16}$/)
-    assert.match(yarnHash ?? '', /^[0-9a-f]{16}$/)
-    assert.notEqual(npmHash, yarnHash)
-    assert.equal(lockfileHash(npm), npmHash)
-    assert.equal(lockfileHash(dir('none')), undefined)
-  })
-
   it('keeps whichever first clone landed, and throws when none did', async () => {
     // Another run's clone lands while this run's is made:
     const ctx = contextOf()
@@ -434,15 +417,27 @@ describe('cache', () => {
         checked.writes.map(write => write.command.split(' ').slice(0, 2)),
         [
           ['fetch', '--quiet'],
+          ['-c', 'maintenance.autoDetach=false'],
           ['remote', 'set-url'],
           ['remote', 'set-url'],
           ['fetch', '--quiet'],
-          ['worktree', 'list'],
           ['worktree', 'prune'],
           ['worktree', 'add'],
           ['worktree', 'remove']
         ]
       )
+      // The fetch's maintenance runs to its end under the lock:
+      assert.ok(
+        calls.some(call => call.args.join(' ') === MAINTENANCE.join(' '))
+      )
+      // Every git call is in English, with no automatic maintenance:
+      for (const call of calls.filter(call => call.file === 'git')) {
+        const env = call.options?.env ?? {}
+        const count = Number(env.GIT_CONFIG_COUNT)
+        assert.equal(env.LC_ALL, 'C', call.args.join(' '))
+        assert.equal(env[`GIT_CONFIG_KEY_${count - 1}`], 'maintenance.auto')
+        assert.equal(env[`GIT_CONFIG_VALUE_${count - 1}`], 'false')
+      }
       // A fetch under the lock is killed past NETWORK_TIMEOUT_MS:
       const fetches = calls.filter(call => call.args[0] === 'fetch')
       assert.equal(fetches.length, 2)
@@ -455,30 +450,43 @@ describe('cache', () => {
 
   it('removes the worktrees of runs that are gone when it adds one, and says a failed removal', async () => {
     const lines: string[] = []
-    const ctx = { ...contextOf(), say: (line: string) => lines.push(line) }
-    // A run whose process is gone (a dead pid) left its worktree:
+    // Each removal under the lock finds only the worktree's `.git` left:
+    const removing: string[][] = []
+    const ctx = {
+      ...contextOf(async (file, args, options) => {
+        if (args[0] === 'worktree' && args[1] === 'remove') {
+          const path = args[args.length - 1]
+          if (existsSync(path)) removing.push(readdirSync(path))
+        }
+        return await execFile(file, args, options)
+      }),
+      say: (line: string) => lines.push(line)
+    }
+    // A run whose process is gone (a dead pid) left its worktree, with its
+    // installed modules:
     const left = await worktree(
       { ...ctx, lock: { runId: 'run-gone', pid: 999999 } },
       MODULE,
       fix,
       'left_Gone'
     )
+    mkdirSync(join(left, 'node_modules', 'dep'), { recursive: true })
+    writeFileSync(join(left, 'node_modules', 'dep', 'index.js'), '')
     const mine = await worktree(ctx, MODULE, fix, 'mine_Mine')
     assert.equal(existsSync(left), false)
     assert.equal(existsSync(mine), true)
     assert.ok(
-      lines.includes(`module cache: removing ${left}, left by run run-gone`) ||
-        lines.some(line =>
-          /^module cache: removing .*left_Gone, left by run run-gone$/.test(
-            line
-          )
-        )
+      lines.some(line =>
+        /^module cache: removing .*left_Gone, left by run run-gone$/.test(line)
+      )
     )
+    assert.deepEqual(removing, [['.git']])
     // A live run's worktree stays when another is added:
     const other = await worktree(ctx, MODULE, fix, 'other_Live')
     assert.equal(existsSync(mine), true)
     await discardWorktree(ctx, MODULE, other)
     assert.equal(existsSync(other), false)
+    assert.deepEqual(removing, [['.git'], ['.git']])
     // A removal that fails is said, naming the path:
     const nowhere = join(ctx.dir, 'worktrees', MODULE, 'never_Made')
     await discardWorktree(ctx, MODULE, nowhere)
@@ -490,6 +498,72 @@ describe('cache', () => {
     )
     await discardWorktree(ctx, MODULE, mine)
     assert.equal(existsSync(mine), false)
+  })
+
+  it("removes a gone run's worktree that git refuses, and goes on", async () => {
+    const lines: string[] = []
+    const ctx = { ...contextOf(), say: (line: string) => lines.push(line) }
+    // A removal cut short: the files and `.git` went, the locked entry stayed.
+    const damaged = await worktree(
+      { ...ctx, lock: { runId: 'run-cut', pid: 999999 } },
+      MODULE,
+      fix,
+      'cut_Short'
+    )
+    rmSync(join(damaged, '.git'))
+    const mine = await worktree(ctx, MODULE, fix, 'mine_After')
+    assert.equal(existsSync(mine), true)
+    assert.equal(existsSync(damaged), false)
+    const listed = await gitIn(
+      ctx,
+      ['worktree', 'list', '--porcelain'],
+      join(ctx.dir, `${MODULE}.git`)
+    )
+    assert.ok(!listed.includes('cut_Short'), listed)
+    // So no later run meets it again:
+    lines.length = 0
+    await worktree(ctx, MODULE, fix, 'mine_Later')
+    assert.deepEqual(lines, [])
+  })
+
+  it('removes an older runner’s unlocked worktree once it has gone untouched for a day', async () => {
+    const ctx = contextOf()
+    const clonePath = await clone(ctx, MODULE)
+    const tree = (label: string): string => {
+      const path = join(ctx.dir, 'worktrees', MODULE, label)
+      mkdirSync(join(ctx.dir, 'worktrees', MODULE), { recursive: true })
+      return path
+    }
+    const old = tree('old-label')
+    const recent = tree('recent-label')
+    for (const path of [old, recent])
+      await gitIn(
+        ctx,
+        ['worktree', 'add', '--detach', '--quiet', path, fix],
+        clonePath
+      )
+    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 3600 * 1000)
+    utimesSync(old, twoDaysAgo, twoDaysAgo)
+    await worktree(ctx, MODULE, fix, 'mine_Now')
+    assert.equal(existsSync(old), false)
+    assert.equal(existsSync(recent), true)
+  })
+
+  it('keeps a live run’s worktree when its clock moves after the run started', async () => {
+    const ctx = contextOf()
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const uptime = process.uptime
+    // The clock is stepped 30 s ahead once this run has started:
+    process.uptime = () => uptime() + 30
+    let mine: string
+    try {
+      mine = await worktree(ctx, MODULE, fix, 'mine_Stepped')
+    } finally {
+      process.uptime = uptime
+    }
+    // Adding another worktree reclaims those of gone runs:
+    await worktree(ctx, MODULE, fix, 'theirs_Other')
+    assert.equal(existsSync(mine), true)
   })
 
   it("runs a claim once at a time, and passes its holder's failure to its waiters", async () => {
@@ -574,6 +648,125 @@ describe('cache', () => {
       readFileSync(join(ctx.dir, 'claims', 'mason', 'failed.json'), 'utf8')
     )
     assert.equal(failure.status, 409)
+  })
+
+  it("passes the holder's Mason status to a waiter, and keeps a claim's own wait", async () => {
+    const ctx = contextOf()
+    const use = { label: 'mason', step: 'its request', waitMs: 60 * 60 * 1000 }
+    const clock = fakeClock(new Date().toISOString())
+    const timed = { ...ctx, lock: { now: clock.now, pause: clock.pause } }
+    let release: () => void = () => {}
+    const held = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const holder = claim(timed, 'mason', use, async () => {
+      await held
+      throw Object.assign(new Error('Mason refused the run'), {
+        name: 'MasonError',
+        status: 409
+      })
+    })
+    const waiter = claim(timed, 'mason', use, async () => 'never')
+    release()
+    await assert.rejects(holder, /Mason refused the run/)
+    await assert.rejects(waiter, (error: Error & { status?: number }) => {
+      assert.equal(error.name, 'MasonError')
+      assert.equal(error.status, 409)
+      assert.equal(statusOf(error), 'blocked')
+      return true
+    })
+    // The context's lock options never replace a claim's own wait:
+    const live = contextOf()
+    const liveClock = fakeClock()
+    const dir = join(live.dir, 'claims', 'held')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, LOCK_FILE),
+      JSON.stringify({ runId: 'run-other', pid: 4242, at: clock.now() })
+    )
+    await assert.rejects(
+      claim(
+        {
+          ...live,
+          lock: {
+            waitMs: 1000,
+            alive: () => true,
+            now: liveClock.now,
+            pause: liveClock.pause
+          }
+        },
+        'held',
+        { label: 'held', step: 'its work', waitMs: 5 * 60 * 1000 },
+        async () => 'never'
+      ),
+      /locked by run run-other .*waited 5 minutes/
+    )
+    assert.ok(liveClock.elapsed() >= 5 * 60 * 1000)
+  })
+
+  it("records no failure of the holder's own setup, so a waiter runs its own checks", async () => {
+    const ctx = contextOf()
+    const use = { label: 'thing', step: 'its work', waitMs: 60 * 60 * 1000 }
+    const failedPath = join(ctx.dir, 'claims', 'setup', 'failed.json')
+    let release: () => void = () => {}
+    const held = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const holder = claim(ctx, 'setup', use, async () => {
+      await held
+      await ownSetup(async () => {
+        throw new Blocked('this Mac lacks ANDROID_HOME')
+      })
+    })
+    const waiter = claim(
+      { ...ctx, lock: { pollMs: 10 } },
+      'setup',
+      use,
+      async () => 'built'
+    )
+    release()
+    await assert.rejects(holder, /lacks ANDROID_HOME/)
+    assert.equal(await waiter, 'built')
+    assert.equal(existsSync(failedPath), false)
+  })
+
+  it('reads an unreadable failure record as none, and never loses the holder’s error to its write', async () => {
+    const lines: string[] = []
+    const ctx = { ...contextOf(), say: (line: string) => lines.push(line) }
+    const use = { label: 'thing', step: 'its work', waitMs: 60 * 60 * 1000 }
+    const dir = join(ctx.dir, 'claims', 'torn')
+    const failedPath = join(dir, 'failed.json')
+    // A record a full disk or a kill cut short:
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(failedPath, '{"runId":"run-x","at":"20')
+    assert.equal(await claim(ctx, 'torn', use, async () => 'done'), 'done')
+    assert.ok(
+      lines.includes(`thing: removing ${failedPath}, which cannot be read`)
+    )
+    assert.equal(existsSync(failedPath), false)
+    // A record that cannot be written is said; the holder's error stands:
+    try {
+      await assert.rejects(
+        claim(ctx, 'torn', use, async () => {
+          chmodSync(dir, 0o500)
+          throw new Error('the pack broke')
+        }),
+        /^Error: the pack broke$/
+      )
+    } finally {
+      chmodSync(dir, 0o700)
+    }
+    assert.ok(
+      lines.some(line =>
+        line.startsWith(
+          `thing: could not record this run's failure in ${failedPath}: `
+        )
+      )
+    )
+    assert.deepEqual(
+      readdirSync(dir).filter(name => name.startsWith('failed.json.')),
+      []
+    )
   })
 
   it('never sets an http.extraheader on any git call', async () => {

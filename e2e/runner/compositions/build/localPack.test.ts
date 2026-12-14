@@ -20,6 +20,7 @@ import {
   notInMason,
   scriptedExec
 } from '../../test/fakes'
+import { lockChecked } from '../../test/lockChecks'
 import { worktree } from '../cache'
 import { MODULES } from '../compositions'
 import {
@@ -224,7 +225,14 @@ describe('the local pack', () => {
       join(other, 'package.json'),
       '{"name":"edge-core-js","version":"9.9.9"}\n'
     )
+    // Its git writes hold the clone's lock, and its install and pack none:
+    const checked = lockChecked(exec.exec, ctx.cache.dir)
+    ctx.exec = checked.exec
+    ctx.cache.exec = checked.exec
     const record = await localPack(ctx, m)
+    assert.deepEqual(checked.unlocked(), [])
+    assert.equal(checked.work.length, 2)
+    assert.deepEqual(checked.lockedWork(), [])
     assert.equal(record.version, '2.56.0')
     // One tarball, the clean one, uploaded from this run's worktree:
     const name = m.url.slice(devSpace.publicBase.length + 1)

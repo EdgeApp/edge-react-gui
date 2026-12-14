@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { before, describe, it } from 'node:test'
@@ -393,6 +393,12 @@ describe("the GUI clone's lock", () => {
     assert.equal(pushed.pushed, true)
     await pruneBuilds(locked)
     assert.deepEqual(checked.unlocked(), [])
+    // The npm install between its git steps holds no lock:
+    assert.ok(
+      checked.work.some(item => item.command.startsWith('npm install')),
+      JSON.stringify(checked.work)
+    )
+    assert.deepEqual(checked.lockedWork(), [])
     const commands = checked.writes.map(write =>
       write.command.split(' ').slice(0, 2).join(' ')
     )
@@ -493,7 +499,79 @@ describe('builds prune', () => {
     })
     await assert.rejects(
       pruneBuilds(ctx),
-      /deleting e2e-build_stuck_00000003 failed: protected branch/
+      /^HarnessFault: deleting e2e-build_stuck_00000003 failed: protected branch$/
     )
+    exec.gitAnswers.length = 0
+
+    // In batches of two, past the first: a branch another prune deleted
+    // meanwhile counts as deleted, and one origin refuses fails alone, with
+    // its reason, once every batch has been tried:
+    for (let i = 1; i <= 5; i++) pushAged(`e2e-build_b${i}_0000001${i}`, 25)
+    const hook = join(world.origins['edge-react-gui'], 'hooks', 'update')
+    writeFileSync(
+      hook,
+      '#!/bin/sh\n[ "$1" = refs/heads/e2e-build_b3_00000013 ] && exit 1\nexit 0\n',
+      { mode: 0o755 }
+    )
+    try {
+      let raced = false
+      const pushes: string[][] = []
+      lines.length = 0
+      await assert.rejects(
+        pruneBuilds(
+          {
+            ...ctx,
+            exec: async (file, args, options) => {
+              if (args.includes('--delete')) {
+                pushes.push(args.slice(args.indexOf('--delete') + 1))
+                if (!raced) {
+                  raced = true
+                  originGit(
+                    'update-ref',
+                    '-d',
+                    'refs/heads/e2e-build_b1_00000011'
+                  )
+                }
+              }
+              return await ctx.exec(file, args, options)
+            }
+          },
+          2
+        ),
+        (error: Error) => {
+          assert.equal(error.name, 'HarnessFault')
+          assert.equal(
+            error.message,
+            'deleting e2e-build_b3_00000013 failed: [remote rejected] (hook declined)'
+          )
+          return true
+        }
+      )
+      assert.deepEqual(pushes, [
+        ['e2e-build_b1_00000011', 'e2e-build_b2_00000012'],
+        ['e2e-build_b2_00000012'],
+        ['e2e-build_b3_00000013', 'e2e-build_b4_00000014'],
+        ['e2e-build_b5_00000015', 'e2e-build_stuck_00000003']
+      ])
+      const left = originGit(
+        'for-each-ref',
+        '--format=%(refname:strip=2)',
+        'refs/heads/e2e-build_*'
+      )
+        .split('\n')
+        .filter(branch => /^e2e-build_(b\d|stuck)_/.test(branch))
+      assert.deepEqual(left, ['e2e-build_b3_00000013'])
+      assert.deepEqual(lines, [
+        'deleted e2e-build_b1_00000011 (already gone from origin)',
+        'deleted e2e-build_b2_00000012 (25 days old)',
+        'deleted e2e-build_b4_00000014 (25 days old)',
+        'deleted e2e-build_b5_00000015 (25 days old)',
+        'deleted e2e-build_stuck_00000003 (30 days old)',
+        lines[5]
+      ])
+      assert.match(lines[5], /^builds prune: deleted 5, kept \d+$/)
+    } finally {
+      rmSync(hook, { force: true })
+    }
   })
 })
