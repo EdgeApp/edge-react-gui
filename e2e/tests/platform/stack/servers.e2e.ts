@@ -20,13 +20,14 @@ import {
   type RateHistoryEntry,
   RATES_DATA
 } from '../../../core/rateHistory'
-import { BlockedError } from '../../../core/result'
+import { BlockedError, HarnessError } from '../../../core/result'
 import {
   accessLines,
   appAsked,
   appRequests,
   EXCHANGE_INFO,
   poll,
+  pollPushDevice,
   requireAsked
 } from '../../../core/serverChecks'
 import { stackLinkOf } from '../../../core/stackLink'
@@ -401,10 +402,12 @@ export default defineHarness({
       await signInWithPassword(ctx, ctx.account('user'), 'phone')
       await dismissModals(ctx, 'phone')
 
-      const device = await poll('push device for the login', async () =>
-        (
-          await control.find('push-devices', holdsLogin)
-        ).find(doc => !earlier.has(doc._id))
+      // The app registers its device, with its token, as it signs in, so a
+      // device that never comes, or comes with no token, is the app's
+      // failure:
+      const device = await pollPushDevice(
+        async () => await control.find('push-devices', holdsLogin),
+        earlier
       )
       ctx.log(`push device ${device._id} holds the login`)
 
@@ -414,10 +417,11 @@ export default defineHarness({
         title,
         body: 'Captured, not delivered'
       })
-      // This launch registered its device above, and the push is the
-      // harness's own, so a capture of it for that device that never comes
-      // is the stack's fault. An earlier run's captures, and this push's for
-      // an earlier run's device, do not answer:
+      // This launch registered its device above, with a token, and the push
+      // is the harness's own, so a capture of it for that device that never
+      // comes is the stack's fault, and so is anything but one captured push
+      // with the token. An earlier run's captures, and this push's for an
+      // earlier run's device, do not answer:
       const captures = await poll(
         'capture of the push',
         async () => {
@@ -438,7 +442,7 @@ export default defineHarness({
         mine[0].outcome !== 'captured' ||
         mine[0].hasToken !== true
       ) {
-        throw new Error(
+        throw new HarnessError(
           `Expected one captured push with a token for ${
             device._id
           }, got ${JSON.stringify(

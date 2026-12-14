@@ -1,3 +1,4 @@
+import type { CouchDoc } from '../stack/couch'
 import { BlockedError, CheckpointFailure, HarnessError } from './result'
 
 /**
@@ -59,6 +60,43 @@ export async function poll<T>(
   throw waitsOn === 'stack'
     ? new HarnessError(message)
     : new CheckpointFailure(message)
+}
+
+/**
+ * Polls the login's push devices (`read`) for this launch's: not one an
+ * earlier run left on a stack reused with --stack (`earlier`, read before
+ * the launch), and one with a token. The app registers its device as it
+ * signs in, with an empty token when Firebase gave it none, and the push
+ * server skips such a device. So running out is the app's failure, and
+ * its message names any device of this launch that has no token.
+ */
+export async function pollPushDevice(
+  read: () => Promise<CouchDoc[]>,
+  earlier: Set<string>,
+  opts: Pick<PollOptions, 'tries' | 'intervalMs' | 'sleep'> = {}
+): Promise<CouchDoc> {
+  let tokenless: string[] = []
+  return await poll(
+    'push device with a token for the login',
+    async () => {
+      const fresh = (await read()).filter(doc => !earlier.has(doc._id))
+      tokenless = fresh.filter(doc => !hasToken(doc)).map(doc => doc._id)
+      return fresh.find(hasToken)
+    },
+    {
+      ...opts,
+      why: () =>
+        tokenless.length === 0
+          ? 'the app registered no device for the login'
+          : `device ${tokenless.join(
+              ', '
+            )} registered with no token, as the app does when Firebase gives it none`
+    }
+  )
+}
+
+function hasToken(doc: CouchDoc): boolean {
+  return typeof doc.deviceToken === 'string' && doc.deviceToken !== ''
 }
 
 export interface AccessLine {

@@ -7,6 +7,7 @@ import {
   appRequests,
   EXCHANGE_INFO,
   poll,
+  pollPushDevice,
   requireAsked
 } from './serverChecks'
 
@@ -241,5 +242,48 @@ describe('poll', () => {
         { sleep: noSleep }
       )
     ).rejects.toBe(broken)
+  })
+})
+
+describe('pollPushDevice', () => {
+  const quick = { tries: 2, sleep: async () => {} }
+
+  it("answers this launch's device with a token, not an earlier run's or one with none", async () => {
+    const docs = [
+      { _id: 'stale', deviceToken: 'old-token' },
+      { _id: 'empty', deviceToken: '' },
+      { _id: 'none' },
+      { _id: 'mine', deviceToken: 'fake-token' }
+    ]
+    expect(
+      await pollPushDevice(async () => docs, new Set(['stale']), quick)
+    ).toBe(docs[3])
+  })
+
+  it('fails the app, naming the device that registered with no token', async () => {
+    const failure = pollPushDevice(
+      async () => [
+        { _id: 'stale', deviceToken: 'old-token' },
+        { _id: 'empty', deviceToken: '' }
+      ],
+      new Set(['stale']),
+      quick
+    )
+    await expect(failure).rejects.toBeInstanceOf(CheckpointFailure)
+    await expect(failure).rejects.toThrow(
+      /^No push device with a token for the login within 2 s: device empty registered with no token, as the app does when Firebase gives it none$/
+    )
+  })
+
+  it('fails the app when it registered no device', async () => {
+    const failure = pollPushDevice(
+      async () => [{ _id: 'stale', deviceToken: 'old-token' }],
+      new Set(['stale']),
+      quick
+    )
+    await expect(failure).rejects.toBeInstanceOf(CheckpointFailure)
+    await expect(failure).rejects.toThrow(
+      /^No push device with a token for the login within 2 s: the app registered no device for the login$/
+    )
   })
 })

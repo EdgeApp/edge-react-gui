@@ -62,6 +62,42 @@ describe('the stack servers spec', () => {
     }
   )
 
+  it('push fails the app when this launch’s device registers with no token', async () => {
+    // The app got no token from Firebase, so it registers its device with
+    // '' once it is up, and the push server captures a push to it as
+    // skipped:
+    let deviceReads = 0
+    const captures: CouchDoc[] = []
+    const find = jest.fn(async (db: string): Promise<CouchDoc[]> => {
+      if (db === 'push-captures') return [...captures]
+      return ++deviceReads > 1
+        ? [{ _id: 'this', loginIds: [LOGIN_ID], deviceToken: '' }]
+        : []
+    })
+    const notifyPush = jest.fn(async () => {
+      captures.push({
+        _id: 'this-push',
+        loginId: LOGIN_ID,
+        title: 'E2E push',
+        deviceId: 'this',
+        outcome: 'skipped',
+        reason: 'no-token',
+        hasToken: false
+      })
+      return { status: 200 }
+    })
+    const ctx = contextOf({ find, notifyPush })
+
+    // jestSetup fakes the timers, so the poll's waits are run here:
+    const done = spec.scenarios.push(ctx).catch((error: unknown) => error)
+    await jest.advanceTimersByTimeAsync(58000)
+    // The device poll's own failure, the app's (`pollPushDevice`):
+    expect(((await done) as Error).message).toBe(
+      'No push device with a token for the login within 58 s: device this registered with no token, as the app does when Firebase gives it none'
+    )
+    expect(notifyPush).not.toHaveBeenCalled()
+  })
+
   it('push checks this launch’s device and its capture on a reused stack', async () => {
     const title = 'E2E push'
     const capture = (_id: string, deviceId: string): CouchDoc => ({
@@ -74,14 +110,21 @@ describe('the stack servers spec', () => {
     })
     // An earlier run left its device, still holding the login, and its
     // capture; this launch's device registers once the app is up:
-    const devices: CouchDoc[] = [{ _id: 'earlier', loginIds: [LOGIN_ID] }]
+    const devices: CouchDoc[] = [
+      { _id: 'earlier', loginIds: [LOGIN_ID], deviceToken: 'old-token' }
+    ]
     const captures: CouchDoc[] = [capture('earlier-run', 'earlier')]
     let deviceReads = 0
     let captureReads = 0
     const find = jest.fn(async (db: string): Promise<CouchDoc[]> => {
       if (db === 'push-devices') {
-        if (++deviceReads === 2)
-          devices.push({ _id: 'this', loginIds: [LOGIN_ID] })
+        if (++deviceReads === 2) {
+          devices.push({
+            _id: 'this',
+            loginIds: [LOGIN_ID],
+            deviceToken: 'fake-token'
+          })
+        }
         return [...devices]
       }
       // The push is captured for the earlier device first, and for this
