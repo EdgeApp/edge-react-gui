@@ -6,6 +6,7 @@ import { before, describe, it } from 'node:test'
 import { defaultConfig } from '../../config'
 import { Blocked, HarnessFault } from '../../errors'
 import { forgetAll } from '../../redact'
+import { fakeClock } from '../../test/fakeClock'
 import { type FakeMason, fakeMason, testTarget } from '../../test/fakeMason'
 import {
   DEV_SPACE,
@@ -20,14 +21,10 @@ import {
   TESTING_SPACE
 } from '../../test/fakes'
 import type { CacheContext } from '../cache'
-import { LOCK_FILE } from '../cloneLock'
-import {
-  type Composition,
-  parseWiths,
-  resolveComposition
-} from '../compositions'
+import { parseWiths, resolveComposition } from '../compositions'
+import { LOCK_FILE, type LockHolder } from '../dirLock'
 import { buildComposition, type BuildContext, ownRefClaimKey } from './compose'
-import { masonClient } from './mason'
+import { masonClient, type MasonHttpRequest } from './mason'
 import { packCacheKey, planPacks } from './packs'
 
 const config = defaultConfig({ HOME: '/nowhere' })
@@ -151,6 +148,79 @@ function harness(
 
 const GUI_BRANCH = 'edge-react-gui=paul/e2eStackSwitch'
 
+/**
+ * Plants another live run's claim on the composition `withs` resolve to (as
+ * a run resolves it), answering the claim's lock file.
+ */
+async function holdClaim(
+  h: Harness,
+  withs: string[],
+  holder: LockHolder
+): Promise<string> {
+  const composition = await resolveComposition(
+    { cache: h.ctx.cache, exec: h.exec.exec, fetchFn: h.ctx.fetchFn },
+    parseWiths(withs)
+  )
+  const dir = join(h.ctx.cache.dir, 'claims', ownRefClaimKey(composition))
+  mkdirSync(dir, { recursive: true })
+  const lock = join(dir, LOCK_FILE)
+  writeFileSync(lock, JSON.stringify(holder))
+  return lock
+}
+
+/**
+ * Runs `build` for two runs at once, holding each run's build request until
+ * the other run has reached its own request, waits on the composition's
+ * claim, or has finished: without a claim, both look for a run in flight
+ * before either requests one, and both request.
+ */
+async function racing<T>(
+  a: Harness,
+  b: Harness,
+  build: (h: Harness) => Promise<T>
+): Promise<T[]> {
+  const ready = new Set<Harness>()
+  let wake: Array<() => void> = []
+  const mark = (h: Harness): void => {
+    ready.add(h)
+    for (const resolve of wake) resolve()
+    wake = []
+  }
+  const until = async (h: Harness): Promise<void> => {
+    while (!ready.has(h)) await new Promise<void>(resolve => wake.push(resolve))
+  }
+  for (const [me, other] of [
+    [a, b],
+    [b, a]
+  ]) {
+    me.ctx.mason = masonClient({
+      target: testTarget(),
+      request: async (request: MasonHttpRequest) => {
+        if (request.method === 'POST') {
+          mark(me)
+          await until(other)
+        }
+        return await me.mason.transport(request)
+      }
+    })
+    const say = me.ctx.say
+    me.ctx.say = line => {
+      say(line)
+      if (/: waiting for run .* to finish its build request$/.test(line))
+        mark(me)
+    }
+  }
+  return await Promise.all(
+    [a, b].map(async h => {
+      try {
+        return await build(h)
+      } finally {
+        mark(h)
+      }
+    })
+  )
+}
+
 describe("the GUI ref's own build", () => {
   it('reuses complete builds with no request', async () => {
     const h = harness()
@@ -225,31 +295,44 @@ describe("the GUI ref's own build", () => {
     )
   })
 
+  it('makes one build request when the second run looks before the first run’s request lands', async () => {
+    const a = harness({ fresh: true })
+    const b = harness({ machine: a })
+    const [first, second] = await racing(
+      a,
+      b,
+      async h => await h.build([GUI_BRANCH])
+    )
+    assert.equal(a.posts().length, 1)
+    assert.equal(first.run, second.run)
+    // The run that came second waited on the claim, and said so:
+    assert.ok(
+      [...a.lines, ...b.lines].some(line =>
+        /^composition paul\/e2eStackSwitch@[0-9a-f]{8}: waiting for run .* to finish its build request$/.test(
+          line
+        )
+      )
+    )
+  })
+
   it('keeps waiting past 10 minutes on a live claim, then reuses what its holder built', async () => {
     const h = harness({ fresh: true })
     const gui = h.world.commits.gui
-    const key = ownRefClaimKey({
-      gui: { ref: 'paul/e2eStackSwitch', commit: gui },
-      production: false
-    } as unknown as Composition)
-    const dir = join(h.ctx.cache.dir, 'claims', key)
-    mkdirSync(dir, { recursive: true })
-    const lock = join(dir, LOCK_FILE)
-    writeFileSync(
-      lock,
-      JSON.stringify({ runId: 'other', pid: 4242, at: '2026-12-01T09:59:00Z' })
-    )
-    let clock = Date.parse('2026-12-01T10:00:00Z')
-    const start = clock
+    const lock = await holdClaim(h, [GUI_BRANCH], {
+      runId: 'other',
+      pid: 4242,
+      at: '2026-12-01T09:59:00Z'
+    })
+    const clock = fakeClock('2026-12-01T10:00:00Z')
     let finished = false
     h.ctx.cache.lock = {
       // The holder's process lives throughout:
       alive: () => true,
-      now: () => new Date(clock),
+      now: clock.now,
       pause: async ms => {
-        clock += ms
+        await clock.pause(ms)
         // The holder's build finishes after 25 minutes:
-        if (!finished && clock - start > 25 * 60 * 1000) {
+        if (!finished && clock.elapsed() > 25 * 60 * 1000) {
           finished = true
           for (const platform of ['ios', 'android'] as const)
             h.mason.addBuild({
@@ -272,23 +355,16 @@ describe("the GUI ref's own build", () => {
 
   it('blocks once a live claim outlasts buildTimeoutMinutes, naming its run', async () => {
     const h = harness({ fresh: true })
-    const key = ownRefClaimKey({
-      gui: { ref: 'paul/e2eStackSwitch', commit: h.world.commits.gui },
-      production: false
-    } as unknown as Composition)
-    const dir = join(h.ctx.cache.dir, 'claims', key)
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(
-      join(dir, LOCK_FILE),
-      JSON.stringify({ runId: 'other', pid: 4242, at: '2026-12-01T09:59:00Z' })
-    )
-    let clock = 0
+    await holdClaim(h, [GUI_BRANCH], {
+      runId: 'other',
+      pid: 4242,
+      at: '2026-12-01T09:59:00Z'
+    })
+    const clock = fakeClock()
     h.ctx.cache.lock = {
       alive: () => true,
-      now: () => new Date(clock),
-      pause: async ms => {
-        clock += ms
-      }
+      now: clock.now,
+      pause: clock.pause
     }
     await assert.rejects(h.build([GUI_BRANCH]), (error: Error) => {
       assert.ok(error instanceof Blocked)
@@ -298,7 +374,7 @@ describe("the GUI ref's own build", () => {
       )
       return true
     })
-    assert.ok(clock >= 90 * 60 * 1000)
+    assert.ok(clock.elapsed() >= 90 * 60 * 1000)
     assert.deepEqual(h.posts(), [])
   })
 
@@ -330,6 +406,32 @@ describe("the GUI ref's own build", () => {
       }
     )
     assert.deepEqual(h.posts(), [])
+  })
+
+  it('passes on a failure to read the Masonfile, other than its absence', async () => {
+    const broken = harness()
+    broken.exec.gitAnswers.push({
+      match: ':Masonfile.ts',
+      result: { code: 128, stdout: '', stderr: 'fatal: unable to read tree' }
+    })
+    await assert.rejects(broken.build([GUI_BRANCH]), (error: Error) => {
+      assert.equal(error.name, 'Error')
+      assert.match(error.message, /^git show failed .*unable to read tree/)
+      return true
+    })
+    const absent = harness()
+    absent.exec.gitAnswers.push({
+      match: ':Masonfile.ts',
+      result: {
+        code: 128,
+        stdout: '',
+        stderr: "fatal: path 'Masonfile.ts' does not exist in 'abc'"
+      }
+    })
+    await assert.rejects(
+      absent.build([GUI_BRANCH]),
+      /paul\/e2eStackSwitch has no e2e build variant/
+    )
   })
 
   it("builds the GUI ref when every named dependency is the app's own, with no push", async () => {
@@ -555,6 +657,34 @@ describe('a build branch', () => {
     assert.ok(!h.exec.calls.some(call => call.file === 'sh'))
   })
 
+  it('fails a run that waited on a composition with the error its claimer hit, packing once', async () => {
+    const a = harness({ fresh: true })
+    const b = harness({ machine: a })
+    for (const h of [a, b])
+      h.exec.fail = { match: 'npm ci', code: 1, output: 'ERR! broken' }
+    const withs = [GUI_BRANCH, 'edge-core-js=jon/fixLogin']
+    const results = await Promise.allSettled([a.build(withs), b.build(withs)])
+    const errors = results.map(result =>
+      result.status === 'rejected' ? (result.reason as Error) : undefined
+    )
+    assert.ok(errors.every(error => error?.name === 'HarnessFault'))
+    const messages = errors.map(error => error!.message).sort()
+    assert.match(
+      messages[0],
+      /^composition [0-9a-f]{8}: run .* failed it at .* while this run waited: pack edge-core-js@jon\/fixLogin failed at install/
+    )
+    assert.match(
+      messages[1],
+      /^pack edge-core-js@jon\/fixLogin failed at install/
+    )
+    // One pack attempt between them, and no request:
+    const installs = [...a.exec.calls, ...b.exec.calls].filter(
+      call => call.command?.startsWith('npm ci') === true
+    )
+    assert.equal(installs.length, 1)
+    assert.deepEqual(a.posts(), [])
+  })
+
   it('names a new branch with the run id, and faults when origin already has it', async () => {
     const h = harness({ fresh: true })
     h.ctx.runId = () => 'Zz9a'
@@ -601,7 +731,7 @@ describe('a build branch', () => {
     const runId = claimer === a ? 'AAAA' : 'BBBB'
     const added = claimer.exec.calls
       .filter(call => call.args[0] === 'worktree' && call.args[1] === 'add')
-      .map(call => String(call.args[4]))
+      .map(call => String(call.args[call.args.length - 2]))
     assert.equal(added.length, 2)
     assert.match(added[0], new RegExp(`/edge-core-js/[^/]+_${runId}$`))
     assert.match(

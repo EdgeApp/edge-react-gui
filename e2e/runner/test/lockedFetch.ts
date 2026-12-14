@@ -1,4 +1,4 @@
-// A fake run for cloneLock.test.ts, as its own process (a second checkout):
+// A fake run for dirLock.test.ts, as its own process (a second checkout):
 // it fetches one module into a shared module cache, logging when each git
 // fetch starts and ends, with each fetch held open a moment so runs overlap.
 //
@@ -7,16 +7,33 @@
 import { appendFileSync } from 'node:fs'
 
 import { fetchOrigin } from '../compositions/cache'
-import { setLockRunId } from '../compositions/cloneLock'
+import { setLockRunId } from '../compositions/dirLock'
 import { type Exec, execFile } from '../exec'
 
-/** Runs git, logging each fetch's start and end around a short hold. */
-export function loggingExec(logPath: string, label: string): Exec {
+/** How long each logged fetch is held open before it runs (or answers). */
+export const FETCH_HOLD_MS = 300
+
+/**
+ * Runs git, logging each fetch's start and end around a hold of
+ * FETCH_HOLD_MS. With `fixed`, a fetch is that hold alone, answered without
+ * running git, and origin's URL is answered as `fixed.remote`, so each run's
+ * locked step takes a fixed time.
+ */
+export function loggingExec(
+  logPath: string,
+  label: string,
+  fixed?: { remote: string }
+): Exec {
   return async (file, args, options) => {
+    if (fixed != null && args[0] === 'remote' && args[1] === 'get-url')
+      return { code: 0, stdout: `${fixed.remote}\n`, stderr: '' }
     if (args[0] !== 'fetch') return await execFile(file, args, options)
     appendFileSync(logPath, `start ${label} ${Date.now()}\n`)
-    await new Promise(resolve => setTimeout(resolve, 300))
-    const result = await execFile(file, args, options)
+    await new Promise(resolve => setTimeout(resolve, FETCH_HOLD_MS))
+    const result =
+      fixed != null
+        ? { code: 0, stdout: '', stderr: '' }
+        : await execFile(file, args, options)
     appendFileSync(logPath, `end ${label} ${Date.now()}\n`)
     return result
   }

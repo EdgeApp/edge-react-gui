@@ -3,21 +3,20 @@
 // own) the build is the GUI ref's own `e2e` build. Otherwise it is a build
 // branch's, `e2e-build_<identifier>_<hash8>_<run4>`: a branch of this
 // composition is reused (one with complete builds first, else the newest);
-// with none, a new branch with its own run id is packed, pushed and built
+// with none, a new branch with its own `<run4>` is packed, pushed and built
 // after every check that can block has passed. Runs of one composition
 // started at once take turns on its claim (`<cache>/claims/<key>/`), held
-// from finding no branch until the build is requested: the first packs,
-// pushes and requests the build, and the others find its branch and join
-// its run, so the composition is packed and built once.
+// from finding no complete build until the build is requested: the first
+// packs, pushes and requests the build (or requests it on the branch it
+// found), and the others find its branch and join its run, so the
+// composition is packed and built once. A claim holder's failure is the
+// failure of the runs that waited for it (cache.ts's `claim`).
 
 import { createHash } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
-import { join } from 'node:path'
 
 import { HarnessFault } from '../../errors'
 import type { Space } from '../../testingSecrets'
-import { branchesWithPrefix, fetchOrigin, showFile } from '../cache'
-import { withCloneLock } from '../cloneLock'
+import { branchesWithPrefix, claim, fetchOrigin, showFile } from '../cache'
 import {
   buildBranchOf,
   buildBranchPrefixOf,
@@ -99,7 +98,13 @@ async function e2eRequest(
     GUI,
     commit,
     'Masonfile.ts'
-  ).catch(() => undefined)
+  ).catch((error: unknown) => {
+    // A commit with no Masonfile has no e2e param; any other failure (a
+    // fetch, the clone's lock) is its own:
+    if (/does not exist in|exists on disk, but not in/.test(String(error)))
+      return undefined
+    throw error
+  })
   requireE2eParam(masonfile, ref)
   const request = e2eRequestOf(masonfile!, composition.production, ref)
   ctx.say(`e2e app ${request.app}`)
@@ -236,25 +241,28 @@ export const ownRefClaimKey = (composition: Composition): string =>
     .digest('hex')}`
 
 /**
- * Runs `fn` holding a composition's claim, `<cache>/claims/<key>/edge-e2e.lock`:
- * the module cache's lock primitive, held from finding no build until the
- * build is requested. A waiter waits while the holder's process lives, up
- * to `buildTimeoutMinutes`, and takes over a claim whose process is gone.
+ * Runs `fn` holding a composition's claim, `<cache>/claims/<key>/` (cache.ts's
+ * `claim`), from finding no complete build until the build is requested. A
+ * waiter waits while the holder's process lives, up to `buildTimeoutMinutes`
+ * (the holder may be packing native modules), takes over a claim whose
+ * process is gone, and fails at once with the holder's error when the holder
+ * failed after this run began.
  */
 async function claimComposition<T>(
   ctx: BuildContext,
-  claim: { key: string; label: string },
+  what: { key: string; label: string },
   fn: () => Promise<T>
 ): Promise<T> {
-  const dir = join(ctx.cache.dir, 'claims', claim.key)
-  mkdirSync(dir, { recursive: true })
-  return await withCloneLock(dir, fn, {
-    say: ctx.say,
-    waitMs: ctx.buildTimeoutMinutes * 60 * 1000,
-    ...ctx.cache.lock,
-    label: claim.label,
-    step: 'its build request'
-  })
+  return await claim(
+    { ...ctx.cache, say: ctx.say },
+    what.key,
+    {
+      label: what.label,
+      step: 'its build request',
+      waitMs: ctx.buildTimeoutMinutes * 60 * 1000
+    },
+    fn
+  )
 }
 
 /**
@@ -351,9 +359,9 @@ async function onBranch(
 }
 
 /**
- * The composition's build branch on origin: one whose builds are complete
- * (answered as reused), else the newest (its run in flight joined, or its
- * build requested). Undefined when there is none.
+ * The composition's build branch on origin: one whose builds are complete,
+ * answered as reused, else the newest, answered for the caller to build on.
+ * Undefined when there is none.
  */
 async function findBranch(
   ctx: BuildContext,
@@ -402,7 +410,8 @@ async function packAndRequest(
   request: E2eRequest
 ): Promise<Requested> {
   const { gui } = composition
-  // One id for this run's branch and the worktrees it packs and commits in:
+  // One `<run4>` for this run's branch and the worktrees it packs and
+  // commits in:
   const runId = ctx.runId?.() ?? newRunId()
   const branch = buildBranchOf(composition, plan.modules, hash, runId)
   ctx.say(`build branch ${branch}`)
@@ -436,7 +445,8 @@ async function packAndRequest(
     composition,
     plan,
     hash,
-    branch
+    branch,
+    run4: runId
   })
   if (!pushed.pushed) {
     // Only a run id drawn twice for one composition lands here:

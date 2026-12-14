@@ -11,11 +11,12 @@ import { type Exec, mustSucceed } from '../../exec'
 import {
   type CacheContext,
   clone,
+  discardWorktree,
   fetchOrigin,
   gitEnv,
   gitIn,
   locked,
-  removeWorktree,
+  NETWORK_TIMEOUT_MS,
   worktree
 } from '../cache'
 import { type Composition, GUI } from '../compositions'
@@ -24,6 +25,9 @@ import { applyPins } from './tarball'
 
 /** Build branches older than this are pruned. */
 export const PRUNE_DAYS = 14
+
+/** How many branches one prune push deletes. */
+export const PRUNE_BATCH = 50
 
 export interface BranchContext {
   cache: CacheContext
@@ -113,10 +117,10 @@ export function compositionLines(
 }
 
 /**
- * Commits the GUI commit with the root pins on a reset `build-<hash8>`
- * worktree and pushes it. Answers the commit, or `pushed: false` when origin
- * refused it because another machine pushed the branch first. The worktree
- * is removed afterwards, whatever happened.
+ * Commits the GUI commit with the root pins in this run's own new
+ * `build-<hash8>_<run4>` worktree and pushes it. Answers the commit, or
+ * `pushed: false` when origin refused it because another machine pushed the
+ * branch first. The worktree is removed afterwards, whatever happened.
  */
 export async function pushBuildBranch(
   ctx: BranchContext,
@@ -125,22 +129,22 @@ export async function pushBuildBranch(
     plan: PackPlan
     hash: string
     branch: string
+    /** The build branch's `<run4>`, which labels the run's worktree. */
+    run4: string
   }
 ): Promise<{ commit: string; pushed: boolean }> {
-  const { composition, plan, hash, branch } = input
+  const { composition, plan, hash, branch, run4 } = input
   const { gui } = composition
-  // Each run has its own worktree, labelled with its run id (the branch's
-  // last part): two runs building one composition at once never reset each
-  // other's files, and no lock spans the npm install below.
+  // Each run has its own worktree, made fresh at the GUI commit: two runs
+  // building one composition at once never reset each other's files, and no
+  // lock spans the npm install below.
   const dir = await worktree(
     ctx.cache,
     GUI,
     gui.commit,
-    `build-${hash.slice(0, 8)}_${branch.split('_').pop() ?? ''}`
+    `build-${hash.slice(0, 8)}_${run4}`
   )
   try {
-    await gitIn(ctx.cache, ['reset', '--quiet', '--hard', gui.commit], dir)
-    await gitIn(ctx.cache, ['clean', '-ffdxq', '-e', 'node_modules'], dir)
     const pkgPath = join(dir, 'package.json')
     const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
     writeFileSync(
@@ -166,8 +170,10 @@ export async function pushBuildBranch(
         )}`
       )
     }
-    // Each git command that writes to the bare clone holds its lock for
-    // that command alone:
+    // A git command that touches the clone's shared objects, refs or config
+    // (add and commit write objects; the push sends them over the clone's
+    // connection to origin) holds the clone's lock for that command alone.
+    // Reads, and the npm install in this run's own worktree, take none:
     const clonePath = await clone(ctx.cache, GUI)
     const step = async <T>(fn: () => Promise<T>): Promise<T> =>
       await locked(ctx.cache, clonePath, fn)
@@ -213,7 +219,7 @@ export async function pushBuildBranch(
         await ctx.exec(
           'git',
           ['push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`],
-          { cwd: dir, env: pushEnv(ctx) }
+          { cwd: dir, env: pushEnv(ctx), timeoutMs: NETWORK_TIMEOUT_MS }
         )
     )
     if (push.code !== 0) {
@@ -224,7 +230,7 @@ export async function pushBuildBranch(
     }
     return { commit, pushed: true }
   } finally {
-    await removeWorktree(ctx.cache, GUI, dir).catch(() => undefined)
+    await discardWorktree(ctx.cache, GUI, dir)
   }
 }
 
@@ -235,7 +241,10 @@ export function identifierOfBranch(branch: string): string {
     .replace(/_[0-9a-f]{8}(_[1-9A-HJ-NP-Za-km-z]{4})?$/, '')
 }
 
-/** Deletes `e2e-build_*` branches whose tips are older than 14 days. */
+/**
+ * Deletes `e2e-build_*` branches whose tips are older than 14 days, up to
+ * PRUNE_BATCH in one push, each push holding the clone's lock.
+ */
 export async function pruneBuilds(
   ctx: BranchContext
 ): Promise<{ deleted: string[]; kept: number }> {
@@ -250,42 +259,51 @@ export async function pruneBuilds(
     path
   )
   const cutoff = ctx.now().getTime() - PRUNE_DAYS * 24 * 3600 * 1000
-  const deleted: string[] = []
+  const stale: Array<{ branch: string; at: number }> = []
   let kept = 0
   for (const line of listing.split('\n')) {
     if (line.trim() === '') continue
     const [branch, stamp] = line.trim().split(' ')
     const at = Number(stamp) * 1000
-    if (at >= cutoff) {
-      kept++
-      continue
-    }
+    if (at >= cutoff) kept++
+    else stale.push({ branch, at })
+  }
+  const deleted: string[] = []
+  for (let i = 0; i < stale.length; i += PRUNE_BATCH) {
+    const batch = stale.slice(i, i + PRUNE_BATCH)
     const result = await locked(
       ctx.cache,
       path,
       async () =>
         await ctx.exec(
           'git',
-          ['push', '--quiet', 'origin', '--delete', branch],
-          {
-            cwd: path,
-            env: pushEnv(ctx)
-          }
+          [
+            'push',
+            '--quiet',
+            'origin',
+            '--delete',
+            ...batch.map(item => item.branch)
+          ],
+          { cwd: path, env: pushEnv(ctx), timeoutMs: NETWORK_TIMEOUT_MS }
         )
     )
     if (result.code !== 0) {
       throw new HarnessFault(
-        `deleting ${branch} failed: ${lastLine(
+        `deleting ${batch
+          .map(item => item.branch)
+          .join(', ')} failed: ${lastLine(
           result.stderr !== '' ? result.stderr : result.stdout
         )}`
       )
     }
-    deleted.push(branch)
-    ctx.say(
-      `deleted ${branch} (${Math.floor(
-        (ctx.now().getTime() - at) / (24 * 3600 * 1000)
-      )} days old)`
-    )
+    for (const { branch, at } of batch) {
+      deleted.push(branch)
+      ctx.say(
+        `deleted ${branch} (${Math.floor(
+          (ctx.now().getTime() - at) / (24 * 3600 * 1000)
+        )} days old)`
+      )
+    }
   }
   ctx.say(`builds prune: deleted ${deleted.length}, kept ${kept}`)
   return { deleted, kept }

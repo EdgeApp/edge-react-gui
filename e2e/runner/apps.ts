@@ -40,8 +40,8 @@ import { DEVELOP_APP, PRODUCTION_APP } from './compositions/build/mason'
 import {
   type LockOptions,
   lockRunId,
-  withCloneLock
-} from './compositions/cloneLock'
+  withDirLock
+} from './compositions/dirLock'
 import type { DevicesClient, EdgeDevice } from './devices'
 import { HarnessFault } from './errors'
 
@@ -319,7 +319,7 @@ export async function localBuild(
   const before = kept()
   if (before != null) return reuse(before)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  return await withCloneLock(
+  return await withDirLock(
     dir,
     async () => {
       const after = kept()

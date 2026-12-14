@@ -11,6 +11,7 @@ import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import { noteChild } from './compositions/dirLock'
 import { Blocked, HarnessFault } from './errors'
 import type { MasonTarget } from './mason'
 import { resolvedMasonBin } from './masonCli'
@@ -34,7 +35,11 @@ export type Exec = (
   options?: ExecOptions
 ) => Promise<ExecResult>
 
-/** Runs a child process, answering its exit code and output. */
+/**
+ * Runs a child process, answering its exit code and output. A child that
+ * outlives `timeoutMs` is killed, and its stderr ends by saying so. A child
+ * started under a clone's lock is recorded in it (dirLock.ts's noteChild).
+ */
 export const execFile: Exec = async (file, args, options = {}) =>
   await new Promise(resolve => {
     const child = spawn(file, args, {
@@ -42,11 +47,17 @@ export const execFile: Exec = async (file, args, options = {}) =>
       env: options.env ?? process.env,
       stdio: ['pipe', 'pipe', 'pipe']
     })
+    noteChild(child.pid)
     const stdout: Buffer[] = []
     const stderr: Buffer[] = []
     let timer: NodeJS.Timeout | undefined
-    if (options.timeoutMs != null) {
-      timer = setTimeout(() => child.kill('SIGKILL'), options.timeoutMs)
+    let timedOut = ''
+    const { timeoutMs } = options
+    if (timeoutMs != null) {
+      timer = setTimeout(() => {
+        timedOut = `\n${file} timed out after ${timeoutMs} ms\n`
+        child.kill('SIGKILL')
+      }, timeoutMs)
     }
     child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk))
     child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk))
@@ -59,7 +70,7 @@ export const execFile: Exec = async (file, args, options = {}) =>
       resolve({
         code: code ?? 1,
         stdout: Buffer.concat(stdout).toString('utf8'),
-        stderr: Buffer.concat(stderr).toString('utf8')
+        stderr: Buffer.concat(stderr).toString('utf8') + timedOut
       })
     })
     child.stdin.on('error', () => undefined)

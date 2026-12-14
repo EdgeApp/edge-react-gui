@@ -43,21 +43,29 @@ before(() => {
   world = moduleWorld()
 })
 
-function harness(
-  options: { platform?: NodeJS.Platform; devKey?: boolean } = {}
-): {
+interface Harness {
   ctx: LocalPackContext
   exec: ReturnType<typeof scriptedExec>
   dev: ReturnType<typeof fakeSpaces>
   lines: string[]
   served: Map<string, Buffer>
-} {
+}
+
+function harness(
+  options: {
+    platform?: NodeJS.Platform
+    devKey?: boolean
+    /** Another run on the same machine: its module cache and dev Space. */
+    machine?: Harness
+  } = {}
+): Harness {
   const exec = scriptedExec()
-  const dev = fakeSpaces()
+  const other = options.machine
+  const dev = other?.dev ?? fakeSpaces()
   const lines: string[] = []
-  const served = new Map<string, Buffer>()
+  const served = other?.served ?? new Map<string, Buffer>()
   const cache = {
-    ...world.cache(),
+    ...world.cache(other?.ctx.cache.dir),
     exec: exec.exec,
     remoteFor: (module: string) =>
       world.origins[module === 'react-native-monero' ? 'zcash-native' : module]
@@ -163,7 +171,7 @@ describe('the local pack', () => {
       assert.equal(call.env?.ANDROID_HOME, RUNNER_ENV.ANDROID_HOME)
       assert.equal(call.env?.HUSKY, '0')
       assert.equal(call.env?.CI, 'true')
-      // The run's own worktree, labelled with its run id:
+      // The run's own worktree, labelled with its build branch's <run4>:
       assert.ok(
         call.cwd?.endsWith(`edge-core-js/${String(m.label)}_Run1`) === true
       )
@@ -197,24 +205,25 @@ describe('the local pack', () => {
     )
   })
 
-  it('packs in its own worktree, resetting what a failed attempt of its run left, and never another run’s', async () => {
+  it('packs in its own new worktree, never another run’s', async () => {
     const { ctx, exec, dev } = harness()
     const m = core()
-    const leftover = async (label: string): Promise<string> => {
-      const dir = await worktree(ctx.cache, m.module, m.commit!, label)
-      mkdirSync(join(dir, PACK_DIR), { recursive: true })
-      writeFileSync(
-        join(dir, PACK_DIR, 'edge-core-js-2.56.0-stale.tgz'),
-        'stale'
-      )
-      writeFileSync(
-        join(dir, 'package.json'),
-        '{"name":"edge-core-js","version":"9.9.9"}\n'
-      )
-      return dir
-    }
-    const mine = await leftover(`${String(m.label)}_Run1`)
-    const other = await leftover(`${String(m.label)}_Run2`)
+    // Another live run's worktree of the same commit, mid-pack:
+    const other = await worktree(
+      ctx.cache,
+      m.module,
+      m.commit!,
+      `${String(m.label)}_Run2`
+    )
+    mkdirSync(join(other, PACK_DIR), { recursive: true })
+    writeFileSync(
+      join(other, PACK_DIR, 'edge-core-js-2.56.0-stale.tgz'),
+      'stale'
+    )
+    writeFileSync(
+      join(other, 'package.json'),
+      '{"name":"edge-core-js","version":"9.9.9"}\n'
+    )
     const record = await localPack(ctx, m)
     assert.equal(record.version, '2.56.0')
     // One tarball, the clean one, uploaded from this run's worktree:
@@ -223,6 +232,8 @@ describe('the local pack', () => {
       dev.puts.map(put => put.name),
       [`${DEV_SPACE.bucket}/${name}`]
     )
+    const mine = exec.calls.find(call => call.file === 'sh')!.cwd!
+    assert.match(mine, /_Run1$/)
     assert.equal(existsSync(mine), false)
     // Another run's worktree is left as it was:
     assert.deepEqual(readdirSync(join(other, PACK_DIR)), [
@@ -257,6 +268,30 @@ describe('the local pack', () => {
     assert.equal(record.sha512, integrity(Buffer.from('served')))
     assert.deepEqual(exec.calls, [])
     assert.deepEqual(dev.puts, [])
+  })
+
+  it('packs one tarball once for two runs on one machine that need it at once', async () => {
+    const one = harness()
+    const two = harness({ machine: one })
+    two.ctx.runId = () => 'Run2'
+    const m = core()
+    const [first, second] = await Promise.all([
+      localPack(one.ctx, m),
+      localPack(two.ctx, m)
+    ])
+    assert.equal(one.dev.puts.length, 1)
+    // One uploaded it; the other found it on the dev Space:
+    assert.notEqual(first.uploaded, second.uploaded)
+    assert.equal(first.sha512, second.sha512)
+    const packs = [...one.exec.calls, ...two.exec.calls].filter(
+      call => call.command?.startsWith('npm pack') === true
+    )
+    assert.equal(packs.length, 1)
+    assert.ok(
+      [...one.lines, ...two.lines].some(line =>
+        /^pack .*: waiting for run .* to finish its pack$/.test(line)
+      )
+    )
   })
 
   it('takes a tarball that appeared on the dev Space while it packed as a cache hit, uploading nothing', async () => {

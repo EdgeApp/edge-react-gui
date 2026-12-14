@@ -15,11 +15,13 @@ import {
   moduleWorld,
   scriptedExec
 } from '../../test/fakes'
-import { type CacheContext, worktree } from '../cache'
+import { lockChecked } from '../../test/lockChecks'
+import { type CacheContext, NETWORK_TIMEOUT_MS } from '../cache'
 import {
   buildBranchOf,
   type Composition,
   compositionHash,
+  newRunId,
   parseWiths,
   resolveComposition
 } from '../compositions'
@@ -27,6 +29,7 @@ import {
   type BranchContext,
   checkPushAccess,
   identifierOfBranch,
+  PRUNE_BATCH,
   pruneBuilds,
   pushBuildBranch
 } from './branch'
@@ -49,6 +52,8 @@ interface Setup {
   plan: PackPlan
   hash: string
   branch: string
+  /** The branch's `<run4>`, which labels its worktree. */
+  run4: string
 }
 
 async function setup(withs = ['edge-core-js=2.57.0']): Promise<Setup> {
@@ -71,13 +76,15 @@ async function setup(withs = ['edge-core-js=2.57.0']): Promise<Setup> {
     composition.gui.commit,
     plan.modules.map(m => [m.module, m.value])
   )
+  const run4 = newRunId()
   return {
     exec,
     lines,
     composition,
     plan,
     hash,
-    branch: buildBranchOf(composition, plan.modules, hash),
+    branch: buildBranchOf(composition, plan.modules, hash, run4),
+    run4,
     ctx: {
       cache,
       exec: exec.exec,
@@ -117,7 +124,8 @@ function assertNoToken(exec: Setup['exec'], lines: string[]): void {
 describe('the build branch', () => {
   it('commits only the pinned package.json and lockfile, and pushes with no token', async () => {
     forgetAll()
-    const { ctx, exec, lines, composition, plan, hash, branch } = await setup()
+    const { ctx, exec, lines, composition, plan, hash, branch, run4 } =
+      await setup()
     assert.match(
       branch,
       /^e2e-build_paul_e2eStackSwitch_[0-9a-f]{8}_[1-9A-HJ-NP-Za-km-z]{4}$/
@@ -127,7 +135,8 @@ describe('the build branch', () => {
       composition,
       plan,
       hash,
-      branch
+      branch,
+      run4
     })
     assert.equal(pushed.pushed, true)
     assert.equal(originGit('rev-parse', `refs/heads/${branch}`), pushed.commit)
@@ -227,7 +236,7 @@ describe('the build branch', () => {
   })
 
   it('answers pushed: false when another machine pushed the branch first', async () => {
-    const { ctx, composition, plan, hash, branch } = await setup([
+    const { ctx, composition, plan, hash, branch, run4 } = await setup([
       'edge-core-js=2.57.0',
       'edge-login-ui-rn=3.1.0'
     ])
@@ -236,23 +245,16 @@ describe('the build branch', () => {
       composition,
       plan,
       hash,
-      branch
+      branch,
+      run4
     })
     assert.equal(pushed.pushed, false)
     assert.equal(originGit('rev-parse', `refs/heads/${branch}`), theirs)
   })
 
-  it('commits a pin that changes neither file, and resets a worktree a failed attempt moved', async () => {
-    const { ctx, exec, composition, plan, hash } = await setup()
+  it('commits a pin that changes neither file', async () => {
+    const { ctx, exec, composition, plan, hash, run4 } = await setup()
     const branch = `e2e-build_empty_${hash.slice(0, 8)}`
-    const dir = await worktree(
-      ctx.cache,
-      'edge-react-gui',
-      composition.gui.commit,
-      `build-${hash.slice(0, 8)}`
-    )
-    fixtureGit(dir, 'checkout', '--quiet', '--detach', world.commits.guiOld)
-    writeFileSync(join(dir, 'package.json'), '{"moved":true}\n')
     const inner = exec.exec
     const noLockChange: Exec = async (file, args, options) =>
       file === 'npm'
@@ -260,7 +262,7 @@ describe('the build branch', () => {
         : await inner(file, args, options)
     const pushed = await pushBuildBranch(
       { ...ctx, exec: noLockChange },
-      { composition, plan: { ...plan, rootPins: {} }, hash, branch }
+      { composition, plan: { ...plan, rootPins: {} }, hash, branch, run4 }
     )
     assert.equal(pushed.pushed, true)
     assert.equal(
@@ -275,7 +277,7 @@ describe('the build branch', () => {
 
   it('removes the worktree after a failed install, commit or push', async () => {
     for (const failing of ['npm', 'commit', 'push']) {
-      const { ctx, exec, composition, plan, hash, branch } = await setup()
+      const { ctx, exec, composition, plan, hash, branch, run4 } = await setup()
       const inner = exec.exec
       const failed: Exec = async (file, args, options) => {
         if (
@@ -288,7 +290,7 @@ describe('the build branch', () => {
       await assert.rejects(
         pushBuildBranch(
           { ...ctx, exec: failed },
-          { composition, plan, hash, branch }
+          { composition, plan, hash, branch, run4 }
         ),
         new RegExp(`${failing} broke|git commit failed`)
       )
@@ -298,7 +300,7 @@ describe('the build branch', () => {
             ctx.cache.dir,
             'worktrees',
             'edge-react-gui',
-            `build-${hash.slice(0, 8)}`
+            `build-${hash.slice(0, 8)}_${run4}`
           )
         ),
         failing
@@ -321,7 +323,7 @@ describe('the build commit identity', () => {
   }
 
   it("commits as the machine's configured git account", async () => {
-    const { ctx, composition, plan, hash, branch } = await setup()
+    const { ctx, composition, plan, hash, branch, run4 } = await setup()
     // A fresh branch: an earlier case pushed this composition's already.
     try {
       originGit('branch', '-D', branch)
@@ -340,7 +342,8 @@ describe('the build commit identity', () => {
       composition,
       plan,
       hash,
-      branch
+      branch,
+      run4
     })
     assert.equal(
       originGit('log', '-1', '--format=%an <%ae>|%cn <%ce>', pushed.commit),
@@ -360,6 +363,49 @@ describe('the build commit identity', () => {
     assert.ok(
       !exec.calls.some(call => call.file === 'git' && call.args[0] === 'push')
     )
+  })
+})
+
+describe("the GUI clone's lock", () => {
+  it('is held for each git write of the build branch, and of a prune', async () => {
+    const { ctx, composition, plan, hash, branch, run4 } = await setup()
+    const timeouts: Array<number | undefined> = []
+    const timing: Exec = async (file, args, options) => {
+      if (args[0] === 'push' && !args.includes('--dry-run'))
+        timeouts.push(options?.timeoutMs)
+      return await ctx.exec(file, args, options)
+    }
+    const checked = lockChecked(timing, ctx.cache.dir)
+    const locked = {
+      ...ctx,
+      exec: checked.exec,
+      cache: { ...ctx.cache, exec: checked.exec }
+    }
+    const pushed = await pushBuildBranch(locked, {
+      composition,
+      plan,
+      hash,
+      branch,
+      run4
+    })
+    assert.equal(pushed.pushed, true)
+    await pruneBuilds(locked)
+    assert.deepEqual(checked.unlocked(), [])
+    const commands = checked.writes.map(write =>
+      write.command.split(' ').slice(0, 2).join(' ')
+    )
+    // Each push under the lock is killed past NETWORK_TIMEOUT_MS:
+    assert.ok(timeouts.length >= 1)
+    for (const timeout of timeouts) assert.equal(timeout, NETWORK_TIMEOUT_MS)
+    for (const command of [
+      'worktree add',
+      'add package.json',
+      'commit --quiet',
+      'push --quiet',
+      'worktree remove',
+      'fetch --quiet'
+    ])
+      assert.ok(commands.includes(command), command)
   })
 })
 
@@ -398,7 +444,15 @@ describe('builds prune', () => {
     pushAged('e2e-build_old_00000001', 20)
     pushAged('e2e-build_young_00000002', 3)
     pushAged('jon/oldFeature', 40)
-    const result = await pruneBuilds(ctx)
+    // The delete holds the GUI clone's lock:
+    const checked = lockChecked(ctx.exec, ctx.cache.dir)
+    const result = await pruneBuilds({
+      ...ctx,
+      exec: checked.exec,
+      cache: { ...ctx.cache, exec: checked.exec }
+    })
+    assert.deepEqual(checked.unlocked(), [])
+    assert.ok(checked.writes.some(write => write.command.includes('--delete')))
     assert.deepEqual(result.deleted, ['e2e-build_old_00000001'])
     assert.ok(result.kept >= 1)
     const heads = originGit(
@@ -414,6 +468,21 @@ describe('builds prune', () => {
       lines.some(line => /^builds prune: deleted 1, kept \d+$/.test(line))
     )
     assertNoToken(exec, lines)
+
+    // Every stale branch goes in one push, under one hold of the lock:
+    pushAged('e2e-build_older_00000004', 21)
+    pushAged('e2e-build_oldest_00000005', 22)
+    const before = exec.calls.length
+    const again = await pruneBuilds(ctx)
+    assert.deepEqual(again.deleted.sort(), [
+      'e2e-build_older_00000004',
+      'e2e-build_oldest_00000005'
+    ])
+    const deletes = exec.calls
+      .slice(before)
+      .filter(call => call.file === 'git' && call.args.includes('--delete'))
+    assert.equal(deletes.length, 1)
+    assert.ok(PRUNE_BATCH >= 2)
 
     pushAged('e2e-build_stuck_00000003', 30)
     exec.gitAnswers.push({

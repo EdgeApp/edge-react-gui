@@ -85,6 +85,7 @@ describe('execFile', () => {
     const result = await execFile('sleep', ['5'], { timeoutMs: 100 })
     assert.notEqual(result.code, 0)
     assert.ok(Date.now() - started < 3000)
+    assert.match(result.stderr, /sleep timed out after 100 ms\n$/)
   })
 })
 

@@ -16,20 +16,25 @@ import { after, before, describe, it } from 'node:test'
 
 import { Blocked } from '../errors'
 import { execFile, mustSucceed } from '../exec'
-import { loggingExec } from '../test/lockedFetch'
+import { fakeClock } from '../test/fakeClock'
+import { FETCH_HOLD_MS, loggingExec } from '../test/lockedFetch'
 import { type CacheContext, fetchOrigin, worktree } from './cache'
 import {
   acquire,
+  holderAlive,
   LOCK_FILE,
   LOCK_WAIT_MS,
   type LockHolder,
+  type LockOptions,
   lockRunId,
+  type LockUse,
   pidAlive,
+  processStarted,
   readHolder,
   setLockRunId,
   takeOver,
-  withCloneLock
-} from './cloneLock'
+  withDirLock
+} from './dirLock'
 
 const base = mkdtempSync(join(tmpdir(), 'edge-e2e-lock-'))
 let count = 0
@@ -43,26 +48,17 @@ const write = (dir: string, holder: LockHolder): void => {
   writeFileSync(lockOf(dir), `${JSON.stringify(holder)}\n`)
 }
 const AT = '2026-12-13T16:00:00.000Z'
+const USE: LockUse = { label: 'module cache', step: 'its git step' }
+const ME: LockHolder = { runId: 'run-me', pid: process.pid, at: AT }
 
-/** A clock that moves only when the lock pauses. */
-function fakeClock(): {
-  now: () => Date
-  pause: (ms: number) => Promise<void>
-  pauses: () => number
-} {
-  let t = Date.parse(AT)
-  let n = 0
-  return {
-    now: () => new Date(t),
-    pause: async ms => {
-      n++
-      t += ms
-    },
-    pauses: () => n
-  }
-}
+/** withDirLock with the clone lock's lines. */
+const locked = async <T>(
+  dir: string,
+  fn: () => Promise<T>,
+  options: LockOptions & { children?: boolean } = {}
+): Promise<T> => await withDirLock(dir, fn, { ...USE, ...options })
 
-describe('cloneLock', () => {
+describe('dirLock', () => {
   after(() => {
     rmSync(base, { recursive: true, force: true })
     setLockRunId(undefined)
@@ -70,7 +66,7 @@ describe('cloneLock', () => {
 
   it('takes the lock with the run id and pid, and releases it', async () => {
     const dir = fresh()
-    const seen = await withCloneLock(dir, async () => readHolder(lockOf(dir)), {
+    const seen = await locked(dir, async () => readHolder(lockOf(dir)), {
       runId: 'run-a'
     })
     assert.equal(seen?.runId, 'run-a')
@@ -86,7 +82,7 @@ describe('cloneLock', () => {
   it('releases the lock when the step throws', async () => {
     const dir = fresh()
     await assert.rejects(
-      withCloneLock(dir, async () => {
+      locked(dir, async () => {
         throw new Error('git broke')
       }),
       /git broke/
@@ -107,7 +103,7 @@ describe('cloneLock', () => {
     write(dir, { runId: 'run-b', pid: 4242, at: AT })
     const lines: string[] = []
     let polls = 0
-    const holder = await acquire(dir, {
+    const holder = await acquire(dir, USE, {
       runId: 'run-a',
       alive: () => true,
       say: line => lines.push(line),
@@ -128,14 +124,14 @@ describe('cloneLock', () => {
     const dir = fresh()
     write(dir, { runId: 'run-dead', pid: 999999, at: AT })
     const lines: string[] = []
-    const holder = await acquire(dir, {
+    const holder = await acquire(dir, USE, {
       runId: 'run-a',
-      alive: pid => pid !== 999999,
+      alive: other => other.pid !== 999999,
       say: line => lines.push(line)
     })
     assert.equal(holder.runId, 'run-a')
     assert.equal(readHolder(lockOf(dir))?.runId, 'run-a')
-    assert.match(lines[0], /taking over .* from run run-dead \(pid 999999/)
+    assert.match(lines[0], /took over .* from run run-dead \(pid 999999/)
     assert.deepEqual(
       readdirSync(dir).filter(name => name !== LOCK_FILE),
       []
@@ -147,7 +143,7 @@ describe('cloneLock', () => {
     write(dir, { runId: 'run-b', pid: 4242, at: AT })
     const clock = fakeClock()
     await assert.rejects(
-      acquire(dir, {
+      acquire(dir, USE, {
         alive: () => true,
         now: clock.now,
         pause: clock.pause,
@@ -172,7 +168,7 @@ describe('cloneLock', () => {
     writeFileSync(lockOf(dir), 'not json')
     const clock = fakeClock()
     await assert.rejects(
-      acquire(dir, {
+      acquire(dir, USE, {
         waitMs: 1000,
         now: clock.now,
         pause: clock.pause
@@ -183,23 +179,20 @@ describe('cloneLock', () => {
 
   it('throws what the file system throws, other than an existing lock', async () => {
     await assert.rejects(
-      acquire(join(base, 'no-such-clone')),
+      acquire(join(base, 'no-such-clone'), USE),
       (error: NodeJS.ErrnoException) => error.code === 'ENOENT'
     )
   })
 
-  it('is re-entrant within one flow, and serial between flows', async () => {
+  it('is serial between flows, and refuses a flow that asks again for a lock it holds', async () => {
     const dir = fresh()
     const order: string[] = []
     const step = async (name: string): Promise<void> => {
-      await withCloneLock(
+      await locked(
         dir,
         async () => {
           order.push(`${name} in`)
-          // A locked step calling another locked step:
-          await withCloneLock(dir, async () => {
-            await new Promise(resolve => setTimeout(resolve, 30))
-          })
+          await new Promise(resolve => setTimeout(resolve, 30))
           order.push(`${name} out`)
         },
         { pollMs: 5 }
@@ -207,36 +200,90 @@ describe('cloneLock', () => {
     }
     await Promise.all([step('a'), step('b')])
     assert.deepEqual(order, ['a in', 'a out', 'b in', 'b out'])
+    // A locked step asking for the same lock (or a promise it started):
+    await assert.rejects(
+      locked(dir, async () => {
+        await Promise.all([locked(dir, async () => {})])
+      }),
+      (error: Error) => {
+        assert.equal(error.name, 'HarnessFault')
+        assert.match(error.message, /asked for .* while holding it/)
+        return true
+      }
+    )
     assert.equal(existsSync(lockOf(dir)), false)
+    // Another directory's lock is its own:
+    const other = fresh()
+    assert.equal(
+      await locked(dir, async () => await locked(other, async () => 'both')),
+      'both'
+    )
   })
 
   it('leaves a lock alone that is no longer its own', async () => {
     const dir = fresh()
-    await withCloneLock(dir, async () => {
+    await locked(dir, async () => {
       write(dir, { runId: 'run-b', pid: 4242, at: AT })
     })
     assert.equal(readHolder(lockOf(dir))?.runId, 'run-b')
   })
 
-  it('puts back a lock another run took over first', () => {
+  it('takes over only the stale lock it read, one run at a time', () => {
     const dir = fresh()
-    write(dir, { runId: 'run-c', pid: 4343, at: AT })
-    takeOver(lockOf(dir), { runId: 'run-dead', pid: 999999, at: AT })
-    assert.equal(readHolder(lockOf(dir))?.runId, 'run-c')
-    // A lock already gone is nothing to take over:
-    rmSync(lockOf(dir))
-    takeOver(lockOf(dir), { runId: 'run-dead', pid: 999999, at: AT })
+    const stale: LockHolder = { runId: 'run-dead', pid: 999999, at: AT }
+    // Waiter 2 read the stale lock; waiter 1 then took it over and made its
+    // own. Waiter 2's takeover finds a live lock, and leaves it:
+    write(dir, { runId: 'run-1', pid: 4343, at: AT })
+    assert.equal(takeOver(lockOf(dir), stale, ME), false)
+    assert.equal(readHolder(lockOf(dir))?.runId, 'run-1')
+    // While another run takes over the stale lock (its guard exists), a
+    // takeover waits its turn and removes nothing:
+    write(dir, stale)
+    const guard = `${lockOf(dir)}.takeover-999999-${Date.parse(AT)}`
+    writeFileSync(guard, '{}\n')
+    assert.equal(takeOver(lockOf(dir), stale, ME), false)
+    assert.equal(readHolder(lockOf(dir))?.runId, 'run-dead')
+    rmSync(guard)
+    // Then it does, leaving no guard:
+    assert.equal(takeOver(lockOf(dir), stale, ME), true)
     assert.equal(existsSync(lockOf(dir)), false)
+    assert.deepEqual(readdirSync(dir), [])
+    // A lock already gone is nothing to take over:
+    assert.equal(takeOver(lockOf(dir), stale, ME), false)
   })
 
-  it('throws what the file system throws when moving a lock aside', () => {
+  it('never removes a live lock when takeovers and a new lock interleave', async () => {
+    const dir = fresh()
+    const stale: LockHolder = { runId: 'run-dead', pid: 999999, at: AT }
+    write(dir, stale)
+    const dead = (holder: LockHolder): boolean => holder.pid !== 999999
+    // Runs 1 and 2 both read the stale lock. Run 1 takes it over and holds
+    // the lock; run 2's takeover comes after, and run 3 asks meanwhile:
+    const one = await acquire(dir, USE, { runId: 'run-1', alive: dead })
+    assert.equal(takeOver(lockOf(dir), stale, ME), false)
+    const clock = fakeClock()
+    await assert.rejects(
+      acquire(dir, USE, {
+        runId: 'run-3',
+        alive: dead,
+        waitMs: 3000,
+        now: clock.now,
+        pause: clock.pause
+      }),
+      /locked by run run-1/
+    )
+    assert.equal(readHolder(lockOf(dir))?.at, one.at)
+    assert.equal(readHolder(lockOf(dir))?.runId, 'run-1')
+  })
+
+  it('throws what the file system throws when taking over', () => {
     const dir = fresh()
     write(dir, { runId: 'run-dead', pid: 999999, at: AT })
     chmodSync(dir, 0o500)
     try {
       assert.throws(
         () => {
-          takeOver(lockOf(dir), { runId: 'run-dead', pid: 999999, at: AT })
+          takeOver(lockOf(dir), { runId: 'run-dead', pid: 999999, at: AT }, ME)
         },
         (error: NodeJS.ErrnoException) => error.code === 'EACCES'
       )
@@ -250,6 +297,87 @@ describe('cloneLock', () => {
     assert.equal(pidAlive(999999), false)
     // Another user's process answers EPERM, and is alive:
     assert.equal(pidAlive(1), true)
+  })
+
+  it("takes a holder's pid for gone when it names a process started at another time", async () => {
+    const started = processStarted(process.pid)
+    assert.ok(started != null)
+    assert.ok(Math.abs(started - (Date.now() - process.uptime() * 1000)) < 2000)
+    assert.equal(processStarted(999999), undefined)
+    const own = new Date(Date.now() - process.uptime() * 1000).toISOString()
+    // This process, noted with its own start, lives:
+    assert.equal(
+      holderAlive({ runId: 'run-a', pid: process.pid, started: own, at: AT }),
+      true
+    )
+    // A lock from before a reboot, whose pid now names this process:
+    const reused: LockHolder = {
+      runId: 'run-old',
+      pid: process.pid,
+      started: '2026-01-01T00:00:00.000Z',
+      at: '2026-01-01T00:00:01.000Z'
+    }
+    assert.equal(holderAlive(reused), false)
+    // ps unable to say: the pid alone decides:
+    assert.equal(
+      holderAlive(reused, () => undefined),
+      true
+    )
+    const dir = fresh()
+    write(dir, reused)
+    const lines: string[] = []
+    const holder = await acquire(dir, USE, {
+      runId: 'run-a',
+      say: line => lines.push(line)
+    })
+    assert.equal(holder.runId, 'run-a')
+    assert.equal(holder.started, own)
+    assert.match(lines[0], /took over .* from run run-old/)
+  })
+
+  it('keeps a lock live while the child its step ran lives', async () => {
+    const own = new Date(Date.now() - process.uptime() * 1000).toISOString()
+    // The holder is gone but its git lives on:
+    const orphaned: LockHolder = {
+      runId: 'run-killed',
+      pid: 999999,
+      at: AT,
+      child: { pid: process.pid, started: own }
+    }
+    assert.equal(holderAlive(orphaned), true)
+    assert.equal(holderAlive({ ...orphaned, child: { pid: 999998 } }), false)
+    const dir = fresh()
+    write(dir, orphaned)
+    const clock = fakeClock()
+    await assert.rejects(
+      acquire(dir, USE, {
+        waitMs: 3000,
+        now: clock.now,
+        pause: clock.pause
+      }),
+      /locked by run run-killed/
+    )
+    // A clone lock records each child its step runs, as it starts:
+    const clone = fresh()
+    const seen = await locked(
+      clone,
+      async () =>
+        await execFile('sh', [
+          '-c',
+          `sleep 0.3; echo $$; cat ${lockOf(clone)}`
+        ]),
+      { children: true }
+    )
+    const [pid, text] = seen.stdout.split('\n')
+    assert.equal(JSON.parse(text).child.pid, Number(pid))
+    // Other locks record none:
+    const plain = fresh()
+    const unseen = await locked(
+      plain,
+      async () =>
+        await execFile('sh', ['-c', `sleep 0.3; cat ${lockOf(plain)}`])
+    )
+    assert.equal(JSON.parse(unseen.stdout).child, undefined)
   })
 
   describe('runs on one bare clone', () => {
@@ -330,10 +458,11 @@ describe('cloneLock', () => {
     it('eight runs at once: each waits at most 7 × (the step + 1 s)', async () => {
       const dir = join(base, 'cache-eight')
       const log = join(base, 'eight.log')
-      const STEP_MS = 300
+      // A fixed-length fake step: each fetch is the hold alone, and origin's
+      // URL is answered without git, so nothing but the lock is timed.
       const ctx = (label: string): CacheContext => ({
         dir,
-        exec: loggingExec(log, label),
+        exec: loggingExec(log, label, { remote: source }),
         say: () => {},
         remoteFor: () => source
         // The real poll: at least once a second, with jitter.
@@ -356,7 +485,7 @@ describe('cloneLock', () => {
       )
       assert.equal(overlaps(log), false)
       assert.ok(
-        Math.max(...waits) <= 7 * (STEP_MS + 1000),
+        Math.max(...waits) <= 7 * (FETCH_HOLD_MS + 1000),
         `longest wait ${Math.max(...waits)} ms`
       )
     })
@@ -380,7 +509,13 @@ describe('cloneLock', () => {
             ],
             { cwd: join(__dirname, '..', '..', '..') },
             error => {
-              resolve(error == null ? 0 : (error as any).code ?? 1)
+              resolve(
+                error == null
+                  ? 0
+                  : typeof error.code === 'number'
+                  ? error.code
+                  : 1
+              )
             }
           )
         })

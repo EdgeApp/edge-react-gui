@@ -3,6 +3,8 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   rmSync,
   writeFileSync
 } from 'node:fs'
@@ -13,24 +15,30 @@ import { after, afterEach, before, describe, it } from 'node:test'
 import { Blocked } from '../errors'
 import { type Exec, execFile, type ExecOptions, mustSucceed } from '../exec'
 import { forgetAll } from '../redact'
+import { fakeClock } from '../test/fakeClock'
+import { lockChecked } from '../test/lockChecks'
 import {
   archive,
   branchesWithPrefix,
   branchTip,
   type CacheContext,
+  claim,
   clone,
+  discardWorktree,
   fetchOrigin,
   gitEnv,
   GITHUB_OWNER,
   gitIn,
   isAncestor,
   lockfileHash,
+  NETWORK_TIMEOUT_MS,
   remoteOf,
   removeWorktree,
   resolveRef,
   showFile,
   worktree
 } from './cache'
+import { LOCK_FILE, setLockRunId } from './dirLock'
 
 const MODULE = 'edge-fake-module'
 const base = mkdtempSync(join(tmpdir(), 'edge-e2e-cache-'))
@@ -275,7 +283,9 @@ describe('cache', () => {
       fix
     )
     const adds = (): number =>
-      calls.filter(call => call.args[0] === 'worktree').length
+      calls.filter(
+        call => call.args[0] === 'worktree' && call.args[1] === 'add'
+      ).length
     assert.equal(adds(), 1)
     assert.equal(await worktree(ctx, MODULE, fix), path)
     assert.equal(adds(), 1)
@@ -343,6 +353,203 @@ describe('cache', () => {
     assert.notEqual(npmHash, yarnHash)
     assert.equal(lockfileHash(npm), npmHash)
     assert.equal(lockfileHash(dir('none')), undefined)
+  })
+
+  it('keeps whichever first clone landed, and throws when none did', async () => {
+    // Another run's clone lands while this run's is made:
+    const ctx = contextOf()
+    const landed = contextOf(async (file, args, options) => {
+      if (args[0] === 'clone') {
+        await execFile(
+          'git',
+          [
+            'clone',
+            '--bare',
+            '--quiet',
+            source,
+            join(ctx.dir, `${MODULE}.git`)
+          ],
+          options
+        )
+      }
+      return await execFile(file, args, options)
+    })
+    landed.dir = ctx.dir
+    const path = await clone(landed, MODULE)
+    assert.equal(path, join(ctx.dir, `${MODULE}.git`))
+    assert.deepEqual(
+      readdirSync(ctx.dir).filter(name => name.includes('.tmp-')),
+      []
+    )
+    // A clone that left nothing to rename, with none in place:
+    const empty = contextOf(async () => ({ code: 0, stdout: '', stderr: '' }))
+    await assert.rejects(
+      clone(empty, MODULE),
+      (error: NodeJS.ErrnoException) => error.code === 'ENOENT'
+    )
+    assert.equal(existsSync(join(empty.dir, `${MODULE}.git`)), false)
+  })
+
+  it("holds the clone's lock, naming this run, for each git write, and bounds its fetches", async () => {
+    setLockRunId('20261213-1600-lock')
+    try {
+      const { exec, calls } = recording()
+      const ctx = contextOf(exec)
+      const checked = lockChecked(exec, ctx.dir)
+      ctx.exec = checked.exec
+      await fetchOrigin(ctx, MODULE)
+      // origin moved, and moved back:
+      await clone({ ...ctx, remoteFor: () => `${source}/.` }, MODULE)
+      const late = await commitFile('locked.txt', 'locked\n', 'locked')
+      await archive(ctx, MODULE, late, join(base, 'locked'))
+      await sourceGit('reset', '--quiet', '--hard', second)
+      const tree = await worktree(ctx, MODULE, fix, 'locked-tree')
+      await removeWorktree(ctx, MODULE, tree)
+      assert.deepEqual(checked.unlocked(), [])
+      assert.deepEqual(
+        checked.writes.map(write => write.command.split(' ').slice(0, 2)),
+        [
+          ['fetch', '--quiet'],
+          ['remote', 'set-url'],
+          ['remote', 'set-url'],
+          ['fetch', '--quiet'],
+          ['worktree', 'list'],
+          ['worktree', 'prune'],
+          ['worktree', 'add'],
+          ['worktree', 'remove']
+        ]
+      )
+      // A fetch under the lock is killed past NETWORK_TIMEOUT_MS:
+      const fetches = calls.filter(call => call.args[0] === 'fetch')
+      assert.equal(fetches.length, 2)
+      for (const call of fetches)
+        assert.equal(call.options?.timeoutMs, NETWORK_TIMEOUT_MS)
+    } finally {
+      setLockRunId(undefined)
+    }
+  })
+
+  it('removes the worktrees of runs that are gone when it adds one, and says a failed removal', async () => {
+    const lines: string[] = []
+    const ctx = { ...contextOf(), say: (line: string) => lines.push(line) }
+    // A run whose process is gone (a dead pid) left its worktree:
+    const left = await worktree(
+      { ...ctx, lock: { runId: 'run-gone', pid: 999999 } },
+      MODULE,
+      fix,
+      'left_Gone'
+    )
+    const mine = await worktree(ctx, MODULE, fix, 'mine_Mine')
+    assert.equal(existsSync(left), false)
+    assert.equal(existsSync(mine), true)
+    assert.ok(
+      lines.includes(`module cache: removing ${left}, left by run run-gone`) ||
+        lines.some(line =>
+          /^module cache: removing .*left_Gone, left by run run-gone$/.test(
+            line
+          )
+        )
+    )
+    // A live run's worktree stays when another is added:
+    const other = await worktree(ctx, MODULE, fix, 'other_Live')
+    assert.equal(existsSync(mine), true)
+    await discardWorktree(ctx, MODULE, other)
+    assert.equal(existsSync(other), false)
+    // A removal that fails is said, naming the path:
+    const nowhere = join(ctx.dir, 'worktrees', MODULE, 'never_Made')
+    await discardWorktree(ctx, MODULE, nowhere)
+    assert.match(
+      lines[lines.length - 1],
+      new RegExp(
+        `^module cache: could not remove ${nowhere} \\(a later run will\\): .*git worktree failed`
+      )
+    )
+    await discardWorktree(ctx, MODULE, mine)
+    assert.equal(existsSync(mine), false)
+  })
+
+  it("runs a claim once at a time, and passes its holder's failure to its waiters", async () => {
+    const lines: string[] = []
+    const ctx = contextOf()
+    const claimPath = join(ctx.dir, 'claims', 'thing', LOCK_FILE)
+    const use = { label: 'thing', step: 'its work', waitMs: 60 * 60 * 1000 }
+    assert.equal(
+      await claim(ctx, 'thing', use, async () => {
+        assert.ok(existsSync(claimPath))
+        return 'done'
+      }),
+      'done'
+    )
+    assert.equal(existsSync(claimPath), false)
+    // A holder that fails records it; a waiter that began before then fails
+    // at once with that error, naming the holder's run:
+    const clock = fakeClock(new Date().toISOString())
+    const timed = { ...ctx, lock: { now: clock.now, pause: clock.pause } }
+    let release: () => void = () => {}
+    const held = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const holder = claim(
+      { ...timed, lock: { ...timed.lock, runId: 'run-holder' } },
+      'thing',
+      use,
+      async () => {
+        await held
+        throw Object.assign(new Error('the pack broke'), {
+          name: 'HarnessFault'
+        })
+      }
+    )
+    let worked = false
+    const waiter = claim(
+      { ...timed, say: (line: string) => lines.push(line) },
+      'thing',
+      use,
+      async () => {
+        worked = true
+      }
+    )
+    release()
+    await assert.rejects(holder, /the pack broke/)
+    await assert.rejects(waiter, (error: Error) => {
+      assert.equal(error.name, 'HarnessFault')
+      assert.match(
+        error.message,
+        /^thing: run run-holder failed it at .* while this run waited: the pack broke$/
+      )
+      return true
+    })
+    assert.equal(worked, false)
+    assert.ok(lines.some(line => line.startsWith('thing: waiting for run')))
+    // A run that begins after the failure tries again, and its success
+    // clears the record:
+    await clock.pause(1000)
+    assert.equal(
+      await claim(
+        timed,
+        'thing',
+        { ...use, since: clock.now() },
+        async () => 'again'
+      ),
+      'again'
+    )
+    assert.equal(
+      existsSync(join(ctx.dir, 'claims', 'thing', 'failed.json')),
+      false
+    )
+    // A Mason refusal keeps its status:
+    await assert.rejects(
+      claim(timed, 'mason', use, async () => {
+        throw Object.assign(new Error('refused'), {
+          name: 'MasonError',
+          status: 409
+        })
+      })
+    )
+    const failure = JSON.parse(
+      readFileSync(join(ctx.dir, 'claims', 'mason', 'failed.json'), 'utf8')
+    )
+    assert.equal(failure.status, 409)
   })
 
   it('never sets an http.extraheader on any git call', async () => {
