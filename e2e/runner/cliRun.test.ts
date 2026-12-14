@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 
+import { BUILD_DOWNLOAD_MS } from './apps'
 import {
   appIds,
   cacheOf,
@@ -20,6 +21,7 @@ import {
   runDepsOf,
   wiringOf
 } from './cli'
+import { downloadTo } from './compositions/build/mason'
 import { CHECKOUT } from './load'
 import { NO_TARGET } from './mason'
 import { forgetAll } from './redact'
@@ -660,6 +662,43 @@ describe('the run, devices and goldens commands', () => {
     assert.equal(commits != null, true)
   })
 
+  it("downloads a build to the run's own part file, within BUILD_DOWNLOAD_MS", async () => {
+    const s = await served()
+    try {
+      const config = JSON.parse(readFileSync(s.configFile, 'utf8'))
+      const given: Array<Parameters<typeof downloadTo>[0]> = []
+      const deps = runDepsOf(
+        { ...testConfig(), ...config },
+        wiringOf(s.env, {}),
+        {
+          downloadTo: async options => {
+            given.push(options)
+            return await downloadTo(options)
+          }
+        },
+        line => s.lines.push(line),
+        s.env
+      )
+      const build = s.fake.addBuild({
+        branch: 'b',
+        commit: 'c'.repeat(40),
+        platform: 'ios'
+      })
+      const file = join(s.home, 'edge.ipa')
+      await deps.download(build.id, file, `${file}.run-1.part`)
+      assert.ok(readFileSync(file).equals(s.fake.buildBytes(build.id)))
+      // The lock on the build's download names its end BUILD_DOWNLOAD_MS
+      // after it is taken, and its waiters trust the download to end by
+      // then; the part file is this run's, never another runner's:
+      assert.equal(given.length, 1)
+      assert.equal(given[0].path, file)
+      assert.equal(given[0].part, `${file}.run-1.part`)
+      assert.equal(given[0].timeoutMs, BUILD_DOWNLOAD_MS)
+    } finally {
+      await s.server.close()
+    }
+  })
+
   it('wires the real run dependencies', async () => {
     const s = await served()
     try {
@@ -688,7 +727,7 @@ describe('the run, devices and goldens commands', () => {
         platform: 'ios'
       })
       const file = join(s.home, 'edge.ipa')
-      await deps.download(build.id, file)
+      await deps.download(build.id, file, `${file}.run-1.part`)
       assert.ok(readFileSync(file).equals(s.fake.buildBytes(build.id)))
       assert.equal(typeof (await deps.goldens()).get, 'function')
       assert.equal(typeof deps.control(STACK).restoreWorld, 'function')
@@ -702,10 +741,13 @@ describe('the run, devices and goldens commands', () => {
         () => undefined,
         bare
       )
-      await assert.rejects(noUrl.download(1, file), (error: Error) => {
-        assert.equal(error.message, NO_TARGET)
-        return true
-      })
+      await assert.rejects(
+        noUrl.download(1, file, `${file}.run-1.part`),
+        (error: Error) => {
+          assert.equal(error.message, NO_TARGET)
+          return true
+        }
+      )
       assert.equal(
         deps.load(join(CHECKOUT, 'e2e/tests/accounts/login/wallets.e2e.ts'))
           .spec.id,

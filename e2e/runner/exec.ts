@@ -11,6 +11,7 @@ import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import { noteChild, pidAlive } from './compositions/dirLock'
 import { Blocked, HarnessFault } from './errors'
 import type { MasonTarget } from './mason'
 import { resolvedMasonBin } from './masonCli'
@@ -19,13 +20,29 @@ export interface ExecResult {
   code: number
   stdout: string
   stderr: string
+  /**
+   * Set when a limit ran out and the child was killed: `gone` once it is
+   * (with `group`, once every process of its group is), `lingering` when a
+   * process of its group was still there GROUP_EXIT_MS after the kill.
+   */
+  killed?: 'gone' | 'lingering'
 }
 
 export interface ExecOptions {
   input?: string | Buffer
   cwd?: string
   env?: NodeJS.ProcessEnv
+  /** How long the child may run in all. */
   timeoutMs?: number
+  /** How long the child may go with nothing written to stdout or stderr. */
+  idleMs?: number
+  /**
+   * Runs the child as the leader of a process group of its own, so that a
+   * limit kills every process it started too (git maintenance's gc and
+   * repack), and a killed child is answered once they are all gone. The
+   * group is not the terminal's: a Ctrl-C of the runner does not reach it.
+   */
+  group?: boolean
 }
 
 export type Exec = (
@@ -34,33 +51,152 @@ export type Exec = (
   options?: ExecOptions
 ) => Promise<ExecResult>
 
-/** Runs a child process, answering its exit code and output. */
+/**
+ * How long a child that exited on its own may still hold its call for its
+ * output. A process it started (an ssh master, say) may keep its stdout or
+ * stderr open for long after; the call is answered with what came by then.
+ */
+export const EXIT_DRAIN_MS = 500
+
+/** How long a killed child's process group is waited for to be gone. */
+export const GROUP_EXIT_MS = 5000
+
+/** Whether a process group is gone by GROUP_EXIT_MS from now. */
+async function groupGone(group: number): Promise<boolean> {
+  const ends = Date.now() + GROUP_EXIT_MS
+  while (pidAlive(-group)) {
+    if (Date.now() >= ends) return false
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  return true
+}
+
+/**
+ * Runs a child process, answering its exit code and output. A child that
+ * outlives `timeoutMs`, or goes `idleMs` with nothing written to stdout or
+ * stderr, is killed, and its stderr ends by saying which. A killed child is
+ * answered as soon as it exits (with `group`, once its process group is
+ * gone), and one that exits on its own within EXIT_DRAIN_MS, with what it
+ * wrote by then: a process it started (git's ssh, say) may hold its output
+ * open for long after, and is left behind. So the limits bound the whole
+ * call, whatever its child started. A child
+ * started under a clone's lock is recorded in it, with the moment
+ * `timeoutMs` ends it (dirLock.ts's noteChild).
+ */
 export const execFile: Exec = async (file, args, options = {}) =>
   await new Promise(resolve => {
     const child = spawn(file, args, {
       cwd: options.cwd,
       env: options.env ?? process.env,
-      stdio: ['pipe', 'pipe', 'pipe']
+      stdio: ['pipe', 'pipe', 'pipe'],
+      detached: options.group === true
     })
+    noteChild(child.pid, options.timeoutMs)
     const stdout: Buffer[] = []
     const stderr: Buffer[] = []
     let timer: NodeJS.Timeout | undefined
-    if (options.timeoutMs != null) {
-      timer = setTimeout(() => child.kill('SIGKILL'), options.timeoutMs)
+    let idle: NodeJS.Timeout | undefined
+    let drain: NodeJS.Timeout | undefined
+    let timeoutNote = ''
+    let killed = false
+    let exited = false
+    let settled = false
+    const stopTimers = (): void => {
+      clearTimeout(timer)
+      clearTimeout(idle)
+      clearTimeout(drain)
     }
-    child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk))
-    child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk))
-    child.on('error', error => {
-      if (timer != null) clearTimeout(timer)
-      resolve({ code: 127, stdout: '', stderr: String(error.message) })
-    })
-    child.on('close', code => {
-      if (timer != null) clearTimeout(timer)
+    const settle = (
+      code: number | null,
+      gone: ExecResult['killed'] = 'gone'
+    ): void => {
+      if (settled) return
+      settled = true
+      stopTimers()
       resolve({
         code: code ?? 1,
         stdout: Buffer.concat(stdout).toString('utf8'),
-        stderr: Buffer.concat(stderr).toString('utf8')
+        stderr: Buffer.concat(stderr).toString('utf8') + timeoutNote,
+        ...(killed ? { killed: gone } : {})
       })
+    }
+    // Stops waiting for the pipes a process the child started may still
+    // hold, and answers:
+    const finish = (code: number | null, gone?: ExecResult['killed']): void => {
+      child.stdout.destroy()
+      child.stderr.destroy()
+      settle(code, gone)
+    }
+    const kill = (note: string): void => {
+      if (killed) return
+      killed = true
+      timeoutNote = `\n${note}\n`
+      if (options.group === true && child.pid != null) {
+        try {
+          process.kill(-child.pid, 'SIGKILL')
+        } catch {}
+      } else child.kill('SIGKILL')
+    }
+    const { timeoutMs, idleMs } = options
+    if (timeoutMs != null) {
+      timer = setTimeout(() => {
+        kill(`${file} timed out after ${timeoutMs} ms`)
+      }, timeoutMs)
+    }
+    // Each chunk of output starts the idle time again:
+    const active = (): void => {
+      if (idleMs == null || settled || exited) return
+      clearTimeout(idle)
+      idle = setTimeout(() => {
+        kill(`${file} wrote nothing for ${idleMs} ms`)
+      }, idleMs)
+    }
+    active()
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout.push(chunk)
+      active()
+    })
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr.push(chunk)
+      active()
+    })
+    child.on('error', error => {
+      if (settled) return
+      settled = true
+      stopTimers()
+      resolve({ code: 127, stdout: '', stderr: String(error.message) })
+    })
+    child.on('exit', code => {
+      exited = true
+      if (killed) {
+        if (options.group !== true || child.pid == null) {
+          finish(code)
+          return
+        }
+        // Answered once the processes of its group are gone too:
+        const { pid } = child
+        groupGone(pid).then(
+          gone => {
+            if (!gone)
+              timeoutNote += `${file}'s process group ${pid} still ran ${GROUP_EXIT_MS} ms after it was killed\n`
+            finish(code, gone ? 'gone' : 'lingering')
+          },
+          () => undefined
+        )
+        return
+      }
+      // Exited on its own: its pipes are read until they close, or for
+      // EXIT_DRAIN_MS and one more poll (which reads what it left in them).
+      stopTimers()
+      drain = setTimeout(() => {
+        setImmediate(() => {
+          finish(code)
+        })
+      }, EXIT_DRAIN_MS)
+    })
+    // A killed child is answered on its exit (above), never on its close:
+    child.on('close', code => {
+      if (!killed) settle(code)
     })
     child.stdin.on('error', () => undefined)
     child.stdin.end(options.input ?? '')

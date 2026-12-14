@@ -25,6 +25,7 @@ import { connect, type TLSSocket } from 'node:tls'
 import { Blocked, HarnessFault } from '../../errors'
 import { type MasonTarget, pinMismatchOf, workKeyOf } from '../../mason'
 import { remember } from '../../redact'
+import { ownSetupFailure } from '../cache'
 import { sortedPins } from './tarball'
 
 export interface MasonHttpRequest {
@@ -218,7 +219,13 @@ export const httpsTransport: MasonTransport = async request => {
 
 const REDIRECTS = [301, 302, 303, 307, 308]
 
-/** Opens a GET and answers its response once the headers arrive. */
+/** How long a build download may go with no bytes before it is broken off. */
+export const DOWNLOAD_IDLE_MS = 2 * 60 * 1000
+
+/**
+ * Opens a GET and answers its response once the headers arrive; one that
+ * goes `idleMs` with nothing sent or received before then fails.
+ */
 async function openGet(
   url: URL,
   options: {
@@ -278,9 +285,14 @@ const errorText = async (
  * Downloads a build from the builds server to `path`: `GET /api/v2/builds/<id>/download`
  * with the key and the pin, then the one redirect the builds server answers for a build
  * kept in a Space, to the signed URL with normal CA verification and no
- * `Authorization`. The body streams to `<path>.part`, renamed once whole.
- * The signed URL is never logged or put in an error. `ca` replaces the
- * system CAs for the redirect's host (tests only).
+ * `Authorization`. The body streams to `part` (default `<path>.part`),
+ * renamed once whole. Each step, from the connect and the handshake through
+ * both requests' headers to the end of the body (an error answer's too), is
+ * broken off once it goes `idleMs` (default DOWNLOAD_IDLE_MS) with nothing
+ * received, so a stalled download fails rather than holding its build's
+ * lock; a body still arriving past `timeoutMs` (none by default) is broken
+ * off too. The signed URL is never logged or put in an
+ * error. `ca` replaces the system CAs for the redirect's host (tests only).
  */
 export async function downloadTo(options: {
   url: URL
@@ -288,18 +300,29 @@ export async function downloadTo(options: {
   pin?: string
   pinMismatch?: string
   path: string
+  part?: string
+  idleMs?: number
+  /** How long the body may take to arrive in all. */
+  timeoutMs?: number
   ca?: string
   /** How a refusal names the key (`your work key (<source>)`). */
   keyName?: string
 }): Promise<{ bytes: number }> {
   remember(options.key)
+  const idleMs = options.idleMs ?? DOWNLOAD_IDLE_MS
   const socket =
     options.pin == null
       ? undefined
-      : await pinnedSocket(options.url, options.pin, options.pinMismatch)
+      : await pinnedSocket(
+          options.url,
+          options.pin,
+          options.pinMismatch,
+          idleMs
+        )
   let response = await openGet(options.url, {
     headers: { authorization: `Bearer ${options.key}` },
-    socket
+    socket,
+    idleMs
   })
   const what = `the download of ${options.url.pathname}`
   if (REDIRECTS.includes(response.statusCode ?? 0)) {
@@ -312,15 +335,17 @@ export async function downloadTo(options: {
     const target = new URL(location, options.url)
     remember(target.search)
     // No Authorization, and the system's CAs (or the test's):
-    response = await openGet(target, { headers: {}, ca: options.ca }).catch(
-      (error: unknown) => {
-        throw new HarnessFault(
-          `the signed storage of ${what} failed: ${
-            error instanceof Error ? error.message : String(error)
-          }`
-        )
-      }
-    )
+    response = await openGet(target, {
+      headers: {},
+      ca: options.ca,
+      idleMs
+    }).catch((error: unknown) => {
+      throw new HarnessFault(
+        `the signed storage of ${what} failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      )
+    })
     if (response.statusCode !== 200) {
       const status = response.statusCode ?? 0
       response.resume()
@@ -334,7 +359,7 @@ export async function downloadTo(options: {
     }
   } else if (response.statusCode !== 200) {
     const status = response.statusCode ?? 0
-    const why = await errorText(response)
+    const why = await errorText(response, idleMs)
     if (status === 401 || status === 403)
       throw new Blocked(
         `Mason answered ${status} to ${what}: ${
@@ -345,16 +370,37 @@ export async function downloadTo(options: {
       `the builds server answered ${status} to ${what}: ${why}`
     )
   }
-  const part = `${options.path}.part`
+  const part = options.part ?? `${options.path}.part`
   let bytes = 0
+  let idle: NodeJS.Timeout | undefined
+  const touched = (): void => {
+    clearTimeout(idle)
+    idle = setTimeout(() => {
+      response.destroy(new Error(`nothing arrived for ${idleMs / 1000} s`))
+    }, idleMs)
+  }
+  touched()
   response.on('data', (chunk: Buffer) => {
     bytes += chunk.length
+    touched()
   })
+  const { timeoutMs } = options
+  const cap =
+    timeoutMs == null
+      ? undefined
+      : setTimeout(() => {
+          response.destroy(
+            new Error(`it was still arriving after ${timeoutMs / 1000} s`)
+          )
+        }, timeoutMs)
   try {
     await pipeline(response, createWriteStream(part, { mode: 0o600 }))
   } catch (error) {
     rmSync(part, { force: true })
     throw new HarnessFault(`${what} broke off: ${(error as Error).message}`)
+  } finally {
+    clearTimeout(idle)
+    clearTimeout(cap)
   }
   renameSync(part, options.path)
   return { bytes }
@@ -545,10 +591,13 @@ export function masonClient(options: {
       // The only reader of a transport answer here: it decodes the bytes.
       const decoded = answer.body.toString('utf8')
       if (answer.status === 401 || answer.status === 403) {
-        throw new Blocked(
-          `Mason answered ${answer.status} to ${method} ${
-            path.split('?')[0]
-          }: ${workKeyOf(target)} needs ${permission}`
+        // This run's key, not the shared work: a claim does not pass it on.
+        throw ownSetupFailure(
+          new Blocked(
+            `Mason answered ${answer.status} to ${method} ${
+              path.split('?')[0]
+            }: ${workKeyOf(target)} needs ${permission}`
+          )
         )
       }
       let json: any

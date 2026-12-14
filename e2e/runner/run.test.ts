@@ -14,6 +14,7 @@ import { describe, it } from 'node:test'
 
 import { npmPinned } from '../core/composition'
 import { readStackRef, runDepsOf, wiringOf } from './cli'
+import { lockRunId, setLockRunId } from './compositions/dirLock'
 import { Containment } from './contain'
 import { EXIT_CODES } from './errors'
 import { objectKey, sha256Of } from './goldens'
@@ -190,6 +191,32 @@ describe('run', () => {
     assert.deepEqual(deps.events, ['build', 'restore hello', 'download 41'])
     assert.equal(existsSync(join(answer.runDir, 'goldens-in')), true)
     assert.equal(checkout.length > 0, true)
+  })
+
+  it('names every lock and claim it takes, and its download, with its run id', async () => {
+    const { deps, testFile } = bench()
+    setLockRunId(undefined)
+    let during: string | undefined
+    const download = deps.download
+    deps.download = async (buildId, path, part) => {
+      during = lockRunId()
+      await download(buildId, path, part)
+    }
+    try {
+      const answer = await runTest(
+        deps,
+        options(testFile, { stack: '/ledger.json' })
+      )
+      assert.equal(answer.status, 'passed', answer.reason)
+      assert.match(during ?? '', /^20261204-120000-[0-9a-f]{4}$/)
+      // The same id the lease names:
+      assert.ok(
+        deps.lines.some(line => line.includes(`"edge-e2e ${during!}"`)),
+        during
+      )
+    } finally {
+      setLockRunId(undefined)
+    }
   })
 
   it('brings a stack up and takes it down after the releases, in reverse order', async () => {

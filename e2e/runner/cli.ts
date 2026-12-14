@@ -36,6 +36,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { BUILD_DOWNLOAD_MS } from './apps'
 import { capabilitiesOf } from './capabilities'
 import { type BranchContext, pruneBuilds } from './compositions/build/branch'
 import {
@@ -154,6 +155,8 @@ export interface CliDeps {
   run?: Partial<RunDeps>
   /** The CA a build download's signed storage is checked against (tests only). */
   downloadCa?: string
+  /** Downloads a build (build/mason.ts's, by default; tests see what it is given). */
+  downloadTo?: typeof downloadTo
   /** The checkout the runner runs: its own, unless a test names a fixture's. */
   checkout?: string
   /** The harness `run` hands specs to: the checkout's own, unless a test names a fixture's. */
@@ -634,15 +637,17 @@ export function runDepsOf(
       const space = await wiring.secrets.space(SECRETS.testingSpace)
       return goldenStore(s3Of(deps)(space), space.key, space.bucket)
     },
-    download: async (buildId, path) => {
+    download: async (buildId, path, part) => {
       const target = wiring.target()
-      await downloadTo({
+      await (deps.downloadTo ?? downloadTo)({
         url: new URL(`${target.origin}/api/v2/builds/${buildId}/download`),
         key: target.key,
         pin: target.pin,
         pinMismatch: pinMismatchOf(target),
         keyName: workKeyOf(target),
         path,
+        part,
+        timeoutMs: BUILD_DOWNLOAD_MS,
         ca: deps.downloadCa
       })
     },
