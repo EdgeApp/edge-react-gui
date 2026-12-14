@@ -549,17 +549,24 @@ describe('dirLock', () => {
       )
       assert.equal(overlaps(log), false)
       assert.equal(existsSync(lockOf(paths[0])), false)
-      // Two runs adding one worktree at once share it:
+      // Two runs never share a worktree: of two adding one label at once,
+      // one adds it and the other is refused:
       const head = (
         await execFile('git', ['rev-parse', 'main'], { cwd: paths[0] })
       ).stdout.trim()
-      const trees = await Promise.all(
+      const trees = await Promise.allSettled(
         ['a', 'b'].map(
           async label =>
             await worktree(ctx(label), 'edge-fake-module', head, 'shared')
         )
       )
-      assert.equal(trees[0], trees[1])
+      assert.deepEqual(trees.map(tree => tree.status).sort(), [
+        'fulfilled',
+        'rejected'
+      ])
+      for (const tree of trees)
+        if (tree.status === 'rejected')
+          assert.equal(tree.reason.name, 'HarnessFault')
     })
 
     it('eight runs at once: each waits at most 7 × (the step + 1 s)', async () => {

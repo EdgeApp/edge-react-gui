@@ -17,7 +17,8 @@
 // under the lock is killed after NETWORK_TIMEOUT_MS, so a stalled one
 // releases the lock. git runs no automatic maintenance (it would go on in
 // the background after the lock is released); a fetch runs it in the
-// foreground instead, under the lock. A new clone is made beside its place
+// foreground instead, under the lock, as best effort: one that fails is
+// said, and the fetch stands. A new clone is made beside its place
 // and renamed into it, so two first clones never collide either.
 
 import {
@@ -33,7 +34,7 @@ import {
 } from 'node:fs'
 import { join, sep } from 'node:path'
 
-import { Blocked } from '../errors'
+import { Blocked, HarnessFault } from '../errors'
 import { type Exec, mustSucceed } from '../exec'
 import {
   holderAlive,
@@ -307,8 +308,8 @@ export async function clone(
 /**
  * Fetches every branch and tag of a module's origin, answering the bare
  * clone. Under the same hold of the lock it then runs the clone's automatic
- * maintenance in the foreground (a repack once git's thresholds are passed),
- * which gitEnv keeps git from starting in the background.
+ * maintenance in the foreground (`maintain`), which gitEnv keeps git from
+ * starting in the background.
  */
 export async function fetchOrigin(
   ctx: CacheContext,
@@ -329,9 +330,26 @@ export async function fetchOrigin(
       path,
       NETWORK_TIMEOUT_MS
     )
-    await git(ctx, MAINTENANCE, path)
+    await maintain(ctx, path)
   })
   return path
+}
+
+/**
+ * Runs a clone's automatic maintenance (a repack once git's thresholds are
+ * passed) to its end. It is best effort: a maintenance that fails (a disk
+ * too full for a repack, say) is said, and the fetch before it stands.
+ */
+async function maintain(ctx: CacheContext, path: string): Promise<void> {
+  const result = await ctx.exec('git', MAINTENANCE, {
+    cwd: path,
+    env: gitEnv()
+  })
+  try {
+    mustSucceed(`git maintenance in ${path}`, result)
+  } catch (error) {
+    ctx.say(`module cache: ${errorText(error)}`)
+  }
 }
 
 /** The clone's automatic maintenance, run to its end before the lock goes. */
@@ -585,10 +603,11 @@ async function removeLocked(
  * by leftovers, and their files deleted, before the lock was taken), then
  * prunes what git still lists of worktrees whose directories are gone. It
  * only tidies up after others, so a removal that fails is said, never
- * thrown. git refuses to remove a worktree whose `.git` is gone (a removal
- * cut short leaves one): that one is unlocked and its directory deleted,
- * and the prune drops its entry. One another run removed meanwhile is
- * passed over the same way.
+ * thrown. Every removal git refuses (of a worktree whose `.git` is gone, as
+ * a removal cut short leaves one, among others) is said with git's reason,
+ * then the worktree is unlocked and its directory deleted, and the prune
+ * drops its entry. One another run removed meanwhile is passed over the
+ * same way.
  */
 async function reclaimWorktrees(
   ctx: CacheContext,
@@ -600,6 +619,11 @@ async function reclaimWorktrees(
     try {
       await removeLocked(ctx, clonePath, path)
     } catch (error) {
+      ctx.say(
+        `module cache: git refused to remove ${path} (${errorText(
+          error
+        )}); deleting it`
+      )
       try {
         await gitIn(ctx, ['worktree', 'unlock', path], clonePath).catch(
           () => undefined
@@ -607,9 +631,7 @@ async function reclaimWorktrees(
         rmSync(path, { recursive: true, force: true })
       } catch (fallback) {
         ctx.say(
-          `module cache: could not remove ${path}: ${errorText(
-            error
-          )}; ${errorText(fallback)}`
+          `module cache: could not delete ${path}: ${errorText(fallback)}`
         )
       }
     }
@@ -618,48 +640,52 @@ async function reclaimWorktrees(
 }
 
 /**
- * A worktree of a module at a commit, detached, at
- * `<cache>/worktrees/<module>/<label>` (default label: the commit). A run
- * labels its own worktrees with its build branch's `<run4>`, so no two runs
- * share one, and removes them when done. Each is locked in git naming the
- * run's process, and adding one first removes those no live run owns. An
- * existing directory is answered as it is.
+ * A run's own worktree of a module at a commit, detached, at
+ * `<cache>/worktrees/<module>/<label>`. A run labels its worktrees with its
+ * build branch's `<run4>`, so no two runs share one, and removes each when
+ * done. Each is locked in git naming the run's process, and adding one
+ * first removes those no live run owns. A label whose directory exists is a
+ * harness fault, never a worktree to share: the run that made it removes
+ * it when done.
  */
 export async function worktree(
   ctx: CacheContext,
   module: string,
   commit: string,
-  label: string = commit
+  label: string
 ): Promise<string> {
   if (!SHA.test(commit))
     throw new Error(`worktree needs a full commit, not ${commit}`)
   const path = await clone(ctx, module)
   const out = join(ctx.dir, 'worktrees', module, label)
-  if (!existsSync(out)) {
-    // The leftovers' files go first, with no lock:
-    const found = await leftovers(ctx, path)
-    for (const left of found) emptyWorktree(left.path)
-    await locked(ctx, path, async holder => {
-      if (existsSync(out)) return
-      await reclaimWorktrees(ctx, path, found)
-      mkdirSync(join(ctx.dir, 'worktrees', module), { recursive: true })
-      await git(
-        ctx,
-        [
-          'worktree',
-          'add',
-          '--detach',
-          '--quiet',
-          '--lock',
-          '--reason',
-          ownerReason(holder),
-          out,
-          commit
-        ],
-        path
-      )
-    })
-  }
+  const taken = (): HarnessFault =>
+    new HarnessFault(
+      `module cache: ${out} exists already, and a run's worktree is its own`
+    )
+  if (existsSync(out)) throw taken()
+  // The leftovers' files go first, with no lock:
+  const found = await leftovers(ctx, path)
+  for (const left of found) emptyWorktree(left.path)
+  await locked(ctx, path, async holder => {
+    if (existsSync(out)) throw taken()
+    await reclaimWorktrees(ctx, path, found)
+    mkdirSync(join(ctx.dir, 'worktrees', module), { recursive: true })
+    await git(
+      ctx,
+      [
+        'worktree',
+        'add',
+        '--detach',
+        '--quiet',
+        '--lock',
+        '--reason',
+        ownerReason(holder),
+        out,
+        commit
+      ],
+      path
+    )
+  })
   return out
 }
 

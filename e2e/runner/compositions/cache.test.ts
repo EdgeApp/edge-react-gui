@@ -292,17 +292,17 @@ describe('cache', () => {
     await assert.rejects(archive(ctx, MODULE, fix.slice(0, 8), base), {
       message: `archive needs a full commit, not ${fix.slice(0, 8)}`
     })
-    await assert.rejects(worktree(ctx, MODULE, 'main'), {
+    await assert.rejects(worktree(ctx, MODULE, 'main', 'short_Sha'), {
       message: 'worktree needs a full commit, not main'
     })
     assert.equal(calls.length, 0)
   })
 
-  it('makes a worktree at a commit once', async () => {
+  it('makes a worktree at a commit, and refuses its label again rather than share it', async () => {
     const { exec, calls } = recording()
     const ctx = contextOf(exec)
-    const path = await worktree(ctx, MODULE, fix)
-    assert.equal(path, join(ctx.dir, 'worktrees', MODULE, fix))
+    const path = await worktree(ctx, MODULE, fix, 'once_Once')
+    assert.equal(path, join(ctx.dir, 'worktrees', MODULE, 'once_Once'))
     assert.equal(
       (
         await execFile('git', ['rev-parse', 'HEAD'], { cwd: path })
@@ -314,7 +314,10 @@ describe('cache', () => {
         call => call.args[0] === 'worktree' && call.args[1] === 'add'
       ).length
     assert.equal(adds(), 1)
-    assert.equal(await worktree(ctx, MODULE, fix), path)
+    await assert.rejects(worktree(ctx, MODULE, fix, 'once_Once'), {
+      name: 'HarnessFault',
+      message: `module cache: ${path} exists already, and a run's worktree is its own`
+    })
     assert.equal(adds(), 1)
   })
 
@@ -322,7 +325,7 @@ describe('cache', () => {
     const ctx = contextOf()
     const labelled = await worktree(ctx, MODULE, fix, `${fix}-pabc123`)
     assert.equal(labelled, join(ctx.dir, 'worktrees', MODULE, `${fix}-pabc123`))
-    const plain = await worktree(ctx, MODULE, fix)
+    const plain = await worktree(ctx, MODULE, fix, 'plain_Plain')
     assert.notEqual(plain, labelled)
     assert.equal(
       (await gitIn(ctx, ['rev-parse', 'HEAD'], labelled)).trim(),
@@ -448,6 +451,30 @@ describe('cache', () => {
     }
   })
 
+  it('says a maintenance that fails, and keeps the fetch before it', async () => {
+    const lines: string[] = []
+    const ctx = {
+      ...contextOf(async (file, args, options) =>
+        args.join(' ') === MAINTENANCE.join(' ')
+          ? {
+              code: 1,
+              stdout: '',
+              stderr: 'fatal: write error: No space left on device\n'
+            }
+          : await execFile(file, args, options)
+      ),
+      say: (line: string) => lines.push(line)
+    }
+    const path = await fetchOrigin(ctx, MODULE)
+    assert.equal(path, join(ctx.dir, `${MODULE}.git`))
+    assert.equal(await resolveRef(ctx, MODULE, 'jon/fix'), fix)
+    const said = `module cache: git maintenance in ${path} failed (exit 1): fatal: write error: No space left on device`
+    assert.deepEqual(
+      lines.filter(line => line.includes('maintenance')),
+      [said, said]
+    )
+  })
+
   it('removes the worktrees of runs that are gone when it adds one, and says a failed removal', async () => {
     const lines: string[] = []
     // Each removal under the lock finds only the worktree's `.git` left:
@@ -514,6 +541,15 @@ describe('cache', () => {
     const mine = await worktree(ctx, MODULE, fix, 'mine_After')
     assert.equal(existsSync(mine), true)
     assert.equal(existsSync(damaged), false)
+    // git's refusal is said, with its reason, before the worktree is deleted:
+    const refused = lines.filter(line =>
+      /^module cache: git refused to remove \S+\/cut_Short \(/.test(line)
+    )
+    assert.equal(refused.length, 1, lines.join('\n'))
+    assert.match(
+      refused[0],
+      /\(git worktree failed \(exit \d+\): .+\); deleting it$/
+    )
     const listed = await gitIn(
       ctx,
       ['worktree', 'list', '--porcelain'],

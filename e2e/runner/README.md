@@ -444,7 +444,8 @@ any machine after that.
   or stack work between commands. A fetch or push under the lock is killed
   after 5 minutes, so a stalled one lets the lock go. git runs no automatic
   maintenance in the background, where it would outlive the lock; a fetch
-  runs it to its end under the lock instead. The lock names the run (for
+  runs it to its end under the lock instead, as best effort (a maintenance
+  that fails is said, and the fetch stands). The lock names the run (for
   `run`, the runner's run id, `<stamp>-<hex4>`; for `build`, `builds prune`
   and `stack up`, which have none, `pid-<pid>`), its pid and when that
   process started, and the git it is running. Runs started at once, from
@@ -460,8 +461,11 @@ any machine after that.
   removal of the rest under it. Each is locked in git naming the run's
   process, so a run that adds a worktree first removes those of runs that
   are gone (killed or interrupted before cleaning up), and those an older
-  runner left unlocked once they have gone a day untouched; a removal that
-  fails is said, and one git refuses (its `.git` gone) is deleted.
+  runner left unlocked once they have gone a day untouched. Every removal
+  git refuses (of one whose `.git` is gone, among others) is said with
+  git's reason, and the worktree is unlocked and its directory deleted. A
+  worktree's label is never reused: a run that finds its label's directory
+  there already fails as a harness error rather than share it.
 - **One build per composition.** Runs of one composition on a machine
   build it once. A run that finds no complete build (no build branch, or
   with a module `--with` only branches with no complete builds) claims the
