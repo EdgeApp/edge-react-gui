@@ -39,6 +39,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { BUILD_DOWNLOAD_MS } from './apps'
 import { capabilitiesOf } from './capabilities'
 import { type BranchContext, pruneBuilds } from './compositions/build/branch'
 import {
@@ -679,6 +680,7 @@ export function runDepsOf(
         keyName: workKeyOf(target),
         path,
         part,
+        timeoutMs: BUILD_DOWNLOAD_MS,
         ca: deps.downloadCa
       })
     },

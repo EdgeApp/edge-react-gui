@@ -457,6 +457,52 @@ describe('apps', () => {
     assert.deepEqual(readdirSync(join(ctx.buildsDir, '44')), ['edge-44.ipa'])
   })
 
+  it('names in its lock when its download must end, and a run waiting for it waits until then', async () => {
+    const { ctx, fake } = setup()
+    const bytes = fake.buildBytes(47)
+    const lockPath = join(ctx.buildsDir, '47', 'edge-e2e.lock')
+    let t = Date.parse('2026-12-13T16:00:00.000Z')
+    const start = t
+    let lock: { at: string; until?: string } | undefined
+    let done: () => void = () => {}
+    const ended = new Promise<void>(resolve => {
+      done = resolve
+    })
+    // Run A's slow download ends a minute before the time its lock names:
+    ctx.download = async (id: number, path: string, part: string) => {
+      ctx.downloads.push(id)
+      lock = JSON.parse(readFileSync(lockPath, 'utf8'))
+      await ended
+      writeFileSync(part, bytes)
+      renameSync(part, path)
+    }
+    const timed = (runId: string): Parameters<typeof localBuild>[0] => ({
+      ...ctx,
+      lock: {
+        runId,
+        alive: () => true,
+        now: () => new Date(t),
+        random: () => 0.9999999,
+        pause: async (ms: number) => {
+          t += ms
+          const until = Date.parse(lock?.until ?? '')
+          if (t >= until - 60_000) done()
+          await new Promise(resolve => setImmediate(resolve))
+        }
+      }
+    })
+    const first = localBuild(timed('RunA'), { id: 47, platform: 'ios' })
+    const second = localBuild(timed('RunB'), { id: 47, platform: 'ios' })
+    assert.equal(await second, await first)
+    assert.deepEqual(ctx.downloads, [47])
+    // Run B waited past its own wait (half an hour), as long as run A's
+    // download could still run:
+    const at = Date.parse(lock?.at ?? '')
+    const until = Date.parse(lock?.until ?? '')
+    assert.ok(until - at > 30 * 60 * 1000, JSON.stringify(lock))
+    assert.ok(t - start >= until - at - 60_000)
+  })
+
   it('removes the part file a gone run left, under the lock, before it downloads', async () => {
     const { ctx } = setup()
     const dir = join(ctx.buildsDir, '46')

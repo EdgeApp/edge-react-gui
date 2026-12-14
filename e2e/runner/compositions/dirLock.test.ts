@@ -167,6 +167,87 @@ describe('dirLock', () => {
     assert.equal(readHolder(lockOf(dir))?.runId, 'run-b')
   })
 
+  it("waits past its own 10 minutes for a live holder whose step's limit has not run out", async () => {
+    const dir = fresh()
+    const clock = fakeClock()
+    const start = clock.now().getTime()
+    // A fetch still receiving on a slow link: its limit is an hour, and it
+    // ends 11 minutes into this run's wait.
+    write(dir, {
+      runId: 'run-b',
+      pid: 4242,
+      at: AT,
+      until: new Date(start + 60 * 60 * 1000).toISOString()
+    })
+    const holder = await acquire(dir, USE, {
+      runId: 'run-a',
+      alive: () => true,
+      now: clock.now,
+      pause: async ms => {
+        await clock.pause(ms)
+        if (clock.elapsed() >= 11 * 60 * 1000 && existsSync(lockOf(dir)))
+          rmSync(lockOf(dir))
+      },
+      random: () => 0.9999999
+    })
+    assert.equal(holder.runId, 'run-a')
+    assert.ok(clock.elapsed() >= 11 * 60 * 1000)
+    // One that never lets go blocks 10 minutes past its limit:
+    const stuck = fresh()
+    const later = fakeClock()
+    write(stuck, {
+      runId: 'run-b',
+      pid: 4242,
+      at: AT,
+      until: new Date(later.now().getTime() + 60 * 60 * 1000).toISOString()
+    })
+    await assert.rejects(
+      acquire(stuck, USE, {
+        alive: () => true,
+        now: later.now,
+        pause: later.pause,
+        random: () => 0.9999999
+      }),
+      (error: Error) => {
+        assert.ok(error instanceof Blocked)
+        assert.match(error.message, /locked by run run-b .*waited 70 minutes/)
+        return true
+      }
+    )
+    assert.equal(later.elapsed(), 70 * 60 * 1000)
+  })
+
+  it('names when its step must end: a child given a time limit, or the use', async () => {
+    const clone = fresh()
+    const limit = 60 * 60 * 1000
+    const before = Date.now()
+    const noted = await locked(
+      clone,
+      async () => {
+        await execFile('true', [], { timeoutMs: limit })
+        return readHolder(lockOf(clone))
+      },
+      { children: true }
+    )
+    const until = Date.parse(noted?.until ?? '')
+    assert.ok(until >= before + limit && until <= Date.now() + limit)
+    // A download's lock names it as it is taken:
+    const dir = fresh()
+    const clock = fakeClock()
+    const taken = await acquire(
+      dir,
+      { ...USE, holdMs: limit },
+      {
+        now: clock.now
+      }
+    )
+    assert.equal(
+      readHolder(lockOf(dir))?.until,
+      new Date(clock.now().getTime() + limit).toISOString()
+    )
+    assert.equal(taken.until, readHolder(lockOf(dir))?.until)
+  })
+
   it('names an unreadable lock as an unknown run', async () => {
     const dir = fresh()
     writeFileSync(lockOf(dir), 'not json')

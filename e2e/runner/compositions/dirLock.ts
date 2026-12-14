@@ -13,7 +13,10 @@
 // written, so it is never seen half written) holding the run id, the pid and
 // when that process started. A run waits for it, polling at least once a
 // second with jitter, and blocks, naming the run that holds it, when the wait
-// runs out. A lock whose holder is gone is taken over: its pid is dead, or
+// runs out. A holder whose step has a time limit names in the lock when that
+// step must end at the latest (`until`), and a waiter's wait runs on from
+// then while the holder lives, so a step may run as long as its limit
+// allows. A lock whose holder is gone is taken over: its pid is dead, or
 // the pid now names a process that started later than the one the lock
 // names (a reboot or a wrapped pid space reused it). A clone's lock also
 // records each child process its step runs (git), and stays live while that
@@ -41,7 +44,10 @@ import { Blocked, HarnessFault } from '../errors'
 
 export const LOCK_FILE = 'edge-e2e.lock'
 
-/** How long a run waits for another run's clone lock. */
+/**
+ * How long a run waits for another run's clone lock, or, while the holder
+ * lives, past the moment its lock names for its git step's end (`until`).
+ */
 export const LOCK_WAIT_MS = 10 * 60 * 1000
 
 /**
@@ -63,6 +69,13 @@ export interface LockHolder extends LockProcess {
   at: string
   /** The child process the holder's step runs, while it runs (clone locks). */
   child?: LockProcess
+  /**
+   * When the holder's step must end at the latest (ISO), when it has a time
+   * limit: a git step's start plus its `timeoutMs` (noteChild), or the lock's
+   * `at` plus its use's `holdMs`. A waiter's own wait is counted on from
+   * then, while the holder lives.
+   */
+  until?: string
 }
 
 /** What a lock is for, in its wait and Blocked lines. */
@@ -73,6 +86,8 @@ export interface LockUse {
   step: string
   /** Whether the lock records the child processes its step runs. */
   children?: boolean
+  /** How long the holder's step may run in all, noted in the lock as `until`. */
+  holdMs?: number
 }
 
 export interface LockOptions {
@@ -267,7 +282,12 @@ function release(lockPath: string, holder: LockHolder): void {
   }
 }
 
-/** Takes a directory's lock, waiting for another run's, and answers the holder taken. */
+/**
+ * Takes a directory's lock, waiting for another run's, and answers the
+ * holder taken. The wait runs out `waitMs` after it began, or, when a live
+ * holder's lock names when its step must end (`until`), `waitMs` after that,
+ * whichever is later.
+ */
 export async function acquire(
   dir: string,
   use: LockUse,
@@ -292,17 +312,23 @@ export async function acquire(
   const pid = options.pid ?? process.pid
   const runId = options.runId ?? lockRunId()
   const started = now().getTime()
+  let ends = started + waitMs
   let told: string | undefined
   for (;;) {
+    const at = now()
     const holder: LockHolder = {
       runId,
       pid,
       ...(pid === process.pid ? { started: thisStarted } : {}),
-      at: now().toISOString()
+      at: at.toISOString(),
+      ...(use.holdMs == null
+        ? {}
+        : { until: new Date(at.getTime() + use.holdMs).toISOString() })
     }
     if (tryCreate(lockPath, holder)) return holder
     const other = readHolder(lockPath)
-    if (other != null && !alive(other) && takeOver(lockPath, other, holder)) {
+    const live = other != null && alive(other)
+    if (other != null && !live && takeOver(lockPath, other, holder)) {
       options.say?.(
         `${label}: took over ${lockPath} from ${holderText(
           other
@@ -310,13 +336,17 @@ export async function acquire(
       )
       continue
     }
-    const waited = now().getTime() - started
-    if (waited >= waitMs) {
+    // A live holder's step may run until its `until`; this run's own wait
+    // counts from then (and never shrinks once seen):
+    const until = live ? Date.parse(other.until ?? '') : NaN
+    if (!Number.isNaN(until)) ends = Math.max(ends, until + waitMs)
+    const looked = now().getTime()
+    if (looked >= ends) {
       throw new Blocked(
         `the ${label}'s ${dir} is locked by ${holderText(
           other
         )}; waited ${Math.round(
-          waitMs / 60000
+          (looked - started) / 60000
         )} minutes for ${step}. If that run is gone, remove ${lockPath}`
       )
     }
@@ -341,16 +371,21 @@ const held = new AsyncLocalStorage<Held[]>()
 /**
  * Notes a child process started under the locks this flow holds that
  * record their children (clone locks): the lock then lives while the child
- * does. execFile calls it for every child it spawns. The lock file is
- * rewritten only while it still names this holder, under the guard a
- * takeover of this holder takes, so a run that took the lock over never
- * has its lock replaced by this one's.
+ * does, and, for a child with a time limit (`timeoutMs`), names when it
+ * must end at the latest (`until`), which its waiters wait for. execFile
+ * calls it for every child it spawns. The lock file is rewritten only
+ * while it still names this holder, under the guard a takeover of this
+ * holder takes, so a run that took the lock over never has its lock
+ * replaced by this one's.
  */
-export function noteChild(pid: number | undefined): void {
+export function noteChild(pid: number | undefined, timeoutMs?: number): void {
   if (pid == null) return
   for (const entry of held.getStore() ?? []) {
     if (!entry.children) continue
-    entry.holder.child = { pid, started: new Date().toISOString() }
+    const started = Date.now()
+    entry.holder.child = { pid, started: new Date(started).toISOString() }
+    if (timeoutMs != null)
+      entry.holder.until = new Date(started + timeoutMs).toISOString()
     // The lock still holds when this fails; only the child goes
     // unrecorded, so say so:
     const unrecorded = (why: string): void => {

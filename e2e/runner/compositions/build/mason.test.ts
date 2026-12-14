@@ -1006,6 +1006,52 @@ describe('the transport and the build download', () => {
     }
   )
 
+  it(
+    'breaks off a body still arriving past its timeoutMs',
+    { timeout: 10_000 },
+    async () => {
+      const { key, cert } = selfSignedPair('mason.example.test')
+      // A body that never stalls: a byte every 20 ms, for 3 s at most.
+      const server = createServer({ key, cert }, (req, res) => {
+        res.writeHead(200, { 'content-type': 'application/octet-stream' })
+        const drip = setInterval(() => res.write('.'), 20)
+        setTimeout(() => {
+          clearInterval(drip)
+          res.end()
+        }, 3000).unref()
+        res.on('close', () => {
+          clearInterval(drip)
+        })
+      })
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+      const base = `https://127.0.0.1:${(server.address() as any).port}`
+      const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-download-'))
+      try {
+        const started = Date.now()
+        await assert.rejects(
+          downloadTo({
+            url: new URL(`${base}/trickle`),
+            key: KEY,
+            pin: spkiPin(Buffer.from(cert)),
+            path: join(dir, 'trickled.ipa'),
+            idleMs: 1000,
+            timeoutMs: 300
+          }),
+          /^HarnessFault: the download of \/trickle broke off: it was still arriving after 0\.3 s$/
+        )
+        assert.ok(Date.now() - started < 3000)
+        assert.deepEqual(readdirSync(dir), [])
+      } finally {
+        server.closeAllConnections()
+        await new Promise<void>(resolve =>
+          server.close(() => {
+            resolve()
+          })
+        )
+      }
+    }
+  )
+
   it('refuses a redirect with no location, and a second redirect', async () => {
     const { key, cert } = selfSignedPair('mason.example.test')
     let hop = 0

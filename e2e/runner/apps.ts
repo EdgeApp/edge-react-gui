@@ -57,7 +57,8 @@ export interface AppsContext {
   buildsDir: string
   /**
    * Downloads a build from the builds server to a file, through the part
-   * file given, renamed into place once whole (build/mason.ts downloadTo).
+   * file given, renamed into place once whole, within BUILD_DOWNLOAD_MS
+   * (build/mason.ts downloadTo).
    */
   download: (buildId: number, path: string, part: string) => Promise<void>
   say: (line: string) => void
@@ -68,8 +69,18 @@ export interface AppsContext {
   lock?: LockOptions
 }
 
-/** How long a run waits for another run's download of the same build. */
+/**
+ * How long a run waits for another run's download of the same build, past
+ * the moment that download must end (BUILD_DOWNLOAD_MS).
+ */
 export const BUILD_LOCK_WAIT_MS = 30 * 60 * 1000
+
+/**
+ * How long a build's download may run in all, which `download` is given
+ * (cli.ts): its lock names the moment this runs out, and the runs waiting
+ * for it wait for it.
+ */
+export const BUILD_DOWNLOAD_MS = 60 * 60 * 1000
 
 export const STACK_SET = 'Test stack set'
 /**
@@ -300,12 +311,13 @@ const EXTENSIONS: Record<string, string> = { ios: 'ipa', android: 'apk' }
 /**
  * The build's file, downloaded once per build id into `<buildsDir>/<id>/`
  * and reused after that (a partial download is never taken for one). The
- * download holds the directory's lock and writes this run's own
- * `<file>.<run id>.part`, renamed into place once whole; a run that waited
- * for the lock finds the finished file and reuses it. Part files named
- * that way found there under the lock are a gone run's (only the holder
- * writes one), and are removed; a bare `<file>.part` is left alone, as an
- * older runner, which takes no lock, may still be writing it.
+ * download holds the directory's lock, which names when it must end
+ * (BUILD_DOWNLOAD_MS), and writes this run's own `<file>.<run id>.part`,
+ * renamed into place once whole; a run that waited for the lock finds the
+ * finished file and reuses it. Part files named that way found there under
+ * the lock are a gone run's (only the holder writes one), and are removed;
+ * a bare `<file>.part` is left alone, as an older runner, which takes no
+ * lock, may still be writing it.
  */
 export async function localBuild(
   ctx: Pick<AppsContext, 'buildsDir' | 'download' | 'say' | 'lock'>,
@@ -354,7 +366,8 @@ export async function localBuild(
       waitMs: BUILD_LOCK_WAIT_MS,
       ...ctx.lock,
       label: `build ${build.id}`,
-      step: 'its download'
+      step: 'its download',
+      holdMs: BUILD_DOWNLOAD_MS
     }
   )
 }

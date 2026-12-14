@@ -33,6 +33,7 @@ import {
   gitIn,
   isAncestor,
   MAINTENANCE,
+  MAINTENANCE_TIMEOUT_MS,
   NETWORK_IDLE_MS,
   NETWORK_TIMEOUT_MS,
   ownSetup,
@@ -430,10 +431,13 @@ describe('cache', () => {
           ['worktree', 'remove']
         ]
       )
-      // The fetch's maintenance runs to its end under the lock:
-      assert.ok(
-        calls.some(call => call.args.join(' ') === MAINTENANCE.join(' '))
+      // The fetch's maintenance runs under the lock, for a bounded time:
+      const maintenance = calls.filter(
+        call => call.args.join(' ') === MAINTENANCE.join(' ')
       )
+      assert.ok(maintenance.length > 0)
+      for (const call of maintenance)
+        assert.equal(call.options?.timeoutMs, MAINTENANCE_TIMEOUT_MS)
       // Every git call is in English, with no automatic maintenance:
       for (const call of calls.filter(call => call.file === 'git')) {
         const env = call.options?.env ?? {}

@@ -447,15 +447,18 @@ any machine after that.
   least once a second), and after an hour in any case: a stalled one lets
   the lock go, and a slow one that still moves catches the cache up. git
   runs no automatic maintenance in the background, where it would outlive
-  the lock; a fetch runs it to its end under the lock instead, as best
-  effort (a maintenance that fails is said, and the fetch stands). The
-  lock names the run (for `run`, the runner's run id, `<stamp>-<hex4>`; for
-  `build`, `builds prune` and `stack up`, which have none, `pid-<pid>`),
-  its pid and when that process started, and the git it is running. Runs
-  started at once, from one checkout or several worktrees, take turns on
-  git: a waiting run looks again at least once a second, with jitter, for
-  up to 10 minutes, and otherwise blocks naming the run that holds it. A
-  lock is taken over when
+  the lock; a fetch runs it under the lock instead, for up to 30 minutes,
+  as best effort (a maintenance that fails or runs out of time is said,
+  and the fetch stands). The lock names the run (for `run`, the runner's
+  run id, `<stamp>-<hex4>`; for `build`, `builds prune` and `stack up`,
+  which have none, `pid-<pid>`), its pid and when that process started,
+  the git it is running and, for a git with a time limit, when that git
+  must end. Runs started at once, from one checkout or several worktrees,
+  take turns on git: a waiting run looks again at least once a second,
+  with jitter, for up to 10 minutes, or while the holder lives until 10
+  minutes past the moment its git must end (so a slow fetch still within
+  its hour never makes the others give up), and otherwise blocks naming
+  the run that holds it. A lock is taken over when
   its process is gone (its pid is dead, or now names a process that started
   later, as after a reboot) and so is the git it ran; one waiter at a time
   takes over, and only the lock it found stale. The worktrees a run writes
@@ -600,7 +603,9 @@ it; a test file of another checkout blocks. In order:
 7. The scenario's pinned goldens for each leased phone's class and OS
    major, fetched into `<run dir>/goldens-in/` (Goldens). Then, for each
    phone, the build: downloaded from the builds server
-   once per build id into `buildsDir` (holding `<buildsDir>/<id>/edge-e2e.lock`
+   once per build id into `buildsDir`, within an hour (holding
+   `<buildsDir>/<id>/edge-e2e.lock`, which another run waits for until
+   half an hour past that hour,
    and writing the run's own `.part`, so runs installing one build at once
    download it once), uploaded to the phone's node as a blob; the app and
    the other Edge app are uninstalled (any answer but a lease or key refusal

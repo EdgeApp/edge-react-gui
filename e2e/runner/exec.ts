@@ -44,8 +44,8 @@ export type Exec = (
  * stderr, is killed, and its stderr ends by saying which. A killed child is
  * answered as soon as it exits, with what it wrote by then: a process it
  * started (git's ssh, say) may hold its output open for long after, and is
- * left behind. A child started under a clone's lock is recorded in it
- * (dirLock.ts's noteChild).
+ * left behind. A child started under a clone's lock is recorded in it,
+ * with the moment `timeoutMs` ends it (dirLock.ts's noteChild).
  */
 export const execFile: Exec = async (file, args, options = {}) =>
   await new Promise(resolve => {
@@ -54,7 +54,7 @@ export const execFile: Exec = async (file, args, options = {}) =>
       env: options.env ?? process.env,
       stdio: ['pipe', 'pipe', 'pipe']
     })
-    noteChild(child.pid)
+    noteChild(child.pid, options.timeoutMs)
     const stdout: Buffer[] = []
     const stderr: Buffer[] = []
     let timer: NodeJS.Timeout | undefined

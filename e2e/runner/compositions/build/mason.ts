@@ -290,7 +290,8 @@ const errorText = async (
  * both requests' headers to the end of the body (an error answer's too), is
  * broken off once it goes `idleMs` (default DOWNLOAD_IDLE_MS) with nothing
  * received, so a stalled download fails rather than holding its build's
- * lock. The signed URL is never logged or put in an
+ * lock; a body still arriving past `timeoutMs` (none by default) is broken
+ * off too. The signed URL is never logged or put in an
  * error. `ca` replaces the system CAs for the redirect's host (tests only).
  */
 export async function downloadTo(options: {
@@ -301,6 +302,8 @@ export async function downloadTo(options: {
   path: string
   part?: string
   idleMs?: number
+  /** How long the body may take to arrive in all. */
+  timeoutMs?: number
   ca?: string
   /** How a refusal names the key (`your work key (<source>)`). */
   keyName?: string
@@ -381,6 +384,15 @@ export async function downloadTo(options: {
     bytes += chunk.length
     touched()
   })
+  const { timeoutMs } = options
+  const cap =
+    timeoutMs == null
+      ? undefined
+      : setTimeout(() => {
+          response.destroy(
+            new Error(`it was still arriving after ${timeoutMs / 1000} s`)
+          )
+        }, timeoutMs)
   try {
     await pipeline(response, createWriteStream(part, { mode: 0o600 }))
   } catch (error) {
@@ -388,6 +400,7 @@ export async function downloadTo(options: {
     throw new HarnessFault(`${what} broke off: ${(error as Error).message}`)
   } finally {
     clearTimeout(idle)
+    clearTimeout(cap)
   }
   renameSync(part, options.path)
   return { bytes }

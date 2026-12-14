@@ -19,9 +19,13 @@
 // so a stalled one releases the lock, and after NETWORK_TIMEOUT_MS in any
 // case. git runs no automatic maintenance (it would go on in
 // the background after the lock is released); a fetch runs it in the
-// foreground instead, under the lock, as best effort: one that fails is
-// said, and the fetch stands. A new clone is made beside its place
-// and renamed into it, so two first clones never collide either.
+// foreground instead, under the lock, as best effort, for up to
+// MAINTENANCE_TIMEOUT_MS: one that fails is said, and the fetch stands.
+// The lock names when its git step must end at the latest, and a run
+// waiting for it counts its own 10 minutes from then, so it never gives up
+// on a slow step that is still within its limits. A new clone is made
+// beside its place and renamed into it, so two first clones never collide
+// either.
 
 import {
   existsSync,
@@ -74,8 +78,14 @@ export interface CacheContext {
  */
 export const NETWORK_IDLE_MS = 5 * 60 * 1000
 
-/** How long a git command that reaches origin may run in all. */
+/**
+ * How long a git command that reaches origin may run in all. Its lock names
+ * the moment this runs out, and the runs waiting for the lock wait for it.
+ */
 export const NETWORK_TIMEOUT_MS = 60 * 60 * 1000
+
+/** How long a clone's maintenance after a fetch may run in all. */
+export const MAINTENANCE_TIMEOUT_MS = 30 * 60 * 1000
 
 /** The limits of a git command that reaches origin, as `exec` takes them. */
 export const NETWORK_LIMITS = {
@@ -85,7 +95,9 @@ export const NETWORK_LIMITS = {
 
 /**
  * Runs `fn` holding a bare clone's lock, `<clone>/edge-e2e.lock`, which
- * records the git it runs (so an orphaned git keeps it live).
+ * records the git it runs (so an orphaned git keeps it live) and, for a git
+ * with a time limit, when it must end at the latest (its waiters wait for
+ * that).
  */
 export async function locked<T>(
   ctx: CacheContext,
@@ -363,13 +375,15 @@ export async function fetchOrigin(
 
 /**
  * Runs a clone's automatic maintenance (a repack once git's thresholds are
- * passed) to its end. It is best effort: a maintenance that fails (a disk
- * too full for a repack, say) is said, and the fetch before it stands.
+ * passed) to its end, or for MAINTENANCE_TIMEOUT_MS at most. It is best
+ * effort: a maintenance that fails (a disk too full for a repack, say) or
+ * runs out of time is said, and the fetch before it stands.
  */
 async function maintain(ctx: CacheContext, path: string): Promise<void> {
   const result = await ctx.exec('git', MAINTENANCE, {
     cwd: path,
-    env: gitEnv()
+    env: gitEnv(),
+    timeoutMs: MAINTENANCE_TIMEOUT_MS
   })
   try {
     mustSucceed(`git maintenance in ${path}`, result)
@@ -378,7 +392,7 @@ async function maintain(ctx: CacheContext, path: string): Promise<void> {
   }
 }
 
-/** The clone's automatic maintenance, run to its end before the lock goes. */
+/** The clone's automatic maintenance, run before the lock goes. */
 export const MAINTENANCE = [
   '-c',
   'maintenance.autoDetach=false',
