@@ -42,6 +42,12 @@ export interface GoldenOptions {
 export interface CheckpointOptions {
   /** The role whose device is checked; the only role when there is one. */
   on?: string
+  /**
+   * The screen is the phone's own, such as the notification shade, with the
+   * app behind it: the app need not be in front. Every other layer, `expect`
+   * and the screenshot still run.
+   */
+  systemScreen?: boolean
   expect?: Expectation[]
   /** Compare the screen with its pinned golden. */
   golden?: GoldenOptions

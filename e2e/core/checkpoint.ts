@@ -334,10 +334,11 @@ async function compareAi(
 
 /**
  * Makes `ctx.checkpoint`, TeamStation's layers in order for one role's device:
- * the invariants (no error text, the app in front, and on the first checkpoint
- * that the app talks to the stack), then `expect`, then the golden, then the
- * AI check. The first two stop the scenario; a golden or AI miss is recorded
- * and fails the run at its end. Each checkpoint saves a screenshot.
+ * the invariants (no error text, the app in front unless the checkpoint is of
+ * a system screen, and on the first checkpoint that the app talks to the
+ * stack), then `expect`, then the golden, then the AI check. The first two
+ * stop the scenario; a golden or AI miss is recorded and fails the run at its
+ * end. Each checkpoint saves a screenshot.
  */
 export function makeCheckpoint(
   deps: CheckpointDeps
@@ -353,7 +354,9 @@ export function makeCheckpoint(
 
     const hierarchy = await device.hierarchy()
     const foreground = await device.foregroundApp()
-    const inFront = appInFront(hierarchy, foreground, deps.appId(role))
+    const inFront =
+      opts.systemScreen === true ||
+      appInFront(hierarchy, foreground, deps.appId(role))
     if (!inFront) {
       problems.push(
         foreground == null
