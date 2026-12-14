@@ -156,18 +156,24 @@ export function ratesConfigOf(
 /**
  * edge-push-server's pushServerConfig.json (read from its working
  * directory). `captureOnly` records each would-be push in `push-captures`
- * instead of sending it, so the stack has no Firebase credential.
+ * instead of sending it, so a capture-only stack (the default) has no
+ * Firebase credential; a delivering one sends through the app key's
+ * `adminsdk` (`pushAppKeyOf`).
  * RabbitMQ's guest user works on loopback only, and the broker listens on
  * loopback alone. `frameMax=8192`: RabbitMQ 4 refuses the client's default
  * 4096-byte frame, and 3.x (Ubuntu's archive) takes 8192 as well.
  */
-export function pushConfigOf(servers: Servers, secrets: StackSecrets): object {
+export function pushConfigOf(
+  servers: Servers,
+  secrets: StackSecrets,
+  deliver: boolean = false
+): object {
   return {
     listenHost: '127.0.0.1',
     listenPort: servers.push.port,
     amqpUri: `amqp://guest:guest@127.0.0.1:${RABBIT_PORT}?frameMax=8192`,
     couchUri: couchUrl(secrets),
-    captureOnly: true
+    captureOnly: !deliver
   }
 }
 
@@ -179,6 +185,27 @@ export function pushServicesOf(servers: Servers): object {
     infuraProjectId: '',
     ipApiKey: '',
     slackUri: null
+  }
+}
+
+/**
+ * The app id every fixture key is registered under, and the app key's push
+ * row names: the two must name the same app.
+ */
+export const APP_KEY_APP_ID = 'edge'
+
+/**
+ * db_api_keys/<app key>, on a delivering stack: the app's devices register
+ * under its key, and the publish daemon sends to them with its `adminsdk`,
+ * the Firebase service account. The control server's key registration keeps
+ * the `adminsdk` it finds.
+ */
+export function pushAppKeyOf(appApiKey: string, firebaseAdmin: object): object {
+  return {
+    _id: appApiKey,
+    appId: APP_KEY_APP_ID,
+    admin: false,
+    adminsdk: firebaseAdmin
   }
 }
 

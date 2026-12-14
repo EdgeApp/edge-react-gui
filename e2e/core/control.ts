@@ -55,8 +55,9 @@ export interface ControlClient {
   ) => Promise<{ restored: Record<string, number> }>
   find: (db: string, selector: object) => Promise<CouchDoc[]>
   /**
-   * Writes documents into a stack database (not a system one), replacing
-   * any with the same `_id`, as a test seeds what a server reads.
+   * Writes documents into a stack database (not a system one, and not
+   * `db_api_keys`, which holds a delivering stack's Firebase sender),
+   * replacing any with the same `_id`, as a test seeds what a server reads.
    */
   putDocs: (db: string, docs: CouchDoc[]) => Promise<void>
   /** Deletes documents by id; an id the database does not hold is passed over. */

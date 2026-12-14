@@ -39,6 +39,7 @@ export function normalizedNeeds(spec) {
     fixtures: spec.fixtures ?? [],
     secrets: spec.secrets ?? [],
     stack: 'isolated',
+    stackOptions: { ...(spec.stackOptions ?? {}) },
     minutes: spec.minutes ?? 5
   }
 }

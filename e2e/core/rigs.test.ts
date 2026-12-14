@@ -7,6 +7,7 @@ import {
   WELCOME_TEXT
 } from '../rigs/launch'
 import { openPasswordSignIn } from '../rigs/login'
+import { dismissModals } from '../rigs/modals'
 import { openSettings, SETTINGS_SCROLL_MS } from '../rigs/sideMenu'
 import {
   endQuoteSearch,
@@ -197,5 +198,67 @@ describe('endQuoteSearch', () => {
     await expect(
       endQuoteSearch(contextOf(device), 'phone')
     ).rejects.toMatchObject({ code: 'DEVICE_LOST' })
+  })
+})
+
+describe('dismissModals', () => {
+  const taps = (device: FakeDevice): unknown[] =>
+    device.log
+      .filter(({ command }) => command === 'tapOn')
+      .map(({ params }) => {
+        const { text, below, optional } = params as Record<string, unknown>
+        return { text, below, optional }
+      })
+
+  it('declines notifications with Cancel by default', async () => {
+    const device = makeFakeDevice()
+    await dismissModals(contextOf(device))
+    expect(taps(device)).toEqual([
+      {
+        text: 'Cancel',
+        below: { text: 'Security is Our Priority' },
+        optional: true
+      },
+      {
+        text: 'Dismiss',
+        below: { text: 'How Did You Discover Edge?' },
+        optional: true
+      },
+      {
+        text: 'Not Now',
+        below: { text: 'Claim Your Web3 Handle' },
+        optional: true
+      }
+    ])
+    const declined = makeFakeDevice()
+    await dismissModals(contextOf(declined), undefined, {
+      notifications: 'cancel'
+    })
+    expect(taps(declined)).toEqual(taps(device))
+  })
+
+  it("grants notifications: Enable, then the phone's Allow, by its whole label", async () => {
+    const device = makeFakeDevice()
+    await dismissModals(contextOf(device), 'phone', { notifications: 'enable' })
+    expect(taps(device)).toEqual([
+      // By its whole label, not the 2FA card's "Enable Two-Factor …":
+      {
+        text: '^Enable$',
+        below: { text: 'Security is Our Priority' },
+        optional: true
+      },
+      // A phone matches an anchored `text` as a regular expression:
+      { text: '^Allow$', below: undefined, optional: true },
+      {
+        text: 'Dismiss',
+        below: { text: 'How Did You Discover Edge?' },
+        optional: true
+      },
+      {
+        text: 'Not Now',
+        below: { text: 'Claim Your Web3 Handle' },
+        optional: true
+      }
+    ])
   })
 })

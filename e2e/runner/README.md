@@ -42,7 +42,7 @@ npm run -s e2e -- goldens drop --stage <stage>
 npm run -s e2e -- build [--with <module>=<ref>…] [--production]
 npm run -s e2e -- builds prune               # delete e2e-build_* branches older than 14 days
 npm run -s e2e -- stack image                # make the stack image if it is missing
-npm run -s e2e -- stack up [--name pNN] [--ttl <minutes>] [--with <server module>=<ref>…] [--api-keys <file>] [--fixed-rates <file>]
+npm run -s e2e -- stack up [--name pNN] [--ttl <minutes>] [--with <server module>=<ref>…] [--api-keys <file>] [--fixed-rates <file>] [--push deliver]
 npm run -s e2e -- stack down <stack id>
 npm run -s e2e -- stack status
 npm run -s e2e -- stack reap
@@ -123,11 +123,12 @@ Mason project the tester key sees, one default variant (no `configs`) each.
 A command fetches only the names it needs, by id, with the tester key, and
 writes none of them to disk.
 
-| Secret          | Holds                                                         | Used by                                                                                                       |
-| --------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `TESTING_SPACE` | Space JSON `{ accessKeyId, secretAccessKey, bucket, region }` | every run and `goldens` command (the goldens), `stack up` (certificates), a build that packs (the pack cache) |
-| `DEV_SPACE`     | Space JSON, as above                                          | a build that packs a module locally                                                                           |
-| `IP_API`        | the ip-api key a stack's servers use                          | `stack up`, and a run that brings its own stack                                                               |
+| Secret                | Holds                                                         | Used by                                                                                                       |
+| --------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `TESTING_SPACE`       | Space JSON `{ accessKeyId, secretAccessKey, bucket, region }` | every run and `goldens` command (the goldens), `stack up` (certificates), a build that packs (the pack cache) |
+| `DEV_SPACE`           | Space JSON, as above                                          | a build that packs a module locally                                                                           |
+| `IP_API`              | the ip-api key a stack's servers use                          | `stack up`, and a run that brings its own stack                                                               |
+| `PUSH_FIREBASE_ADMIN` | a Firebase service account's JSON key, FCM only               | `stack up --push deliver`, and a run of a deliver scenario that brings its own stack                          |
 
 `stack down`, `status`, `reap`, `handle`, `ssh` and `image` fetch none, so
 they run with the work key alone. A secret a spec declares is read from the
@@ -274,9 +275,36 @@ in the bucket.
   and runs its delivery decision, but sends nothing: each would-be push is
   a document in the `push-captures` CouchDB database, which a spec reads
   through the control server, and a spec sends one with `POST /push/notify`.
-  There is no Firebase credential on a stack. RabbitMQ, its queue, listens
-  on the machine's loopback alone. The price daemons read the stack's rates,
-  which never cross a threshold unless a world stores history that moves.
+  A capture-only stack has no Firebase credential. RabbitMQ, its queue,
+  listens on the machine's loopback alone.
+- **Delivering push.** A spec asks for it per scenario,
+  `stackOptions: { pushReal: { push: 'deliver' } }`; every other scenario
+  keeps capture-only. For such a scenario, `run` fetches
+  `PUSH_FIREBASE_ADMIN` (a Firebase service account's JSON key) and brings
+  its stack up with `captureOnly: false` and a `db_api_keys` row for the
+  app's API key whose `adminsdk` is that key, so pushes reach the phone.
+  The run blocks before any build when the key is not JSON, lacks
+  `private_key`, `client_email` or `project_id`, or has a `private_key`
+  that is not an RSA key in PEM (its newlines escaped once more when it
+  was pasted, say), naming the field. On this machine the key is held in
+  memory, hidden from every line (its email also URL-encoded, as the cert
+  URL carries it), and never written to a file. On the stack the deploy
+  passes it through root-only files, `/root/e2e-deploy.sh` and
+  `/root/e2e-doc.json`, which are removed once the deploy has run, whether
+  it passed or failed, and it then lives only in the push server's
+  `db_api_keys` row, for the stack's life. The control server's Couch
+  routes refuse that database, so no control token reads the key back.
+  `stack up --push deliver` does the same for a hand-made stack, and the
+  handle records `push: 'deliver'`. `run --stack` refuses a deliver
+  scenario on a stack that captures, and any other scenario on a stack that
+  delivers, before any build.
+- **Price alerts, in either push mode.** The push server's price-change
+  daemon compares the price now with the price an hour and a day earlier.
+  It reads both from the rates server, which answers a past date with no
+  stored `rates_data` row from the current fixed rate, so moving the fixed
+  rate alone changes nothing. An alert goes off only when a stored earlier
+  price differs enough from the current fixed rate: a spec stores the
+  earlier price first, then moves the fixed rate (`core/priceAlert.ts`).
 - **Referral.** The referral server runs with no seed and none of its
   optional services: `GET /ref` answers `NoMatch`, and the promo and partner
   routes answer 404. A world seeds it in `couch/referral_*.jsonl`.
@@ -309,10 +337,12 @@ machine list --all --target <admin target>`.
 - **The handle** is `/etc/edge-e2e/handle.json` on the machine (root, mode
   0600), written last, once the stack is healthy: its presence is what "up"
   means. It holds the hosts, the control server's URL and token, the
-  CouchDB admin password and the server commits. `stack handle <id>` reads it
+  CouchDB admin password, the server commits and, on a delivering stack,
+  `push: 'deliver'`. `stack handle <id>` reads it
   over `mason ssh`, copies it to `~/.cache/edge-e2e/stacks/<id>.json` (mode 0600) and prints that path; `run --stack <id>` does the same itself, from
   any computer holding your work key. The harness gets its four fields
-  `name`, `hosts`, `control` and `commits`, never the password. The control
+  `name`, `hosts`, `control` and `commits`, and `push: 'deliver'` on a
+  delivering stack only, never the password. The control
   server's admin key on the push server is in neither: it is only in the
   control server's config on the machine.
 - **TTL.** Mason ends a stack after `stackTtlMinutes` (1440, a day), or
@@ -567,17 +597,22 @@ it; a test file of another checkout blocks. In order:
 2. The checks, before anything is procured: the work target, and the
    testing secrets the run needs with each secret the spec declares, read
    with the tester key (Your Mason keys) from the one Mason project it sees.
-   A missing one blocks, naming it. Then the device pre-check, on the same
-   listing of the devices server: a role with no physical phone of its class
-   blocks at once (`no <class> on <target>`), and so does one whose every
-   match is excluded, naming them. A phone that is only busy does not block
-   here; the lease step waits for it.
+   A missing one blocks, naming it, and so does a malformed
+   `PUSH_FIREBASE_ADMIN` for a delivering stack the run brings up. Then the
+   device pre-check, on the same listing of the devices server: a role with
+   no physical phone of its class blocks at once (`no <class> on <target>`),
+   and so does one whose every match is excluded, naming them. A phone that
+   is only busy does not block here; the lease step waits for it. A
+   `--stack` handle is read here too, and refused when its push mode is not
+   the one the scenario's `stackOptions` ask for.
 3. The composition's build, as `npm run -s e2e -- build` makes it (`--with`),
    and each app's id from it (App ids).
 4. The stack: `--stack <stack id or handle file>` takes one already up
-   (a stack id is read off your own machine, as `stack handle` reads it);
-   otherwise the run brings one up with the composition's servers and takes
-   it down at the end.
+   (a stack id is read off your own machine, as `stack handle` reads it).
+   Its handle is read again here, after the build, so a stack that went
+   meanwhile blocks, and its push mode is checked once more. Otherwise the
+   run brings one up with the composition's servers and takes it down at
+   the end.
 5. The fixtures the spec declares, restored through the control server.
 6. For each role, a lease (Devices). Each leased phone's OS, from Mason's
    listing (`platform`, and the major of `osVersion`), goes into the

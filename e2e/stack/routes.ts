@@ -60,6 +60,19 @@ const ok = (body: unknown): Reply => ({ status: 200, body })
 const badRequest = (error: string): Reply => ({ status: 400, body: { error } })
 const notFound = (error: string): Reply => ({ status: 404, body: { error } })
 
+/**
+ * Databases the generic Couch routes never read or write. On a delivering
+ * stack the app key's `db_api_keys` row holds the Firebase service account
+ * (`adminsdk`), so only the API key routes, which never answer with it,
+ * touch that database.
+ */
+const SEALED_DBS: ReadonlySet<string> = new Set([PUSH_API_KEYS])
+
+const sealed = (db: string): Reply => ({
+  status: 403,
+  body: { error: `${db} is not open to the Couch routes` }
+})
+
 function asObject(raw: unknown): Record<string, unknown> {
   return raw != null && typeof raw === 'object' && !Array.isArray(raw)
     ? (raw as Record<string, unknown>)
@@ -223,13 +236,18 @@ export async function restoreWorld(
 // POST /couch/find
 // ---------------------------------------------------------------------
 
-/** A read-back query. Any database, since the dump of a world reads them all. */
+/**
+ * A read-back query, of any database but `db_api_keys`, which holds a
+ * delivering stack's Firebase sender: specs read the push, rates and logs
+ * databases, and a world's dump reads the login and sync ones.
+ */
 export async function couchFind(
   deps: ControlDeps,
   body: unknown
 ): Promise<Reply> {
   const { db, selector, fields } = asObject(body)
   if (typeof db !== 'string' || db === '') return badRequest('db is required')
+  if (SEALED_DBS.has(db)) return sealed(db)
   if (selector == null || typeof selector !== 'object') {
     return badRequest('selector must be an object')
   }
@@ -270,6 +288,7 @@ export async function couchPutDocs(
   const { db: rawDb, docs } = asObject(body)
   const db = asDbName(rawDb)
   if (db == null) return badRequest('db must be a database name')
+  if (SEALED_DBS.has(db)) return sealed(db)
   if (
     !Array.isArray(docs) ||
     docs.some((doc: unknown) => {
@@ -302,6 +321,7 @@ export async function couchRemoveDocs(
   const { db: rawDb, ids } = asObject(body)
   const db = asDbName(rawDb)
   if (db == null) return badRequest('db must be a database name')
+  if (SEALED_DBS.has(db)) return sealed(db)
   if (
     !Array.isArray(ids) ||
     ids.some(id => typeof id !== 'string' || id === '')
@@ -458,14 +478,20 @@ export async function createApiKey(
   layers.push({ comment: name, apiKeys: [name], keys: {} })
   await couch.put(INFO_KEYS, { ...partner, apiKeys, layers })
 
-  // The push server reads its keys live, so its row needs no restart:
+  // The push server's API reads the key's row live, so the row needs no
+  // restart. A delivering stack's deploy wrote the app key's row with its
+  // Firebase sender (`adminsdk`), which the row keeps. The publish daemon
+  // caches each key's sender (none included) from its first send for the
+  // key until it restarts, so `adminsdk` must be in the row before then, as
+  // the deploy writes it before it starts the units:
   if (deps.config.push != null) {
     const row = await couch.get(PUSH_API_KEYS, apiKey)
     await couch.put(PUSH_API_KEYS, {
       _id: apiKey,
       _rev: row?._rev,
       appId,
-      admin: false
+      admin: false,
+      ...(row?.adminsdk != null ? { adminsdk: row.adminsdk } : {})
     })
   }
 
