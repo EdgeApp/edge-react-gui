@@ -210,7 +210,10 @@ const REDIRECTS = [301, 302, 303, 307, 308]
 /** How long a build download may go with no bytes before it is broken off. */
 export const DOWNLOAD_IDLE_MS = 2 * 60 * 1000
 
-/** Opens a GET and answers its response once the headers arrive. */
+/**
+ * Opens a GET and answers its response once the headers arrive; one that
+ * goes `idleMs` with nothing sent or received before then fails.
+ */
 async function openGet(
   url: URL,
   options: {
@@ -255,9 +258,10 @@ const errorText = async (response: IncomingMessage): Promise<string> => {
  * with the key and the pin, then the one redirect the builds server answers for a build
  * kept in a Space, to the signed URL with normal CA verification and no
  * `Authorization`. The body streams to `part` (default `<path>.part`),
- * renamed once whole; a body that sends nothing for `idleMs` (default
- * DOWNLOAD_IDLE_MS) is broken off, so a stalled download fails rather than
- * holding its build's lock. The signed URL is never logged or put in an
+ * renamed once whole. Each step, from the connect and the handshake through
+ * both requests' headers to the end of the body, is broken off once it goes
+ * `idleMs` (default DOWNLOAD_IDLE_MS) with nothing received, so a stalled
+ * download fails rather than holding its build's lock. The signed URL is never logged or put in an
  * error. `ca` replaces the system CAs for the redirect's host (tests only).
  */
 export async function downloadTo(options: {
@@ -273,13 +277,20 @@ export async function downloadTo(options: {
   keyName?: string
 }): Promise<{ bytes: number }> {
   remember(options.key)
+  const idleMs = options.idleMs ?? DOWNLOAD_IDLE_MS
   const socket =
     options.pin == null
       ? undefined
-      : await pinnedSocket(options.url, options.pin, options.pinMismatch)
+      : await pinnedSocket(
+          options.url,
+          options.pin,
+          options.pinMismatch,
+          idleMs
+        )
   let response = await openGet(options.url, {
     headers: { authorization: `Bearer ${options.key}` },
-    socket
+    socket,
+    idleMs
   })
   const what = `the download of ${options.url.pathname}`
   if (REDIRECTS.includes(response.statusCode ?? 0)) {
@@ -292,15 +303,17 @@ export async function downloadTo(options: {
     const target = new URL(location, options.url)
     remember(target.search)
     // No Authorization, and the system's CAs (or the test's):
-    response = await openGet(target, { headers: {}, ca: options.ca }).catch(
-      (error: unknown) => {
-        throw new HarnessFault(
-          `the signed storage of ${what} failed: ${
-            error instanceof Error ? error.message : String(error)
-          }`
-        )
-      }
-    )
+    response = await openGet(target, {
+      headers: {},
+      ca: options.ca,
+      idleMs
+    }).catch((error: unknown) => {
+      throw new HarnessFault(
+        `the signed storage of ${what} failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      )
+    })
     if (response.statusCode !== 200) {
       const status = response.statusCode ?? 0
       response.resume()
@@ -326,7 +339,6 @@ export async function downloadTo(options: {
     )
   }
   const part = options.part ?? `${options.path}.part`
-  const idleMs = options.idleMs ?? DOWNLOAD_IDLE_MS
   let bytes = 0
   let idle: NodeJS.Timeout | undefined
   const touched = (): void => {

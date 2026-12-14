@@ -41,7 +41,6 @@ import { stackLinkOf } from '../core/stackLink'
 import { DEVELOP_APP, PRODUCTION_APP } from './compositions/build/mason'
 import {
   type LockOptions,
-  lockRunId,
   withDirLock
 } from './compositions/dirLock'
 import { DeviceError, type DevicesClient, type EdgeDevice } from './devices'
@@ -59,7 +58,7 @@ export interface AppsContext {
    * Downloads a build from the builds server to a file, through the part
    * file given, renamed into place once whole (build/mason.ts downloadTo).
    */
-  download: (buildId: number, path: string, part?: string) => Promise<void>
+  download: (buildId: number, path: string, part: string) => Promise<void>
   say: (line: string) => void
   onStep?: (phase: AppPhase) => void
   /** Waits between looks for Android's chooser (tests pass a fake). */
@@ -300,9 +299,10 @@ const EXTENSIONS: Record<string, string> = { ios: 'ipa', android: 'apk' }
  * and reused after that (a partial download is never taken for one). The
  * download holds the directory's lock and writes this run's own
  * `<file>.<run id>.part`, renamed into place once whole; a run that waited
- * for the lock finds the finished file and reuses it. Part files found
- * there under the lock are a gone run's (only the holder writes one), and
- * are removed.
+ * for the lock finds the finished file and reuses it. Part files named
+ * that way found there under the lock are a gone run's (only the holder
+ * writes one), and are removed; a bare `<file>.part` is left alone, as an
+ * older runner, which takes no lock, may still be writing it.
  */
 export async function localBuild(
   ctx: Pick<AppsContext, 'buildsDir' | 'download' | 'say' | 'lock'>,
@@ -322,20 +322,21 @@ export async function localBuild(
   const before = kept()
   if (before != null) return reuse(before)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const name = `edge-${build.id}.${EXTENSIONS[build.platform] ?? 'app'}`
+  const file = join(dir, name)
   return await withDirLock(
     dir,
-    async () => {
+    async holder => {
       const after = kept()
       if (after != null) return reuse(after)
-      for (const left of readdirSync(dir).filter(file =>
-        file.endsWith('.part')
+      for (const left of readdirSync(dir).filter(
+        entry =>
+          entry.startsWith(`${name}.`) &&
+          entry.endsWith('.part') &&
+          entry !== `${name}.part`
       ))
         rmSync(join(dir, left), { force: true })
-      const file = join(
-        dir,
-        `edge-${build.id}.${EXTENSIONS[build.platform] ?? 'app'}`
-      )
-      const part = `${file}.${ctx.lock?.runId ?? lockRunId()}.part`
+      const part = `${file}.${holder.runId}.part`
       ctx.say(`build ${build.id}: downloading from the builds server`)
       try {
         await ctx.download(build.id, file, part)

@@ -415,13 +415,13 @@ describe('apps', () => {
     const parts: string[] = []
     // A slow download, written in two halves, so the other run looks while
     // it is half written:
-    ctx.download = async (id: number, path: string, part?: string) => {
+    ctx.download = async (id: number, path: string, part: string) => {
       ctx.downloads.push(id)
-      parts.push(part!)
-      writeFileSync(part!, bytes.subarray(0, bytes.length / 2))
+      parts.push(part)
+      writeFileSync(part, bytes.subarray(0, bytes.length / 2))
       await new Promise(resolve => setTimeout(resolve, 50))
-      writeFileSync(part!, bytes)
-      renameSync(part!, path)
+      writeFileSync(part, bytes)
+      renameSync(part, path)
     }
     const run = (runId: string): Parameters<typeof localBuild>[0] => ({
       ...ctx,
@@ -445,15 +445,20 @@ describe('apps', () => {
     const dir = join(ctx.buildsDir, '46')
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'edge-46.ipa.20261201-0900-dead.part'), 'half')
+    // An older runner, which takes no lock, may still be writing its own:
+    writeFileSync(join(dir, 'edge-46.ipa.part'), 'older')
     const file = await localBuild(ctx, { id: 46, platform: 'ios' })
-    assert.deepEqual(readdirSync(dir), ['edge-46.ipa'])
+    assert.deepEqual(readdirSync(dir).sort(), [
+      'edge-46.ipa',
+      'edge-46.ipa.part'
+    ])
     assert.equal(file, join(dir, 'edge-46.ipa'))
   })
 
   it('leaves no part file and no build after a failed download', async () => {
     const { ctx } = setup()
-    ctx.download = async (_id: number, _path: string, part?: string) => {
-      writeFileSync(part!, 'half')
+    ctx.download = async (_id: number, _path: string, part: string) => {
+      writeFileSync(part, 'half')
       throw new Error('connection reset')
     }
     await assert.rejects(

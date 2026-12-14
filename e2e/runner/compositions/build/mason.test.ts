@@ -864,16 +864,31 @@ describe('the transport and the build download', () => {
   })
 
   it(
-    'writes the part file it is given, and breaks off a body that stalls',
+    'writes the part file it is given, and breaks off a download that stalls anywhere',
     { timeout: 10_000 },
     async () => {
       const { key, cert } = selfSignedPair('mason.example.test')
       const server = createServer({ key, cert }, (req, res) => {
+        // No headers, ever:
+        if (req.url === '/silent') return
+        if (req.url === '/hop') {
+          res.writeHead(302, {
+            location: `https://127.0.0.1:${
+              (server.address() as any).port
+            }/silent`
+          })
+          res.end()
+          return
+        }
         res.writeHead(200, { 'content-type': 'application/octet-stream' })
         if (req.url === '/whole') res.end('whole build')
         // Else one chunk, then nothing:
         else res.write('half a build')
       })
+      // A host that takes the connection and never starts the handshake:
+      const muted: Array<{ destroy: () => void }> = []
+      const mute = createTcpServer(socket => muted.push(socket))
+      await new Promise<void>(resolve => mute.listen(0, '127.0.0.1', resolve))
       await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
       const base = `https://127.0.0.1:${(server.address() as any).port}`
       const pin = spkiPin(Buffer.from(cert))
@@ -901,8 +916,37 @@ describe('the transport and the build download', () => {
           }),
           /the download of \/stall broke off: nothing arrived for 0\.1 s/
         )
+        // Before the body: the handshake, the builds server's headers and
+        // the signed storage's:
+        const stalls = [
+          `https://127.0.0.1:${(mute.address() as any).port}/handshake`,
+          `${base}/silent`,
+          `${base}/hop`
+        ]
+        for (const url of stalls) {
+          const started = Date.now()
+          await assert.rejects(
+            downloadTo({
+              url: new URL(url),
+              key: KEY,
+              pin,
+              path: join(dir, 'never.ipa'),
+              ca: cert,
+              idleMs: 100
+            }),
+            /no answer for 0\.1 s/,
+            url
+          )
+          assert.ok(Date.now() - started < 3000, url)
+        }
         assert.deepEqual(readdirSync(dir), ['whole.ipa'])
       } finally {
+        for (const socket of muted) socket.destroy()
+        await new Promise<void>(resolve =>
+          mute.close(() => {
+            resolve()
+          })
+        )
         server.closeAllConnections()
         await new Promise<void>(resolve =>
           server.close(() => {

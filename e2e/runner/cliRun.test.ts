@@ -750,7 +750,7 @@ describe('the run, devices and goldens commands', () => {
         platform: 'ios'
       })
       const file = join(s.home, 'edge.ipa')
-      await deps.download(build.id, file)
+      await deps.download(build.id, file, `${file}.run-1.part`)
       assert.ok(readFileSync(file).equals(s.fake.buildBytes(build.id)))
       assert.equal(typeof (await deps.goldens()).get, 'function')
       assert.equal(typeof deps.control(STACK).restoreWorld, 'function')
@@ -764,10 +764,13 @@ describe('the run, devices and goldens commands', () => {
         () => undefined,
         bare
       )
-      await assert.rejects(noUrl.download(1, file), (error: Error) => {
-        assert.equal(error.message, NO_TARGET)
-        return true
-      })
+      await assert.rejects(
+        noUrl.download(1, file, `${file}.run-1.part`),
+        (error: Error) => {
+          assert.equal(error.message, NO_TARGET)
+          return true
+        }
+      )
       assert.equal(
         deps.load(join(CHECKOUT, 'e2e/tests/accounts/login/wallets.e2e.ts'))
           .spec.id,
