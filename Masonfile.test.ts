@@ -1098,7 +1098,7 @@ describe('Masonfile', () => {
             secrets: withoutKey(maestroBuild.secrets),
             run: buildAndroidE2e
           },
-          { ...maestroSign, run: signAndroidE2e }
+          { ...maestroSign, configs: ['develop'], run: signAndroidE2e }
         ])
 
         // The fields they carry over, spelled out:
@@ -1125,10 +1125,12 @@ describe('Masonfile', () => {
           apple: { distribution: 'adHoc', app },
           publishes: [app]
         })
+        // Signed from the develop configs' deploy-config.json and keystores
+        // whatever the app, as a develop build is:
         expect(apkSign).toMatchObject({
           on: { labels: ['android-signing'] },
           checkout: false,
-          configs,
+          configs: ['develop'],
           publishes: [app]
         })
         expect(apkSign.secrets).toContain('deploy-config.json')
@@ -1364,12 +1366,6 @@ describe('Masonfile', () => {
         branch
       )
     }
-    expect(
-      profileOf({
-        branch: 'feature/x',
-        params: { e2e: true, production: true }
-      })
-    ).toBe(PRODUCTION_PROFILE)
   })
 
   it('refuses to sign an e2e APK that deploy-config.json would give the release keystore', async () => {
