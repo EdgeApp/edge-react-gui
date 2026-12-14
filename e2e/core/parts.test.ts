@@ -170,6 +170,12 @@ describe('makeContext', () => {
     expect(ctx.device()).toBe(ios)
     expect(ctx.platform()).toBe('ios')
   })
+
+  it('answers the composition, or none', () => {
+    expect(makeContext(parts).composition).toEqual({})
+    const composition = { 'edge-exchange-plugins': 'abc123' }
+    expect(makeContext({ ...parts, composition }).composition).toBe(composition)
+  })
 })
 
 describe('tapFirm', () => {

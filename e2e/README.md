@@ -57,13 +57,15 @@ A scenario takes an `EdgeE2eContext`: `ctx.device(role)`, the Mason device the
 runner leased for the role; `ctx.platform(role)`; `ctx.app(kind or role)`;
 `ctx.account(role)`, from the world's `accounts.json`; `ctx.stack.control`, the
 stack's control routes; `ctx.secret(name)`, declared names only;
+`ctx.composition`, the modules the app was built from (module → commit, or
+`npm:<version>`; a module the run did not name may be absent);
 `ctx.checkpoint`, `ctx.recordScreen` and `ctx.streamScreen`; and `ctx.runDir`,
 the only place a scenario writes.
 
 - Name a test for the behaviour it proves.
 - A scenario sets up its own state and depends on no other scenario.
 - Drive the app through the device's Mason commands: `tapOn`, `inputText`, `pressKey`, `swipe`, `scroll`, `scrollUntilVisible`, `assertVisible`, `assertNotVisible`, `waitForAnimationToEnd`, `back`, `openLink`, `launchApp`, `killApp`. Their fields are Mason's (`core/device.ts`).
-- Launch with `launchCleared` (`rigs/launch.ts`), never `clearState`. The runner has cleared the app and pointed it at the stack with `edge://e2e/stack?name=<pool name>`, and clearing again would erase the saved stack.
+- Launch with `launchCleared` (`rigs/launch.ts`), never `clearState`. The runner has cleared the app and pointed it at the stack with `edge://e2e/stack?name=<pool name>`, and clearing again would erase the saved stack. The one exception is a scenario that checks the app off a stack, as its last step: `launchOffStack` (`rigs/launch.ts`) clears the app and launches it on no stack, trying the launch again while an iPhone's reinstall is still in progress.
 - Select by visible text first. An id is safe only when it is the app's own `testID` and the device's hierarchy shows it: a library's testID (edge-login-ui-rn's, say) may not reach the native view on an iPhone, so `tapOneOf` (`rigs/tap.ts`) tries the text and then the id. A form field is the other way round: tap its input's id (`usernameFormField.textInput`) only, never its label, since on an iPhone a tap on the field's label does not move focus and the text would go into another field. When a screen has nothing that holds still, ask for a `testID` in the app.
 - A signed-in account lands on Home: open the wallet list with `openAssets`. Go back with `goBack` (`rigs/navigation.ts`), never `back` alone: an iPhone's driver has no back, so it taps the header's chevron there.
 
