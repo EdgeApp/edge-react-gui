@@ -1,11 +1,13 @@
-import { CheckpointFailure } from './result'
+import { BlockedError, CheckpointFailure, HarnessError } from './result'
 
 /**
  * What a scenario checks on its stack's servers: a read polled until the
  * stack answers it, and the app's requests in Caddy's access log
  * (`control.serverLog('caddy', since)`). A check that finds the app wrong
- * throws `CheckpointFailure`, the app's failure (exit 1); a stack or control
- * error comes through as it is, a harness error.
+ * throws `CheckpointFailure`, the app's failure (exit 1). A check of a host
+ * the stack does not run is blocked (exit 2), and a wait on the stack alone
+ * that runs out is a `HarnessError` (exit 3); a stack or control error
+ * comes through as it is, a harness error.
  */
 
 export interface PollOptions {
@@ -14,23 +16,32 @@ export interface PollOptions {
   intervalMs?: number
   /** Why the last read did not answer, for the timeout's message. */
   why?: () => string
+  /**
+   * Whose wait it is. `app` (the default): the read waits on something the
+   * app does, so running out is the app's failure. `stack`: the app has
+   * done its part and the read waits on the stack's own servers, so
+   * running out is a harness error.
+   */
+  waitsOn?: 'app' | 'stack'
   sleep?: (ms: number) => Promise<void>
 }
 
 /**
- * Calls `read` until it answers, `tries` times `intervalMs` apart. Running
- * out is the app's failure, naming `what` and, with `why`, the last read's
- * reason. Any error `read` throws comes through unchanged.
+ * Calls `read` until it answers with neither undefined nor null, `tries`
+ * times `intervalMs` apart. Running out names `what` and, with `why`, the
+ * last read's reason: the app's failure, or with `waitsOn: 'stack'` a
+ * harness error. Any error `read` throws comes through unchanged.
  */
 export async function poll<T>(
   what: string,
-  read: () => Promise<T | undefined>,
+  read: () => Promise<T | null | undefined>,
   opts: PollOptions = {}
 ): Promise<T> {
   const {
     tries = 30,
     intervalMs = 2000,
     why,
+    waitsOn = 'app',
     sleep = async (ms: number) => {
       await new Promise(resolve => setTimeout(resolve, ms))
     }
@@ -38,14 +49,16 @@ export async function poll<T>(
   for (let i = 0; i < tries; ++i) {
     if (i > 0) await sleep(intervalMs)
     const found = await read()
-    if (found !== undefined) return found
+    if (found != null) return found
   }
+  // The reads are `intervalMs` apart, with no wait before the first:
   const reason = why?.() ?? ''
-  throw new CheckpointFailure(
-    `No ${what} within ${(intervalMs * tries) / 1000} s${
-      reason === '' ? '' : `: ${reason}`
-    }`
-  )
+  const message = `No ${what} within ${((tries - 1) * intervalMs) / 1000} s${
+    reason === '' ? '' : `: ${reason}`
+  }`
+  throw waitsOn === 'stack'
+    ? new HarnessError(message)
+    : new CheckpointFailure(message)
 }
 
 export interface AccessLine {
@@ -55,17 +68,28 @@ export interface AccessLine {
   userAgent: string
 }
 
-/** The access log's requests, from Caddy's JSON lines; any other line is skipped. */
+/**
+ * The access log's requests, from Caddy's JSON lines. Any other line is
+ * skipped, as is one whose request has no string host, method or URI.
+ */
 export function accessLines(text: string): AccessLine[] {
   const out: AccessLine[] = []
   for (const line of text.split('\n')) {
     try {
       const { request } = JSON.parse(line)
+      const { host, method, uri } = request ?? {}
+      if (
+        typeof host !== 'string' ||
+        typeof method !== 'string' ||
+        typeof uri !== 'string'
+      ) {
+        continue
+      }
       const agent = request.headers?.['User-Agent'] ?? []
       out.push({
-        host: request.host,
-        method: request.method,
-        uri: request.uri,
+        host,
+        method,
+        uri,
         userAgent: Array.isArray(agent) ? agent.join(' ') : String(agent)
       })
     } catch {}
@@ -109,12 +133,22 @@ export function appAsked(
 
 /**
  * Fails the app unless it asked the stack for each
- * `[name, host, method, path]`.
+ * `[name, host, method, path]`. A host the stack does not run (a stack
+ * older than that server) blocks the run first: the stack is what is
+ * missing, not the app's request.
  */
 export function requireAsked(
   lines: AccessLine[],
   asks: Array<[string, string | undefined, string, string | RegExp]>
 ): void {
+  const absent = asks.filter(([, host]) => host == null).map(([name]) => name)
+  if (absent.length > 0) {
+    throw new BlockedError(
+      `This stack runs no ${absent.join(
+        ' or '
+      )} server; bring up a stack from this checkout`
+    )
+  }
   const missing = asks
     .filter(([, host, method, path]) => !appAsked(lines, host, method, path))
     .map(([name, , method, path]) => `${method} ${path} on the ${name} host`)
@@ -124,14 +158,17 @@ export function requireAsked(
 }
 
 /**
- * The swap plugins' exchange info: lifi, rango, xrpdex, thorchain,
- * mayaprotocol and swapkit each ask for it (`/v1/exchangeInfo/<appId>`) as
- * their first quote starts, before any provider is asked, so the request
- * proves the stack's info server whatever the provider then answers (the
- * stack's exchange info names stale thornodes, so a thorchain quote fails
- * after it). The GUI's THORChain Savers stake plugins ask for the same path
- * (`v1/exchangeInfo/edge`) when a wallet's staking state loads, but nothing
- * on the swap path after Next loads it, so after Next only a swap plugin
- * asks for it.
+ * The swap plugins' exchange info (`/v1/exchangeInfo/<appId>`). A plugin
+ * asks for it once its own checks accept the quote request, before it asks
+ * any provider, so the request proves the stack's info server whatever the
+ * provider then answers (the stack's exchange info names stale thornodes,
+ * so a thorchain quote fails after it). On `swapQuote`'s BTC-to-ETH quote,
+ * a request for the receiving amount ("to"), thorchain, mayaprotocol and
+ * swapkit ask. lifi and rango ask only on a "from" request, such as the
+ * swap scene's second search after a "to" request no plugin could route,
+ * and xrpdex only on an XRP pair. The GUI's THORChain Savers stake plugins
+ * ask for the same path (`v1/exchangeInfo/edge`) when a wallet's staking
+ * state loads, but nothing on the swap path after Next loads it, so after
+ * Next only a swap plugin asks for it.
  */
 export const EXCHANGE_INFO = /^\/v1\/exchangeInfo\/[^/]+$/

@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals'
 
-import { CheckpointFailure } from './result'
+import { BlockedError, CheckpointFailure, HarnessError } from './result'
 import {
   accessLines,
   appAsked,
@@ -33,11 +33,15 @@ const line = (
 const APP = 'Edge/4.40.0 CFNetwork/1568 Darwin/24.0.0'
 
 describe('accessLines', () => {
-  it('reads each request, skipping lines that are not JSON', () => {
+  it('reads each request, skipping lines that are not JSON or not a request', () => {
     const text = [
       line('info.p07.edgetest.co', 'GET', '/v1/a', [APP]),
       'not json',
       '',
+      'null',
+      JSON.stringify({ level: 'info', msg: 'serving' }),
+      JSON.stringify({ request: { host: 'info.p07.edgetest.co', uri: '/' } }),
+      JSON.stringify({ request: { host: 'x', method: 'GET', uri: 7 } }),
       line('rates.p07.edgetest.co', 'POST', '/v3/rates', 'okhttp/4.12.0'),
       line('rates.p07.edgetest.co', 'POST', '/v3/rates')
     ].join('\n')
@@ -71,20 +75,30 @@ describe('appRequests', () => {
       line('info.p07.edgetest.co', 'GET', '/v1/exchangeInfo/edge', 'node'),
       line('info.p07.edgetest.co', 'GET', '/v1/exchangeInfo/edge', ['undici']),
       line('rates.p07.edgetest.co', 'POST', '/v3/rates?a=b', APP),
-      line('info.p07.edgetest.co', 'POST', '/v3/rates', APP)
+      line('info.p07.edgetest.co', 'POST', '/v3/rates', APP),
+      line('info.p07.edgetest.co', 'GET', '/v1/exchangeInfo/edge?next=/x', APP)
     ].join('\n')
   )
 
   it("answers the app's requests to a host, the query left out", () => {
     expect(appRequests(lines, RATES, 'POST', '/v3/rates')).toEqual([lines[3]])
-    expect(appRequests(lines, INFO, 'GET', EXCHANGE_INFO)).toEqual([lines[0]])
+    expect(appRequests(lines, INFO, 'GET', EXCHANGE_INFO)).toEqual([
+      lines[0],
+      lines[5]
+    ])
     expect(appRequests(lines, RATES, 'POST', /^\/v[23]\//)).toEqual([lines[3]])
+    // Each matches only once the query is left out:
+    expect(appRequests(lines, RATES, 'POST', /^\/v3\/rates$/)).toEqual([
+      lines[3]
+    ])
+    expect(EXCHANGE_INFO.test(lines[5].uri)).toBe(false)
   })
 
   it("leaves out the harness's Node and undici requests", () => {
-    expect(
-      appRequests(lines, INFO, 'GET', '/v1/exchangeInfo/edge').length
-    ).toBe(1)
+    expect(appRequests(lines, INFO, 'GET', '/v1/exchangeInfo/edge')).toEqual([
+      lines[0],
+      lines[5]
+    ])
   })
 
   it('answers none for a host the stack does not run, or another method', () => {
@@ -106,23 +120,43 @@ describe('EXCHANGE_INFO', () => {
 describe('requireAsked', () => {
   const lines = accessLines(line('rates.p07.edgetest.co', 'POST', '/v3/rates'))
 
+  const thrownBy = (run: () => void): unknown => {
+    try {
+      run()
+    } catch (error: unknown) {
+      return error
+    }
+  }
+
   it('passes when the app asked every host, and fails the app when it did not', () => {
     expect(() => {
       requireAsked(lines, [['rates', RATES, 'POST', '/v3/rates']])
     }).not.toThrow()
-    let thrown: unknown
-    try {
+    const thrown = thrownBy(() => {
       requireAsked(lines, [
         ['rates', RATES, 'POST', '/v3/rates'],
         ['logs', 'https://logs.p07.edgetest.co', 'PUT', '/v1/log/'],
-        ['push', undefined, 'POST', '/v2/device']
+        ['push', 'https://push.p07.edgetest.co', 'POST', '/v2/device']
       ])
-    } catch (error: unknown) {
-      thrown = error
-    }
+    })
     expect(thrown).toBeInstanceOf(CheckpointFailure)
     expect((thrown as Error).message).toBe(
       'The app never sent PUT /v1/log/ on the logs host or POST /v2/device on the push host'
+    )
+  })
+
+  it('is blocked on a host the stack does not run, before reading the log', () => {
+    const thrown = thrownBy(() => {
+      requireAsked(lines, [
+        ['rates', RATES, 'POST', '/v3/rates'],
+        ['logs', 'https://logs.p07.edgetest.co', 'PUT', '/v1/log/'],
+        ['referral', undefined, 'POST', '/api/v1/event'],
+        ['push', undefined, 'POST', '/v2/device']
+      ])
+    })
+    expect(thrown).toBeInstanceOf(BlockedError)
+    expect((thrown as Error).message).toBe(
+      'This stack runs no referral or push server; bring up a stack from this checkout'
     )
   })
 })
@@ -139,6 +173,17 @@ describe('poll', () => {
     )
     expect(found).toBe('found')
     expect(reads).toBe(3)
+  })
+
+  it('polls again on a read that answers null', async () => {
+    let reads = 0
+    const found = await poll(
+      'thing',
+      async () => (++reads === 2 ? 'found' : null),
+      { sleep: noSleep }
+    )
+    expect(found).toBe('found')
+    expect(reads).toBe(2)
   })
 
   it("fails the app when no read answers, with the last read's reason", async () => {
@@ -161,15 +206,28 @@ describe('poll', () => {
     )
     await expect(failure).rejects.toBeInstanceOf(CheckpointFailure)
     await expect(failure).rejects.toThrow(
-      'No log upload on the stack within 1.5 s: no upload after read 3'
+      'No log upload on the stack within 1 s: no upload after read 3'
     )
     expect(sleeps).toEqual([500, 500])
   })
 
   it('names no reason when there is none', async () => {
     await expect(
-      poll('push', async () => undefined, { tries: 1, sleep: noSleep })
+      poll('push', async () => undefined, { tries: 2, sleep: noSleep })
     ).rejects.toThrow(/^No push within 2 s$/)
+  })
+
+  it('is a harness error when a wait on the stack alone runs out', async () => {
+    const failure = poll('capture of the push', async () => undefined, {
+      tries: 2,
+      waitsOn: 'stack',
+      why: () => 'the push server captured nothing',
+      sleep: noSleep
+    })
+    await expect(failure).rejects.toBeInstanceOf(HarnessError)
+    await expect(failure).rejects.toThrow(
+      'No capture of the push within 2 s: the push server captured nothing'
+    )
   })
 
   it("lets a read's own error through, unchanged", async () => {
