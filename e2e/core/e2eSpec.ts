@@ -5,7 +5,16 @@ import type { EdgeE2eContext } from './context'
 export const SURFACES = ['ios-app', 'android-app'] as const
 export type Surface = (typeof SURFACES)[number]
 
-export const DEVICE_CLASSES = ['ios-phone', 'android-phone'] as const
+/**
+ * Every class a role may need. The runner leases by its own list,
+ * `e2e/runner/classes.json`, which core may not import: a new class goes in
+ * both, and the runner's tests hold the two lists equal.
+ */
+export const DEVICE_CLASSES = [
+  'ios-phone',
+  'android-phone',
+  'ios-phone-plus'
+] as const
 export type DeviceClass = (typeof DEVICE_CLASSES)[number]
 
 /** No feature yet: the list grows with the tests that need one. */
@@ -26,21 +35,25 @@ export const SURFACE_APP: Record<Surface, AppKind> = {
   'android-app': 'edge-android'
 }
 
-/** The device class each surface runs on. */
-export const SURFACE_CLASS: Record<Surface, DeviceClass> = {
-  'ios-app': 'ios-phone',
-  'android-app': 'android-phone'
-}
-
 /** The platform each surface's devices run, as Mason attaches them. */
 export const SURFACE_PLATFORM: Record<Surface, Platform> = {
   'ios-app': 'ios',
   'android-app': 'android'
 }
 
-/** The surface a device class runs: one each today. */
+/**
+ * The surface each class's devices run. A surface may run several classes:
+ * `ios-app` runs both the iPhone 15 and the larger iPhone 15 Plus.
+ */
+export const CLASS_SURFACE: Record<DeviceClass, Surface> = {
+  'ios-phone': 'ios-app',
+  'android-phone': 'android-app',
+  'ios-phone-plus': 'ios-app'
+}
+
+/** The surface a class's devices run; throws for a class no surface runs. */
 export function classSurface(deviceClass: DeviceClass): Surface {
-  const found = SURFACES.find(surface => SURFACE_CLASS[surface] === deviceClass)
+  const found = CLASS_SURFACE[deviceClass]
   if (found == null) throw new Error(`No surface runs ${deviceClass}`)
   return found
 }

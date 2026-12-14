@@ -37,6 +37,7 @@ import {
 } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 
+import { DEVICE_CLASSES } from './capabilities'
 import { Blocked, HarnessFault } from './errors'
 import type { SpaceKey, SpacesClient } from './spaces'
 
@@ -75,6 +76,17 @@ export const goldenKey = (
   variant: string
 ): string => `${specId}#${scenario}/${checkpoint}-${variant}`
 
+/**
+ * A golden key, its class one of `classes.json`'s. The class must end where
+ * the `-<os><major>` suffix starts, so `ios-phone-plus` is never read as
+ * `ios-phone`.
+ */
+const GOLDEN_KEY = new RegExp(
+  `^([\\w-]+(?:/[\\w-]+)*)#([\\w-]+)/([\\w-]+?)-(${DEVICE_CLASSES.join(
+    '|'
+  )})-(ios|android)(\\d+)$`
+)
+
 /** A golden key's parts, or undefined for a string that is not one. */
 export function parseGoldenKey(key: string):
   | {
@@ -86,10 +98,7 @@ export function parseGoldenKey(key: string):
       osMajor: number
     }
   | undefined {
-  const match =
-    /^([\w-]+(?:\/[\w-]+)*)#([\w-]+)\/([\w-]+?)-((?:ios|android)-phone)-(ios|android)(\d+)$/.exec(
-      key
-    )
+  const match = GOLDEN_KEY.exec(key)
   if (match == null) return undefined
   const [, specId, scenario, checkpoint, deviceClass, os, major] = match
   return {
