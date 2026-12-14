@@ -608,6 +608,20 @@ describe('select', () => {
       selectScenarios(SPECS, ['e2e/tests/accounts/login/wallets.e2e.ts'], REPO)
     ).toEqual(['accounts/login/wallets#hello'])
     expect(selectScenarios(SPECS, ['README.md'], REPO)).toEqual([])
+    // The stack link's notice and refusal, and the helpers only the stack
+    // servers' scenarios use, select them:
+    for (const file of [
+      'src/actions/DeepLinkingActions.tsx',
+      'e2e/core/logUploads.ts',
+      'e2e/core/stackLink.ts'
+    ]) {
+      expect(selectScenarios(SPECS, [file], REPO)).toEqual(
+        expect.arrayContaining([
+          'platform/stack/servers#logs',
+          'platform/stack/servers#helpStack'
+        ])
+      )
+    }
     // `./` and an absolute path name the same file (one only hello covers):
     expect(
       selectScenarios(SPECS, ['./src/components/scenes/LoginScene.tsx'], REPO)

@@ -183,8 +183,9 @@ at any branch. Each module not named stays on the version this checkout uses.
 - a published version (`--with edge-core-js=2.56.0`) is pinned from npm.
 
 A spec cannot ask for a composition itself, so a scenario that needs one
-says so in a comment, and its runs pass the `--with`:
+says so here and in a comment, reads the run's from `ctx.composition`, and
+its runs pass the `--with`:
 
-- `platform/stack/servers#swapQuote` needs `--with edge-exchange-plugins=paul/e2eTesting`: only that branch's swap plugins ask the stack's info and rates servers; the published release asks production's.
+- `platform/stack/servers#swapQuote` needs the app built with an edge-exchange-plugins whose swap plugins take the info and rates server lists as init options ("Take the info and rates server lists as init options"), so they ask the stack's info and rates servers. The release this checkout's `package.json` pins asks production's, so the scenario is blocked on a composition that pins exchange-plugins from npm. Until a release has the change, pass `--with edge-exchange-plugins=paul/e2eTesting`, the branch that carries it.
 
 The unit tests of this directory run with `npm test -- --roots e2e`.

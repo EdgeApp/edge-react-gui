@@ -1,0 +1,187 @@
+import { describe, expect, it } from '@jest/globals'
+
+import { CheckpointFailure } from './result'
+import {
+  accessLines,
+  appAsked,
+  appRequests,
+  EXCHANGE_INFO,
+  poll,
+  requireAsked
+} from './serverChecks'
+
+const INFO = 'https://info.p07.edgetest.co'
+const RATES = 'https://rates.p07.edgetest.co'
+
+/** One of Caddy's JSON access-log lines. */
+const line = (
+  host: string,
+  method: string,
+  uri: string,
+  agent?: string | string[]
+): string =>
+  JSON.stringify({
+    level: 'info',
+    request: {
+      host,
+      method,
+      uri,
+      headers: agent == null ? {} : { 'User-Agent': agent }
+    }
+  })
+
+const APP = 'Edge/4.40.0 CFNetwork/1568 Darwin/24.0.0'
+
+describe('accessLines', () => {
+  it('reads each request, skipping lines that are not JSON', () => {
+    const text = [
+      line('info.p07.edgetest.co', 'GET', '/v1/a', [APP]),
+      'not json',
+      '',
+      line('rates.p07.edgetest.co', 'POST', '/v3/rates', 'okhttp/4.12.0'),
+      line('rates.p07.edgetest.co', 'POST', '/v3/rates')
+    ].join('\n')
+    expect(accessLines(text)).toEqual([
+      {
+        host: 'info.p07.edgetest.co',
+        method: 'GET',
+        uri: '/v1/a',
+        userAgent: APP
+      },
+      {
+        host: 'rates.p07.edgetest.co',
+        method: 'POST',
+        uri: '/v3/rates',
+        userAgent: 'okhttp/4.12.0'
+      },
+      {
+        host: 'rates.p07.edgetest.co',
+        method: 'POST',
+        uri: '/v3/rates',
+        userAgent: ''
+      }
+    ])
+  })
+})
+
+describe('appRequests', () => {
+  const lines = accessLines(
+    [
+      line('info.p07.edgetest.co', 'GET', '/v1/exchangeInfo/edge?x=1', APP),
+      line('info.p07.edgetest.co', 'GET', '/v1/exchangeInfo/edge', 'node'),
+      line('info.p07.edgetest.co', 'GET', '/v1/exchangeInfo/edge', ['undici']),
+      line('rates.p07.edgetest.co', 'POST', '/v3/rates?a=b', APP),
+      line('info.p07.edgetest.co', 'POST', '/v3/rates', APP)
+    ].join('\n')
+  )
+
+  it("answers the app's requests to a host, the query left out", () => {
+    expect(appRequests(lines, RATES, 'POST', '/v3/rates')).toEqual([lines[3]])
+    expect(appRequests(lines, INFO, 'GET', EXCHANGE_INFO)).toEqual([lines[0]])
+    expect(appRequests(lines, RATES, 'POST', /^\/v[23]\//)).toEqual([lines[3]])
+  })
+
+  it("leaves out the harness's Node and undici requests", () => {
+    expect(
+      appRequests(lines, INFO, 'GET', '/v1/exchangeInfo/edge').length
+    ).toBe(1)
+  })
+
+  it('answers none for a host the stack does not run, or another method', () => {
+    expect(appRequests(lines, undefined, 'POST', '/v3/rates')).toEqual([])
+    expect(appAsked(lines, RATES, 'GET', '/v3/rates')).toBe(false)
+    expect(appAsked(lines, RATES, 'POST', '/v3/rates')).toBe(true)
+  })
+})
+
+describe('EXCHANGE_INFO', () => {
+  it("matches one app's exchange info, and nothing else", () => {
+    expect(EXCHANGE_INFO.test('/v1/exchangeInfo/edge')).toBe(true)
+    expect(EXCHANGE_INFO.test('/v1/exchangeInfo/')).toBe(false)
+    expect(EXCHANGE_INFO.test('/v1/exchangeInfo/edge/x')).toBe(false)
+    expect(EXCHANGE_INFO.test('/v2/exchangeInfo/edge')).toBe(false)
+  })
+})
+
+describe('requireAsked', () => {
+  const lines = accessLines(line('rates.p07.edgetest.co', 'POST', '/v3/rates'))
+
+  it('passes when the app asked every host, and fails the app when it did not', () => {
+    expect(() => {
+      requireAsked(lines, [['rates', RATES, 'POST', '/v3/rates']])
+    }).not.toThrow()
+    let thrown: unknown
+    try {
+      requireAsked(lines, [
+        ['rates', RATES, 'POST', '/v3/rates'],
+        ['logs', 'https://logs.p07.edgetest.co', 'PUT', '/v1/log/'],
+        ['push', undefined, 'POST', '/v2/device']
+      ])
+    } catch (error: unknown) {
+      thrown = error
+    }
+    expect(thrown).toBeInstanceOf(CheckpointFailure)
+    expect((thrown as Error).message).toBe(
+      'The app never sent PUT /v1/log/ on the logs host or POST /v2/device on the push host'
+    )
+  })
+})
+
+describe('poll', () => {
+  const noSleep = async (): Promise<void> => {}
+
+  it('answers the first read that answers', async () => {
+    let reads = 0
+    const found = await poll(
+      'thing',
+      async () => (++reads === 3 ? 'found' : undefined),
+      { sleep: noSleep }
+    )
+    expect(found).toBe('found')
+    expect(reads).toBe(3)
+  })
+
+  it("fails the app when no read answers, with the last read's reason", async () => {
+    let reads = 0
+    const sleeps: number[] = []
+    const failure = poll(
+      'log upload on the stack',
+      async () => {
+        ++reads
+        return undefined
+      },
+      {
+        tries: 3,
+        intervalMs: 500,
+        why: () => `no upload after read ${reads}`,
+        sleep: async ms => {
+          sleeps.push(ms)
+        }
+      }
+    )
+    await expect(failure).rejects.toBeInstanceOf(CheckpointFailure)
+    await expect(failure).rejects.toThrow(
+      'No log upload on the stack within 1.5 s: no upload after read 3'
+    )
+    expect(sleeps).toEqual([500, 500])
+  })
+
+  it('names no reason when there is none', async () => {
+    await expect(
+      poll('push', async () => undefined, { tries: 1, sleep: noSleep })
+    ).rejects.toThrow(/^No push within 2 s$/)
+  })
+
+  it("lets a read's own error through, unchanged", async () => {
+    const broken = new Error('POST /couch/find: 502')
+    await expect(
+      poll(
+        'thing',
+        async () => {
+          throw broken
+        },
+        { sleep: noSleep }
+      )
+    ).rejects.toBe(broken)
+  })
+})
