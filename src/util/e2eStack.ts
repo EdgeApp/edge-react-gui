@@ -16,13 +16,14 @@ import { raceTimeout, TIMED_OUT } from './raceTimeout'
 /**
  * End-to-end test stacks. A build with `ENABLE_E2E_STACKS` (only the
  * Masonfile's e2e variant) accepts `edge://e2e/stack?name=p07`, which saves
- * the stack's name in the app's documents. From the next launch, seven
+ * the stack's name in the app's documents. From the next launch, eight
  * services go to that stack's hosts under `E2E_STACK_DOMAIN`, ahead of every
  * other server setting: edge-core-js's login, info, sync and change
- * servers; the app's own info, rates, push and referral requests; and the
- * info and rates servers the swap plugins are handed. Every other request
- * stays where it was: log uploads, the CDN, and the currency plugins' and
- * ramp providers' own hosts.
+ * servers; the app's own info, rates, push and referral requests and its log
+ * uploads; and the info and rates servers the swap plugins are handed (used
+ * only by an edge-exchange-plugins that reads them: see `stackSwapInit`).
+ * Every other request stays where it was: the CDN, and the currency
+ * plugins', swap providers' and ramp providers' own hosts.
  *
  * The file is read once, before the keys warm-up and the core context, and
  * cached, so the running app keeps the servers it started with until it is
@@ -49,10 +50,11 @@ export interface E2eStackServers {
   ratesServer: string
   pushServer: string
   referralServer: string
+  logsServer: string
 }
 
 /** The stack services `stackOr` resolves for the app's own requests. */
-export type E2eStackService = 'info' | 'rates' | 'push' | 'referral'
+export type E2eStackService = 'info' | 'rates' | 'push' | 'referral' | 'logs'
 
 /** The server options `buildContextOptions` hands edge-core-js. */
 export type CoreServers = Pick<
@@ -249,7 +251,8 @@ export function e2eStackServersFor(name: string): E2eStackServers {
     changeServer: `wss://${host('change')}`,
     ratesServer: `https://${host('rates')}`,
     pushServer: `https://${host('push')}`,
-    referralServer: `https://${host('referral')}`
+    referralServer: `https://${host('referral')}`,
+    logsServer: `https://${host('logs')}`
   }
 }
 
@@ -303,6 +306,8 @@ export async function stackOr(
       return [stack.pushServer]
     case 'referral':
       return [stack.referralServer]
+    case 'logs':
+      return [stack.logsServer]
   }
 }
 
