@@ -149,6 +149,8 @@ export interface StackContext {
   serversJsonText: string
   say: (line: string) => void
   now: () => Date
+  /** A stack id's suffix (names.ts's `stackSuffix`, random, by default). */
+  suffix: () => string
   pause: () => Promise<void>
   pollTries: number
   confirmTries: number
@@ -573,7 +575,7 @@ export async function up(
     if (pair?.state !== 'free')
       throw heldRefusal(options.name, pair, await ctx.machines.list())
   }
-  const id = stackId(options.identifier, ctx.now())
+  const id = stackId(options.identifier, ctx.now(), ctx.suffix())
   const createdAt = ctx.now().toISOString()
   ctx.say(`Bringing up ${id}.`)
   ctx.say(`Fixed rates: ${fixed.source}.`)

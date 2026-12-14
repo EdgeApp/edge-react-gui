@@ -97,7 +97,12 @@ import { excludedSet, isExcluded } from './mesh'
 import { hide } from './redact'
 import { type RunDeps, runTest } from './run'
 import { type SpacesClient, spacesClient } from './spaces'
-import { identifierOf, parseStackId, stackId } from './stacks/names'
+import {
+  identifierOf,
+  parseStackId,
+  stackId,
+  stackSuffix
+} from './stacks/names'
 import {
   down,
   handleOf,
@@ -476,6 +481,7 @@ export function contextOf(
     serversJsonText: readFileSync(SERVERS_JSON, 'utf8'),
     say: print,
     now: () => new Date(),
+    suffix: stackSuffix,
     pause: async () => {
       await new Promise(resolve => setTimeout(resolve, 5000))
     },
@@ -1052,7 +1058,10 @@ export async function main(
       case 'image': {
         if (parseArgs(rest, []).positional.length > 0) throw new Blocked(USAGE)
         const ctx = contextOf(config, wiring, {}, deps, print, env)
-        const name = await stackImage(ctx, stackId('image', ctx.now()))
+        const name = await stackImage(
+          ctx,
+          stackId('image', ctx.now(), ctx.suffix())
+        )
         print(`image: ${name}`)
         return 0
       }

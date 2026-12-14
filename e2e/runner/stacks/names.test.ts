@@ -16,6 +16,7 @@ import {
   SERVICES,
   STACK_LABEL,
   stackId,
+  stackSuffix,
   stampOf
 } from './names'
 
@@ -57,26 +58,45 @@ describe('names', () => {
 
   it('makes stack ids', () => {
     assert.equal(
-      stackId('jon_fixLogin', DATE),
-      'e2e-jon_fixLogin-20260304-050607'
+      stackId('jon_fixLogin', DATE, 'a1b2'),
+      'e2e-jon_fixLogin-20260304-050607-a1b2'
     )
-    assert.equal(stackId('jon_v1.2', DATE), 'e2e-jon_v1-2-20260304-050607')
-    assert.equal(stackId('', DATE), 'e2e-stack-20260304-050607')
     assert.equal(
-      stackId('x'.repeat(60), DATE),
-      `e2e-${'x'.repeat(40)}-20260304-050607`
+      stackId('jon_v1.2', DATE, 'a1b2'),
+      'e2e-jon_v1-2-20260304-050607-a1b2'
+    )
+    assert.equal(stackId('', DATE, 'a1b2'), 'e2e-stack-20260304-050607-a1b2')
+    assert.equal(
+      stackId('x'.repeat(60), DATE, 'a1b2'),
+      `e2e-${'x'.repeat(35)}-20260304-050607-a1b2`
     )
   })
 
-  it('parses stack ids and rejects other strings', () => {
-    const id = stackId('jon_fix-login', DATE)
+  it('gives runs started in one second their own stack ids', () => {
+    const suffixes = new Set(Array.from({ length: 64 }, () => stackSuffix()))
+    for (const suffix of suffixes) assert.match(suffix, /^[0-9a-f]{4}$/)
+    assert.ok(suffixes.size > 1)
+    assert.notEqual(
+      stackId('paul_x', DATE, stackSuffix()),
+      stackId('paul_x', DATE, 'zzzz')
+    )
+  })
+
+  it('parses stack ids, those from before the suffix too, and rejects other strings', () => {
+    const id = stackId('jon_fix-login', DATE, 'a1b2')
     assert.deepEqual(parseStackId(id), {
+      identifier: 'jon_fix-login',
+      stamp: '20260304-050607',
+      suffix: 'a1b2'
+    })
+    assert.deepEqual(parseStackId('e2e-jon_fix-login-20260304-050607'), {
       identifier: 'jon_fix-login',
       stamp: '20260304-050607'
     })
     assert.equal(parseStackId('e2e-jon-2026-0304'), undefined)
     assert.equal(parseStackId('stack-jon-20260304-050607'), undefined)
     assert.equal(parseStackId('e2e-jon.x-20260304-050607'), undefined)
+    assert.equal(parseStackId('e2e-jon-20260304-050607-A1B2'), undefined)
     assert.equal(parseStackId(''), undefined)
   })
 
@@ -93,14 +113,14 @@ describe('names', () => {
   })
 
   it("makes labels within Mason's 60 characters and alphabet", () => {
-    const longest = stackId('x'.repeat(80), DATE)
+    const longest = stackId('x'.repeat(80), DATE, 'ffff')
     assert.equal(longest.length, 60)
     for (const label of [
       STACK_LABEL,
       IMAGE_LABEL,
       nameLabelOf('p32'),
       longest,
-      stackId('jon/fix.login', DATE)
+      stackId('jon/fix.login', DATE, 'a1b2')
     ])
       assert.match(label, LABEL)
     assert.equal(nameLabelOf('p03'), 'name:p03')

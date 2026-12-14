@@ -331,10 +331,11 @@ in the bucket.
   moves it to the next name; with `--name` it blocks, naming the holder
   (`pNN is held by your stack <id>`, or `pNN is held by machine <tm-id>, not
 yours`). With no free pair it blocks, naming each holder.
-- **Ids.** A stack is `e2e-<identifier>-<YYYYMMDD-HHMMSS>`, from the
-  identifier (Compositions and builds) of the first `--with` ref, else of the
-  checkout's branch. The machine carries it as a label, beside
-  `edge-e2e-stack` and `name:pNN`.
+- **Ids.** A stack is `e2e-<identifier>-<YYYYMMDD-HHMMSS>-<suffix>`, from
+  the identifier (Compositions and builds) of the first `--with` ref, else of
+  the checkout's branch, and four random hex digits, so runs started in one
+  second never share a stack (or its handle, or its teardown). The machine
+  carries it as a label, beside `edge-e2e-stack` and `name:pNN`.
 - **Yours alone.** Mason makes the key that created a machine its owner, and
   lets only that key (or an admin) see, reach or destroy it. Every `stack`
   command acts on your work key's own live machines; your other agents

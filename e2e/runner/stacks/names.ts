@@ -1,10 +1,14 @@
 // Names: the pool of stack names (p01 … p32), each a Mason address pair
 // `*.pNN.edgetest.co`; ref identifiers and owners; stack ids; and the labels
 // a stack's Mason machines carry. A stack's id is
-// `e2e-<identifier>-<YYYYMMDD-HHMMSS>` (at most 60 characters, a Mason
-// label), from the identifier of the composition's first named branch (or
-// the GUI checkout's branch), so `stack status` shows whose run each stack
-// serves.
+// `e2e-<identifier>-<YYYYMMDD-HHMMSS>-<suffix>` (at most 60 characters, a
+// Mason label), from the identifier of the composition's first named branch
+// (or the GUI checkout's branch), so `stack status` shows whose run each
+// stack serves. The suffix, four random hex digits, keeps apart the stacks
+// of runs started in one second, which would otherwise share an id, a handle
+// and a teardown.
+
+import { randomBytes } from 'node:crypto'
 
 export const POOL_SIZE = 32
 
@@ -41,24 +45,35 @@ export function stampOf(date: Date): string {
 
 /** Characters an identifier may keep inside a stack id (a Mason label). */
 function safeIdentifier(identifier: string): string {
-  const safe = identifier.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40)
+  const safe = identifier.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 35)
   return safe === '' ? 'stack' : safe
 }
 
-/** A stack id from an identifier and a date. */
-export function stackId(identifier: string, date: Date): string {
-  return `e2e-${safeIdentifier(identifier)}-${stampOf(date)}`
+/** A stack id's suffix: four random hex digits. */
+export const stackSuffix = (): string => randomBytes(2).toString('hex')
+
+/** A stack id from an identifier, a date and a suffix. */
+export function stackId(
+  identifier: string,
+  date: Date,
+  suffix: string
+): string {
+  return `e2e-${safeIdentifier(identifier)}-${stampOf(date)}-${suffix}`
 }
 
-const ID = /^e2e-([A-Za-z0-9_-]+)-(\d{8}-\d{6})$/
+// An id from before the suffix (`e2e-<identifier>-<stamp>`) still parses, so
+// a stack made then is still found and taken down:
+const ID = /^e2e-([A-Za-z0-9_-]+?)-(\d{8}-\d{6})(?:-([0-9a-f]{4}))?$/
 
-/** Answers a stack id's identifier and stamp, or undefined for another string. */
+/** Answers a stack id's identifier, stamp and suffix, or undefined for another string. */
 export function parseStackId(
   id: string
-): { identifier: string; stamp: string } | undefined {
+): { identifier: string; stamp: string; suffix?: string } | undefined {
   const match = ID.exec(id)
   if (match == null) return undefined
-  return { identifier: match[1], stamp: match[2] }
+  return match[3] == null
+    ? { identifier: match[1], stamp: match[2] }
+    : { identifier: match[1], stamp: match[2], suffix: match[3] }
 }
 
 /** The domain every pool name's hosts are under. */

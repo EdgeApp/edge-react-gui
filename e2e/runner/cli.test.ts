@@ -150,6 +150,7 @@ async function harness(): Promise<Harness> {
     servers: repo.servers,
     serversJsonText: repo.serversJsonText,
     now,
+    suffix: () => 'a1b2',
     pause: async () => undefined,
     pollTries: 5,
     confirmTries: 2,
@@ -232,7 +233,7 @@ async function harness(): Promise<Harness> {
   }
 }
 
-const UP_ID = 'e2e-checkout-20261201-100000'
+const UP_ID = 'e2e-checkout-20261201-100000-a1b2'
 
 describe('the e2e CLI', () => {
   it('brings a stack up, lists it, prints its handle, and takes it down', async () => {
@@ -313,7 +314,7 @@ describe('the e2e CLI', () => {
     )
     assert.equal(
       lines[lines.length - 1],
-      'stack: e2e-jon_infoChange-20261201-100000 p01'
+      'stack: e2e-jon_infoChange-20261201-100000-a1b2 p01'
     )
   })
 
@@ -554,7 +555,7 @@ describe('the e2e CLI', () => {
     assert.equal(mason.machines.length, 1)
     assert.deepEqual(mason.machines[0].labels, [
       'edge-e2e-image',
-      'e2e-image-20261201-100000'
+      'e2e-image-20261201-100000-a1b2'
     ])
     assert.notEqual(mason.machines[0].state, 'ready')
   })

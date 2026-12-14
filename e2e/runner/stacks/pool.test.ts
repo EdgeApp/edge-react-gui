@@ -145,6 +145,7 @@ function world(overrides: Partial<StackContext> = {}): World {
       serversJsonText: repo.serversJsonText,
       say: line => lines.push(hide(line)),
       now: () => NOW,
+      suffix: () => 'a1b2',
       pause: async () => undefined,
       pollTries: 5,
       confirmTries: 3,
@@ -206,7 +207,7 @@ describe('stack up', () => {
     const w = world()
     const record = await up(w.ctx, w.options)
 
-    assert.equal(record.id, 'e2e-jon_fixLogin-20261201-100000')
+    assert.equal(record.id, 'e2e-jon_fixLogin-20261201-100000-a1b2')
     assert.equal(record.name, 'p01')
     assert.equal(record.version, 2)
     assert.deepEqual(record.hosts, {
