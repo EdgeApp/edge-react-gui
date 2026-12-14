@@ -1,0 +1,191 @@
+import { describe, expect, it } from '@jest/globals'
+
+import type { FiatPaymentType } from '../../../plugins/gui/fiatPluginTypes'
+import { getPaybisDisplayNameMethodIds } from '../../../plugins/ramps/paybis/paybisPaymentMethods'
+import type { PaybisBuyMethod } from '../../../plugins/ramps/paybis/paybisRampTypes'
+import {
+  fakePaybisDisplayNameBuyMethods,
+  fakePaybisLiveBuyMethods
+} from '../../../util/fake/fakePaybisBuyPairs'
+
+/** Bitcoin and Ether, as a buy-pairs entry lists them. */
+const BTC = { currencyCode: 'BTC' }
+const ETH = { currencyCode: 'ETH' }
+
+/** A method buying Bitcoin with EUR, under the ID and display name given. */
+const makeMethod = (name?: string, displayName?: string): PaybisBuyMethod => ({
+  name,
+  displayName,
+  pairs: [{ from: 'EUR', to: [BTC] }]
+})
+
+describe('getPaybisDisplayNameMethodIds', () => {
+  it('files each method under its type, fiat and crypto, Klarna under two fiats', () => {
+    expect(
+      getPaybisDisplayNameMethodIds(fakePaybisDisplayNameBuyMethods)
+    ).toEqual({
+      bancomatpay: { EUR: { BTC: 'test-id-bancomatpay' } },
+      bancontact: { EUR: { BTC: 'test-id-bancontact' } },
+      belfius: { EUR: { BTC: 'test-id-belfius' } },
+      blik: { PLN: { BTC: 'test-id-blik' } },
+      eps: { EUR: { BTC: 'test-id-eps' } },
+      ideal: { EUR: { BTC: 'test-id-ideal' } },
+      klarna: {
+        EUR: { BTC: 'test-id-klarna-eur' },
+        SEK: { BTC: 'test-id-klarna-sek' }
+      },
+      mbway: { EUR: { BTC: 'test-id-mbway' } },
+      multibanco: { EUR: { BTC: 'test-id-multibanco' } },
+      swish: { SEK: { BTC: 'test-id-swish' } }
+    })
+  })
+
+  it.each<[string, FiatPaymentType]>([
+    ['MB WAY', 'mbway'],
+    ['BANCOMAT Pay', 'bancomatpay'],
+    [' blik ', 'blik'],
+    ['Belfius Pay', 'belfius'],
+    ['iDEAL | Wero', 'ideal']
+  ])('files the spelling %j under %s', (displayName, paymentType) => {
+    expect(
+      getPaybisDisplayNameMethodIds([
+        makeMethod('test-id-variant', displayName)
+      ])
+    ).toEqual({ [paymentType]: { EUR: { BTC: 'test-id-variant' } } })
+  })
+
+  it('files a method under every fiat and crypto it lists', () => {
+    expect(
+      getPaybisDisplayNameMethodIds([
+        {
+          name: 'test-id-swish',
+          displayName: 'Swish',
+          pairs: [
+            { from: 'SEK', to: [BTC, ETH] },
+            { from: 'EUR', to: [BTC] }
+          ]
+        }
+      ])
+    ).toEqual({
+      swish: {
+        EUR: { BTC: 'test-id-swish' },
+        SEK: { BTC: 'test-id-swish', ETH: 'test-id-swish' }
+      }
+    })
+  })
+
+  it('leaves out methods with known IDs', () => {
+    expect(
+      getPaybisDisplayNameMethodIds([
+        makeMethod('method-id-credit-card', 'iDEAL'),
+        makeMethod('test-id-ideal', 'iDEAL')
+      ])
+    ).toEqual({ ideal: { EUR: { BTC: 'test-id-ideal' } } })
+  })
+
+  it('leaves out a method without an ID, or with an unknown ID and no display name', () => {
+    expect(
+      getPaybisDisplayNameMethodIds([
+        makeMethod(undefined, 'BLIK'),
+        makeMethod('test-id-unknown')
+      ])
+    ).toEqual({})
+  })
+
+  it('gives nothing for the recorded live reply', () => {
+    expect(getPaybisDisplayNameMethodIds(fakePaybisLiveBuyMethods)).toEqual({})
+  })
+
+  it.each(['iDEAL in3', 'iDEAL | in3', 'iDEAL in3 (EUR)'])(
+    'leaves out %j, which starts with a brand but names another product',
+    displayName => {
+      const in3 = makeMethod('test-id-ideal-in3', displayName)
+      const wero = makeMethod('test-id-ideal-wero', 'iDEAL | Wero')
+
+      expect(getPaybisDisplayNameMethodIds([in3])).toEqual({})
+      expect(getPaybisDisplayNameMethodIds([in3, wero])).toEqual({
+        ideal: { EUR: { BTC: 'test-id-ideal-wero' } }
+      })
+    }
+  )
+
+  it('keeps one ID per type, fiat and crypto: the exact name, or else the first listed', () => {
+    const ideal = makeMethod('test-id-ideal', 'iDEAL')
+    const idealEur = makeMethod('test-id-ideal-eur', 'iDEAL (EUR)')
+    const wero = makeMethod('test-id-ideal-wero', 'iDEAL | Wero')
+
+    expect(getPaybisDisplayNameMethodIds([wero, ideal])).toEqual({
+      ideal: { EUR: { BTC: 'test-id-ideal' } }
+    })
+    expect(getPaybisDisplayNameMethodIds([ideal, wero])).toEqual({
+      ideal: { EUR: { BTC: 'test-id-ideal' } }
+    })
+    expect(getPaybisDisplayNameMethodIds([idealEur, wero])).toEqual({
+      ideal: { EUR: { BTC: 'test-id-ideal-eur' } }
+    })
+    expect(getPaybisDisplayNameMethodIds([wero, idealEur])).toEqual({
+      ideal: { EUR: { BTC: 'test-id-ideal-wero' } }
+    })
+    // The exact name wins only the cryptos it lists:
+    expect(
+      getPaybisDisplayNameMethodIds([
+        { ...wero, pairs: [{ from: 'EUR', to: [BTC, ETH] }] },
+        ideal
+      ])
+    ).toEqual({
+      ideal: { EUR: { BTC: 'test-id-ideal', ETH: 'test-id-ideal-wero' } }
+    })
+  })
+
+  it('lets the exact name win only the fiats it lists', () => {
+    expect(
+      getPaybisDisplayNameMethodIds([
+        makeMethod('test-id-klarna', 'Klarna'),
+        {
+          name: 'test-id-klarna-sek',
+          displayName: 'Klarna (SEK)',
+          pairs: [{ from: 'SEK', to: [BTC] }]
+        }
+      ])
+    ).toEqual({
+      klarna: {
+        EUR: { BTC: 'test-id-klarna' },
+        SEK: { BTC: 'test-id-klarna-sek' }
+      }
+    })
+  })
+
+  it('matches a brand only at the start of a display name', () => {
+    expect(
+      getPaybisDisplayNameMethodIds([
+        {
+          name: 'test-id-pay-by-blik',
+          displayName: 'Pay by BLIK',
+          pairs: [{ from: 'PLN', to: [BTC] }]
+        }
+      ])
+    ).toEqual({})
+  })
+
+  it('files a fiat code such as __proto__ as its own entry, never on Object.prototype', () => {
+    const methodIds = getPaybisDisplayNameMethodIds([
+      {
+        name: 'test-id-blik',
+        displayName: 'BLIK',
+        pairs: [
+          { from: '__proto__', to: [{ currencyCode: 'polluted' }] },
+          { from: 'constructor', to: [{ currencyCode: 'polluted' }] }
+        ]
+      }
+    ])
+
+    expect(Object.getOwnPropertyNames(Object.prototype)).not.toContain(
+      'polluted'
+    )
+    expect(Object.getOwnPropertyNames(Object)).not.toContain('polluted')
+    expect(Object.entries(methodIds.blik ?? {})).toEqual([
+      ['__proto__', { polluted: 'test-id-blik' }],
+      ['constructor', { polluted: 'test-id-blik' }]
+    ])
+  })
+})

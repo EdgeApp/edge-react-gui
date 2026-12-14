@@ -85,10 +85,16 @@ import { getSettlementRange } from '../utils/getSettlementRange'
 import { makeSellPaymentRedirect } from '../utils/sellPaymentRedirect'
 import {
   asPaymentMethodId,
+  getPaybisDisplayNameMethodIds,
+  type PaybisDisplayNameMethodIds,
   PAYMENT_METHOD_MAP,
   type PaymentMethodId
 } from './paybisPaymentMethods'
-import { asInitOptions, asPaymentMethodPairs } from './paybisRampTypes'
+import {
+  asInitOptions,
+  asPaymentMethodPairs,
+  type PaybisBuyMethod
+} from './paybisRampTypes'
 
 const pluginId = 'paybis'
 const partnerIcon = `${EDGE_CONTENT_SERVER_URI}/paybis.png`
@@ -105,12 +111,22 @@ const allowedPaymentTypes: AllowedPaymentTypes = {
   buy: {
     ach: true,
     applepay: true,
+    bancomatpay: true,
+    bancontact: true,
+    belfius: true,
+    blik: true,
     credit: true,
+    eps: true,
     googlepay: true,
+    ideal: true,
+    klarna: true,
+    mbway: true,
+    multibanco: true,
     pix: true,
     pse: true,
     revolut: true,
-    spei: true
+    spei: true,
+    swish: true
   },
   sell: {
     ach: true,
@@ -145,7 +161,8 @@ const asAmountCurrency = asObject({
 })
 
 const asQuotePaymentMethod = asObject({
-  id: asPaymentMethodId,
+  // Any ID, as the buy pairs give it
+  id: asString,
   amountTo: asAmountCurrency,
   amountFrom: asAmountCurrency,
   fees: asObject({
@@ -158,8 +175,6 @@ const asQuotePaymentMethod = asObject({
 })
 
 const asQuotePaymentErrors = asObject({
-  paymentMethod: asOptional(asPaymentMethodId),
-  payoutMethod: asOptional(asPaymentMethodId),
   error: asObject({
     message: asString
   })
@@ -438,6 +453,9 @@ export const paybisRampPlugin: RampPluginFactory = (
   // Store actual payout method IDs from API response (varies by user's IP/region)
   const sellPayoutMethodIds: Partial<Record<FiatPaymentType, PaymentMethodId>> =
     {}
+  // Buy method IDs of the methods Edge maps by display name, by payment
+  // type, fiat and crypto
+  let displayNameMethodIds: PaybisDisplayNameMethodIds = {}
 
   const initializeBuyPairs = async (): Promise<void> => {
     if (state == null) throw new Error('Plugin not initialized')
@@ -451,6 +469,7 @@ export const paybisRampPlugin: RampPluginFactory = (
         apiKey
       })
       paybisPairs.buy = asPaybisBuyPairs(response)
+      displayNameMethodIds = getPaybisDisplayNameMethodIds(paybisPairs.buy.data)
     }
   }
 
@@ -541,9 +560,7 @@ export const paybisRampPlugin: RampPluginFactory = (
     let pairSupported = false
     for (const paymentMethodPairs of pairs) {
       if (direction === 'buy') {
-        const buyPairs = paymentMethodPairs as ReturnType<
-          typeof asPaymentMethodPairs
-        >
+        const buyPairs = paymentMethodPairs as PaybisBuyMethod
         for (const pair of buyPairs.pairs) {
           if (
             pair.from === fiat &&
@@ -726,9 +743,13 @@ export const paybisRampPlugin: RampPluginFactory = (
         try {
           // For sell, prefer the method ID from API response (varies by region IP)
           // Fallback to hardcoded map for backwards compatibility
+          // For buy, a method Edge maps by display name has no fixed ID, so it
+          // quotes with the ID its pairs reply gives for the request's fiat
+          // and crypto, and not at all when the method does not list them
           const paymentMethod =
             direction === 'buy'
-              ? REVERSE_PAYMENT_METHOD_MAP[paymentType]
+              ? REVERSE_PAYMENT_METHOD_MAP[paymentType] ??
+                displayNameMethodIds[paymentType]?.[fiat]?.[paybisCc]
               : sellPayoutMethodIds[paymentType] ??
                 SELL_REVERSE_PAYMENT_METHOD_MAP[paymentType]
 

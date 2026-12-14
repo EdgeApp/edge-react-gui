@@ -72,6 +72,52 @@ describe('validateRampConstraintParams', () => {
     expect(check('paybis', 'applepay', 'US', 'sell')).toBe(false)
   })
 
+  it('offers Paybis iDEAL in the Netherlands only', () => {
+    expect(check('paybis', 'ideal', 'NL')).toBe(true)
+    expect(check('paybis', 'ideal', 'BE')).toBe(false)
+  })
+
+  // The gate takes the fiat code with or without its iso: prefix:
+  describe.each(['', 'iso:'])(
+    'Paybis Klarna with fiat codes like %sEUR',
+    prefix => {
+      it.each(['AT', 'BE', 'DE', 'ES', 'FI', 'NL'])(
+        'offers it with EUR in %s',
+        countryCode => {
+          expect(
+            check('paybis', 'klarna', countryCode, 'buy', `${prefix}EUR`)
+          ).toBe(true)
+        }
+      )
+
+      it.each(['SE', 'PT', 'IT'])('refuses it with EUR in %s', countryCode => {
+        expect(
+          check('paybis', 'klarna', countryCode, 'buy', `${prefix}EUR`)
+        ).toBe(false)
+      })
+
+      it('offers it with SEK in Sweden only', () => {
+        expect(check('paybis', 'klarna', 'SE', 'buy', `${prefix}SEK`)).toBe(
+          true
+        )
+        expect(check('paybis', 'klarna', 'DE', 'buy', `${prefix}SEK`)).toBe(
+          false
+        )
+      })
+
+      it('refuses it with any other fiat', () => {
+        expect(check('paybis', 'klarna', 'PL', 'buy', `${prefix}PLN`)).toBe(
+          false
+        )
+      })
+    }
+  )
+
+  it('leaves Banxa iDEAL and Klarna outside the Paybis gates', () => {
+    expect(check('banxa', 'ideal', 'BE')).toBe(true)
+    expect(check('banxa', 'klarna', 'SE', 'buy', 'iso:EUR')).toBe(true)
+  })
+
   it('refuses Banxa ACH', () => {
     expect(check('banxa', 'ach', 'US')).toBe(false)
     expect(check('banxa', 'credit', 'US')).toBe(true)

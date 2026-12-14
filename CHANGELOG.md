@@ -2,6 +2,7 @@
 
 ## Unreleased (develop)
 
+- added: Paybis BLIK, Klarna, iDEAL, eps, MULTIBANCO, MB WAY, Swish, Belfius, Bancontact and BANCOMAT Pay buys, each in its own countries
 - changed: Upgrade posthog-react-native to 4.90.1
 - fixed: PostHog analytics keeps its state between launches again, instead of reporting an `expo-file-system` deprecation error to Sentry on every save
 
