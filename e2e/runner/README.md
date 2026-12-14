@@ -391,27 +391,43 @@ any machine after that.
   Servers are not part of it.
 - **The module cache** (`cacheDir`, default `~/.cache/edge-e2e/modules`)
   holds one clone per repository and the worktrees runs make in them. Every
-  checkout on the machine shares it, so every git
-  command that writes to a clone (a fetch, a worktree's add or removal, the
-  build branch's add, commit and push, a prune's delete) holds that clone's
-  `edge-e2e.lock` for that one command, never across the npm, pack, Mason or
-  stack work between commands. The lock names the run id and pid holding
-  it. Runs started at once, from one checkout or several worktrees, take
-  turns on git: a waiting run looks again at least once a second, with
-  jitter, for up to 10 minutes, takes over a lock whose process is gone,
-  and otherwise blocks naming the run that holds it. The worktrees a run
-  writes in (the build branch's `build-<hash8>_<run id>`, a local pack's
-  `<label>_<run id>`) are its own, and it removes them when done.
+  checkout on the machine shares it, so every git command that touches a
+  clone's shared objects, refs or config (a fetch, origin's `set-url`, a
+  worktree's add or removal, the build branch's add, commit and push, a
+  prune's delete) holds that clone's `edge-e2e.lock` for that one command,
+  never across the npm, pack, Mason or stack work between commands. A
+  fetch or push under the lock is killed after 5 minutes, so a stalled one
+  lets the lock go. The lock names the run (the runner's run id,
+  `<stamp>-<hex4>`), its pid and when that process started, and the git it
+  is running. Runs started at once, from one checkout or several worktrees,
+  take turns on git: a waiting run looks again at least once a second, with
+  jitter, for up to 10 minutes, and otherwise blocks naming the run that
+  holds it. A lock is taken over when its process is gone (its pid is dead,
+  or now names a process that started at another time, as after a reboot)
+  and so is the git it ran; one waiter at a time takes over, and only the
+  lock it found stale. The worktrees a run writes in are its own, labelled
+  with its build branch's `<run4>` (the build branch's
+  `build-<hash8>_<run4>`, a local pack's `<label>_<run4>`), made fresh and
+  removed when done. Each is locked in git naming the run's process, so a
+  run that adds a worktree first removes those of runs that are gone
+  (killed or interrupted before cleaning up); a removal that fails is said.
 - **One build per composition.** Runs of one composition on a machine
-  build it once. A run that finds no build claims the composition
+  build it once. A run that finds no complete build (no build branch, or
+  with a module `--with` only branches with no complete builds) claims the
+  composition
   (`<cacheDir>/claims/<key>/edge-e2e.lock`, the same lock; the key is the
   composition hash, or for a composition with no module `--with` its GUI
   ref, commit and app) and holds the claim until its build is requested:
   through its packs and push, or just the request. A run that waits for
   the claim waits while its holder's process lives, up to
   `buildTimeoutMinutes`, then finds that build and reuses it or joins its
-  run. A tarball another run uploads while a pack runs is used as already
-  packed.
+  run. A holder that fails records its error in the claim, and the runs
+  that waited for it fail at once with that error, naming its run, instead
+  of trying the same pack in turn. A local pack holds a claim on its
+  tarball (`<cacheDir>/claims/pack-<tarball>/`) from its first look at the
+  dev Space through its upload, so two compositions that share a module
+  pack it once. A tarball another machine uploads while a pack runs is
+  used as already packed.
 - **Packs.** Each named branch is packed once per commit (and pins), deepest
   first, named `<package>-<version>-<commit8>[-p<pinsHash6>].tgz` as the
   Masonfiles name tarballs, and recorded in the pack cache (`packs/` in the
@@ -452,18 +468,21 @@ pinsIntegrity: "<sorted JSON>" }` on the module's branch (a tag or commit
   widens it, and both are packed, the native first.
 - **The build branch** `e2e-build_<identifier>_<hash8>_<run4>` takes the
   identifier of the first module named by branch, in `modules.json` order,
-  else the GUI ref's, and ends in a run id of four random base58 characters.
+  else the GUI ref's, and ends in a `<run4>` of four random base58
+  characters (not the runner's run id).
   A branch of the composition already on origin is reused (one whose builds
-  are complete first, else the newest, whose run in flight is joined); only
-  with none is a new one pushed, under a new run id, so two runs that start
-  one composition at once push two branches instead of racing on one. It is the GUI commit with the root pins (only `package.json` and
+  are complete first, else the newest, built under the claim, its run in
+  flight joined); only with none is a new one pushed, under a new `<run4>`,
+  by the run that holds the composition's claim, so runs on one machine
+  push one branch and join its run, and runs on two machines that start one
+  composition at once push two branches instead of racing on one. It is the GUI commit with the root pins (only `package.json` and
   `package-lock.json`, the body listing each module, ref, owner, commit and
   tarball or version), committed by this machine's own git identity (the
   runner sets no author; a machine with none blocks before any work) and
   pushed with a plain `git push` and this machine's own git credentials,
   which need push on EdgeApp/edge-react-gui (on a machine that rewrites
   `https://github.com/` to SSH, that is its SSH key). No token is used to
-  push. The branch name holds the hash and the run id, so it is never
+  push. The branch name holds the hash and the `<run4>`, so it is never
   force-pushed.
 - **Builds.** With no app dependency named, the build is the GUI ref's own
   `e2e` build, requested when the builds server has none. Otherwise the builds server builds the
