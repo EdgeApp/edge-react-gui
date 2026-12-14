@@ -131,7 +131,9 @@ function buildSwapPlugins(): EdgeCorePluginsInit {
   ): boolean | JsonObject => swap[id] ?? fallback
 
   // With a saved test stack, every enabled plugin also gets the stack's info
-  // and rates servers (`stackSwapInit`):
+  // and rates servers (`stackSwapInit`), once the stack has been read. The
+  // module-load build comes before that read; `buildContextOptions` rebuilds
+  // the plugins after it:
   return withStackServers({
     // Centralized Swaps
     changehero: swapInit('changehero'),
