@@ -66,6 +66,7 @@ import {
   packPathOf,
   type PackPlan,
   type PackRecord,
+  packsAndPushMs,
   planPacks,
   readPackRecord,
   runPacks
@@ -264,7 +265,11 @@ export async function buildComposition(
   // fails this run alone (ownLook):
   const claimed = await claimComposition<Claimed>(
     ctx,
-    { key: hash, label: `composition ${hash.slice(0, 8)}` },
+    {
+      key: hash,
+      label: `composition ${hash.slice(0, 8)}`,
+      holdMs: packsAndPushMs(plan, ctx.buildTimeoutMinutes)
+    },
     async () => {
       const again = await ownLook(
         async () =>
@@ -329,7 +334,7 @@ export const ownRefClaimKey = (
  */
 async function claimComposition<T>(
   ctx: BuildContext,
-  what: { key: string; label: string },
+  what: { key: string; label: string; holdMs?: number },
   fn: () => Promise<T>
 ): Promise<T> {
   return await claim(
@@ -338,7 +343,8 @@ async function claimComposition<T>(
     {
       label: what.label,
       step: 'its build request',
-      waitMs: ctx.buildTimeoutMinutes * 60 * 1000
+      waitMs: ctx.buildTimeoutMinutes * 60 * 1000,
+      holdMs: what.holdMs
     },
     fn
   )

@@ -11,6 +11,7 @@ import { before, describe, it } from 'node:test'
 
 import { defaultConfig } from '../../config'
 import { forgetAll } from '../../redact'
+import { fakeClock } from '../../test/fakeClock'
 import {
   DEV_SPACE,
   fakeRegistry,
@@ -23,10 +24,13 @@ import {
 import { lockChecked } from '../../test/lockChecks'
 import { worktree } from '../cache'
 import { MODULES } from '../compositions'
+import { LOCK_FILE, type LockHolder, readHolder } from '../dirLock'
 import {
   checkLocalPack,
+  LOCAL_PACK_TIMEOUT_MS,
   localPack,
   type LocalPackContext,
+  PACK_CLAIM_WAIT_MS,
   PACK_DIR
 } from './localPack'
 import { labelOf, type PlannedModule } from './packs'
@@ -300,6 +304,69 @@ describe('the local pack', () => {
         /^pack .*: waiting for run .* to finish its pack$/.test(line)
       )
     )
+  })
+
+  it('bounds its steps by LOCAL_PACK_TIMEOUT_MS, names their end in its claim, and is waited for until then', async () => {
+    const one = harness()
+    const two = harness({ machine: one })
+    two.ctx.run4 = () => 'Run2'
+    const clock = fakeClock('2026-12-01T10:00:00Z')
+    one.ctx.cache.lock = { now: clock.now }
+    two.ctx.cache.lock = {
+      now: clock.now,
+      pause: async () => {
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
+    }
+    const m = core()
+    const name = m.url.slice(devSpace.publicBase.length + 1)
+    const claimed = join(one.ctx.cache.dir, 'claims', `pack-${name}`, LOCK_FILE)
+    const waiting = (): boolean =>
+      two.lines.some(line =>
+        /^pack .*: waiting for run .* to finish its pack$/.test(line)
+      )
+    const limits: number[] = []
+    let noted: LockHolder | undefined
+    const inner = one.ctx.exec
+    one.ctx.exec = async (file, args, options) => {
+      if (file === 'sh') limits.push(options?.timeoutMs ?? NaN)
+      if (file === 'sh' && args[1].startsWith('npm pack')) {
+        noted = readHolder(claimed)
+        for (let i = 0; !waiting(); i++) {
+          if (i === 2000) throw new Error('run two never waited')
+          await new Promise(resolve => setTimeout(resolve, 5))
+        }
+        // The pack runs past a waiter's own PACK_CLAIM_WAIT_MS, but within
+        // its LOCAL_PACK_TIMEOUT_MS:
+        await clock.pause(90 * 60 * 1000)
+      }
+      return await inner(file, args, options)
+    }
+    const first = localPack(one.ctx, m)
+    for (
+      let i = 0;
+      !one.lines.some(line => line.includes(': install: '));
+      i++
+    ) {
+      if (i === 2000) throw new Error('run one never installed')
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    const [packed, found] = await Promise.all([first, localPack(two.ctx, m)])
+    assert.ok(clock.elapsed() > PACK_CLAIM_WAIT_MS)
+    assert.equal(packed.uploaded, true)
+    assert.equal(found.uploaded, false)
+    assert.equal(one.dev.puts.length, 1)
+    // The claim named the end of the steps' time:
+    assert.equal(
+      Date.parse(String(noted?.until)) - Date.parse(String(noted?.at)),
+      LOCAL_PACK_TIMEOUT_MS
+    )
+    // Each step had what was left of it:
+    assert.equal(limits.length, 2)
+    for (const [i, limit] of limits.entries()) {
+      assert.ok(limit > 0 && limit <= LOCAL_PACK_TIMEOUT_MS, String(limit))
+      if (i > 0) assert.ok(limit <= limits[i - 1])
+    }
   })
 
   it('passes no run’s failed look at the dev Space to the runs waiting for the tarball', async () => {

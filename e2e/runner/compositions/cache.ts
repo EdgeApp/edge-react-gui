@@ -174,7 +174,11 @@ const errorText = (error: unknown): string =>
  * Runs `fn` holding a claim, `<cache>/claims/<key>/edge-e2e.lock` (the
  * directory lock, waited for up to `waitMs` while its holder lives), so runs
  * on one machine do a shared piece of work once: the first does it, and the
- * others wait, then find it done. When `fn` fails, its holder records the
+ * others wait, then find it done. A holder whose work has a time limit
+ * (`holdMs`, derived from the limits of its steps) names in the lock when
+ * that work must end at the latest, and its waiters wait `waitMs` past
+ * that moment while it lives, so they never give up on a holder still
+ * within its limits. When `fn` fails, its holder records the
  * failure in the claim (`failed.json`, written whole or not at all) before
  * letting go; a failure of its own setup (ownSetup) or of its look at
  * whether the work is still to do (ownLook) is not recorded, so a waiter
@@ -188,7 +192,7 @@ const errorText = (error: unknown): string =>
 export async function claim<T>(
   ctx: CacheContext,
   key: string,
-  use: { label: string; step: string; waitMs: number },
+  use: { label: string; step: string; waitMs: number; holdMs?: number },
   fn: () => Promise<T>
 ): Promise<T> {
   const dir = join(ctx.dir, 'claims', key)
@@ -254,7 +258,8 @@ export async function claim<T>(
       ...ctx.lock,
       waitMs: use.waitMs,
       label: use.label,
-      step: use.step
+      step: use.step,
+      holdMs: use.holdMs
     }
   )
 }

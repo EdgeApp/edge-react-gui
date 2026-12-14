@@ -61,7 +61,19 @@ export interface LocalPackContext {
 /** Where `npm pack` leaves the tarball, inside the worktree. */
 export const PACK_DIR = '.e2e-pack'
 
-/** How long a run waits for another run on this machine packing one tarball. */
+/**
+ * How long a local pack's steps (its install, build, command checks and
+ * `npm pack`) may run in all: each step is given what is left, and is
+ * killed past it. The tarball's claim names the moment this runs out.
+ */
+export const LOCAL_PACK_TIMEOUT_MS = 60 * 60 * 1000
+
+/**
+ * How long a run waits for another run on this machine packing one
+ * tarball, or, while that run lives, past the moment its claim names for
+ * its steps' end (LOCAL_PACK_TIMEOUT_MS from the claim): its looks at the
+ * dev Space, its worktree and its upload come within this.
+ */
 export const PACK_CLAIM_WAIT_MS = 60 * 60 * 1000
 
 const recipeOf = (
@@ -117,7 +129,9 @@ async function servedIntegrity(
  * claim (`<cache>/claims/pack-<tarball>/`) is held from the first look at
  * the dev Space through the upload, so runs on one machine that need one
  * tarball (two compositions sharing a module at one commit and pins) pack
- * it once: the others wait, then find it on the dev Space.
+ * it once: the others wait, then find it on the dev Space. Its steps run
+ * for LOCAL_PACK_TIMEOUT_MS in all at most, and the claim names when that
+ * runs out, which its waiters wait for.
  */
 export async function localPack(
   ctx: LocalPackContext,
@@ -144,7 +158,12 @@ export async function localPack(
   return await claim(
     { ...ctx.cache, say: ctx.say },
     `pack-${name}`,
-    { label: `pack ${name}`, step: 'its pack', waitMs: PACK_CLAIM_WAIT_MS },
+    {
+      label: `pack ${name}`,
+      step: 'its pack',
+      waitMs: PACK_CLAIM_WAIT_MS,
+      holdMs: LOCAL_PACK_TIMEOUT_MS
+    },
     async () => {
       // A look that fails (the dev Space unreachable a moment) is this
       // run's own, which the runs waiting on the claim do not inherit:
@@ -202,6 +221,8 @@ async function packIn(
     HUSKY: '0',
     CI: 'true'
   }
+  // The steps share LOCAL_PACK_TIMEOUT_MS:
+  const ends = Date.now() + LOCAL_PACK_TIMEOUT_MS
   const step = async (title: string, command: string): Promise<string> => {
     ctx.say(`  ${m.module}: ${title}`)
     const result = await ctx.exec(
@@ -209,7 +230,8 @@ async function packIn(
       ['-c', withPath(command, recipe.path)],
       {
         cwd: dir,
-        env
+        env,
+        timeoutMs: Math.max(ends - Date.now(), 1)
       }
     )
     if (result.code !== 0) {

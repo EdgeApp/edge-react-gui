@@ -488,7 +488,11 @@ any machine after that.
   ref, commit and app) and holds the claim until its build is requested:
   through its packs and push, or just the request. A run that waits for
   the claim waits while its holder's process lives, up to
-  `buildTimeoutMinutes`, then finds that build and reuses it or joins its
+  `buildTimeoutMinutes`, or that long past the moment a holder that packs
+  names in the claim for the end of its packs and push (from their
+  limits: for each level of packs, the longer of `buildTimeoutMinutes`
+  for the builds server's packs and an hour for each local pack, then an
+  hour for the push), then finds that build and reuses it or joins its
   run. A holder that fails records its error in the claim, and the runs
   that waited for it fail at once with that error, naming its run, instead
   of trying the same pack in turn (a run that comes to the claim after the
@@ -502,6 +506,9 @@ any machine after that.
   dev Space through its upload, so two compositions that share a module
   pack it once. A tarball another machine uploads while a pack runs is
   used as already packed.
+  A local pack's steps run for an hour in all at most, its claim names
+  when that hour ends, and a run waiting for it waits up to an hour past
+  that while its holder lives.
 - **Packs.** Each named branch is packed once per commit (and pins), deepest
   first, named `<package>-<version>-<commit8>[-p<pinsHash6>].tgz` as the
   Masonfiles name tarballs, and recorded in the pack cache (`packs/` in the

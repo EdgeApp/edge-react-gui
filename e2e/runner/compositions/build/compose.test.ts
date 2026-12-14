@@ -23,7 +23,7 @@ import {
 } from '../../test/fakes'
 import type { CacheContext } from '../cache'
 import { parseWiths, resolveComposition } from '../compositions'
-import { LOCK_FILE, type LockHolder } from '../dirLock'
+import { LOCK_FILE, type LockHolder, readHolder } from '../dirLock'
 import { buildComposition, type BuildContext, ownRefClaimKey } from './compose'
 import { masonClient, type MasonHttpRequest } from './mason'
 import { packCacheKey, planPacks } from './packs'
@@ -893,6 +893,65 @@ describe('a build branch', () => {
     assert.match(built.branch, /_BBBB$/)
     assert.equal(a.posts().length, 1)
     assert.equal(b.pushes().length, 1)
+  })
+
+  it('waits past buildTimeoutMinutes for a holder whose two levels of packs are within their limits, then joins its run', async () => {
+    const { a, b } = twoRuns()
+    // edge-sync-client is pinned into edge-core-js, so they pack in two
+    // levels, one after the other:
+    const withs = [
+      GUI_BRANCH,
+      'edge-core-js=master',
+      'edge-sync-client=paul/sync'
+    ]
+    const clock = fakeClock('2026-12-01T10:00:00Z')
+    a.ctx.cache.lock = { now: clock.now }
+    b.ctx.cache.lock = {
+      now: clock.now,
+      pause: async () => {
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
+    }
+    // Each of run A's local packs runs 60 minutes, once run B waits on the
+    // composition's claim: two levels, past B's own 90.
+    const noted: LockHolder[] = []
+    const inner = a.exec.exec
+    a.ctx.exec = async (file, args, options) => {
+      if (file === 'sh' && args[1].includes('npm pack')) {
+        await untilWaiting(b)
+        const line = a.lines.find(line => /^composition [0-9a-f]+$/.test(line))
+        const key = String(line).slice('composition '.length)
+        const holder = readHolder(
+          join(a.ctx.cache.dir, 'claims', key, LOCK_FILE)
+        )
+        if (holder != null) noted.push(holder)
+        await clock.pause(60 * 60 * 1000)
+      }
+      return await inner(file, args, options)
+    }
+    const first = a.build(withs)
+    await until(
+      () => a.lines.some(line => line.startsWith('build branch e2e-build')),
+      'run A to name its build branch'
+    )
+    const [built, joined] = await Promise.all([first, b.build(withs)])
+    assert.ok(clock.elapsed() >= 120 * 60 * 1000)
+    assert.equal(built.reused, false)
+    assert.equal(joined.branch, built.branch)
+    assert.equal(joined.run, built.run)
+    // One push and one build request, both run A's:
+    assert.equal(a.posts().length, 1)
+    assert.equal(a.pushes().length, 1)
+    assert.deepEqual(b.pushes(), [])
+    // Its claim named when its packs and push must end: two levels of
+    // buildTimeoutMinutes (longer than a local pack's hour), then an hour
+    // for the push.
+    assert.equal(noted.length, 2)
+    for (const holder of noted)
+      assert.equal(
+        Date.parse(String(holder.until)) - Date.parse(holder.at),
+        (2 * 90 + 60) * 60 * 1000
+      )
   })
 
   it('reuses the branch with complete builds over a newer one without', async () => {
