@@ -150,6 +150,51 @@ describe('loadE2eStack', () => {
     expect(getText).toHaveBeenCalledTimes(1)
   })
 
+  it('reads a file that is there but fails to read as no stack, and says why', async () => {
+    const warn = jest.spyOn(console, 'warn')
+    try {
+      const disklet = await makeDisklet('{"name":"p07"}')
+      disklet.getText = async () => {
+        throw new Error('protected data unavailable')
+      }
+      const { e2eStack } = freshModules(disklet, { ENABLE_E2E_STACKS: true })
+      expect(await e2eStack.loadE2eStack()).toBe(null)
+      expect(e2eStack.e2eStackServers()).toBe(null)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn.mock.calls[0]).toEqual([
+        'loadE2eStack: cannot read e2eStack.json',
+        'Error: protected data unavailable'
+      ])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('gives up on a read that never answers, and says so', async () => {
+    const warn = jest.spyOn(console, 'warn')
+    try {
+      const disklet = await makeDisklet('{"name":"p07"}')
+      disklet.getText = async () => await new Promise<string>(() => {})
+      const { e2eStack } = freshModules(disklet, { ENABLE_E2E_STACKS: true })
+      let result: string | null | undefined
+      const loading = e2eStack.loadE2eStack().then(name => {
+        result = name
+      })
+      await flushMicrotasks()
+      jest.advanceTimersByTime(e2eStack.E2E_STACK_READ_TIMEOUT_MS - 1)
+      await flushMicrotasks()
+      expect(result).toBe(undefined)
+      jest.advanceTimersByTime(1)
+      await loading
+      expect(result).toBe(null)
+      expect(e2eStack.e2eStackServers()).toBe(null)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn.mock.calls[0][0]).toContain('no answer from e2eStack.json')
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('knows a stack name', () => {
     const { e2eStack } = freshModules(makeMemoryDisklet())
     expect(e2eStack.isE2eStackName('p07')).toBe(true)
