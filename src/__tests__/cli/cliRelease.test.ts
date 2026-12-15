@@ -413,7 +413,7 @@ describe('installCli.sh', () => {
   )
 
   itInstalls(
-    'installs the newest cli-v release among the app’s releases on GitHub',
+    'installs the newest cli-v release among the app’s releases on GitHub, past any development prerelease',
     async () => {
       const { release, env, prefix } = await setUp()
       const files = fs.readdirSync(release)
@@ -430,13 +430,17 @@ describe('installCli.sh', () => {
         }
         if (req.url === '/repos/EdgeApp/edge-react-gui/releases?per_page=100') {
           json(
-            ['v4.54.0', 'cli-v1.2.3', 'cli-v1.2.2', 'v4.53.0'].map(
-              (tag, id) => ({
-                id,
-                tag_name: tag,
-                draft: false
-              })
-            )
+            [
+              'v4.54.0',
+              'cli-v1.2.4-dev-paul-cli',
+              'cli-v1.2.3',
+              'cli-v1.2.2',
+              'v4.53.0'
+            ].map((tag, id) => ({
+              id,
+              tag_name: tag,
+              draft: false
+            }))
           )
           return
         }

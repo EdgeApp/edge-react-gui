@@ -3,6 +3,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/EdgeApp/edge-react-gui/master/scripts/installCli.sh | bash
 #   curl -fsSL …/installCli.sh | bash -s -- --version 4.53.0   # a release other than the newest
+#   curl -fsSL …/installCli.sh | bash -s -- --version 4.53.1-dev-paul-cli   # a branch's development build
 #   curl -fsSL …/installCli.sh | bash -s -- --user             # without sudo, under ~/.edge-cli/app and ~/.local/bin
 #   curl -fsSL …/installCli.sh | bash -s -- uninstall          # remove it; the CLI's data is kept
 #
@@ -10,7 +11,9 @@
 # and one for Linux on x64, install.sh and SHA256SUMS. A tarball holds a
 # Node.js runtime and the CLI's package; the runtime's own npm then installs
 # the package's dependencies from its lockfile. Without --version, the newest
-# cli-v release is installed. Other machines install the CLI from npm.
+# cli-v release is installed, skipping development versions
+# (cli-v<version>-dev-<branch>, GitHub prereleases), which only --version
+# installs. Other machines install the CLI from npm.
 #
 # Releases come from EDGE_CLI_REPO (public: no token). GITHUB_TOKEN, or
 # `gh auth token` when the GitHub CLI is signed in, is sent when set.
@@ -101,10 +104,11 @@ else
     tag=cli-v$version
   else
     # The app's releases share the repository; the CLI's are tagged cli-v,
-    # and the list is newest first.
+    # and the list is newest first. A development version (cli-v1.2.3-dev-…)
+    # is skipped: only a plain cli-v<x.y.z> is the newest release.
     json 'releases?per_page=100' "$work/releases.json" || fail "could not list $repo's releases"
-    tag=$(tr -d '\n\r' < "$work/releases.json" | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"cli-v[^"]*"' | head -1 | sed -E 's/.*"(cli-v[^"]*)"$/\1/' || true)
-    [[ -n $tag ]] || fail "$repo has no Edge CLI release (tagged cli-v<version>)"
+    tag=$(tr -d '\n\r' < "$work/releases.json" | grep -o -E '"tag_name"[[:space:]]*:[[:space:]]*"cli-v[0-9]+\.[0-9]+\.[0-9]+"' | head -1 | sed -E 's/.*"(cli-v[^"]*)"$/\1/' || true)
+    [[ -n $tag ]] || fail "$repo has no Edge CLI release (tagged cli-v<x.y.z>)"
   fi
   json "releases/tags/$tag" "$work/release.json" || fail "$repo has no release $tag"
   # Each asset object holds its API URL and then its name.

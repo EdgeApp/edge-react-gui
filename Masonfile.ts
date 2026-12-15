@@ -69,12 +69,18 @@ import { basename, join } from 'node:path'
 // install.sh then installs with that runtime's npm, so a machine needs no
 // Node.js of its own; and install.sh and SHA256SUMS. Each installs its
 // tarball as `curl … | bash` would and runs the offline suites against it,
-// then keeps the release as the run's app.edge.cli.<platform> artifact. On
-// master a release stage publishes both on GitHub as cli-v<version>,
-// package.json's version, never marked latest, since the repository's latest
-// release is the app's. That stage alone declares CLI_RELEASE_GITHUB_TOKEN,
-// and it has no checkout, so nothing an npm install brought in runs beside
-// the token.
+// then keeps the release as the run's app.edge.cli.<platform> artifact.
+// app.edge.cli is an app of this project, and both stages publish it, so
+// Mason lists the runs under it as well as under the app's ID, and reserves
+// its build numbers.
+// Master's version is package.json's; any other branch's is a development
+// version, package.json's plus -dev-<branch> (4.53.1-dev-paul-cli). Nothing
+// is published by default: a run requested with publishCli adds a release
+// stage, which publishes both platforms on GitHub as cli-v<version>, never
+// marked latest, since the repository's latest release is the app's; a
+// development version goes up as a prerelease. That stage alone declares
+// CLI_RELEASE_GITHUB_TOKEN, and it has no checkout, so nothing an npm install
+// brought in runs beside the token.
 //
 // This needs a Mason master with stage configs, ctx.writeSecretFile,
 // build-number blocks, published variants, node selector lists, the
@@ -135,12 +141,12 @@ const CLI_SECRETS = ['edgeCliKey.json']
  * run artifacts named after it.
  */
 const CLI_APP = 'app.edge.cli'
-/** The cli group's stages, one per platform, which master's release gathers. */
+/** The cli group's stages, one per platform, which a requested release gathers. */
 const CLI_STAGES = ['cli/mac', 'cli/linux']
 /**
  * The repository whose releases carry the CLI, and the value secret holding
- * a token that publishes them there (contents: write). Only master's release
- * stage declares it.
+ * a token that publishes them there (contents: write). Only the release
+ * stage, added on request, declares it.
  */
 const CLI_REPOSITORY = 'EdgeApp/edge-react-gui'
 const CLI_RELEASE_TOKEN = 'CLI_RELEASE_GITHUB_TOKEN'
@@ -148,7 +154,7 @@ const CLI_RELEASE_TOKEN = 'CLI_RELEASE_GITHUB_TOKEN'
 const CLI_STAGE = 'build/cli-package'
 const CLI_RELEASE = 'build/cli-release'
 const CLI_INSTALL = 'build/cli-install'
-/** Each platform's release, from its stage to master's release stage, which unpacks them here. */
+/** Each platform's release, from its stage to the release stage, which unpacks them here. */
 const CLI_RELEASE_STASH = 'cli-release'
 const CLI_PARTS = 'build/cli-parts'
 /**
@@ -231,6 +237,13 @@ const ABI_SPLITS = ['armeabi-v7a', 'arm64-v8a']
  */
 export const TEST_SERVERS_PARAM = { type: 'boolean', default: false } as const
 
+/**
+ * Publishes the run's CLI tarballs on GitHub, where anyone can download
+ * them. Asked for per run (`"params": {"publishCli": true}`), on any branch,
+ * master included; left off, the tarballs are only the run's artifacts.
+ */
+export const PUBLISH_CLI_PARAM = { type: 'boolean', default: false } as const
+
 export function setup(m: Setup) {
   m.apiVersion(1)
   // Date and a counter (26102901); iOS and Android of one run share the
@@ -258,7 +271,8 @@ export function setup(m: Setup) {
         { request: true }
       ],
       params: {
-        testServers: TEST_SERVERS_PARAM
+        testServers: TEST_SERVERS_PARAM,
+        publishCli: PUBLISH_CLI_PARAM
       }
     },
     w => {
@@ -421,9 +435,10 @@ export function setup(m: Setup) {
         },
         { needs: [test], failFast: false }
       )
-      // Master's release, from both platforms' stashes. It has no checkout,
-      // so nothing an npm install brought in runs where the token is.
-      if (m.branch === 'master')
+      // The release, on request only, from both platforms' stashes. It has
+      // no checkout, so nothing an npm install brought in runs where the
+      // token is.
+      if (m.params?.publishCli === true)
         w.stage('cli-release', {
           on: [LINUX, MAC],
           needs: [cli],
@@ -975,13 +990,24 @@ export function versionSuffix(branch: string): string {
 }
 
 /**
- * The CLI's version: package.json's, which `edge-cli --version` reports. It
- * takes no branch suffix, unlike the app's: master's release is tagged
- * cli-v<version>.
+ * The version a branch's CLI is released as: package.json's on master, and
+ * on any other branch a development version of it, -dev-<branch> with each
+ * run of other characters as one hyphen (paul/cliWip: 4.53.1-dev-paul-cliWip),
+ * so a branch's release never takes the cli-v<version> tag master's needs.
+ */
+export function cliReleaseVersion(version: string, branch: string): string {
+  if (branch === 'master') return version
+  const name = branch.replace(/[^0-9A-Za-z-]+/g, '-').replace(/^-+|-+$/g, '')
+  return `${version}-dev-${name}`
+}
+
+/**
+ * The CLI's version for this run: package.json's, through cliReleaseVersion.
+ * buildCli stamps it into package.json, so `edge-cli --version` reports it.
  */
 export async function cliVersion(ctx: Stage): Promise<string> {
   const { version } = JSON.parse(await ctx.fs.read('package.json'))
-  return version
+  return cliReleaseVersion(version, ctx.run.branch)
 }
 
 /** The platform a node is, as Node.js and the CLI's tarballs name it: darwin-arm64, linux-x64. */
@@ -1001,8 +1027,12 @@ export function cliPlatform(node: { os: string; arch: string }): string {
  * scripts/buildCliRelease.ts then puts this platform's Node.js runtime beside
  * the package. Before anything is kept, install.sh installs the tarball from
  * the release, as `curl … | bash` would from GitHub, and the offline suites
- * run again against the installed CLI. On master the release is also stashed
- * for the release stage.
+ * run again against the installed CLI. A run requested with publishCli also
+ * stashes the release for the release stage.
+ *
+ * Off master the development version is stamped into package.json, and the
+ * CLI manifest regenerated from it, before anything is built, so the
+ * tarballs, the staged package and `edge-cli --version` all carry it.
  */
 export async function buildCli(ctx: Stage) {
   await ctx.log.section(
@@ -1014,6 +1044,11 @@ export async function buildCli(ctx: Stage) {
   const build = ctx.getBuildNumber(CLI_APP)
   await ctx.log.section('Install packages', async () => await ctx.sh('npm ci'))
   await ctx.log.section('Prepare', async () => await ctx.sh('npm run prepare'))
+  if (ctx.run.branch !== 'master')
+    await ctx.log.section(`Version ${version}`, async () => {
+      await ctx.sh(`npm pkg set version=${version}`)
+      await ctx.sh('npm run cli:manifest')
+    })
   await ctx.log.section(
     'Offline suites',
     async () => await ctx.sh('npm run test:cli:offline:built')
@@ -1039,16 +1074,17 @@ export async function buildCli(ctx: Stage) {
   })
   await ctx.log.section('Save', async () => {
     await ctx.artifacts.save(`${CLI_APP}.${platform}`, `${CLI_RELEASE}/*`)
-    if (ctx.run.branch === 'master')
+    if (ctx.run.params?.publishCli === true)
       await ctx.stash(`${CLI_RELEASE_STASH}-${platform}`, `${CLI_RELEASE}/*`)
   })
   return { version, build, platform }
 }
 
 /**
- * Publishes master's CLI release to GitHub as cli-v<version>: each
+ * Publishes the run's CLI release to GitHub as cli-v<version>: each
  * platform's tarball from its stage's stash, install.sh, and one SHA256SUMS
- * over them all.
+ * over them all. Off master it is a prerelease of the branch's development
+ * version, which replaces the branch's earlier one.
  */
 export async function releaseCli(ctx: Stage) {
   const builds = await Promise.all(
@@ -1110,7 +1146,8 @@ export async function releaseCli(ctx: Stage) {
         version,
         build,
         commit: ctx.run.commit,
-        files
+        files,
+        prerelease: ctx.run.branch !== 'master'
       })
   )
   ctx.log.info(
@@ -1124,8 +1161,12 @@ export async function releaseCli(ctx: Stage) {
  * latest: the repository's latest release is the app's, and install.sh
  * finds the newest cli-v release itself. The files go up to a draft, which
  * is published only once all of them are there, so a release is never seen
- * without its files. A release already published for the version is kept as
- * it is, and a draft an earlier attempt left behind is replaced.
+ * without its files, and a draft an earlier attempt left behind is replaced.
+ *
+ * A release already published for the version is kept as it is, unless this
+ * is a prerelease: a branch's development version names the branch, not a
+ * build, so its newest release replaces the last one, tag and all, and the
+ * tag then points at the new build's commit.
  */
 export async function publishCliRelease(options: {
   repository: string
@@ -1134,8 +1175,10 @@ export async function publishCliRelease(options: {
   build: string
   commit: string
   files: string[]
+  prerelease?: boolean
   fetch?: typeof fetch
 }): Promise<{ url: string; published: boolean }> {
+  const prerelease = options.prerelease === true
   const call = options.fetch ?? fetch
   const tag = `cli-v${options.version}`
   const api = `https://api.github.com/repos/${options.repository}`
@@ -1170,10 +1213,16 @@ export async function publishCliRelease(options: {
     draft: boolean
     html_url: string
   }> = await request('GET', `${api}/releases?per_page=100`)
+  let replacesTag = false
   for (const release of releases.filter(r => r.tag_name === tag)) {
-    if (!release.draft) return { url: release.html_url, published: false }
+    if (!release.draft && !prerelease)
+      return { url: release.html_url, published: false }
     await request('DELETE', `${api}/releases/${release.id}`)
+    replacesTag ||= !release.draft
   }
+  // Deleting a release leaves its tag, which would keep the old commit.
+  if (replacesTag)
+    await request('DELETE', `${api}/git/refs/tags/${encodeURIComponent(tag)}`)
 
   const draft = await request(
     'POST',
@@ -1184,6 +1233,7 @@ export async function publishCliRelease(options: {
       name: `Edge CLI ${options.version}`,
       body: cliReleaseNotes(options.version, options.build, options.commit),
       draft: true,
+      prerelease,
       make_latest: 'false'
     })
   )

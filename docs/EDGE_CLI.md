@@ -1016,21 +1016,34 @@ builds its release:
 The dependencies are not in the tarballs. `install.sh` installs them with the
 runtime's own npm, `npm ci --omit=dev --omit=peer --ignore-scripts` against
 the lockfile, so every install of a release gets the tree the build resolved,
-with the prebuilt binaries for that machine. The version is `package.json`'s,
-the one `edge-cli --version` prints.
+with the prebuilt binaries for that machine. On master the version is
+`package.json`'s. On any other branch it is a development version of it,
+`<version>-dev-<branch>` (`4.53.1-dev-paul-cli` for `paul/cli`), which the
+stage stamps into `package.json` before building, so the tarball names and
+`edge-cli --version` both carry it.
 
 Before keeping anything, each stage installs its tarball with `install.sh`,
 as `curl … | bash` would, and runs the offline suites against the installed
-CLI. Each release is kept as the run's `app.edge.cli.<platform>` artifact. On
-master a `cli-release` stage then gathers both platforms' files, writes one
-`SHA256SUMS` over them, and publishes them on GitHub as `cli-v<version>`: a
-draft until every file is up, and never marked latest, because the
-repository's latest release is the app's; `install.sh` finds the newest
-`cli-v` release itself. A version that already has a release keeps it, so the
-CLI's next release comes with the next app version. The `cli-release` stage
-has no checkout, and it alone declares `CLI_RELEASE_GITHUB_TOKEN`: a value
-secret of the project on the Mason master, holding a token with `contents:
-write` on EdgeApp/edge-react-gui.
+CLI. Each release is kept as the run's `app.edge.cli.<platform>` artifact.
+
+Nothing is published by default, on master either. A run requested with the
+`publishCli` parameter (`"params": {"publishCli": true}`) adds a
+`cli-release` stage, which gathers both platforms' files, writes one
+`SHA256SUMS` over them, and publishes them on GitHub as `cli-v<version>`,
+where anyone can download them: a draft until every file is up, and never
+marked latest, because the repository's latest release is the app's.
+
+- From master, a version that already has a release keeps it, so the CLI's
+  next release comes with the next app version.
+- From any other branch, the release is a GitHub prerelease, and it replaces
+  the branch's previous one, tag included.
+- Without `--version`, `install.sh` installs the newest `cli-v<x.y.z>`,
+  skipping development versions; `--version 4.53.1-dev-paul-cli` installs
+  one.
+
+The `cli-release` stage has no checkout, and it alone declares
+`CLI_RELEASE_GITHUB_TOKEN`: a value secret of the project on the Mason
+master, holding a token with `contents: write` on EdgeApp/edge-react-gui.
 
 To build and try a release for this machine locally:
 

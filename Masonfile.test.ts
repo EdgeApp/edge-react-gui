@@ -39,20 +39,26 @@ import {
   buildCli,
   cliPlatform,
   cliReleaseNotes,
+  cliReleaseVersion,
   cliVersion,
   publishCliRelease,
   releaseCli,
+  PUBLISH_CLI_PARAM,
   TEST_SERVERS_PARAM
 } from './Masonfile'
 import { stampGradle } from './scripts/updateVersion'
 
 type Call = [string, ...unknown[]]
 
-/** A recording `Setup` for one branch. */
-function recordSetup(branch: string): { calls: Call[]; m: any } {
+/** A recording `Setup` for one branch, and the run's parameters. */
+function recordSetup(
+  branch: string,
+  params: Record<string, unknown> = {}
+): { calls: Call[]; m: any } {
   const calls: Call[] = []
   const m = {
     branch,
+    params,
     apiVersion: (...args: unknown[]) => calls.push(['apiVersion', ...args]),
     buildNumber: (...args: unknown[]) => calls.push(['buildNumber', ...args]),
     // Each returns a reference, as Mason's builder does, for `needs`.
@@ -226,9 +232,8 @@ describe('Masonfile', () => {
         'workflow',
         'stage',
         'parallel',
-        // The CLI's group, and master's release of it.
-        'parallel',
-        ...(branch === 'master' ? ['stage'] : [])
+        // The CLI's group; its release only on request.
+        'parallel'
       ])
       // Pushes to these branches build; any other branch on request.
       expect(calls[3]).toEqual([
@@ -242,7 +247,10 @@ describe('Masonfile', () => {
             },
             { request: true }
           ],
-          params: { testServers: TEST_SERVERS_PARAM }
+          params: {
+            testServers: TEST_SERVERS_PARAM,
+            publishCli: PUBLISH_CLI_PARAM
+          }
         }
       ])
       // Each branch numbers its own app ID's builds.
@@ -1051,11 +1059,16 @@ describe('Masonfile', () => {
     expect(configsFor('master')).toEqual([])
   })
 
-  it('builds the CLI in every run, on a Mac and on Linux, and releases it from master', () => {
+  it('builds the CLI in every run, on a Mac and on Linux, and releases it only on request', () => {
     const mac = { type: 'macos-arm64', os: 'macos', arch: 'arm64' }
     const linux = { type: 'linux-x86', os: 'linux', arch: 'x64' }
-    for (const branch of ['master', 'develop', 'paul/cli']) {
-      const { calls, m } = recordSetup(branch)
+    for (const [branch, publishCli] of [
+      ['master', false],
+      ['master', true],
+      ['develop', false],
+      ['paul/cli', true]
+    ] as const) {
+      const { calls, m } = recordSetup(branch, { publishCli })
       setup(m)
       // Its own build-number sequence.
       expect(calls[2]).toEqual([
@@ -1087,7 +1100,7 @@ describe('Masonfile', () => {
           ...common
         }
       })
-      if (branch === 'master')
+      if (publishCli)
         expect(calls[7]).toEqual([
           'stage',
           'cli-release',
@@ -1102,11 +1115,11 @@ describe('Masonfile', () => {
           }
         ])
       else expect(calls).toHaveLength(7)
-      // The token reaches master's release stage and no other.
+      // The token reaches a requested release stage and nothing else.
       const declares = (name: string): unknown[] =>
         calls.filter(call => JSON.stringify(call).includes(name))
       expect(declares('CLI_RELEASE_GITHUB_TOKEN')).toHaveLength(
-        branch === 'master' ? 1 : 0
+        publishCli ? 1 : 0
       )
     }
     expect(secretDirectory('edgeCliKey.json')).toBe('.')
@@ -1118,25 +1131,60 @@ describe('Masonfile', () => {
     expect(cliPlatform({ os: 'linux', arch: 'arm64' })).toBe('linux-arm64')
   })
 
-  it('versions the CLI with package.json alone, whatever the branch', async () => {
-    for (const branch of ['master', 'develop', 'paul/cli']) {
+  it('versions the CLI with package.json on master, and as a development version elsewhere', async () => {
+    for (const [branch, version] of [
+      ['master', '4.53.0'],
+      ['develop', '4.53.0-dev-develop'],
+      ['paul/cli', '4.53.0-dev-paul-cli'],
+      ['paul/cliWip', '4.53.0-dev-paul-cliWip']
+    ]) {
       const { ctx } = recordStage(branch)
-      expect(await cliVersion(ctx)).toBe('4.53.0')
+      expect(await cliVersion(ctx)).toBe(version)
     }
+    // Every run of characters semver refuses is one hyphen, none at the ends.
+    expect(cliReleaseVersion('4.53.1', 'feature/x.y__z')).toBe(
+      '4.53.1-dev-feature-x-y-z'
+    )
+    expect(cliReleaseVersion('4.53.1', '/odd/')).toBe('4.53.1-dev-odd')
   })
 
   it('builds, installs and tests the CLI release for its own platform', async () => {
-    for (const [branch, node, platform] of [
-      ['paul/cli', { os: 'macos', arch: 'arm64' }, 'darwin-arm64'],
-      ['master', { os: 'linux', arch: 'x64' }, 'linux-x64']
+    for (const [branch, node, platform, publishCli, version] of [
+      [
+        'paul/cli',
+        { os: 'macos', arch: 'arm64' },
+        'darwin-arm64',
+        true,
+        '4.53.0-dev-paul-cli'
+      ],
+      ['master', { os: 'linux', arch: 'x64' }, 'linux-x64', false, '4.53.0'],
+      [
+        'master',
+        { os: 'macos', arch: 'arm64' },
+        'darwin-arm64',
+        true,
+        '4.53.0'
+      ],
+      [
+        'develop',
+        { os: 'linux', arch: 'x64' },
+        'linux-x64',
+        false,
+        '4.53.0-dev-develop'
+      ]
     ] as const) {
-      const { calls, ctx } = recordStage(branch)
+      const { calls, ctx } = recordStage(branch, { publishCli })
       ctx.node = node
       expect(await buildCli(ctx)).toEqual({
-        version: '4.53.0',
+        version,
         build: '26103001',
         platform
       })
+      // Off master the development version goes into package.json first.
+      const stamp =
+        branch === 'master'
+          ? []
+          : [`npm pkg set version=${version}`, 'npm run cli:manifest']
       expect(calls).toContainEqual(['getBuildNumber', 'app.edge.cli'])
       expect(calls).toContainEqual([
         'writeSecretFile',
@@ -1147,6 +1195,7 @@ describe('Masonfile', () => {
       expect(commands(calls)).toEqual([
         'npm ci',
         'npm run prepare',
+        ...stamp,
         'npm run test:cli:offline:built',
         'npm run publish:cli -- --out build/cli-package --with-signer --allow-dirty --allow-unpushed --allow-broken-plugins',
         `node -r sucrase/register scripts/buildCliRelease.ts --package build/cli-package --out build/cli-release --platform ${platform}`,
@@ -1159,8 +1208,9 @@ describe('Masonfile', () => {
         'Secret files',
         'Install packages',
         'Prepare',
+        ...(branch === 'master' ? [] : [`Version ${version}`]),
         'Offline suites',
-        `Release 4.53.0 (26103001) for ${platform}`,
+        `Release ${version} (26103001) for ${platform}`,
         'Install and test',
         'Save'
       ])
@@ -1169,23 +1219,28 @@ describe('Masonfile', () => {
         `app.edge.cli.${platform}`,
         'build/cli-release/*'
       ])
-      // Only master's release goes on to the release stage.
+      // Only a run that asked to publish feeds the release stage.
       expect(calls.filter(([kind]) => kind === 'stash')).toEqual(
-        branch === 'master'
+        publishCli
           ? [['stash', `cli-release-${platform}`, 'build/cli-release/*']]
           : []
       )
     }
   })
 
-  /** Master's release stage, with each platform's stash unpacked as Mason would. */
+  /** A requested release stage, with each platform's stash unpacked as Mason would. */
   function releaseStage(
     options: {
+      branch?: string
+      version?: string
       builds?: Record<string, { version: string; build: string }>
       installers?: Record<string, string>
     } = {}
   ): { calls: Call[]; ctx: any; root: string } {
-    const { calls, ctx, root } = recordStage('master')
+    const version = options.version ?? '4.53.0'
+    const { calls, ctx, root } = recordStage(options.branch ?? 'master', {
+      publishCli: true
+    })
     const platforms: Record<string, string> = {
       'cli/mac': 'darwin-arm64',
       'cli/linux': 'linux-x64'
@@ -1194,7 +1249,7 @@ describe('Masonfile', () => {
     ctx.output = async (stage: string) => {
       calls.push(['output', stage])
       return {
-        version: '4.53.0',
+        version,
         build: '26112301',
         ...options.builds?.[stage],
         platform: platforms[stage]
@@ -1205,7 +1260,10 @@ describe('Masonfile', () => {
       const platform = name.replace('cli-release-', '')
       const dir = join(root, unstash.into, 'build/cli-release')
       mkdirSync(dir, { recursive: true })
-      writeFileSync(join(dir, `edge-cli-4.53.0-${platform}.tar.gz`), platform)
+      writeFileSync(
+        join(dir, `edge-cli-${version}-${platform}.tar.gz`),
+        platform
+      )
       writeFileSync(
         join(dir, 'install.sh'),
         options.installers?.[platform] ?? '#!/bin/bash\n'
@@ -1274,6 +1332,31 @@ describe('Masonfile', () => {
     ])
   })
 
+  it('releases a development version from another branch as a prerelease', async () => {
+    const version = '4.53.0-dev-paul-cli'
+    const { ctx } = releaseStage({ branch: 'paul/cli', version })
+    ctx.log.info = () => {}
+    const github = fakeGitHub([])
+    const saved = globalThis.fetch
+    globalThis.fetch = github.fetch as typeof fetch
+    try {
+      expect((await releaseCli(ctx)).published).toBe(true)
+    } finally {
+      globalThis.fetch = saved
+    }
+    const draft = JSON.parse(
+      github.requests.find(r => r.method === 'POST')?.body
+    )
+    expect(draft.tag_name).toBe(`cli-v${version}`)
+    expect(draft.prerelease).toBe(true)
+    expect(github.uploads.map(upload => upload.name)).toEqual([
+      'SHA256SUMS',
+      `edge-cli-${version}-darwin-arm64.tar.gz`,
+      `edge-cli-${version}-linux-x64.tar.gz`,
+      'install.sh'
+    ])
+  })
+
   it('refuses to release platforms that built different releases', async () => {
     const versions = releaseStage({
       builds: { 'cli/linux': { version: '4.53.0', build: '26112302' } }
@@ -1319,6 +1402,7 @@ describe('Masonfile', () => {
       name: 'Edge CLI 4.53.0',
       body: cliReleaseNotes('4.53.0', '26112301', '0123456789abcdef'),
       draft: true,
+      prerelease: false,
       make_latest: 'false'
     })
     expect(github.requests[2].headers['Content-Type']).toBe(
@@ -1382,5 +1466,33 @@ describe('Masonfile', () => {
     ).rejects.toThrow(
       /GET https:\/\/api\.github\.com\/repos\/EdgeApp\/edge-react-gui\/releases\?per_page=100 with 401/
     )
+  })
+
+  it("replaces a branch's published prerelease, tag and all", async () => {
+    const tag = 'cli-v4.53.0-dev-paul-cli'
+    const github = fakeGitHub([{ id: 5, tag_name: tag, draft: false }])
+    const result = await publishCliRelease({
+      repository: 'EdgeApp/edge-react-gui',
+      token: 'the-token',
+      version: '4.53.0-dev-paul-cli',
+      build: '26112301',
+      commit: '0123456789abcdef',
+      files: [],
+      prerelease: true,
+      fetch: github.fetch as typeof fetch
+    })
+    expect(result.published).toBe(true)
+    expect(github.requests.map(r => `${r.method} ${r.path}`)).toEqual([
+      'GET /repos/EdgeApp/edge-react-gui/releases?per_page=100',
+      'DELETE /repos/EdgeApp/edge-react-gui/releases/5',
+      `DELETE /repos/EdgeApp/edge-react-gui/git/refs/tags/${tag}`,
+      'POST /repos/EdgeApp/edge-react-gui/releases',
+      'PATCH /repos/EdgeApp/edge-react-gui/releases/7'
+    ])
+    expect(JSON.parse(github.requests[3].body)).toMatchObject({
+      tag_name: tag,
+      prerelease: true,
+      make_latest: 'false'
+    })
   })
 })
