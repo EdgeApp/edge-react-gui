@@ -1,7 +1,7 @@
 import { asMaybe, asValue } from 'cleaners'
 
 import type { FiatPaymentType } from '../../gui/fiatPluginTypes'
-import type { PaybisBuyMethod } from './paybisRampTypes'
+import type { PaybisBuyMethod, PaybisSellMethod } from './paybisRampTypes'
 
 /**
  * Paybis method IDs of the buy methods mapped by display name, by payment
@@ -66,6 +66,20 @@ export const PAYBIS_LISTED_BUY_METHOD_IDS: Partial<
   sepa: 'method-id-manual-bank-transfer', // SEPA Bank Transfer
   skrill: 'method-id_apm_bridgerpay_skrill',
   wire: 'method-id-swift-bank-transfer' // SWIFT Bank Transfer
+}
+
+/**
+ * Paybis's method IDs for the payout payment types Edge quotes under them
+ * only where the sell-pairs reply lists the ID for the request's crypto
+ * and fiat. Elsewhere these types send no quote request.
+ */
+export const PAYBIS_LISTED_SELL_METHOD_IDS: Partial<
+  Record<FiatPaymentType, string>
+> = {
+  neteller: 'method-id_bridgerpay_sell_neteller',
+  sepa: 'method-id-bank-transfer-out', // SEPA Bank Transfer
+  skrill: 'method-id_bridgerpay_sell_skrill',
+  wire: 'method-id-swift-bank-transfer-out' // SWIFT Bank Transfer
 }
 
 /**
@@ -155,6 +169,45 @@ export const getPaybisListedBuyMethodId = (
 }
 
 /**
+ * The method ID a sell of the crypto for the fiat quotes under, for a
+ * payment type in PAYBIS_LISTED_SELL_METHOD_IDS, when the sell pairs list
+ * that type's payout for both. Undefined for any other type, fiat or crypto.
+ */
+export const getPaybisListedSellMethodId = (
+  methods: PaybisSellMethod[],
+  paymentType: FiatPaymentType,
+  fiat: string,
+  crypto: string
+): string | undefined => {
+  const methodId = PAYBIS_LISTED_SELL_METHOD_IDS[paymentType]
+  if (methodId == null) return undefined
+  const isListed = methods.some(
+    method =>
+      method.name === methodId && hasPaybisSellPair(method, fiat, crypto)
+  )
+  return isListed ? methodId : undefined
+}
+
+/**
+ * The payment type a payout method of the sell-pairs reply pays out to: the
+ * type of a known method ID, or the type whose listed payout it is.
+ * Undefined for a method with any other ID, or with none.
+ */
+export const getPaybisSellPaymentType = (
+  methodId: string | undefined
+): FiatPaymentType | undefined => {
+  const knownId = asMaybe(asPaymentMethodId)(methodId)
+  if (knownId != null) return PAYMENT_METHOD_MAP[knownId]
+  if (methodId == null) return undefined
+  const listedTypes = Object.keys(
+    PAYBIS_LISTED_SELL_METHOD_IDS
+  ) as FiatPaymentType[]
+  return listedTypes.find(
+    paymentType => PAYBIS_LISTED_SELL_METHOD_IDS[paymentType] === methodId
+  )
+}
+
+/**
  * Whether the buy method has a pair that buys the crypto with the fiat.
  */
 export const hasPaybisBuyPair = (
@@ -165,6 +218,19 @@ export const hasPaybisBuyPair = (
   method.pairs.some(
     ({ from, to }) =>
       from === fiat && to.some(({ currencyCode }) => currencyCode === crypto)
+  )
+
+/**
+ * Whether the payout method has a pair that pays out the fiat for the
+ * crypto.
+ */
+export const hasPaybisSellPair = (
+  method: PaybisSellMethod,
+  fiat: string,
+  crypto: string
+): boolean =>
+  method.pairs.some(
+    ({ fromAssetId, to }) => fromAssetId === crypto && to.includes(fiat)
   )
 
 /**

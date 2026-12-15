@@ -42,6 +42,10 @@ import {
   fakePaybisDisplayNameBuyMethods,
   fakePaybisLiveBuyMethods
 } from '../../../util/fake/fakePaybisBuyPairs'
+import {
+  fakePaybisLiveSellMethods,
+  type FakePaybisSellMethod
+} from '../../../util/fake/fakePaybisSellPairs'
 
 jest.mock('../../../components/services/AirshipInstance', () => ({
   ...jest.requireActual<object>('../../../components/services/AirshipInstance'),
@@ -93,6 +97,10 @@ const PAYPAL_BUY = 'method-id_bridgerpay_paypal'
 const SEPA_BUY = 'method-id-manual-bank-transfer'
 const SKRILL_BUY = 'method-id_apm_bridgerpay_skrill'
 const SWIFT_BUY = 'method-id-swift-bank-transfer'
+const NETELLER_SELL = 'method-id_bridgerpay_sell_neteller'
+const SEPA_SELL = 'method-id-bank-transfer-out'
+const SKRILL_SELL = 'method-id_bridgerpay_sell_skrill'
+const SWIFT_SELL = 'method-id-swift-bank-transfer-out'
 const DISPLAY_NAME_IDS = fakePaybisDisplayNameBuyMethods.map(
   method => method.name
 )
@@ -105,11 +113,18 @@ const KLARNA_SETTLEMENT: SettlementRange = {
   min: { value: 5, unit: 'minutes' },
   max: { value: 24, unit: 'hours' }
 }
+/** Paybis's SWIFT processing time, which its SWIFT quotes show. */
+const SWIFT_SETTLEMENT: SettlementRange = {
+  min: { value: 2, unit: 'days' },
+  max: { value: 3, unit: 'days' }
+}
 
 let fakeFetch: ReturnType<typeof installFakeFetch>
 let limit: FakeLimit | undefined
 /** The buy methods of the fake API's buy-pairs reply. */
 let buyMethods: FakePaybisBuyMethod[] = fakePaybisLiveBuyMethods
+/** The payout methods of the fake API's sell-pairs reply. */
+let sellMethods: FakePaybisSellMethod[] = fakePaybisLiveSellMethods
 /** Method IDs the fake API quotes; any other ID gets an error entry. */
 let answeredIds: string[] = [CREDIT_BUY, CREDIT_SELL]
 /** Error messages for named method IDs, in place of the default one. */
@@ -193,11 +208,7 @@ const fakePaybisApi = async (call: FakeFetchCall): Promise<Response> => {
     return jsonResponse({ data: buyMethods })
   }
   if (pathname.endsWith('/currency/pairs/sell-crypto')) {
-    return jsonResponse({
-      data: [
-        { name: CREDIT_SELL, pairs: [{ fromAssetId: 'BTC', to: ['USD'] }] }
-      ]
-    })
+    return jsonResponse({ data: sellMethods })
   }
   if (pathname.endsWith('/status')) {
     return jsonResponse({ hasTransactions: true })
@@ -308,6 +319,14 @@ const makeBuyRequest = (
     regionCode: { countryCode }
   })
 
+/** A sell of 0.01 Bitcoin, in the country and paid out in the fiat. */
+const makeSellRequest = (countryCode: string, fiat: string): RampQuoteRequest =>
+  makeRequest({
+    amountQuery: { exchangeAmount: '0.01' },
+    fiatCurrencyCode: `iso:${fiat}`,
+    regionCode: { countryCode }
+  })
+
 /** A Litecoin wallet, for a request with a crypto the fakes do not list. */
 const litecoinWallet = {
   currencyInfo: { pluginId: 'litecoin' }
@@ -369,6 +388,7 @@ const orderMethodIds = async (
 beforeEach(() => {
   limit = undefined
   buyMethods = fakePaybisLiveBuyMethods
+  sellMethods = fakePaybisLiveSellMethods
   answeredIds = [CREDIT_BUY, CREDIT_SELL]
   errorMessages = {}
   replyIds = {}
@@ -1035,12 +1055,6 @@ describe('paybisRampPlugin Apple Pay and Google Pay buys', () => {
 })
 
 describe('paybisRampPlugin live buy methods', () => {
-  /** Paybis's SWIFT processing time, which its SWIFT quotes show. */
-  const SWIFT_SETTLEMENT: SettlementRange = {
-    min: { value: 2, unit: 'days' },
-    max: { value: 3, unit: 'days' }
-  }
-
   /**
    * Each new buy type, with its method ID and a country and fiat the
    * recorded reply lists it with.
@@ -1142,5 +1156,202 @@ describe('paybisRampPlugin live buy methods', () => {
     ]) {
       expect(countQuotedUnder(methodId)).toBe(0)
     }
+  })
+})
+
+describe('paybisRampPlugin payouts outside the US', () => {
+  /**
+   * Each new payout type, with its method ID and a country and fiat the
+   * recorded reply lists it with.
+   */
+  const newPayouts: Array<[FiatPaymentType, string, string, string]> = [
+    ['neteller', NETELLER_SELL, 'DE', 'EUR'],
+    ['sepa', SEPA_SELL, 'FR', 'EUR'],
+    ['skrill', SKRILL_SELL, 'CA', 'USD'],
+    ['wire', SWIFT_SELL, 'PL', 'PLN']
+  ]
+
+  /** A plugin whose sell quotes can open the sell widget. */
+  const makeSellPlugin = (): RampPlugin =>
+    makePlugin({
+      navigate: jest.fn(),
+      pop: jest.fn()
+    } as unknown as RampPluginConfig['navigation'])
+
+  /** A request to check a Bitcoin sell's support in the country. */
+  const sellSupportRequest = (
+    countryCode: string,
+    fiat: string
+  ): RampCheckSupportRequest => ({
+    direction: 'sell',
+    regionCode: { countryCode },
+    fiatAsset: { currencyCode: fiat },
+    cryptoAsset: { pluginId: 'bitcoin', tokenId: null }
+  })
+
+  withRealTimers()
+
+  it.each(newPayouts)(
+    'quotes and orders a %s sell under %s in %s with %s',
+    async (paymentType, methodId, countryCode, fiat) => {
+      answeredIds = [methodId]
+      const quotes = await makeSellPlugin().fetchQuotes(
+        makeSellRequest(countryCode, fiat)
+      )
+
+      expect(quotes.map(quote => quote.paymentType)).toEqual([paymentType])
+      expect(quotes[0].settlementRange).toEqual(
+        paymentType === 'wire'
+          ? SWIFT_SETTLEMENT
+          : getSettlementRange(paymentType, 'sell')
+      )
+      expect(
+        quoteBodies().filter(body => body.payoutMethod === methodId)
+      ).toEqual([
+        expect.objectContaining({
+          currencyCodeFrom: 'BTC',
+          currencyCodeTo: fiat
+        })
+      ])
+      expect(await orderMethodIds(quotes, [paymentType])).toEqual([methodId])
+    }
+  )
+
+  it('orders a sell under the payout ID the quote reply carries, not the requested one', async () => {
+    answeredIds = [SEPA_SELL]
+    replyIds = { [SEPA_SELL]: 'method-id-reply-sepa-out' }
+    const quotes = await makeSellPlugin().fetchQuotes(
+      makeSellRequest('FR', 'EUR')
+    )
+
+    expect(countQuotedUnder(SEPA_SELL)).toBe(1)
+    expect(await orderMethodIds(quotes, ['sepa'])).toEqual([
+      'method-id-reply-sepa-out'
+    ])
+  })
+
+  it('leaves the wire sell range other providers share', () => {
+    expect(getSettlementRange('wire', 'sell')).not.toEqual(SWIFT_SETTLEMENT)
+  })
+
+  it.each<[string, string, string[], string[]]>([
+    // Only SWIFT pays out in PLN:
+    ['PL', 'PLN', [SWIFT_SELL], [NETELLER_SELL, SEPA_SELL, SKRILL_SELL]],
+    // SEPA pays out in EUR only:
+    ['DE', 'USD', [NETELLER_SELL, SKRILL_SELL, SWIFT_SELL], [SEPA_SELL]]
+  ])(
+    'sells in %s for %s under %j, and sends nothing under %j, which the reply does not list with that fiat',
+    async (countryCode, fiat, quotedIds, unquotedIds) => {
+      answeredIds = quotedIds
+      await makePlugin().fetchQuotes(makeSellRequest(countryCode, fiat))
+
+      for (const methodId of quotedIds) {
+        expect(countQuotedUnder(methodId)).toBe(1)
+      }
+      for (const methodId of unquotedIds) {
+        expect(countQuotedUnder(methodId)).toBe(0)
+      }
+    }
+  )
+
+  it('sends no sell request under a new payout for a crypto the reply does not list it with', async () => {
+    // Here SWIFT pays out for Litecoin, and the other payouts only for
+    // Bitcoin:
+    sellMethods = fakePaybisLiveSellMethods.map(method =>
+      method.name === SWIFT_SELL
+        ? { ...method, pairs: [{ fromAssetId: 'LTC', to: ['EUR'] }] }
+        : method
+    )
+    answeredIds = [SWIFT_SELL]
+    const quotes = await makePlugin().fetchQuotes({
+      ...makeSellRequest('DE', 'EUR'),
+      wallet: litecoinWallet,
+      displayCurrencyCode: 'LTC'
+    })
+
+    expect(quotes.map(quote => quote.paymentType)).toEqual(['wire'])
+    for (const methodId of [NETELLER_SELL, SEPA_SELL, SKRILL_SELL]) {
+      expect(countQuotedUnder(methodId)).toBe(0)
+    }
+  })
+
+  it('sells only to the card in the US', async () => {
+    answeredIds = [
+      CREDIT_SELL,
+      NETELLER_SELL,
+      SEPA_SELL,
+      SKRILL_SELL,
+      SWIFT_SELL
+    ]
+    const quotes = await makePlugin().fetchQuotes(makeSellRequest('US', 'USD'))
+
+    expect(quotes.map(quote => quote.paymentType)).toEqual(['credit'])
+    expect(quoteBodies().map(body => body.payoutMethod)).toEqual([CREDIT_SELL])
+  })
+
+  it('sells to the new payouts, and not to the card, outside the US', async () => {
+    answeredIds = [
+      CREDIT_SELL,
+      NETELLER_SELL,
+      SEPA_SELL,
+      SKRILL_SELL,
+      SWIFT_SELL
+    ]
+    const quotes = await makePlugin().fetchQuotes(makeSellRequest('DE', 'EUR'))
+
+    expect(sortStrings(quotes.map(quote => quote.paymentType))).toEqual([
+      'neteller',
+      'sepa',
+      'skrill',
+      'wire'
+    ])
+    expect(countQuotedUnder(CREDIT_SELL)).toBe(0)
+  })
+
+  it('supports buys and sells outside the US, and neither in GB', async () => {
+    const plugin = makePlugin()
+    const request = (
+      direction: 'buy' | 'sell',
+      countryCode: string
+    ): RampCheckSupportRequest => ({
+      direction,
+      regionCode: { countryCode },
+      fiatAsset: { currencyCode: 'EUR' },
+      cryptoAsset: { pluginId: 'bitcoin', tokenId: null }
+    })
+
+    for (const direction of ['buy', 'sell'] as const) {
+      expect(await plugin.checkSupport(request(direction, 'DE'))).toEqual({
+        supported: true,
+        supportedAmountTypes: ['fiat', 'crypto']
+      })
+      expect(await plugin.checkSupport(request(direction, 'GB'))).toEqual({
+        supported: false
+      })
+    }
+  })
+
+  it('supports a sell only for a fiat that an allowed payout lists', async () => {
+    const plugin = makePlugin()
+
+    // Only the Mexico payout, which no Paybis sell offers, lists MXN:
+    expect(await plugin.checkSupport(sellSupportRequest('MX', 'MXN'))).toEqual({
+      supported: false
+    })
+    expect(await plugin.fetchQuotes(makeSellRequest('MX', 'MXN'))).toEqual([])
+    expect(quoteBodies()).toEqual([])
+    // SWIFT, Skrill and Neteller pay out in USD outside the US:
+    expect(await plugin.checkSupport(sellSupportRequest('MX', 'USD'))).toEqual({
+      supported: true,
+      supportedAmountTypes: ['fiat', 'crypto']
+    })
+    // In the US only the card pays out, and in USD only:
+    expect(await plugin.checkSupport(sellSupportRequest('US', 'MXN'))).toEqual({
+      supported: false
+    })
+    expect(await plugin.checkSupport(sellSupportRequest('US', 'USD'))).toEqual({
+      supported: true,
+      supportedAmountTypes: ['fiat', 'crypto']
+    })
   })
 })

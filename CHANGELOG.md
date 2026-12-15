@@ -8,6 +8,7 @@
 - added: Zcash custom server setting in Asset Settings
 - added: Paybis BLIK, Klarna, iDEAL, eps, MULTIBANCO, MB WAY, Swish, Belfius, Bancontact and BANCOMAT Pay buys, each in its own countries
 - added: Paybis PayPal, SEPA, SWIFT, Skrill and Neteller buys, each in its own countries
+- added: Paybis SEPA, SWIFT, Skrill and Neteller sells outside the US
 - changed: Upgrade posthog-react-native to 4.90.1
 - changed: `npm run precommit`, `npm run verify` and CI gained the CLI's gates. The husky hook runs the five documentation gates, `cli:manifest:check`, `cli:plugins:check`, `test:cli:node-safe` and `test:cli:offline` only when a commit stages one of the paths `scripts/util/cliGatePaths.js` lists, so a commit elsewhere pays nothing. `verify` adds those plus `test:all`, which builds the rollup bundle and runs the offline suites against it. Travis runs all of them unconditionally, plus `docs:api:committed`, which fails on a stale committed artifact. The offline suites spawn a real engine daemon on a Unix socket under a temporary data directory; they need no network and no API key.
 - changed: Moved transaction display metadata, denominations, spam-threshold resolution, local settings, the transaction export pipeline, transaction tagging, locale selection, exchange rates and the network helpers out of GUI-only modules so they load under plain Node.

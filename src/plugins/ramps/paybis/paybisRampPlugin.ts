@@ -3,6 +3,7 @@ import {
   asArray,
   asBoolean,
   asDate,
+  asMaybe,
   asObject,
   asOptional,
   asString,
@@ -84,9 +85,13 @@ import {
 import { getSettlementRange } from '../utils/getSettlementRange'
 import { makeSellPaymentRedirect } from '../utils/sellPaymentRedirect'
 import {
+  asPaymentMethodId,
   getPaybisDisplayNameMethodIds,
   getPaybisListedBuyMethodId,
+  getPaybisListedSellMethodId,
+  getPaybisSellPaymentType,
   hasPaybisBuyPair,
+  hasPaybisSellPair,
   type PaybisDisplayNameMethodIds,
   PAYMENT_METHOD_MAP,
   type PaymentMethodId
@@ -139,7 +144,11 @@ const allowedPaymentTypes: AllowedPaymentTypes = {
     colombiabank: true,
     credit: true,
     mexicobank: true,
-    pix: true
+    neteller: true,
+    pix: true,
+    sepa: true,
+    skrill: true,
+    wire: true
   }
 }
 
@@ -353,8 +362,9 @@ const SELL_REVERSE_PAYMENT_METHOD_MAP: Partial<
 
 /**
  * Settlement ranges for the Paybis methods whose processing time, as
- * Paybis's docs give it, differs from their payment type's shared range:
- * Paybis lists 2 to 3 business days for SWIFT bank transfers.
+ * Paybis's docs give it, differs from their payment type's shared range.
+ * Paybis lists 2 to 3 business days for SWIFT bank transfers, and leaves
+ * SWIFT out of its payout list, so SWIFT sells take the same range.
  */
 const SETTLEMENT_RANGES: Partial<Record<FiatPaymentType, SettlementRange>> = {
   wire: { min: { value: 2, unit: 'days' }, max: { value: 3, unit: 'days' } }
@@ -494,7 +504,9 @@ export const paybisRampPlugin: RampPluginFactory = (
 
     if (paybisPairs.sell != null) {
       for (const paymentMethodPairs of paybisPairs.sell.data) {
-        const { name } = paymentMethodPairs
+        // The payouts Edge quotes only where the pairs list them have no
+        // known ID, so they stay out of this map
+        const name = asMaybe(asPaymentMethodId)(paymentMethodPairs.name)
         if (name == null) continue
         const edgePaymentType = PAYMENT_METHOD_MAP[name]
         if (edgePaymentType == null) continue
@@ -545,7 +557,9 @@ export const paybisRampPlugin: RampPluginFactory = (
   const checkAssetSupport = (
     direction: FiatDirection,
     fiatCurrencyCode: string,
-    asset: EdgeAsset
+    asset: EdgeAsset,
+    // The payment types the constraints allow for the request
+    allowedTypes: FiatPaymentType[]
   ): { supported: false } | undefined => {
     // Check if crypto is supported
     const paybisCc =
@@ -554,18 +568,23 @@ export const paybisRampPlugin: RampPluginFactory = (
       return { supported: false }
     }
 
-    // Check if any method of the loaded pairs lists the fiat/crypto pair
+    // Check if any method of the loaded pairs lists the fiat/crypto pair.
+    // A sell counts only the payouts of the allowed types, the only ones
+    // it can quote.
     const fiat = removeIsoPrefix(fiatCurrencyCode)
     const pairSupported =
       direction === 'buy'
         ? (paybisPairs.buy?.data ?? []).some(method =>
             hasPaybisBuyPair(method, fiat, paybisCc)
           )
-        : (paybisPairs.sell?.data ?? []).some(method =>
-            method.pairs.some(
-              pair => pair.fromAssetId === paybisCc && pair.to.includes(fiat)
+        : (paybisPairs.sell?.data ?? []).some(method => {
+            const paymentType = getPaybisSellPaymentType(method.name)
+            return (
+              paymentType != null &&
+              allowedTypes.includes(paymentType) &&
+              hasPaybisSellPair(method, fiat, paybisCc)
             )
-          )
+          })
 
     if (!pairSupported) {
       return { supported: false }
@@ -589,13 +608,11 @@ export const paybisRampPlugin: RampPluginFactory = (
         key => allowedPaymentTypes[direction][key as FiatPaymentType] === true
       ) as FiatPaymentType[]
 
-      // Global constraints pre-check
-      const constraintOk = validateRampCheckSupportRequest(
-        pluginId,
-        request,
-        allPaymentTypes
+      // Global constraints pre-check, by payment type
+      const allowedTypes = allPaymentTypes.filter(paymentType =>
+        validateRampCheckSupportRequest(pluginId, request, [paymentType])
       )
-      if (!constraintOk) return { supported: false }
+      if (allowedTypes.length === 0) return { supported: false }
 
       // Ensure assets are initialized for the direction
       await ensureAssetsInitialized(direction)
@@ -613,7 +630,8 @@ export const paybisRampPlugin: RampPluginFactory = (
       const assetResult = checkAssetSupport(
         direction,
         ensureIsoPrefix(fiatAsset.currencyCode),
-        cryptoAsset
+        cryptoAsset,
+        allowedTypes
       )
       if (assetResult != null) {
         return assetResult
@@ -691,6 +709,11 @@ export const paybisRampPlugin: RampPluginFactory = (
 
       const fiat = removeIsoPrefix(fiatCurrencyCode)
 
+      // Constraints per request, by payment type
+      const allowedTypes = allPaymentTypes.filter(paymentType =>
+        validateRampQuoteRequest(pluginId, request, paymentType)
+      )
+
       // Check asset support using helper
       const cryptoAsset: EdgeAsset = {
         pluginId: currencyPluginId,
@@ -699,7 +722,8 @@ export const paybisRampPlugin: RampPluginFactory = (
       const assetResult = checkAssetSupport(
         direction,
         ensureIsoPrefix(fiatCurrencyCode),
-        cryptoAsset
+        cryptoAsset,
+        allowedTypes
       )
       if (assetResult != null) {
         // Return empty array for unsupported asset pairs
@@ -709,31 +733,25 @@ export const paybisRampPlugin: RampPluginFactory = (
       const paybisCc =
         EDGE_TO_PAYBIS_CURRENCY_MAP[`${currencyPluginId}_${tokenId ?? ''}`]
       const buyMethods = paybisPairs.buy?.data ?? []
+      const sellMethods = paybisPairs.sell?.data ?? []
 
       // Create array to store all quotes
       const quotes: RampQuote[] = []
 
       const errors: unknown[] = []
-      // Get quote for each supported payment type
-      for (const paymentType of allPaymentTypes) {
-        // Constraints per request
-        const constraintOk = validateRampQuoteRequest(
-          pluginId,
-          request,
-          paymentType
-        )
-        if (!constraintOk) continue
-
+      // Get quote for each allowed payment type
+      for (const paymentType of allowedTypes) {
         try {
-          // For sell, prefer the method ID from API response (varies by region IP)
-          // Fallback to hardcoded map for backwards compatibility
-          // For buy, a type with a method of its own, such as Apple Pay,
-          // quotes under that method where the pairs reply lists it for the
-          // request's fiat and crypto, and otherwise under its fixed ID, or
-          // not at all when it has none.
-          // A method Edge maps by display name has no fixed ID, so it
+          // A type with a method of its own, such as Apple Pay or a SEPA
+          // payout, quotes under that method where the pairs reply lists it
+          // for the request's fiat and crypto, and otherwise under the
+          // type's fixed ID, or not at all when it has none.
+          // A buy method Edge maps by display name has no fixed ID, so it
           // quotes with the ID its pairs reply gives for the request's fiat
-          // and crypto, and not at all when the method does not list them
+          // and crypto, and not at all when the method does not list them.
+          // Any other sell prefers the method ID from API response (varies
+          // by region IP), with the hardcoded map as the fallback for
+          // backwards compatibility
           const paymentMethod =
             direction === 'buy'
               ? getPaybisListedBuyMethodId(
@@ -744,7 +762,13 @@ export const paybisRampPlugin: RampPluginFactory = (
                 ) ??
                 REVERSE_PAYMENT_METHOD_MAP[paymentType] ??
                 displayNameMethodIds[paymentType]?.[fiat]?.[paybisCc]
-              : sellPayoutMethodIds[paymentType] ??
+              : getPaybisListedSellMethodId(
+                  sellMethods,
+                  paymentType,
+                  fiat,
+                  paybisCc
+                ) ??
+                sellPayoutMethodIds[paymentType] ??
                 SELL_REVERSE_PAYMENT_METHOD_MAP[paymentType]
 
           if (paymentMethod == null) continue // Skip unsupported payment types

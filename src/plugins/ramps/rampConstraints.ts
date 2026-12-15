@@ -76,6 +76,17 @@ const PAYBIS_PAYPAL_EXCLUDED_US_STATES = `
   .split(',')
 
 /**
+ * The payment types Paybis sells pay out to outside the US. In the US,
+ * Paybis sells pay out to a debit or credit card only.
+ */
+const PAYBIS_NON_US_PAYOUT_TYPES: FiatPaymentType[] = [
+  'neteller',
+  'sepa',
+  'skrill',
+  'wire'
+]
+
+/**
  * yield true // enabled
  * yield false // disabled
  */
@@ -164,11 +175,14 @@ export function* constraintGenerator(
     // Paybis is not supported in the UK (Great Britain)
     yield countryCode !== 'GB'
 
-    // Enable Paybis sell (off-ramp) only for US debit/credit card.
-    // For any non-US region or non-card payment method, block sell.
+    // Paybis sells (off-ramp) pay out to a debit/credit card in the US
+    // only, and to the non-US payout types outside the US only. Any other
+    // sell is blocked.
     if (params.direction === 'sell') {
-      yield countryCode === 'US'
       yield params.paymentType === 'credit'
+        ? countryCode === 'US'
+        : countryCode !== 'US' &&
+          PAYBIS_NON_US_PAYOUT_TYPES.includes(params.paymentType)
     }
 
     // Paybis offers iDEAL in the Netherlands only
