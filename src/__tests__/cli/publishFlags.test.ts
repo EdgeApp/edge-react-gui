@@ -69,15 +69,17 @@ describe('the published package installs no code of its own choosing', () => {
     // The README's two commands, from INSTALL_FLAGS, and the guide's line,
     // which publish:cli refuses to publish without.
     expect(source).toContain(
-      "const INSTALL_FLAGS = '--omit=peer --ignore-scripts'"
+      "const INSTALL_FLAGS = '--omit=peer --ignore-scripts --legacy-peer-deps'"
     )
     expect(source).toMatch(
       /`npx \$\{INSTALL_FLAGS\} \$\{CLI_PACKAGE_META\.name\} --help`/
     )
     expect(guide).toContain(
-      'npm install -g @edgeapp/cli --omit=peer --ignore-scripts'
+      'npm install -g @edgeapp/cli --omit=peer --ignore-scripts --legacy-peer-deps'
     )
-    expect(guide).toContain('npx --omit=peer --ignore-scripts @edgeapp/cli')
+    expect(guide).toContain(
+      'npx --omit=peer --ignore-scripts --legacy-peer-deps @edgeapp/cli'
+    )
     expect(guide).not.toMatch(/npm install -g @edgeapp\/cli --omit=peer +#/)
   })
 
