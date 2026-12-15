@@ -1,5 +1,7 @@
 import { asArray, asMaybe, asObject, asOptional, asString } from 'cleaners'
 
+import { asPaymentMethodId } from './paybisPaymentMethods'
+
 export const asInitOptions = asObject({
   apiKey: asString,
   apiUrl: asOptional(asString, 'https://widget-api.paybis.com'),
@@ -31,3 +33,13 @@ export const asPaymentMethodPairs = asObject({
  * display name, and the crypto currencies it buys with each fiat.
  */
 export type PaybisBuyMethod = ReturnType<typeof asPaymentMethodPairs>
+
+const asSellPair = asObject({
+  fromAssetId: asString,
+  to: asArray(asString)
+})
+
+export const asSellPaymentMethodPairs = asObject({
+  name: asMaybe(asPaymentMethodId),
+  pairs: asArray(asSellPair)
+})

@@ -3,7 +3,6 @@ import {
   asArray,
   asBoolean,
   asDate,
-  asMaybe,
   asObject,
   asOptional,
   asString,
@@ -84,7 +83,6 @@ import {
 import { getSettlementRange } from '../utils/getSettlementRange'
 import { makeSellPaymentRedirect } from '../utils/sellPaymentRedirect'
 import {
-  asPaymentMethodId,
   getPaybisDisplayNameMethodIds,
   getPaybisListedBuyMethodId,
   hasPaybisBuyPair,
@@ -92,7 +90,11 @@ import {
   PAYMENT_METHOD_MAP,
   type PaymentMethodId
 } from './paybisPaymentMethods'
-import { asInitOptions, asPaymentMethodPairs } from './paybisRampTypes'
+import {
+  asInitOptions,
+  asPaymentMethodPairs,
+  asSellPaymentMethodPairs
+} from './paybisRampTypes'
 
 const pluginId = 'paybis'
 const partnerIcon = `${EDGE_CONTENT_SERVER_URI}/paybis.png`
@@ -137,16 +139,6 @@ const allowedPaymentTypes: AllowedPaymentTypes = {
 
 const asPaybisBuyPairs = asObject({
   data: asArray(asPaymentMethodPairs)
-})
-
-const asSellPair = asObject({
-  fromAssetId: asString,
-  to: asArray(asString)
-})
-
-const asSellPaymentMethodPairs = asObject({
-  name: asMaybe(asPaymentMethodId),
-  pairs: asArray(asSellPair)
 })
 
 const asPaybisSellPairs = asObject({
