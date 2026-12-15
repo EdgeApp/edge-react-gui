@@ -647,7 +647,7 @@ describe('installCli.sh', () => {
       const dest = path.join(prefix, '1.2.3')
       const sudoLog = fs.readFileSync(log, 'utf8')
       expect(sudoLog).toContain(`chown -R -h 0:0 ${dest}.partial`)
-      expect(sudoLog).toContain(`chmod -R u-s,g-s,go-w ${dest}.partial`)
+      expect(sudoLog).toContain(`chmod -R u-s,g-s,go-w,a+rX ${dest}.partial`)
       // Nothing from the release ran under sudo.
       expect(sudoLog).not.toMatch(/\btar\b|node|npm/)
       expect(fs.readlinkSync(path.join(prefix, 'current'))).toBe('1.2.3')

@@ -72,6 +72,9 @@ if [[ $user == 1 ]]; then
 else
   prefix=${EDGE_CLI_PREFIX:-/opt/edge-cli}
   bindir=${EDGE_CLI_BINDIR:-/usr/local/bin}
+  # A shared install must be readable and runnable by every user, even if
+  # the caller has a restrictive umask like 077 or 027.
+  umask 022
   # One sudo prompt, like Homebrew, unless already root or the prefix is writable.
   if [[ $(id -u) == 0 ]] || { mkdir -p "$prefix" 2>/dev/null && [[ -w $prefix ]]; }; then
     as_root=()
@@ -90,7 +93,8 @@ if [[ $uninstall == 1 ]]; then
 fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/edge-cli-install.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+stage_work=''
+trap 'rm -rf "$work" ${stage_work:+"$stage_work"}' EXIT
 
 fetch() { # fetch <url> <file> [curl options…]
   local url=$1 file=$2
@@ -153,13 +157,46 @@ if command -v sha256sum >/dev/null 2>&1; then actual=$(sha256sum "$work/$tarball
 else actual=$(shasum -a 256 "$work/$tarball" | awk '{print $1}'); fi
 [[ -n $expected && $expected == "$actual" ]] || fail "checksum mismatch for $tarball: refusing to install it"
 
+can_exec() {
+  local probe=$1/.exec-check rc=0
+  printf '#!/bin/sh\nexit 0\n' > "$probe" 2>/dev/null || return 1
+  chmod 700 "$probe" 2>/dev/null && "$probe" 2>/dev/null || rc=$?
+  rm -f "$probe"
+  return "$rc"
+}
+
 dest=$prefix/$release
 if [[ -f $dest/.installed && $(cat "$dest/.installed") == "$actual" ]]; then
   echo "The Edge CLI $release is already installed in $dest"
 else
   # Unpacked and installed as this user, never as root: nothing from the
-  # release runs with sudo.
-  stage=$work/stage
+  # release runs with sudo. If TMPDIR is mounted noexec, stage under an
+  # executable directory this user can write instead.
+  if can_exec "$work"; then
+    stage=$work/stage
+  else
+    stage_parents=()
+    if [[ ${#as_root[@]} == 0 ]]; then
+      mkdir -p "$prefix" 2>/dev/null || true
+      stage_parents+=("$prefix")
+    fi
+    if [[ -n ${HOME:-} && -d $HOME && -w $HOME ]]; then
+      stage_parents+=("$HOME")
+    fi
+    if [[ -d /var/tmp && -w /var/tmp ]]; then
+      stage_parents+=("/var/tmp")
+    fi
+    for parent in ${stage_parents[@]+"${stage_parents[@]}"}; do
+      cand=$(mktemp -d "$parent/.edge-cli-install.XXXXXX" 2>/dev/null) || continue
+      if can_exec "$cand"; then
+        stage_work=$cand
+        break
+      fi
+      rm -rf "$cand"
+    done
+    [[ -n $stage_work ]] || fail "cannot execute Node.js from ${TMPDIR:-/tmp} (mounted noexec?); set TMPDIR to an executable directory"
+    stage=$stage_work/stage
+  fi
   mkdir "$stage"
   tar -xzf "$work/$tarball" -C "$stage" --strip-components 1
   # The dependencies, with the runtime's own npm, as the release's lockfile
@@ -176,10 +213,11 @@ else
   admin mkdir -p "$prefix"
   admin rm -rf "$partial"
   if [[ ${#as_root[@]} -gt 0 || $(id -u) == 0 ]]; then
-    # Root's copy is root's: no set-id bits, and nothing anyone else can write.
+    # Root's copy is root's: readable and runnable by all, no set-id bits,
+    # and nothing anyone else can write.
     admin cp -R "$stage" "$partial"
     admin chown -R -h 0:0 "$partial"
-    admin chmod -R u-s,g-s,go-w "$partial"
+    admin chmod -R u-s,g-s,go-w,a+rX "$partial"
   else
     mv "$stage" "$partial"
   fi
