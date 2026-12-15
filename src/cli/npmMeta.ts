@@ -88,12 +88,18 @@ export const CLI_PACKAGE_META: CliPackageMeta = {
   engines: { node: '^20.19.0 || >=22.12.0' }
 }
 
-/** Files the published package contains, relative to its root. */
+/**
+ * Files the published package contains, relative to its root.
+ * `npm-shrinkwrap.json` is resolved when the package is staged: npm installs
+ * a published package's dependencies from it, so every install gets the
+ * tree that was resolved and tested, not whatever is newest in each range.
+ */
 export const CLI_PACKAGE_FILES = [
   'edgeCli.js',
   'edgeEngine.js',
   'README.md',
-  'LICENSE'
+  'LICENSE',
+  'npm-shrinkwrap.json'
 ]
 
 /**

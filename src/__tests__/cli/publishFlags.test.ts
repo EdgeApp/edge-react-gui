@@ -6,6 +6,7 @@ import { CLI_PACKAGE_FILES, CLI_SIGNER_FILE } from '../../cli/npmMeta'
 
 const ROOT = path.resolve(__dirname, '../../..')
 const source = fs.readFileSync(path.join(ROOT, 'scripts/publishCli.ts'), 'utf8')
+const guide = fs.readFileSync(path.join(ROOT, 'docs/EDGE_CLI.md'), 'utf8')
 
 /**
  * That the script still routes its decisions through the tested module.
@@ -59,5 +60,36 @@ describe('publishCli delegates its decisions', () => {
     // The gate a valueless `--out` must not slip past.
     expect(source).toContain('stopping before publish')
     expect(source).toMatch(/npm publish|'publish'/)
+  })
+})
+
+describe('the published package installs no code of its own choosing', () => {
+  it('tells every reader to install with scripts off, by npm and by npx', () => {
+    // The README's two commands, from INSTALL_FLAGS, and the guide's line,
+    // which publish:cli refuses to publish without.
+    expect(source).toContain(
+      "const INSTALL_FLAGS = '--omit=peer --ignore-scripts'"
+    )
+    expect(source).toMatch(
+      /`npx \$\{INSTALL_FLAGS\} \$\{CLI_PACKAGE_META\.name\} --help`/
+    )
+    expect(guide).toContain(
+      'npm install -g @edgeapp/cli --omit=peer --ignore-scripts'
+    )
+    expect(guide).toContain('npx --omit=peer --ignore-scripts @edgeapp/cli')
+    expect(guide).not.toMatch(/npm install -g @edgeapp\/cli --omit=peer +#/)
+  })
+
+  it('publishes the tree it resolved, as npm-shrinkwrap.json', () => {
+    expect(CLI_PACKAGE_FILES).toContain('npm-shrinkwrap.json')
+    // Resolved fresh into the stage, with the release build's arguments,
+    // after the manifest it resolves is written there.
+    expect(source).toContain("run('npm', NPM_LOCK_ARGS, stage)")
+    expect(source.indexOf("path.join(stage, 'package.json')")).toBeLessThan(
+      source.indexOf("run('npm', NPM_LOCK_ARGS, stage)")
+    )
+    expect(source).toMatch(
+      /rmSync\(path\.join\(stage, name\)[\s\S]*NPM_LOCK_ARGS[\s\S]*renameSync/
+    )
   })
 })

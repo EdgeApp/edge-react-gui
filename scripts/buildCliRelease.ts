@@ -9,7 +9,9 @@
  *   - `node/`: the official Node.js runtime for that platform, npm included,
  *     checked against the release's SHASUMS256.txt from nodejs.org;
  *   - `package/`: the package `npm run publish:cli -- --out <dir>` staged,
- *     with a `package-lock.json` resolved here;
+ *     with the `npm-shrinkwrap.json` it resolved, the same tree npm installs
+ *     of the package get (or a `package-lock.json` resolved here, for a
+ *     package without one);
  *   - `bin/edge-cli`: a launcher that runs the package with that runtime.
  *
  * The dependencies are not in the tarball. `install.sh` installs them on the
@@ -118,22 +120,25 @@ async function fetchBytes(url: string): Promise<Buffer> {
 }
 
 /**
- * The package's lockfile, resolved from the registry as `npm ci` will read
- * it. Peers are resolved too, as a lockfile records them, and installs then
- * leave them out with `--omit=peer`.
+ * npm's arguments for a package's lockfile, resolved from the registry as
+ * `npm ci` will read it, into `package-lock.json`. publish:cli resolves its
+ * npm-shrinkwrap.json with the same arguments. Peers resolve strictly, as a
+ * user's npm resolves them, whatever this repository's .npmrc says: a lock
+ * resolved with legacy peers records none, and npm then resolves them and
+ * part of the tree afresh on install. Installs leave peers out with
+ * `--omit=peer`.
  */
+export const NPM_LOCK_ARGS = [
+  'install',
+  '--package-lock-only',
+  '--ignore-scripts',
+  '--legacy-peer-deps=false',
+  '--no-audit',
+  '--no-fund'
+]
+
 async function npmLock(dir: string): Promise<void> {
-  await run(
-    'npm',
-    [
-      'install',
-      '--package-lock-only',
-      '--ignore-scripts',
-      '--no-audit',
-      '--no-fund'
-    ],
-    { cwd: dir, maxBuffer: 64 * 1024 * 1024 }
-  )
+  await run('npm', NPM_LOCK_ARGS, { cwd: dir, maxBuffer: 64 * 1024 * 1024 })
 }
 
 /** Builds the release into `options.out` and returns its files. */
@@ -161,13 +166,19 @@ export async function buildCliRelease(
   fs.mkdirSync(work, { recursive: true })
 
   try {
-    // The package and its lockfile, once for every platform.
+    // The package and its lockfile, once for every platform. A staged
+    // package brings its npm-shrinkwrap.json, which npm ci reads as it reads
+    // a package-lock.json, so a release installs the same tree as npm does.
     const staged = path.join(work, 'package')
     fs.cpSync(options.packageDir, staged, { recursive: true })
-    log('Resolving the dependency tree into package-lock.json\n')
-    await (options.lock ?? npmLock)(staged)
-    if (!fs.existsSync(path.join(staged, 'package-lock.json'))) {
-      throw new Error('No package-lock.json was written for the package')
+    if (fs.existsSync(path.join(staged, 'npm-shrinkwrap.json'))) {
+      log("Installing from the package's npm-shrinkwrap.json\n")
+    } else {
+      log('Resolving the dependency tree into package-lock.json\n')
+      await (options.lock ?? npmLock)(staged)
+      if (!fs.existsSync(path.join(staged, 'package-lock.json'))) {
+        throw new Error('No package-lock.json was written for the package')
+      }
     }
 
     const runtimes = `${nodeSource}/v${nodeVersion}`

@@ -33,6 +33,7 @@ import {
   CLI_PACKAGE_META,
   CLI_SIGNER_FILE
 } from '../src/cli/npmMeta'
+import { NPM_LOCK_ARGS } from './buildCliRelease'
 import {
   type ApiKeyPair,
   type HeadState,
@@ -233,6 +234,8 @@ const STAGED_FROM: Record<string, string> = {
   LICENSE: 'LICENSE',
   // Written from `docs/EDGE_CLI.md` further down rather than copied.
   'README.md': '',
+  // Resolved by npm once the manifest is staged.
+  'npm-shrinkwrap.json': '',
   [CLI_SIGNER_FILE]: `lib/${CLI_SIGNER_FILE}`
 }
 const files: Staged[] = (manifest.files as string[])
@@ -277,15 +280,20 @@ const signed = isSignedPublish({
 // `docs/EDGE_CLI.md` is the CLI's documentation, so it is the README rather
 // than a second description written to drift from it. The header is the part
 // that only makes sense once the thing has a package name.
-// `--omit=peer`, in the generated half as well as in the guide below it.
+// `--omit=peer --ignore-scripts`, in the generated half as well as in the
+// guide below it.
 // `edge-currency-accountbased` declares React Native modules as
 // non-optional peers, so a plain `npm install -g` pulls React Native into a
 // command-line tool — and the first code block on a registry page is the one
 // a reader copies. The precondition below refuses a header that disagrees
-// with the guide about this. `npx` resolves the same peers, so it takes the
-// flag too — before the package name, which is where npm reads its own
-// options rather than passing them to the command.
-const INSTALL_FLAGS = '--omit=peer'
+// with the guide about this. `--ignore-scripts` because the CLI needs no
+// dependency's install script (its native modules have JavaScript
+// fallbacks, and this repository and the release installer install with
+// scripts off), so an install runs no code from the dependency tree. `npx`
+// resolves the same tree, so it takes both flags too — before the package
+// name, which is where npm reads its own options rather than passing them
+// to the command.
+const INSTALL_FLAGS = '--omit=peer --ignore-scripts'
 const header = [
   `# ${CLI_PACKAGE_META.name}`,
   '',
@@ -307,7 +315,7 @@ const header = [
   'Or without installing:',
   '',
   '```sh',
-  `npx --omit=peer ${CLI_PACKAGE_META.name} --help`,
+  `npx ${INSTALL_FLAGS} ${CLI_PACKAGE_META.name} --help`,
   '```',
   '',
   signed
@@ -426,6 +434,20 @@ if (withSigner && cliKey != null) {
 fs.writeFileSync(
   path.join(stage, 'package.json'),
   JSON.stringify(manifest, null, 2) + '\n'
+)
+
+// The dependency tree, resolved now and published as npm-shrinkwrap.json,
+// which npm honors in a published package (a package-lock.json it ignores):
+// `npm install -g` and `npx` then install exactly this tree, and the
+// release tarballs built from this stage install it too. A reused `--out`
+// starts afresh, so nothing is pinned by an earlier resolution.
+for (const name of ['npm-shrinkwrap.json', 'package-lock.json'])
+  fs.rmSync(path.join(stage, name), { force: true })
+console.log('\nResolving the dependency tree into npm-shrinkwrap.json')
+run('npm', NPM_LOCK_ARGS, stage)
+fs.renameSync(
+  path.join(stage, 'package-lock.json'),
+  path.join(stage, 'npm-shrinkwrap.json')
 )
 
 // ----------------------------------------------------------------- report

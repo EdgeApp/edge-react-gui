@@ -283,6 +283,44 @@ describe('buildCliRelease', () => {
       )
   })
 
+  it('installs a package that brings its npm-shrinkwrap.json from it, resolving nothing', async () => {
+    const dir = tempDir()
+    const pkg = stagedPackage(dir)
+    fs.writeFileSync(
+      path.join(pkg, 'npm-shrinkwrap.json'),
+      '{"lockfileVersion":3,"from":"publish"}'
+    )
+    let locked = false
+    const source = fakeNodeSource(dir)
+    const out = path.join(dir, 'release')
+    await buildCliRelease({
+      packageDir: pkg,
+      out,
+      platforms: ['linux-x64'],
+      nodeVersion: NODE,
+      nodeSource: SOURCE,
+      signerPlatform: 'darwin-arm64',
+      lock: async () => {
+        locked = true
+      },
+      download: async url => {
+        const bytes = source.get(url)
+        if (bytes == null) throw new Error(`404 ${url}`)
+        return bytes
+      }
+    })
+    expect(locked).toBe(false)
+    const listed = await entries(
+      path.join(out, 'edge-cli-1.2.3-linux-x64.tar.gz')
+    )
+    expect(listed).toContain(
+      'edge-cli-1.2.3-linux-x64/package/npm-shrinkwrap.json'
+    )
+    expect(listed).not.toContain(
+      'edge-cli-1.2.3-linux-x64/package/package-lock.json'
+    )
+  })
+
   it('refuses a package whose version is not semver', async () => {
     const dir = tempDir()
     await expect(build(dir, { version: 'next' })).rejects.toThrow(

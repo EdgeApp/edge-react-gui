@@ -106,7 +106,7 @@ repository. `@edgeapp/cli` is the package; `edge-cli` is the command it puts
 on a `PATH`.
 
 ```sh
-npm install -g @edgeapp/cli --omit=peer   # or: npx --omit=peer @edgeapp/cli --help
+npm install -g @edgeapp/cli --omit=peer --ignore-scripts   # or: npx --omit=peer --ignore-scripts @edgeapp/cli --help
 edge-cli --help
 edge-cli --version
 ```
@@ -119,9 +119,15 @@ Nodes cannot do, so there an install succeeds and Solana alone fails to load.
 modules as non-optional peers (`react-native-file-access`,
 `react-native-monero`, `react-native-pirate-wallet`, `react-native-zano` and
 `zcash-native`), which npm 7+ installs by default and the CLI never loads.
-Without it a global install pulls React Native itself. `npx` resolves the
-same peers, so it takes the flag too — before the package name, where npm
-reads its own options.
+Without it a global install pulls React Native itself.
+`--ignore-scripts` because no dependency's install script is needed: the
+native modules that have one fall back to JavaScript, as this repository and
+the release installer run them, so an install runs no code from the
+dependency tree. The package carries an `npm-shrinkwrap.json`, resolved when
+it was published, so npm installs exactly the tree that was tested rather
+than the newest version in each range. `npx` resolves the same tree, so it
+takes both flags too — before the package name, where npm reads its own
+options.
 
 Inside this checkout, `node lib/edgeCli.js` is the same program under a
 different name; `edge-cli` throughout this document means either. The app's
