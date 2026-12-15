@@ -75,7 +75,7 @@
     "docs:api": "npm run docs:api:cli && node -r sucrase/register scripts/buildApiDocs.ts",
     "docs:api:cli": "node -r sucrase/register scripts/buildCliCommands.ts && node -r sucrase/register scripts/buildCliHelp.ts",
     "docs:api:check": "node -r sucrase/register scripts/buildCliCommands.ts --check && node -r sucrase/register scripts/buildCliHelp.ts --check && node -r sucrase/register scripts/buildApiDocs.ts --check",
-    "docs:api:committed": "git diff --quiet -- src/cli/generated docs/api/dist || { echo 'FAIL: committed generated artifacts are stale. Run `npm run docs:api` and commit the result.' >&2; git diff --stat -- src/cli/generated docs/api/dist >&2; exit 1; }",
+    "docs:api:committed": "out=$(git status --porcelain -- src/cli/generated docs/api/dist) && test -z \"$out\" || { echo 'FAIL: committed generated artifacts are stale. Run `npm run docs:api` and commit the result.' >&2; git status --short -- src/cli/generated docs/api/dist >&2; exit 1; }",
     "docs:api:verify": "node -r sucrase/register scripts/verifyApiDocs.ts",
     "docs:api:contracts": "node -r sucrase/register scripts/checkRouteContracts.ts",
     "docs:api:core": "node -r sucrase/register scripts/checkCoreAlignment.ts",

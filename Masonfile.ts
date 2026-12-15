@@ -1182,12 +1182,12 @@ export async function publishCliRelease(options: {
   const call = options.fetch ?? fetch
   const tag = `cli-v${options.version}`
   const api = `https://api.github.com/repos/${options.repository}`
-  const request = async (
+  const send = async (
     method: string,
     url: string,
     body?: string | Uint8Array,
     type = 'application/json'
-  ): Promise<any> => {
+  ): Promise<Response> => {
     const response = await call(url, {
       method,
       headers: {
@@ -1204,19 +1204,55 @@ export async function publishCliRelease(options: {
           response.status
         }: ${await response.text()}`
       )
+    return response
+  }
+  const request = async (
+    method: string,
+    url: string,
+    body?: string | Uint8Array,
+    type = 'application/json'
+  ): Promise<any> => {
+    const response = await send(method, url, body, type)
     return response.status === 204 ? undefined : await response.json()
   }
 
-  const releases: Array<{
+  const nextLink = (headers?: Headers): string | undefined => {
+    const link = headers?.get?.('link')
+    if (link == null) return undefined
+    for (const part of link.split(',')) {
+      if (/;\s*rel="next"(?:\s*;|$)/.test(part)) {
+        const match = /<([^>]+)>/.exec(part)
+        if (match != null) return match[1]
+      }
+    }
+    return undefined
+  }
+
+  const matching: Array<{
     id: number
     tag_name: string
     draft: boolean
     html_url: string
-  }> = await request('GET', `${api}/releases?per_page=100`)
+  }> = []
+  let nextUrl: string | undefined = `${api}/releases?per_page=100`
+  while (nextUrl != null) {
+    const response = await send('GET', nextUrl)
+    const page: Array<{
+      id: number
+      tag_name: string
+      draft: boolean
+      html_url: string
+    }> = await response.json()
+    for (const release of page) {
+      if (release.tag_name !== tag) continue
+      if (!release.draft && !prerelease)
+        return { url: release.html_url, published: false }
+      matching.push(release)
+    }
+    nextUrl = nextLink(response.headers)
+  }
   let replacesTag = false
-  for (const release of releases.filter(r => r.tag_name === tag)) {
-    if (!release.draft && !prerelease)
-      return { url: release.html_url, published: false }
+  for (const release of matching) {
     await request('DELETE', `${api}/releases/${release.id}`)
     replacesTag ||= !release.draft
   }

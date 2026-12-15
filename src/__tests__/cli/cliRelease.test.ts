@@ -496,4 +496,105 @@ describe('installCli.sh', () => {
       ).toBe(true)
     }
   )
+
+  itInstalls(
+    'follows release pagination when the newest cli-v release is past the first page',
+    async () => {
+      const { release, env, prefix } = await setUp()
+      const files = fs.readdirSync(release)
+      const seen: string[] = []
+      const server = http.createServer((req, res) => {
+        seen.push(`${req.url} ${req.headers.authorization ?? ''}`)
+        const base = `http://127.0.0.1:${
+          (server.address() as any).port
+        }/repos/EdgeApp/edge-react-gui`
+        const json = (body: unknown): void => {
+          res.setHeader('Content-Type', 'application/json')
+          res.end(JSON.stringify(body, null, 2))
+        }
+        if (req.url === '/repos/EdgeApp/edge-react-gui/releases?per_page=100') {
+          res.setHeader(
+            'Link',
+            `<${base}/releases?per_page=100&page=2>; rel="next", <${base}/releases?per_page=100&page=2>; rel="last"`
+          )
+          json(
+            ['v4.55.0', 'cli-v1.2.4-dev-paul-cli', 'v4.54.0'].map(
+              (tag, id) => ({
+                id,
+                tag_name: tag,
+                draft: false
+              })
+            )
+          )
+          return
+        }
+        if (
+          req.url ===
+          '/repos/EdgeApp/edge-react-gui/releases?per_page=100&page=2'
+        ) {
+          res.setHeader(
+            'Link',
+            `<${base}/releases?per_page=100&page=1>; rel="prev", <${base}/releases?per_page=100&page=1>; rel="first"`
+          )
+          json(
+            ['v4.53.0', 'cli-v1.2.3'].map((tag, id) => ({
+              id: id + 10,
+              tag_name: tag,
+              draft: false
+            }))
+          )
+          return
+        }
+        if (
+          req.url === '/repos/EdgeApp/edge-react-gui/releases/tags/cli-v1.2.3'
+        ) {
+          json({
+            url: `${base}/releases/11`,
+            tag_name: 'cli-v1.2.3',
+            assets: files.map((name, id) => ({
+              url: `${base}/releases/assets/${id + 10}`,
+              id: id + 10,
+              name,
+              uploader: { login: 'mason' }
+            }))
+          })
+          return
+        }
+        const asset = /\/releases\/assets\/(\d+)$/.exec(req.url ?? '')
+        if (
+          asset != null &&
+          req.headers.accept === 'application/octet-stream'
+        ) {
+          res.end(
+            fs.readFileSync(path.join(release, files[Number(asset[1]) - 10]))
+          )
+          return
+        }
+        res.statusCode = 404
+        res.end('{}')
+      })
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+      try {
+        const port = (server.address() as any).port
+        const result = await install(['--user'], {
+          ...env,
+          EDGE_CLI_GITHUB_API: `http://127.0.0.1:${port}`
+        })
+        expect(result.out).toContain('Installed the Edge CLI 1.2.3')
+        expect(result.code).toBe(0)
+      } finally {
+        server.close()
+      }
+      expect(fs.readlinkSync(path.join(prefix, 'current'))).toBe('1.2.3')
+      expect(seen[0]).toBe(
+        '/repos/EdgeApp/edge-react-gui/releases?per_page=100 Bearer test-token'
+      )
+      expect(seen[1]).toBe(
+        '/repos/EdgeApp/edge-react-gui/releases?per_page=100&page=2 Bearer test-token'
+      )
+      expect(seen[2]).toBe(
+        '/repos/EdgeApp/edge-react-gui/releases/tags/cli-v1.2.3 Bearer test-token'
+      )
+    }
+  )
 })

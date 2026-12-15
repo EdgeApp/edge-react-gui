@@ -106,8 +106,15 @@ else
     # The app's releases share the repository; the CLI's are tagged cli-v,
     # and the list is newest first. A development version (cli-v1.2.3-dev-…)
     # is skipped: only a plain cli-v<x.y.z> is the newest release.
-    json 'releases?per_page=100' "$work/releases.json" || fail "could not list $repo's releases"
-    tag=$(tr -d '\n\r' < "$work/releases.json" | grep -o -E '"tag_name"[[:space:]]*:[[:space:]]*"cli-v[0-9]+\.[0-9]+\.[0-9]+"' | head -1 | sed -E 's/.*"(cli-v[^"]*)"$/\1/' || true)
+    tag=''
+    next="$api/repos/$repo/releases?per_page=100"
+    while [[ -n $next ]]; do
+      curl -fsSL --retry 3 "${auth[@]}" -H 'Accept: application/vnd.github+json' -D "$work/headers" -o "$work/releases.json" "$next" \
+        || fail "could not list $repo's releases"
+      tag=$(tr -d '\n\r' < "$work/releases.json" | grep -o -E '"tag_name"[[:space:]]*:[[:space:]]*"cli-v[0-9]+\.[0-9]+\.[0-9]+"' | head -1 | sed -E 's/.*"(cli-v[^"]*)"$/\1/' || true)
+      [[ -z $tag ]] || break
+      next=$(tr -d '\r' < "$work/headers" | grep -i '^link:' | tail -1 | tr ',' '\n' | grep -E ';[[:space:]]*rel="next"([[:space:]]*;|$)' | sed -n -E 's/.*<([^>]+)>.*/\1/p' | head -1 || true)
+    done
     [[ -n $tag ]] || fail "$repo has no Edge CLI release (tagged cli-v<x.y.z>)"
   fi
   json "releases/tags/$tag" "$work/release.json" || fail "$repo has no release $tag"
