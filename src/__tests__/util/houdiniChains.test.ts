@@ -50,7 +50,7 @@ const CUSTOM_TRON = 'TAt4ufXFaHZAEV44ev7onThjTnF61SEaEM'
 const USDT_SOLANA = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'
 const USDC_SOLANA = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
 // The POL ERC-20 on Ethereum. Its `displayName` is "Polygon" and its
-// `currencyCode` is POL, both identical to the Polygon chain's:
+// `currencyCode` is MATIC, both identical to the Polygon chain's:
 const POL_TOKEN_ID = '455e53cbb86018ac2b8092fdcd39d8444affc3f6'
 
 const EVM = '^(0x)[0-9A-Za-z]{40}$'
@@ -870,9 +870,9 @@ describe('getRecipientAssetChoices', () => {
 describe('recipientAssetKey', () => {
   it('separates a token from a chain that shares its name and code', () => {
     // The POL ERC-20 on Ethereum and the Polygon chain are both displayed as
-    // "Polygon (POL)". Keying the picker on the label marked both rows
+    // "Polygon (MATIC)". Keying the picker on the label marked both rows
     // selected and resolved either tap to the same destination, which left
-    // Polygon unreachable from a POL wallet.
+    // Polygon unreachable from a MATIC wallet.
     expect(
       recipientAssetKey({ pluginId: 'ethereum', tokenId: POL_TOKEN_ID })
     ).not.toEqual(recipientAssetKey({ pluginId: 'polygon', tokenId: null }))

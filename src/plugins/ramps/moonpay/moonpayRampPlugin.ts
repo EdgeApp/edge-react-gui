@@ -45,7 +45,6 @@ import {
   validateExactRegion
 } from '../../gui/providers/common'
 import { signMoonpayUrl } from '../../gui/providers/moonpaySign'
-import { addTokenToArray } from '../../gui/util/providerUtils'
 import { rampDeeplinkManager } from '../rampDeeplinkHandler'
 import type {
   RampApproveQuoteParams,
@@ -65,7 +64,7 @@ import {
 import { getSettlementRange } from '../utils/getSettlementRange'
 import { makeSellPaymentRedirect } from '../utils/sellPaymentRedirect'
 import { openExternalWebView } from '../utils/webViewUtils'
-import { resolveMoonpayAsset } from './moonpayAssetUtils'
+import { addMoonpayToken, resolveMoonpayAsset } from './moonpayAssetUtils'
 import {
   asInitOptions,
   asMoonpayCountries,
@@ -219,8 +218,9 @@ export const moonpayRampPlugin: RampPluginFactory = (
                 freshConfig.allowedCurrencyCodes[dir][pt as FiatPaymentType]
               if (assetMap != null) {
                 assetMap.crypto[currencyPluginId] ??= []
-                addTokenToArray(
-                  { tokenId, otherInfo: currency },
+                addMoonpayToken(
+                  tokenId,
+                  currency,
                   assetMap.crypto[currencyPluginId]
                 )
               }

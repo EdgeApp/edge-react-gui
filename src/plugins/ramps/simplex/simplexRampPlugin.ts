@@ -137,7 +137,7 @@ const SIMPLEX_ID_MAP: Record<string, Record<string, string>> = {
   one: { ONE: 'ONE' },
   optimism: { ETH: 'ETH-OPTIMISM', OP: 'OP' },
   polkadot: { DOT: 'DOT' },
-  polygon: { GMEE: 'GMEE', POL: 'POL', USDC: 'USDC-MATIC' },
+  polygon: { GMEE: 'GMEE', MATIC: 'POL', POL: 'POL', USDC: 'USDC-MATIC' },
   qtum: { QTUM: 'QTUM' },
   ravencoin: { RVN: 'RVN' },
   ripple: { XRP: 'XRP' },
@@ -667,14 +667,16 @@ export const simplexRampPlugin: RampPluginFactory = (
             if (state == null) throw new Error('Plugin state not initialized')
             const { coreWallet } = params
 
-            const receiveAddress = await coreWallet.getReceiveAddress({
-              tokenId: null
-            })
+            const addresses = await coreWallet.getAddresses({ tokenId: null })
+            const receiveAddress = addresses[0]?.publicAddress
+            if (receiveAddress == null) {
+              throw new Error('No wallet address found')
+            }
 
             const data: SimplexJwtData = {
               ts: Math.floor(Date.now() / 1000),
               euid: state.simplexUserId,
-              crad: receiveAddress.publicAddress,
+              crad: receiveAddress,
               crcn: simplexCryptoCode,
               ficn: simplexFiatCode,
               fiam: goodQuote.fiat_money.amount

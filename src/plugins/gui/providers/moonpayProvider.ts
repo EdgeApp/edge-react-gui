@@ -26,7 +26,10 @@ import { getExchangeDenom } from '../../../selectors/DenominationSelectors'
 import { CryptoAmount } from '../../../util/CryptoAmount'
 import { redactUrl } from '../../../util/redactUrl'
 import { removeIsoPrefix } from '../../../util/utils'
-import { MOONPAY_NETWORK_CODE_PLUGINID_MAP } from '../../ramps/moonpay/moonpayAssetUtils'
+import {
+  getMoonpayTokenContract,
+  MOONPAY_NETWORK_CODE_PLUGINID_MAP
+} from '../../ramps/moonpay/moonpayAssetUtils'
 import { makeMoonpayExternalTransactionId } from '../../ramps/moonpay/moonpaySellOrder'
 import { SendErrorBackPressed, SendErrorNoTransaction } from '../fiatPlugin'
 import type {
@@ -316,10 +319,11 @@ export const moonpayProvider: FiatProviderFactory = {
               if (currency.isSuspended === true) continue
               const { metadata } = currency
               if (metadata == null) continue
-              const { contractAddress, networkCode } = metadata
-              const pluginId = MOONPAY_NETWORK_CODE_PLUGINID_MAP[networkCode]
+              const pluginId =
+                MOONPAY_NETWORK_CODE_PLUGINID_MAP[metadata.networkCode]
               if (pluginId == null) continue
 
+              const contractAddress = getMoonpayTokenContract(metadata)
               let tokenId: EdgeTokenId
               if (contractAddress != null) {
                 const tId = getTokenIdFromContract({

@@ -545,7 +545,7 @@ describe('getUriAmountSide', () => {
 
 describe('findPayableChains', () => {
   const makeConfig = (accepts: boolean): EdgeCurrencyConfig => ({
-    ...makeFakeCurrencyConfig({ pluginId: 'polygon', currencyCode: 'POL' }),
+    ...makeFakeCurrencyConfig({ pluginId: 'polygon', currencyCode: 'MATIC' }),
     parseUri: async (uri: string): Promise<EdgeParsedUri> => {
       if (!accepts) throw new Error('InvalidPublicAddressError')
       return { publicAddress: uri, nativeAmount: '5' }
