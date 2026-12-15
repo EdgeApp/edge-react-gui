@@ -7,7 +7,8 @@
  * Each tarball holds three things under `edge-cli-<version>-<platform>/`:
  *
  *   - `node/`: the official Node.js runtime for that platform, npm included,
- *     checked against the release's SHASUMS256.txt from nodejs.org;
+ *     the version `CLI_NODE` pins, refused unless it has the digest pinned
+ *     there;
  *   - `package/`: the package `npm run publish:cli -- --out <dir>` staged,
  *     with the `npm-shrinkwrap.json` it resolved, the same tree npm installs
  *     of the package get (or a `package-lock.json` resolved here, for a
@@ -22,7 +23,7 @@
  * it; the rest run without one, as an npm install without a signer does.
  *
  * `scripts/buildCliRelease.ts [--package build/cli-package] [--out build/cli-release]
- *   [--platform <platform>]… [--node-version <version>]`
+ *   [--platform <platform>]…`
  */
 import { execFile } from 'child_process'
 import { createHash } from 'crypto'
@@ -45,6 +46,37 @@ export type CliPlatform = (typeof PLATFORMS)[number]
 const SIGNER = 'edge_api_signer.node'
 
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+
+/** A Node.js release, and the SHA-256 of each platform's tarball of it. */
+export interface CliNodeRuntime {
+  version: string
+  sha256: Partial<Record<CliPlatform, string>>
+}
+
+/**
+ * The Node.js every release carries. The digests are pinned here, not read
+ * from nodejs.org at build time, where the tarball and its SHASUMS256.txt
+ * share an origin: a runtime whose digest this file does not hold is
+ * refused. To move to another version, take the digests from that
+ * release's SHASUMS256.txt.asc only after verifying its signature with a
+ * key from https://github.com/nodejs/release-keys (`gpg --verify`), and
+ * change them here in a reviewed commit.
+ *
+ * 22.24.0: SHASUMS256.txt.asc signed by 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356.
+ */
+export const CLI_NODE: CliNodeRuntime = {
+  version: '22.24.0',
+  sha256: {
+    'darwin-arm64':
+      '3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b',
+    'darwin-x64':
+      'c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741',
+    'linux-arm64':
+      'c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85',
+    'linux-x64':
+      '041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463'
+  }
+}
 
 export const cliTarballName = (
   version: string,
@@ -77,8 +109,8 @@ export interface CliReleaseOptions {
   out: string
   /** This machine's platform by default. */
   platforms?: readonly CliPlatform[]
-  /** The Node.js each tarball carries; the builder's own by default. */
-  nodeVersion?: string
+  /** The Node.js each tarball carries: `CLI_NODE` by default. */
+  node?: CliNodeRuntime
   /** nodejs.org/dist, or a mirror. */
   nodeSource?: string
   /** The platform the staged signer was built for: this machine's by default. */
@@ -94,15 +126,6 @@ export interface CliReleaseOptions {
 
 export const sha256 = (bytes: Buffer): string =>
   createHash('sha256').update(bytes).digest('hex')
-
-/** The digest SHASUMS256.txt gives a file, or an error naming what is missing. */
-export function digestOf(sums: string, file: string): string {
-  for (const line of sums.split('\n')) {
-    const [digest, name] = line.trim().split(/\s+/)
-    if (name === file && /^[0-9a-f]{64}$/.test(digest ?? '')) return digest
-  }
-  throw new Error(`SHASUMS256.txt lists no ${file}`)
-}
 
 /** A URL's bytes, with two retries for a dropped connection. */
 async function fetchBytes(url: string): Promise<Buffer> {
@@ -120,19 +143,20 @@ async function fetchBytes(url: string): Promise<Buffer> {
 }
 
 /**
- * npm's arguments for a package's lockfile, resolved from the registry as
- * `npm ci` will read it, into `package-lock.json`. publish:cli resolves its
- * npm-shrinkwrap.json with the same arguments. Peers resolve strictly, as a
- * user's npm resolves them, whatever this repository's .npmrc says: a lock
- * resolved with legacy peers records none, and npm then resolves them and
- * part of the tree afresh on install. Installs leave peers out with
- * `--omit=peer`.
+ * npm's arguments for a package's lockfile, into `package-lock.json`, as
+ * `npm ci` will read it. publish:cli resolves its npm-shrinkwrap.json with
+ * the same arguments, seeded with the app's package-lock.json, so it keeps
+ * the app's versions. Peers resolve as this repository's .npmrc resolves
+ * them, with legacy peers, which a directory outside it does not read: the
+ * app's tree satisfies its dependencies only that way, so a strict lock
+ * would move hundreds of them off the versions the app tested. `npm ci`
+ * of the lock takes `--legacy-peer-deps` for the same reason.
  */
 export const NPM_LOCK_ARGS = [
   'install',
   '--package-lock-only',
   '--ignore-scripts',
-  '--legacy-peer-deps=false',
+  '--legacy-peer-deps',
   '--no-audit',
   '--no-fund'
 ]
@@ -147,7 +171,7 @@ export async function buildCliRelease(
 ): Promise<string[]> {
   const log = options.log ?? (() => {})
   const download = options.download ?? fetchBytes
-  const nodeVersion = options.nodeVersion ?? process.versions.node
+  const pin = options.node ?? CLI_NODE
   const nodeSource = options.nodeSource ?? 'https://nodejs.org/dist'
   const signerPlatform =
     options.signerPlatform ?? `${process.platform}-${process.arch}`
@@ -181,20 +205,22 @@ export async function buildCliRelease(
       }
     }
 
-    const runtimes = `${nodeSource}/v${nodeVersion}`
-    const sums = (await download(`${runtimes}/SHASUMS256.txt`)).toString('utf8')
+    const runtimes = `${nodeSource}/v${pin.version}`
     const files: string[] = []
     for (const platform of options.platforms ?? [hostPlatform()]) {
       const top = `edge-cli-${version}-${platform}`
       const root = path.join(work, platform, top)
       fs.mkdirSync(root, { recursive: true })
 
-      const runtime = `node-v${nodeVersion}-${platform}.tar.gz`
-      const expected = digestOf(sums, runtime)
+      const runtime = `node-v${pin.version}-${platform}.tar.gz`
+      const expected = pin.sha256[platform]
+      if (expected == null) {
+        throw new Error(`No digest is pinned for ${runtime}`)
+      }
       log(`Fetching ${runtime}\n`)
       const bytes = await download(`${runtimes}/${runtime}`)
       if (sha256(bytes) !== expected) {
-        throw new Error(`${runtime} does not match SHASUMS256.txt`)
+        throw new Error(`${runtime} does not match its pinned digest`)
       }
       const archive = path.join(work, runtime)
       fs.writeFileSync(archive, bytes)
@@ -264,9 +290,6 @@ async function main(argv: string[]): Promise<number> {
     packageDir: path.resolve(value('--package') ?? 'build/cli-package'),
     out: path.resolve(value('--out') ?? 'build/cli-release'),
     ...(platforms.length > 0 ? { platforms: platforms as CliPlatform[] } : {}),
-    ...(value('--node-version') != null
-      ? { nodeVersion: value('--node-version') }
-      : {}),
     log: text => process.stdout.write(text)
   })
   for (const file of files) {

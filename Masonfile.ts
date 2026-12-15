@@ -1294,10 +1294,12 @@ export function cliReleaseNotes(
       9
     )}.`,
     '',
-    'Install it on macOS or Linux, arm64 or x64; it brings its own Node.js:',
+    'Install it on macOS or Linux, arm64 or x64; it brings its own Node.js. Check `install.sh` against `SHA256SUMS` before it runs:',
     '',
     '```sh',
-    `curl -fsSL https://github.com/${CLI_REPOSITORY}/releases/download/cli-v${version}/install.sh | bash -s -- --version ${version}`,
+    `base=https://github.com/${CLI_REPOSITORY}/releases/download/cli-v${version}`,
+    'curl -fsSLO "$base/install.sh" -O "$base/SHA256SUMS"',
+    `grep ' install.sh$' SHA256SUMS | shasum -a 256 -c - && bash install.sh --version ${version}`,
     '```',
     '',
     'Add `--user` to install under ~/.edge-cli/app and ~/.local/bin without sudo, or `uninstall` to remove it. See docs/EDGE_CLI.md for the rest.'

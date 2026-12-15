@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals'
 import fs from 'fs'
 import path from 'path'
 
+import { NPM_LOCK_ARGS } from '../../../scripts/buildCliRelease'
 import { CLI_PACKAGE_FILES, CLI_SIGNER_FILE } from '../../cli/npmMeta'
 
 const ROOT = path.resolve(__dirname, '../../..')
@@ -80,16 +81,13 @@ describe('the published package installs no code of its own choosing', () => {
     expect(guide).not.toMatch(/npm install -g @edgeapp\/cli --omit=peer +#/)
   })
 
-  it('publishes the tree it resolved, as npm-shrinkwrap.json', () => {
+  it('publishes the app’s tree, checked against its lock, as npm-shrinkwrap.json', () => {
     expect(CLI_PACKAGE_FILES).toContain('npm-shrinkwrap.json')
-    // Resolved fresh into the stage, with the release build's arguments,
-    // after the manifest it resolves is written there.
-    expect(source).toContain("run('npm', NPM_LOCK_ARGS, stage)")
-    expect(source.indexOf("path.join(stage, 'package.json')")).toBeLessThan(
-      source.indexOf("run('npm', NPM_LOCK_ARGS, stage)")
-    )
+    // Seeded with the app's lock and overrides, locked with the release
+    // build's arguments, then checked entry by entry against that lock.
     expect(source).toMatch(
-      /rmSync\(path\.join\(stage, name\)[\s\S]*NPM_LOCK_ARGS[\s\S]*renameSync/
+      /rmSync\(path\.join\(stage, name\)[\s\S]*copyFileSync\(APP_LOCK, path\.join\(stage, 'package-lock\.json'\)\)[\s\S]*manifest\.overrides = appOverrides[\s\S]*run\('npm', NPM_LOCK_ARGS, stage\)[\s\S]*renameSync[\s\S]*'scripts\/cliShrinkwrap\.ts', stage, APP_LOCK/
     )
+    expect(NPM_LOCK_ARGS).toContain('--legacy-peer-deps')
   })
 })

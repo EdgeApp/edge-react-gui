@@ -1427,9 +1427,15 @@ describe('Masonfile', () => {
       draft: false,
       make_latest: 'false'
     })
-    expect(cliReleaseNotes('4.53.0', '26112301', '0123456789abcdef')).toContain(
-      'curl -fsSL https://github.com/EdgeApp/edge-react-gui/releases/download/cli-v4.53.0/install.sh | bash -s -- --version 4.53.0'
+    // The release's own install.sh, checked before it runs.
+    const notes = cliReleaseNotes('4.53.0', '26112301', '0123456789abcdef')
+    expect(notes).toContain(
+      'base=https://github.com/EdgeApp/edge-react-gui/releases/download/cli-v4.53.0'
     )
+    expect(notes).toContain(
+      "grep ' install.sh$' SHA256SUMS | shasum -a 256 -c - && bash install.sh --version 4.53.0"
+    )
+    expect(notes).not.toMatch(/\| *bash/)
   })
 
   it('keeps a CLI release already published, and replaces a draft left behind', async () => {

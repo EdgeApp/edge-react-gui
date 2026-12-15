@@ -1,11 +1,16 @@
 #!/bin/bash
 # Installs the Edge CLI from a GitHub release: no Node.js or npm needed.
+# Run the copy the release carries, checked against its SHA256SUMS, never
+# this file from a branch:
 #
-#   curl -fsSL https://raw.githubusercontent.com/EdgeApp/edge-react-gui/master/scripts/installCli.sh | bash
-#   curl -fsSL …/installCli.sh | bash -s -- --version 4.53.0   # a release other than the newest
-#   curl -fsSL …/installCli.sh | bash -s -- --version 4.53.1-dev-paul-cli   # a branch's development build
-#   curl -fsSL …/installCli.sh | bash -s -- --user             # without sudo, under ~/.edge-cli/app and ~/.local/bin
-#   curl -fsSL …/installCli.sh | bash -s -- uninstall          # remove it; the CLI's data is kept
+#   v=4.53.0
+#   base=https://github.com/EdgeApp/edge-react-gui/releases/download/cli-v$v
+#   curl -fsSLO "$base/install.sh" -O "$base/SHA256SUMS"
+#   grep ' install.sh$' SHA256SUMS | shasum -a 256 -c - && bash install.sh --version "$v"
+#
+#   bash install.sh --version 4.53.1-dev-paul-cli   # a branch's development build, from its release
+#   bash install.sh --version "$v" --user           # without sudo, under ~/.edge-cli/app and ~/.local/bin
+#   bash install.sh uninstall                       # remove it; the CLI's data is kept
 #
 # A release is tagged cli-v<version> and carries a tarball for macOS on arm64
 # and one for Linux on x64, install.sh and SHA256SUMS. A tarball holds a
@@ -194,12 +199,14 @@ else
   tar -xzf "$work/$tarball" -C "$stage" --strip-components 1
   # The dependencies, with the runtime's own npm, as the release's lockfile
   # names them. No install scripts run: the CLI loads no compiled addon a
-  # dependency would build. Peers are left out, as the app provides them.
+  # dependency would build. Peers are left out, as the app provides them,
+  # and resolved as the app resolves them, which the lockfile, the app's
+  # own tree, needs.
   echo "Installing the Edge CLI $release's dependencies"
   env PATH="$stage/node/bin:$PATH" npm_config_update_notifier=false \
     "$stage/node/bin/node" "$stage/node/lib/node_modules/npm/bin/npm-cli.js" ci \
     --prefix "$stage/package" --cache "$work/npm-cache" \
-    --omit=dev --omit=peer --ignore-scripts --no-audit --no-fund --loglevel=error \
+    --omit=dev --omit=peer --ignore-scripts --legacy-peer-deps --no-audit --no-fund --loglevel=error \
     || fail "npm could not install the Edge CLI's dependencies"
   echo "$actual" > "$stage/.installed"
   partial=$dest.partial

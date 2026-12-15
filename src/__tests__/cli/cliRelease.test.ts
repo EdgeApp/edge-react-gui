@@ -8,6 +8,8 @@ import { promisify } from 'util'
 
 import {
   buildCliRelease,
+  CLI_NODE,
+  type CliNodeRuntime,
   type CliPlatform,
   cliTarballName,
   hostPlatform,
@@ -54,10 +56,9 @@ const tempDir = (): string => {
   return dir
 }
 
-/** nodejs.org/dist for `NODE`, as files, with its SHASUMS256.txt. */
+/** nodejs.org/dist for `NODE`, as files, and the digests to pin for it. */
 function fakeNodeSource(dir: string): Map<string, Buffer> {
   const files = new Map<string, Buffer>()
-  const sums: string[] = []
   for (const platform of PLATFORMS) {
     const top = `node-v${NODE}-${platform}`
     const tree = path.join(dir, 'trees', top)
@@ -76,10 +77,20 @@ function fakeNodeSource(dir: string): Map<string, Buffer> {
     execFileSync('tar', ['-czf', archive, '-C', path.join(dir, 'trees'), top])
     const bytes = fs.readFileSync(archive)
     files.set(`${SOURCE}/v${NODE}/${top}.tar.gz`, bytes)
-    sums.push(`${sha256(bytes)}  ${top}.tar.gz`)
   }
-  files.set(`${SOURCE}/v${NODE}/SHASUMS256.txt`, Buffer.from(sums.join('\n')))
   return files
+}
+
+/** The runtime pin for a fake nodejs.org's files, as `CLI_NODE` pins one. */
+function pinned(files: Map<string, Buffer>): CliNodeRuntime {
+  const runtime: CliNodeRuntime = { version: NODE, sha256: {} }
+  for (const platform of PLATFORMS) {
+    const bytes = files.get(
+      `${SOURCE}/v${NODE}/node-v${NODE}-${platform}.tar.gz`
+    )
+    if (bytes != null) runtime.sha256[platform] = sha256(bytes)
+  }
+  return runtime
 }
 
 /** A package as `publish:cli --out` stages it. */
@@ -105,6 +116,7 @@ async function build(
   options: {
     platforms?: CliPlatform[]
     files?: Map<string, Buffer>
+    node?: CliNodeRuntime
     version?: string
   } = {}
 ): Promise<{ out: string; files: string[] }> {
@@ -114,7 +126,7 @@ async function build(
     packageDir: stagedPackage(dir, options.version),
     out,
     platforms: options.platforms ?? ['darwin-arm64', 'linux-x64'],
-    nodeVersion: NODE,
+    node: options.node ?? pinned(source),
     nodeSource: SOURCE,
     signerPlatform: 'darwin-arm64',
     lock: async pkg => {
@@ -259,29 +271,42 @@ describe('buildCliRelease', () => {
       expect((await run(file, ['--version'])).stdout).toBe('cli --version\n')
   })
 
-  it('refuses a runtime that does not match its published digest', async () => {
+  it('refuses a runtime that does not match its pinned digest, whatever the source says', async () => {
     const dir = tempDir()
     const files = fakeNodeSource(dir)
+    const node = pinned(files)
+    // The source serves another tarball, with sums of its own to match.
+    const tampered = Buffer.from('tampered')
+    files.set(`${SOURCE}/v${NODE}/node-v${NODE}-linux-x64.tar.gz`, tampered)
     files.set(
-      `${SOURCE}/v${NODE}/node-v${NODE}-linux-x64.tar.gz`,
-      Buffer.from('tampered')
+      `${SOURCE}/v${NODE}/SHASUMS256.txt`,
+      Buffer.from(`${sha256(tampered)}  node-v${NODE}-linux-x64.tar.gz\n`)
     )
     await expect(
-      build(dir, { files, platforms: ['linux-x64'] })
+      build(dir, { files, node, platforms: ['linux-x64'] })
     ).rejects.toThrow(
-      `node-v${NODE}-linux-x64.tar.gz does not match SHASUMS256.txt`
+      `node-v${NODE}-linux-x64.tar.gz does not match its pinned digest`
     )
   })
 
-  it('refuses a platform the Node.js release does not publish', async () => {
+  it('refuses a platform with no pinned digest', async () => {
     const dir = tempDir()
     const files = fakeNodeSource(dir)
-    files.set(`${SOURCE}/v${NODE}/SHASUMS256.txt`, Buffer.from(''))
     await expect(
-      build(dir, { files, platforms: ['linux-arm64'] })
+      build(dir, {
+        files,
+        node: { version: NODE, sha256: {} },
+        platforms: ['linux-arm64']
+      })
     ).rejects.toThrow(
-      `SHASUMS256.txt lists no node-v${NODE}-linux-arm64.tar.gz`
+      `No digest is pinned for node-v${NODE}-linux-arm64.tar.gz`
     )
+  })
+
+  it('pins a Node.js runtime for every platform', () => {
+    expect(CLI_NODE.version).toMatch(/^\d+\.\d+\.\d+$/)
+    for (const platform of PLATFORMS)
+      expect(CLI_NODE.sha256[platform]).toMatch(/^[0-9a-f]{64}$/)
   })
 
   it('builds this machine’s platform when it is given none', () => {
@@ -306,7 +331,7 @@ describe('buildCliRelease', () => {
       packageDir: pkg,
       out,
       platforms: ['linux-x64'],
-      nodeVersion: NODE,
+      node: pinned(source),
       nodeSource: SOURCE,
       signerPlatform: 'darwin-arm64',
       lock: async () => {
@@ -406,6 +431,7 @@ describe('installCli.sh', () => {
         '--omit=dev',
         '--omit=peer',
         '--ignore-scripts',
+        '--legacy-peer-deps',
         '--no-audit',
         '--no-fund',
         '--loglevel=error'

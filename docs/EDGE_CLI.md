@@ -92,11 +92,21 @@ no GitHub token and never asks `gh` for one; `GITHUB_TOKEN`, set by hand, is
 for a private `EDGE_CLI_REPO`, and goes to curl in a file, not on its command
 line:
 
+Run the `install.sh` the release carries, checked against the release's
+`SHA256SUMS` before it runs, and name the release, from the
+[CLI releases](https://github.com/EdgeApp/edge-react-gui/releases?q=cli-v)
+(on Linux without `shasum`, `sha256sum -c -` does the same):
+
 ```sh
-curl -fsSL https://raw.githubusercontent.com/EdgeApp/edge-react-gui/master/scripts/installCli.sh | bash
-curl -fsSL …/installCli.sh | bash -s -- --version 4.53.0   # a release other than the newest
-curl -fsSL …/installCli.sh | bash -s -- uninstall          # remove it; ~/.edge-cli's data stays
+v=4.53.0
+base=https://github.com/EdgeApp/edge-react-gui/releases/download/cli-v$v
+curl -fsSLO "$base/install.sh" -O "$base/SHA256SUMS"
+grep ' install.sh$' SHA256SUMS | shasum -a 256 -c - && bash install.sh --version "$v"
+bash install.sh uninstall                 # remove it; ~/.edge-cli's data stays
 ```
+
+Never pipe `scripts/installCli.sh` from a branch into bash: a branch is not
+a release, and what runs would be whatever the branch holds that day.
 
 Other machines install from npm. [Releases on GitHub](#releases-on-github)
 says how a release is made.
@@ -123,9 +133,10 @@ Without it a global install pulls React Native itself.
 `--ignore-scripts` because no dependency's install script is needed: the
 native modules that have one fall back to JavaScript, as this repository and
 the release installer run them, so an install runs no code from the
-dependency tree. The package carries an `npm-shrinkwrap.json`, resolved when
-it was published, so npm installs exactly the tree that was tested rather
-than the newest version in each range. `npx` resolves the same tree, so it
+dependency tree. The package carries an `npm-shrinkwrap.json`, the app's own
+tree from its `package-lock.json`, so npm installs exactly the versions the
+app's tests ran on rather than the newest in each range. `npx` resolves the
+same tree, so it
 takes both flags too — before the package name, where npm reads its own
 options.
 
@@ -1020,14 +1031,31 @@ builds its release:
 
 | File | What it is |
 | --- | --- |
-| `edge-cli-<version>-<platform>.tar.gz` | The official Node.js runtime for the platform, npm included, checked against nodejs.org's `SHASUMS256.txt`; the package, with its signer and a `package-lock.json` resolved at build time; and `bin/edge-cli`, which runs the package with that runtime. |
+| `edge-cli-<version>-<platform>.tar.gz` | The official Node.js runtime for the platform, npm included: the version `CLI_NODE` in `scripts/buildCliRelease.ts` pins, refused unless its SHA-256 is the one pinned there; the package, with its signer and the `npm-shrinkwrap.json` `publish:cli` staged; and `bin/edge-cli`, which runs the package with that runtime. |
 | `install.sh` | `scripts/installCli.sh`. |
 | `SHA256SUMS` | The digest of each file above. |
 
 The dependencies are not in the tarballs. `install.sh` installs them with the
-runtime's own npm, `npm ci --omit=dev --omit=peer --ignore-scripts` against
-the lockfile, so every install of a release gets the tree the build resolved,
-with the prebuilt binaries for that machine. On master the version is
+runtime's own npm, `npm ci --omit=dev --omit=peer --ignore-scripts
+--legacy-peer-deps` against the shrinkwrap, so every install of a release
+gets the app's tree, with the prebuilt binaries for that machine.
+
+The shrinkwrap is the app's tree. `publish:cli` locks the staged package
+seeded with the app's `package-lock.json` and its overrides, resolving peers
+as the app does, so npm keeps the versions the app locked. Where the app's
+lock leaves out an entry's `resolved` or `integrity`, `scripts/cliShrinkwrap.ts`
+fills it in from the npm registry for that exact version. It then refuses
+any entry whose version the app's lock does not hold, or whose source
+differs from the one the app's lock records, so nothing reaches npm or a
+release that the app's tests did not run on.
+
+The Node.js runtime is pinned too. `CLI_NODE` names the version and each
+platform's tarball digest. To move it, verify the new release's
+`SHASUMS256.txt.asc` with a key from
+[nodejs/release-keys](https://github.com/nodejs/release-keys)
+(`gpg --verify SHASUMS256.txt.asc`), then copy the four digests into
+`CLI_NODE` in a reviewed commit. The build never takes a digest from
+nodejs.org. On master the version is
 `package.json`'s. On any other branch it is a development version of it,
 `<version>-dev-<branch>` (`4.53.1-dev-paul-cli` for `paul/cli`), which the
 stage stamps into `package.json` before building, so the tarball names and

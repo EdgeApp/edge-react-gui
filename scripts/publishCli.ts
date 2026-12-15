@@ -436,18 +436,51 @@ fs.writeFileSync(
   JSON.stringify(manifest, null, 2) + '\n'
 )
 
-// The dependency tree, resolved now and published as npm-shrinkwrap.json,
-// which npm honors in a published package (a package-lock.json it ignores):
-// `npm install -g` and `npx` then install exactly this tree, and the
-// release tarballs built from this stage install it too. A reused `--out`
-// starts afresh, so nothing is pinned by an earlier resolution.
+// The dependency tree, published as npm-shrinkwrap.json, which npm honors
+// in a published package (a package-lock.json it ignores): `npm install -g`
+// and `npx` then install exactly this tree, and the release tarballs built
+// from this stage install it too. It is the app's: resolved from the app's
+// package-lock.json and overrides, never the registry's newest in range,
+// then checked entry by entry against that lock (scripts/cliShrinkwrap.ts),
+// which refuses anything the app's tests did not run on.
+const APP_LOCK = path.join(ROOT, 'package-lock.json')
 for (const name of ['npm-shrinkwrap.json', 'package-lock.json'])
   fs.rmSync(path.join(stage, name), { force: true })
-console.log('\nResolving the dependency tree into npm-shrinkwrap.json')
+fs.copyFileSync(APP_LOCK, path.join(stage, 'package-lock.json'))
+const appOverrides: Record<string, string> =
+  JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
+    .overrides ?? {}
+const writeManifest = (): void => {
+  fs.writeFileSync(
+    path.join(stage, 'package.json'),
+    JSON.stringify(manifest, null, 2) + '\n'
+  )
+}
+manifest.overrides = appOverrides
+writeManifest()
+console.log("\nResolving the app's dependency tree into npm-shrinkwrap.json")
 run('npm', NPM_LOCK_ARGS, stage)
 fs.renameSync(
   path.join(stage, 'package-lock.json'),
   path.join(stage, 'npm-shrinkwrap.json')
+)
+// Only the overrides that shape this tree stay in the published manifest.
+const placed = new Set(
+  Object.keys(
+    JSON.parse(fs.readFileSync(path.join(stage, 'npm-shrinkwrap.json'), 'utf8'))
+      .packages
+  ).map(key => key.slice(key.lastIndexOf('node_modules/') + 13))
+)
+const shaping = Object.fromEntries(
+  Object.entries(appOverrides).filter(([name]) => placed.has(name))
+)
+if (Object.keys(shaping).length > 0) manifest.overrides = shaping
+else delete manifest.overrides
+writeManifest()
+run(
+  'node',
+  ['-r', 'sucrase/register', 'scripts/cliShrinkwrap.ts', stage, APP_LOCK],
+  ROOT
 )
 
 // ----------------------------------------------------------------- report
