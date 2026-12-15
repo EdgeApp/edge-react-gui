@@ -464,7 +464,6 @@ export const paybisRampPlugin: RampPluginFactory = (
 
   let state: PaybisPluginState | undefined
   const paybisPairs: PaybisPairs = { buy: undefined, sell: undefined }
-  let userIdHasTransactions: boolean | undefined
   // Store actual payout method IDs from API response (varies by user's IP/region)
   const sellPayoutMethodIds: Partial<Record<FiatPaymentType, PaymentMethodId>> =
     {}
@@ -691,7 +690,7 @@ export const paybisRampPlugin: RampPluginFactory = (
         return []
       }
 
-      // Update user transaction status
+      // Get whether the user has bought before, which rules out the promo code
       const response = await paybisFetch({
         method: 'GET',
         url: state.apiUrl,
@@ -699,7 +698,6 @@ export const paybisRampPlugin: RampPluginFactory = (
         apiKey: state.apiKey
       })
       const { hasTransactions } = asUserStatus(response)
-      userIdHasTransactions = hasTransactions
 
       const pairs = paybisPairs[direction]?.data
       if (pairs == null) {
@@ -735,12 +733,13 @@ export const paybisRampPlugin: RampPluginFactory = (
       const buyMethods = paybisPairs.buy?.data ?? []
       const sellMethods = paybisPairs.sell?.data ?? []
 
-      // Create array to store all quotes
-      const quotes: RampQuote[] = []
+      const { apiUrl, apiKey } = state
 
-      const errors: unknown[] = []
-      // Get quote for each allowed payment type
-      for (const paymentType of allowedTypes) {
+      // Gets the quote of one allowed payment type. It returns an error
+      // instead of throwing it, so that the other payment types still quote.
+      const fetchQuote = async (
+        paymentType: FiatPaymentType
+      ): Promise<{ quote?: RampQuote } | { error: unknown }> => {
         try {
           // A type with a method of its own, such as Apple Pay or a SEPA
           // payout, quotes under that method where the pairs reply lists it
@@ -771,7 +770,7 @@ export const paybisRampPlugin: RampPluginFactory = (
                 sellPayoutMethodIds[paymentType] ??
                 SELL_REVERSE_PAYMENT_METHOD_MAP[paymentType]
 
-          if (paymentMethod == null) continue // Skip unsupported payment types
+          if (paymentMethod == null) return {} // Skip unsupported payment types
 
           let currencyCodeFrom
           let currencyCodeTo
@@ -845,7 +844,7 @@ export const paybisRampPlugin: RampPluginFactory = (
             // Only use the promo code if the user is requesting $1000 USD or less
             if (lte(amountUsd, '1000')) {
               // Only use the promoCode if this is the user's first purchase
-              if (!userIdHasTransactions) {
+              if (!hasTransactions) {
                 promoCode = maybePromoCode
               }
             }
@@ -875,9 +874,9 @@ export const paybisRampPlugin: RampPluginFactory = (
 
             const response = await paybisFetch({
               method: 'POST',
-              url: state.apiUrl,
+              url: apiUrl,
               path: 'v2/public/quote',
-              apiKey: state.apiKey,
+              apiKey,
               bodyParams,
               promoCode
             })
@@ -1471,11 +1470,21 @@ export const paybisRampPlugin: RampPluginFactory = (
             }
           }
 
-          quotes.push(quote)
+          return { quote }
         } catch (error) {
-          // Continue with other payment types
-          errors.push(error)
+          return { error }
         }
+      }
+
+      // Quote every payment type at once, because Edge drops a provider's
+      // quotes after 15 seconds and quoting in turn adds each method's wait.
+      // Quotes and errors keep the payment types' order.
+      const results = await Promise.all(allowedTypes.map(fetchQuote))
+      const quotes: RampQuote[] = []
+      const errors: unknown[] = []
+      for (const result of results) {
+        if ('error' in result) errors.push(result.error)
+        else if (result.quote != null) quotes.push(result.quote)
       }
 
       // If no quotes were found and there were errors, throw an aggregate error
