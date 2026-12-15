@@ -14,6 +14,10 @@ import type {
   RampSupportResult,
   SettlementRange
 } from '../rampPluginTypes'
+import {
+  validateRampCheckSupportRequest,
+  validateRampQuoteRequest
+} from './constraintUtils'
 
 /**
  * Configuration for an external ramp plugin. This is a template configuration
@@ -79,6 +83,11 @@ export interface DirectionSupportData {
  * and crypto amounts are set to 0 and the user is taken to the provider's
  * website to view the quote.
  *
+ * Edge's ramp constraints, including the info server's `rampQuoteFilter`,
+ * apply to each payment type as they do for the other ramp plugins: a
+ * request they turn off for every payment type is not supported, and a
+ * quote request gets no quote for a payment type they turn off.
+ *
  * @param pluginId - The plugin ID
  * @param externalConfig - The external ramp plugin config
  * @param config - The ramp plugin config
@@ -129,6 +138,16 @@ export function createExternalRampPlugin(
         return { supported: false }
       }
 
+      if (
+        !validateRampCheckSupportRequest(
+          pluginId,
+          request,
+          support.paymentTypes
+        )
+      ) {
+        return { supported: false }
+      }
+
       return { supported: true }
     },
 
@@ -151,7 +170,10 @@ export function createExternalRampPlugin(
         return []
       }
 
-      return support.paymentTypes.map(
+      const paymentTypes = support.paymentTypes.filter(paymentType =>
+        validateRampQuoteRequest(pluginId, request, paymentType)
+      )
+      return paymentTypes.map(
         (paymentType): RampQuote => ({
           pluginId,
           partnerIcon: externalConfig.partnerIcon,

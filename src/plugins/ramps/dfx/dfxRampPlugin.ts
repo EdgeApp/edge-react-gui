@@ -242,8 +242,9 @@ export const dfxRampPlugin: RampPluginFactory = config => {
 
   // DFX opens buys and sells of each asset on its own schedule, so DFX is
   // offered only for the ones its live flags have turned on. The flags are
-  // read only once the country, fiat and asset checks pass, so a request
-  // DFX can't take anyway waits on no network request:
+  // read only once the country, fiat and asset checks and the info server's
+  // ramp quote filter pass, so a request DFX can't take anyway waits on no
+  // network request:
   const isDfxLive = makeDfxLiveCheck()
 
   return {

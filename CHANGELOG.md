@@ -4,6 +4,7 @@
 
 - added: DFX for Solana, Tron and Zano wallets, logged in with the wallet's address, once DFX turns on buys or sells for the chain
 - changed: DFX buys and sells are offered only once DFX has turned them on for the wallet's asset
+- changed: The info server's ramp quote filter can turn off DFX, LibertyX and Bits of Gold quotes, as it can for the other ramp providers
 - changed: Upgrade posthog-react-native to 4.90.1
 - fixed: PostHog analytics keeps its state between launches again, instead of reporting an `expo-file-system` deprecation error to Sentry on every save
 
