@@ -28,6 +28,7 @@ import type {
   RampCheckSupportRequest,
   RampPlugin,
   RampPluginConfig,
+  RampQuote,
   RampQuoteRequest,
   SettlementRange
 } from '../../../plugins/ramps/rampPluginTypes'
@@ -68,6 +69,11 @@ interface QuoteBody {
   payoutMethod?: string
 }
 
+interface OrderBody {
+  paymentMethod?: string
+  payoutMethod?: string
+}
+
 interface FakeLimit {
   /** Ceiling Paybis reports in its over-limit error. */
   reported: string
@@ -79,6 +85,8 @@ interface FakeLimit {
 const CREDIT_BUY = 'method-id-credit-card'
 const CREDIT_SELL = 'method-id-mass-pay-credit-card-out'
 const REVOLUT_BUY = 'method-id_bridgerpay_revolutpay'
+const APPLE_PAY_BUY = 'method-id-apple-pay-credit-card'
+const GOOGLE_PAY_BUY = 'method-id-google-pay-credit-card'
 const DISPLAY_NAME_IDS = fakePaybisDisplayNameBuyMethods.map(
   method => method.name
 )
@@ -100,6 +108,11 @@ let buyMethods: FakePaybisBuyMethod[] = fakePaybisLiveBuyMethods
 let answeredIds: string[] = [CREDIT_BUY, CREDIT_SELL]
 /** Error messages for named method IDs, in place of the default one. */
 let errorMessages: Partial<Record<string, string>> = {}
+/**
+ * The method IDs the fake API's quote replies carry for named requested
+ * IDs, in place of the requested one.
+ */
+let replyIds: Partial<Record<string, string>> = {}
 /** The fake API's payment-details reply waits for this to settle. */
 let paymentDetailsHeld: Promise<void> = Promise.resolve()
 
@@ -113,8 +126,9 @@ const jsonResponse = (body: unknown): Response =>
 
 const quoteMethod = (body: QuoteBody): object => {
   const amount = { amount: body.amount, currencyCode: 'USD' }
+  const requestedId = body.paymentMethod ?? body.payoutMethod ?? ''
   return {
-    id: body.paymentMethod ?? body.payoutMethod,
+    id: replyIds[requestedId] ?? requestedId,
     amountFrom: { ...amount, currencyCode: body.currencyCodeFrom },
     amountTo: { ...amount, currencyCode: body.currencyCodeTo },
     fees: { networkFee: amount, serviceFee: amount, totalFee: amount },
@@ -210,6 +224,12 @@ const bodiesSentTo = (path: string): unknown[] =>
 
 /** The plugin's quote requests. */
 const quoteBodies = (): QuoteBody[] => bodiesSentTo('/quote') as QuoteBody[]
+
+/** The number of quote requests the plugin sent under the method ID. */
+const countQuotedUnder = (methodId: string): number =>
+  quoteBodies().filter(
+    body => (body.paymentMethod ?? body.payoutMethod) === methodId
+  ).length
 
 const makePlugin = (
   // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
@@ -314,11 +334,33 @@ const withRealTimers = (): void => {
   })
 }
 
+/**
+ * Approves the quote of each payment type, in order, and returns the method
+ * ID each order sent, as a buy's paymentMethod or a sell's payoutMethod.
+ */
+const orderMethodIds = async (
+  quotes: RampQuote[],
+  paymentTypes: FiatPaymentType[]
+): Promise<Array<string | undefined>> => {
+  for (const paymentType of paymentTypes) {
+    const quote = quotes.find(
+      candidate => candidate.paymentType === paymentType
+    )
+    if (quote == null) throw new Error(`No ${paymentType} quote`)
+    await quote.approveQuote({ coreWallet })
+    await quote.closeQuote()
+  }
+  return (bodiesSentTo('/v2/public/request') as OrderBody[]).map(
+    body => body.paymentMethod ?? body.payoutMethod
+  )
+}
+
 beforeEach(() => {
   limit = undefined
   buyMethods = fakePaybisLiveBuyMethods
   answeredIds = [CREDIT_BUY, CREDIT_SELL]
   errorMessages = {}
+  replyIds = {}
   paymentDetailsHeld = Promise.resolve()
   fakeFetch = installFakeFetch(fakePaybisApi)
 })
@@ -342,6 +384,7 @@ describe('paybisRampPlugin fetchQuotes over-limit handling', () => {
 
   it('re-quotes a buy max at an exact fiat ceiling', async () => {
     limit = { reported: '5000', currencyCode: 'USD' }
+    answeredIds = [CREDIT_BUY, APPLE_PAY_BUY, GOOGLE_PAY_BUY]
     const quotes = await makePlugin().fetchQuotes(
       makeRequest({
         amountQuery: { max: true },
@@ -350,18 +393,14 @@ describe('paybisRampPlugin fetchQuotes over-limit handling', () => {
       })
     )
 
-    const creditAmounts = quoteBodies()
-      .filter(body => body.paymentMethod === CREDIT_BUY)
-      .map(body => body.amount)
-    // credit, applepay, and googlepay all quote through the card method
-    expect(creditAmounts).toEqual([
-      '10000',
-      '5000',
-      '10000',
-      '5000',
-      '10000',
-      '5000'
-    ])
+    // The card, Apple Pay and Google Pay methods each re-quote at the ceiling:
+    for (const methodId of [CREDIT_BUY, APPLE_PAY_BUY, GOOGLE_PAY_BUY]) {
+      expect(
+        quoteBodies()
+          .filter(body => body.paymentMethod === methodId)
+          .map(body => body.amount)
+      ).toEqual(['10000', '5000'])
+    }
     const credit = quotes.find(quote => quote.paymentType === 'credit')
     expect(credit?.fiatAmount).toBe('5000')
   })
@@ -794,18 +833,19 @@ describe('paybisRampPlugin display-name buy methods', () => {
     )
   })
 
-  it('quotes only the fixed IDs for the recorded live reply in NL with EUR', async () => {
-    answeredIds = [CREDIT_BUY, REVOLUT_BUY]
+  it('quotes no display-name method for the recorded live reply in NL with EUR', async () => {
+    answeredIds = [CREDIT_BUY, REVOLUT_BUY, APPLE_PAY_BUY, GOOGLE_PAY_BUY]
     const quotes = await makePlugin().fetchQuotes(makeBuyRequest('NL', 'EUR'))
 
-    // The fixed IDs of the types that pass their gates, card for three:
+    // The IDs of the types that pass their gates, Apple Pay and Google Pay
+    // under their own:
     expect(
       sortStrings(quoteBodies().map(body => body.paymentMethod ?? ''))
     ).toEqual(
       sortStrings([
         CREDIT_BUY,
-        CREDIT_BUY,
-        CREDIT_BUY,
+        APPLE_PAY_BUY,
+        GOOGLE_PAY_BUY,
         'method-id_bridgerpay_directa24_pix',
         'method-id_bridgerpay_directa24_pse',
         'method-id_bridgerpay_directa24_spei',
@@ -893,5 +933,83 @@ describe('paybisRampPlugin display-name buy methods', () => {
         /^https:\/\/widget\.paybis\.com\?requestId=request-id&/
       )
     })
+  })
+})
+
+describe('paybisRampPlugin Apple Pay and Google Pay buys', () => {
+  withRealTimers()
+
+  beforeEach(() => {
+    answeredIds = [CREDIT_BUY, APPLE_PAY_BUY, GOOGLE_PAY_BUY]
+    jest.spyOn(SafariView, 'show')
+  })
+
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  it('quotes and orders each under its own ID where the pairs list it for the fiat and crypto', async () => {
+    const quotes = await makePlugin().fetchQuotes(makeBuyRequest('US', 'USD'))
+
+    expect(countQuotedUnder(APPLE_PAY_BUY)).toBe(1)
+    expect(countQuotedUnder(GOOGLE_PAY_BUY)).toBe(1)
+    // Only the card itself quotes under the card's ID:
+    expect(countQuotedUnder(CREDIT_BUY)).toBe(1)
+    expect(await orderMethodIds(quotes, ['applepay', 'googlepay'])).toEqual([
+      APPLE_PAY_BUY,
+      GOOGLE_PAY_BUY
+    ])
+  })
+
+  it('orders under the method ID the quote reply carries, not the requested one', async () => {
+    replyIds = { [APPLE_PAY_BUY]: 'method-id-reply-apple-pay' }
+    const quotes = await makePlugin().fetchQuotes(makeBuyRequest('US', 'USD'))
+
+    expect(countQuotedUnder(APPLE_PAY_BUY)).toBe(1)
+    expect(await orderMethodIds(quotes, ['applepay'])).toEqual([
+      'method-id-reply-apple-pay'
+    ])
+  })
+
+  it('quotes and orders each under the card ID with a fiat the pairs do not list it with', async () => {
+    // Here Apple Pay and Google Pay buy Bitcoin with EUR only:
+    buyMethods = fakePaybisLiveBuyMethods.map(method =>
+      method.name === APPLE_PAY_BUY || method.name === GOOGLE_PAY_BUY
+        ? { ...method, pairs: [{ from: 'EUR', to: [{ currencyCode: 'BTC' }] }] }
+        : method
+    )
+    const quotes = await makePlugin().fetchQuotes(makeBuyRequest('US', 'USD'))
+
+    expect(countQuotedUnder(APPLE_PAY_BUY)).toBe(0)
+    expect(countQuotedUnder(GOOGLE_PAY_BUY)).toBe(0)
+    expect(countQuotedUnder(CREDIT_BUY)).toBe(3)
+    expect(await orderMethodIds(quotes, ['applepay', 'googlepay'])).toEqual([
+      CREDIT_BUY,
+      CREDIT_BUY
+    ])
+  })
+
+  it('quotes and orders each under the card ID for a crypto the pairs do not list it with', async () => {
+    // Here the card buys Litecoin with USD, and Apple Pay and Google Pay
+    // only Bitcoin:
+    buyMethods = fakePaybisLiveBuyMethods.map(method =>
+      method.name === CREDIT_BUY
+        ? { ...method, pairs: [{ from: 'USD', to: [{ currencyCode: 'LTC' }] }] }
+        : method
+    )
+    const quotes = await makePlugin().fetchQuotes({
+      ...makeBuyRequest('US', 'USD'),
+      // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+      wallet: { currencyInfo: { pluginId: 'litecoin' } } as EdgeCurrencyWallet,
+      displayCurrencyCode: 'LTC'
+    })
+
+    expect(countQuotedUnder(APPLE_PAY_BUY)).toBe(0)
+    expect(countQuotedUnder(GOOGLE_PAY_BUY)).toBe(0)
+    expect(countQuotedUnder(CREDIT_BUY)).toBe(3)
+    expect(await orderMethodIds(quotes, ['applepay', 'googlepay'])).toEqual([
+      CREDIT_BUY,
+      CREDIT_BUY
+    ])
   })
 })

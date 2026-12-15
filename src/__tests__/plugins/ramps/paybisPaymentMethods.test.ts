@@ -1,7 +1,10 @@
 import { describe, expect, it } from '@jest/globals'
 
 import type { FiatPaymentType } from '../../../plugins/gui/fiatPluginTypes'
-import { getPaybisDisplayNameMethodIds } from '../../../plugins/ramps/paybis/paybisPaymentMethods'
+import {
+  getPaybisDisplayNameMethodIds,
+  getPaybisListedBuyMethodId
+} from '../../../plugins/ramps/paybis/paybisPaymentMethods'
 import type { PaybisBuyMethod } from '../../../plugins/ramps/paybis/paybisRampTypes'
 import {
   fakePaybisDisplayNameBuyMethods,
@@ -187,5 +190,68 @@ describe('getPaybisDisplayNameMethodIds', () => {
       ['__proto__', { polluted: 'test-id-blik' }],
       ['constructor', { polluted: 'test-id-blik' }]
     ])
+  })
+})
+
+describe('getPaybisListedBuyMethodId', () => {
+  it.each<[FiatPaymentType, string]>([
+    ['applepay', 'method-id-apple-pay-credit-card'],
+    ['googlepay', 'method-id-google-pay-credit-card']
+  ])(
+    'gives %s its own ID where the recorded reply lists it',
+    (paymentType, methodId) => {
+      for (const fiat of ['EUR', 'USD']) {
+        expect(
+          getPaybisListedBuyMethodId(
+            fakePaybisLiveBuyMethods,
+            paymentType,
+            fiat,
+            'BTC'
+          )
+        ).toBe(methodId)
+      }
+    }
+  )
+
+  it('needs one pair that lists both the fiat and the crypto', () => {
+    const applePay: PaybisBuyMethod = {
+      name: 'method-id-apple-pay-credit-card',
+      displayName: 'Apple Pay',
+      pairs: [
+        { from: 'EUR', to: [BTC] },
+        { from: 'USD', to: [ETH] }
+      ]
+    }
+
+    expect(
+      getPaybisListedBuyMethodId([applePay], 'applepay', 'USD', 'ETH')
+    ).toBe('method-id-apple-pay-credit-card')
+    expect(
+      getPaybisListedBuyMethodId([applePay], 'applepay', 'EUR', 'ETH')
+    ).toBeUndefined()
+    expect(
+      getPaybisListedBuyMethodId([applePay], 'applepay', 'MXN', 'BTC')
+    ).toBeUndefined()
+  })
+
+  it('gives nothing when the reply leaves the method out', () => {
+    expect(
+      getPaybisListedBuyMethodId(
+        fakePaybisDisplayNameBuyMethods,
+        'applepay',
+        'EUR',
+        'BTC'
+      )
+    ).toBeUndefined()
+  })
+
+  it('gives nothing for a type with no method of its own, even beside a method with no ID', () => {
+    const methods = [makeMethod(undefined, 'Card'), ...fakePaybisLiveBuyMethods]
+
+    for (const paymentType of ['credit', 'revolut', 'blik'] as const) {
+      expect(
+        getPaybisListedBuyMethodId(methods, paymentType, 'EUR', 'BTC')
+      ).toBeUndefined()
+    }
   })
 })
