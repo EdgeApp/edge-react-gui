@@ -9,6 +9,7 @@
 - added: Paybis SEPA, SWIFT, Skrill and Neteller sells outside the US
 - changed: Upgrade posthog-react-native to 4.90.1
 - changed: Paybis Apple Pay and Google Pay buys use Paybis's own Apple Pay and Google Pay methods
+- changed: LibertyX, Bits of Gold and DFX follow the info server's ramp filter, as the other buy and sell providers do
 - fixed: PostHog analytics keeps its state between launches again, instead of reporting an `expo-file-system` deprecation error to Sentry on every save
 - fixed: Zcash sell and wallet-migration amounts are priced against an Orchard address instead of a Sapling one, which NU8 closes to deposits from other pools
 - fixed: Editing a custom server keeps it in its place in the server list
