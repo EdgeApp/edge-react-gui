@@ -232,6 +232,12 @@ interface SpecialCurrencyInfo {
 
   // Localized GUI text:
   dummyPublicAddress?: string
+  /**
+   * Price a max sell against the wallet's own address of this type instead
+   * of `dummyPublicAddress`, because the fee depends on the recipient's
+   * address type and sell providers deposit to that type.
+   */
+  maxSellAddressType?: string
   minimumPopupModals?: {
     minimumNativeBalance: string
     modalMessage: string
@@ -1044,8 +1050,13 @@ export const SPECIAL_CURRENCY_INFO: Record<string, SpecialCurrencyInfo> = {
   },
   zcash: {
     initWalletName: lstrings.string_first_zcash_wallet_name,
+    // An Orchard-only unified address. From NU8 (ZIP 219), a send into
+    // Sapling from other pools is invalid, so a Sapling dummy cannot price one.
     dummyPublicAddress:
-      'zs10xwzhkwm0ayzqn99q04l6hhyy76cu6mf6m8cu4xv4pdles7a3puh2cnv7w32qhzktrrsqpwy3n5',
+      'u1gsqvqxx6lmmqg05uvx57gjdg5j3a54nxw09z4vq4z0yp7dfdcjrqk5wq64quwzrufmujd5e8xu5jn7cyewjaptxc8lsqwa2lk559u4cd',
+    // A shielded send to a transparent address pays one more ZIP 317 action
+    // than one to the Orchard dummy, and sell deposits are transparent:
+    maxSellAddressType: 'transparentAddress',
     noChangeMiningFee: true,
     isImportKeySupported: true,
     keysOnlyMode: isZecBroken(),
