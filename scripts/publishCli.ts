@@ -280,8 +280,8 @@ const signed = isSignedPublish({
 // `docs/EDGE_CLI.md` is the CLI's documentation, so it is the README rather
 // than a second description written to drift from it. The header is the part
 // that only makes sense once the thing has a package name.
-// `--omit=peer --ignore-scripts`, in the generated half as well as in the
-// guide below it.
+// `--omit=peer --ignore-scripts --legacy-peer-deps`, in the generated half as
+// well as in the guide below it.
 // `edge-currency-accountbased` declares React Native modules as
 // non-optional peers, so a plain `npm install -g` pulls React Native into a
 // command-line tool — and the first code block on a registry page is the one
@@ -289,11 +289,13 @@ const signed = isSignedPublish({
 // with the guide about this. `--ignore-scripts` because the CLI needs no
 // dependency's install script (its native modules have JavaScript
 // fallbacks, and this repository and the release installer install with
-// scripts off), so an install runs no code from the dependency tree. `npx`
-// resolves the same tree, so it takes both flags too — before the package
-// name, which is where npm reads its own options rather than passing them
-// to the command.
-const INSTALL_FLAGS = '--omit=peer --ignore-scripts'
+// scripts off), so an install runs no code from the dependency tree.
+// `--legacy-peer-deps` because the published `npm-shrinkwrap.json` is the
+// app's tree, resolved with legacy peers; without it npm's default strict
+// peer resolution rejects or rewrites that tree. `npx` resolves the same
+// tree, so it takes all three flags too — before the package name, which is
+// where npm reads its own options rather than passing them to the command.
+const INSTALL_FLAGS = '--omit=peer --ignore-scripts --legacy-peer-deps'
 const header = [
   `# ${CLI_PACKAGE_META.name}`,
   '',

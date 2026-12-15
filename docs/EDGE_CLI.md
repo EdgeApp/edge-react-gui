@@ -116,7 +116,7 @@ repository. `@edgeapp/cli` is the package; `edge-cli` is the command it puts
 on a `PATH`.
 
 ```sh
-npm install -g @edgeapp/cli --omit=peer --ignore-scripts   # or: npx --omit=peer --ignore-scripts @edgeapp/cli --help
+npm install -g @edgeapp/cli --omit=peer --ignore-scripts --legacy-peer-deps   # or: npx --omit=peer --ignore-scripts --legacy-peer-deps @edgeapp/cli --help
 edge-cli --help
 edge-cli --version
 ```
@@ -133,12 +133,13 @@ Without it a global install pulls React Native itself.
 `--ignore-scripts` because no dependency's install script is needed: the
 native modules that have one fall back to JavaScript, as this repository and
 the release installer run them, so an install runs no code from the
-dependency tree. The package carries an `npm-shrinkwrap.json`, the app's own
-tree from its `package-lock.json`, so npm installs exactly the versions the
-app's tests ran on rather than the newest in each range. `npx` resolves the
-same tree, so it
-takes both flags too — before the package name, where npm reads its own
-options.
+dependency tree. `--legacy-peer-deps` because the package carries an
+`npm-shrinkwrap.json`, the app's own tree from its `package-lock.json`,
+resolved with legacy peers as this repository's `.npmrc` resolves them;
+without it npm's default strict peer resolution rejects or rewrites that tree
+instead of installing the versions the app's tests ran on. `npx` resolves the
+same tree, so it takes all three flags too — before the package name, where
+npm reads its own options.
 
 Inside this checkout, `node lib/edgeCli.js` is the same program under a
 different name; `edge-cli` throughout this document means either. The app's
