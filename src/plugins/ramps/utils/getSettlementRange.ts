@@ -64,6 +64,8 @@ export function getBuySettlementRange(
     case 'ideal':
     case 'mbway':
     case 'multibanco':
+    case 'neteller':
+    case 'skrill':
     case 'swish':
       return RANGE(0, 'minutes', 24, 'hours')
     case 'interac':
@@ -133,6 +135,8 @@ export function getSellSettlementRange(
     case 'ideal':
     case 'mbway':
     case 'multibanco':
+    case 'neteller':
+    case 'skrill':
     case 'swish':
       return RANGE(0, 'minutes', 24, 'hours')
     case 'interac':

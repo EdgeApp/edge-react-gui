@@ -24,12 +24,14 @@ import paymentTypeLogoInterac from '../../assets/images/paymentTypes/paymentType
 import paymentTypeLogoKlarna from '../../assets/images/paymentTypes/paymentTypeLogoKlarna.png'
 import paymentTypeLogoMbWay from '../../assets/images/paymentTypes/paymentTypeLogoMbWay.png'
 import paymentTypeLogoMultibanco from '../../assets/images/paymentTypes/paymentTypeLogoMultibanco.png'
+import paymentTypeLogoNeteller from '../../assets/images/paymentTypes/paymentTypeLogoNeteller.png'
 import paymentTypeLogoPayid from '../../assets/images/paymentTypes/paymentTypeLogoPayid.png'
 import paymentTypeLogoPaynow from '../../assets/images/paymentTypes/paymentTypeLogoPaynow.png'
 import paymentTypeLogoPaypal from '../../assets/images/paymentTypes/paymentTypeLogoPaypal.png'
 import paymentTypeLogoPix from '../../assets/images/paymentTypes/paymentTypeLogoPix.png'
 import paymentTypeLogoPoli from '../../assets/images/paymentTypes/paymentTypeLogoPoli.png'
 import paymentTypeLogoRevolut from '../../assets/images/paymentTypes/paymentTypeLogoRevolut-dark.png'
+import paymentTypeLogoSkrill from '../../assets/images/paymentTypes/paymentTypeLogoSkrill.png'
 import paymentTypeLogoSofort from '../../assets/images/paymentTypes/paymentTypeLogoSofort.png'
 import paymentTypeLogoSwish from '../../assets/images/paymentTypes/paymentTypeLogoSwish.png'
 import paymentTypeLogoUpi from '../../assets/images/paymentTypes/paymentTypeLogoUpi.png'
@@ -516,12 +518,14 @@ export const edgeDark: Theme = {
   paymentTypeLogoKlarna,
   paymentTypeLogoMbWay,
   paymentTypeLogoMultibanco,
+  paymentTypeLogoNeteller,
   paymentTypeLogoPayid,
   paymentTypeLogoPaynow,
   paymentTypeLogoPaypal,
   paymentTypeLogoPix,
   paymentTypeLogoPoli,
   paymentTypeLogoRevolut,
+  paymentTypeLogoSkrill,
   paymentTypeLogoSofort,
   paymentTypeLogoSwish,
   paymentTypeLogoUpi,

@@ -27,12 +27,14 @@ const paymentTypeToThemeKey: Record<FiatPaymentType, keyof Theme | null> = {
   mbway: 'paymentTypeLogoMbWay',
   mexicobank: 'paymentTypeLogoBankTransfer', // Using bank transfer as fallback
   multibanco: 'paymentTypeLogoMultibanco',
+  neteller: 'paymentTypeLogoNeteller',
   payid: 'paymentTypeLogoPayid',
   paypal: 'paymentTypeLogoPaypal',
   pix: 'paymentTypeLogoPix',
   pse: 'paymentTypeLogoBankTransfer', // Using bank transfer as fallback
   revolut: 'paymentTypeLogoRevolut',
   sepa: 'paymentTypeLogoBankTransfer', // Using bank transfer as fallback
+  skrill: 'paymentTypeLogoSkrill',
   spei: 'paymentTypeLogoBankTransfer', // Using bank transfer as fallback
   swish: 'paymentTypeLogoSwish',
   turkishbank: 'paymentTypeLogoBankTransfer', // Using bank transfer as fallback
