@@ -18,8 +18,9 @@ const asPaymentMethodPair = asObject({
 })
 
 export const asPaymentMethodPairs = asObject({
-  // Any ID, unlike the sell pairs: the methods Edge maps by display name
-  // carry IDs that asPaymentMethodId does not list
+  // Any ID, unlike the sell pairs: the methods Edge maps by display name,
+  // and the ones it quotes only where the pairs list them, carry IDs that
+  // asPaymentMethodId does not list
   name: asMaybe(asString),
   displayName: asMaybe(asString),
   pairs: asArray(asPaymentMethodPair)

@@ -86,15 +86,13 @@ import { makeSellPaymentRedirect } from '../utils/sellPaymentRedirect'
 import {
   asPaymentMethodId,
   getPaybisDisplayNameMethodIds,
+  getPaybisListedBuyMethodId,
+  hasPaybisBuyPair,
   type PaybisDisplayNameMethodIds,
   PAYMENT_METHOD_MAP,
   type PaymentMethodId
 } from './paybisPaymentMethods'
-import {
-  asInitOptions,
-  asPaymentMethodPairs,
-  type PaybisBuyMethod
-} from './paybisRampTypes'
+import { asInitOptions, asPaymentMethodPairs } from './paybisRampTypes'
 
 const pluginId = 'paybis'
 const partnerIcon = `${EDGE_CONTENT_SERVER_URI}/paybis.png`
@@ -549,40 +547,18 @@ export const paybisRampPlugin: RampPluginFactory = (
       return { supported: false }
     }
 
-    // Check if fiat/crypto pair is supported in any payment type
+    // Check if any method of the loaded pairs lists the fiat/crypto pair
     const fiat = removeIsoPrefix(fiatCurrencyCode)
-    const pairs = paybisPairs[direction]?.data
-    if (pairs == null) {
-      return { supported: false }
-    }
-
-    // Check if the pair exists in any payment method
-    let pairSupported = false
-    for (const paymentMethodPairs of pairs) {
-      if (direction === 'buy') {
-        const buyPairs = paymentMethodPairs as PaybisBuyMethod
-        for (const pair of buyPairs.pairs) {
-          if (
-            pair.from === fiat &&
-            pair.to.some(to => to.currencyCode === paybisCc)
-          ) {
-            pairSupported = true
-            break
-          }
-        }
-      } else {
-        const sellPairs = paymentMethodPairs as ReturnType<
-          typeof asSellPaymentMethodPairs
-        >
-        for (const pair of sellPairs.pairs) {
-          if (pair.fromAssetId === paybisCc && pair.to.includes(fiat)) {
-            pairSupported = true
-            break
-          }
-        }
-      }
-      if (pairSupported) break
-    }
+    const pairSupported =
+      direction === 'buy'
+        ? (paybisPairs.buy?.data ?? []).some(method =>
+            hasPaybisBuyPair(method, fiat, paybisCc)
+          )
+        : (paybisPairs.sell?.data ?? []).some(method =>
+            method.pairs.some(
+              pair => pair.fromAssetId === paybisCc && pair.to.includes(fiat)
+            )
+          )
 
     if (!pairSupported) {
       return { supported: false }
@@ -725,6 +701,7 @@ export const paybisRampPlugin: RampPluginFactory = (
 
       const paybisCc =
         EDGE_TO_PAYBIS_CURRENCY_MAP[`${currencyPluginId}_${tokenId ?? ''}`]
+      const buyMethods = paybisPairs.buy?.data ?? []
 
       // Create array to store all quotes
       const quotes: RampQuote[] = []
@@ -743,12 +720,21 @@ export const paybisRampPlugin: RampPluginFactory = (
         try {
           // For sell, prefer the method ID from API response (varies by region IP)
           // Fallback to hardcoded map for backwards compatibility
-          // For buy, a method Edge maps by display name has no fixed ID, so it
+          // For buy, a type with a method of its own, such as Apple Pay,
+          // quotes under that method where the pairs reply lists it for the
+          // request's fiat and crypto, and otherwise under its fixed ID.
+          // A method Edge maps by display name has no fixed ID, so it
           // quotes with the ID its pairs reply gives for the request's fiat
           // and crypto, and not at all when the method does not list them
           const paymentMethod =
             direction === 'buy'
-              ? REVERSE_PAYMENT_METHOD_MAP[paymentType] ??
+              ? getPaybisListedBuyMethodId(
+                  buyMethods,
+                  paymentType,
+                  fiat,
+                  paybisCc
+                ) ??
+                REVERSE_PAYMENT_METHOD_MAP[paymentType] ??
                 displayNameMethodIds[paymentType]?.[fiat]?.[paybisCc]
               : sellPayoutMethodIds[paymentType] ??
                 SELL_REVERSE_PAYMENT_METHOD_MAP[paymentType]

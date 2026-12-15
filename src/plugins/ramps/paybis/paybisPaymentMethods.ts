@@ -51,6 +51,18 @@ export const PAYMENT_METHOD_MAP: Record<PaymentMethodId, FiatPaymentType> = {
 }
 
 /**
+ * Paybis's own method IDs for the buy payment types Edge quotes under them
+ * only where the buy-pairs reply lists the ID for the request's fiat and
+ * crypto. Elsewhere Apple Pay and Google Pay quote under the card's ID.
+ */
+export const PAYBIS_LISTED_BUY_METHOD_IDS: Partial<
+  Record<FiatPaymentType, string>
+> = {
+  applepay: 'method-id-apple-pay-credit-card',
+  googlepay: 'method-id-google-pay-credit-card'
+}
+
+/**
  * Payment types Paybis documents by display name only, with no method ID.
  * A buy method whose ID is not a known one maps to the type its display name
  * starts with, once lowercased and stripped to letters and digits. No type
@@ -116,6 +128,38 @@ export const getPaybisDisplayNameMethodIds = (
   }
   return methodIds
 }
+
+/**
+ * The method ID a buy of the crypto with the fiat quotes under, for a
+ * payment type in PAYBIS_LISTED_BUY_METHOD_IDS, when the buy pairs list
+ * that type's method for both. Undefined for any other type, fiat or crypto.
+ */
+export const getPaybisListedBuyMethodId = (
+  methods: PaybisBuyMethod[],
+  paymentType: FiatPaymentType,
+  fiat: string,
+  crypto: string
+): string | undefined => {
+  const methodId = PAYBIS_LISTED_BUY_METHOD_IDS[paymentType]
+  if (methodId == null) return undefined
+  const isListed = methods.some(
+    method => method.name === methodId && hasPaybisBuyPair(method, fiat, crypto)
+  )
+  return isListed ? methodId : undefined
+}
+
+/**
+ * Whether the buy method has a pair that buys the crypto with the fiat.
+ */
+export const hasPaybisBuyPair = (
+  method: PaybisBuyMethod,
+  fiat: string,
+  crypto: string
+): boolean =>
+  method.pairs.some(
+    ({ from, to }) =>
+      from === fiat && to.some(({ currencyCode }) => currencyCode === crypto)
+  )
 
 /**
  * An empty record with no prototype, for keys a reply gives: "__proto__",
