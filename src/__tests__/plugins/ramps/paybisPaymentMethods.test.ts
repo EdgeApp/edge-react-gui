@@ -3,13 +3,19 @@ import { describe, expect, it } from '@jest/globals'
 import type { FiatPaymentType } from '../../../plugins/gui/fiatPluginTypes'
 import {
   getPaybisDisplayNameMethodIds,
-  getPaybisListedBuyMethodId
+  getPaybisListedBuyMethodId,
+  getPaybisListedSellMethodId,
+  getPaybisSellPaymentType
 } from '../../../plugins/ramps/paybis/paybisPaymentMethods'
-import type { PaybisBuyMethod } from '../../../plugins/ramps/paybis/paybisRampTypes'
+import type {
+  PaybisBuyMethod,
+  PaybisSellMethod
+} from '../../../plugins/ramps/paybis/paybisRampTypes'
 import {
   fakePaybisDisplayNameBuyMethods,
   fakePaybisLiveBuyMethods
 } from '../../../util/fake/fakePaybisBuyPairs'
+import { fakePaybisLiveSellMethods } from '../../../util/fake/fakePaybisSellPairs'
 
 /** Bitcoin and Ether, as a buy-pairs entry lists them. */
 const BTC = { currencyCode: 'BTC' }
@@ -290,4 +296,103 @@ describe('getPaybisListedBuyMethodId', () => {
       ).toBeUndefined()
     }
   )
+})
+
+describe('getPaybisListedSellMethodId', () => {
+  it.each<[FiatPaymentType, string, string, string]>([
+    ['neteller', 'method-id_bridgerpay_sell_neteller', 'EUR', 'PLN'],
+    ['sepa', 'method-id-bank-transfer-out', 'EUR', 'USD'],
+    ['skrill', 'method-id_bridgerpay_sell_skrill', 'USD', 'CAD'],
+    ['wire', 'method-id-swift-bank-transfer-out', 'PLN', 'MXN']
+  ])(
+    'gives %s its ID %s with %s, which the recorded reply lists it with, and nothing with %s',
+    (paymentType, methodId, listedFiat, unlistedFiat) => {
+      expect(
+        getPaybisListedSellMethodId(
+          fakePaybisLiveSellMethods,
+          paymentType,
+          listedFiat,
+          'BTC'
+        )
+      ).toBe(methodId)
+      expect(
+        getPaybisListedSellMethodId(
+          fakePaybisLiveSellMethods,
+          paymentType,
+          unlistedFiat,
+          'BTC'
+        )
+      ).toBeUndefined()
+      expect(
+        getPaybisListedSellMethodId(
+          fakePaybisLiveSellMethods,
+          paymentType,
+          listedFiat,
+          'ETH'
+        )
+      ).toBeUndefined()
+    }
+  )
+
+  it('needs one pair that lists both the fiat and the crypto', () => {
+    const sepaPayout: PaybisSellMethod = {
+      name: 'method-id-bank-transfer-out',
+      pairs: [
+        { fromAssetId: 'BTC', to: ['EUR'] },
+        { fromAssetId: 'ETH', to: ['USD'] }
+      ]
+    }
+
+    expect(
+      getPaybisListedSellMethodId([sepaPayout], 'sepa', 'USD', 'ETH')
+    ).toBe('method-id-bank-transfer-out')
+    expect(
+      getPaybisListedSellMethodId([sepaPayout], 'sepa', 'USD', 'BTC')
+    ).toBeUndefined()
+    expect(
+      getPaybisListedSellMethodId([sepaPayout], 'sepa', 'MXN', 'BTC')
+    ).toBeUndefined()
+  })
+
+  it('gives nothing for a type with no payout of its own, even beside a payout with no ID', () => {
+    const methods: PaybisSellMethod[] = [
+      { name: undefined, pairs: [{ fromAssetId: 'BTC', to: ['USD', 'MXN'] }] },
+      ...fakePaybisLiveSellMethods
+    ]
+
+    for (const paymentType of ['credit', 'mexicobank', 'paypal'] as const) {
+      expect(
+        getPaybisListedSellMethodId(methods, paymentType, 'USD', 'BTC')
+      ).toBeUndefined()
+      expect(
+        getPaybisListedSellMethodId(methods, paymentType, 'MXN', 'BTC')
+      ).toBeUndefined()
+    }
+  })
+
+  it('gives nothing when the reply leaves the payout out', () => {
+    const methods = fakePaybisLiveSellMethods.filter(
+      method => method.name !== 'method-id-bank-transfer-out'
+    )
+
+    expect(
+      getPaybisListedSellMethodId(methods, 'sepa', 'EUR', 'BTC')
+    ).toBeUndefined()
+  })
+})
+
+describe('getPaybisSellPaymentType', () => {
+  it('gives each recorded payout its payment type', () => {
+    expect(
+      fakePaybisLiveSellMethods.map(method =>
+        getPaybisSellPaymentType(method.name)
+      )
+    ).toEqual(['sepa', 'credit', 'wire', 'mexicobank', 'neteller', 'skrill'])
+  })
+
+  it('gives nothing for an unknown ID, or none', () => {
+    expect(getPaybisSellPaymentType('method-id-unknown-out')).toBeUndefined()
+    expect(getPaybisSellPaymentType('constructor')).toBeUndefined()
+    expect(getPaybisSellPaymentType(undefined)).toBeUndefined()
+  })
 })

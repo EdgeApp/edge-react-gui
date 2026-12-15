@@ -37,6 +37,15 @@ const payPalExcludedStates = [
   'WA'
 ]
 
+// The payment types a Paybis sell pays out to:
+const paybisPayoutTypes: FiatPaymentType[] = [
+  'credit',
+  'neteller',
+  'sepa',
+  'skrill',
+  'wire'
+]
+
 // Each domestic scheme with its home country and a neighbour:
 const domesticSchemes: Array<[FiatPaymentType, string, string]> = [
   ['bancomatpay', 'IT', 'FR'],
@@ -78,16 +87,41 @@ describe('validateRampConstraintParams', () => {
     expect(check('moonpay', 'paypal', 'BG')).toBe(false)
   })
 
-  it('refuses Paybis in GB for every payment type', () => {
-    for (const paymentType of fakeFiatPaymentTypes) {
-      expect(check('paybis', paymentType, 'GB')).toBe(false)
+  it.each(['buy', 'sell'] as const)(
+    'refuses a Paybis %s in GB for every payment type',
+    direction => {
+      for (const paymentType of fakeFiatPaymentTypes) {
+        expect(check('paybis', paymentType, 'GB', direction)).toBe(false)
+      }
     }
-  })
+  )
 
-  it('allows a Paybis sell only in the US with a card', () => {
+  it('keeps Paybis card sells to the US', () => {
     expect(check('paybis', 'credit', 'US', 'sell')).toBe(true)
     expect(check('paybis', 'credit', 'DE', 'sell')).toBe(false)
-    expect(check('paybis', 'applepay', 'US', 'sell')).toBe(false)
+    expect(check('paybis', 'credit', 'CA', 'sell')).toBe(false)
+  })
+
+  it.each<[FiatPaymentType, string]>([
+    ['neteller', 'DE'],
+    ['sepa', 'FR'],
+    ['skrill', 'CA'],
+    ['wire', 'CH']
+  ])(
+    'offers a Paybis %s sell outside the US, as in %s, and not in the US',
+    (paymentType, countryCode) => {
+      expect(check('paybis', paymentType, countryCode, 'sell')).toBe(true)
+      expect(check('paybis', paymentType, 'US', 'sell')).toBe(false)
+    }
+  )
+
+  it('refuses a Paybis sell to any other payment type', () => {
+    for (const paymentType of fakeFiatPaymentTypes) {
+      if (paybisPayoutTypes.includes(paymentType)) continue
+      for (const countryCode of ['US', 'DE', 'MX', 'BR', 'CO']) {
+        expect(check('paybis', paymentType, countryCode, 'sell')).toBe(false)
+      }
+    }
   })
 
   it('offers Paybis iDEAL in the Netherlands only', () => {
@@ -136,14 +170,17 @@ describe('validateRampConstraintParams', () => {
     expect(check('banxa', 'klarna', 'SE', 'buy', 'iso:EUR')).toBe(true)
   })
 
-  it('offers Paybis SEPA buys in the EU only', () => {
-    for (const countryCode of ['DE', 'FR', 'HR', 'HU', 'PL', 'SE']) {
-      expect(check('paybis', 'sepa', countryCode)).toBe(true)
+  it.each(['buy', 'sell'] as const)(
+    'offers Paybis SEPA %ss in the EU only',
+    direction => {
+      for (const countryCode of ['DE', 'FR', 'HR', 'HU', 'PL', 'SE']) {
+        expect(check('paybis', 'sepa', countryCode, direction)).toBe(true)
+      }
+      for (const countryCode of ['CH', 'IS', 'LI', 'NO', 'US']) {
+        expect(check('paybis', 'sepa', countryCode, direction)).toBe(false)
+      }
     }
-    for (const countryCode of ['CH', 'IS', 'LI', 'NO', 'US']) {
-      expect(check('paybis', 'sepa', countryCode)).toBe(false)
-    }
-  })
+  )
 
   it('offers Paybis PayPal in the EEA except Croatia, Hungary and Iceland', () => {
     for (const countryCode of ['AT', 'DE', 'NL', 'NO', 'PL', 'SE']) {
@@ -187,12 +224,15 @@ describe('validateRampConstraintParams', () => {
     }
   })
 
-  it('offers Paybis Neteller buys everywhere but the US', () => {
-    for (const countryCode of ['DE', 'BR', 'CA', 'JP']) {
-      expect(check('paybis', 'neteller', countryCode)).toBe(true)
+  it.each(['buy', 'sell'] as const)(
+    'offers Paybis Neteller %ss everywhere but the US',
+    direction => {
+      for (const countryCode of ['DE', 'BR', 'CA', 'JP']) {
+        expect(check('paybis', 'neteller', countryCode, direction)).toBe(true)
+      }
+      expect(check('paybis', 'neteller', 'US', direction)).toBe(false)
     }
-    expect(check('paybis', 'neteller', 'US')).toBe(false)
-  })
+  )
 
   it.each(['skrill', 'wire'] as const)(
     'offers Paybis %s buys in every country but GB',
@@ -207,8 +247,10 @@ describe('validateRampConstraintParams', () => {
     expect(check('moonpay', 'paypal', 'CA')).toBe(true)
     expect(check('moonpay', 'paypal', 'US', 'buy', 'iso:USD', 'WA')).toBe(true)
     expect(check('banxa', 'sepa', 'CH')).toBe(true)
+    expect(check('banxa', 'sepa', 'US', 'sell')).toBe(true)
     expect(check('moonpay', 'neteller', 'US')).toBe(true)
     expect(check('moonpay', 'skrill', 'US')).toBe(true)
+    expect(check('moonpay', 'skrill', 'US', 'sell')).toBe(true)
   })
 
   it('refuses Banxa ACH', () => {
