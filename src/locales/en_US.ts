@@ -2399,7 +2399,7 @@ const strings = {
   multibanco: 'MULTIBANCO',
   neteller: 'Neteller',
   payid: 'PayID',
-  paypal: 'Paypal',
+  paypal: 'PayPal',
   pix: 'PIX',
   pse_payment: 'PSE Payment',
   revolut: 'Revolut',

@@ -11,7 +11,7 @@ describe('paymentTypeUtils', () => {
       expect(getPaymentTypeDisplayName('venmo')).toBe('Venmo')
       expect(getPaymentTypeDisplayName('sepa')).toBe('SEPA Bank Transfer')
       expect(getPaymentTypeDisplayName('klarna')).toBe('Klarna')
-      expect(getPaymentTypeDisplayName('paypal')).toBe('Paypal')
+      expect(getPaymentTypeDisplayName('paypal')).toBe('PayPal')
       expect(getPaymentTypeDisplayName('cashapp')).toBe('Cash App Pay')
       expect(getPaymentTypeDisplayName('vietqr')).toBe('VietQR')
     })
@@ -52,7 +52,7 @@ describe('paymentTypeUtils', () => {
       expect(formatPaymentTypes(['ach', 'credit'])).toBe(
         'ACH Bank Transfer or Credit and Debit Card'
       )
-      expect(formatPaymentTypes(['venmo', 'paypal'])).toBe('Venmo or Paypal')
+      expect(formatPaymentTypes(['venmo', 'paypal'])).toBe('Venmo or PayPal')
     })
 
     it('should format multiple payment types with commas and "or"', () => {
