@@ -15,14 +15,22 @@
 # (cli-v<version>-dev-<branch>, GitHub prereleases), which only --version
 # installs. Other machines install the CLI from npm.
 #
-# Releases come from EDGE_CLI_REPO (public: no token). GITHUB_TOKEN, or
-# `gh auth token` when the GitHub CLI is signed in, is sent when set.
+# Releases come from EDGE_CLI_REPO, public, so no token is needed or looked
+# for: the files come from the release's download links, and only finding
+# the newest release asks GitHub's API. GITHUB_TOKEN, set by hand, is for a
+# private EDGE_CLI_REPO; it is sent from a file only this user can read,
+# never on curl's command line, where other users can see it.
 # EDGE_CLI_RELEASE_DIR installs from a directory holding a release's files
 # instead, as the Mason build does to test what it made.
+#
+# A system install (no --user) downloads, unpacks and installs the
+# dependencies as the user running it, and uses sudo only to copy the
+# result into place, owned by root, and to link it.
 set -euo pipefail
 
 repo=${EDGE_CLI_REPO:-EdgeApp/edge-react-gui}
 api=${EDGE_CLI_GITHUB_API:-https://api.github.com}
+downloads=${EDGE_CLI_GITHUB_URL:-https://github.com}
 release_dir=${EDGE_CLI_RELEASE_DIR:-}
 version=''
 user=0
@@ -93,10 +101,13 @@ fetch() { # fetch <url> <file> [curl options…]
 if [[ -n $release_dir ]]; then
   get() { cp "$release_dir/$1" "$work/$1" 2>/dev/null || fail "$release_dir holds no $1"; }
 else
-  token=${GITHUB_TOKEN:-}
-  if [[ -z $token ]] && command -v gh >/dev/null 2>&1; then token=$(gh auth token 2>/dev/null || true); fi
   auth=(-H "X-GitHub-Api-Version: 2022-11-28")
-  [[ -z $token ]] || auth+=(-H "Authorization: Bearer $token")
+  if [[ -n ${GITHUB_TOKEN:-} ]]; then
+    # printf is bash's own, so the token is in no process's arguments; curl
+    # reads the header from the file, in the 0700 work directory.
+    (umask 077 && printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" > "$work/authorization")
+    auth+=(-H "@$work/authorization")
+  fi
   json() { # json <route> <file>
     curl -fsSL --retry 3 "${auth[@]}" -H 'Accept: application/vnd.github+json' -o "$2" "$api/repos/$repo/$1"
   }
@@ -110,15 +121,21 @@ else
     tag=$(tr -d '\n\r' < "$work/releases.json" | grep -o -E '"tag_name"[[:space:]]*:[[:space:]]*"cli-v[0-9]+\.[0-9]+\.[0-9]+"' | head -1 | sed -E 's/.*"(cli-v[^"]*)"$/\1/' || true)
     [[ -n $tag ]] || fail "$repo has no Edge CLI release (tagged cli-v<x.y.z>)"
   fi
-  json "releases/tags/$tag" "$work/release.json" || fail "$repo has no release $tag"
-  # Each asset object holds its API URL and then its name.
-  asset() {
-    local url
-    url=$(tr -d '\n\r' < "$work/release.json" | sed -E 's/"[[:space:]]*:[[:space:]]*/":/g' | tr '{' '\n' | grep "\"name\":\"$1\"" | grep -o '"url":"[^"]*/releases/assets/[0-9]*"' | head -1 | sed 's/"url":"\(.*\)"/\1/' || true)
-    [[ -n $url ]] || fail "the release has no $1"
-    echo "$url"
-  }
-  get() { fetch "$(asset "$1")" "$work/$1" "${auth[@]}" -H 'Accept: application/octet-stream'; }
+  if [[ -z ${GITHUB_TOKEN:-} ]]; then
+    # A public release's files, by their download links: no API, no token.
+    get() { fetch "$downloads/$repo/releases/download/$tag/$1" "$work/$1"; }
+  else
+    # A private repository's files come only through the API, with the token.
+    json "releases/tags/$tag" "$work/release.json" || fail "$repo has no release $tag"
+    # Each asset object holds its API URL and then its name.
+    asset() {
+      local url
+      url=$(tr -d '\n\r' < "$work/release.json" | sed -E 's/"[[:space:]]*:[[:space:]]*/":/g' | tr '{' '\n' | grep "\"name\":\"$1\"" | grep -o '"url":"[^"]*/releases/assets/[0-9]*"' | head -1 | sed 's/"url":"\(.*\)"/\1/' || true)
+      [[ -n $url ]] || fail "the release has no $1"
+      echo "$url"
+    }
+    get() { fetch "$(asset "$1")" "$work/$1" "${auth[@]}" -H 'Accept: application/octet-stream'; }
+  fi
 fi
 
 get SHA256SUMS
@@ -140,22 +157,32 @@ dest=$prefix/$release
 if [[ -f $dest/.installed && $(cat "$dest/.installed") == "$actual" ]]; then
   echo "The Edge CLI $release is already installed in $dest"
 else
-  partial=$dest.partial
-  admin mkdir -p "$prefix"
-  admin rm -rf "$partial"
-  admin mkdir -p "$partial"
-  admin tar -xzf "$work/$tarball" -C "$partial" --strip-components 1
+  # Unpacked and installed as this user, never as root: nothing from the
+  # release runs with sudo.
+  stage=$work/stage
+  mkdir "$stage"
+  tar -xzf "$work/$tarball" -C "$stage" --strip-components 1
   # The dependencies, with the runtime's own npm, as the release's lockfile
   # names them. No install scripts run: the CLI loads no compiled addon a
   # dependency would build. Peers are left out, as the app provides them.
   echo "Installing the Edge CLI $release's dependencies"
-  admin env PATH="$partial/node/bin:$PATH" npm_config_update_notifier=false \
-    "$partial/node/bin/node" "$partial/node/lib/node_modules/npm/bin/npm-cli.js" ci \
-    --prefix "$partial/package" --cache "$partial/.npm-cache" \
+  env PATH="$stage/node/bin:$PATH" npm_config_update_notifier=false \
+    "$stage/node/bin/node" "$stage/node/lib/node_modules/npm/bin/npm-cli.js" ci \
+    --prefix "$stage/package" --cache "$work/npm-cache" \
     --omit=dev --omit=peer --ignore-scripts --no-audit --no-fund --loglevel=error \
     || fail "npm could not install the Edge CLI's dependencies"
-  admin rm -rf "$partial/.npm-cache"
-  echo "$actual" | admin tee "$partial/.installed" > /dev/null
+  echo "$actual" > "$stage/.installed"
+  partial=$dest.partial
+  admin mkdir -p "$prefix"
+  admin rm -rf "$partial"
+  if [[ ${#as_root[@]} -gt 0 || $(id -u) == 0 ]]; then
+    # Root's copy is root's: no set-id bits, and nothing anyone else can write.
+    admin cp -R "$stage" "$partial"
+    admin chown -R -h 0:0 "$partial"
+    admin chmod -R u-s,g-s,go-w "$partial"
+  else
+    mv "$stage" "$partial"
+  fi
   admin rm -rf "$dest"
   admin mv "$partial" "$dest"
 fi

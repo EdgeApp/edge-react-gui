@@ -85,7 +85,12 @@ on Apple silicon (arm64) and one for Linux on x64, each holding a Node.js
 runtime, the CLI and its Node signer, and `install.sh` installs the CLI's
 dependencies with that runtime's npm. It
 installs into `/opt/edge-cli`, linked as `/usr/local/bin/edge-cli` (one sudo
-prompt), or with `--user` into `~/.edge-cli/app` and `~/.local/bin`:
+prompt), or with `--user` into `~/.edge-cli/app` and `~/.local/bin`. It
+downloads, unpacks and installs as you, and uses sudo only to copy the result
+into place, owned by root, and link it. The releases are public, so it sends
+no GitHub token and never asks `gh` for one; `GITHUB_TOKEN`, set by hand, is
+for a private `EDGE_CLI_REPO`, and goes to curl in a file, not on its command
+line:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/EdgeApp/edge-react-gui/master/scripts/installCli.sh | bash

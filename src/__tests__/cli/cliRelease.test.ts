@@ -313,9 +313,7 @@ describe('installCli.sh', () => {
         HOME: path.join(dir, 'home'),
         TMPDIR: dir,
         EDGE_CLI_PREFIX: prefix,
-        EDGE_CLI_BINDIR: bindir,
-        // Never a real token, even to a local server.
-        GITHUB_TOKEN: 'test-token'
+        EDGE_CLI_BINDIR: bindir
       }
     }
   }
@@ -323,7 +321,7 @@ describe('installCli.sh', () => {
   itInstalls(
     'installs a release, installs its dependencies with its own npm, and links edge-cli',
     async () => {
-      const { release, env, prefix, bindir } = await setUp()
+      const { dir, release, env, prefix, bindir } = await setUp()
       const result = await install(['--user'], {
         ...env,
         EDGE_CLI_RELEASE_DIR: release
@@ -342,21 +340,29 @@ describe('installCli.sh', () => {
       expect(
         fs.readFileSync(path.join(dest, '.installed'), 'utf8').trim()
       ).toBe(sha256(tarball))
-      expect(fs.readFileSync(path.join(dest, 'npm-args'), 'utf8').trim()).toBe(
-        [
-          'ci',
-          '--prefix',
-          `${dest}.partial/package`,
-          '--cache',
-          `${dest}.partial/.npm-cache`,
-          '--omit=dev',
-          '--omit=peer',
-          '--ignore-scripts',
-          '--no-audit',
-          '--no-fund',
-          '--loglevel=error'
-        ].join(' ')
+      // npm ran in the installer's work directory, not in the install.
+      const work = path.join(dir, 'edge-cli-install.[A-Za-z0-9]+')
+      expect(
+        fs.readFileSync(path.join(dest, 'npm-args'), 'utf8').trim()
+      ).toMatch(
+        new RegExp(
+          `^ci --prefix ${work}/stage/package --cache ${work}/npm-cache `
+        )
       )
+      expect(
+        fs
+          .readFileSync(path.join(dest, 'npm-args'), 'utf8')
+          .trim()
+          .split(' ')
+          .slice(5)
+      ).toEqual([
+        '--omit=dev',
+        '--omit=peer',
+        '--ignore-scripts',
+        '--no-audit',
+        '--no-fund',
+        '--loglevel=error'
+      ])
       expect(fs.existsSync(path.join(dest, 'package/node_modules'))).toBe(true)
       expect(fs.existsSync(path.join(dest, '.npm-cache'))).toBe(false)
       expect(fs.existsSync(`${dest}.partial`)).toBe(false)
@@ -412,88 +418,240 @@ describe('installCli.sh', () => {
     }
   )
 
-  itInstalls(
-    'installs the newest cli-v release among the app’s releases on GitHub, past any development prerelease',
-    async () => {
-      const { release, env, prefix } = await setUp()
-      const files = fs.readdirSync(release)
-      const seen: string[] = []
-      const server = http.createServer((req, res) => {
-        seen.push(`${req.url} ${req.headers.authorization ?? ''}`)
-        const base = `http://127.0.0.1:${
-          (server.address() as any).port
-        }/repos/EdgeApp/edge-react-gui`
-        const json = (body: unknown): void => {
-          res.setHeader('Content-Type', 'application/json')
-          // Pretty-printed, as GitHub answers.
-          res.end(JSON.stringify(body, null, 2))
-        }
-        if (req.url === '/repos/EdgeApp/edge-react-gui/releases?per_page=100') {
-          json(
-            [
-              'v4.54.0',
-              'cli-v1.2.4-dev-paul-cli',
-              'cli-v1.2.3',
-              'cli-v1.2.2',
-              'v4.53.0'
-            ].map((tag, id) => ({
-              id,
-              tag_name: tag,
-              draft: false
-            }))
-          )
-          return
-        }
-        if (
-          req.url === '/repos/EdgeApp/edge-react-gui/releases/tags/cli-v1.2.3'
-        ) {
-          json({
-            url: `${base}/releases/1`,
-            tag_name: 'cli-v1.2.3',
-            assets: files.map((name, id) => ({
-              url: `${base}/releases/assets/${id + 10}`,
-              id: id + 10,
-              name,
-              uploader: { login: 'mason' }
-            }))
-          })
-          return
-        }
-        const asset = /\/releases\/assets\/(\d+)$/.exec(req.url ?? '')
-        if (
-          asset != null &&
-          req.headers.accept === 'application/octet-stream'
-        ) {
-          res.end(
-            fs.readFileSync(path.join(release, files[Number(asset[1]) - 10]))
-          )
-          return
-        }
+  /**
+   * A fake GitHub for one release: its API (the release list, and the
+   * release and its assets for a token) and its public download links.
+   * seen lists each request's path and Authorization header.
+   */
+  async function fakeGitHub(release: string): Promise<{
+    url: string
+    seen: string[]
+    close: () => void
+  }> {
+    const files = fs.readdirSync(release)
+    const seen: string[] = []
+    const repo = '/repos/EdgeApp/edge-react-gui'
+    const server = http.createServer((req, res) => {
+      seen.push(`${req.url} ${req.headers.authorization ?? ''}`)
+      const base = `http://127.0.0.1:${(server.address() as any).port}${repo}`
+      const json = (body: unknown): void => {
+        res.setHeader('Content-Type', 'application/json')
+        // Pretty-printed, as GitHub answers.
+        res.end(JSON.stringify(body, null, 2))
+      }
+      const download =
+        /^\/EdgeApp\/edge-react-gui\/releases\/download\/cli-v1\.2\.3\/([^/]+)$/.exec(
+          req.url ?? ''
+        )
+      const asset = /\/releases\/assets\/(\d+)$/.exec(req.url ?? '')
+      if (req.url === `${repo}/releases?per_page=100`)
+        json(
+          [
+            'v4.54.0',
+            'cli-v1.2.4-dev-paul-cli',
+            'cli-v1.2.3',
+            'cli-v1.2.2',
+            'v4.53.0'
+          ].map((tag, id) => ({ id, tag_name: tag, draft: false }))
+        )
+      else if (req.url === `${repo}/releases/tags/cli-v1.2.3`)
+        json({
+          url: `${base}/releases/1`,
+          tag_name: 'cli-v1.2.3',
+          assets: files.map((name, id) => ({
+            url: `${base}/releases/assets/${id + 10}`,
+            id: id + 10,
+            name,
+            uploader: { login: 'mason' }
+          }))
+        })
+      else if (download != null && files.includes(download[1]))
+        res.end(fs.readFileSync(path.join(release, download[1])))
+      else if (
+        asset != null &&
+        req.headers.accept === 'application/octet-stream' &&
+        req.headers.authorization != null
+      )
+        res.end(
+          fs.readFileSync(path.join(release, files[Number(asset[1]) - 10]))
+        )
+      else {
         res.statusCode = 404
         res.end('{}')
-      })
-      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+      }
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    return {
+      url: `http://127.0.0.1:${(server.address() as any).port}`,
+      seen,
+      close: () => server.close()
+    }
+  }
+
+  /**
+   * A PATH whose curl records its arguments before running the real one,
+   * and whose gh records that it was asked for anything at all.
+   */
+  function spyPath(dir: string): {
+    PATH: string
+    curlArgs: string
+    gh: string
+  } {
+    const bin = path.join(dir, 'spy-bin')
+    fs.mkdirSync(bin)
+    const curlArgs = path.join(dir, 'curl-args')
+    const gh = path.join(dir, 'gh-called')
+    fs.writeFileSync(
+      path.join(bin, 'curl'),
+      `#!/bin/sh\necho "$*" >> '${curlArgs}'\nexec /usr/bin/curl "$@"\n`,
+      { mode: 0o755 }
+    )
+    fs.writeFileSync(
+      path.join(bin, 'gh'),
+      `#!/bin/sh\necho "$*" >> '${gh}'\necho gho_from_gh\n`,
+      { mode: 0o755 }
+    )
+    return { PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, curlArgs, gh }
+  }
+
+  itInstalls(
+    'installs the newest cli-v release by its public download links, with no token, past any development prerelease',
+    async () => {
+      const { dir, release, env, prefix } = await setUp()
+      const spy = spyPath(dir)
+      const github = await fakeGitHub(release)
       try {
-        const port = (server.address() as any).port
         const result = await install(['--user'], {
           ...env,
-          EDGE_CLI_GITHUB_API: `http://127.0.0.1:${port}`
+          PATH: spy.PATH,
+          EDGE_CLI_GITHUB_API: github.url,
+          EDGE_CLI_GITHUB_URL: github.url
         })
         expect(result.out).toContain('Installed the Edge CLI 1.2.3')
         expect(result.code).toBe(0)
       } finally {
-        server.close()
+        github.close()
       }
       expect(fs.readlinkSync(path.join(prefix, 'current'))).toBe('1.2.3')
-      expect(seen[0]).toBe(
+      // One API call finds the release; its files come by download link.
+      expect(github.seen[0]).toBe(
+        '/repos/EdgeApp/edge-react-gui/releases?per_page=100 '
+      )
+      expect(github.seen.slice(1).map(line => line.split('/').pop())).toEqual([
+        'SHA256SUMS ',
+        `${cliTarballName('1.2.3', here as CliPlatform)} `
+      ])
+      // No token is sent, and the GitHub CLI is never asked for one.
+      expect(github.seen.every(line => line.endsWith(' '))).toBe(true)
+      expect(fs.existsSync(spy.gh)).toBe(false)
+
+      // A version asked for needs no API call at all.
+      const again = await fakeGitHub(release)
+      try {
+        const result = await install(['--user', '--version', '1.2.3'], {
+          ...env,
+          PATH: spy.PATH,
+          EDGE_CLI_GITHUB_API: again.url,
+          EDGE_CLI_GITHUB_URL: again.url
+        })
+        expect(result.code).toBe(0)
+      } finally {
+        again.close()
+      }
+      expect(again.seen.some(line => line.startsWith('/repos/'))).toBe(false)
+    }
+  )
+
+  itInstalls(
+    'sends a GITHUB_TOKEN set for a private repository from a file, never on curl’s command line',
+    async () => {
+      const { dir, release, env, prefix } = await setUp()
+      const spy = spyPath(dir)
+      const github = await fakeGitHub(release)
+      try {
+        const result = await install(['--user'], {
+          ...env,
+          PATH: spy.PATH,
+          EDGE_CLI_GITHUB_API: github.url,
+          // Never a real token, even to a local server.
+          GITHUB_TOKEN: 'test-token'
+        })
+        expect(result.out).toContain('Installed the Edge CLI 1.2.3')
+        expect(result.code).toBe(0)
+      } finally {
+        github.close()
+      }
+      expect(fs.readlinkSync(path.join(prefix, 'current'))).toBe('1.2.3')
+      expect(github.seen[0]).toBe(
         '/repos/EdgeApp/edge-react-gui/releases?per_page=100 Bearer test-token'
       )
-      expect(seen[1]).toBe(
+      expect(github.seen[1]).toBe(
         '/repos/EdgeApp/edge-react-gui/releases/tags/cli-v1.2.3 Bearer test-token'
       )
       expect(
-        seen.slice(2).every(line => line.includes('/releases/assets/'))
+        github.seen
+          .slice(2)
+          .every(
+            line =>
+              line.includes('/releases/assets/') &&
+              line.endsWith('Bearer test-token')
+          )
       ).toBe(true)
+      // curl had the token only from the header file.
+      const args = fs.readFileSync(spy.curlArgs, 'utf8')
+      expect(args).toContain('-H @')
+      expect(args).not.toContain('test-token')
+      expect(fs.existsSync(spy.gh)).toBe(false)
+    }
+  )
+
+  itInstalls(
+    'installs for everyone with sudo only to copy, own and link the result, never to unpack or run it',
+    async () => {
+      const { dir, release, env } = await setUp()
+      // A prefix the user cannot write, so the installer asks for sudo.
+      const locked = path.join(dir, 'locked')
+      fs.mkdirSync(locked, { mode: 0o555 })
+      const prefix = path.join(locked, 'edge-cli')
+      const bin = path.join(dir, 'sudo-bin')
+      fs.mkdirSync(bin)
+      const log = path.join(dir, 'sudo-log')
+      // A stand-in sudo that records each command and runs it as this user:
+      // it lets the user into the locked directory, and skips chown, which
+      // only root can do.
+      fs.writeFileSync(
+        path.join(bin, 'sudo'),
+        `#!/bin/sh\necho "$*" >> '${log}'\nchmod u+w '${locked}'\n[ "$1" = chown ] && exit 0\nexec "$@"\n`,
+        { mode: 0o755 }
+      )
+      try {
+        const result = await install([], {
+          ...env,
+          EDGE_CLI_PREFIX: prefix,
+          PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`,
+          EDGE_CLI_RELEASE_DIR: release
+        })
+        expect(result.out).toContain('Installed the Edge CLI 1.2.3')
+        expect(result.code).toBe(0)
+      } finally {
+        fs.chmodSync(locked, 0o755)
+      }
+      const commands = fs
+        .readFileSync(log, 'utf8')
+        .trim()
+        .split('\n')
+        .map(line => line.split(' ')[0])
+      expect(new Set(commands)).toEqual(
+        new Set(['mkdir', 'rm', 'cp', 'chown', 'chmod', 'mv', 'ln'])
+      )
+      const dest = path.join(prefix, '1.2.3')
+      const sudoLog = fs.readFileSync(log, 'utf8')
+      expect(sudoLog).toContain(`chown -R -h 0:0 ${dest}.partial`)
+      expect(sudoLog).toContain(`chmod -R u-s,g-s,go-w ${dest}.partial`)
+      // Nothing from the release ran under sudo.
+      expect(sudoLog).not.toMatch(/\btar\b|node|npm/)
+      expect(fs.readlinkSync(path.join(prefix, 'current'))).toBe('1.2.3')
+      expect(fs.existsSync(path.join(dest, 'package/node_modules'))).toBe(true)
     }
   )
 })
