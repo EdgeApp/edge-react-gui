@@ -25,7 +25,12 @@
 #
 # A system install (no --user) downloads, unpacks and installs the
 # dependencies as the user running it, and uses sudo only to copy the
-# result into place, owned by root, and to link it.
+# result into place, owned by root, and to link it. Everyone can read and
+# run it, whatever the caller's umask.
+#
+# Its Node.js runs from the work directory while it installs, so that is
+# made where programs may run: under TMPDIR, else /var/tmp, else the home
+# directory, when TMPDIR is mounted noexec.
 set -euo pipefail
 
 repo=${EDGE_CLI_REPO:-EdgeApp/edge-react-gui}
@@ -72,6 +77,8 @@ if [[ $user == 1 ]]; then
 else
   prefix=${EDGE_CLI_PREFIX:-/opt/edge-cli}
   bindir=${EDGE_CLI_BINDIR:-/usr/local/bin}
+  # Every user runs it: a umask of 077 or 027 would leave it the caller's.
+  umask 022
   # One sudo prompt, like Homebrew, unless already root or the prefix is writable.
   if [[ $(id -u) == 0 ]] || { mkdir -p "$prefix" 2>/dev/null && [[ -w $prefix ]]; }; then
     as_root=()
@@ -89,8 +96,22 @@ if [[ $uninstall == 1 ]]; then
   exit 0
 fi
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/edge-cli-install.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+# Whether a program in the directory can run, which noexec forbids.
+can_exec() {
+  printf '#!/bin/sh\n' > "$1/exec-probe" && chmod 700 "$1/exec-probe" && "$1/exec-probe" 2>/dev/null
+}
+work=''
+trap '[[ -z $work ]] || rm -rf "$work"' EXIT
+for template in "${TMPDIR:-/tmp}/edge-cli-install.XXXXXX" /var/tmp/edge-cli-install.XXXXXX "${HOME:-}/.edge-cli-install.XXXXXX"; do
+  candidate=$(mktemp -d "$template" 2>/dev/null) || continue
+  if can_exec "$candidate"; then
+    work=$candidate
+    rm -f "$work/exec-probe"
+    break
+  fi
+  rm -rf "$candidate"
+done
+[[ -n $work ]] || fail "found no directory where the installer's Node.js may run; set TMPDIR to one not mounted noexec"
 
 fetch() { # fetch <url> <file> [curl options…]
   local url=$1 file=$2
@@ -117,8 +138,17 @@ else
     # The app's releases share the repository; the CLI's are tagged cli-v,
     # and the list is newest first. A development version (cli-v1.2.3-dev-…)
     # is skipped: only a plain cli-v<x.y.z> is the newest release.
-    json 'releases?per_page=100' "$work/releases.json" || fail "could not list $repo's releases"
-    tag=$(tr -d '\n\r' < "$work/releases.json" | grep -o -E '"tag_name"[[:space:]]*:[[:space:]]*"cli-v[0-9]+\.[0-9]+\.[0-9]+"' | head -1 | sed -E 's/.*"(cli-v[^"]*)"$/\1/' || true)
+    # The app's releases can push it past the first page: follow the
+    # Link header's next page, on the same API only, until one is found.
+    tag=''
+    page=$api/repos/$repo/releases?per_page=100
+    while [[ -z $tag && -n $page ]]; do
+      curl -fsSL --retry 3 "${auth[@]}" -H 'Accept: application/vnd.github+json' \
+        -D "$work/headers" -o "$work/releases.json" "$page" || fail "could not list $repo's releases"
+      tag=$(tr -d '\n\r' < "$work/releases.json" | grep -o -E '"tag_name"[[:space:]]*:[[:space:]]*"cli-v[0-9]+\.[0-9]+\.[0-9]+"' | head -1 | sed -E 's/.*"(cli-v[^"]*)"$/\1/' || true)
+      page=$(tr -d '\r' < "$work/headers" | grep -i '^link:' | tail -1 | tr ',' '\n' | grep 'rel="next"' | sed -E 's/^[^<]*<([^>]*)>.*/\1/' | head -1 || true)
+      [[ $page == "$api/"* ]] || page=''
+    done
     [[ -n $tag ]] || fail "$repo has no Edge CLI release (tagged cli-v<x.y.z>)"
   fi
   if [[ -z ${GITHUB_TOKEN:-} ]]; then
@@ -176,10 +206,11 @@ else
   admin mkdir -p "$prefix"
   admin rm -rf "$partial"
   if [[ ${#as_root[@]} -gt 0 || $(id -u) == 0 ]]; then
-    # Root's copy is root's: no set-id bits, and nothing anyone else can write.
+    # Root's copy is root's: no set-id bits, nothing anyone else can write,
+    # and everything readable, and runnable where it was, by everyone.
     admin cp -R "$stage" "$partial"
     admin chown -R -h 0:0 "$partial"
-    admin chmod -R u-s,g-s,go-w "$partial"
+    admin chmod -R u-s,g-s,go-w,a+rX "$partial"
   else
     mv "$stage" "$partial"
   fi

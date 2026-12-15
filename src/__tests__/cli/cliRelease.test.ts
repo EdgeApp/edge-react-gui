@@ -145,12 +145,21 @@ const itInstalls = installable ? it : it.skip
 
 async function install(
   args: string[],
-  env: Record<string, string>
+  env: Record<string, string>,
+  umask = '022'
 ): Promise<{ code: number; out: string }> {
   try {
-    const { stdout, stderr } = await run('bash', [INSTALLER, ...args], {
-      env: { NODE_ENV: 'test', PATH: '/usr/bin:/bin:/usr/sbin:/sbin', ...env }
-    })
+    const { stdout, stderr } = await run(
+      'bash',
+      ['-c', `umask ${umask} && exec bash "$0" "$@"`, INSTALLER, ...args],
+      {
+        env: {
+          NODE_ENV: 'test',
+          PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+          ...env
+        }
+      }
+    )
     return { code: 0, out: stdout + stderr }
   } catch (error: any) {
     return {
@@ -461,7 +470,18 @@ describe('installCli.sh', () => {
    * release and its assets for a token) and its public download links.
    * seen lists each request's path and Authorization header.
    */
-  async function fakeGitHub(release: string): Promise<{
+  async function fakeGitHub(
+    release: string,
+    pages: string[][] = [
+      [
+        'v4.54.0',
+        'cli-v1.2.4-dev-paul-cli',
+        'cli-v1.2.3',
+        'cli-v1.2.2',
+        'v4.53.0'
+      ]
+    ]
+  ): Promise<{
     url: string
     seen: string[]
     close: () => void
@@ -482,17 +502,30 @@ describe('installCli.sh', () => {
           req.url ?? ''
         )
       const asset = /\/releases\/assets\/(\d+)$/.exec(req.url ?? '')
-      if (req.url === `${repo}/releases?per_page=100`)
-        json(
-          [
-            'v4.54.0',
-            'cli-v1.2.4-dev-paul-cli',
-            'cli-v1.2.3',
-            'cli-v1.2.2',
-            'v4.53.0'
-          ].map((tag, id) => ({ id, tag_name: tag, draft: false }))
+      const list =
+        /^\/repos\/EdgeApp\/edge-react-gui\/releases\?per_page=100(?:&page=(\d+))?$/.exec(
+          req.url ?? ''
         )
-      else if (req.url === `${repo}/releases/tags/cli-v1.2.3`)
+      if (list != null) {
+        // Each page names the next in its Link header, as GitHub's do.
+        const page = Number(list[1] ?? '1')
+        if (page < pages.length)
+          res.setHeader(
+            'Link',
+            `<${base}/releases?per_page=100&page=${
+              page + 1
+            }>; rel="next", <${base}/releases?per_page=100&page=${
+              pages.length
+            }>; rel="last"`
+          )
+        json(
+          (pages[page - 1] ?? []).map((tag, id) => ({
+            id: page * 100 + id,
+            tag_name: tag,
+            draft: false
+          }))
+        )
+      } else if (req.url === `${repo}/releases/tags/cli-v1.2.3`)
         json({
           url: `${base}/releases/1`,
           tag_name: 'cli-v1.2.3',
@@ -663,12 +696,17 @@ describe('installCli.sh', () => {
         { mode: 0o755 }
       )
       try {
-        const result = await install([], {
-          ...env,
-          EDGE_CLI_PREFIX: prefix,
-          PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`,
-          EDGE_CLI_RELEASE_DIR: release
-        })
+        // A private umask, which the shared install must not keep.
+        const result = await install(
+          [],
+          {
+            ...env,
+            EDGE_CLI_PREFIX: prefix,
+            PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`,
+            EDGE_CLI_RELEASE_DIR: release
+          },
+          '077'
+        )
         expect(result.out).toContain('Installed the Edge CLI 1.2.3')
         expect(result.code).toBe(0)
       } finally {
@@ -685,11 +723,64 @@ describe('installCli.sh', () => {
       const dest = path.join(prefix, '1.2.3')
       const sudoLog = fs.readFileSync(log, 'utf8')
       expect(sudoLog).toContain(`chown -R -h 0:0 ${dest}.partial`)
-      expect(sudoLog).toContain(`chmod -R u-s,g-s,go-w ${dest}.partial`)
+      expect(sudoLog).toContain(`chmod -R u-s,g-s,go-w,a+rX ${dest}.partial`)
       // Nothing from the release ran under sudo.
       expect(sudoLog).not.toMatch(/\btar\b|node|npm/)
       expect(fs.readlinkSync(path.join(prefix, 'current'))).toBe('1.2.3')
       expect(fs.existsSync(path.join(dest, 'package/node_modules'))).toBe(true)
+      // Everyone can read it and run its programs, despite the umask.
+      const mode = (file: string): number =>
+        fs.statSync(path.join(dest, file)).mode & 0o777
+      expect(mode('.')).toBe(0o755)
+      expect(mode('package')).toBe(0o755)
+      expect(mode('node/bin/node')).toBe(0o755)
+      expect(mode('package/package.json')).toBe(0o644)
+    }
+  )
+
+  itInstalls(
+    'follows the release list’s next pages to the newest cli-v release',
+    async () => {
+      const { release, env, prefix } = await setUp()
+      const github = await fakeGitHub(release, [
+        ['v4.55.0', 'cli-v1.2.4-dev-paul-cli'],
+        ['v4.54.0', 'v4.53.0'],
+        ['cli-v1.2.3', 'cli-v1.2.2']
+      ])
+      try {
+        const result = await install(['--user'], {
+          ...env,
+          EDGE_CLI_GITHUB_API: github.url,
+          EDGE_CLI_GITHUB_URL: github.url
+        })
+        expect(result.out).toContain('Installed the Edge CLI 1.2.3')
+        expect(result.code).toBe(0)
+      } finally {
+        github.close()
+      }
+      expect(fs.readlinkSync(path.join(prefix, 'current'))).toBe('1.2.3')
+      expect(github.seen.filter(line => line.startsWith('/repos/'))).toEqual([
+        '/repos/EdgeApp/edge-react-gui/releases?per_page=100 ',
+        '/repos/EdgeApp/edge-react-gui/releases?per_page=100&page=2 ',
+        '/repos/EdgeApp/edge-react-gui/releases?per_page=100&page=3 '
+      ])
+    }
+  )
+
+  itInstalls(
+    'works elsewhere when TMPDIR cannot hold the install’s work',
+    async () => {
+      const { dir, release, env, prefix } = await setUp()
+      // Not there at all: as unusable to the installer as one mounted noexec.
+      const result = await install(['--user'], {
+        ...env,
+        TMPDIR: path.join(dir, 'missing'),
+        EDGE_CLI_RELEASE_DIR: release
+      })
+      expect(result.out).toContain('Installed the Edge CLI 1.2.3')
+      expect(result.code).toBe(0)
+      expect(fs.readlinkSync(path.join(prefix, 'current'))).toBe('1.2.3')
+      expect(fs.existsSync(path.join(dir, 'missing'))).toBe(false)
     }
   )
 })

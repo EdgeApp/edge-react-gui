@@ -41,6 +41,7 @@ import {
   cliReleaseNotes,
   cliReleaseVersion,
   cliVersion,
+  nextPage,
   publishCliRelease,
   releaseCli,
   PUBLISH_CLI_PARAM,
@@ -166,7 +167,8 @@ interface GitHubRequest {
  */
 function fakeGitHub(
   releases: Array<{ id: number; tag_name: string; draft: boolean }>,
-  status = 200
+  status = 200,
+  pageSize = 100
 ): {
   fetch: (url: string, init: any) => Promise<any>
   requests: GitHubRequest[]
@@ -176,9 +178,10 @@ function fakeGitHub(
   const uploads: Array<{ name: string; body: string }> = []
   const url = (tag: string): string =>
     `https://github.com/EdgeApp/edge-react-gui/releases/tag/${tag}`
-  const respond = (code: number, json?: unknown) => ({
+  const respond = (code: number, json?: unknown, link?: string) => ({
     ok: code < 300,
     status: code,
+    headers: new Headers(link != null ? { link } : {}),
     json: async () => json,
     text: async () => JSON.stringify(json ?? { message: 'Bad credentials' })
   })
@@ -196,11 +199,22 @@ function fakeGitHub(
       body
     })
     if (status >= 300) return respond(status)
-    if (init.method === 'GET')
+    if (init.method === 'GET') {
+      // Pages as GitHub gives them, each naming the next in a Link header.
+      const page = Number(parsed.searchParams.get('page') ?? '1')
+      const start = (page - 1) * pageSize
+      const next = new URL(address)
+      next.searchParams.set('page', String(page + 1))
       return respond(
         200,
-        releases.map(r => ({ ...r, html_url: url(r.tag_name) }))
+        releases
+          .slice(start, start + pageSize)
+          .map(r => ({ ...r, html_url: url(r.tag_name) })),
+        start + pageSize < releases.length
+          ? `<${next.toString()}>; rel="next", <${address}>; rel="first"`
+          : undefined
       )
+    }
     if (init.method === 'DELETE') return respond(204)
     if (parsed.host === 'uploads.github.com') {
       uploads.push({ name: parsed.searchParams.get('name') ?? '', body })
@@ -1494,5 +1508,71 @@ describe('Masonfile', () => {
       prerelease: true,
       make_latest: 'false'
     })
+  })
+
+  it('finds a release past the first page of the list', async () => {
+    const options = {
+      repository: 'EdgeApp/edge-react-gui',
+      token: 'the-token',
+      version: '4.53.0',
+      build: '26112301',
+      commit: '0123456789abcdef',
+      files: []
+    }
+    const app = [
+      { id: 1, tag_name: 'v4.55.0', draft: false },
+      { id: 2, tag_name: 'v4.54.0', draft: false }
+    ]
+    const published = fakeGitHub(
+      [...app, { id: 5, tag_name: 'cli-v4.53.0', draft: false }],
+      200,
+      2
+    )
+    expect(
+      await publishCliRelease({
+        ...options,
+        fetch: published.fetch as typeof fetch
+      })
+    ).toEqual({
+      url: 'https://github.com/EdgeApp/edge-react-gui/releases/tag/cli-v4.53.0',
+      published: false
+    })
+    expect(published.requests.map(r => `${r.method} ${r.path}`)).toEqual([
+      'GET /repos/EdgeApp/edge-react-gui/releases?per_page=100',
+      'GET /repos/EdgeApp/edge-react-gui/releases?per_page=100&page=2'
+    ])
+
+    // A branch's prerelease on the second page is replaced, tag and all.
+    const tag = 'cli-v4.53.0-dev-paul-cli'
+    const replaced = fakeGitHub(
+      [...app, { id: 5, tag_name: tag, draft: false }],
+      200,
+      2
+    )
+    await publishCliRelease({
+      ...options,
+      version: '4.53.0-dev-paul-cli',
+      prerelease: true,
+      fetch: replaced.fetch as typeof fetch
+    })
+    expect(replaced.requests.map(r => `${r.method} ${r.path}`)).toEqual([
+      'GET /repos/EdgeApp/edge-react-gui/releases?per_page=100',
+      'GET /repos/EdgeApp/edge-react-gui/releases?per_page=100&page=2',
+      'DELETE /repos/EdgeApp/edge-react-gui/releases/5',
+      `DELETE /repos/EdgeApp/edge-react-gui/git/refs/tags/${tag}`,
+      'POST /repos/EdgeApp/edge-react-gui/releases',
+      'PATCH /repos/EdgeApp/edge-react-gui/releases/7'
+    ])
+  })
+
+  it('reads the next page from a Link header', () => {
+    const api = 'https://api.github.com/repositories/1/releases'
+    expect(
+      nextPage(
+        `<${api}?per_page=100&page=1>; rel="prev", <${api}?per_page=100&page=3>; rel="next", <${api}?per_page=100&page=9>; rel="last"`
+      )
+    ).toBe(`${api}?per_page=100&page=3`)
+    expect(nextPage(`<${api}?page=1>; rel="first"`)).toBeUndefined()
+    expect(nextPage(null)).toBeUndefined()
   })
 })

@@ -1182,12 +1182,12 @@ export async function publishCliRelease(options: {
   const call = options.fetch ?? fetch
   const tag = `cli-v${options.version}`
   const api = `https://api.github.com/repos/${options.repository}`
-  const request = async (
+  const send = async (
     method: string,
     url: string,
     body?: string | Uint8Array,
     type = 'application/json'
-  ): Promise<any> => {
+  ): Promise<Response> => {
     const response = await call(url, {
       method,
       headers: {
@@ -1204,15 +1204,35 @@ export async function publishCliRelease(options: {
           response.status
         }: ${await response.text()}`
       )
+    return response
+  }
+  const request = async (
+    method: string,
+    url: string,
+    body?: string | Uint8Array,
+    type = 'application/json'
+  ): Promise<any> => {
+    const response = await send(method, url, body, type)
     return response.status === 204 ? undefined : await response.json()
   }
 
+  // Every page of the list: the app's releases share the repository, so the
+  // tag can be past the first hundred.
   const releases: Array<{
     id: number
     tag_name: string
     draft: boolean
     html_url: string
-  }> = await request('GET', `${api}/releases?per_page=100`)
+  }> = []
+  for (
+    let url: string | undefined = `${api}/releases?per_page=100`;
+    url != null;
+
+  ) {
+    const response = await send('GET', url)
+    releases.push(...(await response.json()))
+    url = nextPage(response.headers.get('link'))
+  }
   let replacesTag = false
   for (const release of releases.filter(r => r.tag_name === tag)) {
     if (!release.draft && !prerelease)
@@ -1252,6 +1272,14 @@ export async function publishCliRelease(options: {
     JSON.stringify({ draft: false, make_latest: 'false' })
   )
   return { url: release.html_url, published: true }
+}
+
+/** The rel="next" address in a GitHub API answer's Link header, if any. */
+export function nextPage(link: string | null): string | undefined {
+  for (const part of (link ?? '').split(',')) {
+    const match = /^\s*<([^>]+)>\s*;\s*rel="next"\s*$/.exec(part)
+    if (match != null) return match[1]
+  }
 }
 
 /** The release's notes: what it is, and how to install it. */
