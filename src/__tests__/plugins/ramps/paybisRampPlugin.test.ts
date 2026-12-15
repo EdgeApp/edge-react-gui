@@ -136,6 +136,8 @@ let errorMessages: Partial<Record<string, string>> = {}
 let replyIds: Partial<Record<string, string>> = {}
 /** The fake API's payment-details reply waits for this to settle. */
 let paymentDetailsHeld: Promise<void> = Promise.resolve()
+/** The fake API's quote reply for a method ID waits for this to settle. */
+let quoteReplyHeld: (methodId: string) => Promise<void> = async () => {}
 
 /** A reply with the json() that paybisFetch reads, unlike makeTextResponse. */
 const jsonResponse = (body: unknown): Response =>
@@ -214,7 +216,9 @@ const fakePaybisApi = async (call: FakeFetchCall): Promise<Response> => {
     return jsonResponse({ hasTransactions: true })
   }
   if (pathname.endsWith('/quote')) {
-    return jsonResponse(quoteResponse(call.body as QuoteBody))
+    const body = call.body as QuoteBody
+    await quoteReplyHeld(body.paymentMethod ?? body.payoutMethod ?? '')
+    return jsonResponse(quoteResponse(body))
   }
   if (pathname.endsWith('/v2/public/request')) {
     return jsonResponse({ requestId: 'request-id', oneTimeToken: 'ott' })
@@ -364,6 +368,13 @@ const withRealTimers = (): void => {
   })
 }
 
+/** Lets the plugin's pending fetches and navigation settle, on real timers. */
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 10; ++i) {
+    await new Promise(resolve => setTimeout(resolve, 0))
+  }
+}
+
 /**
  * Approves the quote of each payment type, in order, and returns the method
  * ID each order sent, as a buy's paymentMethod or a sell's payoutMethod.
@@ -393,6 +404,7 @@ beforeEach(() => {
   errorMessages = {}
   replyIds = {}
   paymentDetailsHeld = Promise.resolve()
+  quoteReplyHeld = async () => {}
   fakeFetch = installFakeFetch(fakePaybisApi)
 })
 
@@ -512,13 +524,6 @@ describe('paybisRampPlugin sell payment redirect', () => {
   const expectClosedOnce = (): void => {
     expect(pop).toHaveBeenCalledTimes(1)
     expect(paramsFor('guiPluginWebView')).toHaveLength(1)
-  }
-
-  /** Lets the plugin's pending fetches and navigation settle. */
-  const settle = async (): Promise<void> => {
-    for (let i = 0; i < 10; ++i) {
-      await new Promise(resolve => setTimeout(resolve, 0))
-    }
   }
 
   /** Approves a sell quote and returns the widget's WebView params. */
@@ -1131,6 +1136,45 @@ describe('paybisRampPlugin live buy methods', () => {
       }
     }
   )
+
+  it("quotes every type at once, in the types' order", async () => {
+    answeredIds = [
+      APPLE_PAY_BUY,
+      CREDIT_BUY,
+      GOOGLE_PAY_BUY,
+      NETELLER_BUY,
+      PAYPAL_BUY,
+      REVOLUT_BUY,
+      SEPA_BUY,
+      SKRILL_BUY
+    ]
+    // Apple Pay comes first. Quoting in turn would wait on its reply:
+    let releaseApplePay = (): void => {}
+    quoteReplyHeld = async methodId => {
+      if (methodId !== APPLE_PAY_BUY) return
+      await new Promise<void>(resolve => {
+        releaseApplePay = resolve
+      })
+    }
+    const quotesPromise = makePlugin().fetchQuotes(makeBuyRequest('NL', 'EUR'))
+    await settle()
+
+    // Skrill, a later type, is asked for before Apple Pay's reply:
+    expect(countQuotedUnder(SKRILL_BUY)).toBe(1)
+
+    releaseApplePay()
+    const quotes = await quotesPromise
+    expect(quotes.map(quote => quote.paymentType)).toEqual([
+      'applepay',
+      'credit',
+      'googlepay',
+      'neteller',
+      'paypal',
+      'revolut',
+      'sepa',
+      'skrill'
+    ])
+  })
 
   it('sends no buy request under a new method for a crypto the reply does not list it with', async () => {
     // Here the card buys Litecoin with EUR, and the other methods only
