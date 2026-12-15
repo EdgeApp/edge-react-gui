@@ -74,7 +74,8 @@ import type {
   RampPluginFactory,
   RampQuote,
   RampQuoteRequest,
-  RampSupportResult
+  RampSupportResult,
+  SettlementRange
 } from '../rampPluginTypes'
 import {
   validateRampCheckSupportRequest,
@@ -122,11 +123,16 @@ const allowedPaymentTypes: AllowedPaymentTypes = {
     klarna: true,
     mbway: true,
     multibanco: true,
+    neteller: true,
+    paypal: true,
     pix: true,
     pse: true,
     revolut: true,
+    sepa: true,
+    skrill: true,
     spei: true,
-    swish: true
+    swish: true,
+    wire: true
   },
   sell: {
     ach: true,
@@ -343,6 +349,15 @@ const SELL_REVERSE_PAYMENT_METHOD_MAP: Partial<
   colombiabank: 'method-id_bridgerpay_directa24_colombia_payout',
   mexicobank: 'method-id_bridgerpay_directa24_mexico_payout',
   pix: 'method-id_bridgerpay_directa24_pix_payout'
+}
+
+/**
+ * Settlement ranges for the Paybis methods whose processing time, as
+ * Paybis's docs give it, differs from their payment type's shared range:
+ * Paybis lists 2 to 3 business days for SWIFT bank transfers.
+ */
+const SETTLEMENT_RANGES: Partial<Record<FiatPaymentType, SettlementRange>> = {
+  wire: { min: { value: 2, unit: 'days' }, max: { value: 3, unit: 'days' } }
 }
 
 const SUPPORTED_REGIONS: FiatProviderSupportedRegions = {
@@ -714,7 +729,8 @@ export const paybisRampPlugin: RampPluginFactory = (
           // Fallback to hardcoded map for backwards compatibility
           // For buy, a type with a method of its own, such as Apple Pay,
           // quotes under that method where the pairs reply lists it for the
-          // request's fiat and crypto, and otherwise under its fixed ID.
+          // request's fiat and crypto, and otherwise under its fixed ID, or
+          // not at all when it has none.
           // A method Edge maps by display name has no fixed ID, so it
           // quotes with the ID its pairs reply gives for the request's fiat
           // and crypto, and not at all when the method does not list them
@@ -977,7 +993,9 @@ export const paybisRampPlugin: RampPluginFactory = (
             regionCode,
             paymentType,
             expirationDate: new Date(Date.now() + 60000),
-            settlementRange: getSettlementRange(paymentType, direction),
+            settlementRange:
+              SETTLEMENT_RANGES[paymentType] ??
+              getSettlementRange(paymentType, direction),
             approveQuote: async (
               approveParams: RampApproveQuoteParams
             ): Promise<void> => {
