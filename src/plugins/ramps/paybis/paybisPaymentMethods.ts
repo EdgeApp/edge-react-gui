@@ -53,13 +53,19 @@ export const PAYMENT_METHOD_MAP: Record<PaymentMethodId, FiatPaymentType> = {
 /**
  * Paybis's own method IDs for the buy payment types Edge quotes under them
  * only where the buy-pairs reply lists the ID for the request's fiat and
- * crypto. Elsewhere Apple Pay and Google Pay quote under the card's ID.
+ * crypto. Elsewhere Apple Pay and Google Pay quote under the card's ID,
+ * and the other types send no quote request.
  */
 export const PAYBIS_LISTED_BUY_METHOD_IDS: Partial<
   Record<FiatPaymentType, string>
 > = {
   applepay: 'method-id-apple-pay-credit-card',
-  googlepay: 'method-id-google-pay-credit-card'
+  googlepay: 'method-id-google-pay-credit-card',
+  neteller: 'method-id_bridgerpay_neteller',
+  paypal: 'method-id_bridgerpay_paypal',
+  sepa: 'method-id-manual-bank-transfer', // SEPA Bank Transfer
+  skrill: 'method-id_apm_bridgerpay_skrill',
+  wire: 'method-id-swift-bank-transfer' // SWIFT Bank Transfer
 }
 
 /**

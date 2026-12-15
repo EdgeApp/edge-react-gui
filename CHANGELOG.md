@@ -5,6 +5,7 @@
 - added: Support the Zcash NU8 network upgrade, which activates at mainnet block 3,685,000
 - added: Zcash custom server setting in Asset Settings
 - added: Paybis BLIK, Klarna, iDEAL, eps, MULTIBANCO, MB WAY, Swish, Belfius, Bancontact and BANCOMAT Pay buys, each in its own countries
+- added: Paybis PayPal, SEPA, SWIFT, Skrill and Neteller buys, each in its own countries
 - changed: Upgrade posthog-react-native to 4.90.1
 - changed: Paybis Apple Pay and Google Pay buys use Paybis's own Apple Pay and Google Pay methods
 - fixed: PostHog analytics keeps its state between launches again, instead of reporting an `expo-file-system` deprecation error to Sentry on every save

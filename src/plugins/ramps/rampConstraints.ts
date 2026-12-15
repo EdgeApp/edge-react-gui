@@ -43,6 +43,39 @@ const PAYBIS_KLARNA_COUNTRIES: Record<string, string[] | undefined> = {
 }
 
 /**
+ * The 27 member states of the European Union.
+ */
+const EU_COUNTRIES = `
+  AT, BE, BG, CY, CZ, DE, DK, EE, ES, FI, FR, GR, HR, HU,
+  IE, IT, LT, LU, LV, MT, NL, PL, PT, RO, SE, SI, SK`
+  .replace(/\s/g, '')
+  .split(',')
+
+/**
+ * The European Economic Area: the EU, Iceland, Liechtenstein and Norway.
+ */
+const EEA_COUNTRIES = [...EU_COUNTRIES, 'IS', 'LI', 'NO']
+
+/**
+ * The countries Paybis offers PayPal in: the EEA except Croatia, Hungary
+ * and Iceland, and the US. Paybis lists the UK as temporarily unavailable,
+ * and blocks GB anyway.
+ */
+const PAYBIS_PAYPAL_COUNTRIES = [
+  ...EEA_COUNTRIES.filter(country => !['HR', 'HU', 'IS'].includes(country)),
+  'US'
+]
+
+/**
+ * The US states where Paybis offers no PayPal. Paybis also leaves out
+ * Puerto Rico, which Edge's region list holds as a country of its own.
+ */
+const PAYBIS_PAYPAL_EXCLUDED_US_STATES = `
+  AK, AL, AR, LA, MN, ND, NM, NV, NY, VT, WA`
+  .replace(/\s/g, '')
+  .split(',')
+
+/**
  * yield true // enabled
  * yield false // disabled
  */
@@ -101,7 +134,8 @@ export function* constraintGenerator(
     yield forCountries.includes(params.regionCode.countryCode)
   }
 
-  if (params.paymentType === 'paypal') {
+  // Paybis gates its own PayPal in its block below
+  if (params.paymentType === 'paypal' && params.rampPluginId !== 'paybis') {
     const forCountries = `
       AE, AR, AT, AU, BE, BR, CA, CH, CL, CO,
       CZ, DE, DK, EG, ES, FI, FR, GH, GR, HK,
@@ -125,19 +159,21 @@ export function* constraintGenerator(
   //
 
   if (params.rampPluginId === 'paybis') {
+    const { countryCode, stateProvinceCode } = params.regionCode
+
     // Paybis is not supported in the UK (Great Britain)
-    yield params.regionCode.countryCode !== 'GB'
+    yield countryCode !== 'GB'
 
     // Enable Paybis sell (off-ramp) only for US debit/credit card.
     // For any non-US region or non-card payment method, block sell.
     if (params.direction === 'sell') {
-      yield params.regionCode.countryCode === 'US'
+      yield countryCode === 'US'
       yield params.paymentType === 'credit'
     }
 
     // Paybis offers iDEAL in the Netherlands only
     if (params.paymentType === 'ideal') {
-      yield params.regionCode.countryCode === 'NL'
+      yield countryCode === 'NL'
     }
 
     // Paybis offers Klarna with EUR and SEK only, each in its own countries.
@@ -146,7 +182,28 @@ export function* constraintGenerator(
     if (params.paymentType === 'klarna') {
       const fiatCurrencyCode = removeIsoPrefix(params.fiatCurrencyCode)
       const forCountries = PAYBIS_KLARNA_COUNTRIES[fiatCurrencyCode] ?? []
-      yield forCountries.includes(params.regionCode.countryCode)
+      yield forCountries.includes(countryCode)
+    }
+
+    // Paybis offers PayPal in its PayPal countries, and in the US outside
+    // the states it excludes. The state is checked only when the region
+    // has one, as the Paybis plugin checks its own excluded states.
+    if (params.paymentType === 'paypal') {
+      yield PAYBIS_PAYPAL_COUNTRIES.includes(countryCode)
+      if (countryCode === 'US' && stateProvinceCode != null) {
+        yield !PAYBIS_PAYPAL_EXCLUDED_US_STATES.includes(stateProvinceCode)
+      }
+    }
+
+    // Paybis offers SEPA bank transfers in the EU only
+    if (params.paymentType === 'sepa') {
+      yield EU_COUNTRIES.includes(countryCode)
+    }
+
+    // Neteller does not operate in the US. Skrill and SWIFT buys need no
+    // gate, as Paybis offers them worldwide.
+    if (params.paymentType === 'neteller') {
+      yield countryCode !== 'US'
     }
   }
 

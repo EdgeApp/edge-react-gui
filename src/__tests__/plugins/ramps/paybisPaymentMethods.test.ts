@@ -254,4 +254,40 @@ describe('getPaybisListedBuyMethodId', () => {
       ).toBeUndefined()
     }
   })
+
+  it.each<[FiatPaymentType, string, string, string]>([
+    ['neteller', 'method-id_bridgerpay_neteller', 'EUR', 'PLN'],
+    ['paypal', 'method-id_bridgerpay_paypal', 'SEK', 'MXN'],
+    ['sepa', 'method-id-manual-bank-transfer', 'EUR', 'USD'],
+    ['skrill', 'method-id_apm_bridgerpay_skrill', 'USD', 'SEK'],
+    ['wire', 'method-id-swift-bank-transfer', 'PLN', 'EUR']
+  ])(
+    'gives %s its ID %s with %s, which the recorded reply lists it with, and nothing with %s',
+    (paymentType, methodId, listedFiat, unlistedFiat) => {
+      expect(
+        getPaybisListedBuyMethodId(
+          fakePaybisLiveBuyMethods,
+          paymentType,
+          listedFiat,
+          'BTC'
+        )
+      ).toBe(methodId)
+      expect(
+        getPaybisListedBuyMethodId(
+          fakePaybisLiveBuyMethods,
+          paymentType,
+          unlistedFiat,
+          'BTC'
+        )
+      ).toBeUndefined()
+      expect(
+        getPaybisListedBuyMethodId(
+          fakePaybisLiveBuyMethods,
+          paymentType,
+          listedFiat,
+          'ETH'
+        )
+      ).toBeUndefined()
+    }
+  )
 })

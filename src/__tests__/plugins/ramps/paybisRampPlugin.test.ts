@@ -32,6 +32,7 @@ import type {
   RampQuoteRequest,
   SettlementRange
 } from '../../../plugins/ramps/rampPluginTypes'
+import { getSettlementRange } from '../../../plugins/ramps/utils/getSettlementRange'
 import {
   type FakeFetchCall,
   installFakeFetch
@@ -87,6 +88,11 @@ const CREDIT_SELL = 'method-id-mass-pay-credit-card-out'
 const REVOLUT_BUY = 'method-id_bridgerpay_revolutpay'
 const APPLE_PAY_BUY = 'method-id-apple-pay-credit-card'
 const GOOGLE_PAY_BUY = 'method-id-google-pay-credit-card'
+const NETELLER_BUY = 'method-id_bridgerpay_neteller'
+const PAYPAL_BUY = 'method-id_bridgerpay_paypal'
+const SEPA_BUY = 'method-id-manual-bank-transfer'
+const SKRILL_BUY = 'method-id_apm_bridgerpay_skrill'
+const SWIFT_BUY = 'method-id-swift-bank-transfer'
 const DISPLAY_NAME_IDS = fakePaybisDisplayNameBuyMethods.map(
   method => method.name
 )
@@ -301,6 +307,11 @@ const makeBuyRequest = (
     fiatCurrencyCode: `iso:${fiat}`,
     regionCode: { countryCode }
   })
+
+/** A Litecoin wallet, for a request with a crypto the fakes do not list. */
+const litecoinWallet = {
+  currencyInfo: { pluginId: 'litecoin' }
+} as unknown as EdgeCurrencyWallet
 
 const sortStrings = (list: string[]): string[] =>
   [...list].sort((a, b) => a.localeCompare(b))
@@ -822,8 +833,7 @@ describe('paybisRampPlugin display-name buy methods', () => {
     answeredIds = [CREDIT_BUY, ...DISPLAY_NAME_IDS]
     const quotes = await makePlugin().fetchQuotes({
       ...makeBuyRequest('PL', 'PLN'),
-      // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-      wallet: { currencyInfo: { pluginId: 'litecoin' } } as EdgeCurrencyWallet,
+      wallet: litecoinWallet,
       displayCurrencyCode: 'LTC'
     })
 
@@ -834,29 +844,40 @@ describe('paybisRampPlugin display-name buy methods', () => {
   })
 
   it('quotes no display-name method for the recorded live reply in NL with EUR', async () => {
-    answeredIds = [CREDIT_BUY, REVOLUT_BUY, APPLE_PAY_BUY, GOOGLE_PAY_BUY]
+    const listedIds = [
+      APPLE_PAY_BUY,
+      GOOGLE_PAY_BUY,
+      NETELLER_BUY,
+      PAYPAL_BUY,
+      SEPA_BUY,
+      SKRILL_BUY
+    ]
+    answeredIds = [CREDIT_BUY, REVOLUT_BUY, ...listedIds]
     const quotes = await makePlugin().fetchQuotes(makeBuyRequest('NL', 'EUR'))
 
-    // The IDs of the types that pass their gates, Apple Pay and Google Pay
-    // under their own:
+    // The IDs of the types that pass their gates, the listed methods under
+    // their own, and no SWIFT, which the reply does not list with EUR:
     expect(
       sortStrings(quoteBodies().map(body => body.paymentMethod ?? ''))
     ).toEqual(
       sortStrings([
         CREDIT_BUY,
-        APPLE_PAY_BUY,
-        GOOGLE_PAY_BUY,
         'method-id_bridgerpay_directa24_pix',
         'method-id_bridgerpay_directa24_pse',
         'method-id_bridgerpay_directa24_spei',
-        REVOLUT_BUY
+        REVOLUT_BUY,
+        ...listedIds
       ])
     )
     expect(sortStrings(quotes.map(quote => quote.paymentType))).toEqual([
       'applepay',
       'credit',
       'googlepay',
-      'revolut'
+      'neteller',
+      'paypal',
+      'revolut',
+      'sepa',
+      'skrill'
     ])
   })
 
@@ -999,8 +1020,7 @@ describe('paybisRampPlugin Apple Pay and Google Pay buys', () => {
     )
     const quotes = await makePlugin().fetchQuotes({
       ...makeBuyRequest('US', 'USD'),
-      // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-      wallet: { currencyInfo: { pluginId: 'litecoin' } } as EdgeCurrencyWallet,
+      wallet: litecoinWallet,
       displayCurrencyCode: 'LTC'
     })
 
@@ -1011,5 +1031,116 @@ describe('paybisRampPlugin Apple Pay and Google Pay buys', () => {
       CREDIT_BUY,
       CREDIT_BUY
     ])
+  })
+})
+
+describe('paybisRampPlugin live buy methods', () => {
+  /** Paybis's SWIFT processing time, which its SWIFT quotes show. */
+  const SWIFT_SETTLEMENT: SettlementRange = {
+    min: { value: 2, unit: 'days' },
+    max: { value: 3, unit: 'days' }
+  }
+
+  /**
+   * Each new buy type, with its method ID and a country and fiat the
+   * recorded reply lists it with.
+   */
+  const newBuys: Array<[FiatPaymentType, string, string, string]> = [
+    ['neteller', NETELLER_BUY, 'DE', 'EUR'],
+    ['paypal', PAYPAL_BUY, 'PL', 'PLN'],
+    ['sepa', SEPA_BUY, 'FR', 'EUR'],
+    ['skrill', SKRILL_BUY, 'US', 'USD'],
+    ['wire', SWIFT_BUY, 'SE', 'SEK']
+  ]
+
+  withRealTimers()
+
+  beforeEach(() => {
+    jest.spyOn(SafariView, 'show')
+  })
+
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  it.each(newBuys)(
+    'quotes and orders a %s buy under %s in %s with %s',
+    async (paymentType, methodId, countryCode, fiat) => {
+      answeredIds = [methodId]
+      const quotes = await makePlugin().fetchQuotes(
+        makeBuyRequest(countryCode, fiat)
+      )
+
+      expect(quotes.map(quote => quote.paymentType)).toEqual([paymentType])
+      expect(quotes[0].settlementRange).toEqual(
+        paymentType === 'wire'
+          ? SWIFT_SETTLEMENT
+          : getSettlementRange(paymentType, 'buy')
+      )
+      expect(
+        quoteBodies().filter(body => body.paymentMethod === methodId)
+      ).toEqual([
+        expect.objectContaining({
+          currencyCodeFrom: fiat,
+          currencyCodeTo: 'BTC'
+        })
+      ])
+      expect(await orderMethodIds(quotes, [paymentType])).toEqual([methodId])
+    }
+  )
+
+  it('leaves the wire range other providers share', () => {
+    expect(getSettlementRange('wire', 'buy')).not.toEqual(SWIFT_SETTLEMENT)
+  })
+
+  it.each<[string, string, string[], string[]]>([
+    // SWIFT lists no EUR:
+    [
+      'DE',
+      'EUR',
+      [NETELLER_BUY, PAYPAL_BUY, SEPA_BUY, SKRILL_BUY],
+      [SWIFT_BUY]
+    ],
+    // SEPA, Skrill and Neteller list no PLN:
+    ['PL', 'PLN', [PAYPAL_BUY, SWIFT_BUY], [NETELLER_BUY, SEPA_BUY, SKRILL_BUY]]
+  ])(
+    'buys in %s with %s under %j, and sends nothing under %j, which the reply does not list with that fiat',
+    async (countryCode, fiat, quotedIds, unquotedIds) => {
+      answeredIds = quotedIds
+      await makePlugin().fetchQuotes(makeBuyRequest(countryCode, fiat))
+
+      for (const methodId of quotedIds) {
+        expect(countQuotedUnder(methodId)).toBe(1)
+      }
+      for (const methodId of unquotedIds) {
+        expect(countQuotedUnder(methodId)).toBe(0)
+      }
+    }
+  )
+
+  it('sends no buy request under a new method for a crypto the reply does not list it with', async () => {
+    // Here the card buys Litecoin with EUR, and the other methods only
+    // Bitcoin:
+    buyMethods = fakePaybisLiveBuyMethods.map(method =>
+      method.name === CREDIT_BUY
+        ? { ...method, pairs: [{ from: 'EUR', to: [{ currencyCode: 'LTC' }] }] }
+        : method
+    )
+    const quotes = await makePlugin().fetchQuotes({
+      ...makeBuyRequest('DE', 'EUR'),
+      wallet: litecoinWallet,
+      displayCurrencyCode: 'LTC'
+    })
+
+    expect(quotes.map(quote => quote.paymentType)).toContain('credit')
+    for (const methodId of [
+      NETELLER_BUY,
+      PAYPAL_BUY,
+      SEPA_BUY,
+      SKRILL_BUY,
+      SWIFT_BUY
+    ]) {
+      expect(countQuotedUnder(methodId)).toBe(0)
+    }
   })
 })

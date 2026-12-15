@@ -12,26 +12,27 @@ export interface FakePaybisBuyMethod extends PaybisBuyMethod {
 
 /**
  * The eleven entries of Paybis's live buy-pairs reply for Edge's key, as
- * recorded on 2026-12-10, with their method IDs and display names. Each is
- * trimmed to its Bitcoin pairs for EUR and USD, or for SPEI to MXN, its one
- * fiat, so none lists another fiat, though the recorded card, Apple Pay,
- * Google Pay, PayPal, Revolut Pay and SWIFT entries also list PLN and SEK.
+ * recorded on 2026-12-10 and again on 2026-12-14, with their method IDs and
+ * display names. Each is trimmed to its Bitcoin pairs for those of EUR, PLN,
+ * SEK and USD that it lists, or for SPEI to MXN, its one fiat. The card,
+ * Apple Pay, Google Pay, PayPal and Revolut Pay entries list all four, and
+ * SWIFT all but EUR.
  */
 export const fakePaybisLiveBuyMethods: FakePaybisBuyMethod[] = [
   {
     name: 'method-id-apple-pay-credit-card',
     displayName: 'Apple Pay',
-    pairs: btcPairs('EUR', 'USD')
+    pairs: btcPairs('EUR', 'PLN', 'SEK', 'USD')
   },
   {
     name: 'method-id-credit-card',
     displayName: 'Credit/Debit Card',
-    pairs: btcPairs('EUR', 'USD')
+    pairs: btcPairs('EUR', 'PLN', 'SEK', 'USD')
   },
   {
     name: 'method-id-google-pay-credit-card',
     displayName: 'Google Pay',
-    pairs: btcPairs('EUR', 'USD')
+    pairs: btcPairs('EUR', 'PLN', 'SEK', 'USD')
   },
   {
     name: 'method-id-manual-bank-transfer',
@@ -46,12 +47,12 @@ export const fakePaybisLiveBuyMethods: FakePaybisBuyMethod[] = [
   {
     name: 'method-id_bridgerpay_paypal',
     displayName: 'PayPal',
-    pairs: btcPairs('EUR', 'USD')
+    pairs: btcPairs('EUR', 'PLN', 'SEK', 'USD')
   },
   {
     name: 'method-id_bridgerpay_revolutpay',
     displayName: 'Revolut Pay',
-    pairs: btcPairs('EUR', 'USD')
+    pairs: btcPairs('EUR', 'PLN', 'SEK', 'USD')
   },
   {
     name: 'method-id_bridgerpay_directa24_spei',
@@ -71,7 +72,7 @@ export const fakePaybisLiveBuyMethods: FakePaybisBuyMethod[] = [
   {
     name: 'method-id-swift-bank-transfer',
     displayName: 'SWIFT Bank Transfer',
-    pairs: btcPairs('USD')
+    pairs: btcPairs('PLN', 'SEK', 'USD')
   }
 ]
 
