@@ -459,12 +459,14 @@ export interface Theme {
   paymentTypeLogoKlarna: ImageProp
   paymentTypeLogoMbWay: ImageProp
   paymentTypeLogoMultibanco: ImageProp
+  paymentTypeLogoNeteller: ImageProp
   paymentTypeLogoPayid: ImageProp
   paymentTypeLogoPaynow: ImageProp
   paymentTypeLogoPaypal: ImageProp
   paymentTypeLogoPix: ImageProp
   paymentTypeLogoPoli: ImageProp
   paymentTypeLogoRevolut: ImageProp
+  paymentTypeLogoSkrill: ImageProp
   paymentTypeLogoSofort: ImageProp
   paymentTypeLogoSwish: ImageProp
   paymentTypeLogoUpi: ImageProp

@@ -23,17 +23,20 @@ describe('paymentTypeIcons', () => {
     paymentTypeLogoKlarna: { uri: 'klarna-icon.png' },
     paymentTypeLogoMbWay: { uri: 'mb-way-icon.png' },
     paymentTypeLogoMultibanco: { uri: 'multibanco-icon.png' },
+    paymentTypeLogoNeteller: { uri: 'neteller-icon.png' },
     paymentTypeLogoPayid: { uri: 'payid-icon.png' },
     paymentTypeLogoPaypal: { uri: 'paypal-icon.png' },
     paymentTypeLogoPix: { uri: 'pix-icon.png' },
     paymentTypeLogoRevolut: { uri: 'revolut-icon.png' },
+    paymentTypeLogoSkrill: { uri: 'skrill-icon.png' },
     paymentTypeLogoSwish: { uri: 'swish-icon.png' },
     paymentTypeLogoVenmo: { uri: 'venmo-icon.png' },
     paymentTypeLogoVietQr: { uri: 'vietqr-icon.png' }
   } as any
 
-  // The eight domestic schemes, with their theme keys and mock icons:
-  const domesticSchemes: Array<[FiatPaymentType, keyof Theme, string]> = [
+  // The eight domestic schemes and the Neteller and Skrill e-wallets, with
+  // their theme keys and mock icons:
+  const brandLogos: Array<[FiatPaymentType, keyof Theme, string]> = [
     ['bancomatpay', 'paymentTypeLogoBancomatPay', 'bancomat-pay-icon.png'],
     ['bancontact', 'paymentTypeLogoBancontact', 'bancontact-icon.png'],
     ['belfius', 'paymentTypeLogoBelfius', 'belfius-icon.png'],
@@ -41,6 +44,8 @@ describe('paymentTypeIcons', () => {
     ['eps', 'paymentTypeLogoEps', 'eps-icon.png'],
     ['mbway', 'paymentTypeLogoMbWay', 'mb-way-icon.png'],
     ['multibanco', 'paymentTypeLogoMultibanco', 'multibanco-icon.png'],
+    ['neteller', 'paymentTypeLogoNeteller', 'neteller-icon.png'],
+    ['skrill', 'paymentTypeLogoSkrill', 'skrill-icon.png'],
     ['swish', 'paymentTypeLogoSwish', 'swish-icon.png']
   ]
 
@@ -54,7 +59,7 @@ describe('paymentTypeIcons', () => {
       expect(getPaymentTypeThemeKey('vietqr')).toBe('paymentTypeLogoVietQr')
     })
 
-    it.each(domesticSchemes)(
+    it.each(brandLogos)(
       'should return the brand logo key for %s',
       (paymentType, themeKey) => {
         expect(getPaymentTypeThemeKey(paymentType)).toBe(themeKey)
@@ -87,7 +92,7 @@ describe('paymentTypeIcons', () => {
       })
     })
 
-    it.each(domesticSchemes)(
+    it.each(brandLogos)(
       'should return the brand logo for %s',
       (paymentType, themeKey, uri) => {
         expect(getPaymentTypeIcon(paymentType, mockTheme)).toEqual({ uri })

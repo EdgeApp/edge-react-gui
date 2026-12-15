@@ -27,6 +27,11 @@ describe('paymentTypeUtils', () => {
       expect(getPaymentTypeDisplayName('swish')).toBe('Swish')
     })
 
+    it('should return the brand spelling for the e-wallets', () => {
+      expect(getPaymentTypeDisplayName('neteller')).toBe('Neteller')
+      expect(getPaymentTypeDisplayName('skrill')).toBe('Skrill')
+    })
+
     it('should return original value for unknown payment types', () => {
       expect(getPaymentTypeDisplayName('unknown')).toBe('unknown')
       expect(getPaymentTypeDisplayName('newpaymenttype')).toBe('newpaymenttype')

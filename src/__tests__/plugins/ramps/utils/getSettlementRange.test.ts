@@ -5,7 +5,9 @@ import type { SettlementRange } from '../../../../plugins/ramps/rampPluginTypes'
 import { getSettlementRange } from '../../../../plugins/ramps/utils/getSettlementRange'
 import { fakeFiatPaymentTypes } from '../../../../util/fake/fakeFiatPaymentTypes'
 
-const domesticSchemes: FiatPaymentType[] = [
+// The eight domestic schemes and the Neteller and Skrill e-wallets, all of
+// which Paybis lists as instant:
+const instantTypes: FiatPaymentType[] = [
   'bancomatpay',
   'bancontact',
   'belfius',
@@ -13,6 +15,8 @@ const domesticSchemes: FiatPaymentType[] = [
   'eps',
   'mbway',
   'multibanco',
+  'neteller',
+  'skrill',
   'swish'
 ]
 
@@ -41,7 +45,7 @@ describe('getSettlementRange', () => {
     }
   })
 
-  it.each(domesticSchemes)('settles %s like iDEAL both ways', paymentType => {
+  it.each(instantTypes)('settles %s like iDEAL both ways', paymentType => {
     expect(getSettlementRange(paymentType, 'buy')).toEqual(zeroMinutesToADay)
     expect(getSettlementRange(paymentType, 'sell')).toEqual(zeroMinutesToADay)
     expect(getSettlementRange(paymentType, 'buy')).toEqual(
