@@ -14,6 +14,7 @@
 - changed: Moved transaction display metadata, denominations, spam-threshold resolution, local settings, the transaction export pipeline, transaction tagging, locale selection, exchange rates and the network helpers out of GUI-only modules so they load under plain Node.
 - changed: Exports write no files when the account's settings could not be read at login, and leave out the Bitwave file when no Bitwave account ID is given, saying so in both cases, where they were written with default units and fiat or an empty account ID.
 - changed: Paybis Apple Pay and Google Pay buys use Paybis's own Apple Pay and Google Pay methods
+- changed: LibertyX, Bits of Gold and DFX follow the info server's ramp filter, as the other buy and sell providers do
 - fixed: Editing a custom server keeps it in its place in the server list
 - fixed: PostHog analytics keeps its state between launches again, instead of reporting an `expo-file-system` deprecation error to Sentry on every save
 - fixed: Historical rate requests are capped below the rates server's 100-asset limit, where the previous check let a batch reach 101 and the rejection priced the whole page at zero.
