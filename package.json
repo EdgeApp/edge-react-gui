@@ -111,7 +111,7 @@
     "detect-bundler": "^1.1.0",
     "disklet": "^0.6.0",
     "edge-core-js": "^2.55.1",
-    "edge-currency-accountbased": "^4.110.0",
+    "edge-currency-accountbased": "^4.111.0",
     "edge-currency-plugins": "^3.18.0",
     "edge-exchange-plugins": "^2.64.0",
     "edge-info-server": "^3.16.1",
@@ -188,7 +188,7 @@
     "use-context-selector": "^2.0.0",
     "yaob": "^0.4.0",
     "yavent": "^0.1.5",
-    "zcash-native": "0.1.1",
+    "zcash-native": "0.2.0",
     "zcashname-sdk": "^0.7.2"
   },
   "devDependencies": {
