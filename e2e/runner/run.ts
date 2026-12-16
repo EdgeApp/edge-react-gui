@@ -50,6 +50,7 @@ import { setLockRunId } from './compositions/dirLock'
 import type { RunnerConfig } from './config'
 import { Containment } from './contain'
 import { type DevicesClient, type Lease, masonDevices } from './devices'
+import type { EdgeCli } from './edgeCli'
 import {
   Blocked,
   EXIT_CODES,
@@ -92,9 +93,12 @@ import {
   type Timers
 } from './mesh'
 import { hide } from './redact'
+import type { ApiKeyPair } from './stacks/baseline'
+import { readApiKeys } from './stacks/pool'
 import { type ControlClient, restoreWorlds } from './stacks/restore'
 
 export type SetupPhase =
+  | 'cli'
   | 'build'
   | 'stack'
   | 'restore'
@@ -161,6 +165,8 @@ export interface RunDeps {
   control: (handle: StackHandle) => ControlClient
   goldens: () => Promise<GoldenStore>
   download: (buildId: number, path: string, part: string) => Promise<void>
+  /** Builds the checkout's CLI (edgeCli.ts), for a spec that declares `cli: true`. */
+  edgeCli: (checkout: string) => Promise<EdgeCli>
   containment?: Containment
 }
 
@@ -489,6 +495,19 @@ export async function runTest(
         `--accept-goldens is refused with --production: a stage's goldens are the develop app's`
       )
 
+    // The checkout's own CLI, for a spec that calls ctx.cli, before anything
+    // is procured: a CLI that does not build costs no build, stack or lease.
+    let edgeCli: { cli: EdgeCli; key: ApiKeyPair } | undefined
+    if (needs.cli === true) {
+      setPhase('cli')
+      // Every stack registers the API-key fixture's cli pair:
+      const key = readApiKeys(
+        join(checkout, 'e2e', 'fixtures', 'stack', 'apiKeys.json')
+      ).cli
+      edgeCli = { cli: await deps.edgeCli(checkout), key }
+      phase = undefined
+    }
+
     // 4. The composition's build, and the app ids from it:
     setPhase('build')
     const build = await deps.build(options.withs, checkout, {
@@ -656,6 +675,11 @@ export async function runTest(
     watch.during = 'scenario'
     const containment = deps.containment ?? new Containment({ say })
     const uninstall = containment.install()
+    const cliSession = edgeCli?.cli.open({
+      stackName: stack.name,
+      runDir,
+      key: edgeCli.key
+    })
     try {
       await containment.within(runId, async () => {
         await containment.guard(
@@ -663,7 +687,10 @@ export async function runTest(
             spec,
             scenario,
             handoff,
-            { mason: masonDevices(devices) },
+            {
+              mason: masonDevices(devices),
+              ...(cliSession == null ? {} : { cli: cliSession })
+            },
             { log: say }
           )
         )
@@ -673,6 +700,9 @@ export async function runTest(
       say(`the scenario stopped: ${reason}`)
     } finally {
       uninstall()
+      await cliSession?.close().catch((error: unknown) => {
+        say(`the CLI session did not close: ${String(error)}`)
+      })
     }
     result = readResult(runDir)
     status =

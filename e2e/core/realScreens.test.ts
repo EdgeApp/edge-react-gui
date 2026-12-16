@@ -17,6 +17,7 @@ import { signInWithPassword } from '../rigs/login'
 import { dismissModals } from '../rigs/modals'
 import { goBack, openAssets } from '../rigs/navigation'
 import { openSettings, openSideMenu } from '../rigs/sideMenu'
+import { makeFakeCli } from '../test/fakeCli'
 import {
   type FakeDevice,
   type FakeDeviceOptions,
@@ -168,7 +169,7 @@ async function run(
     spec,
     scenario,
     handoff(platform),
-    { mason: { attach: async () => device } },
+    { mason: { attach: async () => device }, cli: makeFakeCli().cli },
     // No pins: the goldens stay unbaselined whatever the gate commits:
     { control, e2eDir: makeE2eDir(dir) }
   )
@@ -228,7 +229,7 @@ async function runPinned(
       ...handoff(platform),
       goldens: { dir: goldensDir, stage: 'paul_e2eHarness' }
     },
-    { mason: { attach: async () => device } },
+    { mason: { attach: async () => device }, cli: makeFakeCli().cli },
     { control, e2eDir }
   )
   return { device, result, seen }

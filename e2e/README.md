@@ -52,6 +52,7 @@ npm run -s e2e -- world build|verify <world> --stack <handle file>
 - `stack: 'isolated'`, a pool stack of the test's own.
 - `stackOptions` (optional): what a scenario's stack needs beyond the default, `{ <scenario>: { push: 'deliver' } }`. That scenario's stack sends pushes through Firebase to the phone; every other scenario's stack captures them. Validation refuses an entry that names no scenario, or an unknown option or push mode. See the runner README's Delivering push.
 - `fixtures`: the worlds the runner restores before the scenario; `apps`: `edge-ios` and `edge-android`, whose ids the caller passes; `secrets`: the third-party keys the test reads with `ctx.secret`, none today.
+- `cli: true` (optional): the scenario drives this checkout's own CLI with `ctx.cli`. The runner builds it (`npm run build:cli`, `lib/edgeCli.js`) before it procures anything, so a CLI that does not build costs no app build, stack or lease. See The CLI below.
 - `minutes`, and `scenarios`, named functions of the context.
 
 A scenario takes an `EdgeE2eContext`: `ctx.device(role)`, the Mason device the
@@ -60,8 +61,9 @@ runner leased for the role; `ctx.platform(role)`; `ctx.app(kind or role)`;
 stack's control routes; `ctx.secret(name)`, declared names only;
 `ctx.composition`, the modules the app was built from (module → commit, or
 `npm:<version>`; a module the run did not name may be absent);
-`ctx.checkpoint`, `ctx.recordScreen` and `ctx.streamScreen`; and `ctx.runDir`,
-the only place a scenario writes.
+`ctx.checkpoint`, `ctx.recordScreen` and `ctx.streamScreen`; `ctx.cli`, for a
+spec that declares `cli: true`; and `ctx.runDir`, the only place a scenario
+writes.
 
 - Name a test for the behaviour it proves.
 - A scenario sets up its own state and depends on no other scenario.
@@ -69,6 +71,22 @@ the only place a scenario writes.
 - Launch with `launchCleared` (`rigs/launch.ts`), never `clearState`. The runner has cleared the app and pointed it at the stack with `edge://e2e/stack?name=<pool name>`, and clearing again would erase the saved stack. The one exception is a scenario that checks the app off a stack, as its last step: `launchOffStack` (`rigs/launch.ts`) clears the app and launches it on no stack, trying the launch again while an iPhone's reinstall is still in progress.
 - Select by visible text first. An id is safe only when it is the app's own `testID` and the device's hierarchy shows it: a library's testID (edge-login-ui-rn's, say) may not reach the native view on an iPhone, so `tapOneOf` (`rigs/tap.ts`) tries the text and then the id. A form field is the other way round: tap its input's id (`usernameFormField.textInput`) only, never its label, since on an iPhone a tap on the field's label does not move focus and the text would go into another field. When a screen has nothing that holds still, ask for a `testID` in the app.
 - A signed-in account lands on Home: open the wallet list with `openAssets`. Go back with `goBack` (`rigs/navigation.ts`), never `back` alone: an iPhone's driver has no back, so it taps the header's chevron there.
+
+## The CLI
+
+`ctx.cli(args, { env })` runs the CLI built from this checkout, never one
+installed elsewhere, against the scenario's own stack, and answers
+`{ code, stdout, stderr, json }`: `json` is stdout parsed when it is JSON, and a
+nonzero exit is answered, not thrown. `rigs/edgeCli.ts` has `cliOk` (a call
+that must succeed and answer JSON; anything else fails the scenario, since the
+CLI is the product's code), `cliSignIn(ctx, account)` and `cliWalletNames`.
+`tests/platform/devices/tour.e2e.ts` signs the CLI in to the world's account
+and checks it lists the wallets the app then shows.
+
+- The runner sets `--stack <the run's stack>` and `-d <a data directory of the scenario's own>` on every call, so `ctx.cli` refuses `--stack`, `-t`, `--fake`, `-d`, `-k` and `-c`.
+- A password, PIN or key goes in an `EDGE_CLI_*` variable (`EDGE_CLI_PASSWORD`, and `EDGE_CLI_NEW_PASSWORD` and `EDGE_CLI_NEW_PIN` for `create-account`), never in the arguments: `ctx.cli` refuses `--password`, `-p`, `--pin`, `--login-key` and the other secret flags. Only `EDGE_CLI_*` variables pass, and none of the runner's own environment but `PATH` reaches the CLI.
+- Its key is the API-key fixture's `cli` pair, which every stack registers. Its plugins are the ones the checkout's `config.json` turns on (`corePlugins`, `swapPlugins`, `BETA_FEATURES`), as the app's are: a stack's info server serves every key an empty layer, so without that file the CLI has only the plugins that need no keys.
+- Its engine runs under a short private home, and the runner stops it after the scenario, whatever the scenario's end. Every call is written to `<runDir>/cli.log`, its variables named and not shown, with every secret the runner knows hidden.
 
 ## The lint
 

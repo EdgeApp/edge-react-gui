@@ -38,6 +38,7 @@ export function normalizedNeeds(spec) {
     })),
     fixtures: spec.fixtures ?? [],
     secrets: spec.secrets ?? [],
+    cli: spec.cli === true,
     stack: 'isolated',
     stackOptions: { ...(spec.stackOptions ?? {}) },
     minutes: spec.minutes ?? 5
@@ -64,7 +65,7 @@ export async function runScenario(spec, scenario, handoff, live) {
   let status = 'passed'
   let reason
   try {
-    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff })
+    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli })
     if (typeof answer === 'string') status = answer
   } catch (error) {
     status = error.status ?? 'failed'
@@ -89,6 +90,14 @@ export async function runScenario(spec, scenario, handoff, live) {
   return result
 }
 `
+
+/** The fake CLI's answers on the hello world, by command; `{ ok: true }` for others. */
+const CLI_ANSWERS: Record<string, object> = {
+  'wait-for-all-wallets': { unloadedWallets: [] },
+  'currency-wallets': {
+    currencyWallets: [{ name: 'My Bitcoin' }, { name: 'My Ethereum' }]
+  }
+}
 
 /** A hello-shaped spec for the fixture checkout. */
 export const FIXTURE_SPEC = `
@@ -127,6 +136,14 @@ export function fixtureCheckout(options: { spec?: string } = {}): {
   }
   write('package.json', '{ "name": "edge-react-gui-fixture" }\n')
   write('e2e/core/harness.ts', FIXTURE_HARNESS)
+  const pair = (n: number): object => ({
+    apiKey: `fixture-key-${n}`,
+    apiSecret: `${n}`.repeat(64)
+  })
+  write(
+    'e2e/fixtures/stack/apiKeys.json',
+    JSON.stringify({ app: pair(1), harness: pair(2), cli: pair(3) })
+  )
   write('e2e/tests/accounts/login/wallets.e2e.ts', options.spec ?? FIXTURE_SPEC)
   return {
     checkout,
@@ -259,6 +276,32 @@ export function runDeps(
     download: async (buildId: number, path: string) => {
       events.push(`download ${buildId}`)
       writeFileSync(path, fake.buildBytes(buildId))
+    },
+    edgeCli: async (checkout: string) => {
+      events.push('cli build')
+      return {
+        bundle: `${checkout}/lib/edgeCli.js`,
+        appConfig: {},
+        open: ({
+          stackName,
+          key
+        }: {
+          stackName: string
+          key: { apiKey: string }
+        }) => {
+          events.push(`cli open ${stackName} ${key.apiKey}`)
+          return {
+            run: async (args: string[]) => {
+              events.push(`cli ${args.join(' ')}`)
+              const answer = CLI_ANSWERS[args[0]] ?? { ok: true }
+              return { code: 0, stdout: JSON.stringify(answer), stderr: '' }
+            },
+            close: async () => {
+              events.push('cli close')
+            }
+          }
+        }
+      }
     },
     ...overrides
   }

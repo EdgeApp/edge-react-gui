@@ -37,6 +37,8 @@ export interface NormalizedNeeds {
   }>
   fixtures: string[]
   secrets: string[]
+  /** The spec calls `ctx.cli`: the runner builds the checkout's CLI and hands a session. */
+  cli?: boolean
   stack: 'isolated'
   /** Scenario name → its stack's needs (`push: 'deliver'`); absent from an older harness. */
   stackOptions?: Record<string, { push?: PushMode }>
@@ -96,7 +98,7 @@ export interface HarnessModule {
     spec: Spec,
     scenario: string,
     handoff: Handoff,
-    live: { mason: unknown },
+    live: { mason: unknown; cli?: unknown },
     opts?: { log?: (line: string) => void }
   ) => Promise<{ status?: string; [field: string]: unknown }>
 }
@@ -118,7 +120,8 @@ export function readNeeds(harness: HarnessModule, spec: Spec): NormalizedNeeds {
   return {
     ...needs,
     fixtures: Array.isArray(needs.fixtures) ? needs.fixtures : [],
-    secrets: Array.isArray(needs.secrets) ? needs.secrets : []
+    secrets: Array.isArray(needs.secrets) ? needs.secrets : [],
+    cli: needs.cli === true
   }
 }
 

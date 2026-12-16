@@ -1,4 +1,6 @@
 import { defineHarness } from '../../../core/e2eSpec'
+import { CheckpointFailure } from '../../../core/result'
+import { cliOk, cliSignIn, cliWalletNames } from '../../../rigs/edgeCli'
 import { launchCleared } from '../../../rigs/launch'
 import { SIGN_IN_TEXT, signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
@@ -13,15 +15,19 @@ import { closeRow, openRowActions, sendActions } from '../../../rigs/walletList'
 /** A row near the bottom of Settings, below the first screen on any phone. */
 const LAST_SETTINGS_ROW = { text: 'Clear Logs' }
 
+/** The world's wallets, as the app's wallet list and the CLI both name them. */
+const WALLETS = ['My Bitcoin', 'My Ethereum']
+
 /**
- * The sample test that proves the framework: every device tool once, on the
- * hello world. It asserts no balance or fiat value.
+ * The sample test that proves the framework: every device tool once, and the
+ * checkout's own CLI, on the hello world. It asserts no balance or fiat value.
  */
 export default defineHarness({
   id: 'platform/devices/tour',
-  title: 'A tour of every device tool on the wallet list and Settings',
+  title:
+    "A tour of every device tool on the wallet list and Settings, and of the checkout's CLI",
   kind: 'e2e',
-  covers: ['e2e/core/**', 'e2e/rigs/**'],
+  covers: ['e2e/core/**', 'e2e/rigs/**', 'e2e/runner/edgeCli.ts', 'src/cli/**'],
   surfaces: {
     'ios-app': {
       devices: [
@@ -40,10 +46,23 @@ export default defineHarness({
   },
   stack: 'isolated',
   fixtures: ['hello'],
+  cli: true,
   apps: ['edge-ios', 'edge-android'],
   minutes: 10,
   scenarios: {
     async tour(ctx) {
+      // The CLI, built from this checkout, signs in to the same account on
+      // the same stack and lists the wallets the app is about to show:
+      await cliSignIn(ctx, ctx.account('user'))
+      const names = await cliWalletNames(ctx)
+      for (const name of WALLETS) {
+        if (!names.includes(name))
+          throw new CheckpointFailure(
+            `edge-cli lists ${JSON.stringify(names)}, without ${name}`
+          )
+      }
+      await cliOk(ctx, ['logout'])
+
       // tapOn, inputText and pressKey, through the login rig:
       await launchCleared(ctx, 'phone')
       await signInWithPassword(ctx, ctx.account('user'), 'phone')
@@ -53,8 +72,7 @@ export default defineHarness({
       await ctx.checkpoint('wallets-listed', {
         on: 'phone',
         expect: [
-          { text: 'My Bitcoin' },
-          { text: 'My Ethereum' },
+          ...WALLETS.map(text => ({ text })),
           { text: SIGN_IN_TEXT, absent: true }
         ],
         // This screen takes no golden image, since its rows show live

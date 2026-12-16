@@ -493,6 +493,76 @@ describe('runScenario checks the handoff first', () => {
     ).toBe('harness-error')
   })
 
+  it("runs ctx.cli through the runner's CLI when the spec declares cli", async () => {
+    const calls: string[][] = []
+    const answers: unknown[] = []
+    const spec = {
+      ...hello,
+      cli: true,
+      scenarios: {
+        cli: async (ctx: EdgeE2eContext) => {
+          answers.push(
+            (await ctx.cli(['account-info'], { env: { EDGE_CLI_PIN: '1' } }))
+              .json
+          )
+        }
+      }
+    }
+    const withCli: Live = {
+      ...live(),
+      cli: {
+        run: async args => {
+          calls.push(args)
+          return { code: 0, stdout: '{"loggedIn":true}', stderr: '' }
+        }
+      }
+    }
+    const result = await runScenario(spec, 'cli', handoff(), withCli, {
+      control
+    })
+    expect(result.status).toBe('passed')
+    expect(calls).toEqual([['account-info']])
+    expect(answers).toEqual([{ loggedIn: true }])
+  })
+
+  it('blocks a spec that declares cli when the runner gives none', async () => {
+    const result = await runScenario(
+      { ...hello, cli: true },
+      'hello',
+      handoff(),
+      live(),
+      { control }
+    )
+    expect(result).toMatchObject({
+      status: 'blocked',
+      reason: 'The spec declares cli: true, and the runner gave no CLI'
+    })
+  })
+
+  it('is a harness error to call ctx.cli without declaring cli', async () => {
+    const spec = {
+      ...hello,
+      scenarios: {
+        cli: async (ctx: EdgeE2eContext) => {
+          await ctx.cli(['account-info'])
+        }
+      }
+    }
+    const withCli: Live = {
+      ...live(),
+      cli: {
+        run: async () => ({ code: 0, stdout: '', stderr: '' })
+      }
+    }
+    const result = await runScenario(spec, 'cli', handoff(), withCli, {
+      control
+    })
+    expect(result).toMatchObject({
+      status: 'harness-error',
+      reason: expect.stringContaining("ctx.cli needs the spec's cli: true")
+    })
+  })
+
   it("gives a scenario the run's composition", async () => {
     const seen: Array<Record<string, string>> = []
     const spec = {

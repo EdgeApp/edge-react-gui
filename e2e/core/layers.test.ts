@@ -21,6 +21,7 @@ import {
   jest
 } from '@jest/globals'
 
+import { HELLO_CLI_ANSWERS, makeFakeCli } from '../test/fakeCli'
 import {
   type FakeDevice,
   type FakeDeviceOptions,
@@ -1074,6 +1075,31 @@ describe('media', () => {
 describe('the tour', () => {
   const TOUR_GOLDENS = ['settings-scrolled']
 
+  it("fails before the app when the CLI does not list the world's wallets", async () => {
+    device = makeFakeDevice({ screen: [], foreground: APP })
+    const { cli, calls } = makeFakeCli({
+      ...HELLO_CLI_ANSWERS,
+      'currency-wallets': { currencyWallets: [{ name: 'My Bitcoin' }] }
+    })
+    const result = await runScenario(
+      tour,
+      'tour',
+      handoff(),
+      { mason: { attach: async () => device }, cli },
+      { control, e2eDir }
+    )
+    expect(result).toMatchObject({
+      status: 'failed',
+      reason: 'edge-cli lists ["My Bitcoin"], without My Ethereum'
+    })
+    expect(calls.map(call => call.args[0])).toEqual([
+      'login-with-password',
+      'wait-for-all-wallets',
+      'currency-wallets'
+    ])
+    expect(device.log).toEqual([])
+  })
+
   for (const platform of ['ios', 'android'] as const) {
     for (const mode of ['unpinned', 'pinned', 'default e2e dir'] as const) {
       const pinned = mode === 'pinned'
@@ -1141,6 +1167,7 @@ describe('the tour', () => {
           )
           return out
         }
+        const tourCli = makeFakeCli()
         const result = await runScenario(
           tour,
           'tour',
@@ -1158,7 +1185,7 @@ describe('the tour', () => {
                 },
                 apps: { 'edge-android': appId }
               }),
-          { mason: { attach: async () => device } },
+          { mason: { attach: async () => device }, cli: tourCli.cli },
           // The runner passes no e2eDir, so the pins come from this checkout:
           mode === 'default e2e dir' ? { control } : { control, e2eDir }
         )
@@ -1305,6 +1332,17 @@ describe('the tour', () => {
         expect(result.media.map(m => [m.name, m.verdict])).toEqual([
           ['tour-swipe', 'saved'],
           ['tour-stream', 'saved']
+        ])
+        // The CLI signs in as the world's account, its password in a
+        // variable, and lists its wallets before the app is touched:
+        expect(tourCli.calls).toEqual([
+          {
+            args: ['login-with-password', '--username=fixture-user'],
+            env: { EDGE_CLI_PASSWORD: 'fixture-pass' }
+          },
+          { args: ['wait-for-all-wallets'], env: {} },
+          { args: ['currency-wallets'], env: {} },
+          { args: ['logout'], env: {} }
         ])
         for (const file of ['tour-swipe.mp4', 'tour-stream.mp4']) {
           expect(existsSync(join(dir, 'run', file))).toBe(true)

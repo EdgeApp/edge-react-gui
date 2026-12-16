@@ -138,6 +138,29 @@ describe('the real harness', () => {
     // The bucket is empty, so a checkout that pins the golden is blocked;
     // the comparison itself is the next test's.
     const answer = await runTest(deps, options(TOUR, { runDir }))
+    // The checkout's CLI is built before the app, handed to the harness for
+    // the stack, signs in and lists the wallets, and is closed at the end:
+    const cli = deps.events.filter(event => event.startsWith('cli'))
+    // The open names the stack and the checkout's API-key fixture's cli key:
+    const { cli: cliKey } = JSON.parse(
+      readFileSync(
+        join(__dirname, '..', 'fixtures', 'stack', 'apiKeys.json'),
+        'utf8'
+      )
+    )
+    assert.deepEqual(cli, [
+      'cli build',
+      `cli open p07 ${cliKey.apiKey}`,
+      'cli login-with-password --username=e2e-hello-user',
+      'cli wait-for-all-wallets',
+      'cli currency-wallets',
+      'cli logout',
+      'cli close'
+    ])
+    assert.equal(
+      deps.events.indexOf('cli build') < deps.events.indexOf('build'),
+      true
+    )
     if (answer.status === 'blocked') {
       // The checkout pins an image this fake bucket does not hold:
       assert.match(answer.reason ?? '', /is pinned at/)

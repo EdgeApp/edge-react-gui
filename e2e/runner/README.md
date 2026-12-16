@@ -616,7 +616,10 @@ it; a test file of another checkout blocks. In order:
    and so does one whose every match is excluded, naming them. A phone that
    is only busy does not block here; the lease step waits for it. A
    `--stack` handle is read here too, and refused when its push mode is not
-   the one the scenario's `stackOptions` ask for.
+   the one the scenario's `stackOptions` ask for. Last, for a spec that
+   declares `cli: true`, this checkout's CLI is built (`npm run build:cli`,
+   `lib/edgeCli.js`); a build that fails is a harness error with
+   `setupFailed.phase` `cli`, before any app build, stack or lease.
 3. The composition's build, as `npm run -s e2e -- build` makes it (`--with`),
    and each app's id from it (App ids).
 4. The stack: `--stack <stack id or handle file>` takes one already up
@@ -650,7 +653,13 @@ it; a test file of another checkout blocks. In order:
    once after a re-attach, as a new call).
 8. The handoff to the harness's `runScenario`, which attaches each phone
    with the installed build as its `appFile` and writes `result.json`. A
-   stray rejection in the scenario is that run's harness error.
+   stray rejection in the scenario is that run's harness error. A spec that
+   declares `cli: true` gets a CLI session on the stack for `ctx.cli`
+   (`edgeCli.ts`): a private home under the OS temporary directory, holding
+   the API-key fixture's `cli` pair as `keys.json` and the checkout's
+   `config.json` plugin settings, and `<run dir>/cli.log`, each call and its
+   answer with secrets hidden. The session's engine is stopped, and its home
+   removed, when the scenario ends.
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).
@@ -660,7 +669,7 @@ it; a test file of another checkout blocks. In order:
 The runner merges its own `runner` object into `result.json`: `devices`
 (role → device id, lease id, class), `apps` (app kind → the app id it
 used), `setupFailed` (`{ phase, role, device }`
-when setup broke: `build`, `stack`, `restore`, `lease`, `installApp`,
+when setup broke: `cli`, `build`, `stack`, `restore`, `lease`, `installApp`,
 `clearState`, `stackLink`, `launch` or `handoff`), and `masonOutage`. When
 setup fails before the harness runs, the runner writes `result.json` itself.
 

@@ -456,7 +456,10 @@ npm run cli -- --stack p07 -d /tmp/e2e-data engine-config
 ```
 
 It only selects servers. Currency plugins, swap providers and the API key are
-unchanged: the stack must already accept the CLI's key. A name that is not
+unchanged: the stack must already accept the CLI's key. A stack's info server
+serves no plugin keys, so the plugins that need keys turn on only from a
+`config.json`'s `corePlugins`, as they do in the app: run from a directory
+holding the checkout's `config.json`, as the e2e runner's `ctx.cli` does. A name that is not
 `p` and two digits is a usage error, and so is `--stack` with `-t` or
 `--fake`; a `testMode` in the config file is ignored under `--stack`. The
 stack's login server is part of the profile hash, so a stack engine never

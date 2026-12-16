@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@jest/globals'
 
+import { cliOk, cliWalletNames } from '../rigs/edgeCli'
 import {
   launchOffStack,
   OFF_STACK_RETRY_MS,
@@ -16,8 +17,10 @@ import {
   QUOTE_SEARCH_TITLE
 } from '../rigs/swap'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
+import { parseCliJson } from './cliCalls'
 import type { EdgeE2eContext } from './context'
 import { DeviceError } from './device'
+import { CheckpointFailure } from './result'
 
 const APP = 'app.edge.develop'
 
@@ -260,5 +263,83 @@ describe('dismissModals', () => {
         optional: true
       }
     ])
+  })
+})
+
+describe('the CLI rigs', () => {
+  const cliCtx = (
+    answers: Array<{ code: number; stdout?: string; stderr?: string }>
+  ): { ctx: EdgeE2eContext; calls: string[][] } => {
+    const calls: string[][] = []
+    const ctx = {
+      cli: async (args: string[]) => {
+        calls.push(args)
+        const {
+          code,
+          stdout = '',
+          stderr = ''
+        } = answers.shift() ?? {
+          code: 0,
+          stdout: '{}'
+        }
+        return { code, stdout, stderr, json: parseCliJson(stdout) }
+      }
+    } as unknown as EdgeE2eContext
+    return { ctx, calls }
+  }
+
+  it('answers the JSON of a call that succeeds', async () => {
+    const { ctx } = cliCtx([{ code: 0, stdout: '{"ok":true}' }])
+    expect(await cliOk(ctx, ['logout'])).toEqual({ ok: true })
+  })
+
+  it("fails a call that exits nonzero or answers no JSON, with the CLI's first line", async () => {
+    await expect(
+      cliOk(
+        cliCtx([{ code: 2, stdout: '{"error":{}}\nmore', stderr: 'x' }]).ctx,
+        ['account-info']
+      )
+    ).rejects.toThrow(
+      new CheckpointFailure('edge-cli account-info exited 2: {"error":{}}')
+    )
+    await expect(
+      cliOk(cliCtx([{ code: 0, stdout: 'ok' }]).ctx, ['logout'])
+    ).rejects.toThrow('edge-cli logout exited 0: ok')
+    await expect(cliOk(cliCtx([{ code: 1 }]).ctx, [])).rejects.toThrow(
+      new CheckpointFailure('edge-cli  exited 1')
+    )
+  })
+
+  it('fails the wallet names when a wallet did not load', async () => {
+    const { ctx } = cliCtx([
+      {
+        code: 0,
+        stdout: JSON.stringify({
+          unloadedWallets: [{ pluginId: 'bitcoin' }, { pluginId: 'ethereum' }]
+        })
+      }
+    ])
+    await expect(cliWalletNames(ctx)).rejects.toThrow(
+      'edge-cli could not load bitcoin, ethereum wallets'
+    )
+  })
+
+  it('names each loaded wallet, an unnamed one as empty', async () => {
+    const { ctx, calls } = cliCtx([
+      { code: 0, stdout: '{"unloadedWallets":[]}' },
+      {
+        code: 0,
+        stdout: JSON.stringify({
+          currencyWallets: [{ name: 'My Bitcoin' }, { name: null }]
+        })
+      }
+    ])
+    expect(await cliWalletNames(ctx)).toEqual(['My Bitcoin', ''])
+    expect(calls).toEqual([['wait-for-all-wallets'], ['currency-wallets']])
+    const empty = cliCtx([
+      { code: 0, stdout: '{}' },
+      { code: 0, stdout: '{}' }
+    ])
+    expect(await cliWalletNames(empty.ctx)).toEqual([])
   })
 })
