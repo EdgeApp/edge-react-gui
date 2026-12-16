@@ -1,6 +1,6 @@
 import { defineHarness } from '../../../core/e2eSpec'
 import { CheckpointFailure } from '../../../core/result'
-import { cliOk, cliSignIn, cliWalletNames } from '../../../rigs/edgeCli'
+import { cliLogout, cliSignIn, cliWalletNames } from '../../../rigs/edgeCli'
 import { launchCleared } from '../../../rigs/launch'
 import { SIGN_IN_TEXT, signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
@@ -51,18 +51,6 @@ export default defineHarness({
   minutes: 10,
   scenarios: {
     async tour(ctx) {
-      // The CLI, built from this checkout, signs in to the same account on
-      // the same stack and lists the wallets the app is about to show:
-      await cliSignIn(ctx, ctx.account('user'))
-      const names = await cliWalletNames(ctx)
-      for (const name of WALLETS) {
-        if (!names.includes(name))
-          throw new CheckpointFailure(
-            `edge-cli lists ${JSON.stringify(names)}, without ${name}`
-          )
-      }
-      await cliOk(ctx, ['logout'])
-
       // tapOn, inputText and pressKey, through the login rig:
       await launchCleared(ctx, 'phone')
       await signInWithPassword(ctx, ctx.account('user'), 'phone')
@@ -83,6 +71,20 @@ export default defineHarness({
         prompt:
           'A wallet list with a Bitcoin wallet named My Bitcoin and an Ethereum wallet below it, and no error message; notification cards may cover part of the list'
       })
+
+      // The CLI, built from this checkout, signs in to the same account on
+      // the same stack and lists the wallets the app shows. After the first
+      // checkpoint, whose check that the app reached the stack must see the
+      // app's own requests, not the CLI's:
+      await cliSignIn(ctx, ctx.account('user'))
+      const names = await cliWalletNames(ctx)
+      for (const name of WALLETS) {
+        if (!names.includes(name))
+          throw new CheckpointFailure(
+            `edge-cli lists ${JSON.stringify(names)}, without ${name}`
+          )
+      }
+      await cliLogout(ctx)
 
       // swipe and waitForAnimationToEnd, recorded:
       await ctx.recordScreen('phone', 'tour-swipe', async () => {

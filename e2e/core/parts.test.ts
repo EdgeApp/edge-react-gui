@@ -736,6 +736,7 @@ describe('validate', () => {
       covers: [1],
       stack: 'shared',
       secrets: 'key',
+      cli: 'yes',
       surfaces: {
         tv: { devices: [] },
         'ios-app': {
@@ -760,6 +761,7 @@ describe('validate', () => {
       "stack must be 'isolated'",
       'minutes must be positive',
       'secrets must list names',
+      'cli must be a boolean',
       'unknown surface tv',
       'tv needs a device',
       'ios-app: a role has no name',

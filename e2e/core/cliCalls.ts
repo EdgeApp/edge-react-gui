@@ -1,10 +1,21 @@
+import {
+  FROM_ENV,
+  KEY_MATERIAL_ENV,
+  SECRET_FLAG_ENV,
+  WRITE_CREDENTIAL_ENV
+} from '../../src/cli/secretFlags'
 import { HarnessError } from './result'
 
-/** What one CLI call answered. `json` is its stdout parsed, when that is JSON. */
+/**
+ * What one CLI call answered. `json` is its stdout parsed, when that is a
+ * JSON object or array. `killed` is set when the runner ended the call at
+ * its time limit.
+ */
 export interface CliResult {
   code: number
   stdout: string
   stderr: string
+  killed?: boolean
   json?: unknown
 }
 
@@ -24,37 +35,62 @@ export interface CliRunner {
   run: (
     args: string[],
     env: Record<string, string>
-  ) => Promise<{ code: number; stdout: string; stderr: string }>
+  ) => Promise<{
+    code: number
+    stdout: string
+    stderr: string
+    killed?: boolean
+  }>
 }
 
 /**
- * Flags the runner sets on every call (the servers, the data directory, the
- * key), and flags that would put a secret on the command line.
+ * Secret flags, taken from the CLI's own tables so a flag added there is
+ * refused here too: every credential flag, every write-side credential, and
+ * `--session`, whose id is the bearer credential of the engine's routes.
  */
-const REFUSED_FLAGS = [
-  '-t',
-  '--test',
-  '--fake',
-  '--stack',
-  '-d',
-  '--directory',
-  '-k',
-  '--api-key',
-  '-c',
-  '--config',
-  '-p',
-  '--password',
-  '--pin',
-  '--login-key',
-  '--otp-key',
-  '--recovery-key',
-  '--data-key'
-]
+const SECRET_FLAGS = new Set([
+  ...Object.keys(SECRET_FLAG_ENV),
+  ...Object.values(WRITE_CREDENTIAL_ENV).flatMap(flags => Object.keys(flags)),
+  'session'
+])
+
+/**
+ * Key-material flags: accepted only as `@env`, which reads the value from
+ * the call's `EDGE_CLI_*` variable rather than argv.
+ */
+const KEY_MATERIAL_FLAGS = new Set(
+  Object.values(KEY_MATERIAL_ENV).flatMap(flags => Object.keys(flags))
+)
+
+/**
+ * `--out` writes a file wherever it points, outside the run directory, the
+ * only place a scenario writes.
+ */
+const REFUSED_COMMAND_FLAGS = new Set(['out'])
+
+/** Commands that print an account's or a wallet's keys. */
+const KEY_EXPORT_COMMANDS = new Set([
+  'all-keys',
+  'get-display-private-key',
+  'get-raw-private-key',
+  'get-login-key',
+  'otp-key'
+])
+
+/** Short spellings of the secret flags (`-p` is `--password`). */
+const SECRET_SHORT_FLAGS = new Set(['-p'])
 
 /** Variables the runner sets itself. */
 const RUNNER_ENV = ['EDGE_CLI_API_KEY', 'EDGE_CLI_FORCE_KEYS_JSON']
 
-/** Why a call's arguments or variables are refused, or undefined. */
+/**
+ * Why a call's arguments or variables are refused, or undefined.
+ *
+ * The first argument must be a command: the global flags (the servers, the
+ * data directory, the key, the app id that picks a second engine) go before
+ * it, so none can be passed. After it, secret flags are refused, key
+ * material is accepted only as `@env`, and `--out` is refused.
+ */
 export function cliCallProblem(
   args: string[],
   env: Record<string, string>
@@ -62,9 +98,30 @@ export function cliCallProblem(
   for (const arg of args) {
     if (typeof arg !== 'string')
       return `ctx.cli: ${String(arg)} is not a string`
-    const flag = arg.split('=')[0]
-    if (REFUSED_FLAGS.includes(flag)) {
-      return `ctx.cli: ${flag} is the runner's to set, or a secret: pass secrets as EDGE_CLI_* variables`
+  }
+  const [command, ...rest] = args
+  if (command == null || !/^[a-z][a-z0-9-]*$/.test(command)) {
+    return `ctx.cli: the first argument must be a command, not ${
+      command == null ? 'nothing' : JSON.stringify(command)
+    }: the runner sets every global flag`
+  }
+  if (KEY_EXPORT_COMMANDS.has(command)) {
+    return `ctx.cli: ${command} prints keys, which would be logged`
+  }
+  for (const arg of rest) {
+    if (SECRET_SHORT_FLAGS.has(arg)) {
+      return `ctx.cli: ${arg} is a secret flag: pass secrets as EDGE_CLI_* variables`
+    }
+    if (!arg.startsWith('--')) continue
+    const [flag, ...valueParts] = arg.slice(2).split('=')
+    if (SECRET_FLAGS.has(flag)) {
+      return `ctx.cli: --${flag} is a secret flag: pass secrets as EDGE_CLI_* variables`
+    }
+    if (KEY_MATERIAL_FLAGS.has(flag) && valueParts.join('=') !== FROM_ENV) {
+      return `ctx.cli: --${flag} carries key material: give it as --${flag}=${FROM_ENV}, with the value in its EDGE_CLI_* variable`
+    }
+    if (REFUSED_COMMAND_FLAGS.has(flag)) {
+      return `ctx.cli: --${flag} writes outside the run directory`
     }
   }
   for (const [name, value] of Object.entries(env)) {
@@ -97,7 +154,11 @@ export async function callCli(
   const problem = cliCallProblem(args, env)
   if (problem != null) throw new HarnessError(problem)
   const answer = await runner.run([...args], env)
-  log(`cli ${args[0] ?? ''}: exit ${answer.code}`)
+  log(
+    `cli ${args[0]}: exit ${answer.code}${
+      answer.killed === true ? ' (killed at its time limit)' : ''
+    }`
+  )
   const json = parseCliJson(answer.stdout)
-  return json === undefined ? { ...answer } : { ...answer, json }
+  return json == null ? { ...answer } : { ...answer, json }
 }

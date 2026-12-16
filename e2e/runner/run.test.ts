@@ -813,9 +813,7 @@ export default {
 
   it('says so, and still finishes, when the CLI session does not close', async () => {
     const b = bench(spec('async () => undefined', 'cli: true,'))
-    b.deps.edgeCli = async checkout => ({
-      bundle: join(checkout, 'lib', 'edgeCli.js'),
-      appConfig: {},
+    b.deps.edgeCli = async () => ({
       open: () => ({
         run: async () => ({ code: 0, stdout: '', stderr: '' }),
         close: async () => {

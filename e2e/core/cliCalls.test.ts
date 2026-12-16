@@ -21,33 +21,86 @@ describe('cliCallProblem', () => {
   })
 
   it.each([
-    ['--stack', 'p02'],
-    ['--stack=p02'],
-    ['-t'],
-    ['--fake'],
-    ['-d', '/tmp/x'],
-    ['--directory=/tmp/x'],
-    ['-k', 'key'],
-    ['--config=x.json'],
-    ['--password=hunter2'],
-    ['-p', 'hunter2'],
-    ['--pin=1234'],
-    ['--login-key=abc']
-  ])('refuses the runner-owned or secret flag in %s', (...args) => {
-    expect(cliCallProblem(['account-info', ...args], {})).toMatch(
-      /is the runner's to set, or a secret/
+    ['--stack', 'p02', 'account-info'],
+    ['--stack=p02', 'account-info'],
+    ['-t', 'account-info'],
+    ['--fake', 'account-info'],
+    ['-d', '/tmp/x', 'account-info'],
+    ['-k', 'key', 'account-info'],
+    ['-a', 'other', 'account-info'],
+    ['--app-id=other', 'account-info'],
+    ['--config=x.json', 'account-info'],
+    ['--session', 'sess_x', 'account-info']
+  ])('refuses a global flag before the command, in %s', (...args) => {
+    expect(cliCallProblem(args, {})).toMatch(
+      /the first argument must be a command/
     )
   })
 
+  it('refuses no command at all', () => {
+    expect(cliCallProblem([], {})).toMatch(/must be a command, not nothing/)
+  })
+
+  it.each([
+    ['--password=hunter2'],
+    ['-p', 'hunter2'],
+    ['--pin=1234'],
+    ['--login-key=abc'],
+    ['--otp-reset-token=abc'],
+    ['--recovery-key=abc'],
+    ['--session=sess_x']
+  ])('refuses the secret flag in %s', (...args) => {
+    expect(cliCallProblem(['account-info', ...args], {})).toMatch(
+      /is a secret flag/
+    )
+  })
+
+  it('takes key material only as @env', () => {
+    for (const [command, flag] of [
+      ['create-currency-wallet', 'import-text'],
+      ['create-wallet', 'keys'],
+      ['login-with-recovery', 'answer'],
+      ['sweep-private-keys', 'spend-info'],
+      ['parse-uri', 'uri']
+    ]) {
+      expect(cliCallProblem([command, `--${flag}=seed words`], {})).toMatch(
+        /carries key material/
+      )
+      expect(cliCallProblem([command, `--${flag}`, 'seed'], {})).toMatch(
+        /carries key material/
+      )
+      expect(cliCallProblem([command, `--${flag}=@env`], {})).toBeUndefined()
+    }
+  })
+
+  it('refuses --out, and the commands that print keys', () => {
+    expect(
+      cliCallProblem(['get-transactions', '--out=/etc/x.csv'], {})
+    ).toMatch(/--out writes outside the run directory/)
+    for (const command of [
+      'all-keys',
+      'get-raw-private-key',
+      'get-display-private-key',
+      'get-login-key',
+      'otp-key'
+    ]) {
+      expect(cliCallProblem([command], {})).toMatch(/prints keys/)
+    }
+  })
+
   it('refuses a variable that is not EDGE_CLI_*, or is the runner’s', () => {
-    expect(cliCallProblem([], { HOME: '/x' })).toMatch(/HOME is not/)
-    expect(cliCallProblem([], { EDGE_CLI_API_KEY: 'k' })).toMatch(
+    expect(cliCallProblem(['account-info'], { HOME: '/x' })).toMatch(
+      /HOME is not/
+    )
+    expect(cliCallProblem(['account-info'], { EDGE_CLI_API_KEY: 'k' })).toMatch(
       /EDGE_CLI_API_KEY is not/
     )
-    expect(cliCallProblem([], { EDGE_CLI_FORCE_KEYS_JSON: '0' })).toMatch(
-      /EDGE_CLI_FORCE_KEYS_JSON is not/
+    expect(
+      cliCallProblem(['account-info'], { EDGE_CLI_FORCE_KEYS_JSON: '0' })
+    ).toMatch(/EDGE_CLI_FORCE_KEYS_JSON is not/)
+    expect(cliCallProblem(['account-info'], { edge_cli_pin: '1' })).toMatch(
+      /is not/
     )
-    expect(cliCallProblem([], { edge_cli_pin: '1' })).toMatch(/is not/)
   })
 
   it('refuses values that are not strings', () => {
@@ -55,12 +108,18 @@ describe('cliCallProblem', () => {
       /3 is not a string/
     )
     expect(
-      cliCallProblem([], { EDGE_CLI_PIN: 1234 as unknown as string })
+      cliCallProblem(['account-info'], {
+        EDGE_CLI_PIN: 1234 as unknown as string
+      })
     ).toMatch(/EDGE_CLI_PIN is not a string/)
   })
 })
 
 describe('parseCliJson', () => {
+  it('answers a JSON string, number or boolean as no json', () => {
+    expect(parseCliJson('"text"')).toBeUndefined()
+    expect(parseCliJson('3')).toBeUndefined()
+  })
   it('parses an object or an array, trimmed', () => {
     expect(parseCliJson(' {"a":1}\n')).toEqual({ a: 1 })
     expect(parseCliJson('[1,2]')).toEqual([1, 2])
@@ -116,7 +175,7 @@ describe('callCli', () => {
 
   it('answers a nonzero exit and text output without json', async () => {
     const { cli } = runner('usage', 2)
-    const answer = await callCli(cli, [], {}, () => {})
+    const answer = await callCli(cli, ['account-info'], {}, () => {})
     expect(answer).toEqual({ code: 2, stdout: 'usage', stderr: '' })
   })
 

@@ -618,8 +618,12 @@ it; a test file of another checkout blocks. In order:
    `--stack` handle is read here too, and refused when its push mode is not
    the one the scenario's `stackOptions` ask for. Last, for a spec that
    declares `cli: true`, this checkout's CLI is built (`npm run build:cli`,
-   `lib/edgeCli.js`); a build that fails is a harness error with
-   `setupFailed.phase` `cli`, before any app build, stack or lease.
+   `lib/edgeCli.js` and `lib/edgeEngine.js`) holding the checkout's `lib/`
+   lock, as a process group a time limit ends whole, and the run keeps its
+   own copy of the two files, so another run's build cannot change them
+   under it; a build that fails, or a `config.json` that does not parse or
+   fit the CLI's, is a harness error with `setupFailed.phase` `cli`, before
+   any app build, stack or lease.
 3. The composition's build, as `npm run -s e2e -- build` makes it (`--with`),
    and each app's id from it (App ids).
 4. The stack: `--stack <stack id or handle file>` takes one already up
@@ -655,11 +659,17 @@ it; a test file of another checkout blocks. In order:
    with the installed build as its `appFile` and writes `result.json`. A
    stray rejection in the scenario is that run's harness error. A spec that
    declares `cli: true` gets a CLI session on the stack for `ctx.cli`
-   (`edgeCli.ts`): a private home under the OS temporary directory, holding
-   the API-key fixture's `cli` pair as `keys.json` and the checkout's
-   `config.json` plugin settings, and `<run dir>/cli.log`, each call and its
-   answer with secrets hidden. The session's engine is stopped, and its home
-   removed, when the scenario ends.
+   (`edgeCli.ts`), opened before the scenario (a home that cannot be made
+   fails the `cli` phase): a private home under `/tmp`, short enough for
+   the engine's socket path, holding the bundle's copy, the API-key
+   fixture's `cli` pair as `keys.json` and the checkout's `config.json`
+   plugin settings, and `<run dir>/cli.log` (mode 0600), each call written
+   whole with its answer and exit, one call at a time, with every secret the
+   runner knows, each variable the call passed, each sessionId and each key
+   field hidden. When the scenario ends the session's engine is stopped and
+   waited for (ended by its pid when it does not stop, killed when it is
+   still there after a minute), its logs are kept, redacted, in
+   `<run dir>/cli-engine-logs/`, and its home is removed.
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).

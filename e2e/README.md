@@ -76,17 +76,21 @@ writes.
 
 `ctx.cli(args, { env })` runs the CLI built from this checkout, never one
 installed elsewhere, against the scenario's own stack, and answers
-`{ code, stdout, stderr, json }`: `json` is stdout parsed when it is JSON, and a
-nonzero exit is answered, not thrown. `rigs/edgeCli.ts` has `cliOk` (a call
-that must succeed and answer JSON; anything else fails the scenario, since the
-CLI is the product's code), `cliSignIn(ctx, account)` and `cliWalletNames`.
-`tests/platform/devices/tour.e2e.ts` signs the CLI in to the world's account
-and checks it lists the wallets the app then shows.
+`{ code, stdout, stderr, killed?, json? }`: `json` is stdout parsed when it is a
+JSON object or array, `killed` is set when the runner ended the call at its
+five-minute limit, and a nonzero exit is answered, not thrown. Calls run one
+at a time. `rigs/edgeCli.ts` has `cliOk` (a call that must succeed and answer
+JSON of the shape its cleaner names; a nonzero exit fails the scenario, since
+the CLI is the product's code, but a killed call, a usage error, exit 2, and a
+stack or engine that did not answer, exits 6 and 7, are harness errors),
+`cliSignIn(ctx, account)`, `cliWalletNames` and `cliLogout`.
+`tests/platform/devices/tour.e2e.ts` signs the CLI in to the world's account,
+after its first checkpoint, and checks it lists the wallets the app shows.
 
-- The runner sets `--stack <the run's stack>` and `-d <a data directory of the scenario's own>` on every call, so `ctx.cli` refuses `--stack`, `-t`, `--fake`, `-d`, `-k` and `-c`.
-- A password, PIN or key goes in an `EDGE_CLI_*` variable (`EDGE_CLI_PASSWORD`, and `EDGE_CLI_NEW_PASSWORD` and `EDGE_CLI_NEW_PIN` for `create-account`), never in the arguments: `ctx.cli` refuses `--password`, `-p`, `--pin`, `--login-key` and the other secret flags. Only `EDGE_CLI_*` variables pass, and none of the runner's own environment but `PATH` reaches the CLI.
-- Its key is the API-key fixture's `cli` pair, which every stack registers. Its plugins are the ones the checkout's `config.json` turns on (`corePlugins`, `swapPlugins`, `BETA_FEATURES`), as the app's are: a stack's info server serves every key an empty layer, so without that file the CLI has only the plugins that need no keys.
-- Its engine runs under a short private home, and the runner stops it after the scenario, whatever the scenario's end. Every call is written to `<runDir>/cli.log`, its variables named and not shown, with every secret the runner knows hidden.
+- The first argument must be the command. The runner sets `--stack <the run's stack>` and `-d <a data directory of the scenario's own>` on every call, and every global flag goes before the command, so none can be passed (`--stack`, `-t`, `--fake`, `-d`, `-a`, `-k`, `-c`, `--session`, …).
+- A password, PIN or key goes in an `EDGE_CLI_*` variable (`EDGE_CLI_PASSWORD`, and `EDGE_CLI_NEW_PASSWORD` and `EDGE_CLI_NEW_PIN` for `create-account`), never in the arguments. `ctx.cli` refuses every secret flag the CLI's own table (`src/cli/secretFlags.ts`) names, `-p` and `--session`; takes key material (`--import-text`, `--keys`, `--answer`, `--spend-info`, …) only as `@env`; refuses `--out`, which writes outside the run directory, and the commands that print keys (`all-keys`, `get-raw-private-key`, `get-display-private-key`, `get-login-key`, `otp-key`). Only `EDGE_CLI_*` variables pass, and none of the runner's own environment but `PATH` reaches the CLI.
+- Its key is the API-key fixture's `cli` pair, which every stack registers (and the only kind of key `--stack` signs with). Its plugins are the ones the checkout's `config.json` turns on (`corePlugins`, `swapPlugins`, `BETA_FEATURES`), as the app's are: a stack's info server serves every key an empty layer, so without that file the CLI has only the plugins that need no keys.
+- Its engine runs under a short private home, and the runner stops it after the scenario, whatever the scenario's end, keeping its logs in `<runDir>/cli-engine-logs/`. Every call is written to `<runDir>/cli.log`, its variables named and not shown, with every secret the runner knows, each value the call passed, each sessionId and each key field hidden.
 
 ## The lint
 

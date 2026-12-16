@@ -1075,8 +1075,44 @@ describe('media', () => {
 describe('the tour', () => {
   const TOUR_GOLDENS = ['settings-scrolled']
 
-  it("fails before the app when the CLI does not list the world's wallets", async () => {
-    device = makeFakeDevice({ screen: [], foreground: APP })
+  /** A fake iPhone that signs in and lists the hello world's wallets. */
+  const tourDevice = (): FakeDevice => {
+    const fakeDevice = makeFakeDevice({
+      screen: [
+        'Welcome to\nFinancial Freedom',
+        'Already have an account? Sign in',
+        'Username',
+        'usernameFormField.textInput',
+        'Password',
+        'passwordFormField.textInput'
+      ],
+      bounds: { x: 0, y: 0, width: 500, height: 1000 },
+      foreground: APP,
+      aiVerdicts: ['pass', 'pass'],
+      screenshot: screenImage()
+    })
+    const launch = fakeDevice.launchApp
+    fakeDevice.launchApp = async params => {
+      accessLog += `{"request":{"host":"${INFO_HOST}"}}\n`
+      return await launch(params)
+    }
+    const press = fakeDevice.pressKey
+    fakeDevice.pressKey = async params => {
+      const out = await press(params)
+      fakeDevice.screen.splice(
+        0,
+        fakeDevice.screen.length,
+        'Assets',
+        'My Bitcoin',
+        'My Ethereum'
+      )
+      return out
+    }
+    return fakeDevice
+  }
+
+  it("fails after the first checkpoint when the CLI does not list the world's wallets", async () => {
+    device = tourDevice()
     const { cli, calls } = makeFakeCli({
       ...HELLO_CLI_ANSWERS,
       'currency-wallets': { currencyWallets: [{ name: 'My Bitcoin' }] }
@@ -1092,12 +1128,15 @@ describe('the tour', () => {
       status: 'failed',
       reason: 'edge-cli lists ["My Bitcoin"], without My Ethereum'
     })
+    // The app was checked first, on its own requests to the stack:
+    expect(result.checkpoints?.map((c: { id: string }) => c.id)).toEqual([
+      'wallets-listed'
+    ])
     expect(calls.map(call => call.args[0])).toEqual([
       'login-with-password',
       'wait-for-all-wallets',
       'currency-wallets'
     ])
-    expect(device.log).toEqual([])
   })
 
   for (const platform of ['ios', 'android'] as const) {

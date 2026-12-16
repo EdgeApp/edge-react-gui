@@ -50,7 +50,7 @@ import { setLockRunId } from './compositions/dirLock'
 import type { RunnerConfig } from './config'
 import { Containment } from './contain'
 import { type DevicesClient, type Lease, masonDevices } from './devices'
-import type { EdgeCli } from './edgeCli'
+import type { CliSession, EdgeCli } from './edgeCli'
 import {
   Blocked,
   EXIT_CODES,
@@ -672,14 +672,21 @@ export async function runTest(
     const problem = harness.handoffProblem(spec, scenario, handoff)
     if (problem != null) throw new Blocked(problem)
     phase = undefined
+    // The CLI's session, before the scenario's containment: a home that
+    // cannot be made is a setup failure, reported where it happened.
+    let cliSession: CliSession | undefined
+    if (edgeCli != null) {
+      setPhase('cli')
+      cliSession = edgeCli.cli.open({
+        stackName: stack.name,
+        runDir,
+        key: edgeCli.key
+      })
+      phase = undefined
+    }
     watch.during = 'scenario'
     const containment = deps.containment ?? new Containment({ say })
     const uninstall = containment.install()
-    const cliSession = edgeCli?.cli.open({
-      stackName: stack.name,
-      runDir,
-      key: edgeCli.key
-    })
     try {
       await containment.within(runId, async () => {
         await containment.guard(

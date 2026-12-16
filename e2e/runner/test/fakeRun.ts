@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import { HELLO_CLI_ANSWERS } from '../../test/fakeCli'
 import type { BuildAnswer } from '../compositions/build/compose'
 import type { MasonBuild } from '../compositions/build/mason'
 import { devicesClient } from '../devices'
@@ -90,14 +91,6 @@ export async function runScenario(spec, scenario, handoff, live) {
   return result
 }
 `
-
-/** The fake CLI's answers on the hello world, by command; `{ ok: true }` for others. */
-const CLI_ANSWERS: Record<string, object> = {
-  'wait-for-all-wallets': { unloadedWallets: [] },
-  'currency-wallets': {
-    currencyWallets: [{ name: 'My Bitcoin' }, { name: 'My Ethereum' }]
-  }
-}
 
 /** A hello-shaped spec for the fixture checkout. */
 export const FIXTURE_SPEC = `
@@ -280,8 +273,6 @@ export function runDeps(
     edgeCli: async (checkout: string) => {
       events.push('cli build')
       return {
-        bundle: `${checkout}/lib/edgeCli.js`,
-        appConfig: {},
         open: ({
           stackName,
           key
@@ -293,7 +284,7 @@ export function runDeps(
           return {
             run: async (args: string[]) => {
               events.push(`cli ${args.join(' ')}`)
-              const answer = CLI_ANSWERS[args[0]] ?? { ok: true }
+              const answer = HELLO_CLI_ANSWERS[args[0]] ?? { ok: true }
               return { code: 0, stdout: JSON.stringify(answer), stderr: '' }
             },
             close: async () => {
