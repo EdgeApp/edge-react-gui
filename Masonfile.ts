@@ -1,13 +1,15 @@
-import type { Setup, Stage, Tools } from '@mason/types'
+import type { NodeSelector, Setup, Stage, Tools } from '@mason/types'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 // Runs the Jest suite, then builds Edge for iOS on a macOS arm64 machine and
-// for Android on a Linux x86_64 machine, or on a Mac when no Linux machine is
-// free. All come from the master's temporary cloud pools: a stage's node type
-// is what starts a pool machine, and its os and arch keep it on the right
-// kind of machine. The tests take whichever of the two is free, Linux first,
-// and a failure stops the builds.
+// for Android on a Linux machine, or on a Mac when no Linux machine is free.
+// Every stage asks for an on-prem machine before a cloud one: a free on-prem
+// node, then an on-prem pool machine, then a cloud pool machine. A node's
+// type (on-prem or cloud) says where it runs, the builder label marks one
+// that builds, and its os and arch keep a stage on the right kind of
+// machine. The tests take whichever is free, Linux first, and a failure
+// stops the builds.
 //
 // Every tool the builds use is in the stages' tools. Node, Java, the Android
 // SDK (its licences accepted here) and CocoaPods install on demand, so a
@@ -25,11 +27,11 @@ import { join } from 'node:path'
 // per-ABI APKs android/app/build.gradle gives N+1 and N+2 are published as
 // variants of the same build. The AAB is kept as the run's artifact.
 //
-// Android is built on a pool machine and signed on the local network: the
+// Android is built on a builder machine and signed on the local network: the
 // build stage stashes its APKs, which go over its link to the master, and
-// the sign stage, on the node labelled android-signing (Jack3's own worker),
-// takes them without a checkout, signs each with the branch's release
-// keystore and publishes the signed APKs to Mason's install page. Only that
+// the sign stage, on an on-prem Mac labelled android-signing, takes them
+// without a checkout, signs each with the branch's release keystore and
+// publishes the signed APKs to Mason's install page. Only that
 // stage declares the keystores and deploy-config.json, which holds their
 // aliases and passwords, so they reach no other node. The AAB, kept as the
 // run's artifact, still carries the repository's test keystore
@@ -170,11 +172,31 @@ export function configsFor(branch: string): string[] {
   return CONFIG_BRANCHES.includes(branch) ? [branch] : []
 }
 
-/** The machines the pools make: Macs for Xcode, Linux for the rest. */
-const MAC = { type: 'macos-arm64', os: 'macos', arch: 'arm64' } as const
-const LINUX = { type: 'linux-x86', os: 'linux', arch: 'x64' } as const
-/** The node that signs Android builds, on the local network. */
-const ANDROID_SIGNER = { labels: ['android-signing'] }
+// Node selectors. A node's type says where it runs (on-prem or cloud), and
+// the builder label marks a machine that builds. Mason tries a list's entries in order, so every on-prem entry
+// comes before any cloud one: a stage takes a free on-prem node, then starts
+// an on-prem pool machine, and only then a cloud one.
+/** Xcode work: the iOS builds, their signing and uploads. */
+const APPLE: NodeSelector[] = [
+  { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+  { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+]
+/** Anything a Linux machine or a Mac can do: the tests and the Android builds. */
+const ANDROID: NodeSelector[] = [
+  { type: 'on-prem', os: 'linux', arch: 'x64', labels: ['builder'] },
+  { type: 'on-prem', os: 'linux', arch: 'arm64', labels: ['builder'] },
+  { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+  { type: 'cloud', os: 'linux', arch: 'x64', labels: ['builder'] },
+  { type: 'cloud', os: 'linux', arch: 'arm64', labels: ['builder'] },
+  { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+]
+/** The on-prem Mac that signs Android builds, on the local network. */
+const SIGN: NodeSelector = {
+  type: 'on-prem',
+  os: 'macos',
+  arch: 'arm64',
+  labels: ['android-signing']
+}
 
 /** The per-ABI APKs a master build publishes; build.gradle numbers them N+1 and N+2. */
 const ABI_SPLITS = ['armeabi-v7a', 'arm64-v8a']
@@ -205,7 +227,7 @@ export function setup(m: Setup) {
       // `npm run prepare` makes the config and API signer it needs without
       // secrets, so the tests run on any free machine.
       w.stage('test', {
-        on: [LINUX, MAC],
+        on: ANDROID,
         tools: { node: '22' },
         timeout: '1h',
         activityTimeout: '30m',
@@ -226,7 +248,7 @@ export function setup(m: Setup) {
           ios: [
             {
               name: 'build',
-              on: MAC,
+              on: APPLE,
               tools: { node: '22', xcode: '>=26', cocoapods: '1.16.2' },
               configs,
               secrets: IOS_SECRETS,
@@ -237,7 +259,7 @@ export function setup(m: Setup) {
             },
             {
               name: 'sign',
-              on: MAC,
+              on: APPLE,
               // Only the stashed archive: no repository on the signing Mac.
               checkout: false,
               apple: { distribution: 'adHoc', app },
@@ -250,7 +272,7 @@ export function setup(m: Setup) {
               ? [
                   {
                     name: 'testflight',
-                    on: MAC,
+                    on: APPLE,
                     checkout: false,
                     apple: { distribution: 'appStore', app },
                     timeout: '2h',
@@ -260,12 +282,12 @@ export function setup(m: Setup) {
                 ]
               : [])
           ],
-          // Built on a pool machine, then signed on the local network.
+          // Built on a builder machine, then signed on the local network.
           android: [
             {
               name: 'build',
               // Gradle and the Android SDK run on either; Linux is cheaper.
-              on: [LINUX, MAC],
+              on: ANDROID,
               tools: ANDROID_TOOLS,
               configs,
               secrets: ANDROID_SECRETS,
@@ -276,7 +298,7 @@ export function setup(m: Setup) {
             },
             {
               name: 'sign',
-              on: ANDROID_SIGNER,
+              on: SIGN,
               // Only the stashed APKs: no repository on the signing node.
               checkout: false,
               tools: SIGNING_TOOLS,
@@ -293,7 +315,7 @@ export function setup(m: Setup) {
           ...(MAESTRO_BRANCHES.includes(m.branch)
             ? {
                 'ios-maestro': {
-                  on: MAC,
+                  on: APPLE,
                   tools: { node: '22', xcode: '>=26', cocoapods: '1.16.2' },
                   configs,
                   secrets: IOS_SECRETS,
@@ -306,7 +328,7 @@ export function setup(m: Setup) {
                 'android-maestro': [
                   {
                     name: 'build',
-                    on: [LINUX, MAC],
+                    on: ANDROID,
                     tools: ANDROID_TOOLS,
                     configs,
                     secrets: ANDROID_SECRETS,
@@ -317,7 +339,7 @@ export function setup(m: Setup) {
                   },
                   {
                     name: 'sign',
-                    on: ANDROID_SIGNER,
+                    on: SIGN,
                     checkout: false,
                     tools: SIGNING_TOOLS,
                     configs,
