@@ -23,7 +23,8 @@ interface DfxChain {
   /** DFX name of the chain's native asset */
   readonly asset: string
   /**
-   * Signs the message bytes with `signBytes`, as EVM and Monero wallets do.
+   * Signs the message bytes with `signBytes`, as EVM, Monero, Solana, Tron
+   * and Zano wallets do.
    * Every wallet has a `signBytes` method, but it rejects unless the
    * chain's engine implements it. Bitcoin's engine only implements the
    * deprecated `signMessage`, which core's `signBytes` falls back to with
@@ -49,7 +50,10 @@ export const DFX_SESSION_CHAINS: Readonly<Record<string, DfxChain>> = {
     asset: 'BNB',
     signsBytes: true
   },
-  monero: { blockchain: 'Monero', asset: 'XMR', signsBytes: true }
+  monero: { blockchain: 'Monero', asset: 'XMR', signsBytes: true },
+  solana: { blockchain: 'Solana', asset: 'SOL', signsBytes: true },
+  tron: { blockchain: 'Tron', asset: 'TRX', signsBytes: true },
+  zano: { blockchain: 'Zano', asset: 'ZANO', signsBytes: true }
 }
 
 export interface DfxSessionParams {

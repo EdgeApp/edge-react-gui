@@ -2,6 +2,9 @@
 
 ## Unreleased (develop)
 
+- added: DFX for Solana, Tron and Zano wallets, logged in with the wallet's address, once DFX turns on buys or sells for the chain
+- changed: DFX buys and sells are offered only once DFX has turned them on for the wallet's asset
+- changed: The info server's ramp quote filter can turn off DFX, LibertyX and Bits of Gold quotes, as it can for the other ramp providers
 - changed: Upgrade posthog-react-native to 4.90.1
 - fixed: PostHog analytics keeps its state between launches again, instead of reporting an `expo-file-system` deprecation error to Sentry on every save
 - added: Every secret the CLI takes also reads from its own environment variable — `EDGE_CLI_PASSWORD`, `EDGE_CLI_PIN`, `EDGE_CLI_LOGIN_KEY`, `EDGE_CLI_DATA_KEY` and the rest — because `ps` shows a command line to every user on the host. `check-password-rules`, `admin-repo-list` and `admin-repo-get` take their secret in a POST body rather than a query string.
