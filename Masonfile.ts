@@ -82,10 +82,13 @@ import { basename, join } from 'node:path'
 // CLI_RELEASE_GITHUB_TOKEN, and it has no checkout, so nothing an npm install
 // brought in runs beside the token.
 //
-// Three boolean request params change the run. `maestro` adds the Maestro
-// chains on any branch, as the Maestro branches always build them. `e2e`
-// replaces the whole run with the e2e variant alone, whatever `maestro` says:
-// no test stage, and none of the default, Maestro or TestFlight builds. The
+// Five boolean request params change the run. `testServers` points the
+// builds at the tester servers (ENABLE_TEST_SERVERS), and `publishCli` adds
+// the CLI's release stage, as above. `maestro` adds the Maestro chains on any
+// branch, as the Maestro branches always build them. `e2e` replaces the
+// whole run with the e2e variant alone, whatever `maestro` or `publishCli`
+// says: no test stage, no CLI group, and none of the default, Maestro or
+// TestFlight builds. `production` is read by an e2e run only, below. The
 // variant is for the end-to-end tests that run against Edge test stacks: an
 // ad hoc signed iOS device build and a signed release APK, each with the
 // Maestro flag, ENABLE_E2E_STACKS and the e2e/fixtures/stack/apiKeys.json app
