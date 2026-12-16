@@ -2,6 +2,8 @@
 
 ## Unreleased (develop)
 
+## 4.53.2 (staging)
+
 - added: Support the Zcash NU8 network upgrade, which activates at mainnet block 3,685,000
 - added: Zcash custom server setting in Asset Settings
 - added: Paybis BLIK, Klarna, iDEAL, eps, MULTIBANCO, MB WAY, Swish, Belfius, Bancontact and BANCOMAT Pay buys, each in its own countries
@@ -11,12 +13,12 @@
 - changed: Paybis Apple Pay and Google Pay buys use Paybis's own Apple Pay and Google Pay methods
 - changed: Paybis quotes load faster
 - changed: LibertyX, Bits of Gold and DFX follow the info server's ramp filter, as the other buy and sell providers do
+- fixed: Editing a custom server keeps it in its place in the server list
 - fixed: PostHog analytics keeps its state between launches again, instead of reporting an `expo-file-system` deprecation error to Sentry on every save
 - fixed: Zcash sell and wallet-migration amounts are priced against an Orchard address instead of a Sapling one, which NU8 closes to deposits from other pools
-- fixed: Editing a custom server keeps it in its place in the server list
 - fixed: PayPal payment method cards spell the name "PayPal" instead of "Paypal"
 
-## 4.53.1 (staging)
+## 4.53.1 (2026-11-25)
 
 - fixed: DFX for Monero wallets opens logged in with the wallet's address
 - fixed: DFX sells open Edge's send scene with the deposit address and amount filled in, instead of showing an address to copy
