@@ -14,6 +14,10 @@ import type {
   RampSupportResult,
   SettlementRange
 } from '../rampPluginTypes'
+import {
+  validateRampCheckSupportRequest,
+  validateRampQuoteRequest
+} from './constraintUtils'
 
 /**
  * Configuration for an external ramp plugin. This is a template configuration
@@ -79,6 +83,9 @@ export interface DirectionSupportData {
  * and crypto amounts are set to 0 and the user is taken to the provider's
  * website to view the quote.
  *
+ * The shared ramp constraints apply on top of the plugin's support data, so
+ * the info server's `rampQuoteFilter` can turn a provider off remotely.
+ *
  * @param pluginId - The plugin ID
  * @param externalConfig - The external ramp plugin config
  * @param config - The ramp plugin config
@@ -129,6 +136,16 @@ export function createExternalRampPlugin(
         return { supported: false }
       }
 
+      if (
+        !validateRampCheckSupportRequest(
+          pluginId,
+          request,
+          support.paymentTypes
+        )
+      ) {
+        return { supported: false }
+      }
+
       return { supported: true }
     },
 
@@ -151,7 +168,11 @@ export function createExternalRampPlugin(
         return []
       }
 
-      return support.paymentTypes.map(
+      const allowedTypes = support.paymentTypes.filter(paymentType =>
+        validateRampQuoteRequest(pluginId, request, paymentType)
+      )
+
+      return allowedTypes.map(
         (paymentType): RampQuote => ({
           pluginId,
           partnerIcon: externalConfig.partnerIcon,

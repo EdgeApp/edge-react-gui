@@ -11,9 +11,25 @@ describe('paymentTypeUtils', () => {
       expect(getPaymentTypeDisplayName('venmo')).toBe('Venmo')
       expect(getPaymentTypeDisplayName('sepa')).toBe('SEPA Bank Transfer')
       expect(getPaymentTypeDisplayName('klarna')).toBe('Klarna')
-      expect(getPaymentTypeDisplayName('paypal')).toBe('Paypal')
+      expect(getPaymentTypeDisplayName('paypal')).toBe('PayPal')
       expect(getPaymentTypeDisplayName('cashapp')).toBe('Cash App Pay')
       expect(getPaymentTypeDisplayName('vietqr')).toBe('VietQR')
+    })
+
+    it('should return the brand spelling for the domestic schemes', () => {
+      expect(getPaymentTypeDisplayName('bancomatpay')).toBe('BANCOMAT Pay')
+      expect(getPaymentTypeDisplayName('bancontact')).toBe('Bancontact')
+      expect(getPaymentTypeDisplayName('belfius')).toBe('Belfius')
+      expect(getPaymentTypeDisplayName('blik')).toBe('BLIK')
+      expect(getPaymentTypeDisplayName('eps')).toBe('eps')
+      expect(getPaymentTypeDisplayName('mbway')).toBe('MB WAY')
+      expect(getPaymentTypeDisplayName('multibanco')).toBe('MULTIBANCO')
+      expect(getPaymentTypeDisplayName('swish')).toBe('Swish')
+    })
+
+    it('should return the brand spelling for the e-wallets', () => {
+      expect(getPaymentTypeDisplayName('neteller')).toBe('Neteller')
+      expect(getPaymentTypeDisplayName('skrill')).toBe('Skrill')
     })
 
     it('should return original value for unknown payment types', () => {
@@ -36,7 +52,7 @@ describe('paymentTypeUtils', () => {
       expect(formatPaymentTypes(['ach', 'credit'])).toBe(
         'ACH Bank Transfer or Credit and Debit Card'
       )
-      expect(formatPaymentTypes(['venmo', 'paypal'])).toBe('Venmo or Paypal')
+      expect(formatPaymentTypes(['venmo', 'paypal'])).toBe('Venmo or PayPal')
     })
 
     it('should format multiple payment types with commas and "or"', () => {
