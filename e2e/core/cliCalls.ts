@@ -101,8 +101,9 @@ export function cliCallProblem(
   }
   const [command, ...rest] = args
   if (command == null || !/^[a-z][a-z0-9-]*$/.test(command)) {
+    // Never quoted: a misplaced flag may carry a secret.
     return `ctx.cli: the first argument must be a command, not ${
-      command == null ? 'nothing' : JSON.stringify(command)
+      command == null ? 'nothing' : command.startsWith('-') ? 'a flag' : 'that'
     }: the runner sets every global flag`
   }
   if (KEY_EXPORT_COMMANDS.has(command)) {

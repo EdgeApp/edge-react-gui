@@ -37,6 +37,12 @@ describe('cliCallProblem', () => {
     )
   })
 
+  it('never quotes a misplaced flag, which may carry a secret', () => {
+    const problem = cliCallProblem(['--password=hunter2', 'login'], {})
+    expect(problem).toMatch(/must be a command, not a flag/)
+    expect(problem).not.toContain('hunter2')
+  })
+
   it('refuses no command at all', () => {
     expect(cliCallProblem([], {})).toMatch(/must be a command, not nothing/)
   })
