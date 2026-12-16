@@ -651,7 +651,8 @@ async function prepare(
   if (ctx.run.params?.testServers === true)
     await ctx.log.section(
       'Tester servers',
-      async () => await setTestServersFlag(ctx.workspace)
+      async () =>
+        await setConfigFlags(ctx.workspace, { ENABLE_TEST_SERVERS: true })
     )
   if (options.maestro === true)
     await ctx.log.section(
@@ -966,22 +967,10 @@ export async function buildAndroid(ctx: Stage) {
 }
 
 /**
- * Points this test build at the tester servers, where the test accounts
- * live, by setting ENABLE_TEST_SERVERS in config.json.
- */
-export async function setTestServersFlag(root: string): Promise<void> {
-  const file = join(root, 'config.json')
-  const config = JSON.parse(await readFile(file, 'utf8'))
-  await writeFile(
-    file,
-    JSON.stringify({ ...config, ENABLE_TEST_SERVERS: true }, null, 2)
-  )
-}
-
-/**
- * Sets flags in config.json, keeping the rest: ENABLE_MAESTRO_BUILD for a
- * Maestro build, as scripts/deploy.ts does, and ENABLE_E2E_STACKS for the
- * e2e variant.
+ * Sets flags in config.json, keeping the rest: ENABLE_TEST_SERVERS to point
+ * a test build at the tester servers, where the test accounts live;
+ * ENABLE_MAESTRO_BUILD for a Maestro build, as scripts/deploy.ts does; and
+ * ENABLE_E2E_STACKS for the e2e variant.
  */
 export async function setConfigFlags(
   root: string,

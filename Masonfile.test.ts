@@ -36,7 +36,6 @@ import {
   buildIosMaestro,
   buildAndroidMaestro,
   signAndroidMaestro,
-  setTestServersFlag,
   buildIosE2e,
   signIosE2e,
   buildAndroidE2e,
@@ -866,7 +865,7 @@ describe('Masonfile', () => {
       join(root, 'config.json'),
       '{"A":1,"ENABLE_TEST_SERVERS":false}'
     )
-    await setTestServersFlag(root)
+    await setConfigFlags(root, { ENABLE_TEST_SERVERS: true })
     expect(JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'))).toEqual(
       {
         A: 1,
