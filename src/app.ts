@@ -36,11 +36,10 @@ import { KEYS } from './keys'
 import { config } from './theme/appConfig'
 import type { NumberMap } from './types/types'
 import { isAgentTestMode } from './util/agentTestMode'
+import { appNetworkOptions } from './util/appNetwork'
 import { initAttestation } from './util/attestation'
-import { stackOr } from './util/e2eStack'
 import { willSignInfoRollup } from './util/edgeApiSigner'
 import { log, logToServer } from './util/logger'
-import { INFO_TEST_SERVER, shouldUseTestServers } from './util/maestro'
 import {
   configureInfoServer,
   configureNetwork,
@@ -51,23 +50,7 @@ import { getOsVersion } from './util/rnUtils'
 import { runOnce } from './util/runOnce'
 import { checkAppVersion } from './util/versionCheck'
 
-// `CONFIG.INFO_SERVER` overrides the production info servers,
-// e.g. to point a debug build at a local info server. Absent in production
-// builds.
-configureNetwork({
-  infoServers:
-    CONFIG.INFO_SERVER != null && CONFIG.INFO_SERVER.length > 0
-      ? CONFIG.INFO_SERVER
-      : shouldUseTestServers()
-      ? [INFO_TEST_SERVER]
-      : undefined,
-  referralServers: config.referralServers ?? [],
-  notificationServers: config.notificationServers,
-  // A saved end-to-end test stack, once read, answers info, rates, push and
-  // referral requests in place of these lists, and holds them until it is
-  // read (`stackOr`):
-  resolveServers: stackOr
-})
+configureNetwork(appNetworkOptions())
 
 // `keysStore` falls back to `fetchPublicRollup` on the cold-start path, which
 // runs from the first render — before the NetInfo listener below reaches

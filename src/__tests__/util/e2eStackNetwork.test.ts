@@ -38,13 +38,13 @@ function freshNetwork(
     mockCaseDisklet = disklet
     const { CONFIG } = require('../../config')
     setFakeServerConfig(CONFIG, flags)
-    const { stackOr } = require('../../util/e2eStack')
     const network: typeof NetworkModule = require('../../util/network')
+    // The app's own wiring, over known production lists:
     network.configureNetwork({
+      ...require('../../util/appNetwork').appNetworkOptions(),
       infoServers: PRODUCTION_LISTS.info,
       referralServers: PRODUCTION_LISTS.referral,
-      notificationServers: PRODUCTION_LISTS.push,
-      resolveServers: stackOr
+      notificationServers: PRODUCTION_LISTS.push
     })
     out = network
   })

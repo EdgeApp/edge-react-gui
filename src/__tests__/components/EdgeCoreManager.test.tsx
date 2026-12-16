@@ -215,9 +215,9 @@ function boot(flag: boolean, file?: string): Boot {
     const config: typeof ConfigModule = require('../../config')
     setFakeServerConfig(config.CONFIG, { ENABLE_E2E_STACKS: flag })
     // The network's stack routing, as `app.ts` sets it at startup:
-    require('../../util/network').configureNetwork({
-      resolveServers: require('../../util/e2eStack').stackOr
-    })
+    require('../../util/network').configureNetwork(
+      require('../../util/appNetwork').appNetworkOptions()
+    )
     out = {
       config,
       React: require('react'),

@@ -120,9 +120,16 @@ export const refreshCoinrankList = async (): Promise<void> => {
 }
 
 /**
- * GUI wires referral/push/info server lists from appConfig/ENV at startup.
- * Until configured, referral/push fetches use an empty list; info defaults
- * to production hosts.
+ * Sets the server lists and the routing every info, rates, referral and push
+ * request goes through. The GUI wires the referral, push and info lists from
+ * appConfig/ENV at startup (`appNetwork.ts`); the CLI sets the info servers,
+ * and under `--stack` a resolver. Until configured, referral and push
+ * fetches use an empty list, and info defaults to production hosts.
+ *
+ * `resolveServers`, once set, picks each request's servers from its list
+ * (the app's `stackOr`, the CLI's stack resolver). An undefined one is
+ * ignored, so a resolver cannot be cleared: a reset passes a pass-through
+ * one, `async (_service, servers) => servers`.
  */
 export function configureNetwork(opts: {
   infoServers?: string[]
@@ -151,8 +158,8 @@ export async function fetchWaterfall(
   // is nothing to try. `fetchWaterfall` would then hand that back and every
   // caller would die on `response.ok` with a `TypeError` naming nothing. The
   // referral and push lists start empty until `configureNetwork` fills them,
-  // and the CLI configures only the info servers, so this is a state a real
-  // caller reaches.
+  // and outside `--stack` the CLI configures only the info servers, so this
+  // is a state a real caller reaches.
   if (servers.length === 0) {
     throw new Error(`No servers configured for ${path}`)
   }
@@ -205,16 +212,21 @@ async function multiFetch(
   )
 }
 
+/** A request's servers: its list, through the resolver when one is set. */
+async function serversFor(
+  service: Parameters<ServerResolver>[0],
+  list: string[]
+): Promise<string[]> {
+  return resolveServers == null ? list : await resolveServers(service, list)
+}
+
 export const fetchInfo = async (
   path: string,
   options?: EdgeFetchOptions,
   timeout?: number,
   doFetch?: EdgeFetchFunction
 ): Promise<EdgeFetchResponse> => {
-  const servers =
-    resolveServers == null
-      ? infoServers
-      : await resolveServers('info', infoServers)
+  const servers = await serversFor('info', infoServers)
   return await multiFetch(servers, path, options, timeout, doFetch)
 }
 
@@ -247,8 +259,7 @@ export const fetchRates = async (
   doFetch?: EdgeFetchFunction
 ): Promise<EdgeFetchResponse> => {
   const list = path.startsWith('v2') ? RATES_SERVER_V2 : RATES_SERVERS
-  const servers =
-    resolveServers == null ? list : await resolveServers('rates', list)
+  const servers = await serversFor('rates', list)
   return await multiFetch(
     servers,
     path,
@@ -292,10 +303,7 @@ export const fetchReferral = async (
   timeout?: number,
   doFetch?: EdgeFetchFunction
 ): Promise<EdgeFetchResponse> => {
-  const servers =
-    resolveServers == null
-      ? referralServers
-      : await resolveServers('referral', referralServers)
+  const servers = await serversFor('referral', referralServers)
   return await multiFetch(servers, path, options, timeout, doFetch)
 }
 export const fetchPush = async (
@@ -304,10 +312,7 @@ export const fetchPush = async (
   timeout?: number,
   doFetch?: EdgeFetchFunction
 ): Promise<EdgeFetchResponse> => {
-  const servers =
-    resolveServers == null
-      ? notificationServers
-      : await resolveServers('push', notificationServers)
+  const servers = await serversFor('push', notificationServers)
   return await multiFetch(servers, path, options, timeout, doFetch)
 }
 

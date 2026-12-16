@@ -48,11 +48,9 @@ async function loadReason(
     setFakeServerConfig(config.CONFIG, flags)
     // The referral servers and the stack routing, as `app.ts` configures
     // them at startup:
-    const { config: appConfig } = require('../../theme/appConfig')
-    require('../../util/network').configureNetwork({
-      referralServers: appConfig.referralServers ?? [],
-      resolveServers: require('../../util/e2eStack').stackOr
-    })
+    require('../../util/network').configureNetwork(
+      require('../../util/appNetwork').appNetworkOptions()
+    )
     actions = require('../../actions/DeviceReferralActions')
   })
   if (actions == null) throw new Error('no modules')
