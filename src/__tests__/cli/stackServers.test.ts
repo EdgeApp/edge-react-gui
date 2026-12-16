@@ -14,6 +14,11 @@ import STACK_API_KEYS from '../../../e2e/fixtures/stack/apiKeys.json'
 import { POOL } from '../../../e2e/runner/stacks/names'
 import { ensureEngine } from '../../cli/client/spawnEngine'
 import { UsageError } from '../../cli/command'
+import {
+  defaultDirectory,
+  defaultStackDirectory,
+  resolveDirectory
+} from '../../cli/engine/cliConfig'
 import { profileHash } from '../../cli/engine/discovery'
 import { EngineUsageError, parseEngineArgs } from '../../cli/engine/engineArgs'
 import { FAKE_SERVERS } from '../../cli/engine/fakeServers'
@@ -176,6 +181,38 @@ describe('--stack on argv', () => {
       expect(clientUsage(argv)).toContain('cannot be combined with --fake')
       expect(engineUsage(argv)).toContain('cannot be combined with --fake')
     }
+  })
+})
+
+describe("a stack's data directory", () => {
+  it('refuses the production data directory on both halves', () => {
+    for (const argv of [
+      ['--stack=p07', '-d', defaultDirectory()],
+      [`--directory=${defaultDirectory()}/.`, '--stack', 'p07']
+    ]) {
+      expect(clientUsage(argv)).toContain('production data directory')
+      expect(engineUsage(argv)).toContain('production data directory')
+    }
+    expect(parseCliArgs(['-d', defaultDirectory()]).options.directory).toBe(
+      defaultDirectory()
+    )
+    expect(
+      parseCliArgs(['--stack=p07', '-d', '/tmp/stack-data']).options.directory
+    ).toBe('/tmp/stack-data')
+  })
+
+  it("defaults to the stack's own and ignores the config file's", () => {
+    const file = { directory: defaultDirectory(), workingDir: '/tmp/w' }
+    expect(resolveDirectory({ file, stack: 'p07' })).toBe(
+      defaultStackDirectory('p07')
+    )
+    expect(defaultStackDirectory('p07')).not.toBe(defaultDirectory())
+    expect(resolveDirectory({ explicit: '/tmp/d', file, stack: 'p07' })).toBe(
+      '/tmp/d'
+    )
+    expect(resolveDirectory({ file })).toBe(defaultDirectory())
+    expect(resolveDirectory({ file: { workingDir: '/tmp/w' } })).toBe('/tmp/w')
+    expect(resolveDirectory({ file: {} })).toBe(defaultDirectory())
   })
 })
 

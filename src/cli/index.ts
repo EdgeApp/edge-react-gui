@@ -52,7 +52,7 @@ import {
   UsageError
 } from './command'
 import { accountPath } from './commands/paths'
-import { defaultDirectory } from './engine/cliConfig'
+import { resolveDirectory } from './engine/cliConfig'
 import { profileHash, socketPathFor } from './engine/discovery'
 import { SESSION_ERRORS } from './engine/errorGroups'
 import { errorMessage } from './engine/errors'
@@ -94,11 +94,11 @@ async function buildContext(options: CliOptions): Promise<CliContext> {
   // not an `INTERNAL_ERROR` envelope and exit 1 for a typo in a path.
   const fileConfig = clientConfig(options.config)
   const appId = options['app-id'] ?? fileConfig.appId ?? ''
-  const directory =
-    options.directory ??
-    fileConfig.directory ??
-    fileConfig.workingDir ??
-    defaultDirectory()
+  const directory = resolveDirectory({
+    explicit: options.directory,
+    file: fileConfig,
+    stack: options.stack
+  })
   // The *explicit* key only. A key from the config file is left to the
   // engine, which reads the same file: forwarding it would make
   // `makeCoreContext` read it as an operator override and silently turn off

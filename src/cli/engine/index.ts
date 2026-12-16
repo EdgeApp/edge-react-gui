@@ -28,7 +28,7 @@ import { emptyToUndefined } from '../envValue'
 import { renderFlagHelp } from '../flagTable'
 import { CLI_VERSION } from '../version'
 import { API_VERSION } from './apiVersion'
-import { defaultDirectory, loadConfigFrom } from './cliConfig'
+import { loadConfigFrom, resolveDirectory } from './cliConfig'
 import { secureDataDir } from './dataDir'
 import {
   claimRunFile,
@@ -111,11 +111,11 @@ async function main(): Promise<void> {
     args.configPath
   )
   const appId = args.appId ?? fileConfig.appId ?? ''
-  const directory =
-    args.directory ??
-    fileConfig.directory ??
-    fileConfig.workingDir ??
-    defaultDirectory()
+  const directory = resolveDirectory({
+    explicit: args.directory,
+    file: fileConfig,
+    stack: args.stack
+  })
   // The same function the client resolves it with, so both hash one profile.
   const { testMode, stack, loginServer } = resolveServerMode({
     test: args.testMode,

@@ -226,7 +226,7 @@ What differs at run time:
 |------|-----|-------------|
 | `-t, --test` | both | Use the six `-tester` servers — see below |
 | `--fake` | both | Emulate the login, info and sync servers in-process — no network, no API key. Its own engine profile, so it never shares a socket with a real one |
-| `--stack <name>` | both | Use the end-to-end test stack `<name>`, e.g. `p07` — see [End-to-end test stacks](#end-to-end-test-stacks). Refused with `-t` or `--fake`. Its own engine profile |
+| `--stack <name>` | both | Use the end-to-end test stack `<name>`, e.g. `p07` — see [End-to-end test stacks](#end-to-end-test-stacks). Refused with `-t` or `--fake`, and with a `-d` that is the production data directory. Its own engine profile and, by default, its own data directory |
 | `-d, --directory` | both | Edge account data directory (holds the login stashes) — the default, and any directory the CLI creates, is made `0700`; an existing directory keeps its mode, with a warning when other local users can read it |
 | `-a, --app-id` | both | Application ID |
 | `-k, --api-key` | both | Override API key from `keys.json` — also turns off the keys.json secret and the native HMAC signer. The client forwards it to the engine in the environment, not on the command line. An `apiKey` in the config file supplies the key without that override while it names the same key |
@@ -277,8 +277,8 @@ silently, so a misspelled key is a setting that does nothing:
 |-----|-----------------|
 | `apiKey` | `-k`, except that naming the same key as `keys.json` keeps the `keys.json` secret and the native HMAC signer. A *different* key turns both off, because neither secret belongs to it |
 | `appId` | `-a` |
-| `directory` | `-d` |
-| `workingDir` | a second spelling of `directory`, read only when `directory` is absent. It is **not** a base for relative paths — those resolve against the process's own working directory, which nothing here changes and which `engine-config` reports as `configFiles.cwd` |
+| `directory` | `-d`, ignored under `--stack` |
+| `workingDir` | a second spelling of `directory`, read only when `directory` is absent, and ignored under `--stack`. It is **not** a base for relative paths — those resolve against the process's own working directory, which nothing here changes and which `engine-config` reports as `configFiles.cwd` |
 | `locale` | `--locale` |
 | `testMode` | `-t`, ignored under `--stack` |
 
@@ -470,6 +470,14 @@ from a directory holding the checkout's `config.json`, as the e2e runner's
 only an edge-exchange-plugins that reads `infoServers`, `ratesServers` and
 `ratesServersV3` uses them; the release this checkout installs does not, so
 its swap plugins still ask Edge's own info and rates servers.
+
+A stack never shares a data directory with production accounts. The default
+is the stack's own, `~/.config/edge-cli-stacks/<name>`; the config file's
+`directory` and `workingDir` are ignored, and a `-d` that is the production
+default, `~/.config/edge-cli`, is refused. That directory holds the login
+stashes, and signing in to a production account from its stash would send the
+account's login and sync credentials to the stack, whose logs every harness
+user can read.
 
 A name outside the pool is a usage error, and so is `--stack` with `-t` or
 `--fake`; a `testMode` in the config file is ignored under `--stack`. The
