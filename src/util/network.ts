@@ -122,12 +122,12 @@ export const refreshCoinrankList = async (): Promise<void> => {
 /**
  * Sets the server lists and the routing every info, rates, referral and push
  * request goes through. The GUI wires the referral, push and info lists from
- * appConfig/ENV at startup (`appNetwork.ts`); the CLI sets the info servers.
- * Until configured, referral and push fetches use an empty list, and info
- * defaults to production hosts.
+ * appConfig/ENV at startup (`appNetwork.ts`); the CLI sets the info servers,
+ * and under `--stack` a resolver. Until configured, referral and push
+ * fetches use an empty list, and info defaults to production hosts.
  *
  * `resolveServers`, once set, picks each request's servers from its list
- * (the app's `stackOr`). An undefined one is
+ * (the app's `stackOr`, the CLI's stack resolver). An undefined one is
  * ignored, so a resolver cannot be cleared: a reset passes a pass-through
  * one, `async (_service, servers) => servers`.
  */
@@ -158,8 +158,8 @@ export async function fetchWaterfall(
   // is nothing to try. `fetchWaterfall` would then hand that back and every
   // caller would die on `response.ok` with a `TypeError` naming nothing. The
   // referral and push lists start empty until `configureNetwork` fills them,
-  // and the CLI configures only the info servers, so this is a state a real
-  // caller reaches.
+  // and outside `--stack` the CLI configures only the info servers, so this
+  // is a state a real caller reaches.
   if (servers.length === 0) {
     throw new Error(`No servers configured for ${path}`)
   }

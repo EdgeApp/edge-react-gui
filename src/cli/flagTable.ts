@@ -69,6 +69,16 @@ export const GLOBAL_FLAGS: GlobalFlag[] = [
     description: 'Emulate the login, info and sync servers in-process'
   },
   {
+    spelling: '    --stack <name>',
+    long: '--stack',
+    takesValue: true,
+    clientField: 'stack',
+    engineField: 'stack',
+    docName: '--stack <name>',
+    who: 'both',
+    description: 'Use the end-to-end test stack `<name>`, e.g. `p07`'
+  },
+  {
     spelling: '-d, --directory <path>',
     long: '--directory',
     short: '-d',

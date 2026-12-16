@@ -12,17 +12,26 @@ import accountbasedPluginsImport from 'edge-currency-accountbased'
 import currencyPluginsImport from 'edge-currency-plugins'
 import exchangePluginsImport from 'edge-exchange-plugins'
 
+import STACK_API_KEYS_JSON from '../../../e2e/fixtures/stack/apiKeys.json'
 import { mergePluginInit, resolvePluginMaps } from '../../configKeysMerge'
 import {
   buildCurrencyPlugins,
   buildSwapPlugins
 } from '../../util/corePluginsTable'
-import { configureInfoServer } from '../../util/network'
+import {
+  configureInfoServer,
+  configureNetwork,
+  type ServerResolver
+} from '../../util/network'
 import { isPlainObject } from '../../util/predicates'
 import { withDeadline } from '../../util/withDeadline'
-import { resolveApiCredentials } from './apiCredentials'
+import { resolveApiCredentials, type StackApiKeys } from './apiCredentials'
 import { loadAppConfigFrom } from './appConfig'
-import { defaultDirectory } from './cliConfig'
+import {
+  defaultDirectory,
+  resolveDirectory,
+  stackDirectoryError
+} from './cliConfig'
 import { cliHomeFile } from './cliHome'
 import { errorMessage } from './errors'
 import type { EventHub } from './events'
@@ -33,7 +42,16 @@ import { keysSearchPaths, loadKeysFrom, mergePluginApiKeys } from './keysConfig'
 import type { EngineLogger } from './logger'
 import { hasNodeApiSigner, makeNodeApiSigner } from './nodeApiSigner'
 import { asPluginKeysEntry, withoutUndefined } from './schemas'
+import {
+  stackServerResolver,
+  type StackServers,
+  stackServers,
+  stackSwapInit
+} from './stackServers'
 import { TESTER_SERVERS } from './testerServers'
+
+/** The key pairs every stack registers, tracked test keys (`e2e/fixtures/stack/apiKeys.json`). */
+const STACK_API_KEYS: StackApiKeys = STACK_API_KEYS_JSON
 
 /**
  * The ceiling on the signed `infoRollup` fetch during boot.
@@ -179,6 +197,13 @@ export function buildPluginsInit(opts: {
   }
   pluginApiKeys: Record<string, unknown>
   warn: ((message: string) => void) | undefined
+  /**
+   * Under `--stack`: the stack's hosts, which swap plugins are handed as
+   * their info and rates lists. Only an edge-exchange-plugins that reads
+   * those fields uses them; the installed release does not, and still asks
+   * Edge's own servers.
+   */
+  stackHosts?: StackServers
 }): EdgeCorePluginsInit {
   const maps = resolvePluginMaps(
     {
@@ -196,7 +221,11 @@ export function buildPluginsInit(opts: {
     out[id] = toPluginInit(`plugin ${id}`, init, opts.warn)
   }
   for (const [id, init] of Object.entries(buildSwapPlugins(inputs))) {
-    out[id] = toPluginInit(`swap plugin ${id}`, init, opts.warn)
+    const pluginInit = toPluginInit(`swap plugin ${id}`, init, opts.warn)
+    out[id] =
+      opts.stackHosts == null
+        ? pluginInit
+        : stackSwapInit(pluginInit, opts.stackHosts)
   }
   for (const id of CLI_DISABLED_PLUGINS) out[id] = false
   return out
@@ -256,6 +285,13 @@ interface MakeCoreContextOpts {
   appId?: string
   directory?: string
   testMode?: boolean
+  /**
+   * An end-to-end test stack name, from `--stack`, already validated.
+   *
+   * Its hosts replace every server the engine would otherwise pick, tester
+   * or production, and the bundle reports `testMode: true`.
+   */
+  stack?: string
   /**
    * Serve a `makeFakeEdgeWorld` context instead of talking to a server.
    *
@@ -359,9 +395,91 @@ export interface CoreContextBundle {
   }
 }
 
+/**
+ * The servers handed to `makeEdgeContext`: a stack's, the tester fleet's, or
+ * none, which is core's built-in production set.
+ *
+ * Exported for its test, because it is the line between a test run and
+ * production.
+ */
+export function coreServersFor(opts: {
+  testMode: boolean
+  stackHosts?: StackServers
+}): CoreContextBundle['servers'] {
+  if (opts.stackHosts != null) {
+    const { stackHosts } = opts
+    return {
+      loginServer: stackHosts.loginServer,
+      infoServer: stackHosts.infoServer,
+      changeServer: stackHosts.changeServer,
+      syncServer: [stackHosts.syncServer]
+    }
+  }
+  if (opts.testMode) {
+    return {
+      loginServer: TESTER_SERVERS.loginServer,
+      infoServer: TESTER_SERVERS.infoServer,
+      changeServer: TESTER_SERVERS.changeServer,
+      syncServer: [...TESTER_SERVERS.syncServer]
+    }
+  }
+  return {}
+}
+
+/** The servers, routing and keys an engine runs with (`engineServerPlan`). */
+export interface EngineServerPlan {
+  testMode: boolean
+  servers: CoreContextBundle['servers']
+  stackHosts?: StackServers
+  resolveServers?: ServerResolver
+  stackKeys?: StackApiKeys
+  /** Whether `keys.json`'s `pluginApiKeys` may be used. */
+  localPluginKeys: boolean
+}
+
+/**
+ * What `--stack` changes in the engine, decided in one place so it can be
+ * tested: jest never reaches `makeCoreContext` past its `--fake` return.
+ * Under a stack the engine is not production (`testMode`), core talks to the
+ * stack's hosts, every info, rates, push and referral request is resolved to
+ * them, and requests are signed only with one of the stack's own test keys.
+ * Nor are `keys.json`'s `pluginApiKeys` used: the stack's info server can
+ * name any RPC host for a plugin and have a key templated into its URL, so
+ * the operator's plugin keys would reach the stack's logs. A stack's plugins
+ * run with no keys; `config.json`'s `corePlugins` only turns on the ones that
+ * need them.
+ */
+export function engineServerPlan(opts: {
+  testMode?: boolean
+  stack?: string
+}): EngineServerPlan {
+  if (opts.stack == null) {
+    const testMode = opts.testMode === true
+    return {
+      testMode,
+      servers: coreServersFor({ testMode }),
+      localPluginKeys: true
+    }
+  }
+  const stackHosts = stackServers(opts.stack)
+  return {
+    testMode: true,
+    servers: coreServersFor({ testMode: true, stackHosts }),
+    stackHosts,
+    resolveServers: stackServerResolver(stackHosts),
+    stackKeys: STACK_API_KEYS,
+    localPluginKeys: false
+  }
+}
+
 export async function makeCoreContext(
   opts: MakeCoreContextOpts
 ): Promise<CoreContextBundle> {
+  // Never the production directory under `--stack`, even for a caller that
+  // skipped the CLI's own checks: an explicit one is refused here too,
+  // before anything is loaded.
+  const refused = stackDirectoryError(opts.directory, opts.stack)
+  if (refused != null) throw new Error(refused)
   ensurePlugins()
   if (opts.fake === true) return await makeFakeCoreContext(opts)
   const { keys: keysConfig, paths: keysPaths } = loadKeysFrom()
@@ -369,8 +487,15 @@ export async function makeCoreContext(
   const pluginsInit: EdgeCorePluginsInit = {}
 
   const appId = opts.appId ?? ''
-  const directory = opts.directory ?? defaultDirectory()
-  const testMode = opts.testMode === true
+  const directory = resolveDirectory({
+    explicit: opts.directory,
+    file: {},
+    stack: opts.stack
+  })
+  // Not production, under a stack as under the tester fleet: the run file,
+  // `engine-status` and `engine-config` all report `testMode`.
+  const plan = engineServerPlan({ testMode: opts.testMode, stack: opts.stack })
+  const { testMode, servers, stackHosts } = plan
   // The four decisions, in `resolveApiCredentials` so they can be tabled: it
   // is pure, and this call is the only thing between it and the request
   // signature. Inline here they would run in no automated test at all,
@@ -382,9 +507,17 @@ export async function makeCoreContext(
       {
         hasSigner: hasNodeApiSigner(),
         forceKeysJson: process.env.EDGE_CLI_FORCE_KEYS_JSON === '1'
-      }
+      },
+      plan.stackKeys
     )
   const apiSigner = useNativeSigner ? makeNodeApiSigner() : undefined
+  if (!plan.localPluginKeys) {
+    if (Object.keys(keysConfig.pluginApiKeys).length > 0)
+      opts.logger?.info(
+        'Ignoring keys.json pluginApiKeys: --stack never sends local plugin keys to a stack'
+      )
+    keysConfig.pluginApiKeys = {}
+  }
 
   if (apiSigner == null && effectiveApiKey === '') {
     // Names the install case, because that is the common one: a package
@@ -402,16 +535,15 @@ export async function makeCoreContext(
     )
   }
 
-  const servers = testMode
-    ? {
-        loginServer: TESTER_SERVERS.loginServer,
-        infoServer: TESTER_SERVERS.infoServer,
-        changeServer: TESTER_SERVERS.changeServer,
-        syncServer: [...TESTER_SERVERS.syncServer]
-      }
-    : {}
-
-  if (testMode) {
+  if (plan.resolveServers != null) {
+    opts.logger?.info('Using end-to-end test stack', {
+      stack: opts.stack,
+      servers
+    })
+    // Every info, rates, push and referral request goes to the stack, as
+    // the GUI sends them, the signed keys fetch below included.
+    configureNetwork({ resolveServers: plan.resolveServers })
+  } else if (testMode) {
     opts.logger?.info('Using tester servers', { servers })
   }
   if (useNativeSigner) {
@@ -424,7 +556,9 @@ export async function makeCoreContext(
     // and the failure the second one leads to names HMAC credentials, not
     // the signer.
     opts.logger?.info(
-      forceKeysJson
+      plan.stackKeys != null
+        ? 'Signing with a stack test key pair: --stack never uses the native signer'
+        : forceKeysJson
         ? 'Signing with the keys.json pair: asked for by -k or EDGE_CLI_FORCE_KEYS_JSON'
         : 'Signing with the keys.json pair: no Edge API signer addon could be loaded'
     )
@@ -444,7 +578,7 @@ export async function makeCoreContext(
     //
     // The keys are an overlay with a local fallback, which is why a
     // deadline here is safe: the `catch` below already logs and carries on
-    // with `keys.json`.
+    // with `keys.json`'s plugin keys, or under `--stack` with none.
     const remote = await withDeadline(
       fetchPluginKeys({
         apiSigner,
@@ -471,13 +605,17 @@ export async function makeCoreContext(
   } catch (error: unknown) {
     const message = errorMessage(error)
     opts.logger?.warn(
-      `infoRollup appKeys fetch failed; using local plugin keys: ${message}`
+      `infoRollup appKeys fetch failed; using ${
+        Object.keys(keysConfig.pluginApiKeys).length > 0
+          ? 'local plugin keys'
+          : 'no plugin keys'
+      }: ${message}`
     )
   }
 
   // The public rollup, for the swap routes' `exchangeInfo`, from the info
-  // servers `fetchPluginKeys` configured and with the device fields its signed
-  // fetch sends.
+  // servers `fetchPluginKeys` configured, or under `--stack` the stack's,
+  // through its resolver, and with the device fields its signed fetch sends.
   const osParams = cliOsParams()
   configureInfoServer({
     osType: osParams.os,
@@ -498,6 +636,7 @@ export async function makeCoreContext(
     buildPluginsInit({
       appConfig,
       pluginApiKeys: keysConfig.pluginApiKeys,
+      stackHosts,
       warn:
         opts.logger != null
           ? (message: string) => opts.logger?.warn(message)

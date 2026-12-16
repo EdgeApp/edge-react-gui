@@ -226,6 +226,7 @@ What differs at run time:
 |------|-----|-------------|
 | `-t, --test` | both | Use the six `-tester` servers — see below |
 | `--fake` | both | Emulate the login, info and sync servers in-process — no network, no API key. Its own engine profile, so it never shares a socket with a real one |
+| `--stack <name>` | both | Use the end-to-end test stack `<name>`, e.g. `p07` — see [End-to-end test stacks](#end-to-end-test-stacks). Refused with `-t` or `--fake`, and with a `-d` that is the production data directory. Its own engine profile and, by default, its own data directory |
 | `-d, --directory` | both | Edge account data directory (holds the login stashes) — the default, and any directory the CLI creates, is made `0700`; an existing directory keeps its mode, with a warning when other local users can read it |
 | `-a, --app-id` | both | Application ID |
 | `-k, --api-key` | both | Override API key from `keys.json` — also turns off the keys.json secret and the native HMAC signer. The client forwards it to the engine in the environment, not on the command line. An `apiKey` in the config file supplies the key without that override while it names the same key |
@@ -276,10 +277,10 @@ silently, so a misspelled key is a setting that does nothing:
 |-----|-----------------|
 | `apiKey` | `-k`, except that naming the same key as `keys.json` keeps the `keys.json` secret and the native HMAC signer. A *different* key turns both off, because neither secret belongs to it |
 | `appId` | `-a` |
-| `directory` | `-d` |
-| `workingDir` | a second spelling of `directory`, read only when `directory` is absent. It is **not** a base for relative paths — those resolve against the process's own working directory, which nothing here changes and which `engine-config` reports as `configFiles.cwd` |
+| `directory` | `-d`, ignored under `--stack` |
+| `workingDir` | a second spelling of `directory`, read only when `directory` is absent, and ignored under `--stack`. It is **not** a base for relative paths — those resolve against the process's own working directory, which nothing here changes and which `engine-config` reports as `configFiles.cwd` |
 | `locale` | `--locale` |
-| `testMode` | `-t` |
+| `testMode` | `-t`, ignored under `--stack` |
 
 A flag always wins over the file. Note that `directory` and `workingDir` both
 set the **Edge account data directory** — the one above that holds the login
@@ -432,6 +433,65 @@ Confirm with `edge-cli engine-config` — every server URL should be a
 `*-tester.edge.app` host. `testMode` being true is necessary but not
 sufficient: it means "not production", and `--fake` reports true while pointed
 at `fake://login`, so read the server list to tell the two apart.
+
+## End-to-end test stacks
+
+`--stack <name>` points the client and the engine it spawns at one Edge
+end-to-end test stack, the same server set the app's e2e build selects. A
+name is one of the runner's pool, `p01` to `p32`; each service lives at
+`<service>.<name>.edgetest.co`:
+
+| Host (for `p07`) | Used for |
+|------------------|----------|
+| `https://login.p07.edgetest.co` | core `loginServer` |
+| `https://info.p07.edgetest.co` | core `infoServer`, the signed `infoRollup` keys, the public rollup, and swap plugins' `infoServers` (see below) |
+| `https://sync.p07.edgetest.co` | core `syncServer` (array of one) |
+| `wss://change.p07.edgetest.co` | core `changeServer` |
+| `https://rates.p07.edgetest.co` | every rates request (both the v2 and v3 paths), and swap plugins' `ratesServers` and `ratesServersV3` (see below) |
+| `https://push.p07.edgetest.co` | every push-server request |
+| `https://referral.p07.edgetest.co` | every referral-server request |
+
+```bash
+npm run cli -- --stack p07 -d /tmp/e2e-data engine-config
+```
+
+It selects servers and the key. Every request is signed with one of the
+stack's own test keys (`e2e/fixtures/stack/apiKeys.json`), never with the
+native signer or a production `keys.json` pair: the signed text names no
+host, so a production signature sent to a stack could be replayed against
+production. The key that would be used without `--stack` (`-k`, else the
+config file's, else `keys.json`'s) is kept when it is one of the stack's,
+with its stack secret; otherwise the stack's `cli` pair is used, and a `-k`
+that is not a stack key is refused. A `keys.json`'s `pluginApiKeys` are not
+used either: a stack's info server can point a plugin at any host with a key
+in its URL, so local plugin keys would reach the stack's logs.
+
+A stack's info server serves no plugin keys, so the plugins that need keys
+turn on only from a `config.json`'s `corePlugins`, as they do in the app: run
+from a directory holding the checkout's `config.json`. Swap plugins are
+handed the stack's info and rates lists, but only an edge-exchange-plugins
+that reads `infoServers`, `ratesServers` and `ratesServersV3` uses them; the
+release this checkout installs does not, so its swap plugins still ask Edge's
+own info and rates servers.
+
+By default a stack does not share a data directory with production accounts.
+The default is the stack's own, `~/.config/edge-cli-stacks/<name>`; the config
+file's `directory` and `workingDir` are ignored, and a `-d` that is the
+production default, `~/.config/edge-cli` (by any path to it), is refused; a
+`-d` naming any other directory is the caller's to choose. The production
+directory holds the login stashes, and signing in to a production account from
+its stash would send the account's login and sync credentials to the stack,
+whose logs every harness user can read.
+
+A name outside the pool is a usage error, and so is `--stack` with `-t` or
+`--fake`; a `testMode` in the config file is ignored under `--stack`. The
+stack's login server is part of the profile hash, so a stack engine never
+shares a socket with a production, tester or fake one, nor with another
+stack's. `engine-status`, `engine-config` and `engine.json` report
+`testMode: true`, since a stack is not production; `engine-config`'s
+`servers` lists the stack's hosts. `isTesterConfig` does not accept them, so
+`npm run test:cli:oneshot`, which needs the funded tester-fleet account,
+refuses to run against a stack.
 
 ## Architecture
 
@@ -820,6 +880,9 @@ src/cli/
     apiCredentials.ts  # Which key and which signer every request uses
     testerServers.ts   # Re-export of src/util/testerServers
     fakeServers.ts     # The in-process --fake server URLs
+    stackName.ts       # The stack pool's names, with no imports
+    stackServers.ts    # --stack names and their edgetest.co hosts
+    serverMode.ts      # -t / --fake / --stack, resolved for the profile hash
     routes/            # status, login, account, wallets, …
   client/
     apiClient.ts       # HTTP over the engine’s unix socket
