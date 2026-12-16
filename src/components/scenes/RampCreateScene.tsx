@@ -1381,8 +1381,15 @@ async function getMaxSpendExchangeAmount(
 ): Promise<string> {
   async function getDummyAddress(): Promise<string> {
     const pluginId = wallet.currencyInfo.pluginId
-    const dummyPublicAddress =
-      getSpecialCurrencyInfo(pluginId).dummyPublicAddress
+    const { dummyPublicAddress, maxSellAddressType } =
+      getSpecialCurrencyInfo(pluginId)
+    if (maxSellAddressType != null) {
+      const addresses = await wallet.getAddresses({ tokenId: null })
+      const address = addresses.find(
+        address => address.addressType === maxSellAddressType
+      )
+      if (address != null) return address.publicAddress
+    }
     if (dummyPublicAddress != null) {
       return dummyPublicAddress
     }
