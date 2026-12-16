@@ -13,6 +13,7 @@ import { useHandler } from '../../hooks/useHandler'
 import { useWatch } from '../../hooks/useWatch'
 import { lstrings } from '../../locales/strings'
 import {
+  arrangeCreateWalletList,
   filterWalletCreateItemListBySearchText,
   getCreateWalletList,
   type MainWalletCreateItem,
@@ -33,7 +34,7 @@ import {
   type WalletListResult
 } from '../modals/WalletListModal'
 import { Airship, showError } from '../services/AirshipInstance'
-import { useTheme } from '../services/ThemeContext'
+import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { CreateWalletSelectCryptoRow } from '../themed/CreateWalletSelectCryptoRow'
 import { EdgeText } from '../themed/EdgeText'
 import { SceneHeader } from '../themed/SceneHeader'
@@ -48,6 +49,8 @@ export interface CreateWalletSelectCryptoParams {
     items: WalletCreateItem[]
   ) => Promise<void>
   defaultSelection?: EdgeAsset[]
+  /** Assets listed right after the defaults, but not selected */
+  prioritySelection?: EdgeAsset[]
   disableLegacy?: boolean
   splitPluginIds?: string[]
   splitSourceWalletId?: string
@@ -63,6 +66,7 @@ const CreateWalletSelectCryptoComponent: React.FC<Props> = (props: Props) => {
   const {
     newAccountFlow,
     defaultSelection = [],
+    prioritySelection = [],
     disableLegacy = false,
     splitPluginIds = [],
     splitSourceWalletId
@@ -70,6 +74,7 @@ const CreateWalletSelectCryptoComponent: React.FC<Props> = (props: Props) => {
 
   const dispatch = useDispatch()
   const theme = useTheme()
+  const styles = getStyles(theme)
 
   const countryCode = useSelector(state => state.ui.countryCode)
   const account = useSelector(state => state.core.account)
@@ -99,19 +104,11 @@ const CreateWalletSelectCryptoComponent: React.FC<Props> = (props: Props) => {
     disableLegacy
   })
 
-  const createWalletList = React.useMemo(() => {
-    const preselectedList: WalletCreateItem[] = []
-    for (const edgeTokenId of defaultSelection) {
-      const i = createList.findIndex(
-        item =>
-          item.pluginId === edgeTokenId.pluginId &&
-          item.tokenId === edgeTokenId.tokenId
-      )
-      if (i === -1) continue
-      preselectedList.push(createList.splice(i, 1)[0])
-    }
-    return [...preselectedList, ...createList]
-  }, [createList, defaultSelection])
+  const createWalletList = React.useMemo(
+    () =>
+      arrangeCreateWalletList(createList, defaultSelection, prioritySelection),
+    [createList, defaultSelection, prioritySelection]
+  )
 
   const filteredCreateWalletList = React.useMemo(
     () => [
@@ -139,6 +136,10 @@ const CreateWalletSelectCryptoComponent: React.FC<Props> = (props: Props) => {
     const newItem = createWalletList.find(item => item.pluginId === pluginId)
     return newItem as MainWalletCreateItem
   }
+
+  const handleDeselectAllPress = useHandler(() => {
+    setSelectedItems(new Set<string>())
+  })
 
   const handleCreateWalletToggle = useHandler(async (key: string) => {
     setSelectedItems(state => {
@@ -439,8 +440,31 @@ const CreateWalletSelectCryptoComponent: React.FC<Props> = (props: Props) => {
                 ? lstrings.title_create_wallet_select_crypto
                 : lstrings.fragment_wallets_split_wallet
             }
+            tertiary={
+              newAccountFlow == null || selectedItems.size === 0 ? null : (
+                <EdgeButton
+                  type="tertiary"
+                  mini
+                  layout="column"
+                  label={lstrings.create_wallet_deselect_all}
+                  onPress={handleDeselectAllPress}
+                  testID="deselectAllButton"
+                />
+              )
+            }
             withTopMargin
-          />
+          >
+            {newAccountFlow == null ? null : (
+              <EdgeText
+                disableFontScaling
+                numberOfLines={2}
+                style={styles.moreWalletsHint}
+                testID="moreWalletsHint"
+              >
+                {lstrings.create_wallet_more_wallets_hint}
+              </EdgeText>
+            )}
+          </SceneHeader>
           <SimpleTextInput
             verticalRem={0.5}
             horizontalRem={1}
@@ -476,6 +500,14 @@ const CreateWalletSelectCryptoComponent: React.FC<Props> = (props: Props) => {
     </SceneWrapper>
   )
 }
+
+const getStyles = cacheStyles((theme: Theme) => ({
+  moreWalletsHint: {
+    color: theme.secondaryText,
+    fontSize: theme.rem(0.75),
+    marginTop: theme.rem(0.5)
+  }
+}))
 
 export const CreateWalletSelectCryptoScene = React.memo(
   CreateWalletSelectCryptoComponent

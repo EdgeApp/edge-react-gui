@@ -2,7 +2,12 @@
 
 ## Unreleased (develop)
 
+- added: Deselect All button on the new-account wallet list
+- added: Hint on the new-account wallet list that more wallets are below the selected ones
+- added: Monero and Zcash listed first among the unselected wallets when creating an account
+- changed: New accounts default to BTC, ETH, SOL, TRX, HYPE, LTC and DASH wallets, replacing BCH
 - changed: Upgrade posthog-react-native to 4.90.1
+- fixed: Add custom token on the new-account wallet list offers Ethereum and other default token chains
 - fixed: PostHog analytics keeps its state between launches again, instead of reporting an `expo-file-system` deprecation error to Sentry on every save
 - added: Every secret the CLI takes also reads from its own environment variable — `EDGE_CLI_PASSWORD`, `EDGE_CLI_PIN`, `EDGE_CLI_LOGIN_KEY`, `EDGE_CLI_DATA_KEY` and the rest — because `ps` shows a command line to every user on the host. `check-password-rules`, `admin-repo-list` and `admin-repo-get` take their secret in a POST body rather than a query string.
 - added: Edge CLI (`edge-cli`) and its engine daemon: a long-lived process owning an `EdgeContext`, a JSON REST API over a Unix socket with an optional loopback TCP listener, and a thin client that spawns the engine on demand. 118 routes, generated command table, help text and OpenAPI reference.

@@ -10,7 +10,8 @@ env:
     NEW_ACCOUNT_PASSWORD: ${NEW_ACCOUNT_PASSWORD || MAESTRO_EDGE_NEW_ACCOUNT_PASSWORD}
     NEW_ACCOUNT_PIN: ${NEW_ACCOUNT_PIN || MAESTRO_EDGE_NEW_ACCOUNT_PIN}
     NEW_WALLETS: ${NEW_WALLETS || ""}
-    DEFAULT_WALLETS: '["Bitcoin", "Ethereum", "Litecoin", "Bitcoin Cash", "Dash"]'
+    # Must match defaultWallets in src/theme/edgeConfig.ts, in the same order
+    DEFAULT_WALLETS: '["Bitcoin", "Ethereum", "Solana", "Tron", "HyperEVM", "Litecoin", "Dash"]'
 ---
 # Start account creation flow
 # # In case of retries -
@@ -139,6 +140,11 @@ env:
       - repeat:
           times: ${output.filteredDefaults.length}
           commands:
+            # Defaults sit above every other row, so the first match is the default
+            - scrollUntilVisible:
+                element: ${".*" + output.filteredDefaults[output.defIndex]}
+                direction: DOWN
+                centerElement: true
             - tapOn: ${".*" + output.filteredDefaults[output.defIndex]}
             - evalScript: ${output.defIndex++}
       # Add new wallets

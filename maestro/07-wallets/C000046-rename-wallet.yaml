@@ -19,6 +19,10 @@ tags:
     file: ../common/dismiss-modals.yaml
 
 - tapOn: Assets
+- scrollUntilVisible:
+    element: ${".*" + WALLET_NAME}
+    direction: DOWN
+    centerElement: true
 - longPressOn: ${".*" + WALLET_NAME}
 - tapOn:
     id: walletListMenu.walletSettings

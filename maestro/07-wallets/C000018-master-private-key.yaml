@@ -10,7 +10,7 @@
 appId: ${MAESTRO_APP_ID}
 env:
     ASSET_NAME: "Bitcoin Cash"
-    WALLET_NAME: "My Bitcoin Cash 2"
+    WALLET_NAME: "My Bitcoin Cash"
     SEED_PHRASE: ${MAESTRO_EDGE_MAX_IMPORT_SEED}
 tags:
 - all
@@ -25,6 +25,10 @@ tags:
 
 # View master private key for new wallet
 - tapOn: Assets
+- scrollUntilVisible:
+    element: ".*My Bitcoin"
+    direction: DOWN
+    centerElement: true
 - longPressOn: ".*My Bitcoin"
 - tapOn: ".*Master Private Key"
 - tapOn: Enter your password
