@@ -119,6 +119,14 @@ function startEngine(
   writeFileSync(join(dir, 'engine.json'), JSON.stringify({ pid }))
 }
 
+/** The session's copy of the bundle, under the checkout's lib/. */
+const binOf = (checkoutDir: string): string => {
+  const [bin] = readdirSync(join(checkoutDir, 'lib'))
+    .filter(name => name.startsWith('e2e-cli-'))
+    .map(name => join(checkoutDir, 'lib', name))
+  return bin
+}
+
 const homeOf = (tmp: string): string => {
   const [home] = readdirSync(tmp).map(name => join(tmp, name))
   return home
@@ -196,16 +204,11 @@ describe('buildEdgeCli', () => {
     writeFileSync(join(dir, 'lib', 'edgeCli.js'), '// rebuilt by another run')
     const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
     const session = cli.open({ stackName: 'p07', runDir, key: KEY })
-    const home = homeOf(b.tmp)
-    assert.equal(
-      readFileSync(join(home, 'bin', 'edgeCli.js'), 'utf8'),
-      '// cli'
-    )
-    assert.equal(
-      readFileSync(join(home, 'bin', 'edgeEngine.js'), 'utf8'),
-      '// engine'
-    )
+    const bin = binOf(dir)
+    assert.equal(readFileSync(join(bin, 'edgeCli.js'), 'utf8'), '// cli')
+    assert.equal(readFileSync(join(bin, 'edgeEngine.js'), 'utf8'), '// engine')
     await session.close()
+    assert.equal(existsSync(bin), false)
   })
 })
 
@@ -264,6 +267,10 @@ describe('a CLI session', () => {
 
     const home = homeOf(b.tmp)
     assert.match(home, /e2e-cli-/)
+    // The bundle runs from inside the checkout, so its requires resolve from
+    // the checkout's node_modules, never through a shared /tmp:
+    assert.equal(binOf(dir).startsWith(join(dir, 'lib', 'e2e-cli-')), true)
+    assert.equal(statSync(binOf(dir)).mode & 0o777, 0o700)
     assert.deepEqual(
       JSON.parse(readFileSync(join(home, 'keys.json'), 'utf8')),
       {
@@ -286,7 +293,7 @@ describe('a CLI session', () => {
     const call = b.calls[1]
     assert.equal(call.file, process.execPath)
     assert.deepEqual(call.args, [
-      join(home, 'bin', 'edgeCli.js'),
+      join(binOf(dir), 'edgeCli.js'),
       '--stack',
       'p07',
       '-d',

@@ -6,22 +6,26 @@
 //     from one checkout never build at once, and keeps a copy of the two
 //     bundles it wrote, so a later run's build cannot rewrite them under this
 //     run's calls;
-//   - `open` gives one scenario a session on its stack: a private home under
-//     `/tmp` (the engine's socket lives under it, and macOS caps a socket's
-//     path at 104 bytes, which the per-user temporary directory's long path
-//     can exceed), holding the bundle's copy, a data directory, a `keys.json`
-//     holding the API-key fixture's `cli` pair, which every stack registers,
-//     and a `config.json` of the checkout's own `corePlugins`, `swapPlugins`
-//     and `BETA_FEATURES`. A stack's info server gives every key an empty
-//     layer, so that file is what turns on the plugins that need keys, as the
-//     app's does. Each call is `node <home>/bin/edgeCli.js --stack <name>
-//     -d <data> …`, run one at a time, with no other variable of the runner's
-//     than PATH, so the work and tester keys never reach it. Each is written
-//     to `<runDir>/cli.log` (mode 0600) through `hide`, with each sessionId's
+//   - `open` gives one scenario a session on its stack: the bundle's copy in
+//     a private directory under the checkout's `lib/`, so its bare requires
+//     resolve from the checkout's `node_modules` and never walk up through a
+//     shared directory such as `/tmp`, whose `node_modules` any local user
+//     could plant; and a private home under `/tmp` (the engine's socket
+//     lives under it, and macOS caps a socket's path at 104 bytes, which the
+//     per-user temporary directory's long path can exceed), holding a data
+//     directory, a `keys.json` holding the API-key fixture's `cli` pair,
+//     which every stack registers, and a `config.json` of the checkout's own
+//     `corePlugins`, `swapPlugins` and `BETA_FEATURES`. A stack's info server
+//     gives every key an empty layer, so that file is what turns on the
+//     plugins that need keys, as the app's does. Each call is
+//     `node <lib>/e2e-cli-…/edgeCli.js --stack <name> -d <data> …`, run one
+//     at a time, with no other variable of the runner's than PATH, so the
+//     work and tester keys never reach it. Each is written to
+//     `<runDir>/cli.log` (mode 0600) through `hide`, with each sessionId's
 //     token, each key field and each value the call passed hidden too;
 //   - `close` stops the session's engines, waits for them to be gone (ending
 //     any still there by pid), keeps their logs in the run directory and
-//     removes the home.
+//     removes the home and the bundle's copy.
 
 import {
   appendFileSync,
@@ -145,7 +149,7 @@ export async function buildEdgeCli(
       'the checkout has no config.json corePlugins: the CLI turns on only the plugins that need no keys'
     )
   return {
-    open: options => openSession(bundle, appConfig, options, deps)
+    open: options => openSession(bundle, appConfig, lib, options, deps)
   }
 }
 
@@ -227,17 +231,20 @@ function lineEnded(text: string): string {
 function openSession(
   bundle: Record<string, Buffer>,
   appConfig: Partial<CliAppConfig>,
+  lib: string,
   options: { stackName: string; runDir: string; key: ApiKeyPair },
   deps: EdgeCliDeps
 ): CliSession {
   const root = deps.tmp ?? (existsSync('/tmp') ? '/tmp' : tmpdir())
   const home = mkdtempSync(join(root, 'e2e-cli-'))
   const data = join(home, 'data')
-  const bin = join(home, 'bin')
   const log = join(options.runDir, 'cli.log')
+  let bin: string | undefined
   try {
+    // Inside the checkout, so Node's search for the bundles' externals
+    // reaches `<checkout>/node_modules` before any shared ancestor:
+    bin = mkdtempSync(join(lib, 'e2e-cli-'))
     mkdirSync(data, { recursive: true, mode: 0o700 })
-    mkdirSync(bin, { mode: 0o700 })
     for (const [name, bytes] of Object.entries(bundle))
       writeFileSync(join(bin, name), bytes, { mode: 0o600 })
     writeFileSync(
@@ -255,8 +262,10 @@ function openSession(
     chmodSync(log, 0o600)
   } catch (error) {
     rmSync(home, { recursive: true, force: true })
+    if (bin != null) rmSync(bin, { recursive: true, force: true })
     throw error
   }
+  const binDir = bin
   const redact = (text: string): string =>
     hideKeyFields(hideSessions(hide(text)))
   const transcript = (text: string): void => {
@@ -278,7 +287,7 @@ function openSession(
     const answer = await deps.exec(
       process.execPath,
       [
-        join(bin, 'edgeCli.js'),
+        join(binDir, 'edgeCli.js'),
         '--stack',
         options.stackName,
         '-d',
@@ -353,6 +362,7 @@ function openSession(
     for (let tries = 0; ; ++tries) {
       try {
         rmSync(home, { recursive: true, force: true })
+        rmSync(binDir, { recursive: true, force: true })
         return
       } catch (error) {
         if (tries >= 4) throw error
