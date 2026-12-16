@@ -7,7 +7,7 @@ PODS:
     - React-Core
   - edge-currency-plugins (3.18.0):
     - React-Core
-  - edge-exchange-plugins (2.64.0):
+  - edge-exchange-plugins (2.64.1):
     - React-Core
   - edge-login-ui-rn (4.2.0):
     - React-Core
@@ -3235,7 +3235,7 @@ SPEC CHECKSUMS:
   edge-core-js: 49d06db12155ab91760eb0be3e91cb7b76634fe2
   edge-currency-accountbased: aeab67eaf2d2e4b7c8d6dd8d597476db770e447a
   edge-currency-plugins: b4dc3fc02b610655eb07d53797b73676fa18bedc
-  edge-exchange-plugins: 8a1bdb54e92f295125cee31624edc12be8324111
+  edge-exchange-plugins: 4dae6e2e659f3c476ab34691e8f2c17a56f66bd7
   edge-login-ui-rn: c67a248be38c37f3768d1f41b1d87f553709b92f
   EXConstants: 8641fb5fcb789b2bfc9d01c9206a6826ca9d49e6
   Expo: 9dca8652db31f31b9a6b748dfbca5818c044d61d
