@@ -1,3 +1,5 @@
+import type { EdgeFetchFunction } from 'edge-core-js'
+
 /** One request a fake fetch received, with its JSON body parsed. */
 export interface FakeFetchCall {
   url: string
@@ -16,6 +18,19 @@ export const makeTextResponse = (status: number, body: unknown): Response =>
     text: async () => JSON.stringify(body),
     json: async () => body
   } as unknown as Response)
+
+/** A fetch that records each URL it is asked for and answers 200 `{}`. */
+export function makeRecordingFetch(): {
+  fetch: EdgeFetchFunction
+  urls: string[]
+} {
+  const urls: string[] = []
+  const fetch: EdgeFetchFunction = async uri => {
+    urls.push(uri)
+    return makeTextResponse(200, {})
+  }
+  return { fetch, urls }
+}
 
 /**
  * Replaces the global fetch with `respond`, recording each request in

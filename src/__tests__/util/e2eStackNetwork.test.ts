@@ -1,6 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals'
 import { type Disklet, makeMemoryDisklet } from 'disklet'
-import type { EdgeFetchFunction } from 'edge-core-js'
 
 import {
   type FakeServerConfig,
@@ -9,7 +8,7 @@ import {
   makeStackDisklet,
   setFakeServerConfig
 } from '../../util/fake/fakeE2eStack'
-import { makeTextResponse } from '../../util/fake/fakeFetch'
+import { makeRecordingFetch } from '../../util/fake/fakeFetch'
 import type * as NetworkModule from '../../util/network'
 
 // `makeReactNativeDisklet()` is the app's document storage, which
@@ -51,16 +50,6 @@ function freshNetwork(
   })
   if (out == null) throw new Error('no modules')
   return out
-}
-
-/** A fetch that records each URL it is asked for and answers 200. */
-function makeRecordingFetch(): { fetch: EdgeFetchFunction; urls: string[] } {
-  const urls: string[] = []
-  const fetch: EdgeFetchFunction = async uri => {
-    urls.push(uri)
-    return makeTextResponse(200, {})
-  }
-  return { fetch, urls }
 }
 
 async function pingAll(network: typeof NetworkModule): Promise<string[]> {

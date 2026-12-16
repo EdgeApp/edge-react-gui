@@ -65,9 +65,17 @@ export type CoreServers = Pick<
 let loading: Promise<string | null> | undefined
 let cachedName: string | null = null
 
-/** A stack name: `p` and two digits. */
+/** How many stacks the runner's pool has: `p01` … `p32`. */
+export const E2E_STACK_POOL_SIZE = 32
+
+/**
+ * A stack name: one of the pool's, `p01` … `p32`. A name outside the pool
+ * has no stack behind it, and its hosts would go to whatever DNS answers.
+ */
 export function isE2eStackName(name: unknown): name is string {
-  return typeof name === 'string' && /^p\d{2}$/.test(name)
+  if (typeof name !== 'string' || !/^p\d{2}$/.test(name)) return false
+  const n = Number(name.slice(1))
+  return n >= 1 && n <= E2E_STACK_POOL_SIZE
 }
 
 function asE2eStackName(raw: unknown): string {
@@ -226,10 +234,11 @@ export async function saveE2eStackFromLink(
 /** The saved stack's hosts, or null without the flag or a saved stack. */
 export function e2eStackServers(): E2eStackServers | null {
   const name = e2eStackName()
-  return name == null ? null : stackServers(name)
+  return name == null ? null : e2eStackServersFor(name)
 }
 
-function stackServers(name: string): E2eStackServers {
+/** The hosts of stack `name`, which must already be a valid name. */
+export function e2eStackServersFor(name: string): E2eStackServers {
   const host = (service: string): string =>
     `${service}.${name}.${E2E_STACK_DOMAIN}`
   return {
@@ -254,7 +263,7 @@ export function chooseCoreServers(): CoreServers {
   if (name != null) {
     console.log(`Using test stack ${name}`)
     const { loginServer, infoServer, syncServer, changeServer } =
-      stackServers(name)
+      e2eStackServersFor(name)
     return { loginServer, infoServer, syncServer, changeServer }
   }
 
