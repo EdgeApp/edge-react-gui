@@ -71,8 +71,8 @@ describe('the engine config subsets', () => {
 
 /** The engine's own cleaners, reached without its loaders' file reads. */
 function narrowAppConfig(): (raw: unknown) => { swapPlugins?: unknown } {
-  const { asAppConfigFileForTests } = require('../../cli/engine/appConfig')
-  return asAppConfigFileForTests
+  const { asAppConfigFile } = require('../../cli/engine/appConfig')
+  return asAppConfigFile
 }
 function narrowKeysConfig(): (raw: unknown) => {
   edgeApiKey: string

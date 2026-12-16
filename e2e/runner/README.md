@@ -616,7 +616,16 @@ it; a test file of another checkout blocks. In order:
    and so does one whose every match is excluded, naming them. A phone that
    is only busy does not block here; the lease step waits for it. A
    `--stack` handle is read here too, and refused when its push mode is not
-   the one the scenario's `stackOptions` ask for.
+   the one the scenario's `stackOptions` ask for. Last, for a spec that
+   declares `cli: true`, this checkout's CLI is built (`npm run build:cli`,
+   `lib/edgeCli.js` and `lib/edgeEngine.js`) holding the checkout's `lib/`
+   lock, as a process group a time limit ends whole, and the run keeps its
+   own copy of the two files, so another run's build cannot change them
+   under it; a build that fails, a checkout with no `config.json` or one
+   whose `config.json` has no `corePlugins` (the CLI would see no world
+   wallet), or a `config.json` that cannot be read, does not parse or does
+   not fit the CLI's, is a harness error with `setupFailed.phase` `cli`, before
+   any app build, stack or lease.
 3. The composition's build, as `npm run -s e2e -- build` makes it (`--with`),
    and each app's id from it (App ids).
 4. The stack: `--stack <stack id or handle file>` takes one already up
@@ -650,7 +659,48 @@ it; a test file of another checkout blocks. In order:
    once after a re-attach, as a new call).
 8. The handoff to the harness's `runScenario`, which attaches each phone
    with the installed build as its `appFile` and writes `result.json`. A
-   stray rejection in the scenario is that run's harness error.
+   stray rejection in the scenario is that run's harness error. A spec that
+   declares `cli: true` gets a CLI session on the stack for `ctx.cli`
+   (`edgeCli.ts`), opened before the scenario (a session that cannot be
+   set up, its home, the bundle's copy or `cli.log`, fails the `cli`
+   phase): a private home under `/tmp`, short enough for
+   the engine's socket path, holding the API-key fixture's `cli` pair as
+   `keys.json` and the checkout's `config.json` plugin settings; a private
+   copy of the bundle in an `e2e-cli-*` directory under the checkout's
+   `lib/`, so its requires resolve from the checkout's `node_modules`,
+   never through a shared `/tmp`; and `<run dir>/cli.log` (mode 0600),
+   each call written whole with its answer and exit, one call at a time,
+   with every secret the runner knows, each value of 8 or more characters
+   the call passed, each sessionId and each key field (`pin` among them)
+   hidden. Each call passes `--timeout=270`, a little under the runner's
+   5-minute limit on a call, so a request the engine is still working on,
+   waiting on a slow stack, gets nearly that whole limit instead of the
+   client's 120 s default before it is answered `REQUEST_TIMEOUT`, which
+   `cliOk` counts as the product's failure. When the scenario ends, before the
+   stray listeners come off, the session's engine is stopped and waited
+   for (ended by its pid when the stop fails, killed when it is still there
+   after the engine's own shutdown bound plus ten seconds, about four
+   minutes; only a pid `ps` shows running this session's engine bundle is
+   ever signalled, and one `ps` cannot describe is waited for and left),
+   its logs are kept, redacted, in `<run dir>/cli-engine-logs/`, and its
+   home and the bundle's copy are removed, whatever failed before. A run
+   killed before that (Ctrl-C, SIGKILL) leaves its session, and its
+   detached engine, which keeps a signed-in account syncing with the stack:
+   each home names the run that opened it (`e2e-owner.json`: pid, start,
+   bundle copy, stack). Every CLI build reaps first, before it reads the
+   checkout's `config.json`, so a build step 2 refuses still reaps: every
+   one of this user's homes whose run is gone, judged as a lock's holder
+   is. Runs that start together claim a home first, by renaming it to
+   `<home>.reaping-<pid>` (one rename wins; a home a live reaper holds is
+   skipped). When the owner file names a stack and a `lib/e2e-cli-*` copy
+   of this user's, the reaper asks the session's engine to stop as `close`
+   would (`--no-spawn engine-stop` with the session's own bundle, home and
+   stack, so it needs no `ps`). It then sends SIGTERM to the engines `ps`
+   shows running that session's bundle and waits for them as above. Last it
+   removes, in order, the path the session was opened at if a shutting-down
+   engine re-created it, the bundle's copy when it is such a copy, and the
+   home. A home that cannot be reaped is said and passed over, so the sweep
+   never fails a run.
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).
@@ -660,7 +710,7 @@ it; a test file of another checkout blocks. In order:
 The runner merges its own `runner` object into `result.json`: `devices`
 (role → device id, lease id, class), `apps` (app kind → the app id it
 used), `setupFailed` (`{ phase, role, device }`
-when setup broke: `build`, `stack`, `restore`, `lease`, `installApp`,
+when setup broke: `cli`, `build`, `stack`, `restore`, `lease`, `installApp`,
 `clearState`, `stackLink`, `launch` or `handoff`), and `masonOutage`. When
 setup fails before the harness runs, the runner writes `result.json` itself.
 

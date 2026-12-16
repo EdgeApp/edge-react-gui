@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import { HELLO_CLI_ANSWERS } from '../../test/fakeCli'
 import type { BuildAnswer } from '../compositions/build/compose'
 import type { MasonBuild } from '../compositions/build/mason'
 import { devicesClient } from '../devices'
@@ -14,7 +15,7 @@ import type { GoldenStore } from '../goldens'
 import type { HarnessModule, StackHandle } from '../harness'
 import type { RunDeps } from '../run'
 import { type FakeMason, testTarget } from './fakeMason'
-import { testConfig } from './fakes'
+import { testConfig, writeFixtureApiKeys } from './fakes'
 
 /** The fixture harness: the harness's exports, recording each attach. */
 export const FIXTURE_HARNESS = `
@@ -38,6 +39,7 @@ export function normalizedNeeds(spec) {
     })),
     fixtures: spec.fixtures ?? [],
     secrets: spec.secrets ?? [],
+    cli: spec.cli === true,
     stack: 'isolated',
     stackOptions: { ...(spec.stackOptions ?? {}) },
     minutes: spec.minutes ?? 5
@@ -64,7 +66,7 @@ export async function runScenario(spec, scenario, handoff, live) {
   let status = 'passed'
   let reason
   try {
-    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff })
+    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli })
     if (typeof answer === 'string') status = answer
   } catch (error) {
     status = error.status ?? 'failed'
@@ -127,6 +129,7 @@ export function fixtureCheckout(options: { spec?: string } = {}): {
   }
   write('package.json', '{ "name": "edge-react-gui-fixture" }\n')
   write('e2e/core/harness.ts', FIXTURE_HARNESS)
+  writeFixtureApiKeys(checkout)
   write('e2e/tests/accounts/login/wallets.e2e.ts', options.spec ?? FIXTURE_SPEC)
   return {
     checkout,
@@ -259,6 +262,30 @@ export function runDeps(
     download: async (buildId: number, path: string) => {
       events.push(`download ${buildId}`)
       writeFileSync(path, fake.buildBytes(buildId))
+    },
+    edgeCli: async (checkout: string) => {
+      events.push('cli build')
+      return {
+        open: ({
+          stackName,
+          key
+        }: {
+          stackName: string
+          key: { apiKey: string }
+        }) => {
+          events.push(`cli open ${stackName} ${key.apiKey}`)
+          return {
+            run: async (args: string[]) => {
+              events.push(`cli ${args.join(' ')}`)
+              const answer = HELLO_CLI_ANSWERS[args[0]] ?? { ok: true }
+              return { code: 0, stdout: JSON.stringify(answer), stderr: '' }
+            },
+            close: async () => {
+              events.push('cli close')
+            }
+          }
+        }
+      }
     },
     ...overrides
   }

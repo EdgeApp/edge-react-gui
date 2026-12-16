@@ -1,4 +1,10 @@
 import type { WorldAccount } from '../stack/world'
+import {
+  callCli,
+  type CliOptions,
+  type CliResult,
+  type CliRunner
+} from './cliCalls'
 import type { ControlClient, StackHandle } from './control'
 import type { EdgeDevice, ElementSelector } from './device'
 import {
@@ -81,6 +87,14 @@ export interface EdgeE2eContext {
   composition: Record<string, string>
   /** A third-party key the spec declares in `secrets`. */
   secret: (name: string) => string
+  /**
+   * Runs this checkout's CLI against the stack (`--stack <name>`), with a data
+   * directory and engine of the scenario's own. The spec declares `cli: true`.
+   * A nonzero exit is answered, not thrown. Its requests to the stack never
+   * count as the app's: the first checkpoint's stack check leaves out every
+   * request whose user agent is Node's, as the CLI engine's are.
+   */
+  cli: (args: string[], opts?: CliOptions) => Promise<CliResult>
   checkpoint: (id: string, opts?: CheckpointOptions) => Promise<void>
   /** Records the screen while `fn` runs, into `<runDir>/<name>.mp4`. */
   recordScreen: (
@@ -110,6 +124,8 @@ export interface ContextParts {
   /** The spec's declared secret names. */
   declaredSecrets: string[]
   secrets: Record<string, string>
+  /** The runner's CLI, when the spec declares `cli: true`. */
+  cli?: CliRunner
   checkpoint: EdgeE2eContext['checkpoint']
   recordScreen: EdgeE2eContext['recordScreen']
   streamScreen: EdgeE2eContext['streamScreen']
@@ -165,6 +181,12 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
       const value = parts.secrets[name]
       if (value == null) throw new BlockedError(`No secret ${name}`)
       return value
+    },
+    async cli(args, opts = {}) {
+      if (parts.cli == null) {
+        throw new HarnessError("ctx.cli needs the spec's cli: true")
+      }
+      return await callCli(parts.cli, args, opts, parts.log)
     },
     checkpoint: parts.checkpoint,
     recordScreen: parts.recordScreen,

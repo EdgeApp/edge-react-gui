@@ -88,11 +88,13 @@
     },
     {
       "id": "platform/devices/tour#tour",
-      "title": "A tour of every device tool on the wallet list and Settings",
+      "title": "A tour of every device tool on the wallet list and Settings, and of the checkout's CLI",
       "kind": "e2e",
       "covers": [
         "e2e/core/**",
-        "e2e/rigs/**"
+        "e2e/rigs/**",
+        "e2e/runner/edgeCli.ts",
+        "src/cli/**"
       ],
       "stack": "isolated",
       "fixtures": [

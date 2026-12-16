@@ -102,6 +102,12 @@ export interface EdgeE2eSpec {
   apps: AppKind[]
   /** Third-party keys the test reads with `ctx.secret`; none today. */
   secrets?: string[]
+  /**
+   * The scenarios run this checkout's own CLI against their stack, through
+   * `ctx.cli`. The runner builds it (`npm run build:cli`) before it procures
+   * anything.
+   */
+  cli?: boolean
   minutes: number
   scenarios: Record<string, (ctx: EdgeE2eContext) => Promise<void>>
 }

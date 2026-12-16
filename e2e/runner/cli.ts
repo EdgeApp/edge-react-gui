@@ -68,6 +68,7 @@ import {
 } from './config'
 import { Containment } from './contain'
 import { checkDevicesKey, type DevicesClient, devicesClient } from './devices'
+import { buildEdgeCli } from './edgeCli'
 import { Blocked, errorLine, EXIT_CODES, MasonError, statusOf } from './errors'
 import { execFile, execInherit, relayEnvOf, relayRemote } from './exec'
 import {
@@ -692,6 +693,8 @@ export function runDepsOf(
         ca: deps.downloadCa
       })
     },
+    edgeCli: async checkout =>
+      await buildEdgeCli(checkout, { exec: execFile, say: print }),
     containment: new Containment({ say: print }),
     ...deps.run
   }

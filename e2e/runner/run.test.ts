@@ -16,7 +16,7 @@ import { npmPinned } from '../core/composition'
 import { readStackRef, runDepsOf, wiringOf } from './cli'
 import { lockRunId, setLockRunId } from './compositions/dirLock'
 import { Containment } from './contain'
-import { Blocked, EXIT_CODES } from './errors'
+import { Blocked, EXIT_CODES, HarnessFault } from './errors'
 import { objectKey, sha256Of } from './goldens'
 import { loadSpec } from './load'
 import { forgetAll, hide, remember } from './redact'
@@ -772,6 +772,160 @@ export default {
       assert.equal(b.fake.devices.leases.size, 0)
     })
   }
+
+  it("builds the checkout's CLI before the app, hands its session to a spec that declares cli, and closes it", async () => {
+    const b = bench(
+      spec(
+        `async ctx => {
+          const answer = await ctx.cli.run(['account-info'], {})
+          if (answer.code !== 0) throw new Error('cli failed')
+        }`,
+        'cli: true,'
+      )
+    )
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.deepEqual(b.deps.events, [
+      'cli build',
+      'build',
+      'restore hello',
+      'download 41',
+      // The stack's name, and the API-key fixture's cli pair:
+      'cli open p07 fixture-key-3',
+      'cli account-info',
+      'cli close'
+    ])
+  })
+
+  it('closes the CLI session when the scenario fails', async () => {
+    const b = bench(
+      spec(
+        `async () => {
+          throw new Error('broken')
+        }`,
+        'cli: true,'
+      )
+    )
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'failed', answer.reason)
+    assert.equal(b.deps.events.at(-1), 'cli close')
+  })
+
+  it('closes the CLI session when the containment cannot be installed', async () => {
+    const b = bench(spec('async () => undefined', 'cli: true,'))
+    b.deps.containment = new Containment({ proc: new EventEmitter() as any })
+    b.deps.containment.install = () => {
+      throw new Error('no listeners')
+    }
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'harness-error', answer.reason)
+    assert.equal(b.deps.events.at(-1), 'cli close')
+    assert.equal(b.fake.devices.leases.size, 0)
+  })
+
+  it('says so when the CLI session does not close after the containment failed', async () => {
+    const b = bench(spec('async () => undefined', 'cli: true,'))
+    b.deps.containment = new Containment({ proc: new EventEmitter() as any })
+    b.deps.containment.install = () => {
+      throw new Error('no listeners')
+    }
+    b.deps.edgeCli = async () => ({
+      open: () => ({
+        run: async () => ({ code: 0, stdout: '', stderr: '' }),
+        close: async () => {
+          throw new Error('engine wedged')
+        }
+      })
+    })
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'harness-error', answer.reason)
+    assert.ok(
+      b.deps.lines.includes('the CLI session did not close: engine wedged')
+    )
+    assert.equal(b.fake.devices.leases.size, 0)
+  })
+
+  it('closes the CLI session while the containment is still installed', async () => {
+    const b = bench(spec('async () => undefined', 'cli: true,'))
+    const events = new EventEmitter()
+    b.deps.containment = new Containment({ proc: events as any })
+    const listening: number[] = []
+    b.deps.edgeCli = async () => ({
+      open: () => ({
+        run: async () => ({ code: 0, stdout: '', stderr: '' }),
+        close: async () => {
+          listening.push(events.listenerCount('unhandledRejection'))
+        }
+      })
+    })
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.deepEqual(listening, [1])
+    assert.equal(events.listenerCount('unhandledRejection'), 0)
+  })
+
+  it('says so, and still finishes, when the CLI session does not close', async () => {
+    const b = bench(spec('async () => undefined', 'cli: true,'))
+    b.deps.edgeCli = async () => ({
+      open: () => ({
+        run: async () => ({ code: 0, stdout: '', stderr: '' }),
+        close: async () => {
+          throw new Error('engine wedged')
+        }
+      })
+    })
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.ok(
+      b.deps.lines.includes('the CLI session did not close: engine wedged')
+    )
+  })
+
+  it('records setupFailed in the cli phase, before any build, when the CLI does not build', async () => {
+    const b = bench(spec('async () => undefined', 'cli: true,'))
+    b.deps.edgeCli = async () => {
+      throw new HarnessFault('npm run build:cli failed (exit 1)')
+    }
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'harness-error', answer.reason)
+    assert.deepEqual(result(answer.runDir).runner.setupFailed, {
+      phase: 'cli'
+    })
+    assert.deepEqual(b.deps.events, [])
+  })
+
+  it('records setupFailed in the cli phase, installs no containment and still releases, when the session does not open', async () => {
+    const b = bench(spec('async () => undefined', 'cli: true,'))
+    b.deps.edgeCli = async () => ({
+      open: () => {
+        throw new Error('EACCES: /tmp')
+      }
+    })
+    let installs = 0
+    b.deps.containment = new Containment({ proc: new EventEmitter() as any })
+    const install = b.deps.containment.install.bind(b.deps.containment)
+    b.deps.containment.install = () => {
+      ++installs
+      return install()
+    }
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'harness-error', answer.reason)
+    assert.deepEqual(result(answer.runDir).runner.setupFailed, {
+      phase: 'cli'
+    })
+    assert.equal(installs, 0)
+    assert.equal(b.fake.devices.leases.size, 0)
+  })
+
+  it('builds no CLI for a spec that does not declare cli', async () => {
+    const b = bench()
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.equal(
+      b.deps.events.some(event => event.startsWith('cli')),
+      false
+    )
+  })
 
   it('fetches a declared secret from Mason with the others, by name, and blocks one Mason lacks', async () => {
     const b = bench(spec('async () => undefined', "secrets: ['ipApi'],"))

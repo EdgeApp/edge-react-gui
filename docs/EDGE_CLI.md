@@ -468,11 +468,11 @@ in its URL, so local plugin keys would reach the stack's logs.
 
 A stack's info server serves no plugin keys, so the plugins that need keys
 turn on only from a `config.json`'s `corePlugins`, as they do in the app: run
-from a directory holding the checkout's `config.json`. Swap plugins are
-handed the stack's info and rates lists, but only an edge-exchange-plugins
-that reads `infoServers`, `ratesServers` and `ratesServersV3` uses them; the
-release this checkout installs does not, so its swap plugins still ask Edge's
-own info and rates servers.
+from a directory holding the checkout's `config.json`, as the e2e runner's
+`ctx.cli` does. Swap plugins are handed the stack's info and rates lists, but
+only an edge-exchange-plugins that reads `infoServers`, `ratesServers` and
+`ratesServersV3` uses them; the release this checkout installs does not, so
+its swap plugins still ask Edge's own info and rates servers.
 
 By default a stack does not share a data directory with production accounts.
 The default is the stack's own, `~/.config/edge-cli-stacks/<name>`; the config

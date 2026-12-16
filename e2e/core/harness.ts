@@ -3,6 +3,7 @@ import { join } from 'node:path'
 
 import type { WorldAccount, WorldAccounts } from '../stack/world'
 import { checkpointStatus, makeCheckpoint } from './checkpoint'
+import type { CliRunner } from './cliCalls'
 import { makeContext } from './context'
 import {
   type ControlClient,
@@ -65,6 +66,8 @@ export interface MasonClient {
 
 export interface Live {
   mason: MasonClient
+  /** The checkout's CLI on the run's stack; given when the spec declares `cli: true`. */
+  cli?: CliRunner
 }
 
 /**
@@ -115,6 +118,8 @@ export interface NormalizedNeeds {
   }>
   fixtures: string[]
   secrets: string[]
+  /** The scenarios call `ctx.cli`, so the runner builds and hands the CLI. */
+  cli: boolean
   stack: 'isolated'
   /** Scenario name → what its stack needs beyond the default. */
   stackOptions: Record<string, StackOptions>
@@ -135,6 +140,7 @@ export function normalizedNeeds(spec: EdgeE2eSpec): NormalizedNeeds {
     })),
     fixtures: [...(spec.fixtures ?? [])],
     secrets: [...(spec.secrets ?? [])],
+    cli: spec.cli === true,
     stack: spec.stack,
     stackOptions: { ...(spec.stackOptions ?? {}) },
     minutes: spec.minutes
@@ -332,6 +338,12 @@ export async function runScenario(
       accounts.push(...readAccounts(handoff.fixtures[world], world))
     }
 
+    if (spec.cli === true && live.cli == null) {
+      throw new BlockedError(
+        'The spec declares cli: true, and the runner gave no CLI'
+      )
+    }
+
     const roles = spec.surfaces[surface]?.devices ?? []
     const devices: Record<
       string,
@@ -359,7 +371,8 @@ export async function runScenario(
     }
 
     const control = opts.control ?? makeControlClient(handoff.stack.control)
-    // Requests before this offset came from stack up or world restores:
+    // Requests before this offset came from stack up or world restores; the
+    // scenario's CLI calls come from Node, which the stack check leaves out:
     const launchOffset = (await control.serverLog('caddy', 'end')).to
     const names = roles.map(role => role.role)
     const deviceOf = (role: string): EdgeDevice => ctx.device(role)
@@ -371,6 +384,7 @@ export async function runScenario(
       composition: handoff.composition ?? {},
       declaredSecrets: spec.secrets ?? [],
       secrets: handoff.secrets ?? {},
+      ...(spec.cli === true ? { cli: live.cli } : {}),
       runDir: handoff.runDir,
       log,
       checkpoint: makeCheckpoint({

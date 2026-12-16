@@ -82,6 +82,9 @@ export function validateSpec(
   if (spec.secrets != null && !isStringList(spec.secrets)) {
     problems.push('secrets must list names')
   }
+  if (spec.cli != null && typeof spec.cli !== 'boolean') {
+    problems.push('cli must be a boolean')
+  }
   problems.push(...stackOptionsProblems(spec))
 
   const surfaces = Object.entries(spec.surfaces ?? {})
