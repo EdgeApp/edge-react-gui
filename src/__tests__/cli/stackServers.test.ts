@@ -6,32 +6,42 @@ import {
   it,
   jest
 } from '@jest/globals'
-import type { EdgeFetchFunction } from 'edge-core-js'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
+import STACK_API_KEYS from '../../../e2e/fixtures/stack/apiKeys.json'
+import { POOL } from '../../../e2e/runner/stacks/names'
 import { ensureEngine } from '../../cli/client/spawnEngine'
 import { UsageError } from '../../cli/command'
 import { profileHash } from '../../cli/engine/discovery'
 import { EngineUsageError, parseEngineArgs } from '../../cli/engine/engineArgs'
 import { FAKE_SERVERS } from '../../cli/engine/fakeServers'
-import { fetchPluginKeys } from '../../cli/engine/fetchPluginKeys'
 import {
   buildPluginsInit,
-  coreServersFor
+  coreServersFor,
+  engineServerPlan
 } from '../../cli/engine/makeCoreContext'
 import { resolveServerMode } from '../../cli/engine/serverMode'
 import {
   isStackName,
   serverFlagsError,
+  STACK_POOL_SIZE,
   stackServerResolver,
   stackServers,
   stackSwapInit
 } from '../../cli/engine/stackServers'
 import { isTesterConfig, TESTER_SERVERS } from '../../cli/engine/testerServers'
 import { parseCliArgs } from '../../cli/parseArgs'
-import type { fetchRemoteKeys } from '../../util/keysServer'
+import { resolvePluginMaps } from '../../configKeysMerge'
+import { buildSwapPlugins } from '../../util/corePluginsTable'
+import { e2eStackServersFor, isE2eStackName } from '../../util/e2eStack'
+import {
+  P07_ALL_SERVERS,
+  P07_SERVERS,
+  P07_SWAP_LISTS
+} from '../../util/fake/fakeE2eStack'
+import { makeRecordingFetch } from '../../util/fake/fakeFetch'
 import {
   configureNetwork,
   fetchInfo,
@@ -43,14 +53,23 @@ import {
 /**
  * `--stack <name>`: an Edge end-to-end test stack, and nothing else.
  *
- * Every case here is offline. The point of the flag is that a stack run
- * never reaches production, so what is pinned is which hosts each part of
- * the CLI is handed, and that the client and the engine hash one profile.
+ * Every case here is offline. What is pinned is which hosts each part of
+ * the CLI is handed, which key it signs with, and that the client and the
+ * engine hash one profile. The swap plugins are handed the stack's lists,
+ * but the installed edge-exchange-plugins does not read them.
  */
+/** Stack p07's hosts as the CLI maps them: the GUI's, without `logs`. */
+const { logsServer: _logs, ...P07_CLI_SERVERS } = P07_ALL_SERVERS
+
 describe('isStackName', () => {
-  it('accepts p and two digits', () => {
-    for (const name of ['p00', 'p07', 'p42', 'p99']) {
-      expect(isStackName(name)).toBe(true)
+  it('accepts exactly the runner pool, p01 to p32', () => {
+    expect(STACK_POOL_SIZE).toBe(POOL.length)
+    for (let n = 0; n < 100; ++n) {
+      const name = `p${String(n).padStart(2, '0')}`
+      expect({ name, ok: isStackName(name) }).toEqual({
+        name,
+        ok: POOL.includes(name)
+      })
     }
   })
 
@@ -77,15 +96,7 @@ describe('isStackName', () => {
 
 describe('stackServers', () => {
   it('maps each service to <service>.<name>.edgetest.co', () => {
-    expect(stackServers('p07')).toStrictEqual({
-      loginServer: 'https://login.p07.edgetest.co',
-      infoServer: 'https://info.p07.edgetest.co',
-      syncServer: 'https://sync.p07.edgetest.co',
-      changeServer: 'wss://change.p07.edgetest.co',
-      ratesServer: 'https://rates.p07.edgetest.co',
-      pushServer: 'https://push.p07.edgetest.co',
-      referralServer: 'https://referral.p07.edgetest.co'
-    })
+    expect(stackServers('p07')).toStrictEqual(P07_CLI_SERVERS)
   })
 
   it('refuses a bad name rather than building a host from it', () => {
@@ -229,20 +240,49 @@ describe('resolveServerMode', () => {
   })
 })
 
+/**
+ * The CLI keeps its own copy of the GUI's stack mapping, because the GUI's
+ * module reads the app's saved stack. The two must agree, or one run's app
+ * and CLI would talk to different hosts.
+ */
+describe('the CLI and the GUI map a stack alike', () => {
+  it('accept the same names', () => {
+    for (let n = 0; n < 100; ++n) {
+      const name = `p${String(n).padStart(2, '0')}`
+      expect({ name, cli: isStackName(name) }).toEqual({
+        name,
+        cli: isE2eStackName(name)
+      })
+    }
+  })
+
+  it('give the same hosts, but for the GUI-only logs host', () => {
+    for (const name of ['p01', 'p07', 'p32']) {
+      const { logsServer: _logs, ...gui } = e2eStackServersFor(name)
+      expect(stackServers(name)).toStrictEqual(gui)
+    }
+  })
+
+  it('give a swap plugin the same lists', () => {
+    expect(stackSwapInit(true, stackServers('p07'))).toStrictEqual(
+      P07_SWAP_LISTS
+    )
+  })
+})
+
 describe('coreServersFor', () => {
   it('hands core the stack login, info, sync and change servers', () => {
-    expect(coreServersFor({ testMode: false, stack: 'p07' })).toStrictEqual({
-      loginServer: 'https://login.p07.edgetest.co',
-      infoServer: 'https://info.p07.edgetest.co',
-      changeServer: 'wss://change.p07.edgetest.co',
-      syncServer: ['https://sync.p07.edgetest.co']
-    })
+    const { syncServer, ...rest } = P07_SERVERS
+    expect(
+      coreServersFor({ testMode: false, stackHosts: stackServers('p07') })
+    ).toStrictEqual({ ...rest, syncServer: [syncServer] })
   })
 
   it('prefers the stack even when testMode is set', () => {
-    expect(coreServersFor({ testMode: true, stack: 'p07' }).loginServer).toBe(
-      'https://login.p07.edgetest.co'
-    )
+    expect(
+      coreServersFor({ testMode: true, stackHosts: stackServers('p07') })
+        .loginServer
+    ).toBe(P07_SERVERS.loginServer)
   })
 
   it('keeps the tester fleet and production as they were', () => {
@@ -256,13 +296,34 @@ describe('coreServersFor', () => {
   })
 })
 
+describe('engineServerPlan', () => {
+  it('under a stack: not production, its hosts, its resolver, its keys', async () => {
+    const plan = engineServerPlan({ stack: 'p07' })
+    expect(plan.testMode).toBe(true)
+    expect(plan.servers).toStrictEqual(
+      coreServersFor({ testMode: true, stackHosts: stackServers('p07') })
+    )
+    expect(plan.stackHosts).toStrictEqual(stackServers('p07'))
+    expect(plan.stackKeys).toStrictEqual(STACK_API_KEYS)
+    expect(
+      await plan.resolveServers?.('info', ['https://info1.edge.app'])
+    ).toEqual([P07_SERVERS.infoServer])
+  })
+
+  it('without a stack: the tester fleet or production, no resolver, no stack keys', () => {
+    for (const testMode of [true, false]) {
+      expect(engineServerPlan({ testMode })).toStrictEqual({
+        testMode,
+        servers: coreServersFor({ testMode })
+      })
+    }
+    expect(engineServerPlan({}).testMode).toBe(false)
+  })
+})
+
 describe('stackSwapInit', () => {
   const stack = stackServers('p07')
-  const lists = {
-    infoServers: ['https://info.p07.edgetest.co'],
-    ratesServers: ['https://rates.p07.edgetest.co'],
-    ratesServersV3: ['https://rates.p07.edgetest.co']
-  }
+  const lists = P07_SWAP_LISTS
 
   it('adds the stack lists to an enabled plugin', () => {
     expect(stackSwapInit(true, stack)).toStrictEqual(lists)
@@ -286,20 +347,33 @@ describe('stackSwapInit', () => {
       appConfig: {},
       pluginApiKeys: {},
       warn: undefined,
-      stack
+      stackHosts: stack
     })
+    const swapIds = new Set(
+      Object.keys(
+        buildSwapPlugins({
+          ...resolvePluginMaps(
+            { corePlugins: {}, swapPlugins: {} },
+            { corePlugins: {}, swapPlugins: {} }
+          ),
+          betaFeatures: false
+        })
+      )
+    )
     let swaps = 0
     for (const [id, init] of Object.entries(staged)) {
       const before = plain[id]
       if (before === false || before == null) {
         expect(init).toStrictEqual(before)
-        continue
-      }
-      // Currency plugins are left alone; only swap plugins gain the lists.
-      if (typeof init === 'object' && 'ratesServersV3' in init) {
+      } else if (swapIds.has(id)) {
+        // Every enabled swap plugin gains the lists:
         ++swaps
-        expect(init).toMatchObject(lists)
+        expect({ id, init }).toEqual({
+          id,
+          init: expect.objectContaining(lists)
+        })
       } else {
+        // Currency plugins are left alone:
         expect(init).toStrictEqual(before)
       }
     }
@@ -307,41 +381,7 @@ describe('stackSwapInit', () => {
   })
 })
 
-/** A fetch that records each URL and answers 200 with an empty object. */
-function recordingFetch(urls: string[]): EdgeFetchFunction {
-  return (async (uri: string) => {
-    urls.push(uri)
-    return {
-      ok: true,
-      status: 200,
-      headers: { forEach() {}, get: () => null, has: () => false },
-      json: async () => ({}),
-      text: async () => '{}',
-      arrayBuffer: async () => new ArrayBuffer(0)
-    }
-  }) as unknown as EdgeFetchFunction
-}
-
 describe('the info and rates servers under a stack', () => {
-  it('fetchPluginKeys points the info servers at the stack', async () => {
-    const fetchKeys = (async () => ({
-      keys: {},
-      rollup: {}
-    })) as unknown as typeof fetchRemoteKeys
-    await fetchPluginKeys({
-      appId: '',
-      testMode: false,
-      infoServers: [stackServers('p07').infoServer],
-      apiKey: 'k',
-      apiSecret: new Uint8Array([1]),
-      fetchKeys
-    })
-    const urls: string[] = []
-    await fetchInfo('v1/probe', undefined, 1000, recordingFetch(urls))
-    expect(urls).toHaveLength(1)
-    expect(new URL(urls[0]).hostname).toBe('info.p07.edgetest.co')
-  })
-
   it('the stack resolver sends info, rates, push and referral to the stack', async () => {
     configureNetwork({
       infoServers: ['https://info1.edge.app'],
@@ -350,8 +390,7 @@ describe('the info and rates servers under a stack', () => {
       resolveServers: stackServerResolver(stackServers('p07'))
     })
     try {
-      const urls: string[] = []
-      const fetch = recordingFetch(urls)
+      const { fetch, urls } = makeRecordingFetch()
       await fetchInfo('v1/probe', undefined, 1000, fetch)
       await fetchRates('v3/rates', undefined, 1000, fetch)
       await fetchRates('v2/coinrankList', undefined, 1000, fetch)
@@ -365,7 +404,8 @@ describe('the info and rates servers under a stack', () => {
         'https://referral.p07.edgetest.co/ref'
       ])
     } finally {
-      // Back to the module's own lists for the other cases in this file:
+      // A resolver cannot be removed, so the other cases get a
+      // pass-through one; the info, referral and push lists stay as set here:
       configureNetwork({ resolveServers: async (_service, servers) => servers })
     }
   })

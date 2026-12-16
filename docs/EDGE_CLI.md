@@ -438,16 +438,16 @@ at `fake://login`, so read the server list to tell the two apart.
 
 `--stack <name>` points the client and the engine it spawns at one Edge
 end-to-end test stack, the same server set the app's e2e build selects. A
-name is `p` and two digits; each service lives at
+name is one of the runner's pool, `p01` to `p32`; each service lives at
 `<service>.<name>.edgetest.co`:
 
 | Host (for `p07`) | Used for |
 |------------------|----------|
 | `https://login.p07.edgetest.co` | core `loginServer` |
-| `https://info.p07.edgetest.co` | core `infoServer`, the signed `infoRollup` keys, the public rollup, and swap plugins' `infoServers` |
+| `https://info.p07.edgetest.co` | core `infoServer`, the signed `infoRollup` keys, the public rollup, and swap plugins' `infoServers` (see below) |
 | `https://sync.p07.edgetest.co` | core `syncServer` (array of one) |
 | `wss://change.p07.edgetest.co` | core `changeServer` |
-| `https://rates.p07.edgetest.co` | every rates request (both the v2 and v3 paths), and swap plugins' `ratesServers` and `ratesServersV3` |
+| `https://rates.p07.edgetest.co` | every rates request (both the v2 and v3 paths), and swap plugins' `ratesServers` and `ratesServersV3` (see below) |
 | `https://push.p07.edgetest.co` | every push-server request |
 | `https://referral.p07.edgetest.co` | every referral-server request |
 
@@ -455,12 +455,23 @@ name is `p` and two digits; each service lives at
 npm run cli -- --stack p07 -d /tmp/e2e-data engine-config
 ```
 
-It only selects servers. Currency plugins, swap providers and the API key are
-unchanged: the stack must already accept the CLI's key. A stack's info server
-serves no plugin keys, so the plugins that need keys turn on only from a
-`config.json`'s `corePlugins`, as they do in the app: run from a directory
-holding the checkout's `config.json`, as the e2e runner's `ctx.cli` does. A name that is not
-`p` and two digits is a usage error, and so is `--stack` with `-t` or
+It selects servers and the key. Every request is signed with one of the
+stack's own test keys (`e2e/fixtures/stack/apiKeys.json`), never with the
+native signer or a production `keys.json` pair: the signed text names no
+host, so a production signature sent to a stack could be replayed against
+production. A `keys.json`, config-file or `-k` key that is one of the stack's
+is kept, with its stack secret; any other is replaced by the stack's `cli`
+pair, and a `-k` that is not a stack key is refused.
+
+A stack's info server serves no plugin keys, so the plugins that need keys
+turn on only from a `config.json`'s `corePlugins`, as they do in the app: run
+from a directory holding the checkout's `config.json`, as the e2e runner's
+`ctx.cli` does. Swap plugins are handed the stack's info and rates lists, but
+only an edge-exchange-plugins that reads `infoServers`, `ratesServers` and
+`ratesServersV3` uses them; the release this checkout installs does not, so
+its swap plugins still ask Edge's own info and rates servers.
+
+A name outside the pool is a usage error, and so is `--stack` with `-t` or
 `--fake`; a `testMode` in the config file is ignored under `--stack`. The
 stack's login server is part of the profile hash, so a stack engine never
 shares a socket with a production, tester or fake one, nor with another

@@ -19,11 +19,6 @@ interface FetchPluginKeysOpts {
   appId: string
   testMode: boolean
   /**
-   * The info servers to ask, ahead of the `testMode` choice: an end-to-end
-   * test stack's, under `--stack`.
-   */
-  infoServers?: string[]
-  /**
    * The info-server call, injectable for its test.
    *
    * Which credential this reaches for decides whether the engine's requests
@@ -93,9 +88,9 @@ export function cliOsParams(): {
 export async function fetchPluginKeys(
   opts: FetchPluginKeysOpts
 ): Promise<FetchedPluginKeys> {
-  const infoServers =
-    opts.infoServers ??
-    (opts.testMode ? [TESTER_SERVERS.infoServer] : DEFAULT_INFO_SERVERS)
+  const infoServers = opts.testMode
+    ? [TESTER_SERVERS.infoServer]
+    : DEFAULT_INFO_SERVERS
   configureNetwork({ infoServers })
 
   const appId = getKeysAppId(opts.appId)

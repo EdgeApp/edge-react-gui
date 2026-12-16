@@ -156,3 +156,56 @@ describe('resolveApiCredentials', () => {
     expect(message).toContain('edgeApiSecret')
   })
 })
+
+/**
+ * Under `--stack`, only the stack's own test keys sign. The HMAC signed text
+ * names no host, so a production pair or the native addon's secret sent to a
+ * stack could be replayed against production.
+ */
+describe('resolveApiCredentials under --stack', () => {
+  const stackKeys = {
+    app: { apiKey: 'stack-app', apiSecret: 'aa' },
+    cli: { apiKey: 'stack-cli', apiSecret: 'bb' }
+  }
+  const env = { hasSigner: true, forceKeysJson: false }
+
+  it('never uses the native signer or a production keys.json pair', () => {
+    const out = resolveApiCredentials({}, keys, env, stackKeys)
+    expect(out.effectiveApiKey).toBe('stack-cli')
+    expect(out.apiSecret).toStrictEqual(base16.parse('BB'))
+    expect(out.useNativeSigner).toBe(false)
+    expect(out.forceKeysJson).toBe(true)
+  })
+
+  it('keeps a stack key named by keys.json, the config file or -k, with its stack secret', () => {
+    const fromKeysJson = resolveApiCredentials(
+      {},
+      { edgeApiKey: 'stack-app' },
+      env,
+      stackKeys
+    )
+    expect(fromKeysJson.effectiveApiKey).toBe('stack-app')
+    expect(fromKeysJson.apiSecret).toStrictEqual(base16.parse('AA'))
+    expect(
+      resolveApiCredentials({ configApiKey: 'stack-app' }, keys, env, stackKeys)
+        .effectiveApiKey
+    ).toBe('stack-app')
+    expect(
+      resolveApiCredentials({ apiKey: 'stack-app' }, keys, env, stackKeys)
+        .effectiveApiKey
+    ).toBe('stack-app')
+  })
+
+  it('replaces a production config-file key with the cli pair', () => {
+    expect(
+      resolveApiCredentials({ configApiKey: 'prod' }, keys, env, stackKeys)
+        .effectiveApiKey
+    ).toBe('stack-cli')
+  })
+
+  it('refuses a -k that is not a stack key', () => {
+    expect(() =>
+      resolveApiCredentials({ apiKey: 'prod' }, keys, env, stackKeys)
+    ).toThrow(ApiCredentialsError)
+  })
+})

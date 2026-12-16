@@ -1,18 +1,22 @@
 /**
  * Edge end-to-end test stacks, for `--stack <name>`.
  *
- * A stack is a whole Edge server set run for one test session, named `p`
- * and two digits, with every service at `<service>.<name>.edgetest.co`. The
- * GUI selects one the same way, from its `e2eStack.ts`, and this mapping is
- * kept in step with that one: the core's login, info, sync and change
- * servers, the info servers the signed rollup and the public rollup come
- * from, the rates servers, and the info and rates lists a swap plugin is
- * handed.
+ * A stack is a whole Edge server set run for one test session, named from
+ * the pool `p01` … `p32`, with every service at
+ * `<service>.<name>.edgetest.co`. This mapping repeats the GUI's own in
+ * `src/util/e2eStack.ts` by hand (the GUI's module reads the app's saved
+ * stack and cannot load here); `stackServers.test.ts` checks the two agree.
+ * It covers the core's login, info, sync and change servers, the info
+ * servers the signed rollup and the public rollup come from, the rates,
+ * push and referral servers, and the info and rates lists a swap plugin is
+ * handed. The GUI's `logs` host is left out: the CLI uploads no logs.
  *
  * A leaf, with no runtime imports, so the client's bundle can read it: the client
  * hashes the stack's login server into the profile, exactly as the engine
  * does, or the two would look for each other on different sockets.
  */
+
+import type { JsonObject } from 'edge-core-js'
 
 import type { ServerResolver } from '../../util/network'
 
@@ -28,9 +32,17 @@ export interface StackServers {
   referralServer: string
 }
 
-/** A stack name: `p` and two digits. */
+/** How many stacks the pool has: `p01` … `p32`, as the runner's `POOL`. */
+export const STACK_POOL_SIZE = 32
+
+/**
+ * A stack name: one of the pool's, `p01` … `p32`. A name outside the pool
+ * has no stack behind it, and its hosts would go to whatever DNS answers.
+ */
 export function isStackName(name: unknown): name is string {
-  return typeof name === 'string' && /^p\d{2}$/.test(name)
+  if (typeof name !== 'string' || !/^p\d{2}$/.test(name)) return false
+  const n = Number(name.slice(1))
+  return n >= 1 && n <= STACK_POOL_SIZE
 }
 
 /** The hosts of stack `name`, which must already be a valid name. */
@@ -85,7 +97,7 @@ export function serverFlagsError(flags: {
   if (!isStackName(stack)) {
     return `Invalid --stack name "${String(
       stack
-    )}": expected p and two digits, e.g. p07`
+    )}": expected a stack of the pool, p01 to p${STACK_POOL_SIZE}, e.g. p07`
   }
   if (flags.test === true) return '--stack cannot be combined with -t/--test'
   if (flags.fake === true) return '--stack cannot be combined with --fake'
@@ -95,14 +107,16 @@ export function serverFlagsError(flags: {
 /**
  * A swap plugin's init, pointed at the stack's info and rates servers.
  *
- * The GUI's `stackSwapInit`: an edge-exchange-plugins that reads
- * `infoServers`, `ratesServers` and `ratesServersV3` then asks the stack
- * rather than production. A disabled plugin (`false`) stays disabled.
+ * The GUI's `stackSwapInit`. Only an edge-exchange-plugins that reads
+ * `infoServers`, `ratesServers` and `ratesServersV3` then asks the stack;
+ * the release this checkout installs (and `npm run build:cli` bundles) does
+ * not read them, so its swap plugins still ask Edge's production info and
+ * rates servers. A disabled plugin (`false`) stays disabled.
  */
-export function stackSwapInit<T extends object>(
-  init: boolean | T,
+export function stackSwapInit(
+  init: boolean | JsonObject,
   stack: StackServers
-): boolean | T | Record<string, unknown> {
+): boolean | JsonObject {
   if (init === false) return init
   return {
     ...(init === true ? {} : init),

@@ -19,6 +19,13 @@ interface ApiCredentialsInput {
   configApiKey?: string
 }
 
+/**
+ * The key pairs an end-to-end test stack registers, by name
+ * (`e2e/fixtures/stack/apiKeys.json`). Test keys, tracked in the repository,
+ * and the only ones a stack's servers accept.
+ */
+export type StackApiKeys = Record<string, { apiKey: string; apiSecret: string }>
+
 interface ApiCredentialsEnv {
   /** Whether the N-API HMAC signer addon is present. */
   hasSigner: boolean
@@ -46,8 +53,11 @@ export class ApiCredentialsError extends Error {}
 export function resolveApiCredentials(
   opts: ApiCredentialsInput,
   keys: { edgeApiKey: string; edgeApiSecret?: string },
-  env: ApiCredentialsEnv
+  env: ApiCredentialsEnv,
+  /** Under `--stack`: the stack's own key pairs, the only ones it may use. */
+  stackKeys?: StackApiKeys
 ): ApiCredentials {
+  if (stackKeys != null) return stackCredentials(opts, keys, stackKeys)
   // Order: an explicit `-k`, then the config file, then keys.json. Only the
   // first is an override.
   const effectiveApiKey = opts.apiKey ?? opts.configApiKey ?? keys.edgeApiKey
@@ -75,6 +85,49 @@ export function resolveApiCredentials(
     opts.apiKey != null || !keyOwnsKeysJsonSecret || env.forceKeysJson
   const useNativeSigner = !forceKeysJson && env.hasSigner
 
+  return {
+    effectiveApiKey,
+    apiSecret: parseSecret(apiSecretHex),
+    useNativeSigner,
+    forceKeysJson
+  }
+}
+
+/**
+ * Under `--stack`, every request is signed with one of the stack's own test
+ * pairs, never with the operator's. The HMAC signed text names no host, so a
+ * request signed with a production pair or the native addon's built-in secret
+ * and sent to a stack (whose traffic its operator can read) could be replayed
+ * against production. The key named by `-k`, the config file or `keys.json`
+ * is used when it is one of the stack's, with the stack's own secret for it;
+ * otherwise the stack's `cli` pair is. An explicit `-k` that is not a stack
+ * key is refused rather than replaced, since the operator asked for it.
+ */
+function stackCredentials(
+  opts: ApiCredentialsInput,
+  keys: { edgeApiKey: string },
+  stackKeys: StackApiKeys
+): ApiCredentials {
+  const pairs = Object.values(stackKeys)
+  const named = opts.apiKey ?? opts.configApiKey ?? keys.edgeApiKey
+  const pair = pairs.find(p => p.apiKey === named) ?? stackKeys.cli
+  if (opts.apiKey != null && pair?.apiKey !== opts.apiKey) {
+    throw new ApiCredentialsError(
+      '--stack signs only with a stack test key (e2e/fixtures/stack/apiKeys.json), so -k must name one of them'
+    )
+  }
+  if (pair == null) {
+    throw new ApiCredentialsError('--stack has no cli test key to sign with')
+  }
+  return {
+    effectiveApiKey: pair.apiKey,
+    apiSecret: parseSecret(pair.apiSecret),
+    useNativeSigner: false,
+    forceKeysJson: true
+  }
+}
+
+function parseSecret(apiSecretHex: string | undefined): Uint8Array | undefined {
   let apiSecret: Uint8Array | undefined
   if (apiSecretHex != null) {
     // Named, because `base16.parse` throws its own `Error: Invalid base16
@@ -89,6 +142,5 @@ export function resolveApiCredentials(
       )
     }
   }
-
-  return { effectiveApiKey, apiSecret, useNativeSigner, forceKeysJson }
+  return apiSecret
 }

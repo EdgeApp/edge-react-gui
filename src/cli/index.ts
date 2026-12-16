@@ -173,8 +173,6 @@ async function buildContext(options: CliOptions): Promise<CliContext> {
     pinnedSessionIds: [options.session, envSession].filter(
       (id): id is string => id != null
     ),
-    // Not production, which a stack is not either.
-    testMode: testMode || stack != null,
     setSessionId(id, username, namedLogin) {
       const forgotten = ctx.sessionId
       ctx.sessionId = id
@@ -516,8 +514,7 @@ async function main(): Promise<number> {
         client: null as never,
         profile: '',
         sessionId: null,
-        setSessionId: () => {},
-        testMode: false
+        setSessionId: () => {}
       },
       argv[0] === 'help' ? argv.slice(1) : argv
     )
