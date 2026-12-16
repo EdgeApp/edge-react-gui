@@ -226,6 +226,7 @@ What differs at run time:
 |------|-----|-------------|
 | `-t, --test` | both | Use the six `-tester` servers — see below |
 | `--fake` | both | Emulate the login, info and sync servers in-process — no network, no API key. Its own engine profile, so it never shares a socket with a real one |
+| `--stack <name>` | both | Use the end-to-end test stack `<name>`, e.g. `p07` — see [End-to-end test stacks](#end-to-end-test-stacks). Refused with `-t` or `--fake`. Its own engine profile |
 | `-d, --directory` | both | Edge account data directory (holds the login stashes) — the default, and any directory the CLI creates, is made `0700`; an existing directory keeps its mode, with a warning when other local users can read it |
 | `-a, --app-id` | both | Application ID |
 | `-k, --api-key` | both | Override API key from `keys.json` — also turns off the keys.json secret and the native HMAC signer. The client forwards it to the engine in the environment, not on the command line. An `apiKey` in the config file supplies the key without that override while it names the same key |
@@ -279,7 +280,7 @@ silently, so a misspelled key is a setting that does nothing:
 | `directory` | `-d` |
 | `workingDir` | a second spelling of `directory`, read only when `directory` is absent. It is **not** a base for relative paths — those resolve against the process's own working directory, which nothing here changes and which `engine-config` reports as `configFiles.cwd` |
 | `locale` | `--locale` |
-| `testMode` | `-t` |
+| `testMode` | `-t`, ignored under `--stack` |
 
 A flag always wins over the file. Note that `directory` and `workingDir` both
 set the **Edge account data directory** — the one above that holds the login
@@ -432,6 +433,39 @@ Confirm with `edge-cli engine-config` — every server URL should be a
 `*-tester.edge.app` host. `testMode` being true is necessary but not
 sufficient: it means "not production", and `--fake` reports true while pointed
 at `fake://login`, so read the server list to tell the two apart.
+
+## End-to-end test stacks
+
+`--stack <name>` points the client and the engine it spawns at one Edge
+end-to-end test stack, the same server set the app's e2e build selects. A
+name is `p` and two digits; each service lives at
+`<service>.<name>.edgetest.co`:
+
+| Host (for `p07`) | Used for |
+|------------------|----------|
+| `https://login.p07.edgetest.co` | core `loginServer` |
+| `https://info.p07.edgetest.co` | core `infoServer`, the signed `infoRollup` keys, the public rollup, and swap plugins' `infoServers` |
+| `https://sync.p07.edgetest.co` | core `syncServer` (array of one) |
+| `wss://change.p07.edgetest.co` | core `changeServer` |
+| `https://rates.p07.edgetest.co` | every rates request (both the v2 and v3 paths), and swap plugins' `ratesServers` and `ratesServersV3` |
+| `https://push.p07.edgetest.co` | every push-server request |
+| `https://referral.p07.edgetest.co` | every referral-server request |
+
+```bash
+npm run cli -- --stack p07 -d /tmp/e2e-data engine-config
+```
+
+It only selects servers. Currency plugins, swap providers and the API key are
+unchanged: the stack must already accept the CLI's key. A name that is not
+`p` and two digits is a usage error, and so is `--stack` with `-t` or
+`--fake`; a `testMode` in the config file is ignored under `--stack`. The
+stack's login server is part of the profile hash, so a stack engine never
+shares a socket with a production, tester or fake one, nor with another
+stack's. `engine-status`, `engine-config` and `engine.json` report
+`testMode: true`, since a stack is not production; `engine-config`'s
+`servers` lists the stack's hosts. `isTesterConfig` does not accept them, so
+`npm run test:cli:oneshot`, which needs the funded tester-fleet account,
+refuses to run against a stack.
 
 ## Architecture
 
@@ -820,6 +854,8 @@ src/cli/
     apiCredentials.ts  # Which key and which signer every request uses
     testerServers.ts   # Re-export of src/util/testerServers
     fakeServers.ts     # The in-process --fake server URLs
+    stackServers.ts    # --stack names and their edgetest.co hosts
+    serverMode.ts      # -t / --fake / --stack, resolved for the profile hash
     routes/            # status, login, account, wallets, …
   client/
     apiClient.ts       # HTTP over the engine’s unix socket

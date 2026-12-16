@@ -26,7 +26,7 @@ const asEngineStatus = asObject({
   sessionCount: doc(asNumber, 'Logged-in accounts held open right now.'),
   testMode: doc(
     asBoolean,
-    'True when the engine is not pointed at production: the tester fleet, or the in-process fake world under `--fake`.'
+    'True when the engine is not pointed at production: the tester fleet, an end-to-end test stack under `--stack`, or the in-process fake world under `--fake`.'
   ),
   idleShutdownAt: doc(
     asEither(asString, asValue(null)),
@@ -63,7 +63,7 @@ const asEngineConfig = asObject({
   appId: doc(asString, 'Application ID the engine was started with.'),
   testMode: doc(
     asBoolean,
-    'True when the engine is not pointed at production: the tester fleet, or the in-process fake world under `--fake`. Read `servers` to tell those apart.'
+    'True when the engine is not pointed at production: the tester fleet, an end-to-end test stack under `--stack`, or the in-process fake world under `--fake`. Read `servers` to tell those apart.'
   ),
   directory: doc(asString, 'Working directory holding the core data.'),
   servers: doc(
@@ -140,7 +140,7 @@ export const engineStatus = route({
  * What the engine passed to `makeEdgeContext`. Contains no secrets. Use it to
  * assert tester hosts before a test run.
  *
- * @note Outside `-t` / `--test` and `--fake`, `servers` is an empty object —
+ * @note Outside `-t` / `--test`, `--stack` and `--fake`, `servers` is an empty object —
  *   core is using its built-in production defaults, so there is nothing to
  *   echo back.
  * @coreNote Reflects the EdgeContextOptions the engine supplied at startup.

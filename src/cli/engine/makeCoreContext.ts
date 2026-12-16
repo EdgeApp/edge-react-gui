@@ -17,7 +17,7 @@ import {
   buildCurrencyPlugins,
   buildSwapPlugins
 } from '../../util/corePluginsTable'
-import { configureInfoServer } from '../../util/network'
+import { configureInfoServer, configureNetwork } from '../../util/network'
 import { isPlainObject } from '../../util/predicates'
 import { withDeadline } from '../../util/withDeadline'
 import { resolveApiCredentials } from './apiCredentials'
@@ -33,6 +33,12 @@ import { keysSearchPaths, loadKeysFrom, mergePluginApiKeys } from './keysConfig'
 import type { EngineLogger } from './logger'
 import { hasNodeApiSigner, makeNodeApiSigner } from './nodeApiSigner'
 import { asPluginKeysEntry, withoutUndefined } from './schemas'
+import {
+  stackServerResolver,
+  type StackServers,
+  stackServers,
+  stackSwapInit
+} from './stackServers'
 import { TESTER_SERVERS } from './testerServers'
 
 /**
@@ -179,6 +185,8 @@ export function buildPluginsInit(opts: {
   }
   pluginApiKeys: Record<string, unknown>
   warn: ((message: string) => void) | undefined
+  /** Under `--stack`: swap plugins get its info and rates servers. */
+  stack?: StackServers
 }): EdgeCorePluginsInit {
   const maps = resolvePluginMaps(
     {
@@ -196,7 +204,11 @@ export function buildPluginsInit(opts: {
     out[id] = toPluginInit(`plugin ${id}`, init, opts.warn)
   }
   for (const [id, init] of Object.entries(buildSwapPlugins(inputs))) {
-    out[id] = toPluginInit(`swap plugin ${id}`, init, opts.warn)
+    const pluginInit = toPluginInit(`swap plugin ${id}`, init, opts.warn)
+    out[id] =
+      opts.stack == null
+        ? pluginInit
+        : (stackSwapInit(pluginInit, opts.stack) as JsonObject | boolean)
   }
   for (const id of CLI_DISABLED_PLUGINS) out[id] = false
   return out
@@ -256,6 +268,13 @@ interface MakeCoreContextOpts {
   appId?: string
   directory?: string
   testMode?: boolean
+  /**
+   * An end-to-end test stack name, from `--stack`, already validated.
+   *
+   * Its hosts replace every server the engine would otherwise pick, tester
+   * or production, and the bundle reports `testMode: true`.
+   */
+  stack?: string
   /**
    * Serve a `makeFakeEdgeWorld` context instead of talking to a server.
    *
@@ -359,6 +378,37 @@ export interface CoreContextBundle {
   }
 }
 
+/**
+ * The servers handed to `makeEdgeContext`: a stack's, the tester fleet's, or
+ * none, which is core's built-in production set.
+ *
+ * Exported for its test, because it is the line between a test run and
+ * production.
+ */
+export function coreServersFor(opts: {
+  testMode: boolean
+  stack?: string
+}): CoreContextBundle['servers'] {
+  if (opts.stack != null) {
+    const stack = stackServers(opts.stack)
+    return {
+      loginServer: stack.loginServer,
+      infoServer: stack.infoServer,
+      changeServer: stack.changeServer,
+      syncServer: [stack.syncServer]
+    }
+  }
+  if (opts.testMode) {
+    return {
+      loginServer: TESTER_SERVERS.loginServer,
+      infoServer: TESTER_SERVERS.infoServer,
+      changeServer: TESTER_SERVERS.changeServer,
+      syncServer: [...TESTER_SERVERS.syncServer]
+    }
+  }
+  return {}
+}
+
 export async function makeCoreContext(
   opts: MakeCoreContextOpts
 ): Promise<CoreContextBundle> {
@@ -370,7 +420,10 @@ export async function makeCoreContext(
 
   const appId = opts.appId ?? ''
   const directory = opts.directory ?? defaultDirectory()
-  const testMode = opts.testMode === true
+  const stack = opts.stack != null ? stackServers(opts.stack) : undefined
+  // Not production, under a stack as under the tester fleet: the run file,
+  // `engine-status` and `engine-config` all report this value.
+  const testMode = opts.testMode === true || stack != null
   // The four decisions, in `resolveApiCredentials` so they can be tabled: it
   // is pure, and this call is the only thing between it and the request
   // signature. Inline here they would run in no automated test at all,
@@ -402,16 +455,18 @@ export async function makeCoreContext(
     )
   }
 
-  const servers = testMode
-    ? {
-        loginServer: TESTER_SERVERS.loginServer,
-        infoServer: TESTER_SERVERS.infoServer,
-        changeServer: TESTER_SERVERS.changeServer,
-        syncServer: [...TESTER_SERVERS.syncServer]
-      }
-    : {}
+  const servers = coreServersFor({ testMode, stack: opts.stack })
 
-  if (testMode) {
+  if (stack != null) {
+    opts.logger?.info('Using end-to-end test stack', {
+      stack: opts.stack,
+      servers
+    })
+    // Every info, rates, push and referral request goes to the stack, as
+    // the GUI sends them; `fetchPluginKeys` below also names the stack's
+    // info server for the signed keys fetch.
+    configureNetwork({ resolveServers: stackServerResolver(stack) })
+  } else if (testMode) {
     opts.logger?.info('Using tester servers', { servers })
   }
   if (useNativeSigner) {
@@ -451,7 +506,8 @@ export async function makeCoreContext(
         apiKey: effectiveApiKey,
         apiSecret,
         appId,
-        testMode
+        testMode,
+        infoServers: stack != null ? [stack.infoServer] : undefined
       }),
       PLUGIN_KEYS_TIMEOUT_MS,
       'the info server did not answer'
@@ -498,6 +554,7 @@ export async function makeCoreContext(
     buildPluginsInit({
       appConfig,
       pluginApiKeys: keysConfig.pluginApiKeys,
+      stack,
       warn:
         opts.logger != null
           ? (message: string) => opts.logger?.warn(message)
