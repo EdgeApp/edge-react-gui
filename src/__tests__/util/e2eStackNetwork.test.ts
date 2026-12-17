@@ -33,8 +33,8 @@ const PRODUCTION_LISTS = {
 function freshNetwork(
   disklet: Disklet,
   flags: FakeServerConfig = {},
-  /** Keep the info list the app picks, rather than the known one. */
-  appInfo = false
+  /** Keep the lists the app picks, rather than the known ones. */
+  appLists = false
 ): typeof NetworkModule {
   let out: typeof NetworkModule | undefined
   jest.isolateModules(() => {
@@ -42,12 +42,16 @@ function freshNetwork(
     const { CONFIG } = require('../../config')
     setFakeServerConfig(CONFIG, flags)
     const network: typeof NetworkModule = require('../../util/network')
-    // The app's own wiring, over known production lists:
+    // The app's own wiring, over known production lists unless `appLists`:
     network.configureNetwork({
       ...require('../../util/appNetwork').appNetworkOptions(),
-      ...(appInfo ? {} : { infoServers: PRODUCTION_LISTS.info }),
-      referralServers: PRODUCTION_LISTS.referral,
-      notificationServers: PRODUCTION_LISTS.push
+      ...(appLists
+        ? {}
+        : {
+            infoServers: PRODUCTION_LISTS.info,
+            referralServers: PRODUCTION_LISTS.referral,
+            notificationServers: PRODUCTION_LISTS.push
+          })
     })
     out = network
   })
@@ -114,6 +118,24 @@ describe('network with a saved test stack', () => {
     const network = freshNetwork(await makeStackDisklet('{"name":"p07"}'))
     const urls = await pingAll(network)
     expect(urls.every(url => !url.includes('edgetest.co'))).toBe(true)
+  })
+})
+
+describe('push and referral servers, as the app picks them', () => {
+  it("asks the app config's hosts without a stack", async () => {
+    const { config } = require('../../theme/appConfig')
+    const network = freshNetwork(
+      await makeStackDisklet(),
+      { ENABLE_E2E_STACKS: true },
+      true
+    )
+    const { fetch, urls } = makeRecordingFetch()
+    await network.fetchPush('v2/device', undefined, 5000, fetch)
+    await network.fetchReferral('ref', undefined, 5000, fetch)
+    const origins = urls.map(url => new URL(url).origin)
+    expect(origins).toHaveLength(2)
+    expect(config.notificationServers).toContain(origins[0])
+    expect(config.referralServers).toContain(origins[1])
   })
 })
 
