@@ -408,7 +408,7 @@ describe('reapOrphanSessions', () => {
     assert.equal(existsSync(other.home), true)
   })
 
-  it('says a stop that fails, and falls back to signals', async () => {
+  it('says a stop that fails, and still signals', async () => {
     const b = bench(() => ({ code: 7 }))
     const lib = join(checkout(), 'lib')
     const gone = orphan(b.tmp, lib, 'gone', 99_001, 'p07')
@@ -501,12 +501,35 @@ describe('reapOrphanSessions', () => {
     ])
   })
 
-  it('runs before every build', async () => {
+  it('runs before every build, even one the checkout refuses', async () => {
+    for (const config of [undefined, null]) {
+      const b = bench()
+      const gone = orphan(b.tmp, join(checkout(), 'lib'), 'gone', 99_001)
+      b.deps.runAlive = () => false
+      const built = buildEdgeCli(checkout({ config }), b.deps)
+      if (config === null)
+        await assert.rejects(
+          built,
+          (error: Error) => error instanceof HarnessFault
+        )
+      else await built
+      assert.equal(existsSync(gone.home), false)
+      assert.equal(existsSync(gone.bin), false)
+    }
+  })
+
+  it('runs no stop from a bundle that is not a session copy', async () => {
     const b = bench()
-    const gone = orphan(b.tmp, join(checkout(), 'lib'), 'gone', 99_001)
+    const elsewhere = mkdtempSync(join(tmpdir(), 'edge-cli-other-'))
+    const gone = orphan(b.tmp, elsewhere, 'gone', 99_001, 'p07')
+    writeFileSync(join(gone.bin, 'edgeCli.js'), '// cli')
     b.deps.runAlive = () => false
-    await buildEdgeCli(checkout(), b.deps)
+
+    await reapOrphanSessions(b.deps)
+
+    assert.equal(b.calls.length, 0)
     assert.equal(existsSync(gone.home), false)
+    assert.equal(existsSync(gone.bin), true)
   })
 })
 

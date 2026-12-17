@@ -158,7 +158,6 @@ function engineWatch(
   deps: EdgeCliDeps
 ): {
   isOurs: (pid: number) => boolean
-  alive: (pid: number) => boolean
   waitGone: (pids: number[]) => Promise<void>
 } {
   const kill = deps.kill ?? ((pid, signal) => process.kill(pid, signal))
@@ -180,7 +179,7 @@ function engineWatch(
    * Waits for every pid to be gone, and at the deadline kills what is left
    * that `ps` shows is ours; one it cannot describe is left alone. Each it
    * killed and each it left is said: an engine that outlived its own
-   * shutdown bound is this checkout's bug, and one left running is still
+   * shutdown bound is this checkout's bug, and one left running may still be
    * signed in to the stack.
    */
   const waitGone = async (pids: number[]): Promise<void> => {
@@ -208,7 +207,7 @@ function engineWatch(
         )
     }
   }
-  return { isOurs, alive, waitGone }
+  return { isOurs, waitGone }
 }
 
 const defaultPause = async (ms: number): Promise<void> => {
@@ -265,14 +264,15 @@ function ownDirectory(path: string): boolean {
  * never reaches `close`, and its engine, spawned detached, outlives it,
  * syncing a signed-in account with the stack until the account's auto-logout.
  * Only this user's homes are looked at, and only those that name their run,
- * judged as a lock's holder is. Each one's engine is asked to stop, as
- * `close` would ask it, then sent SIGTERM (only a pid `ps` shows running the
- * session's engine bundle) and waited for, then
- * its home is removed, with its bundle's copy when that is a `lib/e2e-cli-…`
- * directory of this user's. Runs that start together sweep together, so a
+ * judged as a lock's holder is. Runs that start together sweep together, so a
  * home is claimed first, by renaming it to `<home>.reaping-<pid>`: one rename
- * wins, and a home a live reaper holds is skipped. One home that cannot be
- * reaped is said and passed over: the sweep never fails a run.
+ * wins, and a home a live reaper holds is skipped. Each claimed session's
+ * engine is asked to stop (`stopOrphanEngine` says when it is not), then sent
+ * SIGTERM (only a pid `ps` shows running the session's engine bundle) and
+ * waited for. Then the path it was opened at is removed if a shutting-down
+ * engine re-created it, then its bundle's copy when that is a `lib/e2e-cli-…`
+ * directory of this user's, then its home. One home that cannot be reaped is
+ * said and passed over: the sweep never fails a run.
  */
 export async function reapOrphanSessions(deps: EdgeCliDeps): Promise<void> {
   const root = sessionRoot(deps)
@@ -414,6 +414,9 @@ export async function buildEdgeCli(
   checkout: string,
   deps: EdgeCliDeps
 ): Promise<EdgeCli> {
+  // First, whatever this checkout's config: reaping needs only this user's
+  // homes, and a refused setup must not leave a killed run's engine syncing.
+  await reapOrphanSessions(deps)
   const appConfig = cliAppConfig(checkout)
   // Without corePlugins the CLI turns on only the plugins that need no keys,
   // and core drops a wallet whose plugin is off before the CLI sees it: no
@@ -429,7 +432,6 @@ export async function buildEdgeCli(
       }: the CLI would turn on only the plugins that need no keys, and would not see a world's wallets`
     )
   }
-  await reapOrphanSessions(deps)
   const lib = join(checkout, 'lib')
   mkdirSync(lib, { recursive: true })
   const bundle = await (deps.lock ?? defaultLock)(lib, async () => {
@@ -689,8 +691,9 @@ function openSession(
   const removeHome = async (): Promise<void> => {
     for (let tries = 0; ; ++tries) {
       try {
-        rmSync(home, { recursive: true, force: true })
+        // The copy goes first: once the home is gone, nothing names it.
         rmSync(binDir, { recursive: true, force: true })
+        rmSync(home, { recursive: true, force: true })
         return
       } catch (error) {
         if (tries >= 4) throw error
