@@ -2,6 +2,7 @@ import { abs, add, div, gte, lt, lte, mul, sub, toFixed } from 'biggystring'
 import { asMaybe } from 'cleaners'
 import {
   asMaybeInsufficientFundsError,
+  asMaybeNetworkError,
   asMaybeNoAmountSpecifiedError,
   asMaybePendingFundsError,
   asMaybeSwapCurrencyError,
@@ -124,6 +125,7 @@ import {
   parseOwnNetworkPayment,
   peekPaymentUri
 } from '../../util/paymentUri'
+import { makePeriodicTask } from '../../util/PeriodicTask'
 import {
   disableAssetsCover,
   getStealthDisableAssets,
@@ -195,6 +197,18 @@ import { EditableAmountTile } from '../tiles/EditableAmountTile'
 // TODO: Check contentPadding
 
 const SCROLL_TO_END_DELAY_MS = 150
+
+/** How long to wait before asking an unreachable wallet for a fee again. */
+const UNREACHABLE_SPEND_RETRY_MS = 3000
+
+/** How long to wait between checks for whether a wallet can quote again. */
+const UNREACHABLE_QUOTE_RETRY_MS = 30000
+
+/**
+ * How many quotes in a row the scene requests by itself after the network
+ * was unreachable. Each one opens an order with the provider.
+ */
+const MAX_UNREACHABLE_QUOTE_RETRIES = 3
 
 // Error names an engine assigns when the node explicitly refused the
 // transaction. Nothing was accepted, so the existing copy for these can name
@@ -310,6 +324,17 @@ const SendComponent: React.FC<Props> = props => {
     new WeakMap<EdgeSpendTarget, TileFioRecipient>()
   )
   const makeSpendCounter = React.useRef<number>(0)
+  /**
+   * The wallet whose makeSpend cannot reach its network, so that one outage
+   * logs once.
+   */
+  const unreachableWalletId = React.useRef<string | undefined>(undefined)
+  /** True if the next makeSpend is an automatic retry. */
+  const isSpendRetry = React.useRef<boolean>(false)
+  /** Automatic re-quotes since the last quote the user asked for. */
+  const swapQuoteRetries = React.useRef<number>(0)
+  /** True if the next quote is an automatic retry. */
+  const isSwapQuoteRetry = React.useRef<boolean>(false)
   const scrollViewRef = React.useRef<KeyboardAwareScrollViewRef>(null)
   const isSendingRef = React.useRef<boolean>(false)
 
@@ -419,6 +444,8 @@ const SendComponent: React.FC<Props> = props => {
   >(undefined)
   // Bumped when the quote expires, to force a re-quote:
   const [swapQuoteNonce, setSwapQuoteNonce] = useState<number>(0)
+  /** Bumped to re-run makeSpend after the network was unreachable. */
+  const [makeSpendNonce, setMakeSpendNonce] = useState<number>(0)
   // Route capabilities learned from the provider's live answers, keyed by
   // `${sourcePluginId}:${tokenId}->${destPluginId}:${destTokenId}`.
   // Availability is a live provider property (routes appear and disappear
@@ -495,6 +522,9 @@ const SendComponent: React.FC<Props> = props => {
    */
   const swapErrorShown = React.useRef<boolean>(false)
   const setSwapError = (value: unknown): void => {
+    // The expiry message explains the dead slider, so nothing replaces it but
+    // the outcome of an order that may already be paid:
+    if (addressExpiredRef.current && !broadcastAttemptedRef.current) return
     swapErrorShown.current = value != null
     setError(value)
   }
@@ -511,6 +541,10 @@ const SendComponent: React.FC<Props> = props => {
     // user looking at a dead slider with nothing on screen explaining why.
     if (addressExpiredRef.current) return
     setError(undefined)
+  }
+  const setPlainSendError = (value: unknown): void => {
+    if (addressExpiredRef.current) return
+    setError(value)
   }
 
   /**
@@ -550,7 +584,6 @@ const SendComponent: React.FC<Props> = props => {
       }
     }
   })
-
   const [tokenId, setTokenId] = useState<EdgeTokenId>(
     spendInfo.tokenId ?? tokenIdProp
   )
@@ -608,6 +641,9 @@ const SendComponent: React.FC<Props> = props => {
    */
   const crossAssetPicked = pickedRecipientAsset != null && !sameAsset
   const swapSendActive = swapSendAllowed && (stealth || crossAssetPicked)
+  /** What the scene sends now, for async work that started earlier. */
+  const latestSpend = React.useRef({ spendInfo, swapSendActive, walletId })
+  latestSpend.current = { spendInfo, swapSendActive, walletId }
   /**
    * The asset the recipient ends up with, which the "Recipient receives" row
    * and its picker both name. A swap-send pays out the destination asset; a
@@ -766,12 +802,77 @@ const SendComponent: React.FC<Props> = props => {
     tokenId
   ])
 
+  /** The card for a wallet that has no node connection. */
+  const makeUnreachableError = (): I18nError =>
+    new I18nError(
+      lstrings.transaction_failure,
+      sprintf(
+        lstrings.send_network_unreachable_1s,
+        coreWallet.currencyInfo.chainDisplayName
+      )
+    )
+
+  /**
+   * The cause to print on a "status unknown" card. An engine's NetworkError
+   * may advise a retry, which that card warns against, so it gets its own text.
+   */
+  const describeBroadcastError = (error: Error): string =>
+    asMaybeNetworkError(error) == null
+      ? error.message
+      : sprintf(
+          lstrings.send_network_lost_1s,
+          coreWallet.currencyInfo.chainDisplayName
+        )
+
+  /**
+   * Whether the wallet can build a transaction, asked with a send to itself
+   * that is never signed. Only a `NetworkError` means it cannot be reached.
+   */
+  const checkWalletReachable = async (
+    nativeAmount: string
+  ): Promise<boolean> => {
+    try {
+      const [address] = await coreWallet.getAddresses({ tokenId: null })
+      await coreWallet.makeSpend({
+        tokenId,
+        spendTargets: [{ publicAddress: address.publicAddress, nativeAmount }],
+        // Engines refuse a send to itself before they ask the network:
+        skipChecks: true
+      })
+    } catch (error: unknown) {
+      return asMaybeNetworkError(error) == null
+    }
+    return true
+  }
+
+  /** Calls `onReachable` once the wallet can be reached, unless cleaned up. */
+  const retryWhenReachable = (
+    nativeAmount: string,
+    onReachable: () => void
+  ): (() => void) => {
+    const task = makePeriodicTask(
+      async () => {
+        // An expired request can no longer be paid, until it is replaced:
+        if (addressExpiredRef.current) return
+        const isReachable = await checkWalletReachable(nativeAmount)
+        if (!task.started || !isReachable || addressExpiredRef.current) return
+        task.stop()
+        onReachable()
+      },
+      UNREACHABLE_QUOTE_RETRY_MS,
+      { onError: showError }
+    )
+    task.start({ wait: true })
+    return task.stop
+  }
+
   // A raw swap failure renders as ErrorCard's catch-all "unexpected error"
   // card, which tells the user nothing they can act on. Map it to the same
   // specific text the wallet-to-wallet swap flow shows: the limit that was
   // crossed and by how much, the pair that cannot route, or, failing a known
   // shape, the provider's own message.
   const describeSwapError = (error: unknown): unknown => {
+    if (asMaybeNetworkError(error) != null) return makeUnreachableError()
     const info = processSwapQuoteError({
       error,
       swapRequest: makeSwapSendRequest({
@@ -1640,6 +1741,8 @@ const SendComponent: React.FC<Props> = props => {
     }
     setExpireDate(undefined)
     setPinValue(undefined)
+    // Retire any quote request still in flight for the removed address:
+    swapQuoteGeneration.current++
     // Clearing the address ends the swap-send: leaving the destination asset,
     // tag, receive amount or standing quote behind means the next address
     // entered gets quoted against the previous recipient's state.
@@ -2782,6 +2885,7 @@ const SendComponent: React.FC<Props> = props => {
       // whichever send mode the scene is in and is cleared only by replacing
       // the address.
       setAddressExpired(true)
+      swapErrorShown.current = false
       setError(
         new I18nError(
           lstrings.transaction_failure,
@@ -3507,7 +3611,7 @@ const SendComponent: React.FC<Props> = props => {
                     lstrings.send_broadcast_failure_title,
                     sprintf(
                       lstrings.send_broadcast_failure_message_s,
-                      errorCasted.message
+                      describeBroadcastError(errorCasted)
                     )
                   )
             )
@@ -3838,6 +3942,10 @@ const SendComponent: React.FC<Props> = props => {
               ? errorCasted.message
               : lstrings.send_funds_not_spendable_error_message
           )
+        } else if (asMaybeNetworkError(error) != null) {
+          // The wallet has no node connection yet. Before the broadcast this
+          // is a plain failure and the slider re-arms for a retry:
+          error = makeUnreachableError()
         }
 
         if (broadcastAttemptedRef.current) {
@@ -3861,7 +3969,7 @@ const SendComponent: React.FC<Props> = props => {
                 broadcastSucceeded
                   ? lstrings.send_broadcast_post_error_message_s
                   : lstrings.send_broadcast_failure_message_s,
-                errorCasted.message
+                describeBroadcastError(errorCasted)
               )
             )
           }
@@ -3918,6 +4026,9 @@ const SendComponent: React.FC<Props> = props => {
   // Calculate the transaction
   useAsyncEffect(
     async () => {
+      const isRetry = isSpendRetry.current
+      isSpendRetry.current = false
+
       // Once a broadcast has been attempted the transaction may already be on
       // the network. Re-quoting would be meaningless, and the success path
       // below clears `error`, which is the only explanation the user has for
@@ -3946,8 +4057,10 @@ const SendComponent: React.FC<Props> = props => {
         return
       }
       pendingInsufficientFees.current = undefined
+      const { publicAddress } = spendInfo.spendTargets[0]
       try {
-        setProcessingAmountChanged(true)
+        // A retry in the background leaves the fee row alone:
+        if (!isRetry) setProcessingAmountChanged(true)
         if (spendInfo.spendTargets[0].publicAddress == null) {
           setEdgeTransaction(null)
           setMaxSpendSetter(-1)
@@ -3957,6 +4070,8 @@ const SendComponent: React.FC<Props> = props => {
         if (maxSpendSetter === 0) {
           spendInfo.spendTargets[0].nativeAmount = '0' // Some currencies error without a nativeAmount
           const maxSpendable = await coreWallet.getMaxSpendable(spendInfo)
+          // An amount typed meanwhile wins, and has queued its own run:
+          if (spendInfo.spendTargets[0].nativeAmount !== '0') return
           spendInfo.spendTargets[0].nativeAmount = maxSpendable
         }
         if (spendInfo.spendTargets[0].nativeAmount == null) {
@@ -3977,7 +4092,7 @@ const SendComponent: React.FC<Props> = props => {
               )
               const { name } = cryptoDisplayDenomination
 
-              setError(
+              setPlainSendError(
                 new I18nError(
                   lstrings.transaction_failure,
                   sprintf(
@@ -4004,6 +4119,10 @@ const SendComponent: React.FC<Props> = props => {
           // check MUST remain
           return
         }
+        if (unreachableWalletId.current === walletId) {
+          logActivity(`Send reached ${coreWallet.currencyInfo.pluginId} again`)
+        }
+        unreachableWalletId.current = undefined
         setEdgeTransaction(edgeTx)
         const { parentNetworkFee, networkFee } = edgeTx
         const feeNativeAmount = parentNetworkFee ?? networkFee
@@ -4015,6 +4134,18 @@ const SendComponent: React.FC<Props> = props => {
         // effect, and a makeSpend that succeeded says nothing about it.
         clearPlainSendError()
       } catch (err: unknown) {
+        // The user picked another wallet, address or send mode meanwhile, so
+        // this error is about a send they left. The change has queued its own
+        // run:
+        const latest = latestSpend.current
+        if (
+          latest.walletId !== walletId ||
+          latest.swapSendActive ||
+          latest.spendInfo.spendTargets[0].publicAddress !== publicAddress
+        ) {
+          return
+        }
+
         let error = err
         const insufficientFunds = asMaybeInsufficientFundsError(error)
         if (insufficientFunds != null) {
@@ -4078,6 +4209,23 @@ const SendComponent: React.FC<Props> = props => {
           )
         }
 
+        // The wallet has no node connection yet, so it cannot build the
+        // transaction. Name the network rather than show an unexpected error,
+        // and keep trying, since nothing on the scene re-runs this effect
+        // once the wallet connects:
+        const isUnreachable = asMaybeNetworkError(error) != null
+        if (isUnreachable) {
+          if (unreachableWalletId.current !== walletId) {
+            logActivity(
+              `Send cannot reach ${coreWallet.currencyInfo.pluginId}: ${String(
+                err
+              )}`
+            )
+          }
+          error = makeUnreachableError()
+        }
+        unreachableWalletId.current = isUnreachable ? walletId : undefined
+
         // Only set hasPendingTx to true when pending tx error occurs;
         // don't clear it for other errors as it may have been legitimately
         // set by handleTxUpdate or updatePendingTxState
@@ -4087,7 +4235,7 @@ const SendComponent: React.FC<Props> = props => {
 
         // Omit unexpected pending transactions error from being displayed,
         // because it is handled in real-time with a separate warning card
-        setError(isTxPending ? undefined : error)
+        setPlainSendError(isTxPending ? undefined : error)
 
         setEdgeTransaction(null)
 
@@ -4098,6 +4246,19 @@ const SendComponent: React.FC<Props> = props => {
           feeNativeAmount: '',
           feeTokenId: null
         })
+
+        if (isUnreachable) {
+          setProcessingAmountChanged(false)
+          const timeout = setTimeout(() => {
+            // An expired request can no longer be paid:
+            if (addressExpiredRef.current) return
+            isSpendRetry.current = true
+            setMakeSpendNonce(nonce => nonce + 1)
+          }, UNREACHABLE_SPEND_RETRY_MS)
+          return () => {
+            clearTimeout(timeout)
+          }
+        }
       }
       setProcessingAmountChanged(false)
     },
@@ -4107,7 +4268,8 @@ const SendComponent: React.FC<Props> = props => {
       walletId,
       pinSpendingLimitsEnabled,
       pinValue,
-      swapSendActive
+      swapSendActive,
+      makeSpendNonce
     ],
     'SendComponent'
   )
@@ -4124,6 +4286,9 @@ const SendComponent: React.FC<Props> = props => {
       // paths that fetch let a request issued before the amount fell under the
       // floor land afterwards and re-arm the slider under it.
       const generation = ++swapQuoteGeneration.current
+      if (isSwapQuoteRetry.current) swapQuoteRetries.current++
+      else swapQuoteRetries.current = 0
+      isSwapQuoteRetry.current = false
 
       // Frozen after an approve attempt, as the plain-send calculation is: a
       // re-quote would either arm a fresh order or retract the "status
@@ -4365,6 +4530,16 @@ const SendComponent: React.FC<Props> = props => {
           }
         } else {
           setSwapError(describeSwapError(err))
+          if (
+            asMaybeNetworkError(err) != null &&
+            swapQuoteRetries.current < MAX_UNREACHABLE_QUOTE_RETRIES
+          ) {
+            // Ask the wallet, not the provider, until the network is back:
+            return retryWhenReachable(sendNativeAmount ?? '0', () => {
+              isSwapQuoteRetry.current = true
+              setSwapQuoteNonce(nonce => nonce + 1)
+            })
+          }
         }
       } finally {
         if (generation === swapQuoteGeneration.current) {

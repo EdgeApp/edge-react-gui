@@ -147,9 +147,10 @@ export function toErrorBody(error: unknown): ErrorResponse {
   const message = errorMessage(error)
 
   // Before the `INTERNAL_ERROR` fallback, because `mapCoreError`'s only
-  // network arm is core's own `NetworkError` and core raises that in exactly
-  // one place — `login-fetch.js`, the auth server. A currency or swap
-  // plugin's own `fetch` rejects with a plain `TypeError: fetch failed`
+  // network arm is `NetworkError`, which only core's `login-fetch.js` (the
+  // auth server) and the Polkadot plugin (a node it cannot reach) raise. Any
+  // other currency or swap plugin's `fetch` rejects with a plain
+  // `TypeError: fetch failed`
   // carrying `cause.code = ECONNREFUSED`/`ENOTFOUND`/`UND_ERR_*`. Without
   // this, `broadcast-tx`, `approve-swap-quote`, `get-max-spendable` and the
   // other routes that declare `NETWORK_ERROR` would answer
