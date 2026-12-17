@@ -2,6 +2,7 @@ import { abs, add, div, gte, lt, lte, mul, sub, toFixed } from 'biggystring'
 import { asMaybe } from 'cleaners'
 import {
   asMaybeInsufficientFundsError,
+  asMaybeNetworkError,
   asMaybeNoAmountSpecifiedError,
   asMaybePendingFundsError,
   asMaybeSwapCurrencyError,
@@ -3838,6 +3839,16 @@ const SendComponent: React.FC<Props> = props => {
               ? errorCasted.message
               : lstrings.send_funds_not_spendable_error_message
           )
+        } else if (asMaybeNetworkError(error) != null) {
+          // The wallet has no node connection yet. Before the broadcast this
+          // is a plain failure and the slider re-arms for a retry:
+          error = new I18nError(
+            lstrings.transaction_failure,
+            sprintf(
+              lstrings.send_network_unreachable_1s,
+              coreWallet.currencyInfo.chainDisplayName
+            )
+          )
         }
 
         if (broadcastAttemptedRef.current) {
@@ -4075,6 +4086,18 @@ const SendComponent: React.FC<Props> = props => {
             pendingFundsError.message !== ''
               ? pendingFundsError.message
               : lstrings.send_funds_not_spendable_error_message
+          )
+        }
+
+        // The wallet has no node connection yet, so it cannot build the
+        // transaction. Name the network rather than show an unexpected error:
+        if (asMaybeNetworkError(error) != null) {
+          error = new I18nError(
+            lstrings.transaction_failure,
+            sprintf(
+              lstrings.send_network_unreachable_1s,
+              coreWallet.currencyInfo.chainDisplayName
+            )
           )
         }
 

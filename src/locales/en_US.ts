@@ -1834,6 +1834,8 @@ const strings = {
   send_address_expired_error_message: 'Payment Address Expired',
   send_funds_not_spendable_error_message:
     'These funds are not spendable yet. Wait for the wallet to finish syncing, then try again.',
+  send_network_unreachable_1s:
+    'Unable to connect to the %1$s network. Wait for the wallet to connect, then try again.',
 
   // Request Scene
   request_balance: 'You have %s',
