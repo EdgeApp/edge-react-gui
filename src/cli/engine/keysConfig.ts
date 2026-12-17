@@ -116,20 +116,3 @@ export function loadKeysFrom(): { keys: KeysConfig; paths: string[] } {
  * back — a daemon asked to read a user's keys must not rewrite them.
  */
 export const asKeysConfigForTests = asKeysConfig
-
-/**
- * The local `pluginApiKeys` the engine may use. Under `--stack` the info
- * server is the stack's, whose rollup can name any RPC host for a plugin and
- * have a key templated into its URL, so the operator's local plugin keys
- * would reach the stack's logs: none are used, and `ignored` says whether
- * any were dropped. A stack's plugins take their keys from `config.json`, as
- * the e2e app's take theirs from its build.
- */
-export function localPluginApiKeys(
-  pluginApiKeys: Record<string, unknown> | undefined,
-  underStack: boolean
-): { pluginApiKeys: Record<string, unknown>; ignored: boolean } {
-  const keys = pluginApiKeys ?? {}
-  if (!underStack) return { pluginApiKeys: keys, ignored: false }
-  return { pluginApiKeys: {}, ignored: Object.keys(keys).length > 0 }
-}

@@ -38,12 +38,7 @@ import type { EventHub } from './events'
 import { configureExchangeInfo, makeRollupExchangeInfo } from './exchangeInfo'
 import { FAKE_SERVERS } from './fakeServers'
 import { cliOsParams, fetchPluginKeys, getKeysAppId } from './fetchPluginKeys'
-import {
-  keysSearchPaths,
-  loadKeysFrom,
-  localPluginApiKeys,
-  mergePluginApiKeys
-} from './keysConfig'
+import { keysSearchPaths, loadKeysFrom, mergePluginApiKeys } from './keysConfig'
 import type { EngineLogger } from './logger'
 import { hasNodeApiSigner, makeNodeApiSigner } from './nodeApiSigner'
 import { asPluginKeysEntry, withoutUndefined } from './schemas'
@@ -438,6 +433,8 @@ export interface EngineServerPlan {
   stackHosts?: StackServers
   resolveServers?: ServerResolver
   stackKeys?: StackApiKeys
+  /** Whether `keys.json`'s `pluginApiKeys` may be used. */
+  localPluginKeys: boolean
 }
 
 /**
@@ -446,6 +443,11 @@ export interface EngineServerPlan {
  * Under a stack the engine is not production (`testMode`), core talks to the
  * stack's hosts, every info, rates, push and referral request is resolved to
  * them, and requests are signed only with one of the stack's own test keys.
+ * Nor are `keys.json`'s `pluginApiKeys` used: the stack's info server can
+ * name any RPC host for a plugin and have a key templated into its URL, so
+ * the operator's plugin keys would reach the stack's logs. A stack's plugins
+ * run with no keys; `config.json`'s `corePlugins` only turns on the ones that
+ * need them.
  */
 export function engineServerPlan(opts: {
   testMode?: boolean
@@ -453,7 +455,11 @@ export function engineServerPlan(opts: {
 }): EngineServerPlan {
   if (opts.stack == null) {
     const testMode = opts.testMode === true
-    return { testMode, servers: coreServersFor({ testMode }) }
+    return {
+      testMode,
+      servers: coreServersFor({ testMode }),
+      localPluginKeys: true
+    }
   }
   const stackHosts = stackServers(opts.stack)
   return {
@@ -461,13 +467,19 @@ export function engineServerPlan(opts: {
     servers: coreServersFor({ testMode: true, stackHosts }),
     stackHosts,
     resolveServers: stackServerResolver(stackHosts),
-    stackKeys: STACK_API_KEYS
+    stackKeys: STACK_API_KEYS,
+    localPluginKeys: false
   }
 }
 
 export async function makeCoreContext(
   opts: MakeCoreContextOpts
 ): Promise<CoreContextBundle> {
+  // Never the production directory under `--stack`, even for a caller that
+  // skipped the CLI's own checks: an explicit one is refused here too,
+  // before anything is loaded.
+  const refused = stackDirectoryError(opts.directory, opts.stack)
+  if (refused != null) throw new Error(refused)
   ensurePlugins()
   if (opts.fake === true) return await makeFakeCoreContext(opts)
   const { keys: keysConfig, paths: keysPaths } = loadKeysFrom()
@@ -475,10 +487,6 @@ export async function makeCoreContext(
   const pluginsInit: EdgeCorePluginsInit = {}
 
   const appId = opts.appId ?? ''
-  // Never the production directory under `--stack`, even for a caller that
-  // skipped the CLI's own checks: an explicit one is refused here too.
-  const refused = stackDirectoryError(opts.directory, opts.stack)
-  if (refused != null) throw new Error(refused)
   const directory = resolveDirectory({
     explicit: opts.directory,
     file: {},
@@ -503,15 +511,13 @@ export async function makeCoreContext(
       plan.stackKeys
     )
   const apiSigner = useNativeSigner ? makeNodeApiSigner() : undefined
-  const local = localPluginApiKeys(
-    keysConfig.pluginApiKeys,
-    plan.stackKeys != null
-  )
-  if (local.ignored)
-    opts.logger?.info(
-      'Ignoring keys.json pluginApiKeys: --stack never sends local plugin keys to a stack'
-    )
-  keysConfig.pluginApiKeys = local.pluginApiKeys
+  if (!plan.localPluginKeys) {
+    if (Object.keys(keysConfig.pluginApiKeys).length > 0)
+      opts.logger?.info(
+        'Ignoring keys.json pluginApiKeys: --stack never sends local plugin keys to a stack'
+      )
+    keysConfig.pluginApiKeys = {}
+  }
 
   if (apiSigner == null && effectiveApiKey === '') {
     // Names the install case, because that is the common one: a package
@@ -572,7 +578,7 @@ export async function makeCoreContext(
     //
     // The keys are an overlay with a local fallback, which is why a
     // deadline here is safe: the `catch` below already logs and carries on
-    // with `keys.json`.
+    // with `keys.json`'s plugin keys, or under `--stack` with none.
     const remote = await withDeadline(
       fetchPluginKeys({
         apiSigner,
@@ -599,7 +605,11 @@ export async function makeCoreContext(
   } catch (error: unknown) {
     const message = errorMessage(error)
     opts.logger?.warn(
-      `infoRollup appKeys fetch failed; using local plugin keys: ${message}`
+      `infoRollup appKeys fetch failed; using ${
+        Object.keys(keysConfig.pluginApiKeys).length > 0
+          ? 'local plugin keys'
+          : 'no plugin keys'
+      }: ${message}`
     )
   }
 

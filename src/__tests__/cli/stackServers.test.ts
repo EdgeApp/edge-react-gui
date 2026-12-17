@@ -21,11 +21,13 @@ import {
 } from '../../cli/engine/cliConfig'
 import { profileHash } from '../../cli/engine/discovery'
 import { EngineUsageError, parseEngineArgs } from '../../cli/engine/engineArgs'
+import { EventHub } from '../../cli/engine/events'
 import { FAKE_SERVERS } from '../../cli/engine/fakeServers'
 import {
   buildPluginsInit,
   coreServersFor,
-  engineServerPlan
+  engineServerPlan,
+  makeCoreContext
 } from '../../cli/engine/makeCoreContext'
 import { resolveServerMode } from '../../cli/engine/serverMode'
 import {
@@ -357,6 +359,8 @@ describe('engineServerPlan', () => {
     )
     expect(plan.stackHosts).toStrictEqual(stackServers('p07'))
     expect(plan.stackKeys).toStrictEqual(STACK_API_KEYS)
+    // keys.json's plugin keys never reach a stack's hosts:
+    expect(plan.localPluginKeys).toBe(false)
     expect(
       await plan.resolveServers?.('info', ['https://info1.edge.app'])
     ).toEqual([P07_SERVERS.infoServer])
@@ -366,10 +370,23 @@ describe('engineServerPlan', () => {
     for (const testMode of [true, false]) {
       expect(engineServerPlan({ testMode })).toStrictEqual({
         testMode,
-        servers: coreServersFor({ testMode })
+        servers: coreServersFor({ testMode }),
+        localPluginKeys: true
       })
     }
     expect(engineServerPlan({}).testMode).toBe(false)
+  })
+})
+
+describe('makeCoreContext under a stack', () => {
+  it('refuses the production directory for a caller that skipped the parsers', async () => {
+    await expect(
+      makeCoreContext({
+        stack: 'p07',
+        directory: defaultDirectory(),
+        events: new EventHub()
+      })
+    ).rejects.toThrow(/production/)
   })
 })
 

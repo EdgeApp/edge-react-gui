@@ -65,10 +65,11 @@ export function resolveApiCredentials(
   /** Under `--stack`: the stack's own key pairs, the only ones it may use. */
   stackKeys?: StackApiKeys
 ): ApiCredentials {
-  if (stackKeys != null) return stackCredentials(opts, keys, stackKeys)
   // Order: an explicit `-k`, then the config file, then keys.json. Only the
   // first is an override.
   const effectiveApiKey = opts.apiKey ?? opts.configApiKey ?? keys.edgeApiKey
+  if (stackKeys != null)
+    return stackCredentials(opts, effectiveApiKey, stackKeys)
   // The secret in `keys.json` and the secret the native addon was built
   // with both belong to `keys.edgeApiKey`, so neither is usable once the
   // effective key is a different one: signing key B with A's secret fails
@@ -114,11 +115,11 @@ export function resolveApiCredentials(
  */
 function stackCredentials(
   opts: ApiCredentialsInput,
-  keys: { edgeApiKey: string },
+  /** The key that would be used without `--stack`. */
+  named: string,
   stackKeys: StackApiKeys
 ): ApiCredentials {
   const pairs = Object.values(stackKeys)
-  const named = opts.apiKey ?? opts.configApiKey ?? keys.edgeApiKey
   const pair = pairs.find(p => p.apiKey === named) ?? stackKeys.cli
   if (opts.apiKey != null && pair?.apiKey !== opts.apiKey) {
     throw new ApiCredentialsError(
