@@ -267,7 +267,8 @@ function ownDirectory(path: string): boolean {
  * judged as a lock's holder is. Runs that start together sweep together, so a
  * home is claimed first, by renaming it to `<home>.reaping-<pid>`: one rename
  * wins, and a home a live reaper holds is skipped. Each claimed session's
- * engine is asked to stop (`stopOrphanEngine` says when it is not), then sent
+ * engine is asked to stop (not when its owner file names no stack or no
+ * session copy; see `stopOrphanEngine`), then sent
  * SIGTERM (only a pid `ps` shows running the session's engine bundle) and
  * waited for. Then the path it was opened at is removed if a shutting-down
  * engine re-created it, then its bundle's copy when that is a `lib/e2e-cli-…`
@@ -522,14 +523,18 @@ export function hideKeyFields(text: string): string {
 
 /**
  * A pid's command line, through `ps`, or undefined when it is gone or `ps`
- * cannot tell (no `ps`, or BusyBox's, which has no `-p`).
+ * cannot tell (no `ps`, or BusyBox's, which has no `-p`). Whole: procps-ng
+ * cuts the line to `$COLUMNS` even into a pipe, which would drop the bundle
+ * path every check here looks for, so `-ww` and no `COLUMNS`.
  */
 export function psCommandOf(pid: number): string | undefined {
+  const { COLUMNS, ...env } = process.env
   try {
-    const line = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore']
-    }).trim()
+    const line = execFileSync(
+      'ps',
+      ['-ww', '-o', 'command=', '-p', String(pid)],
+      { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'ignore'] }
+    ).trim()
     return line === '' ? undefined : line
   } catch {
     return undefined

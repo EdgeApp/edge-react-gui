@@ -41,13 +41,15 @@ export interface CliRunner {
 
 /**
  * Secret flags, taken from the CLI's own tables so a flag added there is
- * refused here too: every credential flag, every write-side credential, and
- * `--session`, whose id is the bearer credential of the engine's routes.
+ * refused here too: every credential flag, every write-side credential,
+ * `--session`, whose id is the bearer credential of the engine's routes, and
+ * `--api-key`, which the CLI keeps off argv and would echo after a command.
  */
 const SECRET_FLAGS = new Set([
   ...Object.keys(SECRET_FLAG_ENV),
   ...Object.values(WRITE_CREDENTIAL_ENV).flatMap(flags => Object.keys(flags)),
-  'session'
+  'session',
+  'api-key'
 ])
 
 /**

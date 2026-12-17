@@ -687,17 +687,20 @@ it; a test file of another checkout blocks. In order:
    killed before that (Ctrl-C, SIGKILL) leaves its session, and its
    detached engine, which keeps a signed-in account syncing with the stack:
    each home names the run that opened it (`e2e-owner.json`: pid, start,
-   bundle copy, stack), and the next run's CLI build reaps every one of this
-   user's homes whose run is gone, judged as a lock's holder is. It asks
-   the session's engine to stop as `close` would (`--no-spawn engine-stop`
-   with the session's own bundle, home and stack, so it needs no `ps`),
-   then sends SIGTERM to the engines `ps` shows running that session's
-   bundle, waits for them as above, and removes the home and its
-   `lib/e2e-cli-*` copy.
-   Runs that start together claim a home first, by renaming it to
+   bundle copy, stack). Every CLI build reaps first, before it reads the
+   checkout's `config.json`, so a build step 2 refuses still reaps: every
+   one of this user's homes whose run is gone, judged as a lock's holder
+   is. Runs that start together claim a home first, by renaming it to
    `<home>.reaping-<pid>` (one rename wins; a home a live reaper holds is
-   skipped), and a home that cannot be reaped is said and passed over, so
-   the sweep never fails a run.
+   skipped). When the owner file names a stack and a `lib/e2e-cli-*` copy
+   of this user's, the reaper asks the session's engine to stop as `close`
+   would (`--no-spawn engine-stop` with the session's own bundle, home and
+   stack, so it needs no `ps`). It then sends SIGTERM to the engines `ps`
+   shows running that session's bundle and waits for them as above. Last it
+   removes, in order, the path the session was opened at if a shutting-down
+   engine re-created it, the bundle's copy when it is such a copy, and the
+   home. A home that cannot be reaped is said and passed over, so the sweep
+   never fails a run.
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).

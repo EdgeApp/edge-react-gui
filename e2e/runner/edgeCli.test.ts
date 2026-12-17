@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -8,6 +9,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync
@@ -59,7 +61,7 @@ function checkout(
   options: { bundle?: boolean; config?: string | null } = {}
 ): string {
   const { config = '{"corePlugins":{"bitcoin":true}}' } = options
-  const dir = mkdtempSync(join(tmpdir(), 'edge-cli-checkout-'))
+  const dir = tempDir('edge-cli-checkout-')
   if (options.bundle !== false) {
     mkdirSync(join(dir, 'lib'))
     writeFileSync(join(dir, 'lib', 'edgeCli.js'), '// cli')
@@ -100,7 +102,7 @@ function bench(
   const foreign = new Set<number>()
   let lib: string | undefined
   const paused: number[] = []
-  const tmp = mkdtempSync(join(tmpdir(), 'edge-cli-tmp-'))
+  const tmp = tempDir('edge-cli-tmp-')
   const exec: Exec = async (file, args, options) => {
     const call = { file, args, options }
     calls.push(call)
@@ -175,8 +177,18 @@ const homeOf = (tmp: string): string => {
   return home
 }
 
+/** The temporary directories this suite made, removed after each test. */
+const madeDirs: string[] = []
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  madeDirs.push(dir)
+  return dir
+}
+
 afterEach(() => {
   forgetAll()
+  for (const dir of madeDirs.splice(0))
+    rmSync(dir, { recursive: true, force: true })
 })
 
 describe('reapOrphanSessions', () => {
@@ -431,7 +443,7 @@ describe('reapOrphanSessions', () => {
 
   it("never signals another process's pid, nor removes a copy outside a lib/", async () => {
     const b = bench()
-    const elsewhere = mkdtempSync(join(tmpdir(), 'edge-cli-other-'))
+    const elsewhere = tempDir('edge-cli-other-')
     const gone = orphan(b.tmp, elsewhere, 'gone', 99_001)
     startEngine(gone.home, 4242)
     b.foreign.add(4242)
@@ -446,7 +458,7 @@ describe('reapOrphanSessions', () => {
 
   it('never follows a link to a session, wherever it points', async () => {
     const b = bench()
-    const elsewhere = mkdtempSync(join(tmpdir(), 'edge-cli-elsewhere-'))
+    const elsewhere = tempDir('edge-cli-elsewhere-')
     const target = orphan(elsewhere, join(checkout(), 'lib'), 'target', 99_001)
     // Anyone may put a link in /tmp; it is not this user's own directory:
     const link = join(b.tmp, 'e2e-cli-link')
@@ -520,7 +532,7 @@ describe('reapOrphanSessions', () => {
 
   it('runs no stop from a bundle that is not a session copy', async () => {
     const b = bench()
-    const elsewhere = mkdtempSync(join(tmpdir(), 'edge-cli-other-'))
+    const elsewhere = tempDir('edge-cli-other-')
     const gone = orphan(b.tmp, elsewhere, 'gone', 99_001, 'p07')
     writeFileSync(join(gone.bin, 'edgeCli.js'), '// cli')
     b.deps.runAlive = () => false
@@ -636,7 +648,7 @@ describe('buildEdgeCli', () => {
     const b = bench()
     const cli = await buildEdgeCli(dir, b.deps)
     writeFileSync(join(dir, 'lib', 'edgeCli.js'), '// rebuilt by another run')
-    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const runDir = tempDir('edge-cli-run-')
     const session = cli.open({ stackName: 'p07', runDir, key: KEY })
     const bin = binOf(dir)
     assert.equal(readFileSync(join(bin, 'edgeCli.js'), 'utf8'), '// cli')
@@ -708,7 +720,7 @@ describe('cliAppConfig', () => {
 describe('a CLI session', () => {
   it("runs its bundle on the stack with its own home, data, key and the checkout's plugins", async () => {
     const dir = checkout({ config: '{"corePlugins":{"bitcoin":true}}' })
-    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const runDir = tempDir('edge-cli-run-')
     const b = bench(() => ({ code: 0, stdout: '{"ok":true}\n' }))
     const cli = await buildEdgeCli(dir, b.deps)
     const session = cli.open({ stackName: 'p07', runDir, key: KEY })
@@ -766,7 +778,7 @@ describe('a CLI session', () => {
     const b = bench()
     delete b.deps.tmp
     const cli = await buildEdgeCli(checkout(), b.deps)
-    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const runDir = tempDir('edge-cli-run-')
     const session = cli.open({ stackName: 'p07', runDir, key: KEY })
     await session.run(['account-info'], {})
     assert.match(String(b.calls[1].options?.cwd), /^\/tmp\/e2e-cli-/)
@@ -795,7 +807,7 @@ describe('a CLI session', () => {
     const dir = checkout()
     const b = bench()
     const cli = await buildEdgeCli(dir, b.deps)
-    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const runDir = tempDir('edge-cli-run-')
     const session = cli.open({ stackName: 'p07', runDir, key: KEY })
     await session.run(['account-info'], {})
     const home = homeOf(b.tmp)
@@ -829,7 +841,7 @@ describe('a CLI session', () => {
   })
 
   it('writes each call to cli.log whole, naming its variables and hiding secrets', async () => {
-    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const runDir = tempDir('edge-cli-run-')
     const b = bench(call =>
       call.args.includes('account-info')
         ? {
@@ -876,7 +888,7 @@ describe('a CLI session', () => {
   })
 
   it('runs one call at a time, so the log never interleaves', async () => {
-    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const runDir = tempDir('edge-cli-run-')
     let running = 0
     let most = 0
     const b = bench()
@@ -900,7 +912,7 @@ describe('a CLI session', () => {
   })
 
   it('lets a call in flight finish before it stops the engine or removes the home', async () => {
-    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const runDir = tempDir('edge-cli-run-')
     const b = bench()
     let release: (() => void) | undefined
     const held = new Promise<void>(resolve => {
@@ -938,7 +950,7 @@ describe('a CLI session', () => {
   it('refuses a call after it is closed, and closes once', async () => {
     const b = bench()
     const cli = await buildEdgeCli(checkout(), b.deps)
-    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const runDir = tempDir('edge-cli-run-')
     const session = cli.open({ stackName: 'p07', runDir, key: KEY })
     await session.close()
     await session.close()
@@ -956,7 +968,7 @@ describe('a CLI session', () => {
       return b.live.has(pid)
     }
     const cli = await buildEdgeCli(checkout(), b.deps)
-    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const runDir = tempDir('edge-cli-run-')
     const session = cli.open({ stackName: 'p07', runDir, key: KEY })
     const home = homeOf(b.tmp)
     startEngine(home, 4242)
@@ -981,7 +993,7 @@ describe('a CLI session', () => {
       if (signal === 'SIGKILL') b.live.delete(pid)
     }
     const cli = await buildEdgeCli(checkout(), b.deps)
-    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const runDir = tempDir('edge-cli-run-')
     const session = cli.open({ stackName: 'p07', runDir, key: KEY })
     const home = homeOf(b.tmp)
     startEngine(home, 4242)
@@ -1012,7 +1024,7 @@ describe('a CLI session', () => {
       call.args.includes('engine-stop') ? { code: 1 } : { code: 0 }
     )
     const cli = await buildEdgeCli(checkout(), b.deps)
-    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const runDir = tempDir('edge-cli-run-')
     const session = cli.open({ stackName: 'p07', runDir, key: KEY })
     const home = homeOf(b.tmp)
     // A crashed engine's engine.json, its pid since reused:
@@ -1032,7 +1044,7 @@ describe('a CLI session', () => {
   it('still waits and removes its home when the stop cannot be logged', async () => {
     const b = bench()
     const cli = await buildEdgeCli(checkout(), b.deps)
-    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const runDir = tempDir('edge-cli-run-')
     const session = cli.open({ stackName: 'p07', runDir, key: KEY })
     const home = homeOf(b.tmp)
     startEngine(home)
@@ -1059,7 +1071,7 @@ describe('a CLI session', () => {
       if (++polls === 3) b.live.delete(6161)
     }
     const cli = await buildEdgeCli(checkout(), b.deps)
-    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const runDir = tempDir('edge-cli-run-')
     const session = cli.open({ stackName: 'p07', runDir, key: KEY })
     const home = homeOf(b.tmp)
     startEngine(home, 6161)
@@ -1082,7 +1094,7 @@ describe('a CLI session', () => {
       throw new Error('ESRCH')
     }
     const cli = await buildEdgeCli(checkout(), b.deps)
-    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const runDir = tempDir('edge-cli-run-')
     const session = cli.open({ stackName: 'p07', runDir, key: KEY })
     const home = homeOf(b.tmp)
     startEngine(home)
@@ -1113,7 +1125,7 @@ describe('a CLI session', () => {
   it('says a log it cannot keep, and keeps the rest', async () => {
     const b = bench()
     const cli = await buildEdgeCli(checkout(), b.deps)
-    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const runDir = tempDir('edge-cli-run-')
     const session = cli.open({ stackName: 'p07', runDir, key: KEY })
     const home = homeOf(b.tmp)
     const logs = join(home, '.edge-cli', 'logs')
@@ -1141,7 +1153,7 @@ describe('a CLI session', () => {
     const dir = checkout()
     const b = bench()
     const cli = await buildEdgeCli(dir, b.deps)
-    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const runDir = tempDir('edge-cli-run-')
     const session = cli.open({ stackName: 'p07', runDir, key: KEY })
     const home = homeOf(b.tmp)
     const bin = binOf(dir)
@@ -1182,7 +1194,7 @@ describe('a CLI session running a real bundle', () => {
         ? { code: 0, stdout: '', stderr: '' }
         : await execFile(file, args, options)
     const cli = await buildEdgeCli(dir, b.deps)
-    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const runDir = tempDir('edge-cli-run-')
     const session = cli.open({ stackName: 'p07', runDir, key: KEY })
     const home = homeOf(b.tmp)
     const answer = await session.run(['account-info'], {})
@@ -1237,11 +1249,30 @@ describe('psCommandOf', () => {
     assert.match(psCommandOf(process.pid) ?? '', /node/)
     assert.equal(psCommandOf(2 ** 22 + 12345), undefined)
   })
+
+  it('answers the whole line, whatever COLUMNS says', async () => {
+    const long = `/${'x'.repeat(200)}/edgeEngine.js`
+    const child = spawn(
+      process.execPath,
+      ['-e', 'setTimeout(() => {}, 30000)', long],
+      { stdio: 'ignore' }
+    )
+    const columns = process.env.COLUMNS
+    process.env.COLUMNS = '20'
+    try {
+      await new Promise(resolve => child.once('spawn', resolve))
+      assert.equal(psCommandOf(child.pid ?? 0)?.includes(long), true)
+    } finally {
+      if (columns == null) delete process.env.COLUMNS
+      else process.env.COLUMNS = columns
+      child.kill()
+    }
+  })
 })
 
 describe('enginePids', () => {
   it('reads each profile engine.json pid through the run file cleaner, skipping a bad one', () => {
-    const home = mkdtempSync(join(tmpdir(), 'edge-cli-home-'))
+    const home = tempDir('edge-cli-home-')
     assert.deepEqual(enginePids(home), [])
     startEngine(home, 77)
     const bad = join(home, '.edge-cli', 'run', 'bad')

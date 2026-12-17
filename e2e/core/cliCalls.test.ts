@@ -56,7 +56,8 @@ describe('cliCallProblem', () => {
     ['--login-key=abc'],
     ['--otp-reset-token=abc'],
     ['--recovery-key=abc'],
-    ['--session=sess_x']
+    ['--session=sess_x'],
+    ['--api-key=hunter2']
   ])('refuses the secret flag in %s', (...args) => {
     const problem = cliCallProblem(['account-info', ...args], {})
     expect(problem).toMatch(/is a secret flag/)
