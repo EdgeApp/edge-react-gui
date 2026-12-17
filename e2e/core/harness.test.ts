@@ -570,10 +570,12 @@ describe('runScenario checks the handoff first', () => {
   })
 
   it("counts the app's requests from before a CLI call made after launch", async () => {
+    const calls: string[][] = []
     const withCli: Live = {
       ...live(),
       cli: {
-        run: async () => {
+        run: async args => {
+          calls.push(args)
           accessLog += engineRequest(LOGIN_HOST)
           return { code: 0, stdout: '{}', stderr: '' }
         }
@@ -596,6 +598,12 @@ describe('runScenario checks the handoff first', () => {
       control
     })
     expect(result.status).toBe('passed')
+    // The call ran, after the app's own request at launch:
+    expect(calls).toEqual([['account-info']])
+    const appAt = accessLog.indexOf(`{"request":{"host":"${LOGIN_HOST}"}}`)
+    const cliAt = accessLog.indexOf(engineRequest(LOGIN_HOST))
+    expect(appAt).toBeGreaterThan(-1)
+    expect(cliAt).toBeGreaterThan(appAt)
   })
 
   it('passes a scenario that seeds with the CLI before the app reaches the stack', async () => {

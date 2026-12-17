@@ -43,6 +43,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync
 } from 'node:fs'
@@ -222,7 +223,10 @@ function ownDirectory(path: string): boolean {
  * judged as a lock's holder is. Each one's engines are sent SIGTERM (only a
  * pid `ps` shows running the session's engine bundle) and waited for, then
  * its home is removed, with its bundle's copy when that is a `lib/e2e-cli-…`
- * directory of this user's.
+ * directory of this user's. Runs that start together sweep together, so a
+ * home is claimed first, by renaming it to `<home>.reaping-<pid>`: one rename
+ * wins, and a home a live reaper holds is skipped. One home that cannot be
+ * reaped is said and passed over: the sweep never fails a run.
  */
 export async function reapOrphanSessions(deps: EdgeCliDeps): Promise<void> {
   const root = sessionRoot(deps)
@@ -236,29 +240,47 @@ export async function reapOrphanSessions(deps: EdgeCliDeps): Promise<void> {
   const kill = deps.kill ?? ((pid, signal) => process.kill(pid, signal))
   for (const name of names) {
     if (!name.startsWith(SESSION_PREFIX)) continue
-    const home = join(root, name)
-    if (!ownDirectory(home)) continue
-    const owner = readOwner(home)
+    const reaper = /\.reaping-(\d+)$/.exec(name)
+    if (reaper != null && pidAlive(Number(reaper[1]))) continue
+    const found = join(root, name)
+    if (!ownDirectory(found)) continue
+    const owner = readOwner(found)
     if (owner == null || runAlive(owner)) continue
-    const { isOurs, waitGone } = engineWatch(
-      join(owner.bin, 'edgeEngine.js'),
-      deps
-    )
-    const pids = enginePids(home)
-    for (const pid of pids.filter(isOurs)) {
-      try {
-        kill(pid, 'SIGTERM')
-      } catch {}
+    const home = `${found.replace(/\.reaping-\d+$/, '')}.reaping-${process.pid}`
+    try {
+      renameSync(found, home)
+    } catch {
+      continue // Another run claimed it first.
     }
-    await waitGone(pids)
-    rmSync(home, { recursive: true, force: true })
-    if (
-      basename(owner.bin).startsWith(SESSION_PREFIX) &&
-      basename(dirname(owner.bin)) === 'lib' &&
-      ownDirectory(owner.bin)
-    )
-      rmSync(owner.bin, { recursive: true, force: true })
-    deps.say(`removed the CLI session of a run that is gone (pid ${owner.pid})`)
+    try {
+      const { isOurs, waitGone } = engineWatch(
+        join(owner.bin, 'edgeEngine.js'),
+        deps
+      )
+      const pids = enginePids(home)
+      for (const pid of pids.filter(isOurs)) {
+        try {
+          kill(pid, 'SIGTERM')
+        } catch {}
+      }
+      await waitGone(pids)
+      rmSync(home, { recursive: true, force: true })
+      if (
+        basename(owner.bin).startsWith(SESSION_PREFIX) &&
+        basename(dirname(owner.bin)) === 'lib' &&
+        ownDirectory(owner.bin)
+      )
+        rmSync(owner.bin, { recursive: true, force: true })
+      deps.say(
+        `removed the CLI session of a run that is gone (pid ${owner.pid})`
+      )
+    } catch (error) {
+      deps.say(
+        `could not remove the CLI session ${home} of a run that is gone: ${errorMessage(
+          error
+        )}`
+      )
+    }
   }
 }
 

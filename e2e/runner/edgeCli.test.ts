@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 
-import { asArray, asJSON, asObject, asString } from 'cleaners'
+import { asArray, asJSON, asNumber, asObject, asString } from 'cleaners'
 
 import {
   LOCK_FILE,
@@ -135,7 +135,9 @@ function bench(
       lock: async (dir, fn) => {
         lib = dir
         return await fn()
-      }
+      },
+      // Every run is alive, so no test reaps a real session under /tmp:
+      runAlive: () => true
     },
     calls,
     lines,
@@ -234,6 +236,63 @@ describe('reapOrphanSessions', () => {
     assert.deepEqual(b.signals, [])
     assert.equal(existsSync(gone.home), false)
     assert.equal(existsSync(gone.bin), true)
+  })
+
+  it('never follows a link to a session, wherever it points', async () => {
+    const b = bench()
+    const elsewhere = mkdtempSync(join(tmpdir(), 'edge-cli-elsewhere-'))
+    const target = orphan(elsewhere, join(checkout(), 'lib'), 'target', 99_001)
+    // Anyone may put a link in /tmp; it is not this user's own directory:
+    const link = join(b.tmp, 'e2e-cli-link')
+    symlinkSync(target.home, link)
+    b.deps.runAlive = () => false
+
+    await reapOrphanSessions(b.deps)
+
+    assert.equal(existsSync(link), true)
+    assert.equal(existsSync(target.home), true)
+    assert.equal(existsSync(target.bin), true)
+    assert.deepEqual(b.lines, [])
+  })
+
+  it('says and passes over a home it cannot reap, and reaps the rest', async () => {
+    const b = bench()
+    const lib = join(checkout(), 'lib')
+    const broken = orphan(b.tmp, lib, 'a-broken', 99_001)
+    const gone = orphan(b.tmp, lib, 'b-gone', 99_002)
+    // Its run directory is a file, so listing its engines throws ENOTDIR:
+    mkdirSync(join(broken.home, '.edge-cli'))
+    writeFileSync(join(broken.home, '.edge-cli', 'run'), '')
+    b.deps.runAlive = () => false
+
+    await reapOrphanSessions(b.deps)
+
+    assert.equal(existsSync(gone.home), false)
+    assert.ok(
+      b.lines.some(line =>
+        /^could not remove the CLI session .*e2e-cli-a-broken\.reaping-\d+ of a run that is gone: ENOTDIR/.test(
+          line
+        )
+      ),
+      b.lines.join('\n')
+    )
+  })
+
+  it('claims a home before reaping it, and leaves one a live reaper holds', async () => {
+    const b = bench()
+    const lib = join(checkout(), 'lib')
+    // Claimed by this process, which is alive; and by a reaper that is gone:
+    const held = orphan(b.tmp, lib, `held.reaping-${process.pid}`, 99_001)
+    const dropped = orphan(b.tmp, lib, 'dropped.reaping-99999999', 99_002)
+    b.deps.runAlive = () => false
+
+    await reapOrphanSessions(b.deps)
+
+    assert.equal(existsSync(held.home), true)
+    assert.equal(existsSync(dropped.home), false)
+    assert.deepEqual(readdirSync(b.tmp), [
+      `e2e-cli-held.reaping-${process.pid}`
+    ])
   })
 
   it('runs before every build', async () => {
@@ -500,6 +559,27 @@ describe('a CLI session', () => {
       readdirSync(join(dir, 'lib')).filter(name => name.startsWith('e2e-cli-')),
       []
     )
+  })
+
+  it('names its run and its bundle copy in its home, for a later reaping', async () => {
+    const dir = checkout()
+    const b = bench()
+    const cli = await buildEdgeCli(dir, b.deps)
+    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    cli.open({ stackName: 'p07', runDir, key: KEY })
+    const home = homeOf(b.tmp)
+    const owner = asJSON(
+      asObject({ pid: asNumber, started: asString, bin: asString })
+    )(readFileSync(join(home, 'e2e-owner.json'), 'utf8'))
+    assert.equal(owner.pid, process.pid)
+    assert.equal(owner.bin, binOf(dir))
+    assert.ok(Math.abs(Date.parse(owner.started) - Date.now()) < 3_600_000)
+    assert.equal(statSync(join(home, 'e2e-owner.json')).mode & 0o777, 0o600)
+    // So a reaper that finds the run gone reaps exactly this session:
+    b.deps.runAlive = named => named.pid !== process.pid
+    await reapOrphanSessions(b.deps)
+    assert.equal(existsSync(home), false)
+    assert.equal(existsSync(binOf(dir) ?? join(dir, 'lib', 'none')), false)
   })
 
   it('writes each call to cli.log whole, naming its variables and hiding secrets', async () => {

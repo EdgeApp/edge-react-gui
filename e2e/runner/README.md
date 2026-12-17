@@ -687,6 +687,10 @@ it; a test file of another checkout blocks. In order:
    user's homes whose run is gone, judged as a lock's holder is. It sends
    SIGTERM to the engines `ps` shows running that session's bundle, waits
    for them as above, and removes the home and its `lib/e2e-cli-*` copy.
+   Runs that start together claim a home first, by renaming it to
+   `<home>.reaping-<pid>` (one rename wins; a home a live reaper holds is
+   skipped), and a home that cannot be reaped is said and passed over, so
+   the sweep never fails a run.
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).

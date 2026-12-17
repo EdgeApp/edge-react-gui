@@ -78,9 +78,8 @@ export default defineHarness({
       })
 
       // The CLI, built from this checkout, signs in to the same account on
-      // the same stack and lists the wallets the app shows. After the first
-      // checkpoint, whose check that the app reached the stack must see the
-      // app's own requests, not the CLI's:
+      // the same stack and lists the wallets the app shows, once the app has
+      // shown them:
       await cliRequirePlugins(ctx, ['bitcoin', 'ethereum'])
       await cliSignIn(ctx, ctx.account('user'))
       const names = await cliWalletNames(ctx)

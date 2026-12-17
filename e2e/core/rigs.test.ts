@@ -379,6 +379,16 @@ describe('the CLI rigs', () => {
         'edge-cli x exited 6: REQUEST_TIMEOUT: The engine did not answer'
       ]
     ]
+    // A warning the client printed before the envelope:
+    cases.push([
+      6,
+      `[edge-cli] Warning: engine locale is en_US, not fr_FR\n${said(
+        'CONNECTION_CLOSED',
+        'The engine closed the connection',
+        502
+      )}`,
+      'edge-cli x exited 6: CONNECTION_CLOSED: The engine closed the connection'
+    ])
     for (const [code, stderr, text] of cases) {
       const error = await cliOk(
         cliCtx([{ code, stderr }]).ctx,

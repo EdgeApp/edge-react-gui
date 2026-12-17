@@ -38,15 +38,19 @@ const ENGINE_FAILED_CODES = new Set(['CONNECTION_CLOSED', 'REQUEST_TIMEOUT'])
 const asErrorEnvelope = asMaybe(asErrorBody)
 
 /**
- * The JSON block stderr starts with, when it does: the CLI prints its error
- * envelope as pretty JSON, from a `{` line through the first `}` line, and
- * then, for a usage error, the command's usage.
+ * The JSON block in stderr: the CLI prints its error envelope as pretty
+ * JSON, from a `{` line through the next `}` line, after any warning the
+ * client printed first (a locale mismatch, say) and before, for a usage
+ * error, the command's usage. Without such a block, all of stderr.
  */
 function leadingJson(stderr: string): unknown {
-  const lines = stderr.trimStart().split('\n')
-  if (lines[0]?.trimEnd() !== '{') return parseCliJson(stderr)
-  const end = lines.findIndex(line => line.trimEnd() === '}')
-  return end < 0 ? undefined : parseCliJson(lines.slice(0, end + 1).join('\n'))
+  const lines = stderr.split('\n').map(line => line.trimEnd())
+  const start = lines.indexOf('{')
+  if (start < 0) return parseCliJson(stderr)
+  const end = lines.indexOf('}', start)
+  return end < 0
+    ? undefined
+    : parseCliJson(lines.slice(start, end + 1).join('\n'))
 }
 
 /** The CLI's error envelope a failed call printed, if it printed one. */
