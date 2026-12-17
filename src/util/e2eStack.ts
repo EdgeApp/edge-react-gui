@@ -237,8 +237,11 @@ export function e2eStackServers(): E2eStackServers | null {
   return name == null ? null : e2eStackServersFor(name)
 }
 
-/** The hosts of stack `name`, which must already be a valid name. */
+/** The hosts of stack `name`; a name outside the pool throws. */
 export function e2eStackServersFor(name: string): E2eStackServers {
+  // Never a host built from anything but a pool name, such as `p07.evil.com#`:
+  if (!isE2eStackName(name))
+    throw new Error(`Not an e2e stack name: ${JSON.stringify(name)}`)
   const host = (service: string): string =>
     `${service}.${name}.${E2E_STACK_DOMAIN}`
   return {

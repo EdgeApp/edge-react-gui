@@ -4,6 +4,7 @@ import { type Disklet, makeMemoryDisklet } from 'disklet'
 import type * as DeviceSettingsModule from '../../actions/DeviceSettingsActions'
 import type * as ConfigModule from '../../config'
 import type * as E2eStackModule from '../../util/e2eStack'
+import { e2eStackServersFor } from '../../util/e2eStack'
 import {
   type FakeServerConfig,
   flushMicrotasks,
@@ -276,6 +277,16 @@ describe('saveE2eStack', () => {
       })
       expect(await disklet.list()).toEqual({})
     }
+  })
+})
+
+describe('e2eStackServersFor', () => {
+  it("builds a pool stack's hosts, and refuses any other name", () => {
+    expect(e2eStackServersFor('p07').loginServer).toBe(
+      'https://login.p07.edgetest.co'
+    )
+    for (const name of ['p07.evil.com#', 'p00', 'P07', ''])
+      expect(() => e2eStackServersFor(name)).toThrow('Not an e2e stack name')
   })
 })
 
