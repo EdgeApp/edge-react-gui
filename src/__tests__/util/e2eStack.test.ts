@@ -201,7 +201,7 @@ describe('loadE2eStack', () => {
     expect(e2eStack.isE2eStackName('p07')).toBe(true)
     expect(e2eStack.isE2eStackName('p01')).toBe(true)
     expect(e2eStack.isE2eStackName('p32')).toBe(true)
-    // Outside the runner's pool, p01 … p32, there is no stack:
+    // Outside the stack pool, p01 … p32, there is no stack:
     for (const name of ['p00', 'p33', 'p99'])
       expect(e2eStack.isE2eStackName(name)).toBe(false)
     for (const name of ['p7', 'p007', 'x07', 'P07', '', undefined, 7])
