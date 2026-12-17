@@ -337,7 +337,7 @@ Banxa holds the best quote and leads its own group, so the badge sits on a card 
 [ACH Bank Transfer · Paybis  0.2503748  ]
 [Apple Pay         · Paybis  0.2490496  ]  <- Banxa's better quote sits behind "Powered By"
 [Credit and Debit  · Paybis  0.2490496  ]
-[Paypal            · Moonpay 0.235389   ]
+[PayPal            · Moonpay 0.235389   ]
 [Venmo             · Moonpay 0.235389   ]
 ```
 

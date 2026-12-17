@@ -54,10 +54,7 @@ import type {
   FiatPaymentType,
   SaveTxActionParams
 } from '../../gui/fiatPluginTypes'
-import type {
-  FiatProviderAssetMap,
-  FiatProviderSupportedRegions
-} from '../../gui/fiatProviderTypes'
+import type { FiatProviderSupportedRegions } from '../../gui/fiatProviderTypes'
 import { FiatProviderError } from '../../gui/fiatProviderTypes'
 import { assert, isWalletTestnet } from '../../gui/pluginUtils'
 import {
@@ -68,7 +65,6 @@ import {
   RETURN_URL_SUCCESS,
   validateRegion
 } from '../../gui/providers/common'
-import { addTokenToArray } from '../../gui/util/providerUtils'
 import { rampDeeplinkManager, type RampLink } from '../rampDeeplinkHandler'
 import type {
   RampApproveQuoteParams,
@@ -79,7 +75,8 @@ import type {
   RampPluginFactory,
   RampQuote,
   RampQuoteRequest,
-  RampSupportResult
+  RampSupportResult,
+  SettlementRange
 } from '../rampPluginTypes'
 import {
   validateRampCheckSupportRequest,
@@ -87,7 +84,23 @@ import {
 } from '../utils/constraintUtils'
 import { getSettlementRange } from '../utils/getSettlementRange'
 import { makeSellPaymentRedirect } from '../utils/sellPaymentRedirect'
-import { asInitOptions } from './paybisRampTypes'
+import {
+  asPaymentMethodId,
+  getPaybisDisplayNameMethodIds,
+  getPaybisListedBuyMethodId,
+  getPaybisListedSellMethodId,
+  getPaybisSellPaymentType,
+  hasPaybisBuyPair,
+  hasPaybisSellPair,
+  type PaybisDisplayNameMethodIds,
+  PAYMENT_METHOD_MAP,
+  type PaymentMethodId
+} from './paybisPaymentMethods'
+import {
+  asInitOptions,
+  asPaymentMethodPairs,
+  asSellPaymentMethodPairs
+} from './paybisRampTypes'
 
 const pluginId = 'paybis'
 const partnerIcon = `${EDGE_CONTENT_SERVER_URI}/paybis.png`
@@ -104,66 +117,43 @@ const allowedPaymentTypes: AllowedPaymentTypes = {
   buy: {
     ach: true,
     applepay: true,
+    bancomatpay: true,
+    bancontact: true,
+    belfius: true,
+    blik: true,
     credit: true,
+    eps: true,
     googlepay: true,
+    ideal: true,
+    klarna: true,
+    mbway: true,
+    multibanco: true,
+    neteller: true,
+    paypal: true,
     pix: true,
     pse: true,
     revolut: true,
-    spei: true
+    sepa: true,
+    skrill: true,
+    spei: true,
+    swish: true,
+    wire: true
   },
   sell: {
     ach: true,
     colombiabank: true,
     credit: true,
     mexicobank: true,
-    pix: true
+    neteller: true,
+    pix: true,
+    sepa: true,
+    skrill: true,
+    wire: true
   }
 }
 
-const asPaymentMethodId = asValue(
-  'method-id-credit-card',
-  'method-id-credit-card-out',
-  'method-id-mass-pay-out',
-  'method-id-mass-pay-credit-card-out',
-  'method-id_bridgerpay_revolutpay',
-  'method-id-trustly',
-  'fake-id-googlepay',
-  'fake-id-applepay',
-  'method-id_bridgerpay_directa24_pse',
-  'method-id_bridgerpay_directa24_colombia_payout',
-  'method-id_bridgerpay_directa24_spei',
-  'method-id_bridgerpay_directa24_mexico_payout',
-  'method-id_bridgerpay_directa24_pix',
-  'method-id_bridgerpay_directa24_pix_payout'
-)
-
-const asCurrencyAndCode = asObject({
-  currency: asString,
-  currencyCode: asString
-})
-
-const asPaymentMethodPair = asObject({
-  from: asString,
-  to: asArray(asCurrencyAndCode)
-})
-
-const asPaymentMethodPairs = asObject({
-  name: asMaybe(asPaymentMethodId),
-  pairs: asArray(asPaymentMethodPair)
-})
-
 const asPaybisBuyPairs = asObject({
   data: asArray(asPaymentMethodPairs)
-})
-
-const asSellPair = asObject({
-  fromAssetId: asString,
-  to: asArray(asString)
-})
-
-const asSellPaymentMethodPairs = asObject({
-  name: asMaybe(asPaymentMethodId),
-  pairs: asArray(asSellPair)
 })
 
 const asPaybisSellPairs = asObject({
@@ -176,7 +166,8 @@ const asAmountCurrency = asObject({
 })
 
 const asQuotePaymentMethod = asObject({
-  id: asPaymentMethodId,
+  // Any ID, as the buy pairs give it
+  id: asString,
   amountTo: asAmountCurrency,
   amountFrom: asAmountCurrency,
   fees: asObject({
@@ -189,8 +180,6 @@ const asQuotePaymentMethod = asObject({
 })
 
 const asQuotePaymentErrors = asObject({
-  paymentMethod: asOptional(asPaymentMethodId),
-  payoutMethod: asOptional(asPaymentMethodId),
   error: asObject({
     message: asString
   })
@@ -230,7 +219,6 @@ const asUserStatus = asObject({
   hasTransactions: asBoolean
 })
 
-type PaymentMethodId = ReturnType<typeof asPaymentMethodId>
 type PaybisBuyPairs = ReturnType<typeof asPaybisBuyPairs>
 type PaybisSellPairs = ReturnType<typeof asPaybisSellPairs>
 
@@ -346,23 +334,6 @@ const EDGE_TO_PAYBIS_CURRENCY_MAP: StringMap = Object.entries(
   }
 }, {})
 
-const PAYMENT_METHOD_MAP: Record<PaymentMethodId, FiatPaymentType> = {
-  'method-id-trustly': 'ach',
-  'method-id-credit-card': 'credit',
-  'method-id-credit-card-out': 'credit',
-  'method-id-mass-pay-out': 'credit', // Legacy US card payout slug (now retired by Paybis)
-  'method-id-mass-pay-credit-card-out': 'credit', // Current US card payout slug
-  'method-id_bridgerpay_revolutpay': 'revolut',
-  'fake-id-googlepay': 'googlepay',
-  'fake-id-applepay': 'applepay',
-  'method-id_bridgerpay_directa24_pse': 'pse',
-  'method-id_bridgerpay_directa24_colombia_payout': 'colombiabank',
-  'method-id_bridgerpay_directa24_spei': 'spei',
-  'method-id_bridgerpay_directa24_mexico_payout': 'mexicobank',
-  'method-id_bridgerpay_directa24_pix': 'pix',
-  'method-id_bridgerpay_directa24_pix_payout': 'pix'
-}
-
 // TODO: Deprecate REVERSE_PAYMENT_METHOD_MAP and
 // SELL_REVERSE_PAYMENT_METHOD_MAP. Instead, dynamically generate the reverse
 // map(s) from PAYMENT_METHOD_MAP within fetchQuotes. This is necessary due
@@ -387,6 +358,16 @@ const SELL_REVERSE_PAYMENT_METHOD_MAP: Partial<
   colombiabank: 'method-id_bridgerpay_directa24_colombia_payout',
   mexicobank: 'method-id_bridgerpay_directa24_mexico_payout',
   pix: 'method-id_bridgerpay_directa24_pix_payout'
+}
+
+/**
+ * Settlement ranges for the Paybis methods whose processing time, as
+ * Paybis's docs give it, differs from their payment type's shared range.
+ * Paybis lists 2 to 3 business days for SWIFT bank transfers, and leaves
+ * SWIFT out of its payout list, so SWIFT sells take the same range.
+ */
+const SETTLEMENT_RANGES: Partial<Record<FiatPaymentType, SettlementRange>> = {
+  wire: { min: { value: 2, unit: 'days' }, max: { value: 3, unit: 'days' } }
 }
 
 const SUPPORTED_REGIONS: FiatProviderSupportedRegions = {
@@ -483,17 +464,12 @@ export const paybisRampPlugin: RampPluginFactory = (
 
   let state: PaybisPluginState | undefined
   const paybisPairs: PaybisPairs = { buy: undefined, sell: undefined }
-  let userIdHasTransactions: boolean | undefined
   // Store actual payout method IDs from API response (varies by user's IP/region)
   const sellPayoutMethodIds: Partial<Record<FiatPaymentType, PaymentMethodId>> =
     {}
-  const allowedCurrencyCodes: Record<
-    FiatDirection,
-    Partial<Record<FiatPaymentType, FiatProviderAssetMap>>
-  > = {
-    buy: { credit: { providerId: pluginId, fiat: {}, crypto: {} } },
-    sell: { credit: { providerId: pluginId, fiat: {}, crypto: {} } }
-  }
+  // Buy method IDs of the methods Edge maps by display name, by payment
+  // type, fiat and crypto
+  let displayNameMethodIds: PaybisDisplayNameMethodIds = {}
 
   const initializeBuyPairs = async (): Promise<void> => {
     if (state == null) throw new Error('Plugin not initialized')
@@ -507,52 +483,7 @@ export const paybisRampPlugin: RampPluginFactory = (
         apiKey
       })
       paybisPairs.buy = asPaybisBuyPairs(response)
-    }
-
-    if (paybisPairs.buy != null) {
-      const ccMethod = paybisPairs.buy.data.find(
-        pair => pair.name === 'method-id-credit-card'
-      )
-      if (ccMethod != null) {
-        paybisPairs.buy.data.push({
-          name: 'fake-id-googlepay',
-          pairs: ccMethod.pairs
-        })
-        paybisPairs.buy.data.push({
-          name: 'fake-id-applepay',
-          pairs: ccMethod.pairs
-        })
-      }
-
-      for (const paymentMethodPairs of paybisPairs.buy.data) {
-        const { name, pairs } = paymentMethodPairs
-        if (name == null) continue
-        const edgePaymentType = PAYMENT_METHOD_MAP[name]
-        if (edgePaymentType == null) continue
-        for (const pair of pairs) {
-          const { from, to } = pair
-
-          let paymentMethodObj = allowedCurrencyCodes.buy[edgePaymentType]
-          if (paymentMethodObj == null) {
-            paymentMethodObj = { providerId: pluginId, crypto: {}, fiat: {} }
-            allowedCurrencyCodes.buy[edgePaymentType] = paymentMethodObj
-          }
-          paymentMethodObj.fiat[`iso:${from}`] = true
-
-          for (const code of to) {
-            const edgeTokenId = PAYBIS_TO_EDGE_CURRENCY_MAP[code.currencyCode]
-            if (edgeTokenId != null) {
-              const { pluginId: currencyPluginId } = edgeTokenId
-              let tokens = paymentMethodObj.crypto[currencyPluginId]
-              if (tokens == null) {
-                tokens = []
-                paymentMethodObj.crypto[currencyPluginId] = tokens
-              }
-              addTokenToArray({ tokenId: edgeTokenId.tokenId }, tokens)
-            }
-          }
-        }
-      }
+      displayNameMethodIds = getPaybisDisplayNameMethodIds(paybisPairs.buy.data)
     }
   }
 
@@ -572,36 +503,14 @@ export const paybisRampPlugin: RampPluginFactory = (
 
     if (paybisPairs.sell != null) {
       for (const paymentMethodPairs of paybisPairs.sell.data) {
-        const { name, pairs } = paymentMethodPairs
+        // The payouts Edge quotes only where the pairs list them have no
+        // known ID, so they stay out of this map
+        const name = asMaybe(asPaymentMethodId)(paymentMethodPairs.name)
         if (name == null) continue
         const edgePaymentType = PAYMENT_METHOD_MAP[name]
         if (edgePaymentType == null) continue
         // Store the actual method ID from API (varies by region/IP)
         sellPayoutMethodIds[edgePaymentType] = name
-        for (const pair of pairs) {
-          const { fromAssetId, to } = pair
-
-          let paymentMethodObj = allowedCurrencyCodes.sell[edgePaymentType]
-          if (paymentMethodObj == null) {
-            paymentMethodObj = { providerId: pluginId, crypto: {}, fiat: {} }
-            allowedCurrencyCodes.sell[edgePaymentType] = paymentMethodObj
-          }
-
-          const edgeTokenId = PAYBIS_TO_EDGE_CURRENCY_MAP[fromAssetId]
-          if (edgeTokenId == null) continue
-          const { pluginId: currencyPluginId } = edgeTokenId
-
-          let tokens = paymentMethodObj.crypto[currencyPluginId]
-          if (tokens == null) {
-            tokens = []
-            paymentMethodObj.crypto[currencyPluginId] = tokens
-          }
-          addTokenToArray({ tokenId: edgeTokenId.tokenId }, tokens)
-
-          for (const fiat of to) {
-            paymentMethodObj.fiat[`iso:${fiat}`] = true
-          }
-        }
       }
     }
   }
@@ -647,7 +556,9 @@ export const paybisRampPlugin: RampPluginFactory = (
   const checkAssetSupport = (
     direction: FiatDirection,
     fiatCurrencyCode: string,
-    asset: EdgeAsset
+    asset: EdgeAsset,
+    // The payment types the constraints allow for the request
+    allowedTypes: FiatPaymentType[]
   ): { supported: false } | undefined => {
     // Check if crypto is supported
     const paybisCc =
@@ -656,42 +567,23 @@ export const paybisRampPlugin: RampPluginFactory = (
       return { supported: false }
     }
 
-    // Check if fiat/crypto pair is supported in any payment type
+    // Check if any method of the loaded pairs lists the fiat/crypto pair.
+    // A sell counts only the payouts of the allowed types, the only ones
+    // it can quote.
     const fiat = removeIsoPrefix(fiatCurrencyCode)
-    const pairs = paybisPairs[direction]?.data
-    if (pairs == null) {
-      return { supported: false }
-    }
-
-    // Check if the pair exists in any payment method
-    let pairSupported = false
-    for (const paymentMethodPairs of pairs) {
-      if (direction === 'buy') {
-        const buyPairs = paymentMethodPairs as ReturnType<
-          typeof asPaymentMethodPairs
-        >
-        for (const pair of buyPairs.pairs) {
-          if (
-            pair.from === fiat &&
-            pair.to.some(to => to.currencyCode === paybisCc)
-          ) {
-            pairSupported = true
-            break
-          }
-        }
-      } else {
-        const sellPairs = paymentMethodPairs as ReturnType<
-          typeof asSellPaymentMethodPairs
-        >
-        for (const pair of sellPairs.pairs) {
-          if (pair.fromAssetId === paybisCc && pair.to.includes(fiat)) {
-            pairSupported = true
-            break
-          }
-        }
-      }
-      if (pairSupported) break
-    }
+    const pairSupported =
+      direction === 'buy'
+        ? (paybisPairs.buy?.data ?? []).some(method =>
+            hasPaybisBuyPair(method, fiat, paybisCc)
+          )
+        : (paybisPairs.sell?.data ?? []).some(method => {
+            const paymentType = getPaybisSellPaymentType(method.name)
+            return (
+              paymentType != null &&
+              allowedTypes.includes(paymentType) &&
+              hasPaybisSellPair(method, fiat, paybisCc)
+            )
+          })
 
     if (!pairSupported) {
       return { supported: false }
@@ -715,13 +607,11 @@ export const paybisRampPlugin: RampPluginFactory = (
         key => allowedPaymentTypes[direction][key as FiatPaymentType] === true
       ) as FiatPaymentType[]
 
-      // Global constraints pre-check
-      const constraintOk = validateRampCheckSupportRequest(
-        pluginId,
-        request,
-        allPaymentTypes
+      // Global constraints pre-check, by payment type
+      const allowedTypes = allPaymentTypes.filter(paymentType =>
+        validateRampCheckSupportRequest(pluginId, request, [paymentType])
       )
-      if (!constraintOk) return { supported: false }
+      if (allowedTypes.length === 0) return { supported: false }
 
       // Ensure assets are initialized for the direction
       await ensureAssetsInitialized(direction)
@@ -739,7 +629,8 @@ export const paybisRampPlugin: RampPluginFactory = (
       const assetResult = checkAssetSupport(
         direction,
         ensureIsoPrefix(fiatAsset.currencyCode),
-        cryptoAsset
+        cryptoAsset,
+        allowedTypes
       )
       if (assetResult != null) {
         return assetResult
@@ -799,7 +690,7 @@ export const paybisRampPlugin: RampPluginFactory = (
         return []
       }
 
-      // Update user transaction status
+      // Get whether the user has bought before, which rules out the promo code
       const response = await paybisFetch({
         method: 'GET',
         url: state.apiUrl,
@@ -807,7 +698,6 @@ export const paybisRampPlugin: RampPluginFactory = (
         apiKey: state.apiKey
       })
       const { hasTransactions } = asUserStatus(response)
-      userIdHasTransactions = hasTransactions
 
       const pairs = paybisPairs[direction]?.data
       if (pairs == null) {
@@ -817,6 +707,11 @@ export const paybisRampPlugin: RampPluginFactory = (
 
       const fiat = removeIsoPrefix(fiatCurrencyCode)
 
+      // Constraints per request, by payment type
+      const allowedTypes = allPaymentTypes.filter(paymentType =>
+        validateRampQuoteRequest(pluginId, request, paymentType)
+      )
+
       // Check asset support using helper
       const cryptoAsset: EdgeAsset = {
         pluginId: currencyPluginId,
@@ -825,7 +720,8 @@ export const paybisRampPlugin: RampPluginFactory = (
       const assetResult = checkAssetSupport(
         direction,
         ensureIsoPrefix(fiatCurrencyCode),
-        cryptoAsset
+        cryptoAsset,
+        allowedTypes
       )
       if (assetResult != null) {
         // Return empty array for unsupported asset pairs
@@ -834,31 +730,47 @@ export const paybisRampPlugin: RampPluginFactory = (
 
       const paybisCc =
         EDGE_TO_PAYBIS_CURRENCY_MAP[`${currencyPluginId}_${tokenId ?? ''}`]
+      const buyMethods = paybisPairs.buy?.data ?? []
+      const sellMethods = paybisPairs.sell?.data ?? []
 
-      // Create array to store all quotes
-      const quotes: RampQuote[] = []
+      const { apiUrl, apiKey } = state
 
-      const errors: unknown[] = []
-      // Get quote for each supported payment type
-      for (const paymentType of allPaymentTypes) {
-        // Constraints per request
-        const constraintOk = validateRampQuoteRequest(
-          pluginId,
-          request,
-          paymentType
-        )
-        if (!constraintOk) continue
-
+      // Gets the quote of one allowed payment type. It returns an error
+      // instead of throwing it, so that the other payment types still quote.
+      const fetchQuote = async (
+        paymentType: FiatPaymentType
+      ): Promise<{ quote?: RampQuote } | { error: unknown }> => {
         try {
-          // For sell, prefer the method ID from API response (varies by region IP)
-          // Fallback to hardcoded map for backwards compatibility
+          // A type with a method of its own, such as Apple Pay or a SEPA
+          // payout, quotes under that method where the pairs reply lists it
+          // for the request's fiat and crypto, and otherwise under the
+          // type's fixed ID, or not at all when it has none.
+          // A buy method Edge maps by display name has no fixed ID, so it
+          // quotes with the ID its pairs reply gives for the request's fiat
+          // and crypto, and not at all when the method does not list them.
+          // Any other sell prefers the method ID from API response (varies
+          // by region IP), with the hardcoded map as the fallback for
+          // backwards compatibility
           const paymentMethod =
             direction === 'buy'
-              ? REVERSE_PAYMENT_METHOD_MAP[paymentType]
-              : sellPayoutMethodIds[paymentType] ??
+              ? getPaybisListedBuyMethodId(
+                  buyMethods,
+                  paymentType,
+                  fiat,
+                  paybisCc
+                ) ??
+                REVERSE_PAYMENT_METHOD_MAP[paymentType] ??
+                displayNameMethodIds[paymentType]?.[fiat]?.[paybisCc]
+              : getPaybisListedSellMethodId(
+                  sellMethods,
+                  paymentType,
+                  fiat,
+                  paybisCc
+                ) ??
+                sellPayoutMethodIds[paymentType] ??
                 SELL_REVERSE_PAYMENT_METHOD_MAP[paymentType]
 
-          if (paymentMethod == null) continue // Skip unsupported payment types
+          if (paymentMethod == null) return {} // Skip unsupported payment types
 
           let currencyCodeFrom
           let currencyCodeTo
@@ -932,7 +844,7 @@ export const paybisRampPlugin: RampPluginFactory = (
             // Only use the promo code if the user is requesting $1000 USD or less
             if (lte(amountUsd, '1000')) {
               // Only use the promoCode if this is the user's first purchase
-              if (!userIdHasTransactions) {
+              if (!hasTransactions) {
                 promoCode = maybePromoCode
               }
             }
@@ -962,9 +874,9 @@ export const paybisRampPlugin: RampPluginFactory = (
 
             const response = await paybisFetch({
               method: 'POST',
-              url: state.apiUrl,
+              url: apiUrl,
               path: 'v2/public/quote',
-              apiKey: state.apiKey,
+              apiKey,
               bodyParams,
               promoCode
             })
@@ -1104,7 +1016,9 @@ export const paybisRampPlugin: RampPluginFactory = (
             regionCode,
             paymentType,
             expirationDate: new Date(Date.now() + 60000),
-            settlementRange: getSettlementRange(paymentType, direction),
+            settlementRange:
+              SETTLEMENT_RANGES[paymentType] ??
+              getSettlementRange(paymentType, direction),
             approveQuote: async (
               approveParams: RampApproveQuoteParams
             ): Promise<void> => {
@@ -1556,11 +1470,21 @@ export const paybisRampPlugin: RampPluginFactory = (
             }
           }
 
-          quotes.push(quote)
+          return { quote }
         } catch (error) {
-          // Continue with other payment types
-          errors.push(error)
+          return { error }
         }
+      }
+
+      // Quote every payment type at once, because Edge drops a provider's
+      // quotes after 15 seconds and quoting in turn adds each method's wait.
+      // Quotes and errors keep the payment types' order.
+      const results = await Promise.all(allowedTypes.map(fetchQuote))
+      const quotes: RampQuote[] = []
+      const errors: unknown[] = []
+      for (const result of results) {
+        if ('error' in result) errors.push(result.error)
+        else if (result.quote != null) quotes.push(result.quote)
       }
 
       // If no quotes were found and there were errors, throw an aggregate error

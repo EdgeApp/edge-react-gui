@@ -39,6 +39,26 @@ import { stampGradle } from './scripts/updateVersion'
 
 type Call = [string, ...unknown[]]
 
+// The node selectors the stages use: on-prem before cloud, builders only.
+const APPLE = [
+  { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+  { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+]
+const ANDROID = [
+  { type: 'on-prem', os: 'linux', arch: 'x64', labels: ['builder'] },
+  { type: 'on-prem', os: 'linux', arch: 'arm64', labels: ['builder'] },
+  { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+  { type: 'cloud', os: 'linux', arch: 'x64', labels: ['builder'] },
+  { type: 'cloud', os: 'linux', arch: 'arm64', labels: ['builder'] },
+  { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+]
+const SIGN = {
+  type: 'on-prem',
+  os: 'macos',
+  arch: 'arm64',
+  labels: ['android-signing']
+}
+
 /** A recording `Setup` for one branch. */
 function recordSetup(branch: string): { calls: Call[]; m: any } {
   const calls: Call[] = []
@@ -168,12 +188,10 @@ describe('Masonfile', () => {
         block: branch === 'master' ? 3 : 1
       })
 
-      // The node type is what starts a pool machine; Linux is asked first.
-      const linux = { type: 'linux-x86', os: 'linux', arch: 'x64' }
-      const mac = { type: 'macos-arm64', os: 'macos', arch: 'arm64' }
+      // On-prem before cloud, and Linux before a Mac.
       const [, name, test] = calls[3] as [string, string, any]
       expect(name).toBe('test')
-      expect(test.on).toEqual([linux, mac])
+      expect(test.on).toEqual(ANDROID)
       expect(test.tools).toEqual({ node: '22' })
       expect(test.timeout).toBe('1h')
       expect(test.activityTimeout).toBe('30m')
@@ -184,7 +202,7 @@ describe('Masonfile', () => {
       expect(group).toBe('build')
       expect(options).toEqual({ failFast: false })
       const configs = configsFor(branch)
-      // iOS archives unsigned on a pool Mac, then signs for the App Store.
+      // iOS archives unsigned on a builder Mac, then signs for the App Store.
       const app = appFor(branch)
       const [ios, iosSign, iosUpload] = stages.ios
       expect(ios.name).toBe('build')
@@ -193,11 +211,11 @@ describe('Masonfile', () => {
         xcode: '>=26',
         cocoapods: '1.16.2'
       })
-      expect(ios.on).toEqual(mac)
+      expect(ios.on).toEqual(APPLE)
       expect(ios.run).toBe(buildIos)
       expect(iosSign).toEqual({
         name: 'sign',
-        on: mac,
+        on: APPLE,
         checkout: false,
         apple: { distribution: 'adHoc', app },
         timeout: '2h',
@@ -210,17 +228,17 @@ describe('Masonfile', () => {
       if (uploadsToTestflight(branch))
         expect(iosUpload).toEqual({
           name: 'testflight',
-          on: mac,
+          on: APPLE,
           checkout: false,
           apple: { distribution: 'appStore', app },
           timeout: '2h',
           activityTimeout: '30m',
           run: uploadIos
         })
-      // Android builds on a pool machine, then signs on the signing node.
+      // Android builds on a builder machine, then signs on the signing Mac.
       const [build, sign] = stages.android
       expect(build.name).toBe('build')
-      expect(build.on).toEqual([linux, mac])
+      expect(build.on).toEqual(ANDROID)
       // Until these builds ship, they upload nothing to Sentry.
       for (const stage of [ios, build]) {
         expect(stage.env).toEqual({ SENTRY_DISABLE_AUTO_UPLOAD: 'true' })
@@ -243,7 +261,7 @@ describe('Masonfile', () => {
       // the keystores and deploy-config.json; no other stage declares them.
       expect(sign).toMatchObject({
         name: 'sign',
-        on: { labels: ['android-signing'] },
+        on: SIGN,
         checkout: false,
         configs,
         publishes: [app],
@@ -654,8 +672,6 @@ describe('Masonfile', () => {
   })
 
   it('builds Maestro variants only on the Jenkinsfile’s Maestro branches', () => {
-    const mac = { type: 'macos-arm64', os: 'macos', arch: 'arm64' }
-    const linux = { type: 'linux-x86', os: 'linux', arch: 'x64' }
     for (const branch of [
       'develop',
       'staging',
@@ -677,7 +693,7 @@ describe('Masonfile', () => {
       if (!maestro) continue
       const app = appFor(branch)
       expect(stages['ios-maestro']).toMatchObject({
-        on: mac,
+        on: APPLE,
         secrets: expect.arrayContaining(['config.json']),
         buildNumbers: [app],
         publishes: [app],
@@ -686,13 +702,13 @@ describe('Masonfile', () => {
       const [build, sign] = stages['android-maestro']
       expect(build).toMatchObject({
         name: 'build',
-        on: [linux, mac],
+        on: ANDROID,
         buildNumbers: [app],
         run: buildAndroidMaestro
       })
       expect(sign).toMatchObject({
         name: 'sign',
-        on: { labels: ['android-signing'] },
+        on: SIGN,
         checkout: false,
         publishes: [app],
         run: signAndroidMaestro

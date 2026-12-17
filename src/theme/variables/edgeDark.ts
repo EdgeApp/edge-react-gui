@@ -6,24 +6,34 @@ import edgeLogo from '../../assets/images/edgeLogo/Edge_logo_L.png'
 import guiPluginLogoMoonpay from '../../assets/images/guiPlugins/guiPluginLogoMoonpayDark.png'
 import paymentTypeLogoApplePay from '../../assets/images/paymentTypes/paymentTypeLogoApplePay.png'
 import paymentTypeLogoAuspost from '../../assets/images/paymentTypes/paymentTypeLogoAuspost.png'
+import paymentTypeLogoBancomatPay from '../../assets/images/paymentTypes/paymentTypeLogoBancomatPay.png'
+import paymentTypeLogoBancontact from '../../assets/images/paymentTypes/paymentTypeLogoBancontact.png'
 import paymentTypeLogoBankTransfer from '../../assets/images/paymentTypes/paymentTypeLogoBankTransfer.png'
+import paymentTypeLogoBelfius from '../../assets/images/paymentTypes/paymentTypeLogoBelfius.png'
+import paymentTypeLogoBlik from '../../assets/images/paymentTypes/paymentTypeLogoBlik.png'
 import paymentTypeLogoCash from '../../assets/images/paymentTypes/paymentTypeLogoCash.png'
 import paymentTypeLogoCashApp from '../../assets/images/paymentTypes/paymentTypeLogoCashApp.png'
 import paymentTypeLogoCreditCard from '../../assets/images/paymentTypes/paymentTypeLogoCreditCard.png'
 import paymentTypeLogoDebitCard from '../../assets/images/paymentTypes/paymentTypeLogoDebitCard.png'
+import paymentTypeLogoEps from '../../assets/images/paymentTypes/paymentTypeLogoEps.png'
 import paymentTypeLogoFasterPayments from '../../assets/images/paymentTypes/paymentTypeLogoFasterPayments.png'
 import paymentTypeLogoGiftCard from '../../assets/images/paymentTypes/paymentTypeLogoGiftCard.png'
 import paymentTypeLogoGooglePay from '../../assets/images/paymentTypes/paymentTypeLogoGooglePay.png'
 import paymentTypeLogoIdeal from '../../assets/images/paymentTypes/paymentTypeLogoIdeal.png'
 import paymentTypeLogoInterac from '../../assets/images/paymentTypes/paymentTypeLogoInterac.png'
 import paymentTypeLogoKlarna from '../../assets/images/paymentTypes/paymentTypeLogoKlarna.png'
+import paymentTypeLogoMbWay from '../../assets/images/paymentTypes/paymentTypeLogoMbWay.png'
+import paymentTypeLogoMultibanco from '../../assets/images/paymentTypes/paymentTypeLogoMultibanco.png'
+import paymentTypeLogoNeteller from '../../assets/images/paymentTypes/paymentTypeLogoNeteller.png'
 import paymentTypeLogoPayid from '../../assets/images/paymentTypes/paymentTypeLogoPayid.png'
 import paymentTypeLogoPaynow from '../../assets/images/paymentTypes/paymentTypeLogoPaynow.png'
 import paymentTypeLogoPaypal from '../../assets/images/paymentTypes/paymentTypeLogoPaypal.png'
 import paymentTypeLogoPix from '../../assets/images/paymentTypes/paymentTypeLogoPix.png'
 import paymentTypeLogoPoli from '../../assets/images/paymentTypes/paymentTypeLogoPoli.png'
 import paymentTypeLogoRevolut from '../../assets/images/paymentTypes/paymentTypeLogoRevolut-dark.png'
+import paymentTypeLogoSkrill from '../../assets/images/paymentTypes/paymentTypeLogoSkrill.png'
 import paymentTypeLogoSofort from '../../assets/images/paymentTypes/paymentTypeLogoSofort.png'
+import paymentTypeLogoSwish from '../../assets/images/paymentTypes/paymentTypeLogoSwish.png'
 import paymentTypeLogoUpi from '../../assets/images/paymentTypes/paymentTypeLogoUpi.png'
 import paymentTypeLogoVenmo from '../../assets/images/paymentTypes/paymentTypeLogoVenmo.png'
 import paymentTypeLogoVietQr from '../../assets/images/paymentTypes/paymentTypeLogoVietQr.png'
@@ -490,24 +500,34 @@ export const edgeDark: Theme = {
 
   paymentTypeLogoApplePay,
   paymentTypeLogoAuspost,
+  paymentTypeLogoBancomatPay,
+  paymentTypeLogoBancontact,
   paymentTypeLogoBankTransfer,
+  paymentTypeLogoBelfius,
+  paymentTypeLogoBlik,
   paymentTypeLogoCash,
   paymentTypeLogoCashApp,
   paymentTypeLogoCreditCard,
   paymentTypeLogoDebitCard,
+  paymentTypeLogoEps,
   paymentTypeLogoFasterPayments,
   paymentTypeLogoGiftCard,
   paymentTypeLogoGooglePay,
   paymentTypeLogoIdeal,
   paymentTypeLogoInterac,
   paymentTypeLogoKlarna,
+  paymentTypeLogoMbWay,
+  paymentTypeLogoMultibanco,
+  paymentTypeLogoNeteller,
   paymentTypeLogoPayid,
   paymentTypeLogoPaynow,
   paymentTypeLogoPaypal,
   paymentTypeLogoPix,
   paymentTypeLogoPoli,
   paymentTypeLogoRevolut,
+  paymentTypeLogoSkrill,
   paymentTypeLogoSofort,
+  paymentTypeLogoSwish,
   paymentTypeLogoUpi,
   paymentTypeLogoVenmo,
   paymentTypeLogoVietQr,
