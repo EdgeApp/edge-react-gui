@@ -193,6 +193,19 @@ describe("a stack's data directory", () => {
       expect(clientUsage(argv)).toContain('production data directory')
       expect(engineUsage(argv)).toContain('production data directory')
     }
+    // Another spelling of it, through a symlink, is still it:
+    const real = fs.mkdtempSync(path.join(os.tmpdir(), 'stack-prod-'))
+    const link = `${real}-link`
+    fs.mkdirSync(path.join(real, '.config', 'edge-cli'), { recursive: true })
+    fs.symlinkSync(real, link)
+    jest.spyOn(os, 'homedir').mockReturnValue(real)
+    try {
+      expect(
+        clientUsage(['--stack=p07', '-d', `${link}/.config/edge-cli`])
+      ).toContain('production data directory')
+    } finally {
+      jest.restoreAllMocks()
+    }
     expect(parseCliArgs(['-d', defaultDirectory()]).options.directory).toBe(
       defaultDirectory()
     )
