@@ -61,15 +61,15 @@ import { basename, join } from 'node:path'
 // share with a shipped Jenkins build would otherwise symbolicate its crashes
 // against these files.
 //
-// Every run also builds the CLI, as app.edge.cli, in a group of its own
-// beside the app's builds, after the tests: on a Mac for macOS (arm64) and on
-// a Linux machine for Linux (x64), so each compiles its own platform's Node
-// signer. Each builds a release (scripts/buildCliRelease.ts): a tarball
-// holding a Node.js runtime and the CLI's package, whose dependencies
-// install.sh then installs with that runtime's npm, so a machine needs no
-// Node.js of its own; and install.sh and SHA256SUMS. Each installs its
-// tarball as `curl … | bash` would and runs the offline suites against it,
-// then keeps the release as the run's app.edge.cli.<platform> artifact.
+// Every run but an e2e run also builds the CLI, as app.edge.cli, in a group
+// of its own beside the app's builds, after the tests: on a Mac for macOS
+// (arm64) and on a Linux machine for Linux (x64), so each compiles its own
+// platform's Node signer. Each builds a release (scripts/buildCliRelease.ts):
+// a tarball holding a Node.js runtime and the CLI's package, whose
+// dependencies install.sh then installs with that runtime's npm, so a machine
+// needs no Node.js of its own; and install.sh and SHA256SUMS. Each installs
+// its tarball as `curl … | bash` would and runs the offline suites against
+// it, then keeps the release as the run's app.edge.cli.<platform> artifact.
 // app.edge.cli is an app of this project, and both stages publish it, so
 // Mason lists the runs under it as well as under the app's ID, and reserves
 // its build numbers.
