@@ -10,7 +10,8 @@ import {
   type Cleaner
 } from 'cleaners'
 
-import type { CliOptions, CliResult } from '../core/cliCalls'
+import { errorMessage } from '../../src/util/errorMessage'
+import { type CliOptions, type CliResult, parseCliJson } from '../core/cliCalls'
 import type { EdgeE2eContext, WorldAccount } from '../core/context'
 import { CheckpointFailure, HarnessError } from '../core/result'
 
@@ -24,27 +25,30 @@ const NOT_THE_PRODUCT: Record<number, string> = {
   7: 'an engine that did not answer'
 }
 
+/** The CLI's error envelope. */
+const asErrorEnvelope = asMaybe(
+  asObject({ error: asObject({ code: asString, message: asString }) })
+)
+
 /**
  * What a failed call said: the message of the CLI's error envelope, which it
- * prints to stderr as pretty JSON, else the first line of its output.
+ * prints to stderr as pretty JSON; else, for a crash, Node's `…Error: …`
+ * line, which follows the frame and source lines it prints first; else the
+ * first line of its output.
  */
 export function cliSaid(answer: CliResult): string {
-  const envelope = asMaybe(
-    asObject({ error: asObject({ code: asString, message: asString }) })
-  )(parseObject(answer.stderr) ?? parseObject(answer.stdout))
+  const envelope = asErrorEnvelope(parseCliJson(answer.stderr) ?? answer.json)
   if (envelope != null)
     return `${envelope.error.code}: ${envelope.error.message}`
-  return `${answer.stdout}\n${answer.stderr}`.trim().split('\n')[0]
-}
-
-function parseObject(text: string): unknown {
-  const trimmed = text.trim()
-  if (!trimmed.startsWith('{')) return undefined
-  try {
-    return JSON.parse(trimmed)
-  } catch {
-    return undefined
-  }
+  const lines = `${answer.stdout}\n${answer.stderr}`
+    .split('\n')
+    .map(line => line.trim())
+    .filter(line => line !== '')
+  return (
+    lines.find(line => /^[A-Za-z]*Error(?: \[[A-Z_]+\])?: /.test(line)) ??
+    lines[0] ??
+    ''
+  )
 }
 
 /**
@@ -71,9 +75,7 @@ export async function cliOk<T>(
       return asAnswer(answer.json)
     } catch (error) {
       throw new CheckpointFailure(
-        `${command} answered an unexpected shape: ${String(
-          (error as Error)?.message ?? error
-        )}`
+        `${command} answered an unexpected shape: ${errorMessage(error)}`
       )
     }
   }
@@ -105,14 +107,14 @@ export async function cliLogout(ctx: EdgeE2eContext): Promise<void> {
   await cliOk(ctx, ['logout'], asObject({}))
 }
 
-const asMaybeString = asEither(asString, asNull)
+const asStringOrNull = asEither(asString, asNull)
 
 /** `wait-for-all-wallets`: the wallets no plugin could load. */
 const asWaitAnswer = asObject({
   unloadedWallets: asArray(
     asObject({
-      pluginId: asMaybeString,
-      walletType: asMaybeString,
+      pluginId: asStringOrNull,
+      walletType: asStringOrNull,
       pluginRegistered: asOptional(asBoolean, true)
     })
   )
@@ -120,7 +122,7 @@ const asWaitAnswer = asObject({
 
 /** `currency-wallets`: the loaded wallets. */
 const asWalletsAnswer = asObject({
-  currencyWallets: asArray(asObject({ name: asMaybeString }))
+  currencyWallets: asArray(asObject({ name: asStringOrNull }))
 })
 
 /** The names of the signed-in account's wallets, once every one has loaded. */

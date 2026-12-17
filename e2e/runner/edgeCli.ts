@@ -45,6 +45,8 @@ import { join } from 'node:path'
 import { asAppConfigFile } from '../../src/cli/engine/appConfig'
 import { readRunFileAt, RUN_FILE_NAME } from '../../src/cli/engine/runFile'
 import { SHUTDOWN_WAIT_MS } from '../../src/cli/engine/shutdownTiming'
+import { errorMessage } from '../../src/util/errorMessage'
+import type { CliRunner } from '../core/cliCalls'
 import { pidAlive, withDirLock } from './compositions/dirLock'
 import { HarnessFault } from './errors'
 import type { Exec, ExecResult } from './exec'
@@ -71,16 +73,8 @@ const BUNDLE_FILES = ['edgeCli.js', 'edgeEngine.js']
 /** The plugin settings the CLI's `config.json` holds. */
 export type CliAppConfig = ReturnType<typeof asAppConfigFile>
 
-export interface CliSession {
-  run: (
-    args: string[],
-    env: Record<string, string>
-  ) => Promise<{
-    code: number
-    stdout: string
-    stderr: string
-    killed?: boolean
-  }>
+/** A scenario's CLI session: the harness's `CliRunner`, and its close. */
+export interface CliSession extends CliRunner {
   close: () => Promise<void>
 }
 
@@ -182,9 +176,7 @@ export function cliAppConfig(checkout: string): Partial<CliAppConfig> {
     cleaned = asAppConfigFile(parsed)
   } catch (error) {
     throw new HarnessFault(
-      `${file} does not fit the CLI's config.json: ${String(
-        (error as Error)?.message ?? error
-      )}`
+      `${file} does not fit the CLI's config.json: ${errorMessage(error)}`
     )
   }
   const out: Partial<CliAppConfig> = {}
@@ -371,18 +363,29 @@ function openSession(
     }
   }
 
-  /** The engines' own logs, redacted, kept beside cli.log. */
+  /**
+   * The engines' own logs, redacted, kept beside cli.log: the log directory,
+   * and the startup log of an engine that crashed or never booted, which is
+   * left in its run directory rather than moved into the logs.
+   */
   const keepEngineLogs = (): void => {
-    const logs = join(home, '.edge-cli', 'logs')
-    if (!existsSync(logs)) return
     const kept = join(options.runDir, 'cli-engine-logs')
-    mkdirSync(kept, { recursive: true, mode: 0o700 })
-    for (const name of readdirSync(logs)) {
+    const keep = (from: string, name: string): void => {
       try {
-        const text = readFileSync(join(logs, name), 'utf8')
+        const text = readFileSync(from, 'utf8')
+        mkdirSync(kept, { recursive: true, mode: 0o700 })
         writeFileSync(join(kept, name), redact(text), { mode: 0o600 })
       } catch {}
     }
+    const logs = join(home, '.edge-cli', 'logs')
+    if (existsSync(logs))
+      for (const name of readdirSync(logs)) keep(join(logs, name), name)
+    const runs = join(home, '.edge-cli', 'run')
+    if (existsSync(runs))
+      for (const profile of readdirSync(runs)) {
+        const startup = join(runs, profile, 'engine-startup.log')
+        if (existsSync(startup)) keep(startup, `engine-${profile}-startup.log`)
+      }
   }
 
   const removeHome = async (): Promise<void> => {

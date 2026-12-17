@@ -301,21 +301,25 @@ describe('the CLI rigs', () => {
     } as unknown as EdgeE2eContext
     return { ctx, calls }
   }
-  const asAny = asObject({ ok: asBoolean })
+  const asOkAnswer = asObject({ ok: asBoolean })
 
   it('answers the cleaned JSON of a call that succeeds', async () => {
     const { ctx } = cliCtx([{ code: 0, stdout: '{"ok":true}' }])
-    expect(await cliOk(ctx, ['logout'], asAny)).toEqual({ ok: true })
+    expect(await cliOk(ctx, ['logout'], asOkAnswer)).toEqual({ ok: true })
   })
 
   it('fails a call that answers no JSON, or JSON of another shape', async () => {
     await expect(
-      cliOk(cliCtx([{ code: 0, stdout: 'ok' }]).ctx, ['logout'], asAny)
+      cliOk(cliCtx([{ code: 0, stdout: 'ok' }]).ctx, ['logout'], asOkAnswer)
     ).rejects.toThrow(
       new CheckpointFailure('edge-cli logout exited 0 without a JSON answer')
     )
     await expect(
-      cliOk(cliCtx([{ code: 0, stdout: '{"ok":1}' }]).ctx, ['logout'], asAny)
+      cliOk(
+        cliCtx([{ code: 0, stdout: '{"ok":1}' }]).ctx,
+        ['logout'],
+        asOkAnswer
+      )
     ).rejects.toThrow(/edge-cli logout answered an unexpected shape/)
   })
 
@@ -330,7 +334,7 @@ describe('the CLI rigs', () => {
       cliOk(
         cliCtx([{ code: 3, stderr: envelope }]).ctx,
         ['account-info'],
-        asAny
+        asOkAnswer
       )
     ).rejects.toThrow(
       new CheckpointFailure(
@@ -338,11 +342,26 @@ describe('the CLI rigs', () => {
       )
     )
     await expect(
-      cliOk(cliCtx([{ code: 1, stdout: 'boom\nmore' }]).ctx, ['x'], asAny)
+      cliOk(cliCtx([{ code: 1, stdout: 'boom\nmore' }]).ctx, ['x'], asOkAnswer)
     ).rejects.toThrow(new CheckpointFailure('edge-cli x exited 1: boom'))
     await expect(
-      cliOk(cliCtx([{ code: 1 }]).ctx, ['x'], asAny)
+      cliOk(cliCtx([{ code: 1 }]).ctx, ['x'], asOkAnswer)
     ).rejects.toThrow(new CheckpointFailure('edge-cli x exited 1'))
+  })
+  it('names a Node crash by its error line, not the frame Node prints first', async () => {
+    const stderr = [
+      'node:internal/modules/cjs/loader:1568',
+      '  throw err;',
+      '  ^',
+      '',
+      "Error: Cannot find module 'cleaners'",
+      'Require stack:'
+    ].join('\n')
+    await expect(
+      cliOk(cliCtx([{ code: 1, stderr }]).ctx, ['x'], asOkAnswer)
+    ).rejects.toThrow(
+      "edge-cli x exited 1: Error: Cannot find module 'cleaners'"
+    )
   })
 
   it('makes a killed call, a usage error and an unreachable stack harness errors', async () => {
@@ -352,8 +371,8 @@ describe('the CLI rigs', () => {
       [{ code: 6 }, 'edge-cli x exited 6, a network error'],
       [{ code: 7 }, 'edge-cli x exited 7, an engine that did not answer']
     ] as const) {
-      const error = await cliOk(cliCtx([answer]).ctx, ['x'], asAny).catch(
-        (e: unknown) => e
+      const error = await cliOk(cliCtx([answer]).ctx, ['x'], asOkAnswer).catch(
+        (error: unknown) => error
       )
       expect(error).toBeInstanceOf(HarnessError)
       expect((error as Error).message).toBe(text)
@@ -397,7 +416,7 @@ describe('the CLI rigs', () => {
         })
       }
     ])
-    const error = await cliWalletNames(ctx).catch((e: unknown) => e)
+    const error = await cliWalletNames(ctx).catch((error: unknown) => error)
     expect(error).toBeInstanceOf(HarnessError)
     expect((error as Error).message).toBe(
       "edge-cli has no plugin for the wallet:zcash wallets: turn them on in this checkout's config.json corePlugins"

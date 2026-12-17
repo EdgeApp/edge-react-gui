@@ -565,10 +565,21 @@ describe('a CLI session', () => {
       join(home, '.edge-cli', 'logs', 'engine-abc.log'),
       'wallet failed for sess_fMgK47ANfCJgE8mjM3Rse\n'
     )
+    writeFileSync(
+      join(home, '.edge-cli', 'run', 'abcdef0123456789', 'engine-startup.log'),
+      'crashed in sess_fMgK47ANfCJgE8mjM3Rse\n'
+    )
     await session.close()
     assert.equal(
       readFileSync(join(runDir, 'cli-engine-logs', 'engine-abc.log'), 'utf8'),
       'wallet failed for sess_<hidden>\n'
+    )
+    assert.equal(
+      readFileSync(
+        join(runDir, 'cli-engine-logs', 'engine-abcdef0123456789-startup.log'),
+        'utf8'
+      ),
+      'crashed in sess_<hidden>\n'
     )
     assert.equal(existsSync(home), false)
   })

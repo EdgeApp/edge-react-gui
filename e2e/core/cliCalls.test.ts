@@ -72,6 +72,9 @@ describe('cliCallProblem', () => {
           /carries key material/
         )
         expect(cliCallProblem([command, `--${flag}=@env`], {})).toBeUndefined()
+        expect(
+          cliCallProblem([command, `--${flag}`, '@env'], {})
+        ).toBeUndefined()
       }
     }
   })

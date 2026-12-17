@@ -35,12 +35,7 @@ export interface CliRunner {
   run: (
     args: string[],
     env: Record<string, string>
-  ) => Promise<{
-    code: number
-    stdout: string
-    stderr: string
-    killed?: boolean
-  }>
+  ) => Promise<Omit<CliResult, 'json'>>
 }
 
 /**
@@ -80,7 +75,11 @@ const KEY_EXPORT_COMMANDS = new Set([
 /** Short spellings of the secret flags (`-p` is `--password`). */
 const SECRET_SHORT_FLAGS = new Set(['-p'])
 
-/** Variables the runner sets itself. */
+/**
+ * Variables that would change the key the CLI signs with, which is the
+ * runner's to choose: the engine reads `EDGE_CLI_API_KEY` as `-k`, and
+ * `EDGE_CLI_FORCE_KEYS_JSON` decides the signer outside `--stack`.
+ */
 const RUNNER_ENV = ['EDGE_CLI_API_KEY', 'EDGE_CLI_FORCE_KEYS_JSON']
 
 /**
@@ -112,7 +111,7 @@ export function cliCallProblem(
   if (KEY_EXPORT_COMMANDS.has(command)) {
     return `ctx.cli: ${command} prints keys or the PIN, which would be logged`
   }
-  for (const arg of rest) {
+  for (const [index, arg] of rest.entries()) {
     if (SECRET_SHORT_FLAGS.has(arg)) {
       return `ctx.cli: ${arg} is a secret flag: pass secrets as EDGE_CLI_* variables`
     }
@@ -121,10 +120,9 @@ export function cliCallProblem(
     if (SECRET_FLAGS.has(flag)) {
       return `ctx.cli: --${flag} is a secret flag: pass secrets as EDGE_CLI_* variables`
     }
-    if (
-      keyMaterialEnvFor(command, flag) != null &&
-      valueParts.join('=') !== FROM_ENV
-    ) {
+    // `--flag=value`, or `--flag value` as the CLI also takes it:
+    const value = valueParts.length > 0 ? valueParts.join('=') : rest[index + 1]
+    if (keyMaterialEnvFor(command, flag) != null && value !== FROM_ENV) {
       return `ctx.cli: --${flag} carries key material: give it as --${flag}=${FROM_ENV}, with the value in its EDGE_CLI_* variable`
     }
     if (REFUSED_COMMAND_FLAGS.has(flag)) {

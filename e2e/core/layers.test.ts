@@ -1372,8 +1372,9 @@ describe('the tour', () => {
           ['tour-swipe', 'saved'],
           ['tour-stream', 'saved']
         ])
-        // The CLI signs in as the world's account, its password in a
-        // variable, and lists its wallets before the app is touched:
+        // After the app's first checkpoint, the CLI signs in as the world's
+        // account, its password in a variable, lists its wallets and signs
+        // out:
         expect(tourCli.calls).toEqual([
           {
             args: ['login-with-password', '--username=fixture-user'],
