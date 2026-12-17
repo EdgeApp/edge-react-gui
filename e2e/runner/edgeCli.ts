@@ -237,6 +237,19 @@ function readOwner(
   return undefined
 }
 
+/**
+ * Whether `bin`, read from an owner file, is a session's own bundle copy: a
+ * `lib/e2e-cli-…` directory of this user's. Only such a copy is run by the
+ * reaper's stop or removed by it.
+ */
+function isSessionBin(bin: string): boolean {
+  return (
+    basename(bin).startsWith(SESSION_PREFIX) &&
+    basename(dirname(bin)) === 'lib' &&
+    ownDirectory(bin)
+  )
+}
+
 /** Whether a path is a real directory (not a link) of this user's. */
 function ownDirectory(path: string): boolean {
   try {
@@ -306,13 +319,10 @@ export async function reapOrphanSessions(deps: EdgeCliDeps): Promise<void> {
       // file, which no later sweep would ever look at:
       if (ownDirectory(opened) && !existsSync(join(opened, OWNER_FILE)))
         rmSync(opened, { recursive: true, force: true })
-      rmSync(home, { recursive: true, force: true })
-      if (
-        basename(owner.bin).startsWith(SESSION_PREFIX) &&
-        basename(dirname(owner.bin)) === 'lib' &&
-        ownDirectory(owner.bin)
-      )
+      // The copy goes first: once the home is gone, nothing names it.
+      if (isSessionBin(owner.bin))
         rmSync(owner.bin, { recursive: true, force: true })
+      rmSync(home, { recursive: true, force: true })
       deps.say(
         `removed the CLI session of a run that is gone (pid ${owner.pid})`
       )
@@ -330,12 +340,14 @@ export async function reapOrphanSessions(deps: EdgeCliDeps): Promise<void> {
  * Asks an orphan's engine to stop, as `close` would have: `engine-stop` with
  * the session's own bundle, home and stack, so it needs no `ps`. The home is
  * the claimed one, where the engine's run file and socket moved with it, but
- * `-d` names the data directory where the engine booted: the client finds
- * its engine by a profile hashed from that path, which canonicalizes the
- * same though the home under it is gone: the nearest ancestor that exists
- * is resolved and the rest kept as written. A session
- * whose owner file names no stack, or whose bundle is gone, is left to the
- * signals that follow; so is a stop that fails, which is said.
+ * `-d` names the data directory where the engine booted: the client finds its
+ * engine by a profile hashed from that path, which canonicalizes the same with
+ * the home renamed away, since `canonicalDirectory` keeps the missing parts as
+ * they were written. Nothing is asked of a session whose owner file names no
+ * stack, or whose bundle is gone or not a session copy; a stop that fails is
+ * said. SIGTERM follows every stop but reaches only a pid `ps` confirms, so on
+ * a host whose `ps` cannot describe the engine, those sessions are only
+ * waited for.
  */
 async function stopOrphanEngine(
   home: string,
@@ -344,7 +356,12 @@ async function stopOrphanEngine(
   deps: EdgeCliDeps
 ): Promise<void> {
   const script = join(owner.bin, 'edgeCli.js')
-  if (owner.stackName == null || !existsSync(script)) return
+  if (
+    owner.stackName == null ||
+    !isSessionBin(owner.bin) ||
+    !existsSync(script)
+  )
+    return
   const answer = await deps
     .exec(
       process.execPath,
@@ -581,8 +598,8 @@ function openSession(
     writeFileSync(log, '', { flag: 'a', mode: 0o600 })
     chmodSync(log, 0o600)
   } catch (error) {
-    rmSync(home, { recursive: true, force: true })
     if (bin != null) rmSync(bin, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
     throw error
   }
   const binDir = bin
