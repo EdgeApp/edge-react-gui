@@ -41,7 +41,8 @@ const asErrorEnvelope = asMaybe(asErrorBody)
  * The JSON block in stderr: the CLI prints its error envelope as pretty
  * JSON, from a `{` line through the next `}` line, after any warning the
  * client printed first (a locale mismatch, say) and before, for a usage
- * error, the command's usage. Without such a block, all of stderr.
+ * error, the command's usage. Without a `{` line, all of stderr; with one
+ * that never closes, nothing.
  */
 function leadingJson(stderr: string): unknown {
   const lines = stderr.split('\n').map(line => line.trimEnd())
@@ -59,8 +60,8 @@ function envelopeOf(answer: CliResult): ReturnType<typeof asErrorEnvelope> {
 }
 
 /**
- * What a failed call said: the message of the CLI's error envelope, which it
- * prints at the start of stderr; else, for a crash, Node's `…Error: …`
+ * What a failed call said: the message of the CLI's error envelope, wherever
+ * it is in stderr; else, for a crash, Node's `…Error: …`
  * line, which follows the frame and source lines it prints first; else the
  * first line of its output.
  */
@@ -83,7 +84,8 @@ export function cliSaid(answer: CliResult): string {
  * Runs a CLI call that must succeed and answer JSON of the given shape, and
  * answers it cleaned. The CLI is this checkout's own, so a call that fails
  * is the product's failure, as a checkpoint's is, and so is an engine that
- * did not boot (exit 7), closed the connection mid-call or never answered;
+ * did not boot (exit 7), closed the connection mid-call or never answered within the runner's
+ * `--timeout=270`;
  * but a call the
  * runner killed at its time limit, a usage error (exit 2, the spec's
  * arguments) and a request that got no answer (exit 6) are harness errors.

@@ -19,8 +19,8 @@
 //     gives every key an empty layer, so that file is what turns on the
 //     plugins that need keys, as the app's does. Each call is
 //     `node <lib>/e2e-cli-…/edgeCli.js --stack <name> -d <data>
-//     --timeout=270 …`, run one at a time, with no other variable of the runner's than PATH, so the
-//     work and tester keys never reach it. Each is written to
+//     --timeout=270 …`, run one at a time, with no other variable of the
+//     runner's than PATH, so the work and tester keys never reach it. Each is written to
 //     `<runDir>/cli.log` (mode 0600) through `hide`, with each sessionId's
 //     token, each key field and each value of 8 or more characters the
 //     call passed hidden too (a PIN, shorter, only as a `pin` field);
@@ -73,8 +73,10 @@ export const CLI_BUILD_MS = 5 * 60_000
 export const CLI_CALL_MS = 5 * 60_000
 /**
  * The CLI's own bound on a call (its `--timeout`), a little under the
- * runner's, so a slow stack ends the call with the CLI's own timeout answer
- * rather than its 120 s default, and the runner's kill stays the backstop.
+ * runner's: a request the engine is still working on, waiting on a slow
+ * stack, gets nearly the runner's whole limit instead of the client's 120 s
+ * default before it is answered `REQUEST_TIMEOUT`, which `cliOk` counts as
+ * the product's failure. The runner's kill stays the backstop.
  */
 export const CLI_TIMEOUT_SECONDS = Math.floor((CLI_CALL_MS - 30_000) / 1000)
 /** How long the reaper's `engine-stop` of an orphan's engine may take. */
@@ -272,7 +274,7 @@ export async function reapOrphanSessions(deps: EdgeCliDeps): Promise<void> {
     } catch {
       continue // Another run claimed it first.
     }
-    await stopOrphanEngine(home, owner, deps)
+    await stopOrphanEngine(home, join(found, 'data'), owner, deps)
     try {
       const { isOurs, waitGone } = engineWatch(
         join(owner.bin, 'edgeEngine.js'),
@@ -307,12 +309,17 @@ export async function reapOrphanSessions(deps: EdgeCliDeps): Promise<void> {
 
 /**
  * Asks an orphan's engine to stop, as `close` would have: `engine-stop` with
- * the session's own bundle, home and stack, so it needs no `ps`. A session
+ * the session's own bundle, home and stack, so it needs no `ps`. The home is
+ * the claimed one, where the engine's run file and socket moved with it, but
+ * `-d` names the data directory where the engine booted: the client finds
+ * its engine by a profile hashed from that path, which still canonicalizes
+ * the same with its leaf gone. A session
  * whose owner file names no stack, or whose bundle is gone, is left to the
  * signals that follow; so is a stop that fails.
  */
 async function stopOrphanEngine(
   home: string,
+  bootedData: string,
   owner: { bin: string; stackName?: string },
   deps: EdgeCliDeps
 ): Promise<void> {
@@ -326,7 +333,7 @@ async function stopOrphanEngine(
         '--stack',
         owner.stackName,
         '-d',
-        join(home, 'data'),
+        bootedData,
         '--no-spawn',
         'engine-stop'
       ],

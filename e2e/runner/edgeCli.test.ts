@@ -255,12 +255,13 @@ describe('reapOrphanSessions', () => {
     const [call] = b.calls
     const claimed = call.options?.cwd ?? ''
     assert.match(claimed, /e2e-cli-gone\.reaping-\d+$/)
+    // The data directory the engine booted with, whose profile it serves:
     assert.deepEqual(call.args, [
       join(gone.bin, 'edgeCli.js'),
       '--stack',
       'p07',
       '-d',
-      join(claimed, 'data'),
+      join(gone.home, 'data'),
       '--no-spawn',
       'engine-stop'
     ])

@@ -670,11 +670,13 @@ it; a test file of another checkout blocks. In order:
    `lib/`, so its requires resolve from the checkout's `node_modules`,
    never through a shared `/tmp`; and `<run dir>/cli.log` (mode 0600),
    each call written whole with its answer and exit, one call at a time,
-   each with `--timeout=270`, so a slow stack ends a call with the CLI's own
-   timeout answer, under the runner's 5-minute limit on a call,
    with every secret the runner knows, each value of 8 or more characters
    the call passed, each sessionId and each key field (`pin` among them)
-   hidden. When the scenario ends, before the
+   hidden. Each call passes `--timeout=270`, a little under the runner's
+   5-minute limit on a call, so a request the engine is still working on,
+   waiting on a slow stack, gets nearly that whole limit instead of the
+   client's 120 s default before it is answered `REQUEST_TIMEOUT`, which
+   `cliOk` counts as the product's failure. When the scenario ends, before the
    stray listeners come off, the session's engine is stopped and waited
    for (ended by its pid when the stop fails, killed when it is still there
    after the engine's own shutdown bound plus ten seconds, about four
