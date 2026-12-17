@@ -36,6 +36,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { errorMessage } from '../../src/util/errorMessage'
 import { NPM_PIN } from '../core/composition'
 import { type AppPhase, installBuild, localBuild, pointAtStack } from './apps'
 import {
@@ -672,8 +673,9 @@ export async function runTest(
     const problem = harness.handoffProblem(spec, scenario, handoff)
     if (problem != null) throw new Blocked(problem)
     phase = undefined
-    // The CLI's session, before the scenario's containment: a home that
-    // cannot be made is a setup failure, reported where it happened.
+    // The CLI's session, before the scenario's containment: a session that
+    // cannot be set up (its home, the bundle's copy or cli.log) is a setup
+    // failure, reported where it happened.
     let cliSession: CliSession | undefined
     if (edgeCli != null) {
       setPhase('cli')
@@ -710,7 +712,7 @@ export async function runTest(
       // in flight, which resumes the scenario, so a stray error it throws
       // then is still contained.
       await cliSession?.close().catch((error: unknown) => {
-        say(`the CLI session did not close: ${String(error)}`)
+        say(`the CLI session did not close: ${errorMessage(error)}`)
       })
       uninstall()
     }

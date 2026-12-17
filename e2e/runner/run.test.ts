@@ -811,6 +811,25 @@ export default {
     assert.equal(b.deps.events.at(-1), 'cli close')
   })
 
+  it('closes the CLI session while the containment is still installed', async () => {
+    const b = bench(spec('async () => undefined', 'cli: true,'))
+    const events = new EventEmitter()
+    b.deps.containment = new Containment({ proc: events as any })
+    const listening: number[] = []
+    b.deps.edgeCli = async () => ({
+      open: () => ({
+        run: async () => ({ code: 0, stdout: '', stderr: '' }),
+        close: async () => {
+          listening.push(events.listenerCount('unhandledRejection'))
+        }
+      })
+    })
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.deepEqual(listening, [1])
+    assert.equal(events.listenerCount('unhandledRejection'), 0)
+  })
+
   it('says so, and still finishes, when the CLI session does not close', async () => {
     const b = bench(spec('async () => undefined', 'cli: true,'))
     b.deps.edgeCli = async () => ({
@@ -825,7 +844,7 @@ export default {
     assert.equal(answer.status, 'passed', answer.reason)
     assert.ok(
       b.deps.lines.includes(
-        'the CLI session did not close: Error: engine wedged'
+        'the CLI session did not close: engine wedged'
       )
     )
   })

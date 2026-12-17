@@ -51,15 +51,16 @@ describe('cliCallProblem', () => {
   it.each([
     ['--password=hunter2'],
     ['-p', 'hunter2'],
+    ['-p=hunter2'],
     ['--pin=1234'],
     ['--login-key=abc'],
     ['--otp-reset-token=abc'],
     ['--recovery-key=abc'],
     ['--session=sess_x']
   ])('refuses the secret flag in %s', (...args) => {
-    expect(cliCallProblem(['account-info', ...args], {})).toMatch(
-      /is a secret flag/
-    )
+    const problem = cliCallProblem(['account-info', ...args], {})
+    expect(problem).toMatch(/is a secret flag/)
+    expect(problem).not.toContain('hunter2')
   })
 
   it('takes key material only as @env, on every command the CLI reads it on', () => {

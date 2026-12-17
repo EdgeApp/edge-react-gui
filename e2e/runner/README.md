@@ -659,17 +659,22 @@ it; a test file of another checkout blocks. In order:
    with the installed build as its `appFile` and writes `result.json`. A
    stray rejection in the scenario is that run's harness error. A spec that
    declares `cli: true` gets a CLI session on the stack for `ctx.cli`
-   (`edgeCli.ts`), opened before the scenario (a home that cannot be made
-   fails the `cli` phase): a private home under `/tmp`, short enough for
-   the engine's socket path, holding the bundle's copy, the API-key
-   fixture's `cli` pair as `keys.json` and the checkout's `config.json`
-   plugin settings, and `<run dir>/cli.log` (mode 0600), each call written
-   whole with its answer and exit, one call at a time, with every secret the
-   runner knows, each variable the call passed, each sessionId and each key
-   field hidden. When the scenario ends the session's engine is stopped and
-   waited for (ended by its pid when it does not stop, killed when it is
-   still there after a minute), its logs are kept, redacted, in
-   `<run dir>/cli-engine-logs/`, and its home is removed.
+   (`edgeCli.ts`), opened before the scenario (a session that cannot be
+   set up, its home, the bundle's copy or `cli.log`, fails the `cli`
+   phase): a private home under `/tmp`, short enough for
+   the engine's socket path, holding the API-key fixture's `cli` pair as
+   `keys.json` and the checkout's `config.json` plugin settings; a private
+   copy of the bundle in an `e2e-cli-*` directory under the checkout's
+   `lib/`, beside the chunks it loads; and `<run dir>/cli.log` (mode 0600),
+   each call written whole with its answer and exit, one call at a time,
+   with every secret the runner knows, each value of 8 or more characters
+   the call passed, each sessionId and each key field (`pin` among them)
+   hidden. When the scenario ends, before the
+   stray listeners come off, the session's engine is stopped and waited
+   for (ended by its pid when the stop fails, killed when it is still there
+   after the engine's own shutdown bound plus ten seconds, about four
+   minutes), its logs are kept, redacted, in `<run dir>/cli-engine-logs/`,
+   and its home and the bundle's copy are removed.
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).

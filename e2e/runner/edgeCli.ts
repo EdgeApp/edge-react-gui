@@ -22,7 +22,8 @@
 //     at a time, with no other variable of the runner's than PATH, so the
 //     work and tester keys never reach it. Each is written to
 //     `<runDir>/cli.log` (mode 0600) through `hide`, with each sessionId's
-//     token, each key field and each value the call passed hidden too;
+//     token, each key field and each value of 8 or more characters the
+//     call passed hidden too (a PIN, shorter, only as a `pin` field);
 //   - `close` stops the session's engines, waits for them to be gone (ending
 //     any still there by pid), keeps their logs in the run directory and
 //     removes the home and the bundle's copy.
@@ -125,6 +126,17 @@ export async function buildEdgeCli(
   deps: EdgeCliDeps
 ): Promise<EdgeCli> {
   const appConfig = cliAppConfig(checkout)
+  // Without corePlugins the CLI turns on only the plugins that need no keys,
+  // and core drops a wallet whose plugin is off before the CLI sees it: no
+  // answer could then tell a wallet missing for the setup from one the app
+  // lost, so the setup is refused here.
+  if (appConfig.corePlugins == null)
+    throw new HarnessFault(
+      `${join(
+        checkout,
+        'config.json'
+      )} has no corePlugins: the CLI would turn on only the plugins that need no keys, and would not see a world's wallets`
+    )
   const lib = join(checkout, 'lib')
   mkdirSync(lib, { recursive: true })
   const bundle = await (deps.lock ?? defaultLock)(lib, async () => {
@@ -147,10 +159,6 @@ export async function buildEdgeCli(
     }
     return files
   })
-  if (appConfig.corePlugins == null)
-    deps.say(
-      'the checkout has no config.json corePlugins: the CLI turns on only the plugins that need no keys'
-    )
   return {
     open: options => openSession(bundle, appConfig, lib, options, deps)
   }
@@ -159,16 +167,24 @@ export async function buildEdgeCli(
 /**
  * The fields of the checkout's `config.json` the CLI reads, through the
  * CLI's own cleaner: which plugins it turns on, and with what. A missing
- * file answers none; one that does not parse or has a field of the wrong
- * type is a fault naming the file, without quoting it (it holds keys).
+ * file answers none; one that cannot be read, does not parse or has a field
+ * of the wrong type is a fault naming the file, without quoting it (it
+ * holds keys).
  */
 export function cliAppConfig(checkout: string): Partial<CliAppConfig> {
   const file = join(checkout, 'config.json')
   if (!existsSync(file)) return {}
+  let text: string
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch (error) {
+    throw new HarnessFault(`${file} cannot be read: ${errorMessage(error)}`)
+  }
   let parsed: unknown
   try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'))
+    parsed = JSON.parse(text)
   } catch {
+    // Not the parser's message: it quotes the text, which holds keys.
     throw new HarnessFault(`${file} is not valid JSON`)
   }
   let cleaned: CliAppConfig

@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 
+import { LOCK_FILE, noteChild } from './compositions/dirLock'
 import {
   buildEdgeCli,
   CLI_BUILD_MS,
@@ -36,16 +37,22 @@ interface Call {
   options?: ExecOptions
 }
 
-/** A checkout with a built bundle, unless `bundle` is false. */
-function checkout(options: { bundle?: boolean; config?: string } = {}): string {
+/**
+ * A checkout with a built bundle, unless `bundle` is false, and a
+ * `config.json` turning bitcoin on, unless `config` says otherwise (null for
+ * none).
+ */
+function checkout(
+  options: { bundle?: boolean; config?: string | null } = {}
+): string {
+  const { config = '{"corePlugins":{"bitcoin":true}}' } = options
   const dir = mkdtempSync(join(tmpdir(), 'edge-cli-checkout-'))
   if (options.bundle !== false) {
     mkdirSync(join(dir, 'lib'))
     writeFileSync(join(dir, 'lib', 'edgeCli.js'), '// cli')
     writeFileSync(join(dir, 'lib', 'edgeEngine.js'), '// engine')
   }
-  if (options.config != null)
-    writeFileSync(join(dir, 'config.json'), options.config)
+  if (config != null) writeFileSync(join(dir, 'config.json'), config)
   return dir
 }
 
@@ -179,9 +186,24 @@ describe('buildEdgeCli', () => {
       ]
     )
     assert.deepEqual(b.lines, [
-      'building the CLI from this checkout (npm run build:cli)',
-      'the checkout has no config.json corePlugins: the CLI turns on only the plugins that need no keys'
+      'building the CLI from this checkout (npm run build:cli)'
     ])
+  })
+
+  it('is a fault, before building, when the checkout turns on no core plugins', async () => {
+    for (const config of [null, '{"swapPlugins":{}}']) {
+      const dir = checkout({ config })
+      const b = bench()
+      await assert.rejects(
+        buildEdgeCli(dir, b.deps),
+        (error: Error) =>
+          error instanceof HarnessFault &&
+          error.message.startsWith(
+            `${join(dir, 'config.json')} has no corePlugins:`
+          )
+      )
+      assert.equal(b.calls.length, 0)
+    }
   })
 
   it('builds under the real directory lock by default', async () => {
@@ -191,6 +213,26 @@ describe('buildEdgeCli', () => {
     await buildEdgeCli(dir, b.deps)
     assert.equal(b.calls.length, 1)
     assert.equal(existsSync(join(dir, 'lib', 'edge-e2e.lock')), false)
+  })
+
+  it("names the build in the default lock as its child, until the build's time limit", async () => {
+    const dir = checkout()
+    const b = bench()
+    delete b.deps.lock
+    let holder: any
+    b.deps.exec = async (file, args, options) => {
+      const before = Date.now()
+      // What exec does with the child it starts:
+      noteChild(process.pid, options?.timeoutMs)
+      holder = JSON.parse(readFileSync(join(dir, 'lib', LOCK_FILE), 'utf8'))
+      holder.before = before
+      return { code: 0, stdout: '', stderr: '' }
+    }
+    await buildEdgeCli(dir, b.deps)
+    assert.equal(holder.child.pid, process.pid)
+    const until = Date.parse(holder.until)
+    assert.ok(until >= holder.before + CLI_BUILD_MS)
+    assert.ok(until <= Date.now() + CLI_BUILD_MS)
   })
 
   it('is a fault, with the hidden tail of its output, when the build fails', async () => {
@@ -255,7 +297,21 @@ describe('cliAppConfig', () => {
   })
 
   it('answers nothing for a missing config.json', () => {
-    assert.deepEqual(cliAppConfig(checkout()), {})
+    assert.deepEqual(cliAppConfig(checkout({ config: null })), {})
+  })
+
+  it('is a fault with its own reason for one that cannot be read', () => {
+    const dir = checkout({ config: null })
+    mkdirSync(join(dir, 'config.json'))
+    assert.throws(
+      () => cliAppConfig(dir),
+      (error: Error) =>
+        error instanceof HarnessFault &&
+        error.message.startsWith(
+          `${join(dir, 'config.json')} cannot be read: `
+        ) &&
+        error.message.includes('EISDIR')
+    )
   })
 
   it('is a fault, quoting nothing, for one that does not parse or fit', () => {
@@ -345,9 +401,10 @@ describe('a CLI session', () => {
     await session.close()
   })
 
-  it('removes its home, and throws, when the home cannot be written', async () => {
+  it('removes its home and its bundle copy, and throws, when the run directory is missing', async () => {
     const b = bench()
-    const cli = await buildEdgeCli(checkout(), b.deps)
+    const dir = checkout()
+    const cli = await buildEdgeCli(dir, b.deps)
     assert.throws(() =>
       cli.open({
         stackName: 'p07',
@@ -356,6 +413,10 @@ describe('a CLI session', () => {
       })
     )
     assert.deepEqual(readdirSync(b.tmp), [])
+    assert.deepEqual(
+      readdirSync(join(dir, 'lib')).filter(name => name.startsWith('e2e-cli-')),
+      []
+    )
   })
 
   it('writes each call to cli.log whole, naming its variables and hiding secrets', async () => {

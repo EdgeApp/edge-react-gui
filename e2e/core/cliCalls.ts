@@ -1,3 +1,4 @@
+import { GLOBAL_FLAGS, matchFlag } from '../../src/cli/flagTable'
 import {
   FROM_ENV,
   keyMaterialEnvFor,
@@ -72,9 +73,6 @@ const KEY_EXPORT_COMMANDS = new Set([
   'admin-repo-get'
 ])
 
-/** Short spellings of the secret flags (`-p` is `--password`). */
-const SECRET_SHORT_FLAGS = new Set(['-p'])
-
 /**
  * Variables that would change the key the CLI signs with, which is the
  * runner's to choose: the engine reads `EDGE_CLI_API_KEY` as `-k`, and
@@ -112,8 +110,15 @@ export function cliCallProblem(
     return `ctx.cli: ${command} prints keys or the PIN, which would be logged`
   }
   for (const [index, arg] of rest.entries()) {
-    if (SECRET_SHORT_FLAGS.has(arg)) {
-      return `ctx.cli: ${arg} is a secret flag: pass secrets as EDGE_CLI_* variables`
+    // A secret global flag's short spelling, bare or `-p=value`, by the
+    // CLI's own matcher (never quoting the argument, which holds the value):
+    const global = matchFlag(GLOBAL_FLAGS, arg)
+    if (
+      global?.short != null &&
+      !arg.startsWith('--') &&
+      SECRET_FLAGS.has(global.long.slice(2))
+    ) {
+      return `ctx.cli: ${global.short} is a secret flag: pass secrets as EDGE_CLI_* variables`
     }
     if (!arg.startsWith('--')) continue
     const [flag, ...valueParts] = arg.slice(2).split('=')

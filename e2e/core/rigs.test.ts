@@ -341,6 +341,21 @@ describe('the CLI rigs', () => {
         'edge-cli account-info exited 3: AUTH: Bad password'
       )
     )
+    // A usage error's envelope is followed by the command's usage:
+    const usage = `${JSON.stringify(
+      { error: { code: 'USAGE', message: 'Missing --username' } },
+      null,
+      2
+    )}\nUsage: edge-cli login-with-password --username <name>\n`
+    await expect(
+      cliOk(
+        cliCtx([{ code: 2, stderr: usage }]).ctx,
+        ['login-with-password'],
+        asOkAnswer
+      )
+    ).rejects.toThrow(
+      'edge-cli login-with-password exited 2, a usage error: USAGE: Missing --username'
+    )
     await expect(
       cliOk(cliCtx([{ code: 1, stdout: 'boom\nmore' }]).ctx, ['x'], asOkAnswer)
     ).rejects.toThrow(new CheckpointFailure('edge-cli x exited 1: boom'))
@@ -379,32 +394,7 @@ describe('the CLI rigs', () => {
     }
   })
 
-  it('names unloaded wallets by plugin', async () => {
-    const { ctx } = cliCtx([
-      {
-        code: 0,
-        stdout: JSON.stringify({
-          unloadedWallets: [
-            {
-              pluginId: 'bitcoin',
-              walletType: 'wallet:bitcoin',
-              pluginRegistered: true
-            },
-            {
-              pluginId: 'zcash',
-              walletType: 'wallet:zcash',
-              pluginRegistered: true
-            }
-          ]
-        })
-      }
-    ])
-    await expect(cliWalletNames(ctx)).rejects.toThrow(
-      'edge-cli could not load bitcoin, zcash wallets'
-    )
-  })
-
-  it('blames the setup, not the app, for a wallet type no plugin is on for', async () => {
+  it('names unloaded wallets by plugin, else by type', async () => {
     const { ctx } = cliCtx([
       {
         code: 0,
@@ -419,15 +409,16 @@ describe('the CLI rigs', () => {
               pluginId: null,
               walletType: 'wallet:zcash',
               pluginRegistered: false
-            }
+            },
+            { pluginId: null, walletType: '', pluginRegistered: false }
           ]
         })
       }
     ])
     const error = await cliWalletNames(ctx).catch((error: unknown) => error)
-    expect(error).toBeInstanceOf(HarnessError)
+    expect(error).toBeInstanceOf(CheckpointFailure)
     expect((error as Error).message).toBe(
-      "edge-cli has no plugin for the wallet:zcash wallets: turn them on in this checkout's config.json corePlugins"
+      'edge-cli could not load bitcoin, wallet:zcash, unknown wallets'
     )
   })
 

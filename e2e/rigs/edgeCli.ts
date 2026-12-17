@@ -1,6 +1,5 @@
 import {
   asArray,
-  asBoolean,
   asEither,
   asMaybe,
   asNull,
@@ -9,6 +8,7 @@ import {
   type Cleaner
 } from 'cleaners'
 
+import { EXIT } from '../../src/cli/client/exitCodes'
 import { errorMessage } from '../../src/util/errorMessage'
 import { type CliOptions, type CliResult, parseCliJson } from '../core/cliCalls'
 import type { EdgeE2eContext, WorldAccount } from '../core/context'
@@ -19,9 +19,9 @@ import { CheckpointFailure, HarnessError } from '../core/result'
  * (the spec's), and a stack or engine that did not answer.
  */
 const NOT_THE_PRODUCT: Record<number, string> = {
-  2: 'a usage error',
-  6: 'a network error',
-  7: 'an engine that did not answer'
+  [EXIT.USAGE]: 'a usage error',
+  [EXIT.NETWORK]: 'a network error',
+  [EXIT.ENGINE]: 'an engine that did not answer'
 }
 
 /** The CLI's error envelope. */
@@ -30,13 +30,25 @@ const asErrorEnvelope = asMaybe(
 )
 
 /**
+ * The JSON block stderr starts with, when it does: the CLI prints its error
+ * envelope as pretty JSON, from a `{` line through the first `}` line, and
+ * then, for a usage error, the command's usage.
+ */
+function leadingJson(stderr: string): unknown {
+  const lines = stderr.trimStart().split('\n')
+  if (lines[0]?.trimEnd() !== '{') return parseCliJson(stderr)
+  const end = lines.findIndex(line => line.trimEnd() === '}')
+  return end < 0 ? undefined : parseCliJson(lines.slice(0, end + 1).join('\n'))
+}
+
+/**
  * What a failed call said: the message of the CLI's error envelope, which it
- * prints to stderr as pretty JSON; else, for a crash, Node's `…Error: …`
+ * prints at the start of stderr; else, for a crash, Node's `…Error: …`
  * line, which follows the frame and source lines it prints first; else the
  * first line of its output.
  */
 export function cliSaid(answer: CliResult): string {
-  const envelope = asErrorEnvelope(parseCliJson(answer.stderr) ?? answer.json)
+  const envelope = asErrorEnvelope(leadingJson(answer.stderr) ?? answer.json)
   if (envelope != null)
     return `${envelope.error.code}: ${envelope.error.message}`
   const lines = `${answer.stdout}\n${answer.stderr}`
@@ -108,16 +120,19 @@ export async function cliLogout(ctx: EdgeE2eContext): Promise<void> {
 
 const asStringOrNull = asEither(asString, asNull)
 
-/** `wait-for-all-wallets`: the wallets no plugin could load. */
-const asWaitAnswer = asObject({
-  unloadedWallets: asArray(
-    asObject({
-      pluginId: asStringOrNull,
-      walletType: asString,
-      pluginRegistered: asBoolean
-    })
-  )
+/** A wallet `wait-for-all-wallets` says core built no API for. */
+const asUnloadedWallet = asObject({
+  pluginId: asStringOrNull,
+  // '' when its key names no type:
+  walletType: asString
 })
+
+/**
+ * `wait-for-all-wallets`: the active wallets that did not load. A wallet
+ * whose plugin is off is not among them (core leaves it out of the active
+ * wallets), which is why the runner refuses a checkout with no corePlugins.
+ */
+const asWaitAnswer = asObject({ unloadedWallets: asArray(asUnloadedWallet) })
 
 /** `currency-wallets`: the loaded wallets. */
 const asWalletsAnswer = asObject({
@@ -127,22 +142,9 @@ const asWalletsAnswer = asObject({
 /** The names of the signed-in account's wallets, once every one has loaded. */
 export async function cliWalletNames(ctx: EdgeE2eContext): Promise<string[]> {
   const loaded = await cliOk(ctx, ['wait-for-all-wallets'], asWaitAnswer)
-  const name = (
-    wallet: ReturnType<typeof asWaitAnswer>['unloadedWallets'][number]
-  ): string => wallet.pluginId ?? wallet.walletType
-  // No plugin for the wallet type: the CLI's plugins come from the
-  // checkout's config.json, so that is the setup, not the app.
-  const unplugged = loaded.unloadedWallets.filter(
-    wallet => !wallet.pluginRegistered
-  )
-  if (unplugged.length > 0)
-    throw new HarnessError(
-      `edge-cli has no plugin for the ${unplugged
-        .map(name)
-        .join(
-          ', '
-        )} wallets: turn them on in this checkout's config.json corePlugins`
-    )
+  const name = (wallet: ReturnType<typeof asUnloadedWallet>): string =>
+    wallet.pluginId ??
+    (wallet.walletType === '' ? 'unknown' : wallet.walletType)
   if (loaded.unloadedWallets.length > 0)
     throw new CheckpointFailure(
       `edge-cli could not load ${loaded.unloadedWallets
