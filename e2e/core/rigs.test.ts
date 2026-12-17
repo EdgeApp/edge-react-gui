@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@jest/globals'
 import { asBoolean, asObject } from 'cleaners'
 
-import { cliOk, cliWalletNames } from '../rigs/edgeCli'
+import { cliOk, cliRequirePlugins, cliWalletNames } from '../rigs/edgeCli'
 import {
   launchOffStack,
   OFF_STACK_RETRY_MS,
@@ -339,7 +339,7 @@ describe('the CLI rigs', () => {
     )
     // A usage error's envelope is followed by the command's usage:
     const usage = `${JSON.stringify(
-      { error: { code: 'USAGE', message: 'Missing --username' } },
+      { error: { code: 'USAGE', message: 'Missing --username', status: 400 } },
       null,
       2
     )}\nUsage: edge-cli login-with-password --username <name>\n`
@@ -379,8 +379,7 @@ describe('the CLI rigs', () => {
     for (const [answer, text] of [
       [{ code: 1, killed: true }, 'edge-cli x was killed at its time limit'],
       [{ code: 2 }, 'edge-cli x exited 2, a usage error'],
-      [{ code: 6 }, 'edge-cli x exited 6, a network error'],
-      [{ code: 7 }, 'edge-cli x exited 7, an engine that did not answer']
+      [{ code: 6 }, 'edge-cli x exited 6, a network error']
     ] as const) {
       const error = await cliOk(cliCtx([answer]).ctx, ['x'], asOkAnswer).catch(
         (error: unknown) => error
@@ -416,6 +415,26 @@ describe('the CLI rigs', () => {
     expect((error as Error).message).toBe(
       'edge-cli could not load bitcoin, wallet:zcash, unknown wallets'
     )
+  })
+
+  it('blames the setup, not the app, for a plugin the CLI has off', async () => {
+    const { ctx, calls } = cliCtx([
+      { code: 0, stdout: JSON.stringify({ plugins: ['bitcoin'] }) }
+    ])
+    const error = await cliRequirePlugins(ctx, ['bitcoin', 'ethereum']).catch(
+      (error: unknown) => error
+    )
+    expect(error).toBeInstanceOf(HarnessError)
+    expect((error as Error).message).toBe(
+      "edge-cli has no ethereum plugin on: turn it on in this checkout's config.json corePlugins"
+    )
+    expect(calls).toEqual([['engine-config']])
+    await expect(
+      cliRequirePlugins(
+        cliCtx([{ code: 0, stdout: '{"plugins":["bitcoin","ethereum"]}' }]).ctx,
+        ['bitcoin', 'ethereum']
+      )
+    ).resolves.toBeUndefined()
   })
 
   it('names each loaded wallet, an unnamed one as empty', async () => {

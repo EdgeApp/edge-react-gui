@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -201,7 +202,9 @@ describe('buildEdgeCli', () => {
         (error: Error) =>
           error instanceof HarnessFault &&
           error.message.startsWith(
-            `${join(dir, 'config.json')} has no corePlugins:`
+            config == null
+              ? `there is no ${join(dir, 'config.json')}:`
+              : `${join(dir, 'config.json')} has no corePlugins:`
           )
       )
       assert.equal(b.calls.length, 0)
@@ -614,6 +617,22 @@ describe('a CLI session', () => {
     assert.equal(existsSync(home), false)
   })
 
+  it('still waits and removes its home when the stop cannot be logged', async () => {
+    const b = bench()
+    const cli = await buildEdgeCli(checkout(), b.deps)
+    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+    const home = homeOf(b.tmp)
+    startEngine(home)
+    b.live.add(4242)
+    // cli.log can no longer be written (a full disk, say):
+    chmodSync(join(runDir, 'cli.log'), 0o400)
+    await session.close()
+    // The stop counts as failed, so the engine is asked again by signal:
+    assert.deepEqual(b.signals, [[4242, 'SIGTERM']])
+    assert.equal(existsSync(home), false)
+  })
+
   it('stops and waits for an engine ps cannot confirm, but never signals it', async () => {
     const b = bench(call =>
       call.args.includes('engine-stop') ? { code: 1 } : { code: 0 }
@@ -713,8 +732,10 @@ describe('a CLI session running a real bundle', () => {
       assert.ok(
         ['PATH', 'HOME'].includes(name) ||
           name.startsWith('EDGE_CLI_') ||
-          // macOS gives every process this one:
-          name === '__CF_USER_TEXT_ENCODING',
+          // macOS gives every process this one, and Node passes c8's on to
+          // every child, whatever env it is given:
+          name === '__CF_USER_TEXT_ENCODING' ||
+          name === 'NODE_V8_COVERAGE',
         `unexpected variable ${name}`
       )
     assert.deepEqual(json.args.slice(0, 2), ['--stack', 'p07'])

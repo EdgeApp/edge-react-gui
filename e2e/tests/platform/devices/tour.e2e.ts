@@ -1,6 +1,11 @@
 import { defineHarness } from '../../../core/e2eSpec'
 import { CheckpointFailure } from '../../../core/result'
-import { cliLogout, cliSignIn, cliWalletNames } from '../../../rigs/edgeCli'
+import {
+  cliLogout,
+  cliRequirePlugins,
+  cliSignIn,
+  cliWalletNames
+} from '../../../rigs/edgeCli'
 import { launchCleared } from '../../../rigs/launch'
 import { SIGN_IN_TEXT, signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
@@ -76,6 +81,7 @@ export default defineHarness({
       // the same stack and lists the wallets the app shows. After the first
       // checkpoint, whose check that the app reached the stack must see the
       // app's own requests, not the CLI's:
+      await cliRequirePlugins(ctx, ['bitcoin', 'ethereum'])
       await cliSignIn(ctx, ctx.account('user'))
       const names = await cliWalletNames(ctx)
       for (const name of WALLETS) {

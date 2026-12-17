@@ -9,6 +9,7 @@ import {
 } from 'cleaners'
 
 import { EXIT } from '../../src/cli/client/exitCodes'
+import { asErrorBody } from '../../src/cli/engine/errors'
 import { errorMessage } from '../../src/util/errorMessage'
 import { type CliOptions, type CliResult, parseCliJson } from '../core/cliCalls'
 import type { EdgeE2eContext, WorldAccount } from '../core/context'
@@ -16,18 +17,16 @@ import { CheckpointFailure, HarnessError } from '../core/result'
 
 /**
  * The CLI's exit codes that are not the product's failure: bad arguments
- * (the spec's), and a stack or engine that did not answer.
+ * (the spec's), and a stack that did not answer. Not exit 7: an engine that
+ * dies or hangs at boot is this checkout's engine failing.
  */
 const NOT_THE_PRODUCT: Record<number, string> = {
   [EXIT.USAGE]: 'a usage error',
-  [EXIT.NETWORK]: 'a network error',
-  [EXIT.ENGINE]: 'an engine that did not answer'
+  [EXIT.NETWORK]: 'a network error'
 }
 
-/** The CLI's error envelope. */
-const asErrorEnvelope = asMaybe(
-  asObject({ error: asObject({ code: asString, message: asString }) })
-)
+/** The CLI's error envelope, by the engine's own declaration of it. */
+const asErrorEnvelope = asMaybe(asErrorBody)
 
 /**
  * The JSON block stderr starts with, when it does: the CLI prints its error
@@ -123,7 +122,7 @@ const asStringOrNull = asEither(asString, asNull)
 /** A wallet `wait-for-all-wallets` says core built no API for. */
 const asUnloadedWallet = asObject({
   pluginId: asStringOrNull,
-  // '' when its key names no type:
+  // '' when core has no key for the wallet:
   walletType: asString
 })
 
@@ -138,6 +137,28 @@ const asWaitAnswer = asObject({ unloadedWallets: asArray(asUnloadedWallet) })
 const asWalletsAnswer = asObject({
   currencyWallets: asArray(asObject({ name: asStringOrNull }))
 })
+
+/** `engine-config`: the plugins the engine turned on. */
+const asEngineConfigAnswer = asObject({ plugins: asArray(asString) })
+
+/**
+ * Checks the CLI turned on each plugin: core hides a wallet whose plugin is
+ * off, so a world wallet missing from the CLI's list would otherwise read as
+ * the app's failure. A plugin that is off is the checkout's setup.
+ */
+export async function cliRequirePlugins(
+  ctx: EdgeE2eContext,
+  pluginIds: string[]
+): Promise<void> {
+  const { plugins } = await cliOk(ctx, ['engine-config'], asEngineConfigAnswer)
+  const off = pluginIds.filter(pluginId => !plugins.includes(pluginId))
+  if (off.length > 0)
+    throw new HarnessError(
+      `edge-cli has no ${off.join(
+        ', '
+      )} plugin on: turn it on in this checkout's config.json corePlugins`
+    )
+}
 
 /** The names of the signed-in account's wallets, once every one has loaded. */
 export async function cliWalletNames(ctx: EdgeE2eContext): Promise<string[]> {

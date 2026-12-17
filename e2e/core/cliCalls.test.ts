@@ -52,8 +52,6 @@ describe('cliCallProblem', () => {
     ['--password=hunter2'],
     ['-p', 'hunter2'],
     ['-p=hunter2'],
-    ['--Password=hunter2'],
-    ['--PIN=1234'],
     ['--pin=1234'],
     ['--login-key=abc'],
     ['--otp-reset-token=abc'],
@@ -69,6 +67,20 @@ describe('cliCallProblem', () => {
     for (const arg of ['-phunter2', '-x', '-Phunter2']) {
       const problem = cliCallProblem(['account-info', arg], {})
       expect(problem).toMatch(/single-dash argument/)
+      expect(problem).not.toContain('hunter2')
+    }
+  })
+
+  it('refuses any flag with a capital letter, never quoting it', () => {
+    for (const arg of [
+      '--Password=hunter2',
+      '--PIN=hunter2',
+      '--Import-Text=hunter2 words',
+      '--URI=hunter2',
+      '--OUT=/hunter2'
+    ]) {
+      const problem = cliCallProblem(['create-currency-wallet', arg], {})
+      expect(problem).toMatch(/capital letter/)
       expect(problem).not.toContain('hunter2')
     }
   })

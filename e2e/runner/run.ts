@@ -694,7 +694,9 @@ export async function runTest(
       uninstall = containment.install()
     } catch (error) {
       // The session's home and bundle copy hold keys: never left behind.
-      await cliSession?.close().catch(() => {})
+      await cliSession?.close().catch((closeError: unknown) => {
+        say(`the CLI session did not close: ${errorMessage(closeError)}`)
+      })
       throw error
     }
     try {

@@ -2,6 +2,7 @@ import type { CliRunner } from '../core/cliCalls'
 
 /** The CLI's answers to the tour's calls on the hello world, by command. */
 export const HELLO_CLI_ANSWERS: Record<string, object> = {
+  'engine-config': { plugins: ['bitcoin', 'ethereum'] },
   'login-with-password': { sessionId: 'sess_1' },
   'wait-for-all-wallets': { unloadedWallets: [] },
   'currency-wallets': {

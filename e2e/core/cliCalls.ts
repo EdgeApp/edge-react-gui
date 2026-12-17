@@ -60,16 +60,9 @@ const REFUSED_COMMAND_FLAGS = new Set(['out'])
  * Commands that print an account's or a wallet's keys, or the PIN: their
  * answers would reach cli.log. `get-wallet-info` answers the wallet's `keys`
  * object, and `admin-repo-get` a repo's decrypted text, which for a wallet
- * repo is its keys. The `admin-repo-*` and `admin-sync-repo` commands also
- * take a repo's sync key as their positional, which would reach `ps` and
- * cli.log's command line.
+ * repo is its keys.
  */
 const KEY_EXPORT_COMMANDS = new Set([
-  // A repo's sync key is their positional, on the command line:
-  'admin-repo-list',
-  'admin-repo-set',
-  'admin-repo-delete',
-  'admin-sync-repo',
   'all-keys',
   'get-display-private-key',
   'get-raw-private-key',
@@ -78,6 +71,18 @@ const KEY_EXPORT_COMMANDS = new Set([
   'get-wallet-info',
   'get-pin',
   'admin-repo-get'
+])
+
+/**
+ * Commands whose positional is a repo's sync key, which would reach `ps` and
+ * cli.log's command line (`admin-repo-get` is refused above as well).
+ */
+const SYNC_KEY_COMMANDS = new Set([
+  'admin-repo-get',
+  'admin-repo-list',
+  'admin-repo-set',
+  'admin-repo-delete',
+  'admin-sync-repo'
 ])
 
 /**
@@ -92,11 +97,15 @@ const RUNNER_ENV = ['EDGE_CLI_API_KEY', 'EDGE_CLI_FORCE_KEYS_JSON']
  *
  * The first argument must be a command: the global flags (the servers, the
  * data directory, the key, the app id that picks a second engine) go before
- * it, so none can be passed. After it, secret flags are refused, a flag
- * that carries key material on this command (`KEY_MATERIAL_ENV`, per
- * command: `--spend-info` is key material on `sweep-private-keys` and an
- * ordinary spend elsewhere) is accepted only as `@env`, which reads the
- * call's `EDGE_CLI_*` variable, and `--out` is refused.
+ * it, so none can be passed. Commands that print keys or the PIN, and
+ * those that take a sync key on their command line, are refused. After the
+ * command, secret flags are refused, and so are every single-dash argument
+ * and every flag with a capital letter, which the CLI takes none of and
+ * would echo; a flag that carries key material on this command
+ * (`KEY_MATERIAL_ENV`, per command: `--spend-info` is key material on
+ * `sweep-private-keys` and an ordinary spend elsewhere) is accepted only as
+ * `@env`, which reads the call's `EDGE_CLI_*` variable; and `--out` is
+ * refused.
  */
 export function cliCallProblem(
   args: string[],
@@ -114,7 +123,10 @@ export function cliCallProblem(
     }: the runner sets every global flag`
   }
   if (KEY_EXPORT_COMMANDS.has(command)) {
-    return `ctx.cli: ${command} prints keys or the PIN, or takes a sync key, which would be logged`
+    return `ctx.cli: ${command} prints keys or the PIN, which would be logged`
+  }
+  if (SYNC_KEY_COMMANDS.has(command)) {
+    return `ctx.cli: ${command} takes a sync key on its command line, which would be logged`
   }
   for (const [index, arg] of rest.entries()) {
     // A secret global flag's short spelling, bare or `-p=value`, by the
@@ -134,8 +146,13 @@ export function cliCallProblem(
     }
     if (!arg.startsWith('--')) continue
     const [flag, ...valueParts] = arg.slice(2).split('=')
-    // Any case: the CLI refuses `--Password=…`, echoing it.
-    if (SECRET_FLAGS.has(flag.toLowerCase())) {
+    // No command declares a flag with a capital letter, so the CLI would
+    // only refuse it, echoing it whole (`--Import-Text=<seed>`): refused
+    // here unquoted, before a secret or key-material check could miss it.
+    if (flag !== flag.toLowerCase()) {
+      return 'ctx.cli: a flag with a capital letter is refused: the CLI takes none, and would echo it'
+    }
+    if (SECRET_FLAGS.has(flag)) {
       return `ctx.cli: --${flag} is a secret flag: pass secrets as EDGE_CLI_* variables`
     }
     // `--flag=value`, or `--flag value` as the CLI also takes it:

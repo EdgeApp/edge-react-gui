@@ -621,8 +621,10 @@ it; a test file of another checkout blocks. In order:
    `lib/edgeCli.js` and `lib/edgeEngine.js`) holding the checkout's `lib/`
    lock, as a process group a time limit ends whole, and the run keeps its
    own copy of the two files, so another run's build cannot change them
-   under it; a build that fails, or a `config.json` that does not parse or
-   fit the CLI's, is a harness error with `setupFailed.phase` `cli`, before
+   under it; a build that fails, a checkout with no `config.json` or one
+   whose `config.json` has no `corePlugins` (the CLI would see no world
+   wallet), or a `config.json` that cannot be read, does not parse or does
+   not fit the CLI's, is a harness error with `setupFailed.phase` `cli`, before
    any app build, stack or lease.
 3. The composition's build, as `npm run -s e2e -- build` makes it (`--with`),
    and each app's id from it (App ids).
@@ -665,7 +667,8 @@ it; a test file of another checkout blocks. In order:
    the engine's socket path, holding the API-key fixture's `cli` pair as
    `keys.json` and the checkout's `config.json` plugin settings; a private
    copy of the bundle in an `e2e-cli-*` directory under the checkout's
-   `lib/`, beside the chunks it loads; and `<run dir>/cli.log` (mode 0600),
+   `lib/`, so its requires resolve from the checkout's `node_modules`,
+   never through a shared `/tmp`; and `<run dir>/cli.log` (mode 0600),
    each call written whole with its answer and exit, one call at a time,
    with every secret the runner knows, each value of 8 or more characters
    the call passed, each sessionId and each key field (`pin` among them)
@@ -673,8 +676,10 @@ it; a test file of another checkout blocks. In order:
    stray listeners come off, the session's engine is stopped and waited
    for (ended by its pid when the stop fails, killed when it is still there
    after the engine's own shutdown bound plus ten seconds, about four
-   minutes), its logs are kept, redacted, in `<run dir>/cli-engine-logs/`,
-   and its home and the bundle's copy are removed.
+   minutes; only a pid `ps` shows running this session's engine bundle is
+   ever signalled, and one `ps` cannot describe is waited for and left),
+   its logs are kept, redacted, in `<run dir>/cli-engine-logs/`, and its
+   home and the bundle's copy are removed, whatever failed before.
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).

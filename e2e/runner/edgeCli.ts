@@ -25,7 +25,9 @@
 //     token, each key field and each value of 8 or more characters the
 //     call passed hidden too (a PIN, shorter, only as a `pin` field);
 //   - `close` stops the session's engines, waits for them to be gone (ending
-//     any still there by pid), keeps their logs in the run directory and
+//     by pid any still there that `ps` shows running this session's engine
+//     bundle; one `ps` cannot describe is waited for, never signalled),
+//     keeps their logs in the run directory and, whatever failed before,
 //     removes the home and the bundle's copy.
 
 import { execFileSync } from 'node:child_process'
@@ -96,7 +98,10 @@ export interface EdgeCliDeps {
   kill?: (pid: number, signal?: NodeJS.Signals) => void
   /** Whether a pid is still alive; a signal-0 probe by default. */
   alive?: (pid: number) => boolean
-  /** A pid's command line, or undefined when it is gone; `ps` by default. */
+  /**
+   * A pid's command line, or undefined when it is gone or `ps` cannot tell;
+   * `ps` by default.
+   */
   commandOf?: (pid: number) => string | undefined
   /** Waits; a timer by default. */
   pause?: (ms: number) => Promise<void>
@@ -130,13 +135,14 @@ export async function buildEdgeCli(
   // and core drops a wallet whose plugin is off before the CLI sees it: no
   // answer could then tell a wallet missing for the setup from one the app
   // lost, so the setup is refused here.
-  if (appConfig.corePlugins == null)
+  if (appConfig.corePlugins == null) {
+    const file = join(checkout, 'config.json')
     throw new HarnessFault(
-      `${join(
-        checkout,
-        'config.json'
-      )} has no corePlugins: the CLI would turn on only the plugins that need no keys, and would not see a world's wallets`
+      `${
+        existsSync(file) ? `${file} has no corePlugins` : `there is no ${file}`
+      }: the CLI would turn on only the plugins that need no keys, and would not see a world's wallets`
     )
+  }
   const lib = join(checkout, 'lib')
   mkdirSync(lib, { recursive: true })
   const bundle = await (deps.lock ?? defaultLock)(lib, async () => {
@@ -223,7 +229,10 @@ export function hideKeyFields(text: string): string {
   return text.replace(KEY_FIELD, '$1"<hidden>"')
 }
 
-/** A pid's command line, through `ps`, or undefined when it is gone. */
+/**
+ * A pid's command line, through `ps`, or undefined when it is gone or `ps`
+ * cannot tell (no `ps`, or BusyBox's, which has no `-p`).
+ */
 export function psCommandOf(pid: number): string | undefined {
   try {
     const line = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], {
@@ -358,16 +367,21 @@ function openSession(
    * command `ps` cannot tell (no `ps`, or BusyBox's, which has no `-p`).
    * Only a pid `ps` confirms is ever signalled.
    */
-  const alive = (pid: number): boolean =>
-    (deps.alive ?? pidAlive)(pid) &&
-    (isOurs(pid) || commandOf(pid) === undefined)
+  const alive = (pid: number): boolean => {
+    if (!(deps.alive ?? pidAlive)(pid)) return false
+    const command = commandOf(pid)
+    return command == null || command.includes(engineBundle)
+  }
   const pause =
     deps.pause ??
     (async (ms: number) => {
       await new Promise(resolve => setTimeout(resolve, ms))
     })
 
-  /** Waits for every pid to be gone, and kills what is left at the deadline. */
+  /**
+   * Waits for every pid to be gone, and at the deadline kills what is left
+   * that `ps` shows is ours; one it cannot describe is left alone.
+   */
   const waitGone = async (pids: number[]): Promise<void> => {
     let left = pids.filter(pid => alive(pid))
     for (
@@ -445,21 +459,33 @@ function openSession(
         // confirm one. A stop that answers is not yet an engine that is
         // gone: it logs out and closes the core after, writing under the
         // home. So every engine the home recorded is waited for, and one
-        // that did not stop on request is ended by its pid.
+        // that did not stop on request is ended by its pid, when `ps` shows
+        // it is ours.
         // --no-spawn: a stop that finds no engine answering must not boot
         // one on the stack only to stop it.
-        const stopped = await call(['--no-spawn', 'engine-stop'], {})
-        for (const pid of enginePids(home)) {
-          if (!started.includes(pid)) started.push(pid)
-        }
-        if (stopped.code !== 0) {
-          for (const pid of started.filter(isOurs)) {
-            try {
-              kill(pid, 'SIGTERM')
-            } catch {}
+        try {
+          // A stop whose transcript line cannot be written (ENOSPC) counts
+          // as one that failed, so the wait and the cleanup still run: its
+          // engines are also sent SIGTERM, the same request again.
+          const stopped = await call(['--no-spawn', 'engine-stop'], {}).catch(
+            (): ExecResult => ({ code: 1, stdout: '', stderr: '' })
+          )
+          for (const pid of enginePids(home)) {
+            if (!started.includes(pid)) started.push(pid)
           }
+          if (stopped.code !== 0) {
+            for (const pid of started.filter(isOurs)) {
+              try {
+                kill(pid, 'SIGTERM')
+              } catch {}
+            }
+          }
+          await waitGone(started)
+        } finally {
+          keepEngineLogs()
+          await removeHome()
         }
-        await waitGone(started)
+        return
       }
       keepEngineLogs()
       await removeHome()

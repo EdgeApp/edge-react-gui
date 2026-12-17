@@ -1133,6 +1133,7 @@ describe('the tour', () => {
       'wallets-listed'
     ])
     expect(calls.map(call => call.args[0])).toEqual([
+      'engine-config',
       'login-with-password',
       'wait-for-all-wallets',
       'currency-wallets'
@@ -1372,10 +1373,11 @@ describe('the tour', () => {
           ['tour-swipe', 'saved'],
           ['tour-stream', 'saved']
         ])
-        // After the app's first checkpoint, the CLI signs in as the world's
-        // account, its password in a variable, lists its wallets and signs
-        // out:
+        // After the app's first checkpoint, the CLI checks its plugins are
+        // on, signs in as the world's account, its password in a variable,
+        // lists its wallets and signs out:
         expect(tourCli.calls).toEqual([
+          { args: ['engine-config'], env: {} },
           {
             args: ['login-with-password', '--username=fixture-user'],
             env: { EDGE_CLI_PASSWORD: 'fixture-pass' }
