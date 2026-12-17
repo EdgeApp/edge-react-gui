@@ -53,6 +53,7 @@ import { basename, dirname, join } from 'node:path'
 import { asAppConfigFile } from '../../src/cli/engine/appConfig'
 import { readRunFileAt, RUN_FILE_NAME } from '../../src/cli/engine/runFile'
 import { SHUTDOWN_WAIT_MS } from '../../src/cli/engine/shutdownTiming'
+import { isStackName } from '../../src/cli/engine/stackServers'
 import { errorMessage } from '../../src/util/errorMessage'
 import type { CliRunner } from '../core/cliCalls'
 import {
@@ -216,11 +217,7 @@ function readOwner(
         pid: parsed.pid,
         started: parsed.started,
         bin: parsed.bin,
-        stackName:
-          typeof parsed.stackName === 'string' &&
-          /^[a-z0-9][a-z0-9-]*$/.test(parsed.stackName)
-            ? parsed.stackName
-            : undefined
+        stackName: isStackName(parsed.stackName) ? parsed.stackName : undefined
       }
   } catch {}
   return undefined
@@ -268,13 +265,16 @@ export async function reapOrphanSessions(deps: EdgeCliDeps): Promise<void> {
     if (!ownDirectory(found)) continue
     const owner = readOwner(found)
     if (owner == null || runAlive(owner)) continue
-    const home = `${found.replace(/\.reaping-\d+$/, '')}.reaping-${process.pid}`
+    // Where the session was opened, its engine's data directory under it,
+    // also for a home a gone reaper had claimed:
+    const opened = found.replace(/\.reaping-\d+$/, '')
+    const home = `${opened}.reaping-${process.pid}`
     try {
       renameSync(found, home)
     } catch {
       continue // Another run claimed it first.
     }
-    await stopOrphanEngine(home, join(found, 'data'), owner, deps)
+    await stopOrphanEngine(home, join(opened, 'data'), owner, deps)
     try {
       const { isOurs, waitGone } = engineWatch(
         join(owner.bin, 'edgeEngine.js'),
@@ -315,7 +315,7 @@ export async function reapOrphanSessions(deps: EdgeCliDeps): Promise<void> {
  * its engine by a profile hashed from that path, which still canonicalizes
  * the same with its leaf gone. A session
  * whose owner file names no stack, or whose bundle is gone, is left to the
- * signals that follow; so is a stop that fails.
+ * signals that follow; so is a stop that fails, which is said.
  */
 async function stopOrphanEngine(
   home: string,
@@ -325,7 +325,7 @@ async function stopOrphanEngine(
 ): Promise<void> {
   const script = join(owner.bin, 'edgeCli.js')
   if (owner.stackName == null || !existsSync(script)) return
-  await deps
+  const answer = await deps
     .exec(
       process.execPath,
       [
@@ -343,7 +343,17 @@ async function stopOrphanEngine(
         timeoutMs: REAP_STOP_MS
       }
     )
-    .catch(() => undefined)
+    .catch((error: unknown) => errorMessage(error))
+  if (typeof answer === 'string' || answer.code !== 0)
+    deps.say(
+      `could not ask the engine of a run that is gone to stop (${
+        typeof answer === 'string'
+          ? answer
+          : answer.killed != null
+          ? 'killed at its time limit'
+          : `exit ${answer.code}`
+      }); signalling it instead`
+    )
 }
 
 /** The last lines of a failed child's output, for its error. */

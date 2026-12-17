@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   statSync,
   symlinkSync,
   writeFileSync
@@ -274,9 +275,55 @@ describe('reapOrphanSessions', () => {
       assert.equal(existsSync(home), false)
   })
 
-  it('falls back to signals when the stop fails', async () => {
+  it('stops the engine of a home a gone reaper had claimed where it was opened', async () => {
     const b = bench()
-    b.deps.exec = async () => await Promise.reject(new Error('spawn failed'))
+    const lib = join(checkout(), 'lib')
+    const dropped = orphan(
+      b.tmp,
+      lib,
+      'dropped.reaping-99999999',
+      99_001,
+      'p07'
+    )
+    writeFileSync(join(dropped.bin, 'edgeCli.js'), '// cli')
+    b.deps.runAlive = () => false
+
+    await reapOrphanSessions(b.deps)
+
+    assert.equal(b.calls.length, 1)
+    const args = b.calls[0].args
+    assert.equal(
+      args[args.indexOf('-d') + 1],
+      join(b.tmp, 'e2e-cli-dropped', 'data')
+    )
+    assert.equal(existsSync(dropped.home), false)
+  })
+
+  it('leaves a home another run claims first', async () => {
+    const b = bench()
+    const lib = join(checkout(), 'lib')
+    const gone = orphan(b.tmp, lib, 'gone', 99_001, 'p07')
+    writeFileSync(join(gone.bin, 'edgeCli.js'), '// cli')
+    startEngine(gone.home, 4242)
+    b.live.add(4242)
+    const other = `${gone.home}.reaping-1`
+    // Another run renames it between this one's look and its claim:
+    b.deps.runAlive = () => {
+      renameSync(gone.home, other)
+      return false
+    }
+
+    await reapOrphanSessions(b.deps)
+
+    assert.deepEqual(b.calls, [])
+    assert.deepEqual(b.signals, [])
+    assert.deepEqual(b.lines, [])
+    assert.equal(existsSync(other), true)
+    assert.equal(existsSync(gone.bin), true)
+  })
+
+  it('says a stop that fails, and falls back to signals', async () => {
+    const b = bench(() => ({ code: 7 }))
     const lib = join(checkout(), 'lib')
     const gone = orphan(b.tmp, lib, 'gone', 99_001, 'p07')
     writeFileSync(join(gone.bin, 'edgeCli.js'), '// cli')
@@ -290,6 +337,10 @@ describe('reapOrphanSessions', () => {
 
     assert.deepEqual(b.signals, [[4242, 'SIGTERM']])
     assert.equal(existsSync(gone.home), false)
+    assert.deepEqual(b.lines, [
+      'could not ask the engine of a run that is gone to stop (exit 7); signalling it instead',
+      'removed the CLI session of a run that is gone (pid 99001)'
+    ])
   })
 
   it("never signals another process's pid, nor removes a copy outside a lib/", async () => {
