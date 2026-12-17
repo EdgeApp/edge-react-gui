@@ -27,14 +27,23 @@ import { isPlainObject } from '../../util/predicates'
 import { withDeadline } from '../../util/withDeadline'
 import { resolveApiCredentials, type StackApiKeys } from './apiCredentials'
 import { loadAppConfigFrom } from './appConfig'
-import { defaultDirectory, resolveDirectory } from './cliConfig'
+import {
+  defaultDirectory,
+  resolveDirectory,
+  stackDirectoryError
+} from './cliConfig'
 import { cliHomeFile } from './cliHome'
 import { errorMessage } from './errors'
 import type { EventHub } from './events'
 import { configureExchangeInfo, makeRollupExchangeInfo } from './exchangeInfo'
 import { FAKE_SERVERS } from './fakeServers'
 import { cliOsParams, fetchPluginKeys, getKeysAppId } from './fetchPluginKeys'
-import { keysSearchPaths, loadKeysFrom, mergePluginApiKeys } from './keysConfig'
+import {
+  keysSearchPaths,
+  loadKeysFrom,
+  localPluginApiKeys,
+  mergePluginApiKeys
+} from './keysConfig'
 import type { EngineLogger } from './logger'
 import { hasNodeApiSigner, makeNodeApiSigner } from './nodeApiSigner'
 import { asPluginKeysEntry, withoutUndefined } from './schemas'
@@ -467,7 +476,9 @@ export async function makeCoreContext(
 
   const appId = opts.appId ?? ''
   // Never the production directory under `--stack`, even for a caller that
-  // skipped the CLI's own resolution.
+  // skipped the CLI's own checks: an explicit one is refused here too.
+  const refused = stackDirectoryError(opts.directory, opts.stack)
+  if (refused != null) throw new Error(refused)
   const directory = resolveDirectory({
     explicit: opts.directory,
     file: {},
@@ -492,6 +503,15 @@ export async function makeCoreContext(
       plan.stackKeys
     )
   const apiSigner = useNativeSigner ? makeNodeApiSigner() : undefined
+  const local = localPluginApiKeys(
+    keysConfig.pluginApiKeys,
+    plan.stackKeys != null
+  )
+  if (local.ignored)
+    opts.logger?.info(
+      'Ignoring keys.json pluginApiKeys: --stack never sends local plugin keys to a stack'
+    )
+  keysConfig.pluginApiKeys = local.pluginApiKeys
 
   if (apiSigner == null && effectiveApiKey === '') {
     // Names the install case, because that is the common one: a package

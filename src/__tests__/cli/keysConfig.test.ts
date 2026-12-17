@@ -14,6 +14,7 @@ import {
   keysSearchPaths,
   loadKeys,
   loadKeysFrom,
+  localPluginApiKeys,
   mergePluginApiKeys
 } from '../../cli/engine/keysConfig'
 import { readJsonConfig } from '../../cli/engine/readJsonConfig'
@@ -46,6 +47,24 @@ describe('mergePluginApiKeys', () => {
  * Driven end to end rather than through a seam, because `cliHome.ts` resolves
  * `os.homedir()` at call time for this: two temp directories and a stub.
  */
+describe('localPluginApiKeys', () => {
+  it('keeps the local plugin keys outside --stack, and drops them under it', () => {
+    const keys = { ethereum: { alchemyApiKey: 'prod-key' } }
+    expect(localPluginApiKeys(keys, false)).toEqual({
+      pluginApiKeys: keys,
+      ignored: false
+    })
+    expect(localPluginApiKeys(keys, true)).toEqual({
+      pluginApiKeys: {},
+      ignored: true
+    })
+    expect(localPluginApiKeys(undefined, true)).toEqual({
+      pluginApiKeys: {},
+      ignored: false
+    })
+  })
+})
+
 describe('loadKeys', () => {
   let home = ''
   let cwd = ''

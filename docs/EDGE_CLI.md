@@ -462,7 +462,9 @@ host, so a production signature sent to a stack could be replayed against
 production. The key that would be used without `--stack` (`-k`, else the
 config file's, else `keys.json`'s) is kept when it is one of the stack's,
 with its stack secret; otherwise the stack's `cli` pair is used, and a `-k`
-that is not a stack key is refused.
+that is not a stack key is refused. A `keys.json`'s `pluginApiKeys` are not
+used either: a stack's info server can point a plugin at any host with a key
+in its URL, so local plugin keys would reach the stack's logs.
 
 A stack's info server serves no plugin keys, so the plugins that need keys
 turn on only from a `config.json`'s `corePlugins`, as they do in the app: run

@@ -123,7 +123,7 @@ export function defaultStackDirectory(stack: string): string {
  */
 export function resolveDirectory(opts: {
   explicit?: string
-  file: { directory?: string; workingDir?: string }
+  file: Partial<Pick<CliConfig, 'directory' | 'workingDir'>>
   stack?: string
 }): string {
   const { explicit, file, stack } = opts

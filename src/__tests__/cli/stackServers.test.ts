@@ -205,6 +205,8 @@ describe("a stack's data directory", () => {
       ).toContain('production data directory')
     } finally {
       jest.restoreAllMocks()
+      fs.rmSync(link, { force: true })
+      fs.rmSync(real, { recursive: true, force: true })
     }
     expect(parseCliArgs(['-d', defaultDirectory()]).options.directory).toBe(
       defaultDirectory()

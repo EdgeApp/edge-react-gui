@@ -42,13 +42,16 @@ interface ApiCredentials {
   apiSecret?: Uint8Array
   useNativeSigner: boolean
   /**
-   * That the native signer was not used, when it was not.
+   * That the native signer is ruled out whatever the addon: `-k`, a key
+   * that does not own `keys.json`'s secret, `EDGE_CLI_FORCE_KEYS_JSON=1`,
+   * or `--stack`. False when the signer is skipped only because its addon
+   * could not be loaded.
    *
-   * There are three reasons, and the engine logs them apart: `--stack`
-   * (which it tests first, by its plan's stack keys), "I asked for
-   * keys.json", and "the addon could not be loaded". An operator who has
-   * built the addon and is still being served the floor `appKeys` layer has
-   * to be able to tell the last two apart.
+   * The engine logs the reasons apart: `--stack` (which it tests first, by
+   * its plan's stack keys), "I asked for keys.json", and "the addon could
+   * not be loaded". An operator who has built the addon and is still being
+   * served the floor `appKeys` layer has to be able to tell the last two
+   * apart.
    */
   forceKeysJson: boolean
 }
