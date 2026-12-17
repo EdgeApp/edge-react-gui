@@ -20,10 +20,11 @@
 //     plugins that need keys, as the app's does. Each call is
 //     `node <lib>/e2e-cli-…/edgeCli.js --stack <name> -d <data>
 //     --timeout=270 …`, run one at a time, with no other variable of the
-//     runner's than PATH, so the work and tester keys never reach it. Each is written to
-//     `<runDir>/cli.log` (mode 0600) through `hide`, with each sessionId's
-//     token, each key field and each value of 8 or more characters the
-//     call passed hidden too (a PIN, shorter, only as a `pin` field);
+//     runner's than PATH, so the work and tester keys never reach it. Each
+//     is written to `<runDir>/cli.log` (mode 0600) through `hide`, with each
+//     sessionId's token, each key field and each value of 8 or more
+//     characters the call passed hidden too (a PIN, shorter, only as a
+//     `pin` field);
 //   - `close` stops the session's engines, waits for them to be gone (ending
 //     by pid any still there that `ps` shows running this session's engine
 //     bundle; one `ps` cannot describe is waited for, never signalled),
