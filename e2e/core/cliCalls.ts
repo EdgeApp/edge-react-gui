@@ -60,9 +60,16 @@ const REFUSED_COMMAND_FLAGS = new Set(['out'])
  * Commands that print an account's or a wallet's keys, or the PIN: their
  * answers would reach cli.log. `get-wallet-info` answers the wallet's `keys`
  * object, and `admin-repo-get` a repo's decrypted text, which for a wallet
- * repo is its keys, with the repo's sync key on the command line.
+ * repo is its keys. The `admin-repo-*` and `admin-sync-repo` commands also
+ * take a repo's sync key as their positional, which would reach `ps` and
+ * cli.log's command line.
  */
 const KEY_EXPORT_COMMANDS = new Set([
+  // A repo's sync key is their positional, on the command line:
+  'admin-repo-list',
+  'admin-repo-set',
+  'admin-repo-delete',
+  'admin-sync-repo',
   'all-keys',
   'get-display-private-key',
   'get-raw-private-key',
@@ -107,7 +114,7 @@ export function cliCallProblem(
     }: the runner sets every global flag`
   }
   if (KEY_EXPORT_COMMANDS.has(command)) {
-    return `ctx.cli: ${command} prints keys or the PIN, which would be logged`
+    return `ctx.cli: ${command} prints keys or the PIN, or takes a sync key, which would be logged`
   }
   for (const [index, arg] of rest.entries()) {
     // A secret global flag's short spelling, bare or `-p=value`, by the
@@ -120,9 +127,15 @@ export function cliCallProblem(
     ) {
       return `ctx.cli: ${global.short} is a secret flag: pass secrets as EDGE_CLI_* variables`
     }
+    // No command takes a single-dash argument, so the CLI would only echo
+    // it back in its usage error, as `-psecret` would be:
+    if (/^-[^-]/.test(arg)) {
+      return 'ctx.cli: a single-dash argument after the command is refused: the CLI takes none there, and would echo it'
+    }
     if (!arg.startsWith('--')) continue
     const [flag, ...valueParts] = arg.slice(2).split('=')
-    if (SECRET_FLAGS.has(flag)) {
+    // Any case: the CLI refuses `--Password=…`, echoing it.
+    if (SECRET_FLAGS.has(flag.toLowerCase())) {
       return `ctx.cli: --${flag} is a secret flag: pass secrets as EDGE_CLI_* variables`
     }
     // `--flag=value`, or `--flag value` as the CLI also takes it:

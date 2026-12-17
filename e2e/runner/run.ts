@@ -687,8 +687,16 @@ export async function runTest(
       phase = undefined
     }
     watch.during = 'scenario'
-    const containment = deps.containment ?? new Containment({ say })
-    const uninstall = containment.install()
+    let containment: Containment
+    let uninstall: () => void
+    try {
+      containment = deps.containment ?? new Containment({ say })
+      uninstall = containment.install()
+    } catch (error) {
+      // The session's home and bundle copy hold keys: never left behind.
+      await cliSession?.close().catch(() => {})
+      throw error
+    }
     try {
       await containment.within(runId, async () => {
         await containment.guard(

@@ -353,8 +353,14 @@ function openSession(
   const engineBundle = join(binDir, 'edgeEngine.js')
   const isOurs = (pid: number): boolean =>
     commandOf(pid)?.includes(engineBundle) === true
+  /**
+   * A recorded engine still to wait for: a live pid that is ours, or whose
+   * command `ps` cannot tell (no `ps`, or BusyBox's, which has no `-p`).
+   * Only a pid `ps` confirms is ever signalled.
+   */
   const alive = (pid: number): boolean =>
-    (deps.alive ?? pidAlive)(pid) && isOurs(pid)
+    (deps.alive ?? pidAlive)(pid) &&
+    (isOurs(pid) || commandOf(pid) === undefined)
   const pause =
     deps.pause ??
     (async (ms: number) => {
@@ -432,16 +438,18 @@ function openSession(
       if (closed) return
       closed = true
       await queue
-      const started = enginePids(home).filter(isOurs)
+      const started = enginePids(home)
       if (started.length > 0) {
-        // A stop that answers is not yet an engine that is gone: it logs
-        // out and closes the core after, writing under the home. So every
-        // engine the home recorded is waited for, and one that did not stop
-        // on request is ended by its pid.
+        // Sent whenever the home records an engine: the stop reaches the
+        // profile's socket and needs no pid, so it works where `ps` cannot
+        // confirm one. A stop that answers is not yet an engine that is
+        // gone: it logs out and closes the core after, writing under the
+        // home. So every engine the home recorded is waited for, and one
+        // that did not stop on request is ended by its pid.
         // --no-spawn: a stop that finds no engine answering must not boot
         // one on the stack only to stop it.
         const stopped = await call(['--no-spawn', 'engine-stop'], {})
-        for (const pid of enginePids(home).filter(isOurs)) {
+        for (const pid of enginePids(home)) {
           if (!started.includes(pid)) started.push(pid)
         }
         if (stopped.code !== 0) {

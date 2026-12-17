@@ -5,7 +5,9 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   statSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -26,7 +28,7 @@ import {
   psCommandOf
 } from './edgeCli'
 import { HarnessFault } from './errors'
-import type { Exec, ExecOptions } from './exec'
+import { type Exec, execFile, type ExecOptions } from './exec'
 import { forgetAll, remember } from './redact'
 
 const KEY = { apiKey: 'cli-key', apiSecret: 'ab'.repeat(32) }
@@ -602,10 +604,40 @@ describe('a CLI session', () => {
     startEngine(home, 5151)
     b.foreign.add(5151)
     await session.close()
-    // The build alone: no engine-stop for an engine that is not there.
-    assert.equal(b.calls.length, 1)
+    // A stop that boots nothing, and no wait or signal for that pid:
+    assert.deepEqual(b.calls.at(-1)?.args.slice(-2), [
+      '--no-spawn',
+      'engine-stop'
+    ])
     assert.deepEqual(b.signals, [])
     assert.deepEqual(b.paused, [])
+    assert.equal(existsSync(home), false)
+  })
+
+  it('stops and waits for an engine ps cannot confirm, but never signals it', async () => {
+    const b = bench(call =>
+      call.args.includes('engine-stop') ? { code: 1 } : { code: 0 }
+    )
+    // No ps, or BusyBox's: no command for any pid.
+    b.deps.commandOf = () => undefined
+    let polls = 0
+    b.deps.pause = async () => {
+      // It stops on the third look:
+      if (++polls === 3) b.live.delete(6161)
+    }
+    const cli = await buildEdgeCli(checkout(), b.deps)
+    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+    const home = homeOf(b.tmp)
+    startEngine(home, 6161)
+    b.live.add(6161)
+    await session.close()
+    assert.deepEqual(b.calls.at(-1)?.args.slice(-2), [
+      '--no-spawn',
+      'engine-stop'
+    ])
+    assert.equal(polls, 3)
+    assert.deepEqual(b.signals, [])
     assert.equal(existsSync(home), false)
   })
 
@@ -643,6 +675,51 @@ describe('a CLI session', () => {
       'crashed in sess_<hidden>\n'
     )
     assert.equal(existsSync(home), false)
+  })
+})
+
+describe('a CLI session running a real bundle', () => {
+  it("runs the copy with node, resolving its requires from the checkout's node_modules, with only PATH and HOME, from its home", async () => {
+    const dir = checkout()
+    // The checkout's dependencies, as a real checkout has them:
+    symlinkSync(join(process.cwd(), 'node_modules'), join(dir, 'node_modules'))
+    writeFileSync(
+      join(dir, 'lib', 'edgeCli.js'),
+      [
+        "const { asObject, asString } = require('cleaners')",
+        'const answer = asObject({ cwd: asString })({ cwd: process.cwd() })',
+        'answer.env = Object.keys(process.env).sort()',
+        'answer.args = process.argv.slice(2)',
+        'console.log(JSON.stringify(answer))'
+      ].join('\n')
+    )
+    const b = bench()
+    // The build is faked; every session call is the real execFile:
+    b.deps.exec = async (file, args, options) =>
+      file === 'npm'
+        ? { code: 0, stdout: '', stderr: '' }
+        : await execFile(file, args, options)
+    const cli = await buildEdgeCli(dir, b.deps)
+    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+    const home = homeOf(b.tmp)
+    const answer = await session.run(['account-info'], {})
+    assert.equal(answer.code, 0, answer.stderr)
+    const json: { cwd: string; env: string[]; args: string[] } = JSON.parse(
+      answer.stdout
+    )
+    assert.equal(realpathSync(json.cwd), realpathSync(home))
+    for (const name of json.env)
+      assert.ok(
+        ['PATH', 'HOME'].includes(name) ||
+          name.startsWith('EDGE_CLI_') ||
+          // macOS gives every process this one:
+          name === '__CF_USER_TEXT_ENCODING',
+        `unexpected variable ${name}`
+      )
+    assert.deepEqual(json.args.slice(0, 2), ['--stack', 'p07'])
+    assert.equal(json.args.at(-1), 'account-info')
+    await session.close()
   })
 })
 

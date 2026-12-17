@@ -52,6 +52,8 @@ describe('cliCallProblem', () => {
     ['--password=hunter2'],
     ['-p', 'hunter2'],
     ['-p=hunter2'],
+    ['--Password=hunter2'],
+    ['--PIN=1234'],
     ['--pin=1234'],
     ['--login-key=abc'],
     ['--otp-reset-token=abc'],
@@ -63,8 +65,32 @@ describe('cliCallProblem', () => {
     expect(problem).not.toContain('hunter2')
   })
 
+  it('refuses any other single-dash argument after the command, never quoting it', () => {
+    for (const arg of ['-phunter2', '-x', '-Phunter2']) {
+      const problem = cliCallProblem(['account-info', arg], {})
+      expect(problem).toMatch(/single-dash argument/)
+      expect(problem).not.toContain('hunter2')
+    }
+  })
+
+  it('refuses the commands that take a sync key on their command line', () => {
+    for (const command of [
+      'admin-repo-list',
+      'admin-repo-set',
+      'admin-repo-delete',
+      'admin-sync-repo'
+    ]) {
+      expect(cliCallProblem([command, 'deadbeef'], {})).toMatch(
+        /takes a sync key/
+      )
+    }
+  })
+
   it('takes key material only as @env, on every command the CLI reads it on', () => {
     for (const [command, flags] of Object.entries(KEY_MATERIAL_ENV)) {
+      // A command refused outright (admin-repo-set takes a sync key) never
+      // reaches its flags:
+      if (cliCallProblem([command], {}) != null) continue
       for (const flag of Object.keys(flags)) {
         expect(cliCallProblem([command, `--${flag}=seed words`], {})).toMatch(
           /carries key material/
