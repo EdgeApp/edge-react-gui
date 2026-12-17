@@ -371,8 +371,22 @@ export async function runScenario(
     }
 
     const control = opts.control ?? makeControlClient(handoff.stack.control)
-    // Requests before this offset came from stack up or world restores:
-    const launchOffset = (await control.serverLog('caddy', 'end')).to
+    // Requests before this offset came from stack up or world restores, or
+    // from the scenario's own CLI calls: each call moves it past its own
+    // requests, so a CLI call before the first checkpoint cannot stand in
+    // for the app at that checkpoint's check that the app reached the stack.
+    let launchOffset = (await control.serverLog('caddy', 'end')).to
+    const liveCli = live.cli
+    const cli: CliRunner | undefined =
+      liveCli == null
+        ? undefined
+        : {
+            run: async (args, env) => {
+              const answer = await liveCli.run(args, env)
+              launchOffset = (await control.serverLog('caddy', 'end')).to
+              return answer
+            }
+          }
     const names = roles.map(role => role.role)
     const deviceOf = (role: string): EdgeDevice => ctx.device(role)
     const ctx = makeContext({
@@ -383,7 +397,7 @@ export async function runScenario(
       composition: handoff.composition ?? {},
       declaredSecrets: spec.secrets ?? [],
       secrets: handoff.secrets ?? {},
-      ...(spec.cli === true ? { cli: live.cli } : {}),
+      ...(spec.cli === true ? { cli } : {}),
       runDir: handoff.runDir,
       log,
       checkpoint: makeCheckpoint({
@@ -406,7 +420,7 @@ export async function runScenario(
           handoff.stack.hosts.info,
           handoff.stack.hosts.sync
         ],
-        launchOffset,
+        launchOffset: () => launchOffset,
         specId: spec.id,
         scenario,
         e2eDir: opts.e2eDir ?? join(__dirname, '..'),

@@ -151,6 +151,7 @@ describe('the real harness', () => {
     assert.deepEqual(cli, [
       'cli build',
       `cli open p07 ${cliKey.apiKey}`,
+      'cli engine-config',
       'cli login-with-password --username=e2e-hello-user',
       'cli wait-for-all-wallets',
       'cli currency-wallets',

@@ -525,6 +525,38 @@ describe('runScenario checks the handoff first', () => {
     expect(answers).toEqual([{ loggedIn: true }])
   })
 
+  it("does not let a CLI call before the first checkpoint stand in for the app's requests", async () => {
+    // The app never calls the stack; the CLI's sign-in does, before launch:
+    device.launchApp = async params => {
+      device.log.push({ command: 'launchApp', params })
+      return {}
+    }
+    const spec = {
+      ...hello,
+      cli: true,
+      scenarios: {
+        hello: async (ctx: EdgeE2eContext) => {
+          await ctx.cli(['login-with-password', '--username=u'])
+          await hello.scenarios.hello(ctx)
+        }
+      }
+    }
+    const withCli: Live = {
+      ...live(),
+      cli: {
+        run: async () => {
+          accessLog += `{"request":{"host":"${LOGIN_HOST}"}}\n`
+          return { code: 0, stdout: '{}', stderr: '' }
+        }
+      }
+    }
+    const result = await runScenario(spec, 'hello', handoff(), withCli, {
+      control
+    })
+    expect(result.status).toBe('failed')
+    expect(result.reason).toContain('the app sent no request to the stack')
+  })
+
   it('blocks a spec that declares cli when the runner gives none', async () => {
     const result = await runScenario(
       { ...hello, cli: true },
