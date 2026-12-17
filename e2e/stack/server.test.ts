@@ -273,6 +273,27 @@ describe('config and main', () => {
     expect(() =>
       asStackConfig({ ...base, rates: { ...rates, unit: '' } })
     ).toThrow('rates.unit')
+    const withCoinrank = {
+      ...rates,
+      redisUrl: 'redis://127.0.0.1:6379/0',
+      defaultCoinrank: { markets: [] }
+    }
+    expect(asStackConfig({ ...base, rates: withCoinrank }).rates).toEqual({
+      ...rates,
+      coinrank: {
+        redisUrl: 'redis://127.0.0.1:6379/0',
+        defaultCoinrank: { markets: [] }
+      }
+    })
+    expect(() =>
+      asStackConfig({
+        ...base,
+        rates: { ...withCoinrank, defaultCoinrank: { markets: 1 } }
+      })
+    ).toThrow('config: rates.defaultCoinrank.markets must be an array')
+    expect(() =>
+      asStackConfig({ ...base, rates: { ...withCoinrank, redisUrl: '' } })
+    ).toThrow('config: rates.redisUrl')
     const push = { url: 'http://127.0.0.1:8060', adminKey: 'k' }
     expect(asStackConfig({ ...base, push }).push).toEqual(push)
     expect(() => asStackConfig({ ...base, push: { url: 'u' } })).toThrow(
