@@ -347,6 +347,27 @@ describe('reapOrphanSessions', () => {
     assert.equal(existsSync(gone.bin), true)
   })
 
+  it('says an engine that neither the stop nor `ps` can reach is left running', async () => {
+    const b = bench(() => ({ code: 7 }))
+    const lib = join(checkout(), 'lib')
+    const gone = orphan(b.tmp, lib, 'gone', 99_001, 'p07')
+    writeFileSync(join(gone.bin, 'edgeCli.js'), '// cli')
+    startEngine(gone.home, 4242)
+    b.live.add(4242)
+    b.deps.commandOf = () => undefined
+    b.deps.runAlive = () => false
+
+    await reapOrphanSessions(b.deps)
+
+    assert.deepEqual(b.signals, [])
+    assert.equal(existsSync(gone.home), false)
+    assert.deepEqual(b.lines, [
+      'could not ask the engine of a run that is gone to stop (exit 7)',
+      'the CLI engine 4242 of a run that is gone is still running and `ps` cannot describe it, so it was left; its session is removed',
+      'removed the CLI session of a run that is gone (pid 99001)'
+    ])
+  })
+
   it('says a stop that fails, and falls back to signals', async () => {
     const b = bench(() => ({ code: 7 }))
     const lib = join(checkout(), 'lib')
@@ -363,7 +384,7 @@ describe('reapOrphanSessions', () => {
     assert.deepEqual(b.signals, [[4242, 'SIGTERM']])
     assert.equal(existsSync(gone.home), false)
     assert.deepEqual(b.lines, [
-      'could not ask the engine of a run that is gone to stop (exit 7); signalling it instead',
+      'could not ask the engine of a run that is gone to stop (exit 7)',
       'removed the CLI session of a run that is gone (pid 99001)'
     ])
   })

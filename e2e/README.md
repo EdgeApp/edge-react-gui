@@ -83,8 +83,8 @@ a time. `rigs/edgeCli.ts` has `cliOk` (a call that must succeed and answer JSON
 of the shape its cleaner names; a nonzero exit fails the scenario, since the
 CLI is the product's code, but a killed call, a usage error, exit 2, and a
 request that got no answer, exit 6, are harness errors; an engine that did not
-boot, exit 7, or that closed the connection mid-call or never answered within the runner's
-`--timeout=270` is the product's),
+boot, exit 7, or that closed the connection mid-call or never answered within
+the runner's `--timeout=270` is the product's),
 `cliRequirePlugins(ctx, pluginIds)` (a harness error when one of the plugins is
 not on, naming the checkout's `config.json`, or the CLI's disabled plugins and
 the app's plugin table for one `config.json` cannot turn on), `cliSignIn(ctx,

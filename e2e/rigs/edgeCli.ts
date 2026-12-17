@@ -84,11 +84,10 @@ export function cliSaid(answer: CliResult): string {
  * Runs a CLI call that must succeed and answer JSON of the given shape, and
  * answers it cleaned. The CLI is this checkout's own, so a call that fails
  * is the product's failure, as a checkpoint's is, and so is an engine that
- * did not boot (exit 7), closed the connection mid-call or never answered within the runner's
- * `--timeout=270`;
- * but a call the
- * runner killed at its time limit, a usage error (exit 2, the spec's
- * arguments) and a request that got no answer (exit 6) are harness errors.
+ * did not boot (exit 7), closed the connection mid-call or never answered
+ * within the runner's `--timeout=270`; but a call the runner killed at its
+ * time limit, a usage error (exit 2, the spec's arguments) and a request
+ * that got no answer (exit 6) are harness errors.
  */
 export async function cliOk<T>(
   ctx: EdgeE2eContext,

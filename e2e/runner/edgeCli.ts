@@ -158,6 +158,7 @@ function engineWatch(
   deps: EdgeCliDeps
 ): {
   isOurs: (pid: number) => boolean
+  alive: (pid: number) => boolean
   waitGone: (pids: number[]) => Promise<void>
 } {
   const kill = deps.kill ?? ((pid, signal) => process.kill(pid, signal))
@@ -195,7 +196,7 @@ function engineWatch(
       } catch {}
     }
   }
-  return { isOurs, waitGone }
+  return { isOurs, alive, waitGone }
 }
 
 const defaultPause = async (ms: number): Promise<void> => {
@@ -277,7 +278,7 @@ export async function reapOrphanSessions(deps: EdgeCliDeps): Promise<void> {
     }
     await stopOrphanEngine(home, join(opened, 'data'), owner, deps)
     try {
-      const { isOurs, waitGone } = engineWatch(
+      const { isOurs, alive, waitGone } = engineWatch(
         join(owner.bin, 'edgeEngine.js'),
         deps
       )
@@ -288,6 +289,11 @@ export async function reapOrphanSessions(deps: EdgeCliDeps): Promise<void> {
         } catch {}
       }
       await waitGone(pids)
+      // Only one `ps` cannot describe is left by now, never signalled:
+      for (const pid of pids.filter(alive))
+        deps.say(
+          `the CLI engine ${pid} of a run that is gone is still running and \`ps\` cannot describe it, so it was left; its session is removed`
+        )
       rmSync(home, { recursive: true, force: true })
       if (
         basename(owner.bin).startsWith(SESSION_PREFIX) &&
@@ -313,8 +319,9 @@ export async function reapOrphanSessions(deps: EdgeCliDeps): Promise<void> {
  * the session's own bundle, home and stack, so it needs no `ps`. The home is
  * the claimed one, where the engine's run file and socket moved with it, but
  * `-d` names the data directory where the engine booted: the client finds
- * its engine by a profile hashed from that path, which still canonicalizes
- * the same with its leaf gone. A session
+ * its engine by a profile hashed from that path, which canonicalizes the
+ * same though the home under it is gone: the nearest ancestor that exists
+ * is resolved and the rest kept as written. A session
  * whose owner file names no stack, or whose bundle is gone, is left to the
  * signals that follow; so is a stop that fails, which is said.
  */
@@ -353,7 +360,7 @@ async function stopOrphanEngine(
           : answer.killed != null
           ? 'killed at its time limit'
           : `exit ${answer.code}`
-      }); signalling it instead`
+      })`
     )
 }
 
@@ -424,9 +431,9 @@ export async function buildEdgeCli(
 /**
  * The fields of the checkout's `config.json` the CLI reads, through the
  * CLI's own cleaner: which plugins it turns on, and with what. A missing
- * file answers undefined; one that cannot be read, does not parse or has a field
- * of the wrong type is a fault naming the file, without quoting it (it
- * holds keys).
+ * file answers undefined; one that cannot be read, does not parse or has a
+ * field of the wrong type is a fault naming the file, without quoting it
+ * (it holds keys).
  */
 export function cliAppConfig(
   checkout: string
