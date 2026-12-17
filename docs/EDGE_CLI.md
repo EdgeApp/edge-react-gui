@@ -880,6 +880,7 @@ src/cli/
     apiCredentials.ts  # Which key and which signer every request uses
     testerServers.ts   # Re-export of src/util/testerServers
     fakeServers.ts     # The in-process --fake server URLs
+    stackName.ts       # The stack pool's names, with no imports
     stackServers.ts    # --stack names and their edgetest.co hosts
     serverMode.ts      # -t / --fake / --stack, resolved for the profile hash
     routes/            # status, login, account, wallets, …

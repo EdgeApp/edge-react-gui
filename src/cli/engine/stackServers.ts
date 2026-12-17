@@ -19,6 +19,7 @@
 import type { JsonObject } from 'edge-core-js'
 
 import type { ServerResolver } from '../../util/network'
+import { isStackName, STACK_POOL_SIZE } from './stackName'
 
 export const STACK_DOMAIN = 'edgetest.co'
 
@@ -32,18 +33,7 @@ export interface StackServers {
   referralServer: string
 }
 
-/** How many stacks the pool has: `p01` … `p32`, as the runner's `POOL`. */
-export const STACK_POOL_SIZE = 32
-
-/**
- * A stack name: one of the pool's, `p01` … `p32`. A name outside the pool
- * has no stack behind it, and its hosts would go to whatever DNS answers.
- */
-export function isStackName(name: unknown): name is string {
-  if (typeof name !== 'string' || !/^p\d{2}$/.test(name)) return false
-  const n = Number(name.slice(1))
-  return n >= 1 && n <= STACK_POOL_SIZE
-}
+export { isStackName, STACK_POOL_SIZE } from './stackName'
 
 /** The hosts of stack `name`, which must already be a valid name. */
 export function stackServers(name: string): StackServers {
