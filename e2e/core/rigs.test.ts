@@ -379,20 +379,28 @@ describe('the CLI rigs', () => {
     }
   })
 
-  it('names unloaded wallets by plugin, else by wallet type', async () => {
+  it('names unloaded wallets by plugin', async () => {
     const { ctx } = cliCtx([
       {
         code: 0,
         stdout: JSON.stringify({
           unloadedWallets: [
-            { pluginId: 'bitcoin', walletType: 'wallet:bitcoin' },
-            { pluginId: null, walletType: 'wallet:zcash' }
+            {
+              pluginId: 'bitcoin',
+              walletType: 'wallet:bitcoin',
+              pluginRegistered: true
+            },
+            {
+              pluginId: 'zcash',
+              walletType: 'wallet:zcash',
+              pluginRegistered: true
+            }
           ]
         })
       }
     ])
     await expect(cliWalletNames(ctx)).rejects.toThrow(
-      'edge-cli could not load bitcoin, wallet:zcash wallets'
+      'edge-cli could not load bitcoin, zcash wallets'
     )
   })
 

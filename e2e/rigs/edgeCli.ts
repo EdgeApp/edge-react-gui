@@ -5,7 +5,6 @@ import {
   asMaybe,
   asNull,
   asObject,
-  asOptional,
   asString,
   type Cleaner
 } from 'cleaners'
@@ -114,8 +113,8 @@ const asWaitAnswer = asObject({
   unloadedWallets: asArray(
     asObject({
       pluginId: asStringOrNull,
-      walletType: asStringOrNull,
-      pluginRegistered: asOptional(asBoolean, true)
+      walletType: asString,
+      pluginRegistered: asBoolean
     })
   )
 })
@@ -128,10 +127,9 @@ const asWalletsAnswer = asObject({
 /** The names of the signed-in account's wallets, once every one has loaded. */
 export async function cliWalletNames(ctx: EdgeE2eContext): Promise<string[]> {
   const loaded = await cliOk(ctx, ['wait-for-all-wallets'], asWaitAnswer)
-  const name = (wallet: {
-    pluginId: string | null
-    walletType: string | null
-  }): string => wallet.pluginId ?? wallet.walletType ?? 'unknown'
+  const name = (
+    wallet: ReturnType<typeof asWaitAnswer>['unloadedWallets'][number]
+  ): string => wallet.pluginId ?? wallet.walletType
   // No plugin for the wallet type: the CLI's plugins come from the
   // checkout's config.json, so that is the setup, not the app.
   const unplugged = loaded.unloadedWallets.filter(
