@@ -18,8 +18,8 @@
 //     `corePlugins`, `swapPlugins` and `BETA_FEATURES`. A stack's info server
 //     gives every key an empty layer, so that file is what turns on the
 //     plugins that need keys, as the app's does. Each call is
-//     `node <lib>/e2e-cli-…/edgeCli.js --stack <name> -d <data> …`, run one
-//     at a time, with no other variable of the runner's than PATH, so the
+//     `node <lib>/e2e-cli-…/edgeCli.js --stack <name> -d <data>
+//     --timeout=270 …`, run one at a time, with no other variable of the runner's than PATH, so the
 //     work and tester keys never reach it. Each is written to
 //     `<runDir>/cli.log` (mode 0600) through `hide`, with each sessionId's
 //     token, each key field and each value of 8 or more characters the
@@ -71,6 +71,14 @@ import type { ApiKeyPair } from './stacks/baseline'
 export const CLI_BUILD_MS = 5 * 60_000
 /** How long one CLI call may take: a login or a sync waits on the stack. */
 export const CLI_CALL_MS = 5 * 60_000
+/**
+ * The CLI's own bound on a call (its `--timeout`), a little under the
+ * runner's, so a slow stack ends the call with the CLI's own timeout answer
+ * rather than its 120 s default, and the runner's kill stays the backstop.
+ */
+export const CLI_TIMEOUT_SECONDS = Math.floor((CLI_CALL_MS - 30_000) / 1000)
+/** How long the reaper's `engine-stop` of an orphan's engine may take. */
+const REAP_STOP_MS = 30_000
 /**
  * How long a stopped engine may take to be gone: the engine's own bound on
  * its shutdown (draining requests still in flight, such as one whose call
@@ -191,7 +199,9 @@ const defaultPause = async (ms: number): Promise<void> => {
 }
 
 /** The run a session's home names, or undefined when it names none. */
-function readOwner(home: string): (LockProcess & { bin: string }) | undefined {
+function readOwner(
+  home: string
+): (LockProcess & { bin: string; stackName?: string }) | undefined {
   try {
     const parsed = JSON.parse(readFileSync(join(home, OWNER_FILE), 'utf8'))
     if (
@@ -200,7 +210,16 @@ function readOwner(home: string): (LockProcess & { bin: string }) | undefined {
       typeof parsed?.started === 'string' &&
       typeof parsed?.bin === 'string'
     )
-      return { pid: parsed.pid, started: parsed.started, bin: parsed.bin }
+      return {
+        pid: parsed.pid,
+        started: parsed.started,
+        bin: parsed.bin,
+        stackName:
+          typeof parsed.stackName === 'string' &&
+          /^[a-z0-9][a-z0-9-]*$/.test(parsed.stackName)
+            ? parsed.stackName
+            : undefined
+      }
   } catch {}
   return undefined
 }
@@ -220,8 +239,9 @@ function ownDirectory(path: string): boolean {
  * never reaches `close`, and its engine, spawned detached, outlives it,
  * syncing a signed-in account with the stack until the account's auto-logout.
  * Only this user's homes are looked at, and only those that name their run,
- * judged as a lock's holder is. Each one's engines are sent SIGTERM (only a
- * pid `ps` shows running the session's engine bundle) and waited for, then
+ * judged as a lock's holder is. Each one's engine is asked to stop, as
+ * `close` would ask it, then sent SIGTERM (only a pid `ps` shows running the
+ * session's engine bundle) and waited for, then
  * its home is removed, with its bundle's copy when that is a `lib/e2e-cli-…`
  * directory of this user's. Runs that start together sweep together, so a
  * home is claimed first, by renaming it to `<home>.reaping-<pid>`: one rename
@@ -252,6 +272,7 @@ export async function reapOrphanSessions(deps: EdgeCliDeps): Promise<void> {
     } catch {
       continue // Another run claimed it first.
     }
+    await stopOrphanEngine(home, owner, deps)
     try {
       const { isOurs, waitGone } = engineWatch(
         join(owner.bin, 'edgeEngine.js'),
@@ -282,6 +303,40 @@ export async function reapOrphanSessions(deps: EdgeCliDeps): Promise<void> {
       )
     }
   }
+}
+
+/**
+ * Asks an orphan's engine to stop, as `close` would have: `engine-stop` with
+ * the session's own bundle, home and stack, so it needs no `ps`. A session
+ * whose owner file names no stack, or whose bundle is gone, is left to the
+ * signals that follow; so is a stop that fails.
+ */
+async function stopOrphanEngine(
+  home: string,
+  owner: { bin: string; stackName?: string },
+  deps: EdgeCliDeps
+): Promise<void> {
+  const script = join(owner.bin, 'edgeCli.js')
+  if (owner.stackName == null || !existsSync(script)) return
+  await deps
+    .exec(
+      process.execPath,
+      [
+        script,
+        '--stack',
+        owner.stackName,
+        '-d',
+        join(home, 'data'),
+        '--no-spawn',
+        'engine-stop'
+      ],
+      {
+        cwd: home,
+        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home },
+        timeoutMs: REAP_STOP_MS
+      }
+    )
+    .catch(() => undefined)
 }
 
 /** The last lines of a failed child's output, for its error. */
@@ -463,7 +518,8 @@ function openSession(
       JSON.stringify({
         pid: process.pid,
         started: PROCESS_STARTED.toISOString(),
-        bin
+        bin,
+        stackName: options.stackName
       }),
       { mode: 0o600 }
     )
@@ -516,6 +572,7 @@ function openSession(
         options.stackName,
         '-d',
         data,
+        `--timeout=${CLI_TIMEOUT_SECONDS}`,
         ...args
       ],
       { cwd: home, env: env(extra), timeoutMs: CLI_CALL_MS }

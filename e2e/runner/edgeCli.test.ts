@@ -27,6 +27,7 @@ import {
   buildEdgeCli,
   CLI_BUILD_MS,
   CLI_CALL_MS,
+  CLI_TIMEOUT_SECONDS,
   cliAppConfig,
   type EdgeCliDeps,
   ENGINE_GONE_MS,
@@ -183,7 +184,8 @@ describe('reapOrphanSessions', () => {
     tmp: string,
     lib: string,
     name: string,
-    pid: number
+    pid: number,
+    stackName?: string
   ): { home: string; bin: string } => {
     const home = join(tmp, `e2e-cli-${name}`)
     const bin = join(lib, `e2e-cli-${name}`)
@@ -191,7 +193,7 @@ describe('reapOrphanSessions', () => {
     mkdirSync(bin, { recursive: true })
     writeFileSync(
       join(home, 'e2e-owner.json'),
-      JSON.stringify({ pid, started: new Date().toISOString(), bin })
+      JSON.stringify({ pid, started: new Date().toISOString(), bin, stackName })
     )
     return { home, bin }
   }
@@ -221,6 +223,72 @@ describe('reapOrphanSessions', () => {
     assert.deepEqual(b.lines, [
       'removed the CLI session of a run that is gone (pid 99001)'
     ])
+  })
+
+  it("asks an orphan's engine to stop with its own bundle before any signal", async () => {
+    const order: string[] = []
+    const b = bench(call => {
+      order.push(`exec ${call.args.at(-1) ?? ''}`)
+      return { code: 0 }
+    })
+    const lib = join(checkout(), 'lib')
+    const gone = orphan(b.tmp, lib, 'gone', 99_001, 'p07')
+    const unnamed = orphan(b.tmp, lib, 'unnamed', 99_002)
+    const odd = orphan(b.tmp, lib, 'odd', 99_003, '--rm')
+    for (const { bin } of [gone, unnamed, odd])
+      writeFileSync(join(bin, 'edgeCli.js'), '// cli')
+    startEngine(gone.home, 4242)
+    b.live.add(4242)
+    b.deps.commandOf = pid =>
+      b.live.has(pid) ? `node ${join(gone.bin, 'edgeEngine.js')}` : undefined
+    const kill = b.deps.kill
+    b.deps.kill = (pid, signal) => {
+      order.push(`kill ${signal ?? ''}`)
+      kill?.(pid, signal)
+    }
+    b.deps.runAlive = () => false
+
+    await reapOrphanSessions(b.deps)
+
+    // Only the session that names a well-formed stack is asked:
+    assert.equal(b.calls.length, 1)
+    const [call] = b.calls
+    const claimed = call.options?.cwd ?? ''
+    assert.match(claimed, /e2e-cli-gone\.reaping-\d+$/)
+    assert.deepEqual(call.args, [
+      join(gone.bin, 'edgeCli.js'),
+      '--stack',
+      'p07',
+      '-d',
+      join(claimed, 'data'),
+      '--no-spawn',
+      'engine-stop'
+    ])
+    assert.deepEqual(call.options?.env, {
+      PATH: process.env.PATH ?? '/usr/bin:/bin',
+      HOME: claimed
+    })
+    assert.deepEqual(order, ['exec engine-stop', 'kill SIGTERM'])
+    for (const { home } of [gone, unnamed, odd])
+      assert.equal(existsSync(home), false)
+  })
+
+  it('falls back to signals when the stop fails', async () => {
+    const b = bench()
+    b.deps.exec = async () => await Promise.reject(new Error('spawn failed'))
+    const lib = join(checkout(), 'lib')
+    const gone = orphan(b.tmp, lib, 'gone', 99_001, 'p07')
+    writeFileSync(join(gone.bin, 'edgeCli.js'), '// cli')
+    startEngine(gone.home, 4242)
+    b.live.add(4242)
+    b.deps.commandOf = pid =>
+      b.live.has(pid) ? `node ${join(gone.bin, 'edgeEngine.js')}` : undefined
+    b.deps.runAlive = () => false
+
+    await reapOrphanSessions(b.deps)
+
+    assert.deepEqual(b.signals, [[4242, 'SIGTERM']])
+    assert.equal(existsSync(gone.home), false)
   })
 
   it("never signals another process's pid, nor removes a copy outside a lib/", async () => {
@@ -517,6 +585,7 @@ describe('a CLI session', () => {
       'p07',
       '-d',
       join(home, 'data'),
+      `--timeout=${CLI_TIMEOUT_SECONDS}`,
       'login-with-password',
       '--username=u'
     ])
@@ -569,9 +638,15 @@ describe('a CLI session', () => {
     cli.open({ stackName: 'p07', runDir, key: KEY })
     const home = homeOf(b.tmp)
     const owner = asJSON(
-      asObject({ pid: asNumber, started: asString, bin: asString })
+      asObject({
+        pid: asNumber,
+        started: asString,
+        bin: asString,
+        stackName: asString
+      })
     )(readFileSync(join(home, 'e2e-owner.json'), 'utf8'))
     assert.equal(owner.pid, process.pid)
+    assert.equal(owner.stackName, 'p07')
     assert.equal(owner.bin, binOf(dir))
     assert.ok(Math.abs(Date.parse(owner.started) - Date.now()) < 3_600_000)
     assert.equal(statSync(join(home, 'e2e-owner.json')).mode & 0o777, 0o600)
@@ -906,6 +981,7 @@ describe('a CLI session running a real bundle', () => {
         `unexpected variable ${name}`
       )
     assert.deepEqual(json.args.slice(0, 2), ['--stack', 'p07'])
+    assert.ok(json.args.includes(`--timeout=${CLI_TIMEOUT_SECONDS}`))
     assert.equal(json.args.at(-1), 'account-info')
     await session.close()
   })

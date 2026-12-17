@@ -670,6 +670,8 @@ it; a test file of another checkout blocks. In order:
    `lib/`, so its requires resolve from the checkout's `node_modules`,
    never through a shared `/tmp`; and `<run dir>/cli.log` (mode 0600),
    each call written whole with its answer and exit, one call at a time,
+   each with `--timeout=270`, so a slow stack ends a call with the CLI's own
+   timeout answer, under the runner's 5-minute limit on a call,
    with every secret the runner knows, each value of 8 or more characters
    the call passed, each sessionId and each key field (`pin` among them)
    hidden. When the scenario ends, before the
@@ -683,10 +685,13 @@ it; a test file of another checkout blocks. In order:
    killed before that (Ctrl-C, SIGKILL) leaves its session, and its
    detached engine, which keeps a signed-in account syncing with the stack:
    each home names the run that opened it (`e2e-owner.json`: pid, start,
-   bundle copy), and the next run's CLI build reaps every one of this
-   user's homes whose run is gone, judged as a lock's holder is. It sends
-   SIGTERM to the engines `ps` shows running that session's bundle, waits
-   for them as above, and removes the home and its `lib/e2e-cli-*` copy.
+   bundle copy, stack), and the next run's CLI build reaps every one of this
+   user's homes whose run is gone, judged as a lock's holder is. It asks
+   the session's engine to stop as `close` would (`--no-spawn engine-stop`
+   with the session's own bundle, home and stack, so it needs no `ps`),
+   then sends SIGTERM to the engines `ps` shows running that session's
+   bundle, waits for them as above, and removes the home and its
+   `lib/e2e-cli-*` copy.
    Runs that start together claim a home first, by renaming it to
    `<home>.reaping-<pid>` (one rename wins; a home a live reaper holds is
    skipped), and a home that cannot be reaped is said and passed over, so
