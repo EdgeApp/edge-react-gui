@@ -9,6 +9,7 @@ import {
   setFakeServerConfig
 } from '../../util/fake/fakeE2eStack'
 import { makeRecordingFetch } from '../../util/fake/fakeFetch'
+import { INFO_TEST_SERVER } from '../../util/maestro'
 import type * as NetworkModule from '../../util/network'
 
 // `makeReactNativeDisklet()` is the app's document storage, which
@@ -31,7 +32,9 @@ const PRODUCTION_LISTS = {
  */
 function freshNetwork(
   disklet: Disklet,
-  flags: FakeServerConfig = {}
+  flags: FakeServerConfig = {},
+  /** Keep the info list the app picks, rather than the known one. */
+  appInfo = false
 ): typeof NetworkModule {
   let out: typeof NetworkModule | undefined
   jest.isolateModules(() => {
@@ -42,7 +45,7 @@ function freshNetwork(
     // The app's own wiring, over known production lists:
     network.configureNetwork({
       ...require('../../util/appNetwork').appNetworkOptions(),
-      infoServers: PRODUCTION_LISTS.info,
+      ...(appInfo ? {} : { infoServers: PRODUCTION_LISTS.info }),
       referralServers: PRODUCTION_LISTS.referral,
       notificationServers: PRODUCTION_LISTS.push
     })
@@ -111,5 +114,59 @@ describe('network with a saved test stack', () => {
     const network = freshNetwork(await makeStackDisklet('{"name":"p07"}'))
     const urls = await pingAll(network)
     expect(urls.every(url => !url.includes('edgetest.co'))).toBe(true)
+  })
+})
+
+describe('info servers, as the app picks them', () => {
+  const ping = async (
+    disklet: Disklet,
+    flags: FakeServerConfig
+  ): Promise<string[]> => {
+    const network = freshNetwork(disklet, flags, true)
+    const { fetch, urls } = makeRecordingFetch()
+    await network.fetchInfo('v1/ping', undefined, 5000, fetch)
+    return urls
+  }
+
+  it("asks the stack's info host alone, ahead of every other setting", async () => {
+    expect(
+      await ping(await makeStackDisklet('{"name":"p07"}'), {
+        ENABLE_E2E_STACKS: true,
+        ENABLE_TEST_SERVERS: true,
+        INFO_SERVER: ['http://info.local']
+      })
+    ).toEqual(['https://info.p07.edgetest.co/v1/ping'])
+  })
+
+  it("asks config.json's INFO_SERVER alone, even with test servers on", async () => {
+    expect(
+      await ping(await makeStackDisklet(), {
+        ENABLE_E2E_STACKS: true,
+        ENABLE_TEST_SERVERS: true,
+        INFO_SERVER: ['http://info.local']
+      })
+    ).toEqual(['http://info.local/v1/ping'])
+  })
+
+  it('asks the tester host alone when the build uses test servers', async () => {
+    for (const flags of [
+      { ENABLE_TEST_SERVERS: true },
+      { ENABLE_TEST_SERVERS: true, INFO_SERVER: [] },
+      { ENABLE_MAESTRO_BUILD: true }
+    ]) {
+      expect(await ping(await makeStackDisklet(), flags)).toEqual([
+        `${INFO_TEST_SERVER}/v1/ping`
+      ])
+    }
+  })
+
+  it('asks a production host otherwise', async () => {
+    const urls = await ping(await makeStackDisklet(), {
+      ENABLE_E2E_STACKS: true
+    })
+    expect(urls.length).toBe(1)
+    expect(['https://info1.edge.app', 'https://info2.edge.app']).toContain(
+      new URL(urls[0]).origin
+    )
   })
 })
