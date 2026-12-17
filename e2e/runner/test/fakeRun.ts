@@ -15,7 +15,7 @@ import type { GoldenStore } from '../goldens'
 import type { HarnessModule, StackHandle } from '../harness'
 import type { RunDeps } from '../run'
 import { type FakeMason, testTarget } from './fakeMason'
-import { testConfig } from './fakes'
+import { testConfig, writeFixtureApiKeys } from './fakes'
 
 /** The fixture harness: the harness's exports, recording each attach. */
 export const FIXTURE_HARNESS = `
@@ -129,14 +129,7 @@ export function fixtureCheckout(options: { spec?: string } = {}): {
   }
   write('package.json', '{ "name": "edge-react-gui-fixture" }\n')
   write('e2e/core/harness.ts', FIXTURE_HARNESS)
-  const pair = (n: number): object => ({
-    apiKey: `fixture-key-${n}`,
-    apiSecret: `${n}`.repeat(64)
-  })
-  write(
-    'e2e/fixtures/stack/apiKeys.json',
-    JSON.stringify({ app: pair(1), harness: pair(2), cli: pair(3) })
-  )
+  writeFixtureApiKeys(checkout)
   write('e2e/tests/accounts/login/wallets.e2e.ts', options.spec ?? FIXTURE_SPEC)
   return {
     checkout,

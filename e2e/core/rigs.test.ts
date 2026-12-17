@@ -18,7 +18,7 @@ import {
   QUOTE_SEARCH_TITLE
 } from '../rigs/swap'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
-import { parseCliJson } from './cliCalls'
+import { callCli, type CliOptions, type CliRunner } from './cliCalls'
 import type { EdgeE2eContext } from './context'
 import { DeviceError } from './device'
 import { CheckpointFailure, HarnessError } from './result'
@@ -277,27 +277,23 @@ describe('the CLI rigs', () => {
     }>
   ): { ctx: EdgeE2eContext; calls: string[][] } => {
     const calls: string[][] = []
-    const ctx = {
-      cli: async (args: string[]) => {
+    // The runner's side answers each raw result in turn; `callCli` shapes it
+    // as `ctx.cli` does:
+    const runner: CliRunner = {
+      run: async args => {
         calls.push(args)
         const {
           code,
           stdout = '',
           stderr = '',
           killed
-        } = answers.shift() ?? {
-          code: 0,
-          stdout: '{}'
-        }
-        const json = parseCliJson(stdout)
-        return {
-          code,
-          stdout,
-          stderr,
-          ...(killed == null ? {} : { killed }),
-          ...(json == null ? {} : { json })
-        }
+        } = answers.shift() ?? { code: 0, stdout: '{}' }
+        return { code, stdout, stderr, ...(killed == null ? {} : { killed }) }
       }
+    }
+    const ctx = {
+      cli: async (args: string[], opts?: CliOptions) =>
+        await callCli(runner, args, opts ?? {}, () => {})
     } as unknown as EdgeE2eContext
     return { ctx, calls }
   }
