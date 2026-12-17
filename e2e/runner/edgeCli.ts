@@ -54,7 +54,7 @@ import { basename, dirname, join } from 'node:path'
 import { asAppConfigFile } from '../../src/cli/engine/appConfig'
 import { readRunFileAt, RUN_FILE_NAME } from '../../src/cli/engine/runFile'
 import { SHUTDOWN_WAIT_MS } from '../../src/cli/engine/shutdownTiming'
-import { isStackName } from '../../src/cli/engine/stackServers'
+import { isStackName } from '../../src/cli/engine/stackName'
 import { errorMessage } from '../../src/util/errorMessage'
 import type { CliRunner } from '../core/cliCalls'
 import {
@@ -178,7 +178,10 @@ function engineWatch(
   const pause = deps.pause ?? defaultPause
   /**
    * Waits for every pid to be gone, and at the deadline kills what is left
-   * that `ps` shows is ours; one it cannot describe is left alone.
+   * that `ps` shows is ours; one it cannot describe is left alone. Each it
+   * killed and each it left is said: an engine that outlived its own
+   * shutdown bound is this checkout's bug, and one left running is still
+   * signed in to the stack.
    */
   const waitGone = async (pids: number[]): Promise<void> => {
     let left = pids.filter(pid => alive(pid))
@@ -190,10 +193,19 @@ function engineWatch(
       await pause(ENGINE_POLL_MS)
       left = left.filter(pid => alive(pid))
     }
-    for (const pid of left.filter(isOurs)) {
-      try {
-        kill(pid, 'SIGKILL')
-      } catch {}
+    const seconds = Math.round(ENGINE_GONE_MS / 1000)
+    for (const pid of left) {
+      if (isOurs(pid)) {
+        try {
+          kill(pid, 'SIGKILL')
+        } catch {}
+        deps.say(
+          `the CLI engine (pid ${pid}) was still there after ${seconds} s: killed`
+        )
+      } else
+        deps.say(
+          `the CLI engine (pid ${pid}) was still there after ${seconds} s, and \`ps\` cannot confirm it is ours, so it was left running`
+        )
     }
   }
   return { isOurs, alive, waitGone }
@@ -278,7 +290,7 @@ export async function reapOrphanSessions(deps: EdgeCliDeps): Promise<void> {
     }
     await stopOrphanEngine(home, join(opened, 'data'), owner, deps)
     try {
-      const { isOurs, alive, waitGone } = engineWatch(
+      const { isOurs, waitGone } = engineWatch(
         join(owner.bin, 'edgeEngine.js'),
         deps
       )
@@ -289,11 +301,11 @@ export async function reapOrphanSessions(deps: EdgeCliDeps): Promise<void> {
         } catch {}
       }
       await waitGone(pids)
-      // Only one `ps` cannot describe is left by now, never signalled:
-      for (const pid of pids.filter(alive))
-        deps.say(
-          `the CLI engine ${pid} of a run that is gone is still running and \`ps\` cannot describe it, so it was left; its session is removed`
-        )
+      // An engine still shutting down after the claim writes where it was
+      // opened (a sync finishing, say), re-creating that path with no owner
+      // file, which no later sweep would ever look at:
+      if (ownDirectory(opened) && !existsSync(join(opened, OWNER_FILE)))
+        rmSync(opened, { recursive: true, force: true })
       rmSync(home, { recursive: true, force: true })
       if (
         basename(owner.bin).startsWith(SESSION_PREFIX) &&
@@ -640,7 +652,11 @@ function openSession(
         const text = readFileSync(from, 'utf8')
         mkdirSync(kept, { recursive: true, mode: 0o700 })
         writeFileSync(join(kept, name), redact(text), { mode: 0o600 })
-      } catch {}
+      } catch (error) {
+        deps.say(
+          `could not keep the CLI engine log ${name}: ${errorMessage(error)}`
+        )
+      }
     }
     const logs = join(home, '.edge-cli', 'logs')
     if (existsSync(logs))
@@ -697,12 +713,9 @@ function openSession(
           (error: unknown): ExecResult => {
             // The stop could not run or its transcript line could not be
             // written (ENOSPC): said, then treated as a stop that failed, so
-            // its engines are sent SIGTERM, the same request again.
-            deps.say(
-              `the CLI engine stop failed: ${errorMessage(
-                error
-              )}; stopping it by signal`
-            )
+            // its engines `ps` shows are ours are sent SIGTERM, the same
+            // request again.
+            deps.say(`the CLI engine stop failed: ${errorMessage(error)}`)
             return { code: 1, stdout: '', stderr: '' }
           }
         )

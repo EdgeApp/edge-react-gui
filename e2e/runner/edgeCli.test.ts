@@ -363,9 +363,49 @@ describe('reapOrphanSessions', () => {
     assert.equal(existsSync(gone.home), false)
     assert.deepEqual(b.lines, [
       'could not ask the engine of a run that is gone to stop (exit 7)',
-      'the CLI engine 4242 of a run that is gone is still running and `ps` cannot describe it, so it was left; its session is removed',
+      'the CLI engine (pid 4242) was still there after 240 s, and `ps` cannot confirm it is ours, so it was left running',
       'removed the CLI session of a run that is gone (pid 99001)'
     ])
+  })
+
+  it('says a stop killed at its time limit', async () => {
+    const b = bench(() => ({ code: 1, killed: 'gone' }))
+    const lib = join(checkout(), 'lib')
+    const gone = orphan(b.tmp, lib, 'gone', 99_001, 'p07')
+    writeFileSync(join(gone.bin, 'edgeCli.js'), '// cli')
+    b.deps.runAlive = () => false
+
+    await reapOrphanSessions(b.deps)
+
+    assert.deepEqual(b.lines, [
+      'could not ask the engine of a run that is gone to stop (killed at its time limit)',
+      'removed the CLI session of a run that is gone (pid 99001)'
+    ])
+  })
+
+  it('removes the path an engine re-creates as it shuts down', async () => {
+    const b = bench(() => ({ code: 0 }))
+    const lib = join(checkout(), 'lib')
+    const gone = orphan(b.tmp, lib, 'gone', 99_001, 'p07')
+    writeFileSync(join(gone.bin, 'edgeCli.js'), '// cli')
+    startEngine(gone.home, 4242)
+    b.live.add(4242)
+    b.deps.commandOf = pid =>
+      b.live.has(pid) ? `node ${join(gone.bin, 'edgeEngine.js')}` : undefined
+    // The engine, signalled, finishes a sync under the path it was opened at:
+    b.deps.kill = pid => {
+      mkdirSync(join(gone.home, 'data', 'repo'), { recursive: true })
+      b.live.delete(pid)
+    }
+    // A session another run opens meanwhile, which names its run, is kept:
+    const other = orphan(b.tmp, lib, 'other', 99_002, 'p07')
+    b.deps.runAlive = owner => owner.pid === 99_002
+
+    await reapOrphanSessions(b.deps)
+
+    assert.equal(existsSync(gone.home), false)
+    assert.deepEqual(readdirSync(b.tmp), ['e2e-cli-other'])
+    assert.equal(existsSync(other.home), true)
   })
 
   it('says a stop that fails, and falls back to signals', async () => {
@@ -733,7 +773,8 @@ describe('a CLI session', () => {
     const b = bench()
     const cli = await buildEdgeCli(dir, b.deps)
     const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
-    cli.open({ stackName: 'p07', runDir, key: KEY })
+    const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+    await session.run(['account-info'], {})
     const home = homeOf(b.tmp)
     const owner = asJSON(
       asObject({
@@ -753,6 +794,15 @@ describe('a CLI session', () => {
     await reapOrphanSessions(b.deps)
     assert.equal(existsSync(home), false)
     assert.equal(existsSync(binOf(dir) ?? join(dir, 'lib', 'none')), false)
+    // The stop names the engine the session's calls booted, by the same
+    // stack and data directory:
+    const flag = (args: string[], name: string): string | undefined =>
+      args[args.indexOf(name) + 1]
+    const made = b.calls.find(call => call.args.includes('account-info'))
+    const stop = b.calls.find(call => call.args.includes('engine-stop'))
+    assert.ok(made != null && stop != null)
+    assert.equal(flag(stop.args, '-d'), flag(made.args, '-d'))
+    assert.equal(flag(stop.args, '--stack'), flag(made.args, '--stack'))
   })
 
   it('writes each call to cli.log whole, naming its variables and hiding secrets', async () => {
@@ -924,6 +974,14 @@ describe('a CLI session', () => {
     ])
     assert.equal(b.paused.length, ENGINE_GONE_MS / 250)
     assert.equal(existsSync(home), false)
+    const seconds = Math.round(ENGINE_GONE_MS / 1000)
+    assert.deepEqual(
+      b.lines.filter(line => line.includes('still there')),
+      [4242, 4343].map(
+        pid =>
+          `the CLI engine (pid ${pid}) was still there after ${seconds} s: killed`
+      )
+    )
   })
 
   it('never waits on or signals a recorded pid the OS gave to another process', async () => {
@@ -963,10 +1021,7 @@ describe('a CLI session', () => {
     // by signal:
     assert.deepEqual(b.signals, [[4242, 'SIGTERM']])
     assert.equal(existsSync(home), false)
-    assert.match(
-      b.lines.at(-1) ?? '',
-      /^the CLI engine stop failed: EACCES.*; stopping it by signal$/
-    )
+    assert.match(b.lines.at(-1) ?? '', /^the CLI engine stop failed: EACCES/)
   })
 
   it('stops and waits for an engine ps cannot confirm, but never signals it', async () => {
@@ -1028,6 +1083,33 @@ describe('a CLI session', () => {
         'utf8'
       ),
       'crashed in sess_<hidden>\n'
+    )
+    assert.equal(existsSync(home), false)
+  })
+
+  it('says a log it cannot keep, and keeps the rest', async () => {
+    const b = bench()
+    const cli = await buildEdgeCli(checkout(), b.deps)
+    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+    const home = homeOf(b.tmp)
+    const logs = join(home, '.edge-cli', 'logs')
+    mkdirSync(logs, { recursive: true })
+    // A directory where a log file should be, so reading it throws EISDIR:
+    mkdirSync(join(logs, 'engine-bad.log'))
+    writeFileSync(join(logs, 'engine-good.log'), 'fine\n')
+    await session.close()
+    assert.equal(
+      readFileSync(join(runDir, 'cli-engine-logs', 'engine-good.log'), 'utf8'),
+      'fine\n'
+    )
+    assert.ok(
+      b.lines.some(line =>
+        line.startsWith(
+          'could not keep the CLI engine log engine-bad.log: EISDIR'
+        )
+      ),
+      b.lines.join('\n')
     )
     assert.equal(existsSync(home), false)
   })
