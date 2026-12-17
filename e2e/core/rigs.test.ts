@@ -1,0 +1,510 @@
+import { describe, expect, it } from '@jest/globals'
+import { asBoolean, asObject } from 'cleaners'
+
+import { cliOk, cliRequirePlugins, cliWalletNames } from '../rigs/edgeCli'
+import {
+  launchOffStack,
+  OFF_STACK_RETRY_MS,
+  OFF_STACK_TRIES,
+  WELCOME_TEXT
+} from '../rigs/launch'
+import { openPasswordSignIn } from '../rigs/login'
+import { dismissModals } from '../rigs/modals'
+import { openSettings, SETTINGS_SCROLL_MS } from '../rigs/sideMenu'
+import {
+  endQuoteSearch,
+  EXCHANGE_ERROR,
+  QUOTE_SEARCH_MS,
+  QUOTE_SEARCH_TITLE
+} from '../rigs/swap'
+import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
+import { callCli, type CliOptions, type CliRunner } from './cliCalls'
+import type { EdgeE2eContext } from './context'
+import { DeviceError } from './device'
+import { CheckpointFailure, HarnessError } from './result'
+
+const APP = 'app.edge.develop'
+
+const contextOf = (device: FakeDevice, logs: string[] = []): EdgeE2eContext =>
+  ({
+    device: () => device,
+    app: () => APP,
+    log: (line: string) => logs.push(line)
+  } as unknown as EdgeE2eContext)
+
+describe('the fake device', () => {
+  it('refuses a selector field Mason ignores on a phone, nested or not', async () => {
+    const device = makeFakeDevice({ screen: ['Allow'] })
+    await expect(
+      device.tapOn({ textRegex: '^Allow$', optional: true })
+    ).rejects.toThrow(
+      'tapOn: Mason ignores textRegex on a phone, so the step would match the first element'
+    )
+    await expect(
+      device.assertVisible({ text: 'Allow', below: { textContains: 'Allo' } })
+    ).rejects.toThrow('Mason ignores below.textContains on a phone')
+    await device.tapOn({
+      text: 'Allow',
+      below: { id: 'sheet' },
+      optional: true
+    })
+  })
+})
+
+describe('launchOffStack', () => {
+  it('clears the app, then launches it to the welcome screen', async () => {
+    const device = makeFakeDevice({ screen: [WELCOME_TEXT] })
+    const sleeps: number[] = []
+    await launchOffStack(contextOf(device), 'phone', async ms => {
+      sleeps.push(ms)
+    })
+    expect(device.steps()).toEqual([
+      `clearState ${APP}`,
+      `launchApp ${APP}`,
+      `assertVisible ${WELCOME_TEXT}`
+    ])
+    expect(sleeps).toEqual([])
+  })
+
+  it('launches again, after a pause, while the reinstall is in progress', async () => {
+    const device = makeFakeDevice({ screen: [WELCOME_TEXT] })
+    let launches = 0
+    const launchApp = device.launchApp.bind(device)
+    device.launchApp = async params => {
+      await launchApp(params)
+      if (++launches === 1) {
+        throw new DeviceError('COMMAND_FAILED', 'Installation In progress')
+      }
+      return {}
+    }
+    const logs: string[] = []
+    const sleeps: number[] = []
+    await launchOffStack(contextOf(device, logs), 'phone', async ms => {
+      sleeps.push(ms)
+    })
+    expect(launches).toBe(2)
+    expect(sleeps).toEqual([OFF_STACK_RETRY_MS])
+    expect(
+      device.steps().filter(step => step.startsWith('clearState'))
+    ).toEqual([`clearState ${APP}`])
+    expect(logs).toEqual([
+      `launch after clearState: try 1 of ${OFF_STACK_TRIES} failed (Installation In progress); launching again in ${
+        OFF_STACK_RETRY_MS / 1000
+      } s`
+    ])
+  })
+
+  it('fails as the last try did when no launch reaches the welcome screen', async () => {
+    const device = makeFakeDevice({ screen: [] })
+    const sleeps: number[] = []
+    await expect(
+      launchOffStack(contextOf(device), 'phone', async ms => {
+        sleeps.push(ms)
+      })
+    ).rejects.toMatchObject({ code: 'COMMAND_FAILED' })
+    expect(
+      device.steps().filter(step => step.startsWith('launchApp'))
+    ).toHaveLength(OFF_STACK_TRIES)
+    expect(sleeps).toHaveLength(OFF_STACK_TRIES - 1)
+  })
+})
+
+describe('openSettings', () => {
+  it('opens Settings only, with no row', async () => {
+    const device = makeFakeDevice({ screen: ['Settings'] })
+    await openSettings(contextOf(device), 'phone')
+    expect(device.steps()).toEqual(['tapOn Settings', 'waitForAnimationToEnd'])
+  })
+
+  it("scrolls to a row below the fold with Settings' own wait, and taps it", async () => {
+    const device = makeFakeDevice({ screen: ['Settings', 'Export Logs'] })
+    await openSettings(contextOf(device), 'phone', 'Export Logs')
+    expect(device.steps()).toEqual([
+      'tapOn Settings',
+      'waitForAnimationToEnd',
+      'scrollUntilVisible Export Logs',
+      'tapOn Export Logs'
+    ])
+    const scroll = device.log.find(
+      ({ command }) => command === 'scrollUntilVisible'
+    )
+    expect(scroll?.params).toEqual({
+      element: { text: 'Export Logs' },
+      direction: 'DOWN',
+      timeout: SETTINGS_SCROLL_MS
+    })
+  })
+})
+
+describe('openPasswordSignIn', () => {
+  it("taps the sign-in link's text, then its id when the text is missing", async () => {
+    const byText = makeFakeDevice({
+      screen: ['Already have an account? Sign in']
+    })
+    await openPasswordSignIn(contextOf(byText), 'phone')
+    expect(byText.steps()).toEqual(['tapOn Already have an account? Sign in'])
+
+    const byId = makeFakeDevice({ screen: ['alreadyHaveAccountButton'] })
+    await openPasswordSignIn(contextOf(byId), 'phone')
+    expect(byId.steps()).toContain('tapOn alreadyHaveAccountButton')
+  })
+})
+
+describe('endQuoteSearch', () => {
+  it('waits for the search to end, then answers the error card from one read', async () => {
+    const device = makeFakeDevice({
+      screen: ['Exchange', EXCHANGE_ERROR, 'thornode: 503', 'Next']
+    })
+    expect(await endQuoteSearch(contextOf(device), 'phone')).toEqual([
+      EXCHANGE_ERROR,
+      'thornode: 503'
+    ])
+    expect(device.steps()).toEqual([
+      `assertNotVisible ${QUOTE_SEARCH_TITLE}`,
+      'waitForAnimationToEnd',
+      'hierarchy'
+    ])
+    expect(device.log[0].params).toEqual({
+      text: QUOTE_SEARCH_TITLE,
+      timeout: QUOTE_SEARCH_MS
+    })
+  })
+
+  it('finds a card whose title and message share one label', async () => {
+    const card = `${EXCHANGE_ERROR}, thornode: 503`
+    const device = makeFakeDevice({ screen: [card, 'Next'] })
+    expect(await endQuoteSearch(contextOf(device), 'phone')).toEqual([
+      card,
+      'Next'
+    ])
+  })
+
+  it('answers undefined when the search ends anywhere else', async () => {
+    const device = makeFakeDevice({
+      screen: ['Confirm Quote', 'Slide to Confirm']
+    })
+    expect(await endQuoteSearch(contextOf(device), 'phone')).toBeUndefined()
+  })
+
+  it('fails as the step did while the search goes on', async () => {
+    const device = makeFakeDevice({ screen: [QUOTE_SEARCH_TITLE] })
+    await expect(
+      endQuoteSearch(contextOf(device), 'phone')
+    ).rejects.toMatchObject({ code: 'COMMAND_FAILED' })
+    expect(device.steps()).not.toContain('hierarchy')
+  })
+
+  it("lets the screen read's own error through", async () => {
+    const device = makeFakeDevice({
+      screen: [EXCHANGE_ERROR],
+      faults: { hierarchy: 'DEVICE_LOST' }
+    })
+    await expect(
+      endQuoteSearch(contextOf(device), 'phone')
+    ).rejects.toMatchObject({ code: 'DEVICE_LOST' })
+  })
+})
+
+describe('dismissModals', () => {
+  const taps = (device: FakeDevice): unknown[] =>
+    device.log
+      .filter(({ command }) => command === 'tapOn')
+      .map(({ params }) => {
+        const { text, below, optional } = params as Record<string, unknown>
+        return { text, below, optional }
+      })
+
+  it('declines notifications with Cancel by default', async () => {
+    const device = makeFakeDevice()
+    await dismissModals(contextOf(device))
+    expect(taps(device)).toEqual([
+      {
+        text: 'Cancel',
+        below: { text: 'Security is Our Priority' },
+        optional: true
+      },
+      {
+        text: 'Dismiss',
+        below: { text: 'How Did You Discover Edge?' },
+        optional: true
+      },
+      {
+        text: 'Not Now',
+        below: { text: 'Claim Your Web3 Handle' },
+        optional: true
+      }
+    ])
+    const declined = makeFakeDevice()
+    await dismissModals(contextOf(declined), undefined, {
+      notifications: 'cancel'
+    })
+    expect(taps(declined)).toEqual(taps(device))
+  })
+
+  it("grants notifications: Enable, then the phone's Allow, by its whole label", async () => {
+    const device = makeFakeDevice()
+    await dismissModals(contextOf(device), 'phone', { notifications: 'enable' })
+    expect(taps(device)).toEqual([
+      // By its whole label, not the 2FA card's "Enable Two-Factor …":
+      {
+        text: '^Enable$',
+        below: { text: 'Security is Our Priority' },
+        optional: true
+      },
+      // A phone matches an anchored `text` as a regular expression:
+      { text: '^Allow$', below: undefined, optional: true },
+      {
+        text: 'Dismiss',
+        below: { text: 'How Did You Discover Edge?' },
+        optional: true
+      },
+      {
+        text: 'Not Now',
+        below: { text: 'Claim Your Web3 Handle' },
+        optional: true
+      }
+    ])
+  })
+})
+
+describe('the CLI rigs', () => {
+  const cliCtx = (
+    answers: Array<{
+      code: number
+      stdout?: string
+      stderr?: string
+      killed?: boolean
+    }>
+  ): { ctx: EdgeE2eContext; calls: string[][] } => {
+    const calls: string[][] = []
+    // The runner's side answers each raw result in turn; `callCli` shapes it
+    // as `ctx.cli` does:
+    const runner: CliRunner = {
+      run: async args => {
+        calls.push(args)
+        const {
+          code,
+          stdout = '',
+          stderr = '',
+          killed
+        } = answers.shift() ?? { code: 0, stdout: '{}' }
+        return { code, stdout, stderr, ...(killed == null ? {} : { killed }) }
+      }
+    }
+    const ctx = {
+      cli: async (args: string[], opts?: CliOptions) =>
+        await callCli(runner, args, opts ?? {}, () => {})
+    } as unknown as EdgeE2eContext
+    return { ctx, calls }
+  }
+  const asOkAnswer = asObject({ ok: asBoolean })
+
+  it('answers the cleaned JSON of a call that succeeds', async () => {
+    const { ctx } = cliCtx([{ code: 0, stdout: '{"ok":true}' }])
+    expect(await cliOk(ctx, ['logout'], asOkAnswer)).toEqual({ ok: true })
+  })
+
+  it('fails a call that answers no JSON, or JSON of another shape', async () => {
+    await expect(
+      cliOk(cliCtx([{ code: 0, stdout: 'ok' }]).ctx, ['logout'], asOkAnswer)
+    ).rejects.toThrow(
+      new CheckpointFailure('edge-cli logout exited 0 without a JSON answer')
+    )
+    await expect(
+      cliOk(
+        cliCtx([{ code: 0, stdout: '{"ok":1}' }]).ctx,
+        ['logout'],
+        asOkAnswer
+      )
+    ).rejects.toThrow(/edge-cli logout answered an unexpected shape/)
+  })
+
+  it("fails a call that exits nonzero, with the CLI's error envelope", async () => {
+    // The CLI prints its envelope to stderr as pretty JSON:
+    const envelope = JSON.stringify(
+      { error: { code: 'AUTH', message: 'Bad password', status: 401 } },
+      null,
+      2
+    )
+    await expect(
+      cliOk(
+        cliCtx([{ code: 3, stderr: envelope }]).ctx,
+        ['account-info'],
+        asOkAnswer
+      )
+    ).rejects.toThrow(
+      new CheckpointFailure(
+        'edge-cli account-info exited 3: AUTH: Bad password'
+      )
+    )
+    // A usage error's envelope is followed by the command's usage:
+    const usage = `${JSON.stringify(
+      { error: { code: 'USAGE', message: 'Missing --username', status: 400 } },
+      null,
+      2
+    )}\nUsage: edge-cli login-with-password --username <name>\n`
+    await expect(
+      cliOk(
+        cliCtx([{ code: 2, stderr: usage }]).ctx,
+        ['login-with-password'],
+        asOkAnswer
+      )
+    ).rejects.toThrow(
+      'edge-cli login-with-password exited 2, a usage error: USAGE: Missing --username'
+    )
+    await expect(
+      cliOk(cliCtx([{ code: 1, stdout: 'boom\nmore' }]).ctx, ['x'], asOkAnswer)
+    ).rejects.toThrow(new CheckpointFailure('edge-cli x exited 1: boom'))
+    await expect(
+      cliOk(cliCtx([{ code: 1 }]).ctx, ['x'], asOkAnswer)
+    ).rejects.toThrow(new CheckpointFailure('edge-cli x exited 1'))
+  })
+  it('fails the product for an engine that did not boot or closed a call', async () => {
+    const said = (code: string, message: string, status: number): string =>
+      JSON.stringify({ error: { code, message, status } }, null, 2)
+    const cases: Array<[number, string, string]> = [
+      [
+        7,
+        said('ENGINE_UNAVAILABLE', 'The engine did not start', 503),
+        'edge-cli x exited 7: ENGINE_UNAVAILABLE: The engine did not start'
+      ],
+      [
+        6,
+        said('CONNECTION_CLOSED', 'The engine closed the connection', 502),
+        'edge-cli x exited 6: CONNECTION_CLOSED: The engine closed the connection'
+      ],
+      [
+        6,
+        said('REQUEST_TIMEOUT', 'The engine did not answer', 504),
+        'edge-cli x exited 6: REQUEST_TIMEOUT: The engine did not answer'
+      ]
+    ]
+    // A warning the client printed before the envelope:
+    cases.push([
+      6,
+      `[edge-cli] Warning: engine locale is en_US, not fr_FR\n${said(
+        'CONNECTION_CLOSED',
+        'The engine closed the connection',
+        502
+      )}`,
+      'edge-cli x exited 6: CONNECTION_CLOSED: The engine closed the connection'
+    ])
+    for (const [code, stderr, text] of cases) {
+      const error = await cliOk(
+        cliCtx([{ code, stderr }]).ctx,
+        ['x'],
+        asOkAnswer
+      ).catch((error: unknown) => error)
+      expect(error).toBeInstanceOf(CheckpointFailure)
+      expect((error as Error).message).toBe(text)
+    }
+  })
+
+  it('names a Node crash by its error line, not the frame Node prints first', async () => {
+    const stderr = [
+      'node:internal/modules/cjs/loader:1568',
+      '  throw err;',
+      '  ^',
+      '',
+      "Error: Cannot find module 'cleaners'",
+      'Require stack:'
+    ].join('\n')
+    await expect(
+      cliOk(cliCtx([{ code: 1, stderr }]).ctx, ['x'], asOkAnswer)
+    ).rejects.toThrow(
+      "edge-cli x exited 1: Error: Cannot find module 'cleaners'"
+    )
+  })
+
+  it('makes a killed call, a usage error and an unreachable stack harness errors', async () => {
+    for (const [answer, text] of [
+      [{ code: 1, killed: true }, 'edge-cli x was killed at its time limit'],
+      [{ code: 2 }, 'edge-cli x exited 2, a usage error'],
+      [{ code: 6 }, 'edge-cli x exited 6, a network error'],
+      [
+        {
+          code: 6,
+          stderr: JSON.stringify({
+            error: { code: 'NETWORK_ERROR', message: 'No answer', status: 503 }
+          })
+        },
+        'edge-cli x exited 6, a network error: NETWORK_ERROR: No answer'
+      ]
+    ] as const) {
+      const error = await cliOk(cliCtx([answer]).ctx, ['x'], asOkAnswer).catch(
+        (error: unknown) => error
+      )
+      expect(error).toBeInstanceOf(HarnessError)
+      expect((error as Error).message).toBe(text)
+    }
+  })
+
+  it('names unloaded wallets by plugin, else by type', async () => {
+    const { ctx } = cliCtx([
+      {
+        code: 0,
+        stdout: JSON.stringify({
+          unloadedWallets: [
+            {
+              pluginId: 'bitcoin',
+              walletType: 'wallet:bitcoin',
+              pluginRegistered: true
+            },
+            {
+              pluginId: null,
+              walletType: 'wallet:zcash',
+              pluginRegistered: false
+            },
+            { pluginId: null, walletType: '', pluginRegistered: false }
+          ]
+        })
+      }
+    ])
+    const error = await cliWalletNames(ctx).catch((error: unknown) => error)
+    expect(error).toBeInstanceOf(CheckpointFailure)
+    expect((error as Error).message).toBe(
+      'edge-cli could not load bitcoin, wallet:zcash, unknown wallets'
+    )
+  })
+
+  it('blames the setup, not the app, for a plugin the CLI has off', async () => {
+    const { ctx, calls } = cliCtx([
+      { code: 0, stdout: JSON.stringify({ plugins: ['bitcoin'] }) }
+    ])
+    const error = await cliRequirePlugins(ctx, ['bitcoin', 'ethereum']).catch(
+      (error: unknown) => error
+    )
+    expect(error).toBeInstanceOf(HarnessError)
+    expect((error as Error).message).toBe(
+      "edge-cli has no ethereum plugin on: turn it on in this checkout's config.json corePlugins, unless the CLI never loads it (CLI_DISABLED_PLUGINS in src/cli/engine/makeCoreContext.ts) or src/util/corePluginsTable.ts keeps it off"
+    )
+    expect(calls).toEqual([['engine-config']])
+    await expect(
+      cliRequirePlugins(
+        cliCtx([{ code: 0, stdout: '{"plugins":["bitcoin","ethereum"]}' }]).ctx,
+        ['bitcoin', 'ethereum']
+      )
+    ).resolves.toBeUndefined()
+  })
+
+  it('names each loaded wallet, an unnamed one as empty', async () => {
+    const { ctx, calls } = cliCtx([
+      { code: 0, stdout: '{"unloadedWallets":[]}' },
+      {
+        code: 0,
+        stdout: JSON.stringify({
+          currencyWallets: [{ name: 'My Bitcoin' }, { name: null }]
+        })
+      }
+    ])
+    expect(await cliWalletNames(ctx)).toEqual(['My Bitcoin', ''])
+    expect(calls).toEqual([['wait-for-all-wallets'], ['currency-wallets']])
+  })
+
+  it('fails an answer without its list, rather than reading it as empty', async () => {
+    const { ctx } = cliCtx([{ code: 0, stdout: '{}' }])
+    await expect(cliWalletNames(ctx)).rejects.toThrow(
+      /wait-for-all-wallets answered an unexpected shape/
+    )
+  })
+})

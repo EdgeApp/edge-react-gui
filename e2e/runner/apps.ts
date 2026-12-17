@@ -1,0 +1,547 @@
+// Installing the composition's build on a leased device and pointing it at
+// the stack (over devices.ts), in order:
+//
+//   1. the build is downloaded from the builds server once per build id into
+//      `<buildsDir>/<build id>/` and reused from there. Runs on one machine
+//      share that directory: a download holds its lock (dirLock.ts,
+//      `<build dir>/edge-e2e.lock`) and writes one part file, its own
+//      run's, renamed into place once whole, so runs installing one build
+//      at once download it once and never truncate each other's file;
+//   2. it is uploaded to the device's node as a blob; the app is uninstalled,
+//      and so is the other Edge app (co.edgesecure.app beside a develop
+//      build, app.edge.develop beside a production one), which takes the same
+//      edge:// links (any answer but a lease or key refusal or a Mason outage,
+//      as for an app that is not there, is said in full and passed over); then
+//      the build is installed. Uninstalling first is the standard flow, so a
+//      device that holds a newer build (a downgrade) or one signed by another
+//      key takes the run's build alike;
+//   3. the app is attached, with that blob as its `appFile`;
+//   4. `clearState`;
+//   5. `openLink edge://e2e/stack?name=<pNN>`. On Android, when other apps
+//      also take edge:// links, Android's "Open with" chooser comes up
+//      instead: the run taps the row whose text is exactly the installed
+//      app's name ("Edge Develop" or "Edge", chooserAppOf), by its bounds
+//      (Mason's text selectors match parts of a text, so "Edge" would also
+//      find "Edge Develop"), then "Just once" where Android asks for it.
+//      Android remembers the last choice: a chooser titled exactly "Open
+//      with <name>" offers "Just once" for that app itself, and lists it
+//      nowhere else, so the run taps "Just once" there instead of a row.
+//      Mason's openLink cannot name a package yet (EdgeApp/mason#24);
+//   6. a wait for "Test stack set", opening the link again up to
+//      STACK_LINK_TRIES times. A "Test stack not set" answer (the app still
+//      holds a login after clearState) stops the run at once as a harness
+//      error, without another try;
+//   7. `killApp`, then `launchApp`. A failed kill or launch is tried once
+//      more, as a new call with a new request id, after a detach and a
+//      re-attach.
+//
+// `onStep` hears each phase as it begins, for the run's `setupFailed`.
+
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { stackLinkOf } from '../core/stackLink'
+import { DEVELOP_APP, PRODUCTION_APP } from './compositions/build/mason'
+import { type LockOptions, withDirLock } from './compositions/dirLock'
+import { DeviceError, type DevicesClient, type EdgeDevice } from './devices'
+import { HarnessFault } from './errors'
+import { outageOf } from './masonOutage'
+
+export type AppPhase = 'installApp' | 'clearState' | 'stackLink' | 'launch'
+
+export interface AppsContext {
+  devices: Pick<
+    DevicesClient,
+    'upload' | 'install' | 'uninstall' | 'attach' | 'detach'
+  >
+  buildsDir: string
+  /**
+   * Downloads a build from the builds server to a file, through the part
+   * file given, renamed into place once whole, within BUILD_DOWNLOAD_MS
+   * (build/mason.ts downloadTo).
+   */
+  download: (buildId: number, path: string, part: string) => Promise<void>
+  say: (line: string) => void
+  onStep?: (phase: AppPhase) => void
+  /** Waits between looks for Android's chooser (tests pass a fake). */
+  sleep?: (ms: number) => Promise<void>
+  /** The build directory lock's options (tests pass fakes). */
+  lock?: LockOptions
+}
+
+/**
+ * How long a run waits for another run's download of the same build, past
+ * the moment that download must end (BUILD_DOWNLOAD_MS).
+ */
+export const BUILD_LOCK_WAIT_MS = 30 * 60 * 1000
+
+/**
+ * How long a build's download may run in all, which `download` is given
+ * (cli.ts): its lock names the moment this runs out, and the runs waiting
+ * for it wait for it.
+ */
+export const BUILD_DOWNLOAD_MS = 60 * 60 * 1000
+
+export const STACK_SET = 'Test stack set'
+/**
+ * The app's answer to the stack link while it holds a logged-in account or
+ * a saved login: it saves no stack.
+ */
+export const STACK_REFUSED = 'Test stack not set'
+
+/** Android's chooser for a link more than one app takes, and the apps' rows. */
+export const CHOOSER_TITLE = 'Open with'
+export const CHOOSER_PRODUCTION_APP = 'Edge'
+export const CHOOSER_DEVELOP_APP = 'Edge Develop'
+export const CHOOSER_ONCE = 'Just once'
+export const CHOOSER_WAIT_MS = 5000
+export const CHOOSER_SCROLLS = 3
+const CHOOSER_POLL_MS = 500
+
+/**
+ * How many times the stack link is opened before "Test stack set" counts as
+ * missing, and the wait between tries. clearState on a physical iPhone
+ * uninstalls and reinstalls the app, and a link opened while the reinstall is
+ * still "In progress" goes nowhere. A "Test stack not set" answer is not
+ * tried again: the run stops at once as a harness error.
+ */
+export const STACK_LINK_TRIES = 3
+export const STACK_LINK_RETRY_MS = 5000
+
+interface Bounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** Every node whose text is exactly `text` and has bounds, in tree order. */
+function nodesWithText(
+  node: any,
+  text: string,
+  out: Array<{ id?: string; bounds: Bounds }> = []
+): Array<{ id?: string; bounds: Bounds }> {
+  if (node == null || typeof node !== 'object') return out
+  if (node.text === text && node.bounds != null)
+    out.push({ id: node.id, bounds: node.bounds })
+  for (const child of Array.isArray(node.children) ? node.children : [])
+    nodesWithText(child, text, out)
+  return out
+}
+
+/** Android's label view for each app row in the chooser. */
+const CHOOSER_ROW_ID = 'android:id/text1'
+
+/** The name Android's chooser shows for an installed Edge app. */
+export const chooserAppOf = (appId: string): string =>
+  appId === DEVELOP_APP ? CHOOSER_DEVELOP_APP : CHOOSER_PRODUCTION_APP
+
+/** The chooser's title when Android remembers an app as the last choice. */
+export const chooserRemembered = (name: string): string =>
+  `${CHOOSER_TITLE} ${name}`
+
+/** Whether a node's text is the chooser's title: "Open with", or "Open with <app>". */
+const isTitle = (node: any): boolean =>
+  typeof node?.text === 'string' &&
+  (node.text === CHOOSER_TITLE || node.text.startsWith(`${CHOOSER_TITLE} `))
+
+/** The chooser's title node, if one is on screen. */
+export function chooserTitle(node: any): any {
+  if (node == null || typeof node !== 'object') return undefined
+  if (isTitle(node)) return node
+  for (const child of Array.isArray(node.children) ? node.children : []) {
+    const found = chooserTitle(child)
+    if (found != null) return found
+  }
+  return undefined
+}
+
+/** The first node `test` holds, depth first. */
+function findNode(node: any, test: (node: any) => boolean): any {
+  if (node == null || typeof node !== 'object') return undefined
+  if (test(node)) return node
+  for (const child of Array.isArray(node.children) ? node.children : []) {
+    const found = findNode(child, test)
+    if (found != null) return found
+  }
+  return undefined
+}
+
+/**
+ * The chooser's own subtree: its resolver list, else the nearest node
+ * holding its title and something beside it. A launcher icon behind the
+ * chooser is outside it.
+ */
+export function chooserTree(tree: any): any {
+  const list = findNode(
+    tree,
+    node => typeof node.id === 'string' && node.id.endsWith('resolver_list')
+  )
+  if (list != null) return list
+  const holder = findNode(
+    tree,
+    node =>
+      Array.isArray(node.children) &&
+      node.children.length > 1 &&
+      node.children.some(isTitle)
+  )
+  return holder
+}
+
+/**
+ * The chooser row to tap: a row label (android:id/text1) whose text is
+ * exactly the app's name, inside the chooser, whose centre is on the
+ * screen. Undefined when none is.
+ */
+export function chooserRow(
+  tree: any,
+  screen: { width: number; height: number } | undefined,
+  name: string
+): Bounds | undefined {
+  const onScreen = chooserRows(tree, name).filter(({ bounds: b }) => {
+    const x = b.x + b.width / 2
+    const y = b.y + b.height / 2
+    return (
+      x >= 0 &&
+      y >= 0 &&
+      (screen == null || (x < screen.width && y < screen.height))
+    )
+  })
+  return onScreen[0]?.bounds
+}
+
+/** The chooser's row labels exactly `name`, on screen or not. */
+const chooserRows = (
+  tree: any,
+  name: string
+): Array<{ id?: string; bounds: Bounds }> =>
+  nodesWithText(chooserTree(tree), name).filter(
+    node => node.id === CHOOSER_ROW_ID
+  )
+
+/** Whether any text in the tree holds `text` (as Mason's selectors match). */
+const showsText = (node: any, text: string): boolean =>
+  findNode(
+    node,
+    item => typeof item.text === 'string' && item.text.includes(text)
+  ) != null
+
+/**
+ * When Android's "Open with" chooser is on screen, opens the link in the
+ * app the chooser calls `name`: a tap on its row's centre, then "Just once"
+ * if Android asks.
+ */
+export async function pickChooserApp(
+  ctx: Pick<AppsContext, 'say' | 'sleep'>,
+  device: EdgeDevice,
+  name: string
+): Promise<void> {
+  // The chooser is drawn a moment after the link is opened: look until it
+  // or the app's own answer, set or refused, is on screen, for up to
+  // CHOOSER_WAIT_MS.
+  const sleep =
+    ctx.sleep ??
+    (async (ms: number) => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  let tree = await device.hierarchy()
+  for (
+    let waited = 0;
+    waited < CHOOSER_WAIT_MS &&
+    chooserTitle(tree) == null &&
+    !showsText(tree, STACK_SET) &&
+    !showsText(tree, STACK_REFUSED);
+    waited += CHOOSER_POLL_MS
+  ) {
+    await sleep(CHOOSER_POLL_MS)
+    tree = await device.hierarchy()
+  }
+  // Android titles it "Open with", or "Open with <the app used last>":
+  const title = chooserTitle(tree)
+  if (title == null) return
+  // The app was the last choice: "Just once" opens the link in it, and it is
+  // in no row of the list below:
+  const remembered = chooserRemembered(name)
+  if (title.text === remembered) {
+    ctx.say(`${device.id}: "${remembered}" chooser; tapping "${CHOOSER_ONCE}"`)
+    await device.tapOn({ text: CHOOSER_ONCE })
+    return
+  }
+  // Android may lay the list out with the row below the fold: scroll the
+  // chooser up and look again, a few times.
+  const screen = await device.screenSize()
+  let row = chooserRow(tree, screen, name)
+  for (let tries = 0; row == null && tries < CHOOSER_SCROLLS; ++tries) {
+    if (screen == null) break
+    const x = Math.round(screen.width / 2)
+    await device.swipe({
+      startX: x,
+      startY: Math.round(screen.height * 0.85),
+      endX: x,
+      endY: Math.round(screen.height * 0.45),
+      duration: 400
+    })
+    tree = await device.hierarchy()
+    row = chooserRow(tree, screen, name)
+  }
+  if (row == null) {
+    const seen = chooserRows(tree, name)
+      .map(({ bounds: b }) => `${b.x},${b.y} ${b.width}x${b.height}`)
+      .join('; ')
+    throw new HarnessFault(
+      `${
+        device.id
+      }: Android's "${CHOOSER_TITLE}" chooser shows no "${name}" row on its ${
+        screen == null ? 'screen' : `${screen.width}x${screen.height} screen`
+      } after ${CHOOSER_SCROLLS} scrolls (${
+        seen === '' ? 'no such row at all' : `rows at ${seen}`
+      })`
+    )
+  }
+  const point = `${Math.round(row.x + row.width / 2)},${Math.round(
+    row.y + row.height / 2
+  )}`
+  ctx.say(`${device.id}: "${CHOOSER_TITLE}" chooser; tapping "${name}"`)
+  await device.tapOn({ point })
+  await device.tapOn({ text: CHOOSER_ONCE, optional: true })
+}
+
+const EXTENSIONS: Record<string, string> = { ios: 'ipa', android: 'apk' }
+
+/**
+ * The build's file, downloaded once per build id into `<buildsDir>/<id>/`
+ * and reused after that (a partial download is never taken for one). The
+ * download holds the directory's lock, which names when it must end
+ * (BUILD_DOWNLOAD_MS), and writes this run's own `<file>.<run id>.part`,
+ * renamed into place once whole; a run that waited for the lock finds the
+ * finished file and reuses it. Part files named that way found there under
+ * the lock are a gone run's (only the holder writes one), and are removed;
+ * a bare `<file>.part` is left alone, as an older runner, which takes no
+ * lock, may still be writing it.
+ */
+export async function localBuild(
+  ctx: Pick<AppsContext, 'buildsDir' | 'download' | 'say' | 'lock'>,
+  build: { id: number; platform: string }
+): Promise<string> {
+  const dir = join(ctx.buildsDir, String(build.id))
+  const kept = (): string | undefined => {
+    const name = existsSync(dir)
+      ? readdirSync(dir).find(file => /\.(ipa|apk)$/.test(file))
+      : undefined
+    return name == null ? undefined : join(dir, name)
+  }
+  const reuse = (path: string): string => {
+    ctx.say(`build ${build.id}: reusing ${path}`)
+    return path
+  }
+  const before = kept()
+  if (before != null) return reuse(before)
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const name = `edge-${build.id}.${EXTENSIONS[build.platform] ?? 'app'}`
+  const file = join(dir, name)
+  return await withDirLock(
+    dir,
+    async holder => {
+      const after = kept()
+      if (after != null) return reuse(after)
+      for (const left of readdirSync(dir).filter(
+        entry =>
+          entry.startsWith(`${name}.`) &&
+          entry.endsWith('.part') &&
+          entry !== `${name}.part`
+      ))
+        rmSync(join(dir, left), { force: true })
+      const part = `${file}.${holder.runId}.part`
+      ctx.say(`build ${build.id}: downloading from the builds server`)
+      try {
+        await ctx.download(build.id, file, part)
+      } finally {
+        rmSync(part, { force: true })
+      }
+      ctx.say(`build ${build.id}: downloaded`)
+      return file
+    },
+    {
+      say: ctx.say,
+      waitMs: BUILD_LOCK_WAIT_MS,
+      ...ctx.lock,
+      label: `build ${build.id}`,
+      step: 'its download',
+      holdMs: BUILD_DOWNLOAD_MS
+    }
+  )
+}
+
+/** The other Edge app, which takes the same links, or none for another app. */
+export const otherEdgeApp = (appId: string): string | undefined =>
+  appId === DEVELOP_APP
+    ? PRODUCTION_APP
+    : appId === PRODUCTION_APP
+    ? DEVELOP_APP
+    : undefined
+
+/**
+ * Uninstall answers that fail the setup: the lease or the key is the trouble
+ * (a Mason outage, `outageOf`, is thrown too).
+ */
+const UNINSTALL_FATAL = new Set([
+  'LEASE_REQUIRED',
+  'LEASE_EXPIRED',
+  'LEASE_NOT_STARTED',
+  'FORBIDDEN'
+])
+
+/** A passed-over uninstall's whole answer: message, HTTP status and data. */
+const uninstallAnswer = (error: DeviceError): string =>
+  [
+    error.message,
+    `(HTTP ${error.status})`,
+    ...(error.data == null ? [] : [`data ${JSON.stringify(error.data)}`])
+  ].join(' ')
+
+/**
+ * Uploads the build to the device's node, uninstalls the app and the other
+ * Edge app, then installs the build. Answers the blob ref.
+ */
+export async function installBuild(
+  ctx: AppsContext,
+  deviceId: string,
+  file: string,
+  app: { appId: string; platform: string }
+): Promise<string> {
+  ctx.onStep?.('installApp')
+  const blob = await ctx.devices.upload(deviceId, file)
+  ctx.say(
+    `${deviceId}: uploaded ${blob.replace(
+      /^blob:sha256:(.{12}).*\//,
+      'blob:sha256:$1…/'
+    )}`
+  )
+  const other = otherEdgeApp(app.appId)
+  for (const appId of other == null ? [app.appId] : [app.appId, other]) {
+    try {
+      await ctx.devices.uninstall(deviceId, { appId, platform: app.platform })
+      ctx.say(`${deviceId}: uninstalled ${appId}`)
+    } catch (error) {
+      if (!(error instanceof DeviceError)) throw error
+      // A lost lease or a refused key fails the install alike, and after a
+      // Mason outage the uninstall's outcome is unknown (a step is never sent
+      // again), so each is thrown:
+      if (UNINSTALL_FATAL.has(error.code) || outageOf(error) != null)
+        throw error
+      // Anything else Mason answers is passed over, its whole answer said, since
+      // no one has yet seen what it answers for an app that is not there:
+      ctx.say(
+        `${deviceId}: uninstall ${appId} passed over: ${uninstallAnswer(error)}`
+      )
+    }
+  }
+  await ctx.devices.install(deviceId, { app: blob })
+  ctx.say(`${deviceId}: installed`)
+  return blob
+}
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
+
+/**
+ * Runs `killApp` or `launchApp`; a failure is tried once more on a fresh
+ * attach (a detach, then an attach), as a new call. A second failure is a
+ * harness error naming both.
+ */
+async function appStep(
+  ctx: AppsContext,
+  state: { device: EdgeDevice },
+  name: 'killApp' | 'launchApp',
+  appId: string,
+  reattach: () => Promise<EdgeDevice>
+): Promise<void> {
+  try {
+    await state.device[name]({ appId })
+  } catch (error) {
+    ctx.say(
+      `${name} failed on ${state.device.id} (${messageOf(
+        error
+      )}); re-attaching and trying once more`
+    )
+    try {
+      state.device = await reattach()
+      await state.device[name]({ appId })
+    } catch (again) {
+      throw new HarnessFault(
+        `${name} ${appId} failed twice on ${
+          state.device.id
+        }, re-attached between: ${messageOf(error)}; then ${messageOf(again)}`
+      )
+    }
+  }
+}
+
+/**
+ * Attaches the installed app and points it at the stack: clearState, the
+ * stack link, the wait for "Test stack set" (up to STACK_LINK_TRIES links; a
+ * "Test stack not set" refusal is a HarnessFault at once, with no other
+ * try), then a kill and a launch so its fresh launch reads the saved stack.
+ * Answers the device the launch ran on.
+ */
+export async function pointAtStack(
+  ctx: AppsContext,
+  options: {
+    deviceId: string
+    platform: 'ios' | 'android'
+    appId: string
+    stackName: string
+  }
+): Promise<EdgeDevice> {
+  const { deviceId, platform, appId } = options
+  const attach = async (): Promise<EdgeDevice> =>
+    await ctx.devices.attach(deviceId, { platform, appId })
+  const reattach = async (): Promise<EdgeDevice> => {
+    await ctx.devices.detach(deviceId).catch(() => undefined)
+    return await attach()
+  }
+  const device = await attach()
+  ctx.onStep?.('clearState')
+  ctx.say(`${deviceId}: clearState ${appId}`)
+  await device.clearState({ appId })
+  ctx.onStep?.('stackLink')
+  const link = stackLinkOf(options.stackName)
+  const sleep =
+    ctx.sleep ??
+    (async (ms: number) => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  for (let tries = 1; ; ++tries) {
+    ctx.say(`${deviceId}: openLink ${link}`)
+    await device.openLink({ link })
+    if (platform === 'android')
+      await pickChooserApp(ctx, device, chooserAppOf(appId))
+    try {
+      await device.assertVisible({ text: STACK_SET })
+      break
+    } catch (error) {
+      // The app refused the link: opening it again changes nothing. A
+      // screen that cannot be read is no refusal:
+      const screen = await device.hierarchy().catch(() => undefined)
+      if (showsText(screen, STACK_REFUSED))
+        throw new HarnessFault(
+          `${appId} on ${deviceId} refused the stack link ("${STACK_REFUSED}"): it still holds a logged-in account or a saved login after clearState`
+        )
+      if (tries >= STACK_LINK_TRIES) throw error
+      ctx.say(
+        `${deviceId}: no "${STACK_SET}" after the link (try ${tries} of ${STACK_LINK_TRIES}); opening it again in ${
+          STACK_LINK_RETRY_MS / 1000
+        }s`
+      )
+      await sleep(STACK_LINK_RETRY_MS)
+    }
+  }
+  ctx.say(`${deviceId}: ${STACK_SET}`)
+  ctx.onStep?.('launch')
+  const state = { device }
+  ctx.say(`${deviceId}: killApp ${appId}`)
+  await appStep(ctx, state, 'killApp', appId, reattach)
+  ctx.say(`${deviceId}: launchApp ${appId}`)
+  await appStep(ctx, state, 'launchApp', appId, reattach)
+  return state.device
+}
