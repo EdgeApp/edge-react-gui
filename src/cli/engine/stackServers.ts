@@ -65,12 +65,12 @@ export function stackServers(name: string): StackServers {
  * and v3), push and referral request goes to the stack's own host, as the
  * GUI's `stackOr` sends them.
  */
-export function stackServerResolver(stack: StackServers): ServerResolver {
+export function stackServerResolver(stackHosts: StackServers): ServerResolver {
   const hosts = {
-    info: stack.infoServer,
-    rates: stack.ratesServer,
-    push: stack.pushServer,
-    referral: stack.referralServer
+    info: stackHosts.infoServer,
+    rates: stackHosts.ratesServer,
+    push: stackHosts.pushServer,
+    referral: stackHosts.referralServer
   }
   return async service => [hosts[service]]
 }
@@ -115,13 +115,13 @@ export function serverFlagsError(flags: {
  */
 export function stackSwapInit(
   init: boolean | JsonObject,
-  stack: StackServers
+  stackHosts: StackServers
 ): boolean | JsonObject {
   if (init === false) return init
   return {
     ...(init === true ? {} : init),
-    infoServers: [stack.infoServer],
-    ratesServers: [stack.ratesServer],
-    ratesServersV3: [stack.ratesServer]
+    infoServers: [stackHosts.infoServer],
+    ratesServers: [stackHosts.ratesServer],
+    ratesServersV3: [stackHosts.ratesServer]
   }
 }
