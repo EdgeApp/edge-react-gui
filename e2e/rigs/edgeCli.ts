@@ -1,9 +1,11 @@
 import {
   asArray,
+  asBoolean,
   asEither,
   asMaybe,
   asNull,
   asObject,
+  asOptional,
   asString,
   type Cleaner
 } from 'cleaners'
@@ -108,7 +110,11 @@ const asMaybeString = asEither(asString, asNull)
 /** `wait-for-all-wallets`: the wallets no plugin could load. */
 const asWaitAnswer = asObject({
   unloadedWallets: asArray(
-    asObject({ pluginId: asMaybeString, walletType: asMaybeString })
+    asObject({
+      pluginId: asMaybeString,
+      walletType: asMaybeString,
+      pluginRegistered: asOptional(asBoolean, true)
+    })
   )
 })
 
@@ -120,10 +126,27 @@ const asWalletsAnswer = asObject({
 /** The names of the signed-in account's wallets, once every one has loaded. */
 export async function cliWalletNames(ctx: EdgeE2eContext): Promise<string[]> {
   const loaded = await cliOk(ctx, ['wait-for-all-wallets'], asWaitAnswer)
+  const name = (wallet: {
+    pluginId: string | null
+    walletType: string | null
+  }): string => wallet.pluginId ?? wallet.walletType ?? 'unknown'
+  // No plugin for the wallet type: the CLI's plugins come from the
+  // checkout's config.json, so that is the setup, not the app.
+  const unplugged = loaded.unloadedWallets.filter(
+    wallet => !wallet.pluginRegistered
+  )
+  if (unplugged.length > 0)
+    throw new HarnessError(
+      `edge-cli has no plugin for the ${unplugged
+        .map(name)
+        .join(
+          ', '
+        )} wallets: turn them on in this checkout's config.json corePlugins`
+    )
   if (loaded.unloadedWallets.length > 0)
     throw new CheckpointFailure(
       `edge-cli could not load ${loaded.unloadedWallets
-        .map(wallet => wallet.pluginId ?? wallet.walletType ?? 'unknown')
+        .map(name)
         .join(', ')} wallets`
     )
   const listed = await cliOk(ctx, ['currency-wallets'], asWalletsAnswer)

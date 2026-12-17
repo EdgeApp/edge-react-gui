@@ -21,7 +21,8 @@ import {
   ENGINE_GONE_MS,
   enginePids,
   hideKeyFields,
-  hideSessions
+  hideSessions,
+  psCommandOf
 } from './edgeCli'
 import { HarnessFault } from './errors'
 import type { Exec, ExecOptions } from './exec'
@@ -67,6 +68,7 @@ function bench(
   lines: string[]
   signals: Array<[number, string | undefined]>
   live: Set<number>
+  foreign: Set<number>
   paused: number[]
   tmp: string
 } {
@@ -74,6 +76,9 @@ function bench(
   const lines: string[] = []
   const signals: Array<[number, string | undefined]> = []
   const live = new Set<number>()
+  // Pids the OS gave to another process since an engine recorded them:
+  const foreign = new Set<number>()
+  let lib: string | undefined
   const paused: number[] = []
   const tmp = mkdtempSync(join(tmpdir(), 'edge-cli-tmp-'))
   const exec: Exec = async (file, args, options) => {
@@ -93,16 +98,32 @@ function bench(
         signals.push([pid, signal])
         live.delete(pid)
       },
-      alive: pid => live.has(pid),
+      alive: pid => live.has(pid) || foreign.has(pid),
+      // A session's engine runs its own copy of the engine bundle, beside
+      // the client copy every call runs:
+      commandOf: pid => {
+        if (foreign.has(pid)) return 'node /somewhere/else/edgeEngine.js'
+        if (lib == null || !live.has(pid)) return undefined
+        const [bin] = readdirSync(lib).filter(name =>
+          name.startsWith('e2e-cli-')
+        )
+        return bin == null
+          ? undefined
+          : `node ${join(lib, bin, 'edgeEngine.js')} --stack p07`
+      },
       pause: async ms => {
         paused.push(ms)
       },
-      lock: async (_dir, fn) => await fn()
+      lock: async (dir, fn) => {
+        lib = dir
+        return await fn()
+      }
     },
     calls,
     lines,
     signals,
     live,
+    foreign,
     paused,
     tmp
   }
@@ -307,7 +328,6 @@ describe('a CLI session', () => {
     assert.deepEqual(call.options?.env, {
       PATH: process.env.PATH ?? '/usr/bin:/bin',
       HOME: home,
-      EDGE_CLI_FORCE_KEYS_JSON: '1',
       EDGE_CLI_PASSWORD: 'pw-value-123'
     })
     await session.close()
@@ -409,6 +429,42 @@ describe('a CLI session', () => {
     await session.close()
   })
 
+  it('lets a call in flight finish before it stops the engine or removes the home', async () => {
+    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const b = bench()
+    let release: (() => void) | undefined
+    const held = new Promise<void>(resolve => {
+      release = resolve
+    })
+    b.deps.exec = async (file, args) => {
+      b.calls.push({ file, args })
+      if (args.includes('slow')) await held
+      return { code: 0, stdout: '', stderr: '' }
+    }
+    const cli = await buildEdgeCli(checkout(), b.deps)
+    const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+    const home = homeOf(b.tmp)
+    startEngine(home, 4242)
+    b.live.add(4242)
+    const slow = session.run(['slow'], {})
+    const closing = session.close()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(
+      b.calls.some(call => call.args.includes('engine-stop')),
+      false
+    )
+    assert.equal(existsSync(home), true)
+    release?.()
+    await slow
+    b.live.delete(4242)
+    await closing
+    assert.equal(
+      b.calls.some(call => call.args.includes('engine-stop')),
+      true
+    )
+    assert.equal(existsSync(home), false)
+  })
+
   it('refuses a call after it is closed, and closes once', async () => {
     const b = bench()
     const cli = await buildEdgeCli(checkout(), b.deps)
@@ -436,7 +492,10 @@ describe('a CLI session', () => {
     startEngine(home, 4242)
     b.live.add(4242)
     await session.close()
-    assert.deepEqual(b.calls.at(-1)?.args.slice(-1), ['engine-stop'])
+    assert.deepEqual(b.calls.at(-1)?.args.slice(-2), [
+      '--no-spawn',
+      'engine-stop'
+    ])
     assert.equal(b.paused.length, 2)
     assert.deepEqual(b.signals, [])
     assert.equal(existsSync(home), false)
@@ -467,6 +526,25 @@ describe('a CLI session', () => {
       [4343, 'SIGKILL']
     ])
     assert.equal(b.paused.length, ENGINE_GONE_MS / 250)
+    assert.equal(existsSync(home), false)
+  })
+
+  it('never waits on or signals a recorded pid the OS gave to another process', async () => {
+    const b = bench(call =>
+      call.args.includes('engine-stop') ? { code: 1 } : { code: 0 }
+    )
+    const cli = await buildEdgeCli(checkout(), b.deps)
+    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+    const home = homeOf(b.tmp)
+    // A crashed engine's engine.json, its pid since reused:
+    startEngine(home, 5151)
+    b.foreign.add(5151)
+    await session.close()
+    // The build alone: no engine-stop for an engine that is not there.
+    assert.equal(b.calls.length, 1)
+    assert.deepEqual(b.signals, [])
+    assert.deepEqual(b.paused, [])
     assert.equal(existsSync(home), false)
   })
 
@@ -509,10 +587,17 @@ describe('hideKeyFields', () => {
   it('hides the value of every key field, and nothing else', () => {
     assert.equal(
       hideKeyFields(
-        '{"loginKey": "a", "recoveryKey":"b","otpKey":"c","otpResetToken":"d","dataKey":"e","syncKey":"f","name":"g"}'
+        '{"loginKey": "a", "recoveryKey":"b","otpKey":"c","otpResetToken":"d","dataKey":"e","syncKey":"f","pin2Key":"h","pin":"1234","bitcoinKey":"i","name":"g","pinEnabled":true,"keyName":"k"}'
       ),
-      '{"loginKey": "<hidden>", "recoveryKey":"<hidden>","otpKey":"<hidden>","otpResetToken":"<hidden>","dataKey":"<hidden>","syncKey":"<hidden>","name":"g"}'
+      '{"loginKey": "<hidden>", "recoveryKey":"<hidden>","otpKey":"<hidden>","otpResetToken":"<hidden>","dataKey":"<hidden>","syncKey":"<hidden>","pin2Key":"<hidden>","pin":"<hidden>","bitcoinKey":"<hidden>","name":"g","pinEnabled":true,"keyName":"k"}'
     )
+  })
+})
+
+describe('psCommandOf', () => {
+  it("answers a live pid's command line, and undefined for one that is gone", () => {
+    assert.match(psCommandOf(process.pid) ?? '', /node/)
+    assert.equal(psCommandOf(2 ** 22 + 12345), undefined)
   })
 })
 

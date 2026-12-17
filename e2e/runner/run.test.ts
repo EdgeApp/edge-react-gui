@@ -843,6 +843,29 @@ export default {
     assert.deepEqual(b.deps.events, [])
   })
 
+  it('records setupFailed in the cli phase, installs no containment and still releases, when the session does not open', async () => {
+    const b = bench(spec('async () => undefined', 'cli: true,'))
+    b.deps.edgeCli = async () => ({
+      open: () => {
+        throw new Error('EACCES: /tmp')
+      }
+    })
+    let installs = 0
+    b.deps.containment = new Containment({ proc: new EventEmitter() as any })
+    const install = b.deps.containment.install.bind(b.deps.containment)
+    b.deps.containment.install = () => {
+      ++installs
+      return install()
+    }
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'harness-error', answer.reason)
+    assert.deepEqual(result(answer.runDir).runner.setupFailed, {
+      phase: 'cli'
+    })
+    assert.equal(installs, 0)
+    assert.equal(b.fake.devices.leases.size, 0)
+  })
+
   it('builds no CLI for a spec that does not declare cli', async () => {
     const b = bench()
     const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))

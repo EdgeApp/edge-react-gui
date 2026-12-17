@@ -1,6 +1,6 @@
 import {
   FROM_ENV,
-  KEY_MATERIAL_ENV,
+  keyMaterialEnvFor,
   SECRET_FLAG_ENV,
   WRITE_CREDENTIAL_ENV
 } from '../../src/cli/secretFlags'
@@ -55,26 +55,26 @@ const SECRET_FLAGS = new Set([
 ])
 
 /**
- * Key-material flags: accepted only as `@env`, which reads the value from
- * the call's `EDGE_CLI_*` variable rather than argv.
- */
-const KEY_MATERIAL_FLAGS = new Set(
-  Object.values(KEY_MATERIAL_ENV).flatMap(flags => Object.keys(flags))
-)
-
-/**
  * `--out` writes a file wherever it points, outside the run directory, the
  * only place a scenario writes.
  */
 const REFUSED_COMMAND_FLAGS = new Set(['out'])
 
-/** Commands that print an account's or a wallet's keys. */
+/**
+ * Commands that print an account's or a wallet's keys, or the PIN: their
+ * answers would reach cli.log. `get-wallet-info` answers the wallet's `keys`
+ * object, and `admin-repo-get` a repo's decrypted text, which for a wallet
+ * repo is its keys, with the repo's sync key on the command line.
+ */
 const KEY_EXPORT_COMMANDS = new Set([
   'all-keys',
   'get-display-private-key',
   'get-raw-private-key',
   'get-login-key',
-  'otp-key'
+  'otp-key',
+  'get-wallet-info',
+  'get-pin',
+  'admin-repo-get'
 ])
 
 /** Short spellings of the secret flags (`-p` is `--password`). */
@@ -88,8 +88,11 @@ const RUNNER_ENV = ['EDGE_CLI_API_KEY', 'EDGE_CLI_FORCE_KEYS_JSON']
  *
  * The first argument must be a command: the global flags (the servers, the
  * data directory, the key, the app id that picks a second engine) go before
- * it, so none can be passed. After it, secret flags are refused, key
- * material is accepted only as `@env`, and `--out` is refused.
+ * it, so none can be passed. After it, secret flags are refused, a flag
+ * that carries key material on this command (`KEY_MATERIAL_ENV`, per
+ * command: `--spend-info` is key material on `sweep-private-keys` and an
+ * ordinary spend elsewhere) is accepted only as `@env`, which reads the
+ * call's `EDGE_CLI_*` variable, and `--out` is refused.
  */
 export function cliCallProblem(
   args: string[],
@@ -107,7 +110,7 @@ export function cliCallProblem(
     }: the runner sets every global flag`
   }
   if (KEY_EXPORT_COMMANDS.has(command)) {
-    return `ctx.cli: ${command} prints keys, which would be logged`
+    return `ctx.cli: ${command} prints keys or the PIN, which would be logged`
   }
   for (const arg of rest) {
     if (SECRET_SHORT_FLAGS.has(arg)) {
@@ -118,7 +121,10 @@ export function cliCallProblem(
     if (SECRET_FLAGS.has(flag)) {
       return `ctx.cli: --${flag} is a secret flag: pass secrets as EDGE_CLI_* variables`
     }
-    if (KEY_MATERIAL_FLAGS.has(flag) && valueParts.join('=') !== FROM_ENV) {
+    if (
+      keyMaterialEnvFor(command, flag) != null &&
+      valueParts.join('=') !== FROM_ENV
+    ) {
       return `ctx.cli: --${flag} carries key material: give it as --${flag}=${FROM_ENV}, with the value in its EDGE_CLI_* variable`
     }
     if (REFUSED_COMMAND_FLAGS.has(flag)) {

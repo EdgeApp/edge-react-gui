@@ -27,6 +27,7 @@
 //     any still there by pid), keeps their logs in the run directory and
 //     removes the home and the bundle's copy.
 
+import { execFileSync } from 'node:child_process'
 import {
   appendFileSync,
   chmodSync,
@@ -43,6 +44,7 @@ import { join } from 'node:path'
 
 import { asAppConfigFile } from '../../src/cli/engine/appConfig'
 import { readRunFileAt, RUN_FILE_NAME } from '../../src/cli/engine/runFile'
+import { SHUTDOWN_WAIT_MS } from '../../src/cli/engine/shutdownTiming'
 import { pidAlive, withDirLock } from './compositions/dirLock'
 import { HarnessFault } from './errors'
 import type { Exec, ExecResult } from './exec'
@@ -54,10 +56,12 @@ export const CLI_BUILD_MS = 5 * 60_000
 /** How long one CLI call may take: a login or a sync waits on the stack. */
 export const CLI_CALL_MS = 5 * 60_000
 /**
- * How long a stopped engine may take to be gone: it logs its sessions out
- * (up to 30 s) and closes the core context (up to 20 s) after it answers.
+ * How long a stopped engine may take to be gone: the engine's own bound on
+ * its shutdown (draining requests still in flight, such as one whose call
+ * the runner killed at its time limit, then logging out and closing the
+ * core), and a little more, so only a wedged engine is killed.
  */
-export const ENGINE_GONE_MS = 60_000
+export const ENGINE_GONE_MS = SHUTDOWN_WAIT_MS + 10_000
 /** How often a stopped engine is looked for. */
 const ENGINE_POLL_MS = 250
 
@@ -97,6 +101,8 @@ export interface EdgeCliDeps {
   kill?: (pid: number, signal?: NodeJS.Signals) => void
   /** Whether a pid is still alive; a signal-0 probe by default. */
   alive?: (pid: number) => boolean
+  /** A pid's command line, or undefined when it is gone; `ps` by default. */
+  commandOf?: (pid: number) => string | undefined
   /** Waits; a timer by default. */
   pause?: (ms: number) => Promise<void>
   /** Runs the build holding the checkout's `lib/` lock; `withDirLock` by default. */
@@ -113,6 +119,9 @@ const defaultLock = async <T>(dir: string, fn: () => Promise<T>): Promise<T> =>
   await withDirLock(dir, async () => await fn(), {
     label: 'the CLI build',
     step: 'its npm run build:cli',
+    // The build is a process group of its own, which a Ctrl-C of the
+    // runner does not reach, so the lock lives while it does:
+    children: true,
     holdMs: CLI_BUILD_MS
   })
 
@@ -193,22 +202,30 @@ export function hideSessions(text: string): string {
   return text.replace(/\bsess_[1-9A-HJ-NP-Za-km-z]+/g, 'sess_<hidden>')
 }
 
-/** Answer fields that hold an account's keys, as the CLI's JSON names them. */
-const KEY_FIELDS = [
-  'loginKey',
-  'recoveryKey',
-  'otpKey',
-  'otpResetToken',
-  'dataKey',
-  'syncKey'
-]
+/**
+ * Answer fields that hold a secret, as the CLI's JSON names them: every
+ * field named `…Key` (an account's `loginKey`, `recoveryKey`, `otpKey`,
+ * `pin2Key`, `dataKey` and `syncKey`, and a wallet's `bitcoinKey` and the
+ * like), `otpResetToken`, and `pin`. A PIN is too short for `remember`.
+ */
+const KEY_FIELD = /("(?:[A-Za-z0-9]*Key|otpResetToken|pin)"\s*:\s*)"[^"]*"/g
 
 /** Hides the value of every key field in a JSON answer. */
 export function hideKeyFields(text: string): string {
-  return text.replace(
-    new RegExp(`("(?:${KEY_FIELDS.join('|')})"\\s*:\\s*)"[^"]*"`, 'g'),
-    '$1"<hidden>"'
-  )
+  return text.replace(KEY_FIELD, '$1"<hidden>"')
+}
+
+/** A pid's command line, through `ps`, or undefined when it is gone. */
+export function psCommandOf(pid: number): string | undefined {
+  try {
+    const line = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim()
+    return line === '' ? undefined : line
+  } catch {
+    return undefined
+  }
 }
 
 /** The pids of the engines a session's home recorded in their `engine.json`. */
@@ -247,6 +264,10 @@ function openSession(
     mkdirSync(data, { recursive: true, mode: 0o700 })
     for (const [name, bytes] of Object.entries(bundle))
       writeFileSync(join(bin, name), bytes, { mode: 0o600 })
+    // The stack's `cli` pair, which `--stack` would sign with anyway (it
+    // never uses the native signer, and falls back to that pair), written
+    // so the key the session signs with is named here, not left to a
+    // default:
     writeFileSync(
       join(home, 'keys.json'),
       JSON.stringify({
@@ -274,9 +295,6 @@ function openSession(
   const env = (extra: Record<string, string>): NodeJS.ProcessEnv => ({
     PATH: process.env.PATH ?? '/usr/bin:/bin',
     HOME: home,
-    // Forced, so a checkout with the native signer built still signs with
-    // the fixture's cli pair, the only key a stack registers:
-    EDGE_CLI_FORCE_KEYS_JSON: '1',
     ...extra
   })
   const call = async (
@@ -319,7 +337,16 @@ function openSession(
   }
 
   const kill = deps.kill ?? ((pid, signal) => process.kill(pid, signal))
-  const alive = deps.alive ?? pidAlive
+  const commandOf = deps.commandOf ?? psCommandOf
+  // An engine.json outlives an engine that was killed or crashed, and the OS
+  // may since have given its pid to another process. A pid is this
+  // session's engine only while its command line runs this session's own
+  // copy of the engine bundle, a path no other process has:
+  const engineBundle = join(binDir, 'edgeEngine.js')
+  const isOurs = (pid: number): boolean =>
+    commandOf(pid)?.includes(engineBundle) === true
+  const alive = (pid: number): boolean =>
+    (deps.alive ?? pidAlive)(pid) && isOurs(pid)
   const pause =
     deps.pause ??
     (async (ms: number) => {
@@ -337,7 +364,7 @@ function openSession(
       await pause(ENGINE_POLL_MS)
       left = left.filter(pid => alive(pid))
     }
-    for (const pid of left) {
+    for (const pid of left.filter(isOurs)) {
       try {
         kill(pid, 'SIGKILL')
       } catch {}
@@ -386,18 +413,20 @@ function openSession(
       if (closed) return
       closed = true
       await queue
-      const started = enginePids(home)
+      const started = enginePids(home).filter(isOurs)
       if (started.length > 0) {
         // A stop that answers is not yet an engine that is gone: it logs
         // out and closes the core after, writing under the home. So every
         // engine the home recorded is waited for, and one that did not stop
         // on request is ended by its pid.
-        const stopped = await call(['engine-stop'], {})
-        for (const pid of enginePids(home)) {
+        // --no-spawn: a stop that finds no engine answering must not boot
+        // one on the stack only to stop it.
+        const stopped = await call(['--no-spawn', 'engine-stop'], {})
+        for (const pid of enginePids(home).filter(isOurs)) {
           if (!started.includes(pid)) started.push(pid)
         }
         if (stopped.code !== 0) {
-          for (const pid of started) {
+          for (const pid of started.filter(isOurs)) {
             try {
               kill(pid, 'SIGTERM')
             } catch {}

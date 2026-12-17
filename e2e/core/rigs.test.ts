@@ -377,6 +377,33 @@ describe('the CLI rigs', () => {
     )
   })
 
+  it('blames the setup, not the app, for a wallet type no plugin is on for', async () => {
+    const { ctx } = cliCtx([
+      {
+        code: 0,
+        stdout: JSON.stringify({
+          unloadedWallets: [
+            {
+              pluginId: 'bitcoin',
+              walletType: 'wallet:bitcoin',
+              pluginRegistered: true
+            },
+            {
+              pluginId: null,
+              walletType: 'wallet:zcash',
+              pluginRegistered: false
+            }
+          ]
+        })
+      }
+    ])
+    const error = await cliWalletNames(ctx).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(HarnessError)
+    expect((error as Error).message).toBe(
+      "edge-cli has no plugin for the wallet:zcash wallets: turn them on in this checkout's config.json corePlugins"
+    )
+  })
+
   it('names each loaded wallet, an unnamed one as empty', async () => {
     const { ctx, calls } = cliCtx([
       { code: 0, stdout: '{"unloadedWallets":[]}' },

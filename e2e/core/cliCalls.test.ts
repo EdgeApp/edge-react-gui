@@ -3,6 +3,7 @@
  */
 import { describe, expect, it } from '@jest/globals'
 
+import { KEY_MATERIAL_ENV } from '../../src/cli/secretFlags'
 import {
   callCli,
   cliCallProblem,
@@ -61,22 +62,32 @@ describe('cliCallProblem', () => {
     )
   })
 
-  it('takes key material only as @env', () => {
-    for (const [command, flag] of [
-      ['create-currency-wallet', 'import-text'],
-      ['create-wallet', 'keys'],
-      ['login-with-recovery', 'answer'],
-      ['sweep-private-keys', 'spend-info'],
-      ['parse-uri', 'uri']
-    ]) {
-      expect(cliCallProblem([command, `--${flag}=seed words`], {})).toMatch(
-        /carries key material/
-      )
-      expect(cliCallProblem([command, `--${flag}`, 'seed'], {})).toMatch(
-        /carries key material/
-      )
-      expect(cliCallProblem([command, `--${flag}=@env`], {})).toBeUndefined()
+  it('takes key material only as @env, on every command the CLI reads it on', () => {
+    for (const [command, flags] of Object.entries(KEY_MATERIAL_ENV)) {
+      for (const flag of Object.keys(flags)) {
+        expect(cliCallProblem([command, `--${flag}=seed words`], {})).toMatch(
+          /carries key material/
+        )
+        expect(cliCallProblem([command, `--${flag}`, 'seed'], {})).toMatch(
+          /carries key material/
+        )
+        expect(cliCallProblem([command, `--${flag}=@env`], {})).toBeUndefined()
+      }
     }
+  })
+
+  it('lets the same flag through as plain input on other commands', () => {
+    for (const command of ['spend', 'make-spend', 'get-max-spendable']) {
+      expect(
+        cliCallProblem(
+          [command, '--wallet-id=w', '--spend-info={"spendTargets":[]}'],
+          {}
+        )
+      ).toBeUndefined()
+    }
+    expect(
+      cliCallProblem(['encode-uri', '--uri=bitcoin:abc'], {})
+    ).toBeUndefined()
   })
 
   it('refuses --out, and the commands that print keys', () => {
@@ -88,7 +99,10 @@ describe('cliCallProblem', () => {
       'get-raw-private-key',
       'get-display-private-key',
       'get-login-key',
-      'otp-key'
+      'otp-key',
+      'get-wallet-info',
+      'get-pin',
+      'admin-repo-get'
     ]) {
       expect(cliCallProblem([command], {})).toMatch(/prints keys/)
     }

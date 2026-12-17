@@ -706,10 +706,13 @@ export async function runTest(
       reason = (error as Error)?.message ?? String(error)
       say(`the scenario stopped: ${reason}`)
     } finally {
-      uninstall()
+      // Before the containment goes: closing waits for the scenario's call
+      // in flight, which resumes the scenario, so a stray error it throws
+      // then is still contained.
       await cliSession?.close().catch((error: unknown) => {
         say(`the CLI session did not close: ${String(error)}`)
       })
+      uninstall()
     }
     result = readResult(runDir)
     status =
