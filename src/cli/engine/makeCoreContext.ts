@@ -584,8 +584,8 @@ export async function makeCoreContext(
   }
 
   // The public rollup, for the swap routes' `exchangeInfo`, from the info
-  // servers `fetchPluginKeys` configured and with the device fields its signed
-  // fetch sends.
+  // servers `fetchPluginKeys` configured, or under `--stack` the stack's,
+  // through its resolver, and with the device fields its signed fetch sends.
   const osParams = cliOsParams()
   configureInfoServer({
     osType: osParams.os,

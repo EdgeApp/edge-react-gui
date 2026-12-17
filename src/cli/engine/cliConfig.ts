@@ -26,7 +26,7 @@ const asCliConfig = asObject({
   locale: asOptional(asString),
   testMode: asOptional(asBoolean),
   // A second spelling of `directory`, and nothing more: both halves read it
-  // as `args.directory ?? fileConfig.directory ?? fileConfig.workingDir`.
+  // through `resolveDirectory`, after `directory` and never under `--stack`.
   // It is not the base for relative paths — those resolve against
   // `process.cwd()`, which nothing here changes — so setting it to give
   // `--out` a scratch directory silently selects a second profile with an

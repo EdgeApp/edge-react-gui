@@ -459,9 +459,10 @@ It selects servers and the key. Every request is signed with one of the
 stack's own test keys (`e2e/fixtures/stack/apiKeys.json`), never with the
 native signer or a production `keys.json` pair: the signed text names no
 host, so a production signature sent to a stack could be replayed against
-production. A `keys.json`, config-file or `-k` key that is one of the stack's
-is kept, with its stack secret; any other is replaced by the stack's `cli`
-pair, and a `-k` that is not a stack key is refused.
+production. The key that would be used without `--stack` (`-k`, else the
+config file's, else `keys.json`'s) is kept when it is one of the stack's,
+with its stack secret; otherwise the stack's `cli` pair is used, and a `-k`
+that is not a stack key is refused.
 
 A stack's info server serves no plugin keys, so the plugins that need keys
 turn on only from a `config.json`'s `corePlugins`, as they do in the app: run
@@ -471,10 +472,11 @@ only an edge-exchange-plugins that reads `infoServers`, `ratesServers` and
 `ratesServersV3` uses them; the release this checkout installs does not, so
 its swap plugins still ask Edge's own info and rates servers.
 
-A stack never shares a data directory with production accounts. The default
-is the stack's own, `~/.config/edge-cli-stacks/<name>`; the config file's
-`directory` and `workingDir` are ignored, and a `-d` that is the production
-default, `~/.config/edge-cli`, is refused. That directory holds the login
+By default a stack does not share a data directory with production accounts.
+The default is the stack's own, `~/.config/edge-cli-stacks/<name>`; the
+config file's `directory` and `workingDir` are ignored, and a `-d` that is
+the production default, `~/.config/edge-cli` (by any path to it), is refused;
+a `-d` naming any other directory is the caller's to choose. That directory holds the login
 stashes, and signing in to a production account from its stash would send the
 account's login and sync credentials to the stack, whose logs every harness
 user can read.

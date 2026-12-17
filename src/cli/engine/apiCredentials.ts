@@ -35,15 +35,20 @@ interface ApiCredentialsEnv {
 
 interface ApiCredentials {
   effectiveApiKey: string
-  /** The `keys.json` secret, parsed, or undefined when it does not apply. */
+  /**
+   * The secret paired with `effectiveApiKey`, parsed: `keys.json`'s, or under
+   * `--stack` the stack fixture's; undefined when it does not apply.
+   */
   apiSecret?: Uint8Array
   useNativeSigner: boolean
   /**
-   * Why the native signer was not used, when it was not.
+   * That the native signer was not used, when it was not.
    *
-   * The engine logs the two apart: an operator who has built the addon and
-   * is still being served the floor `appKeys` layer has to be able to tell
-   * "I asked for keys.json" from "the addon could not be loaded".
+   * There are three reasons, and the engine logs them apart: `--stack`
+   * (which it tests first, by its plan's stack keys), "I asked for
+   * keys.json", and "the addon could not be loaded". An operator who has
+   * built the addon and is still being served the floor `appKeys` layer has
+   * to be able to tell the last two apart.
    */
   forceKeysJson: boolean
 }
@@ -98,9 +103,10 @@ export function resolveApiCredentials(
  * pairs, never with the operator's. The HMAC signed text names no host, so a
  * request signed with a production pair or the native addon's built-in secret
  * and sent to a stack (whose traffic its operator can read) could be replayed
- * against production. The key named by `-k`, the config file or `keys.json`
- * is used when it is one of the stack's, with the stack's own secret for it;
- * otherwise the stack's `cli` pair is. An explicit `-k` that is not a stack
+ * against production. The key that would be used without `--stack` (`-k`,
+ * else the config file's, else `keys.json`'s) is kept when it is one of the
+ * stack's, with the stack's own secret for it; otherwise the stack's `cli`
+ * pair is used. An explicit `-k` that is not a stack
  * key is refused rather than replaced, since the operator asked for it.
  */
 function stackCredentials(
