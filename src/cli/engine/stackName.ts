@@ -1,7 +1,7 @@
 /**
  * The names of the end-to-end test stack pool. A module with no imports at
- * all, so the e2e runner can check a stack name without its type-check
- * reaching the app's code through `stackServers.ts`.
+ * all, so code whose type-check must stay out of the app's (the e2e runner's)
+ * can check a stack name without reaching it through `stackServers.ts`.
  */
 
 /** How many stacks the pool has: `p01` … `p32`, as the runner's `POOL`. */
