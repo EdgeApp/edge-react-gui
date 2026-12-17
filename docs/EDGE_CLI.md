@@ -473,13 +473,13 @@ only an edge-exchange-plugins that reads `infoServers`, `ratesServers` and
 its swap plugins still ask Edge's own info and rates servers.
 
 By default a stack does not share a data directory with production accounts.
-The default is the stack's own, `~/.config/edge-cli-stacks/<name>`; the
-config file's `directory` and `workingDir` are ignored, and a `-d` that is
-the production default, `~/.config/edge-cli` (by any path to it), is refused;
-a `-d` naming any other directory is the caller's to choose. That directory holds the login
-stashes, and signing in to a production account from its stash would send the
-account's login and sync credentials to the stack, whose logs every harness
-user can read.
+The default is the stack's own, `~/.config/edge-cli-stacks/<name>`; the config
+file's `directory` and `workingDir` are ignored, and a `-d` that is the
+production default, `~/.config/edge-cli` (by any path to it), is refused; a
+`-d` naming any other directory is the caller's to choose. The production
+directory holds the login stashes, and signing in to a production account from
+its stash would send the account's login and sync credentials to the stack,
+whose logs every harness user can read.
 
 A name outside the pool is a usage error, and so is `--stack` with `-t` or
 `--fake`; a `testMode` in the config file is ignored under `--stack`. The
