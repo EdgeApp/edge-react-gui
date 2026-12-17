@@ -299,6 +299,31 @@ describe('reapOrphanSessions', () => {
     assert.equal(existsSync(dropped.home), false)
   })
 
+  it("stops an orphan's engine that `ps` cannot describe, signalling nothing", async () => {
+    const b = bench(call => {
+      // The stop reaches the engine, which goes:
+      if (call.args.includes('engine-stop')) b.live.delete(4242)
+      return { code: 0 }
+    })
+    const lib = join(checkout(), 'lib')
+    const gone = orphan(b.tmp, lib, 'gone', 99_001, 'p07')
+    writeFileSync(join(gone.bin, 'edgeCli.js'), '// cli')
+    startEngine(gone.home, 4242)
+    b.live.add(4242)
+    b.deps.commandOf = () => undefined
+    b.deps.runAlive = () => false
+
+    await reapOrphanSessions(b.deps)
+
+    assert.equal(b.calls.length, 1)
+    assert.deepEqual(b.signals, [])
+    assert.equal(b.live.has(4242), false)
+    assert.equal(existsSync(gone.home), false)
+    assert.deepEqual(b.lines, [
+      'removed the CLI session of a run that is gone (pid 99001)'
+    ])
+  })
+
   it('leaves a home another run claims first', async () => {
     const b = bench()
     const lib = join(checkout(), 'lib')
@@ -984,6 +1009,28 @@ describe('a CLI session', () => {
       'crashed in sess_<hidden>\n'
     )
     assert.equal(existsSync(home), false)
+  })
+
+  it('says logs it cannot list, and still removes its home and copy', async () => {
+    const dir = checkout()
+    const b = bench()
+    const cli = await buildEdgeCli(dir, b.deps)
+    const runDir = mkdtempSync(join(tmpdir(), 'edge-cli-run-'))
+    const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+    const home = homeOf(b.tmp)
+    const bin = binOf(dir)
+    // The log directory is a file, so listing it throws ENOTDIR:
+    mkdirSync(join(home, '.edge-cli'), { recursive: true })
+    writeFileSync(join(home, '.edge-cli', 'logs'), '')
+    await session.close()
+    assert.equal(existsSync(home), false)
+    assert.equal(existsSync(bin), false)
+    assert.ok(
+      b.lines.some(line =>
+        line.startsWith("could not keep the CLI engine's logs: ENOTDIR")
+      ),
+      b.lines.join('\n')
+    )
   })
 })
 

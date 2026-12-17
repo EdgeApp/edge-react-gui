@@ -711,7 +711,15 @@ function openSession(
         }
         await waitGone(started)
       } finally {
-        keepEngineLogs()
+        // A log that cannot be kept never leaves the home, and its keys,
+        // behind:
+        try {
+          keepEngineLogs()
+        } catch (error) {
+          deps.say(
+            `could not keep the CLI engine's logs: ${errorMessage(error)}`
+          )
+        }
         await removeHome()
       }
     }
