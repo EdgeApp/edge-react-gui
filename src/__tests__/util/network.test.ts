@@ -457,9 +457,6 @@ describe('refreshPublicRollup', () => {
       refreshPublicRollup(),
       refreshPublicRollup()
     ])
-    // The first request reaches fetch after its servers resolve, a few ticks
-    // in; the rest join it rather than start their own:
-    await new Promise(resolve => setTimeout(resolve, 0))
     expect(asked).toBe(1)
     release?.()
     await all
@@ -532,9 +529,6 @@ describe('refreshCoinrankList', () => {
       refreshCoinrankList(),
       refreshCoinrankList()
     ])
-    // The first request reaches fetch after its servers resolve, a few ticks
-    // in; the rest join it rather than start their own:
-    await new Promise(resolve => setTimeout(resolve, 0))
     expect(asked).toBe(1)
     release?.()
     await all
