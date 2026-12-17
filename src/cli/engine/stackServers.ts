@@ -11,9 +11,10 @@
  * push and referral servers, and the info and rates lists a swap plugin is
  * handed. The GUI's `logs` host is left out: the CLI uploads no logs.
  *
- * A leaf, with no runtime imports, so the client's bundle can read it: the client
- * hashes the stack's login server into the profile, exactly as the engine
- * does, or the two would look for each other on different sockets.
+ * Its one runtime import is `./stackName`, which imports nothing, so the
+ * client's bundle can still read it: the client hashes the stack's login
+ * server into the profile, exactly as the engine does, or the two would look
+ * for each other on different sockets.
  */
 
 import type { JsonObject } from 'edge-core-js'
