@@ -65,7 +65,7 @@ export type CoreServers = Pick<
 let loading: Promise<string | null> | undefined
 let cachedName: string | null = null
 
-/** How many stacks the runner's pool has: `p01` … `p32`. */
+/** How many stacks the stack pool has: `p01` … `p32`. */
 export const E2E_STACK_POOL_SIZE = 32
 
 /**
@@ -314,8 +314,8 @@ export async function stackOr(
  * `ratesServers` and `ratesServersV3` asks the stack and not production.
  * The npm release this app depends on (2.64.0) ignores them and asks
  * production, so until a release reads them a stack run gets the stack's
- * lists only with `--with edge-exchange-plugins=paul/e2eTesting` (see
- * e2e/runner/README.md). A disabled plugin (`false`) stays disabled, and
+ * lists only from an edge-exchange-plugins built from its paul/e2eTesting
+ * branch. A disabled plugin (`false`) stays disabled, and
  * without a stack the init is returned unchanged. Reads the cached stack, so
  * it needs `loadE2eStack()` first: `buildContextOptions` rebuilds the
  * plugins after it, on every keys tier, before it hands them to the core.
