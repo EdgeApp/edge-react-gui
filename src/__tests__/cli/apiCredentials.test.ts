@@ -208,4 +208,20 @@ describe('resolveApiCredentials under --stack', () => {
       resolveApiCredentials({ apiKey: 'prod' }, keys, env, stackKeys)
     ).toThrow(ApiCredentialsError)
   })
+
+  it('refuses to sign when the stack keys hold no cli pair to fall back to', () => {
+    expect(() =>
+      resolveApiCredentials({}, keys, env, { app: stackKeys.app })
+    ).toThrow('--stack has no cli test key to sign with')
+  })
+
+  it('names the stack fixture, not keys.json, for a secret that is not hex', () => {
+    expect(() =>
+      resolveApiCredentials({}, keys, env, {
+        cli: { apiKey: 'stack-cli', apiSecret: 'zz' }
+      })
+    ).toThrow(
+      'the stack test key in e2e/fixtures/stack/apiKeys.json is not hexadecimal'
+    )
+  })
 })

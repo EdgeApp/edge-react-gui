@@ -403,12 +403,12 @@ export function coreServersFor(opts: {
   stackHosts?: StackServers
 }): CoreContextBundle['servers'] {
   if (opts.stackHosts != null) {
-    const stack = opts.stackHosts
+    const { stackHosts } = opts
     return {
-      loginServer: stack.loginServer,
-      infoServer: stack.infoServer,
-      changeServer: stack.changeServer,
-      syncServer: [stack.syncServer]
+      loginServer: stackHosts.loginServer,
+      infoServer: stackHosts.infoServer,
+      changeServer: stackHosts.changeServer,
+      syncServer: [stackHosts.syncServer]
     }
   }
   if (opts.testMode) {
@@ -422,13 +422,7 @@ export function coreServersFor(opts: {
   return {}
 }
 
-/**
- * What `--stack` changes in the engine, decided in one place so it can be
- * tested: jest never reaches `makeCoreContext` past its `--fake` return.
- * Under a stack the engine is not production (`testMode`), core talks to the
- * stack's hosts, every info, rates, push and referral request is resolved to
- * them, and requests are signed only with one of the stack's own test keys.
- */
+/** The servers, routing and keys an engine runs with (`engineServerPlan`). */
 export interface EngineServerPlan {
   testMode: boolean
   servers: CoreContextBundle['servers']
@@ -437,6 +431,13 @@ export interface EngineServerPlan {
   stackKeys?: StackApiKeys
 }
 
+/**
+ * What `--stack` changes in the engine, decided in one place so it can be
+ * tested: jest never reaches `makeCoreContext` past its `--fake` return.
+ * Under a stack the engine is not production (`testMode`), core talks to the
+ * stack's hosts, every info, rates, push and referral request is resolved to
+ * them, and requests are signed only with one of the stack's own test keys.
+ */
 export function engineServerPlan(opts: {
   testMode?: boolean
   stack?: string
@@ -523,7 +524,9 @@ export async function makeCoreContext(
     // and the failure the second one leads to names HMAC credentials, not
     // the signer.
     opts.logger?.info(
-      forceKeysJson
+      plan.stackKeys != null
+        ? 'Signing with a stack test key pair: --stack never uses the native signer'
+        : forceKeysJson
         ? 'Signing with the keys.json pair: asked for by -k or EDGE_CLI_FORCE_KEYS_JSON'
         : 'Signing with the keys.json pair: no Edge API signer addon could be loaded'
     )

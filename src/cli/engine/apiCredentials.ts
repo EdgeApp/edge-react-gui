@@ -121,13 +121,20 @@ function stackCredentials(
   }
   return {
     effectiveApiKey: pair.apiKey,
-    apiSecret: parseSecret(pair.apiSecret),
+    apiSecret: parseSecret(
+      pair.apiSecret,
+      'the stack test key in e2e/fixtures/stack/apiKeys.json'
+    ),
     useNativeSigner: false,
     forceKeysJson: true
   }
 }
 
-function parseSecret(apiSecretHex: string | undefined): Uint8Array | undefined {
+function parseSecret(
+  apiSecretHex: string | undefined,
+  /** Where the secret came from, for the message when it is not hex. */
+  source = 'edgeApiSecret in keys.json'
+): Uint8Array | undefined {
   let apiSecret: Uint8Array | undefined
   if (apiSecretHex != null) {
     // Named, because `base16.parse` throws its own `Error: Invalid base16
@@ -137,9 +144,7 @@ function parseSecret(apiSecretHex: string | undefined): Uint8Array | undefined {
     try {
       apiSecret = base16.parse(apiSecretHex.replace(/^0x/i, '').toUpperCase())
     } catch {
-      throw new ApiCredentialsError(
-        'edgeApiSecret in keys.json is not hexadecimal'
-      )
+      throw new ApiCredentialsError(`${source} is not hexadecimal`)
     }
   }
   return apiSecret

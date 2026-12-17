@@ -81,8 +81,8 @@ export function stackServerResolver(stack: StackServers): ServerResolver {
  * `--stack` picks every server, so it cannot be combined with `-t`, which
  * picks the tester fleet, or `--fake`, which picks none. Only the argv flags
  * are checked: a `testMode` in the config file is overridden by `--stack`,
- * the way `-d` overrides its `directory`. `-t` with `--fake` predates this
- * and is left as it was.
+ * the way `-d` overrides its `directory`. `-t` with `--fake` is accepted,
+ * and `--fake` wins: the engine serves the fake world.
  *
  * Shared by the client and the engine parsers, so both refuse the same argv
  * with the same words.
