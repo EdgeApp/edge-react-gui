@@ -1,9 +1,9 @@
 import { asBoolean, asObject, asOptional, asString } from 'cleaners'
-import fs from 'fs'
 import os from 'os'
 import { join, resolve } from 'path'
 
 import { errorMessage } from '../../util/errorMessage'
+import { canonicalDirectory } from './discovery'
 import { readJsonConfig } from './readJsonConfig'
 
 /**
@@ -132,24 +132,16 @@ export function resolveDirectory(opts: {
   return file.directory ?? file.workingDir ?? defaultDirectory()
 }
 
-/**
- * A directory as the profile hash sees it: through its symlinks, so another
- * spelling of the production directory is still the production directory.
- */
-function canonical(directory: string): string {
-  try {
-    return fs.realpathSync.native(resolve(directory))
-  } catch {
-    return resolve(directory)
-  }
-}
-
 /** Why a `-d` cannot go with `--stack`, or undefined. */
 export function stackDirectoryError(
   directory: string | undefined,
   stack: string | undefined
 ): string | undefined {
   if (stack == null || directory == null) return undefined
-  if (canonical(directory) !== canonical(defaultDirectory())) return undefined
+  if (
+    canonicalDirectory(directory) !== canonicalDirectory(defaultDirectory())
+  ) {
+    return undefined
+  }
   return `--stack cannot use the production data directory ${defaultDirectory()}: its login stashes would send production credentials to the stack. Leave out -d, or name another`
 }

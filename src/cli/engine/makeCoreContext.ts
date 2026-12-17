@@ -27,7 +27,7 @@ import { isPlainObject } from '../../util/predicates'
 import { withDeadline } from '../../util/withDeadline'
 import { resolveApiCredentials, type StackApiKeys } from './apiCredentials'
 import { loadAppConfigFrom } from './appConfig'
-import { defaultDirectory } from './cliConfig'
+import { defaultDirectory, resolveDirectory } from './cliConfig'
 import { cliHomeFile } from './cliHome'
 import { errorMessage } from './errors'
 import type { EventHub } from './events'
@@ -466,7 +466,13 @@ export async function makeCoreContext(
   const pluginsInit: EdgeCorePluginsInit = {}
 
   const appId = opts.appId ?? ''
-  const directory = opts.directory ?? defaultDirectory()
+  // Never the production directory under `--stack`, even for a caller that
+  // skipped the CLI's own resolution.
+  const directory = resolveDirectory({
+    explicit: opts.directory,
+    file: {},
+    stack: opts.stack
+  })
   // Not production, under a stack as under the tester fleet: the run file,
   // `engine-status` and `engine-config` all report `testMode`.
   const plan = engineServerPlan({ testMode: opts.testMode, stack: opts.stack })
