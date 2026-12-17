@@ -123,21 +123,32 @@ export function accessLines(text: string): AccessLine[] {
       ) {
         continue
       }
-      const agent = request.headers?.['User-Agent'] ?? []
-      out.push({
-        host,
-        method,
-        uri,
-        userAgent: Array.isArray(agent) ? agent.join(' ') : String(agent)
-      })
+      out.push({ host, method, uri, userAgent: userAgentOf(request) })
     } catch {}
   }
   return out
 }
 
 /**
- * The app's (not the harness's, which runs in Node) requests to `hostUrl`
- * for `path`, or for any path `path` matches, the query left out. A host
+ * Whether a request came from Node: the harness's own, or the CLI engine's
+ * (edge-core-js's node-fetch, and Node's fetch), never the app's.
+ */
+export function fromNode(userAgent: string): boolean {
+  return /node|undici/i.test(userAgent)
+}
+
+/** A request's `User-Agent`, from a Caddy JSON line's headers, or ''. */
+export function userAgentOf(request: {
+  headers?: Record<string, unknown>
+}): string {
+  const agent = request.headers?.['User-Agent']
+  if (Array.isArray(agent)) return agent.join(' ')
+  return typeof agent === 'string' ? agent : ''
+}
+
+/**
+ * The app's (not the harness's or the CLI's, which run in Node) requests to
+ * `hostUrl` for `path`, or for any path `path` matches, the query left out. A host
  * the stack does not run answers none.
  */
 export function appRequests(
@@ -154,7 +165,7 @@ export function appRequests(
       line.host === host &&
       line.method === method &&
       (typeof path === 'string' ? uri === path : path.test(uri)) &&
-      !/node|undici/i.test(line.userAgent)
+      !fromNode(line.userAgent)
     )
   })
 }

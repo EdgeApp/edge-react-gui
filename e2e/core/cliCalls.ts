@@ -146,11 +146,12 @@ export function cliCallProblem(
     }
     if (!arg.startsWith('--')) continue
     const [flag, ...valueParts] = arg.slice(2).split('=')
-    // No command declares a flag with a capital letter, so the CLI would
-    // only refuse it, echoing it whole (`--Import-Text=<seed>`): refused
-    // here unquoted, before a secret or key-material check could miss it.
+    // No command declares a flag with a capital letter, and the lookups
+    // below are lowercase, so a capitalised secret flag (`--Password=…`,
+    // `--Import-Text=<seed>`) would slip past them onto the command line that
+    // `ps` and cli.log show: refused here, unquoted, before those checks.
     if (flag !== flag.toLowerCase()) {
-      return 'ctx.cli: a flag with a capital letter is refused: the CLI takes none, and would echo it'
+      return 'ctx.cli: a flag with a capital letter is refused: the CLI takes none, and its value would reach the logged command line'
     }
     if (SECRET_FLAGS.has(flag)) {
       return `ctx.cli: --${flag} is a secret flag: pass secrets as EDGE_CLI_* variables`

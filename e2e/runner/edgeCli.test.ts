@@ -15,7 +15,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 
-import { LOCK_FILE, noteChild } from './compositions/dirLock'
+import { asArray, asJSON, asObject, asString } from 'cleaners'
+
+import {
+  LOCK_FILE,
+  type LockHolder,
+  noteChild,
+  readHolder
+} from './compositions/dirLock'
 import {
   buildEdgeCli,
   CLI_BUILD_MS,
@@ -26,7 +33,8 @@ import {
   enginePids,
   hideKeyFields,
   hideSessions,
-  psCommandOf
+  psCommandOf,
+  reapOrphanSessions
 } from './edgeCli'
 import { HarnessFault } from './errors'
 import { type Exec, execFile, type ExecOptions } from './exec'
@@ -167,6 +175,76 @@ afterEach(() => {
   forgetAll()
 })
 
+describe('reapOrphanSessions', () => {
+  /** A session's home as `open` leaves it, naming its run and its copy. */
+  const orphan = (
+    tmp: string,
+    lib: string,
+    name: string,
+    pid: number
+  ): { home: string; bin: string } => {
+    const home = join(tmp, `e2e-cli-${name}`)
+    const bin = join(lib, `e2e-cli-${name}`)
+    mkdirSync(home)
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(
+      join(home, 'e2e-owner.json'),
+      JSON.stringify({ pid, started: new Date().toISOString(), bin })
+    )
+    return { home, bin }
+  }
+
+  it('stops and removes the sessions of runs that are gone, and only those', async () => {
+    const b = bench()
+    const lib = join(checkout(), 'lib')
+    const gone = orphan(b.tmp, lib, 'gone', 99_001)
+    const running = orphan(b.tmp, lib, 'running', 99_002)
+    // Being set up, or older than the owner file: no run named, so left:
+    const unnamed = join(b.tmp, 'e2e-cli-unnamed')
+    mkdirSync(unnamed)
+    startEngine(gone.home, 4242)
+    b.live.add(4242)
+    b.deps.commandOf = pid =>
+      b.live.has(pid) ? `node ${join(gone.bin, 'edgeEngine.js')}` : undefined
+    b.deps.runAlive = owner => owner.pid === 99_002
+
+    await reapOrphanSessions(b.deps)
+
+    assert.deepEqual(b.signals, [[4242, 'SIGTERM']])
+    assert.equal(existsSync(gone.home), false)
+    assert.equal(existsSync(gone.bin), false)
+    assert.equal(existsSync(running.home), true)
+    assert.equal(existsSync(running.bin), true)
+    assert.equal(existsSync(unnamed), true)
+    assert.deepEqual(b.lines, [
+      'removed the CLI session of a run that is gone (pid 99001)'
+    ])
+  })
+
+  it("never signals another process's pid, nor removes a copy outside a lib/", async () => {
+    const b = bench()
+    const elsewhere = mkdtempSync(join(tmpdir(), 'edge-cli-other-'))
+    const gone = orphan(b.tmp, elsewhere, 'gone', 99_001)
+    startEngine(gone.home, 4242)
+    b.foreign.add(4242)
+    b.deps.runAlive = () => false
+
+    await reapOrphanSessions(b.deps)
+
+    assert.deepEqual(b.signals, [])
+    assert.equal(existsSync(gone.home), false)
+    assert.equal(existsSync(gone.bin), true)
+  })
+
+  it('runs before every build', async () => {
+    const b = bench()
+    const gone = orphan(b.tmp, join(checkout(), 'lib'), 'gone', 99_001)
+    b.deps.runAlive = () => false
+    await buildEdgeCli(checkout(), b.deps)
+    assert.equal(existsSync(gone.home), false)
+  })
+})
+
 describe('buildEdgeCli', () => {
   it("runs the checkout's build:cli as a process group, holding the lib lock", async () => {
     const dir = checkout()
@@ -224,19 +302,19 @@ describe('buildEdgeCli', () => {
     const dir = checkout()
     const b = bench()
     delete b.deps.lock
-    let holder: any
+    let holder: LockHolder | undefined
+    let before = 0
     b.deps.exec = async (file, args, options) => {
-      const before = Date.now()
+      before = Date.now()
       // What exec does with the child it starts:
       noteChild(process.pid, options?.timeoutMs)
-      holder = JSON.parse(readFileSync(join(dir, 'lib', LOCK_FILE), 'utf8'))
-      holder.before = before
+      holder = readHolder(join(dir, 'lib', LOCK_FILE))
       return { code: 0, stdout: '', stderr: '' }
     }
     await buildEdgeCli(dir, b.deps)
-    assert.equal(holder.child.pid, process.pid)
-    const until = Date.parse(holder.until)
-    assert.ok(until >= holder.before + CLI_BUILD_MS)
+    assert.equal(holder?.child?.pid, process.pid)
+    const until = Date.parse(holder?.until ?? '')
+    assert.ok(until >= before + CLI_BUILD_MS)
     assert.ok(until <= Date.now() + CLI_BUILD_MS)
   })
 
@@ -302,7 +380,7 @@ describe('cliAppConfig', () => {
   })
 
   it('answers nothing for a missing config.json', () => {
-    assert.deepEqual(cliAppConfig(checkout({ config: null })), {})
+    assert.deepEqual(cliAppConfig(checkout({ config: null })), undefined)
   })
 
   it('is a fault with its own reason for one that cannot be read', () => {
@@ -628,9 +706,14 @@ describe('a CLI session', () => {
     // cli.log can no longer be written (a full disk, say):
     chmodSync(join(runDir, 'cli.log'), 0o400)
     await session.close()
-    // The stop counts as failed, so the engine is asked again by signal:
+    // The stop counts as failed, and says why, so the engine is asked again
+    // by signal:
     assert.deepEqual(b.signals, [[4242, 'SIGTERM']])
     assert.equal(existsSync(home), false)
+    assert.match(
+      b.lines.at(-1) ?? '',
+      /^the CLI engine stop failed: EACCES.*; stopping it by signal$/
+    )
   })
 
   it('stops and waits for an engine ps cannot confirm, but never signals it', async () => {
@@ -724,9 +807,13 @@ describe('a CLI session running a real bundle', () => {
     const home = homeOf(b.tmp)
     const answer = await session.run(['account-info'], {})
     assert.equal(answer.code, 0, answer.stderr)
-    const json: { cwd: string; env: string[]; args: string[] } = JSON.parse(
-      answer.stdout
-    )
+    const json = asJSON(
+      asObject({
+        cwd: asString,
+        env: asArray(asString),
+        args: asArray(asString)
+      })
+    )(answer.stdout)
     assert.equal(realpathSync(json.cwd), realpathSync(home))
     for (const name of json.env)
       assert.ok(

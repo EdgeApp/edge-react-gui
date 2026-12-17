@@ -679,7 +679,14 @@ it; a test file of another checkout blocks. In order:
    minutes; only a pid `ps` shows running this session's engine bundle is
    ever signalled, and one `ps` cannot describe is waited for and left),
    its logs are kept, redacted, in `<run dir>/cli-engine-logs/`, and its
-   home and the bundle's copy are removed, whatever failed before.
+   home and the bundle's copy are removed, whatever failed before. A run
+   killed before that (Ctrl-C, SIGKILL) leaves its session, and its
+   detached engine, which keeps a signed-in account syncing with the stack:
+   each home names the run that opened it (`e2e-owner.json`: pid, start,
+   bundle copy), and the next run's CLI build reaps every one of this
+   user's homes whose run is gone, judged as a lock's holder is. It sends
+   SIGTERM to the engines `ps` shows running that session's bundle, waits
+   for them as above, and removes the home and its `lib/e2e-cli-*` copy.
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).

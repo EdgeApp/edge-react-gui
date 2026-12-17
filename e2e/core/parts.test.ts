@@ -56,7 +56,7 @@ describe('invariants', () => {
     expect(appInFront({}, 'test.app', 'test.app')).toBe(true)
   })
 
-  it('finds a stack host in a JSON or a plain access log', () => {
+  it("finds the app's request to a stack host in Caddy's JSON access log", () => {
     const urls = [
       'https://login.p01.example.com',
       'https://info.p01.example.com',
@@ -65,7 +65,27 @@ describe('invariants', () => {
     expect(
       pointedAt('{"request":{"host":"login.p01.example.com"}}\n', urls)
     ).toBe(true)
-    expect(pointedAt('GET login.p01.example.com /v2/login\n', urls)).toBe(true)
+    // Node's requests are the harness's or the CLI engine's, never the app's:
+    for (const agent of [
+      'node-fetch/1.0 (+https://github.com/bitinn/node-fetch)',
+      'node',
+      'undici'
+    ]) {
+      expect(
+        pointedAt(
+          `{"request":{"host":"login.p01.example.com","headers":{"User-Agent":["${agent}"]}}}\n`,
+          urls
+        )
+      ).toBe(false)
+    }
+    expect(
+      pointedAt(
+        '{"request":{"host":"sync.p01.example.com","headers":{"User-Agent":["okhttp/4.12.0"]}}}\n',
+        urls
+      )
+    ).toBe(true)
+    // A line that is not Caddy's JSON names no request:
+    expect(pointedAt('GET login.p01.example.com /v2/login\n', urls)).toBe(false)
     // A cleared app's first traffic is info, before any sign-in:
     expect(
       pointedAt('{"request":{"host":"info.p01.example.com"}}\n', urls)

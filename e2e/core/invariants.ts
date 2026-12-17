@@ -1,4 +1,5 @@
 import { type HierarchyNode, hierarchyTexts } from './device'
+import { fromNode, userAgentOf } from './serverChecks'
 
 /** Texts Edge shows only when something went wrong: error modals and banners. */
 const ERROR_TEXTS = [/\bError\b/, /^Oops!/]
@@ -27,17 +28,25 @@ export function appInFront(
 
 /**
  * Whether Caddy's access log, read from the offset taken before the app
- * launched, holds a request to any of the stack's servers: login, info or
- * sync. A cleared app talks to info first, before any sign-in. A build that
- * ignored the stack link talks to production instead, and fails here at once.
+ * launched, holds a request from the app to any of the stack's servers:
+ * login, info or sync. A cleared app talks to info first, before any
+ * sign-in. A build that ignored the stack link talks to production instead,
+ * and fails here at once. Requests from Node never count: the harness's,
+ * and the CLI engine's, which keeps syncing a signed-in account with the
+ * stack long after the call that signed it in.
  */
 export function pointedAt(accessLog: string, stackUrls: string[]): boolean {
   const hosts = stackUrls.map(url => new URL(url).hostname)
-  return accessLog
-    .split('\n')
-    .some(line =>
-      hosts.some(
-        host => line.includes(`"host":"${host}"`) || line.includes(` ${host} `)
+  return accessLog.split('\n').some(line => {
+    try {
+      const { request } = JSON.parse(line)
+      return (
+        typeof request?.host === 'string' &&
+        hosts.includes(request.host) &&
+        !fromNode(userAgentOf(request))
       )
-    )
+    } catch {
+      return false
+    }
+  })
 }

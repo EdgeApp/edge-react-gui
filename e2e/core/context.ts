@@ -91,8 +91,8 @@ export interface EdgeE2eContext {
    * Runs this checkout's CLI against the stack (`--stack <name>`), with a data
    * directory and engine of the scenario's own. The spec declares `cli: true`.
    * A nonzero exit is answered, not thrown. Its requests to the stack never
-   * count as the app's: the first checkpoint's stack check reads only what
-   * came after the last CLI call.
+   * count as the app's: the first checkpoint's stack check leaves out every
+   * request whose user agent is Node's, as the CLI engine's are.
    */
   cli: (args: string[], opts?: CliOptions) => Promise<CliResult>
   checkpoint: (id: string, opts?: CheckpointOptions) => Promise<void>

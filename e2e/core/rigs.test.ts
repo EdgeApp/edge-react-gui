@@ -359,6 +359,37 @@ describe('the CLI rigs', () => {
       cliOk(cliCtx([{ code: 1 }]).ctx, ['x'], asOkAnswer)
     ).rejects.toThrow(new CheckpointFailure('edge-cli x exited 1'))
   })
+  it('fails the product for an engine that did not boot or closed a call', async () => {
+    const said = (code: string, message: string, status: number): string =>
+      JSON.stringify({ error: { code, message, status } }, null, 2)
+    const cases: Array<[number, string, string]> = [
+      [
+        7,
+        said('ENGINE_UNAVAILABLE', 'The engine did not start', 503),
+        'edge-cli x exited 7: ENGINE_UNAVAILABLE: The engine did not start'
+      ],
+      [
+        6,
+        said('CONNECTION_CLOSED', 'The engine closed the connection', 502),
+        'edge-cli x exited 6: CONNECTION_CLOSED: The engine closed the connection'
+      ],
+      [
+        6,
+        said('REQUEST_TIMEOUT', 'The engine did not answer', 504),
+        'edge-cli x exited 6: REQUEST_TIMEOUT: The engine did not answer'
+      ]
+    ]
+    for (const [code, stderr, text] of cases) {
+      const error = await cliOk(
+        cliCtx([{ code, stderr }]).ctx,
+        ['x'],
+        asOkAnswer
+      ).catch((error: unknown) => error)
+      expect(error).toBeInstanceOf(CheckpointFailure)
+      expect((error as Error).message).toBe(text)
+    }
+  })
+
   it('names a Node crash by its error line, not the frame Node prints first', async () => {
     const stderr = [
       'node:internal/modules/cjs/loader:1568',
@@ -379,7 +410,16 @@ describe('the CLI rigs', () => {
     for (const [answer, text] of [
       [{ code: 1, killed: true }, 'edge-cli x was killed at its time limit'],
       [{ code: 2 }, 'edge-cli x exited 2, a usage error'],
-      [{ code: 6 }, 'edge-cli x exited 6, a network error']
+      [{ code: 6 }, 'edge-cli x exited 6, a network error'],
+      [
+        {
+          code: 6,
+          stderr: JSON.stringify({
+            error: { code: 'NETWORK_ERROR', message: 'No answer', status: 503 }
+          })
+        },
+        'edge-cli x exited 6, a network error: NETWORK_ERROR: No answer'
+      ]
     ] as const) {
       const error = await cliOk(cliCtx([answer]).ctx, ['x'], asOkAnswer).catch(
         (error: unknown) => error
@@ -426,7 +466,7 @@ describe('the CLI rigs', () => {
     )
     expect(error).toBeInstanceOf(HarnessError)
     expect((error as Error).message).toBe(
-      "edge-cli has no ethereum plugin on: turn it on in this checkout's config.json corePlugins"
+      "edge-cli has no ethereum plugin on: turn it on in this checkout's config.json corePlugins, unless the CLI never loads it (CLI_DISABLED_PLUGINS in src/cli/engine/makeCoreContext.ts) or src/util/corePluginsTable.ts keeps it off"
     )
     expect(calls).toEqual([['engine-config']])
     await expect(

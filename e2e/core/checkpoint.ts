@@ -56,11 +56,8 @@ export interface CheckpointDeps {
   control: ControlClient
   /** The stack's login, info and sync servers, as https URLs. */
   stackUrls: string[]
-  /**
-   * Caddy's access-log offset: taken before the scenario launched the app,
-   * and moved past each of the scenario's CLI calls.
-   */
-  launchOffset: () => number
+  /** Caddy's access-log offset, taken before the scenario launched the app. */
+  launchOffset: number
   specId: string
   scenario: string
   /** The `e2e` directory, whose `goldens/<directory>/` holds the pins. */
@@ -373,7 +370,7 @@ export function makeCheckpoint(
       }
     }
     if (deps.records.length === 0) {
-      const log = await deps.control.serverLog('caddy', deps.launchOffset())
+      const log = await deps.control.serverLog('caddy', deps.launchOffset)
       if (!pointedAt(log.text, deps.stackUrls)) {
         const hosts = deps.stackUrls.map(url => new URL(url).hostname)
         problems.push(

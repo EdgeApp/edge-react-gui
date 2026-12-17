@@ -17,13 +17,22 @@ import { CheckpointFailure, HarnessError } from '../core/result'
 
 /**
  * The CLI's exit codes that are not the product's failure: bad arguments
- * (the spec's), and a stack that did not answer. Not exit 7: an engine that
- * dies or hangs at boot is this checkout's engine failing.
+ * (the spec's), and a request that got no answer from the network (exit 6:
+ * the stack did not answer, or a broadcast went unanswered). Not
+ * exit 7: an engine that dies or hangs at boot is this checkout's engine
+ * failing.
  */
 const NOT_THE_PRODUCT: Record<number, string> = {
   [EXIT.USAGE]: 'a usage error',
   [EXIT.NETWORK]: 'a network error'
 }
+
+/**
+ * Exit 6 envelope codes that are this checkout's engine failing, though the
+ * CLI files them under network: the engine closed the connection mid-call,
+ * or never answered within the client's deadline.
+ */
+const ENGINE_FAILED_CODES = new Set(['CONNECTION_CLOSED', 'REQUEST_TIMEOUT'])
 
 /** The CLI's error envelope, by the engine's own declaration of it. */
 const asErrorEnvelope = asMaybe(asErrorBody)
@@ -40,6 +49,11 @@ function leadingJson(stderr: string): unknown {
   return end < 0 ? undefined : parseCliJson(lines.slice(0, end + 1).join('\n'))
 }
 
+/** The CLI's error envelope a failed call printed, if it printed one. */
+function envelopeOf(answer: CliResult): ReturnType<typeof asErrorEnvelope> {
+  return asErrorEnvelope(leadingJson(answer.stderr) ?? answer.json)
+}
+
 /**
  * What a failed call said: the message of the CLI's error envelope, which it
  * prints at the start of stderr; else, for a crash, Node's `…Error: …`
@@ -47,7 +61,7 @@ function leadingJson(stderr: string): unknown {
  * first line of its output.
  */
 export function cliSaid(answer: CliResult): string {
-  const envelope = asErrorEnvelope(leadingJson(answer.stderr) ?? answer.json)
+  const envelope = envelopeOf(answer)
   if (envelope != null)
     return `${envelope.error.code}: ${envelope.error.message}`
   const lines = `${answer.stdout}\n${answer.stderr}`
@@ -64,9 +78,11 @@ export function cliSaid(answer: CliResult): string {
 /**
  * Runs a CLI call that must succeed and answer JSON of the given shape, and
  * answers it cleaned. The CLI is this checkout's own, so a call that fails
- * is the product's failure, as a checkpoint's is; but a call the runner
- * killed at its time limit, a usage error (the spec's arguments) and a
- * stack or engine that did not answer are harness errors.
+ * is the product's failure, as a checkpoint's is, and so is an engine that
+ * did not boot (exit 7), closed the connection mid-call or never answered;
+ * but a call the
+ * runner killed at its time limit, a usage error (exit 2, the spec's
+ * arguments) and a request that got no answer (exit 6) are harness errors.
  */
 export async function cliOk<T>(
   ctx: EdgeE2eContext,
@@ -91,7 +107,9 @@ export async function cliOk<T>(
   }
   const said = cliSaid(answer)
   const detail = said === '' ? '' : `: ${said}`
-  const notOurs = NOT_THE_PRODUCT[answer.code]
+  const notOurs = ENGINE_FAILED_CODES.has(envelopeOf(answer)?.error.code ?? '')
+    ? undefined
+    : NOT_THE_PRODUCT[answer.code]
   if (notOurs != null)
     throw new HarnessError(
       `${command} exited ${answer.code}, ${notOurs}${detail}`
@@ -129,7 +147,9 @@ const asUnloadedWallet = asObject({
 /**
  * `wait-for-all-wallets`: the active wallets that did not load. A wallet
  * whose plugin is off is not among them (core leaves it out of the active
- * wallets), which is why the runner refuses a checkout with no corePlugins.
+ * wallets). The runner refuses only a checkout with no `corePlugins` at all;
+ * one that turns a plugin off (a fresh checkout's `corePlugins: {}`) passes
+ * it, so a scenario that reads wallets calls `cliRequirePlugins` first.
  */
 const asWaitAnswer = asObject({ unloadedWallets: asArray(asUnloadedWallet) })
 
@@ -144,7 +164,10 @@ const asEngineConfigAnswer = asObject({ plugins: asArray(asString) })
 /**
  * Checks the CLI turned on each plugin: core hides a wallet whose plugin is
  * off, so a world wallet missing from the CLI's list would otherwise read as
- * the app's failure. A plugin that is off is the checkout's setup.
+ * the app's failure. A plugin that is off is the setup's: most turn on from
+ * the checkout's `config.json` `corePlugins`, but the CLI never loads the
+ * privacy coins (`CLI_DISABLED_PLUGINS`), and the app's plugin table keeps
+ * some off whatever `config.json` says, so a scenario cannot ask for those.
  */
 export async function cliRequirePlugins(
   ctx: EdgeE2eContext,
@@ -156,7 +179,7 @@ export async function cliRequirePlugins(
     throw new HarnessError(
       `edge-cli has no ${off.join(
         ', '
-      )} plugin on: turn it on in this checkout's config.json corePlugins`
+      )} plugin on: turn it on in this checkout's config.json corePlugins, unless the CLI never loads it (CLI_DISABLED_PLUGINS in src/cli/engine/makeCoreContext.ts) or src/util/corePluginsTable.ts keeps it off`
     )
 }
 

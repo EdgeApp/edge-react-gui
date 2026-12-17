@@ -75,24 +75,27 @@ writes.
 ## The CLI
 
 `ctx.cli(args, { env })` runs the CLI built from this checkout, never one
-installed elsewhere, against the scenario's own stack, and answers
-`{ code, stdout, stderr, killed?, json? }`: `json` is stdout parsed when it is a
-JSON object or array, `killed` is set when the runner ended the call at its
-five-minute limit, and a nonzero exit is answered, not thrown. Calls run one
-at a time. `rigs/edgeCli.ts` has `cliOk` (a call that must succeed and answer
-JSON of the shape its cleaner names; a nonzero exit fails the scenario, since
-the CLI is the product's code, but a killed call, a usage error, exit 2, and a
-stack that did not answer, exit 6, are harness errors; an engine that did not
-boot, exit 7, is the product's), `cliRequirePlugins(ctx, pluginIds)` (a
-harness error naming the checkout's `config.json` when one of the plugins is
-not on), `cliSignIn(ctx, account)`, `cliWalletNames` and `cliLogout`.
+installed elsewhere, against the scenario's own stack, and answers `{ code,
+stdout, stderr, killed?, json? }`: `json` is stdout parsed when it is a JSON
+object or array, `killed` is set when the runner ended the call at its
+five-minute limit, and a nonzero exit is answered, not thrown. Calls run one at
+a time. `rigs/edgeCli.ts` has `cliOk` (a call that must succeed and answer JSON
+of the shape its cleaner names; a nonzero exit fails the scenario, since the
+CLI is the product's code, but a killed call, a usage error, exit 2, and a
+request that got no answer, exit 6, are harness errors; an engine that did not
+boot, exit 7, or that closed the connection mid-call or never answered is the
+product's),
+`cliRequirePlugins(ctx, pluginIds)` (a harness error when one of the plugins is
+not on, naming the checkout's `config.json`, or the CLI's disabled plugins and
+the app's plugin table for one `config.json` cannot turn on), `cliSignIn(ctx,
+account)`, `cliWalletNames` and `cliLogout`.
 `tests/platform/devices/tour.e2e.ts` signs the CLI in to the world's account,
 after its first checkpoint, and checks it lists the wallets the app shows.
 
 - The first argument must be the command. The runner sets `--stack <the run's stack>` and `-d <a data directory of the scenario's own>` on every call, and every global flag goes before the command, so none can be passed (`--stack`, `-t`, `--fake`, `-d`, `-a`, `-k`, `-c`, `--session`, …).
-- A password, PIN or key goes in an `EDGE_CLI_*` variable (`EDGE_CLI_PASSWORD`, and `EDGE_CLI_NEW_PASSWORD` and `EDGE_CLI_NEW_PIN` for `create-account`), never in the arguments. `ctx.cli` refuses every secret flag the CLI's own table (`src/cli/secretFlags.ts`) names, `-p` (as `-p=…` too) and `--session`; refuses, without quoting it, every single-dash argument after the command and every flag with a capital letter, which the CLI takes none of and would echo; takes key material only as `@env`, on the commands the CLI's `KEY_MATERIAL_ENV` reads it on (`--spend-info` is key material on `sweep-private-keys` and an ordinary spend on `spend`); refuses `--out`, which writes outside the run directory, and the commands that print keys or the PIN (`all-keys`, `get-raw-private-key`, `get-display-private-key`, `get-login-key`, `otp-key`, `get-wallet-info`, `get-pin`, `admin-repo-get`), and those that take a repo's sync key on their command line (`admin-repo-get`, `admin-repo-list`, `admin-repo-set`, `admin-repo-delete`, `admin-sync-repo`). Only `EDGE_CLI_*` variables pass, and none of the runner's own environment but `PATH` reaches the CLI.
+- A password, PIN or key goes in an `EDGE_CLI_*` variable (`EDGE_CLI_PASSWORD`, and `EDGE_CLI_NEW_PASSWORD` and `EDGE_CLI_NEW_PIN` for `create-account`), never in the arguments. `ctx.cli` refuses every secret flag the CLI's own table (`src/cli/secretFlags.ts`) names, `-p` (as `-p=…` too) and `--session`; refuses, without quoting it, every single-dash argument after the command, which the CLI takes none of and would echo, and every flag with a capital letter, which the CLI takes none of and whose value the lowercase secret checks would let onto the logged command line; takes key material only as `@env`, on the commands the CLI's `KEY_MATERIAL_ENV` reads it on (`--spend-info` is key material on `sweep-private-keys` and an ordinary spend on `spend`); refuses `--out`, which writes outside the run directory, and the commands that print keys or the PIN (`all-keys`, `get-raw-private-key`, `get-display-private-key`, `get-login-key`, `otp-key`, `get-wallet-info`, `get-pin`, `admin-repo-get`), and those that take a repo's sync key on their command line (`admin-repo-get`, `admin-repo-list`, `admin-repo-set`, `admin-repo-delete`, `admin-sync-repo`). Only `EDGE_CLI_*` variables pass, and none of the runner's own environment but `PATH` reaches the CLI.
 - Its key is the API-key fixture's `cli` pair, which every stack registers (and the only kind of key `--stack` signs with). Its plugins are the ones this checkout's `config.json` turns on (`corePlugins`, `swapPlugins`, `BETA_FEATURES`), not the build's, which come from Mason's secret file. A stack's info server serves every key an empty layer, so the CLI has only the plugins that need no keys beyond those, and core hides a wallet whose plugin is off: a `cli: true` run whose checkout has no `config.json`, or no `corePlugins` in it, stops in its `cli` phase as a harness error, and a scenario that needs particular plugins checks them with `cliRequirePlugins` (the tour asks for bitcoin and ethereum), a harness error when one is off.
-- A CLI call does not count as the app reaching the stack: the first checkpoint's check that the app sent a request to the stack's login, info or sync host reads Caddy's log only from the end of the scenario's last CLI call before it, so a scenario may seed state with the CLI before it launches the app.
+- The CLI's requests never count as the app reaching the stack: the first checkpoint's check that the app sent a request to the stack's login, info or sync host leaves out every request whose user agent is Node's (the CLI engine's, which keeps syncing a signed-in account in the background, and the harness's own). So a scenario may seed state with the CLI before it launches the app, or call it between launch and the first checkpoint.
 - Its engine runs under a short private home, and the runner stops it after the scenario, whatever the scenario's end, keeping its logs in `<runDir>/cli-engine-logs/`. Every call is written to `<runDir>/cli.log`, its variables named and not shown, with every secret the runner knows, each value of 8 or more characters the call passed, each sessionId, each `…Key` field, `otpResetToken` and `pin` hidden.
 
 ## The lint
@@ -122,7 +125,7 @@ It fails, too, when `manifest.json` differs from the specs: run `manifest`.
 states what must be true of one role's screen (`on`, the only role by default).
 Its layers run in order, and `result.json` records each one's verdict:
 
-1. **Invariants**: no error banner or Error modal, the app in front by Mason's `foregroundApp`, and on the first checkpoint that the stack's access log shows a request from the app to its login, info or sync host since the scenario began. A build that ignored the stack link fails there. Their one opt-out is `systemScreen: true`, for a checkpoint of the phone's own screen, such as the notification shade, with the app behind it: it neither asks that the app be in front nor looks for an error banner or Error modal, since the shade lists other apps' notifications, whose texts are not Edge's. Its `expect` is what pins the screen.
+1. **Invariants**: no error banner or Error modal, the app in front by Mason's `foregroundApp`, and on the first checkpoint that the stack's access log shows a request from the app (any client but Node, which is the harness's and the CLI's) to its login, info or sync host since the scenario began. A build that ignored the stack link fails there. Their one opt-out is `systemScreen: true`, for a checkpoint of the phone's own screen, such as the notification shade, with the app behind it: it neither asks that the app be in front nor looks for an error banner or Error modal, since the shade lists other apps' notifications, whose texts are not Edge's. Its `expect` is what pins the screen.
 2. **`expect`**: selectors that must be on screen (`assertVisible`), or not with `absent: true` (`assertNotVisible`).
 3. **`golden`** (`{ regions, mask, maxDifferingPercent, reason }`): the checkpoint's screenshot against the image the runner fetched for the checkpoint's pin, `goldens/edge/<goldenKey>.sha256`, where the key is `<spec id>#<scenario>/<checkpoint>-<device class>-<os><major>`, e.g. `platform/devices/tour#tour/settings-scrolled-ios-phone-ios27` or `…-android-phone-android17`.
    - **Per OS major.** One phone model draws differently on another major (iOS 27's toggles moved the Settings golden 0.66%), so a phone on a major with no pin yet is `unbaselined` for its key and a new OS is accepted once, alongside the others. The OS comes from the handoff.

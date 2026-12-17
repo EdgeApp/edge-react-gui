@@ -525,36 +525,96 @@ describe('runScenario checks the handoff first', () => {
     expect(answers).toEqual([{ loggedIn: true }])
   })
 
-  it("does not let a CLI call before the first checkpoint stand in for the app's requests", async () => {
-    // The app never calls the stack; the CLI's sign-in does, before launch:
+  /** The CLI engine's request, as Caddy logs it: node-fetch's user agent. */
+  const engineRequest = (host: string): string =>
+    `{"request":{"host":"${host}","headers":{"User-Agent":["node-fetch/1.0 (+https://github.com/bitinn/node-fetch)"]}}}\n`
+  /** A spec whose scenario runs `before`, then hello's. */
+  const helloAfter = (
+    before: (ctx: EdgeE2eContext) => Promise<void>
+  ): typeof hello & { cli: boolean } => ({
+    ...hello,
+    cli: true,
+    scenarios: {
+      hello: async (ctx: EdgeE2eContext) => {
+        await before(ctx)
+        await hello.scenarios.hello(ctx)
+      }
+    }
+  })
+
+  it("does not let the CLI engine's requests stand in for the app's", async () => {
+    // The app never calls the stack. The CLI signs in before launch, and its
+    // engine keeps syncing that account after the call answers:
     device.launchApp = async params => {
       device.log.push({ command: 'launchApp', params })
+      accessLog += engineRequest('sync.p01.example.com')
       return {}
-    }
-    const spec = {
-      ...hello,
-      cli: true,
-      scenarios: {
-        hello: async (ctx: EdgeE2eContext) => {
-          await ctx.cli(['login-with-password', '--username=u'])
-          await hello.scenarios.hello(ctx)
-        }
-      }
     }
     const withCli: Live = {
       ...live(),
       cli: {
         run: async () => {
-          accessLog += `{"request":{"host":"${LOGIN_HOST}"}}\n`
+          accessLog += engineRequest(LOGIN_HOST)
           return { code: 0, stdout: '{}', stderr: '' }
         }
       }
     }
+    const spec = helloAfter(async ctx => {
+      await ctx.cli(['login-with-password', '--username=u'])
+    })
     const result = await runScenario(spec, 'hello', handoff(), withCli, {
       control
     })
     expect(result.status).toBe('failed')
     expect(result.reason).toContain('the app sent no request to the stack')
+  })
+
+  it("counts the app's requests from before a CLI call made after launch", async () => {
+    const withCli: Live = {
+      ...live(),
+      cli: {
+        run: async () => {
+          accessLog += engineRequest(LOGIN_HOST)
+          return { code: 0, stdout: '{}', stderr: '' }
+        }
+      }
+    }
+    // The app reaches the stack at launch; the CLI call comes after it, at
+    // the sign-in's key press, and the app sends nothing more before the
+    // first checkpoint:
+    let scenarioCtx: EdgeE2eContext | undefined
+    const press = device.pressKey
+    device.pressKey = async params => {
+      const out = await press(params)
+      await scenarioCtx?.cli(['account-info'])
+      return out
+    }
+    const spec = helloAfter(async ctx => {
+      scenarioCtx = ctx
+    })
+    const result = await runScenario(spec, 'hello', handoff(), withCli, {
+      control
+    })
+    expect(result.status).toBe('passed')
+  })
+
+  it('passes a scenario that seeds with the CLI before the app reaches the stack', async () => {
+    const withCli: Live = {
+      ...live(),
+      cli: {
+        run: async () => {
+          accessLog += engineRequest(LOGIN_HOST)
+          return { code: 0, stdout: '{}', stderr: '' }
+        }
+      }
+    }
+    const spec = helloAfter(async ctx => {
+      await ctx.cli(['login-with-password', '--username=u'])
+    })
+    const result = await runScenario(spec, 'hello', handoff(), withCli, {
+      control
+    })
+    expect(result.status).toBe('passed')
   })
 
   it('blocks a spec that declares cli when the runner gives none', async () => {

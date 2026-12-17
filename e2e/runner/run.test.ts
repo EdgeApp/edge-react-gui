@@ -823,6 +823,28 @@ export default {
     assert.equal(b.fake.devices.leases.size, 0)
   })
 
+  it('says so when the CLI session does not close after the containment failed', async () => {
+    const b = bench(spec('async () => undefined', 'cli: true,'))
+    b.deps.containment = new Containment({ proc: new EventEmitter() as any })
+    b.deps.containment.install = () => {
+      throw new Error('no listeners')
+    }
+    b.deps.edgeCli = async () => ({
+      open: () => ({
+        run: async () => ({ code: 0, stdout: '', stderr: '' }),
+        close: async () => {
+          throw new Error('engine wedged')
+        }
+      })
+    })
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'harness-error', answer.reason)
+    assert.ok(
+      b.deps.lines.includes('the CLI session did not close: engine wedged')
+    )
+    assert.equal(b.fake.devices.leases.size, 0)
+  })
+
   it('closes the CLI session while the containment is still installed', async () => {
     const b = bench(spec('async () => undefined', 'cli: true,'))
     const events = new EventEmitter()

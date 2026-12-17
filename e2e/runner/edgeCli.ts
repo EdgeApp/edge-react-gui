@@ -28,13 +28,17 @@
 //     by pid any still there that `ps` shows running this session's engine
 //     bundle; one `ps` cannot describe is waited for, never signalled),
 //     keeps their logs in the run directory and, whatever failed before,
-//     removes the home and the bundle's copy.
+//     removes the home and the bundle's copy;
+//   - a run killed before its sessions close (Ctrl-C, SIGKILL) leaves them
+//     behind, engine and all: each home records the run that opened it, and
+//     the next `buildEdgeCli` reaps the sessions whose run is gone.
 
 import { execFileSync } from 'node:child_process'
 import {
   appendFileSync,
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -43,14 +47,20 @@ import {
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import { asAppConfigFile } from '../../src/cli/engine/appConfig'
 import { readRunFileAt, RUN_FILE_NAME } from '../../src/cli/engine/runFile'
 import { SHUTDOWN_WAIT_MS } from '../../src/cli/engine/shutdownTiming'
 import { errorMessage } from '../../src/util/errorMessage'
 import type { CliRunner } from '../core/cliCalls'
-import { pidAlive, withDirLock } from './compositions/dirLock'
+import {
+  type LockProcess,
+  pidAlive,
+  PROCESS_STARTED,
+  processAlive,
+  withDirLock
+} from './compositions/dirLock'
 import { HarnessFault } from './errors'
 import type { Exec, ExecResult } from './exec'
 import { hide, remember } from './redact'
@@ -69,6 +79,11 @@ export const CLI_CALL_MS = 5 * 60_000
 export const ENGINE_GONE_MS = SHUTDOWN_WAIT_MS + 10_000
 /** How often a stopped engine is looked for. */
 const ENGINE_POLL_MS = 250
+
+/** The file in a session's home naming the run that opened it. */
+const OWNER_FILE = 'e2e-owner.json'
+/** The prefix of a session's home and of its bundle's copy. */
+const SESSION_PREFIX = 'e2e-cli-'
 
 /** The two files `npm run build:cli` writes; the CLI spawns the engine beside itself. */
 const BUNDLE_FILES = ['edgeCli.js', 'edgeEngine.js']
@@ -107,6 +122,144 @@ export interface EdgeCliDeps {
   pause?: (ms: number) => Promise<void>
   /** Runs the build holding the checkout's `lib/` lock; `withDirLock` by default. */
   lock?: <T>(dir: string, fn: () => Promise<T>) => Promise<T>
+  /**
+   * Whether the run a session's home names still lives; by its pid and
+   * start, as a lock's holder is judged, by default.
+   */
+  runAlive?: (owner: LockProcess) => boolean
+}
+
+/** Where sessions' homes go: `/tmp`, else the OS temporary directory. */
+function sessionRoot(deps: EdgeCliDeps): string {
+  return deps.tmp ?? (existsSync('/tmp') ? '/tmp' : tmpdir())
+}
+
+/**
+ * Watches the engines of one bundle's copy. An engine.json outlives an
+ * engine that was killed or crashed, and the OS may since have given its pid
+ * to another process, so a pid is the copy's engine only while its command
+ * line runs that copy's engine bundle, a path no other process has.
+ */
+function engineWatch(
+  engineBundle: string,
+  deps: EdgeCliDeps
+): {
+  isOurs: (pid: number) => boolean
+  waitGone: (pids: number[]) => Promise<void>
+} {
+  const kill = deps.kill ?? ((pid, signal) => process.kill(pid, signal))
+  const commandOf = deps.commandOf ?? psCommandOf
+  const isOurs = (pid: number): boolean =>
+    commandOf(pid)?.includes(engineBundle) === true
+  /**
+   * A recorded engine still to wait for: a live pid that is ours, or whose
+   * command `ps` cannot tell (no `ps`, or BusyBox's, which has no `-p`).
+   * Only a pid `ps` confirms is ever signalled.
+   */
+  const alive = (pid: number): boolean => {
+    if (!(deps.alive ?? pidAlive)(pid)) return false
+    const command = commandOf(pid)
+    return command == null || command.includes(engineBundle)
+  }
+  const pause = deps.pause ?? defaultPause
+  /**
+   * Waits for every pid to be gone, and at the deadline kills what is left
+   * that `ps` shows is ours; one it cannot describe is left alone.
+   */
+  const waitGone = async (pids: number[]): Promise<void> => {
+    let left = pids.filter(pid => alive(pid))
+    for (
+      let waited = 0;
+      left.length > 0 && waited < ENGINE_GONE_MS;
+      waited += ENGINE_POLL_MS
+    ) {
+      await pause(ENGINE_POLL_MS)
+      left = left.filter(pid => alive(pid))
+    }
+    for (const pid of left.filter(isOurs)) {
+      try {
+        kill(pid, 'SIGKILL')
+      } catch {}
+    }
+  }
+  return { isOurs, waitGone }
+}
+
+const defaultPause = async (ms: number): Promise<void> => {
+  await new Promise(resolve => setTimeout(resolve, ms))
+}
+
+/** The run a session's home names, or undefined when it names none. */
+function readOwner(home: string): (LockProcess & { bin: string }) | undefined {
+  try {
+    const parsed = JSON.parse(readFileSync(join(home, OWNER_FILE), 'utf8'))
+    if (
+      Number.isInteger(parsed?.pid) &&
+      parsed.pid > 0 &&
+      typeof parsed?.started === 'string' &&
+      typeof parsed?.bin === 'string'
+    )
+      return { pid: parsed.pid, started: parsed.started, bin: parsed.bin }
+  } catch {}
+  return undefined
+}
+
+/** Whether a path is a real directory (not a link) of this user's. */
+function ownDirectory(path: string): boolean {
+  try {
+    const stat = lstatSync(path)
+    return stat.isDirectory() && stat.uid === process.getuid?.()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Reaps the CLI sessions of runs that are gone: a run killed mid-scenario
+ * never reaches `close`, and its engine, spawned detached, outlives it,
+ * syncing a signed-in account with the stack until the account's auto-logout.
+ * Only this user's homes are looked at, and only those that name their run,
+ * judged as a lock's holder is. Each one's engines are sent SIGTERM (only a
+ * pid `ps` shows running the session's engine bundle) and waited for, then
+ * its home is removed, with its bundle's copy when that is a `lib/e2e-cli-…`
+ * directory of this user's.
+ */
+export async function reapOrphanSessions(deps: EdgeCliDeps): Promise<void> {
+  const root = sessionRoot(deps)
+  let names: string[]
+  try {
+    names = readdirSync(root)
+  } catch {
+    return
+  }
+  const runAlive = deps.runAlive ?? (owner => processAlive(owner))
+  const kill = deps.kill ?? ((pid, signal) => process.kill(pid, signal))
+  for (const name of names) {
+    if (!name.startsWith(SESSION_PREFIX)) continue
+    const home = join(root, name)
+    if (!ownDirectory(home)) continue
+    const owner = readOwner(home)
+    if (owner == null || runAlive(owner)) continue
+    const { isOurs, waitGone } = engineWatch(
+      join(owner.bin, 'edgeEngine.js'),
+      deps
+    )
+    const pids = enginePids(home)
+    for (const pid of pids.filter(isOurs)) {
+      try {
+        kill(pid, 'SIGTERM')
+      } catch {}
+    }
+    await waitGone(pids)
+    rmSync(home, { recursive: true, force: true })
+    if (
+      basename(owner.bin).startsWith(SESSION_PREFIX) &&
+      basename(dirname(owner.bin)) === 'lib' &&
+      ownDirectory(owner.bin)
+    )
+      rmSync(owner.bin, { recursive: true, force: true })
+    deps.say(`removed the CLI session of a run that is gone (pid ${owner.pid})`)
+  }
 }
 
 /** The last lines of a failed child's output, for its error. */
@@ -134,15 +287,18 @@ export async function buildEdgeCli(
   // Without corePlugins the CLI turns on only the plugins that need no keys,
   // and core drops a wallet whose plugin is off before the CLI sees it: no
   // answer could then tell a wallet missing for the setup from one the app
-  // lost, so the setup is refused here.
-  if (appConfig.corePlugins == null) {
+  // lost, so the setup is refused here. Only a missing `corePlugins` is: one
+  // that turns a plugin off passes, and a scenario that needs a plugin
+  // checks it with the `cliRequirePlugins` rig.
+  if (appConfig?.corePlugins == null) {
     const file = join(checkout, 'config.json')
     throw new HarnessFault(
       `${
-        existsSync(file) ? `${file} has no corePlugins` : `there is no ${file}`
+        appConfig == null ? `there is no ${file}` : `${file} has no corePlugins`
       }: the CLI would turn on only the plugins that need no keys, and would not see a world's wallets`
     )
   }
+  await reapOrphanSessions(deps)
   const lib = join(checkout, 'lib')
   mkdirSync(lib, { recursive: true })
   const bundle = await (deps.lock ?? defaultLock)(lib, async () => {
@@ -173,13 +329,15 @@ export async function buildEdgeCli(
 /**
  * The fields of the checkout's `config.json` the CLI reads, through the
  * CLI's own cleaner: which plugins it turns on, and with what. A missing
- * file answers none; one that cannot be read, does not parse or has a field
+ * file answers undefined; one that cannot be read, does not parse or has a field
  * of the wrong type is a fault naming the file, without quoting it (it
  * holds keys).
  */
-export function cliAppConfig(checkout: string): Partial<CliAppConfig> {
+export function cliAppConfig(
+  checkout: string
+): Partial<CliAppConfig> | undefined {
   const file = join(checkout, 'config.json')
-  if (!existsSync(file)) return {}
+  if (!existsSync(file)) return undefined
   let text: string
   try {
     text = readFileSync(file, 'utf8')
@@ -269,15 +427,24 @@ function openSession(
   options: { stackName: string; runDir: string; key: ApiKeyPair },
   deps: EdgeCliDeps
 ): CliSession {
-  const root = deps.tmp ?? (existsSync('/tmp') ? '/tmp' : tmpdir())
-  const home = mkdtempSync(join(root, 'e2e-cli-'))
+  const home = mkdtempSync(join(sessionRoot(deps), SESSION_PREFIX))
   const data = join(home, 'data')
   const log = join(options.runDir, 'cli.log')
   let bin: string | undefined
   try {
     // Inside the checkout, so Node's search for the bundles' externals
     // reaches `<checkout>/node_modules` before any shared ancestor:
-    bin = mkdtempSync(join(lib, 'e2e-cli-'))
+    bin = mkdtempSync(join(lib, SESSION_PREFIX))
+    // So a later run can reap this session if this one dies before closing it:
+    writeFileSync(
+      join(home, OWNER_FILE),
+      JSON.stringify({
+        pid: process.pid,
+        started: PROCESS_STARTED.toISOString(),
+        bin
+      }),
+      { mode: 0o600 }
+    )
     mkdirSync(data, { recursive: true, mode: 0o700 })
     for (const [name, bytes] of Object.entries(bundle))
       writeFileSync(join(bin, name), bytes, { mode: 0o600 })
@@ -354,50 +521,8 @@ function openSession(
   }
 
   const kill = deps.kill ?? ((pid, signal) => process.kill(pid, signal))
-  const commandOf = deps.commandOf ?? psCommandOf
-  // An engine.json outlives an engine that was killed or crashed, and the OS
-  // may since have given its pid to another process. A pid is this
-  // session's engine only while its command line runs this session's own
-  // copy of the engine bundle, a path no other process has:
-  const engineBundle = join(binDir, 'edgeEngine.js')
-  const isOurs = (pid: number): boolean =>
-    commandOf(pid)?.includes(engineBundle) === true
-  /**
-   * A recorded engine still to wait for: a live pid that is ours, or whose
-   * command `ps` cannot tell (no `ps`, or BusyBox's, which has no `-p`).
-   * Only a pid `ps` confirms is ever signalled.
-   */
-  const alive = (pid: number): boolean => {
-    if (!(deps.alive ?? pidAlive)(pid)) return false
-    const command = commandOf(pid)
-    return command == null || command.includes(engineBundle)
-  }
-  const pause =
-    deps.pause ??
-    (async (ms: number) => {
-      await new Promise(resolve => setTimeout(resolve, ms))
-    })
-
-  /**
-   * Waits for every pid to be gone, and at the deadline kills what is left
-   * that `ps` shows is ours; one it cannot describe is left alone.
-   */
-  const waitGone = async (pids: number[]): Promise<void> => {
-    let left = pids.filter(pid => alive(pid))
-    for (
-      let waited = 0;
-      left.length > 0 && waited < ENGINE_GONE_MS;
-      waited += ENGINE_POLL_MS
-    ) {
-      await pause(ENGINE_POLL_MS)
-      left = left.filter(pid => alive(pid))
-    }
-    for (const pid of left.filter(isOurs)) {
-      try {
-        kill(pid, 'SIGKILL')
-      } catch {}
-    }
-  }
+  const pause = deps.pause ?? defaultPause
+  const { isOurs, waitGone } = engineWatch(join(binDir, 'edgeEngine.js'), deps)
 
   /**
    * The engines' own logs, redacted, kept beside cli.log: the log directory,
@@ -452,8 +577,9 @@ function openSession(
       if (closed) return
       closed = true
       await queue
-      const started = enginePids(home)
-      if (started.length > 0) {
+      try {
+        const started = enginePids(home)
+        if (started.length === 0) return
         // Sent whenever the home records an engine: the stop reaches the
         // profile's socket and needs no pid, so it works where `ps` cannot
         // confirm one. A stop that answers is not yet an engine that is
@@ -463,32 +589,34 @@ function openSession(
         // it is ours.
         // --no-spawn: a stop that finds no engine answering must not boot
         // one on the stack only to stop it.
-        try {
-          // A stop whose transcript line cannot be written (ENOSPC) counts
-          // as one that failed, so the wait and the cleanup still run: its
-          // engines are also sent SIGTERM, the same request again.
-          const stopped = await call(['--no-spawn', 'engine-stop'], {}).catch(
-            (): ExecResult => ({ code: 1, stdout: '', stderr: '' })
-          )
-          for (const pid of enginePids(home)) {
-            if (!started.includes(pid)) started.push(pid)
+        const stopped = await call(['--no-spawn', 'engine-stop'], {}).catch(
+          (error: unknown): ExecResult => {
+            // The stop could not run or its transcript line could not be
+            // written (ENOSPC): said, then treated as a stop that failed, so
+            // its engines are sent SIGTERM, the same request again.
+            deps.say(
+              `the CLI engine stop failed: ${errorMessage(
+                error
+              )}; stopping it by signal`
+            )
+            return { code: 1, stdout: '', stderr: '' }
           }
-          if (stopped.code !== 0) {
-            for (const pid of started.filter(isOurs)) {
-              try {
-                kill(pid, 'SIGTERM')
-              } catch {}
-            }
-          }
-          await waitGone(started)
-        } finally {
-          keepEngineLogs()
-          await removeHome()
+        )
+        for (const pid of enginePids(home)) {
+          if (!started.includes(pid)) started.push(pid)
         }
-        return
+        if (stopped.code !== 0) {
+          for (const pid of started.filter(isOurs)) {
+            try {
+              kill(pid, 'SIGTERM')
+            } catch {}
+          }
+        }
+        await waitGone(started)
+      } finally {
+        keepEngineLogs()
+        await removeHome()
       }
-      keepEngineLogs()
-      await removeHome()
     }
   }
 }
