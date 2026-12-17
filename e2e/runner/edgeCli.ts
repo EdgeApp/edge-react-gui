@@ -78,7 +78,10 @@ export const CLI_CALL_MS = 5 * 60_000
  * runner's: a request the engine is still working on, waiting on a slow
  * stack, gets nearly the runner's whole limit instead of the client's 120 s
  * default before it is answered `REQUEST_TIMEOUT`, which `cliOk` counts as
- * the product's failure. The runner's kill stays the backstop.
+ * the product's failure. The runner's kill stays the backstop. The CLI's
+ * clock starts only once its engine answers, so a call that first had to
+ * start the engine (up to the client's 30 s spawn wait, more behind an
+ * engine still shutting down) can still reach the runner's kill first.
  */
 export const CLI_TIMEOUT_SECONDS = Math.floor((CLI_CALL_MS - 30_000) / 1000)
 /** How long the reaper's `engine-stop` of an orphan's engine may take. */
@@ -268,12 +271,12 @@ function ownDirectory(path: string): boolean {
  * home is claimed first, by renaming it to `<home>.reaping-<pid>`: one rename
  * wins, and a home a live reaper holds is skipped. Each claimed session's
  * engine is asked to stop (not when its owner file names no stack or no
- * session copy; see `stopOrphanEngine`), then sent
- * SIGTERM (only a pid `ps` shows running the session's engine bundle) and
- * waited for. Then the path it was opened at is removed if a shutting-down
- * engine re-created it, then its bundle's copy when that is a `lib/e2e-cli-…`
- * directory of this user's, then its home. One home that cannot be reaped is
- * said and passed over: the sweep never fails a run.
+ * session copy; see `stopOrphanEngine`), then sent SIGTERM (only a pid `ps`
+ * shows running the session's engine bundle) and waited for. Then the path
+ * it was opened at is removed if a shutting-down engine re-created it, then
+ * its bundle's copy when that is a `lib/e2e-cli-…` directory of this user's,
+ * then its home. One home that cannot be reaped is said and passed over: the
+ * sweep never fails a run.
  */
 export async function reapOrphanSessions(deps: EdgeCliDeps): Promise<void> {
   const root = sessionRoot(deps)

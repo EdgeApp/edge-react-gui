@@ -41,16 +41,23 @@ export interface CliRunner {
 
 /**
  * Secret flags, taken from the CLI's own tables so a flag added there is
- * refused here too: every credential flag, every write-side credential,
- * `--session`, whose id is the bearer credential of the engine's routes, and
- * `--api-key`, which the CLI keeps off argv and would echo after a command.
+ * refused here too: every credential flag, every write-side credential, and
+ * `--session`, whose id is the bearer credential of the engine's routes.
  */
 const SECRET_FLAGS = new Set([
   ...Object.keys(SECRET_FLAG_ENV),
   ...Object.values(WRITE_CREDENTIAL_ENV).flatMap(flags => Object.keys(flags)),
-  'session',
-  'api-key'
+  'session'
 ])
+
+/**
+ * `--api-key` (`-k`): no command takes it, and nothing remembers its value,
+ * so the key would reach `ps` and cli.log's command line. The key is the
+ * runner's to choose (the stack's `cli` key), so it has a refusal of its own.
+ */
+const API_KEY_FLAG = 'api-key'
+const API_KEY_REFUSAL =
+  "ctx.cli: --api-key is the runner's: every session signs with the stack's cli key"
 
 /**
  * `--out` writes a file wherever it points, outside the run directory, the
@@ -137,6 +144,13 @@ export function cliCallProblem(
     if (
       global?.short != null &&
       !arg.startsWith('--') &&
+      global.long.slice(2) === API_KEY_FLAG
+    ) {
+      return API_KEY_REFUSAL
+    }
+    if (
+      global?.short != null &&
+      !arg.startsWith('--') &&
       SECRET_FLAGS.has(global.long.slice(2))
     ) {
       return `ctx.cli: ${global.short} is a secret flag: pass secrets as EDGE_CLI_* variables`
@@ -155,6 +169,7 @@ export function cliCallProblem(
     if (flag !== flag.toLowerCase()) {
       return 'ctx.cli: a flag with a capital letter is refused: the CLI takes none, and its value would reach the logged command line'
     }
+    if (flag === API_KEY_FLAG) return API_KEY_REFUSAL
     if (SECRET_FLAGS.has(flag)) {
       return `ctx.cli: --${flag} is a secret flag: pass secrets as EDGE_CLI_* variables`
     }

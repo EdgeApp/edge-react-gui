@@ -56,13 +56,22 @@ describe('cliCallProblem', () => {
     ['--login-key=abc'],
     ['--otp-reset-token=abc'],
     ['--recovery-key=abc'],
-    ['--session=sess_x'],
-    ['--api-key=hunter2']
+    ['--session=sess_x']
   ])('refuses the secret flag in %s', (...args) => {
     const problem = cliCallProblem(['account-info', ...args], {})
     expect(problem).toMatch(/is a secret flag/)
     expect(problem).not.toContain('hunter2')
   })
+
+  it.each([['--api-key=hunter2'], ['--api-key', 'hunter2'], ['-k', 'hunter2']])(
+    "refuses the api key in %s as the runner's",
+    (...args) => {
+      const problem = cliCallProblem(['account-info', ...args], {})
+      expect(problem).toBe(
+        "ctx.cli: --api-key is the runner's: every session signs with the stack's cli key"
+      )
+    }
+  )
 
   it('refuses any other single-dash argument after the command, never quoting it', () => {
     for (const arg of ['-phunter2', '-x', '-Phunter2']) {

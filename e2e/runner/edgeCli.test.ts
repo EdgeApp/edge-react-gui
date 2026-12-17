@@ -1250,6 +1250,34 @@ describe('psCommandOf', () => {
     assert.equal(psCommandOf(2 ** 22 + 12345), undefined)
   })
 
+  it('asks for the whole line, and drops COLUMNS, as procps-ng needs', () => {
+    // A fake `ps` first on PATH that, like procps-ng into a pipe, cuts its
+    // line to $COLUMNS unless it is given -ww:
+    const bin = tempDir('edge-cli-ps-')
+    const line = `node /${'x'.repeat(200)}/edgeEngine.js`
+    writeFileSync(
+      join(bin, 'ps'),
+      [
+        '#!/bin/sh',
+        `line='${line}'`,
+        'case " $* " in *" -ww "*) echo "$line"; exit 0;; esac',
+        'if [ -n "$COLUMNS" ]; then echo "$line" | cut -c1-"$COLUMNS"; else echo "$line"; fi',
+        ''
+      ].join('\n'),
+      { mode: 0o755 }
+    )
+    const { PATH, COLUMNS } = process.env
+    process.env.PATH = `${bin}:${PATH ?? ''}`
+    process.env.COLUMNS = '20'
+    try {
+      assert.equal(psCommandOf(4242), line)
+    } finally {
+      process.env.PATH = PATH
+      if (COLUMNS == null) delete process.env.COLUMNS
+      else process.env.COLUMNS = COLUMNS
+    }
+  })
+
   it('answers the whole line, whatever COLUMNS says', async () => {
     const long = `/${'x'.repeat(200)}/edgeEngine.js`
     const child = spawn(

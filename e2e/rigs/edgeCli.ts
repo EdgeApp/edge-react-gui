@@ -86,8 +86,9 @@ export function cliSaid(answer: CliResult): string {
  * is the product's failure, as a checkpoint's is, and so is an engine that
  * did not boot (exit 7), closed the connection mid-call or never answered
  * within the runner's `--timeout=270`; but a call the runner killed at its
- * time limit, a usage error (exit 2, the spec's arguments) and a request
- * that got no answer (exit 6) are harness errors.
+ * time limit (which a call that first had to start its engine can reach
+ * before the CLI's own bound), a usage error (exit 2, the spec's arguments)
+ * and a request that got no answer (exit 6) are harness errors.
  */
 export async function cliOk<T>(
   ctx: EdgeE2eContext,
