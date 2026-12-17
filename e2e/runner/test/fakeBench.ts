@@ -113,7 +113,7 @@ export function controlServer(
                 text: ['login', 'info', 'sync']
                   .map(
                     service =>
-                      `{"host":"${service}.${stackName}.stack.example.test"}`
+                      `{"request":{"host":"${service}.${stackName}.stack.example.test"}}`
                   )
                   .join('\n')
               }
