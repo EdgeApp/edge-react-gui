@@ -25,6 +25,7 @@ import {
   type EdgeTokenId,
   lockEdgeCorePlugins,
   makeFakeEdgeWorld,
+  PendingFundsError,
   SwapCurrencyError
 } from 'edge-core-js'
 import * as React from 'react'
@@ -230,6 +231,8 @@ const fakeHoudiniQuotes: {
   enabled: boolean
   /** What an approval resolves to. With none, approving throws. */
   result?: EdgeSwapResult
+  /** What an approval throws, in place of the generic failure. */
+  error?: Error
 } = { enabled: false }
 const fakeHoudiniPlugin: EdgeSwapPlugin = {
   swapInfo: { pluginId: 'houdini', displayName: 'Houdini', supportEmail: '' },
@@ -254,7 +257,10 @@ const fakeHoudiniPlugin: EdgeSwapPlugin = {
       pluginId: fakeHoudiniPlugin.swapInfo.pluginId,
       approve: async () => {
         if (fakeHoudiniQuotes.result != null) return fakeHoudiniQuotes.result
-        throw new Error('The fake provider sends nothing')
+        throw (
+          fakeHoudiniQuotes.error ??
+          new Error('The fake provider sends nothing')
+        )
       },
       close: async () => {}
     }
@@ -458,6 +464,7 @@ describe('SendScene2 recipient network', () => {
     mockShowToast.mockClear()
     fakeHoudiniQuotes.enabled = false
     fakeHoudiniQuotes.result = undefined
+    fakeHoudiniQuotes.error = undefined
   })
 
   interface RenderedSend {
@@ -1331,6 +1338,17 @@ describe('SendScene2 recipient network', () => {
     it('shows no warning for a u1 send with Stealth off', async () => {
       const scene = await renderQuotedPaste(ZCASH_UNIFIED_ADDRESS, false)
       expect(scene.shows(ZCASH_TRANSPARENT_WARNING)).toBe(false)
+      scene.unmount()
+    })
+
+    it('shows the not-spendable copy when the wallet refuses the deposit', async () => {
+      const scene = await renderQuotedPaste(ZCASH_UNIFIED_ADDRESS, false)
+      // A syncing wallet leaves the message empty to ask for the app's copy:
+      fakeHoudiniQuotes.error = new PendingFundsError('')
+      await scene.slide()
+      expect(scene.shows(lstrings.send_funds_not_spendable_error_message)).toBe(
+        true
+      )
       scene.unmount()
     })
 

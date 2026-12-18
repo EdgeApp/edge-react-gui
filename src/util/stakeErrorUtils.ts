@@ -1,4 +1,7 @@
-import { asMaybeInsufficientFundsError } from 'edge-core-js'
+import {
+  asMaybeInsufficientFundsError,
+  asMaybePendingFundsError
+} from 'edge-core-js'
 import { sprintf } from 'sprintf-js'
 
 import { lstrings } from '../locales/strings'
@@ -36,6 +39,12 @@ export const getStakeErrorMessage = (
           nativeCurrencyCode
         )
       : lstrings.exchange_insufficient_funds_title
+  }
+
+  // A wallet that is still syncing leaves the message empty to ask for the
+  // app's own copy:
+  if (asMaybePendingFundsError(err)?.message === '') {
+    return lstrings.send_funds_not_spendable_error_message
   }
 
   return err instanceof Error && err.message !== ''
