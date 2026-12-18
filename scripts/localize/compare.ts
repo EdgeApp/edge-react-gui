@@ -99,3 +99,19 @@ export function checkThresholds(
     return result
   })
 }
+
+/**
+ * Why a run's Jev checks count as skipped, or undefined when they ran.
+ * A run whose Jev calls all failed has no scores to report, so it reads
+ * like a run without TYPESAFE_API_KEY rather than one with empty lists.
+ */
+export function jevSkipReason(
+  enabled: boolean,
+  asked: number,
+  answered: number
+): string | undefined {
+  if (!enabled) return 'TYPESAFE_API_KEY is not set'
+  if (asked === 1 && answered === 0) return 'the only Jev call failed'
+  if (asked > 1 && answered === 0) return `all ${asked} Jev calls failed`
+  return undefined
+}

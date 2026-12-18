@@ -6,6 +6,7 @@ import {
   bucketPairs,
   checkThresholds,
   existingIsA,
+  jevSkipReason,
   normalize,
   stableSample
 } from '../../scripts/localize/compare'
@@ -82,5 +83,18 @@ describe('checkThresholds', () => {
       { threshold: 0.9, pairs: 2, verdicts: { equivalent: 1, 'AI better': 1 } },
       { threshold: 0.95, pairs: 1, verdicts: { equivalent: 1 } }
     ])
+  })
+})
+
+describe('jevSkipReason', () => {
+  it('skips the Jev checks without a key, or when every call failed', () => {
+    expect(jevSkipReason(false, 10, 0)).toBe('TYPESAFE_API_KEY is not set')
+    expect(jevSkipReason(true, 10, 0)).toBe('all 10 Jev calls failed')
+    expect(jevSkipReason(true, 1, 0)).toBe('the only Jev call failed')
+  })
+
+  it('keeps the Jev checks when any call answered, or none was asked', () => {
+    expect(jevSkipReason(true, 10, 1)).toBe(undefined)
+    expect(jevSkipReason(true, 0, 0)).toBe(undefined)
   })
 })

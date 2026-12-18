@@ -26,6 +26,7 @@ import {
   bucketPairs,
   checkThresholds,
   existingIsA,
+  jevSkipReason,
   stableSample,
   type ThresholdCheck
 } from './localize/compare'
@@ -66,8 +67,11 @@ interface LocaleReport {
   buckets: Record<Bucket, number>
   verdicts: Record<Verdict, number>
   comparisons: Comparison[]
-  /** Whether the Jev checks ran: without TYPESAFE_API_KEY they are skipped. */
-  jevRan: boolean
+  /**
+   * Why the Jev checks were skipped (no TYPESAFE_API_KEY, or every call
+   * failed), or undefined when they ran.
+   */
+  jevSkipped?: string
   /** Human translations Jev scored below the meaning threshold. */
   weakExisting: Array<{
     key: string
@@ -194,6 +198,7 @@ async function compareLocale(
   const weakExisting: LocaleReport['weakExisting'] = []
   const equivalenceScores = new Map<string, number>()
   const preFiltered = new Set<string>()
+  let jevAnswered = 0
   if (jev.enabled) {
     await mapPool(keys, JEV_CONCURRENCY, async key => {
       const questions: Record<string, JevQuestion> = {
@@ -218,6 +223,7 @@ async function compareLocale(
         (questions.equivalent != null ? `Translation B: "${ai[key]}"` : '')
       try {
         const answers = await jev.ask(state, questions)
+        ++jevAnswered
         const score = noulOf(answers.existingMeaning)
         if (score < MEANING_THRESHOLD) {
           weakExisting.push({
@@ -238,6 +244,10 @@ async function compareLocale(
         console.warn(`Jev failed on ${locale} ${key}: ${errorMessage(error)}`)
       }
     })
+  }
+  const jevSkipped = jevSkipReason(jev.enabled, keys.length, jevAnswered)
+  if (jevSkipped != null && prefilter) {
+    throw new Error(`--prefilter needs the Jev checks, but ${jevSkipped}`)
   }
 
   const comparisons: Comparison[] = []
@@ -314,10 +324,10 @@ async function compareLocale(
     buckets,
     verdicts,
     comparisons: sortByEnglishOrder(comparisons, english),
-    jevRan: jev.enabled,
+    jevSkipped,
     weakExisting: sortByEnglishOrder(weakExisting, english),
     thresholdCheck:
-      prefilter || !jev.enabled
+      prefilter || jevSkipped != null
         ? undefined
         : checkThresholds(equivalenceScores, verdictByKey, CHECK_THRESHOLDS),
     placeholderProblems,
@@ -406,7 +416,7 @@ function summaryRow(report: LocaleReport): string {
     verdicts['AI better'],
     verdicts.equivalent,
     verdicts['both wrong'],
-    report.jevRan ? report.weakExisting.length : '-',
+    report.jevSkipped == null ? report.weakExisting.length : '-',
     report.placeholderProblems.length
   ].join(' | ')} |`
 }
@@ -437,9 +447,9 @@ function formatReport(report: LocaleReport): string {
       verdict => verdict !== 'not judged' || verdicts[verdict] > 0
     ).map(verdict => `| ${verdict} | ${verdicts[verdict]} |`),
     '',
-    ...(!report.jevRan
+    ...(report.jevSkipped != null
       ? [
-          'Jev checks: skipped, because TYPESAFE_API_KEY is not set. This report has no pre-filter check and no list of weak human translations.',
+          `Jev checks: skipped, because ${report.jevSkipped}. This report has no pre-filter check and no list of weak human translations.`,
           ''
         ]
       : report.thresholdCheck != null
@@ -460,7 +470,7 @@ function formatReport(report: LocaleReport): string {
       `AI better (sample of ${SAMPLE_SIZE})`,
       stableSample(byVerdict('AI better'), SAMPLE_SIZE)
     ),
-    ...(report.jevRan && report.thresholdCheck == null
+    ...(report.jevSkipped == null && report.thresholdCheck == null
       ? comparisonSection(
           `Equivalent by the Jev pre-filter (sample of ${SAMPLE_SIZE})`,
           stableSample(byVerdict('equivalent (pre-filter)'), SAMPLE_SIZE)
@@ -469,7 +479,7 @@ function formatReport(report: LocaleReport): string {
     ...(verdicts['not judged'] > 0
       ? comparisonSection('Not judged (all)', byVerdict('not judged'))
       : []),
-    ...(report.jevRan
+    ...(report.jevSkipped == null
       ? [
           `## Existing translations Jev scored below ${MEANING_THRESHOLD} for meaning (${report.weakExisting.length})`,
           '',
