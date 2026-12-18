@@ -53,3 +53,28 @@ export const makeSwapConversionValues = (
     swapMode
   }
 }
+
+/** Why a swap's dollar values are not logged. */
+export type SwapDollarValueProblem = 'token' | 'ratio'
+
+/** The most one side of a swap can be worth, in dollars, over the other. */
+const MAX_SWAP_DOLLAR_RATIO = 10
+
+/**
+ * Whether a swap's dollar values are too doubtful to log. A user-added token
+ * can carry a wrong rate or wrong decimals, and two sides more than 10x apart
+ * mean one side's rate is wrong. A side worth $0 has no rate, so it is not a
+ * mismatch on its own.
+ */
+export const getSwapDollarValueProblem = (
+  sourceDollarValue: number,
+  destDollarValue: number,
+  isBuiltInAsset: boolean
+): SwapDollarValueProblem | undefined => {
+  if (!isBuiltInAsset) return 'token'
+  if (sourceDollarValue <= 0 || destDollarValue <= 0) return undefined
+  const ratio =
+    Math.max(sourceDollarValue, destDollarValue) /
+    Math.min(sourceDollarValue, destDollarValue)
+  return ratio > MAX_SWAP_DOLLAR_RATIO ? 'ratio' : undefined
+}

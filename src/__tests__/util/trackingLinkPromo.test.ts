@@ -3,6 +3,12 @@ import { checkNotifications } from 'react-native-permissions'
 
 import type { Action } from '../../types/reduxActions'
 import type { LinkPromo } from '../../types/types'
+import {
+  type FakeTrackingState,
+  flushMicrotasks,
+  makeFakeTrackingState,
+  readSentEvent
+} from '../../util/fake/fakeTrackingState'
 import { fetchReferral } from '../../util/network'
 import { logEvent } from '../../util/tracking'
 
@@ -30,25 +36,14 @@ const mockCheckNotifications = checkNotifications as jest.MockedFunction<
 /** A store holding just the state `logEvent` reads. */
 function makeStore(linkPromo: LinkPromo | null): {
   dispatched: Action[]
-  state: { linkPromo: LinkPromo | null }
+  state: FakeTrackingState
   run: (event: Parameters<typeof logEvent>[0]) => void
 } {
   const dispatched: Action[] = []
-  const state = {
+  const state = makeFakeTrackingState({
     linkPromo,
-    exchangeRates: {},
-    deviceReferral: { installerId: undefined, currencyCodes: undefined },
-    account: {
-      accountReferral: {
-        activePromotions: ['account-promo'],
-        installerId: undefined,
-        creationDate: undefined,
-        currencyCodes: undefined,
-        accountAppleAdsAttribution: undefined
-      }
-    },
-    core: { account: { created: undefined } }
-  }
+    account: { accountReferral: { activePromotions: ['account-promo'] } }
+  })
   const dispatch = (action: Action): Action => {
     dispatched.push(action)
     return action
@@ -62,22 +57,9 @@ function makeStore(linkPromo: LinkPromo | null): {
   }
 }
 
-/**
- * Let pending promise work run. The suite runs under fake timers (jestSetup),
- * so this yields to microtasks rather than scheduling a timeout.
- */
-async function flush(rounds = 50): Promise<void> {
-  for (let i = 0; i < rounds; i++) await Promise.resolve()
-}
-
 /** The event body `logEvent` posted to the util server, once it has. */
 async function sentBody(): Promise<{ event: string; promoIds: string[] }> {
-  await flush()
-  expect(mockFetchReferral).toHaveBeenCalledTimes(1)
-  const [, init] = mockFetchReferral.mock.calls[0]
-  const body = init?.body
-  if (typeof body !== 'string') throw new Error('expected a string body')
-  return JSON.parse(body)
+  return JSON.parse(await readSentEvent(mockFetchReferral))
 }
 
 const bobOnBuy: LinkPromo = { promoId: 'bob', tab: 'buyTab' }
@@ -145,7 +127,7 @@ describe('logEvent link promo', () => {
     const store = makeStore(bobOnBuy)
     store.run('Buy_Success')
 
-    await flush()
+    await flushMicrotasks()
     store.state.linkPromo = { promoId: 'bob', tab: 'buyTab' }
     finishCheck()
 
@@ -168,7 +150,7 @@ describe('logEvent link promo', () => {
     const store = makeStore(bobOnBuy)
     store.run('Buy_Success')
 
-    await flush()
+    await flushMicrotasks()
     store.state.linkPromo = { promoId: 'carol', tab: 'swapTab' }
     finishCheck()
 

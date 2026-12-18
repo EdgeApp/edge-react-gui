@@ -18,6 +18,7 @@ import { addMetadataToContext } from './addMetadataToContext'
 import type { CryptoAmount } from './CryptoAmount'
 import { fetchReferral } from './network'
 import { AggregateErrorFix, normalizeError } from './normalizeError'
+import { getSwapDollarValueProblem } from './swapConversionValues'
 import type { SwapErrorCategory } from './swapErrorCategory'
 import { makeErrorLog } from './translateError'
 import { consify, monthsBetween } from './utils'
@@ -453,6 +454,21 @@ export function logEvent(
             params.destDollarValue = Math.abs(
               Number(destAmount.displayDollarValue(exchangeRates))
             )
+
+            // Reports and the referral server sum these as swap volume, so a
+            // doubtful value is logged as $0 with the reason beside it. The
+            // check reads the unrounded values, since a side under half a cent
+            // rounds to the $0 that means "no rate":
+            const dollarValueProblem = getSwapDollarValueProblem(
+              Math.abs(sourceAmount.fiatValue(exchangeRates, 'iso:USD')),
+              Math.abs(destAmount.fiatValue(exchangeRates, 'iso:USD')),
+              isBuiltInAsset
+            )
+            if (dollarValueProblem != null) {
+              params.dollarValueUnknown = dollarValueProblem
+              params.sourceDollarValue = 0
+              params.destDollarValue = 0
+            }
 
             if (orderId != null) params.orderId = orderId
             if (swapProviderId != null) params.swapProviderId = swapProviderId
