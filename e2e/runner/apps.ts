@@ -40,10 +40,13 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { isMasonError, type MasonError } from '@edge.app/mason'
+
+import type { EdgeDevice, StepResult } from '../core/device'
 import { stackLinkOf } from '../core/stackLink'
 import { DEVELOP_APP, PRODUCTION_APP } from './compositions/build/mason'
 import { type LockOptions, withDirLock } from './compositions/dirLock'
-import { DeviceError, type DevicesClient, type EdgeDevice } from './devices'
+import type { DevicesClient } from './devices'
 import { HarnessFault } from './errors'
 import { outageOf } from './masonOutage'
 
@@ -233,6 +236,7 @@ const showsText = (node: any, text: string): boolean =>
  */
 export async function pickChooserApp(
   ctx: Pick<AppsContext, 'say' | 'sleep'>,
+  deviceId: string,
   device: EdgeDevice,
   name: string
 ): Promise<void> {
@@ -263,7 +267,7 @@ export async function pickChooserApp(
   // in no row of the list below:
   const remembered = chooserRemembered(name)
   if (title.text === remembered) {
-    ctx.say(`${device.id}: "${remembered}" chooser; tapping "${CHOOSER_ONCE}"`)
+    ctx.say(`${deviceId}: "${remembered}" chooser; tapping "${CHOOSER_ONCE}"`)
     await device.tapOn({ text: CHOOSER_ONCE })
     return
   }
@@ -289,9 +293,7 @@ export async function pickChooserApp(
       .map(({ bounds: b }) => `${b.x},${b.y} ${b.width}x${b.height}`)
       .join('; ')
     throw new HarnessFault(
-      `${
-        device.id
-      }: Android's "${CHOOSER_TITLE}" chooser shows no "${name}" row on its ${
+      `${deviceId}: Android's "${CHOOSER_TITLE}" chooser shows no "${name}" row on its ${
         screen == null ? 'screen' : `${screen.width}x${screen.height} screen`
       } after ${CHOOSER_SCROLLS} scrolls (${
         seen === '' ? 'no such row at all' : `rows at ${seen}`
@@ -301,7 +303,7 @@ export async function pickChooserApp(
   const point = `${Math.round(row.x + row.width / 2)},${Math.round(
     row.y + row.height / 2
   )}`
-  ctx.say(`${device.id}: "${CHOOSER_TITLE}" chooser; tapping "${name}"`)
+  ctx.say(`${deviceId}: "${CHOOSER_TITLE}" chooser; tapping "${name}"`)
   await device.tapOn({ point })
   await device.tapOn({ text: CHOOSER_ONCE, optional: true })
 }
@@ -391,13 +393,13 @@ const UNINSTALL_FATAL = new Set([
   'FORBIDDEN'
 ])
 
-/** A passed-over uninstall's whole answer: message, HTTP status and data. */
-const uninstallAnswer = (error: DeviceError): string =>
-  [
-    error.message,
-    `(HTTP ${error.status})`,
-    ...(error.data == null ? [] : [`data ${JSON.stringify(error.data)}`])
-  ].join(' ')
+/** A passed-over uninstall's whole answer: message, with its code, and data. */
+const uninstallAnswer = (error: MasonError): string => {
+  const data = (error.result as StepResult | undefined)?.data
+  return data == null
+    ? error.message
+    : `${error.message} data ${JSON.stringify(data)}`
+}
 
 /**
  * Uploads the build to the device's node, uninstalls the app and the other
@@ -423,7 +425,7 @@ export async function installBuild(
       await ctx.devices.uninstall(deviceId, { appId, platform: app.platform })
       ctx.say(`${deviceId}: uninstalled ${appId}`)
     } catch (error) {
-      if (!(error instanceof DeviceError)) throw error
+      if (!isMasonError(error)) throw error
       // A lost lease or a refused key fails the install alike, and after a
       // Mason outage the uninstall's outcome is unknown (a step is never sent
       // again), so each is thrown:
@@ -451,7 +453,7 @@ const messageOf = (error: unknown): string =>
  */
 async function appStep(
   ctx: AppsContext,
-  state: { device: EdgeDevice },
+  state: { deviceId: string; device: EdgeDevice },
   name: 'killApp' | 'launchApp',
   appId: string,
   reattach: () => Promise<EdgeDevice>
@@ -460,7 +462,7 @@ async function appStep(
     await state.device[name]({ appId })
   } catch (error) {
     ctx.say(
-      `${name} failed on ${state.device.id} (${messageOf(
+      `${name} failed on ${state.deviceId} (${messageOf(
         error
       )}); re-attaching and trying once more`
     )
@@ -470,7 +472,7 @@ async function appStep(
     } catch (again) {
       throw new HarnessFault(
         `${name} ${appId} failed twice on ${
-          state.device.id
+          state.deviceId
         }, re-attached between: ${messageOf(error)}; then ${messageOf(again)}`
       )
     }
@@ -515,7 +517,7 @@ export async function pointAtStack(
     ctx.say(`${deviceId}: openLink ${link}`)
     await device.openLink({ link })
     if (platform === 'android')
-      await pickChooserApp(ctx, device, chooserAppOf(appId))
+      await pickChooserApp(ctx, deviceId, device, chooserAppOf(appId))
     try {
       await device.assertVisible({ text: STACK_SET })
       break
@@ -538,7 +540,7 @@ export async function pointAtStack(
   }
   ctx.say(`${deviceId}: ${STACK_SET}`)
   ctx.onStep?.('launch')
-  const state = { device }
+  const state = { deviceId, device }
   ctx.say(`${deviceId}: killApp ${appId}`)
   await appStep(ctx, state, 'killApp', appId, reattach)
   ctx.say(`${deviceId}: launchApp ${appId}`)

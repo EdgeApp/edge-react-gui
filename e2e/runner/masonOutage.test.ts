@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { DeviceError, devicesClient } from './devices'
+import { MasonError } from '@edge.app/mason'
+import type { ErrorCode } from '@edge.app/mason-types/testing'
+
+import type { EdgeDevice } from '../core/device'
+import { devicesClient } from './devices'
 import {
   MasonWatch,
   OUTAGE_MS,
@@ -13,8 +17,7 @@ import {
 } from './masonOutage'
 import { fakeMason, testTarget } from './test/fakeMason'
 
-const away = (code: string): DeviceError =>
-  new DeviceError(code, `${code}: away`, undefined, undefined, 503)
+const away = (code: ErrorCode): MasonError => MasonError.of(code, 'away')
 
 function clockAndSleep(): {
   clock: () => number
@@ -38,33 +41,40 @@ describe('masonOutage', () => {
     assert.equal(outageOf(away('DAEMON_UNAVAILABLE')), 'DAEMON_UNAVAILABLE')
     assert.equal(outageOf(away('PEER_UNAVAILABLE')), 'PEER_UNAVAILABLE')
     assert.equal(
-      outageOf(
-        new DeviceError(
-          'HTTP_503',
-          'engine restarting',
-          undefined,
-          undefined,
-          503
-        )
-      ),
+      outageOf(MasonError.fromResponse(503, '{"error":"engine restarting"}')),
       'HTTP 503'
     )
+    // With no body, whether or not a header names the code:
+    assert.equal(outageOf(MasonError.fromResponse(503, '')), 'HTTP 503')
     assert.equal(
-      outageOf(new DeviceError('DEVICE_ERROR', 'x', undefined, undefined, 502)),
+      outageOf(MasonError.fromResponse(503, '', undefined, 'PEER_UNAVAILABLE')),
+      'PEER_UNAVAILABLE'
+    )
+    assert.equal(
+      outageOf(
+        MasonError.fromResponse(503, '', undefined, 'CAPTURE_UNAVAILABLE')
+      ),
       undefined
     )
+    assert.equal(outageOf(MasonError.of('DEVICE_ERROR', 'x')), undefined)
+    // A bare 502 or 504 is none:
+    for (const status of [502, 504])
+      assert.equal(outageOf(MasonError.fromResponse(status, '')), undefined)
     assert.equal(outageOf(undefined), undefined)
   })
 
-  for (const code of ['DAEMON_UNAVAILABLE', 'PEER_UNAVAILABLE', 'HTTP_503']) {
+  for (const [code, error] of [
+    ['DAEMON_UNAVAILABLE', away('DAEMON_UNAVAILABLE')],
+    ['PEER_UNAVAILABLE', away('PEER_UNAVAILABLE')],
+    ['HTTP_503', MasonError.fromResponse(503, 'away')]
+  ] as const) {
     it(`retries a safe call through ${code}, backing off from 2 s`, async () => {
       const time = clockAndSleep()
       const lines: string[] = []
       let tries = 0
       const answer = await rideOut(
         async () => {
-          if (++tries < 4)
-            throw new DeviceError(code, 'away', undefined, undefined, 503)
+          if (++tries < 4) throw error
           return 'listed'
         },
         { ...time, say: line => lines.push(line), what: 'list' }
@@ -99,13 +109,7 @@ describe('masonOutage', () => {
     await assert.rejects(
       rideOut(async () => {
         other++
-        throw new DeviceError(
-          'COMMAND_FAILED',
-          'nope',
-          undefined,
-          undefined,
-          422
-        )
+        throw MasonError.of('COMMAND_FAILED', 'nope')
       }, time),
       /nope/
     )
@@ -161,6 +165,42 @@ describe('masonOutage', () => {
     )
   })
 
+  it('never sends any command twice, by its method or by name', async () => {
+    const fake = fakeMason()
+    fake.devices.addPhone({ id: 'phone-1@lab', platform: 'ios' })
+    const client = devicesClient({
+      target: testTarget({ key: fake.devices.key }),
+      transport: fake.transport,
+      sleep: async () => undefined,
+      retryMs: []
+    })
+    await client.lease('phone-1@lab', { ttlSec: 60, label: 'l' })
+    const send: Array<[string, (device: EdgeDevice) => Promise<unknown>]> = [
+      ['longPressOn', async device => await device.longPressOn({ id: 'row' })],
+      ['removeMedia', async device => await device.removeMedia()],
+      ['brandNew', async device => await device.command('brandNew', { a: 1 })]
+    ]
+    for (const [name, run] of send) {
+      fake.devices.fail = undefined
+      const time = clockAndSleep()
+      const watch = new MasonWatch(client, time)
+      const device = await watch.client.attach('phone-1@lab', {
+        platform: 'ios',
+        appId: 'a'
+      })
+      fake.devices.fail = ({ path }) =>
+        path.endsWith(`/${name}`)
+          ? { status: 503, code: 'DAEMON_UNAVAILABLE', message: 'restarting' }
+          : undefined
+      await assert.rejects(run(device), /restarting/)
+      const sent = fake.devices.seen.filter(row => row.path.endsWith(name))
+      assert.equal(sent.length, 1, name)
+      assert.deepEqual(time.slept, [])
+      assert.equal(watch.outage()?.call, `phone-1@lab ${name}`)
+      assert.match(watch.reason() ?? '', /which is not sent again/)
+    }
+  })
+
   it('gives up on safe calls once one has outlasted the limit', async () => {
     const time = clockAndSleep()
     const failing = async (): Promise<never> => {
@@ -189,7 +229,7 @@ describe('masonOutage', () => {
       plain.client.attach('a', { platform: 'ios', appId: 'b' }),
       /DAEMON_UNAVAILABLE/
     )
-    assert.equal(plain.reason('DAEMON_UNAVAILABLE: away'), plain.reason())
+    assert.equal(plain.reason('away (DAEMON_UNAVAILABLE)'), plain.reason())
   })
 
   it('still rides out an outage on a release after another call gave up, on a short limit', async () => {
@@ -293,15 +333,7 @@ describe('masonOutage', () => {
 
   it('counts a 503 with another code as no outage, and records a refused key', async () => {
     assert.equal(
-      outageOf(
-        new DeviceError(
-          'CAPTURE_UNAVAILABLE',
-          'no capture',
-          undefined,
-          undefined,
-          503
-        )
-      ),
+      outageOf(MasonError.of('CAPTURE_UNAVAILABLE', 'no capture')),
       undefined
     )
     assert.equal(outageOf({ status: 503 }), 'HTTP 503')

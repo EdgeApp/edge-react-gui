@@ -11,12 +11,7 @@ import {
   makeControlClient,
   type StackHandle
 } from './control'
-import {
-  DeviceError,
-  type EdgeDevice,
-  isStepFailure,
-  type MediaClient
-} from './device'
+import { type EdgeDevice, isCommandFailure, type MediaClient } from './device'
 import {
   type AppKind,
   type DeviceClass,
@@ -43,10 +38,9 @@ import {
 
 /**
  * The runner (`e2e/runner/`) imports this file and the test, so the types and
- * error classes it needs or may meet come from here. A `DeviceError` of the
- * runner's own class counts too, matched by name.
+ * error classes it needs or may meet come from here.
  */
-export { ControlError, DeviceError, isProgrammingError }
+export { ControlError, isProgrammingError }
 export type {
   DeviceClass,
   EdgeDevice,
@@ -435,7 +429,7 @@ export async function runScenario(
       // Only a checkpoint, or a device step that found the app wrong, is the
       // app's failure. Anything else (a device fault, a network error the
       // runner rethrew, a bug in the spec or the harness) is not:
-      if (!(error instanceof CheckpointFailure) && !isStepFailure(error)) {
+      if (!(error instanceof CheckpointFailure) && !isCommandFailure(error)) {
         throw error
       }
       result.status = 'failed'

@@ -16,16 +16,20 @@
 //     engine's own `DEVICE_ERROR`) reuses it, up to 3 retries after 0.5, 1
 //     and 2 s, so Mason runs the call at most once. A deliberate second
 //     attempt is a new call, with a new id;
-//   - an error answer becomes a `DeviceError` carrying Mason's `error.code`,
-//     read from `X-Maestro-Error-Code` when the answer has no body. A 401 or
-//     a node's own 403 blocks, naming the work key's source and the permission.
+//   - an error answer becomes the library's `MasonError` carrying Mason's
+//     `error.code`, read from `X-Maestro-Error-Code` when the answer has no
+//     body, and a failed step's `result`. A 401 or a node's own 403 blocks,
+//     naming the work key's source and the permission.
 //
-// `attach` answers an `EdgeDevice` whose methods map one to one onto Mason
-// routes. Every attach sends the blob this client installed on that device
+// `attach` answers an `EdgeDevice` (core/device.ts) with a method for every
+// command in mason-types' `COMMANDS`, so a new version of the package brings
+// its new commands. A command's local input files are uploaded and sent as
+// blob refs. Every attach sends the blob this client installed on that device
 // as `appFile`, with `noAppInstall: true`, so `clearState` on a physical
 // iPhone (an uninstall and a reinstall) has the build to reinstall.
 //
-// Its shapes are Mason's, from `@edge.app/mason-types/testing`. Its HTTP stays
+// Its shapes are Mason's, from `@edge.app/mason-types/testing`, and the
+// library builds a command's value and its errors. Its HTTP stays
 // the runner's own: `@edge.app/mason`'s `Mason.connect` reaches a target too,
 // but its transport is not exported, so the tests' fake could not stand in
 // for it, and the request-id rule, the refusals, redaction and the outage
@@ -33,20 +37,33 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, statSync } from 'node:fs'
-import { basename } from 'node:path'
+import { basename, resolve as resolvePath } from 'node:path'
 
-import type {
-  DeviceInfo,
-  DeviceLease,
-  Lease as MasonLease
+import {
+  buildValue,
+  type CallOptions as CommandCallOptions,
+  type CommandMethods,
+  EXIT_CODES as ENGINE_CODES,
+  MasonError
+} from '@edge.app/mason'
+import {
+  COMMANDS,
+  type CommandSpec,
+  type DeviceInfo,
+  type DeviceLease,
+  type ErrorCode,
+  type FileMark,
+  type Lease as MasonLease,
+  type StepResult
 } from '@edge.app/mason-types/testing'
 
+import type { EdgeDevice } from '../core/device'
 import {
   httpsTransport,
   type MasonHttpResponse,
   type MasonTransport
 } from './compositions/build/mason'
-import { Blocked } from './errors'
+import { Blocked, wireStatusOf } from './errors'
 import { type MasonTarget, pinMismatchOf, workKeyOf } from './mason'
 import { remember } from './redact'
 
@@ -63,32 +80,6 @@ const ERROR_CODE_HEADER = 'x-maestro-error-code'
  */
 export const IOS_TYPING_FREQUENCY = 10
 
-/** A Mason device error, as the harness's `DeviceError` (matched by name). */
-export class DeviceError extends Error {
-  code: string
-  /** A failed step's own output (a screenshot comparison's numbers). */
-  data?: unknown
-  /** A failed step's output files (`outputs/<…>`), which `artifact` serves. */
-  outputs?: string[]
-  /** The HTTP status Mason answered. */
-  status: number
-  /** The harness's order (`code, message, data, outputs`), then the status. */
-  constructor(
-    code: string,
-    message?: string,
-    data?: unknown,
-    outputs?: string[],
-    status = 0
-  ) {
-    super(message ?? code)
-    this.name = 'DeviceError'
-    this.code = code
-    this.data = data
-    this.outputs = outputs
-    this.status = status
-  }
-}
-
 /**
  * A device as `GET devices` lists it: Mason's `DeviceInfo`, in which the
  * runner relies only on `id` (fakes and older masters leave the rest out).
@@ -100,62 +91,6 @@ export type MasonDevice = Pick<DeviceInfo, 'id'> &
 
 /** Mason's `Lease`, in which the runner relies only on `id` and `device`. */
 export type Lease = Pick<MasonLease, 'id' | 'device'> & Partial<MasonLease>
-
-/** The answer to a command: Mason's step result. */
-export interface StepResult {
-  ok?: boolean
-  step?: string
-  data?: any
-  outputs?: string[]
-  [field: string]: unknown
-}
-
-/** The recording, an output file and the live stream of one device. */
-export interface MediaClient {
-  artifact: (path: string) => Promise<Uint8Array>
-  stream: (opts: { seconds: number; fps?: number }) => Promise<Uint8Array>
-}
-
-/** The commands an `EdgeDevice` sends, by Mason's names. */
-export const COMMANDS = [
-  'tapOn',
-  'inputText',
-  'pressKey',
-  'swipe',
-  'scroll',
-  'scrollUntilVisible',
-  'assertVisible',
-  'assertNotVisible',
-  'assertWithAI',
-  'startRecording',
-  'stopRecording',
-  'waitForAnimationToEnd',
-  'back',
-  'openLink',
-  'launchApp',
-  'killApp',
-  'clearState'
-] as const
-
-export type CommandName = (typeof COMMANDS)[number] | 'assertScreenshot'
-type Command = (body?: unknown) => Promise<StepResult>
-
-/** One attached device, as the harness drives it. */
-export type EdgeDevice = Record<(typeof COMMANDS)[number], Command> & {
-  id: string
-  platform: string
-  /** `path` is a local reference image, uploaded as a blob. */
-  assertScreenshot: (body: {
-    path: string
-    [field: string]: unknown
-  }) => Promise<StepResult>
-  screenshot: () => Promise<Uint8Array>
-  hierarchy: () => Promise<any>
-  foregroundApp: () => Promise<string | undefined>
-  /** The screen's size, in the units swipes and bounds use. */
-  screenSize: () => Promise<{ width: number; height: number } | undefined>
-  media: MediaClient
-}
 
 export interface DevicesOptions {
   /** The work target: its origin, pin and work key. */
@@ -235,6 +170,29 @@ const jsonOf = (answer: MasonHttpResponse): any => {
     return JSON.parse(text)
   } catch (error) {
     return undefined
+  }
+}
+
+/** A header's code, when it is one of the engine's. */
+const knownCode = (code: string | undefined): ErrorCode | undefined =>
+  code != null && Object.prototype.hasOwnProperty.call(ENGINE_CODES, code)
+    ? (code as ErrorCode)
+    : undefined
+
+/**
+ * The failed step an error answer carries, for the error's `result`: its
+ * numbers (`data`) and the files it wrote (`outputs`), which Mason gives
+ * beside the error or in its details.
+ */
+const resultOf = (json: any): StepResult | undefined => {
+  const details = json?.error?.details
+  const data: unknown = json?.data ?? details?.data
+  const outputs: unknown = json?.outputs ?? details?.outputs
+  if (data == null && outputs == null && json?.step == null) return undefined
+  return {
+    ...json,
+    ...(data == null ? {} : { data }),
+    ...(Array.isArray(outputs) ? { outputs: outputs.map(String) } : {})
   }
 }
 
@@ -335,31 +293,13 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
         }`
       )
     }
-    const message =
-      envelope != null && typeof envelope === 'object'
-        ? String(envelope.message ?? code)
-        : typeof envelope === 'string'
-        ? envelope
-        : `answered ${answer.status}`
-    // The step Mason names (`tapOn: id="…"`), since a driver's message may
-    // not say which selector it looked for:
-    const step =
-      envelope != null &&
-      typeof envelope === 'object' &&
-      typeof envelope.step === 'string' &&
-      envelope.step !== ''
-        ? ` (step ${envelope.step})`
-        : ''
-    // A failed step's data: the envelope's own, else its details':
-    const data = json?.data ?? envelope?.details?.data
-    // Its output files, likewise (a failed comparison's capture):
-    const outputs: unknown = json?.outputs ?? envelope?.details?.outputs
-    return new DeviceError(
-      code ?? `HTTP_${answer.status}`,
-      `${where}: ${code ?? answer.status}: ${message}${step}`,
-      data,
-      Array.isArray(outputs) ? outputs.map(String) : undefined,
-      answer.status
+    // The library's own error, as `MasonDevice` throws it. An answer whose
+    // body names no code has the prefix `HTTP <status>: ` in its reason:
+    return MasonError.fromResponse(
+      answer.status,
+      answer.body.toString('utf8'),
+      resultOf(json),
+      knownCode(headerOf(answer, ERROR_CODE_HEADER))
     )
   }
 
@@ -417,17 +357,6 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
 
   const devicePath = (deviceId: string, rest: string): string =>
     `devices/${segment(deviceId)}/${rest}`
-
-  const command = async (
-    deviceId: string,
-    commandName: string,
-    body?: unknown
-  ): Promise<StepResult> =>
-    await jsonCall('POST', devicePath(deviceId, `commands/${commandName}`), {
-      body,
-      device: deviceId,
-      requestId: true
-    })
 
   const sha256File = async (file: string): Promise<string> =>
     await new Promise((resolve, reject) => {
@@ -514,6 +443,91 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
     }
   }
 
+  /** One input of a command: a local file is uploaded, and its ref sent. */
+  const inputOf = async (
+    deviceId: string,
+    mark: FileMark | undefined,
+    value: unknown,
+    cwd: string
+  ): Promise<unknown> => {
+    if (mark?.kind !== 'path') return value
+    if (Array.isArray(value)) {
+      const out: unknown[] = []
+      for (const item of value)
+        out.push(await inputOf(deviceId, mark, item, cwd))
+      return out
+    }
+    if (
+      typeof value !== 'string' ||
+      value.startsWith('blob:') ||
+      (mark.suffix != null && !value.endsWith(mark.suffix))
+    )
+      return value
+    const file = resolvePath(cwd, value)
+    return existsSync(file) && statSync(file).isFile()
+      ? await upload(deviceId, file)
+      : value
+  }
+
+  /**
+   * A command's value with its input files uploaded: each field `COMMANDS`
+   * marks `path`, or a bare value (or list) that stands for such a field. A
+   * ref, or a file that does not exist, is sent as given. An output field
+   * (assertScreenshot's `captureOut`) is too: Mason writes it under the
+   * call's outputs, which the harness reads through `artifact`.
+   */
+  const withUploads = async (
+    deviceId: string,
+    commandName: string,
+    value: unknown,
+    cwd: string
+  ): Promise<unknown> => {
+    const spec = (COMMANDS as Record<string, CommandSpec | undefined>)[
+      commandName
+    ]
+    const files = spec?.files
+    if (spec == null || files == null || value == null) return value
+    if (typeof value !== 'object' || Array.isArray(value)) {
+      const mark = spec.bareField == null ? undefined : files[spec.bareField]
+      return await inputOf(deviceId, mark, value, cwd)
+    }
+    const out: Record<string, unknown> = {}
+    for (const [field, item] of Object.entries(value))
+      out[field] = await inputOf(deviceId, files[field], item, cwd)
+    return out
+  }
+
+  /**
+   * Runs one command by name, as the library's `MasonDevice.command` does:
+   * `opts` holds more of the step's fields, and the library's per-call
+   * options, of which this transport has no `signal`.
+   */
+  const command = async (
+    deviceId: string,
+    commandName: string,
+    value?: unknown,
+    opts: Record<string, unknown> = {}
+  ): Promise<StepResult> => {
+    const { wait, cwd, signal, ...rest }: CommandCallOptions = opts
+    if (signal != null)
+      throw new TypeError(`${commandName}: signal is not supported`)
+    const fields = Object.fromEntries(
+      Object.entries(rest).filter(([, item]) => item !== undefined)
+    )
+    const body = await withUploads(
+      deviceId,
+      commandName,
+      buildValue(commandName, value, fields),
+      cwd ?? process.cwd()
+    )
+    const route = `commands/${segment(commandName)}`
+    return await jsonCall(
+      'POST',
+      devicePath(deviceId, wait === false ? `${route}?wait=false` : route),
+      { body: body ?? undefined, device: deviceId, requestId: true }
+    )
+  }
+
   const artifact = async (deviceId: string, path: string): Promise<Buffer> =>
     (
       await call(
@@ -542,36 +556,18 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
       )
     ).body
 
-  /**
-   * `path` is a local reference image (`<handoff.goldens.dir>/<key>.png`),
-   * uploaded as a blob and sent as its ref; `captureOut` is relative and
-   * passes through, so Mason writes it under the call's outputs and answers
-   * it as `data.capturePath`, which the harness reads through `artifact`.
-   */
-  const assertScreenshot = async (
-    deviceId: string,
-    body: { path: string; [field: string]: unknown }
-  ): Promise<StepResult> => {
-    const { path, ...rest } = body
-    const reference = existsSync(path) ? await upload(deviceId, path) : path
-    return await command(deviceId, 'assertScreenshot', {
-      ...rest,
-      path: reference
-    })
-  }
-
-  const edgeDevice = (deviceId: string, platform: string): EdgeDevice => {
+  const edgeDevice = (deviceId: string): EdgeDevice => {
     const commands = Object.fromEntries(
-      COMMANDS.map(commandName => [
+      Object.keys(COMMANDS).map(commandName => [
         commandName,
-        async (body?: unknown) => await command(deviceId, commandName, body)
+        async (value?: unknown, opts?: Record<string, unknown>) =>
+          await command(deviceId, commandName, value, opts)
       ])
-    ) as Record<(typeof COMMANDS)[number], Command>
+    ) as CommandMethods
     return {
       ...commands,
-      id: deviceId,
-      platform,
-      assertScreenshot: async body => await assertScreenshot(deviceId, body),
+      command: async (commandName, value, opts) =>
+        await command(deviceId, commandName, value, opts),
       screenshot: async () =>
         (
           await call('GET', devicePath(deviceId, 'screenshot'), {
@@ -677,7 +673,7 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
         },
         device: deviceId
       })
-      return edgeDevice(deviceId, opts.platform)
+      return edgeDevice(deviceId)
     },
     leaseOf: deviceId => leases.get(deviceId)
   }
@@ -728,9 +724,11 @@ export async function checkDevicesKey(
       line: `testDevices.lease: ${NO_SUCH_DEVICE} was granted`
     })
   } catch (error) {
-    const code = (error as DeviceError).code
+    // The library gives a 404 that names no code this one too, which says
+    // nothing of the key:
+    const { code } = error as { code?: unknown }
     out.push(
-      code === 'DEVICE_NOT_FOUND'
+      code === 'DEVICE_NOT_FOUND' && wireStatusOf(error) == null
         ? {
             ok: true,
             line: 'testDevices.lease: present (the check leased nothing)'

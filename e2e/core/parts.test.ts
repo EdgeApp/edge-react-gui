@@ -5,6 +5,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { MasonError } from '@edge.app/mason'
+import type { TapOnParams } from '@edge.app/mason-types/testing'
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 
 import { signInWithPassword } from '../rigs/login'
@@ -12,7 +14,7 @@ import { tapFirm, tapOneOf } from '../rigs/tap'
 import { closeRow, openRowActions } from '../rigs/walletList'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
 import { type EdgeE2eContext, makeContext } from './context'
-import { DeviceError, findInHierarchy, hierarchyTexts } from './device'
+import { findInHierarchy, hierarchyTexts } from './device'
 import { appInFront, errorTexts, pointedAt } from './invariants'
 import { lintText, lintTree } from './lint'
 import { BlockedError, HarnessError } from './result'
@@ -260,8 +262,8 @@ describe('tapFirm', () => {
       const faulty = makeFakeDevice({ screen: ['Go'] })
       let taps = 0
       faulty.tapOn = async () => {
-        if (taps++ < fails) throw new DeviceError('COMMAND_FAILED', 'missed')
-        throw new DeviceError('PEER_UNAVAILABLE', 'hub gone')
+        if (taps++ < fails) throw MasonError.of('COMMAND_FAILED', 'missed')
+        throw MasonError.of('PEER_UNAVAILABLE', 'hub gone')
       }
       await expect(tapFirm(faulty, { text: 'Go' })).rejects.toThrow('hub gone')
       expect([fails, taps]).toEqual([fails, fails + 1])
@@ -296,7 +298,7 @@ describe('tapOneOf', () => {
     let taps = 0
     faulty.tapOn = async () => {
       ++taps
-      throw new DeviceError('PEER_UNAVAILABLE', 'hub gone')
+      throw MasonError.of('PEER_UNAVAILABLE', 'hub gone')
     }
     await expect(
       tapOneOf(faulty, [{ text: 'a' }, { id: 'b' }])
@@ -320,8 +322,9 @@ describe('tapOneOf', () => {
   it('stops at a TypeError from the first selector, tapping no other', async () => {
     const broken = makeFakeDevice({ screen: ['b'] })
     const tapped: unknown[] = []
-    broken.tapOn = async params => {
-      tapped.push(params.text ?? params.id)
+    broken.tapOn = async value => {
+      const { text, id } = value as TapOnParams
+      tapped.push(text ?? id)
       throw new TypeError('hierarchy is malformed')
     }
     await expect(
@@ -390,7 +393,7 @@ describe('signInWithPassword', () => {
       })
     ).rejects.toMatchObject({
       code: 'COMMAND_FAILED',
-      message: 'usernameFormField.textInput is not visible'
+      message: 'usernameFormField.textInput is not visible (COMMAND_FAILED)'
     })
     expect(device.inputs).toEqual([])
     expect(device.steps()).not.toContain('tapOn Username')

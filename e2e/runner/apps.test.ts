@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
+import { isMasonError, MasonError } from '@edge.app/mason'
+
 import {
   type AppPhase,
   chooserAppOf,
@@ -27,7 +29,7 @@ import {
   STACK_REFUSED,
   STACK_SET
 } from './apps'
-import { DeviceError, type DevicesClient, devicesClient } from './devices'
+import { type DevicesClient, devicesClient } from './devices'
 import { type FakeMason, fakeMason, testTarget } from './test/fakeMason'
 
 const IOS = 'phone-1@lab'
@@ -256,7 +258,6 @@ describe('apps', () => {
     let slept = 0
     let reads = 0
     const device: any = {
-      id: 'pixel-1@lab',
       hierarchy: async () => {
         reads++
         return { children: [{ text: 'Test stack set: p07' }] }
@@ -269,6 +270,7 @@ describe('apps', () => {
           slept++
         }
       },
+      'pixel-1@lab',
       device,
       'Edge'
     )
@@ -280,7 +282,6 @@ describe('apps', () => {
     let slept = 0
     let reads = 0
     const device: any = {
-      id: 'pixel-1@lab',
       hierarchy: async () => {
         reads++
         return { children: [{ text: 'Test stack not set' }] }
@@ -293,6 +294,7 @@ describe('apps', () => {
           slept++
         }
       },
+      'pixel-1@lab',
       device,
       'Edge Develop'
     )
@@ -561,7 +563,8 @@ describe('apps', () => {
       appId: 'co.edgesecure.app',
       stackName: 'p07'
     })
-    assert.equal(device.id, IOS)
+    assert.equal(typeof device.tapOn, 'function')
+    assert.ok(fake.devices.commands.every(row => row.device === IOS))
     assert.deepEqual(
       fake.devices.seen
         .filter(row => !row.path.includes('/blobs/'))
@@ -636,8 +639,7 @@ describe('apps', () => {
     assert.ok(
       lines.includes(
         `${IOS}: uninstall co.edgesecure.app passed over: ` +
-          `DELETE devices/${IOS}/apps/co.edgesecure.app: COMMAND_FAILED: ` +
-          'no such bundle (HTTP 404) data {"exitCode":3}'
+          'no such bundle (COMMAND_FAILED) data {"exitCode":3}'
       ),
       lines.join('\n')
     )
@@ -677,20 +679,20 @@ describe('apps', () => {
     const installsBefore = fake.devices.seen.filter(
       row => row.method === 'POST' && row.path.endsWith('/apps')
     ).length
-    for (const code of ['DAEMON_UNAVAILABLE', 'PEER_UNAVAILABLE']) {
+    for (const code of ['DAEMON_UNAVAILABLE', 'PEER_UNAVAILABLE'] as const) {
       fake.devices.fail = ({ method }) =>
         method === 'DELETE'
           ? { status: 503, code, message: 'Mason is away' }
           : undefined
       await assert.rejects(
         installBuild(ctx, IOS, file, IOS_APP),
-        (error: any) => error instanceof DeviceError && error.code === code
+        (error: any) => isMasonError(error, code)
       )
     }
     fake.devices.fail = undefined
     const { uninstall } = ctx.devices
-    // A bare 503, with no code of its own (the client names it HTTP_503):
-    const bare = new DeviceError('HTTP_503', 'answered 503', undefined, [], 503)
+    // A bare 503, with no code of its own (the library gives it DAEMON_UNAVAILABLE):
+    const bare = MasonError.fromResponse(503, '')
     ctx.devices.uninstall = async () => {
       throw bare
     }
@@ -710,13 +712,16 @@ describe('apps', () => {
     )
     // A passed-over answer whose data is null says no data:
     ctx.devices.uninstall = async () => {
-      throw new DeviceError('COMMAND_FAILED', 'gone', null, [], 404)
+      throw new MasonError(
+        { code: 'COMMAND_FAILED', message: 'gone' },
+        { result: { data: null } as any }
+      )
     }
     await installBuild(ctx, IOS, file, IOS_APP)
     ctx.devices.uninstall = uninstall
     assert.ok(
       lines.includes(
-        `${IOS}: uninstall co.edgesecure.app passed over: gone (HTTP 404)`
+        `${IOS}: uninstall co.edgesecure.app passed over: gone (COMMAND_FAILED)`
       ),
       lines.join('\n')
     )
@@ -766,7 +771,9 @@ describe('apps', () => {
     assert.notEqual(ids[0], ids[1])
     assert.ok(
       lines.some(line =>
-        /launchApp failed on phone-1@lab \(.*WDA EOF\); re-attaching/.test(line)
+        line.includes(
+          'launchApp failed on phone-1@lab (WDA EOF (DEVICE_ERROR)); re-attaching'
+        )
       )
     )
     // The re-attach carries the installed blob:
@@ -806,7 +813,7 @@ describe('apps', () => {
         assert.equal(error.name, 'HarnessFault')
         assert.match(
           error.message,
-          /^killApp co\.edgesecure\.app failed twice on phone-1@lab, re-attached between: .*gone; then .*gone$/
+          /^killApp co\.edgesecure\.app failed twice on phone-1@lab, re-attached between: gone \(DEVICE_ERROR\); then gone \(DEVICE_ERROR\)$/
         )
         return true
       }

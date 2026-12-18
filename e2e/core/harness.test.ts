@@ -12,6 +12,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { MasonError } from '@edge.app/mason'
 import {
   afterEach,
   beforeEach,
@@ -22,16 +23,14 @@ import {
 } from '@jest/globals'
 
 import { launchCleared } from '../rigs/launch'
-import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
+import { type FakeDevice, makeFakeDevice, stepResult } from '../test/fakeDevice'
 import { makeHandoff } from '../test/handoff'
 import hello from '../tests/accounts/login/wallets.e2e'
 import largePhone from '../tests/platform/devices/largePhone.e2e'
 import type { EdgeE2eContext } from './context'
 import { type ControlClient, ControlError } from './control'
-import { DeviceError } from './device'
 import {
   ControlError as HarnessControlError,
-  DeviceError as HarnessDeviceError,
   deviceOsProblem,
   type Handoff,
   handoffProblem,
@@ -277,7 +276,7 @@ describe('the hello spec', () => {
   it('fails when the app never called the stack', async () => {
     device.launchApp = async params => {
       device.log.push({ command: 'launchApp', params })
-      return {}
+      return stepResult('launchApp')
     }
     const result = await runScenario(hello, 'hello', handoff(), live(), {
       control
@@ -298,10 +297,12 @@ describe('the hello spec', () => {
       }
     })
     expect(result.status).toBe('failed')
-    expect(result.reason).toBe('Welcome to\nFinancial Freedom is not visible')
+    expect(result.reason).toBe(
+      'Welcome to\nFinancial Freedom is not visible (COMMAND_FAILED)'
+    )
     expect(lines).toEqual([
       'accounts/login/wallets#hello on ios-app',
-      'failed: Welcome to\nFinancial Freedom is not visible'
+      'failed: Welcome to\nFinancial Freedom is not visible (COMMAND_FAILED)'
     ])
   })
 })
@@ -548,7 +549,7 @@ describe('runScenario checks the handoff first', () => {
     device.launchApp = async params => {
       device.log.push({ command: 'launchApp', params })
       accessLog += engineRequest('sync.p01.example.com')
-      return {}
+      return stepResult('launchApp')
     }
     const withCli: Live = {
       ...live(),
@@ -906,21 +907,29 @@ describe('what is not the app', () => {
     })
   })
 
-  it('is a harness error for a DeviceError of the runner, matched by name', async () => {
-    class RunnerDeviceError extends Error {
-      name = 'DeviceError'
+  it("matches a MasonError by name and code, as from the runner's copy of the library", async () => {
+    class OtherMasonError extends Error {
+      name = 'MasonError'
+      code: string
+      constructor(code: string) {
+        super(`${code} elsewhere`)
+        this.code = code
+      }
     }
-    device.assertVisible = async () => {
-      throw new RunnerDeviceError('daemon gone')
+    const failWith = async (code: string): Promise<unknown> => {
+      device.tapOn = async () => {
+        throw new OtherMasonError(code)
+      }
+      return await runScenario(hello, 'hello', handoff(), live(), { control })
     }
-    const result = await runScenario(hello, 'hello', handoff(), live(), {
-      control
-    })
-    expect(result).toMatchObject({
+    expect(await failWith('DAEMON_UNAVAILABLE')).toMatchObject({
       status: 'harness-error',
-      reason: 'daemon gone'
+      reason: 'DAEMON_UNAVAILABLE elsewhere'
     })
-    expect(new HarnessDeviceError('x').name).toBe('DeviceError')
+    expect(await failWith('COMMAND_FAILED')).toMatchObject({
+      status: 'failed',
+      reason: 'COMMAND_FAILED elsewhere'
+    })
     expect(new HarnessControlError('x').name).toBe('ControlError')
   })
 
@@ -939,14 +948,14 @@ describe('what is not the app', () => {
 
   it('is a harness error when the device fails, not an app failure', async () => {
     device.assertVisible = async () => {
-      throw new DeviceError('LEASE_EXPIRED', 'lease lost')
+      throw MasonError.of('LEASE_EXPIRED', 'lease lost')
     }
     const result = await runScenario(hello, 'hello', handoff(), live(), {
       control
     })
     expect(result).toMatchObject({
       status: 'harness-error',
-      reason: 'lease lost'
+      reason: 'lease lost (LEASE_EXPIRED)'
     })
   })
 
@@ -1115,7 +1124,7 @@ describe('a checkpoint before sign-in', () => {
     device.launchApp = async params => {
       device.log.push({ command: 'launchApp', params })
       accessLog += '{"request":{"host":"info.p01.example.com"}}\n'
-      return {}
+      return stepResult('launchApp')
     }
     const result = await runScenario(welcome, 'welcome', handoff(), live(), {
       control

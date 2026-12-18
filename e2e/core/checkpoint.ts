@@ -10,7 +10,7 @@ import {
   ELEMENT_TIMEOUT_MS,
   findInHierarchy,
   type HierarchyNode,
-  isStepFailure
+  isCommandFailure
 } from './device'
 import type { DeviceClass, Platform } from './e2eSpec'
 import {
@@ -396,7 +396,7 @@ export function makeCheckpoint(
         } catch (error: unknown) {
           // Only a step that ran and failed says the app is wrong; any other
           // error is the device's, the runner's or the harness's:
-          if (!isStepFailure(error)) throw error
+          if (!isCommandFailure(error)) throw error
           problems.push(
             `${absent === true ? 'visible' : 'not visible'}: ${JSON.stringify(
               given

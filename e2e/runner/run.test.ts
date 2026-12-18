@@ -1371,9 +1371,7 @@ export default {
     assert.equal(listings, 2)
     assert.deepEqual(
       once.deps.lines.filter(line => line.startsWith('could not list')),
-      [
-        "could not list this run's leases (trying once more): GET leases: USAGE: no"
-      ]
+      ["could not list this run's leases (trying once more): no (USAGE)"]
     )
     const twice = bench()
     twice.fake.devices.fail = ({ method, path }) =>

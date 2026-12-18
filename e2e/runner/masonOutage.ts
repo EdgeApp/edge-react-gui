@@ -6,14 +6,16 @@
 // off from 2 s, doubling to 30 s, for up to five minutes; past that it fails
 // as it would have at once. No other error is ever retried.
 //
-// A step (a tap, an input, a launch, an install, a link) is never re-sent:
-// Mason may have run it before it went away. Its outage is recorded instead
-// (`MasonWatch.escaped`), so the run is a harness error naming it in
-// `result.json`'s `runner.masonOutage`.
+// A step (an install, or any Mason command, by its method or through
+// `command`) is never re-sent: Mason may have run it before it went away. Its
+// outage is recorded instead (`MasonWatch.escaped`), so the run is a harness
+// error naming it in `result.json`'s `runner.masonOutage`.
 
 import { randomUUID } from 'node:crypto'
 
-import type { DevicesClient, EdgeDevice } from './devices'
+import type { EdgeDevice } from '../core/device'
+import type { DevicesClient } from './devices'
+import { wireStatusOf } from './errors'
 
 export const OUTAGE_MS = 5 * 60 * 1000
 
@@ -24,16 +26,18 @@ export const OUTAGE_CODES = new Set(['DAEMON_UNAVAILABLE', 'PEER_UNAVAILABLE'])
 
 /**
  * The outage an error stands for: its code, or `HTTP 503` for a 503 that
- * names no code of its own (a node's "the device engine is restarting").
+ * names no code of its own (a node's "the device engine is restarting"),
+ * which the library gives the code DAEMON_UNAVAILABLE.
  * A 503 with another code (CAPTURE_UNAVAILABLE) is no outage.
  */
 export function outageOf(error: unknown): string | undefined {
-  const { code, status } = (error ?? {}) as {
-    code?: unknown
-    status?: unknown
-  }
+  const { code } = (error ?? {}) as { code?: unknown }
+  if (
+    wireStatusOf(error) === 503 &&
+    (code == null || code === 'DAEMON_UNAVAILABLE')
+  )
+    return 'HTTP 503'
   if (typeof code === 'string' && OUTAGE_CODES.has(code)) return code
-  if (status === 503 && (code == null || code === 'HTTP_503')) return 'HTTP 503'
   return undefined
 }
 
@@ -178,12 +182,15 @@ export class MasonWatch {
     wrapped.attach = async (
       deviceId: string,
       opts: { platform: string; appId: string }
-    ) => this.device(await attach(deviceId, opts))
+    ) => this.device(deviceId, await attach(deviceId, opts))
     this.client = wrapped
   }
 
-  /** The device, its calls watched as the client's are. */
-  device(device: EdgeDevice): EdgeDevice {
+  /**
+   * The device, its calls watched as the client's are and labelled with its
+   * id. `command` is labelled with the command it names.
+   */
+  device(deviceId: string, device: EdgeDevice): EdgeDevice {
     const out: any = { ...device }
     for (const [name, value] of Object.entries(device)) {
       if (typeof value !== 'function') continue
@@ -192,7 +199,7 @@ export class MasonWatch {
         await this.call(
           name,
           async () => await fn(...args),
-          `${device.id} ${name}`
+          `${deviceId} ${name === 'command' ? String(args[0]) : name}`
         )
     }
     out.media = {
@@ -200,13 +207,13 @@ export class MasonWatch {
         await this.call(
           'artifact',
           async () => await device.media.artifact(path),
-          `${device.id} artifact`
+          `${deviceId} artifact`
         ),
       stream: async (opts: { seconds: number; fps?: number }) =>
         await this.call(
           'stream',
           async () => await device.media.stream(opts),
-          `${device.id} stream`
+          `${deviceId} stream`
         )
     }
     return out

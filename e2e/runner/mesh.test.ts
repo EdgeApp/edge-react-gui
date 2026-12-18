@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { MasonError } from '@edge.app/mason'
+
 import { DEVICE_CLASSES as HARNESS_CLASSES } from '../core/e2eSpec'
 import { CLASS_OS } from '../core/goldens'
 import {
@@ -11,7 +13,7 @@ import {
   matches,
   platformOf
 } from './capabilities'
-import { DeviceError, type DevicesClient, type MasonDevice } from './devices'
+import type { DevicesClient, MasonDevice } from './devices'
 import {
   allMatchesExcluded,
   candidates,
@@ -214,14 +216,7 @@ describe('matching', () => {
     const client = {
       lease: async (device: string) => {
         asked.push(device)
-        if (device === 'a@lab')
-          throw new DeviceError(
-            'DEVICE_IN_USE',
-            'held',
-            undefined,
-            undefined,
-            409
-          )
+        if (device === 'a@lab') throw MasonError.of('DEVICE_IN_USE', 'held')
         return { id: `lease-${device}`, device }
       },
       renew: async () => ({ id: 'x', device: 'x' }),
@@ -257,7 +252,7 @@ describe('matching', () => {
     const broken = {
       ...client,
       lease: async () => {
-        throw new DeviceError('DEVICE_ERROR', 'boom', undefined, undefined, 502)
+        throw MasonError.of('DEVICE_ERROR', 'boom')
       }
     }
     await assert.rejects(

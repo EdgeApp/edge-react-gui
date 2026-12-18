@@ -216,7 +216,9 @@ ssh`, `mason scp`, `mason ssh-config`) from `@edge.app/mason`, which
   bundles it for macOS on Apple silicon and Linux x64. Nothing is downloaded,
   and a `mason` on your PATH is never used. To run another build of Mason,
   set `MASON_CLI_BIN` to its bundle's `bin/mason`, with its `drivers/`
-  beside `bin/`. `devices.ts` keeps its own HTTP client on the runner's
+  beside `bin/`. `devices.ts` gives a spec's device a method for every
+  command in the types' `COMMANDS`, and throws the library's `MasonError`,
+  but keeps its own HTTP client on the runner's
   transport (`Mason.connect` reaches a target too, but its transport cannot
   be swapped for the tests' fake), and the builds, runs, packs and secrets
   routes are the master's own REST, which the package does not cover.

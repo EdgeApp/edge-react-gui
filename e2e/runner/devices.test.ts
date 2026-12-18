@@ -2,13 +2,21 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 
+import { MasonError } from '@edge.app/mason'
+import {
+  COMMANDS,
+  type CommandSpec,
+  type ErrorCode,
+  type StepResult
+} from '@edge.app/mason-types/testing'
+
+import type { EdgeDevice } from '../core/device'
 import type { MasonHttpRequest } from './compositions/build/mason'
 import {
   checkDevicesKey,
-  DeviceError,
   type DevicesClient,
   devicesClient,
   errorCodeOf,
@@ -18,6 +26,7 @@ import {
   permissionOf,
   retryableAnswer
 } from './devices'
+import { statusOf, wireStatusOf } from './errors'
 import { outageOf } from './masonOutage'
 import { forgetAll, hide } from './redact'
 import {
@@ -72,6 +81,9 @@ function appFile(
 const sha = (bytes: Buffer): string =>
   createHash('sha256').update(bytes).digest('hex')
 
+/** A failed step's own answer, as the library's error carries it. */
+const resultOf = (error: MasonError): StepResult => error.result as StepResult
+
 describe('devices.ts', () => {
   it('lists the target and leases with the label as holder text, no attach', async () => {
     const { fake, client } = setup()
@@ -116,8 +128,6 @@ describe('devices.ts', () => {
     await device.tapOn({ text: 'Sign in' })
     await device.inputText({ text: 'hello' })
     await device.back()
-    assert.equal(device.id, IOS)
-    assert.equal(device.platform, 'ios')
     for (const row of fake.devices.seen.filter(item =>
       item.path.startsWith('devices/')
     ))
@@ -129,6 +139,7 @@ describe('devices.ts', () => {
       commands.map(row => row.path.split('/').pop()),
       ['tapOn', 'inputText', 'back']
     )
+    assert.ok(fake.devices.commands.every(row => row.device === IOS))
     const ids = commands.map(row => row.requestId)
     assert.equal(new Set(ids).size, 3)
     assert.ok(ids.every(id => id != null))
@@ -213,16 +224,16 @@ describe('devices.ts', () => {
         : path.endsWith('/killApp')
         ? { status: 502, code: 'DEVICE_ERROR', message: 'WDA died' }
         : undefined
-    await assert.rejects(device.tapOn({ text: 'x' }), (error: DeviceError) => {
-      assert.equal(error.name, 'DeviceError')
+    await assert.rejects(device.tapOn({ text: 'x' }), (error: MasonError) => {
+      assert.ok(error instanceof MasonError)
       assert.equal(error.code, 'PEER_UNAVAILABLE')
-      assert.equal(error.status, 503)
+      assert.equal(error.reason, 'away')
       return true
     })
     assert.deepEqual(sleeps, [500, 1000, 2000])
     await assert.rejects(
       device.killApp({ appId: 'a' }),
-      /DEVICE_ERROR: WDA died/
+      /WDA died \(DEVICE_ERROR\)/
     )
     assert.equal(
       fake.devices.seen.filter(row => row.path.endsWith('/killApp')).length,
@@ -251,27 +262,23 @@ describe('devices.ts', () => {
     )
   })
 
-  it("builds DeviceError in the harness's order, with outputs from the envelope or its details", async () => {
-    const error = new DeviceError(
-      'COMMAND_FAILED',
-      'm',
-      { a: 1 },
-      ['outputs/x.png'],
-      422
-    )
-    assert.deepEqual(
-      [
-        error.name,
-        error.code,
-        error.message,
-        error.data,
-        error.outputs,
-        error.status
-      ],
-      ['DeviceError', 'COMMAND_FAILED', 'm', { a: 1 }, ['outputs/x.png'], 422]
-    )
-    assert.equal(new DeviceError('USAGE').message, 'USAGE')
-    assert.equal(new DeviceError('USAGE').status, 0)
+  it("throws the library's error, with the step's data and outputs from the answer or its details", async () => {
+    const { fake, client } = setup()
+    fake.devices.fail = () => ({
+      status: 422,
+      code: 'COMMAND_FAILED',
+      message: 'differs',
+      step: 'assertScreenshot: k.png',
+      data: { matchPercentage: 80 }
+    })
+    await assert.rejects(client.list(), (thrown: any) => {
+      assert.ok(thrown instanceof MasonError)
+      assert.equal(thrown.reason, 'differs')
+      assert.equal(thrown.step, 'assertScreenshot: k.png')
+      assert.deepEqual(resultOf(thrown).data, { matchPercentage: 80 })
+      assert.equal(resultOf(thrown).outputs, undefined)
+      return true
+    })
     const viaDetails = devicesClient({
       target: testTarget({ key: 'test-devices-key-0001' }),
       transport: async () => ({
@@ -292,9 +299,13 @@ describe('devices.ts', () => {
         )
       })
     })
-    await assert.rejects(viaDetails.list(), (thrown: DeviceError) => {
-      assert.deepEqual(thrown.outputs, ['outputs/ab12cd34/goldens/k.png'])
-      assert.deepEqual(thrown.data, { matchPercentage: 90 })
+    await assert.rejects(viaDetails.list(), (thrown: any) => {
+      assert.ok(thrown instanceof MasonError)
+      assert.equal(thrown.message, 'differs (COMMAND_FAILED)')
+      assert.deepEqual(resultOf(thrown).outputs, [
+        'outputs/ab12cd34/goldens/k.png'
+      ])
+      assert.deepEqual(resultOf(thrown).data, { matchPercentage: 90 })
       return true
     })
   })
@@ -307,9 +318,9 @@ describe('devices.ts', () => {
         ? { status: 409, code: 'LEASE_EXPIRED', message: '', bare: true }
         : undefined
     const device = await client.attach(IOS, { platform: 'ios', appId: 'a' })
-    await assert.rejects(device.screenshot(), (error: DeviceError) => {
+    await assert.rejects(device.screenshot(), (error: MasonError) => {
       assert.equal(error.code, 'LEASE_EXPIRED')
-      assert.equal(error.status, 409)
+      assert.equal(error.result, undefined)
       return true
     })
     assert.equal(
@@ -346,8 +357,9 @@ describe('devices.ts', () => {
         )
       })
     })
-    await assert.rejects(engine.list(), (error: DeviceError) => {
-      assert.equal(error.code, 'HTTP_500')
+    await assert.rejects(engine.list(), (error: MasonError) => {
+      assert.equal(error.code, 'INTERNAL')
+      assert.equal(wireStatusOf(error), 500)
       assert.match(error.message, /The device engine is restarting/)
       return true
     })
@@ -396,7 +408,7 @@ describe('devices.ts', () => {
         : undefined
     await assert.rejects(
       async () => await device.tapOn({ id: 'signIn' }),
-      /COMMAND_FAILED: no such element \(step tapOn: id="signIn"\)/
+      /^MasonError: tapOn: id="signIn": no such element \(COMMAND_FAILED\)$/
     )
   })
 
@@ -460,10 +472,9 @@ describe('devices.ts', () => {
         ? { status: 503, code: 'DAEMON_UNAVAILABLE', message: 'restarting' }
         : undefined
     // The last 503 is Mason's own error, so the outage watch rides it:
-    await assert.rejects(client.upload(IOS, file), (error: DeviceError) => {
-      assert.equal(error.name, 'DeviceError')
+    await assert.rejects(client.upload(IOS, file), (error: MasonError) => {
+      assert.ok(error instanceof MasonError)
       assert.equal(error.code, 'DAEMON_UNAVAILABLE')
-      assert.equal(error.status, 503)
       assert.equal(outageOf(error), 'DAEMON_UNAVAILABLE')
       return true
     })
@@ -472,15 +483,15 @@ describe('devices.ts', () => {
       method === 'PUT'
         ? { status: 400, code: 'USAGE', message: 'bad range' }
         : undefined
-    await assert.rejects(client.upload(IOS, file), /USAGE: bad range/)
+    await assert.rejects(client.upload(IOS, file), /bad range \(USAGE\)/)
     fake.devices.fail = ({ method }) =>
       method === 'HEAD'
         ? { status: 503, code: 'PEER_UNAVAILABLE', message: '', bare: true }
         : undefined
     sleeps.length = 0
-    await assert.rejects(client.upload(IOS, file), (error: DeviceError) => {
+    await assert.rejects(client.upload(IOS, file), (error: MasonError) => {
       assert.equal(error.code, 'PEER_UNAVAILABLE')
-      assert.equal(error.status, 503)
+      assert.equal(outageOf(error), 'PEER_UNAVAILABLE')
       return true
     })
     assert.equal(sleeps.length, 3)
@@ -504,6 +515,27 @@ describe('devices.ts', () => {
     )
   })
 
+  it("is a harness error, not blocked, when an upload's HEAD is refused LEASE_EXPIRED in the header", async () => {
+    const { fake, client } = setup()
+    await client.lease(IOS, { ttlSec: 60, label: 'x' })
+    fake.devices.fail = ({ method }) =>
+      method === 'HEAD'
+        ? { status: 409, code: 'LEASE_EXPIRED', message: '', bare: true }
+        : undefined
+    await assert.rejects(client.upload(IOS, appFile()), (error: MasonError) => {
+      assert.equal(error.code, 'LEASE_EXPIRED')
+      assert.equal(wireStatusOf(error), undefined)
+      assert.equal(statusOf(error), 'harness-error')
+      return true
+    })
+    // A header code the library does not know falls back to the status:
+    fake.devices.fail = ({ method }) =>
+      method === 'HEAD'
+        ? { status: 500, code: 'BRAND_NEW', message: '', bare: true }
+        : undefined
+    await assert.rejects(client.upload(IOS, appFile()), { code: 'INTERNAL' })
+  })
+
   it('attaches with the installed blob as appFile, every time; the fake refuses an iOS clearState without one', async () => {
     const { fake, client } = setup()
     await client.lease(IOS, { ttlSec: 60, label: 'x' })
@@ -513,7 +545,7 @@ describe('devices.ts', () => {
     })
     await assert.rejects(
       bare.clearState({ appId: 'co.edgesecure.app' }),
-      /COMMAND_FAILED: clearState on real iOS devices requires --app-file/
+      /clearState on real iOS devices requires --app-file .*\(COMMAND_FAILED\)/
     )
     await client.detach(IOS)
     const ref = await client.upload(IOS, appFile())
@@ -540,7 +572,7 @@ describe('devices.ts', () => {
       platform: 'ios',
       appId: 'co.edgesecure.app'
     })
-    assert.equal(harnessDevice.id, IOS)
+    assert.equal(await harnessDevice.foregroundApp(), 'co.edgesecure.app')
     assert.equal(fake.devices.phones[0].attached?.appFile, ref)
   })
 
@@ -589,8 +621,9 @@ describe('devices.ts', () => {
       assertion: 'two wallets',
       budgetUsd: 0.25
     })
-    assert.equal(verdict.data.verdict, 'pass')
-    assert.equal(verdict.data.budgetUsd, 0.25)
+    const judged = verdict.data as any
+    assert.equal(judged.verdict, 'pass')
+    assert.equal(judged.budgetUsd, 0.25)
   })
 
   it('assertScreenshot uploads its local reference, and passes captureOut through for the harness to fetch', async () => {
@@ -612,18 +645,21 @@ describe('devices.ts', () => {
       captureOut: `goldens/${key}.png`,
       thresholdPercentage: 99.5
     })
-    assert.equal(answer.data.matchPercentage, 100)
+    const compared = answer.data as any
+    assert.equal(compared.matchPercentage, 100)
     // capturePath is a path on the node's host, which artifacts refuses;
     // the harness reads the capture through the step's outputs instead:
-    assert.ok(String(answer.data.capturePath).startsWith(HOST_REPORTS))
+    assert.ok(String(compared.capturePath).startsWith(HOST_REPORTS))
     await assert.rejects(
-      device.media.artifact(answer.data.capturePath),
+      device.media.artifact(compared.capturePath),
       /FORBIDDEN/
     )
     const hash8 = sha(Buffer.from(`goldens/${key}.png`)).slice(0, 8)
     assert.deepEqual(answer.outputs, [`outputs/${hash8}/goldens/${key}.png`])
     assert.ok(
-      Buffer.from(await device.media.artifact(answer.outputs[0])).equals(PNG)
+      Buffer.from(
+        await device.media.artifact(answer.outputs?.[0] ?? '')
+      ).equals(PNG)
     )
     const sent = fake.devices.commands.find(
       row => row.name === 'assertScreenshot'
@@ -642,14 +678,16 @@ describe('devices.ts', () => {
         requireBaseline: true,
         captureOut: 'goldens/none.png'
       }),
-      (error: DeviceError) => {
-        assert.equal(error.name, 'DeviceError')
+      (error: MasonError) => {
+        assert.ok(error instanceof MasonError)
         assert.equal(error.code, 'COMMAND_FAILED')
-        assert.equal((error.data as any).code, 'BASELINE_MISSING')
+        assert.equal((resultOf(error).data as any).code, 'BASELINE_MISSING')
         // A failed step's outputs reach the error, for the harness:
         const hash8 = sha(Buffer.from('goldens/none.png')).slice(0, 8)
-        assert.deepEqual(error.outputs, [`outputs/${hash8}/goldens/none.png`])
-        assert.equal(error.status, 422)
+        assert.deepEqual(resultOf(error).outputs, [
+          `outputs/${hash8}/goldens/none.png`
+        ])
+        assert.equal(statusOf(error), 'failed')
         return true
       }
     )
@@ -709,11 +747,160 @@ describe('devices.ts', () => {
   })
 })
 
+describe('EdgeDevice commands', () => {
+  const specs = Object.entries(COMMANDS) as Array<[string, CommandSpec]>
+  /** Each input field a command takes as a local file, from COMMANDS. */
+  const inputs = specs.flatMap(([name, spec]) =>
+    Object.entries(spec.files ?? {})
+      .filter(([, mark]) => mark.kind === 'path')
+      .map(([field, mark]) => ({ name, spec, field, suffix: mark.suffix }))
+  )
+
+  async function attached(): Promise<{ fake: FakeMason; device: EdgeDevice }> {
+    const { fake, client } = setup()
+    await client.lease(IOS, { ttlSec: 60, label: 'x' })
+    const device = await client.attach(IOS, { platform: 'ios', appId: 'a' })
+    return { fake, device }
+  }
+
+  const lastBody = (fake: FakeMason): any =>
+    fake.devices.commands.slice(-1)[0].body
+
+  /** A local file and the ref it is uploaded as. */
+  function localFile(name: string): { file: string; ref: string } {
+    const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-input-'))
+    const bytes = Buffer.from(`${dir}/${name}`)
+    writeFileSync(join(dir, name), bytes)
+    return { file: join(dir, name), ref: `blob:sha256:${sha(bytes)}/${name}` }
+  }
+
+  it('has a method for every command, and nothing of the lease', async () => {
+    const { fake, device } = await attached()
+    for (const [name] of specs)
+      assert.equal(typeof (device as any)[name], 'function', name)
+    assert.ok(specs.some(([name]) => name === 'addMedia'))
+    assert.ok(specs.some(([name]) => name === 'removeMedia'))
+    for (const name of ['release', 'renew', 'lease', 'detach', 'id'])
+      assert.equal(name in device, false, name)
+    // Each posts Mason's command of its name:
+    for (const [name, spec] of specs) {
+      const before = fake.devices.seen.length
+      await (device as any)
+        [name](...(spec.valueLess ? [] : [{}]))
+        .catch(() => undefined)
+      assert.deepEqual(
+        fake.devices.seen.slice(before).map(row => [row.method, row.path]),
+        [['POST', `devices/${IOS}/commands/${name}`]]
+      )
+    }
+  })
+
+  it('sends a command the types do not have by name', async () => {
+    const { fake, device } = await attached()
+    const answer = await device.command(
+      'brandNew',
+      { speed: 2 },
+      { loud: true }
+    )
+    assert.equal(answer.type, 'brandNew')
+    assert.equal(fake.devices.commands[0].name, 'brandNew')
+    assert.deepEqual(lastBody(fake), { speed: 2, loud: true })
+  })
+
+  it("builds a command's value as the library does", async () => {
+    const { fake, device } = await attached()
+    await device.removeMedia()
+    assert.equal(lastBody(fake), undefined)
+    const sent = fake.devices.seen.length
+    await assert.rejects(
+      (device as any).back({}),
+      /TypeError: back takes no value/
+    )
+    assert.equal(fake.devices.seen.length, sent)
+    await device.tapOn('Sign in')
+    assert.equal(lastBody(fake), 'Sign in')
+    await device.tapOn('Sign in', { optional: true, timeout: undefined })
+    assert.deepEqual(lastBody(fake), { text: 'Sign in', optional: true })
+    await device.setDarkMode(false)
+    assert.equal(lastBody(fake), false)
+  })
+
+  it("takes the library's per-call options, and refuses a signal", async () => {
+    const { fake, device } = await attached()
+    const { file, ref } = localFile('qr.png')
+    await device.addMedia({ files: [basename(file)] }, {
+      cwd: dirname(file),
+      wait: false
+    } as any)
+    assert.deepEqual(lastBody(fake), { files: [ref] })
+    assert.match(
+      fake.devices.seen.slice(-1)[0].path,
+      /commands\/addMedia\?wait=false$/
+    )
+    const sent = fake.devices.seen.length
+    await assert.rejects(
+      device.command('tapOn', 'x', { signal: new AbortController().signal }),
+      /tapOn: signal is not supported/
+    )
+    assert.equal(fake.devices.seen.length, sent)
+  })
+
+  for (const { name, spec, field, suffix } of inputs) {
+    it(`uploads ${name}'s ${field}`, async () => {
+      const { fake, device } = await attached()
+      const run = (device as any)[name]
+      const one = localFile(`one${suffix ?? '.png'}`)
+      const two = localFile(`two${suffix ?? '.png'}`)
+      const send = async (value: unknown): Promise<any> => {
+        await run(value).catch((error: MasonError) => {
+          // The fake fails a comparison it has no reference for:
+          assert.equal(error.code, 'COMMAND_FAILED')
+        })
+        return lastBody(fake)
+      }
+      assert.deepEqual(await send({ [field]: one.file, label: 'l' }), {
+        [field]: one.ref,
+        label: 'l'
+      })
+      assert.ok(fake.devices.blobs.has(one.ref.split(':')[2].split('/')[0]))
+      assert.deepEqual(await send({ [field]: [one.file, two.file, 7] }), {
+        [field]: [one.ref, two.ref, 7]
+      })
+      // A bare value, or a bare list, stands for the bare field:
+      if (spec.bareField === field) {
+        assert.equal(await send(one.file), one.ref)
+        assert.deepEqual(await send([one.file, two.file]), [one.ref, two.ref])
+      }
+      // A ref, a missing file and a directory are sent as given:
+      const missing = `${one.file}.missing${suffix ?? ''}`
+      for (const given of [one.ref, missing, dirname(one.file), ''])
+        assert.deepEqual(await send({ [field]: given }), { [field]: given })
+      // With a suffix, only a value that ends in it names a file:
+      if (suffix != null) {
+        const other = localFile('script.txt')
+        assert.deepEqual(await send({ [field]: other.file }), {
+          [field]: other.file
+        })
+      }
+    })
+  }
+
+  it('sends flow and output fields as given', async () => {
+    const { fake, device } = await attached()
+    const { file } = localFile('flow.yaml')
+    await device.runFlow({ file })
+    assert.deepEqual(lastBody(fake), { file })
+    await device.takeScreenshot({ path: file })
+    assert.deepEqual(lastBody(fake), { path: file })
+    await device.takeScreenshot(file)
+    assert.equal(lastBody(fake), file)
+  })
+})
+
 describe('checkDevicesKey', () => {
   it('checks the work key against the devices routes, granting nothing', async () => {
     const released: string[] = []
-    const refused = (code: string): Error =>
-      new DeviceError(code, `POST leases: ${code}`, undefined, undefined, 404)
+    const refused = (code: ErrorCode): Error => MasonError.of(code, 'no device')
     const good = await checkDevicesKey({
       list: async () => [{ id: 'phone-1@lab' } as any],
       lease: async device => {
@@ -745,6 +932,15 @@ describe('checkDevicesKey', () => {
         [false, 'testDevices.lease: needs testDevices.lease']
       ]
     )
+    // A 404 that names no code says nothing of the key:
+    const elsewhere = await checkDevicesKey({
+      list: async () => [],
+      lease: async () => {
+        throw MasonError.fromResponse(404, '<html>no such page</html>')
+      },
+      release: async () => undefined
+    })
+    assert.equal(elsewhere[1].ok, false)
     const granted = await checkDevicesKey({
       list: async () => [],
       lease: async () => ({ id: 'lease-9@lab', device: NO_SUCH_DEVICE } as any),

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { MasonError as LibraryError } from '@edge.app/mason'
+import type { ErrorCode } from '@edge.app/mason-types/testing'
+
 import {
   Blocked,
   errorLine,
@@ -8,7 +11,8 @@ import {
   HarnessFault,
   isRunStatus,
   MasonError,
-  statusOf
+  statusOf,
+  wireStatusOf
 } from './errors'
 
 describe('errors', () => {
@@ -57,6 +61,62 @@ describe('errors', () => {
     assert.equal(
       errorLine(error),
       'blocked: Mason answered 404: No test machine tm-aaaaaaaaaa'
+    )
+  })
+
+  it('reads the wire status from an own status, or from the prefix', () => {
+    assert.equal(wireStatusOf(new MasonError(409, 'taken')), 409)
+    // An own status wins over the reason's:
+    assert.equal(
+      wireStatusOf({ status: 404, reason: 'HTTP 500: {"error":"x"}' }),
+      404
+    )
+    for (const status of [401, 403, 404, 409, 422, 500, 502, 503, 504])
+      assert.equal(
+        wireStatusOf(LibraryError.fromResponse(status, '{"error":"no"}')),
+        status
+      )
+    // An engine's error has none, though the library derives an httpStatus:
+    const held = LibraryError.of('DEVICE_IN_USE', 'held')
+    assert.equal(held.httpStatus, 409)
+    assert.equal(wireStatusOf(held), undefined)
+    // Nor has a status anywhere but at the start of the reason:
+    assert.equal(
+      wireStatusOf(LibraryError.of('COMMAND_FAILED', 'got HTTP 404: none')),
+      undefined
+    )
+    for (const error of [new Error('HTTP 409: x'), 'HTTP 409: x', undefined])
+      assert.equal(wireStatusOf(error), undefined)
+  })
+
+  it('passes over a bodyless 4xx but a 401, whose code came in a header', () => {
+    const bodyless = (status: number, code?: ErrorCode): LibraryError =>
+      LibraryError.fromResponse(status, '', undefined, code)
+    assert.equal(wireStatusOf(bodyless(409, 'LEASE_EXPIRED')), undefined)
+    assert.equal(wireStatusOf(bodyless(409, 'BUSY')), undefined)
+    assert.equal(wireStatusOf(bodyless(403, 'FORBIDDEN')), undefined)
+    assert.equal(wireStatusOf(bodyless(401)), 401)
+    assert.equal(wireStatusOf(bodyless(502)), 502)
+  })
+
+  it("maps the library's error by its wire status, else by its code", () => {
+    for (const status of [401, 403, 404, 409, 422])
+      assert.equal(
+        statusOf(LibraryError.fromResponse(status, '{"error":"no"}')),
+        'blocked'
+      )
+    for (const status of [400, 500, 502, 503])
+      assert.equal(
+        statusOf(LibraryError.fromResponse(status, '{"error":"no"}')),
+        'harness-error'
+      )
+    assert.equal(statusOf(LibraryError.of('COMMAND_FAILED', 'gone')), 'failed')
+    // An engine's refusal is never blocked, whatever status it stands for:
+    for (const code of ['DEVICE_IN_USE', 'FORBIDDEN', 'DEVICE_ERROR'] as const)
+      assert.equal(statusOf(LibraryError.of(code, 'no')), 'harness-error')
+    assert.equal(
+      statusOf(LibraryError.fromResponse(409, '', undefined, 'LEASE_EXPIRED')),
+      'harness-error'
     )
   })
 

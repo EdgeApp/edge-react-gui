@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import type { SwipeParams, TapOnParams } from '@edge.app/mason-types/testing'
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 
 import { signInWithPassword } from '../rigs/login'
@@ -21,7 +22,8 @@ import { makeFakeCli } from '../test/fakeCli'
 import {
   type FakeDevice,
   type FakeDeviceOptions,
-  makeFakeDevice
+  makeFakeDevice,
+  stepResult
 } from '../test/fakeDevice'
 import {
   INFO_HOST,
@@ -127,19 +129,18 @@ function realPhone(
     accessLog += `{"request":{"host":"${INFO_HOST}"}}\n`
     return undefined
   })
-  device.tapOn = after(device.tapOn, params => {
-    if (
-      params.optional === true &&
-      !device.screen.includes(String(params.text))
-    )
+  device.tapOn = after(device.tapOn, value => {
+    const { text, id, optional } = value as TapOnParams
+    if (optional === true && !device.screen.includes(String(text)))
       return undefined
-    return TAP_MOVES[String(params.text ?? params.id)]
+    return TAP_MOVES[String(text ?? id)]
   })
   device.pressKey = after(device.pressKey, () => firstModal)
   // A swipe to the left opens the row, and one to the right closes it:
-  device.swipe = after(device.swipe, params =>
-    (params.startX ?? 0) > (params.endX ?? 0) ? 'row-swiped' : 'wallet-list'
-  )
+  device.swipe = after(device.swipe, value => {
+    const { startX = 0, endX = 0 } = value as SwipeParams
+    return startX > endX ? 'row-swiped' : 'wallet-list'
+  })
   device.back = after(device.back, () => 'back-home')
   return device
 }
@@ -390,7 +391,9 @@ describe("the rigs on an iPhone's real screens", () => {
     const device = realPhone('ios')
     const tap = device.tapOn
     device.tapOn = async params =>
-      params.id === 'sideMenuButton' ? {} : await tap(params)
+      (params as TapOnParams).id === 'sideMenuButton'
+        ? stepResult('tapOn')
+        : await tap(params)
     device.screen.splice(0, device.screen.length, ...iosScreens['wallet-list'])
     await expect(openSideMenu(iPhoneContext(device))).rejects.toThrow(
       'Close drawer is not visible'
