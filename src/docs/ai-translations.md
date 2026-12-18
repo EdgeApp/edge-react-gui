@@ -5,13 +5,13 @@
 | Status | Implemented (subtasks 1 to 3; the switch-over waits on the human gate) |
 | Author | Jon Tzeng |
 | Reviewer | - |
-| Last updated | 2026-12-14 |
+| Last updated | 2026-12-18 |
 | Repos | [EdgeApp/edge-react-gui](https://github.com/EdgeApp/edge-react-gui) |
 | Implementation | - |
 | Supersedes | - |
 | Related | [Asana: Localization - AI Translations, remove Crowdin](https://app.asana.com/0/1215088146871429/1213733788587420) |
 
-<!-- tdd-code-fingerprint: 59a86f5c6e423eec29e82502d0ab8914f1dfb3ab -->
+<!-- tdd-code-fingerprint: 8b7e279807b842a9f9d275cc1c1c02bb8797322a -->
 
 File paths are relative to the edge-react-gui root. The spec and its 2026-09-21 amendment ([Jev](#jev) as a classifier and QA layer, less repeated input in the translate step) come from the Asana task and its subtasks.
 
