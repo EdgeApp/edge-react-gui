@@ -2,7 +2,6 @@ import {
   asArray,
   asBoolean,
   asJSON,
-  asMaybe,
   asObject,
   asOptional,
   asString,
@@ -146,22 +145,33 @@ export function placeholderProblem(
 
 /**
  * Parses the JSON object in a model reply, tolerating code fences or prose
- * around it. Each `{` is tried in turn, up to the brace that closes it, so
- * a brace in a note before or after the object, such as a {{link}} marker,
- * is skipped.
+ * around it. Each top-level `{` span, up to the brace that closes it, is
+ * tried in turn, so a brace in a note before or after the object, such as
+ * a {{link}} marker, is skipped. A span that fails to parse is skipped
+ * whole: a malformed object never yields one of the objects nested in it.
+ * The search stops at a `{` that never closes. When nothing parses, the
+ * error names the last parse error or the unclosed brace.
  */
 export function extractJsonObject(reply: string): unknown {
-  for (
-    let start = reply.indexOf('{');
-    start >= 0;
-    start = reply.indexOf('{', start + 1)
-  ) {
+  let problem = 'no { in the reply'
+  for (let start = reply.indexOf('{'); start >= 0; ) {
     const end = closingBrace(reply, start)
-    if (end < 0) continue
-    const parsed = asMaybe(asJSON(asUnknown))(reply.slice(start, end + 1))
-    if (parsed != null) return parsed
+    if (end < 0) {
+      problem = `the { at offset ${start} never closes`
+      break
+    }
+    try {
+      return asJSON(asUnknown)(reply.slice(start, end + 1))
+    } catch (error: unknown) {
+      problem = `the object at offset ${start} does not parse: ${String(
+        error instanceof Error ? error.message : error
+      )}`
+    }
+    start = reply.indexOf('{', end + 1)
   }
-  throw new Error(`No JSON object in reply: ${reply.slice(0, 200)}`)
+  throw new Error(
+    `No JSON object in reply (${problem}): ${reply.slice(0, 200)}`
+  )
 }
 
 export function chunk<T>(items: T[], size: number): T[][] {

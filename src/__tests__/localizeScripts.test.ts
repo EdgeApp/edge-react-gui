@@ -114,6 +114,25 @@ describe('extractJsonObject', () => {
       nested: { brace: '}' }
     })
   })
+
+  it('fails on a malformed object instead of returning an object nested in it', () => {
+    const reply =
+      '{"send": {"description": "Sends funds."}, ' +
+      '"fee": {"description": "The "network" fee."}}'
+    expect(() => extractJsonObject(reply)).toThrow(
+      /No JSON object in reply \(the object at offset 0 does not parse: /
+    )
+  })
+
+  it('skips a malformed object to reach the next one', () => {
+    expect(extractJsonObject('{"a": oops} then {"b": "c"}')).toEqual({ b: 'c' })
+  })
+
+  it('stops at a brace that never closes', () => {
+    expect(() =>
+      extractJsonObject('Draft: {"send": {"description": "Sends funds."}')
+    ).toThrow('No JSON object in reply (the { at offset 7 never closes)')
+  })
 })
 
 describe('chunk', () => {
