@@ -94,6 +94,7 @@ export const SWAP_INIT_MAP: Record<string, string> = {
   SIDESHIFT_INIT: 'sideshift',
   SWAPTER_INIT: 'swapter',
   SWAPUZ_INIT: 'swapuz',
+  THECHANGE_INIT: 'thechange',
   XGRAM_INIT: 'xgram',
   NYM_SWAP_INIT: 'nymswap',
   BRIDGELESS_INIT: 'bridgeless',

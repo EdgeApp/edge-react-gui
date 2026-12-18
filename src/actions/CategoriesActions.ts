@@ -455,6 +455,7 @@ const pluginIdIcons: Record<string, string> = {
   simplex: EDGE_CONTENT_SERVER_URI + '/simplex.png',
   swapter: EDGE_CONTENT_SERVER_URI + '/exchangeIcons/swapter/icon.png',
   swapuz: EDGE_CONTENT_SERVER_URI + '/swapuz.png',
+  thechange: EDGE_CONTENT_SERVER_URI + '/exchangeIcons/thechange/icon.png',
   thorchain: EDGE_CONTENT_SERVER_URI + '/thorchain.png',
   unizen: EDGE_CONTENT_SERVER_URI + '/unizen.png',
   swapkit: EDGE_CONTENT_SERVER_URI + '/swapkit.png',
