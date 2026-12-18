@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -22,6 +23,7 @@ import {
   wiringOf
 } from './cli'
 import { downloadTo } from './compositions/build/mason'
+import { Blocked } from './errors'
 import { CHECKOUT } from './load'
 import { NO_TARGET } from './mason'
 import { forgetAll } from './redact'
@@ -34,7 +36,7 @@ import {
   TEST_WORK_KEY,
   without
 } from './test/fakeMason'
-import { BUILD, fixtureCheckout, STACK } from './test/fakeRun'
+import { BUILD, FIXTURE_SPEC, fixtureCheckout, STACK } from './test/fakeRun'
 import { fakeSpaces, testConfig } from './test/fakes'
 
 afterEach(() => {
@@ -164,6 +166,81 @@ describe('the run, devices and goldens commands', () => {
             row.authorization === `Bearer ${TEST_WORK_KEY}`
         )
       )
+      noSecrets(s.lines)
+    } finally {
+      await s.server.close()
+    }
+  })
+
+  it('runs a lane against the served fake, prints its lane.json, and answers its exit code', async () => {
+    const s = await served()
+    try {
+      const { checkout, harness } = fixtureCheckout()
+      writeFileSync(
+        join(checkout, 'e2e', 'lanes.json'),
+        JSON.stringify({
+          lanes: [
+            {
+              id: 'LANE1',
+              name: 'logins',
+              world: 'fixture',
+              funds: false,
+              push: 'capture',
+              scenarios: ['accounts/login/wallets#hello']
+            }
+          ]
+        })
+      )
+      const deps = {
+        env: s.env,
+        print: (line: string) => s.lines.push(line),
+        checkout,
+        harness,
+        run: {
+          build: async () => {
+            throw new Blocked('no build today')
+          }
+        }
+      }
+      const args = ['lane', 'run', 'logins', '--surface', 'ios-app']
+      // The fixture spec lacks fields the lane rules read, so it is refused,
+      // with no lane.json to print:
+      assert.equal(await main(args, deps), 2)
+      assert.match(s.lines[s.lines.length - 1], /title|world/)
+
+      const world = join(checkout, 'e2e', 'fixtures', 'worlds', 'hello')
+      mkdirSync(world, { recursive: true })
+      writeFileSync(
+        join(world, 'world.ts'),
+        'export const world = { accounts: [{}] }'
+      )
+      writeFileSync(join(world, 'accounts.json'), '{}')
+      const valid = fixtureCheckout({
+        spec: FIXTURE_SPEC.replace(
+          "kind: 'e2e',",
+          "kind: 'e2e', world: 'fixture',"
+        )
+      })
+      for (const path of ['lanes.json', 'fixtures'])
+        cpSync(join(checkout, 'e2e', path), join(valid.checkout, 'e2e', path), {
+          recursive: true
+        })
+      const runDir = join(s.home, 'my-lane')
+      assert.equal(
+        await main([...args, '--run-dir', runDir], {
+          ...deps,
+          checkout: valid.checkout,
+          harness: valid.harness
+        }),
+        2
+      )
+      assert.equal(
+        s.lines[s.lines.length - 1],
+        `lane: ${join(runDir, 'lane.json')}`
+      )
+      const json = JSON.parse(readFileSync(join(runDir, 'lane.json'), 'utf8'))
+      assert.equal(json.status, 'blocked')
+      assert.equal(json.reason, 'no build today')
       noSecrets(s.lines)
     } finally {
       await s.server.close()

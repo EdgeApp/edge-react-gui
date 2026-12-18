@@ -1,0 +1,434 @@
+// `lane run`: one lane of `e2e/lanes.json` on one surface, its scenarios in
+// order on one build, one stack and one leased phone, with the app installed
+// once. In order:
+//
+//   1. read the lane and its specs, and hold it to the lane rules
+//      (core/lanes.ts) and to one phone on the surface (planLane);
+//   2. fetch the testing secrets it needs and check the devices target lists
+//      a phone for it;
+//   3. build the checkout's CLI, when a scenario calls it, and the app with
+//      the lane's `with`, each once for the whole lane;
+//   4. bring up one stack, in the lane's push mode, for
+//      LANE_STACK_TTL_MINUTES;
+//   5. run each scenario with run.ts's `runTest` on that stack and the lane's
+//      phone, which restores its worlds and clears and links the app each
+//      time. A scenario that fails does not stop the next; one that ends
+//      before the lane has a phone does, so a phone is waited for once;
+//   6. release the phone, and take the stack down unless a scenario failed:
+//      a failed lane's stack is kept for a re-run of that scenario alone.
+//
+// `<lane dir>/lane.json` (LaneResult) is written once step 1 has passed, and
+// after each scenario; only the last write, when the lane has ended, has
+// `status` and `exitCode`.
+
+import { randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+
+import type { EdgeE2eSpec } from '../core/e2eSpec'
+import { type Lane, laneLabel, laneProblems, readLanes } from '../core/lanes'
+import { type LoadedSpec, validateSpec } from '../core/validate'
+import { setLockRunId } from './compositions/dirLock'
+import { Containment } from './contain'
+import { Blocked, EXIT_CODES, type RunStatus, statusOf } from './errors'
+import { osMajorOf, pinsFor, readSuite, scenarioPrefix } from './goldens'
+import { type NormalizedNeeds, readNeeds } from './harness'
+import { MasonWatch } from './masonOutage'
+import { excludedSet } from './mesh'
+import { hide } from './redact'
+import {
+  checkListed,
+  type LanePhone,
+  releaseHeld,
+  releaseLeftovers,
+  type RunDeps,
+  runTest,
+  stamp,
+  writeHidden
+} from './run'
+
+export const LANE_JSON = 'lane.json'
+
+/**
+ * How long Mason keeps a lane's stack, which it fixes when the stack is made:
+ * up to an hour for the lane, with its wait for a phone, then an hour for the
+ * re-run of a scenario that failed.
+ */
+export const LANE_STACK_TTL_MINUTES = 120
+
+export interface LaneOptions {
+  /** The lane's name in `lanes.json`. */
+  lane: string
+  surface: string
+  runDir?: string
+  checkout: string
+}
+
+export interface LaneResult {
+  lane: string
+  id: string
+  surface: string
+  /** Absent until the lane has ended, as `exitCode` is. */
+  status?: RunStatus
+  exitCode?: number
+  /** Why the lane itself stopped, before or between its scenarios. */
+  reason?: string
+  with: Record<string, string>
+  /** `kept` is true only when the lane has ended and left its stack up. */
+  stack?: { id: string; name: string; kept: boolean; expiresAt?: string }
+  phone?: { id: string; class: string; os?: string }
+  startedAt: string
+  /** Elapsed, to a tenth, as each scenario's are. */
+  minutes: number
+  scenarios: Array<{
+    /** `<spec id>#<scenario>`. */
+    id: string
+    /** Absent until it has run. */
+    status?: RunStatus
+    reason?: string
+    minutes: number
+    runDir?: string
+  }>
+}
+
+export interface LaneAnswer {
+  status: RunStatus
+  exitCode: number
+  /** Empty when the lane was refused before it had a directory. */
+  laneDir: string
+  reason?: string
+}
+
+/** A lane that may run on a surface: its scenarios and the one phone they need. */
+export interface LanePlan {
+  lane: Lane
+  role: NormalizedNeeds['surfaces'][number]['roles'][number]
+  scenarios: Array<{
+    id: string
+    specId: string
+    scenario: string
+    file: string
+    needs: NormalizedNeeds
+  }>
+}
+
+/** Best first: a lane's status is its worst scenario's. */
+const WORST_LAST: RunStatus[] = [
+  'passed',
+  'unbaselined',
+  'needs-review',
+  'blocked',
+  'harness-error',
+  'failed'
+]
+
+export function worstStatus(statuses: RunStatus[]): RunStatus {
+  return statuses.reduce<RunStatus>(
+    (worst, status) =>
+      WORST_LAST.indexOf(status) > WORST_LAST.indexOf(worst) ? status : worst,
+    'passed'
+  )
+}
+
+/** A setup error's status: what breaks there is never the app's failure. */
+const setupStatusOf = (error: unknown): RunStatus => {
+  const status = statusOf(error)
+  return status === 'failed' ? 'harness-error' : status
+}
+
+const messageOf = (error: unknown): string =>
+  (error as Error | undefined)?.message ?? String(error)
+
+/**
+ * Reads a lane and checks that it can run on the surface, with nothing
+ * procured. An unknown or empty lane, one that breaks a lane rule, a scenario
+ * without the surface and a surface of several roles each block.
+ */
+export function planLane(
+  load: RunDeps['load'],
+  options: Pick<LaneOptions, 'lane' | 'surface' | 'checkout'>
+): LanePlan {
+  const e2eDir = join(options.checkout, 'e2e')
+  const { lanes, problems } = readLanes(e2eDir)
+  const lane = lanes.find(({ name }) => name === options.lane)
+  if (lane == null)
+    throw new Blocked(
+      [
+        `e2e/lanes.json has no lane ${options.lane}; it has ${lanes
+          .map(({ name }) => name)
+          .join(', ')}`,
+        ...problems
+      ].join('\n')
+    )
+  if (lane.scenarios.length === 0)
+    throw new Blocked(`${laneLabel(lane)} has no scenarios yet`)
+
+  // Only this lane's specs, so a broken spec elsewhere does not stop it:
+  const specs: LoadedSpec[] = []
+  const broken: string[] = []
+  const needsOf = new Map<string, { file: string; needs: NormalizedNeeds }>()
+  for (const specId of new Set(lane.scenarios.map(id => id.split('#')[0]))) {
+    const file = join(e2eDir, 'tests', `${specId}.e2e.ts`)
+    // laneProblems names the scenarios of a spec that is not there:
+    if (!existsSync(file)) continue
+    const { spec, harness } = load(file)
+    const found = validateSpec(spec, file, e2eDir)
+    broken.push(...found.map(problem => `${specId}: ${problem}`))
+    if (found.length > 0) continue
+    specs.push({ file, spec: spec as unknown as EdgeE2eSpec })
+    needsOf.set(specId, { file, needs: readNeeds(harness, spec) })
+  }
+  const refused = broken.length > 0 ? broken : laneProblems(lane, specs)
+  if (refused.length > 0) throw new Blocked(refused.join('\n'))
+
+  const scenarios = lane.scenarios.map(id => {
+    const [specId, scenario] = id.split('#')
+    return { id, specId, scenario, ...needsOf.get(specId)! }
+  })
+  const roles = scenarios.map(({ id, needs }) => {
+    const surface = needs.surfaces.find(
+      ({ surface }) => surface === options.surface
+    )
+    if (surface == null)
+      throw new Blocked(
+        `${laneLabel(lane)} cannot run on ${
+          options.surface
+        }: ${id} does not declare it`
+      )
+    if (surface.roles.length !== 1)
+      throw new Blocked(
+        `${laneLabel(lane)} has one phone, and ${id} needs ${
+          surface.roles.length
+        } on ${options.surface}`
+      )
+    return surface.roles[0]
+  })
+  return { lane, role: roles[0], scenarios }
+}
+
+/** Runs one lane; answers its status and exit code. Never throws. */
+export async function runLane(
+  deps: RunDeps,
+  options: LaneOptions
+): Promise<LaneAnswer> {
+  const { config, say } = deps
+  const { surface, checkout } = options
+
+  // 1. The lane:
+  let plan: LanePlan
+  try {
+    plan = planLane(deps.load, options)
+  } catch (error) {
+    const status = setupStatusOf(error)
+    const reason = hide(messageOf(error))
+    say(`${status}: ${reason}`)
+    return { status, exitCode: EXIT_CODES[status], laneDir: '', reason }
+  }
+  const { lane, role, scenarios } = plan
+  const started = deps.now()
+  const minutesSince = (from: Date): number =>
+    Math.round((deps.now().getTime() - from.getTime()) / 6000) / 10
+  // This run's own, whatever --run-dir is: it labels the lane's lease, and
+  // another run of the lane under the same key must not share it.
+  const runId = `lane-${lane.name}-${surface}-${stamp(started)}-${randomBytes(
+    2
+  ).toString('hex')}`
+  const laneDir = resolve(options.runDir ?? join(config.runsDir, runId))
+  const phone: LanePhone = { label: `edge-e2e ${runId}` }
+  const result: LaneResult = {
+    lane: lane.name,
+    id: lane.id,
+    surface,
+    with: lane.with ?? {},
+    startedAt: started.toISOString(),
+    minutes: 0,
+    scenarios: scenarios.map(({ id }) => ({ id, minutes: 0 }))
+  }
+  const write = (): void => {
+    result.minutes = minutesSince(started)
+    writeHidden(laneDir, LANE_JSON, result)
+  }
+
+  // A stray error between two scenarios must not end the process with the
+  // lane's stack and phone still up, so the lane listens throughout:
+  const containment = deps.containment ?? new Containment({ say })
+  const uninstall = containment.install()
+  let watch: MasonWatch | undefined
+  let stopped: RunStatus | undefined
+  try {
+    write()
+    say(`lane ${laneLabel(lane)} on ${surface} in ${laneDir}`)
+    setLockRunId(runId)
+
+    // 2. The secrets and the phones:
+    const suite = readSuite(checkout)
+    await deps.checkKeys({
+      goldens: scenarios.some(
+        ({ specId, scenario }) =>
+          pinsFor(checkout, suite, scenarioPrefix(specId, scenario), [
+            role.class
+          ]).length > 0
+      ),
+      stack: 'up',
+      specSecrets: [
+        ...new Set(scenarios.flatMap(({ needs }) => needs.secrets))
+      ],
+      push: lane.push
+    })
+    // One client for the lane: it remembers the build it installed, which
+    // clearState needs on an iPhone.
+    const devices = deps.devices()
+    watch = new MasonWatch(devices, {
+      say,
+      sleep: deps.sleep,
+      clock: deps.clock
+    })
+    checkListed(
+      await watch.client.list(),
+      [role],
+      excludedSet(config.excludeDevices),
+      watch.client.name
+    )
+
+    // 3. The CLI and the app, answered to every scenario from memory:
+    const edgeCli = scenarios.some(({ needs }) => needs.cli === true)
+      ? await deps.edgeCli(checkout)
+      : undefined
+    const withs = Object.entries(result.with).map(
+      ([module, ref]) => `${module}=${ref}`
+    )
+    const build = await deps.build(withs, checkout, { production: false })
+    const laneDeps: RunDeps = {
+      ...deps,
+      containment,
+      devices: () => devices,
+      build: async () => build,
+      // Asked for only by a scenario that declares `cli`, as above:
+      edgeCli: async () => edgeCli!
+    }
+
+    // 4. The stack:
+    const up = await deps.stackUp(
+      checkout,
+      withs,
+      lane.push,
+      LANE_STACK_TTL_MINUTES
+    )
+    result.stack = {
+      id: up.id,
+      name: up.handle.name,
+      kept: false,
+      expiresAt: up.expiresAt
+    }
+    say(
+      `stack: ${up.handle.name} (${up.id})${
+        up.expiresAt == null ? '' : `, until ${up.expiresAt}`
+      }`
+    )
+    write()
+
+    // 5. The scenarios:
+    for (const [index, { id, specId, scenario, file }] of scenarios.entries()) {
+      const from = deps.now()
+      const answer = await runTest(laneDeps, {
+        file,
+        scenario,
+        surface,
+        stack: up.id,
+        withs,
+        excludeDevices: [],
+        acceptGoldens: [],
+        runDir: join(
+          laneDir,
+          `${specId.replace(/[^A-Za-z0-9_-]+/g, '_')}-${scenario}`
+        ),
+        apps: {},
+        phone
+      })
+      result.scenarios[index] = {
+        id,
+        status: answer.status,
+        reason: answer.reason,
+        minutes: minutesSince(from),
+        runDir: answer.runDir
+      }
+      if (phone.held == null) {
+        // Nothing to run the rest on, and waiting again would cost as long:
+        const reason = answer.reason ?? 'the lane has no phone'
+        result.reason = reason
+        for (const left of result.scenarios.slice(index + 1)) {
+          left.status = answer.status
+          left.reason = `not run: ${reason}`
+        }
+        write()
+        break
+      }
+      const { device } = phone.held
+      const osMajor = osMajorOf(device.osVersion)
+      result.phone = {
+        id: device.id,
+        class: role.class,
+        ...(osMajor == null || device.platform == null
+          ? {}
+          : { os: `${device.platform}${osMajor}` })
+      }
+      write()
+    }
+  } catch (error) {
+    stopped = setupStatusOf(error)
+    result.reason = watch?.reason(messageOf(error)) ?? messageOf(error)
+  }
+
+  // 6. The phone, then the stack:
+  if (phone.held != null) await releaseHeld(phone.held, say)
+  if (watch != null && result.scenarios[0].status != null)
+    await releaseLeftovers(
+      watch.client,
+      phone.label,
+      phone.held == null ? [] : [phone.held],
+      say
+    )
+  const status = worstStatus([
+    ...(stopped == null ? [] : [stopped]),
+    ...result.scenarios.flatMap(row => row.status ?? [])
+  ])
+  if (result.stack != null) {
+    const { id, expiresAt } = result.stack
+    if (status === 'failed') {
+      result.stack.kept = true
+      say(
+        `stack ${id} is kept for a re-run${
+          expiresAt == null ? '' : ` until ${expiresAt}`
+        }; take it down with stack down ${id}`
+      )
+    } else {
+      try {
+        await deps.stackDown(id)
+        say(`stack ${id} is down`)
+      } catch (error) {
+        result.stack.kept = true
+        say(`could not take down ${id}: ${messageOf(error)}`)
+      }
+    }
+  }
+  uninstall()
+
+  result.status = status
+  result.exitCode = EXIT_CODES[status]
+  try {
+    write()
+  } catch (error) {
+    say(`could not write ${join(laneDir, LANE_JSON)}: ${messageOf(error)}`)
+  }
+  for (const row of result.scenarios)
+    say(
+      `${row.id}: ${row.status ?? 'not run'} (${row.minutes} min)${
+        row.reason == null ? '' : `: ${row.reason}`
+      }`
+    )
+  const reason = result.reason == null ? undefined : hide(result.reason)
+  say(
+    `lane ${laneLabel(lane)}: ${status}${reason == null ? '' : `: ${reason}`}`
+  )
+  return { status, exitCode: result.exitCode, laneDir, reason }
+}
