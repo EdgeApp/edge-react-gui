@@ -1,0 +1,325 @@
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest
+} from '@jest/globals'
+import type { EdgeCurrencyWallet } from 'edge-core-js'
+
+import { showButtonsModal } from '../../../components/modals/ButtonsModal'
+import { moonpayRampPlugin } from '../../../plugins/ramps/moonpay/moonpayRampPlugin'
+import type { RampLink } from '../../../plugins/ramps/rampDeeplinkHandler'
+import type {
+  RampPluginConfig,
+  RampQuote,
+  RampQuoteRequest
+} from '../../../plugins/ramps/rampPluginTypes'
+import { openExternalWebView } from '../../../plugins/ramps/utils/webViewUtils'
+import type { OnLogEvent } from '../../../util/tracking'
+
+jest.mock('../../../components/services/AirshipInstance', () => ({
+  ...jest.requireActual<object>('../../../components/services/AirshipInstance'),
+  showError: jest.fn(),
+  showToast: jest.fn()
+}))
+jest.mock('../../../components/services/PermissionsManager', () => ({
+  ...jest.requireActual<object>(
+    '../../../components/services/PermissionsManager'
+  ),
+  requestPermissionOnSettings: async () => false
+}))
+jest.mock('../../../components/modals/ButtonsModal', () => ({
+  showButtonsModal: jest.fn(async () => 'ok')
+}))
+jest.mock('../../../plugins/gui/providers/moonpaySign', () => ({
+  signMoonpayUrl: async (url: string) => url
+}))
+jest.mock('../../../plugins/ramps/utils/webViewUtils', () => ({
+  openExternalWebView: jest.fn(async () => 'test-deeplink-token')
+}))
+
+const API_URL = 'https://moonpay.test'
+const TRANSACTION_ID = 'tx1'
+
+// The quote the plugin shows: 100 USD in, 0.001 BTC out.
+const QUOTE_FIAT_TOTAL = 100
+const QUOTE_FIAT_BASE = 95
+const QUOTE_CRYPTO = 0.001
+
+const currencies = [
+  {
+    type: 'crypto',
+    code: 'btc',
+    name: 'Bitcoin',
+    maxAmount: null,
+    minAmount: null,
+    maxBuyAmount: 2,
+    minBuyAmount: 0.0001,
+    metadata: { contractAddress: null, networkCode: 'bitcoin' },
+    isSellSupported: true,
+    isSuspended: false,
+    isSupportedInUS: true
+  },
+  {
+    type: 'fiat',
+    code: 'usd',
+    name: 'US Dollar',
+    maxAmount: null,
+    minAmount: null,
+    maxBuyAmount: 10000,
+    minBuyAmount: 20
+  }
+]
+
+const countries = [
+  { alpha2: 'US', isAllowed: true, isBuyAllowed: true, isSellAllowed: true }
+]
+
+const buyQuote = {
+  baseCurrencyCode: 'usd',
+  baseCurrencyAmount: QUOTE_FIAT_BASE,
+  quoteCurrencyAmount: QUOTE_CRYPTO,
+  quoteCurrencyCode: 'btc',
+  totalAmount: QUOTE_FIAT_TOTAL
+}
+
+// GET /v1/transactions/:id right after the widget redirect: MoonPay has not
+// settled the crypto amount or the fees yet.
+const pendingTransaction = {
+  id: TRANSACTION_ID,
+  status: 'pending',
+  baseCurrencyAmount: QUOTE_FIAT_BASE,
+  quoteCurrencyAmount: null,
+  feeAmount: null,
+  extraFeeAmount: null,
+  networkFeeAmount: null
+}
+
+// A settled order whose fees add up to the quoted total, 95 + 3 + 1.5 + 0.5:
+const completedTransaction = {
+  id: TRANSACTION_ID,
+  status: 'completed',
+  baseCurrencyAmount: QUOTE_FIAT_BASE,
+  quoteCurrencyAmount: QUOTE_CRYPTO,
+  feeAmount: 3,
+  extraFeeAmount: 0.5,
+  networkFeeAmount: 1.5
+}
+
+interface TransactionReply {
+  ok: boolean
+  status: number
+  body: unknown
+}
+
+let transactionReply: TransactionReply
+const transactionRequests: string[] = []
+const realFetch = global.fetch
+
+const jsonResponse = (body: unknown, ok = true, status = 200): Response =>
+  ({
+    ok,
+    status,
+    json: async () => body,
+    text: async () => JSON.stringify(body)
+  } as unknown as Response)
+
+const fakeFetch = async (url: string): Promise<Response> => {
+  const { pathname } = new URL(url)
+  switch (pathname) {
+    case '/v3/currencies':
+      return jsonResponse(currencies)
+    case '/v3/countries':
+      return jsonResponse(countries)
+    case '/v3/currencies/btc/buy_quote/':
+      return jsonResponse(buyQuote)
+    case `/v1/transactions/${TRANSACTION_ID}`: {
+      transactionRequests.push(url)
+      const { body, ok, status } = transactionReply
+      return jsonResponse(body, ok, status)
+    }
+  }
+  throw new Error(`Unexpected fetch ${url}`)
+}
+
+const bitcoinCurrencyConfig = {
+  allTokens: {},
+  currencyInfo: {
+    pluginId: 'bitcoin',
+    currencyCode: 'BTC',
+    denominations: [{ name: 'BTC', multiplier: '100000000' }]
+  }
+}
+
+/** The Bitcoin wallet the quote is requested and approved for. */
+const coreWallet = {
+  id: 'wallet-id',
+  currencyInfo: bitcoinCurrencyConfig.currencyInfo,
+  currencyConfig: bitcoinCurrencyConfig,
+  getAddresses: async () => [
+    { addressType: 'segwitAddress', publicAddress: 'bc1qtestaddress' }
+  ]
+} as unknown as EdgeCurrencyWallet
+
+const request: RampQuoteRequest = {
+  wallet: coreWallet,
+  tokenId: null,
+  displayCurrencyCode: 'BTC',
+  fiatCurrencyCode: 'iso:USD',
+  amountType: 'fiat',
+  amountQuery: { exchangeAmount: String(QUOTE_FIAT_TOTAL) },
+  direction: 'buy',
+  regionCode: { countryCode: 'US' }
+}
+
+const onLogEvent = jest.fn<OnLogEvent>()
+
+const makeConfig = (): RampPluginConfig => ({
+  initOptions: { apiKey: 'test-api-key', apiUrl: API_URL },
+  store: {
+    deleteItem: async () => {},
+    listItemIds: async () => [],
+    getItem: async () => '',
+    setItem: async () => {}
+  },
+  account: {
+    currencyConfig: { bitcoin: bitcoinCurrencyConfig }
+  } as unknown as RampPluginConfig['account'],
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+  navigation: {} as RampPluginConfig['navigation'],
+  onLogEvent,
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+  disklet: {} as RampPluginConfig['disklet']
+})
+
+/**
+ * Quotes a 100 USD credit card buy, approves it, and returns the deep link
+ * handler the plugin registered with the external web view.
+ */
+const approveCreditBuy = async (): Promise<
+  (link: RampLink) => void | Promise<void>
+> => {
+  const quotes = await moonpayRampPlugin(makeConfig()).fetchQuotes(request)
+  const quote: RampQuote | undefined = quotes.find(
+    candidate => candidate.paymentType === 'credit'
+  )
+  if (quote == null) throw new Error('No credit quote')
+  expect(quote.fiatAmount).toBe(String(QUOTE_FIAT_TOTAL))
+  expect(quote.cryptoAmount).toBe(String(QUOTE_CRYPTO))
+
+  await quote.approveQuote({ coreWallet })
+
+  const { calls } = jest.mocked(openExternalWebView).mock
+  const handler = calls[calls.length - 1]?.[0].deeplink?.handler
+  if (handler == null) throw new Error('No deep link handler registered')
+  return handler
+}
+
+/** The deep link MoonPay's widget redirects to once the order is placed. */
+const successLink: RampLink = {
+  type: 'ramp',
+  direction: 'buy',
+  providerId: 'moonpay',
+  path: '',
+  query: { transactionId: TRANSACTION_ID, transactionStatus: 'pending' },
+  uri: `edge://ramp/buy/moonpay?transactionId=${TRANSACTION_ID}&transactionStatus=pending`
+}
+
+const loggedEvents = (): string[] =>
+  onLogEvent.mock.calls.map(([eventName]) => eventName)
+
+describe('moonpayRampPlugin buy deep link', () => {
+  beforeEach(() => {
+    onLogEvent.mockClear()
+    jest.mocked(openExternalWebView).mockClear()
+    jest.mocked(showButtonsModal).mockClear()
+    transactionRequests.length = 0
+    global.fetch = fakeFetch as typeof global.fetch
+  })
+
+  afterEach(() => {
+    global.fetch = realFetch
+  })
+
+  it('logs Buy_Success without a mismatch for a pending order', async () => {
+    transactionReply = { ok: true, status: 200, body: pendingTransaction }
+    const handler = await approveCreditBuy()
+
+    await handler(successLink)
+
+    expect(transactionRequests).toEqual([
+      `${API_URL}/v1/transactions/${TRANSACTION_ID}?apiKey=test-api-key`
+    ])
+    expect(loggedEvents()).toEqual(['Buy_Success'])
+    // Nothing settled yet, so the quoted amounts are what gets reported:
+    expect(onLogEvent.mock.calls[0][1]).toMatchObject({
+      conversionValues: {
+        conversionType: 'buy',
+        sourceFiatCurrencyCode: 'iso:USD',
+        sourceFiatAmount: String(QUOTE_FIAT_TOTAL),
+        fiatProviderId: 'moonpay',
+        orderId: TRANSACTION_ID
+      },
+      _apiFiatAmount: undefined,
+      _apiCryptoAmount: undefined
+    })
+    expect(showButtonsModal).toHaveBeenCalledTimes(1)
+  })
+
+  it('logs Buy_Success without a mismatch when a completed order matches the quote', async () => {
+    transactionReply = { ok: true, status: 200, body: completedTransaction }
+    const handler = await approveCreditBuy()
+
+    await handler(successLink)
+
+    expect(loggedEvents()).toEqual(['Buy_Success'])
+    expect(onLogEvent.mock.calls[0][1]).toMatchObject({
+      conversionValues: { sourceFiatAmount: String(QUOTE_FIAT_TOTAL) },
+      _apiFiatAmount: String(QUOTE_FIAT_TOTAL),
+      _apiCryptoAmount: String(QUOTE_CRYPTO)
+    })
+  })
+
+  it('logs Buy_Tracking_Mismatch when the completed crypto amount differs from the quote', async () => {
+    const settledCrypto = 0.0009
+    transactionReply = {
+      ok: true,
+      status: 200,
+      body: { ...completedTransaction, quoteCurrencyAmount: settledCrypto }
+    }
+    const handler = await approveCreditBuy()
+
+    await handler(successLink)
+
+    expect(loggedEvents()).toEqual(['Buy_Success', 'Buy_Tracking_Mismatch'])
+    expect(onLogEvent.mock.calls[1][1]).toMatchObject({
+      error: 'Closure values differ from API values',
+      _closureCryptoAmount: String(QUOTE_CRYPTO),
+      _apiCryptoAmount: String(settledCrypto)
+    })
+  })
+
+  it('logs only Buy_Tracking_Mismatch when the transaction query fails', async () => {
+    transactionReply = {
+      ok: false,
+      status: 500,
+      body: { message: 'Internal error' }
+    }
+    const handler = await approveCreditBuy()
+
+    await handler(successLink)
+
+    expect(loggedEvents()).toEqual(['Buy_Tracking_Mismatch'])
+    expect(onLogEvent.mock.calls[0][1]).toMatchObject({
+      error: 'API query failed: Moonpay tx query returned 500',
+      conversionValues: {
+        sourceFiatAmount: String(QUOTE_FIAT_TOTAL),
+        orderId: TRANSACTION_ID
+      }
+    })
+    // The user still sees the purchase confirmation:
+    expect(showButtonsModal).toHaveBeenCalledTimes(1)
+  })
+})
