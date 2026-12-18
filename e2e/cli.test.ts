@@ -441,6 +441,7 @@ describe('main', () => {
     expect(RUNNER_COMMANDS).toEqual([
       'run',
       'lane',
+      'lanes',
       'stack',
       'build',
       'builds',
@@ -457,7 +458,7 @@ describe('main', () => {
     expect(await main(['list'], deps)).toBe(0)
     expect(await main(['nope'], deps)).toBe(2)
     expect(lines.at(-1)).toMatch(
-      /npm run -s e2e -- run\|lane\|stack\|build\|builds\|devices\|goldens\|secrets … +\(the runner: e2e\/runner\/README\.md\)$/
+      /npm run -s e2e -- run\|lane\|lanes\|stack\|build\|builds\|devices\|goldens\|secrets … +\(the runner: e2e\/runner\/README\.md\)$/
     )
     expect(forwarded).toHaveLength(RUNNER_COMMANDS.length)
   })
