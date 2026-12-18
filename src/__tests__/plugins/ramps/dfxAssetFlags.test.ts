@@ -14,14 +14,15 @@ import {
 } from '../../../util/fake/fakeFetch'
 
 const ASSETS_URL =
-  'https://api.dfx.swiss/v1/asset?blockchains=Bitcoin,Ethereum,Arbitrum,Optimism,Polygon,Base,BinanceSmartChain,Monero,Solana,Tron,Zano'
+  'https://api.dfx.swiss/v1/asset?blockchains=Bitcoin,Ethereum,Arbitrum,Optimism,Polygon,Base,BinanceSmartChain,Monero,Solana,Tron,Zano,Firo'
 
 // DFX's live flags, with a token on Ethereum flagged unlike its native ETH:
 const ASSETS = [
   { name: 'BTC', blockchain: 'Bitcoin', buyable: true, sellable: true },
   { name: 'ETH', blockchain: 'Ethereum', buyable: true, sellable: false },
   { name: 'WBTC', blockchain: 'Ethereum', buyable: false, sellable: true },
-  { name: 'ETH', blockchain: 'Arbitrum', buyable: false, sellable: false }
+  { name: 'ETH', blockchain: 'Arbitrum', buyable: false, sellable: false },
+  { name: 'FIRO', blockchain: 'Firo', buyable: false, sellable: false }
 ]
 
 let fakeFetch: ReturnType<typeof installFakeFetch>
@@ -49,6 +50,8 @@ describe('makeDfxLiveCheck', () => {
     expect(await isLive('ethereum', 'buy')).toBe(true)
     expect(await isLive('ethereum', 'sell')).toBe(false)
     expect(await isLive('arbitrum', 'buy')).toBe(false)
+    expect(await isLive('zcoin', 'buy')).toBe(false)
+    expect(await isLive('zcoin', 'sell')).toBe(false)
   })
 
   it('fails a chain whose native asset DFX does not list', async () => {

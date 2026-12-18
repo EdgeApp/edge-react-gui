@@ -197,6 +197,14 @@ describe('makeDfxRequestQuery', () => {
     expect(query.assets).toBe('Arbitrum/ETH')
   })
 
+  it('locks a buy to FIRO on Firo for a Firo wallet', () => {
+    const query = makeDfxRequestQuery(makeRequest('zcoin'), 'Edge')
+
+    expect(query.blockchain).toBe('Firo')
+    expect(query.assets).toBe('Firo/FIRO')
+    expect(query['asset-out']).toBe('FIRO')
+  })
+
   it('sets no asset filter for a chain DFX is not offered on', () => {
     const query = makeDfxRequestQuery(makeRequest('litecoin'), 'Edge')
 
@@ -244,6 +252,7 @@ describe('dfxRampPlugin checkSupport', () => {
     expect(await checkSupport('solana')).toBe(true)
     expect(await checkSupport('tron')).toBe(true)
     expect(await checkSupport('zano')).toBe(true)
+    expect(await checkSupport('zcoin')).toBe(true)
   })
 
   it('does not offer DFX where Edge does not log the wallet in', async () => {
