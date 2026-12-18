@@ -77,6 +77,7 @@ function spec(go: (ctx: EdgeE2eContext) => Promise<void>): EdgeE2eSpec {
       }
     },
     stack: 'isolated',
+    world: 'fixture',
     fixtures: ['hello'],
     apps: ['edge-ios'],
     minutes: 1,

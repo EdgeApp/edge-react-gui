@@ -340,6 +340,8 @@ export default defineHarness({
     'e2e/core/rateHistory.ts',
     'e2e/core/serverChecks.ts',
     'e2e/core/stackLink.ts',
+    'e2e/fixtures/stack/coinrank.json',
+    'e2e/fixtures/stack/fixedRates.json',
     'e2e/stack/routes.ts'
   ],
   surfaces: {
@@ -361,6 +363,7 @@ export default defineHarness({
   stack: 'isolated',
   // pushReal's stack sends through Firebase; every other scenario's captures:
   stackOptions: { pushReal: { push: 'deliver' } },
+  world: 'fixture',
   fixtures: ['hello'],
   apps: ['edge-ios', 'edge-android'],
   minutes: 10,
