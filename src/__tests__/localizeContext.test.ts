@@ -294,14 +294,31 @@ describe('modelContextsOf', () => {
   const base = { description: 'Sends funds.', uiLocation: 'Send scene' }
 
   it('keeps an entry whose optional fields have the wrong shape, dropping only those fields', () => {
-    const { contexts, rejected } = modelContextsOf(['hint', 'note'], {
-      hint: { ...base, lengthHint: 'title', sameMeaning: 'no' },
-      note: {
-        ...base,
-        placeholders: { '%1$s': { meaning: 'the amount' }, '%2$s': 'the fee' }
+    const { contexts, rejected, dropped } = modelContextsOf(
+      ['hint', 'note', 'notes', 'ok'],
+      {
+        hint: { ...base, lengthHint: 'title', sameMeaning: 'no' },
+        note: {
+          ...base,
+          placeholders: { '%1$s': { meaning: 'the amount' }, '%2$s': 'the fee' }
+        },
+        notes: { ...base, placeholders: 'none', reuseReason: 7 },
+        ok: { ...base, lengthHint: 'label', sameMeaning: false }
       }
-    })
+    )
     expect(rejected).toEqual([])
+    // Each dropped field is reported once, with the raw value, for the log:
+    expect(dropped).toEqual([
+      { key: 'hint', field: 'lengthHint', value: 'title' },
+      { key: 'hint', field: 'sameMeaning', value: 'no' },
+      {
+        key: 'note',
+        field: 'placeholders.%1$s',
+        value: { meaning: 'the amount' }
+      },
+      { key: 'notes', field: 'reuseReason', value: 7 },
+      { key: 'notes', field: 'placeholders', value: 'none' }
+    ])
     expect(contexts.get('hint')?.lengthHint).toBe(undefined)
     expect(contexts.get('hint')?.sameMeaning).toBe(undefined)
     const entry = buildEntry(

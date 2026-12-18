@@ -17,6 +17,7 @@ import { distinctSites, usageFilesOf, type UsageSite } from './usage'
  * What the model writes for one key. Only the description and uiLocation
  * are required: an optional field of the wrong shape (an off-list lengthHint,
  * a placeholder note that is not a string) is dropped, not the whole entry.
+ * `modelContextsOf` reports each dropped field for the caller to log.
  */
 export const asModelContext = asObject({
   description: asString,
@@ -308,10 +309,19 @@ export function buildEntry(
   }
 }
 
+/** An optional field `asModelContext` dropped, with the value the model sent. */
+export interface DroppedField {
+  key: string
+  field: string
+  value: unknown
+}
+
 /**
  * The usable entries of a describe reply for the given keys. An entry
  * without a string description or uiLocation is rejected with the cleaner's
  * reason, which the caller logs; its key is retried like a missing one.
+ * Each optional field dropped from a kept entry is listed with its raw
+ * value, for the caller to log.
  */
 export function modelContextsOf(
   keys: string[],
@@ -319,20 +329,62 @@ export function modelContextsOf(
 ): {
   contexts: Map<string, ModelContext>
   rejected: Array<{ key: string; reason: string }>
+  dropped: DroppedField[]
 } {
   const entries = asObject(asUnknown)(reply)
   const contexts = new Map<string, ModelContext>()
   const rejected: Array<{ key: string; reason: string }> = []
+  const dropped: DroppedField[] = []
   for (const key of keys) {
     const entry = entries[key]
     if (entry == null) continue
+    let context: ModelContext
     try {
-      contexts.set(key, asModelContext(entry))
+      context = asModelContext(entry)
     } catch (error: unknown) {
       rejected.push({ key, reason: errorMessage(error) })
+      continue
+    }
+    contexts.set(key, context)
+    for (const { field, value } of droppedFields(
+      asObject(asUnknown)(entry),
+      context
+    )) {
+      dropped.push({ key, field, value })
     }
   }
-  return { contexts, rejected }
+  return { contexts, rejected, dropped }
+}
+
+/**
+ * The optional fields present in a raw entry that its cleaned form lacks.
+ * A placeholders value that is not an object is one dropped field; inside
+ * an object, each note that is not a string is dropped as
+ * `placeholders.<token>`.
+ */
+function droppedFields(
+  raw: Record<string, unknown>,
+  context: ModelContext
+): Array<{ field: string; value: unknown }> {
+  const out: Array<{ field: string; value: unknown }> = []
+  for (const field of ['reuseReason', 'lengthHint', 'sameMeaning'] as const) {
+    if (raw[field] != null && context[field] == null) {
+      out.push({ field, value: raw[field] })
+    }
+  }
+  const placeholders = asMaybe(asObject(asUnknown))(raw.placeholders)
+  if (placeholders == null) {
+    if (raw.placeholders != null) {
+      out.push({ field: 'placeholders', value: raw.placeholders })
+    }
+  } else {
+    for (const [token, note] of Object.entries(placeholders)) {
+      if (note != null && context.placeholders[token] == null) {
+        out.push({ field: `placeholders.${token}`, value: note })
+      }
+    }
+  }
+  return out
 }
 
 export function siteLabel(site: UsageSite): string {

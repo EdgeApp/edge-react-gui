@@ -212,12 +212,15 @@ async function describeBatch(
     },
     ledger
   )
-  const { contexts, rejected } = modelContextsOf(
+  const { contexts, rejected, dropped } = modelContextsOf(
     batch.map(item => item.key),
     extractJsonObject(reply)
   )
   for (const { key, reason } of rejected) {
     console.warn(`Unusable entry for ${key}: ${reason}`)
+  }
+  for (const { key, field, value } of dropped) {
+    console.warn(`Unusable ${field} for ${key}: ${JSON.stringify(value)}`)
   }
   return contexts
 }
