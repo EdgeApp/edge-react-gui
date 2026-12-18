@@ -37,6 +37,13 @@ const asJevResponse = asJSON(
 
 const JEV_URL = 'https://api.typesafe.ai/v1/systemone'
 const MAX_ATTEMPTS = 4
+/**
+ * How long one Jev attempt, request and response body together, may run
+ * before it is aborted and retried like any failed attempt. Jev answers in
+ * about 250 ms; the margin covers a slow network and a busy service, and
+ * still stops a stalled connection long before the run notices.
+ */
+const ATTEMPT_TIMEOUT_MS = 30 * 1000
 
 /** The missing-key warning prints once per process, however many clients a script makes. */
 let warnedMissingKey = false
@@ -69,6 +76,10 @@ export class JevClient {
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; ++attempt) {
       let response: Response
       let text: string
+      const controller = new AbortController()
+      const timer = setTimeout(() => {
+        controller.abort()
+      }, ATTEMPT_TIMEOUT_MS)
       try {
         response = await fetch(JEV_URL, {
           method: 'POST',
@@ -76,13 +87,18 @@ export class JevClient {
             authorization: `Bearer ${this.apiKey}`,
             'content-type': 'application/json'
           },
-          body: JSON.stringify({ model: 'jev-latest', state, questions })
+          body: JSON.stringify({ model: 'jev-latest', state, questions }),
+          signal: controller.signal
         })
         text = await response.text()
       } catch (error: unknown) {
-        lastError = error
+        lastError = controller.signal.aborted
+          ? new Error(`Jev call timed out after ${ATTEMPT_TIMEOUT_MS / 1000} s`)
+          : error
         if (attempt < MAX_ATTEMPTS) await delay(1000 * 2 ** attempt)
         continue
+      } finally {
+        clearTimeout(timer)
       }
       if (response.ok) {
         const result = asJevResponse(text)

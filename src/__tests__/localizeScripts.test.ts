@@ -452,6 +452,51 @@ describe('JevClient', () => {
       if (savedKey != null) process.env.TYPESAFE_API_KEY = savedKey
     }
   })
+
+  it('aborts an attempt that runs past its deadline and retries it', async () => {
+    const savedKey = process.env.TYPESAFE_API_KEY
+    process.env.TYPESAFE_API_KEY = 'test-key'
+    const signals: Array<AbortSignal | undefined> = []
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (_url, init) => {
+        const signal = init?.signal ?? undefined
+        signals.push(signal)
+        if (signals.length === 1) {
+          // A stalled connection: settles only when the deadline aborts it.
+          return await new Promise<Response>((resolve, reject) => {
+            signal?.addEventListener('abort', () => {
+              reject(new Error('aborted'))
+            })
+          })
+        }
+        return new Response(
+          JSON.stringify({
+            answers: { same: { type: 'noul', noul: 0.9 } },
+            usage: { input_tokens: 10, output_tokens: 2 }
+          })
+        )
+      })
+    try {
+      const ledger = new TokenLedger()
+      const jev = new JevClient(ledger)
+      const answers = jev.ask('state', {
+        same: { type: 'noul', instructions: 'Same meaning?' }
+      })
+      // jestSetup fakes the timers: pass the 30 s deadline, then the 2 s
+      // wait before the retry:
+      await jest.advanceTimersByTimeAsync(30 * 1000)
+      expect(signals[0]?.aborted).toBe(true)
+      await jest.advanceTimersByTimeAsync(2 * 1000)
+      expect((await answers).same).toEqual({ type: 'noul', noul: 0.9 })
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
+      expect(signals[1]?.aborted).toBe(false)
+    } finally {
+      fetchSpy.mockRestore()
+      if (savedKey == null) delete process.env.TYPESAFE_API_KEY
+      else process.env.TYPESAFE_API_KEY = savedKey
+    }
+  })
 })
 
 describe('findUsageSites', () => {
