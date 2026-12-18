@@ -168,7 +168,7 @@ export type Verdict =
   | 'not judged'
 ```
 
-The report lists counts, verdicts, the pre-filter check (or, with `--prefilter`, the judge calls it removed), tokens, every "existing better" and "both wrong" pair, a 50-key sample of "AI better" (and of pre-filtered pairs with `--prefilter`), chosen as the first 50 by key hash so the sample is stable across runs, the weak human translations with the judge's verdict on each, and the placeholder mismatches. Without `TYPESAFE_API_KEY` the report says the Jev checks were skipped and leaves out the pre-filter check and the weak human translations, the summary's "Weak human (Jev)" column reads "-", and `--prefilter` stops with an error.
+The report lists counts, verdicts, the pre-filter check (or, with `--prefilter`, the judge calls it removed), tokens, every "existing better" and "both wrong" pair, a 50-key sample of "AI better" (and of pre-filtered pairs with `--prefilter`), chosen as the first 50 by key hash so the sample is stable across runs, the weak human translations with the judge's verdict on each, and the placeholder mismatches. Without `TYPESAFE_API_KEY`, or when every Jev call fails, the report says the Jev checks were skipped and why, and leaves out the pre-filter check and the weak human translations, the summary's "Weak human (Jev)" column reads "-", and `--prefilter` stops with an error.
 
 ### 4.4 Model backends and token accounting
 
@@ -241,7 +241,7 @@ Deferred: switching `src/locales/strings.ts` to the AI files and removing [Crowd
 | Context reply entries | an off-list `lengthHint` or a non-string placeholder note discarded the key's description without a word | the bad field is dropped and logged with its value; an entry without a description is logged with the reason |
 | Trial runs | `--out` and `--context` wrote the repo state | `--out` keeps its own state, and `--context` needs `--out` |
 | Compare | an empty AI value judged against the human one | listed apart, never judged |
-| Compare without Jev | the Jev sections printed with zero counts | the report says the Jev checks were skipped |
+| Compare without Jev | the Jev sections printed with zero counts, also when every Jev call failed | the report says the Jev checks were skipped and why; `--prefilter` stops with an error |
 | Claude calls | no time limit; the API reply unstreamed and its stop reason ignored; the CLI's temp directory left behind | a 15-minute limit per call; the API reply streamed, and a `max_tokens` stop or a refusal named; the directory removed at exit and on SIGINT or SIGTERM |
 | Jev calls | no time limit, so a stalled connection hung the run | a 30 s limit per attempt, which retries like any failed attempt |
 | Reply parsing | from the first `{` to the last `}`; a value that was not a string discarded a whole translate batch | the first span that parses; only that key is retried |
