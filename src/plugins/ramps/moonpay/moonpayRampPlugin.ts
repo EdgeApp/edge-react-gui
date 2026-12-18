@@ -67,6 +67,11 @@ import { makeSellPaymentRedirect } from '../utils/sellPaymentRedirect'
 import { openExternalWebView } from '../utils/webViewUtils'
 import { resolveMoonpayAsset } from './moonpayAssetUtils'
 import {
+  getMoonpayBuyApiAmounts,
+  getMoonpayBuyProblem,
+  isMoonpayBuyMismatch
+} from './moonpayBuyTracking'
+import {
   asInitOptions,
   asMoonpayCountries,
   asMoonpayCurrencies,
@@ -90,6 +95,9 @@ const pluginId = 'moonpay'
 const partnerIcon = `${EDGE_CONTENT_SERVER_URI}/moonpay_symbol_prp.png`
 const pluginDisplayName = MOONPAY_DISPLAY_NAME
 const supportEmail = MOONPAY_SUPPORT_EMAIL
+
+/** The most of an API error reply a tracking event carries. */
+const MAX_ERROR_TEXT_CHARS = 200
 
 // Local asset map type
 interface AssetMap {
@@ -809,37 +817,42 @@ export const moonpayRampPlugin: RampPluginFactory = (
                       // Verify tracking values via Moonpay transactions API
                       let apiFiatAmount: string | undefined
                       let apiCryptoAmount: string | undefined
-                      let apiQueryFailed = false
-                      let apiError: string | undefined
+                      let verifyError: string | undefined
+                      let orderFailed = false
                       try {
                         const txResponse = await fetch(
                           `${apiUrl}/v1/transactions/${transactionId}?apiKey=${apiKey}`
                         )
                         if (!txResponse.ok) {
+                          // The event has a size limit, so a long error page
+                          // is cut short:
+                          const text = await txResponse.text()
                           throw new Error(
-                            `Moonpay tx query returned ${txResponse.status}`
+                            `Moonpay tx query for ${transactionId} returned ${
+                              txResponse.status
+                            }: ${text.slice(0, MAX_ERROR_TEXT_CHARS)}`
                           )
                         }
-                        const txResult = await txResponse.json()
-                        const moonpayTx = asMoonpayTransaction(txResult)
-                        const apiTotal =
-                          moonpayTx.baseCurrencyAmount +
-                          (moonpayTx.feeAmount ?? 0) +
-                          (moonpayTx.networkFeeAmount ?? 0) +
-                          (moonpayTx.extraFeeAmount ?? 0)
-                        apiFiatAmount = apiTotal.toString()
-                        apiCryptoAmount =
-                          moonpayTx.quoteCurrencyAmount.toString()
+                        const moonpayTx = asMoonpayTransaction(
+                          await txResponse.json()
+                        )
+                        const problem = getMoonpayBuyProblem(moonpayTx)
+                        verifyError = problem?.reason
+                        orderFailed = problem?.failed ?? false
+                        const apiAmounts = getMoonpayBuyApiAmounts(moonpayTx)
+                        apiFiatAmount = apiAmounts.fiatAmount
+                        apiCryptoAmount = apiAmounts.cryptoAmount
                       } catch (e: unknown) {
-                        apiQueryFailed = true
-                        apiError = e instanceof Error ? e.message : String(e)
+                        verifyError = `API query failed: ${
+                          e instanceof Error ? e.message : String(e)
+                        }`
                       }
 
-                      if (apiQueryFailed) {
+                      if (verifyError != null) {
                         // Cannot verify — log mismatch event instead of
                         // Buy_Success with unverifiable values
                         onLogEvent('Buy_Tracking_Mismatch', {
-                          error: `API query failed: ${apiError ?? 'unknown'}`,
+                          error: verifyError,
                           conversionValues: {
                             conversionType: 'buy',
                             sourceFiatCurrencyCode: fiatCurrencyCode,
@@ -877,8 +890,13 @@ export const moonpayRampPlugin: RampPluginFactory = (
 
                         // Log mismatch if closure values differ from API
                         if (
-                          fiatAmount !== apiFiatAmount ||
-                          cryptoAmount !== apiCryptoAmount
+                          isMoonpayBuyMismatch(
+                            { fiatAmount, cryptoAmount },
+                            {
+                              fiatAmount: apiFiatAmount,
+                              cryptoAmount: apiCryptoAmount
+                            }
+                          )
                         ) {
                           onLogEvent('Buy_Tracking_Mismatch', {
                             error: 'Closure values differ from API values',
@@ -900,6 +918,14 @@ export const moonpayRampPlugin: RampPluginFactory = (
                             _apiCryptoAmount: apiCryptoAmount
                           })
                         }
+                      }
+
+                      if (orderFailed) {
+                        showToast(
+                          lstrings.fiat_plugin_buy_failed_try_again,
+                          NOT_SUCCESS_TOAST_HIDE_MS
+                        )
+                        return
                       }
 
                       const message =
