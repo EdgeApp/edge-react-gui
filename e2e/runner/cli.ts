@@ -8,6 +8,9 @@
 //                                   one scenario on leased phones (run.ts), with the
 //                                   develop app (app.edge.develop), or the production
 //                                   app (co.edgesecure.app) with --production
+//   lane run <lane> --surface ios-app|android-app [--run-dir <dir>]
+//                                   one lane of e2e/lanes.json: its scenarios, in
+//                                   order, on one stack and one phone (lanes.ts)
 //   devices                         the work target's devices, classes and holders
 //   goldens merge --from <stage> --to <stage> [--dry-run]
 //   goldens drop --stage <stage>
@@ -84,6 +87,7 @@ import {
   type PushMode,
   type StackHandle
 } from './harness'
+import { LANE_JSON, runLane } from './lanes'
 import { CHECKOUT, loadSpec } from './load'
 import { type Machines, machinesClient } from './machines'
 import {
@@ -174,6 +178,7 @@ export interface CliDeps {
 }
 
 export const USAGE = `usage: e2e run e2e/tests/<…>.e2e.ts [--scenario s] [--surface ios-app|android-app] [--stack <id|handle file>] [--with <module>=<ref>…] [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] [--fixed-rates <file>] [--app <kind>=<id>…] [--production]
+       e2e lane run <lane> --surface ios-app|android-app [--run-dir <dir>]
        e2e devices
        e2e goldens merge --from <stage> --to <stage> [--dry-run]
        e2e goldens drop --stage <stage>
@@ -657,7 +662,7 @@ export function runDepsOf(
       )
       return answer
     },
-    stackUp: async (checkout, withs, push) => {
+    stackUp: async (checkout, withs, push, ttlMinutes) => {
       const servers = parseWiths(withs)
         .filter(item => MODULES[item.module].kind === 'server')
         .map(item => `${item.module}=${item.ref}`)
@@ -665,9 +670,14 @@ export function runDepsOf(
         checkout,
         withs: servers,
         fixedRates,
-        push
+        push,
+        ttlMinutes
       })
-      return { id: record.id, handle: handleOf(record) }
+      return {
+        id: record.id,
+        handle: handleOf(record),
+        expiresAt: record.expiresAt
+      }
     },
     stackDown: async id => {
       await down(contextOf(config, wiring, {}, deps, print, env), id)
@@ -884,6 +894,27 @@ export async function main(
         }
       )
       print(`result: ${join(answer.runDir, 'result.json')}`)
+      return answer.exitCode
+    }
+    if (group === 'lane') {
+      const parsed = parseArgs(rest, ['surface', 'run-dir'])
+      const [lane, ...extra] = parsed.positional
+      const { surface } = parsed.flags
+      if (command !== 'run' || lane == null || extra.length > 0)
+        throw new Blocked(USAGE)
+      if (surface == null)
+        throw new Blocked(`lane run needs --surface\n${USAGE}`)
+      const answer = await runLane(
+        runDepsOf(config, wiring, deps, print, env),
+        {
+          lane,
+          surface,
+          runDir: parsed.flags['run-dir'],
+          checkout
+        }
+      )
+      if (answer.laneDir !== '')
+        print(`lane: ${join(answer.laneDir, LANE_JSON)}`)
       return answer.exitCode
     }
     if (group === 'devices') {

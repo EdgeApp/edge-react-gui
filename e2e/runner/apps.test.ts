@@ -27,7 +27,8 @@ import {
   STACK_LINK_RETRY_MS,
   STACK_LINK_TRIES,
   STACK_REFUSED,
-  STACK_SET
+  STACK_SET,
+  stopApp
 } from './apps'
 import { type DevicesClient, devicesClient } from './devices'
 import { type FakeMason, fakeMason, testTarget } from './test/fakeMason'
@@ -818,6 +819,39 @@ describe('apps', () => {
         return true
       }
     )
+  })
+
+  it('stops the app on a fresh attach, once more after a re-attach, and not a third time', async () => {
+    const { ctx, fake, devices } = setup()
+    await devices.lease(IOS, { ttlSec: 60, label: 'l' })
+    const app = {
+      deviceId: IOS,
+      platform: 'ios' as const,
+      appId: IOS_APP.appId
+    }
+    const stop = async (failures: number): Promise<string[]> => {
+      let kills = 0
+      fake.devices.seen.length = 0
+      fake.devices.fail = ({ path }) =>
+        path.endsWith('/killApp') && ++kills <= failures
+          ? { status: 502, code: 'DEVICE_ERROR', message: 'gone' }
+          : undefined
+      try {
+        await stopApp(ctx, app)
+      } catch (error) {
+        assert.equal((error as Error).name, 'HarnessFault')
+        assert.match((error as Error).message, /^killApp .* failed twice on/)
+        assert.equal(failures, 2)
+      }
+      return fake.devices.seen.map(row =>
+        row.path.replace(`devices/${IOS}/`, '')
+      )
+    }
+    const once = ['attach', 'commands/killApp']
+    const twice = [...once, 'detach', ...once]
+    assert.deepEqual(await stop(0), once)
+    assert.deepEqual(await stop(1), twice)
+    assert.deepEqual(await stop(2), twice)
   })
 
   it("opens the stack link again while an iPhone's reinstall is still in progress", async () => {
