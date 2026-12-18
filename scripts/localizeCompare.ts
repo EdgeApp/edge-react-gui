@@ -27,13 +27,14 @@ import {
   checkThresholds,
   existingIsA,
   jevSkipReason,
+  judgePrompt,
   stableSample,
   type ThresholdCheck
 } from './localize/compare'
 import { JevClient, type JevQuestion, noulOf } from './localize/jev'
 import { formatClaudeUsage, TokenLedger } from './localize/ledger'
 import { askClaude, describeBackend, errorMessage } from './localize/llm'
-import { LOCALES } from './localize/locales'
+import { type LocaleConfig, LOCALES } from './localize/locales'
 
 export type Verdict =
   | 'existing better'
@@ -109,9 +110,9 @@ const VERDICTS: Verdict[] = [
 
 const SYSTEM_PROMPT = `You review translations of the user interface strings of Edge, a mobile crypto wallet app.
 
-You receive a JSON array. Each item has a string key, the English source, context on what the string means and where it shows, and two candidate translations, A and B, into the same language.
+You receive the target language, its writing rules, and a JSON array. Each item has a string key, the English source, context on what the string means and where it shows, and two candidate translations, A and B, into that language.
 
-Judge which candidate a native speaker would rather see in the app: accuracy of meaning first, then natural wording, then fit (a button label must stay short). Placeholders such as %s and %1$s stand for runtime values and must survive in both.
+Judge which candidate a native speaker would rather see in the app: accuracy of meaning first, then natural wording, then fit (a button label must stay short). A candidate that breaks the writing rules (another regional variant, the wrong register or script) is worse than one that follows them. Placeholders such as %s and %1$s stand for runtime values and must survive in both.
 
 Reply with one JSON object and nothing else, keyed by string key. Each value is an object with:
 - "verdict": "A" or "B" when that candidate is clearly better, "equivalent" when both are acceptable and neither is clearly better, or "both wrong" when neither conveys the English meaning.
@@ -271,14 +272,17 @@ async function compareLocale(
 
   const batches = chunk(toJudge, BATCH_SIZE)
   await mapPool(batches, CLAUDE_CONCURRENCY, async (batch, index) => {
-    const judgements = await judgeBatch(batch, input, ledger).catch(
-      (error: unknown) => {
-        console.warn(
-          `${locale} batch ${index + 1} failed: ${errorMessage(error)}`
-        )
-        return new Map<string, Comparison>()
-      }
-    )
+    const judgements = await judgeBatch(
+      batch,
+      LOCALES[locale],
+      input,
+      ledger
+    ).catch((error: unknown) => {
+      console.warn(
+        `${locale} batch ${index + 1} failed: ${errorMessage(error)}`
+      )
+      return new Map<string, Comparison>()
+    })
     for (const key of batch) {
       comparisons.push(
         judgements.get(key) ?? {
@@ -338,11 +342,13 @@ async function compareLocale(
 }
 
 /**
- * Asks the judge about one batch, showing the existing and AI values as
- * A and B in an order fixed by the key hash, so neither side always comes first.
+ * Asks the judge about one batch, with the locale's language and writing
+ * rules, showing the existing and AI values as A and B in an order fixed by
+ * the key hash, so neither side always comes first.
  */
 async function judgeBatch(
   batch: string[],
+  config: LocaleConfig,
   input: {
     english: StringMap
     existing: StringMap
@@ -369,7 +375,7 @@ async function judgeBatch(
     {
       model: MODEL,
       system: SYSTEM_PROMPT,
-      prompt: JSON.stringify(items, null, 1)
+      prompt: judgePrompt(config, items)
     },
     ledger
   )

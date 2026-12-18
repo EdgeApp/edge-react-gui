@@ -1,4 +1,5 @@
 import { compareCodeUnits, sha256, type StringMap } from './common'
+import type { LocaleConfig } from './locales'
 
 export type Bucket = 'identical' | 'trivial' | 'different'
 
@@ -114,4 +115,17 @@ export function jevSkipReason(
   if (asked === 1 && answered === 0) return 'the only Jev call failed'
   if (asked > 1 && answered === 0) return `all ${asked} Jev calls failed`
   return undefined
+}
+
+/**
+ * The judge's request for one batch: the target language and its writing
+ * rules from locales.ts, then the items, whose candidates stay anonymous
+ * as A and B.
+ */
+export function judgePrompt(config: LocaleConfig, items: unknown[]): string {
+  return (
+    `Target language: ${config.language}\n` +
+    `Writing rules for this language: ${config.instructions}\n\n` +
+    JSON.stringify(items, null, 1)
+  )
 }

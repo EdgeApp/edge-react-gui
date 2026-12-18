@@ -7,9 +7,11 @@ import {
   checkThresholds,
   existingIsA,
   jevSkipReason,
+  judgePrompt,
   normalize,
   stableSample
 } from '../../scripts/localize/compare'
+import { LOCALES } from '../../scripts/localize/locales'
 
 describe('compare buckets', () => {
   it('sorts pairs into identical, trivial and different', () => {
@@ -96,5 +98,17 @@ describe('jevSkipReason', () => {
   it('keeps the Jev checks when any call answered, or none was asked', () => {
     expect(jevSkipReason(true, 10, 1)).toBe(undefined)
     expect(jevSkipReason(true, 0, 0)).toBe(undefined)
+  })
+})
+
+describe('judgePrompt', () => {
+  it("gives the judge the locale's language and rules, with anonymous candidates", () => {
+    const items = [{ key: 'send', english: 'Send', A: 'Enviar', B: 'Envía' }]
+    const prompt = judgePrompt(LOCALES.esMX, items)
+    expect(prompt).toContain(`Target language: ${LOCALES.esMX.language}`)
+    expect(prompt).toContain(LOCALES.esMX.instructions)
+    expect(prompt.endsWith(JSON.stringify(items, null, 1))).toBe(true)
+    // Nothing tells the judge which candidate is the human one:
+    expect(prompt).not.toMatch(/existing|human|\bAI\b/i)
   })
 })
