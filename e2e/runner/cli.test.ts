@@ -82,8 +82,9 @@ interface Harness {
   stackUpAs: (
     checkout: string,
     fixedRates?: string,
-    push?: PushMode
-  ) => Promise<{ id: string; handle: StackHandle }>
+    push?: PushMode,
+    ttlMinutes?: number
+  ) => Promise<{ id: string; handle: StackHandle; expiresAt?: string }>
   run: (
     args: string[],
     env?: Record<string, string>,
@@ -200,8 +201,9 @@ async function harness(): Promise<Harness> {
   const stackUpAs = async (
     checkout: string,
     fixedRates?: string,
-    push?: PushMode
-  ): Promise<{ id: string; handle: StackHandle }> => {
+    push?: PushMode,
+    ttlMinutes?: number
+  ): Promise<{ id: string; handle: StackHandle; expiresAt?: string }> => {
     const runEnv = { HOME: home, EDGE_E2E_CONFIG: configFile, ...MASON_ENV }
     const deps = {
       masonTransport: mason.transport,
@@ -215,7 +217,7 @@ async function harness(): Promise<Harness> {
       line => lines.push(line),
       runEnv,
       fixedRates
-    ).stackUp(checkout, [], push)
+    ).stackUp(checkout, [], push, ttlMinutes)
   }
   return {
     gui,
@@ -388,6 +390,21 @@ describe('the e2e CLI', () => {
     const read = (await readStackAs(MASON_ENV)) as StackHandle
     assert.equal(read.push, 'deliver')
     assert.equal(await run(['stack', 'down', UP_ID]), 0)
+  })
+
+  it("gives a run's stack the minutes asked for, else the settings' day, and answers when it ends", async () => {
+    const minutesUp = async (ttlMinutes?: number): Promise<number> => {
+      const { gui, mason, stackUpAs } = await harness()
+      const up = await stackUpAs(gui.path, undefined, undefined, ttlMinutes)
+      const machine = mason.machines.find(({ labels }) =>
+        labels.includes(up.id)
+      )
+      assert.ok(machine != null)
+      assert.equal(up.expiresAt, new Date(machine.expiresAt).toISOString())
+      return (machine.expiresAt - machine.createdAt) / 60_000
+    }
+    assert.equal(await minutesUp(120), 120)
+    assert.equal(await minutesUp(), 1440)
   })
 
   it('reads --push: capture by default, or deliver', () => {
@@ -731,6 +748,19 @@ describe('the e2e CLI', () => {
     assert.equal(await run(['stack', 'image', 'x']), 2)
     assert.equal(await run(['stack', 'nope']), 2)
     assert.equal(await run(['other']), 2)
+    for (const args of [
+      ['lane'],
+      ['lane', 'run'],
+      ['lane', 'run', 'a', 'b', '--surface', 'ios-app'],
+      ['lane', 'stop', 'a', '--surface', 'ios-app']
+    ]) {
+      assert.equal(await run(args), 2)
+      assert.match(lines[lines.length - 1], /^blocked: usage: e2e run/)
+    }
+    assert.equal(await run(['lane', 'run', 'a']), 2)
+    assert.match(lines[lines.length - 1], /^blocked: lane run needs --surface/)
+    assert.equal(await run(['lane', 'run', 'a', '--with', 'b=c']), 2)
+    assert.match(lines[lines.length - 1], /unknown flag --with/)
     assert.equal(await run(['stack', 'up', '--bogus', 'x']), 2)
     assert.match(lines[lines.length - 1], /unknown flag --bogus/)
   })

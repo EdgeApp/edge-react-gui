@@ -28,6 +28,10 @@
 //  11. in `finally`, release every lease in reverse order and take down a
 //      stack the run brought up.
 //
+// A lane (lanes.ts) calls this once per scenario with the phone its scenarios
+// share (`RunOptions.phone`): only the first leases and installs, each later
+// one stops the app before step 6, and the lane releases the phone itself.
+//
 // `runScenario` writes `result.json`; the run then merges its own `runner`
 // object into it (`devices`, `apps`, `setupFailed`, `masonOutage`). When
 // setup fails before `runScenario`, the run writes `result.json` itself.
@@ -38,7 +42,13 @@ import { join } from 'node:path'
 
 import { errorMessage } from '../../src/util/errorMessage'
 import { NPM_PIN } from '../core/composition'
-import { type AppPhase, installBuild, localBuild, pointAtStack } from './apps'
+import {
+  type AppPhase,
+  installBuild,
+  localBuild,
+  pointAtStack,
+  stopApp
+} from './apps'
 import {
   capabilitiesOf,
   describeNeed,
@@ -50,7 +60,12 @@ import type { Platform } from './compositions/build/mason'
 import { setLockRunId } from './compositions/dirLock'
 import type { RunnerConfig } from './config'
 import { Containment } from './contain'
-import { type DevicesClient, type Lease, masonDevices } from './devices'
+import {
+  type DevicesClient,
+  type Lease,
+  type MasonDevice,
+  masonDevices
+} from './devices'
 import type { CliSession, EdgeCli } from './edgeCli'
 import {
   Blocked,
@@ -102,10 +117,23 @@ export type SetupPhase =
   | 'cli'
   | 'build'
   | 'stack'
+  | 'stopApp'
   | 'restore'
   | 'lease'
   | AppPhase
   | 'handoff'
+
+/**
+ * The one phone a lane's scenarios share (lanes.ts). The lane makes it and
+ * lets its lease go; the first scenario that gets that far fills it in.
+ */
+export interface LanePhone {
+  /** The lane's lease label. */
+  label: string
+  held?: Held
+  /** The lane's build is installed on it. */
+  installed?: boolean
+}
 
 export interface RunOptions {
   file: string
@@ -121,6 +149,8 @@ export interface RunOptions {
   apps: Record<string, string>
   /** `--production`: the production app's build, not the develop app's. */
   production?: boolean
+  /** A lane's phone: leased and installed once, and never released here. */
+  phone?: LanePhone
 }
 
 export interface RunDeps {
@@ -155,8 +185,10 @@ export interface RunDeps {
   stackUp: (
     checkout: string,
     withs: string[],
-    push?: PushMode
-  ) => Promise<{ id: string; handle: StackHandle }>
+    push?: PushMode,
+    /** How long Mason keeps it; the settings' `stackTtlMinutes` when absent. */
+    ttlMinutes?: number
+  ) => Promise<{ id: string; handle: StackHandle; expiresAt?: string }>
   stackDown: (id: string) => Promise<void>
   /**
    * The harness's handle of a stack id or handle file: its four fields,
@@ -197,7 +229,8 @@ const SURFACE_PLATFORM: Record<string, Platform> = {
   'android-app': 'android'
 }
 
-const stamp = (date: Date): string =>
+/** `20261218-094218`, as run and lane directories name their start. */
+export const stamp = (date: Date): string =>
   date.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)
 
 /** The platform each app kind's build is for. */
@@ -313,12 +346,12 @@ export function hideValues(value: unknown): unknown {
   return value
 }
 
-/** Writes result.json with every remembered secret hidden. */
-function writeResult(runDir: string, result: unknown): void {
-  mkdirSync(runDir, { recursive: true })
+/** Writes `<dir>/<name>` as JSON with every remembered secret hidden. */
+export function writeHidden(dir: string, name: string, value: unknown): void {
+  mkdirSync(dir, { recursive: true })
   writeFileSync(
-    join(runDir, 'result.json'),
-    `${hide(JSON.stringify(hideValues(result), null, 2))}\n`
+    join(dir, name),
+    `${hide(JSON.stringify(hideValues(value), null, 2))}\n`
   )
 }
 
@@ -349,12 +382,97 @@ export function failedOnlyOnGoldens(result: any): boolean {
   )
 }
 
+/**
+ * The device pre-check, before any build or stack: a role with no physical
+ * match at all, or whose every match is excluded, blocks now. A match that is
+ * only busy does not: procurement waits for it.
+ */
+export function checkListed(
+  listing: MasonDevice[],
+  roles: NormalizedNeeds['surfaces'][number]['roles'],
+  excluded: Set<string>,
+  target: string,
+  onRole: (role: string) => void = () => undefined
+): void {
+  for (const role of roles) {
+    onRole(role.role)
+    const need = { class: role.class, features: role.features }
+    if (!listing.some(device => isPhysical(device) && matches(device, need)))
+      throw new Blocked(`no ${describeNeed(need)} on ${target}`)
+    const excludedMatches = allMatchesExcluded(listing, need, excluded)
+    if (excludedMatches != null)
+      throw new Blocked(
+        `no physical ${describeNeed(
+          need
+        )} that is not excluded (excluded: ${excludedMatches.join(', ')})`
+      )
+  }
+}
+
+/**
+ * Releases each lease a key holds under `label` that is not in `held`: one
+ * granted under an outage whose answer never came back. Never throws.
+ */
+export async function releaseLeftovers(
+  client: Pick<DevicesClient, 'leases' | 'release'>,
+  label: string,
+  held: Held[],
+  say: (line: string) => void
+): Promise<void> {
+  let live: Lease[] | undefined
+  for (let tries = 0; live == null && tries < 2; tries++) {
+    try {
+      live = await client.leases()
+    } catch (error) {
+      say(
+        `could not list this run's leases${
+          tries === 0 ? ' (trying once more)' : ''
+        }: ${(error as Error).message}`
+      )
+    }
+  }
+  const ours = (live ?? []).filter(
+    lease =>
+      lease.label === label &&
+      String(lease.holder ?? '').startsWith('key:') &&
+      !held.some(device => device.lease.id === lease.id)
+  )
+  for (const lease of ours) {
+    try {
+      await client.release(lease.id)
+      say(
+        `released ${lease.device} (lease ${lease.id}, granted to this run without its answer reaching it)`
+      )
+    } catch (error) {
+      say(
+        `could not release ${lease.device} (lease ${lease.id}): ${
+          (error as Error).message
+        }`
+      )
+    }
+  }
+}
+
+/** Releases a leased phone, saying so or why not. Never throws. */
+export async function releaseHeld(
+  device: Held,
+  say: (line: string) => void
+): Promise<void> {
+  try {
+    await device.release()
+    say(`released ${device.device.id} (lease ${device.lease.id})`)
+  } catch (error) {
+    say(`could not release ${device.device.id}: ${(error as Error).message}`)
+  }
+}
+
 /** Runs one scenario; answers its status and exit code. Never throws. */
 export async function runTest(
   deps: RunDeps,
   options: RunOptions
 ): Promise<RunAnswer> {
   const { config, say } = deps
+  const { phone } = options
   const started = deps.now()
   const runner: RunnerRecord = { devices: {}, runDir: '' }
   const held: Held[] = []
@@ -382,7 +500,7 @@ export async function runTest(
     const { spec, harness, checkout } = loaded
     const scenario = scenarioOf(spec, options.scenario)
     const runId = `${stamp(started)}-${randomBytes(2).toString('hex')}`
-    label = `edge-e2e ${runId}`
+    label = phone?.label ?? `edge-e2e ${runId}`
     // Every lock and claim this process takes (the module cache's clones,
     // composition and pack claims, build downloads) names this run, as does
     // a build download's part file:
@@ -451,23 +569,10 @@ export async function runTest(
           `role ${role.role}'s class ${role.class} does not run on ${surface.surface}`
         )
     }
-    // The device pre-check, before any build or stack: a role with no
-    // physical match at all, or whose every match is excluded, blocks now.
-    // A match that is only busy does not: procurement waits for it.
     const excluded = excludedSet(config.excludeDevices, options.excludeDevices)
-    for (const role of surface.roles) {
-      setPhase('lease', role.role)
-      const need = { class: role.class, features: role.features }
-      if (!listing.some(device => isPhysical(device) && matches(device, need)))
-        throw new Blocked(`no ${describeNeed(need)} on ${devices.name}`)
-      const excludedMatches = allMatchesExcluded(listing, need, excluded)
-      if (excludedMatches != null)
-        throw new Blocked(
-          `no physical ${describeNeed(
-            need
-          )} that is not excluded (excluded: ${excludedMatches.join(', ')})`
-        )
-    }
+    checkListed(listing, surface.roles, excluded, devices.name, role => {
+      setPhase('lease', role)
+    })
     phase = undefined
     // A stack taken with --stack is read now, before any build: a scenario
     // on a stack of the other push mode would wait for a push the stack
@@ -544,7 +649,20 @@ export async function runTest(
     }
     partial.stack = { name: stack.name, commits: stack.commits }
 
-    // 6. The fixtures:
+    const appsCtx = {
+      devices,
+      buildsDir: config.buildsDir,
+      download: deps.download,
+      say
+    }
+    // 6. The fixtures. The app a lane's last scenario left running, signed
+    // in, would sync into a world while it is restored, so it stops first:
+    if (phone?.held != null && phone.installed === true) {
+      const { role } = surface.roles[0]
+      const deviceId = phone.held.device.id
+      setPhase('stopApp', role, deviceId)
+      await stopApp(appsCtx, { deviceId, platform, appId })
+    }
     setPhase('restore')
     const fixtures: Record<string, string> = {}
     await restoreWorlds(deps.control(stack), needs.fixtures, say)
@@ -563,37 +681,39 @@ export async function runTest(
 
     // 8. Lease, install and point:
     const taken = new Set<string>()
-    const file = await (async () => {
+    let file: string | undefined
+    if (phone?.installed !== true) {
       setPhase('installApp')
-      return await localBuild(
-        { buildsDir: config.buildsDir, download: deps.download, say },
-        { id: platformBuild.id, platform }
-      )
-    })()
+      file = await localBuild(appsCtx, { id: platformBuild.id, platform })
+    }
     const handoffDevices: Handoff['devices'] = {}
     const variants: string[] = []
     const leased: Array<{ role: string; device: Held }> = []
     for (const role of surface.roles) {
       setPhase('lease', role.role)
-      const device = await procureDevice(
-        devices,
-        { class: role.class, features: role.features },
-        {
-          ttlSec: config.leaseSeconds,
-          label,
-          role: role.role,
-          excluded,
-          taken,
-          timers: deps.timers,
-          say,
-          wait: {
-            minutes: config.deviceWaitMinutes,
-            sleep: deps.sleep,
-            clock: deps.clock
+      const taking = phone?.held == null
+      const device =
+        phone?.held ??
+        (await procureDevice(
+          devices,
+          { class: role.class, features: role.features },
+          {
+            ttlSec: config.leaseSeconds,
+            label,
+            role: role.role,
+            excluded,
+            taken,
+            timers: deps.timers,
+            say,
+            wait: {
+              minutes: config.deviceWaitMinutes,
+              sleep: deps.sleep,
+              clock: deps.clock
+            }
           }
-        }
-      )
-      held.push(device)
+        ))
+      if (phone == null) held.push(device)
+      else phone.held = device
       taken.add(device.device.id)
       runner.devices[role.role] = {
         id: device.device.id,
@@ -619,7 +739,9 @@ export async function runTest(
       runner.devices[role.role].os = `${os}${osMajor}`
       variants.push(goldenVariant(role.class, os, osMajor))
       say(
-        `${role.role}: leased ${device.device.id} (lease ${device.lease.id}, "edge-e2e ${runId}")`
+        `${role.role}: ${taking ? 'leased' : 'still on'} ${
+          device.device.id
+        } (lease ${device.lease.id}, "${label}")`
       )
       leased.push({ role: role.role, device })
     }
@@ -639,15 +761,15 @@ export async function runTest(
 
     for (const { role: roleName, device } of leased) {
       const ctx = {
-        devices,
-        buildsDir: config.buildsDir,
-        download: deps.download,
-        say,
+        ...appsCtx,
         onStep: (next: AppPhase) => {
           setPhase(next, roleName, device.device.id)
         }
       }
-      await installBuild(ctx, device.device.id, file, { appId, platform })
+      if (file != null) {
+        await installBuild(ctx, device.device.id, file, { appId, platform })
+        if (phone != null) phone.installed = true
+      }
       await pointAtStack(ctx, {
         deviceId: device.device.id,
         platform,
@@ -720,6 +842,7 @@ export async function runTest(
       reason = (error as Error)?.message ?? String(error)
       say(`the scenario stopped: ${reason}`)
     } finally {
+      if (phone != null) watch.ended = true
       // Before the containment goes: closing waits for the scenario's call
       // in flight, which resumes the scenario, so a stray error it throws
       // then is still contained.
@@ -774,52 +897,14 @@ export async function runTest(
       }
     say(`${status}: ${reason}`)
   } finally {
-    // 11. Releases in reverse order, then the stack:
-    for (const device of [...held].reverse()) {
-      try {
-        await device.release()
-        say(`released ${device.device.id} (lease ${device.lease.id})`)
-      } catch (error) {
-        say(
-          `could not release ${device.device.id}: ${(error as Error).message}`
-        )
-      }
-    }
-    // A lease granted under an outage whose answer never came back is
-    // still this run's, by its label: let it go too.
-    if (watch != null && label != null) {
-      let live: Lease[] | undefined
-      for (let tries = 0; live == null && tries < 2; tries++) {
-        try {
-          live = await watch.client.leases()
-        } catch (error) {
-          say(
-            `could not list this run's leases${
-              tries === 0 ? ' (trying once more)' : ''
-            }: ${(error as Error).message}`
-          )
-        }
-      }
-      const ours = (live ?? []).filter(
-        lease =>
-          lease.label === label &&
-          String(lease.holder ?? '').startsWith('key:') &&
-          !held.some(device => device.lease.id === lease.id)
-      )
-      for (const lease of ours) {
-        try {
-          await watch.client.release(lease.id)
-          say(
-            `released ${lease.device} (lease ${lease.id}, granted to this run without its answer reaching it)`
-          )
-        } catch (error) {
-          say(
-            `could not release ${lease.device} (lease ${lease.id}): ${
-              (error as Error).message
-            }`
-          )
-        }
-      }
+    // 11. Releases in reverse order, then the stack. A lane's phone is the
+    // lane's to release, and so is any lease under its label:
+    if (phone == null) {
+      for (const device of [...held].reverse()) await releaseHeld(device, say)
+      // A lease granted under an outage whose answer never came back is
+      // still this run's, by its label: let it go too.
+      if (watch != null && label != null)
+        await releaseLeftovers(watch.client, label, held, say)
     }
     if (stackId != null) {
       try {
@@ -854,7 +939,7 @@ export async function runTest(
       ...(reason == null ? {} : { reason }),
       runner
     }
-    writeResult(runDir, merged)
+    writeHidden(runDir, 'result.json', merged)
   }
   say(`${status}${reason == null ? '' : `: ${reason}`}`)
   return { status, exitCode: EXIT_CODES[status], runDir, reason }
