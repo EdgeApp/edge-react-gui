@@ -126,6 +126,7 @@ import {
   parseOwnNetworkPayment,
   peekPaymentUri
 } from '../../util/paymentUri'
+import { getPendingFundsMessage } from '../../util/pendingFundsMessage'
 import { redactUrlsInText } from '../../util/redactUrl'
 import {
   disableAssetsCover,
@@ -3534,9 +3535,7 @@ const SendComponent: React.FC<Props> = props => {
             setSwapError(
               new I18nError(
                 lstrings.transaction_failure,
-                errorCasted.message !== ''
-                  ? errorCasted.message
-                  : lstrings.send_funds_not_spendable_error_message
+                getPendingFundsMessage(errorCasted)
               )
             )
           } else {
@@ -3882,9 +3881,7 @@ const SendComponent: React.FC<Props> = props => {
           broadcastAttemptedRef.current = false
           error = new I18nError(
             lstrings.transaction_failure,
-            errorCasted.message !== ''
-              ? errorCasted.message
-              : lstrings.send_funds_not_spendable_error_message
+            getPendingFundsMessage(errorCasted)
           )
         }
 
@@ -4158,9 +4155,7 @@ const SendComponent: React.FC<Props> = props => {
         if (pendingFundsError != null) {
           error = new I18nError(
             lstrings.transaction_failure,
-            pendingFundsError.message !== ''
-              ? pendingFundsError.message
-              : lstrings.send_funds_not_spendable_error_message
+            getPendingFundsMessage(pendingFundsError)
           )
           // A wallet that holds sends while it syncs can still refuse for a
           // short while after the sync completes. Build again on a timer

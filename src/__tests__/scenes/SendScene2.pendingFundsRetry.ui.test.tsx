@@ -21,6 +21,7 @@ import {
   type SendScene2Params
 } from '../../components/scenes/SendScene2'
 import { Airship } from '../../components/services/AirshipInstance'
+import { SafeSlider } from '../../components/themed/SafeSlider'
 import { PENDING_FUNDS_RETRY_MS } from '../../hooks/usePendingFundsRetry'
 import { lstrings } from '../../locales/strings'
 import { makeFakePlugin } from '../../util/fake/fakeCurrencyPlugin'
@@ -55,10 +56,11 @@ const REFUSAL = 'Funds are not spendable yet'
 /**
  * A Zcash engine that refuses as not yet spendable, as a wallet that has just
  * finished syncing can, and counts every build. Each test queues the messages
- * its refusals carry.
+ * its refusals carry; an empty one asks the app for its own copy.
  */
 let makeSpendCalls = 0
 let makeSpendRefusals: string[] = []
+let broadcastRefusals: string[] = []
 /** Other errors the next builds throw, in order. */
 let makeSpendErrors: Error[] = []
 /** The amount each build asked for. */
@@ -71,6 +73,7 @@ const refusingPlugin: EdgeCurrencyPlugin = {
   async makeCurrencyEngine(walletInfo, opts) {
     const engine = await basePlugin.makeCurrencyEngine(walletInfo, opts)
     const makeSpend = engine.makeSpend.bind(engine)
+    const broadcastTx = engine.broadcastTx.bind(engine)
     const refusingMakeSpend: EdgeCurrencyEngine['makeSpend'] = async (
       spendInfo,
       opts
@@ -83,8 +86,17 @@ const refusingPlugin: EdgeCurrencyPlugin = {
       if (error != null) throw error
       return await makeSpend(spendInfo, opts)
     }
+    const refusingBroadcastTx: EdgeCurrencyEngine['broadcastTx'] = async (
+      transaction,
+      opts
+    ) => {
+      const refusal = broadcastRefusals.shift()
+      if (refusal != null) throw new PendingFundsError(refusal)
+      return await broadcastTx(transaction, opts)
+    }
     return Object.assign(engine, {
       makeSpend: refusingMakeSpend,
+      broadcastTx: refusingBroadcastTx,
       getMaxSpendable: async () => {
         await maxSpendableGate
         return '5000'
@@ -337,5 +349,42 @@ describe('SendScene2 after a wallet finishes syncing', () => {
     rendered.unmount()
     expect(spendLogs()).toEqual([rpcLog, repeatLog, rpcLog, repeatLog])
     logActivity.mockRestore()
+  }, 30000)
+
+  it('shows the not-spendable copy for a build refused without a message', async () => {
+    makeSpendCalls = 0
+    makeSpendRefusals = ['']
+    const notSpendable = lstrings.send_funds_not_spendable_error_message
+    const rendered = renderSend()
+
+    await settleInAct(() => rendered.queryByText(notSpendable) != null, 4000)
+    expect(rendered.queryByText(notSpendable)).not.toBe(null)
+    rendered.unmount()
+  }, 30000)
+
+  it('shows the not-spendable copy for a broadcast refused without a message', async () => {
+    makeSpendCalls = 0
+    makeSpendRefusals = []
+    broadcastRefusals = ['']
+    const notSpendable = lstrings.send_funds_not_spendable_error_message
+    const rendered = renderSend()
+    const liveSlider = ():
+      | ReturnType<typeof rendered.UNSAFE_getByType>
+      | undefined =>
+      rendered
+        .UNSAFE_queryAllByType(SafeSlider)
+        .find(slider => slider.props.disabled !== true)
+
+    await settleInAct(() => liveSlider() != null, 4000)
+    const slider = liveSlider()
+    if (slider == null) throw new Error('No live slider')
+    await act(async () => {
+      await slider.props.onSlidingComplete(() => {})
+    })
+
+    await settleInAct(() => rendered.queryByText(notSpendable) != null, 2000)
+    expect(rendered.queryByText(notSpendable)).not.toBe(null)
+    expect(broadcastRefusals).toEqual([])
+    rendered.unmount()
   }, 30000)
 })
