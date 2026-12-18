@@ -16,6 +16,7 @@ import { npmPinned } from '../core/composition'
 import { readStackRef, runDepsOf, wiringOf } from './cli'
 import { lockRunId, setLockRunId } from './compositions/dirLock'
 import { Containment } from './contain'
+import { devicesClient } from './devices'
 import { Blocked, EXIT_CODES, HarnessFault } from './errors'
 import { objectKey, sha256Of } from './goldens'
 import { loadSpec } from './load'
@@ -25,6 +26,7 @@ import {
   compositionOf,
   failedOnlyOnGoldens,
   hideValues,
+  type LanePhone,
   pickSurface,
   runTest
 } from './run'
@@ -32,7 +34,8 @@ import {
   fakeMason,
   TEST_MASON_URL,
   TEST_TESTER_KEY,
-  TEST_WORK_KEY
+  TEST_WORK_KEY,
+  testTarget
 } from './test/fakeMason'
 import {
   BUILD,
@@ -1810,6 +1813,81 @@ export default {
           'could not take down e2e-paul_e2eHarness-20261204-120000: machine stuck'
       )
     )
+  })
+
+  it("leases and installs a lane's phone once, and neither releases nor sweeps it", async () => {
+    const b = bench(spec("async () => 'passed'"))
+    // One client for both runs, as a lane hands them:
+    const client = devicesClient({
+      target: testTarget({ key: b.fake.devices.key }),
+      transport: b.fake.transport,
+      sleep: async () => undefined
+    })
+    b.deps.devices = () => client
+    const phone: LanePhone = { label: 'edge-e2e lane-things' }
+    const run = async (): Promise<string[]> => {
+      b.fake.devices.seen.length = 0
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07', phone })
+      )
+      assert.equal(answer.status, 'passed', answer.reason)
+      assert.equal(result(answer.runDir).runner.devices.phone.id, IOS)
+      return b.fake.devices.seen
+        .map(row => row.path.replace(`devices/${IOS}/`, ''))
+        .filter(path => !/blobs|^devices$/.test(path))
+    }
+    const first = await run()
+    assert.deepEqual(first.slice(0, 1), ['leases'])
+    assert.ok(first.includes('apps'))
+    assert.equal(phone.installed, true)
+    assert.equal(phone.held?.device.id, IOS)
+    assert.equal(
+      b.fake.devices.leases.get('lease-1@lab')?.label,
+      'edge-e2e lane-things'
+    )
+
+    // The second neither leases nor installs, and stops the app first:
+    assert.deepEqual(await run(), [
+      'attach',
+      'commands/killApp',
+      'attach',
+      'commands/clearState',
+      'commands/openLink',
+      'commands/assertVisible',
+      'commands/killApp',
+      'commands/launchApp',
+      'attach'
+    ])
+    assert.deepEqual([...b.fake.devices.leases.keys()], ['lease-1@lab'])
+    assert.ok(
+      b.deps.lines.includes(
+        'phone: still on phone-1@lab (lease lease-1@lab, "edge-e2e lane-things")'
+      )
+    )
+  })
+
+  it("names the stopApp phase when a lane's last app cannot be stopped, before any restore", async () => {
+    const b = bench(spec("async () => 'passed'"))
+    const client = b.deps.devices()
+    b.deps.devices = () => client
+    const phone: LanePhone = { label: 'edge-e2e lane-things' }
+    const given = options(b.testFile, { stack: 'p07', phone })
+    await runTest(b.deps, given)
+    b.deps.events.length = 0
+    b.fake.devices.fail = ({ path }) =>
+      path.endsWith('/killApp')
+        ? { status: 502, code: 'DEVICE_ERROR', message: 'gone' }
+        : undefined
+    const answer = await runTest(b.deps, given)
+    assert.equal(answer.status, 'harness-error')
+    assert.match(answer.reason ?? '', /killApp .* failed twice/)
+    assert.deepEqual(result(answer.runDir).runner.setupFailed, {
+      phase: 'stopApp',
+      role: 'phone',
+      device: IOS
+    })
+    assert.ok(!b.deps.events.includes('restore hello'))
   })
 
   it('writes result.json itself when the harness wrote none', async () => {
