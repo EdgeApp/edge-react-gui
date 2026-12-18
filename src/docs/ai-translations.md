@@ -154,7 +154,7 @@ export function placeholderProblem(
 1. Keys whose human value is empty or equal to English are skipped: the app shows English for them either way. Keys whose AI value is empty or missing are counted and listed apart, and never judged.
 2. Each remaining pair goes into a bucket. **Identical** values match exactly; **trivial** ones match after folding case, whitespace, quote and ellipsis styles and trailing punctuation (`normalize` in `scripts/localize/compare.ts`); the rest are **different**.
 3. One Jev call per key asks whether the human value keeps the English meaning (under 0.5 lands in the "weak human translations" list) and, for different pairs, whether the two values mean the same. By default every different pair still goes to the judge, and the report's "Pre-filter check" table counts the pairs Jev scored at 0.8, 0.9 and 0.95 or above against the judge's verdicts on them ([decision 7.7](#77-the-jev-pre-filter-is-opt-in)). With `--prefilter`, pairs at 0.9 or above are marked "equivalent (pre-filter)" and skip the judge.
-4. Opus judges the different pairs in batches of 40. It sees the two values as A and B, with the order set by the first byte of the key's sha256. Neither side is always first, and a rerun keeps the same order. It answers A, B, equivalent or both wrong with a one-line reason, which the script rewrites to name "existing" and "AI".
+4. Opus judges the different pairs in batches of 40. Each batch opens with the locale's language and writing rules from `scripts/localize/locales.ts`, so a value in another regional variant or register counts against it. It sees the two values as A and B, with the order set by the first byte of the key's sha256. Neither side is always first, and a rerun keeps the same order. It answers A, B, equivalent or both wrong with a one-line reason, which the script rewrites to name "existing" and "AI".
 5. Placeholder mismatches are checked in both files.
 
 [`scripts/localizeCompare.ts`](https://github.com/EdgeApp/edge-react-gui/blob/c57ce961e09bc65b30d0d313b1db637bb202a7df/scripts/localizeCompare.ts)
@@ -241,6 +241,7 @@ Deferred: switching `src/locales/strings.ts` to the AI files and removing [Crowd
 | Context reply entries | an off-list `lengthHint` or a non-string placeholder note discarded the key's description without a word | the bad field is dropped and logged with its value; an entry without a description is logged with the reason |
 | Trial runs | `--out` and `--context` wrote the repo state | `--out` keeps its own state, and `--context` needs `--out` |
 | Compare | an empty AI value judged against the human one | listed apart, never judged |
+| Compare judge | the pairs alone, without the target language | the locale's language and writing rules ahead of each batch |
 | Compare without Jev | the Jev sections printed with zero counts, also when every Jev call failed | the report says the Jev checks were skipped and why; `--prefilter` stops with an error |
 | Claude calls | no time limit; the API reply unstreamed and its stop reason ignored; the CLI's temp directory left behind | a 15-minute limit per call; the API reply streamed, and a `max_tokens` stop or a refusal named; the directory removed at exit and on SIGINT or SIGTERM |
 | Jev calls | no time limit, so a stalled connection hung the run | a 30 s limit per attempt, which retries like any failed attempt |
