@@ -131,6 +131,27 @@ describe('fetchDfxSessionQuery', () => {
     })
   })
 
+  it('logs a firo wallet in by signing the message text', async () => {
+    signBlockchains = ['Firo']
+    const { wallet, signMessage, signBytes } = makeWallet('zcoin', [
+      { addressType: 'publicAddress', publicAddress: 'aFiroLegacy' }
+    ])
+    const message = MESSAGE_PREFIX + 'aFiroLegacy'
+
+    const query = await fetchDfxSessionQuery({ wallet, walletName: 'Edge' })
+
+    expect(query).toEqual({ session: 'jwt-token' })
+    expect(signBytes).not.toHaveBeenCalled()
+    expect(signMessage).toHaveBeenCalledWith(message, {
+      otherParams: { publicAddress: 'aFiroLegacy' }
+    })
+    expect(fakeFetch.calls[1].body).toEqual({
+      address: 'aFiroLegacy',
+      signature: 'sig-' + message,
+      wallet: 'Edge'
+    })
+  })
+
   it('signs the message bytes on EVM chains', async () => {
     signBlockchains = ['Ethereum', 'Polygon', 'Base']
     const { wallet, signMessage, signBytes } = makeWallet('polygon', [
