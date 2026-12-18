@@ -19,6 +19,7 @@ import {
   emptyCwd,
   readApiStream,
   readCliResult,
+  removeOnExit,
   runProcess
 } from '../../scripts/localize/llm'
 import {
@@ -224,20 +225,84 @@ describe('runProcess', () => {
 })
 
 describe('emptyCwd', () => {
-  it('makes one empty directory per run and removes it when the process exits', () => {
-    const before = process.listeners('exit')
-    const dir = emptyCwd()
-    const added = process
-      .listeners('exit')
-      .filter(listener => !before.includes(listener))
+  type ExitEvent = 'exit' | 'SIGINT' | 'SIGTERM'
+  type Listener = (...args: unknown[]) => void
+  const events: ExitEvent[] = ['exit', 'SIGINT', 'SIGTERM']
+  // The plain emitter view takes any event name, signals and exit alike:
+  const emitter: NodeJS.EventEmitter = process
+  const listenersOf = (event: ExitEvent): Listener[] =>
+    emitter.listeners(event) as Listener[]
+
+  /** Runs `register` and returns the listeners it added per event. */
+  function addedListeners(register: () => void): Record<ExitEvent, Listener[]> {
+    const before = new Map(events.map(event => [event, listenersOf(event)]))
+    register()
+    const added = (event: ExitEvent): Listener[] =>
+      listenersOf(event).filter(
+        listener => before.get(event)?.includes(listener) !== true
+      )
+    return {
+      exit: added('exit'),
+      SIGINT: added('SIGINT'),
+      SIGTERM: added('SIGTERM')
+    }
+  }
+
+  function removeAll(added: Record<ExitEvent, Listener[]>): void {
+    for (const event of events) {
+      for (const listener of added[event]) {
+        emitter.removeListener(event, listener)
+      }
+    }
+  }
+
+  it('makes one empty directory per run, removed on exit, SIGINT or SIGTERM', () => {
+    let dir = ''
+    const added = addedListeners(() => {
+      dir = emptyCwd()
+    })
     try {
       expect(emptyCwd()).toBe(dir)
       expect(fs.readdirSync(dir)).toEqual([])
-      expect(added).toHaveLength(1)
-      for (const listener of added) listener(0)
+      expect(added.exit).toHaveLength(1)
+      expect(added.SIGINT).toHaveLength(1)
+      expect(added.SIGTERM).toHaveLength(1)
+    } finally {
+      removeAll(added)
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('removes the directory when the process exits', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'localize-test-'))
+    const added = addedListeners(() => {
+      removeOnExit(dir)
+    })
+    try {
+      for (const listener of added.exit) listener(0)
       expect(fs.existsSync(dir)).toBe(false)
     } finally {
-      for (const listener of added) process.removeListener('exit', listener)
+      removeAll(added)
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('removes the directory on a signal, then raises the signal again', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'localize-test-'))
+    const kill = jest.spyOn(process, 'kill').mockImplementation(() => true)
+    const added = addedListeners(() => {
+      removeOnExit(dir)
+    })
+    try {
+      for (const listener of added.SIGTERM) listener('SIGTERM')
+      expect(fs.existsSync(dir)).toBe(false)
+      expect(kill).toHaveBeenCalledWith(process.pid, 'SIGTERM')
+      // Both signal listeners are gone, so the raised signal ends the process:
+      expect(process.listeners('SIGINT')).not.toContain(added.SIGINT[0])
+      expect(process.listeners('SIGTERM')).not.toContain(added.SIGTERM[0])
+    } finally {
+      kill.mockRestore()
+      removeAll(added)
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })

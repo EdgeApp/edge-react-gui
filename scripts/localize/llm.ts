@@ -290,17 +290,37 @@ let cliCwd: string | undefined
 /**
  * The CLI runs from an empty directory so no project instructions
  * or settings leak into the prompt. One directory serves the whole run,
- * and it is removed when the script exits. Exported for tests.
+ * and it is removed when the script exits or is interrupted. Exported for tests.
  */
 export function emptyCwd(): string {
   if (cliCwd == null) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'localize-claude-'))
-    process.once('exit', () => {
-      fs.rmSync(dir, { recursive: true, force: true })
-    })
+    removeOnExit(dir)
     cliCwd = dir
   }
   return cliCwd
+}
+
+/**
+ * Removes a directory when the process exits, and on SIGINT or SIGTERM,
+ * which skip `exit` listeners. A signal listener replaces Node's default of
+ * ending the process, so after removing the directory it drops both signal
+ * listeners and raises the signal again, which ends the process the
+ * default way. Exported for tests.
+ */
+export function removeOnExit(dir: string): void {
+  const remove = (): void => {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+  const onSignal = (signal: NodeJS.Signals): void => {
+    remove()
+    process.removeListener('SIGINT', onSignal)
+    process.removeListener('SIGTERM', onSignal)
+    process.kill(process.pid, signal)
+  }
+  process.once('exit', remove)
+  process.on('SIGINT', onSignal)
+  process.on('SIGTERM', onSignal)
 }
 
 /**
