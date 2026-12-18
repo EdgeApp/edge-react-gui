@@ -1,4 +1,3 @@
-import { useFocusEffect } from '@react-navigation/native'
 import { useQuery } from '@tanstack/react-query'
 import { div, gt, mul, round, toBns } from 'biggystring'
 import type {
@@ -23,6 +22,7 @@ import { COUNTRY_CODES, FIAT_COUNTRY } from '../../constants/CountryConstants'
 import { getSpecialCurrencyInfo } from '../../constants/WalletAndCurrencyConstants'
 import { useHandler } from '../../hooks/useHandler'
 import { useLinkPromoRelease } from '../../hooks/useLinkPromoRelease'
+import { useLogEventOnFocus } from '../../hooks/useLogEventOnFocus'
 import { useRampLastCryptoSelection } from '../../hooks/useRampLastCryptoSelection'
 import { useRampPlugins } from '../../hooks/useRampPlugins'
 import { useRampPreferredProviders } from '../../hooks/useRampPreferredProviders'
@@ -639,12 +639,9 @@ export const RampCreateScene: React.FC<Props> = (props: Props) => {
     )
   }, [denomination])
 
-  // Log the quote event only when the scene is focused
-  useFocusEffect(() => {
-    dispatch(logEvent(direction === 'buy' ? 'Buy_Quote' : 'Sell_Quote'))
-  })
-
   const tab = direction === 'buy' ? 'buyTab' : 'sellTab'
+
+  useLogEventOnFocus(direction === 'buy' ? 'Buy_Quote' : 'Sell_Quote', tab)
 
   // Leaving the tab ends the link promo's entry into this flow, which is
   // tracked separately: the promo survives a link that pinned nothing, so it
