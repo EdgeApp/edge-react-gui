@@ -314,7 +314,8 @@ async function leaseEnded(
 /**
  * Runs one call of a lane's end in a scope of its own, where a stray error is
  * that call's failure. Outside one it would leave the call unanswered and the
- * rest of the end undone.
+ * rest of the end undone. `lanes run` makes its calls so too, when it cleans
+ * up after a lane and when it lists the phones again.
  */
 async function endCall<T>(
   containment: Containment,
@@ -730,9 +731,6 @@ export interface LanesAnswer {
   exitCode: number
 }
 
-/** Hears an error of stdout or stderr, and does nothing about it. */
-const ignoreError = (): void => undefined
-
 /** Reads a lane's lane.json, or why it cannot be. */
 function readLaneResult(laneDir: string): {
   json?: LaneResult
@@ -984,11 +982,8 @@ export async function runLanes(
   for (const signal of INTERRUPTS) signals.on(signal, interrupt)
   const containment = deps.containment ?? new Containment({ say })
   const uninstall = containment.install()
-  // A Ctrl-C ends the `tee` this output goes to as well, and each line printed
-  // after that fails. Never taken off, since the last line's failure comes
-  // after this function has answered; off first, so it is there once:
-  for (const stream of [process.stdout, process.stderr])
-    stream.off('error', ignoreError).on('error', ignoreError)
+  // A Ctrl-C ends the `tee` this output goes to as well:
+  ignoreOutputErrors()
 
   const startable = (): LanePlan | undefined =>
     running.size >= parallel
