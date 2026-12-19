@@ -37,7 +37,6 @@
 // object into it (`devices`, `apps`, `setupFailed`, `masonOutage`). When
 // setup fails before `runScenario`, the run writes `result.json` itself.
 
-import { randomBytes } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -118,6 +117,7 @@ import {
 } from './mesh'
 import { hide } from './redact'
 import type { ApiKeyPair } from './stacks/baseline'
+import { stackSuffix, stampOf } from './stacks/names'
 import { readApiKeys } from './stacks/pool'
 import { type ControlClient, restoreWorlds } from './stacks/restore'
 
@@ -133,7 +133,9 @@ export type SetupPhase =
 
 /**
  * How long a lane waits for what a stray error ended, a scenario or one of
- * the lane's own steps, to stop running: longer than any one device call takes.
+ * the lane's own steps, to stop running: longer than a device call takes while
+ * Mason answers. One that rides out an outage (OUTAGE_MS) can outlast it, and
+ * the lane then runs nothing more.
  */
 export const ABANDONED_WAIT_MS = 3 * 60_000
 
@@ -249,10 +251,6 @@ const SURFACE_PLATFORM: Record<string, Platform> = {
   'ios-app': 'ios',
   'android-app': 'android'
 }
-
-/** `20261218-094218`, as run and lane directories name their start. */
-export const stamp = (date: Date): string =>
-  date.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)
 
 /** The platform each app kind's build is for. */
 const KIND_PLATFORM: Record<AppKind, Platform> = {
@@ -527,7 +525,7 @@ export async function runTest(
     const loaded = deps.load(options.file)
     const { spec, harness, checkout } = loaded
     const scenario = scenarioOf(spec, options.scenario)
-    const runId = `${stamp(started)}-${randomBytes(2).toString('hex')}`
+    const runId = `${stampOf(started)}-${stackSuffix()}`
     label = phone?.label ?? `edge-e2e ${runId}`
     // Every lock and claim this process takes (the module cache's clones,
     // composition and pack claims, build downloads) names this run, as does

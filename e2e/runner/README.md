@@ -767,9 +767,14 @@ one stack and one leased phone, with the app installed once:
    the lease has ended that app cannot be stopped, so the stack comes down all
    the same.
 
-A stray error outside a scenario, in a build or a bring-up say, ends the lane
+After a scenario that ended as a harness error, whose own cleanup a stray error
+or an outage may have cut off, the lane puts the phone back itself: the
+notifications away, the home screen up, and no recording left running.
+
+A stray error that comes while no scenario's own code is running, in a build,
+a bring-up or a scenario's set-up (restore, install, link) say, ends the lane
 as a harness error. Step 6 follows once the step it broke has stopped, or
-after three minutes.
+after three minutes. Any other ends only its scenario.
 
 **A failed lane's stack is kept**, so that scenario can be re-run alone on
 it before its `expiresAt`, with a `--with` for each entry of the lane's:
@@ -778,8 +783,8 @@ Take it down with `stack down <id>` when you are done.
 
 The lane's directory is `--run-dir`, else
 `<runsDir>/lane-<name>-<surface>-<start>-<hex>`. Each scenario's run
-directory, with its `result.json`, is in it as `<spec id>-<scenario>`, and so
-is `lane.json`, written when the lane starts and after each scenario, with
+directory, with its `result.json`, is in it as `<spec id>-<scenario>`, the id's
+slashes turned into `_` (`platform_stack_servers-prices`), and so is `lane.json`, written when the lane starts and after each scenario, with
 every secret hidden:
 
 - `lane`, `id`, `surface`, `with`, `startedAt` and `minutes`, elapsed;
@@ -793,9 +798,9 @@ every secret hidden:
   and left it up (a scenario failed, or it could not be taken down);
 - `phone`: `id`, `class` and `os`;
 - `scenarios`: each one's `id`, `status`, `reason`, elapsed `minutes` and
-  `runDir`. One the lane has not reached, or never did because it stopped in
-  steps 2 to 4 or on a stray error, has no `status`. One skipped, for want of
-  a phone say, has the status of the scenario the lane stopped at, a `reason`
+  `runDir`. One that has not ended has no `status`: the one a lane was in when
+  it died, or when a stray error ended it, can have none, as those after it
+  have none. One the lane stopped before in step 5 has a status, a `reason`
   that starts `not run: ` and no `runDir`.
 
 ## Goldens

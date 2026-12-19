@@ -24,6 +24,7 @@ import {
   otherEdgeApp,
   pickChooserApp,
   pointAtStack,
+  putPhoneBack,
   STACK_LINK_RETRY_MS,
   STACK_LINK_TRIES,
   STACK_REFUSED,
@@ -851,6 +852,44 @@ describe('apps', () => {
     assert.deepEqual(await stop(0), once)
     assert.deepEqual(await stop(1), twice)
     assert.deepEqual(await stop(2), twice)
+  })
+
+  it('puts a phone back: its notifications away, its home screen up, its session ended', async () => {
+    const { ctx, fake, devices } = setup()
+    const android = 'phone-2@lab'
+    fake.devices.addPhone({ id: android, platform: 'android' })
+    const appId = 'co.edgesecure.app'
+    const back = async (
+      deviceId: string,
+      platform: 'ios' | 'android'
+    ): Promise<string[]> => {
+      fake.devices.seen.splice(0)
+      await putPhoneBack(ctx, { deviceId, platform, appId })
+      return fake.devices.seen.map(row =>
+        row.path.replace(`devices/${deviceId}/`, '')
+      )
+    }
+    for (const id of [IOS, android])
+      await devices.lease(id, { ttlSec: 60, label: 'l' })
+    // Only an iPhone's Cover Sheet needs the swipe:
+    const end = ['commands/pressKey', 'detach']
+    assert.deepEqual(await back(IOS, 'ios'), [
+      'attach',
+      'commands/swipe',
+      ...end
+    ])
+    assert.deepEqual(await back(android, 'android'), ['attach', ...end])
+    assert.deepEqual(
+      fake.devices.commands.map(row => row.body),
+      [{ start: '50%, 99%', end: '50%, 20%' }, { key: 'Home' }, { key: 'Home' }]
+    )
+    // The detach, which ends a recording, whatever failed before it:
+    fake.devices.fail = ({ path }) =>
+      path.endsWith('/swipe')
+        ? { status: 422, code: 'COMMAND_FAILED', message: 'x' }
+        : undefined
+    await assert.rejects(back(IOS, 'ios'))
+    assert.equal(fake.devices.seen.at(-1)?.path, `devices/${IOS}/detach`)
   })
 
   it("opens the stack link again while an iPhone's reinstall is still in progress", async () => {

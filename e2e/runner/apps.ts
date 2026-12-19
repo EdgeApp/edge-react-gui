@@ -520,6 +520,29 @@ export async function stopApp(
 }
 
 /**
+ * Puts a phone back as a scenario should leave it, for one that could not:
+ * the notifications away and the home screen up, then a detach, which ends a
+ * recording left running. On an iPhone, Notification Center is the Cover
+ * Sheet: while it is down the phone counts as locked, and the next stack link
+ * fails.
+ */
+export async function putPhoneBack(
+  ctx: AppsContext,
+  app: InstalledApp
+): Promise<void> {
+  const { state } = await attachApp(ctx, app)
+  const { device } = state
+  ctx.say(`${app.deviceId}: back to the home screen`)
+  try {
+    if (app.platform === 'ios')
+      await device.swipe({ start: '50%, 99%', end: '50%, 20%' })
+    await device.pressKey({ key: 'Home' })
+  } finally {
+    await ctx.devices.detach(app.deviceId)
+  }
+}
+
+/**
  * Attaches the installed app and points it at the stack: clearState, the
  * stack link, the wait for "Test stack set" (up to STACK_LINK_TRIES links; a
  * "Test stack not set" refusal is a HarnessFault at once, with no other
