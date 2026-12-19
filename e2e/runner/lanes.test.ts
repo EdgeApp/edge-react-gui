@@ -1725,6 +1725,9 @@ describe('lanes run', () => {
       platform: 'ios',
       capabilities: { class: 'ios-phone-plus', features: [] }
     })
+    // Free, but not for these lanes:
+    b.fake.devices.addPhone({ id: 'phone-3@lab', platform: 'ios' })
+    b.deps.config.excludeDevices = ['phone-3@lab']
     assert.deepEqual(await b.lanes(), { status: 'blocked', exitCode: 2 })
     assert.deepEqual(starts(b), ['a', 'plusA', 'plusB'])
     assert.deepEqual(
@@ -2157,7 +2160,15 @@ describe('lanes run', () => {
 
   it('lets go of every lane after a Ctrl-C that also ended what its output is piped to', async () => {
     for (const [call, ends] of [
-      ['none', ['down stack-a', 'down stack-b', 'release lease-a@lab']],
+      [
+        'none',
+        [
+          'down stack-a',
+          'down stack-b',
+          'release lease-a@lab',
+          'release lease-b@lab'
+        ]
+      ],
       // A stray error is printed to the same gone reader:
       ['leases', ['down stack-a', 'down stack-b']]
     ] as const) {

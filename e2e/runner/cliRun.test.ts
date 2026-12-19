@@ -23,6 +23,7 @@ import {
   wiringOf
 } from './cli'
 import { downloadTo } from './compositions/build/mason'
+import { STRAY_EVENTS } from './contain'
 import { Blocked } from './errors'
 import { execFile } from './exec'
 import { CHECKOUT } from './load'
@@ -259,10 +260,10 @@ describe('the run, devices and goldens commands', () => {
       const given: string[][] = []
       let running = 0
       let most = 0
-      /** How many listen for each interrupt on this process. */
+      /** How many listen for each interrupt and stray error on this process. */
       const listening = (): number[] =>
-        ['SIGINT', 'SIGTERM', 'SIGHUP'].map(signal =>
-          process.listenerCount(signal)
+        ['SIGINT', 'SIGTERM', 'SIGHUP', ...STRAY_EVENTS].map(event =>
+          process.listenerCount(event)
         )
       const before = listening()
       const run = async (...flags: string[]): Promise<number> => {
