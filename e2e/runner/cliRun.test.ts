@@ -24,6 +24,7 @@ import {
 } from './cli'
 import { downloadTo } from './compositions/build/mason'
 import { Blocked } from './errors'
+import { execFile } from './exec'
 import { CHECKOUT } from './load'
 import { NO_TARGET } from './mason'
 import { forgetAll } from './redact'
@@ -252,6 +253,40 @@ describe('the run, devices and goldens commands', () => {
       await assert.rejects(stackDown('nope'), /nope is not a stack id/)
     } finally {
       await s.server.close()
+    }
+  })
+
+  it('exits 3, never 0, from a command that Node runs out of work for', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'edge-e2e-cli-run-'))
+    const stub = join(home, 'stub.js')
+    writeFileSync(
+      stub,
+      `const Module = require('node:module')
+const load = Module._load
+Module._load = (id, ...rest) => id === './lanes'
+  ? { ...load(id, ...rest), runLane: async () => await new Promise(() => {}) }
+  : load(id, ...rest)`
+    )
+    for (const entry of ['e2e/cli.ts', 'e2e/runner/cli.ts']) {
+      const { code, stdout, stderr } = await execFile(
+        process.execPath,
+        ['-r', 'sucrase/register', '-r', stub, entry].concat([
+          'lane',
+          'run',
+          'a',
+          '--surface',
+          'ios-app'
+        ]),
+        {
+          cwd: CHECKOUT,
+          env: {
+            PATH: process.env.PATH,
+            HOME: home,
+            EDGE_E2E_CONFIG: join(home, 'none.json')
+          }
+        }
+      )
+      assert.deepEqual([code, stdout], [3, ''], `${entry}: ${stderr}`)
     }
   })
 

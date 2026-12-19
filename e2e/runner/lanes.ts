@@ -39,7 +39,7 @@ import { stopApp } from './apps'
 import { describeNeed } from './capabilities'
 import { parseWiths } from './compositions/compositions'
 import { setLockRunId } from './compositions/dirLock'
-import { Containment, settles } from './contain'
+import { Containment, settles, StrayError } from './contain'
 import type { DevicesClient } from './devices'
 import {
   Blocked,
@@ -307,8 +307,9 @@ export async function runLane(
   let stopped: RunStatus | undefined
   /** `ending`: a stray error has ended the lane. `leasing`: a scenario ran. */
   const state = { ending: false, leasing: false }
+  const ended = new HarnessFault('the lane is ending')
   const goOn = (): void => {
-    if (state.ending) throw new HarnessFault('the lane is ending')
+    if (state.ending) throw ended
   }
   const steps = async (
     devices: DevicesClient,
@@ -475,9 +476,15 @@ export async function runLane(
         try {
           await containment.guard(work)
         } catch (error) {
+          if (!(error instanceof StrayError)) throw error
           // What a stray error ended may still make the stack or take the
           // phone that step 6 lets go of, so it stops first:
           state.ending = true
+          say(`the lane stops: ${error.message}`)
+          work.catch((late: unknown) => {
+            if (late !== ended)
+              say(`what the lane was doing then failed: ${errorMessage(late)}`)
+          })
           const waitMs = deps.abandonedWaitMs ?? ABANDONED_WAIT_MS
           if (!(await settles(work, waitMs)))
             say(
@@ -495,7 +502,27 @@ export async function runLane(
     result.reason = watch?.reason(errorMessage(error)) ?? errorMessage(error)
   }
 
-  // 6. The phone, then the stack:
+  // 6. The phone, then the stack. Each call in a scope of its own, where a
+  // stray error is that call's failure. Outside one it would leave the call
+  // unanswered and the lane unfinished:
+  const letGo = async (
+    what: string,
+    work: () => Promise<void>
+  ): Promise<boolean> => {
+    try {
+      await containment.within(
+        runId,
+        async () => {
+          await containment.guard(work())
+        },
+        'as the lane ended'
+      )
+      return true
+    } catch (error) {
+      say(`could not ${what}: ${errorMessage(error)}`)
+      return false
+    }
+  }
   const status = worstStatus([
     ...(stopped == null ? [] : [stopped]),
     ...result.scenarios.flatMap(row => row.status ?? [])
@@ -503,32 +530,32 @@ export async function runLane(
   const keep = status === 'failed' && result.stack != null
   // The app, still signed in, would sync into the kept stack's worlds while a
   // re-run restores them:
-  if (keep && watch != null && phone.app != null) {
+  const { app, held } = phone
+  if (keep && watch != null && app != null) {
     const { buildsDir } = config
     const { download } = deps
-    try {
-      await stopApp(
-        { devices: watch.client, buildsDir, download, say },
-        phone.app
-      )
-    } catch (error) {
-      say(
-        `could not stop the app on ${phone.app.deviceId}: ${errorMessage(
-          error
-        )}`
-      )
-    }
+    const ctx = { devices: watch.client, buildsDir, download, say }
+    await letGo(`stop the app on ${app.deviceId}`, async () => {
+      await stopApp(ctx, app)
+    })
   }
-  if (phone.held != null) await releaseHeld(phone.held, say)
+  if (held != null)
+    await letGo(`release ${held.device.id}`, async () => {
+      await releaseHeld(held, say)
+    })
   // Only a scenario asks for a lease, so a lane that stopped before its first
   // one has none to look for:
-  if (watch != null && state.leasing)
-    await releaseLeftovers(
-      watch.client,
-      phone.label,
-      phone.held == null ? [] : [phone.held],
-      say
-    )
+  if (watch != null && state.leasing) {
+    const { client } = watch
+    await letGo("release what else the lane's label holds", async () => {
+      await releaseLeftovers(
+        client,
+        phone.label,
+        held == null ? [] : [held],
+        say
+      )
+    })
+  }
   if (result.stack != null) {
     const { id, expiresAt } = result.stack
     if (keep) {
@@ -538,14 +565,14 @@ export async function runLane(
           expiresAt == null ? '' : ` until ${expiresAt}`
         }; take it down with stack down ${id}`
       )
-    } else {
-      try {
+    } else if (
+      await letGo(`take down ${id}`, async () => {
         await deps.stackDown(id)
-        say(`stack ${id} is down`)
-      } catch (error) {
-        result.stack.kept = true
-        say(`could not take down ${id}: ${errorMessage(error)}`)
-      }
+      })
+    ) {
+      say(`stack ${id} is down`)
+    } else {
+      result.stack.kept = true
     }
   }
   uninstall()

@@ -1123,6 +1123,8 @@ function onlyId(rest: string[], command: string): string {
 
 /* c8 ignore start */
 if (require.main === module) {
+  // As e2e/cli.ts does, for a command that never answers:
+  process.exitCode = 3
   main(process.argv.slice(2)).then(
     code => process.exit(code),
     (error: unknown) => {
