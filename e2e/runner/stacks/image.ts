@@ -21,7 +21,7 @@
 
 import { createHash } from 'node:crypto'
 
-import { Blocked, MasonError } from '../errors'
+import { Blocked, sentenceOf, wireStatusOf } from '../errors'
 import { type ExecResult, mustSucceed, type Remote, shellQuote } from '../exec'
 import type { AddressPair, Machine, Machines } from '../machines'
 import { IMAGE_LABEL, poolNameOfPair } from './names'
@@ -313,9 +313,8 @@ export async function ensureImage(
     } catch (error) {
       // Mason keeps a live snapshot name unique: another build won the race.
       if (
-        error instanceof MasonError &&
-        error.status === 409 &&
-        error.sentence.includes('is taken by')
+        wireStatusOf(error) === 409 &&
+        sentenceOf(error).includes('is taken by')
       ) {
         await destroyBuilder(ctx, builder)
         builder = undefined

@@ -2,9 +2,13 @@ import assert from 'node:assert/strict'
 import { generateKeyPairSync } from 'node:crypto'
 import { afterEach, describe, it } from 'node:test'
 
-import type { MasonTransport } from './compositions/build/mason'
+import { secretsKeyOf } from './mason'
+import { type Master, openMaster } from './masonClient'
 import { forgetAll, hide } from './redact'
 import {
+  answerOf,
+  type FakeFault,
+  type FakeMason,
   fakeMason,
   SECRETS_PROJECT,
   spaceJson,
@@ -12,7 +16,7 @@ import {
   TEST_SECRETS,
   TEST_TESTER_KEY,
   TEST_WORK_KEY,
-  testTarget
+  WRONG_PIN
 } from './test/fakeMason'
 import {
   checkTestingSecrets,
@@ -30,31 +34,30 @@ afterEach(() => {
   forgetAll()
 })
 
-const SECRETS_KEY = {
-  key: TEST_TESTER_KEY,
-  source: 'MASON_SECRETS_KEY'
-} as const
-
 const TESTER_REFUSAL =
   /with your tester key \(MASON_SECRETS_KEY\); it needs projects\.read and secrets\.read on fixture-project$/
 
-/** A transport answering every request with one status and body. */
-const answering =
-  (status: number, body: string): MasonTransport =>
-  async () => ({ status, headers: {}, body: Buffer.from(body) })
+/** The master on the tester key, or another, with each call sent once. */
+const masterOf = async (
+  fake: FakeMason,
+  key = TEST_TESTER_KEY
+): Promise<Master> => await fake.master({ key, retryDelays: [] })
+
+/** A master that gives these answers in order, and then the last one again. */
+const answering = async (...answers: FakeFault[]): Promise<Master> => {
+  const fake = fakeMason()
+  fake.fault = () => (answers.length > 1 ? answers.shift() : answers[0])
+  return await masterOf(fake)
+}
 
 describe('fetchTestingSecrets', () => {
   it('lists, then fetches only the named default variants by id, all with the tester key', async () => {
     const fake = fakeMason()
     fake.addSecret('IP_API', 'test-ip-limited-0001', { configs: ['ios'] })
-    const values = await fetchTestingSecrets(
-      {
-        target: testTarget(),
-        secretsKey: SECRETS_KEY,
-        transport: fake.transport
-      },
-      ['IP_API', 'DEV_SPACE']
-    )
+    const values = await fetchTestingSecrets({ master: await masterOf(fake) }, [
+      'IP_API',
+      'DEV_SPACE'
+    ])
     assert.deepEqual(values, {
       IP_API: TEST_SECRETS.IP_API,
       DEV_SPACE: TEST_SECRETS.DEV_SPACE
@@ -76,10 +79,7 @@ describe('fetchTestingSecrets', () => {
     assert.equal(hide(TEST_SECRETS.IP_API), '<hidden>')
     // No name, no request:
     assert.deepEqual(
-      await fetchTestingSecrets(
-        { target: testTarget(), secretsKey: SECRETS_KEY },
-        []
-      ),
+      await fetchTestingSecrets({ master: await masterOf(fake) }, []),
       {}
     )
   })
@@ -91,14 +91,11 @@ describe('fetchTestingSecrets', () => {
     fake.addSecret('B', 'test-text-0001', { as: 'text' })
     fake.addSecret('C', 'test-contents-0001', { as: 'contents' })
     assert.deepEqual(
-      await fetchTestingSecrets(
-        {
-          target: testTarget(),
-          secretsKey: SECRETS_KEY,
-          transport: fake.transport
-        },
-        ['A', 'B', 'C']
-      ),
+      await fetchTestingSecrets({ master: await masterOf(fake) }, [
+        'A',
+        'B',
+        'C'
+      ]),
       { A: 'test-value-0001', B: 'test-text-0001', C: 'test-contents-0001' }
     )
     assert.equal(hide('test-contents-0001'), '<hidden>')
@@ -110,11 +107,7 @@ describe('fetchTestingSecrets', () => {
       variant => variant.name !== 'IP_API'
     )
     fake.addSecret('IP_API', 'test-ip-limited-0001', { configs: ['ios'] })
-    const ctx = {
-      target: testTarget(),
-      secretsKey: SECRETS_KEY,
-      transport: fake.transport
-    }
+    const ctx = { master: await masterOf(fake) }
     await assert.rejects(
       fetchTestingSecrets(ctx, ['IP_API']),
       /^Blocked: secret ipApi has no default variant in Mason's fixture-project secrets \(IP_API\)$/
@@ -135,9 +128,7 @@ describe('fetchTestingSecrets', () => {
     await assert.rejects(
       fetchTestingSecrets(
         {
-          target: testTarget(),
-          secretsKey: { key: TEST_WORK_KEY, source: 'MASON_SECRETS_KEY' },
-          transport: fake.transport,
+          master: await masterOf(fake, TEST_WORK_KEY),
           project: SECRETS_PROJECT
         },
         ['IP_API']
@@ -155,9 +146,7 @@ describe('fetchTestingSecrets', () => {
     await assert.rejects(
       fetchTestingSecrets(
         {
-          target: testTarget(),
-          secretsKey: SECRETS_KEY,
-          transport: answering(404, '{}'),
+          master: await answering(answerOf(404, '{}')),
           project: SECRETS_PROJECT
         },
         ['IP_API']
@@ -165,36 +154,19 @@ describe('fetchTestingSecrets', () => {
       TESTER_REFUSAL
     )
     await assert.rejects(
-      fetchTestingSecrets(
-        {
-          target: testTarget(),
-          secretsKey: { key: 'nobody', source: 'MASON_SECRETS_KEY' },
-          transport: fake.transport
-        },
-        ['IP_API']
-      ),
+      fetchTestingSecrets({ master: await masterOf(fake, 'nobody') }, [
+        'IP_API'
+      ]),
       /^Blocked: Mason refused your tester key \(MASON_SECRETS_KEY\) \(401\)$/
     )
     // A variant fetch refused after the list:
-    let calls = 0
-    const listThenRefuse: MasonTransport = async () => {
-      calls += 1
-      return calls === 1
-        ? {
-            status: 200,
-            headers: {},
-            body: Buffer.from(
-              JSON.stringify([{ id: 'x', name: 'IP_API', configs: [] }])
-            )
-          }
-        : { status: 403, headers: {}, body: Buffer.from('{}') }
-    }
     await assert.rejects(
       fetchTestingSecrets(
         {
-          target: testTarget(),
-          secretsKey: SECRETS_KEY,
-          transport: listThenRefuse,
+          master: await answering(
+            answerOf(200, '[{"id":7,"name":"IP_API","configs":[]}]'),
+            answerOf(403, '{}')
+          ),
           project: SECRETS_PROJECT
         },
         ['IP_API']
@@ -204,85 +176,120 @@ describe('fetchTestingSecrets', () => {
   })
 
   it('answers 500, a network failure, a non-JSON or non-list answer as a harness fault', async () => {
-    const ctx = (transport: MasonTransport): any => ({
-      target: testTarget(),
-      secretsKey: SECRETS_KEY,
-      transport,
-      project: SECRETS_PROJECT
-    })
-    const faults: Array<[MasonTransport, RegExp]> = [
-      [answering(500, '{}'), /Mason answered 500 for the list/],
+    const faults: Array<[FakeFault, RegExp]> = [
+      [answerOf(500, '{}'), /Mason answered 500 for the list/],
       [
-        async () => {
-          throw new Error('connect ECONNREFUSED')
-        },
-        /the list of the fixture-project project's secrets on .* failed: connect ECONNREFUSED/
+        'drop',
+        /the list of the fixture-project project's secrets on .* failed: .*(socket hang up|ECONNRESET)/
       ],
-      [answering(200, 'not json'), /is not a list/],
-      [answering(200, '{"secrets":{}}'), /is not a list/]
+      [
+        answerOf(200, 'not json'),
+        /the list of the fixture-project project's secrets on .* failed: .*the answer is not JSON/
+      ],
+      [
+        answerOf(200, '{"secrets":{}}'),
+        /^Mason's list of the fixture-project project's secrets is malformed: Expected an array/
+      ],
+      [
+        answerOf(200, '[{"id":7,"name":"IP_API","configs":[]},null]'),
+        /project's secrets is malformed: /
+      ],
+      [
+        answerOf(200, '[{"id":"x","name":"IP_API","configs":[]}]'),
+        /project's secrets is malformed: /
+      ],
+      [
+        // Empty configs are the default variant's, so none is not read as that:
+        answerOf(200, '[{"id":7,"name":"IP_API"}]'),
+        /project's secrets is malformed: /
+      ]
     ]
-    for (const [transport, message] of faults)
+    for (const [fault, message] of faults) {
+      const master = await answering(fault)
       await assert.rejects(
-        fetchTestingSecrets(ctx(transport), ['IP_API']),
+        fetchTestingSecrets({ master, project: SECRETS_PROJECT }, ['IP_API']),
         (error: Error) => {
           assert.equal(error.name, 'HarnessFault')
           assert.match(error.message, message)
           return true
         }
       )
-    // A variant answer with no value:
-    let calls = 0
-    const noValue: MasonTransport = async () => {
-      calls += 1
-      return {
-        status: 200,
-        headers: {},
-        body: Buffer.from(
-          calls === 1
-            ? JSON.stringify({ secrets: [{ id: 'x', name: 'IP_API' }, null] })
-            : '{}'
-        )
-      }
     }
-    await assert.rejects(
-      fetchTestingSecrets(ctx(noValue), ['IP_API']),
-      /holds no value/
+    // A variant answer with no value, of which nothing is quoted:
+    for (const body of [
+      '{}',
+      'null',
+      '"test-odd-secret"',
+      '{"value":["test-odd-secret"]}'
+    ]) {
+      const noValue = await answering(
+        answerOf(200, '[{"id":7,"name":"IP_API","configs":[]}]'),
+        answerOf(200, body)
+      )
+      await assert.rejects(
+        fetchTestingSecrets({ master: noValue, project: SECRETS_PROJECT }, [
+          'IP_API'
+        ]),
+        (error: Error) => {
+          assert.equal(error.name, 'HarnessFault')
+          assert.match(error.message, /holds no value$/)
+          assert.ok(!error.message.includes('test-odd-secret'))
+          return true
+        }
+      )
+    }
+  })
+
+  it('blocks a tester key no header can carry, naming that key', async () => {
+    const fake = fakeMason()
+    const master = openMaster({
+      target: await fake.target(),
+      key: `${TEST_TESTER_KEY}\n`
+    })
+    await assert.rejects(secretsProjectOf(master), {
+      name: 'Blocked',
+      message: /^your tester key \(MASON_SECRETS_KEY\): it holds a character/
+    })
+    assert.deepEqual(fake.requests, [])
+  })
+
+  it('quotes nothing of an answer it cannot read, which can be a secret', async () => {
+    const master = await answering(
+      answerOf(200, '[{"id":7,"name":"IP_API","configs":[]}]'),
+      answerOf(200, 'a-secret-not-in-json-0001')
     )
-    // A pin mismatch stays blocked:
     await assert.rejects(
-      fetchTestingSecrets(
-        ctx(async () => {
-          const error = new Error('pin')
-          error.name = 'Blocked'
-          throw error
-        }),
-        ['IP_API']
-      ),
-      (error: Error) => error.name === 'Blocked'
+      fetchTestingSecrets({ master, project: SECRETS_PROJECT }, ['IP_API']),
+      (error: Error) => {
+        assert.equal(error.name, 'HarnessFault')
+        assert.ok(!error.message.includes('a-secret-not-in-json-0001'))
+        return true
+      }
     )
+  })
+
+  it('blocks a pin mismatch', async () => {
+    const fake = fakeMason()
+    const master = await fake.master({
+      key: TEST_TESTER_KEY,
+      target: { pin: WRONG_PIN }
+    })
+    await assert.rejects(fetchTestingSecrets({ master }, ['IP_API']), {
+      name: 'Blocked',
+      message: /does not match the pin/
+    })
+    assert.deepEqual(fake.requests, [])
   })
 })
 
 describe('secretsProjectOf', () => {
   it("takes the one project the tester key's scopes show", async () => {
     const fake = fakeMason()
-    assert.equal(
-      await secretsProjectOf(testTarget(), TEST_TESTER_KEY, fake.transport),
-      SECRETS_PROJECT
-    )
+    assert.equal(await secretsProjectOf(await masterOf(fake)), SECRETS_PROJECT)
     assert.deepEqual(
       fake.requests.map(request => [request.path, request.authorization]),
       [['/api/v2/projects', `Bearer ${TEST_TESTER_KEY}`]]
     )
-    // Mason's list holds project objects; a bare name or a wrapped list reads too:
-    for (const body of [
-      JSON.stringify(['other-project']),
-      JSON.stringify({ projects: [{ slug: 'other-project' }] })
-    ])
-      assert.equal(
-        await secretsProjectOf(testTarget(), 'k', answering(200, body)),
-        'other-project'
-      )
   })
 
   it('blocks a tester key that sees no project, or two, naming how many', async () => {
@@ -290,7 +297,7 @@ describe('secretsProjectOf', () => {
     const tester = fake.principals.get(TEST_TESTER_KEY)!
     tester.projects = []
     await assert.rejects(
-      secretsProjectOf(testTarget(), TEST_TESTER_KEY, fake.transport),
+      secretsProjectOf(await masterOf(fake)),
       (error: Error) => {
         assert.equal(error.name, 'Blocked')
         assert.equal(error.message, oneProject(0))
@@ -299,7 +306,7 @@ describe('secretsProjectOf', () => {
     )
     tester.projects = [SECRETS_PROJECT, 'edge-react-gui']
     await assert.rejects(
-      secretsProjectOf(testTarget(), TEST_TESTER_KEY, fake.transport),
+      secretsProjectOf(await masterOf(fake)),
       (error: Error) => {
         assert.equal(error.name, 'Blocked')
         assert.equal(error.message, oneProject(2))
@@ -313,14 +320,7 @@ describe('secretsProjectOf', () => {
     // The command that fetches stops there, before any list:
     const before = fake.requests.length
     await assert.rejects(
-      fetchTestingSecrets(
-        {
-          target: testTarget(),
-          secretsKey: SECRETS_KEY,
-          transport: fake.transport
-        },
-        ['IP_API']
-      ),
+      fetchTestingSecrets({ master: await masterOf(fake) }, ['IP_API']),
       /it sees 2$/
     )
     assert.deepEqual(
@@ -331,34 +331,35 @@ describe('secretsProjectOf', () => {
 
   it('blocks 401 and 403, and answers any other failure as a harness fault', async () => {
     await assert.rejects(
-      secretsProjectOf(testTarget(), 'nobody', fakeMason().transport),
+      secretsProjectOf(await masterOf(fakeMason(), 'nobody')),
       /^Blocked: Mason refused your tester key \(MASON_SECRETS_KEY\) \(401\)$/
     )
     const noRead = fakeMason()
     noRead.principals.get(TEST_TESTER_KEY)!.permissions = ['secrets.read']
     await assert.rejects(
-      secretsProjectOf(testTarget(), TEST_TESTER_KEY, noRead.transport),
+      secretsProjectOf(await masterOf(noRead)),
       /^Blocked: Mason answered 403 for the projects your tester key \(MASON_SECRETS_KEY\) sees on .*; it needs projects\.read$/
     )
-    const faults: Array<[MasonTransport, RegExp]> = [
-      [answering(500, '{}'), /^Mason answered 500 for the projects /],
-      [answering(200, '{"projects":{}}'), /sees is not a list$/],
+    const faults: Array<[FakeFault, RegExp]> = [
+      [answerOf(500, '{}'), /^Mason answered 500 for the projects /],
       [
-        async () => {
-          throw new Error('connect ECONNREFUSED')
-        },
-        /^listing the projects .* on .* failed: connect ECONNREFUSED$/
+        answerOf(200, '{"projects":{}}'),
+        /^Mason's list of the projects .* sees is malformed: Expected an array/
+      ],
+      [answerOf(200, '[{"slug":"a"},null]'), /sees is malformed: /],
+      [
+        'drop',
+        /^listing the projects .* on .* failed: .*(socket hang up|ECONNRESET)/
       ]
     ]
-    for (const [transport, message] of faults)
-      await assert.rejects(
-        secretsProjectOf(testTarget(), 'k', transport),
-        (error: Error) => {
-          assert.equal(error.name, 'HarnessFault')
-          assert.match(error.message, message)
-          return true
-        }
-      )
+    for (const [fault, message] of faults) {
+      const master = await answering(fault)
+      await assert.rejects(secretsProjectOf(master), (error: Error) => {
+        assert.equal(error.name, 'HarnessFault')
+        assert.match(error.message, message)
+        return true
+      })
+    }
   })
 })
 
@@ -613,12 +614,7 @@ describe('checkTestingSecrets', () => {
     )
     fake.addSecret('IP_API', 'test-ip-limited-0001', { configs: ['ios'] })
     assert.deepEqual(
-      await checkTestingSecrets(
-        testTarget(),
-        SECRETS_KEY,
-        SECRETS_PROJECT,
-        fake.transport
-      ),
+      await checkTestingSecrets(await masterOf(fake), SECRETS_PROJECT),
       [
         { name: 'TESTING_SPACE', state: 'present' },
         { name: 'DEV_SPACE', state: 'missing' },
@@ -633,10 +629,8 @@ describe('checkTestingSecrets', () => {
     )
     await assert.rejects(
       checkTestingSecrets(
-        testTarget(),
-        SECRETS_KEY,
-        SECRETS_PROJECT,
-        answering(403, '{}')
+        await answering(answerOf(403, '{}')),
+        SECRETS_PROJECT
       ),
       TESTER_REFUSAL
     )
@@ -646,14 +640,13 @@ describe('checkTestingSecrets', () => {
 describe('testingSecrets', () => {
   it('fetches each name once, resolving the tester key only when one is needed', async () => {
     const fake = fakeMason()
-    let targets = 0
+    const master = await masterOf(fake)
+    let opened = 0
     const secrets = testingSecrets({
-      target: () => {
-        targets += 1
-        return testTarget()
-      },
-      env: { MASON_SECRETS_KEY: TEST_TESTER_KEY },
-      transport: fake.transport
+      master: () => {
+        opened += 1
+        return master
+      }
     })
     const space = await secrets.space('TESTING_SPACE')
     assert.equal(space.bucket, 'fixture-bucket')
@@ -673,12 +666,14 @@ describe('testingSecrets', () => {
         .length,
       1
     )
-    assert.equal(targets, 2)
+    assert.equal(opened, 2)
 
+    // With no tester key, only a name asks for one:
     const keyless = testingSecrets({
-      target: testTarget,
-      env: {},
-      transport: fake.transport
+      master: () => {
+        secretsKeyOf({})
+        return master
+      }
     })
     await assert.rejects(
       keyless.value('IP_API'),

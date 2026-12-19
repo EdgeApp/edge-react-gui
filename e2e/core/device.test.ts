@@ -1,12 +1,17 @@
 /**
  * @jest-environment node
  */
-import { MasonError } from '@edge.app/mason'
+import { codeFromStatus, MasonError } from '@edge.app/mason'
 import { COMMANDS, type ErrorCode } from '@edge.app/mason-types/testing'
 import { describe, expect, it } from '@jest/globals'
 
 import { commandFailure, makeFakeDevice, stepResult } from '../test/fakeDevice'
-import { engineCodeOf, isCommandFailure, masonCodeOf } from './device'
+import {
+  bareStatusOf,
+  engineCodeOf,
+  isCommandFailure,
+  masonCodeOf
+} from './device'
 
 describe('isCommandFailure', () => {
   it("is true for the library's COMMAND_FAILED, whose result has the step's data and outputs", () => {
@@ -38,6 +43,21 @@ describe('isCommandFailure', () => {
         expect(isCommandFailure(error)).toBe(false)
       }
     }
+  })
+
+  it('tells an answer that names no code from one that does, as the library makes codes up', () => {
+    for (let status = 300; status < 600; status++) {
+      const bare = MasonError.fromResponse(status, '')
+      expect([status, bare.code]).toEqual([status, codeFromStatus(status)])
+      expect(bareStatusOf(bare)).toBe(status)
+      expect(engineCodeOf(bare)).toBeUndefined()
+    }
+    // A refused HEAD, whose code came in a header:
+    const head = MasonError.fromResponse(409, '', undefined, 'LEASE_EXPIRED')
+    expect(bareStatusOf(head)).toBeUndefined()
+    expect(engineCodeOf(head)).toBe('LEASE_EXPIRED')
+    for (const error of [new Error('HTTP 409: x'), 'HTTP 409: x', undefined])
+      expect(bareStatusOf(error)).toBeUndefined()
   })
 
   it('is false for every other code', () => {

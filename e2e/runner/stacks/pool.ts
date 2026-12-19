@@ -56,7 +56,7 @@ import { join } from 'node:path'
 
 import { archive, type CacheContext, resolveRef } from '../compositions/cache'
 import type { RunnerConfig } from '../config'
-import { Blocked, HarnessFault, MasonError } from '../errors'
+import { Blocked, HarnessFault, sentenceOf, wireStatusOf } from '../errors'
 import { type Exec, type Remote, writePrivate } from '../exec'
 import type { PushMode, StackHandle } from '../harness'
 import type { AddressPair, Machine, Machines } from '../machines'
@@ -380,9 +380,7 @@ function heldRefusal(
 
 /** A Mason 422 naming an address pair that is not free. */
 const pairTaken = (error: unknown): boolean =>
-  error instanceof MasonError &&
-  error.status === 422 &&
-  /address pair/i.test(error.sentence)
+  wireStatusOf(error) === 422 && /address pair/i.test(sentenceOf(error))
 
 /** The pool's pairs, by pool name. */
 async function poolPairs(
@@ -959,8 +957,7 @@ export async function down(
         const now = await ctx.machines.get(machineId)
         if (now.state !== 'destroyed') still.push(machineId)
       } catch (error) {
-        if (!(error instanceof MasonError && error.status === 404))
-          still.push(machineId)
+        if (wireStatusOf(error) !== 404) still.push(machineId)
       }
     }
     left = still

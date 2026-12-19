@@ -131,6 +131,18 @@ export function outageOf(error: unknown): string | undefined {
   return undefined
 }
 
+/**
+ * Why a call to the master may be asked again: `HTTP <status>` for a 502, 503
+ * or 504, or the code of a connection that was lost or never made. An unknown
+ * host is ridden here, as it is not for a device. Any other answer, a refused
+ * certificate and a call its caller ended are none.
+ */
+export function masterAwayOf(error: unknown): string | undefined {
+  const status = wireStatusOf(error)
+  if (status == null) return networkCode(error)
+  return status in AWAY_STATUSES ? `HTTP ${status}` : undefined
+}
+
 /** A limit as people say it: `30 s`, or `5 min`. */
 export const spanOf = (ms: number): string =>
   ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`

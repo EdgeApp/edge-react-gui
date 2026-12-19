@@ -84,7 +84,7 @@ import {
   type SurfaceName
 } from './harness'
 import type { Loaded } from './load'
-import { MasonWatch } from './masonOutage'
+import { MasonWatch, outageOf } from './masonOutage'
 import {
   allMatchesExcluded,
   excludedSet,
@@ -166,7 +166,7 @@ export interface RunDeps {
   readStack: (ref: string) => Promise<StackHandle>
   control: (handle: StackHandle) => ControlClient
   goldens: () => Promise<GoldenStore>
-  download: (buildId: number, path: string, part: string) => Promise<void>
+  download: (buildId: number, path: string) => Promise<void>
   /** Builds the checkout's CLI (edgeCli.ts), for a spec that declares `cli: true`. */
   edgeCli: (checkout: string) => Promise<EdgeCli>
   containment?: Containment
@@ -386,8 +386,7 @@ export async function runTest(
     const runId = `${stamp(started)}-${randomBytes(2).toString('hex')}`
     label = `edge-e2e ${runId}`
     // Every lock and claim this process takes (the module cache's clones,
-    // composition and pack claims, build downloads) names this run, as does
-    // a build download's part file:
+    // composition and pack claims, build downloads) names this run:
     setLockRunId(runId)
     runDir =
       options.runDir ??
@@ -787,9 +786,17 @@ export async function runTest(
   } finally {
     // 11. Releases in reverse order, then the stack:
     for (const device of [...held].reverse()) {
+      const lease = device.handle.lease.id
+      // The release of a lease that was over already resolves like any other,
+      // so the log has to say that the phone was lost before the end:
+      const ended = watch?.client.leaseOf(device.device.id) !== lease
       try {
         await device.release()
-        say(`released ${device.device.id} (lease ${device.handle.lease.id})`)
+        say(
+          ended
+            ? `the lease ${lease} on ${device.device.id} had already ended`
+            : `released ${device.device.id} (lease ${lease})`
+        )
       } catch (error) {
         say(
           `could not release ${device.device.id}: ${(error as Error).message}`
@@ -804,11 +811,15 @@ export async function runTest(
         try {
           live = await watch.client.leases()
         } catch (error) {
+          // The watch has ridden an outage out already, so it is not asked
+          // again after one:
+          const last = tries > 0 || outageOf(error) != null
           say(
             `could not list this run's leases${
-              tries === 0 ? ' (trying once more)' : ''
+              last ? '' : ' (trying once more)'
             }: ${(error as Error).message}`
           )
+          if (last) break
         }
       }
       const ours = (live ?? []).filter(
@@ -852,7 +863,7 @@ export async function runTest(
     status = 'harness-error'
     reason = watch?.reason(reason)
   }
-  // The devices target refused the key mid-run (401 or 403):
+  // A devices call met a block mid-run (a refused key, say):
   if (watch?.refused != null && status !== 'blocked') {
     status = 'blocked'
     reason = watch.refused

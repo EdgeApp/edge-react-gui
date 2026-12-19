@@ -1,6 +1,8 @@
-// The `mason` binary the runner runs (`mason ssh`, `mason scp`,
-// `mason ssh-config`): the one the `@edge.app/mason` devDependency bundles,
-// never PATH's.
+// The `mason` binary: the one the `@edge.app/mason` devDependency bundles,
+// never PATH's. The runner runs it for `mason ssh`, `mason scp` and
+// `mason ssh-config`, and the library runs it to pack each file it uploads
+// and to write each lease it records. masonClient.ts resolves it before the
+// first connect, so every command that reaches a device blocks without it.
 //
 //   1. MASON_CLI_BIN when set: a whole bundle's bin/mason, with its drivers/
 //      beside bin/ (a lone binary is refused);

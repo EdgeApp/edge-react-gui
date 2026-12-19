@@ -125,8 +125,7 @@ function world(overrides: Partial<StackContext> = {}): World {
     const home = mkdtempSync(join(tmpdir(), 'edge-e2e-pool-'))
     return {
       machines: machinesClient({
-        target: testTarget({ key }),
-        transport: mason.transport,
+        master: mason.open({ target: testTarget({ key }) }),
         sleep: async () => undefined,
         pollMs: 0
       }),
@@ -1173,6 +1172,43 @@ describe('two keys: a stack is its owner key alone', () => {
       /is not all gone: .* is not destroyed yet; run stack down again/
     )
     assert.ok(w.lines.includes("Copied none of the stack's logs back."))
+  })
+})
+
+describe('down, confirming a machine Mason will not show', () => {
+  /** A stack whose machine answers each look after its destroy with `fault`. */
+  async function downWith(
+    fault: number
+  ): Promise<{ w: ReturnType<typeof world>; id: string; looks: () => number }> {
+    const w = world()
+    const { id, machine } = await up(w.ctx, w.options)
+    let destroyed = false
+    let looks = 0
+    w.mason.fault = request => {
+      if (!request.url.pathname.endsWith(`/test-machines/${machine}`))
+        return undefined
+      if (request.method === 'DELETE') destroyed = true
+      if (request.method !== 'GET' || !destroyed) return undefined
+      looks++
+      return fault
+    }
+    return { w, id, looks: () => looks }
+  }
+
+  it('takes a 404 for a machine that is gone', async () => {
+    const { w, id, looks } = await downWith(404)
+    await down(w.ctx, id)
+    assert.equal(looks(), 1)
+    assert.ok(w.lines.some(line => line.startsWith(`${id} is down: `)))
+  })
+
+  it('does not take a 500 for one, however often it looks', async () => {
+    const { w, id, looks } = await downWith(500)
+    await assert.rejects(
+      down(w.ctx, id),
+      /is not all gone: .* is not destroyed yet; run stack down again/
+    )
+    assert.equal(looks(), w.ctx.confirmTries)
   })
 })
 

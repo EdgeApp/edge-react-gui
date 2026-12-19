@@ -30,7 +30,8 @@ import {
   STACK_SET
 } from './apps'
 import { type DevicesClient, devicesClient } from './devices'
-import { type FakeMason, fakeMason } from './test/fakeMason'
+import { HarnessFault } from './errors'
+import { type FakeMason, fakeMason, TEST_WORK_KEY } from './test/fakeMason'
 
 const IOS = 'phone-1@lab'
 const IOS_APP = { appId: 'co.edgesecure.app' }
@@ -433,12 +434,11 @@ describe('apps', () => {
   it('downloads one build once for two runs installing it at once, each getting the whole file', async () => {
     const { ctx, fake } = await setup()
     const bytes = fake.buildBytes(44)
-    const parts: string[] = []
     // A slow download, written in two halves, so the other run looks while
     // it is half written:
-    ctx.download = async (id: number, path: string, part: string) => {
+    ctx.download = async (id: number, path: string) => {
       ctx.downloads.push(id)
-      parts.push(part)
+      const part = `${path}.part-0001`
       writeFileSync(part, bytes.subarray(0, bytes.length / 2))
       await new Promise(resolve => setTimeout(resolve, 50))
       writeFileSync(part, bytes)
@@ -455,9 +455,6 @@ describe('apps', () => {
     assert.equal(a, b)
     assert.deepEqual(ctx.downloads, [44])
     assert.ok(readFileSync(a).equals(bytes))
-    // The download went to its run's own part file, gone once renamed:
-    assert.equal(parts.length, 1)
-    assert.match(parts[0], /44\/edge-44\.ipa\.Run[AB]\.part$/)
     assert.deepEqual(readdirSync(join(ctx.buildsDir, '44')), ['edge-44.ipa'])
   })
 
@@ -473,12 +470,11 @@ describe('apps', () => {
       done = resolve
     })
     // Run A's slow download ends a minute before the time its lock names:
-    ctx.download = async (id: number, path: string, part: string) => {
+    ctx.download = async (id: number, path: string) => {
       ctx.downloads.push(id)
       lock = JSON.parse(readFileSync(lockPath, 'utf8'))
       await ended
-      writeFileSync(part, bytes)
-      renameSync(part, path)
+      writeFileSync(path, bytes)
     }
     const timed = (runId: string): Parameters<typeof localBuild>[0] => ({
       ...ctx,
@@ -511,8 +507,10 @@ describe('apps', () => {
     const { ctx } = await setup()
     const dir = join(ctx.buildsDir, '46')
     mkdirSync(dir, { recursive: true })
+    // Mason's library names its own, and an older runner its run's:
+    writeFileSync(join(dir, 'edge-46.ipa.part-0a1b2c3d'), 'half')
     writeFileSync(join(dir, 'edge-46.ipa.20261201-0900-dead.part'), 'half')
-    // An older runner, which takes no lock, may still be writing its own:
+    // A still older runner, which takes no lock, may still be writing its own:
     writeFileSync(join(dir, 'edge-46.ipa.part'), 'older')
     const file = await localBuild(ctx, { id: 46, platform: 'ios' })
     assert.deepEqual(readdirSync(dir).sort(), [
@@ -522,17 +520,21 @@ describe('apps', () => {
     assert.equal(file, join(dir, 'edge-46.ipa'))
   })
 
-  it('leaves no part file and no build after a failed download', async () => {
+  it('leaves no build after a failed download, and the next one removes what it left', async () => {
     const { ctx } = await setup()
-    ctx.download = async (_id: number, _path: string, part: string) => {
-      writeFileSync(part, 'half')
+    const whole = ctx.download
+    ctx.download = async (_id: number, path: string) => {
+      // A process killed here leaves its part file:
+      writeFileSync(`${path}.part-0002`, 'half')
       throw new Error('connection reset')
     }
     await assert.rejects(
       localBuild(ctx, { id: 45, platform: 'android' }),
       /connection reset/
     )
-    assert.deepEqual(readdirSync(join(ctx.buildsDir, '45')), [])
+    ctx.download = whole
+    await localBuild(ctx, { id: 45, platform: 'android' })
+    assert.deepEqual(readdirSync(join(ctx.buildsDir, '45')), ['edge-45.apk'])
   })
 
   it('downloads a build once per build id and reuses it', async () => {
@@ -627,7 +629,7 @@ describe('apps', () => {
       )
     )
     assert.equal(fake.devices.uninstalls.length, 4)
-    // Any other answer is passed over too, said in full, since what Mason answers for a missing app is not yet known:
+    // Any other answer is passed over too, its message said, since what Mason answers for a missing app is not yet known:
     let refusals = 0
     fake.devices.fail = ({ method }) =>
       method === 'DELETE' && refusals++ === 0
@@ -666,7 +668,7 @@ describe('apps', () => {
       fake.devices.uninstalls.slice(7).map(row => row.appId),
       ['com.example.other']
     )
-    // A lost lease or a refused key is thrown, as the install would fail alike:
+    // A lost lease, an engine's FORBIDDEN and a refused key are thrown, as the install would fail alike:
     fake.devices.fail = ({ method }) =>
       method === 'DELETE'
         ? { status: 409, code: 'LEASE_EXPIRED', message: 'lease gone' }
@@ -677,9 +679,19 @@ describe('apps', () => {
     await devices.lease(IOS, { ttlSec: 60, label: 'l' })
     fake.devices.fail = ({ method }) =>
       method === 'DELETE'
-        ? { status: 403, code: 'FORBIDDEN', message: 'key refused' }
+        ? { status: 403, code: 'FORBIDDEN', message: 'not your lease' }
         : undefined
-    await assert.rejects(installBuild(ctx, IOS, file, IOS_APP), /key refused/)
+    await assert.rejects(
+      installBuild(ctx, IOS, file, IOS_APP),
+      /not your lease/
+    )
+    fake.devices.fail = undefined
+    fake.devices.key = 'a-revoked-key-0001'
+    await assert.rejects(installBuild(ctx, IOS, file, IOS_APP), {
+      name: 'Blocked',
+      message: /answered 401 to the devices target uninstall/
+    })
+    fake.devices.key = TEST_WORK_KEY
     // A Mason outage that outlasts the ride is thrown,
     // and nothing is installed:
     const installsBefore = fake.devices.seen.filter(
@@ -703,13 +715,13 @@ describe('apps', () => {
       throw bare
     }
     await assert.rejects(installBuild(ctx, IOS, file, IOS_APP), bare)
-    // Any error but Mason's own answer (a dropped connection after the
-    // client's retries) is thrown as it is:
-    const hangUp = new Error('socket hang up')
+    // Any error that is not the library's (a fault of the runner's own) is
+    // thrown as it is:
+    const broke = new HarnessFault('the runner broke')
     ctx.devices.uninstall = async () => {
-      throw hangUp
+      throw broke
     }
-    await assert.rejects(installBuild(ctx, IOS, file, IOS_APP), hangUp)
+    await assert.rejects(installBuild(ctx, IOS, file, IOS_APP), broke)
     assert.equal(
       fake.devices.seen.filter(
         row => row.method === 'POST' && row.path.endsWith('/apps')

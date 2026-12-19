@@ -1,36 +1,41 @@
-// Mason's test machines, address pairs and snapshots, on the work key
-// (mason.ts `workTarget`) over the one pinned transport (build/mason.ts).
-// Mason makes each machine on its own cloud account, reaches it through its
-// SSH relay (exec.ts `relayRemote`), and ends it at its TTL whatever happens
+// Mason's test machines, address pairs and snapshots, on the work key, over
+// the library's client of the master (masonClient.ts `openMaster`). Mason
+// makes each machine on its own cloud account, reaches it through its SSH
+// relay (exec.ts `relayRemote`), and ends it at its TTL whatever happens
 // here. No cloud token is held on this side.
 //
-//   machinesClient({ target })
+//   machinesClient({ master })
 //     .create / .get / .list / .destroy / .logs   one machine
 //     .waitFor(id, states) / .make(request)       a machine once it is ready
 //     .addresses({ available })                   the address pairs
 //     .snapshot(name) / .takeSnapshot / .waitSnapshot   images
 //
-// A read that fails on the network, or that a gateway answers 502, 503 or
-// 504, is asked again three times. A write is never repeated: a create that
-// may have happened is not made twice. Any other answer of 400 or more is a
-// `MasonError` with Mason's status and its own sentence; the caller turns
-// the sentences it knows into a `Blocked`.
+// A read that a gateway answers 502, 503 or 504, or whose connection is lost
+// or goes silent, is asked again three times, on top of the library's own
+// quick retries. A write is never repeated, by the library or here: after any
+// failure that may have followed an accepted create, a 2xx that is not JSON
+// among them, Mason may still make the machine, and a second request would
+// make a second one. Each create is labelled or named by its caller, so
+// `stack down` and `stack reap` find its machine if it comes up after all. A
+// refused key or pin is `Blocked`; any other refusal is the library's
+// `MasonError` with Mason's status (errors.ts `wireStatusOf`) and sentence,
+// and the caller turns the sentences it knows into a `Blocked`.
 
-import { httpsTransport, type MasonTransport } from './compositions/build/mason'
-import { HarnessFault, MasonError } from './errors'
-import { type MasonTarget, pinMismatchOf } from './mason'
-import { networkCode } from './masonOutage'
+import type {
+  AddressPair as MasonAddressPair,
+  MasonMaster,
+  Snapshot as MasonSnapshot,
+  TestMachine,
+  TestMachineRequest,
+  TestMachineState
+} from '@edge.app/mason'
+
+import { HarnessFault, wireStatusOf } from './errors'
+import { type Master, outcomeOf } from './masonClient'
+import { masterAwayOf } from './masonOutage'
 
 /** A Mason test machine's states. */
-export type MachineState =
-  | 'creating'
-  | 'initializing'
-  | 'ready'
-  | 'init-failed'
-  | 'destroying'
-  | 'destroyed'
-  | 'snapshotting'
-  | 'restoring'
+export type MachineState = TestMachineState
 
 /**
  * The states of a machine that is still there. Mason's list holds every
@@ -47,62 +52,51 @@ export const LIVE_STATES: MachineState[] = [
 ]
 
 /** A test machine, as Mason answers it (the fields the runner reads). */
-export interface Machine {
-  id: string
-  state: MachineState
-  reason?: string
-  region: string
-  purpose: string
-  labels: string[]
-  owner: string
-  createdAt: number
-  expiresAt: number
-  addressPair?: { name: string; ip: string }
-  fromSnapshot?: string
-}
+export type Machine = Pick<
+  TestMachine,
+  | 'id'
+  | 'state'
+  | 'reason'
+  | 'region'
+  | 'purpose'
+  | 'labels'
+  | 'owner'
+  | 'createdAt'
+  | 'expiresAt'
+  | 'addressPair'
+  | 'fromSnapshot'
+>
 
-/** A machine request (Mason's `TestMachineRequest`, the fields the runner sends). */
-export interface MachineRequest {
-  platform?: { os: string; version?: string; arch?: string; lts?: boolean }
-  fromSnapshot?: string
-  minCores?: number
-  minMemoryGb?: number
-  ttlMinutes: number
-  purpose: string
-  labels?: string[]
-  initScript?: string
-  addressPairName?: string
-  /** The provider region to place a machine with no address pair in (Mason 2.3.0). */
-  region?: string
-}
+/** A machine request (the fields the runner sends). */
+export type MachineRequest = Pick<
+  TestMachineRequest,
+  | 'platform'
+  | 'fromSnapshot'
+  | 'minCores'
+  | 'minMemoryGb'
+  | 'ttlMinutes'
+  | 'purpose'
+  | 'labels'
+  | 'initScript'
+  | 'addressPairName'
+  | 'region'
+>
 
-/** An address pair: a DNS name and its reserved IP. */
-export interface AddressPair {
-  name: string
-  ip: string
-  account: string
-  region: string
-  state: 'free' | 'pending' | 'assigned' | 'outside' | 'invalid' | string
-  machine?: string
-  reason?: string
-}
+/** An address pair: a DNS name and its reserved IP (the fields the runner reads). */
+export type AddressPair = Pick<
+  MasonAddressPair,
+  'name' | 'ip' | 'account' | 'region' | 'state' | 'machine' | 'reason'
+>
 
-/** A snapshot, by id and by the name of a live one. */
-export interface Snapshot {
-  id: string
-  name: string
-  machine: string
-  region: string
-  regions: string[]
-  state: 'creating' | 'available' | 'failed' | 'deleted' | string
-  mode?: string
-  reason?: string
-}
+/** A snapshot, by id and by the name of a live one (the fields the runner reads). */
+export type Snapshot = Pick<
+  MasonSnapshot,
+  'id' | 'name' | 'machine' | 'region' | 'regions' | 'state' | 'mode' | 'reason'
+>
 
 /** How many times a read is asked again, and the pause between. */
 export const READ_RETRIES = 3
 export const READ_PAUSE_MS = 1000
-const RETRY_STATUSES = new Set([502, 503, 504])
 
 /** How long a machine may take to be ready: Mason gives up on SSH after 15 minutes. */
 export const READY_TIMEOUT_MS = 20 * 60 * 1000
@@ -119,8 +113,8 @@ const wait = async (ms: number): Promise<void> => {
 }
 
 export interface MachinesOptions {
-  target: MasonTarget
-  transport?: MasonTransport
+  /** The master, on the work key. */
+  master: Master
   sleep?: (ms: number) => Promise<void>
   clock?: () => number
   /** How often a wait asks again. */
@@ -128,8 +122,6 @@ export interface MachinesOptions {
 }
 
 export interface Machines {
-  /** One call, its JSON answered; 400 or more throws `MasonError`. */
-  call: (method: string, path: string, body?: unknown) => Promise<any>
   create: (request: MachineRequest) => Promise<Machine>
   get: (id: string) => Promise<Machine>
   /** The work key's own live machines (never `?all`). */
@@ -174,93 +166,74 @@ export function logTail(
 
 /** The Mason client for test machines, pairs and snapshots, on the work key. */
 export function machinesClient(options: MachinesOptions): Machines {
-  const { target } = options
-  const transport = options.transport ?? httpsTransport
+  const { master } = options
   const sleep = options.sleep ?? wait
   const clock = options.clock ?? (() => Date.now())
   const pollMs = options.pollMs ?? 5000
-  const segment = (text: string): string => encodeURIComponent(text)
 
-  const send = async (
-    method: string,
-    path: string,
-    body: unknown
-  ): Promise<{ status: number; text: string }> => {
-    const answer = await transport({
-      method,
-      url: new URL(`${target.origin}${path}`),
-      headers: {
-        accept: 'application/json',
-        authorization: `Bearer ${target.key}`,
-        ...(body === undefined ? {} : { 'content-type': 'application/json' })
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      pin: target.pin,
-      pinMismatch: pinMismatchOf(target)
-    })
-    return { status: answer.status, text: answer.body.toString('utf8') }
+  /** One call, sent once; `what` names it in a refused key's message. */
+  const once = async <T>(
+    what: string,
+    make: (client: MasonMaster) => Promise<T>
+  ): Promise<T> => {
+    try {
+      return await master.call(make)
+    } catch (error) {
+      throw outcomeOf(error, {
+        target: master.target,
+        call: what,
+        permission: 'testMachines.lease'
+      })
+    }
   }
 
-  const call = async (
-    method: string,
-    path: string,
-    body?: unknown
-  ): Promise<any> => {
-    const read = method === 'GET'
+  /** A read, asked again while the master is away. */
+  const read = async <T>(
+    what: string,
+    make: (client: MasonMaster) => Promise<T>
+  ): Promise<T> => {
     for (let attempt = 0; ; ++attempt) {
-      let answer: { status: number; text: string }
       try {
-        answer = await send(method, path, body)
+        return await once(what, make)
       } catch (error) {
-        if (!read || networkCode(error) == null || attempt >= READ_RETRIES)
-          throw error
+        if (masterAwayOf(error) == null || attempt >= READ_RETRIES) throw error
         await sleep(READ_PAUSE_MS)
-        continue
       }
-      if (read && RETRY_STATUSES.has(answer.status) && attempt < READ_RETRIES) {
-        await sleep(READ_PAUSE_MS)
-        continue
-      }
-      let json: any
-      try {
-        json = answer.text === '' ? undefined : JSON.parse(answer.text)
-      } catch (error) {
-        json = undefined
-      }
-      if (answer.status >= 400) {
-        const sentence =
-          typeof json?.error === 'string'
-            ? json.error
-            : answer.text.trim().slice(0, 300)
-        throw new MasonError(answer.status, sentence)
-      }
-      if (json === undefined)
-        throw new HarnessFault(
-          `Mason ${method} ${path} answered ${answer.status} with no JSON`
-        )
-      return json
     }
   }
 
   const machines: Machines = {
-    call,
     create: async request =>
-      await call('POST', '/api/v2/test-machines', request),
-    get: async id => await call('GET', `/api/v2/test-machines/${segment(id)}`),
+      await once(
+        'the test machine request',
+        async client => await client.testMachines.create(request)
+      ),
+    get: async id =>
+      await read(
+        `the look at test machine ${id}`,
+        async client => await client.testMachines.get(id)
+      ),
     list: async () => {
-      const all = await call('GET', '/api/v2/test-machines')
+      const all: Machine[] = await read(
+        'the test machine list',
+        async client => await client.testMachines.list()
+      )
       if (!Array.isArray(all))
         throw new HarnessFault(
           'Mason answered a test machine list that is not a list'
         )
-      return all.filter((machine: Machine) =>
-        LIVE_STATES.includes(machine.state)
-      )
+      return all.filter(machine => LIVE_STATES.includes(machine.state))
     },
     destroy: async id =>
-      await call('DELETE', `/api/v2/test-machines/${segment(id)}`),
+      await once(
+        `the end of test machine ${id}`,
+        async client => await client.testMachines.delete(id)
+      ),
     logs: async id =>
-      await call('GET', `/api/v2/test-machines/${segment(id)}/logs`),
+      await read(
+        `the log of test machine ${id}`,
+        async client => await client.testMachines.logs(id)
+      ),
     waitFor: async (id, states, waitOptions = {}) => {
       const timeoutMs = waitOptions.timeoutMs ?? READY_TIMEOUT_MS
       const until = clock() + timeoutMs
@@ -315,27 +288,33 @@ export function machinesClient(options: MachinesOptions): Machines {
       )
     },
     addresses: async ({ available = false } = {}) => {
-      const answer = await call(
-        'GET',
-        `/api/v2/addresses${available ? '?available=1' : ''}`
+      const pairs: AddressPair[] | undefined = await read(
+        'the address pair list',
+        async client => await client.addresses.list({ available })
       )
-      return Array.isArray(answer?.pairs) ? answer.pairs : []
+      return Array.isArray(pairs) ? pairs : []
     },
     snapshot: async name => {
       try {
-        return await call('GET', `/api/v2/snapshots/${segment(name)}`)
+        return await read(
+          `the look at snapshot ${name}`,
+          async client => await client.snapshots.get(name)
+        )
       } catch (error) {
-        if (error instanceof MasonError && error.status === 404)
-          return undefined
+        if (wireStatusOf(error) === 404) return undefined
         throw error
       }
     },
     takeSnapshot: async (id, { name, ttlHours, mode = 'stop' }) =>
-      await call('POST', `/api/v2/test-machines/${segment(id)}/snapshots`, {
-        ...(name == null ? {} : { name }),
-        ...(ttlHours == null ? {} : { ttlHours }),
-        mode
-      }),
+      await once(
+        `the snapshot of test machine ${id}`,
+        async client =>
+          await client.testMachines.snapshot(id, {
+            ...(name == null ? {} : { name }),
+            ...(ttlHours == null ? {} : { ttlHours }),
+            mode
+          })
+      ),
     waitSnapshot: async (name, waitOptions = {}) => {
       const timeoutMs = waitOptions.timeoutMs ?? SNAPSHOT_TIMEOUT_MS
       const until = clock() + timeoutMs

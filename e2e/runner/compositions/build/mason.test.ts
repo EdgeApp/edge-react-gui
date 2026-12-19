@@ -1,56 +1,50 @@
 import assert from 'node:assert/strict'
-import {
-  createReadStream,
-  existsSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync
-} from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:https'
-import { createServer as createTcpServer, type Server } from 'node:net'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 
+import { BUILD_DOWNLOAD_MS } from '../../apps'
 import { errorLine } from '../../errors'
+import { downloadBuild } from '../../masonClient'
 import { networkCode } from '../../masonOutage'
 import { forgetAll, hide } from '../../redact'
 import {
+  answerOf,
+  failingLookup,
+  type FakeFault,
   type FakeMason,
   fakeMason,
+  type FakeMasterOptions,
+  pinOf,
   selfSignedPair,
   serveSpace,
-  TEST_MASON_URL,
-  testTarget
+  trust,
+  WRONG_PIN
 } from '../../test/fakeMason'
 import { E2E_MASONFILE, OLD_MASONFILE } from '../../test/fakes'
 import { claim } from '../cache'
 import {
   activeRun,
   BUILDS_OUTAGE_MS,
+  type BuildsClient,
+  buildsClient,
   DEVELOP_APP,
-  downloadTo,
   E2E_REFUSED_BRANCHES,
   e2eRequestOf,
   ensureRun,
   findE2eBuilds,
   formatDuration,
-  httpsTransport,
-  MASON_IDLE_MS,
-  type MasonClient,
-  masonClient,
-  type MasonHttpRequest,
   packRecordOf,
   type PackRequest,
   packRunRequest,
-  PIN_MISMATCH,
   PRODUCTION_APP,
   requestPack,
   requestRun,
   requireE2eParam,
   runBuilds,
-  spkiPin,
   startRun,
   type WaitContext,
   waitRun
@@ -65,20 +59,41 @@ afterEach(() => {
   forgetAll()
 })
 
-function client(fake: FakeMason): MasonClient {
-  return masonClient({
-    target: testTarget({ key: KEY }),
-    request: fake.transport
+/** The builds client on a fake Mason, its outage waits only counted. */
+async function client(
+  fake: FakeMason,
+  options: FakeMasterOptions & Partial<Timing> = {}
+): Promise<BuildsClient> {
+  const { sleep = async () => undefined, clock, say, ...master } = options
+  return buildsClient({
+    master: await fake.master({ key: KEY, retryDelays: [], ...master }),
+    sleep,
+    clock,
+    say
   })
 }
 
-function waiting(
+interface Timing {
+  sleep: (ms: number) => Promise<void>
+  clock: () => number
+  say: (line: string) => void
+}
+
+/** Gives a fake's next calls these faults, in order. */
+const breaking = (
+  fake: FakeMason,
+  ...faults: Array<FakeFault | undefined>
+): void => {
+  fake.fault = () => faults.shift()
+}
+
+async function waiting(
   fake: FakeMason,
   timeoutMinutes = 90
-): WaitContext & { lines: string[]; pauses: number } {
+): Promise<WaitContext & { lines: string[]; pauses: number }> {
   let clock = 0
   const ctx = {
-    client: client(fake),
+    client: await client(fake),
     lines: [] as string[],
     pauses: 0,
     say: (line: string) => ctx.lines.push(line),
@@ -93,59 +108,37 @@ function waiting(
 }
 
 describe('the builds server client', () => {
-  let close: (() => Promise<void>) | undefined
-  afterEach(async () => {
-    await close?.()
-    close = undefined
-  })
+  const run = {
+    project: 'edge-react-gui',
+    branch: 'develop',
+    commit: COMMIT,
+    params: { e2e: true }
+  }
 
   it('reaches the builds server over HTTPS with the pin, sending the bearer key', async () => {
     const fake = fakeMason()
-    const served = await fake.serve()
-    close = served.close
-    const mason = masonClient({
-      target: testTarget({ origin: served.url, pin: served.pin, key: KEY })
-    })
+    const mason = await client(fake)
     fake.addBuild({ branch: 'develop', commit: COMMIT, platform: 'ios' })
     const builds = await findE2eBuilds(mason, 'develop', COMMIT, PRODUCTION_APP)
     assert.equal(builds.ios?.commit, COMMIT)
     assert.equal(fake.requests[0].authorization, `Bearer ${KEY}`)
     assert.equal(hide(`key ${KEY}`), 'key <hidden>')
-    const posted = await requestRun(
-      mason,
-      {
-        project: 'edge-react-gui',
-        branch: 'develop',
-        commit: COMMIT,
-        params: { e2e: true }
-      },
-      'build',
-      'develop'
-    )
+    const posted = await requestRun(mason, run, 'build', 'develop')
     assert.equal(posted, 'run-1')
-    assert.deepEqual(fake.requests[1].body, {
-      project: 'edge-react-gui',
-      branch: 'develop',
-      commit: COMMIT,
-      params: { e2e: true }
-    })
+    assert.deepEqual(fake.requests[1].body, run)
   })
 
   it('refuses a wrong pin before any request byte', async () => {
     const fake = fakeMason()
-    const served = await fake.serve()
-    close = served.close
-    const other = spkiPin(Buffer.from(selfSignedPair('other').cert))
-    const mason = masonClient({
-      target: testTarget({ origin: served.url, pin: other, key: KEY })
-    })
+    const other = pinOf(selfSignedPair('other').cert)
+    const mason = await client(fake, { target: { pin: other } })
     await assert.rejects(
       findE2eBuilds(mason, 'develop', COMMIT, PRODUCTION_APP),
       (error: Error) => {
         assert.equal(error.name, 'Blocked')
         assert.equal(
           error.message,
-          `Mason's certificate at ${served.url} does not match the pin of your work key (MASON_API_KEY)`
+          `Mason's certificate at ${mason.url} does not match the pin of your work key (MASON_API_KEY)`
         )
         return true
       }
@@ -153,63 +146,57 @@ describe('the builds server client', () => {
     assert.deepEqual(fake.requests, [])
   })
 
-  it('refuses a self-signed the builds server without a pin, by CA verification', async () => {
+  it('refuses a self-signed builds server without a pin, by CA verification, at once', async () => {
     const fake = fakeMason()
-    const served = await fake.serve()
-    close = served.close
-    const mason = masonClient({
-      target: testTarget({ origin: served.url, key: KEY })
+    const slept: number[] = []
+    const mason = await client(fake, {
+      target: { pin: undefined },
+      sleep: async ms => {
+        slept.push(ms)
+      }
     })
     await assert.rejects(
       findE2eBuilds(mason, 'develop', COMMIT, PRODUCTION_APP),
       /self[- ]signed/i
     )
     assert.deepEqual(fake.requests, [])
+    assert.deepEqual(slept, [])
   })
 
   it('blocks 401 or 403 naming the work key and the permission', async () => {
     const fake = fakeMason()
     fake.deny = 401
+    const mason = await client(fake)
     await assert.rejects(
-      findE2eBuilds(client(fake), 'develop', COMMIT, PRODUCTION_APP),
-      /Mason answered 401 to GET \/api\/v2\/builds: your work key \(MASON_API_KEY\) needs builds\.read/
+      findE2eBuilds(mason, 'develop', COMMIT, PRODUCTION_APP),
+      /^Blocked: 127\.0\.0\.1 answered 401 to the build list: your work key \(MASON_API_KEY\) needs builds\.read \(denied\)$/
     )
     fake.deny = 403
     await assert.rejects(
-      requestRun(
-        client(fake),
-        { project: 'p', branch: 'b', commit: COMMIT, params: {} },
-        'build',
-        'b'
-      ),
-      /answered 403 to POST \/api\/v2\/runs: your work key \(MASON_API_KEY\) needs runs\.request/
+      requestRun(mason, run, 'build', 'b'),
+      /^Blocked: .* answered 403 to the build request: your work key \(MASON_API_KEY\) needs runs\.request/
     )
     await assert.rejects(
-      waitRun(waiting(fake), 'build', 'run-1', 'b'),
+      waitRun(await waiting(fake), 'build', 'run-1', 'b'),
       /needs runs\.read/
     )
   })
 
   it('reports a failing or non-JSON answer as a harness error', async () => {
-    const mason = masonClient({
-      target: testTarget({ key: KEY }),
-      request: async () => ({
-        status: 500,
-        headers: {},
-        body: Buffer.from('<html>server error</html>')
-      })
-    })
-    await assert.rejects(
-      findE2eBuilds(mason, 'develop', COMMIT, PRODUCTION_APP),
-      (error: Error) => {
-        assert.equal(error.name, 'HarnessFault')
-        assert.match(
-          error.message,
-          /Mason answered 500 to GET .*<html>server error<\/html>/
-        )
-        return true
-      }
-    )
+    for (const [fault, said] of [
+      [
+        answerOf(500, '<html>server error</html>'),
+        'Mason answered 500 to the build list: <html>server error</html>'
+      ],
+      [answerOf(200, '<html>'), 'Mason answered the build list with no JSON']
+    ] as const) {
+      const fake = fakeMason()
+      breaking(fake, fault)
+      await assert.rejects(
+        findE2eBuilds(await client(fake), 'develop', COMMIT, PRODUCTION_APP),
+        { name: 'HarnessFault', message: said }
+      )
+    }
   })
 })
 
@@ -246,7 +233,12 @@ describe('builds', () => {
       platform: 'android',
       variant: 'maestro'
     })
-    const found = await findE2eBuilds(client(fake), 'b', COMMIT, PRODUCTION_APP)
+    const found = await findE2eBuilds(
+      await client(fake),
+      'b',
+      COMMIT,
+      PRODUCTION_APP
+    )
     assert.equal(found.ios?.id, newest.id)
     assert.equal(found.android, undefined)
     assert.match(
@@ -262,7 +254,7 @@ describe('builds', () => {
         fake.addBuild({ branch: 'b', commit: COMMIT, platform, bundleId })
     // No develop build, and the unrecorded ones are not taken for one:
     assert.deepEqual(
-      await findE2eBuilds(client(fake), 'b', COMMIT, DEVELOP_APP),
+      await findE2eBuilds(await client(fake), 'b', COMMIT, DEVELOP_APP),
       {}
     )
     const develop = fake.addBuild({
@@ -271,11 +263,16 @@ describe('builds', () => {
       platform: 'ios',
       bundleId: DEVELOP_APP
     })
-    const found = await findE2eBuilds(client(fake), 'b', COMMIT, DEVELOP_APP)
+    const found = await findE2eBuilds(
+      await client(fake),
+      'b',
+      COMMIT,
+      DEVELOP_APP
+    )
     assert.equal(found.ios?.id, develop.id)
     assert.equal(found.android, undefined)
     const production = await findE2eBuilds(
-      client(fake),
+      await client(fake),
       'b',
       COMMIT,
       PRODUCTION_APP
@@ -304,10 +301,10 @@ describe('builds', () => {
       platform: 'ios',
       run: 'run-8'
     })
-    const builds = await runBuilds(client(fake), 'run-9')
+    const builds = await runBuilds(await client(fake), 'run-9')
     assert.equal(builds.android.run, 'run-9')
     await assert.rejects(
-      runBuilds(client(fake), 'run-8'),
+      runBuilds(await client(fake), 'run-8'),
       /harness|Mason run run-8 published no android e2e build/
     )
   })
@@ -366,7 +363,7 @@ describe('build requests', () => {
     }
     fake.unknownE2e = true
     await assert.rejects(
-      requestRun(client(fake), run, 'build', 'develop'),
+      requestRun(await client(fake), run, 'build', 'develop'),
       (error: Error) => {
         assert.equal(error.name, 'Blocked')
         assert.match(error.message, /develop has no e2e build variant/)
@@ -374,7 +371,7 @@ describe('build requests', () => {
       }
     )
     await assert.rejects(
-      requestRun(client(fake), run, 'pack', 'develop'),
+      requestRun(await client(fake), run, 'pack', 'develop'),
       /Mason refused the pack request \(400\): Unknown parameter e2e/
     )
     fake.unknownE2e = false
@@ -383,22 +380,30 @@ describe('build requests', () => {
       error: 'No branch rule of edge-react-gui allows e2e-build_x'
     }
     await assert.rejects(
-      requestRun(client(fake), run, 'build', 'develop'),
+      requestRun(await client(fake), run, 'build', 'develop'),
       (error: Error) => {
         assert.equal(error.name, 'HarnessFault')
         assert.match(error.message, /No branch rule/)
         return true
       }
     )
-    const noId = masonClient({
-      target: testTarget({ key: KEY }),
-      request: async () => ({
-        status: 202,
-        headers: {},
-        body: Buffer.alloc(0)
-      })
-    })
-    await assert.rejects(requestRun(noId, run, 'build', 'develop'), /no run id/)
+    // An answer with no id, or that is not JSON, is no reason to ask again:
+    for (const [text, said] of [
+      ['{}', /no run id/],
+      ['', /with no JSON/]
+    ] as const) {
+      const odd = fakeMason()
+      odd.fault = request =>
+        request.method === 'POST' ? answerOf(202, text) : undefined
+      await assert.rejects(
+        startRun(await waiting(odd), run, 'build', 'develop'),
+        { name: 'HarnessFault', message: said }
+      )
+      assert.equal(
+        odd.requests.filter(item => item.method === 'POST').length,
+        1
+      )
+    }
   })
 })
 
@@ -408,7 +413,7 @@ describe('the wait', () => {
       const fake = fakeMason()
       fake.pollsToFinish = 3
       fake.finishStatus = status
-      const ctx = waiting(fake)
+      const ctx = await waiting(fake)
       const id = await requestRun(
         ctx.client,
         { project: 'p', branch: 'b', commit: COMMIT, params: {} },
@@ -427,7 +432,7 @@ describe('the wait', () => {
       const fake = fakeMason()
       fake.finishStatus = status
       fake.finishReason = status === 'failed' ? 'stage ios failed' : undefined
-      const ctx = waiting(fake)
+      const ctx = await waiting(fake)
       const id = await requestRun(
         ctx.client,
         { project: 'p', branch: 'b', commit: COMMIT, params: {} },
@@ -440,7 +445,7 @@ describe('the wait', () => {
           error.message,
           `pack failed (Mason run ${id}): ${
             status === 'failed' ? 'stage ios failed' : status
-          } ${TEST_MASON_URL}/runs/${id}`
+          } ${ctx.client.url}/runs/${id}`
         )
         return true
       })
@@ -451,7 +456,7 @@ describe('the wait', () => {
     const fake = fakeMason()
     fake.finishStatus = 'failed'
     fake.finishReason = 'setup failed: Unknown parameter e2e'
-    const ctx = waiting(fake)
+    const ctx = await waiting(fake)
     const id = await requestRun(
       ctx.client,
       { project: 'p', branch: 'develop', commit: COMMIT, params: {} },
@@ -467,7 +472,7 @@ describe('the wait', () => {
   it('times out, leaving the run', async () => {
     const fake = fakeMason()
     fake.pollsToFinish = 1000
-    const ctx = waiting(fake, 2)
+    const ctx = await waiting(fake, 2)
     const id = await requestRun(
       ctx.client,
       { project: 'p', branch: 'b', commit: COMMIT, params: {} },
@@ -505,7 +510,7 @@ describe('joining a run in flight', () => {
       status: 'running',
       params: { e2e: true, maestro: false }
     })
-    const ctx = waiting(fake)
+    const ctx = await waiting(fake)
     assert.equal(await ensureRun(ctx, request, 'build', 'b'), running.id)
     assert.deepEqual(ctx.lines, [`joining Mason run ${running.id}`])
     running.status = 'succeeded'
@@ -541,7 +546,7 @@ describe('joining a run in flight', () => {
       requested_commit: COMMIT,
       status: 'running'
     })
-    const ctx = waiting(fake)
+    const ctx = await waiting(fake)
     const id = await ensureRun(ctx, request, 'build', 'b')
     assert.equal(id, 'run-4')
     assert.deepEqual(ctx.lines, [
@@ -614,7 +619,7 @@ describe('pack requests', () => {
     const fake = fakeMason()
     fake.pollsToFinish = 2
     fake.packOutput = () => good
-    const ctx = waiting(fake)
+    const ctx = await waiting(fake)
     const answer = await requestPack(ctx, pack)
     assert.equal(answer.run, 'run-1')
     assert.equal(answer.joined, false)
@@ -637,7 +642,7 @@ describe('pack requests', () => {
       status: 'running',
       params: packRunRequest(pack).params
     })
-    const answer = await requestPack(waiting(fake), pack)
+    const answer = await requestPack(await waiting(fake), pack)
     assert.equal(answer.run, inFlight.id)
     assert.equal(answer.joined, true)
     assert.ok(fake.requests.every(item => item.method === 'GET'))
@@ -696,61 +701,33 @@ describe('pack requests', () => {
   })
 })
 
-describe('the transport and the build download', () => {
-  it('answers a binary body byte for byte, with its headers', async () => {
-    const fake = fakeMason()
-    const served = await fake.serve()
-    try {
-      fake.addBuild({ branch: 'develop', commit: COMMIT, platform: 'ios' })
-      const id = fake.builds[0].id
-      const answer = await httpsTransport({
-        method: 'GET',
-        url: new URL(`${served.url}/api/v2/builds/${id}/download`),
-        headers: { authorization: `Bearer ${KEY}` },
-        pin: served.pin
-      })
-      assert.equal(answer.status, 200)
-      assert.equal(answer.headers['content-type'], 'application/octet-stream')
-      assert.ok(Buffer.isBuffer(answer.body))
-      assert.ok(answer.body.equals(fake.buildBytes(id)))
-      // A binary body goes up as it is:
-      const bytes = Buffer.from([0, 255, 1, 254, 10, 13])
-      const echoed = await httpsTransport({
-        method: 'POST',
-        url: new URL(`${served.url}/api/v2/runs`),
-        headers: {
-          authorization: `Bearer ${KEY}`,
-          'content-type': 'application/json'
-        },
-        body: Buffer.from(
-          JSON.stringify({
-            project: 'p',
-            branch: 'b',
-            commit: COMMIT,
-            params: { raw: bytes.toString('base64') }
-          })
-        ),
-        pin: served.pin
-      })
-      assert.equal(echoed.status, 202)
-      assert.equal(
-        fake.requests.slice(-1)[0].body.params.raw,
-        bytes.toString('base64')
-      )
-    } finally {
-      await served.close()
-    }
-  })
+describe('the build download', () => {
+  const limits = { timeoutMs: BUILD_DOWNLOAD_MS }
+  const scratch = (): string =>
+    mkdtempSync(join(tmpdir(), 'edge-e2e-download-'))
+  /** Rejects as a harness error by name, saying `message` and no signed URL. */
+  const fault = async (
+    download: Promise<unknown>,
+    message: RegExp
+  ): Promise<void> => {
+    await assert.rejects(download, (error: Error) => {
+      assert.equal(error.name, 'HarnessFault')
+      assert.match(error.message, message)
+      assert.ok(!error.message.includes('fake-signature-0001'))
+      assert.equal(errorLine(error), `harness-error: ${error.message}`)
+      return true
+    })
+  }
 
   it('downloads a build: the key to the builds server only, the one redirect verified by CA, streamed to the file', async () => {
     const fake = fakeMason()
-    const served = await fake.serve()
     const space = await serveSpace(path =>
       path.startsWith('/builds/') &&
       path.includes('X-Amz-Signature=fake-signature-0001')
         ? fake.buildBytes(Number(/builds\/(\d+)/.exec(path)?.[1]))
         : undefined
     )
+    const distrust = trust(space.cert)
     try {
       fake.downloadRedirect = space.url
       const build = fake.addBuild({
@@ -758,388 +735,171 @@ describe('the transport and the build download', () => {
         commit: COMMIT,
         platform: 'ios'
       })
-      const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-download-'))
+      const dir = scratch()
+      const master = await fake.master({ key: KEY })
       const path = join(dir, 'edge.ipa')
-      const answer = await downloadTo({
-        url: new URL(`${served.url}/api/v2/builds/${build.id}/download`),
-        key: KEY,
-        pin: served.pin,
-        path,
-        ca: space.ca
-      })
+      const got = await downloadBuild(master, build.id, path, limits)
       assert.ok(readFileSync(path).equals(fake.buildBytes(build.id)))
-      assert.equal(answer.bytes, fake.buildBytes(build.id).length)
-      assert.equal(existsSync(`${path}.part`), false)
+      assert.equal(got.bytes, fake.buildBytes(build.id).length)
+      assert.deepEqual(readdirSync(dir), ['edge.ipa'])
       assert.equal(fake.requests.slice(-1)[0].authorization, `Bearer ${KEY}`)
       assert.equal(space.requests.length, 1)
       assert.equal(space.requests[0].authorization, undefined)
-      // The system CAs do not know the Space's certificate: refused, URL unsaid.
-      await assert.rejects(
-        downloadTo({
-          url: new URL(`${served.url}/api/v2/builds/${build.id}/download`),
-          key: KEY,
-          pin: served.pin,
-          path: join(dir, 'other.ipa')
-        }),
-        (error: Error) => {
-          assert.equal(error.name, 'HarnessFault')
-          assert.match(
-            error.message,
-            /the signed storage of the download of \/api\/v2\/builds\/\d+\/download failed/
-          )
-          assert.equal(error.message.includes('fake-signature-0001'), false)
-          assert.equal(error.message.includes(space.url), false)
-          return true
-        }
-      )
-      assert.equal(existsSync(join(dir, 'other.ipa')), false)
       // The Space refusing the signature is said without the URL:
       fake.downloadRedirect = `${space.url}/elsewhere`
-      await assert.rejects(
-        downloadTo({
-          url: new URL(`${served.url}/api/v2/builds/${build.id}/download`),
-          key: KEY,
-          pin: served.pin,
-          path: join(dir, 'third.ipa'),
-          ca: space.ca
-        }),
-        (error: Error) => {
-          assert.match(
-            error.message,
-            /the signed storage answered 403 to the download/
-          )
-          assert.equal(error.message.includes('fake-signature-0001'), false)
-          return true
-        }
+      await fault(
+        downloadBuild(master, build.id, join(dir, 'third.ipa'), limits),
+        /^the download of build \d+ failed: .*storage answered HTTP 403$/
       )
+      // A redirect to nowhere is refused:
+      breaking(fake, answerOf(302, ''))
+      await fault(
+        downloadBuild(master, build.id, join(dir, 'fourth.ipa'), limits),
+        /redirect has no usable Location/
+      )
+      // And a second one is not followed:
+      const { key, cert } = selfSignedPair('hop.example.test')
+      const hop = createServer({ key, cert }, (req, res) => {
+        res.writeHead(302, { location: `${space.url}/again` })
+        res.end()
+      })
+      await new Promise<void>(resolve => hop.listen(0, '127.0.0.1', resolve))
+      const forget = trust(cert)
+      fake.downloadRedirect = `https://127.0.0.1:${
+        (hop.address() as AddressInfo).port
+      }`
+      await fault(
+        downloadBuild(master, build.id, join(dir, 'fifth.ipa'), limits),
+        /storage redirects again \(HTTP 302\)$/
+      )
+      forget()
+      hop.close()
+      assert.equal(space.requests.length, 2)
+      // The system's CAs alone do not know the Space's certificate:
+      distrust()
+      fake.downloadRedirect = space.url
+      await fault(
+        downloadBuild(master, build.id, join(dir, 'other.ipa'), limits),
+        /^the download of build \d+ failed: .*self[- ]signed/
+      )
+      assert.deepEqual(readdirSync(dir), ['edge.ipa'])
     } finally {
-      await served.close()
+      distrust()
       await space.close()
     }
   })
 
   it('downloads a build the builds server serves itself, and says each refusal', async () => {
     const fake = fakeMason()
-    const served = await fake.serve()
-    try {
-      const build = fake.addBuild({
-        branch: 'develop',
-        commit: COMMIT,
-        platform: 'android'
-      })
-      const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-download-'))
-      const url = new URL(`${served.url}/api/v2/builds/${build.id}/download`)
-      await downloadTo({
-        url,
-        key: KEY,
-        pin: served.pin,
-        path: join(dir, 'a.apk')
-      })
-      assert.ok(
-        readFileSync(join(dir, 'a.apk')).equals(fake.buildBytes(build.id))
-      )
-      await assert.rejects(
-        downloadTo({
-          url: new URL(`${served.url}/api/v2/builds/999/download`),
-          key: KEY,
-          pin: served.pin,
-          path: join(dir, 'b.apk')
-        }),
-        /the builds server answered 404 to the download of \/api\/v2\/builds\/999\/download: No build has that id/
-      )
-      fake.deny = 403
-      await assert.rejects(
-        downloadTo({
-          url,
-          key: KEY,
-          pin: served.pin,
-          path: join(dir, 'c.apk'),
-          keyName: 'your work key (MASON_API_KEY)'
-        }),
-        (error: Error) => {
-          assert.equal(error.name, 'Blocked')
-          assert.match(
-            error.message,
-            /Mason answered 403 to the download of .*: your work key \(MASON_API_KEY\) needs builds\.read/
-          )
-          return true
-        }
-      )
-      fake.deny = undefined
-      await assert.rejects(
-        downloadTo({
-          url,
-          key: KEY,
-          pin: 'sha256//AAAA',
-          path: join(dir, 'd.apk')
-        }),
-        new RegExp(PIN_MISMATCH.replace(/\./g, '\\.'))
-      )
-    } finally {
-      await served.close()
-    }
+    const build = fake.addBuild({
+      branch: 'develop',
+      commit: COMMIT,
+      platform: 'android'
+    })
+    const dir = scratch()
+    const master = await fake.master({ key: KEY })
+    await downloadBuild(master, build.id, join(dir, 'a.apk'), limits)
+    assert.ok(
+      readFileSync(join(dir, 'a.apk')).equals(fake.buildBytes(build.id))
+    )
+    await fault(
+      downloadBuild(master, 999, join(dir, 'b.apk'), limits),
+      /^the builds server answered 404 to the download of build 999: No build has that id$/
+    )
+    breaking(fake, 500)
+    await fault(
+      downloadBuild(master, build.id, join(dir, 'b.apk'), limits),
+      /^the download of build \d+ failed: gateway 500$/
+    )
+    fake.deny = 403
+    await assert.rejects(
+      downloadBuild(master, build.id, join(dir, 'c.apk'), limits),
+      {
+        name: 'Blocked',
+        message:
+          /answered 403 to the download of build \d+: your work key \(MASON_API_KEY\) needs builds\.read/
+      }
+    )
+    fake.deny = undefined
+    const wrong = await fake.master({
+      target: { pin: WRONG_PIN }
+    })
+    await assert.rejects(
+      downloadBuild(wrong, build.id, join(dir, 'd.apk'), limits),
+      { name: 'Blocked', message: /does not match the pin/ }
+    )
+    assert.deepEqual(readdirSync(dir), ['a.apk'])
   })
 
   it(
-    'writes the part file it is given, and breaks off a download that stalls anywhere, an error answer included',
+    'breaks off a download that stalls, in its headers or its body, or that runs past its limit',
     { timeout: 10_000 },
     async () => {
-      // The idle time of the cases whose body stalls. It bounds the
-      // handshake and the headers too, so it is one a loaded machine's
-      // handshake fits in (only the body can use it up), and under the 3 s
-      // after which the error answer's server lets go:
-      const BODY_IDLE_MS = 1000
-      const { key, cert } = selfSignedPair('mason.example.test')
-      const server = createServer({ key, cert }, (req, res) => {
-        // No headers, ever:
-        if (req.url === '/silent') return
-        if (req.url === '/hop') {
-          res.writeHead(302, {
-            location: `https://127.0.0.1:${
-              (server.address() as any).port
-            }/silent`
-          })
-          res.end()
-          return
-        }
-        if (req.url === '/refusal') {
-          // An error answer whose body stalls (let go after 3 s, so a read
-          // with no bound fails the test rather than hanging it):
-          res.writeHead(500, { 'content-type': 'application/json' })
-          res.write('{"error":"half')
-          setTimeout(() => res.socket?.destroy(), 3000).unref()
-          return
-        }
-        res.writeHead(200, { 'content-type': 'application/octet-stream' })
-        if (req.url === '/whole') res.end('whole build')
-        // Else one chunk, then nothing:
-        else res.write('half a build')
+      const fake = fakeMason()
+      const build = fake.addBuild({
+        branch: 'develop',
+        commit: COMMIT,
+        platform: 'ios'
       })
-      // A host that takes the connection and never starts the handshake:
-      const muted: Array<{ destroy: () => void }> = []
-      const mute = createTcpServer(socket => muted.push(socket))
-      await new Promise<void>(resolve => mute.listen(0, '127.0.0.1', resolve))
-      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-      const base = `https://127.0.0.1:${(server.address() as any).port}`
-      const pin = spkiPin(Buffer.from(cert))
-      const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-download-'))
-      try {
-        const path = join(dir, 'whole.ipa')
-        const part = join(dir, 'whole.ipa.run-1.part')
-        await downloadTo({
-          url: new URL(`${base}/whole`),
-          key: KEY,
-          pin,
-          path,
-          part
-        })
-        assert.deepEqual(readdirSync(dir), ['whole.ipa'])
-        assert.equal(readFileSync(path, 'utf8'), 'whole build')
-        // A body that stalls after its headers, a 200's and an error's:
-        await assert.rejects(
-          downloadTo({
-            url: new URL(`${base}/stall`),
-            key: KEY,
-            pin,
-            path: join(dir, 'stalled.ipa'),
-            part: join(dir, 'stalled.ipa.run-1.part'),
-            idleMs: BODY_IDLE_MS
-          }),
-          /the download of \/stall broke off: nothing arrived for 1 s/
-        )
-        const refused = Date.now()
-        await assert.rejects(
-          downloadTo({
-            url: new URL(`${base}/refusal`),
-            key: KEY,
-            pin,
-            path: join(dir, 'refused.ipa'),
-            idleMs: BODY_IDLE_MS
-          }),
-          (error: Error) => {
-            assert.equal(
-              error.message,
-              'the builds server answered 500 to the download of /refusal: its body broke off (no answer for 1 s)'
-            )
-            return true
-          }
-        )
-        assert.ok(Date.now() - refused < 3000)
-        // Before the body: the handshake, the builds server's headers and
-        // the signed storage's:
-        const stalls = [
-          `https://127.0.0.1:${(mute.address() as any).port}/handshake`,
-          `${base}/silent`,
-          `${base}/hop`
-        ]
-        for (const url of stalls) {
-          const started = Date.now()
-          await assert.rejects(
-            downloadTo({
-              url: new URL(url),
-              key: KEY,
-              pin,
-              path: join(dir, 'never.ipa'),
-              ca: cert,
-              idleMs: 100
-            }),
-            /no answer for 0\.1 s/,
-            url
-          )
-          assert.ok(Date.now() - started < 3000, url)
-        }
-        assert.deepEqual(readdirSync(dir), ['whole.ipa'])
-      } finally {
-        for (const socket of muted) socket.destroy()
-        await new Promise<void>(resolve =>
-          mute.close(() => {
-            resolve()
-          })
-        )
-        server.closeAllConnections()
-        await new Promise<void>(resolve =>
-          server.close(() => {
-            resolve()
-          })
-        )
-      }
-    }
-  )
-
-  it(
-    'breaks off a body still arriving past its timeoutMs',
-    { timeout: 10_000 },
-    async () => {
+      const dir = scratch()
+      const master = await fake.master({ key: KEY })
+      breaking(fake, 'silent')
+      await fault(
+        downloadBuild(master, build.id, join(dir, 'a.ipa'), {
+          ...limits,
+          stallMs: 100
+        }),
+        /^the download of build \d+ failed: the download received nothing for 100ms$/
+      )
+      // A body that stops, and one that drips for good:
       const { key, cert } = selfSignedPair('mason.example.test')
-      // A body that never stalls: a byte every 20 ms, for 3 s at most.
       const server = createServer({ key, cert }, (req, res) => {
         res.writeHead(200, { 'content-type': 'application/octet-stream' })
+        res.write('half a build')
+        if (req.url?.includes('/2/') !== true) return
         const drip = setInterval(() => res.write('.'), 20)
-        setTimeout(() => {
-          clearInterval(drip)
-          res.end()
-        }, 3000).unref()
         res.on('close', () => {
           clearInterval(drip)
         })
       })
       await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-      const base = `https://127.0.0.1:${(server.address() as any).port}`
-      const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-download-'))
+      const { port } = server.address() as AddressInfo
+      const slow = await fake.master({
+        target: { origin: `https://127.0.0.1:${port}`, pin: pinOf(cert) }
+      })
       try {
-        const started = Date.now()
-        await assert.rejects(
-          downloadTo({
-            url: new URL(`${base}/trickle`),
-            key: KEY,
-            pin: spkiPin(Buffer.from(cert)),
-            path: join(dir, 'trickled.ipa'),
-            idleMs: 1000,
-            timeoutMs: 300
+        await fault(
+          downloadBuild(slow, 1, join(dir, 'b.ipa'), {
+            ...limits,
+            stallMs: 300
           }),
-          /^HarnessFault: the download of \/trickle broke off: it was still arriving after 0\.3 s$/
+          /received nothing for 300ms$/
         )
-        assert.ok(Date.now() - started < 3000)
-        assert.deepEqual(readdirSync(dir), [])
+        await fault(
+          downloadBuild(slow, 2, join(dir, 'c.ipa'), {
+            timeoutMs: 400,
+            stallMs: 300
+          }),
+          /^the download of build 2 broke off: it was not whole after 0\.4 s$/
+        )
       } finally {
+        slow.close()
         server.closeAllConnections()
-        await new Promise<void>(resolve =>
-          server.close(() => {
-            resolve()
-          })
-        )
+        server.close()
       }
+      assert.deepEqual(readdirSync(dir), [])
     }
   )
-
-  it('refuses a redirect with no location, and a second redirect', async () => {
-    const { key, cert } = selfSignedPair('mason.example.test')
-    let hop = 0
-    const server = createServer({ key, cert }, (req, res) => {
-      if (req.url === '/none') {
-        res.writeHead(302)
-        res.end()
-        return
-      }
-      hop++
-      res.writeHead(302, {
-        location: `https://127.0.0.1:${(server.address() as any).port}/again`
-      })
-      res.end()
-    })
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-    const base = `https://127.0.0.1:${(server.address() as any).port}`
-    const pin = spkiPin(Buffer.from(cert))
-    const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-download-'))
-    try {
-      await assert.rejects(
-        downloadTo({
-          url: new URL(`${base}/none`),
-          key: KEY,
-          pin,
-          path: join(dir, 'x')
-        }),
-        /redirected the download of \/none to no location/
-      )
-      await assert.rejects(
-        downloadTo({
-          url: new URL(`${base}/first`),
-          key: KEY,
-          pin,
-          path: join(dir, 'y'),
-          ca: cert
-        }),
-        /answered 302 to the download of \/first \(a second redirect is not followed\)/
-      )
-      assert.equal(hop, 2)
-    } finally {
-      server.closeAllConnections()
-      await new Promise<void>(resolve =>
-        server.close(() => {
-          resolve()
-        })
-      )
-    }
-  })
-})
-
-describe('a file body on a failed request', () => {
-  it('destroys the read stream when the request errors', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-body-'))
-    const file = join(dir, 'app.ipa')
-    writeFileSync(file, Buffer.alloc(1 << 20, 1))
-    const body = createReadStream(file)
-    // A port nothing listens on: the request fails before it sends a byte.
-    const closed = createServer()
-    await new Promise<void>(resolve => closed.listen(0, '127.0.0.1', resolve))
-    const port = (closed.address() as any).port
-    await new Promise<void>(resolve =>
-      closed.close(() => {
-        resolve()
-      })
-    )
-    await assert.rejects(
-      httpsTransport({
-        method: 'PUT',
-        url: new URL(`https://127.0.0.1:${port}/blob`),
-        headers: {},
-        body
-      }),
-      /ECONNREFUSED/
-    )
-    await new Promise(resolve => setImmediate(resolve))
-    assert.equal(body.destroyed, true)
-  })
 })
 
 describe('riding out the builds server being away', () => {
-  const timing = (): {
-    sleep: (ms: number) => Promise<void>
-    clock: () => number
-    slept: number[]
-    lines: string[]
-    say: (line: string) => void
-  } => {
+  const run = {
+    project: 'edge-react-gui',
+    branch: 'b',
+    commit: COMMIT,
+    params: { e2e: true }
+  }
+  const timing = (): Timing & { slept: number[]; lines: string[] } => {
     let now = 0
     const slept: number[] = []
     const lines: string[] = []
@@ -1154,76 +914,92 @@ describe('riding out the builds server being away', () => {
       say: line => lines.push(line)
     }
   }
-  const failing = (code: string): Error =>
-    Object.assign(new Error(`getaddrinfo ${code} mason.example.test`), {
-      code
-    })
+  const posts = (fake: FakeMason): number =>
+    fake.requests.filter(item => item.method === 'POST').length
 
-  for (const how of [
-    'ENOTFOUND',
-    'ECONNRESET',
-    'ECONNREFUSED',
-    'ETIMEDOUT',
-    'fetch failed',
-    '502',
-    '503',
-    '504'
-  ]) {
+  const lookups = ['ENOTFOUND', 'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT']
+  for (const how of [...lookups, 'drop', 'silent', 502, 503, 504] as const) {
     it(`retries a poll through ${how}, backing off, and says when the builds server is back`, async () => {
       const fake = fakeMason()
       const time = timing()
       let left = 3
-      const mason = masonClient({
-        target: testTarget({ key: KEY }),
+      const broken = (): boolean => left-- > 0
+      const byLookup = lookups.includes(how as string)
+      if (!byLookup)
+        fake.fault = () => (broken() ? (how as FakeFault) : undefined)
+      const mason = await client(fake, {
         ...time,
-        request: async request => {
-          if (left-- > 0) {
-            if (/^\d+$/.test(how))
-              return {
-                status: Number(how),
-                headers: {},
-                body: Buffer.from('gateway')
-              }
-            if (how === 'fetch failed')
-              throw Object.assign(new TypeError('fetch failed'), {
-                cause: { code: 'UND_ERR_SOCKET' }
-              })
-            throw failing(how)
-          }
-          return await fake.transport(request)
-        }
+        limitMs: how === 'silent' ? 1000 : undefined,
+        ...(byLookup ? { lookup: failingLookup(how as string, broken) } : {})
       })
       fake.addRun({
         id: 'run-7',
         branch: 'b',
         requested_commit: COMMIT,
         status: 'running'
-      } as any)
-      const ctx = { ...waiting(fake), client: mason }
+      })
+      const ctx = { ...(await waiting(fake)), client: mason }
       await waitRun(ctx, 'build', 'run-7', 'b')
       assert.deepEqual(time.slept, [2000, 4000, 8000])
       assert.equal(time.lines.length, 2)
       assert.match(
         time.lines[0],
-        /^the builds server is away \(.+\) during GET \/api\/v2\/runs\/run-7; retrying for up to 5 min$/
+        /^the builds server is away \(.+\) during the look at Mason run run-7; retrying for up to 5 min$/
       )
-      assert.match(
+      if (how === 'silent') assert.match(time.lines[0], /\(ETIMEDOUT\)/)
+      assert.equal(
         time.lines[1],
-        /^the builds server is back after 14s \(GET \/api\/v2\/runs\/run-7\)$/
+        'the builds server is back after 14s (the look at Mason run run-7)'
       )
     })
   }
 
+  it("counts the library's own tries as one of the ride's", async () => {
+    const fake = fakeMason()
+    const time = timing()
+    breaking(fake, 502, 502, 502, 502, 503)
+    const mason = await client(fake, { ...time, retryDelays: [1, 1, 1] })
+    assert.equal(await activeRun(mason, run), undefined)
+    // Four tries at the gateway, the 503 the library leaves, then each list:
+    assert.equal(fake.requests.length, 4 + 1 + 2)
+    assert.deepEqual(time.slept, [2000, 4000])
+  })
+
+  it('says the builds server is back when it comes back with a refusal', async () => {
+    const fake = fakeMason()
+    const time = timing()
+    breaking(fake, 502, 500)
+    await assert.rejects(
+      activeRun(await client(fake, time), run),
+      /^HarnessFault: Mason answered 500 to the run list: gateway 500$/
+    )
+    assert.match(time.lines[1], /^the builds server is back after 2s/)
+  })
+
+  it('never rides a call its caller ended', { timeout: 10_000 }, async () => {
+    const fake = fakeMason()
+    const time = timing()
+    breaking(fake, 'silent')
+    const ended = new AbortController()
+    const mason = await client(fake, { ...time, signal: ended.signal })
+    const looking = assert.rejects(activeRun(mason, run), {
+      code: 'INTERRUPTED'
+    })
+    setTimeout(() => {
+      ended.abort()
+    }, 50)
+    await looking
+    assert.deepEqual(time.slept, [])
+  })
+
   it('fails a wait that stays away five minutes as a harness error naming the outage and the run', async () => {
     const time = timing()
-    const mason = masonClient({
-      target: testTarget({ key: KEY }),
+    const fake = fakeMason()
+    const mason = await client(fake, {
       ...time,
-      request: async () => {
-        throw failing('ENOTFOUND')
-      }
+      lookup: failingLookup('ENOTFOUND', () => true)
     })
-    const ctx = { ...waiting(fakeMason()), client: mason }
+    const ctx = { ...(await waiting(fake)), client: mason }
     await assert.rejects(
       waitRun(ctx, 'build', 'run-7', 'b'),
       (error: Error) => {
@@ -1250,19 +1026,7 @@ describe('riding out the builds server being away', () => {
     // A lookup outside a wait names the read:
     await assert.rejects(
       findE2eBuilds(mason, 'b', COMMIT, PRODUCTION_APP),
-      /^BuildsOutage|the builds server was unreachable for 5m \(ENOTFOUND\) during GET \/api\/v2\/builds/
-    )
-    // Any other error is thrown at once:
-    const broken = masonClient({
-      target: testTarget({ key: KEY }),
-      ...timing(),
-      request: async () => {
-        throw new Error('certificate expired')
-      }
-    })
-    await assert.rejects(
-      findE2eBuilds(broken, 'b', COMMIT, PRODUCTION_APP),
-      /certificate expired/
+      /the builds server was unreachable for 5m \(ENOTFOUND\) during the build list/
     )
     assert.equal(networkCode(new Error('socket hang up')), 'ECONNRESET')
     assert.equal(
@@ -1274,23 +1038,12 @@ describe('riding out the builds server being away', () => {
 
   it('looks for queued runs before running ones, and after a lost request joins one already finished', async () => {
     const fake = fakeMason()
-    const seen: string[] = []
-    const mason = masonClient({
-      target: testTarget({ key: KEY }),
-      ...timing(),
-      request: async request => {
-        seen.push(String(request.url.searchParams.get('status')))
-        return await fake.transport(request)
-      }
-    })
-    const run = {
-      project: 'edge-react-gui',
-      branch: 'b',
-      commit: COMMIT,
-      params: { e2e: true }
-    }
+    const mason = await client(fake, timing())
     assert.equal(await activeRun(mason, run), undefined)
-    assert.deepEqual(seen, ['queued', 'running'])
+    assert.deepEqual(
+      fake.requests.map(item => /status=(\w+)/.exec(item.path)?.[1]),
+      ['queued', 'running']
+    )
     // Finished between the lost answer and the look: joined, not requested again.
     const done = fake.addRun({
       branch: 'b',
@@ -1300,215 +1053,135 @@ describe('riding out the builds server being away', () => {
     })
     assert.equal(await activeRun(mason, run), undefined)
     assert.equal(await activeRun(mason, run, { finished: true }), done.id)
-    let posts = 0
-    const lost = masonClient({
-      target: testTarget({ key: KEY }),
-      ...timing(),
-      request: async request => {
-        if (request.method === 'POST') {
-          posts++
-          throw Object.assign(new Error('read ECONNRESET'), {
-            code: 'ECONNRESET'
-          })
-        }
-        return await fake.transport(request)
-      }
-    })
     // No run in flight; the finished one is the request the builds server already took:
-    const answer = await startRun(
-      { ...waiting(fake), client: lost },
-      run,
-      'build',
-      'b'
-    )
+    fake.fault = request => (request.method === 'POST' ? 'drop' : undefined)
+    const answer = await startRun(await waiting(fake), run, 'build', 'b')
     assert.deepEqual(answer, { id: done.id, joined: true })
-    assert.equal(posts, 1)
+    assert.equal(posts(fake), 1)
   })
 
-  it('never sends a run request twice: after a network failure it looks for the run first', async () => {
-    const fake = fakeMason()
-    const time = timing()
-    let posts = 0
-    const mason = masonClient({
-      target: testTarget({ key: KEY }),
-      ...time,
-      request: async request => {
-        if (request.method === 'POST') {
-          posts++
-          // Taken by the builds server, but the answer is lost:
-          await fake.transport(request)
-          throw failing('ECONNRESET')
-        }
-        return await fake.transport(request)
+  for (const how of ['lose', 'silent'] as const)
+    it(`never sends a run request twice: after its answer was ${
+      how === 'lose' ? 'lost' : 'past the time limit'
+    } it looks for the run first`, async () => {
+      const fake = fakeMason()
+      const ctx = await waiting(fake)
+      // The library's own retries are there, and leave a sent request alone:
+      ctx.client = await client(fake, {
+        retryDelays: [1, 1, 1],
+        ...(how === 'silent' ? { limitMs: 1000 } : {})
+      })
+      fake.fault = request => {
+        if (request.method !== 'POST') return undefined
+        // Taken by the builds server either way:
+        if (how === 'silent')
+          fake.addRun({
+            branch: 'b',
+            requested_commit: COMMIT,
+            status: 'queued',
+            params: run.params
+          })
+        return how
       }
+      const answer = await startRun(ctx, run, 'build', 'b')
+      assert.deepEqual(answer, { id: 'run-1', joined: true })
+      assert.equal(posts(fake), 1)
+      assert.equal(fake.runs.length, 1)
+      assert.ok(
+        ctx.lines.some(line =>
+          /^the build request failed on the network \((ECONNRESET|ETIMEDOUT)\); looking for it on the builds server before asking again$/.test(
+            line
+          )
+        ),
+        ctx.lines.join('\n')
+      )
     })
-    const ctx = { ...waiting(fake), client: mason }
-    const run = {
-      project: 'edge-react-gui',
-      branch: 'b',
-      commit: COMMIT,
-      params: { e2e: true }
+
+  it('asks once more when the look finds no run, under the same request id', async () => {
+    const fake = fakeMason()
+    let left = 1
+    const ids: Array<string | undefined> = []
+    fake.fault = request => {
+      if (request.method !== 'POST') return undefined
+      ids.push(request.headers['x-maestro-request-id'])
+      return left-- > 0 ? 'drop' : undefined
     }
-    const answer = await startRun(ctx, run, 'build', 'b')
-    assert.deepEqual(answer, { id: 'run-1', joined: true })
-    assert.equal(posts, 1)
-    assert.ok(
-      ctx.lines.some(line =>
-        line.includes(
-          'the build request failed on the network (ECONNRESET); looking for it on the builds server before asking again'
+    const ctx = await waiting(fake)
+    assert.deepEqual(await startRun(ctx, run, 'build', 'b'), {
+      id: 'run-1',
+      joined: false
+    })
+    assert.equal(fake.runs.length, 1)
+    assert.equal(ids.length, 2)
+    assert.ok(ids[0] != null)
+    assert.equal(ids[0], ids[1])
+  })
+
+  it('cannot tell a run Mason took and has not listed yet, so the same build is then asked for twice', async () => {
+    // Mason lists a requested run only once its fetch of the repository ends,
+    // and does not know a repeated request id. This is the window startRun's
+    // comment names: the two runs are of one commit and its params.
+    const fake = fakeMason()
+    let late: (() => void) | undefined
+    fake.fault = request => {
+      if (request.method !== 'POST' || late != null) return undefined
+      late = () =>
+        fake.addRun({
+          branch: 'b',
+          requested_commit: COMMIT,
+          status: 'queued',
+          params: run.params
+        })
+      return 'drop'
+    }
+    const ctx = await waiting(fake)
+    const first = await startRun(ctx, run, 'build', 'b')
+    assert.equal(first.joined, false)
+    late?.()
+    assert.equal(fake.runs.length, 2)
+    assert.deepEqual(
+      fake.runs.map(({ requested_commit: commit, params }) => ({
+        commit,
+        params
+      })),
+      [
+        { commit: COMMIT, params: run.params },
+        { commit: COMMIT, params: run.params }
+      ]
+    )
+    // Once listed it is joined, and no third is asked for:
+    const second = await startRun(ctx, run, 'build', 'b')
+    assert.equal(second.joined, true)
+    assert.equal(posts(fake), 2)
+  })
+
+  it('asks for no second run after an answer, whatever it says', async () => {
+    for (const status of [400, 500, 502, 503, 504]) {
+      const fake = fakeMason()
+      // A refusal whose words are those of a lost connection, too:
+      breaking(
+        fake,
+        undefined,
+        undefined,
+        answerOf(status, '{"error":"fetch failed: no response within 5ms"}')
+      )
+      await assert.rejects(
+        startRun(await waiting(fake), run, 'build', 'b'),
+        new RegExp(
+          `^HarnessFault: Mason refused the build request \\(${status}\\)`
         )
       )
-    )
-    // Not taken: asked once more.
-    const lost = fakeMason()
-    let tries = 0
-    const again = masonClient({
-      target: testTarget({ key: KEY }),
-      ...timing(),
-      request: async request => {
-        if (request.method === 'POST' && tries++ === 0)
-          throw failing('ECONNREFUSED')
-        return await lost.transport(request)
-      }
-    })
-    assert.deepEqual(
-      await startRun({ ...waiting(lost), client: again }, run, 'build', 'b'),
-      { id: 'run-1', joined: false }
-    )
-    assert.equal(lost.runs.length, 1)
-    // A refusal is not a network failure: thrown as it is.
-    lost.refuse = { status: 400, error: 'bad params' }
-    await assert.rejects(
-      startRun(
-        { ...waiting(lost), client: again },
-        { ...run, branch: 'c' },
-        'build',
-        'c'
-      ),
-      /refused the build request \(400\)/
-    )
+      assert.equal(posts(fake), 1)
+    }
   })
 })
 
-describe('a builds server that never answers', () => {
-  const listening = async (server: Server): Promise<number> => {
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-    return (server.address() as any).port
-  }
-  const closing = async (server: Server): Promise<void> => {
-    await new Promise<void>(resolve =>
-      server.close(() => {
-        resolve()
-      })
-    )
-  }
-
-  it(
-    'fails a call past its idle time, from the connect to the headers',
-    { timeout: 10_000 },
-    async () => {
-      const { key, cert } = selfSignedPair('mason.example.test')
-      const pin = spkiPin(Buffer.from(cert))
-      const sockets: Array<{ destroy: () => void }> = []
-      // Takes the request and never answers it:
-      const silent = createServer({ key, cert }, () => {})
-      silent.on('connection', socket => sockets.push(socket))
-      // Takes the connection and never starts the handshake:
-      const mute = createTcpServer(socket => sockets.push(socket))
-      try {
-        const silentPort = await listening(silent)
-        const mutePort = await listening(mute)
-        for (const port of [silentPort, mutePort]) {
-          const started = Date.now()
-          await assert.rejects(
-            httpsTransport({
-              method: 'GET',
-              url: new URL(`https://127.0.0.1:${port}/api/v2/runs`),
-              headers: {},
-              pin,
-              idleMs: 100
-            }),
-            (error: NodeJS.ErrnoException) => {
-              assert.equal(error.code, 'ETIMEDOUT')
-              assert.equal(error.message, 'no answer for 0.1 s')
-              return true
-            }
-          )
-          assert.ok(Date.now() - started < 3000)
-        }
-      } finally {
-        for (const socket of sockets) socket.destroy()
-        await closing(silent)
-        await closing(mute)
-      }
-    }
-  )
-
-  it(
-    'fails a call whose body stalls after its headers, past its idle time',
-    { timeout: 10_000 },
-    async () => {
-      const { key, cert } = selfSignedPair('mason.example.test')
-      const pin = spkiPin(Buffer.from(cert))
-      // The headers and the start of the body, then nothing:
-      const stalling = createServer({ key, cert }, (req, res) => {
-        res.writeHead(200, { 'content-type': 'application/json' })
-        res.write('{"rows": [')
-      })
-      // A call with no bound on its body would wait for good; the server
-      // lets go after 3 s, so such a call fails this test instead:
-      const cutoff = setTimeout(() => {
-        stalling.closeAllConnections()
-      }, 3000)
-      try {
-        const port = await listening(stalling)
-        const started = Date.now()
-        await assert.rejects(
-          httpsTransport({
-            method: 'GET',
-            url: new URL(`https://127.0.0.1:${port}/api/v2/runs`),
-            headers: {},
-            pin,
-            idleMs: 100
-          }),
-          (error: NodeJS.ErrnoException) => {
-            assert.equal(error.code, 'ETIMEDOUT')
-            assert.equal(error.message, 'no answer for 0.1 s')
-            return true
-          }
-        )
-        assert.ok(Date.now() - started < 3000)
-      } finally {
-        clearTimeout(cutoff)
-        stalling.closeAllConnections()
-        await closing(stalling)
-      }
-    }
-  )
-
-  it('gives every builds server call an idle time', async () => {
-    const seen: MasonHttpRequest[] = []
-    const client = masonClient({
-      target: testTarget(),
-      request: async request => {
-        seen.push(request)
-        return { status: 200, headers: {}, body: Buffer.from('{}') }
-      }
-    })
-    await client.call('GET', '/api/v2/runs', 'runs.read')
-    await client.call('POST', '/api/v2/runs', 'runs.write', {})
-    assert.deepEqual(
-      seen.map(request => request.idleMs),
-      [MASON_IDLE_MS, MASON_IDLE_MS]
-    )
-  })
-
+describe("a claim's refused key", () => {
   it("takes a refused key for this run's own failure, which a claim does not pass on", async () => {
     const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-claim-'))
-    const refusing = masonClient({
-      target: testTarget(),
-      request: async () => ({ status: 401, headers: {}, body: Buffer.from('') })
-    })
+    const fake = fakeMason()
+    fake.deny = 401
+    const refusing = await client(fake)
     await assert.rejects(
       claim(
         {
@@ -1518,9 +1191,14 @@ describe('a builds server that never answers', () => {
         },
         'composition',
         { label: 'composition', step: 'its build request', waitMs: 1000 },
-        async () => await refusing.call('GET', '/api/v2/runs', 'runs.read')
+        async () =>
+          await refusing.read(
+            'the run list',
+            'runs.read',
+            async master => await master.runs.list()
+          )
       ),
-      /Mason answered 401 to GET \/api\/v2\/runs: .* needs runs\.read/
+      /answered 401 to the run list: .* needs runs\.read/
     )
     assert.equal(
       existsSync(join(dir, 'claims', 'composition', 'failed.json')),

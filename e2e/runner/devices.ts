@@ -40,9 +40,8 @@ import {
   type Lease as MasonLease
 } from '@edge.app/mason-types/testing'
 
-import { type EdgeDevice, masonCodeOf } from '../core/device'
+import { type EdgeDevice, engineCodeOf, masonCodeOf } from '../core/device'
 import type { HandoffDevice } from '../core/harness'
-import { wireStatusOf } from './errors'
 import type { MasonTarget } from './mason'
 import { masonError, openMason, outcomeOf } from './masonClient'
 
@@ -445,10 +444,9 @@ export async function checkDevicesKey(
     })
   } catch (error) {
     // The library gives a 404 that names no code this one too, which says
-    // nothing of the key:
-    const { code } = error as { code?: unknown }
+    // nothing of the key, so the code has to be the engine's own:
     out.push(
-      code === 'DEVICE_NOT_FOUND' && wireStatusOf(error) == null
+      engineCodeOf(error) === 'DEVICE_NOT_FOUND'
         ? {
             ok: true,
             line: 'testDevices.lease: present (the check leased nothing)'

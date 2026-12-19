@@ -713,15 +713,17 @@ describe('checkDevicesKey', () => {
         [false, 'testDevices.lease: needs testDevices.lease']
       ]
     )
-    // A 404 that names no code says nothing of the key:
-    const elsewhere = await checkDevicesKey({
-      list: async () => [],
-      lease: async () => {
-        throw MasonError.fromResponse(404, '<html>no such page</html>')
-      },
-      release: async () => undefined
-    })
-    assert.equal(elsewhere[1].ok, false)
+    // A 404 that names no code says nothing of the key, whatever its body:
+    for (const body of ['<html>no such page</html>', '']) {
+      const elsewhere = await checkDevicesKey({
+        list: async () => [],
+        lease: async () => {
+          throw MasonError.fromResponse(404, body)
+        },
+        release: async () => undefined
+      })
+      assert.equal(elsewhere[1].ok, false, body)
+    }
     const granted = await checkDevicesKey({
       list: async () => [],
       lease: async () => ({ id: 'lease-9@lab', device: NO_SUCH_DEVICE } as any),

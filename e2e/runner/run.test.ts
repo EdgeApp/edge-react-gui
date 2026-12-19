@@ -223,9 +223,9 @@ describe('run', () => {
     setLockRunId(undefined)
     let during: string | undefined
     const download = deps.download
-    deps.download = async (buildId, path, part) => {
+    deps.download = async (buildId, path) => {
       during = lockRunId()
-      await download(buildId, path, part)
+      await download(buildId, path)
     }
     try {
       const answer = await runTest(
@@ -1034,7 +1034,7 @@ export default {
         MASON_API_KEY: TEST_WORK_KEY,
         MASON_SECRETS_KEY: TEST_TESTER_KEY
       }
-      const cli = { masonTransport: b.fake.transport }
+      const cli = { openMaster: b.fake.open }
       b.deps.checkKeys = runDepsOf(
         b.deps.config,
         wiringOf(env, cli),
@@ -1417,9 +1417,7 @@ export default {
         request.url.pathname.endsWith('/leases')
       ) {
         // A person's lease carrying this run's label, which is not the run's:
-        const label = JSON.parse(
-          (request.body as Buffer).toString('utf8')
-        ).holder
+        const label = JSON.parse(request.body!.toString('utf8')).holder
         fake.devices.leases.set('lease-8@lab', {
           id: 'lease-8@lab',
           device: 'phone-2@lab',
@@ -1494,9 +1492,7 @@ export default {
         request.url.pathname.endsWith('/leases')
       ) {
         // A second lease of this run's, as an earlier lost answer left it:
-        const label = JSON.parse(
-          (request.body as Buffer).toString('utf8')
-        ).holder
+        const label = JSON.parse(request.body!.toString('utf8')).holder
         both.fake.devices.leases.set('lease-7@lab', {
           id: 'lease-7@lab',
           device: 'phone-2@lab',
@@ -1527,6 +1523,61 @@ export default {
       both.deps.lines.includes(
         'released phone-2@lab (lease lease-7@lab, granted to this run without its answer reaching it)'
       )
+    )
+  })
+
+  it('lists the leases once after an outage, which the watch has ridden out already', async () => {
+    const b = await bench()
+    b.fake.devices.fail = ({ method, path }) =>
+      method === 'GET' && path === 'leases'
+        ? { status: 503, code: 'DAEMON_UNAVAILABLE', message: 'restarting' }
+        : undefined
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'harness-error')
+    assert.deepEqual(
+      b.deps.lines.filter(line => line.startsWith('could not list')),
+      ["could not list this run's leases: restarting (DAEMON_UNAVAILABLE)"]
+    )
+  })
+
+  it('says at the end that a lease had ended during the run, not that it was released', async () => {
+    const b = await bench()
+    b.fake.devices.fail = ({ path }) =>
+      path.endsWith('/commands/tapOn')
+        ? { status: 409, code: 'LEASE_EXPIRED', message: 'lease gone' }
+        : undefined
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.notEqual(answer.status, 'passed')
+    assert.ok(
+      b.deps.lines.includes(
+        'the lease lease-1@lab on phone-1@lab had already ended'
+      ),
+      b.deps.lines.join('\n')
+    )
+    assert.ok(!b.deps.lines.some(line => line.startsWith('released')))
+  })
+
+  it('takes its stack down and writes its result when the Mason client does not close', async () => {
+    const b = await bench()
+    const { devices } = b.deps
+    b.deps.devices = runDir => {
+      const client = devices(runDir)
+      return {
+        ...client,
+        close: async () => {
+          await client.close()
+          throw new Error('socket wedged')
+        }
+      }
+    }
+    const answer = await runTest(b.deps, options(b.testFile))
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.equal(result(answer.runDir).status, 'passed')
+    assert.ok(
+      b.deps.lines.includes('the Mason client did not close: socket wedged')
+    )
+    assert.ok(
+      b.deps.events.includes('stack down e2e-paul_e2eHarness-20261204-120000')
     )
   })
 

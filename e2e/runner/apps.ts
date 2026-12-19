@@ -4,9 +4,9 @@
 //   1. the build is downloaded from the builds server once per build id into
 //      `<buildsDir>/<build id>/` and reused from there. Runs on one machine
 //      share that directory: a download holds its lock (dirLock.ts,
-//      `<build dir>/edge-e2e.lock`) and writes one part file, its own
-//      run's, renamed into place once whole, so runs installing one build
-//      at once download it once and never truncate each other's file;
+//      `<build dir>/edge-e2e.lock`), and Mason's library writes a part file
+//      of its own, renamed into place once whole, so runs installing one
+//      build at once download it once and never truncate each other's file;
 //   2. the app is uninstalled, and so is the other Edge app
 //      (co.edgesecure.app beside a develop build, app.edge.develop beside a
 //      production one), which takes the same edge:// links (any answer but a
@@ -41,9 +41,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
-import type { MasonError } from '@edge.app/mason'
-
-import type { EdgeDevice } from '../core/device'
+import { type EdgeDevice, masonCodeOf } from '../core/device'
 import { stackLinkOf } from '../core/stackLink'
 import { DEVELOP_APP, PRODUCTION_APP } from './compositions/build/mason'
 import { type LockOptions, withDirLock } from './compositions/dirLock'
@@ -57,11 +55,11 @@ export interface AppsContext {
   devices: Pick<DevicesClient, 'install' | 'uninstall' | 'attach' | 'detach'>
   buildsDir: string
   /**
-   * Downloads a build from the builds server to a file, through the part
-   * file given, renamed into place once whole, within BUILD_DOWNLOAD_MS
-   * (build/mason.ts downloadTo).
+   * Downloads a build from the builds server to a file, which appears there
+   * once it is whole, within BUILD_DOWNLOAD_MS (masonClient.ts
+   * downloadBuild).
    */
-  download: (buildId: number, path: string, part: string) => Promise<void>
+  download: (buildId: number, path: string) => Promise<void>
   say: (line: string) => void
   onStep?: (phase: AppPhase) => void
   /** Waits between looks for Android's chooser (tests pass a fake). */
@@ -312,12 +310,13 @@ const EXTENSIONS: Record<string, string> = { ios: 'ipa', android: 'apk' }
  * The build's file, downloaded once per build id into `<buildsDir>/<id>/`
  * and reused after that (a partial download is never taken for one). The
  * download holds the directory's lock, which names when it must end
- * (BUILD_DOWNLOAD_MS), and writes this run's own `<file>.<run id>.part`,
- * renamed into place once whole; a run that waited for the lock finds the
- * finished file and reuses it. Part files named that way found there under
- * the lock are a gone run's (only the holder writes one), and are removed;
- * a bare `<file>.part` is left alone, as an older runner, which takes no
- * lock, may still be writing it.
+ * (BUILD_DOWNLOAD_MS), and Mason's library writes a part file of its own,
+ * `<file>.part-<uuid>`, renamed into place once whole; a run that waited for
+ * the lock finds the finished file and reuses it. Part files found there
+ * under the lock are a killed run's (only the holder writes one), and are
+ * removed, those an older runner named `<file>.<run id>.part` among them. A
+ * bare `<file>.part` is left alone, as a still older runner, which takes no
+ * lock, may be writing it.
  */
 export async function localBuild(
   ctx: Pick<AppsContext, 'buildsDir' | 'download' | 'say' | 'lock'>,
@@ -341,23 +340,19 @@ export async function localBuild(
   const file = join(dir, name)
   return await withDirLock(
     dir,
-    async holder => {
+    async () => {
       const after = kept()
       if (after != null) return reuse(after)
       for (const left of readdirSync(dir).filter(
         entry =>
-          entry.startsWith(`${name}.`) &&
-          entry.endsWith('.part') &&
-          entry !== `${name}.part`
+          entry.startsWith(`${name}.part-`) ||
+          (entry.startsWith(`${name}.`) &&
+            entry.endsWith('.part') &&
+            entry !== `${name}.part`)
       ))
         rmSync(join(dir, left), { force: true })
-      const part = `${file}.${holder.runId}.part`
       ctx.say(`build ${build.id}: downloading from the builds server`)
-      try {
-        await ctx.download(build.id, file, part)
-      } finally {
-        rmSync(part, { force: true })
-      }
+      await ctx.download(build.id, file)
       ctx.say(`build ${build.id}: downloaded`)
       return file
     },
@@ -381,8 +376,10 @@ export const otherEdgeApp = (appId: string): string | undefined =>
     : undefined
 
 /**
- * Uninstall answers that fail the setup: the lease or the key is the trouble
- * (a Mason outage, `outageOf`, is thrown too).
+ * Uninstall answers that fail the setup: the lease is the trouble, or the
+ * device's engine forbids the call (`FORBIDDEN`). A Mason outage (`outageOf`)
+ * fails it too. So does a refused key, which comes as a `Blocked`, not as a
+ * code of Mason's.
  */
 const UNINSTALL_FATAL = new Set([
   'LEASE_REQUIRED',
@@ -391,14 +388,8 @@ const UNINSTALL_FATAL = new Set([
   'FORBIDDEN'
 ])
 
-/**
- * Whether an error is the library's, by its name and code: this module loads
- * nothing of Mason's.
- */
-const isMasonError = (error: unknown): error is MasonError => {
-  const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown }
-  return name === 'MasonError' && typeof code === 'string'
-}
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
 
 /**
  * Uninstalls the app and the other Edge app, then installs the build, which
@@ -417,23 +408,22 @@ export async function installBuild(
       await ctx.devices.uninstall(deviceId, { appId })
       ctx.say(`${deviceId}: uninstalled ${appId}`)
     } catch (error) {
-      if (!isMasonError(error)) throw error
-      // A lost lease or a refused key fails the install alike, and after a
-      // Mason outage that outlasted the ride the install would fail too, so
-      // each is thrown:
-      if (UNINSTALL_FATAL.has(error.code) || outageOf(error) != null)
-        throw error
+      const code = masonCodeOf(error)
+      // No answer of Mason's: a refused key (`Blocked`), or the runner's own:
+      if (code == null) throw error
+      // A lost lease and an engine's refusal fail the install alike, and
+      // after a Mason outage that outlasted the ride it would fail too:
+      if (UNINSTALL_FATAL.has(code) || outageOf(error) != null) throw error
       // Anything else Mason answers is said and passed over, since no one has
       // yet seen what it answers for an app that is not there:
-      ctx.say(`${deviceId}: uninstall ${appId} passed over: ${error.message}`)
+      ctx.say(
+        `${deviceId}: uninstall ${appId} passed over: ${messageOf(error)}`
+      )
     }
   }
   await ctx.devices.install(deviceId, { app: file })
   ctx.say(`${deviceId}: installed`)
 }
-
-const messageOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error)
 
 /**
  * Runs `killApp` or `launchApp`; a failure is tried once more on a fresh

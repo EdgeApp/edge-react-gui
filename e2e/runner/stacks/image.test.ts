@@ -6,9 +6,10 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
 import { archive } from '../compositions/cache'
-import { Blocked, HarnessFault } from '../errors'
+import { Blocked, HarnessFault, sentenceOf, wireStatusOf } from '../errors'
 import { type AddressPair, machinesClient } from '../machines'
 import {
+  answerOf,
   type FakeMason,
   fakeMason,
   TEST_WORK_KEY,
@@ -234,8 +235,7 @@ describe('ensureImage', () => {
     const packed: ServerName[] = []
     const ctxFor = (key: string): ImageContext => ({
       machines: machinesClient({
-        target: testTarget({ key }),
-        transport: mason.transport,
+        master: mason.open({ target: testTarget({ key }) }),
         sleep: async () => undefined,
         pollMs: 0
       }),
@@ -387,6 +387,30 @@ describe('ensureImage', () => {
     )
   })
 
+  it('throws any other refusal of the snapshot as it is, its builder destroyed', async () => {
+    for (const [status, sentence] of [
+      [409, 'the machine is snapshotting'],
+      [500, 'the name is taken by a bug']
+    ] as const) {
+      const { mason, ctxFor, options } = setup()
+      const original = mason.answer
+      mason.answer = async request =>
+        request.method === 'POST' && request.url.pathname.endsWith('/snapshots')
+          ? answerOf(status, JSON.stringify({ error: sentence }))
+          : await original(request)
+      await assert.rejects(
+        ensureImage(ctxFor(TEST_WORK_KEY), options),
+        (error: unknown) => {
+          assert.equal(wireStatusOf(error), status)
+          assert.equal(sentenceOf(error), sentence)
+          return true
+        }
+      )
+      assert.equal(mason.machines.length, 1)
+      assert.equal(mason.machines[0].state, 'destroying')
+    }
+  })
+
   it("destroys a builder Mason placed outside the pairs' region, and blocks naming it", async () => {
     const { mason, ctxFor, options } = setup()
     mason.placeIn = 'fixture-2'
@@ -427,7 +451,7 @@ describe('ensureImage', () => {
     const original = second.mason.answer
     second.mason.answer = async request =>
       request.method === 'DELETE'
-        ? { status: 500, headers: {}, body: Buffer.from('{"error":"nope"}') }
+        ? answerOf(500, '{"error":"nope"}')
         : await original(request)
     await assert.rejects(
       ensureImage(second.ctxFor(TEST_WORK_KEY), second.options)

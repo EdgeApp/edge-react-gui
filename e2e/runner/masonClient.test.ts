@@ -8,17 +8,55 @@ import { MasonError } from '@edge.app/mason'
 import type { ErrorCode } from '@edge.app/mason-types/testing'
 
 import { claim } from './compositions/cache'
-import { Blocked, statusOf } from './errors'
+import { Blocked, sentenceOf, statusOf, wireStatusOf } from './errors'
 import { masonCliBin } from './masonCli'
-import { openMason, outcomeOf } from './masonClient'
+import {
+  downloadBuild,
+  isNotJson,
+  type Master,
+  openMason,
+  openMaster,
+  outcomeOf
+} from './masonClient'
+import { masterAwayOf, outageOf } from './masonOutage'
 import { forgetAll, hide } from './redact'
-import { type FakeMason, fakeMason, testTarget } from './test/fakeMason'
+import {
+  answerOf,
+  type FakeFault,
+  type FakeMason,
+  fakeMason,
+  type FakeMasterOptions,
+  TEST_WORK_KEY,
+  testTarget,
+  WRONG_PIN
+} from './test/fakeMason'
 
-const VARIABLES = ['MASON_DAEMON_HOME', 'MASON_CONFIG', 'MASON_CLI_BIN']
+const VARIABLES = [
+  'MASON_DAEMON_HOME',
+  'MASON_CONFIG',
+  'MASON_CLI_BIN',
+  'MAESTRO_D_CA'
+]
 const environment = (): Array<string | undefined> =>
   VARIABLES.map(name => process.env[name])
 
 const scratch = (): string => mkdtempSync(join(tmpdir(), 'edge-e2e-client-'))
+
+/** Whether a claim whose work fails with the error passes it to its waiters. */
+async function passedOn(error: unknown): Promise<boolean> {
+  const dir = scratch()
+  await assert.rejects(
+    claim(
+      { dir, say: () => undefined } as any,
+      'a-key',
+      { label: 'l', step: 's', waitMs: 1000 },
+      async () => {
+        throw error
+      }
+    )
+  )
+  return existsSync(join(dir, 'claims', 'a-key', 'failed.json'))
+}
 
 async function fakeWithPhone(): Promise<FakeMason> {
   const fake = fakeMason()
@@ -61,7 +99,8 @@ describe('openMason', () => {
     assert.deepEqual(environment(), [
       home,
       join(home, 'config.json'),
-      await masonCliBin({ env: {} })
+      await masonCliBin({ env: {} }),
+      undefined
     ])
     const lease = await mason.lease({
       device: 'phone-1@lab',
@@ -99,6 +138,38 @@ describe('openMason', () => {
       if (own == null) delete process.env.MASON_CONFIG
       else process.env.MASON_CONFIG = own
     }
+  })
+
+  it("connects with its pin whatever CA the caller's environment names, and puts it back", async () => {
+    const own = process.env.MAESTRO_D_CA
+    process.env.MAESTRO_D_CA = '/a/ca-that-is-gone.pem'
+    try {
+      const fake = await fakeWithPhone()
+      const client = openMason({ target: await fake.target() })
+      assert.equal((await (await client.devices()).devices()).length, 1)
+      assert.equal(process.env.MAESTRO_D_CA, undefined)
+      await client.close()
+      assert.equal(process.env.MAESTRO_D_CA, '/a/ca-that-is-gone.pem')
+    } finally {
+      if (own == null) delete process.env.MAESTRO_D_CA
+      else process.env.MAESTRO_D_CA = own
+    }
+  })
+
+  it('connects nothing once it is closed, and its refusal is no outage', async () => {
+    const fake = await fakeWithPhone()
+    const before = environment()
+    const client = openMason({ target: await fake.target() })
+    await client.devices()
+    await client.close()
+    const sent = fake.devices.seen.length
+    await assert.rejects(client.devices(), (error: unknown) => {
+      assert.match(String(error), /the Mason client is closed/)
+      assert.equal(outageOf(error), undefined)
+      return true
+    })
+    assert.equal(fake.devices.seen.length, sent)
+    assert.deepEqual(environment(), before)
   })
 
   it('blocks on a missing binary before any request, and leaves no home', async () => {
@@ -158,23 +229,13 @@ describe('outcomeOf', () => {
     })
     assert.ok(forbidden instanceof Blocked)
     assert.match(forbidden.message, /answered 403 .*needs testDevices\.lease/)
+    // So does a 403 with no body, which a proxy may send:
+    const empty = outcomeOf(MasonError.fromResponse(403, ''), of)
+    assert.ok(empty instanceof Blocked)
+    assert.match(empty.message, /answered 403 .*needs testDevices\.read$/)
     // It is this run's own failure, so a claim passes it to no waiter:
-    const dir = scratch()
-    const claiming = async (error: unknown): Promise<boolean> => {
-      await assert.rejects(
-        claim(
-          { dir, say: () => undefined } as any,
-          'a-key',
-          { label: 'l', step: 's', waitMs: 1000 },
-          async () => {
-            throw error
-          }
-        )
-      )
-      return existsSync(join(dir, 'claims', 'a-key', 'failed.json'))
-    }
-    assert.equal(await claiming(forbidden), false)
-    assert.equal(await claiming(new Error('the work broke')), true)
+    assert.equal(await passedOn(forbidden), false)
+    assert.equal(await passedOn(new Error('the work broke')), true)
   })
 
   it("passes an engine's FORBIDDEN and any other failure through", () => {
@@ -198,21 +259,188 @@ describe('outcomeOf', () => {
     const fake = await fakeWithPhone()
     for (const [pin, said] of [
       [
-        `sha256//${Buffer.alloc(32, 7).toString('base64')}`,
+        WRONG_PIN,
         /^Mason's certificate at https:\/\/127\.0\.0\.1:\d+ does not match the pin of your work key \(MASON_API_KEY\)/
       ],
       ['sha256//AAAA', /^the pin of your work key \(MASON_API_KEY\): /]
     ] as const) {
       const wrong = await fake.target({ pin })
       const client = openMason({ target: wrong, home: scratch() })
-      await assert.rejects(
-        client.devices().catch((error: unknown) => {
-          throw outcomeOf(error, { ...of, target: wrong })
-        }),
-        { name: 'Blocked', message: said }
+      const outcome = await client.devices().then(
+        () => undefined,
+        (error: unknown) => outcomeOf(error, { ...of, target: wrong })
       )
+      assert.ok(outcome instanceof Blocked)
+      assert.match(outcome.message, said)
+      assert.equal(await passedOn(outcome), false)
       await client.close()
     }
     assert.deepEqual(fake.devices.seen, [])
+  })
+})
+
+describe('a key no header can carry', () => {
+  it('blocks, naming the key that was refused, on either client', async () => {
+    const fake = await fakeWithPhone()
+    const key = `${TEST_WORK_KEY}\nand more`
+    const target = await fake.target({ key })
+    const of = { target, call: 'the list', permission: 'testDevices.read' }
+    const said =
+      /^your work key \(MASON_API_KEY\): it holds a character that no header can carry/
+    const client = openMason({ target, home: scratch() })
+    const master = openMaster({ target })
+    for (const call of [
+      client.devices(),
+      master.call(async mason => await mason.projects.list())
+    ]) {
+      const outcome = await call.then(
+        () => undefined,
+        (error: unknown) => outcomeOf(error, of)
+      )
+      assert.ok(outcome instanceof Blocked)
+      assert.match(outcome.message, said)
+      assert.ok(!outcome.message.includes(TEST_WORK_KEY))
+      assert.equal(await passedOn(outcome), false)
+    }
+    await client.close()
+    assert.deepEqual(fake.requests, [])
+    assert.deepEqual(fake.devices.seen, [])
+  })
+})
+
+describe('openMaster', () => {
+  const refusal = (status: number): FakeFault =>
+    answerOf(status, JSON.stringify({ error: `said at ${status}` }))
+
+  /** What a list of projects fails with, on a master that meets `fault`. */
+  async function failureOf(
+    fault: FakeFault | undefined,
+    options: FakeMasterOptions = {}
+  ): Promise<{ error: Error; master: Master }> {
+    const fake = fakeMason()
+    fake.fault = () => fault
+    const master = await fake.master({ retryDelays: [], ...options })
+    try {
+      await master.call(async client => await client.projects.list())
+    } catch (error) {
+      return { error: error as Error, master }
+    }
+    assert.fail('the master answered')
+  }
+
+  it('sends nothing until its first call, and can be closed before it', async () => {
+    const fake = fakeMason()
+    const target = await fake.target()
+    const unused = openMaster({ target, key: 'test-other-key-0003' })
+    assert.equal(hide('test-other-key-0003'), '<hidden>')
+    unused.close()
+    assert.equal(fake.requests.length, 0)
+    const master = openMaster({ target })
+    await master.call(async client => await client.runs.list())
+    assert.equal(fake.requests[0].authorization, `Bearer ${TEST_WORK_KEY}`)
+    master.close()
+    await assert.rejects(
+      master.call(async client => await client.runs.list()),
+      /closed/
+    )
+  })
+
+  it("records the status the master answered, with Mason's sentence", async () => {
+    for (const status of [400, 401, 403, 404, 409, 422, 503]) {
+      const { error } = await failureOf(refusal(status))
+      assert.equal(error.name, 'MasonError')
+      assert.equal(wireStatusOf(error), status)
+      assert.equal(sentenceOf(error), `said at ${status}`)
+      assert.equal(error.message, `Mason answered ${status}: said at ${status}`)
+    }
+    assert.equal(
+      masterAwayOf((await failureOf(refusal(503))).error),
+      'HTTP 503'
+    )
+    assert.equal(masterAwayOf((await failureOf(refusal(404))).error), undefined)
+  })
+
+  it("blocks a refused key, as this run's own failure", async () => {
+    for (const status of [401, 403]) {
+      const { error, master } = await failureOf(refusal(status))
+      const outcome = outcomeOf(error, {
+        target: master.target,
+        call: 'the project list',
+        permission: 'projects.read'
+      })
+      assert.ok(outcome instanceof Blocked)
+      assert.equal(
+        outcome.message,
+        `127.0.0.1 answered ${status} to the project list: your work key (MASON_API_KEY) needs projects.read (said at ${status})`
+      )
+      assert.equal(await passedOn(outcome), false)
+    }
+  })
+
+  it(
+    'records no status for a call the master never answered',
+    { timeout: 10_000 },
+    async () => {
+      const signal = AbortSignal.timeout(100)
+      const cases: Array<
+        [string, FakeFault | undefined, FakeMasterOptions, string | undefined]
+      > = [
+        ['a reset connection', 'drop', {}, 'ECONNRESET'],
+        ['a lost answer', 'lose', {}, 'ECONNRESET'],
+        ['the time limit', 'silent', { limitMs: 100 }, 'ETIMEDOUT'],
+        ['an abort', 'silent', { signal }, undefined],
+        [
+          'a certificate no CA signed',
+          undefined,
+          { target: { pin: undefined } },
+          undefined
+        ],
+        [
+          'a pin mismatch',
+          undefined,
+          {
+            target: { pin: WRONG_PIN }
+          },
+          undefined
+        ]
+      ]
+      for (const [what, fault, options, away] of cases) {
+        const { error } = await failureOf(fault, options)
+        assert.equal(wireStatusOf(error), undefined, what)
+        assert.equal(masterAwayOf(error), away, what)
+        assert.notEqual(statusOf(error), 'blocked', what)
+      }
+    }
+  )
+
+  it('records no status for a download that stalled', async () => {
+    const fake = fakeMason()
+    fake.fault = () => 'silent'
+    const master = await fake.master({ retryDelays: [] })
+    const file = join(scratch(), 'a.ipa')
+    await assert.rejects(
+      master.call(
+        async client => await client.builds.download(1, file, { stallMs: 50 })
+      ),
+      (error: unknown) => {
+        assert.equal(wireStatusOf(error), undefined)
+        return true
+      }
+    )
+    await assert.rejects(
+      downloadBuild(master, 1, file, { timeoutMs: 60_000, stallMs: 50 }),
+      { name: 'HarnessFault' }
+    )
+  })
+
+  it('says a 2xx that is not JSON is one, quoting none of it', async () => {
+    const { error } = await failureOf(answerOf(200, 'a page'))
+    assert.equal(isNotJson(error), true)
+    assert.equal(masterAwayOf(error), undefined)
+    assert.equal(statusOf(error), 'harness-error')
+    assert.ok(!error.message.includes('a page'))
+    const { error: plain } = await failureOf(refusal(500))
+    assert.equal(isNotJson(plain), false)
+    assert.equal(isNotJson(new Error('x: the answer is not JSON')), false)
   })
 })

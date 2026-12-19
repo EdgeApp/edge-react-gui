@@ -107,16 +107,46 @@ export function masonCodeOf(error: unknown): string | undefined {
   return name === 'MasonError' && typeof code === 'string' ? code : undefined
 }
 
+/** What the library begins its `reason` with for an answer with no code in its body. */
+export const BARE_ANSWER = /^HTTP (\d{3}): /
+
+/** The code the library makes up for such an answer, by its status; `INTERNAL` for any other. */
+const MADE_UP_CODES: Record<number, string> = {
+  400: 'USAGE',
+  401: 'USAGE',
+  403: 'FORBIDDEN',
+  404: 'DEVICE_NOT_FOUND',
+  409: 'BUSY',
+  422: 'COMMAND_FAILED',
+  501: 'UNSUPPORTED',
+  502: 'DEVICE_ERROR',
+  503: 'DAEMON_UNAVAILABLE'
+}
+
+/**
+ * The status of an answer that names no engine code, such as a gateway's bare
+ * 422; undefined for any other error. An answer with no code in its body, as a
+ * refused `HEAD`, may name one in a header. Only a code its status would not
+ * give shows that (`LEASE_EXPIRED` on a 409): `BUSY` on a 409 and `FORBIDDEN`
+ * on a 403 cannot be told from a bare answer's, so they count as one. No
+ * engine code is a 401: that one is always the key's.
+ */
+export function bareStatusOf(error: unknown): number | undefined {
+  const { code, reason } = (error ?? {}) as { code?: unknown; reason?: unknown }
+  const prefix = typeof reason === 'string' ? BARE_ANSWER.exec(reason) : null
+  if (prefix == null) return undefined
+  const status = Number(prefix[1])
+  return status === 401 || code === (MADE_UP_CODES[status] ?? 'INTERNAL')
+    ? status
+    : undefined
+}
+
 /**
  * The code the device's engine gave its failure. Undefined for an answer that
- * named none, such as a gateway's bare 422 or 501: the library makes its code
- * up from the status, and begins its `reason` with `HTTP <status>: `.
+ * named none (`bareStatusOf`), whose code the library made up.
  */
 export function engineCodeOf(error: unknown): string | undefined {
-  const { reason } = (error ?? {}) as { reason?: unknown }
-  if (typeof reason === 'string' && /^HTTP \d{3}: /.test(reason))
-    return undefined
-  return masonCodeOf(error)
+  return bareStatusOf(error) == null ? masonCodeOf(error) : undefined
 }
 
 /**

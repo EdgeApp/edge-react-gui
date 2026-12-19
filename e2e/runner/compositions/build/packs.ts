@@ -32,9 +32,9 @@ import {
   type LocalPackContext
 } from './localPack'
 import {
+  type BuildsClient,
   finishPack,
   formatDuration,
-  type MasonClient,
   type PackRequest,
   startPack,
   type WaitContext
@@ -415,7 +415,7 @@ export async function packPathOf(
 
 export interface PackRunContext extends LocalPackContext {
   packCache: PackCache
-  mason: MasonClient
+  mason: BuildsClient
   /** Waits between polls of a pack run (30 seconds). */
   pause: () => Promise<void>
   buildTimeoutMinutes: number

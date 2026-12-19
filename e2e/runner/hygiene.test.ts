@@ -1,10 +1,13 @@
 // The runner's boundaries and what a public repository may hold, scanned:
 //
 //   - over every runner file (e2e/runner/**/*.ts but tests and e2e/runner/test/**,
-//     whose fakes name both on purpose): no runner file names maestro-d, a
-//     native device tool or an admin's machine view; only masonClient.ts
-//     names the test-devices routes or their headers; no module reads keys/ or
+//     whose fakes name them on purpose): no runner file names maestro-d, a
+//     native device tool or an admin's machine view; no module reads keys/ or
 //     thirdParty/;
+//   - over all of e2e's code, the specs and the shared CLI among it, but tests
+//     and e2e/runner/test/**, whose fake Mason answers those routes: only
+//     masonClient.ts names a Mason route (/api/v2/, but login's own path)
+//     or an X-Maestro- header, so all else reaches Mason through its library;
 //   - over every file under e2e/runner (code, tests, fakes, README, JSON): no
 //     Mason server or its port; no DigitalOcean API route; no real
 //     bucket, Space host (a `fixture-` one aside) or region; no
@@ -22,7 +25,7 @@
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { describe, it } from 'node:test'
 
 const ROOT = __dirname
@@ -63,7 +66,15 @@ const BANNED = [
   /\badb\b/,
   /\bidevice/
 ]
-const DEVICE_ROUTES = [/\/api\/v2\/test-devices/, /X-Maestro-/i]
+/**
+ * A route of Mason's, or one of its headers. Login's own v2 path is not one,
+ * though it looks like it.
+ */
+const MASON_WIRE = /\/api\/v2\/(?!login\/)|X-Maestro-/i
+
+/** The lines of a file's text that speak to Mason past its library. */
+export const masonWireHits = (text: string): number[] =>
+  text.split('\n').flatMap((line, i) => (MASON_WIRE.test(line) ? [i + 1] : []))
 
 const q = `['"\`]`
 const FIXTURE_BUCKET = 'fixture-' + 'bucket'
@@ -227,9 +238,18 @@ describe('scans', () => {
     }
   })
 
-  it('only masonClient.ts names the test-devices routes or X-Maestro- headers', () => {
-    const naming = files.filter(file =>
-      DEVICE_ROUTES.some(pattern => pattern.test(readFileSync(file, 'utf8')))
+  it("only masonClient.ts names a Mason route or header, in all of e2e's code", () => {
+    const code = everything(dirname(ROOT)).filter(
+      file =>
+        file.endsWith('.ts') &&
+        !file.endsWith('.test.ts') &&
+        !relative(ROOT, file).startsWith(`test${sep}`)
+    )
+    const names = code.map(file => relative(ROOT, file))
+    assert.ok(names.includes(join('..', 'cli.ts')), names.join(' '))
+    assert.ok(names.includes('machines.ts'))
+    const naming = code.filter(
+      file => masonWireHits(readFileSync(file, 'utf8')).length > 0
     )
     assert.deepEqual(
       naming.map(file => relative(ROOT, file)),
@@ -318,6 +338,17 @@ describe('scans', () => {
 })
 
 describe('the scans catch what they ban', () => {
+  it("finds a Mason route or header on any line, and passes login's path", () => {
+    const planted = [
+      'const a = `https://x.test/api/v2/runs?limit=1`',
+      "const b = '/api/v2/login/create'",
+      "const c = { 'x-maestro-request-id': id }",
+      '// GET /api/v2/projects lists them',
+      "const d = '/api/v1/runs'"
+    ].join('\n')
+    assert.deepEqual(masonWireHits(planted), [1, 3, 4])
+  })
+
   it('fails a planted fixture with one of each banned form, naming each', () => {
     const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-scan-'))
     const planted = [

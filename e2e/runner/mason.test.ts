@@ -1,21 +1,17 @@
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 
-import { httpsTransport } from './compositions/build/mason'
 import {
   masonConfigPath,
-  masonJson,
   NO_TARGET,
   NO_TESTER_KEY,
   originOf,
-  pinMismatchOf,
   secretsKeyOf,
   workKeyOf,
   workTarget
 } from './mason'
 import { forgetAll, hide } from './redact'
 import {
-  fakeMason,
   TEST_MASON_URL,
   TEST_TESTER_KEY,
   TEST_WORK_KEY,
@@ -195,75 +191,7 @@ describe('the tester key', () => {
   })
 })
 
-describe('masonJson', () => {
-  it('sends the key and the pin to the transport, and parses the answer', async () => {
-    const seen: any[] = []
-    const target = testTarget({ pin: 'sha256//fixture' })
-    const answer = await masonJson(
-      target,
-      TEST_TESTER_KEY,
-      'GET',
-      '/x',
-      async request => {
-        seen.push(request)
-        return { status: 200, headers: {}, body: Buffer.from('{"a":1}') }
-      }
-    )
-    assert.deepEqual(answer.json, { a: 1 })
-    assert.equal(seen[0].pin, 'sha256//fixture')
-    assert.equal(seen[0].pinMismatch, pinMismatchOf(target))
-    assert.equal(seen[0].headers.authorization, `Bearer ${TEST_TESTER_KEY}`)
-    assert.equal(String(seen[0].url), `${TEST_MASON_URL}/x`)
-    for (const body of ['', 'not json']) {
-      const empty = await masonJson(target, 'k', 'GET', '/x', async () => ({
-        status: 204,
-        headers: {},
-        body: Buffer.from(body)
-      }))
-      assert.equal(empty.json, undefined)
-    }
-  })
-
-  it('blocks a pin mismatch over real TLS, naming the key source', async () => {
-    const fake = fakeMason()
-    const server = await fake.serve()
-    try {
-      const good = testTarget({ origin: server.url, pin: server.pin })
-      const ok = await masonJson(
-        good,
-        TEST_WORK_KEY,
-        'GET',
-        '/api/v2/test-machines',
-        httpsTransport
-      )
-      assert.equal(ok.status, 200)
-      const bad = testTarget({
-        origin: server.url,
-        pin: 'sha256//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
-        source: `${CONFIG}#test`
-      })
-      await assert.rejects(
-        masonJson(
-          bad,
-          TEST_WORK_KEY,
-          'GET',
-          '/api/v2/test-machines',
-          httpsTransport
-        ),
-        (error: Error) => {
-          assert.equal(error.name, 'Blocked')
-          assert.equal(
-            error.message,
-            `Mason's certificate at ${server.url} does not match the pin of your work key (${CONFIG}#test)`
-          )
-          return true
-        }
-      )
-    } finally {
-      await server.close()
-    }
-  })
-
+describe('workKeyOf', () => {
   it('names the work key by its source', () => {
     assert.equal(workKeyOf(testTarget()), 'your work key (MASON_API_KEY)')
   })
