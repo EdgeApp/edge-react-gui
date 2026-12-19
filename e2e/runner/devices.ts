@@ -71,7 +71,10 @@ export type { DeviceHandle }
 export interface DevicesOptions {
   /** The work target: its origin, pin and work key. */
   target: MasonTarget
-  /** The run's directory: Mason's home goes in it, and a command's relative paths are under it. */
+  /**
+   * The run's or lane's directory. Mason's home goes in it, and a command's
+   * relative paths are under it unless `edgeDevice` is given another one.
+   */
   runDir?: string
   env?: NodeJS.ProcessEnv
 }
@@ -115,8 +118,13 @@ export interface DevicesClient {
   ) => Promise<EdgeDevice>
   /** The library's own attach, for the harness, which names every option. */
   attachDevice: (opts: DeviceAttachOptions) => Promise<DeviceHandle>
-  /** The device a spec drives, over one the library attached. */
-  edgeDevice: (device: DeviceHandle) => EdgeDevice
+  /**
+   * The device a spec drives, over one the library attached. A relative path
+   * of its commands is under `dir`, the client's run directory when absent: a
+   * lane's scenarios share a client, and each has a directory of its own. Only
+   * the unwatched client takes `dir`: a `MasonWatch`'s leaves it out.
+   */
+  edgeDevice: (device: DeviceHandle, dir?: string) => EdgeDevice
   attachOptionsOf: (deviceId: string, platform: string) => InstalledAttach
   /** The lease this client holds on a device, if any; one Mason has answered is over is none. */
   leaseOf: (deviceId: string) => string | undefined
@@ -221,7 +229,7 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
     return handle
   }
 
-  const edgeDevice = (device: DeviceHandle): EdgeDevice => {
+  const edgeDevice = (device: DeviceHandle, dir = runDir): EdgeDevice => {
     const on = async <T>(
       name: string,
       make: () => Promise<T>,
@@ -236,7 +244,7 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
         'command',
         async () =>
           await device.command(name, value, {
-            ...(runDir == null ? {} : { cwd: resolvePath(runDir) }),
+            ...(dir == null ? {} : { cwd: resolvePath(dir) }),
             ...opts
           }),
         name
