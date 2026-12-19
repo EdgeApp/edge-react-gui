@@ -224,6 +224,10 @@ export function laneProblems(lane: Lane, specs: LoadedSpec[]): string[] {
       }
     }
   }
+  for (const id of new Set(lane.scenarios)) {
+    const listed = lane.scenarios.filter(other => other === id).length
+    if (listed > 1) say('scenarios', `${id} is listed ${listed} times`)
+  }
   if (minutes > LANE_MINUTES) {
     say('minutes', `its scenarios take ${minutes}, over ${LANE_MINUTES}`)
   }
@@ -243,8 +247,9 @@ export function lanesOf(lanes: Lane[], scenarioId: string): Lane[] {
 }
 
 /**
- * Every lane's own problems, then those across lanes: an id or a name used
- * twice, and a scenario that is not in exactly one lane.
+ * Every lane's own problems, a scenario it lists twice among them, then those
+ * across lanes: an id or a name used twice, and a scenario that is not in
+ * exactly one lane.
  */
 export function lanesProblems(lanes: Lane[], specs: LoadedSpec[]): string[] {
   const problems = lanes.flatMap(lane => laneProblems(lane, specs))
@@ -255,10 +260,10 @@ export function lanesProblems(lanes: Lane[], specs: LoadedSpec[]): string[] {
       problems.push(`lanes.json: ${field} ${value} is used by more than 1 lane`)
     }
   }
-  // Each scenario's listings, so one listed twice by one lane counts too:
+  /** The lanes that list each scenario. */
   const listings = new Map<string, string[]>()
   for (const lane of lanes) {
-    for (const id of lane.scenarios) {
+    for (const id of new Set(lane.scenarios)) {
       listings.set(id, [...(listings.get(id) ?? []), laneLabel(lane)])
     }
   }
