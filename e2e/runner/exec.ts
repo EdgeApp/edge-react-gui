@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import type { Readable } from 'node:stream'
 
 import { noteChild, pidAlive } from './compositions/dirLock'
 import { Blocked, HarnessFault } from './errors'
@@ -224,7 +225,8 @@ export const execInherit = async (
 /**
  * Runs a child process, handing each line of its stdout and stderr to `line`
  * as it is written, and answers its exit code after the last one. A spawn
- * failure is a line and code 127. For `lanes run`.
+ * failure is a line and code 127, and a signal that killed the child is a
+ * last line and code 1. For `lanes run`.
  */
 export const execLines = async (
   file: string,
@@ -237,7 +239,11 @@ export const execLines = async (
       ...options,
       stdio: ['ignore', 'pipe', 'pipe']
     })
-    const pipes = [child.stdout, child.stderr]
+    // A child that could not start for want of a file descriptor has no pipes,
+    // whatever their types say:
+    const pipes = [child.stdout, child.stderr].filter(
+      (pipe: Readable | null | undefined): pipe is Readable => pipe != null
+    )
     // What each pipe has written of a line it has not ended:
     const rests = pipes.map(pipe => {
       const rest = { text: '' }
@@ -252,9 +258,10 @@ export const execLines = async (
       return rest
     })
     let drain: NodeJS.Timeout | undefined
-    const settle = (code: number): void => {
+    const settle = (code: number, last?: string): void => {
       clearTimeout(drain)
       for (const { text } of rests) if (text !== '') line(text)
+      if (last != null) line(last)
       resolve(code)
     }
     let spawned = true
@@ -271,8 +278,9 @@ export const execLines = async (
         })
       }, EXIT_DRAIN_MS)
     })
-    child.on('close', code => {
-      if (spawned) settle(code ?? 1)
+    child.on('close', (code, signal) => {
+      if (spawned)
+        settle(code ?? 1, signal == null ? undefined : `killed by ${signal}`)
     })
   })
 

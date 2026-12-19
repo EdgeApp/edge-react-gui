@@ -813,10 +813,16 @@ export async function runLanes(
     }
     const laneDir = join(runsDir, lane.name)
     const from = deps.now()
-    const code = await deps.laneProcess(
-      ['lane', 'run', lane.name, '--surface', surface, '--run-dir', laneDir],
-      sayLane
-    )
+    let ending: string
+    try {
+      const code = await deps.laneProcess(
+        ['lane', 'run', lane.name, '--surface', surface, '--run-dir', laneDir],
+        sayLane
+      )
+      ending = `its process ended (exit ${code})`
+    } catch (error) {
+      ending = `its process could not be run (${errorMessage(error)})`
+    }
     const { json, problem } = readLaneResult(laneDir)
     const status = isRunStatus(json?.status) ? json.status : undefined
     const minutes = json?.minutes ?? minutesBetween(from, deps.now())
@@ -827,7 +833,7 @@ export async function runLanes(
       line: `${laneLabel(lane)}: ${end} (${minutes} min) ${
         status != null
           ? path
-          : `its process ended (exit ${code}) with no status in ${path}${
+          : `${ending} with no status in ${path}${
               problem == null ? '' : `: ${problem}`
             }`
       }`

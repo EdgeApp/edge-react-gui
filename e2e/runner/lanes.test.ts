@@ -2052,6 +2052,24 @@ describe('lanes run', () => {
     )
   })
 
+  it('counts a lane whose process cannot be run as a harness error, and runs the others', async () => {
+    const b = lanesBench(['a', 'b'])
+    const { laneProcess } = b.deps
+    b.deps.laneProcess = async (args, line) => {
+      if (args[2] === 'a') throw new Error('spawn EAGAIN')
+      return await laneProcess(args, line)
+    }
+    assert.deepEqual(await b.lanes(), { status: 'harness-error', exitCode: 3 })
+    assert.deepEqual(starts(b), ['b'])
+    assert.ok(
+      b.lines.some(line =>
+        line.startsWith(
+          'a (LANE1): harness-error (0 min) its process could not be run (spawn EAGAIN) with no status in '
+        )
+      )
+    )
+  })
+
   it('starts nothing when a lane cannot run, naming every problem', async () => {
     const cases: Array<[Partial<LanesOptions>, RegExp[]]> = [
       [

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import childProcess from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import {
   mkdirSync,
   mkdtempSync,
@@ -333,9 +335,27 @@ describe('execLines', () => {
     assert.equal(code, 0)
   })
 
+  it('answers 127 with a line when a child gets no pipes, as with no file descriptor left', async t => {
+    t.mock.method(childProcess, 'spawn', () => {
+      // As Node answers EMFILE: no pipes, and the error a moment later.
+      const child = new EventEmitter()
+      process.nextTick(() => child.emit('error', new Error('spawn EMFILE')))
+      return child
+    })
+    const { code, lines } = await collect('')
+    assert.equal(code, 127)
+    assert.deepEqual(lines, ['spawn EMFILE'])
+  })
+
   it('answers 1 for a killed child, and 127 with a line for one that does not start', async () => {
-    const killed = await collect("process.kill(process.pid, 'SIGKILL')")
-    assert.deepEqual(killed, { code: 1, lines: [] })
+    const killed = await collect(`
+      require('fs').writeSync(1, 'half a line')
+      process.kill(process.pid, 'SIGKILL')
+    `)
+    assert.deepEqual(killed, {
+      code: 1,
+      lines: ['half a line', 'killed by SIGKILL']
+    })
     const lines: string[] = []
     assert.equal(
       await execLines('/nonexistent/edge-e2e-binary', [], {}, text =>
