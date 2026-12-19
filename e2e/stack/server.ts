@@ -156,14 +156,28 @@ export async function systemdUnitState(unit: string): Promise<string> {
   })
 }
 
-/** Restarts a unit; the control server runs as root on the stack. */
-export async function systemdRestart(unit: string): Promise<void> {
+/** Runs `systemctl`; the control server runs as root on the stack. */
+async function systemctl(...args: string[]): Promise<void> {
   await new Promise<void>((resolve, reject) => {
-    execFile('systemctl', ['restart', unit], error => {
-      if (error != null) reject(new Error(`systemctl restart ${unit} failed`))
+    execFile('systemctl', args, error => {
+      if (error != null) reject(new Error(`systemctl ${args.join(' ')} failed`))
       else resolve()
     })
   })
+}
+
+/**
+ * Restarts a unit, however often it was just restarted. systemd refuses a
+ * unit's sixth start within ten seconds and leaves it down as `failed`;
+ * `reset-failed` sets that count back to zero.
+ */
+export async function systemdRestart(
+  unit: string,
+  run: (...args: string[]) => Promise<void> = systemctl
+): Promise<void> {
+  // It fails for a unit systemd has not loaded, which has no count:
+  await run('reset-failed', unit).catch(() => undefined)
+  await run('restart', unit)
 }
 
 /** Whether anything answers HTTP on a local port, whatever its status. */

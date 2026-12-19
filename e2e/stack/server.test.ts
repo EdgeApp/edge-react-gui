@@ -212,6 +212,43 @@ describe('systemd helpers', () => {
       'systemctl restart edge-e2e-no-such-unit failed'
     )
   })
+
+  /** systemd's own rule: a sixth start within ten seconds fails the unit. */
+  const fakeSystemctl = (
+    starts: Record<string, number>
+  ): ((...args: string[]) => Promise<void>) => {
+    return async (verb, unit) => {
+      if (starts[unit] == null) throw new Error(`${unit} is not loaded`)
+      if (verb === 'reset-failed') starts[unit] = 0
+      else if (++starts[unit] > 5) throw new Error('start-limit-hit')
+    }
+  }
+
+  it('restarts a unit as often as it is asked to', async () => {
+    const starts = { login: 1, info: 5 }
+    const run = fakeSystemctl(starts)
+    for (let i = 0; i < 12; i++) await systemdRestart('login', run)
+    // Only the restarted unit's count is cleared:
+    expect(starts).toEqual({ login: 1, info: 5 })
+  })
+
+  it('restarts a unit the start limit already failed', async () => {
+    const run = fakeSystemctl({ login: 5 })
+    await expect(run('restart', 'login')).rejects.toThrow('start-limit-hit')
+    await systemdRestart('login', run)
+  })
+
+  it('still restarts a unit whose count cannot be cleared', async () => {
+    const asked: string[][] = []
+    await systemdRestart('login', async (...args) => {
+      asked.push(args)
+      if (args[0] === 'reset-failed') throw new Error('not loaded')
+    })
+    expect(asked).toEqual([
+      ['reset-failed', 'login'],
+      ['restart', 'login']
+    ])
+  })
 })
 
 describe('config and main', () => {
