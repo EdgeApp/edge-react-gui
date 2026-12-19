@@ -42,7 +42,7 @@ import { type AppsContext, putPhoneBack, stopApp } from './apps'
 import { describeNeed } from './capabilities'
 import { parseWiths } from './compositions/compositions'
 import { setLockRunId } from './compositions/dirLock'
-import { Containment, settles, StrayError } from './contain'
+import { Containment, ignoreOutputErrors, settles, StrayError } from './contain'
 import type { DevicesClient } from './devices'
 import {
   Blocked,
@@ -330,6 +330,7 @@ export async function runLane(
   // away would never end:
   const containment = deps.containment ?? new Containment({ say })
   const uninstall = containment.install()
+  ignoreOutputErrors()
   let watch: MasonWatch | undefined
   let stopped: RunStatus | undefined
   /**

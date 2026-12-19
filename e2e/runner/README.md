@@ -777,6 +777,9 @@ a bring-up or a scenario's set-up (restore, install, link) say, ends the lane
 as a harness error. Step 6 follows once the step it broke has stopped, or
 after three minutes. Any other ends only its scenario.
 
+A lane runs to its end, and lets go of its phone and stack, even when nobody
+reads its output any more (it was piped to `head`, say).
+
 **A failed lane's stack is kept**, so that scenario can be re-run alone on
 it before its `expiresAt`, with a `--with` for each entry of the lane's:
 `run e2e/tests/<spec id>.e2e.ts --scenario <s> --surface <s> --stack <id>`.

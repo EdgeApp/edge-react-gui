@@ -1,7 +1,9 @@
 // A lane in a process of its own, for lanes.test.ts, since only a real process
-// shows the code Node exits with. Its scenario answers `blocked`. The call
-// argv[2] names, one the lane's end makes, throws from a timer and never
-// answers.
+// shows the code Node exits with, or that a printed line nobody reads does not
+// stop it. Its scenario answers `blocked`. The call argv[2] names, one the
+// lane's end makes, throws from a timer and never answers; with `unread`, none
+// does, and each line goes to stderr too. `leases` in the run directory,
+// argv[3], then has how many leases the lane left.
 
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -42,6 +44,7 @@ async function main(call: string, runDir: string): Promise<number> {
     load: file => loadSpec(file, { checkout, harness }),
     say: line => {
       console.log(line)
+      if (call === 'unread') console.error(line)
     }
   })
   const devices = deps.devices()
@@ -55,6 +58,7 @@ async function main(call: string, runDir: string): Promise<number> {
     checkout,
     runDir
   })
+  writeFileSync(join(runDir, 'leases'), String(fake.devices.leases.size))
   return answer.exitCode
 }
 

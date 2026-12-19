@@ -96,6 +96,20 @@ export async function settles(
   }
 }
 
+/** Hears an error of stdout or stderr, and does nothing about it. */
+const ignoreError = (): void => undefined
+
+/**
+ * Lets the process go on when nobody reads its output any more: each line
+ * printed after that fails, which would be a stray error. Never taken off,
+ * since the last line's failure comes after the command has answered; off
+ * first, so it is there once.
+ */
+export function ignoreOutputErrors(): void {
+  for (const stream of [process.stdout, process.stderr])
+    stream.off('error', ignoreError).on('error', ignoreError)
+}
+
 export class Containment {
   private readonly proc: StrayTarget
   private readonly say: (line: string) => void

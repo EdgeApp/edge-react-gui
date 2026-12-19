@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import {
   existsSync,
@@ -847,6 +848,31 @@ describe('lane run', () => {
       assert.equal(json.status, 'blocked')
       assert.equal(json.stack.kept, kept)
     }
+  })
+
+  it('lets go of its phone and stack, and ends, though nobody reads its output', async () => {
+    const runDir = mkdtempSync(join(tmpdir(), 'edge-e2e-lane-'))
+    const script = join(__dirname, 'test', 'strayLane.ts')
+    // One that never ends is killed, and so has no exit code:
+    const child = spawn(
+      process.execPath,
+      ['-r', 'sucrase/register', script, 'unread', runDir],
+      {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 60_000,
+        killSignal: 'SIGKILL'
+      }
+    )
+    // Its readers go before it has printed a line:
+    child.stdout.destroy()
+    child.stderr.destroy()
+    const code = await new Promise(resolve => child.on('exit', resolve))
+    assert.equal(code, EXIT_CODES.blocked)
+    const json = JSON.parse(readFileSync(join(runDir, LANE_JSON), 'utf8'))
+    assert.equal(json.status, 'blocked')
+    assert.equal(json.phone.id, IOS)
+    assert.equal(json.stack.kept, false)
+    assert.equal(readFileSync(join(runDir, 'leases'), 'utf8'), '0')
   })
 
   it('says at once the stray error that stops it, and what its steps do after it', async () => {
