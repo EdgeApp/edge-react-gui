@@ -1143,6 +1143,8 @@ interface LaneEnd {
   label?: string
   /** It died, or was refused, before it had a stack. */
   stackless?: boolean
+  /** The class of the phone it had. */
+  phone?: string
 }
 
 interface LanesBench {
@@ -1229,7 +1231,8 @@ function lanesBench(
         silent,
         text,
         label,
-        stackless
+        stackless,
+        phone
       } = ends(lane)
       if (silent !== true) {
         mkdirSync(laneDir, { recursive: true })
@@ -1240,6 +1243,8 @@ function lanesBench(
               lane,
               label,
               status,
+              phone:
+                phone == null ? undefined : { id: 'phone-1@lab', class: phone },
               stack:
                 stackless === true
                   ? undefined
@@ -1358,6 +1363,120 @@ describe('lanes run', () => {
     assert.ok(none.lines.includes('0 free ios-phone on mason.example.test'))
   })
 
+  it('runs no more lanes of a class once one has waited for a phone in vain and none is free', async () => {
+    const NOT_RUN =
+      'blocked (0 min) not run: no free ios-phone on mason.example.test'
+    const b = lanesBench(['a', 'b', 'plusA', 'c', 'plusB'], lane =>
+      lane === 'a'
+        ? { status: 'blocked' }
+        : { status: 'passed', phone: 'ios-phone-plus' }
+    )
+    b.fake.devices.phones.splice(0)
+    b.fake.devices.addPhone({
+      id: 'plus-1@lab',
+      platform: 'ios',
+      capabilities: { class: 'ios-phone-plus', features: [] }
+    })
+    assert.deepEqual(await b.lanes(), { status: 'blocked', exitCode: 2 })
+    assert.deepEqual(starts(b), ['a', 'plusA', 'plusB'])
+    assert.deepEqual(
+      b.lines.slice(-6).map(line => line.replace(/ \S*lane\.json$/, '')),
+      [
+        'a (LANE1): blocked (3.5 min)',
+        `b (LANE2): ${NOT_RUN}`,
+        'plusA (LANE3): passed (3.5 min)',
+        `c (LANE4): ${NOT_RUN}`,
+        'plusB (LANE5): passed (3.5 min)',
+        'lanes: blocked'
+      ]
+    )
+  })
+
+  it('goes on with a class after a lane that blocked, while it may still have a phone', async () => {
+    const names = ['a', 'b', 'c']
+    const first = (end: LaneEnd) => (lane: string) =>
+      lane === 'a' ? end : { status: 'passed' as const, phone: 'ios-phone' }
+    const occupyAll = (b: LanesBench): void => {
+      b.fake.devices.phones[0].ready = false
+    }
+    // Freed by the time a has given up:
+    const freed = lanesBench(names, first({ status: 'blocked' }))
+    assert.equal((await freed.lanes()).status, 'blocked')
+    assert.deepEqual(starts(freed), names)
+
+    // Blocked before it waited, or with a phone:
+    for (const end of [
+      { status: 'blocked', stackless: true },
+      { status: 'blocked', phone: 'ios-phone' }
+    ] as LaneEnd[]) {
+      const b = lanesBench(names, first(end))
+      occupyAll(b)
+      await b.lanes()
+      assert.deepEqual(starts(b), names)
+    }
+
+    // The phones cannot be listed again:
+    const away = lanesBench(names, first({ status: 'blocked' }))
+    const { laneProcess } = away.deps
+    away.deps.laneProcess = async (...given) => {
+      away.fake.devices.fail = () => ({
+        status: 500,
+        code: 'INTERNAL',
+        message: 'broken'
+      })
+      return await laneProcess(...given)
+    }
+    await away.lanes()
+    assert.deepEqual(starts(away), names)
+    assert.ok(
+      away.lines.some(line =>
+        line.startsWith('could not list the phones again: ')
+      )
+    )
+  })
+
+  it("keeps to the places of a class's running lanes once one has waited in vain", async () => {
+    const names = ['a', 'b', 'c', 'd']
+    const b = lanesBench(names, lane =>
+      lane === 'a'
+        ? { status: 'blocked' }
+        : { status: 'passed', phone: 'ios-phone' }
+    )
+    b.fake.devices.addPhone({ id: 'phone-3@lab', platform: 'ios' })
+    // b holds the one phone left until after a has given up:
+    const { laneProcess } = b.deps
+    b.deps.laneProcess = async (args, line) => {
+      if (args[2] === 'b') {
+        b.fake.devices.phones[0].ready = false
+        b.fake.devices.phones[2].ready = false
+        await new Promise(resolve => setTimeout(resolve, 40))
+        assert.deepEqual(starts(b), ['a'])
+      }
+      return await laneProcess(args, line)
+    }
+    await b.lanes()
+    assert.deepEqual(starts(b), names)
+    assert.equal(b.most.all, 1)
+  })
+
+  it('lists the phones after the image is made, through an outage', async () => {
+    const b = lanesBench(['a', 'b'])
+    const { stackImage } = b.deps
+    b.deps.stackImage = async () => {
+      await stackImage()
+      b.fake.devices.addPhone({ id: 'phone-3@lab', platform: 'ios' })
+    }
+    let lost = 0
+    b.fake.devices.fail = ({ path }) =>
+      path === 'devices' && ++lost < 6
+        ? { status: 503, code: 'PEER_UNAVAILABLE', message: 'relinking' }
+        : undefined
+    assert.equal((await b.lanes()).status, 'passed')
+    assert.equal(lost, 6)
+    assert.ok(b.lines.includes('2 free ios-phone on mason.example.test'))
+    assert.equal(b.most.all, 2)
+  })
+
   it('starts no lane when the image cannot be built or the phones cannot be listed', async () => {
     const b = lanesBench(['a', 'b'])
     b.deps.stackImage = async () => {
@@ -1369,10 +1488,13 @@ describe('lanes run', () => {
       throw new Blocked('no region')
     }
     assert.deepEqual(await b.lanes(), { status: 'blocked', exitCode: 2 })
+    assert.deepEqual(b.events, [])
+    b.deps.stackImage = async () => undefined
     b.deps.devices = () => {
       throw new Blocked('no work key')
     }
     assert.equal((await b.lanes()).status, 'blocked')
+    assert.ok(b.lines.includes('blocked: no work key'))
     assert.deepEqual(b.events, [])
   })
 

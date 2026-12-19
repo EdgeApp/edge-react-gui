@@ -639,10 +639,11 @@ function readLaneResult(laneDir: string): {
  * Runs several lanes at once, each a `lane run` in a process of its own;
  * answers the worst one's status and exit code. Never throws.
  *
- * Every lane is checked first, so one that cannot run starts none. At most
- * as many lanes of a phone class run at once as it had free phones at the
- * start, and at least one, which waits for a phone as `run` does. The stack
+ * Every lane is checked first, so one that cannot run starts none. The stack
  * image is made once, before the first lane, so the lanes never each build it.
+ * At most as many lanes of a phone class run at once as it then has free
+ * phones, and at least one, which waits for a phone as `run` does. Once one has
+ * waited in vain and none is free, the class's other lanes are not run.
  */
 export async function runLanes(
   deps: LanesDeps,
@@ -657,6 +658,8 @@ export async function runLanes(
 
   let plans: LanePlan[]
   let client: DevicesClient
+  const excluded = excludedSet(config.excludeDevices)
+  /** The most lanes at once, by the phone they need. */
   const limits = new Map<string, number>()
   try {
     plans = planLanes(deps.load, options)
@@ -665,16 +668,17 @@ export async function runLanes(
       sleep: deps.sleep,
       clock: deps.clock
     }).client
-    const listed = await client.list()
-    const excluded = excludedSet(config.excludeDevices)
-    for (const { role } of plans) {
-      if (limits.has(role.class)) continue
-      const need = { class: role.class, features: [] }
-      const free = candidates(listed, need, { excluded }).length
-      limits.set(role.class, Math.max(1, free))
-      say(`${free} free ${role.class} on ${client.name}`)
-    }
     await deps.stackImage()
+    // Listed after the image, which can take long enough to build for a phone
+    // to be leased or let go meanwhile:
+    const listed = await client.list()
+    for (const { role } of plans) {
+      const phone = describeNeed(role)
+      if (limits.has(phone)) continue
+      const free = candidates(listed, role, { excluded }).length
+      limits.set(phone, Math.max(1, free))
+      say(`${free} free ${phone} on ${client.name}`)
+    }
   } catch (error) {
     const status = setupStatusOf(error)
     say(`${status}: ${errorMessage(error)}`)
@@ -687,10 +691,50 @@ export async function runLanes(
   )
   say(`${lanes.length} lanes on ${surface} in ${runsDir}`)
 
+  const waiting = [...plans]
+  const running = new Map<LanePlan, Promise<void>>()
+  const runningOn = (phone: string): LanePlan[] =>
+    [...running.keys()].filter(({ role }) => describeNeed(role) === phone)
+
   /** The stacks ended lanes have left up. */
   let kept = 0
   const summary = new Map<string, { status: RunStatus; line: string }>()
-  const runOne = async ({ lane }: LanePlan): Promise<void> => {
+  /**
+   * After a lane waited for its phone in vain, when the next one that needs
+   * such a phone would wait as long. While others of them run, their phones
+   * are the only places left. With none running, the phones are listed once
+   * more, and when none is free those lanes are not run.
+   */
+  const afterNoPhone = async ({ role }: LanePlan): Promise<void> => {
+    const phone = describeNeed(role)
+    const others = runningOn(phone).length - 1
+    limits.set(phone, Math.max(1, others))
+    if (others > 0) return
+    let free: number
+    try {
+      free = candidates(await client.list(), role, { excluded }).length
+    } catch (error) {
+      say(`could not list the phones again: ${errorMessage(error)}`)
+      return
+    }
+    say(`${free} free ${phone} on ${client.name}`)
+    if (free > 0) {
+      limits.set(phone, free)
+      return
+    }
+    for (const plan of [...waiting]) {
+      if (describeNeed(plan.role) !== phone) continue
+      waiting.splice(waiting.indexOf(plan), 1)
+      summary.set(plan.lane.name, {
+        status: 'blocked',
+        line: `${laneLabel(
+          plan.lane
+        )}: blocked (0 min) not run: no free ${phone} on ${client.name}`
+      })
+    }
+  }
+  const runOne = async (plan: LanePlan): Promise<void> => {
+    const { lane } = plan
     const sayLane = (text: string): void => {
       say(`[${lane.name}] ${text}`)
     }
@@ -715,6 +759,10 @@ export async function runLanes(
             }`
       }`
     })
+
+    // A lane with a stack and no phone got as far as the wait for one:
+    if (status === 'blocked' && json?.stack != null && json.phone == null)
+      await afterNoPhone(plan)
 
     // Counted before anything is awaited, so two lanes ending together never
     // both take the last place:
@@ -763,15 +811,13 @@ export async function runLanes(
     }
   }
 
-  const waiting = [...plans]
-  const running = new Map<LanePlan, Promise<void>>()
   const startable = (): LanePlan | undefined =>
     running.size >= parallel
       ? undefined
       : waiting.find(
           ({ role }) =>
-            [...running.keys()].filter(plan => plan.role.class === role.class)
-              .length < limits.get(role.class)!
+            runningOn(describeNeed(role)).length <
+            limits.get(describeNeed(role))!
         )
   while (waiting.length > 0 || running.size > 0) {
     for (let plan = startable(); plan != null; plan = startable()) {
