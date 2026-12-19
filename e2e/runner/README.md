@@ -749,7 +749,9 @@ one stack and one leased phone, with the app installed once:
    phone and installs the app. Each later one stops the app the last one left
    running, so it cannot sync into a world while it is restored, and then
    restores its fixtures, clears the app and links it to the stack like any
-   run. A scenario that does not pass does not stop the next. One that ends
+   run. If the phone's lease is lost on the way (an admin released it, say),
+   the next scenario leases a phone and installs the app again. A scenario
+   that does not pass does not stop the next. One that ends
    before the lane has a phone does: the rest are recorded as `not run`, with
    its status, so a phone is waited for once. So does one that a stray error
    (a rejection nothing awaited, a throw from a timer) ended and whose own
