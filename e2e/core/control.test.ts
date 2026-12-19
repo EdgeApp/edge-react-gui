@@ -186,6 +186,28 @@ describe('makeControlClient', () => {
     expect(calls[1].body).toBe('{"world":"hello"}')
   })
 
+  it('sets a CAPTCHA mode, and throws on a refused one', async () => {
+    const calls: Array<{ url: string; method: string; body: string }> = []
+    let status = 200
+    const fakeFetch = (async (url: any, init: any) => {
+      calls.push({ url: String(url), method: init.method, body: init.body })
+      return new Response('{"error":"mode"}', { status })
+    }) as typeof fetch
+    const control = makeControlClient(stack.control, fakeFetch)
+    await control.captcha('hcaptcha')
+    expect(calls).toEqual([
+      {
+        url: 'https://control.p01.example.com/login/captcha',
+        method: 'POST',
+        body: '{"mode":"hcaptcha"}'
+      }
+    ])
+    status = 400
+    await expect(control.captcha('off')).rejects.toThrow(
+      new ControlError('Control POST /login/captcha: 400 {"error":"mode"}')
+    )
+  })
+
   it('throws with the status and path, never the query', async () => {
     const fakeFetch = (async () =>
       new Response('{"error":"no"}', { status: 400 })) as typeof fetch
