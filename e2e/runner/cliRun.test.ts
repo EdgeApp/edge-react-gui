@@ -247,6 +247,23 @@ describe('the run, devices and goldens commands', () => {
     }
   })
 
+  it("counts a run's stack that is already gone as down", async () => {
+    const s = await served()
+    try {
+      const { stackDown } = runDepsOf(
+        testConfig(),
+        wiringOf(s.env, {}),
+        {},
+        line => s.lines.push(line),
+        s.env
+      )
+      await stackDown('e2e-paul_addE2eTests1-20261204-120000')
+      await assert.rejects(stackDown('nope'), /nope is not a stack id/)
+    } finally {
+      await s.server.close()
+    }
+  })
+
   it('hands --production to the build, and production: false without it', async () => {
     const s = await served()
     try {

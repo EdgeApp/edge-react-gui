@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -290,6 +291,98 @@ describe('lane run', () => {
     assert.ok(b.events.includes('stack up deliver 120 [edge-core-js=paul/x]'))
     assert.deepEqual(laneJson(answer).with, { 'edge-core-js': 'paul/x' })
     assert.equal(laneJson(answer).phone?.class, 'android-phone')
+  })
+
+  it('checks the keys its scenarios need, each once, before it builds', async () => {
+    const asks = ['cat/a', 'cat/b']
+    const extra = "secrets: ['ipApi'],"
+    const b = bench({
+      specs: Object.fromEntries(
+        asks.map(id => [id, specOf(id, { one: PASS }, extra)])
+      ),
+      lane: { scenarios: asks.map(id => `${id}#one`) }
+    })
+    const asked: unknown[] = []
+    b.deps.checkKeys = async needs => {
+      asked.push(needs)
+      throw new Blocked('no keys today')
+    }
+    /** What the lane asks with a pin for `variant`. */
+    const goldensWith = async (variant: string): Promise<unknown> => {
+      const dir = join(b.checkout, 'e2e', 'goldens', 'edge', 'cat', 'b#one')
+      rmSync(dir, { recursive: true, force: true })
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, `home-${variant}.sha256`), 'a'.repeat(64))
+      await b.lane()
+      return asked.pop()
+    }
+    const needs = { stack: 'up', specSecrets: ['ipApi'], push: 'capture' }
+    assert.deepEqual(await goldensWith('ios-phone-ios26'), {
+      goldens: true,
+      ...needs
+    })
+    // A pin for another phone needs no goldens' key:
+    assert.deepEqual(await goldensWith('android-phone-android16'), {
+      goldens: false,
+      ...needs
+    })
+    assert.deepEqual(b.events, [])
+  })
+
+  it('rides out a Mason outage that loses its release, and leaves no lease', async () => {
+    const b = bench()
+    let lost = 0
+    b.fake.devices.fail = ({ method, path }) =>
+      ((method === 'DELETE' && path.startsWith('leases/')) ||
+        (method === 'GET' && path === 'leases')) &&
+      ++lost % 12 !== 0
+        ? { status: 503, code: 'PEER_UNAVAILABLE', message: 'relinking' }
+        : undefined
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    assert.ok(lost >= 24, String(lost))
+    assert.equal(b.fake.devices.leases.size, 0)
+
+    // The grant's answer is lost too, so only the sweep can release it:
+    const swept = bench()
+    const inner = swept.fake.transport
+    let sweeps = 0
+    swept.fake.transport = async request => {
+      const path = request.url.pathname
+      const lease = request.method === 'POST' && path.endsWith('/leases')
+      if (request.method === 'GET' && path.endsWith('/leases') && ++sweeps < 12)
+        return {
+          status: 503,
+          headers: { 'x-maestro-error-code': 'PEER_UNAVAILABLE' },
+          body: Buffer.from('{}')
+        }
+      const given = await inner(request)
+      return lease
+        ? {
+            status: 502,
+            headers: { 'x-maestro-error-code': 'DEVICE_ERROR' },
+            body: Buffer.from('{}')
+          }
+        : given
+    }
+    assert.equal((await swept.lane()).status, 'harness-error')
+    assert.ok(sweeps >= 12, String(sweeps))
+    assert.equal(swept.fake.devices.leases.size, 0)
+  })
+
+  it('names the Mason outage that stopped it', async () => {
+    const b = bench()
+    b.fake.devices.fail = ({ path }) =>
+      path === 'devices'
+        ? { status: 503, code: 'PEER_UNAVAILABLE', message: 'relinking' }
+        : undefined
+    const answer = await b.lane()
+    assert.equal(answer.status, 'harness-error')
+    assert.match(
+      laneJson(answer).reason ?? '',
+      /^Mason was away \(PEER_UNAVAILABLE\) during the devices target list, still away after 5 min/
+    )
+    assert.deepEqual(b.events, [])
   })
 
   it('builds the CLI once, before the app, only for a lane whose scenarios call it', async () => {
@@ -629,6 +722,7 @@ describe('lane run', () => {
       assert.equal(answer.status, status)
       assert.equal(answer.exitCode, EXIT_CODES[status])
       assert.equal(laneJson(answer).exitCode, EXIT_CODES[status])
+      assert.equal(laneJson(answer).stack?.kept, status === 'failed')
     }
   })
 
@@ -648,6 +742,11 @@ describe('lane run', () => {
         ['blocked', `not run: ${reason}`, false],
         ['blocked', `not run: ${reason}`, false]
       ]
+    )
+    assert.equal(json.minutes, 1)
+    assert.deepEqual(
+      json.scenarios.map(row => row.minutes),
+      [1, 0, 0]
     )
     assert.equal(json.phone, undefined)
     assert.equal(

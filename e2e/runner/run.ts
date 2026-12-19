@@ -38,7 +38,13 @@
 // setup fails before `runScenario`, the run writes `result.json` itself.
 
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync
+} from 'node:fs'
 import { join } from 'node:path'
 
 import { errorMessage } from '../../src/util/errorMessage'
@@ -363,13 +369,15 @@ export function hideValues(value: unknown): unknown {
   return value
 }
 
-/** Writes `<dir>/<name>` as JSON with every remembered secret hidden. */
+/**
+ * Writes `<dir>/<name>` as JSON with every remembered secret hidden. The file
+ * is replaced whole, so a process killed here never leaves half of one.
+ */
 export function writeHidden(dir: string, name: string, value: unknown): void {
   mkdirSync(dir, { recursive: true })
-  writeFileSync(
-    join(dir, name),
-    `${hide(JSON.stringify(hideValues(value), null, 2))}\n`
-  )
+  const part = join(dir, `${name}.part`)
+  writeFileSync(part, `${hide(JSON.stringify(hideValues(value), null, 2))}\n`)
+  renameSync(part, join(dir, name))
 }
 
 /** The statuses whose candidates `--accept-goldens` takes. */
