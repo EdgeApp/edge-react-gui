@@ -431,14 +431,16 @@ export function checkListed(
 }
 
 /**
- * Releases each lease a key holds under `label` that is not in `held`: one
- * granted under an outage whose answer never came back. Never throws.
+ * Releases each lease a key holds under `label` that is not in `held`, saying
+ * `why` it was left: one granted under an outage whose answer never came back,
+ * or one a lane that died held. Never throws.
  */
 export async function releaseLeftovers(
   client: Pick<DevicesClient, 'leases' | 'release'>,
   label: string,
   held: Held[],
-  say: (line: string) => void
+  say: (line: string) => void,
+  why = 'granted to this run without its answer reaching it'
 ): Promise<void> {
   let live: Lease[] | undefined
   for (let tries = 0; live == null && tries < 2; tries++) {
@@ -461,9 +463,7 @@ export async function releaseLeftovers(
   for (const lease of ours) {
     try {
       await client.release(lease.id)
-      say(
-        `released ${lease.device} (lease ${lease.id}, granted to this run without its answer reaching it)`
-      )
+      say(`released ${lease.device} (lease ${lease.id}, ${why})`)
     } catch (error) {
       say(
         `could not release ${lease.device} (lease ${lease.id}): ${
