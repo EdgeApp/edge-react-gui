@@ -157,6 +157,13 @@ export interface LanePlan {
   }>
 }
 
+/** What every run id of a lane on a surface starts with. */
+const runIdPrefix = (lane: string, surface: string): string =>
+  `lane-${lane}-${surface}-`
+
+/** The lease label of a lane's run id, or what it starts with, given that. */
+const leaseLabel = (runId: string): string => `edge-e2e ${runId}`
+
 /** Best first: a lane's status is its worst scenario's. */
 const WORST_LAST: RunStatus[] = [
   'passed',
@@ -318,11 +325,11 @@ export async function runLane(
   const minutesSince = (from: Date): number => minutesBetween(from, deps.now())
   // This run's own, whatever --run-dir is: it labels the lane's lease, and
   // another run of the lane under the same key must not share it.
-  const runId = `lane-${lane.name}-${surface}-${stampOf(
+  const runId = `${runIdPrefix(lane.name, surface)}${stampOf(
     started
   )}-${stackSuffix()}`
   const laneDir = resolve(options.runDir ?? join(config.runsDir, runId))
-  const phone: LanePhone = { label: `edge-e2e ${runId}` }
+  const phone: LanePhone = { label: leaseLabel(runId) }
   const result: LaneResult = {
     lane: lane.name,
     id: lane.id,
@@ -857,7 +864,7 @@ export async function runLanes(
       const label = json?.label
       if (
         typeof label === 'string' &&
-        label.startsWith(`edge-e2e lane-${lane.name}-${surface}-`)
+        label.startsWith(leaseLabel(runIdPrefix(lane.name, surface)))
       )
         await releaseLeftovers(client, label, [], sayLane, 'its lane died')
       if (stack == null)
