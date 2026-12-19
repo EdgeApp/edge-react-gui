@@ -124,8 +124,8 @@ export type SetupPhase =
   | 'handoff'
 
 /**
- * How long a lane waits for a scenario that a stray error ended to stop
- * running its own code: longer than any one device call takes.
+ * How long a lane waits for what a stray error ended, a scenario or one of
+ * the lane's own steps, to stop running: longer than any one device call takes.
  */
 export const ABANDONED_WAIT_MS = 3 * 60_000
 
