@@ -14,6 +14,7 @@ import { updateSwapCount } from '../../actions/RequestReviewActions'
 import { useHandler } from '../../hooks/useHandler'
 import { useMount } from '../../hooks/useMount'
 import { useRowLayout } from '../../hooks/useRowLayout'
+import { useSyncBlockedSpend } from '../../hooks/useSyncBlockedSpend'
 import { useUnmount } from '../../hooks/useUnmount'
 import { formatNumber } from '../../locales/intl'
 import { lstrings } from '../../locales/strings'
@@ -35,6 +36,7 @@ import { convertNativeToExchange, DECIMAL_PRECISION } from '../../util/utils'
 import { AlertCardUi4 } from '../cards/AlertCard'
 import { EdgeCard } from '../cards/EdgeCard'
 import { PoweredByCard } from '../cards/PoweredByCard'
+import { SyncBlockedCard } from '../cards/SyncBlockedCard'
 import {
   EdgeAnim,
   fadeInDown30,
@@ -127,6 +129,9 @@ export const SwapConfirmationScene: React.FC<Props> = (props: Props) => {
   const [pending, setPending] = useState(false)
   /** The quote's timer ran out; nothing on screen may be approved any more. */
   const [expired, setExpired] = useState(false)
+  // The quote stays on screen, but cannot be approved, while the source
+  // wallet syncs:
+  const syncBlocked = useSyncBlockedSpend(swapRequest.fromWallet)
 
   const isFocused = useIsFocused()
 
@@ -552,11 +557,15 @@ export const SwapConfirmationScene: React.FC<Props> = (props: Props) => {
           </EdgeAnim>
         ) : null}
 
+        {syncBlocked ? <SyncBlockedCard /> : null}
         <EdgeAnim enter={fadeInDown120}>
           <SafeSlider
             parentStyle={styles.slider}
             onSlidingComplete={handleSlideComplete}
-            disabled={pending || expired}
+            disabled={pending || expired || syncBlocked}
+            disabledText={
+              syncBlocked ? lstrings.wallet_sync_blocked_slider : undefined
+            }
           />
         </EdgeAnim>
         {renderTimer()}

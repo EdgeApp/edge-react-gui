@@ -351,6 +351,8 @@ const strings = {
   fragment_wallets_rename_wallet: 'Rename Wallet',
   fragment_wallets_resync_wallet_first_confirm_message_mobile:
     'Are you sure you want to resync \n',
+  fragment_wallets_resync_spend_blocked_message:
+    'Sending, swapping and staking from this wallet will be unavailable until the resync finishes, and the balance may be incomplete until then.',
   fragment_wallets_get_seed_title: 'Reveal Master Private Key',
   fragment_wallets_get_seed_warning_message:
     'Sharing your master private key may put you at risk of fraudulent tokens and loss of funds.\n\nDo not share your key with anyone.\n\nBy entering your password, you are confirming that you understand the risks.',
@@ -1834,6 +1836,10 @@ const strings = {
   send_address_expired_error_message: 'Payment Address Expired',
   send_funds_not_spendable_error_message:
     'These funds are not spendable yet. Wait for the wallet to finish syncing, then try again.',
+  wallet_sync_blocked_title: 'Wallet Syncing',
+  wallet_sync_blocked_message:
+    'This wallet is still syncing. Sending, swapping and staking from it will be available once syncing completes.',
+  wallet_sync_blocked_slider: 'Waiting for Sync',
 
   // Request Scene
   request_balance: 'You have %s',
