@@ -201,6 +201,38 @@ describe('masonOutage', () => {
     }
   })
 
+  it('refuses every call of a device once its scenario has ended, and sends none', async () => {
+    const fake = fakeMason()
+    fake.devices.addPhone({ id: 'phone-1@lab', platform: 'ios' })
+    const client = devicesClient({
+      target: testTarget({ key: fake.devices.key }),
+      transport: fake.transport,
+      sleep: async () => undefined
+    })
+    await client.lease('phone-1@lab', { ttlSec: 60, label: 'l' })
+    const watch = new MasonWatch(client, clockAndSleep())
+    const device = await watch.client.attach('phone-1@lab', {
+      platform: 'ios',
+      appId: 'a'
+    })
+    await device.tapOn({ text: 'x' })
+    watch.ended = true
+    fake.devices.seen.length = 0
+    const calls: Array<[string, () => Promise<unknown>]> = [
+      ['tapOn', async () => await device.tapOn({ text: 'x' })],
+      ['brandNew', async () => await device.command('brandNew', { a: 1 })],
+      ['artifact', async () => await device.media.artifact('/x.png')],
+      ['stream', async () => await device.media.stream({ seconds: 1 })]
+    ]
+    for (const [name, call] of calls)
+      await assert.rejects(call(), {
+        name: 'HarnessFault',
+        message: `phone-1@lab ${name}: the scenario that sent it has ended`
+      })
+    assert.deepEqual(fake.devices.seen, [])
+    assert.equal(watch.outage(), undefined)
+  })
+
   it('gives up on safe calls once one has outlasted the limit', async () => {
     const time = clockAndSleep()
     const failing = async (): Promise<never> => {

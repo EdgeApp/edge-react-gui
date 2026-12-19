@@ -28,6 +28,12 @@
 //  11. in `finally`, release every lease in reverse order and take down a
 //      stack the run brought up.
 //
+// A lane (lanes.ts) calls this once per scenario with the phone its scenarios
+// share (`RunOptions.phone`). The phone is leased once, and the app installed
+// by the first scenario whose install succeeds, and again by the one after a
+// scenario whose `clearState` broke; a scenario that finds it installed stops
+// it before step 6. The lane releases the phone itself.
+//
 // `runScenario` writes `result.json`; the run then merges its own `runner`
 // object into it (`devices`, `apps`, `setupFailed`, `masonOutage`). When
 // setup fails before `runScenario`, the run writes `result.json` itself.
@@ -43,7 +49,14 @@ import { join } from 'node:path'
 
 import { errorMessage } from '../../src/util/errorMessage'
 import { NPM_PIN } from '../core/composition'
-import { type AppPhase, installBuild, localBuild, pointAtStack } from './apps'
+import {
+  type AppPhase,
+  installBuild,
+  type InstalledApp,
+  localBuild,
+  pointAtStack,
+  stopApp
+} from './apps'
 import {
   capabilitiesOf,
   describeNeed,
@@ -54,7 +67,7 @@ import type { BuildAnswer } from './compositions/build/compose'
 import type { Platform } from './compositions/build/mason'
 import { setLockRunId } from './compositions/dirLock'
 import type { RunnerConfig } from './config'
-import { Containment } from './contain'
+import { Containment, settles } from './contain'
 import {
   type DevicesClient,
   type Lease,
@@ -94,7 +107,7 @@ import {
   type SurfaceName
 } from './harness'
 import type { Loaded } from './load'
-import { MasonWatch } from './masonOutage'
+import { MasonWatch, spanOf } from './masonOutage'
 import {
   allMatchesExcluded,
   excludedSet,
@@ -113,10 +126,41 @@ export type SetupPhase =
   | 'cli'
   | 'build'
   | 'stack'
+  | 'stopApp'
   | 'restore'
   | 'lease'
   | AppPhase
   | 'handoff'
+
+/**
+ * How long a lane waits for what a stray error ended, a scenario or one of
+ * the lane's own steps, to stop running: longer than a device call takes while
+ * Mason answers. One that rides out an outage (OUTAGE_MS) can outlast it, and
+ * the lane then runs nothing more.
+ */
+export const ABANDONED_WAIT_MS = 3 * 60_000
+
+/**
+ * The one phone a lane's scenarios share (lanes.ts). The lane makes it and
+ * lets its lease go; the first scenario that gets that far fills it in.
+ */
+export interface LanePhone {
+  /** The lane's lease label. */
+  label: string
+  held?: Held
+  /** The lane's app, once it is installed on the phone. */
+  app?: InstalledApp
+  /**
+   * Its clearState broke: on an iPhone that uninstalls the app and installs it
+   * again, so the app may be gone, and the next scenario installs it.
+   */
+  reinstall?: boolean
+  /**
+   * A scenario that a stray error ended was still running its own code after
+   * ABANDONED_WAIT_MS, so nothing else may run on the lane's stack.
+   */
+  stuck?: boolean
+}
 
 export interface RunOptions {
   file: string
@@ -132,6 +176,11 @@ export interface RunOptions {
   apps: Record<string, string>
   /** `--production`: the production app's build, not the develop app's. */
   production?: boolean
+  /**
+   * A lane's phone: leased once, and never released here. The app is installed
+   * on it once, and again after a scenario whose `clearState` broke.
+   */
+  phone?: LanePhone
 }
 
 export interface RunDeps {
@@ -166,8 +215,10 @@ export interface RunDeps {
   stackUp: (
     checkout: string,
     withs: string[],
-    push?: PushMode
-  ) => Promise<{ id: string; handle: StackHandle }>
+    push?: PushMode,
+    /** How long Mason keeps it; the settings' `stackTtlMinutes` when absent. */
+    ttlMinutes?: number
+  ) => Promise<{ id: string; handle: StackHandle; expiresAt?: string }>
   stackDown: (id: string) => Promise<void>
   /**
    * The harness's handle of a stack id or handle file: its four fields,
@@ -180,6 +231,8 @@ export interface RunDeps {
   /** Builds the checkout's CLI (edgeCli.ts), for a spec that declares `cli: true`. */
   edgeCli: (checkout: string) => Promise<EdgeCli>
   containment?: Containment
+  /** ABANDONED_WAIT_MS, unless a test gives another. */
+  abandonedWaitMs?: number
 }
 
 export interface RunnerRecord {
@@ -454,6 +507,7 @@ export async function runTest(
   options: RunOptions
 ): Promise<RunAnswer> {
   const { config, say } = deps
+  const { phone } = options
   const started = deps.now()
   const runner: RunnerRecord = { devices: {}, runDir: '' }
   const held: Held[] = []
@@ -481,7 +535,7 @@ export async function runTest(
     const { spec, harness, checkout } = loaded
     const scenario = scenarioOf(spec, options.scenario)
     const runId = `${stampOf(started)}-${stackSuffix()}`
-    label = `edge-e2e ${runId}`
+    label = phone?.label ?? `edge-e2e ${runId}`
     // Every lock and claim this process takes (the module cache's clones,
     // composition and pack claims, build downloads) names this run, as does
     // a build download's part file:
@@ -636,7 +690,12 @@ export async function runTest(
       download: deps.download,
       say
     }
-    // 6. The fixtures:
+    // 6. The fixtures. The app a lane's last scenario left running, signed
+    // in, would sync into a world while it is restored, so it stops first:
+    if (phone?.app != null) {
+      setPhase('stopApp', surface.roles[0].role, phone.app.deviceId)
+      await stopApp(appsCtx, phone.app)
+    }
     setPhase('restore')
     const fixtures: Record<string, string> = {}
     await restoreWorlds(deps.control(stack), needs.fixtures, say)
@@ -655,34 +714,39 @@ export async function runTest(
 
     // 8. Lease, install and point:
     const taken = new Set<string>()
-    const file = await (async () => {
+    let file: string | undefined
+    if (phone?.app == null || phone.reinstall === true) {
       setPhase('installApp')
-      return await localBuild(appsCtx, { id: platformBuild.id, platform })
-    })()
+      file = await localBuild(appsCtx, { id: platformBuild.id, platform })
+    }
     const handoffDevices: Handoff['devices'] = {}
     const variants: string[] = []
     const leased: Array<{ role: string; device: Held }> = []
     for (const role of surface.roles) {
       setPhase('lease', role.role)
-      const device = await procureDevice(
-        devices,
-        { class: role.class, features: role.features },
-        {
-          ttlSec: config.leaseSeconds,
-          label,
-          role: role.role,
-          excluded,
-          taken,
-          timers: deps.timers,
-          say,
-          wait: {
-            minutes: config.deviceWaitMinutes,
-            sleep: deps.sleep,
-            clock: deps.clock
+      const taking = phone?.held == null
+      const device =
+        phone?.held ??
+        (await procureDevice(
+          devices,
+          { class: role.class, features: role.features },
+          {
+            ttlSec: config.leaseSeconds,
+            label,
+            role: role.role,
+            excluded,
+            taken,
+            timers: deps.timers,
+            say,
+            wait: {
+              minutes: config.deviceWaitMinutes,
+              sleep: deps.sleep,
+              clock: deps.clock
+            }
           }
-        }
-      )
-      held.push(device)
+        ))
+      if (phone == null) held.push(device)
+      else phone.held = device
       taken.add(device.device.id)
       runner.devices[role.role] = {
         id: device.device.id,
@@ -708,7 +772,9 @@ export async function runTest(
       runner.devices[role.role].os = `${os}${osMajor}`
       variants.push(goldenVariant(role.class, os, osMajor))
       say(
-        `${role.role}: leased ${device.device.id} (lease ${device.lease.id}, "edge-e2e ${runId}")`
+        `${role.role}: ${taking ? 'leased' : 'still on'} ${
+          device.device.id
+        } (lease ${device.lease.id}, "${label}")`
       )
       leased.push({ role: role.role, device })
     }
@@ -733,7 +799,13 @@ export async function runTest(
           setPhase(next, roleName, device.device.id)
         }
       }
-      await installBuild(ctx, device.device.id, file, { appId, platform })
+      if (file != null) {
+        await installBuild(ctx, device.device.id, file, { appId, platform })
+        if (phone != null) {
+          phone.app = { deviceId: device.device.id, platform, appId }
+          phone.reinstall = false
+        }
+      }
       await pointAtStack(ctx, {
         deviceId: device.device.id,
         platform,
@@ -787,31 +859,40 @@ export async function runTest(
       })
       throw error
     }
+    let running: Promise<unknown> = Promise.resolve()
     try {
       await containment.within(runId, async () => {
-        await containment.guard(
-          harness.runScenario(
-            spec,
-            scenario,
-            handoff,
-            {
-              mason: masonDevices(devices),
-              ...(cliSession == null ? {} : { cli: cliSession })
-            },
-            { log: say }
-          )
+        running = harness.runScenario(
+          spec,
+          scenario,
+          handoff,
+          {
+            mason: masonDevices(devices),
+            ...(cliSession == null ? {} : { cli: cliSession })
+          },
+          { log: say }
         )
+        await containment.guard(running)
       })
     } catch (error) {
       reason = (error as Error)?.message ?? String(error)
       say(`the scenario stopped: ${reason}`)
     } finally {
+      if (phone != null) watch.ended = true
       // Before the containment goes: closing waits for the scenario's call
       // in flight, which resumes the scenario, so a stray error it throws
       // then is still contained.
       await cliSession?.close().catch((error: unknown) => {
         say(`the CLI session did not close: ${errorMessage(error)}`)
       })
+      // A scenario that a stray error ended still runs its own code, which
+      // ends by putting the stack back as it was and writing result.json. A
+      // lane's next scenario is on the same stack, so it waits for that:
+      const waitMs = deps.abandonedWaitMs ?? ABANDONED_WAIT_MS
+      if (phone != null && !(await settles(running, waitMs))) {
+        phone.stuck = true
+        say(`the scenario's own code still runs after ${spanOf(waitMs)}`)
+      }
       uninstall()
     }
     result = readResult(runDir)
@@ -850,6 +931,7 @@ export async function runTest(
   } catch (error) {
     status = setupStatusOf(error)
     reason = (error as Error)?.message ?? String(error)
+    if (phone != null && phase === 'clearState') phone.reinstall = true
     if (phase != null)
       runner.setupFailed = {
         phase,
@@ -858,12 +940,15 @@ export async function runTest(
       }
     say(`${status}: ${reason}`)
   } finally {
-    // 11. Releases in reverse order, then the stack:
-    for (const device of [...held].reverse()) await releaseHeld(device, say)
-    // A lease granted under an outage whose answer never came back is
-    // still this run's, by its label: let it go too.
-    if (watch != null && label != null)
-      await releaseLeftovers(watch.client, label, held, say)
+    // 11. Releases in reverse order, then the stack. A lane's phone is the
+    // lane's to release, and so is any lease under its label:
+    if (phone == null) {
+      for (const device of [...held].reverse()) await releaseHeld(device, say)
+      // A lease granted under an outage whose answer never came back is
+      // still this run's, by its label: let it go too.
+      if (watch != null && label != null)
+        await releaseLeftovers(watch.client, label, held, say)
+    }
     if (stackId != null) {
       try {
         await deps.stackDown(stackId)
