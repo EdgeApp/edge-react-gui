@@ -6,10 +6,13 @@
 // checked as Mason checks them, the list filtered to its scopes) and the
 // test machines, address pairs and snapshots (a machine's owner is the key
 // that made it; any other key meets `404 No test machine <id>`; the list
-// keeps every state, `destroyed` included, as Mason's does), as an
-// injected transport and as a local HTTPS server with a self-signed
-// certificate (so the real transport and its TLS pin are tested too).
-// `serveSpace` stands in for the Space a build download redirects to.
+// keeps every state, `destroyed` included, as Mason's does), as a local HTTPS
+// server with a self-signed certificate, which Mason's real library drives,
+// its pin check included: `target()` serves the fake once and answers the
+// work target for it, and `master()` opens the library's client of the master
+// on it, with short waits between its retries. `fault` breaks the master's
+// answers as a gateway or a connection does. `serveSpace` stands in for the
+// Space a build download redirects to.
 //
 // A requested run starts `queued`; each GET of it counts a poll, and after
 // `pollsToFinish` polls (unless `hold` keeps it running) it ends
@@ -20,21 +23,17 @@
 // (`params.pack` true) instead ends with `build` and `upload` stages, the
 // upload stage's output being the Masonfile's pack record.
 
-import { createHash, generateKeyPairSync } from 'node:crypto'
+import { createHash, generateKeyPairSync, X509Certificate } from 'node:crypto'
 import { createServer, type Server } from 'node:https'
-import type { AddressInfo } from 'node:net'
-import type { Readable } from 'node:stream'
+import type { AddressInfo, LookupFunction, Socket } from 'node:net'
+import * as tls from 'node:tls'
 
-import {
-  type MasonBuild,
-  type MasonHttpRequest,
-  type MasonHttpResponse,
-  type MasonPackRecord,
-  type MasonTransport,
-  spkiPin
-} from '../compositions/build/mason'
+import { MasonMaster, type MasterConnectOptions } from '@edge.app/mason'
+
+import type { MasonBuild, MasonPackRecord } from '../compositions/build/mason'
 import { integrity, tarballName } from '../compositions/build/tarball'
-import type { MasonTarget } from '../mason'
+import { type MasonTarget, TESTER_KEY, workKeyOf } from '../mason'
+import { type Master, type MasterOptions, openMaster } from '../masonClient'
 
 // node-forge comes with acme-client and has no types here:
 
@@ -55,8 +54,60 @@ export interface FakeRun {
   stages?: Array<{ name: string; status: string; output?: unknown }>
 }
 
+/** A request as the fake's server reads it. */
+export interface FakeRequest {
+  method: string
+  url: URL
+  headers: Record<string, string>
+  body?: Buffer
+}
+
+export interface FakeResponse {
+  status: number
+  headers: Record<string, string>
+  body: Buffer
+}
+
+/**
+ * What breaks one call to the master: a status answered by a gateway, a
+ * connection dropped before Mason takes the request (`drop`) or after, so
+ * that its answer is lost (`lose`), no answer ever (`silent`), or an answer
+ * of the test's own.
+ */
+export type FakeFault = number | 'drop' | 'lose' | 'silent' | FakeResponse
+
+/** An answer of the test's own: a status, and a body as it is sent. */
+export const answerOf = (status: number, body: string): FakeResponse => ({
+  status,
+  headers: {},
+  body: Buffer.from(body)
+})
+
+/** How a test opens the library's client of the fake's master. */
+export interface FakeMasterOptions {
+  key?: string
+  target?: Partial<MasonTarget>
+  /** The waits before the library's own retries: its three, made short. */
+  retryDelays?: number[]
+  /** The library's limit on a silent call, 120 s unless given. */
+  limitMs?: number
+  /** Aborts every call. */
+  signal?: AbortSignal
+  /** Resolves the fake's host, so that a lookup or a connect can fail. */
+  lookup?: LookupFunction
+}
+
 export interface FakeMason {
-  transport: MasonTransport
+  /** Breaks a call to the master, when it answers a fault for it. */
+  fault?: (request: FakeRequest) => FakeFault | undefined
+  /** Opens the library's client of this fake's master. */
+  master: (options?: FakeMasterOptions) => Promise<Master>
+  /**
+   * An `openMaster` for code that opens the master itself: its messages name
+   * the target it is given, and its calls reach this fake with that target's
+   * key, through the library's client.
+   */
+  open: (options: MasterOptions) => Master
   requests: Array<{
     method: string
     path: string
@@ -136,10 +187,17 @@ export interface FakeMason {
   serve: (
     port?: number
   ) => Promise<{ url: string; pin: string; close: () => Promise<void> }>
+  /**
+   * The work target of this fake, served on 127.0.0.1 at the first call. Its
+   * sockets hold no test process open, so nothing has to close it.
+   */
+  target: (overrides?: Partial<MasonTarget>) => Promise<MasonTarget>
+  /** The target once served, for code that cannot wait. */
+  served?: MasonTarget
   /** The answer to a request, or a dropped connection (for `serve`). */
   answer: (
-    request: MasonHttpRequest
-  ) => Promise<MasonHttpResponse | typeof DROP>
+    request: FakeRequest
+  ) => Promise<FakeResponse | typeof DROP | typeof SILENT>
 }
 
 /** A test machine. `steps` are the states its next GETs move it through. */
@@ -193,7 +251,7 @@ export interface FakePrincipal {
 
 /** One secret variant, and the field its contents are answered in. */
 export interface FakeSecret {
-  id: string
+  id: number
   name: string
   configs: string[]
   value: string
@@ -437,6 +495,7 @@ export interface FakePhone {
     platform?: string
     appId?: string
     appFile?: string
+    noAppInstall?: boolean
     typingFrequency?: number
   }
   /**
@@ -533,9 +592,11 @@ export interface FakeDevices {
     authorization?: string
     range?: string
   }>
-  replies: Map<string, MasonHttpResponse>
+  replies: Map<string, FakeResponse>
   /** A scripted failure for a request, while it answers one. */
   fail?: (request: { method: string; path: string }) => FakeFailure | undefined
+  /** Drops the connection after the request ran, so its answer is lost. */
+  lose?: (request: { method: string; path: string }) => boolean
   /** Drops the next blob upload's connection after this many bytes. */
   dropUploadAt?: number
   /**
@@ -552,7 +613,7 @@ export interface FakeDevices {
   /** The next uninstall fails with this device error (as for an app that is not there). */
   uninstallError?: string
   /** Every uninstall, in order. */
-  uninstalls: Array<{ device: string; appId: string; platform?: string }>
+  uninstalls: Array<{ device: string; appId: string }>
   screenshotPng: Buffer
   streamChunk: Buffer
   addPhone: (
@@ -564,14 +625,14 @@ const json = (
   status: number,
   value: unknown,
   headers: Record<string, string> = {}
-): MasonHttpResponse => ({
+): FakeResponse => ({
   status,
   headers: { 'content-type': 'application/json', ...headers },
   body: Buffer.from(JSON.stringify(value))
 })
 
 /** A device engine's error envelope, with its code header. */
-export const envelope = (failure: FakeFailure): MasonHttpResponse =>
+export const envelope = (failure: FakeFailure): FakeResponse =>
   failure.bare === true
     ? {
         status: failure.status,
@@ -608,7 +669,7 @@ const ERRORS: Record<string, number> = {
   CAPTURE_UNAVAILABLE: 503
 }
 
-const deviceError = (code: string, message: string): MasonHttpResponse =>
+const deviceError = (code: string, message: string): FakeResponse =>
   envelope({ status: ERRORS[code] ?? 400, code, message })
 
 /**
@@ -664,19 +725,11 @@ const header = (
   return found == null ? undefined : headers[found]
 }
 
-async function bodyBytes(
-  body: string | Buffer | Readable | undefined
-): Promise<Buffer> {
-  if (body == null) return Buffer.alloc(0)
-  if (typeof body === 'string') return Buffer.from(body)
-  if (Buffer.isBuffer(body)) return body
-  const chunks: Buffer[] = []
-  for await (const chunk of body) chunks.push(Buffer.from(chunk))
-  return Buffer.concat(chunks)
-}
-
 /** The answer the fake gives a dropped connection. */
 const DROP = Symbol('drop')
+
+/** The answer of a master that takes a request and never says anything. */
+const SILENT = Symbol('silent')
 
 export function fakeDevices(): FakeDevices {
   const devices: FakeDevices = {
@@ -722,6 +775,23 @@ export function fakeDevices(): FakeDevices {
 const READ_PATH =
   /^(devices(\/[^/]+(\/info)?)?|leases(\/[^/]+)?|events|status|hub)$/
 
+/**
+ * Attaches the phone with the options as sent, so a test sees each one, or
+ * answers the refusal of an app file that was never uploaded.
+ */
+function attachPhone(
+  devices: FakeDevices,
+  phone: FakePhone,
+  options: FakePhone['attached'] = {}
+): ReturnType<typeof deviceError> | undefined {
+  if (options.appFile != null) {
+    const ref = /^blob:sha256:([0-9a-f]{64})\//.exec(String(options.appFile))
+    if (ref == null || !devices.blobs.has(ref[1]))
+      return deviceError('USAGE', 'the appFile blob was never sent')
+  }
+  phone.attached = options
+}
+
 /** The fake devices target's answer to one request under the prefix. */
 function answerDevices(
   devices: FakeDevices,
@@ -729,13 +799,13 @@ function answerDevices(
   path: string,
   headers: Record<string, string>,
   body: Buffer
-): MasonHttpResponse | typeof DROP {
+): FakeResponse | typeof DROP {
   const lease = header(headers, 'x-maestro-lease')
   const requestId = header(headers, 'x-maestro-request-id')
   const authorization = header(headers, 'authorization')
   devices.seen.push({
     method,
-    path,
+    path: path.replace(/%40/g, '@'),
     lease,
     requestId,
     authorization,
@@ -752,7 +822,7 @@ function answerDevices(
     return json(403, {
       error: `This key's permission list does not include ${needs}`
     })
-  const failure = devices.fail?.({ method, path })
+  const failure = devices.fail?.({ method, path: path.replace(/%40/g, '@') })
   if (failure != null) return envelope(failure)
   if (requestId != null && devices.replies.has(requestId)) {
     const replay = devices.replies.get(requestId)!
@@ -761,7 +831,7 @@ function answerDevices(
       headers: { ...replay.headers, 'x-maestro-replayed': 'true' }
     }
   }
-  const remember = (answer: MasonHttpResponse): MasonHttpResponse => {
+  const remember = (answer: FakeResponse): FakeResponse => {
     if (requestId != null) devices.replies.set(requestId, answer)
     return answer
   }
@@ -790,6 +860,12 @@ function answerDevices(
     }
   }
   const [route, query = ''] = path.split('?')
+  if (method === 'GET' && route === 'status')
+    return json(200, {
+      ok: true,
+      daemon: { name: 'hub', hub: 'fake-mason', apiVersion: '1' },
+      devices: devices.phones.map(view)
+    })
   if (method === 'GET' && route === 'devices')
     return json(200, { ok: true, devices: devices.phones.map(view) })
   if (method === 'GET' && route === 'leases')
@@ -804,6 +880,12 @@ function answerDevices(
       return remember(
         deviceError('DEVICE_IN_USE', `${phone.id} is leased by another holder`)
       )
+    // An `attach` in the body, `{}` included, attaches the phone in the same
+    // call, and one that is refused leaves no lease:
+    if (parsed.attach != null) {
+      const refused = attachPhone(devices, phone, parsed.attach)
+      if (refused != null) return remember(refused)
+    }
     const made: FakeLease = {
       id: `lease-${devices.leases.size + 1}@${phone.id.split('@')[1] ?? 'lab'}`,
       device: phone.id,
@@ -824,6 +906,7 @@ function answerDevices(
       held.ttlSec = Number(parsed?.ttlSec ?? held.ttlSec)
       return json(200, { ok: true, lease: held })
     }
+    if (method === 'GET') return json(200, { ok: true, lease: held })
     if (method === 'DELETE') {
       devices.leases.delete(held.id)
       const phone = devices.phones.find(item => item.id === held.device)
@@ -833,6 +916,14 @@ function answerDevices(
       }
       return json(200, { ok: true, lease: held })
     }
+  }
+  const one = /^devices\/([^/]+)$/.exec(route)
+  if (method === 'GET' && one != null) {
+    const id = decodeURIComponent(one[1])
+    const found = devices.phones.find(item => item.id === id)
+    return found == null
+      ? deviceError('DEVICE_NOT_FOUND', `no device ${id}`)
+      : json(200, { ok: true, device: view(found) })
   }
   const deviceRoute = /^devices\/([^/]+)\/(.+)$/.exec(route)
   if (deviceRoute == null)
@@ -918,15 +1009,10 @@ function answerDevices(
       json(200, { ok: true, device: phone.id, appId: 'co.edgesecure.app' })
     )
   }
-  const uninstall = /^apps\/([^/?]+)$/.exec(rest)
+  const uninstall = /^apps\/([^/]+)$/.exec(rest)
   if (method === 'DELETE' && uninstall != null) {
     const appId = decodeURIComponent(uninstall[1])
-    const platform = new URLSearchParams(query).get('platform')
-    devices.uninstalls.push({
-      device: phone.id,
-      appId,
-      ...(platform == null ? {} : { platform })
-    })
+    devices.uninstalls.push({ device: phone.id, appId })
     if (devices.uninstallError != null) {
       const message = devices.uninstallError
       devices.uninstallError = undefined
@@ -937,20 +1023,8 @@ function answerDevices(
     return remember(json(200, { ok: true, device: phone.id, appId }))
   }
   if (method === 'POST' && rest === 'attach') {
-    if (parsed?.appFile != null) {
-      const ref = /^blob:sha256:([0-9a-f]{64})\//.exec(String(parsed.appFile))
-      if (ref == null || !devices.blobs.has(ref[1]))
-        return deviceError('USAGE', 'the appFile blob was never sent')
-    }
-    phone.attached = {
-      platform: parsed?.platform,
-      appId: parsed?.appId,
-      appFile: parsed?.appFile,
-      ...(parsed?.typingFrequency == null
-        ? {}
-        : { typingFrequency: parsed.typingFrequency })
-    }
-    return json(200, { ok: true, device: view(phone) })
+    const refused = attachPhone(devices, phone, parsed)
+    return refused ?? json(200, { ok: true, device: view(phone) })
   }
   if (method === 'POST' && rest === 'detach') {
     if (phone.attached == null)
@@ -1029,12 +1103,13 @@ function answerDevices(
       requestId,
       lease
     })
-    const step = (data?: unknown, extra: object = {}): MasonHttpResponse =>
+    const step = (data?: unknown, extra: object = {}): FakeResponse =>
       remember(
         json(200, {
           ok: true,
           exitCode: 0,
           device: phone.id,
+          step: name,
           type: name,
           ...(data === undefined ? {} : { data }),
           ...extra
@@ -1044,13 +1119,15 @@ function answerDevices(
       message: string,
       data?: unknown,
       outputs?: string[]
-    ): MasonHttpResponse =>
+    ): FakeResponse =>
       remember(
         json(
           422,
           {
             ok: false,
             exitCode: 1,
+            device: phone.id,
+            step: name,
             ...(data == null ? {} : { data }),
             ...(outputs == null ? {} : { outputs }),
             error: {
@@ -1062,6 +1139,15 @@ function answerDevices(
           { 'x-maestro-error-code': 'COMMAND_FAILED' }
         )
       )
+    // An output's place in the report: the name a client that names its own
+    // outputs sent, else `outputs/<hash8>/<path>`:
+    const outputOf = (path: string): string =>
+      header(headers, 'x-maestro-client-outputs') === '1'
+        ? `outputs/${path}`
+        : `outputs/${createHash('sha256')
+            .update(path)
+            .digest('hex')
+            .slice(0, 8)}/${path}`
     const selector =
       typeof parsed === 'string' ? { text: parsed } : parsed ?? {}
     const text = String(selector.text ?? selector.id)
@@ -1162,6 +1248,13 @@ function answerDevices(
           phone.files.set(recording, devices.streamChunk)
         return step(recording)
       }
+      case 'takeScreenshot': {
+        const out = outputOf(
+          String(typeof parsed === 'string' ? parsed : parsed?.path)
+        )
+        phone.files.set(out, devices.screenshotPng)
+        return step(undefined, { outputs: [out] })
+      }
       case 'assertWithAI':
         return step({
           verdict: devices.aiVerdict,
@@ -1172,18 +1265,12 @@ function answerDevices(
           budgetUsd: parsed?.budgetUsd
         })
       case 'assertScreenshot': {
-        // As Mason does: the capture is an output, `outputs/<hash8>/<path>`,
-        // which the artifacts route serves; `capturePath` is its path on the
+        // As Mason does: the capture is an output, which the artifacts route
+        // serves; `capturePath` is its path on the
         // node's host, which that route refuses.
         const captureOut =
           parsed?.captureOut == null ? undefined : String(parsed.captureOut)
-        const out =
-          captureOut == null
-            ? undefined
-            : `outputs/${createHash('sha256')
-                .update(captureOut)
-                .digest('hex')
-                .slice(0, 8)}/${captureOut}`
+        const out = captureOut == null ? undefined : outputOf(captureOut)
         if (out != null) phone.files.set(out, devices.screenshotPng)
         const outputs = out == null ? undefined : [out]
         const ref = /^blob:sha256:([0-9a-f]{64})\//.exec(String(parsed?.path))
@@ -1244,9 +1331,9 @@ export function fakeMachineId(): string {
  */
 function answerMachines(
   fake: FakeMason,
-  request: MasonHttpRequest,
+  request: FakeRequest,
   body: any
-): MasonHttpResponse | undefined {
+): FakeResponse | undefined {
   const path = request.url.pathname
   if (
     !path.startsWith('/api/v2/test-machines') &&
@@ -1269,7 +1356,7 @@ function answerMachines(
     fake.machines.find(
       machine => machine.id === id && (manage || machine.owner === bearer)
     )
-  const noMachine = (id: string): MasonHttpResponse =>
+  const noMachine = (id: string): FakeResponse =>
     json(404, { error: `No test machine ${id}` })
   const view = (machine: FakeMachine): object => {
     const { steps, log, request, pairLate, ...rest } = machine
@@ -1436,8 +1523,8 @@ function answerMachines(
 
 function answerOwn(
   fake: FakeMason,
-  request: MasonHttpRequest
-): MasonHttpResponse | undefined {
+  request: FakeRequest
+): FakeResponse | undefined {
   const path = request.url.pathname
   const secrets = /^\/api\/v2\/projects\/([^/]+)\/secrets(?:\/([^/]+))?$/.exec(
     path
@@ -1480,7 +1567,7 @@ function answerOwn(
       200,
       variants.map(({ id, name, configs }) => ({ id, name, configs }))
     )
-  const variant = variants.find(item => item.id === id)
+  const variant = variants.find(item => String(item.id) === id)
   if (variant == null) return json(404, { error: 'No secret has that id' })
   return json(200, {
     id: variant.id,
@@ -1493,10 +1580,138 @@ function answerOwn(
   })
 }
 
+/** The served fakes' certificate, made once per process: a key is slow to make. */
+let masonPair: ReturnType<typeof selfSignedPair> | undefined
+
 export function fakeMason(): FakeMason {
+  let serving: Promise<MasonTarget> | undefined
   let nextBuild = 100
   let nextRun = 1
   let nextSecret = 1
+  /** What the master answers a request that nothing breaks. */
+  const answerMaster = (
+    request: FakeRequest,
+    path: string,
+    body: any
+  ): FakeResponse => {
+    if (fake.deny != null) return json(fake.deny, { error: 'denied' })
+    const own = answerOwn(fake, request)
+    if (own != null) return own
+    const machines = answerMachines(fake, request, body)
+    if (machines != null) return machines
+    const download = /^\/api\/v2\/builds\/(\d+)\/download$/.exec(
+      request.url.pathname
+    )
+    if (request.method === 'GET' && download != null) {
+      const id = Number(download[1])
+      if (!fake.builds.some(build => build.id === id))
+        return json(404, { error: 'No build has that id' })
+      if (fake.downloadRedirect != null)
+        return {
+          status: 302,
+          headers: {
+            location: `${fake.downloadRedirect}/builds/${id}.bin?X-Amz-Signature=fake-signature-0001`
+          },
+          body: Buffer.alloc(0)
+        }
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/octet-stream' },
+        body: fake.buildBytes(id)
+      }
+    }
+    const query = request.url.searchParams
+    if (request.method === 'GET' && request.url.pathname === '/api/v2/builds') {
+      const bearer = request.headers.authorization?.replace(/^Bearer /, '')
+      const principal = fake.principals.get(bearer ?? '')
+      if (principal != null && !principal.permissions.includes('builds.read'))
+        return json(403, { error: 'Forbidden' })
+      return json(
+        200,
+        fake.builds
+          .filter(
+            build =>
+              (query.get('branch') == null ||
+                build.branch === query.get('branch')) &&
+              (query.get('variant') == null ||
+                build.variant === query.get('variant')) &&
+              (query.get('run') == null || build.run === query.get('run'))
+          )
+          .sort((a, b) => b.publishedAt - a.publishedAt)
+      )
+    }
+    if (request.method === 'GET' && request.url.pathname === '/api/v2/runs') {
+      return json(
+        200,
+        fake.runs.filter(
+          run =>
+            run.project === query.get('project') &&
+            run.branch === query.get('branch') &&
+            run.status === query.get('status')
+        )
+      )
+    }
+    if (request.method === 'POST' && request.url.pathname === '/api/v2/runs') {
+      if (fake.unknownE2e) return json(400, { error: 'Unknown parameter e2e' })
+      if (fake.refuse != null)
+        return json(fake.refuse.status, { error: fake.refuse.error })
+      const run = fake.addRun({
+        project: body.project,
+        branch: body.branch,
+        requested_commit: body.commit,
+        params: body.params,
+        status: 'queued'
+      })
+      fake.log.push(`request ${run.id} ${run.project}`)
+      return json(202, { ...run, number: 1 })
+    }
+    const one = /^\/api\/v2\/runs\/([^/]+)$/.exec(request.url.pathname)
+    if (request.method === 'GET' && one != null) {
+      const run = fake.runs.find(item => item.id === one[1])
+      if (run == null) return json(404, { error: 'Run not found' })
+      run.polls++
+      if (
+        ['queued', 'running'].includes(run.status) &&
+        run.polls >= fake.pollsToFinish &&
+        fake.hold?.(run) !== true
+      ) {
+        const failed = fake.failRun?.(run)
+        run.status = failed != null ? 'failed' : fake.finishStatus
+        run.reason = failed ?? fake.finishReason
+        run.started = 1_000_000
+        run.finished = 1_000_000 + 65_000
+        fake.log.push(`finish ${run.id} ${run.status}`)
+        if (run.params.pack === true) {
+          const output = fake.packOutput(run)
+          run.stages = [
+            { name: 'build', status: run.status },
+            {
+              name: 'upload',
+              status: run.status,
+              ...(output === undefined ? {} : { output })
+            }
+          ]
+        } else if (['succeeded', 'unstable'].includes(run.status)) {
+          for (const platform of fake.publish) {
+            fake.addBuild({
+              branch: run.branch,
+              commit: run.requested_commit,
+              platform,
+              run: run.id,
+              bundleId:
+                run.params.production === false
+                  ? 'app.edge.develop'
+                  : 'co.edgesecure.app'
+            })
+          }
+        }
+      } else if (run.status === 'queued') {
+        run.status = 'running'
+      }
+      return json(200, run)
+    }
+    return json(404, { error: 'no route' })
+  }
   const fake: FakeMason = {
     requests: [],
     builds: [],
@@ -1592,7 +1807,7 @@ export function fakeMason(): FakeMason {
     },
     addSecret: (name, value, options = {}) => {
       const made: FakeSecret = {
-        id: `sec-${nextSecret++}`,
+        id: nextSecret++,
         name,
         configs: options.configs ?? [],
         value,
@@ -1602,25 +1817,55 @@ export function fakeMason(): FakeMason {
       return made
     },
     buildBytes: id => Buffer.from(`fake build ${id}\n`.repeat(64)),
-    transport: async (request: MasonHttpRequest) => {
-      const answer = await fake.answer(request)
-      if (answer === DROP)
-        throw Object.assign(new Error('socket hang up'), {
-          code: 'ECONNRESET'
-        })
-      return answer
+    open: ({ target, key = target.key }) => {
+      let opened: Promise<Master> | undefined
+      return {
+        target,
+        keyName: key === target.key ? workKeyOf(target) : TESTER_KEY,
+        call: async make => {
+          opened = opened ?? fake.master({ key })
+          return await (await opened).call(make)
+        },
+        close: () => {
+          opened?.then(
+            master => {
+              master.close()
+            },
+            () => undefined
+          )
+        }
+      }
     },
-    answer: async (request: MasonHttpRequest) => {
+    master: async (options = {}) => {
+      const target = await fake.target(options.target)
+      const { port } = new URL(target.origin)
+      return openMaster({
+        // A lookup needs a name to resolve; the pin holds for any host:
+        target:
+          options.lookup == null
+            ? target
+            : { ...target, origin: `https://localhost:${port}` },
+        key: options.key,
+        connect: shortMaster(options)
+      })
+    },
+    answer: async (request: FakeRequest) => {
       const path = `${request.url.pathname}${request.url.search}`
-      const raw = await bodyBytes(request.body)
-      if (path.startsWith('/api/v2/test-devices/'))
-        return answerDevices(
+      const raw = request.body ?? Buffer.alloc(0)
+      if (path.startsWith('/api/v2/test-devices/')) {
+        const { method } = request
+        const asked = path.slice('/api/v2/test-devices/'.length)
+        const answer = answerDevices(
           fake.devices,
-          request.method,
-          path.slice('/api/v2/test-devices/'.length),
+          method,
+          asked,
           request.headers,
           raw
         )
+        return fake.devices.lose?.({ method, path: asked }) === true
+          ? DROP
+          : answer
+      }
       const body =
         raw.length === 0 ? undefined : JSON.parse(raw.toString('utf8'))
       fake.requests.push({
@@ -1629,129 +1874,31 @@ export function fakeMason(): FakeMason {
         body,
         authorization: request.headers.authorization
       })
-      if (fake.deny != null) return json(fake.deny, { error: 'denied' })
-      const own = answerOwn(fake, request)
-      if (own != null) return own
-      const machines = answerMachines(fake, request, body)
-      if (machines != null) return machines
-      const download = /^\/api\/v2\/builds\/(\d+)\/download$/.exec(
-        request.url.pathname
-      )
-      if (request.method === 'GET' && download != null) {
-        const id = Number(download[1])
-        if (!fake.builds.some(build => build.id === id))
-          return json(404, { error: 'No build has that id' })
-        if (fake.downloadRedirect != null)
-          return {
-            status: 302,
-            headers: {
-              location: `${fake.downloadRedirect}/builds/${id}.bin?X-Amz-Signature=fake-signature-0001`
-            },
-            body: Buffer.alloc(0)
-          }
-        return {
-          status: 200,
-          headers: { 'content-type': 'application/octet-stream' },
-          body: fake.buildBytes(id)
-        }
-      }
-      const query = request.url.searchParams
-      if (
-        request.method === 'GET' &&
-        request.url.pathname === '/api/v2/builds'
-      ) {
-        return json(
-          200,
-          fake.builds
-            .filter(
-              build =>
-                (query.get('branch') == null ||
-                  build.branch === query.get('branch')) &&
-                (query.get('variant') == null ||
-                  build.variant === query.get('variant')) &&
-                (query.get('run') == null || build.run === query.get('run'))
-            )
-            .sort((a, b) => b.publishedAt - a.publishedAt)
-        )
-      }
-      if (request.method === 'GET' && request.url.pathname === '/api/v2/runs') {
-        return json(
-          200,
-          fake.runs.filter(
-            run =>
-              run.project === query.get('project') &&
-              run.branch === query.get('branch') &&
-              run.status === query.get('status')
-          )
-        )
-      }
-      if (
-        request.method === 'POST' &&
-        request.url.pathname === '/api/v2/runs'
-      ) {
-        if (fake.unknownE2e)
-          return json(400, { error: 'Unknown parameter e2e' })
-        if (fake.refuse != null)
-          return json(fake.refuse.status, { error: fake.refuse.error })
-        const run = fake.addRun({
-          project: body.project,
-          branch: body.branch,
-          requested_commit: body.commit,
-          params: body.params,
-          status: 'queued'
+      const fault = fake.fault?.(request)
+      if (fault === 'drop') return DROP
+      if (fault === 'silent') return SILENT
+      if (typeof fault === 'number')
+        return json(fault, { error: `gateway ${fault}` })
+      if (typeof fault === 'object') return fault
+      const answer = answerMaster(request, path, body)
+      return fault === 'lose' ? DROP : answer
+    },
+    target: async (overrides = {}) => {
+      serving =
+        serving ??
+        fake.serve().then(({ url, pin }) => {
+          fake.served = testTarget({
+            origin: url,
+            pin,
+            key: fake.devices.key
+          })
+          return fake.served
         })
-        fake.log.push(`request ${run.id} ${run.project}`)
-        return json(202, { ...run, number: 1 })
-      }
-      const one = /^\/api\/v2\/runs\/([^/]+)$/.exec(request.url.pathname)
-      if (request.method === 'GET' && one != null) {
-        const run = fake.runs.find(item => item.id === one[1])
-        if (run == null) return json(404, { error: 'Run not found' })
-        run.polls++
-        if (
-          ['queued', 'running'].includes(run.status) &&
-          run.polls >= fake.pollsToFinish &&
-          fake.hold?.(run) !== true
-        ) {
-          const failed = fake.failRun?.(run)
-          run.status = failed != null ? 'failed' : fake.finishStatus
-          run.reason = failed ?? fake.finishReason
-          run.started = 1_000_000
-          run.finished = 1_000_000 + 65_000
-          fake.log.push(`finish ${run.id} ${run.status}`)
-          if (run.params.pack === true) {
-            const output = fake.packOutput(run)
-            run.stages = [
-              { name: 'build', status: run.status },
-              {
-                name: 'upload',
-                status: run.status,
-                ...(output === undefined ? {} : { output })
-              }
-            ]
-          } else if (['succeeded', 'unstable'].includes(run.status)) {
-            for (const platform of fake.publish) {
-              fake.addBuild({
-                branch: run.branch,
-                commit: run.requested_commit,
-                platform,
-                run: run.id,
-                bundleId:
-                  run.params.production === false
-                    ? 'app.edge.develop'
-                    : 'co.edgesecure.app'
-              })
-            }
-          }
-        } else if (run.status === 'queued') {
-          run.status = 'running'
-        }
-        return json(200, run)
-      }
-      return json(404, { error: 'no route' })
+      return { ...(await serving), ...overrides }
     },
     serve: async (port = 0) => {
-      const { key, cert } = selfSignedPair('mason.example.test')
+      masonPair = masonPair ?? selfSignedPair('mason.example.test')
+      const { key, cert } = masonPair
       const server: Server = createServer({ key, cert }, (req, res) => {
         const chunks: Buffer[] = []
         req.on('data', (chunk: Buffer) => chunks.push(chunk))
@@ -1764,6 +1911,7 @@ export function fakeMason(): FakeMason {
               body: Buffer.concat(chunks)
             })
             .then(answer => {
+              if (answer === SILENT) return
               if (answer === DROP) {
                 req.socket.destroy()
                 return
@@ -1789,13 +1937,15 @@ export function fakeMason(): FakeMason {
             })
         })
       })
+      server.on('connection', (socket: Socket) => socket.unref())
       await new Promise<void>(resolve =>
         server.listen(port, '127.0.0.1', resolve)
       )
       const bound = (server.address() as AddressInfo).port
+      server.unref()
       return {
         url: `https://127.0.0.1:${bound}`,
-        pin: spkiPin(Buffer.from(cert)),
+        pin: pinOf(cert),
         close: async () => {
           await new Promise<void>(resolve => {
             server.closeAllConnections()
@@ -1822,13 +1972,13 @@ export const without = (mason: FakeMason, name: string): void => {
 /**
  * A stand-in for the Space a build download redirects to: HTTPS on
  * 127.0.0.1 with its own certificate (for 127.0.0.1), which a test trusts
- * by passing `ca`. Records each request's path and Authorization.
+ * with `trust`. Records each request's path and Authorization.
  */
 export async function serveSpace(
   bytes: (path: string) => Buffer | undefined
 ): Promise<{
   url: string
-  ca: string
+  cert: string
   requests: Array<{ path: string; authorization?: string }>
   close: () => Promise<void>
 }> {
@@ -1852,7 +2002,7 @@ export async function serveSpace(
   const { port } = server.address() as AddressInfo
   return {
     url: `https://127.0.0.1:${port}`,
-    ca: cert,
+    cert,
     requests,
     close: async () => {
       await new Promise<void>(resolve => {
@@ -1864,6 +2014,75 @@ export async function serveSpace(
     }
   }
 }
+
+/** A well-formed pin that no certificate has. */
+export const WRONG_PIN = `sha256//${Buffer.alloc(32, 7).toString('base64')}`
+
+/** A certificate's pin: `sha256//` + base64 SHA-256 of its SPKI. */
+export function pinOf(cert: string): string {
+  const spki = new X509Certificate(cert).publicKey.export({
+    type: 'spki',
+    format: 'der'
+  })
+  return `sha256//${createHash('sha256').update(spki).digest('base64')}`
+}
+
+/**
+ * Trusts a certificate in this whole process, beside the system's CAs, until
+ * what it answers is called. The library's client of a pinned master takes no
+ * CA for the host a build download redirects to. Node 24 has both functions;
+ * the installed types do not.
+ */
+export function trust(cert: string): () => void {
+  const { getCACertificates, setDefaultCACertificates } = tls as unknown as {
+    getCACertificates: (type: 'default') => string[]
+    setDefaultCACertificates: (certs: string[]) => void
+  }
+  const before = getCACertificates('default')
+  setDefaultCACertificates([...before, cert])
+  return () => {
+    setDefaultCACertificates(before)
+  }
+}
+
+/**
+ * Opens the library's real client as the runner does, with the test's short
+ * waits, limit and lookup. The limit has no option but the constructor the
+ * library marks internal.
+ */
+export const shortMaster =
+  (options: Omit<FakeMasterOptions, 'key' | 'target'> = {}) =>
+  (opts: MasterConnectOptions): MasonMaster => {
+    const { retryDelays = [1, 1, 1], limitMs, signal, lookup } = options
+    const all = { ...opts, retryDelays, signal }
+    const client = MasonMaster.connect(all)
+    const { transport } = client as unknown as { transport: any }
+    if (lookup != null) {
+      // The pool's agent, and the one each write has of its own:
+      transport.agent.options.lookup = lookup
+      const trustAgent = transport.trustAgent.bind(transport)
+      transport.trustAgent = (agent: object) => trustAgent({ ...agent, lookup })
+    }
+    return limitMs == null ? client : new MasonMaster(transport, all, limitMs)
+  }
+
+/**
+ * A lookup that fails with a network code while `broken` says so, as an
+ * unknown host, or a connection refused or never answered, does; else it
+ * answers 127.0.0.1.
+ */
+export const failingLookup =
+  (code: string, broken: () => boolean): LookupFunction =>
+  (hostname, options, done) => {
+    if (broken())
+      done(
+        Object.assign(new Error(`getaddrinfo ${code} ${hostname}`), { code }),
+        ''
+      )
+    else if (options.all === true)
+      done(null, [{ address: '127.0.0.1', family: 4 }])
+    else done(null, '127.0.0.1', 4)
+  }
 
 /** A self-signed key and certificate, PEM, for the name and 127.0.0.1. */
 export function selfSignedPair(commonName: string): {

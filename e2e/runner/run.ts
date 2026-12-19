@@ -22,7 +22,7 @@
 //   8. fetch the pins for each leased device's class and OS major into
 //      `<runDir>/goldens-in/`, then install and point (apps.ts);
 //   9. build the Handoff and call `runScenario(spec, scenario, handoff,
-//      { mason: masonDevices })` inside its own containment scope;
+//      { mason, edgeDevice })` inside its own containment scope;
 //  10. with `--accept-goldens`, accept the named checkpoints' candidates
 //      into the run's stage and rewrite their pins in the GUI checkout;
 //  11. in `finally`, release every lease in reverse order and take down a
@@ -50,7 +50,7 @@ import type { Platform } from './compositions/build/mason'
 import { setLockRunId } from './compositions/dirLock'
 import type { RunnerConfig } from './config'
 import { Containment } from './contain'
-import { type DevicesClient, type Lease, masonDevices } from './devices'
+import type { DevicesClient, Lease } from './devices'
 import type { CliSession, EdgeCli } from './edgeCli'
 import {
   Blocked,
@@ -84,7 +84,7 @@ import {
   type SurfaceName
 } from './harness'
 import type { Loaded } from './load'
-import { MasonWatch } from './masonOutage'
+import { MasonWatch, outageOf } from './masonOutage'
 import {
   allMatchesExcluded,
   excludedSet,
@@ -146,7 +146,8 @@ export interface RunDeps {
     specSecrets: string[]
     push?: PushMode
   }) => Promise<Record<string, string>>
-  devices: () => DevicesClient
+  /** The run's devices client, its Mason home in the run directory. */
+  devices: (runDir: string) => DevicesClient
   build: (
     withs: string[],
     checkout: string,
@@ -165,7 +166,7 @@ export interface RunDeps {
   readStack: (ref: string) => Promise<StackHandle>
   control: (handle: StackHandle) => ControlClient
   goldens: () => Promise<GoldenStore>
-  download: (buildId: number, path: string, part: string) => Promise<void>
+  download: (buildId: number, path: string) => Promise<void>
   /** Builds the checkout's CLI (edgeCli.ts), for a spec that declares `cli: true`. */
   edgeCli: (checkout: string) => Promise<EdgeCli>
   containment?: Containment
@@ -362,6 +363,7 @@ export async function runTest(
   let phase: SetupPhase | undefined
   let phaseRole: string | undefined
   let phaseDevice: string | undefined
+  let client: DevicesClient | undefined
   let watch: MasonWatch | undefined
   let label: string | undefined
   const partial: Record<string, unknown> = {}
@@ -384,8 +386,7 @@ export async function runTest(
     const runId = `${stamp(started)}-${randomBytes(2).toString('hex')}`
     label = `edge-e2e ${runId}`
     // Every lock and claim this process takes (the module cache's clones,
-    // composition and pack claims, build downloads) names this run, as does
-    // a build download's part file:
+    // composition and pack claims, build downloads) names this run:
     setLockRunId(runId)
     runDir =
       options.runDir ??
@@ -403,12 +404,13 @@ export async function runTest(
     const push = pushModeOf(needs, scenario)
     const suite = readSuite(checkout)
     const prefix = scenarioPrefix(spec.id, scenario)
-    watch = new MasonWatch(deps.devices(), {
+    client = deps.devices(runDir)
+    watch = new MasonWatch(client, {
       say,
       sleep: deps.sleep,
       clock: deps.clock
     })
-    const devices = watch.client
+    const { client: devices, mason, edgeDevice } = watch
     // One listing (a safe call: it rides an outage) serves the surface
     // choice and the device pre-check below:
     const listing = await devices.list()
@@ -576,11 +578,12 @@ export async function runTest(
     for (const role of surface.roles) {
       setPhase('lease', role.role)
       const device = await procureDevice(
-        devices,
+        mason,
         { class: role.class, features: role.features },
         {
+          target: devices.name,
           ttlSec: config.leaseSeconds,
-          label,
+          holder: label,
           role: role.role,
           excluded,
           taken,
@@ -597,7 +600,7 @@ export async function runTest(
       taken.add(device.device.id)
       runner.devices[role.role] = {
         id: device.device.id,
-        lease: device.lease.id,
+        lease: device.handle.lease.id,
         class: role.class
       }
       // The OS the device runs (Mason's platform and the major of its
@@ -612,14 +615,15 @@ export async function runTest(
       handoffDevices[role.role] = {
         id: device.device.id,
         deviceClass: role.class,
-        lease: device.lease.id,
+        lease: device.handle.lease.id,
         os,
-        osMajor
+        osMajor,
+        attach: {}
       }
       runner.devices[role.role].os = `${os}${osMajor}`
       variants.push(goldenVariant(role.class, os, osMajor))
       say(
-        `${role.role}: leased ${device.device.id} (lease ${device.lease.id}, "edge-e2e ${runId}")`
+        `${role.role}: leased ${device.device.id} (lease ${device.handle.lease.id}, "edge-e2e ${runId}")`
       )
       leased.push({ role: role.role, device })
     }
@@ -647,7 +651,12 @@ export async function runTest(
           setPhase(next, roleName, device.device.id)
         }
       }
-      await installBuild(ctx, device.device.id, file, { appId, platform })
+      await installBuild(ctx, device.device.id, file, { appId })
+      // The harness's attach names what was installed, as the setup's does:
+      handoffDevices[roleName].attach = devices.attachOptionsOf(
+        device.device.id,
+        platform
+      )
       await pointAtStack(ctx, {
         deviceId: device.device.id,
         platform,
@@ -686,7 +695,7 @@ export async function runTest(
       })
       phase = undefined
     }
-    watch.during = 'scenario'
+    watch.startScenario()
     let containment: Containment
     let uninstall: () => void
     try {
@@ -709,7 +718,8 @@ export async function runTest(
             scenario,
             handoff,
             {
-              mason: masonDevices(devices),
+              mason,
+              edgeDevice,
               ...(cliSession == null ? {} : { cli: cliSession })
             },
             { log: say }
@@ -737,8 +747,8 @@ export async function runTest(
     for (const line of resultLines(result)) say(line)
 
     // 10. Accepting goldens:
-    // Not after a Mason outage or a refused key: the candidates may be
-    // partial, and the status is about to change.
+    // Not after a Mason outage in the scenario or a refused key: the
+    // candidates may be partial, and the status is about to change.
     const accepting =
       (ACCEPTING.includes(status) || failedOnlyOnGoldens(result)) &&
       watch.escaped == null &&
@@ -776,9 +786,17 @@ export async function runTest(
   } finally {
     // 11. Releases in reverse order, then the stack:
     for (const device of [...held].reverse()) {
+      const lease = device.handle.lease.id
+      // The release of a lease that was over already resolves like any other,
+      // so the log has to say that the phone was lost before the end:
+      const ended = watch?.client.leaseOf(device.device.id) !== lease
       try {
         await device.release()
-        say(`released ${device.device.id} (lease ${device.lease.id})`)
+        say(
+          ended
+            ? `the lease ${lease} on ${device.device.id} had already ended`
+            : `released ${device.device.id} (lease ${lease})`
+        )
       } catch (error) {
         say(
           `could not release ${device.device.id}: ${(error as Error).message}`
@@ -793,18 +811,22 @@ export async function runTest(
         try {
           live = await watch.client.leases()
         } catch (error) {
+          // The watch has ridden an outage out already, so it is not asked
+          // again after one:
+          const last = tries > 0 || outageOf(error) != null
           say(
             `could not list this run's leases${
-              tries === 0 ? ' (trying once more)' : ''
+              last ? '' : ' (trying once more)'
             }: ${(error as Error).message}`
           )
+          if (last) break
         }
       }
       const ours = (live ?? []).filter(
         lease =>
           lease.label === label &&
           String(lease.holder ?? '').startsWith('key:') &&
-          !held.some(device => device.lease.id === lease.id)
+          !held.some(device => device.handle.lease.id === lease.id)
       )
       for (const lease of ours) {
         try {
@@ -821,6 +843,10 @@ export async function runTest(
         }
       }
     }
+    // The client last: it would release a lease it still holds, too.
+    await client?.close().catch((error: unknown) => {
+      say(`the Mason client did not close: ${errorMessage(error)}`)
+    })
     if (stackId != null) {
       try {
         await deps.stackDown(stackId)
@@ -837,7 +863,7 @@ export async function runTest(
     status = 'harness-error'
     reason = watch?.reason(reason)
   }
-  // The devices target refused the key mid-run (401 or 403):
+  // A devices call met a block mid-run (a refused key, say):
   if (watch?.refused != null && status !== 'blocked') {
     status = 'blocked'
     reason = watch.refused

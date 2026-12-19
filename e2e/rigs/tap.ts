@@ -2,7 +2,7 @@ import type { EdgeDevice, ElementSelector } from '../core/device'
 import {
   ELEMENT_TIMEOUT_MS,
   findInHierarchy,
-  isStepFailure
+  isCommandFailure
 } from '../core/device'
 
 /** Fields that say how to wait or what to call an element, not which one it is. */
@@ -24,12 +24,12 @@ export async function tapFirm(
     await device.tapOn(timed)
     return
   } catch (error: unknown) {
-    if (!isStepFailure(error)) throw error
+    if (!isCommandFailure(error)) throw error
   }
   try {
     await device.tapOn(timed)
   } catch (error: unknown) {
-    if (!isStepFailure(error)) throw error
+    if (!isCommandFailure(error)) throw error
     // The hierarchy can only find a bare text or id; a relational selector
     // there could match another element, so it gets no fallback:
     const keys = Object.keys(selector).filter(key => !NOT_FINDING.includes(key))
@@ -63,7 +63,7 @@ export async function tapOneOf(
     } catch (error: unknown) {
       // Only a step failure moves on. Any other error is thrown at once: its
       // tap may have landed, and another tap would be a second step:
-      if (!isStepFailure(error)) throw error
+      if (!isCommandFailure(error)) throw error
       last = error
     }
   }

@@ -1,11 +1,18 @@
+import { buildValue, MasonError } from '@edge.app/mason'
 import {
-  type AICheckResult,
-  type CommandResult,
-  DeviceError,
-  type EdgeDevice,
-  type ElementSelector,
-  type HierarchyNode,
-  type ScreenshotCompareData
+  type CommandName,
+  type CommandParams,
+  COMMANDS,
+  type ErrorCode
+} from '@edge.app/mason-types/testing'
+
+import type {
+  AICheckResult,
+  EdgeDevice,
+  ElementSelector,
+  HierarchyNode,
+  ScreenshotCompareData,
+  StepResult
 } from '../core/device'
 
 /** One command or read as the fake device received it. */
@@ -64,6 +71,14 @@ export interface FakeDeviceOptions {
   mergedLabels?: boolean
   /** Error codes thrown by name: `command` → `code`. */
   faults?: Record<string, string>
+}
+
+/** What a scripted command answers of its step result. */
+type Outcome = Pick<StepResult, 'data' | 'outputs'>
+
+/** The commands the fake acts out; any other is recorded and succeeds. */
+type Script = {
+  [K in CommandName]?: (params: CommandParams[K]) => Outcome | undefined
 }
 
 export interface FakeDevice extends EdgeDevice {
@@ -148,12 +163,56 @@ function phoneSelector(command: string, selector: object): void {
   }
 }
 
+/** Mason's answer to a command that ran and passed. */
+export function stepResult(type: string, outcome: Outcome = {}): StepResult {
+  return {
+    ok: true,
+    exitCode: 0,
+    device: 'fake',
+    step: type,
+    type,
+    index: 0,
+    durationMs: 0,
+    artifacts: {},
+    ...outcome
+  }
+}
+
+/** Mason's answer to a command that ran and failed, as the library throws it. */
+export function commandFailure(message: string, outcome?: Outcome): MasonError {
+  return new MasonError(
+    { code: 'COMMAND_FAILED', message },
+    outcome == null ? {} : { result: stepResult('fake', outcome) }
+  )
+}
+
+/**
+ * The step's fields, as the library builds them: a value for a command that
+ * takes none is refused, and a bare value fills the command's own field.
+ */
+function fieldsOf(
+  name: string,
+  value: unknown,
+  opts: Record<string, unknown> = {}
+): unknown {
+  const built = buildValue(name, value, opts) ?? undefined
+  const bareField = COMMANDS[name as CommandName]?.bareField
+  if (built == null || bareField == null) return built
+  if (typeof built === 'object' && !Array.isArray(built)) return built
+  // Only scrollUntilVisible's is nested (`element.text`):
+  return bareField
+    .split('.')
+    .reduceRight<unknown>((inner, field) => ({ [field]: inner }), built)
+}
+
 function label(selector: ElementSelector & { point?: string }): string {
   return String(selector.text ?? selector.id ?? selector.point ?? '?')
 }
 
 /**
- * A device that records every command and answers from a screen of texts.
+ * A device that records every command and answers from a screen of texts. It
+ * has every command of mason-types' `COMMANDS` and, as a real one, nothing of
+ * a lease.
  * An optional step whose element is missing succeeds, as on a real device;
  * a missing element otherwise fails as Mason's `COMMAND_FAILED`.
  */
@@ -181,20 +240,140 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
       (screen.includes(selector.id) ||
         (opts.elements ?? []).some(element => element.id === selector.id)))
 
-  const step = (command: string, params?: unknown): CommandResult => {
+  const record = (command: string, params?: unknown): void => {
     log.push({ command, params })
     const code = opts.faults?.[command]
-    if (code != null) throw new DeviceError(code, `${command}: ${code}`)
-    return {}
+    if (code != null) {
+      throw new MasonError({
+        code: code as ErrorCode,
+        message: 'refused',
+        step: command
+      })
+    }
   }
 
-  const failed = (
-    message: string,
-    data?: unknown,
-    outputs?: string[]
-  ): DeviceError => new DeviceError('COMMAND_FAILED', message, data, outputs)
+  const script: Script = {
+    tapOn(params) {
+      phoneSelector('tapOn', params)
+      const name = label(params)
+      if ((failures[name] ?? 0) > 0) {
+        failures[name]--
+        throw commandFailure(`tap on ${name} changed nothing`)
+      }
+      if (
+        params.point == null &&
+        !visible(params) &&
+        params.optional !== true
+      ) {
+        throw commandFailure(`${name} is not visible`)
+      }
+      if (params.id?.endsWith('.textInput') === true) focused = params.id
+      else if (params.text != null && opts.labelsDoNotFocus !== true) {
+        focused = params.text
+      }
+      return undefined
+    },
+    inputText(params) {
+      inputs.push({ field: focused, text: String(params.text) })
+      return undefined
+    },
+    scrollUntilVisible(params) {
+      if (params.element != null) {
+        phoneSelector('scrollUntilVisible', params.element)
+      }
+      if (
+        params.element != null &&
+        !visible(params.element as ElementSelector)
+      ) {
+        throw commandFailure(
+          `${label(params.element as ElementSelector)} never came into view`
+        )
+      }
+      return undefined
+    },
+    assertVisible(params) {
+      phoneSelector('assertVisible', params)
+      if (!visible(params) && params.optional !== true) {
+        throw commandFailure(`${label(params)} is not visible`)
+      }
+      return undefined
+    },
+    assertNotVisible(params) {
+      phoneSelector('assertNotVisible', params)
+      if (visible(params) && params.optional !== true) {
+        throw commandFailure(`${label(params)} is visible`)
+      }
+      return undefined
+    },
+    assertScreenshot(params) {
+      for (const selector of params.mask ?? []) {
+        phoneSelector('assertScreenshot', selector)
+      }
+      // As Mason does, a mask element not on screen fails the step, with no
+      // numbers:
+      const missing = (params.mask ?? []).find(
+        selector => !visible(selector as ElementSelector)
+      )
+      if (missing != null) {
+        throw commandFailure(
+          `mask element ${label(missing as ElementSelector)} not found`
+        )
+      }
+      const answer = compares.shift() ?? 100
+      if (typeof answer === 'object') throw commandFailure(answer.fail)
+      const data: ScreenshotCompareData = {
+        matchPercentage: typeof answer === 'number' ? answer : 0,
+        differingPixels: 0,
+        totalPixels: 100,
+        // As Mason answers it: a path on the device's host, which the
+        // artifacts route refuses; `outputs` names what it serves:
+        capturePath: `/flows/${String(params.captureOut)}`,
+        ...(typeof answer === 'string' ? { code: answer } : {})
+      }
+      const outputs = [`outputs/3f2a91c0/${String(params.captureOut)}`]
+      const threshold = Number(params.thresholdPercentage ?? 95)
+      if (data.code != null || data.matchPercentage < threshold) {
+        throw commandFailure('screenshot mismatch', { data, outputs })
+      }
+      return { data, outputs }
+    },
+    assertWithAI(params) {
+      const verdict = verdicts.shift() ?? 'pass'
+      const data: AICheckResult = {
+        verdict,
+        confidence: 0.9,
+        model: 'claude-haiku-5-5',
+        escalations: [],
+        observed: `observed for ${String(params.assertion)}`,
+        costUsd: 0.002
+      }
+      return { data }
+    },
+    startRecording(params) {
+      if (opts.refuseRecording != null) {
+        throw MasonError.of(opts.refuseRecording as ErrorCode, 'no capture')
+      }
+      return { data: `recordings/${String(params.path)}.mp4` }
+    },
+    stopRecording(params) {
+      return { data: `recordings/${String(params.path)}.mp4` }
+    }
+  }
 
-  const device: FakeDevice = {
+  const run = async (
+    name: string,
+    value?: unknown,
+    callOpts?: Record<string, unknown>
+  ): Promise<StepResult> => {
+    const params = fieldsOf(name, value, callOpts)
+    record(name, params)
+    const act = script[name as CommandName] as
+      | ((params: unknown) => Outcome | undefined)
+      | undefined
+    return stepResult(name, act?.(params ?? {}))
+  }
+
+  const own: Omit<FakeDevice, CommandName> = {
     log,
     screen,
     foreground: opts.foreground,
@@ -222,153 +401,12 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
         }`
       }),
 
-    async tapOn(params) {
-      step('tapOn', params)
-      phoneSelector('tapOn', params)
-      const name = label(params)
-      if ((failures[name] ?? 0) > 0) {
-        failures[name]--
-        throw failed(`tap on ${name} changed nothing`)
-      }
-      if (
-        params.point == null &&
-        !visible(params) &&
-        params.optional !== true
-      ) {
-        throw failed(`${name} is not visible`)
-      }
-      if (params.id?.endsWith('.textInput') === true) focused = params.id
-      else if (params.text != null && opts.labelsDoNotFocus !== true) {
-        focused = params.text
-      }
-      return {}
-    },
-    async inputText(params) {
-      step('inputText', params)
-      inputs.push({ field: focused, text: String(params.text) })
-      return {}
-    },
-    async pressKey(params) {
-      return step('pressKey', params)
-    },
-    async swipe(params) {
-      return step('swipe', params)
-    },
-    async scroll(params) {
-      return step('scroll', params)
-    },
-    async scrollUntilVisible(params) {
-      step('scrollUntilVisible', params)
-      if (params.element != null) {
-        phoneSelector('scrollUntilVisible', params.element)
-      }
-      if (
-        params.element != null &&
-        !visible(params.element as ElementSelector)
-      ) {
-        throw failed(
-          `${label(params.element as ElementSelector)} never came into view`
-        )
-      }
-      return {}
-    },
-    async assertVisible(params) {
-      step('assertVisible', params)
-      phoneSelector('assertVisible', params)
-      if (!visible(params) && params.optional !== true) {
-        throw failed(`${label(params)} is not visible`)
-      }
-      return {}
-    },
-    async assertNotVisible(params) {
-      step('assertNotVisible', params)
-      phoneSelector('assertNotVisible', params)
-      if (visible(params) && params.optional !== true) {
-        throw failed(`${label(params)} is visible`)
-      }
-      return {}
-    },
-    async assertScreenshot(params) {
-      step('assertScreenshot', params)
-      for (const selector of params.mask ?? []) {
-        phoneSelector('assertScreenshot', selector)
-      }
-      // As Mason does, a mask element not on screen fails the step, with no
-      // numbers:
-      const missing = (params.mask ?? []).find(
-        selector => !visible(selector as ElementSelector)
-      )
-      if (missing != null) {
-        throw failed(
-          `mask element ${label(missing as ElementSelector)} not found`
-        )
-      }
-      const answer = compares.shift() ?? 100
-      if (typeof answer === 'object') throw failed(answer.fail)
-      const data: ScreenshotCompareData = {
-        matchPercentage: typeof answer === 'number' ? answer : 0,
-        differingPixels: 0,
-        totalPixels: 100,
-        // As Mason answers it: a path on the device's host, which the
-        // artifacts route refuses; `outputs` names what it serves:
-        capturePath: `/flows/${String(params.captureOut)}`,
-        ...(typeof answer === 'string' ? { code: answer } : {})
-      }
-      const outputs = [`outputs/3f2a91c0/${String(params.captureOut)}`]
-      const threshold = Number(params.thresholdPercentage ?? 95)
-      if (data.code != null || data.matchPercentage < threshold) {
-        throw failed('screenshot mismatch', data, outputs)
-      }
-      return { data, outputs }
-    },
-    async assertWithAI(params) {
-      step('assertWithAI', params)
-      const verdict = verdicts.shift() ?? 'pass'
-      const data: AICheckResult = {
-        verdict,
-        confidence: 0.9,
-        model: 'claude-haiku-5-5',
-        escalations: [],
-        observed: `observed for ${String(params.assertion)}`,
-        costUsd: 0.002
-      }
-      return { data }
-    },
-    async startRecording(params) {
-      step('startRecording', params)
-      if (opts.refuseRecording != null) {
-        throw new DeviceError(opts.refuseRecording, 'no capture')
-      }
-      return { data: `recordings/${String(params.path)}.mp4` }
-    },
-    async stopRecording(params) {
-      step('stopRecording', params)
-      return { data: `recordings/${String(params.path)}.mp4` }
-    },
-    async waitForAnimationToEnd(params) {
-      return step('waitForAnimationToEnd', params)
-    },
-    async back(params) {
-      return step('back', params)
-    },
-    async openLink(params) {
-      return step('openLink', params)
-    },
-    async launchApp(params) {
-      return step('launchApp', params)
-    },
-    async killApp(params) {
-      return step('killApp', params)
-    },
-    async clearState(params) {
-      return step('clearState', params)
-    },
     async screenshot() {
-      step('screenshot')
+      record('screenshot')
       return screenshots.shift() ?? opts.screenshot ?? PNG
     },
     async hierarchy() {
-      step('hierarchy')
+      record('hierarchy')
       return {
         bounds: opts.bounds,
         children: [
@@ -381,24 +419,40 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
       }
     },
     async foregroundApp() {
-      step('foregroundApp')
-      return device.foreground
+      record('foregroundApp')
+      return own.foreground
     },
+    async screenSize() {
+      record('screenSize')
+      return opts.bounds == null
+        ? undefined
+        : { width: opts.bounds.width, height: opts.bounds.height }
+    },
+    command: run,
     media: {
       async artifact(path) {
-        step('artifact', { path })
-        if (path.startsWith('/')) throw new DeviceError('FORBIDDEN', path)
+        record('artifact', { path })
+        if (path.startsWith('/')) throw MasonError.of('FORBIDDEN', path)
         return MP4
       },
       async stream(params) {
-        step('stream', params)
+        record('stream', params)
         if (opts.holdStream === true) await released
         if (opts.refuseStream != null) {
-          throw new DeviceError(opts.refuseStream, 'no capture')
+          throw MasonError.of(opts.refuseStream as ErrorCode, 'no capture')
         }
         return MP4
       }
     }
   }
-  return device
+  // A test may put its own function over any of these, so what is set is
+  // looked up first. A name that is neither is undefined, as on a real
+  // device: the fake is no thenable and has no lease.
+  return new Proxy(own as FakeDevice, {
+    get: (target, name, receiver) =>
+      !Reflect.has(target, name) && Object.keys(COMMANDS).includes(String(name))
+        ? async (value?: unknown, callOpts?: Record<string, unknown>) =>
+            await run(String(name), value, callOpts)
+        : Reflect.get(target, name, receiver)
+  })
 }

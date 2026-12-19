@@ -12,6 +12,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { type DeviceAttachOptions, MasonError } from '@edge.app/mason'
 import {
   afterEach,
   beforeEach,
@@ -22,16 +23,14 @@ import {
 } from '@jest/globals'
 
 import { launchCleared } from '../rigs/launch'
-import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
-import { makeHandoff } from '../test/handoff'
+import { type FakeDevice, makeFakeDevice, stepResult } from '../test/fakeDevice'
+import { makeHandoff, makeLive } from '../test/handoff'
 import hello from '../tests/accounts/login/wallets.e2e'
 import largePhone from '../tests/platform/devices/largePhone.e2e'
 import type { EdgeE2eContext } from './context'
 import { type ControlClient, ControlError } from './control'
-import { DeviceError } from './device'
 import {
   ControlError as HarnessControlError,
-  DeviceError as HarnessDeviceError,
   deviceOsProblem,
   type Handoff,
   handoffProblem,
@@ -67,15 +66,8 @@ function handoff(over: Partial<Handoff> = {}): Handoff {
   })
 }
 
-let attaches: Array<{ id: string; opts: unknown }>
-const live = (): Live => ({
-  mason: {
-    attach: async (id, opts) => {
-      attaches.push({ id, opts })
-      return device
-    }
-  }
-})
+let attaches: DeviceAttachOptions[]
+const live = (): Live => makeLive(device, attaches)
 
 beforeEach(() => {
   jest.useRealTimers()
@@ -223,7 +215,14 @@ describe('the hello spec', () => {
     expect(existsSync(join(dir, 'run', 'wallets-listed-phone.png'))).toBe(true)
     expect(saved.media).toEqual([])
     expect(attaches).toEqual([
-      { id: 'device-1', opts: { platform: 'ios', appId: 'test.edge.ios' } }
+      {
+        device: 'device-1',
+        platform: 'ios',
+        appId: 'test.edge.ios',
+        noAppInstall: true,
+        appFile: '/builds/edge.ipa',
+        typingFrequency: 10
+      }
     ])
   })
 
@@ -239,7 +238,8 @@ describe('the hello spec', () => {
             deviceClass: 'android-phone',
             lease: 'lease-2',
             os: 'android',
-            osMajor: 16
+            osMajor: 16,
+            attach: { appFile: '/builds/edge.apk' }
           }
         }
       }),
@@ -251,8 +251,11 @@ describe('the hello spec', () => {
     expect(device.steps()[0]).toBe('killApp test.edge.android')
     expect(attaches).toEqual([
       {
-        id: 'device-2',
-        opts: { platform: 'android', appId: 'test.edge.android' }
+        device: 'device-2',
+        platform: 'android',
+        appId: 'test.edge.android',
+        noAppInstall: true,
+        appFile: '/builds/edge.apk'
       }
     ])
   })
@@ -277,7 +280,7 @@ describe('the hello spec', () => {
   it('fails when the app never called the stack', async () => {
     device.launchApp = async params => {
       device.log.push({ command: 'launchApp', params })
-      return {}
+      return stepResult('launchApp')
     }
     const result = await runScenario(hello, 'hello', handoff(), live(), {
       control
@@ -298,19 +301,28 @@ describe('the hello spec', () => {
       }
     })
     expect(result.status).toBe('failed')
-    expect(result.reason).toBe('Welcome to\nFinancial Freedom is not visible')
+    expect(result.reason).toBe(
+      'Welcome to\nFinancial Freedom is not visible (COMMAND_FAILED)'
+    )
     expect(lines).toEqual([
       'accounts/login/wallets#hello on ios-app',
-      'failed: Welcome to\nFinancial Freedom is not visible'
+      'failed: Welcome to\nFinancial Freedom is not visible (COMMAND_FAILED)'
     ])
   })
 })
 
-describe('runScenario attaches through a MasonClient', () => {
-  it('attaches each role with its platform and app id', async () => {
+describe('runScenario attaches through the handed client', () => {
+  it('attaches each role with its platform, its app id and its handoff, and calls nothing else', async () => {
     await runScenario(hello, 'hello', handoff(), live(), { control })
     expect(attaches).toEqual([
-      { id: 'device-1', opts: { platform: 'ios', appId: 'test.edge.ios' } }
+      {
+        device: 'device-1',
+        platform: 'ios',
+        appId: 'test.edge.ios',
+        noAppInstall: true,
+        appFile: '/builds/edge.ipa',
+        typingFrequency: 10
+      }
     ])
   })
 })
@@ -429,7 +441,8 @@ describe('runScenario checks the handoff first', () => {
           attach: async () => {
             throw new Error('lease gone')
           }
-        }
+        },
+        edgeDevice: () => device
       },
       { control }
     )
@@ -548,7 +561,7 @@ describe('runScenario checks the handoff first', () => {
     device.launchApp = async params => {
       device.log.push({ command: 'launchApp', params })
       accessLog += engineRequest('sync.p01.example.com')
-      return {}
+      return stepResult('launchApp')
     }
     const withCli: Live = {
       ...live(),
@@ -734,7 +747,8 @@ describe('a single-surface run', () => {
             deviceClass: 'android-phone',
             lease: 'lease-2',
             os: 'android',
-            osMajor: 16
+            osMajor: 16,
+            attach: {}
           }
         },
         apps: { 'edge-ios': 'test.edge.ios' }
@@ -769,6 +783,7 @@ describe('the larger iPhone', () => {
       lease: 'lease-3',
       os: 'ios',
       osMajor: 26,
+      attach: {},
       ...over
     }
   })
@@ -800,7 +815,12 @@ describe('the larger iPhone', () => {
     expect([result.status, result.surface]).toEqual(['passed', 'ios-app'])
     expect(seen).toEqual(['ios', 'test.edge.ios'])
     expect(attaches).toEqual([
-      { id: 'device-3', opts: { platform: 'ios', appId: 'test.edge.ios' } }
+      {
+        device: 'device-3',
+        platform: 'ios',
+        appId: 'test.edge.ios',
+        noAppInstall: true
+      }
     ])
   })
 
@@ -906,21 +926,29 @@ describe('what is not the app', () => {
     })
   })
 
-  it('is a harness error for a DeviceError of the runner, matched by name', async () => {
-    class RunnerDeviceError extends Error {
-      name = 'DeviceError'
+  it("matches a MasonError by name and code, as from the runner's copy of the library", async () => {
+    class OtherMasonError extends Error {
+      name = 'MasonError'
+      code: string
+      constructor(code: string) {
+        super(`${code} elsewhere`)
+        this.code = code
+      }
     }
-    device.assertVisible = async () => {
-      throw new RunnerDeviceError('daemon gone')
+    const failWith = async (code: string): Promise<unknown> => {
+      device.tapOn = async () => {
+        throw new OtherMasonError(code)
+      }
+      return await runScenario(hello, 'hello', handoff(), live(), { control })
     }
-    const result = await runScenario(hello, 'hello', handoff(), live(), {
-      control
-    })
-    expect(result).toMatchObject({
+    expect(await failWith('DAEMON_UNAVAILABLE')).toMatchObject({
       status: 'harness-error',
-      reason: 'daemon gone'
+      reason: 'DAEMON_UNAVAILABLE elsewhere'
     })
-    expect(new HarnessDeviceError('x').name).toBe('DeviceError')
+    expect(await failWith('COMMAND_FAILED')).toMatchObject({
+      status: 'failed',
+      reason: 'COMMAND_FAILED elsewhere'
+    })
     expect(new HarnessControlError('x').name).toBe('ControlError')
   })
 
@@ -939,14 +967,14 @@ describe('what is not the app', () => {
 
   it('is a harness error when the device fails, not an app failure', async () => {
     device.assertVisible = async () => {
-      throw new DeviceError('LEASE_EXPIRED', 'lease lost')
+      throw MasonError.of('LEASE_EXPIRED', 'lease lost')
     }
     const result = await runScenario(hello, 'hello', handoff(), live(), {
       control
     })
     expect(result).toMatchObject({
       status: 'harness-error',
-      reason: 'lease lost'
+      reason: 'lease lost (LEASE_EXPIRED)'
     })
   })
 
@@ -985,14 +1013,16 @@ describe('what is not the app', () => {
             deviceClass: 'ios-phone',
             lease: 'lease-1',
             os: 'ios',
-            osMajor: 26
+            osMajor: 26,
+            attach: {}
           },
           b: {
             id: 'device-3',
             deviceClass: 'ios-phone',
             lease: 'lease-1',
             os: 'ios',
-            osMajor: 26
+            osMajor: 26,
+            attach: {}
           }
         }
       }),
@@ -1115,7 +1145,7 @@ describe('a checkpoint before sign-in', () => {
     device.launchApp = async params => {
       device.log.push({ command: 'launchApp', params })
       accessLog += '{"request":{"host":"info.p01.example.com"}}\n'
-      return {}
+      return stepResult('launchApp')
     }
     const result = await runScenario(welcome, 'welcome', handoff(), live(), {
       control
@@ -1133,7 +1163,8 @@ describe('pickSurface', () => {
           deviceClass: 'android-phone',
           lease: 'lease-2',
           os: 'android',
-          osMajor: 16
+          osMajor: 16,
+          attach: {}
         }
       })
     ).toBe('android-app')

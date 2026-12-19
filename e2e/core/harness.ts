@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import type { DeviceAttachOptions, Mason, MasonDevice } from '@edge.app/mason'
+
 import type { WorldAccount, WorldAccounts } from '../stack/world'
 import { checkpointStatus, makeCheckpoint } from './checkpoint'
 import type { CliRunner } from './cliCalls'
@@ -11,12 +13,7 @@ import {
   makeControlClient,
   type StackHandle
 } from './control'
-import {
-  DeviceError,
-  type EdgeDevice,
-  isStepFailure,
-  type MediaClient
-} from './device'
+import { type EdgeDevice, isCommandFailure, type MediaClient } from './device'
 import {
   type AppKind,
   type DeviceClass,
@@ -43,10 +40,9 @@ import {
 
 /**
  * The runner (`e2e/runner/`) imports this file and the test, so the types and
- * error classes it needs or may meet come from here. A `DeviceError` of the
- * runner's own class counts too, matched by name.
+ * error classes it needs or may meet come from here.
  */
-export { ControlError, DeviceError, isProgrammingError }
+export { ControlError, isProgrammingError }
 export type {
   DeviceClass,
   EdgeDevice,
@@ -56,16 +52,14 @@ export type {
   RunResult
 }
 
-/** How the harness reaches Mason: the runner's adapter over its device API. */
-export interface MasonClient {
-  attach: (
-    deviceId: string,
-    opts: { platform: Platform; appId: string }
-  ) => Promise<EdgeDevice>
-}
-
+/**
+ * What the runner hands the harness beside the handoff: the attach of its
+ * Mason client, and the device a spec drives over what that answers. The
+ * runner holds the leases, and the harness never takes, renews or ends one.
+ */
 export interface Live {
-  mason: MasonClient
+  mason: Pick<Mason, 'attach'>
+  edgeDevice: (device: MasonDevice) => EdgeDevice
   /** The checkout's CLI on the run's stack; given when the spec declares `cli: true`. */
   cli?: CliRunner
 }
@@ -82,6 +76,8 @@ export interface HandoffDevice {
   os: Platform
   /** A positive integer, e.g. 26 for iOS 26.4. */
   osMajor: number
+  /** What the attach adds: the build the runner installed, and iOS's typing speed. */
+  attach: Pick<DeviceAttachOptions, 'appFile' | 'typingFrequency'>
 }
 
 /** Everything the runner hands the harness for one scenario. */
@@ -355,10 +351,11 @@ export async function runScenario(
       }
     > = {}
     for (const role of roles) {
-      const { id, os, osMajor } = handoff.devices[role.role]
+      const { id, os, osMajor, attach } = handoff.devices[role.role]
       result.devices[role.role] = { id, deviceClass: role.needs.class }
       const device = await live.mason
-        .attach(id, { platform, appId })
+        .attach({ device: id, platform, appId, noAppInstall: true, ...attach })
+        .then(attached => live.edgeDevice(attached))
         .catch((error: unknown) => {
           throw new HarnessError(`Attaching ${role.role}: ${String(error)}`)
         })
@@ -435,7 +432,7 @@ export async function runScenario(
       // Only a checkpoint, or a device step that found the app wrong, is the
       // app's failure. Anything else (a device fault, a network error the
       // runner rethrew, a bug in the spec or the harness) is not:
-      if (!(error instanceof CheckpointFailure) && !isStepFailure(error)) {
+      if (!(error instanceof CheckpointFailure) && !isCommandFailure(error)) {
         throw error
       }
       result.status = 'failed'

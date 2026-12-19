@@ -1,444 +1,29 @@
-// Mason over `node:https` with its TLS pin: the runner's one transport, and
-// the builds server's client on it. The builds server answers published-build lookups, run
-// requests (the e2e build and module packs), joining a run already in
-// flight, the wait, a pack run's record, and the build download. The devices
-// target's test-devices routes ride the same transport from devices.ts, the
-// only module that names them.
-//
-// With a pin (`sha256//<base64 SHA-256 of the SPKI>`), the TLS connection is
-// made and its certificate checked before a request byte is written; without
-// one, normal CA verification applies. A response answers its status, its
-// headers and its body as bytes (a screenshot is a PNG, and some answers
-// carry only a header); a request body may be text, bytes or a file stream
-// (an app goes up byte for byte). The runner never names a Mason node: the
-// requested commit's Masonfile selectors decide where each stage runs.
+// The builds server's client: published-build lookups, run requests (the e2e
+// build and module packs), joining a run already in flight, the wait, and a
+// pack run's record. It calls Mason's master through the library
+// (masonClient.ts), which checks the TLS pin before a request byte is sent
+// and ends a call that goes 120 s with nothing sent or received. The runner
+// never names a Mason node: the requested commit's Masonfile selectors decide
+// where each stage runs.
 
-import { createHash, X509Certificate } from 'node:crypto'
-import { createWriteStream, renameSync, rmSync } from 'node:fs'
-import type { ClientRequest, IncomingMessage } from 'node:http'
-import { request as httpsRequest } from 'node:https'
-import { isIP } from 'node:net'
-import { Readable } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
-import { connect, type TLSSocket } from 'node:tls'
+import { randomUUID } from 'node:crypto'
 
-import { Blocked, HarnessFault } from '../../errors'
-import { type MasonTarget, pinMismatchOf, workKeyOf } from '../../mason'
-import { remember } from '../../redact'
-import { ownSetupFailure } from '../cache'
+import type {
+  Build,
+  MasonMaster,
+  Run,
+  RunRequest as MasonRunRequest,
+  RunStatus
+} from '@edge.app/mason'
+
+import { Blocked, HarnessFault, sentenceOf, wireStatusOf } from '../../errors'
+import { isNotJson, type Master, outcomeOf } from '../../masonClient'
+import { masterAwayOf, networkCode } from '../../masonOutage'
 import { sortedPins } from './tarball'
-
-export interface MasonHttpRequest {
-  method: string
-  url: URL
-  headers: Record<string, string>
-  /** JSON text, bytes, or a file stream sent as it is read. */
-  body?: string | Buffer | Readable
-  pin?: string
-  /** The block a certificate that does not match `pin` raises. */
-  pinMismatch?: string
-  /**
-   * Reads the answer for this long once its headers arrive, then stops and
-   * answers what it read (`GET …/stream` never ends on its own).
-   */
-  abortAfterMs?: number
-  /**
-   * How long the connection may go with nothing sent or received, from the
-   * connect to the end of the answer's body, before the request fails with
-   * ETIMEDOUT (default: no limit).
-   */
-  idleMs?: number
-}
-
-export interface MasonHttpResponse {
-  status: number
-  headers: Record<string, string | string[] | undefined>
-  body: Buffer
-}
-
-/** Sends one request to Mason (tests swap it for a fake). */
-export type MasonTransport = (
-  request: MasonHttpRequest
-) => Promise<MasonHttpResponse>
-
-/** A certificate's pin: `sha256//` + base64 SHA-256 of its SPKI. */
-export function spkiPin(raw: Buffer): string {
-  const spki = new X509Certificate(raw).publicKey.export({
-    type: 'spki',
-    format: 'der'
-  })
-  return `sha256//${createHash('sha256').update(spki).digest('base64')}`
-}
-
-export const PIN_MISMATCH = "Mason's certificate does not match its pin"
-
-/** The error of a connection that went `ms` with nothing sent or received. */
-export const idleError = (ms: number): Error =>
-  Object.assign(new Error(`no answer for ${ms / 1000} s`), {
-    code: 'ETIMEDOUT'
-  })
-
-/**
- * A TLS connection whose certificate matches the pin, checked before
- * anything is sent. A connect or handshake that goes `idleMs` with nothing
- * received fails.
- */
-export async function pinnedSocket(
-  url: URL,
-  pin: string,
-  mismatch = PIN_MISMATCH,
-  idleMs?: number
-): Promise<TLSSocket> {
-  return await new Promise((resolve, reject) => {
-    const host = url.hostname.replace(/^\[|\]$/g, '')
-    const socket = connect({
-      host,
-      port: Number(url.port === '' ? 443 : url.port),
-      servername: isIP(host) === 0 ? host : undefined,
-      rejectUnauthorized: false,
-      ALPNProtocols: ['http/1.1']
-    })
-    if (idleMs != null)
-      socket.setTimeout(idleMs, () => {
-        socket.destroy(idleError(idleMs))
-      })
-    socket.once('error', reject)
-    socket.once('secureConnect', () => {
-      socket.setTimeout(0)
-      const raw = socket.getPeerCertificate()?.raw
-      if (raw == null || spkiPin(raw) !== pin) {
-        socket.destroy()
-        reject(new Blocked(mismatch))
-        return
-      }
-      socket.off('error', reject)
-      resolve(socket)
-    })
-  })
-}
-
-/** Fails a request that goes `idleMs` with nothing sent or received. */
-function bounded(req: ClientRequest, idleMs: number | undefined): void {
-  if (idleMs == null) return
-  req.setTimeout(idleMs, () => {
-    req.destroy(idleError(idleMs))
-  })
-}
-
-/**
- * Reads a response to its end, or for `abortAfterMs` and then stops. A body
- * that goes `idleMs` with nothing received fails with ETIMEDOUT.
- */
-async function readResponse(
-  response: IncomingMessage,
-  abortAfterMs?: number,
-  idleMs?: number
-): Promise<MasonHttpResponse> {
-  return await new Promise((resolve, reject) => {
-    if (idleMs != null)
-      response.setTimeout(idleMs, () => {
-        response.destroy(idleError(idleMs))
-      })
-    const chunks: Buffer[] = []
-    let settled = false
-    const settle = (): void => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolve({
-        status: response.statusCode ?? 0,
-        headers: response.headers,
-        body: Buffer.concat(chunks)
-      })
-    }
-    const timer =
-      abortAfterMs == null
-        ? undefined
-        : setTimeout(() => {
-            settle()
-            response.destroy()
-          }, abortAfterMs)
-    response.on('data', (chunk: Buffer) => {
-      if (!settled) chunks.push(chunk)
-    })
-    response.on('end', settle)
-    // A stream the server cuts off answers what it sent:
-    response.on('close', settle)
-    response.on('error', error => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      reject(error)
-    })
-  })
-}
-
-/** The real transport: HTTPS, pinned when a pin is given. */
-export const httpsTransport: MasonTransport = async request => {
-  const socket =
-    request.pin == null
-      ? undefined
-      : await pinnedSocket(
-          request.url,
-          request.pin,
-          request.pinMismatch,
-          request.idleMs
-        )
-  return await new Promise((resolve, reject) => {
-    const req = httpsRequest(
-      request.url,
-      {
-        method: request.method,
-        headers: request.headers,
-        ...(socket == null ? {} : { createConnection: () => socket })
-      },
-      response => {
-        // The answer's headers are in; its body has an idle time of its own:
-        req.setTimeout(0)
-        readResponse(response, request.abortAfterMs, request.idleMs).then(
-          resolve,
-          reject
-        )
-      }
-    )
-    bounded(req, request.idleMs)
-    req.on('error', reject)
-    const { body } = request
-    if (body instanceof Readable) {
-      // A request that fails stops reading the file, and lets it go:
-      req.on('error', () => body.destroy())
-      body.on('error', error => {
-        req.destroy(error)
-      })
-      body.pipe(req)
-    } else {
-      req.end(body)
-    }
-  })
-}
-
-const REDIRECTS = [301, 302, 303, 307, 308]
-
-/** How long a build download may go with no bytes before it is broken off. */
-export const DOWNLOAD_IDLE_MS = 2 * 60 * 1000
-
-/**
- * Opens a GET and answers its response once the headers arrive; one that
- * goes `idleMs` with nothing sent or received before then fails.
- */
-async function openGet(
-  url: URL,
-  options: {
-    headers: Record<string, string>
-    socket?: TLSSocket
-    ca?: string
-    idleMs?: number
-  }
-): Promise<IncomingMessage> {
-  const { socket } = options
-  return await new Promise((resolve, reject) => {
-    const req = httpsRequest(
-      url,
-      {
-        method: 'GET',
-        headers: options.headers,
-        ...(socket == null ? {} : { createConnection: () => socket }),
-        ...(options.ca == null ? {} : { ca: options.ca })
-      },
-      response => {
-        req.setTimeout(0)
-        resolve(response)
-      }
-    )
-    bounded(req, options.idleMs)
-    req.on('error', reject)
-    req.end()
-  })
-}
-
-/**
- * The error an answer's body gives. A body that goes `idleMs` with nothing
- * received, or breaks off, is said as such.
- */
-const errorText = async (
-  response: IncomingMessage,
-  idleMs?: number
-): Promise<string> => {
-  let text: string
-  try {
-    text = (await readResponse(response, undefined, idleMs)).body.toString(
-      'utf8'
-    )
-  } catch (error) {
-    return `its body broke off (${
-      error instanceof Error ? error.message : String(error)
-    })`
-  }
-  try {
-    return String(JSON.parse(text)?.error ?? '')
-  } catch (error) {
-    return text.trim().slice(0, 200)
-  }
-}
-
-/**
- * Downloads a build from the builds server to `path`: `GET /api/v2/builds/<id>/download`
- * with the key and the pin, then the one redirect the builds server answers for a build
- * kept in a Space, to the signed URL with normal CA verification and no
- * `Authorization`. The body streams to `part` (default `<path>.part`),
- * renamed once whole. Each step, from the connect and the handshake through
- * both requests' headers to the end of the body (an error answer's too), is
- * broken off once it goes `idleMs` (default DOWNLOAD_IDLE_MS) with nothing
- * received, so a stalled download fails rather than holding its build's
- * lock; a body still arriving past `timeoutMs` (none by default) is broken
- * off too. The signed URL is never logged or put in an
- * error. `ca` replaces the system CAs for the redirect's host (tests only).
- */
-export async function downloadTo(options: {
-  url: URL
-  key: string
-  pin?: string
-  pinMismatch?: string
-  path: string
-  part?: string
-  idleMs?: number
-  /** How long the body may take to arrive in all. */
-  timeoutMs?: number
-  ca?: string
-  /** How a refusal names the key (`your work key (<source>)`). */
-  keyName?: string
-}): Promise<{ bytes: number }> {
-  remember(options.key)
-  const idleMs = options.idleMs ?? DOWNLOAD_IDLE_MS
-  const socket =
-    options.pin == null
-      ? undefined
-      : await pinnedSocket(
-          options.url,
-          options.pin,
-          options.pinMismatch,
-          idleMs
-        )
-  let response = await openGet(options.url, {
-    headers: { authorization: `Bearer ${options.key}` },
-    socket,
-    idleMs
-  })
-  const what = `the download of ${options.url.pathname}`
-  if (REDIRECTS.includes(response.statusCode ?? 0)) {
-    const location = response.headers.location
-    response.resume()
-    if (location == null)
-      throw new HarnessFault(
-        `the builds server redirected ${what} to no location`
-      )
-    const target = new URL(location, options.url)
-    remember(target.search)
-    // No Authorization, and the system's CAs (or the test's):
-    response = await openGet(target, {
-      headers: {},
-      ca: options.ca,
-      idleMs
-    }).catch((error: unknown) => {
-      throw new HarnessFault(
-        `the signed storage of ${what} failed: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      )
-    })
-    if (response.statusCode !== 200) {
-      const status = response.statusCode ?? 0
-      response.resume()
-      throw new HarnessFault(
-        `the signed storage answered ${status} to ${what}${
-          REDIRECTS.includes(status)
-            ? ' (a second redirect is not followed)'
-            : ''
-        }`
-      )
-    }
-  } else if (response.statusCode !== 200) {
-    const status = response.statusCode ?? 0
-    const why = await errorText(response, idleMs)
-    if (status === 401 || status === 403)
-      throw new Blocked(
-        `Mason answered ${status} to ${what}: ${
-          options.keyName ?? 'the key'
-        } needs builds.read`
-      )
-    throw new HarnessFault(
-      `the builds server answered ${status} to ${what}: ${why}`
-    )
-  }
-  const part = options.part ?? `${options.path}.part`
-  let bytes = 0
-  let idle: NodeJS.Timeout | undefined
-  const touched = (): void => {
-    clearTimeout(idle)
-    idle = setTimeout(() => {
-      response.destroy(new Error(`nothing arrived for ${idleMs / 1000} s`))
-    }, idleMs)
-  }
-  touched()
-  response.on('data', (chunk: Buffer) => {
-    bytes += chunk.length
-    touched()
-  })
-  const { timeoutMs } = options
-  const cap =
-    timeoutMs == null
-      ? undefined
-      : setTimeout(() => {
-          response.destroy(
-            new Error(`it was still arriving after ${timeoutMs / 1000} s`)
-          )
-        }, timeoutMs)
-  try {
-    await pipeline(response, createWriteStream(part, { mode: 0o600 }))
-  } catch (error) {
-    rmSync(part, { force: true })
-    throw new HarnessFault(`${what} broke off: ${(error as Error).message}`)
-  } finally {
-    clearTimeout(idle)
-    clearTimeout(cap)
-  }
-  renameSync(part, options.path)
-  return { bytes }
-}
 
 /** How long a read rides out the builds server being away, and the waits between tries. */
 export const BUILDS_OUTAGE_MS = 5 * 60 * 1000
 export const BUILDS_BACKOFF_MS = [2_000, 4_000, 8_000, 16_000, 30_000]
-
-/** The network failures of a connection that broke or never came. */
-const BUILDS_NETWORK_CODES = new Set([
-  'ENOTFOUND',
-  'ECONNRESET',
-  'ECONNREFUSED',
-  'ECONNABORTED',
-  'ETIMEDOUT',
-  'EPIPE',
-  'EAI_AGAIN',
-  'ENETUNREACH',
-  'EHOSTUNREACH',
-  'UND_ERR_SOCKET',
-  'UND_ERR_CONNECT_TIMEOUT'
-])
-
-/** Why a call failed on the network (its code), or undefined for any other error. */
-export function networkCode(error: unknown): string | undefined {
-  for (
-    let at: any = error, depth = 0;
-    at != null && depth < 4;
-    at = at.cause, depth++
-  ) {
-    if (typeof at.code === 'string' && BUILDS_NETWORK_CODES.has(at.code))
-      return at.code
-  }
-  const message = String((error as Error | undefined)?.message ?? '')
-  if (/socket hang up|fetch failed/.test(message)) return 'ECONNRESET'
-  return undefined
-}
 
 /** The builds server stayed away past the ride: a harness error naming the outage. */
 export class BuildsOutage extends HarnessFault {
@@ -454,13 +39,14 @@ export class BuildsOutage extends HarnessFault {
 }
 
 /**
- * Sends a read; while it fails on the network or the builds server's gateway answers
- * 502, 503 or 504, says one line, backs off from 2 s doubling to 30 s, and
- * tries again, for up to `limitMs`; says one line when the builds server is back. Past
- * the limit it throws `BuildsOutage`.
+ * Makes a read; while the builds server's gateway answers it 502, 503 or 504,
+ * or its connection is lost or goes silent, says one line, backs off from 2 s
+ * doubling to 30 s, and tries again, for up to `limitMs`; says one line when
+ * the builds server is back. Past the limit it throws `BuildsOutage`. Any
+ * other failure is thrown as it is.
  */
-export async function rideBuilds(
-  send: () => Promise<MasonHttpResponse>,
+export async function rideBuilds<T>(
+  send: () => Promise<T>,
   options: {
     what: string
     sleep: (ms: number) => Promise<void>
@@ -468,27 +54,30 @@ export async function rideBuilds(
     say: (line: string) => void
     limitMs?: number
   }
-): Promise<MasonHttpResponse> {
+): Promise<T> {
   const limitMs = options.limitMs ?? BUILDS_OUTAGE_MS
   let started: number | undefined
   let waited = 0
+  const back = (): void => {
+    if (started != null)
+      options.say(
+        `the builds server is back after ${formatDuration(
+          Math.max(options.clock() - started, waited)
+        )} (${options.what})`
+      )
+  }
   for (let attempt = 0; ; attempt++) {
     let why: string | undefined
     try {
       const answer = await send()
-      if (![502, 503, 504].includes(answer.status)) {
-        if (started != null)
-          options.say(
-            `the builds server is back after ${formatDuration(
-              Math.max(options.clock() - started, waited)
-            )} (${options.what})`
-          )
-        return answer
-      }
-      why = `HTTP ${answer.status}`
+      back()
+      return answer
     } catch (error) {
-      why = networkCode(error)
-      if (why == null) throw error
+      why = masterAwayOf(error)
+      if (why == null) {
+        if (wireStatusOf(error) != null) back()
+        throw error
+      }
     }
     started = started ?? options.clock()
     const gone = Math.max(options.clock() - started, waited)
@@ -509,41 +98,33 @@ export async function rideBuilds(
   }
 }
 
-/**
- * How long a builds server call may go with nothing sent or received before
- * it fails (a read then rides it out as an outage): a call made under a
- * composition's claim never holds it for longer.
- */
-export const MASON_IDLE_MS = 2 * 60 * 1000
+type Ask<T> = (client: MasonMaster) => Promise<T>
 
-export interface MasonClient {
+/**
+ * The builds server, on the work key. A refused key or pin blocks, naming the
+ * key's source and the permission; `what` is the call as people say it.
+ */
+export interface BuildsClient {
   /** The work target's origin, for run links. */
   url: string
-  /**
-   * Sends a request, answering the status and JSON. 401 and 403 block,
-   * naming the work key's source and the permission the route needs.
-   */
-  call: (
-    method: string,
-    path: string,
-    permission: string,
-    body?: unknown
-  ) => Promise<{ status: number; json: any }>
+  /** A read: it rides out the builds server being away; a refusal is a `HarnessFault`. */
+  read: <T>(what: string, permission: string, ask: Ask<T>) => Promise<T>
+  /** A write, sent once: it may have been taken, and its caller decides what to do next. */
+  send: <T>(what: string, permission: string, ask: Ask<T>) => Promise<T>
 }
 
-export function masonClient(options: {
-  target: MasonTarget
-  request?: MasonTransport
+export function buildsClient(options: {
+  /** The master, on the work key. */
+  master: Master
   /** The outage ride's clock and sleep (tests inject them), and its log. */
   sleep?: (ms: number) => Promise<void>
   clock?: () => number
   say?: (line: string) => void
   /** How long a read rides out the builds server being away. */
   outageMs?: number
-}): MasonClient {
+}): BuildsClient {
   const {
-    target,
-    request = httpsTransport,
+    master,
     sleep = async ms => {
       await new Promise(resolve => setTimeout(resolve, ms))
     },
@@ -551,80 +132,37 @@ export function masonClient(options: {
     say = () => undefined,
     outageMs = BUILDS_OUTAGE_MS
   } = options
-  const { key, pin } = target
-  const base = target.origin
-  remember(key)
-  return {
-    url: base,
-    call: async (method, path, permission, body) => {
-      const headers: Record<string, string> = {
-        accept: 'application/json',
-        authorization: `Bearer ${key}`
-      }
-      let text: string | undefined
-      if (body !== undefined) {
-        text = JSON.stringify(body)
-        headers['content-type'] = 'application/json'
-      }
-      const send = async (): Promise<MasonHttpResponse> =>
-        await request({
-          method,
-          url: new URL(`${base}${path}`),
-          headers,
-          body: text,
-          pin,
-          pinMismatch: pinMismatchOf(target),
-          idleMs: MASON_IDLE_MS
-        })
-      // Reads ride out the builds server being away; a POST is sent once (it may have
-      // been taken), and its caller decides what to do next:
-      const answer =
-        method === 'GET'
-          ? await rideBuilds(send, {
-              what: `GET ${path.split('?')[0]}`,
-              sleep,
-              clock,
-              say,
-              limitMs: outageMs
-            })
-          : await send()
-      // The only reader of a transport answer here: it decodes the bytes.
-      const decoded = answer.body.toString('utf8')
-      if (answer.status === 401 || answer.status === 403) {
-        // This run's key, not the shared work: a claim does not pass it on.
-        throw ownSetupFailure(
-          new Blocked(
-            `Mason answered ${answer.status} to ${method} ${
-              path.split('?')[0]
-            }: ${workKeyOf(target)} needs ${permission}`
-          )
-        )
-      }
-      let json: any
-      try {
-        json = decoded === '' ? undefined : JSON.parse(decoded)
-      } catch (error) {
-        json = { error: decoded.trim().slice(0, 200) }
-      }
-      return { status: answer.status, json }
+  const { target } = master
+  const send: BuildsClient['send'] = async (what, permission, ask) => {
+    try {
+      return await master.call(ask)
+    } catch (error) {
+      throw outcomeOf(error, { target, call: what, permission })
     }
   }
-}
-
-async function getOk(client: MasonClient, path: string): Promise<any> {
-  const answer = await client.call(
-    'GET',
-    path,
-    path.startsWith('/api/v2/builds') ? 'builds.read' : 'runs.read'
-  )
-  if (answer.status !== 200) {
-    throw new HarnessFault(
-      `Mason answered ${answer.status} to GET ${path}: ${String(
-        answer.json?.error ?? ''
-      )}`
-    )
+  return {
+    url: target.origin,
+    send,
+    read: async (what, permission, ask) => {
+      try {
+        return await rideBuilds(async () => await send(what, permission, ask), {
+          what,
+          sleep,
+          clock,
+          say,
+          limitMs: outageMs
+        })
+      } catch (error) {
+        const status = wireStatusOf(error)
+        if (status == null) throw error
+        if (isNotJson(error))
+          throw new HarnessFault(`Mason answered ${what} with no JSON`)
+        throw new HarnessFault(
+          `Mason answered ${status} to ${what}: ${sentenceOf(error)}`
+        )
+      }
+    }
   }
-  return answer.json
 }
 
 // ---- builds ----------------------------------------------------------------
@@ -634,16 +172,13 @@ export const PLATFORMS = ['ios', 'android'] as const
 export type Platform = (typeof PLATFORMS)[number]
 
 /** A published build, in the fields the runner reads. */
-export interface MasonBuild {
-  id: number
+export type MasonBuild = Pick<
+  Build,
+  'id' | 'variant' | 'branch' | 'commit' | 'publishedAt' | 'run'
+> & {
   platform: string
-  variant: string
-  branch: string
-  commit: string
   /** The id of the app the build installs, as Mason recorded it from the build. */
   bundleId?: string
-  publishedAt: number
-  run: string | null
 }
 
 export type E2eBuilds = Partial<Record<Platform, MasonBuild>>
@@ -671,16 +206,21 @@ function newestPerPlatform(rows: MasonBuild[]): E2eBuilds {
  * build whose app Mason did not record is not reused.
  */
 export async function findE2eBuilds(
-  client: MasonClient,
+  client: BuildsClient,
   branch: string,
   commit: string,
   app: string
 ): Promise<E2eBuilds> {
-  const rows: MasonBuild[] = await getOk(
-    client,
-    `/api/v2/builds?project=${GUI_PROJECT}&branch=${encodeURIComponent(
-      branch
-    )}&variant=e2e&limit=50`
+  const rows: MasonBuild[] = await client.read(
+    'the build list',
+    'builds.read',
+    async master =>
+      await master.builds.list({
+        project: GUI_PROJECT,
+        branch,
+        variant: 'e2e',
+        limit: 50
+      })
   )
   return newestPerPlatform(
     rows.filter(row => row.commit === commit && row.bundleId === app)
@@ -689,13 +229,14 @@ export async function findE2eBuilds(
 
 /** The e2e builds a finished run published; a missing platform is a harness error. */
 export async function runBuilds(
-  client: MasonClient,
+  client: BuildsClient,
   run: string
 ): Promise<Record<Platform, MasonBuild>> {
   const builds = newestPerPlatform(
-    await getOk(
-      client,
-      `/api/v2/builds?run=${encodeURIComponent(run)}&variant=e2e`
+    await client.read(
+      'the build list',
+      'builds.read',
+      async master => await master.builds.list({ run, variant: 'e2e' })
     )
   )
   for (const platform of PLATFORMS) {
@@ -721,7 +262,7 @@ export const PRODUCTION_APP = 'co.edgesecure.app'
 /** An e2e run's request params, and the app its builds are. */
 export interface E2eRequest {
   app: string
-  params: Record<string, unknown>
+  params: RunRequest['params']
 }
 
 /**
@@ -800,39 +341,52 @@ export function requireE2eParam(
   if (masonfile == null || !E2E_PARAM.test(masonfile)) throw noE2e(ref)
 }
 
-export interface RunRequest {
-  project: string
-  branch: string
-  commit: string
-  params: Record<string, unknown>
-}
+/** A run request, with every field the runner always sends. */
+export type RunRequest = Required<
+  Pick<MasonRunRequest, 'project' | 'branch' | 'commit' | 'params'>
+>
 
 export type RunKind = 'build' | 'pack'
 
-/** Requests a run, answering its id. `ref` names the GUI ref in the no-e2e block. */
+/**
+ * Requests a run, answering its id. `ref` names the GUI ref in the no-e2e
+ * block. It is one attempt: the library sends it again only when the
+ * connection was refused, so that nothing had arrived. A request that met no
+ * answer is thrown as it is, and may have been taken.
+ */
 export async function requestRun(
-  client: MasonClient,
+  client: BuildsClient,
   run: RunRequest,
   kind: RunKind,
-  ref: string
+  ref: string,
+  requestId?: string
 ): Promise<string> {
-  const answer = await client.call('POST', '/api/v2/runs', 'runs.request', run)
-  if (answer.status >= 200 && answer.status < 300) {
-    const id = answer.json?.id
-    if (typeof id !== 'string')
-      throw new HarnessFault(`Mason answered a ${kind} request with no run id`)
-    return id
+  let answer: Run
+  try {
+    answer = await client.send(
+      `the ${kind} request`,
+      'runs.request',
+      async master => await master.runs.request(run, { requestId })
+    )
+  } catch (error) {
+    const status = wireStatusOf(error)
+    if (status == null) throw error
+    if (isNotJson(error))
+      throw new HarnessFault(`Mason answered a ${kind} request with no JSON`)
+    const sentence = sentenceOf(error)
+    if (
+      status === 400 &&
+      sentence.includes('Unknown parameter e2e') &&
+      kind === 'build'
+    )
+      throw noE2e(ref)
+    throw new HarnessFault(
+      `Mason refused the ${kind} request (${status}): ${sentence}`
+    )
   }
-  const error = String(answer.json?.error ?? '')
-  if (
-    answer.status === 400 &&
-    error.includes('Unknown parameter e2e') &&
-    kind === 'build'
-  )
-    throw noE2e(ref)
-  throw new HarnessFault(
-    `Mason refused the ${kind} request (${answer.status}): ${error}`
-  )
+  if (typeof answer?.id !== 'string')
+    throw new HarnessFault(`Mason answered a ${kind} request with no run id`)
+  return answer.id
 }
 
 const sameValue = (a: unknown, b: unknown): boolean =>
@@ -845,21 +399,25 @@ const sameValue = (a: unknown, b: unknown): boolean =>
  * subset, never equality.
  */
 export async function activeRun(
-  client: MasonClient,
+  client: BuildsClient,
   run: RunRequest,
   options: { finished?: boolean } = {}
 ): Promise<string | undefined> {
   // Queued first: a run that moves from queued to running between the two
   // listings is then still found. After a lost request, a run that already
   // finished for the same commit and params is the one asked for, too.
-  const statuses = ['queued', 'running']
+  const statuses: RunStatus[] = ['queued', 'running']
   if (options.finished === true) statuses.push('succeeded', 'unstable')
   for (const status of statuses) {
-    const rows: any[] = await getOk(
-      client,
-      `/api/v2/runs?project=${encodeURIComponent(
-        run.project
-      )}&branch=${encodeURIComponent(run.branch)}&status=${status}`
+    const rows = await client.read(
+      'the run list',
+      'runs.read',
+      async master =>
+        await master.runs.list({
+          project: run.project,
+          branch: run.branch,
+          status
+        })
     )
     const match = rows.find(
       row =>
@@ -874,7 +432,7 @@ export async function activeRun(
 }
 
 export interface WaitContext {
-  client: MasonClient
+  client: BuildsClient
   say: (line: string) => void
   now: () => Date
   /** Waits between polls (30 seconds). */
@@ -901,12 +459,16 @@ export async function waitRun(
   kind: RunKind,
   id: string,
   ref: string
-): Promise<any> {
+): Promise<Run> {
   const start = ctx.now().getTime()
   for (;;) {
-    let run: any
+    let run: Run
     try {
-      run = await getOk(ctx.client, `/api/v2/runs/${encodeURIComponent(id)}`)
+      run = await ctx.client.read(
+        `the look at Mason run ${id}`,
+        'runs.read',
+        async master => await master.runs.get(id)
+      )
     } catch (error) {
       if (error instanceof BuildsOutage)
         throw new HarnessFault(
@@ -940,7 +502,19 @@ export async function waitRun(
   }
 }
 
-/** Joins a matching run in flight, or requests one; answers its id and which. */
+/**
+ * Joins a matching run in flight, or requests one; answers its id and which.
+ *
+ * A request whose answer was lost may have been taken, so the run is looked
+ * for before it is asked again, under the same request id. The look is made
+ * once, at once, and an empty one proves nothing: Mason lists a run only when
+ * its fetch of the repository ends, up to 30 minutes later, and does not
+ * answer a repeated id with the first run. So a run Mason took that is not
+ * yet listed is asked for twice, and both build the same commit with the same
+ * params: the second costs a worker's time, and either one's builds serve.
+ * Any answer, a gateway's status included, is never followed by a second
+ * request.
+ */
 export async function startRun(
   ctx: WaitContext,
   run: RunRequest,
@@ -952,13 +526,16 @@ export async function startRun(
     ctx.say(`joining Mason run ${joined}`)
     return { id: joined, joined: true }
   }
+  const requestId = randomUUID()
   let id: string
   try {
-    id = await requestRun(ctx.client, run, kind, ref)
+    id = await requestRun(ctx.client, run, kind, ref, requestId)
   } catch (error) {
-    // A request that failed on the network may have been taken: look for
-    // it before asking again, so the run is never requested twice.
-    const code = networkCode(error)
+    // An answer is a fault or a block by now, whatever its words are:
+    const code =
+      error instanceof HarnessFault || error instanceof Blocked
+        ? undefined
+        : networkCode(error)
     if (code == null) throw error
     ctx.say(
       `the ${kind} request failed on the network (${code}); looking for it on the builds server before asking again`
@@ -968,7 +545,7 @@ export async function startRun(
       ctx.say(`joining Mason run ${taken}`)
       return { id: taken, joined: true }
     }
-    id = await requestRun(ctx.client, run, kind, ref)
+    id = await requestRun(ctx.client, run, kind, ref, requestId)
   }
   ctx.say(`requested Mason run ${id} (${kind} ${run.project} ${run.branch})`)
   return { id, joined: false }

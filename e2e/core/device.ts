@@ -3,66 +3,20 @@
  * into one of these. Tests and rigs call Mason's commands with Mason's
  * fields, but never see Mason's client, a lease or a device id.
  *
- * Its command parameter types, selectors and the reads' answers are Mason's,
- * from `@edge.app/mason-types/testing`.
+ * Its commands are the `@edge.app/mason` library's own methods, and its
+ * selectors and the reads' answers are Mason's, from
+ * `@edge.app/mason-types/testing`. Both are imported as types only: nothing
+ * here loads Mason.
  */
 
+import type { CommandMethods, StepResult } from '@edge.app/mason'
 import type {
   AICheckResult,
-  AIEscalation,
-  AIThresholds,
-  AssertNotVisibleParams,
-  AssertScreenshotParams,
-  AssertVisibleParams,
-  AssertWithAIParams,
-  BackParams,
-  ClearStateParams,
-  ErrorCode,
   HierarchyNode,
-  InputTextParams,
-  KillAppParams,
-  LaunchAppParams,
-  OpenLinkParams,
-  PressKeyParams,
-  ScrollParams,
-  ScrollUntilVisibleParams,
-  Selector,
-  StartRecordingParams,
-  StopRecordingParams,
-  SwipeParams,
-  TapOnParams,
-  WaitForAnimationToEndParams
+  TapOnParams
 } from '@edge.app/mason-types/testing'
 
-export type {
-  AICheckResult,
-  AIEscalation,
-  AIThresholds,
-  AssertNotVisibleParams,
-  AssertScreenshotParams,
-  AssertVisibleParams,
-  AssertWithAIParams,
-  BackParams,
-  ClearStateParams,
-  ErrorCode,
-  HierarchyNode,
-  InputTextParams,
-  KillAppParams,
-  LaunchAppParams,
-  OpenLinkParams,
-  PressKeyParams,
-  ScrollParams,
-  ScrollUntilVisibleParams,
-  Selector,
-  StartRecordingParams,
-  StopRecordingParams,
-  SwipeParams,
-  TapOnParams,
-  WaitForAnimationToEndParams
-}
-
-// ---------------------------------------------------------------------------
-// Edge's own: the answers and the device
+export type { AICheckResult, HierarchyNode, StepResult }
 
 /**
  * How long a step waits for its element unless it says otherwise: a rig's
@@ -109,18 +63,6 @@ export interface ScreenshotCompareData {
   capturePath?: string
 }
 
-/** What a command answers: its step result's fields the harness reads. */
-export interface CommandResult {
-  /** The command's output: the recording's path, an AI check's verdict, … */
-  data?: unknown
-  message?: string
-  /**
-   * The files the step's output fields wrote (a `captureOut`, say), as paths
-   * `GET …/artifacts/{path}` serves: `outputs/<…>`, relative to the report.
-   */
-  outputs?: string[]
-}
-
 /** A recording or output file the device wrote, and its live screen. */
 export interface MediaClient {
   /** A file under the attached session's report directory, by its path there. */
@@ -129,79 +71,92 @@ export interface MediaClient {
   stream: (opts: { seconds: number; fps?: number }) => Promise<Uint8Array>
 }
 
-type Command<P> = (params: P) => Promise<CommandResult>
-
 /**
- * One attached device. Each command posts Mason's command of that name with
- * these fields; the reads are Mason's screenshot, hierarchy and state routes.
+ * One attached device. It has a method for every command the installed
+ * mason-types lists, each posting Mason's command of that name with Mason's
+ * fields; the reads are Mason's screenshot, hierarchy, state and info routes.
+ *
+ * `clearState` erases the app's data, saved stack included. The runner calls
+ * it before the stack link; a spec calls it only through `launchOffStack`
+ * (`rigs/launch.ts`), to check the app off a stack.
  */
-export interface EdgeDevice {
-  tapOn: Command<TapOnParams>
-  inputText: Command<InputTextParams>
-  pressKey: Command<PressKeyParams>
-  swipe: Command<SwipeParams>
-  scroll: Command<ScrollParams>
-  scrollUntilVisible: Command<ScrollUntilVisibleParams>
-  assertVisible: Command<AssertVisibleParams>
-  assertNotVisible: Command<AssertNotVisibleParams>
-  /** `path` names a local reference image; the runner's adapter uploads it. */
-  assertScreenshot: Command<AssertScreenshotParams>
-  assertWithAI: Command<AssertWithAIParams>
-  startRecording: Command<StartRecordingParams>
-  stopRecording: Command<StopRecordingParams>
-  waitForAnimationToEnd: Command<WaitForAnimationToEndParams>
-  back: Command<BackParams>
-  openLink: Command<OpenLinkParams>
-  launchApp: Command<LaunchAppParams>
-  killApp: Command<KillAppParams>
-  /**
-   * Erases the app's data, saved stack included. The runner calls it before
-   * the stack link; a spec calls it only through `launchOffStack`
-   * (`rigs/launch.ts`), to check the app off a stack.
-   */
-  clearState: Command<ClearStateParams>
+export type EdgeDevice = CommandMethods & {
+  /** Any command by name, for one newer than this checkout's types. */
+  command: (
+    name: string,
+    value?: unknown,
+    opts?: Record<string, unknown>
+  ) => Promise<StepResult>
   /** A PNG of the screen. */
   screenshot: () => Promise<Uint8Array>
   hierarchy: () => Promise<HierarchyNode>
   /** The app id in front, or undefined when the device could not tell in time. */
   foregroundApp: () => Promise<string | undefined>
+  /** The screen's size, in the units swipes and bounds use. */
+  screenSize: () => Promise<{ width: number; height: number } | undefined>
   media: MediaClient
 }
 
 /**
- * Mason refused or failed a call: `code` is its error code. A step that ran
- * and failed is `COMMAND_FAILED`, and `data` is that step's own output when it
- * has one (a screenshot comparison's numbers), and `outputs` the files it
- * wrote. The harness counts `COMMAND_FAILED` as the app's failure and any
- * other code as the device's or the runner's, a harness error. The runner may
- * throw its own class of this name; the harness matches by name.
+ * The code of Mason's own error, or undefined for any other error. Mason's
+ * errors are the library's `MasonError`, matched by name since nothing in
+ * `core` loads the library.
  */
-export class DeviceError extends Error {
-  code: ErrorCode | string
-  data?: unknown
-  outputs?: string[]
+export function masonCodeOf(error: unknown): string | undefined {
+  const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown }
+  return name === 'MasonError' && typeof code === 'string' ? code : undefined
+}
 
-  constructor(
-    code: ErrorCode | string,
-    message?: string,
-    data?: unknown,
-    outputs?: string[]
-  ) {
-    super(message ?? code)
-    this.name = 'DeviceError'
-    this.code = code
-    this.data = data
-    this.outputs = outputs
-  }
+/** What the library begins its `reason` with for an answer with no code in its body. */
+export const BARE_ANSWER = /^HTTP (\d{3}): /
+
+/** The code the library makes up for such an answer, by its status; `INTERNAL` for any other. */
+const MADE_UP_CODES: Record<number, string> = {
+  400: 'USAGE',
+  401: 'USAGE',
+  403: 'FORBIDDEN',
+  404: 'DEVICE_NOT_FOUND',
+  409: 'BUSY',
+  422: 'COMMAND_FAILED',
+  501: 'UNSUPPORTED',
+  502: 'DEVICE_ERROR',
+  503: 'DAEMON_UNAVAILABLE'
 }
 
 /**
- * A step that ran and failed: the app's failure, and the only device error
- * that is. By name and code, since the runner may throw its own class.
+ * The status of an answer that names no engine code, such as a gateway's bare
+ * 422; undefined for any other error. An answer with no code in its body, as a
+ * refused `HEAD`, may name one in a header. Only a code its status would not
+ * give shows that (`LEASE_EXPIRED` on a 409): `BUSY` on a 409 and `FORBIDDEN`
+ * on a 403 cannot be told from a bare answer's, so they count as one. No
+ * engine code is a 401: that one is always the key's.
  */
-export function isStepFailure(error: unknown): boolean {
-  const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown }
-  return name === 'DeviceError' && code === 'COMMAND_FAILED'
+export function bareStatusOf(error: unknown): number | undefined {
+  const { code, reason } = (error ?? {}) as { code?: unknown; reason?: unknown }
+  const prefix = typeof reason === 'string' ? BARE_ANSWER.exec(reason) : null
+  if (prefix == null) return undefined
+  const status = Number(prefix[1])
+  return status === 401 || code === (MADE_UP_CODES[status] ?? 'INTERNAL')
+    ? status
+    : undefined
+}
+
+/**
+ * The code the device's engine gave its failure. Undefined for an answer that
+ * named none (`bareStatusOf`), whose code the library made up.
+ */
+export function engineCodeOf(error: unknown): string | undefined {
+  return bareStatusOf(error) == null ? masonCodeOf(error) : undefined
+}
+
+/**
+ * A command that ran and failed: the app's failure, and the only device error
+ * that is. Any other code is the device's or the runner's, a harness error.
+ * The failed step's numbers and files are the error's `result.data` and
+ * `result.outputs`.
+ */
+export function isCommandFailure(error: unknown): boolean {
+  return engineCodeOf(error) === 'COMMAND_FAILED'
 }
 
 /** Every text an element or its descendants show, depth first. */

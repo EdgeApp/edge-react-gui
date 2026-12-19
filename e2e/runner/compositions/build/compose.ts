@@ -46,6 +46,7 @@ import {
 import { checkLocalPack, type LocalPackContext } from './localPack'
 import {
   activeRun,
+  type BuildsClient,
   type E2eRequest,
   e2eRequestOf,
   ensureRun,
@@ -53,7 +54,6 @@ import {
   GUI_PROJECT,
   isComplete,
   type MasonBuild,
-  type MasonClient,
   type Platform,
   refuseE2eBranch,
   requireE2eParam,
@@ -73,7 +73,7 @@ import {
 } from './packs'
 
 export interface BuildContext extends LocalPackContext, BranchContext {
-  mason: MasonClient
+  mason: BuildsClient
   /** The testing bucket's key, bucket and region (TESTING_SPACE); blocks when Mason has none. */
   testingKey: () => Promise<Space>
   pause: () => Promise<void>

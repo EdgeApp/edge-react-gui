@@ -4,18 +4,19 @@
 //   1. the build is downloaded from the builds server once per build id into
 //      `<buildsDir>/<build id>/` and reused from there. Runs on one machine
 //      share that directory: a download holds its lock (dirLock.ts,
-//      `<build dir>/edge-e2e.lock`) and writes one part file, its own
-//      run's, renamed into place once whole, so runs installing one build
-//      at once download it once and never truncate each other's file;
-//   2. it is uploaded to the device's node as a blob; the app is uninstalled,
-//      and so is the other Edge app (co.edgesecure.app beside a develop
-//      build, app.edge.develop beside a production one), which takes the same
-//      edge:// links (any answer but a lease or key refusal or a Mason outage,
-//      as for an app that is not there, is said in full and passed over); then
-//      the build is installed. Uninstalling first is the standard flow, so a
+//      `<build dir>/edge-e2e.lock`), and Mason's library writes a part file
+//      of its own, renamed into place once whole, so runs installing one
+//      build at once download it once and never truncate each other's file;
+//   2. the app is uninstalled, and so is the other Edge app
+//      (co.edgesecure.app beside a develop build, app.edge.develop beside a
+//      production one), which takes the same edge:// links (any answer but a
+//      lease or key refusal or a Mason outage, as for an app that is not
+//      there, is said and passed over); then the build is installed, which
+//      uploads it to the device's node, but no byte the node already holds.
+//      Uninstalling first is the standard flow, so a
 //      device that holds a newer build (a downgrade) or one signed by another
 //      key takes the run's build alike;
-//   3. the app is attached, with that blob as its `appFile`;
+//   3. the app is attached, with that file as its `appFile`;
 //   4. `clearState`;
 //   5. `openLink edge://e2e/stack?name=<pNN>`. On Android, when other apps
 //      also take edge:// links, Android's "Open with" chooser comes up
@@ -40,27 +41,25 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { type EdgeDevice, masonCodeOf } from '../core/device'
 import { stackLinkOf } from '../core/stackLink'
 import { DEVELOP_APP, PRODUCTION_APP } from './compositions/build/mason'
 import { type LockOptions, withDirLock } from './compositions/dirLock'
-import { DeviceError, type DevicesClient, type EdgeDevice } from './devices'
+import type { DevicesClient } from './devices'
 import { HarnessFault } from './errors'
 import { outageOf } from './masonOutage'
 
 export type AppPhase = 'installApp' | 'clearState' | 'stackLink' | 'launch'
 
 export interface AppsContext {
-  devices: Pick<
-    DevicesClient,
-    'upload' | 'install' | 'uninstall' | 'attach' | 'detach'
-  >
+  devices: Pick<DevicesClient, 'install' | 'uninstall' | 'attach' | 'detach'>
   buildsDir: string
   /**
-   * Downloads a build from the builds server to a file, through the part
-   * file given, renamed into place once whole, within BUILD_DOWNLOAD_MS
-   * (build/mason.ts downloadTo).
+   * Downloads a build from the builds server to a file, which appears there
+   * once it is whole, within BUILD_DOWNLOAD_MS (masonClient.ts
+   * downloadBuild).
    */
-  download: (buildId: number, path: string, part: string) => Promise<void>
+  download: (buildId: number, path: string) => Promise<void>
   say: (line: string) => void
   onStep?: (phase: AppPhase) => void
   /** Waits between looks for Android's chooser (tests pass a fake). */
@@ -233,6 +232,7 @@ const showsText = (node: any, text: string): boolean =>
  */
 export async function pickChooserApp(
   ctx: Pick<AppsContext, 'say' | 'sleep'>,
+  deviceId: string,
   device: EdgeDevice,
   name: string
 ): Promise<void> {
@@ -263,7 +263,7 @@ export async function pickChooserApp(
   // in no row of the list below:
   const remembered = chooserRemembered(name)
   if (title.text === remembered) {
-    ctx.say(`${device.id}: "${remembered}" chooser; tapping "${CHOOSER_ONCE}"`)
+    ctx.say(`${deviceId}: "${remembered}" chooser; tapping "${CHOOSER_ONCE}"`)
     await device.tapOn({ text: CHOOSER_ONCE })
     return
   }
@@ -289,9 +289,7 @@ export async function pickChooserApp(
       .map(({ bounds: b }) => `${b.x},${b.y} ${b.width}x${b.height}`)
       .join('; ')
     throw new HarnessFault(
-      `${
-        device.id
-      }: Android's "${CHOOSER_TITLE}" chooser shows no "${name}" row on its ${
+      `${deviceId}: Android's "${CHOOSER_TITLE}" chooser shows no "${name}" row on its ${
         screen == null ? 'screen' : `${screen.width}x${screen.height} screen`
       } after ${CHOOSER_SCROLLS} scrolls (${
         seen === '' ? 'no such row at all' : `rows at ${seen}`
@@ -301,7 +299,7 @@ export async function pickChooserApp(
   const point = `${Math.round(row.x + row.width / 2)},${Math.round(
     row.y + row.height / 2
   )}`
-  ctx.say(`${device.id}: "${CHOOSER_TITLE}" chooser; tapping "${name}"`)
+  ctx.say(`${deviceId}: "${CHOOSER_TITLE}" chooser; tapping "${name}"`)
   await device.tapOn({ point })
   await device.tapOn({ text: CHOOSER_ONCE, optional: true })
 }
@@ -312,12 +310,13 @@ const EXTENSIONS: Record<string, string> = { ios: 'ipa', android: 'apk' }
  * The build's file, downloaded once per build id into `<buildsDir>/<id>/`
  * and reused after that (a partial download is never taken for one). The
  * download holds the directory's lock, which names when it must end
- * (BUILD_DOWNLOAD_MS), and writes this run's own `<file>.<run id>.part`,
- * renamed into place once whole; a run that waited for the lock finds the
- * finished file and reuses it. Part files named that way found there under
- * the lock are a gone run's (only the holder writes one), and are removed;
- * a bare `<file>.part` is left alone, as an older runner, which takes no
- * lock, may still be writing it.
+ * (BUILD_DOWNLOAD_MS), and Mason's library writes a part file of its own,
+ * `<file>.part-<uuid>`, renamed into place once whole; a run that waited for
+ * the lock finds the finished file and reuses it. Part files found there
+ * under the lock are a killed run's (only the holder writes one), and are
+ * removed, those an older runner named `<file>.<run id>.part` among them. A
+ * bare `<file>.part` is left alone, as a still older runner, which takes no
+ * lock, may be writing it.
  */
 export async function localBuild(
   ctx: Pick<AppsContext, 'buildsDir' | 'download' | 'say' | 'lock'>,
@@ -341,23 +340,19 @@ export async function localBuild(
   const file = join(dir, name)
   return await withDirLock(
     dir,
-    async holder => {
+    async () => {
       const after = kept()
       if (after != null) return reuse(after)
       for (const left of readdirSync(dir).filter(
         entry =>
-          entry.startsWith(`${name}.`) &&
-          entry.endsWith('.part') &&
-          entry !== `${name}.part`
+          entry.startsWith(`${name}.part-`) ||
+          (entry.startsWith(`${name}.`) &&
+            entry.endsWith('.part') &&
+            entry !== `${name}.part`)
       ))
         rmSync(join(dir, left), { force: true })
-      const part = `${file}.${holder.runId}.part`
       ctx.say(`build ${build.id}: downloading from the builds server`)
-      try {
-        await ctx.download(build.id, file, part)
-      } finally {
-        rmSync(part, { force: true })
-      }
+      await ctx.download(build.id, file)
       ctx.say(`build ${build.id}: downloaded`)
       return file
     },
@@ -381,8 +376,10 @@ export const otherEdgeApp = (appId: string): string | undefined =>
     : undefined
 
 /**
- * Uninstall answers that fail the setup: the lease or the key is the trouble
- * (a Mason outage, `outageOf`, is thrown too).
+ * Uninstall answers that fail the setup: the lease is the trouble, or the
+ * device's engine forbids the call (`FORBIDDEN`). A Mason outage (`outageOf`)
+ * fails it too. So does a refused key, which comes as a `Blocked`, not as a
+ * code of Mason's.
  */
 const UNINSTALL_FATAL = new Set([
   'LEASE_REQUIRED',
@@ -391,58 +388,42 @@ const UNINSTALL_FATAL = new Set([
   'FORBIDDEN'
 ])
 
-/** A passed-over uninstall's whole answer: message, HTTP status and data. */
-const uninstallAnswer = (error: DeviceError): string =>
-  [
-    error.message,
-    `(HTTP ${error.status})`,
-    ...(error.data == null ? [] : [`data ${JSON.stringify(error.data)}`])
-  ].join(' ')
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
 
 /**
- * Uploads the build to the device's node, uninstalls the app and the other
- * Edge app, then installs the build. Answers the blob ref.
+ * Uninstalls the app and the other Edge app, then installs the build, which
+ * uploads it to the device's node.
  */
 export async function installBuild(
   ctx: AppsContext,
   deviceId: string,
   file: string,
-  app: { appId: string; platform: string }
-): Promise<string> {
+  app: { appId: string }
+): Promise<void> {
   ctx.onStep?.('installApp')
-  const blob = await ctx.devices.upload(deviceId, file)
-  ctx.say(
-    `${deviceId}: uploaded ${blob.replace(
-      /^blob:sha256:(.{12}).*\//,
-      'blob:sha256:$1…/'
-    )}`
-  )
   const other = otherEdgeApp(app.appId)
   for (const appId of other == null ? [app.appId] : [app.appId, other]) {
     try {
-      await ctx.devices.uninstall(deviceId, { appId, platform: app.platform })
+      await ctx.devices.uninstall(deviceId, { appId })
       ctx.say(`${deviceId}: uninstalled ${appId}`)
     } catch (error) {
-      if (!(error instanceof DeviceError)) throw error
-      // A lost lease or a refused key fails the install alike, and after a
-      // Mason outage the uninstall's outcome is unknown (a step is never sent
-      // again), so each is thrown:
-      if (UNINSTALL_FATAL.has(error.code) || outageOf(error) != null)
-        throw error
-      // Anything else Mason answers is passed over, its whole answer said, since
-      // no one has yet seen what it answers for an app that is not there:
+      const code = masonCodeOf(error)
+      // No answer of Mason's: a refused key (`Blocked`), or the runner's own:
+      if (code == null) throw error
+      // A lost lease and an engine's refusal fail the install alike, and
+      // after a Mason outage that outlasted the ride it would fail too:
+      if (UNINSTALL_FATAL.has(code) || outageOf(error) != null) throw error
+      // Anything else Mason answers is said and passed over, since no one has
+      // yet seen what it answers for an app that is not there:
       ctx.say(
-        `${deviceId}: uninstall ${appId} passed over: ${uninstallAnswer(error)}`
+        `${deviceId}: uninstall ${appId} passed over: ${messageOf(error)}`
       )
     }
   }
-  await ctx.devices.install(deviceId, { app: blob })
+  await ctx.devices.install(deviceId, { app: file })
   ctx.say(`${deviceId}: installed`)
-  return blob
 }
-
-const messageOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error)
 
 /**
  * Runs `killApp` or `launchApp`; a failure is tried once more on a fresh
@@ -451,7 +432,7 @@ const messageOf = (error: unknown): string =>
  */
 async function appStep(
   ctx: AppsContext,
-  state: { device: EdgeDevice },
+  state: { deviceId: string; device: EdgeDevice },
   name: 'killApp' | 'launchApp',
   appId: string,
   reattach: () => Promise<EdgeDevice>
@@ -460,7 +441,7 @@ async function appStep(
     await state.device[name]({ appId })
   } catch (error) {
     ctx.say(
-      `${name} failed on ${state.device.id} (${messageOf(
+      `${name} failed on ${state.deviceId} (${messageOf(
         error
       )}); re-attaching and trying once more`
     )
@@ -470,7 +451,7 @@ async function appStep(
     } catch (again) {
       throw new HarnessFault(
         `${name} ${appId} failed twice on ${
-          state.device.id
+          state.deviceId
         }, re-attached between: ${messageOf(error)}; then ${messageOf(again)}`
       )
     }
@@ -515,7 +496,7 @@ export async function pointAtStack(
     ctx.say(`${deviceId}: openLink ${link}`)
     await device.openLink({ link })
     if (platform === 'android')
-      await pickChooserApp(ctx, device, chooserAppOf(appId))
+      await pickChooserApp(ctx, deviceId, device, chooserAppOf(appId))
     try {
       await device.assertVisible({ text: STACK_SET })
       break
@@ -538,7 +519,7 @@ export async function pointAtStack(
   }
   ctx.say(`${deviceId}: ${STACK_SET}`)
   ctx.onStep?.('launch')
-  const state = { device }
+  const state = { deviceId, device }
   ctx.say(`${deviceId}: killApp ${appId}`)
   await appStep(ctx, state, 'killApp', appId, reattach)
   ctx.say(`${deviceId}: launchApp ${appId}`)

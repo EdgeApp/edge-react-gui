@@ -47,11 +47,7 @@ import {
   buildComposition,
   type BuildContext
 } from './compositions/build/compose'
-import {
-  downloadTo,
-  masonClient,
-  type MasonTransport
-} from './compositions/build/mason'
+import { buildsClient, GUI_PROJECT } from './compositions/build/mason'
 import { type CacheContext, remoteOf } from './compositions/cache'
 import {
   MODULES,
@@ -67,9 +63,14 @@ import {
   stackLogsDir
 } from './config'
 import { Containment } from './contain'
-import { checkDevicesKey, type DevicesClient, devicesClient } from './devices'
+import {
+  checkDevicesKey,
+  type DevicesClient,
+  devicesClient,
+  type ListedDevice
+} from './devices'
 import { buildEdgeCli } from './edgeCli'
-import { Blocked, errorLine, EXIT_CODES, MasonError, statusOf } from './errors'
+import { Blocked, errorLine, EXIT_CODES, statusOf } from './errors'
 import { execFile, execInherit, relayEnvOf, relayRemote } from './exec'
 import {
   dropStage,
@@ -86,14 +87,9 @@ import {
 } from './harness'
 import { CHECKOUT, loadSpec } from './load'
 import { type Machines, machinesClient } from './machines'
-import {
-  type MasonTarget,
-  pinMismatchOf,
-  secretsKeyOf,
-  workKeyOf,
-  workTarget
-} from './mason'
+import { type MasonTarget, secretsKeyOf, workKeyOf, workTarget } from './mason'
 import { masonCliBin } from './masonCli'
+import { downloadBuild, type Master, openMaster } from './masonClient'
 import { excludedSet, isExcluded } from './mesh'
 import { hide } from './redact'
 import { type RunDeps, runTest } from './run'
@@ -157,16 +153,12 @@ export interface CliDeps {
   cache?: Partial<CacheContext>
   /** Overrides parts of `build` and `builds prune`'s context. */
   build?: Partial<BuildContext>
-  /** Swaps the transport to the work target (tests point it at a fake). */
-  masonTransport?: MasonTransport
+  /** Opens the master with a key (masonClient.ts; tests shorten its waits). */
+  openMaster?: typeof openMaster
   /** Makes the S3 client for a Space (tests answer a fake). */
   s3For?: (space: Space) => SpacesClient
   /** Overrides parts of `run`'s dependencies. */
   run?: Partial<RunDeps>
-  /** The CA a build download's signed storage is checked against (tests only). */
-  downloadCa?: string
-  /** Downloads a build (build/mason.ts's, by default; tests see what it is given). */
-  downloadTo?: typeof downloadTo
   /** The checkout the runner runs: its own, unless a test names a fixture's. */
   checkout?: string
   /** The harness `run` hands specs to: the checkout's own, unless a test names a fixture's. */
@@ -305,10 +297,19 @@ function gitBranch(checkout: string): string {
 
 const SERVERS_JSON = join(__dirname, 'stacks', 'servers.json')
 
-/** The work target, resolved once, and the testing secrets on it. */
+/**
+ * The work target, resolved once, the master on each of the developer's two
+ * keys, opened at its first use, and the testing secrets.
+ */
 export interface Wiring {
   target: () => MasonTarget
+  /** The master on the work key. */
+  master: () => Master
+  /** The master on the tester key. */
+  secretsMaster: () => Master
   secrets: TestingSecrets
+  /** Ends the masters that were opened. */
+  close: () => void
 }
 
 export function wiringOf(env: NodeJS.ProcessEnv, deps: CliDeps): Wiring {
@@ -317,9 +318,25 @@ export function wiringOf(env: NodeJS.ProcessEnv, deps: CliDeps): Wiring {
     resolved = resolved ?? workTarget(env)
     return resolved
   }
+  const open = deps.openMaster ?? openMaster
+  let work: Master | undefined
+  let tester: Master | undefined
+  const secretsMaster = (): Master => {
+    tester = tester ?? open({ target: target(), key: secretsKeyOf(env).key })
+    return tester
+  }
   return {
     target,
-    secrets: testingSecrets({ target, env, transport: deps.masonTransport })
+    master: () => {
+      work = work ?? open({ target: target() })
+      return work
+    },
+    secretsMaster,
+    secrets: testingSecrets({ master: secretsMaster }),
+    close: () => {
+      work?.close()
+      tester?.close()
+    }
   }
 }
 
@@ -371,11 +388,7 @@ export function buildContextOf(
   deps: CliDeps,
   print: (line: string) => void
 ): BuildContext {
-  const mason = masonClient({
-    target: wiring.target(),
-    request: deps.masonTransport,
-    say: print
-  })
+  const mason = buildsClient({ master: wiring.master(), say: print })
   return {
     ...branchContextOf(config, deps, print),
     platform: process.platform,
@@ -454,12 +467,7 @@ export function contextOf(
   }
   return {
     get machines() {
-      machines =
-        machines ??
-        machinesClient({
-          target: wiring.target(),
-          transport: deps.masonTransport
-        })
+      machines = machines ?? machinesClient({ master: wiring.master() })
       return machines
     },
     relayFor: id => relayRemote(id, relayEnvOf(wiring.target(), env), execFile),
@@ -499,12 +507,16 @@ export function contextOf(
   }
 }
 
-/** The devices client on the work target. */
-export function devicesOf(wiring: Wiring, deps: CliDeps): DevicesClient {
-  return devicesClient({
-    target: wiring.target(),
-    transport: deps.masonTransport
-  })
+/**
+ * The devices client on the work target, for its caller to close: its Mason
+ * home is in the run's directory, or a temporary one for a command with none.
+ */
+export function devicesOf(
+  wiring: Wiring,
+  env: NodeJS.ProcessEnv,
+  runDir?: string
+): DevicesClient {
+  return devicesClient({ target: wiring.target(), env, runDir })
 }
 
 /** Reads `--ttl <minutes>`: a whole number of minutes, 5 or more. */
@@ -605,7 +617,6 @@ export function runDepsOf(
   /** `run --fixed-rates <file>`, for the stack it brings up. */
   fixedRates?: string
 ): RunDeps {
-  let devices: DevicesClient | undefined
   return {
     config,
     say: print,
@@ -634,10 +645,7 @@ export function runDepsOf(
       for (const name of needs.specSecrets) out[name] = values[name]
       return out
     },
-    devices: () => {
-      devices = devices ?? devicesOf(wiring, deps)
-      return devices
-    },
+    devices: runDir => devicesOf(wiring, env, runDir),
     build: async (withs, checkout, options = {}): Promise<BuildAnswer> => {
       // Servers change only the stack; the build takes the app's modules:
       const ctx = buildContextOf(config, wiring, deps, print)
@@ -679,18 +687,9 @@ export function runDepsOf(
       const space = await wiring.secrets.space(SECRETS.testingSpace)
       return goldenStore(s3Of(deps)(space), space.key, space.bucket)
     },
-    download: async (buildId, path, part) => {
-      const target = wiring.target()
-      await (deps.downloadTo ?? downloadTo)({
-        url: new URL(`${target.origin}/api/v2/builds/${buildId}/download`),
-        key: target.key,
-        pin: target.pin,
-        pinMismatch: pinMismatchOf(target),
-        keyName: workKeyOf(target),
-        path,
-        part,
-        timeoutMs: BUILD_DOWNLOAD_MS,
-        ca: deps.downloadCa
+    download: async (buildId, path) => {
+      await downloadBuild(wiring.master(), buildId, path, {
+        timeoutMs: BUILD_DOWNLOAD_MS
       })
     },
     edgeCli: async checkout =>
@@ -709,74 +708,56 @@ export function runDepsOf(
  */
 async function secretsCheck(
   wiring: Wiring,
-  deps: CliDeps,
   env: NodeJS.ProcessEnv,
   print: (line: string) => void
 ): Promise<number> {
   const target = wiring.target()
   let ok = true
   print(`work key: ${target.source} on ${target.origin}`)
-  for (const check of await checkDevicesKey(devicesOf(wiring, deps))) {
-    ok = ok && check.ok
-    print(check.line)
+  const devices = devicesOf(wiring, env)
+  try {
+    for (const check of await checkDevicesKey(devices)) {
+      ok = ok && check.ok
+      print(check.line)
+    }
+  } finally {
+    await devices.close()
   }
-  const mason = masonClient({
-    target,
-    request: deps.masonTransport,
+  // One look, with no ride: a check answers now.
+  const mason = buildsClient({
+    master: wiring.master(),
     say: print,
     outageMs: 0
   })
   try {
-    const builds = await mason.call(
-      'GET',
-      `/api/v2/builds?project=edge-react-gui&limit=1`,
-      'builds.read'
+    await mason.read(
+      'the build list',
+      'builds.read',
+      async master =>
+        await master.builds.list({ project: GUI_PROJECT, limit: 1 })
     )
-    if (builds.status !== 200)
-      throw new Error(`Mason answered ${builds.status}`)
     print('builds.read: ok')
   } catch (error) {
     ok = false
     print(`builds.read: ${(error as Error).message}`)
   }
   try {
-    const mine = await machinesClient({
-      target,
-      transport: deps.masonTransport
-    }).list()
+    const mine = await machinesClient({ master: wiring.master() }).list()
     print(`testMachines.lease: ok, ${mine.length} machine(s) of yours`)
   } catch (error) {
     ok = false
-    print(
-      `testMachines.lease: ${
-        error instanceof MasonError
-          ? `Mason answered ${error.status}: ${workKeyOf(
-              target
-            )} needs testMachines.lease`
-          : (error as Error).message
-      }`
-    )
+    print(`testMachines.lease: ${(error as Error).message}`)
   }
 
   // The tester key's one project holds the testing secrets:
-  const secretsKey = secretsKeyOf(env)
-  print(`tester key: ${secretsKey.source} on ${target.origin}`)
-  const project = await secretsProjectOf(
-    target,
-    secretsKey.key,
-    deps.masonTransport
-  )
+  print(`tester key: ${secretsKeyOf(env).source} on ${target.origin}`)
+  const project = await secretsProjectOf(wiring.secretsMaster())
   print(
     `testing secrets: Mason's ${project} project, the one the tester key sees`
   )
 
   // The isolation probe: the work key should not reach that project's secrets.
-  const listed = await listVariants(
-    target,
-    target.key,
-    project,
-    deps.masonTransport
-  )
+  const listed = await listVariants(wiring.master(), project)
   if (listed.status === 200) {
     print(`WARNING: ${workKeyOf(target)} can list ${project}'s secret names`)
     const variant = defaultVariantOf(
@@ -786,13 +767,7 @@ async function secretsCheck(
     const read =
       variant == null
         ? undefined
-        : await fetchVariant(
-            target,
-            target.key,
-            project,
-            variant,
-            deps.masonTransport
-          )
+        : await fetchVariant(wiring.master(), project, variant)
     if (read?.status === 200)
       print(
         `WARNING: ${workKeyOf(
@@ -809,10 +784,8 @@ async function secretsCheck(
 
   // Each name's state, listed with the tester key:
   for (const row of await checkTestingSecrets(
-    target,
-    secretsKey,
-    project,
-    deps.masonTransport
+    wiring.secretsMaster(),
+    project
   )) {
     ok = ok && row.state === 'present'
     print(`${row.name}: ${row.state}`)
@@ -834,6 +807,7 @@ export async function main(
   const print = (line: string): void => {
     rawPrint(hide(line))
   }
+  const wiring = wiringOf(env, deps)
   try {
     if (
       args.some(
@@ -846,7 +820,6 @@ export async function main(
     const checkout = deps.checkout ?? CHECKOUT
     const [group, command, ...rest] = args
     const config = loadConfig(env)
-    const wiring = wiringOf(env, deps)
     if (group === 'run') {
       const parsed = parseArgs(args.slice(1), [
         'scenario',
@@ -888,9 +861,14 @@ export async function main(
     }
     if (group === 'devices') {
       if (command != null) throw new Blocked(USAGE)
-      const client = devicesOf(wiring, deps)
+      const client = devicesOf(wiring, env)
       const excluded = excludedSet(config.excludeDevices)
-      const listed = await client.list()
+      let listed: ListedDevice[]
+      try {
+        listed = await client.list()
+      } finally {
+        await client.close()
+      }
       for (const device of listed) {
         const own = capabilitiesOf(device)
         const holder =
@@ -938,7 +916,7 @@ export async function main(
     }
     if (group === 'secrets' && command === 'check') {
       if (parseArgs(rest, []).positional.length > 0) throw new Blocked(USAGE)
-      return await secretsCheck(wiring, deps, env, print)
+      return await secretsCheck(wiring, env, print)
     }
     if (group === 'build') {
       const parsed = parseArgs(args.slice(1), ['with', 'production'])
@@ -1076,6 +1054,8 @@ export async function main(
     if (statusOf(error) === 'failed' && env.EDGE_E2E_CONFIG == null)
       print(`(settings: ${configPath(env)})`)
     return EXIT_CODES[statusOf(error)]
+  } finally {
+    wiring.close()
   }
 }
 

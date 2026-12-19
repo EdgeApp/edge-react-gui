@@ -1,3 +1,4 @@
+import { MasonError } from '@edge.app/mason'
 import { describe, expect, it } from '@jest/globals'
 import { asBoolean, asObject } from 'cleaners'
 
@@ -10,6 +11,7 @@ import {
 } from '../rigs/launch'
 import { openPasswordSignIn } from '../rigs/login'
 import { dismissModals } from '../rigs/modals'
+import { SCROLLS_TO_END } from '../rigs/navigation'
 import { openSettings, SETTINGS_SCROLL_MS } from '../rigs/sideMenu'
 import {
   endQuoteSearch,
@@ -17,10 +19,9 @@ import {
   QUOTE_SEARCH_MS,
   QUOTE_SEARCH_TITLE
 } from '../rigs/swap'
-import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
+import { type FakeDevice, makeFakeDevice, stepResult } from '../test/fakeDevice'
 import { callCli, type CliOptions, type CliRunner } from './cliCalls'
 import type { EdgeE2eContext } from './context'
-import { DeviceError } from './device'
 import { CheckpointFailure, HarnessError } from './result'
 
 const APP = 'app.edge.develop'
@@ -73,9 +74,9 @@ describe('launchOffStack', () => {
     device.launchApp = async params => {
       await launchApp(params)
       if (++launches === 1) {
-        throw new DeviceError('COMMAND_FAILED', 'Installation In progress')
+        throw MasonError.of('COMMAND_FAILED', 'Installation In progress')
       }
-      return {}
+      return stepResult('launchApp')
     }
     const logs: string[] = []
     const sleeps: number[] = []
@@ -88,7 +89,7 @@ describe('launchOffStack', () => {
       device.steps().filter(step => step.startsWith('clearState'))
     ).toEqual([`clearState ${APP}`])
     expect(logs).toEqual([
-      `launch after clearState: try 1 of ${OFF_STACK_TRIES} failed (Installation In progress); launching again in ${
+      `launch after clearState: try 1 of ${OFF_STACK_TRIES} failed (Installation In progress (COMMAND_FAILED)); launching again in ${
         OFF_STACK_RETRY_MS / 1000
       } s`
     ])
@@ -116,23 +117,38 @@ describe('openSettings', () => {
     expect(device.steps()).toEqual(['tapOn Settings', 'waitForAnimationToEnd'])
   })
 
-  it("scrolls to a row below the fold with Settings' own wait, and taps it", async () => {
-    const device = makeFakeDevice({ screen: ['Settings', 'Export Logs'] })
-    await openSettings(contextOf(device), 'phone', 'Export Logs')
+  it("scrolls to a row below the fold with Settings' own wait, and taps it there", async () => {
+    const device = makeFakeDevice({ screen: ['Settings', 'Default Currency'] })
+    await openSettings(contextOf(device), 'phone', 'Default Currency')
     expect(device.steps()).toEqual([
       'tapOn Settings',
       'waitForAnimationToEnd',
-      'scrollUntilVisible Export Logs',
-      'tapOn Export Logs'
+      'scrollUntilVisible Default Currency',
+      'tapOn Default Currency'
     ])
     const scroll = device.log.find(
       ({ command }) => command === 'scrollUntilVisible'
     )
     expect(scroll?.params).toEqual({
-      element: { text: 'Export Logs' },
+      element: { text: 'Default Currency' },
       direction: 'DOWN',
       timeout: SETTINGS_SCROLL_MS
     })
+  })
+
+  it("rests the list at its end before it taps a row at the foot, clear of Android's bar", async () => {
+    const device = makeFakeDevice({ screen: ['Settings', 'Export Logs'] })
+    await openSettings(contextOf(device), 'phone', 'Export Logs', {
+      atFoot: true
+    })
+    expect(device.steps()).toEqual([
+      'tapOn Settings',
+      'waitForAnimationToEnd',
+      'scrollUntilVisible Export Logs',
+      ...Array.from({ length: SCROLLS_TO_END }, () => 'scroll DOWN'),
+      'waitForAnimationToEnd',
+      'tapOn Export Logs'
+    ])
   })
 })
 

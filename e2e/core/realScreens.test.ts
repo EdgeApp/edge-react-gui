@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import type { SwipeParams, TapOnParams } from '@edge.app/mason-types/testing'
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 
 import { signInWithPassword } from '../rigs/login'
@@ -21,12 +22,14 @@ import { makeFakeCli } from '../test/fakeCli'
 import {
   type FakeDevice,
   type FakeDeviceOptions,
-  makeFakeDevice
+  makeFakeDevice,
+  stepResult
 } from '../test/fakeDevice'
 import {
   INFO_HOST,
   makeE2eDir,
   makeHandoff,
+  makeLive,
   writeGolden,
   writePin
 } from '../test/handoff'
@@ -127,19 +130,18 @@ function realPhone(
     accessLog += `{"request":{"host":"${INFO_HOST}"}}\n`
     return undefined
   })
-  device.tapOn = after(device.tapOn, params => {
-    if (
-      params.optional === true &&
-      !device.screen.includes(String(params.text))
-    )
+  device.tapOn = after(device.tapOn, value => {
+    const { text, id, optional } = value as TapOnParams
+    if (optional === true && !device.screen.includes(String(text)))
       return undefined
-    return TAP_MOVES[String(params.text ?? params.id)]
+    return TAP_MOVES[String(text ?? id)]
   })
   device.pressKey = after(device.pressKey, () => firstModal)
   // A swipe to the left opens the row, and one to the right closes it:
-  device.swipe = after(device.swipe, params =>
-    (params.startX ?? 0) > (params.endX ?? 0) ? 'row-swiped' : 'wallet-list'
-  )
+  device.swipe = after(device.swipe, value => {
+    const { startX = 0, endX = 0 } = value as SwipeParams
+    return startX > endX ? 'row-swiped' : 'wallet-list'
+  })
   device.back = after(device.back, () => 'back-home')
   return device
 }
@@ -152,7 +154,8 @@ function handoff(platform: 'ios' | 'android'): Handoff {
         deviceClass: platform === 'ios' ? 'ios-phone' : 'android-phone',
         lease: 'lease-1',
         os: platform,
-        osMajor: platform === 'ios' ? 26 : 16
+        osMajor: platform === 'ios' ? 26 : 16,
+        attach: {}
       }
     },
     surface: platform === 'ios' ? 'ios-app' : 'android-app'
@@ -169,7 +172,7 @@ async function run(
     spec,
     scenario,
     handoff(platform),
-    { mason: { attach: async () => device }, cli: makeFakeCli().cli },
+    { ...makeLive(device), cli: makeFakeCli().cli },
     // No pins: the goldens stay unbaselined whatever the gate commits:
     { control, e2eDir: makeE2eDir(dir) }
   )
@@ -229,7 +232,7 @@ async function runPinned(
       ...handoff(platform),
       goldens: { dir: goldensDir, stage: 'paul_e2eHarness' }
     },
-    { mason: { attach: async () => device }, cli: makeFakeCli().cli },
+    { ...makeLive(device), cli: makeFakeCli().cli },
     { control, e2eDir }
   )
   return { device, result, seen }
@@ -390,7 +393,9 @@ describe("the rigs on an iPhone's real screens", () => {
     const device = realPhone('ios')
     const tap = device.tapOn
     device.tapOn = async params =>
-      params.id === 'sideMenuButton' ? {} : await tap(params)
+      (params as TapOnParams).id === 'sideMenuButton'
+        ? stepResult('tapOn')
+        : await tap(params)
     device.screen.splice(0, device.screen.length, ...iosScreens['wallet-list'])
     await expect(openSideMenu(iPhoneContext(device))).rejects.toThrow(
       'Close drawer is not visible'

@@ -27,7 +27,7 @@ import {
   scriptedExec
 } from '../../test/fakes'
 import { parseWiths, resolveComposition } from '../compositions'
-import { masonClient } from './mason'
+import { buildsClient } from './mason'
 import {
   hasPackWorkflow,
   labelOf,
@@ -380,9 +380,8 @@ describe('the pack cache and the packs', () => {
       say: line => lines.push(line),
       now: () => new Date('2026-12-01T10:00:00Z'),
       packCache,
-      mason: masonClient({
-        target: testTarget(),
-        request: fakeMason().transport
+      mason: buildsClient({
+        master: fakeMason().open({ target: testTarget() })
       }),
       pause: async () => undefined,
       buildTimeoutMinutes: 90
@@ -448,10 +447,7 @@ describe('Mason pack runs', () => {
       say: line => lines.push(line),
       now: () => new Date(clock),
       packCache: { s3, key: KEY, bucket: 'fixture-bucket' },
-      mason: masonClient({
-        target: testTarget(),
-        request: mason.transport
-      }),
+      mason: buildsClient({ master: mason.open({ target: testTarget() }) }),
       pause: async () => {
         clock += 30000
       },
@@ -826,12 +822,13 @@ describe('Mason pack runs', () => {
       run: theirs.id,
       recordedAt: '2026-12-01T09:59:00.000Z'
     }
-    const inner = other.mason.transport
+    const inner = other.mason.answer
     let written = false
-    other.mason.transport = async request => {
+    other.mason.answer = async request => {
       const answer = await inner(request)
       if (
         !written &&
+        typeof answer !== 'symbol' &&
         /^\/api\/v2\/runs\/run-1$/.test(request.url.pathname) &&
         JSON.parse(answer.body.toString('utf8')).status === 'succeeded'
       ) {
@@ -840,10 +837,6 @@ describe('Mason pack runs', () => {
       }
       return answer
     }
-    other.ctx.mason = masonClient({
-      target: testTarget(),
-      request: other.mason.transport
-    })
     const puts = (): number => other.s3.puts.length
     const theirOut = await other.run()
     assert.deepEqual(theirOut.get('edge-core-js'), recorded)

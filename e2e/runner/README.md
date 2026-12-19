@@ -78,7 +78,7 @@ SPKI>`); else the target `mason login` saved in `~/.mason/config.json` (or
   `secrets.read`, scoped to the one Mason project that holds the testing
   secrets and to nothing else, used on the work target's origin and pin to
   read them. The runner names no project: it asks Mason which projects the
-  tester key sees (`GET /api/v2/projects`) and reads that one's secrets. A
+  tester key sees and reads that one's secrets. A
   tester key that sees none, or more than one, blocks: `the tester key
 (MASON_SECRETS_KEY) must be scoped to exactly the one Mason project that
 holds the testing secrets; it sees 2`. A `mason login` target is never
@@ -204,22 +204,40 @@ taken.
 
 ## Devices through Mason
 
-Phones are leased from the work target's master (serving
-`/api/v2/test-devices`), with your work key. Only
-`devices.ts` talks to it; no runner file runs maestro-d or a native device
-tool.
+Phones are leased from the work target's master, with your work key, through
+Mason's own client, `@edge.app/mason`. `masonClient.ts` opens it, one per
+run, at the run's first call; no runner file runs maestro-d or a native
+device tool.
+
+- **The library is the only way to Mason.** Builds, runs, packs, secrets,
+  test machines, snapshots and address pairs go through the same package's
+  client of the master, which `masonClient.ts` opens once per key. Nothing
+  else under `e2e/` names a Mason route or header, but the tests and their
+  fake Mason, which `hygiene.test.ts` checks. A Mason upgrade is a version bump of `@edge.app/mason` and
+  `@edge.app/mason-types` in `package.json`, both to the same version.
+
+- **The run's own Mason home.** The client records its leases under
+  `<run dir>/mason-home` and reads its config there, so the client neither
+  reads nor writes your `~/.mason`. The runner reads your work key from there
+  before that, when no `MASON_API_KEY` is set. `devices` and `secrets check`
+  use a temporary home, removed when they end.
+- **One devices client.** `devices.ts` holds the run's leases and the app
+  file installed on each phone; `mesh.ts` leases, and the harness attaches,
+  through one watched view of it (`masonOutage.ts`). The client uploads the
+  build, and sends no byte the phone's node already holds.
 
 - **Mason from npm.** The runner takes Mason from this checkout's
   devDependencies: the device and lease shapes from
-  `@edge.app/mason-types/testing`, and the `mason` binary it runs (`mason
-ssh`, `mason scp`, `mason ssh-config`) from `@edge.app/mason`, which
-  bundles it for macOS on Apple silicon and Linux x64. Nothing is downloaded,
-  and a `mason` on your PATH is never used. To run another build of Mason,
+  `@edge.app/mason-types/testing`, and the `mason` binary from
+  `@edge.app/mason`, which bundles it for macOS on Apple silicon and Linux
+  x64. The runner runs it for `mason ssh`, `mason scp` and
+  `mason ssh-config`, and the client to pack each file it uploads and to
+  write each lease it records. So `devices`, `run` and `secrets check` all
+  block on a machine that has none. Nothing is downloaded, and a `mason` on
+  your PATH is never used. To run another build of Mason,
   set `MASON_CLI_BIN` to its bundle's `bin/mason`, with its `drivers/`
-  beside `bin/`. `devices.ts` keeps its own HTTP client on the runner's
-  transport (`Mason.connect` reaches a target too, but its transport cannot
-  be swapped for the tests' fake), and the builds, runs, packs and secrets
-  routes are the master's own REST, which the package does not cover.
+  beside `bin/`. `devices.ts` gives a spec's device a method for every
+  command in the types' `COMMANDS`, and throws the library's `MasonError`.
 
 - **Capabilities.** Each phone's node device configuration in Mason (Test
   devices → Nodes) holds `{ "class": "<class>", "features": [] }`, its
@@ -236,7 +254,8 @@ ssh`, `mason scp`, `mason ssh-config`) from `@edge.app/mason`, which
   match is excluded blocks at once, naming them.
 - **Leases** are taken without an attach, labelled `edge-e2e <run id>` (the
   lease's holder is the key), renewed at two thirds of `leaseSeconds`, and
-  released at the end.
+  released at the end. Use never extends a lease, so a renewal that fails is
+  tried again up to three times before the lease ends.
 - **`npm run -s e2e -- devices`** lists each phone: its id, class, features, its
   lease holder and label or `free`, and `excluded`.
 
@@ -645,12 +664,13 @@ it; a test file of another checkout blocks. In order:
    phone, the build: downloaded from the builds server
    once per build id into `buildsDir`, within an hour (holding
    `<buildsDir>/<id>/edge-e2e.lock`, which another run waits for until
-   half an hour past that hour,
-   and writing the run's own `.part`, so runs installing one build at once
-   download it once), uploaded to the phone's node as a blob; the app and
+   half an hour past that hour, so runs installing one build at once
+   download it once; Mason's library writes `<file>.part-<uuid>` and renames
+   it once whole, and a later run removes one that a killed run left). The app and
    the other Edge app are uninstalled (any answer but a lease or key refusal
-   or a Mason outage, as for an app that is not there, is printed in full and
-   passed over), then the build is installed, so a phone that holds a newer
+   or a Mason outage, as for an app that is not there, is printed and
+   passed over), then the build is uploaded to the phone's node and
+   installed, so a phone that holds a newer
    build takes the run's alike. Then `clearState`, the stack link
    `edge://e2e/stack?name=<pNN>`, a wait for "Test stack set" (the link is
    opened up to three times; a "Test stack not set" refusal, from an app
@@ -714,14 +734,29 @@ when setup broke: `cli`, `build`, `stack`, `restore`, `lease`, `installApp`,
 `clearState`, `stackLink`, `launch` or `handoff`), and `masonOutage`. When
 setup fails before the harness runs, the runner writes `result.json` itself.
 
-**Mason outages.** A call that is safe to send again (a listing, a lease, an
-attach, a read, a release) rides out `DAEMON_UNAVAILABLE`,
-`PEER_UNAVAILABLE` or a 503 for up to five minutes, backing off from 2 s to
-30 s. A step (a tap, an input, a launch, an install, a link) is never sent
+**Mason outages.** A call that is safe to send again (a listing, a lease, a
+renewal, an attach, an uninstall, a read, a release) rides out
+`DAEMON_UNAVAILABLE`, `PEER_UNAVAILABLE`, a gateway's bare 502, 503 or 504,
+or a lost connection for up to five minutes, backing off from 2 s to 30 s.
+An unknown host or a refused certificate fails at once, and a certificate
+that does not match the pin blocks. Once one call has waited out the five
+minutes, the next fail at once, and a release waits 30 s. A step (a tap, an input, a launch, an install, a link) is never sent
 again: the run is a harness error, with `runner.masonOutage`
-`{ code, call, during }`. Each command and install carries a request id of
-its own, which a retry of a dropped connection reuses, so Mason runs it at
-most once.
+`{ code, call, during }`. An outage that setup recovered from (a launch that
+worked on its second try, say) is only said in the run's log: it sets no
+`runner.masonOutage`, the run's status is the scenario's, goldens can be
+accepted, and the scenario's calls wait out an outage in full again. Each
+command and install carries a request id of its own, which a retry of a
+dropped connection reuses, so Mason runs it at most once.
+
+The builds server has a ride of its own: its lists and looks wait out an
+unknown host, a lost connection, a 502, 503 or 504, or a silent master for up
+to five minutes. A build or pack request does not wait: a 502, 503 or 504 to
+it is an error at once, and one whose answer was lost is looked for before it
+is asked for again, once. Mason lists a requested run only
+once it has fetched the repository, so when the look comes too early the
+same commit is built twice; either run's builds serve. A test machine is
+never asked for twice: a create that failed in any way is an error.
 
 ## Goldens
 

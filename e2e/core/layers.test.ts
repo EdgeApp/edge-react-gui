@@ -12,6 +12,7 @@ import fs, {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { MasonError } from '@edge.app/mason'
 import {
   afterEach,
   beforeEach,
@@ -27,19 +28,20 @@ import {
   type FakeDeviceOptions,
   makeFakeDevice,
   MP4,
-  PNG
+  PNG,
+  stepResult
 } from '../test/fakeDevice'
 import {
   INFO_HOST,
   makeE2eDir,
   makeHandoff,
+  makeLive,
   writeGolden,
   writePin
 } from '../test/handoff'
 import tour from '../tests/platform/devices/tour.e2e'
 import type { CheckpointOptions, EdgeE2eContext } from './context'
 import type { ControlClient } from './control'
-import { DeviceError } from './device'
 import type { EdgeE2eSpec } from './e2eSpec'
 import { goldenKey } from './goldens'
 import { type Handoff, runScenario } from './harness'
@@ -99,7 +101,7 @@ async function checkpoint(
     }),
     'go',
     handoff(),
-    { mason: { attach: async () => device } },
+    makeLive(device),
     { control, e2eDir }
   )
 }
@@ -217,7 +219,7 @@ describe('expect', () => {
     })
     for (const [error, status] of [
       [reset, 'harness-error'],
-      [new DeviceError('PEER_UNAVAILABLE', 'hub gone'), 'harness-error'],
+      [MasonError.of('PEER_UNAVAILABLE', 'hub gone'), 'harness-error'],
       [new BlockedError('no camera'), 'blocked']
     ] as const) {
       fake()
@@ -243,7 +245,7 @@ describe('what counts against the app', () => {
       }),
       'go',
       handoff(),
-      { mason: { attach: async () => device } },
+      makeLive(device),
       { control, e2eDir }
     )
     expect(result).toMatchObject({
@@ -327,7 +329,7 @@ describe('the golden layer', () => {
       }),
       'go',
       handoff(),
-      { mason: { attach: async () => device } },
+      makeLive(device),
       { control, e2eDir }
     )
     expect(result.status).toBe('failed')
@@ -449,18 +451,24 @@ describe('the golden layer', () => {
     const read = device.hierarchy
     let reads = 0
     device.hierarchy = async () => {
-      if (++reads > 1) throw new DeviceError('PEER_UNAVAILABLE', 'hub gone')
+      if (++reads > 1) throw MasonError.of('PEER_UNAVAILABLE', 'hub gone')
       return await read()
     }
     const result = await checkpoint({ golden: { mask: [{ id: 'balance' }] } })
     expect(result).toMatchObject({
       status: 'harness-error',
-      reason: `Checkpoint here, golden ${KEY}: hub gone`
+      reason: `Checkpoint here, golden ${KEY}: hub gone (PEER_UNAVAILABLE)`
     })
     expect(result.checkpoints[0]).toMatchObject({
       id: 'here',
       status: 'failed',
-      layers: { golden: { key: KEY, verdict: 'failed', reason: 'hub gone' } }
+      layers: {
+        golden: {
+          key: KEY,
+          verdict: 'failed',
+          reason: 'hub gone (PEER_UNAVAILABLE)'
+        }
+      }
     })
   })
 
@@ -480,7 +488,7 @@ describe('the golden layer', () => {
       }),
       'go',
       handoff({ goldens: undefined }),
-      { mason: { attach: async () => device } },
+      makeLive(device),
       { control, e2eDir }
     )
     expect(noDir.status).toBe('unbaselined')
@@ -512,7 +520,7 @@ describe('the golden layer', () => {
         }),
         'go',
         handoff({ devices: { phone: { ...base, osMajor } } }),
-        { mason: { attach: async () => device } },
+        makeLive(device),
         { control, e2eDir }
       )
     }
@@ -635,7 +643,7 @@ describe('the golden layer', () => {
       }),
       'go',
       handoff({ goldens: undefined }),
-      { mason: { attach: async () => device } },
+      makeLive(device),
       { control, e2eDir }
     )
     expect(noGoldens.status).toBe('blocked')
@@ -754,7 +762,8 @@ describe('the AI layer', () => {
       status: 'harness-error',
       reason: "Checkpoint here: compare 'ai' needs a prompt"
     })
-    device.assertWithAI = async () => ({ data: { verdict: 'maybe' } })
+    device.assertWithAI = async () =>
+      stepResult('assertWithAI', { data: { verdict: 'maybe' } })
     const odd = await checkpoint({ compare: 'ai', prompt: 'x' })
     expect(odd.status).toBe('harness-error')
     expect(odd.reason).toMatch(/^assertWithAI gave no verdict/)
@@ -767,11 +776,12 @@ describe('the AI layer', () => {
     const faulted = await checkpoint({ compare: 'ai', prompt: 'x' })
     expect(faulted).toMatchObject({
       status: 'harness-error',
-      reason: 'Checkpoint here, AI check: assertWithAI: PEER_UNAVAILABLE'
+      reason:
+        'Checkpoint here, AI check: assertWithAI: refused (PEER_UNAVAILABLE)'
     })
     expect(faulted.checkpoints[0]).toMatchObject({
       status: 'failed',
-      problems: ['AI check stopped: assertWithAI: PEER_UNAVAILABLE']
+      problems: ['AI check stopped: assertWithAI: refused (PEER_UNAVAILABLE)']
     })
   })
 
@@ -790,13 +800,10 @@ describe('media', () => {
   async function media(
     go: (ctx: EdgeE2eContext) => Promise<void>
   ): Promise<RunResult> {
-    return await runScenario(
-      spec(go),
-      'go',
-      handoff(),
-      { mason: { attach: async () => device } },
-      { control, e2eDir }
-    )
+    return await runScenario(spec(go), 'go', handoff(), makeLive(device), {
+      control,
+      e2eDir
+    })
   }
 
   it('records around fn, even when fn throws, and fetches the file', async () => {
@@ -826,12 +833,12 @@ describe('media', () => {
     fake()
     const thrown = await media(async ctx => {
       await ctx.recordScreen('phone', 'clip', async () => {
-        throw new DeviceError('COMMAND_FAILED', 'row is not visible')
+        throw MasonError.of('COMMAND_FAILED', 'row is not visible')
       })
     })
     expect(thrown).toMatchObject({
       status: 'failed',
-      reason: 'row is not visible'
+      reason: 'row is not visible (COMMAND_FAILED)'
     })
     expect(device.steps()).toContain('stopRecording clip')
     expect(existsSync(join(dir, 'run', 'clip.mp4'))).toBe(true)
@@ -847,19 +854,19 @@ describe('media', () => {
       fake({ faults })
       const result = await media(async ctx => {
         await ctx.recordScreen('phone', 'clip', async () => {
-          throw new DeviceError('COMMAND_FAILED', 'row is not visible')
+          throw MasonError.of('COMMAND_FAILED', 'row is not visible')
         })
       })
       expect(result).toMatchObject({
         status: 'failed',
-        reason: 'row is not visible'
+        reason: 'row is not visible (COMMAND_FAILED)'
       })
       expect(result.media[0].verdict).toBe('not-available')
       reasons.push(result.media[0].reason)
     }
     expect(reasons).toEqual([
-      'stopRecording: PEER_UNAVAILABLE',
-      'artifact: CAPTURE_UNAVAILABLE'
+      'stopRecording: refused (PEER_UNAVAILABLE)',
+      'artifact: refused (CAPTURE_UNAVAILABLE)'
     ])
   })
 
@@ -876,7 +883,7 @@ describe('media', () => {
       expect([code, result.status]).toEqual([code, 'passed'])
       expect(result.media[0]).toMatchObject({
         verdict: 'not-available',
-        reason: `stopRecording: ${code}`
+        reason: `stopRecording: refused (${code})`
       })
     }
 
@@ -886,12 +893,23 @@ describe('media', () => {
     })
     expect(fault).toMatchObject({
       status: 'harness-error',
-      reason: 'stopRecording: PEER_UNAVAILABLE'
+      reason: 'stopRecording: refused (PEER_UNAVAILABLE)'
     })
   })
 
+  it('fails on a recording answered with a bare 501, which is no refusal of the phone', async () => {
+    device.startRecording = async () => {
+      throw MasonError.fromResponse(501, '<html>gateway</html>')
+    }
+    const result = await media(async ctx => {
+      await ctx.recordScreen('phone', 'clip', async () => {})
+    })
+    expect(result.status).toBe('harness-error')
+  })
+
   it('fetches the recording by its name when the stop gives no path', async () => {
-    device.stopRecording = async () => ({ data: { bytes: 4 } })
+    device.stopRecording = async () =>
+      stepResult('stopRecording', { data: { bytes: 4 } })
     const result = await media(async ctx => {
       await ctx.recordScreen('phone', 'clip', async () => {})
     })
@@ -951,7 +969,7 @@ describe('media', () => {
     let done = false
     const running = media(async ctx => {
       await ctx.streamScreen('phone', 'live', { seconds: 5 }, () => {
-        throw new DeviceError('COMMAND_FAILED', 'thrown at once')
+        throw MasonError.of('COMMAND_FAILED', 'thrown at once')
       })
     }).finally(() => {
       done = true
@@ -961,7 +979,7 @@ describe('media', () => {
     device.releaseStream()
     expect(await running).toMatchObject({
       status: 'failed',
-      reason: 'thrown at once'
+      reason: 'thrown at once (COMMAND_FAILED)'
     })
     expect(existsSync(join(dir, 'run', 'live.mp4'))).toBe(true)
   })
@@ -976,7 +994,7 @@ describe('media', () => {
     })
     expect(failed).toMatchObject({
       status: 'failed',
-      reason: 'Gone is not visible'
+      reason: 'Gone is not visible (COMMAND_FAILED)'
     })
     expect(failed.media[0]).toMatchObject({ verdict: 'not-available' })
     expect(failed.media[0].reason).toMatch(/^Saving live\.mp4: /)
@@ -999,7 +1017,7 @@ describe('media', () => {
     })
     expect(result).toMatchObject({
       status: 'failed',
-      reason: 'Gone is not visible'
+      reason: 'Gone is not visible (COMMAND_FAILED)'
     })
     expect(result.media).toEqual([
       {
@@ -1007,7 +1025,7 @@ describe('media', () => {
         role: 'phone',
         kind: 'stream',
         verdict: 'not-available',
-        reason: 'stream: PEER_UNAVAILABLE'
+        reason: 'stream: refused (PEER_UNAVAILABLE)'
       }
     ])
   })
@@ -1019,7 +1037,7 @@ describe('media', () => {
     })
     const result = await media(async ctx => {
       await ctx.recordScreen('phone', 'clip', async () => {
-        await ctx.device('phone').back({})
+        await ctx.device('phone').back()
       })
       await ctx.streamScreen('phone', 'live', { seconds: 1 }, async () => {})
     })
@@ -1031,14 +1049,14 @@ describe('media', () => {
         role: 'phone',
         kind: 'recording',
         verdict: 'not-available',
-        reason: 'no capture'
+        reason: 'no capture (COMMAND_FAILED)'
       },
       {
         name: 'live',
         role: 'phone',
         kind: 'stream',
         verdict: 'not-available',
-        reason: 'no capture'
+        reason: 'no capture (CAPTURE_UNAVAILABLE)'
       }
     ])
   })
@@ -1050,7 +1068,7 @@ describe('media', () => {
     })
     expect(fault).toMatchObject({
       status: 'harness-error',
-      reason: 'stream: PEER_UNAVAILABLE'
+      reason: 'stream: refused (PEER_UNAVAILABLE)'
     })
 
     fake()
@@ -1121,7 +1139,7 @@ describe('the tour', () => {
       tour,
       'tour',
       handoff(),
-      { mason: { attach: async () => device }, cli },
+      { ...makeLive(device), cli },
       { control, e2eDir }
     )
     expect(result).toMatchObject({
@@ -1220,12 +1238,13 @@ describe('the tour', () => {
                     deviceClass: 'android-phone',
                     lease: 'lease-2',
                     os: 'android',
-                    osMajor: 16
+                    osMajor: 16,
+                    attach: {}
                   }
                 },
                 apps: { 'edge-android': appId }
               }),
-          { mason: { attach: async () => device }, cli: tourCli.cli },
+          { ...makeLive(device), cli: tourCli.cli },
           // The runner passes no e2eDir, so the pins come from this checkout:
           mode === 'default e2e dir' ? { control } : { control, e2eDir }
         )

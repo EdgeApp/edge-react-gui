@@ -23,7 +23,7 @@ export async function goBack(
   role?: string
 ): Promise<void> {
   const device = ctx.device(role)
-  if (ctx.platform(role) === 'android') await device.back({})
+  if (ctx.platform(role) === 'android') await device.back()
   else await tapFirm(device, { id: 'chevronBack' })
   await device.waitForAnimationToEnd({})
 }

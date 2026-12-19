@@ -110,8 +110,8 @@ export interface LockOptions {
 let currentRunId: string | undefined
 
 /**
- * Names the run every lock and claim this process takes is held for, and
- * the build download's part file (a run sets it when it starts).
+ * Names the run every lock and claim this process takes is held for (a run
+ * sets it when it starts).
  */
 export function setLockRunId(runId: string | undefined): void {
   currentRunId = runId
