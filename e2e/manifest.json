@@ -50,6 +50,61 @@
       "file": "e2e/tests/accounts/login/wallets.e2e.ts"
     },
     {
+      "id": "notifications/push/priceChange#tapOpensPriceModal",
+      "title": "Opening a price push shows the Price Notification modal for its asset, and Exchange opens the swap scene",
+      "kind": "e2e",
+      "covers": [
+        "src/components/services/DeepLinkingManager.tsx",
+        "src/util/PushMessageParser.ts",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/actions/NotificationActions.ts",
+        "src/components/modals/ButtonsModal.tsx",
+        "src/components/scenes/SwapCreateScene.tsx",
+        "e2e/core/priceAlert.ts",
+        "e2e/rigs/notifications.ts",
+        "e2e/rigs/priceAlert.ts"
+      ],
+      "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "spec": "notifications/push/priceChange",
+      "file": "e2e/tests/notifications/push/priceChange.e2e.ts"
+    },
+    {
       "id": "platform/devices/largePhone#walletList",
       "title": "The wallet list on the larger iPhone",
       "kind": "e2e",

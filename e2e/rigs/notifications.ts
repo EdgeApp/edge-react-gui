@@ -1,5 +1,9 @@
 import type { EdgeE2eContext } from '../core/context'
-import { hierarchyTexts } from '../core/device'
+import {
+  ELEMENT_TIMEOUT_MS,
+  type HierarchyNode,
+  hierarchyTexts
+} from '../core/device'
 
 /**
  * How long the shade is looked at for a text, and how long apart. Firebase
@@ -10,6 +14,8 @@ const NOTIFICATION_WAIT_MS = 120000
 const NOTIFICATION_RETRY_MS = 10000
 /** How long a new notification's banner shows before it joins the list. */
 const BANNER_MS = 8000
+/** How long the swipe that opens an iPhone's notification takes. */
+const OPEN_SWIPE_MS = 600
 
 /** Opens the phone's notification shade (Android) or Notification Center (iOS) from the home screen. */
 async function openNotifications(
@@ -44,7 +50,7 @@ export async function openNotificationsShowing(
   text: string,
   role?: string
 ): Promise<void> {
-  const pattern = new RegExp(`^(?:${text})$`, 's')
+  const pattern = wholeText(text)
   const deadline = Date.now() + NOTIFICATION_WAIT_MS
   for (;;) {
     await openNotifications(ctx, role)
@@ -63,6 +69,54 @@ export async function openNotificationsShowing(
     }
     await closeNotifications(ctx, role)
     await new Promise(resolve => setTimeout(resolve, NOTIFICATION_RETRY_MS))
+  }
+}
+
+/**
+ * Opens the notification that shows `text` in the open shade, which brings
+ * its app to the front. On Android that is a tap. In an iPhone's Notification
+ * Center a tap sent by Mason only slides the notification aside for a moment,
+ * over an Open button, and opens nothing, so there it is the swipe to the
+ * right that opens it, across the notification. Either way the app gets the
+ * same event: its notification was opened.
+ */
+export async function openNotification(
+  ctx: EdgeE2eContext,
+  text: string,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  if (ctx.platform(role) === 'android') {
+    await device.tapOn({ text, timeout: ELEMENT_TIMEOUT_MS })
+    return
+  }
+  await device.assertVisible({ text, timeout: ELEMENT_TIMEOUT_MS })
+  const bounds = boundsShowing(await device.hierarchy(), wholeText(text))
+  if (bounds == null) {
+    throw new Error(`The notification "${text}" has no place on the screen`)
+  }
+  const y = Math.round(bounds.y + bounds.height / 2)
+  await device.swipe({
+    start: `${Math.round(bounds.x + bounds.width / 8)}, ${y}`,
+    end: `${Math.round(bounds.x + bounds.width)}, ${y}`,
+    duration: OPEN_SWIPE_MS
+  })
+}
+
+/** `text` as a pattern for an element's whole text. */
+const wholeText = (text: string): RegExp => new RegExp(`^(?:${text})$`, 's')
+
+/** The box of the first element, depth first, whose text matches. */
+function boundsShowing(
+  node: HierarchyNode,
+  pattern: RegExp
+): HierarchyNode['bounds'] {
+  if (node.bounds != null && node.text != null && pattern.test(node.text)) {
+    return node.bounds
+  }
+  for (const child of node.children ?? []) {
+    const found = boundsShowing(child, pattern)
+    if (found != null) return found
   }
 }
 
