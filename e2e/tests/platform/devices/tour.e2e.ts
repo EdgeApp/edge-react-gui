@@ -50,6 +50,7 @@ export default defineHarness({
     }
   },
   stack: 'isolated',
+  world: 'fixture',
   fixtures: ['hello'],
   cli: true,
   apps: ['edge-ios', 'edge-android'],
