@@ -130,7 +130,7 @@ describe('the lane rules', () => {
     expect(
       problemsOf([{ ...lane, scenarios: ['cat/thing#one', 'cat/thing#one'] }])
     ).toEqual([
-      'lanes.json: cat/thing#one is listed 2 times: things (LANE1), things (LANE1)',
+      'lanes.json: things (LANE1): scenarios: cat/thing#one is listed 2 times',
       'lanes.json: cat/thing#two is in no lane'
     ])
     expect(

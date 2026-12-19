@@ -95,7 +95,7 @@ phone, with the app installed once. Every scenario is in exactly one lane of
 `validate` refuses a `lanes.json` it cannot read, a field of the wrong shape,
 and a lane that breaks a rule:
 
-- every scenario exists and is in exactly one lane, and lane ids and names are unique;
+- every scenario exists and is in exactly one lane, listed once, and lane ids and names are unique;
 - every scenario's `world` is the lane's, and so is its push mode (`stackOptions`, `capture` without one);
 - the scenarios' own minutes add up to at most 30;
 - `funds` is true exactly when a scenario declares it; an empty lane keeps its mark;
