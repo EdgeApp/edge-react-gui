@@ -1153,6 +1153,33 @@ describe('lane run', () => {
     assert.equal(b.fake.devices.leases.size, 0)
   })
 
+  it('installs again for the next scenario after a clearState that broke, its app stopped first', async () => {
+    const b = bench()
+    let clears = 0
+    b.fake.devices.fail = ({ path }) =>
+      path.endsWith('/clearState') && ++clears === 1
+        ? { status: 502, code: 'DEVICE_ERROR', message: 'devicectl' }
+        : undefined
+    const answer = await b.lane()
+    assert.deepEqual(
+      laneJson(answer).scenarios.map(row => row.status),
+      ['harness-error', 'passed', 'passed'],
+      b.deps.lines.join('\n')
+    )
+    // Once more, and not for the third:
+    const { events } = b
+    assert.equal(count(events, 'install'), 2)
+    const broken = events.indexOf('clear')
+    assert.deepEqual(
+      events
+        .slice(broken + 1)
+        .filter(event => ['kill', 'restore hello', 'install'].includes(event))
+        .slice(0, 3),
+      ['kill', 'restore hello', 'install']
+    )
+    assert.equal(count(events, 'lease'), 1)
+  })
+
   it('ends at a scenario during which its lease ended, with the rest not run and its stack down', async () => {
     const lose = (b: Bench): void => {
       // An admin releases it, and another person takes the phone:
