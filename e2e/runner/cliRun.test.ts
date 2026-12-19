@@ -243,9 +243,7 @@ describe('the run, devices and goldens commands', () => {
     const s = await served()
     s.fake.devices.addPhone({ id: 'phone-4@lab', platform: 'android' })
     try {
-      const { checkout, harness } = fixtureCheckout({
-        spec: FIXTURE_SPEC.replace("fixtures: ['hello'],", '')
-      })
+      const { checkout, harness } = fixtureCheckout()
       const lane = {
         id: 'LANE1',
         name: 'a',
