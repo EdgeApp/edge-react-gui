@@ -787,7 +787,10 @@ every secret hidden:
   and left it up (a scenario failed, or it could not be taken down);
 - `phone`: `id`, `class` and `os`;
 - `scenarios`: each one's `id`, `status`, `reason`, elapsed `minutes` and
-  `runDir`. One that has not run has no `status`.
+  `runDir`. One the lane has not reached, or never did because it stopped in
+  steps 2 to 4 or on a stray error, has no `status`. One skipped, for want of
+  a phone say, has the status of the scenario the lane stopped at, a `reason`
+  that starts `not run: ` and no `runDir`.
 
 ## Goldens
 
