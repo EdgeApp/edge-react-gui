@@ -29,17 +29,17 @@ npm run -s e2e -- select --changed <file>… | --base <ref>
 npm run -s e2e -- world build|verify <world> --stack <handle file>
 ```
 
-| Path                            | Holds                                                                                                                               |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                |
-| `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `swap`, `permissions`) and fixed `prices` |
-| `core/`                         | the spec, the harness, its context, checkpoints, goldens, media, world tooling, `validate`, the lint, `manifest`, `select`, lanes   |
-| `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it |
-| `fixtures/`                     | `stack/apiKeys.json`, `stack/fixedRates.json`, `stack/coinrank.json`, and one folder per world under `worlds/`                      |
-| `goldens.json`, `goldens/edge/` | the goldens' folder and stage parents, and one pin per golden checkpoint                                                            |
-| `lanes.json`                    | the lanes, each with its scenarios in the order they run; see Lanes below                                                           |
-| `manifest.json`                 | every scenario's spec, surfaces, needs, world kind, funds mark, `covers` and its own minutes                                        |
-| `stack/`                        | the control server, copied onto every stack                                                                                         |
+| Path                            | Holds                                                                                                                                                                         |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                                                          |
+| `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `swap`, `permissions`, `notifications`, `priceAlert`, `cleanUp`) and fixed `prices` |
+| `core/`                         | the spec, the harness, its context, checkpoints, goldens, media, world tooling, `validate`, the lint, `manifest`, `select`, lanes                                             |
+| `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it                                           |
+| `fixtures/`                     | `stack/apiKeys.json`, `stack/fixedRates.json`, `stack/coinrank.json`, and one folder per world under `worlds/`                                                                |
+| `goldens.json`, `goldens/edge/` | the goldens' folder and stage parents, and one pin per golden checkpoint                                                                                                      |
+| `lanes.json`                    | the lanes, each with its scenarios in the order they run; see Lanes below                                                                                                     |
+| `manifest.json`                 | every scenario's spec, surfaces, needs, world kind, funds mark, `covers` and its own minutes                                                                                  |
+| `stack/`                        | the control server, copied onto every stack                                                                                                                                   |
 
 ## Writing a spec
 

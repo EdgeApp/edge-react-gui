@@ -1,5 +1,6 @@
 import { ELEMENT_TIMEOUT_MS } from '../../../core/device'
 import { defineHarness } from '../../../core/e2eSpec'
+import { cleanUp } from '../../../rigs/cleanUp'
 import { signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
 import { appName, launchCameraUnasked } from '../../../rigs/permissions'
@@ -33,6 +34,7 @@ export default defineHarness({
     'src/components/services/PermissionsManager.tsx',
     'src/components/themed/SideMenu.tsx',
     'e2e/core/appName.ts',
+    'e2e/rigs/cleanUp.ts',
     'e2e/rigs/permissions.ts'
   ],
   surfaces: {
@@ -55,6 +57,7 @@ export default defineHarness({
   scenarios: {
     async deniedThenSettings(ctx) {
       const device = ctx.device('phone')
+      let passed = false
       try {
         await launchCameraUnasked(ctx, 'phone')
         await signInWithPassword(ctx, ctx.account('user'), 'phone')
@@ -101,9 +104,14 @@ export default defineHarness({
             }
           ]
         })
+        passed = true
       } finally {
-        // The next scenario finds the home screen, not the settings:
-        await device.pressKey({ key: 'Home' })
+        await cleanUp(ctx, passed, [
+          // The next scenario finds the home screen, not the settings:
+          async () => {
+            await device.pressKey({ key: 'Home' })
+          }
+        ])
       }
     }
   }

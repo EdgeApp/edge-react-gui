@@ -150,6 +150,7 @@
         "src/components/services/PermissionsManager.tsx",
         "src/components/themed/SideMenu.tsx",
         "e2e/core/appName.ts",
+        "e2e/rigs/cleanUp.ts",
         "e2e/rigs/permissions.ts"
       ],
       "stack": "isolated",
@@ -226,6 +227,9 @@
         "e2e/core/stackLink.ts",
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/notifications.ts",
+        "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
@@ -302,6 +306,9 @@
         "e2e/core/stackLink.ts",
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/notifications.ts",
+        "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
@@ -378,6 +385,9 @@
         "e2e/core/stackLink.ts",
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/notifications.ts",
+        "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
@@ -454,6 +464,9 @@
         "e2e/core/stackLink.ts",
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/notifications.ts",
+        "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
@@ -530,6 +543,9 @@
         "e2e/core/stackLink.ts",
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/notifications.ts",
+        "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
@@ -606,6 +622,9 @@
         "e2e/core/stackLink.ts",
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/notifications.ts",
+        "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
@@ -682,6 +701,9 @@
         "e2e/core/stackLink.ts",
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/notifications.ts",
+        "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
@@ -758,6 +780,9 @@
         "e2e/core/stackLink.ts",
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/notifications.ts",
+        "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
