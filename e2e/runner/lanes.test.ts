@@ -483,6 +483,11 @@ describe('lane run', () => {
         },
         {},
         /has one phone, and cat\/thing#one needs 2 on ios-app/
+      ],
+      [
+        { lane: { with: { 'edge-core-jss': 'x' } } },
+        {},
+        /^things \(LANE5\): with: --with names no known module edge-core-jss; the modules are .*edge-core-js/
       ]
     ]
     for (const [setup, given, reason] of cases) {
@@ -495,6 +500,73 @@ describe('lane run', () => {
       assert.deepEqual(b.events, [])
       assert.equal(existsSync(b.deps.config.runsDir), false)
     }
+  })
+
+  it('refuses a lane whose scenarios need different phones', async () => {
+    const b = bench({
+      specs: {
+        'cat/a': specOf('cat/a', { one: PASS }),
+        'cat/b': specOf('cat/b', { one: PASS })
+      },
+      lane: { scenarios: ['cat/a#one', 'cat/b#one'] }
+    })
+    // A feature, which no spec can name yet, so the harness answers it:
+    const { load } = b.deps
+    b.deps.load = file => {
+      const loaded = load(file)
+      const normalizedNeeds = (spec: any): any => {
+        const needs = loaded.harness.normalizedNeeds(spec)
+        if (spec.id === 'cat/b') needs.surfaces[0].roles[0].features.push('nfc')
+        return needs
+      }
+      return { ...loaded, harness: { ...loaded.harness, normalizedNeeds } }
+    }
+    const answer = await b.lane()
+    assert.equal(answer.status, 'blocked')
+    assert.equal(
+      answer.reason,
+      'things (LANE5) has one phone, and cat/b#one needs ios-phone nfc, not the ios-phone of cat/a#one'
+    )
+    assert.deepEqual(b.events, [])
+  })
+
+  it('names the spec that does not load or cannot be checked', async () => {
+    const throwing = bench({
+      specs: { [SPEC]: 'const none = undefined\nexport default none.b' }
+    })
+    const answer = await throwing.lane()
+    assert.equal(answer.status, 'harness-error')
+    assert.match(
+      answer.reason ?? '',
+      /^cat\/thing: does not load: Cannot read properties of undefined/
+    )
+
+    const b = bench()
+    const { load } = b.deps
+    b.deps.load = file => ({
+      ...load(file),
+      get spec(): any {
+        return new Proxy(
+          {},
+          {
+            get: () => {
+              throw new Error('unreadable')
+            }
+          }
+        )
+      }
+    })
+    assert.equal(
+      (await b.lane()).reason,
+      'cat/thing: could not be checked: unreadable'
+    )
+    // One that blocks still does:
+    b.deps.load = () => {
+      throw new Blocked('no harness here')
+    }
+    const refused = await b.lane()
+    assert.equal(refused.status, 'blocked')
+    assert.equal(refused.reason, 'cat/thing: does not load: no harness here')
   })
 
   it('leaves a lane.json with the status and reason when it stops before its scenarios', async () => {

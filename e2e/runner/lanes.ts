@@ -3,7 +3,8 @@
 // once. In order:
 //
 //   1. read the lane and its specs, and hold it to the lane rules
-//      (core/lanes.ts) and to one phone on the surface (planLane);
+//      (core/lanes.ts), to modules --with knows and to one phone on the
+//      surface (planLane);
 //   2. fetch the testing secrets it needs and check the devices target lists
 //      a phone for it;
 //   3. build the checkout's CLI, when a scenario calls it, and the app with
@@ -29,9 +30,17 @@ import { errorMessage } from '../../src/util/errorMessage'
 import type { EdgeE2eSpec } from '../core/e2eSpec'
 import { type Lane, laneLabel, laneProblems, readLanes } from '../core/lanes'
 import { type LoadedSpec, validateSpec } from '../core/validate'
+import { describeNeed } from './capabilities'
+import { parseWiths } from './compositions/compositions'
 import { setLockRunId } from './compositions/dirLock'
 import { Containment } from './contain'
-import { Blocked, EXIT_CODES, type RunStatus, setupStatusOf } from './errors'
+import {
+  Blocked,
+  EXIT_CODES,
+  HarnessFault,
+  type RunStatus,
+  setupStatusOf
+} from './errors'
 import { osMajorOf, pinsFor, readSuite, scenarioPrefix } from './goldens'
 import { type NormalizedNeeds, readNeeds } from './harness'
 import { MasonWatch } from './masonOutage'
@@ -103,6 +112,9 @@ export interface LaneAnswer {
 /** A lane that may run on a surface: its scenarios and the one phone they need. */
 export interface LanePlan {
   lane: Lane
+  /** The lane's `with`, as `--with` takes them. */
+  withs: string[]
+  /** The phone every scenario needs. */
   role: NormalizedNeeds['surfaces'][number]['roles'][number]
   scenarios: Array<{
     id: string
@@ -135,10 +147,23 @@ export function worstStatus(statuses: RunStatus[]): RunStatus {
 const minutesBetween = (from: Date, to: Date): number =>
   Math.round((to.getTime() - from.getTime()) / 6000) / 10
 
+/** Runs a check; an error it throws then starts with what was checked. */
+function checking<T>(what: string, check: () => T): T {
+  try {
+    return check()
+  } catch (error) {
+    const message = `${what}: ${errorMessage(error)}`
+    throw setupStatusOf(error) === 'blocked'
+      ? new Blocked(message)
+      : new HarnessFault(message)
+  }
+}
+
 /**
  * Reads a lane and checks that it can run on the surface, with nothing
- * procured. An unknown or empty lane, one that breaks a lane rule, a scenario
- * without the surface and a surface of several roles each block.
+ * procured. An unknown or empty lane, one that breaks a lane rule or builds
+ * with an unknown module, a scenario without the surface, a surface of several
+ * roles and scenarios that need different phones each block.
  */
 export function planLane(
   load: RunDeps['load'],
@@ -158,6 +183,10 @@ export function planLane(
     )
   if (lane.scenarios.length === 0)
     throw new Blocked(`${laneLabel(lane)} has no scenarios yet`)
+  const withs = Object.entries(lane.with ?? {}).map(
+    ([module, ref]) => `${module}=${ref}`
+  )
+  checking(`${laneLabel(lane)}: with`, () => parseWiths(withs))
 
   // Only this lane's specs, so a broken spec elsewhere does not stop it:
   const specs: LoadedSpec[] = []
@@ -167,8 +196,12 @@ export function planLane(
     const file = join(e2eDir, 'tests', `${specId}.e2e.ts`)
     // laneProblems names the scenarios of a spec that is not there:
     if (!existsSync(file)) continue
-    const { spec, harness } = load(file)
-    const found = validateSpec(spec, file, e2eDir)
+    const { spec, harness } = checking(`${specId}: does not load`, () =>
+      load(file)
+    )
+    const found = checking(`${specId}: could not be checked`, () =>
+      validateSpec(spec, file, e2eDir)
+    )
     broken.push(...found.map(problem => `${specId}: ${problem}`))
     if (found.length > 0) continue
     specs.push({ file, spec: spec as unknown as EdgeE2eSpec })
@@ -199,7 +232,16 @@ export function planLane(
       )
     return surface.roles[0]
   })
-  return { lane, role: roles[0], scenarios }
+  // The lane's phone is leased for the first scenario and kept for the rest:
+  const phones = roles.map(role => describeNeed(role))
+  const other = phones.findIndex(phone => phone !== phones[0])
+  if (other !== -1)
+    throw new Blocked(
+      `${laneLabel(lane)} has one phone, and ${scenarios[other].id} needs ${
+        phones[other]
+      }, not the ${phones[0]} of ${scenarios[0].id}`
+    )
+  return { lane, withs, role: roles[0], scenarios }
 }
 
 /** Runs one lane; answers its status and exit code. Never throws. */
@@ -220,7 +262,7 @@ export async function runLane(
     say(`${status}: ${reason}`)
     return { status, exitCode: EXIT_CODES[status], laneDir: '', reason }
   }
-  const { lane, role, scenarios } = plan
+  const { lane, withs, role, scenarios } = plan
   const started = deps.now()
   const minutesSince = (from: Date): number => minutesBetween(from, deps.now())
   // This run's own, whatever --run-dir is: it labels the lane's lease, and
@@ -289,9 +331,6 @@ export async function runLane(
     const edgeCli = scenarios.some(({ needs }) => needs.cli === true)
       ? await deps.edgeCli(checkout)
       : undefined
-    const withs = Object.entries(result.with).map(
-      ([module, ref]) => `${module}=${ref}`
-    )
     const build = await deps.build(withs, checkout, { production: false })
     const laneDeps: RunDeps = {
       ...deps,
