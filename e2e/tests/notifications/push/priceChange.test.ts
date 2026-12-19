@@ -3,7 +3,7 @@ import { describe, expect, it, jest } from '@jest/globals'
 import { DEVELOP_APP_ID } from '../../../core/appName'
 import type { CheckpointOptions, EdgeE2eContext } from '../../../core/context'
 import { RATES_DATA } from '../../../core/rateHistory'
-import { HarnessError } from '../../../core/result'
+import { CheckpointFailure, HarnessError } from '../../../core/result'
 import { WELCOME_TEXT } from '../../../rigs/launch'
 import { SIGN_IN_TEXT } from '../../../rigs/login'
 import { BITCOIN_UP } from '../../../rigs/priceAlert'
@@ -213,7 +213,7 @@ describe('the price push spec', () => {
 
   it('fails the app for a missing button, and cleans up', async () => {
     const { steps, calls, error } = await run({ buttons: ['Buy', 'Exchange'] })
-    expect(error).not.toBeInstanceOf(HarnessError)
+    expect(error).toBeInstanceOf(CheckpointFailure)
     expect((error as Error).message).toBe(
       'The Price Notification modal has no Sell button under its message'
     )

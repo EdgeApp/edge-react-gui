@@ -6,6 +6,7 @@ import {
   PRICE_QUESTION,
   priceModalButtons
 } from '../../../core/priceAlert'
+import { CheckpointFailure } from '../../../core/result'
 import {
   openNotification,
   openNotificationsShowing
@@ -102,7 +103,7 @@ export default defineHarness({
             label => !shown.includes(label)
           )
           if (missing.length > 0) {
-            throw new Error(
+            throw new CheckpointFailure(
               `The Price Notification modal has no ${missing.join(
                 ', '
               )} button under its message`
