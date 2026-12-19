@@ -175,7 +175,10 @@ describe('the run, devices and goldens commands', () => {
   it('runs a lane against the served fake, prints its lane.json, and answers its exit code', async () => {
     const s = await served()
     try {
-      const { checkout, harness } = fixtureCheckout()
+      // A spec that lacks a field the lane rules read:
+      const { checkout, harness } = fixtureCheckout({
+        spec: FIXTURE_SPEC.replace("  world: 'fixture',\n", '')
+      })
       writeFileSync(
         join(checkout, 'e2e', 'lanes.json'),
         JSON.stringify({
@@ -203,10 +206,12 @@ describe('the run, devices and goldens commands', () => {
         }
       }
       const args = ['lane', 'run', 'logins', '--surface', 'ios-app']
-      // The fixture spec lacks fields the lane rules read, so it is refused,
-      // with no lane.json to print:
+      // It is refused, with no lane.json to print:
       assert.equal(await main(args, deps), 2)
-      assert.match(s.lines[s.lines.length - 1], /title|world/)
+      assert.match(
+        s.lines[s.lines.length - 1],
+        /accounts\/login\/wallets: world must be/
+      )
 
       const world = join(checkout, 'e2e', 'fixtures', 'worlds', 'hello')
       mkdirSync(world, { recursive: true })
@@ -215,12 +220,7 @@ describe('the run, devices and goldens commands', () => {
         'export const world = { accounts: [{}] }'
       )
       writeFileSync(join(world, 'accounts.json'), '{}')
-      const valid = fixtureCheckout({
-        spec: FIXTURE_SPEC.replace(
-          "kind: 'e2e',",
-          "kind: 'e2e', world: 'fixture',"
-        )
-      })
+      const valid = fixtureCheckout()
       for (const path of ['lanes.json', 'fixtures'])
         cpSync(join(checkout, 'e2e', path), join(valid.checkout, 'e2e', path), {
           recursive: true

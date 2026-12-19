@@ -25,12 +25,13 @@ import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
+import { errorMessage } from '../../src/util/errorMessage'
 import type { EdgeE2eSpec } from '../core/e2eSpec'
 import { type Lane, laneLabel, laneProblems, readLanes } from '../core/lanes'
 import { type LoadedSpec, validateSpec } from '../core/validate'
 import { setLockRunId } from './compositions/dirLock'
 import { Containment } from './contain'
-import { Blocked, EXIT_CODES, type RunStatus, statusOf } from './errors'
+import { Blocked, EXIT_CODES, type RunStatus, setupStatusOf } from './errors'
 import { osMajorOf, pinsFor, readSuite, scenarioPrefix } from './goldens'
 import { type NormalizedNeeds, readNeeds } from './harness'
 import { MasonWatch } from './masonOutage'
@@ -130,14 +131,9 @@ export function worstStatus(statuses: RunStatus[]): RunStatus {
   )
 }
 
-/** A setup error's status: what breaks there is never the app's failure. */
-const setupStatusOf = (error: unknown): RunStatus => {
-  const status = statusOf(error)
-  return status === 'failed' ? 'harness-error' : status
-}
-
-const messageOf = (error: unknown): string =>
-  (error as Error | undefined)?.message ?? String(error)
+/** The minutes from one time to another, to a tenth. */
+const minutesBetween = (from: Date, to: Date): number =>
+  Math.round((to.getTime() - from.getTime()) / 6000) / 10
 
 /**
  * Reads a lane and checks that it can run on the surface, with nothing
@@ -220,14 +216,13 @@ export async function runLane(
     plan = planLane(deps.load, options)
   } catch (error) {
     const status = setupStatusOf(error)
-    const reason = hide(messageOf(error))
+    const reason = hide(errorMessage(error))
     say(`${status}: ${reason}`)
     return { status, exitCode: EXIT_CODES[status], laneDir: '', reason }
   }
   const { lane, role, scenarios } = plan
   const started = deps.now()
-  const minutesSince = (from: Date): number =>
-    Math.round((deps.now().getTime() - from.getTime()) / 6000) / 10
+  const minutesSince = (from: Date): number => minutesBetween(from, deps.now())
   // This run's own, whatever --run-dir is: it labels the lane's lease, and
   // another run of the lane under the same key must not share it.
   const runId = `lane-${lane.name}-${surface}-${stamp(started)}-${randomBytes(
@@ -376,7 +371,7 @@ export async function runLane(
     }
   } catch (error) {
     stopped = setupStatusOf(error)
-    result.reason = watch?.reason(messageOf(error)) ?? messageOf(error)
+    result.reason = watch?.reason(errorMessage(error)) ?? errorMessage(error)
   }
 
   // 6. The phone, then the stack:
@@ -407,7 +402,7 @@ export async function runLane(
         say(`stack ${id} is down`)
       } catch (error) {
         result.stack.kept = true
-        say(`could not take down ${id}: ${messageOf(error)}`)
+        say(`could not take down ${id}: ${errorMessage(error)}`)
       }
     }
   }
@@ -418,7 +413,7 @@ export async function runLane(
   try {
     write()
   } catch (error) {
-    say(`could not write ${join(laneDir, LANE_JSON)}: ${messageOf(error)}`)
+    say(`could not write ${join(laneDir, LANE_JSON)}: ${errorMessage(error)}`)
   }
   for (const row of result.scenarios)
     say(
