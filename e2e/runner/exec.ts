@@ -222,6 +222,61 @@ export const execInherit = async (
   })
 
 /**
+ * Runs a child process, handing each line of its stdout and stderr to `line`
+ * as it is written, and answers its exit code after the last one. A spawn
+ * failure is a line and code 127. For `lanes run`.
+ */
+export const execLines = async (
+  file: string,
+  args: string[],
+  options: { cwd?: string; env?: NodeJS.ProcessEnv },
+  line: (text: string) => void
+): Promise<number> =>
+  await new Promise(resolve => {
+    const child = spawn(file, args, {
+      ...options,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    const pipes = [child.stdout, child.stderr]
+    // What each pipe has written of a line it has not ended:
+    const rests = pipes.map(pipe => {
+      const rest = { text: '' }
+      pipe.setEncoding('utf8')
+      pipe.on('data', (chunk: string) => {
+        const lines = (rest.text + chunk).split(/\r?\n/)
+        rest.text = lines.pop() ?? ''
+        lines.forEach(text => {
+          line(text)
+        })
+      })
+      return rest
+    })
+    let drain: NodeJS.Timeout | undefined
+    const settle = (code: number): void => {
+      clearTimeout(drain)
+      for (const { text } of rests) if (text !== '') line(text)
+      resolve(code)
+    }
+    let spawned = true
+    child.on('error', error => {
+      spawned = false
+      line(error.message)
+      settle(127)
+    })
+    // As for execFile, a process the child started may hold its output open:
+    child.on('exit', () => {
+      drain = setTimeout(() => {
+        setImmediate(() => {
+          for (const pipe of pipes) pipe.destroy()
+        })
+      }, EXIT_DRAIN_MS)
+    })
+    child.on('close', code => {
+      if (spawned) settle(code ?? 1)
+    })
+  })
+
+/**
  * A line as a terminal shows it: one a progress meter redrew with `\r`
  * shows only its last state.
  */
