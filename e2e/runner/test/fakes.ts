@@ -672,7 +672,7 @@ export function serverRepo(): ServerRepo {
   }
 }
 
-/** A GUI checkout with the control server, a world and the API-key fixture. */
+/** A GUI checkout with the control server, a world, the API-key fixture and the CAPTCHA modes. */
 export function guiCheckout(): { path: string; apiKeysPath: string } {
   const path = mkdtempSync(join(tmpdir(), 'edge-e2e-gui-'))
   mkdirSync(join(path, 'e2e', 'stack'), { recursive: true })

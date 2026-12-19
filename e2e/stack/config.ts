@@ -132,11 +132,7 @@ function asOptionalPush(raw: unknown): StackPush | undefined {
 
 function asOptionalCaptcha(raw: unknown): CaptchaModes | undefined {
   if (raw == null) return
-  try {
-    return asCaptchaModes(raw)
-  } catch (error: unknown) {
-    throw new TypeError(`config: ${(error as Error).message}`)
-  }
+  return asCaptchaModes(raw, 'config: captcha')
 }
 
 function asOptionalPort(raw: unknown, name: string): number | undefined {

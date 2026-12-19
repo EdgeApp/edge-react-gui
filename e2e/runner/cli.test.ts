@@ -786,6 +786,12 @@ describe('the e2e CLI', () => {
     writeFileSync(bare, '{')
     assert.equal(await check(bare), 2)
     assert.equal(lines[0], `blocked: ${bare} is not a JSON handle file`)
+    const missing = join(home, 'missing.json')
+    assert.equal(await check(missing), 2)
+    assert.equal(
+      lines[0],
+      `blocked: --stack takes a stack id or a handle file, not ${missing}`
+    )
     assert.equal(await run(['stack', 'check', 'egress']), 2)
     assert.match(
       lines[lines.length - 1],

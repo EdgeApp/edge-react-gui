@@ -22,7 +22,12 @@ export function readCaptchaModes(checkout: string): CaptchaModes {
   try {
     text = readFileSync(path, 'utf8')
   } catch (error) {
-    throw new Blocked(`the CAPTCHA modes file ${path} is missing`)
+    const { code, message } = error as NodeJS.ErrnoException
+    throw new Blocked(
+      code === 'ENOENT'
+        ? `the CAPTCHA modes file ${path} is missing`
+        : `the CAPTCHA modes file ${path} cannot be read: ${message}`
+    )
   }
   let json: unknown
   try {

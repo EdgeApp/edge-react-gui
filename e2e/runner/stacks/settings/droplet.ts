@@ -170,7 +170,7 @@ export function serviceUnitsOf(servers: Servers): UnitName[] {
   return [...SERVER_NAMES, ...daemonsOf(servers).map(item => item.name)]
 }
 
-/** The control server's systemd unit. It runs as root: its key routes restart the login and info units. */
+/** The control server's systemd unit. It runs as root: its routes restart the server units. */
 export function controlUnitOf(): string {
   return `[Unit]
 Description=Edge e2e stack control server

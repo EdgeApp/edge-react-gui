@@ -8,6 +8,7 @@
 //   stack status
 //   stack reap
 //   stack handle <id>
+//   stack check egress --stack <id|handle file>
 //   stack ssh <id> [--forward <local>:<remote>]… [-- <command>…]
 //
 // Mason is the record: nothing about a stack is kept on this machine but
@@ -45,9 +46,12 @@
 // e2e/fixtures/stack/fixedRates.json, else the built-in default
 // (fixedRates.ts). Its coinrank is the checkout's
 // e2e/fixtures/stack/coinrank.json (coinrank.ts), which the control server
-// writes into Redis. By default the push server records each push in
-// `push-captures` instead of sending it; a `--push deliver` stack sends it
-// through Firebase, with the app key's `adminsdk` service account.
+// writes into Redis. The login server starts in the CAPTCHA mode `off`, and
+// the control server holds all six modes of the checkout's
+// e2e/fixtures/stack/captcha.json (captcha.ts). By default the push server
+// records each push in `push-captures` instead of sending it; a
+// `--push deliver` stack sends it through Firebase, with the app key's
+// `adminsdk` service account.
 
 import { randomBytes } from 'node:crypto'
 import { lookup as dnsLookup } from 'node:dns/promises'

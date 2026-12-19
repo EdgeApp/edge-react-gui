@@ -17,6 +17,7 @@ import {
 } from '@jest/globals'
 
 import { makeFakeCouch } from '../test/fakeCouch'
+import { asCaptchaModes } from './captcha'
 import { asStackConfig, loadStackConfig } from './config'
 import type { ControlDeps } from './routes'
 import {
@@ -25,6 +26,7 @@ import {
   main,
   makeControlServer,
   route,
+  systemctlFailure,
   systemdRestart,
   systemdUnitState
 } from './server.ts' // Not './server', which resolves to the server.js entry.
@@ -43,6 +45,14 @@ const config = asStackConfig({
     }
   ]
 })
+
+const captchaFixture = (): any =>
+  JSON.parse(
+    readFileSync(
+      join(__dirname, '..', 'fixtures', 'stack', 'captcha.json'),
+      'utf8'
+    )
+  )
 
 let deps: ControlDeps
 let server: Server | undefined
@@ -135,6 +145,24 @@ describe('route', () => {
   })
 })
 
+describe('POST /login/captcha', () => {
+  it('hands the body to the mode change', async () => {
+    deps.config = { ...config, captcha: asCaptchaModes(captchaFixture()) }
+    const base = await listen()
+    const response = await fetch(`${base}/login/captcha`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer secret-token' },
+      body: JSON.stringify({ mode: 'altcha' })
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({
+      mode: 'altcha',
+      restarted: ['login']
+    })
+    expect(restarted).toEqual(['edge-login'])
+  })
+})
+
 describe('makeControlServer', () => {
   it('refuses a call without the token', async () => {
     const base = await listen()
@@ -208,8 +236,30 @@ describe('systemd helpers', () => {
   it('reports a unit it cannot ask about as unknown or failed', async () => {
     const state = await systemdUnitState('edge-e2e-no-such-unit')
     expect(typeof state).toBe('string')
+    // systemd's own exit code, or ENOENT on a machine without it:
     await expect(systemdRestart('edge-e2e-no-such-unit')).rejects.toThrow(
-      'systemctl restart edge-e2e-no-such-unit failed'
+      /^systemctl restart edge-e2e-no-such-unit failed \((exit \d+|ENOENT)\): \S/
+    )
+  })
+
+  it("says why systemctl failed: its exit code and stderr, else node's message", () => {
+    const failed = (error: object, stderr: string): string =>
+      systemctlFailure(
+        ['restart', 'login'],
+        Object.assign(new Error('Command failed'), error),
+        stderr
+      ).message
+    expect(failed({ code: 5 }, 'Unit login.service not found.\n')).toBe(
+      'systemctl restart login failed (exit 5): Unit login.service not found.'
+    )
+    expect(failed({ code: 1 }, ' \n')).toBe(
+      'systemctl restart login failed (exit 1): Command failed'
+    )
+    expect(failed({ code: 'ENOENT' }, '')).toBe(
+      'systemctl restart login failed (ENOENT): Command failed'
+    )
+    expect(failed({ code: null, signal: 'SIGTERM' }, '')).toBe(
+      'systemctl restart login failed (SIGTERM): Command failed'
     )
   })
 
@@ -248,6 +298,15 @@ describe('systemd helpers', () => {
       ['reset-failed', 'login'],
       ['restart', 'login']
     ])
+  })
+
+  it('reports the uncleared count when the restart fails too', async () => {
+    const failing = async (...args: string[]): Promise<void> => {
+      throw new Error(`${args[0]} refused`)
+    }
+    await expect(systemdRestart('login', failing)).rejects.toThrow(
+      /^restart refused; before it, reset-failed refused$/
+    )
   })
 })
 
@@ -339,12 +398,7 @@ describe('config and main', () => {
     expect(() => asStackConfig({ ...base, push: { url: 'u' } })).toThrow(
       'push.adminKey'
     )
-    const captcha = JSON.parse(
-      readFileSync(
-        join(__dirname, '..', 'fixtures', 'stack', 'captcha.json'),
-        'utf8'
-      )
-    )
+    const captcha = captchaFixture()
     expect(asStackConfig({ ...base, captcha }).captcha).toEqual(captcha)
     expect(asStackConfig(base).captcha).toBeUndefined()
     expect(() =>

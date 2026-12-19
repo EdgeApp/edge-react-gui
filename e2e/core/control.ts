@@ -84,7 +84,9 @@ export interface ControlClient {
   setCoinrank: (coinrank: CoinrankInput | null) => Promise<void>
   /**
    * Puts the login server in a CAPTCHA mode and waits for it to restart, so
-   * call it before driving the app; `'off'` is the stack's own.
+   * call it before driving the app; `'off'` is the stack's own. Call it
+   * inside the `try` whose `finally` sets `'off'`: one that rejects may
+   * already have set the mode.
    */
   captcha: (mode: CaptchaMode) => Promise<void>
   /** Sends a push to a login (base64) through the stack's push server. */

@@ -19,6 +19,7 @@ import { dismissModals } from '../rigs/modals'
 import { goBack, openAssets } from '../rigs/navigation'
 import { openSettings, openSideMenu } from '../rigs/sideMenu'
 import { makeFakeCli } from '../test/fakeCli'
+import { fakeServerLog, makeFakeControl } from '../test/fakeControl'
 import {
   type FakeDevice,
   type FakeDeviceOptions,
@@ -261,23 +262,7 @@ beforeEach(() => {
     })
   )
   accessLog = ''
-  control = {
-    health: async () => ({ active: true, units: {} }),
-    restoreWorld: async () => ({ restored: {} }),
-    find: async () => [],
-    createApiKey: async () => {},
-    deleteApiKey: async () => {},
-    setFixedRates: async () => {},
-    setCoinrank: async () => {},
-    captcha: async () => {},
-    putDocs: async () => {},
-    removeDocs: async () => {},
-    notifyPush: async () => ({ status: 200 }),
-    serverLog: async (unit, since = 0) => {
-      const from = since === 'end' ? accessLog.length : since
-      return { unit, from, to: accessLog.length, text: accessLog.slice(from) }
-    }
-  }
+  control = makeFakeControl({ serverLog: fakeServerLog(() => accessLog) })
 })
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true })

@@ -65,6 +65,12 @@ export function loginConfigOf(
 /** The raised per-IP limits: every run reaches a stack from the bench's few IPs. */
 export const STACK_IP_PER_MINUTE = 600
 export const STACK_IP_PER_DAY = 20000
+/**
+ * The CAPTCHAs one IP may leave unsolved in a day. Past it the login server
+ * refuses a login or sign-up with no CAPTCHA to solve. Its own default is 5,
+ * and a dismissed CAPTCHA, or one that never gives a token, counts.
+ */
+export const STACK_CAPTCHAS_PER_DAY = 20000
 
 /**
  * login-settings/settings, written before the login server first starts.
@@ -85,6 +91,7 @@ export function loginSettingsOf(
     ipApiKey,
     ipPerMinute: STACK_IP_PER_MINUTE,
     ipPerDay: STACK_IP_PER_DAY,
+    captchaPerDay: STACK_CAPTCHAS_PER_DAY,
     ipValidationBypass: [],
     ...captcha
   }

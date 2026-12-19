@@ -245,16 +245,43 @@ Behind a bearer token it answers:
   - `hcaptcha`, `recaptcha`: that provider's CAPTCHA, with the provider's published test keys, which always pass;
   - `procaptcha-pass`, `procaptcha-fail`: Prosopo's, with its always-pass or always-fail test key.
 
-  Every mode but `off` challenges every sign-up, and every password login except one the login server exempts (`loginNeedsChallenge` in its `src/util/challenge-rules.ts`):
+  Every mode but `off` challenges every sign-up and every password login, except those the login server exempts (its `src/util/challenge-rules.ts`). A key registered through `POST /login/api-keys` with the flag `skipCreationChallenge` has no sign-up challenged, and one with `skipLoginChallenge` no password login. With any other key, a password login is exempt when:
 
   - the account has already been used from the caller's IP, such as one signed up on the same phone;
   - the account has 2FA on;
   - the login carries an approved voucher;
   - the account's login id is in `captchaBypassLogins`, `ipValidationBypass` or `scamFilterBypass` in the `settings` document of `login-settings`. A world account with `ipValidation: 'bypass'` is in `ipValidationBypass`.
 
-  So a scenario that wants a password CAPTCHA signs in to an account with none of these, such as a world account with `ipValidation: 'enforce'` that nothing has used from that IP. An account whose login id is in `captchaTestLogins` is challenged even when one of these applies, unless the login carries an approved voucher.
+  So a scenario that wants a password CAPTCHA signs in to an account with none of these, such as a world account with `ipValidation: 'enforce'` that nothing on this stack has signed in to from that IP. A world restore does not clear that history: the login server counts the last 180 days' sign-ins in its access log, which is never a world's. An account whose login id is in `captchaTestLogins` is challenged even when one of these applies, unless the login carries an approved voucher.
 
-  The login server is away while it restarts, so a scenario sets its mode before it drives the app, and sets `captcha('off')` in a `finally`. A world restore keeps the mode. No mode changes the login server's per-IP rules, `off` included: after failed logins from one IP it can still challenge a password login. A scenario that fails logins on purpose puts its account's login id in `captchaBypassLogins`, which a mode change and a world restore both keep;
+  The login server is away while it restarts, so a scenario sets its mode before it drives the app, and sets `captcha('off')` in a `finally`. The call goes inside the `try`: the route writes the mode before it restarts the server, so a call that fails may still have set it. A world restore keeps the mode.
+
+  No mode changes the login server's per-IP rules, `off` included. They challenge a password login when one of these holds. The exemptions above still apply, all but the key's `skipLoginChallenge`:
+
+  - the IP's logins of the last six hours look like guessing: one failure on each of three accounts with no success is enough, and each account the IP did sign in to allows one more;
+  - the IP has 10 vouchers of the last day that are pending or rejected.
+
+  A right password that the IP check stops counts toward both: an `enforce` account met from a new IP gets a voucher, and the login is kept as a failure.
+
+  So a scenario that fails logins on purpose puts its account's login id in `captchaBypassLogins`. `putDocs` replaces a whole document, and `settings` also holds the stack's service keys and limits, so read it, change the one field and put all of it back. Never log it. `captcha(mode)` then restarts the login server, which loads it. A mode change and a world restore both keep the entry, so the `finally` takes it out, from a fresh read. The failures still count against the IP for every other account:
+
+  ```ts
+  const editBypass = async (edit: (ids: string[]) => string[]) => {
+    const [settings] = await control.find('login-settings', { _id: 'settings' })
+    const ids = (settings.captchaBypassLogins ?? []) as string[]
+    await control.putDocs('login-settings', [
+      { ...settings, captchaBypassLogins: edit(ids) }
+    ])
+  }
+  try {
+    await editBypass(ids => [...ids, loginId])
+    await control.captcha('off')
+    // … the failed logins
+  } finally {
+    await editBypass(ids => ids.filter(id => id !== loginId))
+    await control.captcha('off')
+  }
+  ```
 
 - `POST /couch/docs { db, docs }` and `POST /couch/remove { db, ids }`: write documents into a stack database (never a system one, nor `db_api_keys`, which holds a delivering stack's Firebase sender), replacing any with the same `_id`, and delete them by id, as a test seeds what a server reads and removes it after. Nothing restarts. The rates server answers every rate older than a minute from its `rates_data` rows, so a test that writes yesterday's prices there changes the wallet list's 24-hour change; `rateHistoryDocs()` in `core/rateHistory.ts` turns `{ from, to, crypto, fiat }` entries (USD prices for every five-minute slot from `from` to `to`) into those rows;
 - `POST /push/notify { loginId, title, body }`: sends a push to a login (base64, as worlds store it) through the stack's push server. By default the stack's push server is capture-only: each would-be send is written to the `push-captures` database, which `POST /couch/find` reads, and nothing reaches a phone. A scenario whose `stackOptions` ask for `push: 'deliver'` gets a stack that sends through Firebase instead. Its publish log (`GET /server-log?unit=push-publish`) shows each message the publish daemon takes: `Send to login: <loginId>` for this route, `Send to device: <id>` for a device's own event such as a price alert. After it, a capture-only stack logs `Captured push`, and a delivering one logs any send error, a token Firebase called unregistered (`Disabling device`), or a message the daemon failed to handle (`Failed to handle message`). A successful send and a dropped one (a key row with no `adminsdk`, a device with no token) both log nothing, so only the phone shows that a push was delivered. The Couch routes refuse the push server's `db_api_keys` database, which on such a stack holds the Firebase service account.

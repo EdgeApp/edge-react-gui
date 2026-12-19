@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
 import { Blocked } from '../errors'
@@ -34,5 +34,9 @@ describe('readCaptchaModes', () => {
     assert.equal(refusal(), `the CAPTCHA modes file ${path} is not valid JSON`)
     rmSync(path)
     assert.equal(refusal(), `the CAPTCHA modes file ${path} is missing`)
+    // One that is there and cannot be read is not called missing:
+    mkdirSync(path)
+    assert.match(refusal(), / cannot be read: EISDIR/)
+    assert.ok(refusal().startsWith(`the CAPTCHA modes file ${path} `))
   })
 })

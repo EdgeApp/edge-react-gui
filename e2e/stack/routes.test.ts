@@ -21,6 +21,7 @@ import {
 } from '@jest/globals'
 
 import { type FakeCouch, makeFakeCouch } from '../test/fakeCouch'
+import { asCaptchaModes, CAPTCHA_MODES } from './captcha'
 import { COINRANK_KEY } from './coinrank'
 import type { StackConfig } from './config'
 import type { CouchDoc } from './couch'
@@ -37,6 +38,7 @@ import {
   restoreWorld,
   seedCoinrank,
   serverLog,
+  setCaptcha,
   setCoinrank,
   setFixedRates,
   UnitsNotReady
@@ -689,6 +691,129 @@ describe('API keys on a stack with a push server', () => {
     deps.config.push = undefined
     await createApiKey(deps, pair)
     expect(couch.winner('db_api_keys', 'e2eKeyOne')).toBeUndefined()
+  })
+})
+
+describe('setCaptcha', () => {
+  const modes = asCaptchaModes(
+    JSON.parse(
+      readFileSync(
+        join(__dirname, '..', 'fixtures', 'stack', 'captcha.json'),
+        'utf8'
+      )
+    )
+  )
+  const STORED = {
+    _id: 'settings',
+    syncApiKey: 'test-sync-key',
+    ipApiKey: 'test-ip-key',
+    ipValidationBypass: ['b3RoZXItbG9naW4= # e2e other/user'],
+    somethingNew: { kept: true }
+  }
+  /** The stored document, without its revision. */
+  const stored = (): Record<string, unknown> => {
+    const { _rev, ...doc } = couch.winner('login-settings', 'settings') ?? {
+      _id: 'none'
+    }
+    return doc
+  }
+
+  beforeEach(() => {
+    deps.config.captcha = modes
+    couch.seed('login-settings', { ...STORED, ...modes.off, _rev: '1-first' })
+  })
+
+  it.each([...CAPTCHA_MODES])(
+    '%s replaces the four fields, keeps the rest and restarts login alone',
+    async mode => {
+      const reply = await setCaptcha(deps, { mode })
+      // The mode and the restart only: the document holds service keys.
+      expect(reply).toEqual({
+        status: 200,
+        body: { mode, restarted: ['login'] }
+      })
+      expect(stored()).toEqual({ ...STORED, ...modes[mode] })
+      expect(restarted).toEqual(['edge-login'])
+    }
+  )
+
+  it('leaves nothing of the mode before', async () => {
+    await setCaptcha(deps, { mode: 'hcaptcha' })
+    await setCaptcha(deps, { mode: 'altcha' })
+    expect(stored()).toEqual({ ...STORED, ...modes.altcha })
+    for (const mode of CAPTCHA_MODES) {
+      await setCaptcha(deps, { mode })
+      await setCaptcha(deps, { mode: 'off' })
+      expect(stored()).toEqual({ ...STORED, ...modes.off })
+    }
+  })
+
+  it('writes the document of a stack that has none', async () => {
+    deps.couch = couch = makeFakeCouch()
+    await setCaptcha(deps, { mode: 'altcha' })
+    expect(stored()).toEqual({ _id: 'settings', ...modes.altcha })
+  })
+
+  it('writes before the restart, and answers once the server does', async () => {
+    let atRestart: unknown
+    deps.restartUnit = async () => {
+      atRestart = stored().challengeCreationsPerSecond
+    }
+    let probes = 0
+    deps.probe = async () => ++probes > 2
+    expect((await setCaptcha(deps, { mode: 'hcaptcha' })).status).toBe(200)
+    expect(atRestart).toEqual({ hcaptcha: 0 })
+    expect(probes).toBe(3)
+  })
+
+  it('rejects when the login server never answers', async () => {
+    deps.probe = async () => false
+    deps.readyTimeoutMs = 0
+    await expect(setCaptcha(deps, { mode: 'altcha' })).rejects.toThrow(
+      UnitsNotReady
+    )
+  })
+
+  it.each([[{ mode: 'nope' }], [{}], [{ mode: 5 }], [null]])(
+    'refuses %j, naming the modes, and changes nothing',
+    async body => {
+      const before = couch.winner('login-settings', 'settings')
+      expect(await setCaptcha(deps, body)).toEqual({
+        status: 400,
+        body: {
+          error:
+            'mode must be one of off, altcha, hcaptcha, recaptcha, procaptcha-pass, procaptcha-fail'
+        }
+      })
+      expect(couch.winner('login-settings', 'settings')).toEqual(before)
+      expect(restarted).toEqual([])
+    }
+  )
+
+  it('answers 404 on a stack with no modes', async () => {
+    deps.config.captcha = undefined
+    const before = couch.winner('login-settings', 'settings')
+    expect(await setCaptcha(deps, { mode: 'altcha' })).toEqual({
+      status: 404,
+      body: { error: 'this stack has no CAPTCHA modes' }
+    })
+    expect(couch.winner('login-settings', 'settings')).toEqual(before)
+    expect(restarted).toEqual([])
+  })
+
+  it('keeps the mode through a world restore', async () => {
+    await setCaptcha(deps, { mode: 'recaptcha' })
+    writeWorldDir('tiny')
+    const reply = await restoreWorld(deps, { world: 'tiny' })
+    expect(reply.status).toBe(200)
+    expect(stored()).toEqual({
+      ...STORED,
+      ...modes.recaptcha,
+      ipValidationBypass: [
+        ...STORED.ipValidationBypass,
+        `${LOGIN_ID} # e2e tiny/user`
+      ]
+    })
   })
 })
 

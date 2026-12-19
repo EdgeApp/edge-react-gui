@@ -5,7 +5,11 @@
 import { HarnessFault } from '../errors'
 import type { Remote } from '../exec'
 
-/** Each CAPTCHA provider's siteverify, as the login server calls it. */
+/**
+ * Each CAPTCHA provider's siteverify: a copy of `captchaVerifiers` in
+ * edge-login-server src/routes/challenge-routes.ts. Compare them when its
+ * pin moves.
+ */
 export const SITEVERIFY_URLS = [
   'https://api.hcaptcha.com/siteverify',
   'https://api.prosopo.io/siteverify',
@@ -33,7 +37,7 @@ export const EGRESS_COMMAND = [
 /**
  * Asks a stack machine whether each siteverify host answers it. Any HTTP
  * status is an answer, since some refuse a GET with no token. A failed
- * relay, or a host the output does not name, says nothing about the
+ * relay, or a host the output gives no status for, says nothing about the
  * provider, and is a HarnessFault.
  */
 export async function checkEgress(
@@ -44,13 +48,19 @@ export async function checkEgress(
     throw new HarnessFault(
       `the egress check did not run on the stack (exit ${code}): ${stderr.trim()}`
     )
-  const lines = stdout.split('\n').map(line => line.trim().split(' '))
+  const lines = stdout.split('\n').map(line => line.trim())
   return SITEVERIFY_URLS.map(url => {
     const { host } = new URL(url)
-    const [, status = '', curlExit = ''] =
-      lines.find(([name]) => name === host) ?? []
+    const line = lines.find(row => row.split(' ')[0] === host)
+    const [, status = '', curlExit = ''] = line?.split(' ') ?? []
     if (!/^\d{3}$/.test(status) || !/^\d+$/.test(curlExit))
-      throw new HarnessFault(`the egress check said nothing about ${host}`)
+      throw new HarnessFault(
+        [
+          `the egress check gave no status for ${host}`,
+          line == null ? 'it printed no line for it' : `it printed "${line}"`,
+          ...(stderr.trim() === '' ? [] : [stderr.trim()])
+        ].join(': ')
+      )
     return status === NO_ANSWER
       ? { host, curlExit: Number(curlExit) }
       : { host, status: Number(status) }

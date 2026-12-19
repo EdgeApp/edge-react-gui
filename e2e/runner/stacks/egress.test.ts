@@ -28,15 +28,26 @@ describe('checkEgress', () => {
     ])
     assert.equal(code, 0)
     const lines = stdout.trim().split('\n')
-    const calls = lines.filter(line => line.startsWith('-s'))
     assert.deepEqual(
-      calls.map(call => call.split(' ').slice(-1)[0]),
-      SITEVERIFY_URLS
+      lines.filter(line => line.startsWith('-s')),
+      SITEVERIFY_URLS.map(
+        url => `-s -o /dev/null --max-time 15 -w %{http_code} ${url}`
+      )
     )
-    for (const call of calls) assert.match(call, /--max-time 15 /)
+    const printed = lines.filter(line => !line.startsWith('-s'))
+    assert.deepEqual(printed, [
+      'api.hcaptcha.com 204 7',
+      'api.prosopo.io 204 7',
+      'www.google.com 204 7'
+    ])
+    // A status is an answer, even when curl then failed (a stalled body):
     assert.deepEqual(
-      lines.filter(line => !line.startsWith('-s')),
-      ['api.hcaptcha.com 204 7', 'api.prosopo.io 204 7', 'www.google.com 204 7']
+      await checkEgress(answering({ stdout: printed.join('\n') })),
+      [
+        { host: 'api.hcaptcha.com', status: 204 },
+        { host: 'api.prosopo.io', status: 204 },
+        { host: 'www.google.com', status: 204 }
+      ]
     )
   })
 
@@ -83,16 +94,28 @@ describe('checkEgress', () => {
         error.message ===
           'the egress check did not run on the stack (exit 255): relay lost'
     )
-    for (const stdout of [
-      'api.hcaptcha.com 200 0\nwww.google.com 200 0\n',
+    const faults: Array<[Partial<ExecResult>, string]> = [
+      [
+        { stdout: 'api.hcaptcha.com 200 0\nwww.google.com 200 0\n' },
+        'it printed no line for it'
+      ],
       // No curl on the machine prints no status:
-      'api.hcaptcha.com 200 0\napi.prosopo.io  127\nwww.google.com 200 0\n'
-    ])
+      [
+        {
+          stdout:
+            'api.hcaptcha.com 200 0\napi.prosopo.io  127\nwww.google.com 200 0\n',
+          stderr: 'bash: curl: command not found\n'
+        },
+        'it printed "api.prosopo.io  127": bash: curl: command not found'
+      ]
+    ]
+    for (const [result, why] of faults)
       await assert.rejects(
-        checkEgress(answering({ stdout })),
+        checkEgress(answering(result)),
         (error: Error) =>
           error instanceof HarnessFault &&
-          error.message === 'the egress check said nothing about api.prosopo.io'
+          error.message ===
+            `the egress check gave no status for api.prosopo.io: ${why}`
       )
   })
 })

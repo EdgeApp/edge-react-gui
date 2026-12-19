@@ -26,9 +26,9 @@
 //   stack status
 //   stack reap
 //   stack handle <id>
-//   stack ssh <id> [--forward <local>:<remote>]… [-- <command>…]
 //   stack check egress --stack <id|handle file>
 //                                   whether the stack reaches each CAPTCHA provider
+//   stack ssh <id> [--forward <local>:<remote>]… [-- <command>…]
 //                                   a stack is a Mason machine of your work key's (stacks/pool.ts)
 //   secrets check                   both Mason keys and the testing secrets, by name
 //
@@ -615,6 +615,21 @@ function readHandleFile(path: string): any {
   }
 }
 
+/** Whether `--stack` names a handle file, or a stack id; any other value blocks. */
+function isHandleFile(ref: string): boolean {
+  if (existsSync(ref)) return true
+  if (parseStackId(ref) != null) return false
+  throw new Blocked(`--stack takes a stack id or a handle file, not ${ref}`)
+}
+
+/** The stack id `--stack` names: itself, or the `id` of a handle file. */
+function stackIdOf(ref: string): string {
+  if (!isHandleFile(ref)) return ref
+  const { id } = readHandleFile(ref) ?? {}
+  if (typeof id !== 'string') throw new Blocked(`${ref} names no stack id`)
+  return id
+}
+
 /**
  * A stack handle from a handle file (a stack's record, or the harness's
  * handle: its four fields, and `push` on a delivering stack), or a stack
@@ -625,14 +640,9 @@ export async function readStackRef(
   ctx: Pick<StackContext, 'machines' | 'source' | 'relayFor' | 'stacksDir'>,
   ref: string
 ): Promise<StackHandle> {
-  let handle: any
-  if (existsSync(ref)) {
-    handle = readHandleFile(ref)
-  } else if (parseStackId(ref) != null) {
-    handle = (await readHandle(ctx, ref)).record
-  } else {
-    throw new Blocked(`--stack takes a stack id or a handle file, not ${ref}`)
-  }
+  const handle: any = isHandleFile(ref)
+    ? readHandleFile(ref)
+    : (await readHandle(ctx, ref)).record
   if (
     typeof handle?.name !== 'string' ||
     handle?.control?.url == null ||
@@ -1185,14 +1195,6 @@ export async function main(
   } finally {
     wiring.close()
   }
-}
-
-/** The stack id `--stack` names: itself, or the `id` of a handle file. */
-function stackIdOf(ref: string): string {
-  if (!existsSync(ref)) return ref
-  const { id } = readHandleFile(ref) ?? {}
-  if (typeof id !== 'string') throw new Blocked(`${ref} names no stack id`)
-  return id
 }
 
 /** The one stack id a `stack <command> <id>` takes. */

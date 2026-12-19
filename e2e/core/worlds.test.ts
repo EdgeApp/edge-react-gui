@@ -18,6 +18,7 @@ import baseX from 'base-x'
 import type { EdgeContext } from 'edge-core-js'
 
 import { readWorld } from '../stack/world'
+import { makeFakeControl } from '../test/fakeControl'
 import { type FakeCouch, makeFakeCouch } from '../test/fakeCouch'
 import type { ControlClient } from './control'
 import {
@@ -181,27 +182,19 @@ function makeFakeContext(
   } as unknown as EdgeContext
 }
 
-function makeFakeControl(
+function makeWorldControl(
   couch: FakeCouch
 ): ControlClient & { restored: any[] } {
   const restored: any[] = []
   return {
-    restored,
-    find: async (db, selector) => await couch.find(db, selector),
-    restoreWorld: async (world, files) => {
-      restored.push({ world, files })
-      return { restored: {} }
-    },
-    health: async () => ({ active: true, units: {} }),
-    createApiKey: async () => {},
-    deleteApiKey: async () => {},
-    setFixedRates: async () => {},
-    setCoinrank: async () => {},
-    captcha: async () => {},
-    putDocs: async () => {},
-    removeDocs: async () => {},
-    notifyPush: async () => ({ status: 200 }),
-    serverLog: async unit => ({ unit, from: 0, to: 0, text: '' })
+    ...makeFakeControl({
+      find: async (db, selector) => await couch.find(db, selector),
+      restoreWorld: async (world, files) => {
+        restored.push({ world, files })
+        return { restored: {} }
+      }
+    }),
+    restored
   }
 }
 
@@ -212,9 +205,9 @@ let opened: OpenContextOptions[]
 
 function deps(
   opts: FakeOptions = {}
-): WorldDeps & { control: ReturnType<typeof makeFakeControl> } {
+): WorldDeps & { control: ReturnType<typeof makeWorldControl> } {
   return {
-    control: makeFakeControl(couch),
+    control: makeWorldControl(couch),
     openContext: async options => {
       opened.push(options)
       return makeFakeContext(couch, opts)

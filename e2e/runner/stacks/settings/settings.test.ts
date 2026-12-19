@@ -177,6 +177,7 @@ describe('settings: server configs', () => {
     assert.equal(doc.ipApiKey, IP_API)
     assert.equal(doc.ipPerMinute, 600)
     assert.equal(doc.ipPerDay, 20000)
+    assert.equal(doc.captchaPerDay, 20000)
     assert.deepEqual(doc.ipValidationBypass, [])
     // The stack starts with no sign-up or password login challenged by rate:
     assert.deepEqual(doc.challengeCreationsPerSecond, { altcha: 1000000000 })

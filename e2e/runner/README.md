@@ -313,7 +313,9 @@ in the bucket.
   checkout's `e2e/fixtures/stack/captcha.json`; `stack up` blocks when the
   file is missing or has a bad shape, and hands every mode to the control
   server. A spec changes the mode with `POST /login/captcha`
-  (`ctx.stack.control.captcha`). The login server asks the provider to
+  (`ctx.stack.control.captcha`). One IP may leave 20000 CAPTCHAs a day
+  unsolved, where the login server's own default is 5: past the limit it
+  refuses a login or sign-up with no CAPTCHA to solve. The login server asks the provider to
   verify a solved CAPTCHA: `stack check egress --stack <id|handle file>`
   says whether each provider's host answers your stack, and ends blocked
   (exit 2), naming the hosts, when one does not.

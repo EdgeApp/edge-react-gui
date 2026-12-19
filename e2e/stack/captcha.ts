@@ -1,7 +1,7 @@
 /**
  * A stack's CAPTCHA modes: what `POST /login/captcha` writes into the login
- * server's `settings` document for each. The runner loads this file too, so
- * it imports nothing.
+ * server's `settings` document for each. The runner loads this file too
+ * (`e2e/runner/stacks/captcha.ts`).
  */
 export const CAPTCHA_MODES = [
   'off',
@@ -16,8 +16,9 @@ export type CaptchaMode = (typeof CAPTCHA_MODES)[number]
 
 /**
  * One mode, under the `settings` document's own field names. A rate map
- * names a challenge type and the requests per second it starts at: 0
- * challenges every request, and a rate no stack reaches challenges none.
+ * names a challenge type and the requests per second it starts at: every
+ * request meets 0, and none meets a rate no stack reaches. The login
+ * server's exemptions and per-IP rules still apply to a password login.
  */
 export interface CaptchaSettings {
   /** Sign-ups. */
@@ -29,6 +30,11 @@ export interface CaptchaSettings {
 }
 
 export type CaptchaModes = Record<CaptchaMode, CaptchaSettings>
+
+// What the login server reads, copied by hand from edge-login-server: the
+// challenge types are its `asChallengeType` (src/types/login-cleaners.ts),
+// the fields its `asServerSettings` (src/db/couch-settings.ts). It ignores a
+// field it does not know, so compare them when its pin moves.
 
 /** The challenge types with a provider, and so a site key. */
 const PROVIDERS = ['hcaptcha', 'procaptcha', 'recaptcha']
