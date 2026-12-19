@@ -1,4 +1,4 @@
-import { div, log10, mul, round } from 'biggystring'
+import { div, floor, log10, mul, round } from 'biggystring'
 import type { EdgeCurrencyWallet, EdgeTokenId } from 'edge-core-js'
 import React, { useMemo } from 'react'
 import { View } from 'react-native'
@@ -212,7 +212,12 @@ const SwapInputComponent = React.forwardRef<SwapInputCardInputRef, Props>(
           return ''
         }
         if (fieldNum === 0) {
-          const nativeAmount = mul(amount, cryptoDisplayDenom.multiplier)
+          // An amount typed for another asset can have more decimals than this
+          // one does, and a native amount is always whole:
+          const nativeAmount = floor(
+            mul(amount, cryptoDisplayDenom.multiplier),
+            0
+          )
           const { fiatAmount, exchangeAmount } =
             convertFromCryptoNative(nativeAmount)
           onAmountChanged({

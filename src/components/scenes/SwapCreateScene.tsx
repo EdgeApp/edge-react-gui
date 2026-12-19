@@ -110,6 +110,14 @@ export interface SwapCreateParams {
 
 interface Props extends SwapTabSceneProps<'swapCreate'> {}
 
+/** The assets selected on the two cards. */
+interface SwapPair {
+  fromTokenId: EdgeTokenId
+  fromWalletId: string | undefined
+  toTokenId: EdgeTokenId
+  toWalletId: string | undefined
+}
+
 /** One side of the selected pair, as the Stealth block check reads it. */
 interface StealthSwapSide {
   currencyCode: string
@@ -153,6 +161,14 @@ export const SwapCreateScene: React.FC<Props> = props => {
 
   const fromInputRef = React.useRef<SwapInputCardInputRef>(null)
   const toInputRef = React.useRef<SwapInputCardInputRef>(null)
+
+  // The pair the typed amount was last converted for:
+  const convertedPairRef = React.useRef<SwapPair>({
+    fromTokenId,
+    fromWalletId,
+    toTokenId,
+    toWalletId
+  })
 
   const swapRequestOptions = useSwapRequestOptions()
 
@@ -528,7 +544,39 @@ export const SwapCreateScene: React.FC<Props> = props => {
   // Handlers
   //
 
+  /** Converts the typed amount if the side that has it shows a new asset. */
+  const handlePairChange = useHandler((pair: SwapPair) => {
+    const oldPair = convertedPairRef.current
+    convertedPairRef.current = pair
+
+    const isFrom = inputNativeAmountFor === 'from'
+    const isNewAsset = isFrom
+      ? pair.fromWalletId !== oldPair.fromWalletId ||
+        pair.fromTokenId !== oldPair.fromTokenId
+      : pair.toWalletId !== oldPair.toWalletId ||
+        pair.toTokenId !== oldPair.toTokenId
+    if (!isNewAsset) return
+
+    const inputRef = isFrom ? fromInputRef : toInputRef
+    inputRef.current?.triggerConvertValue()
+  })
+
+  // The pair can change from a wallet pick here or from another scene opening
+  // this one with new params. An input converts with the wallet from its last
+  // render, so the typed amount waits for the render that brings the new pair.
+  React.useEffect(() => {
+    handlePairChange({ fromTokenId, fromWalletId, toTokenId, toWalletId })
+  }, [fromTokenId, fromWalletId, handlePairChange, toTokenId, toWalletId])
+
   const handleFlipWalletPress = useHandler(() => {
+    // The typed amount moves across with its asset, so nothing converts:
+    convertedPairRef.current = {
+      fromTokenId: toTokenId,
+      fromWalletId: toWalletId,
+      toTokenId: fromTokenId,
+      toWalletId: fromWalletId
+    }
+
     // Flip params:
     navigation.setParams({
       fromWalletId: toWalletId,
@@ -575,15 +623,6 @@ export const SwapCreateScene: React.FC<Props> = props => {
         // Update the error state:
         ...getNewErrorInfo('asset')
       })
-
-      // Make sure to update the values if the wallet change is for the input
-      // field that has a native amount:
-      if (direction === 'from' && inputNativeAmountFor === 'from') {
-        fromInputRef.current?.triggerConvertValue()
-      }
-      if (direction === 'to' && inputNativeAmountFor === 'to') {
-        toInputRef.current?.triggerConvertValue()
-      }
     }
   )
 
