@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import type { Readable } from 'node:stream'
 
 import { noteChild, pidAlive } from './compositions/dirLock'
 import { Blocked, HarnessFault } from './errors'
@@ -218,6 +219,75 @@ export const execInherit = async (
     })
     child.on('close', code => {
       resolve(code ?? 1)
+    })
+  })
+
+/**
+ * Runs a child process, handing each line of its stdout and stderr to `line`
+ * as it is written, and answers its exit code after the last one. A spawn
+ * failure is a line and code 127, and a signal that killed the child is a
+ * last line and code 1. `stop` sends the child SIGTERM when it aborts, and the
+ * answer still waits for its end. For `lanes run`.
+ */
+export const execLines = async (
+  file: string,
+  args: string[],
+  options: { cwd?: string; env?: NodeJS.ProcessEnv; stop?: AbortSignal },
+  line: (text: string) => void
+): Promise<number> =>
+  await new Promise(resolve => {
+    const { stop, ...spawning } = options
+    const child = spawn(file, args, {
+      ...spawning,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    const terminate = (): void => {
+      child.kill('SIGTERM')
+    }
+    stop?.addEventListener('abort', terminate)
+    // A child that could not start for want of a file descriptor has no pipes,
+    // whatever their types say:
+    const pipes = [child.stdout, child.stderr].filter(
+      (pipe: Readable | null | undefined): pipe is Readable => pipe != null
+    )
+    // What each pipe has written of a line it has not ended:
+    const rests = pipes.map(pipe => {
+      const rest = { text: '' }
+      pipe.setEncoding('utf8')
+      pipe.on('data', (chunk: string) => {
+        const lines = (rest.text + chunk).split(/\r?\n/)
+        rest.text = lines.pop() ?? ''
+        lines.forEach(text => {
+          line(text)
+        })
+      })
+      return rest
+    })
+    let drain: NodeJS.Timeout | undefined
+    const settle = (code: number, last?: string): void => {
+      clearTimeout(drain)
+      stop?.removeEventListener('abort', terminate)
+      for (const { text } of rests) if (text !== '') line(text)
+      if (last != null) line(last)
+      resolve(code)
+    }
+    let spawned = true
+    child.on('error', error => {
+      spawned = false
+      line(error.message)
+      settle(127)
+    })
+    // As for execFile, a process the child started may hold its output open:
+    child.on('exit', () => {
+      drain = setTimeout(() => {
+        setImmediate(() => {
+          for (const pipe of pipes) pipe.destroy()
+        })
+      }, EXIT_DRAIN_MS)
+    })
+    child.on('close', (code, signal) => {
+      if (spawned)
+        settle(code ?? 1, signal == null ? undefined : `killed by ${signal}`)
     })
   })
 
