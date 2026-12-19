@@ -735,9 +735,10 @@ runs the scenarios of one lane of `e2e/lanes.json`, in order, on one build,
 one stack and one leased phone, with the app installed once:
 
 1. The lane and its specs. An unknown or empty lane, one that breaks a lane
-   rule (`e2e/README.md`, Lanes), a scenario without the surface, and a
-   surface that needs several phones each block here, before the lane has a
-   directory.
+   rule (`e2e/README.md`, Lanes), a `with` that names no known module, a
+   scenario without the surface, a surface that needs several phones, and
+   scenarios that need different phones each block here, before the lane has
+   a directory.
 2. The testing secrets and the device pre-check, as for a run.
 3. The checkout's CLI, when a scenario calls it, and the app, built with the
    lane's `with`. Each is made once and serves every scenario, so a branch
