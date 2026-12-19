@@ -1,0 +1,50 @@
+{
+  "off": {
+    "challengeCreationsPerSecond": { "altcha": 1000000000 },
+    "challengePasswordsPerSecond": { "altcha": 1000000000 },
+    "captchaSiteKeys": {},
+    "captchaSecrets": {}
+  },
+  "altcha": {
+    "challengeCreationsPerSecond": { "altcha": 0 },
+    "challengePasswordsPerSecond": { "altcha": 0 },
+    "captchaSiteKeys": {},
+    "captchaSecrets": {}
+  },
+  "hcaptcha": {
+    "challengeCreationsPerSecond": { "hcaptcha": 0 },
+    "challengePasswordsPerSecond": { "hcaptcha": 0 },
+    "captchaSiteKeys": {
+      "hcaptcha": "10000000-ffff-ffff-ffff-000000000001"
+    },
+    "captchaSecrets": {
+      "hcaptcha": "0x0000000000000000000000000000000000000000"
+    }
+  },
+  "recaptcha": {
+    "challengeCreationsPerSecond": { "recaptcha": 0 },
+    "challengePasswordsPerSecond": { "recaptcha": 0 },
+    "captchaSiteKeys": {
+      "recaptcha": "6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI"
+    },
+    "captchaSecrets": {
+      "recaptcha": "6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe"
+    }
+  },
+  "procaptcha-pass": {
+    "challengeCreationsPerSecond": { "procaptcha": 0 },
+    "challengePasswordsPerSecond": { "procaptcha": 0 },
+    "captchaSiteKeys": {
+      "procaptcha": "5EARALUe4HXQwKo5KanZSGGKqJV4VTaytpezFwv8ZHbZewmh"
+    },
+    "captchaSecrets": {}
+  },
+  "procaptcha-fail": {
+    "challengeCreationsPerSecond": { "procaptcha": 0 },
+    "challengePasswordsPerSecond": { "procaptcha": 0 },
+    "captchaSiteKeys": {
+      "procaptcha": "5ETtechmZkn3CUVeJX7Z511oiuiu742aHLm91D5ZZw4fqoAG"
+    },
+    "captchaSecrets": {}
+  }
+}
