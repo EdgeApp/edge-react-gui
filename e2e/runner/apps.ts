@@ -479,6 +479,33 @@ async function appStep(
   }
 }
 
+/** An app as it is installed on a device. */
+export interface InstalledApp {
+  deviceId: string
+  platform: 'ios' | 'android'
+  appId: string
+}
+
+/** A device's `appStep` state and its re-attach, from a fresh attach. */
+async function attachApp(
+  ctx: AppsContext,
+  app: InstalledApp
+): Promise<{
+  state: { deviceId: string; device: EdgeDevice }
+  reattach: () => Promise<EdgeDevice>
+}> {
+  const { deviceId, platform, appId } = app
+  const attach = async (): Promise<EdgeDevice> =>
+    await ctx.devices.attach(deviceId, { platform, appId })
+  return {
+    state: { deviceId, device: await attach() },
+    reattach: async () => {
+      await ctx.devices.detach(deviceId).catch(() => undefined)
+      return await attach()
+    }
+  }
+}
+
 /**
  * Attaches the installed app and points it at the stack: clearState, the
  * stack link, the wait for "Test stack set" (up to STACK_LINK_TRIES links; a
@@ -496,13 +523,8 @@ export async function pointAtStack(
   }
 ): Promise<EdgeDevice> {
   const { deviceId, platform, appId } = options
-  const attach = async (): Promise<EdgeDevice> =>
-    await ctx.devices.attach(deviceId, { platform, appId })
-  const reattach = async (): Promise<EdgeDevice> => {
-    await ctx.devices.detach(deviceId).catch(() => undefined)
-    return await attach()
-  }
-  const device = await attach()
+  const { state, reattach } = await attachApp(ctx, options)
+  const { device } = state
   ctx.onStep?.('clearState')
   ctx.say(`${deviceId}: clearState ${appId}`)
   await device.clearState({ appId })
@@ -540,7 +562,6 @@ export async function pointAtStack(
   }
   ctx.say(`${deviceId}: ${STACK_SET}`)
   ctx.onStep?.('launch')
-  const state = { deviceId, device }
   ctx.say(`${deviceId}: killApp ${appId}`)
   await appStep(ctx, state, 'killApp', appId, reattach)
   ctx.say(`${deviceId}: launchApp ${appId}`)
