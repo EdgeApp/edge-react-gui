@@ -833,6 +833,13 @@ its own stack and phone:
    the pool's names. A later one's is taken down before another lane starts
    in its place, and its `lane.json` then says `kept: false`.
 
+Ctrl-C (or SIGTERM) starts no more lanes and ends those that run. For up to
+two minutes the command then lets go of each one's phone and stack, as for any
+lane whose process ended early (below), and exits 3. It touches no other lease
+or stack. A `lane run` of its own that is interrupted lets go of nothing, as a
+`run`: its phone stays leased until the lease's window ends, and `stack status`
+lists its stack.
+
 The last lines give each lane's status, minutes and `lane.json`, which is in
 `<runsDir>/lanes-<surface>-<start>-<hex>/<lane>/`. The exit code is the worst
 lane's. A lane whose process ended with no `status` in its `lane.json` counts

@@ -88,6 +88,14 @@ export const LANE_STACK_TTL_MINUTES = 120
  */
 export const MAX_KEPT_STACKS = 4
 
+/**
+ * How long an interrupted `lanes run` goes on, for its lanes to end and for
+ * their phones and stacks to be let go.
+ */
+export const INTERRUPTED_WAIT_MS = 2 * 60_000
+
+const INTERRUPTS = ['SIGINT', 'SIGTERM'] as const
+
 export interface LaneOptions {
   /** The lane's name in `lanes.json`. */
   lane: string
@@ -688,8 +696,19 @@ export interface LanesDeps
   > {
   /** Makes the stack image if it is missing, as `stack image` does. */
   stackImage: () => Promise<unknown>
-  /** Runs this command line in a process of its own, answering its exit code. */
-  laneProcess: (args: string[], line: (text: string) => void) => Promise<number>
+  /**
+   * Runs this command line in a process of its own, answering its exit code.
+   * `stop` ends the process when it aborts.
+   */
+  laneProcess: (
+    args: string[],
+    line: (text: string) => void,
+    stop: AbortSignal
+  ) => Promise<number>
+  /** Where SIGINT and SIGTERM come from: this process, unless a test gives another. */
+  signals?: Pick<NodeJS.EventEmitter, 'on' | 'off'>
+  /** INTERRUPTED_WAIT_MS, unless a test gives another. */
+  interruptedWaitMs?: number
 }
 
 export interface LanesAnswer {
@@ -723,6 +742,10 @@ function readLaneResult(laneDir: string): {
  * At most as many lanes of a phone class run at once as it then has free
  * phones, and at least one, which waits for a phone as `run` does. Once one has
  * waited in vain and none is free, the class's other lanes are not run.
+ *
+ * Once interrupted (INTERRUPTS) it starts no more lanes and ends those that
+ * run. Each then counts as a lane that died, whose own phone and stack are let
+ * go as ever, and the whole takes at most INTERRUPTED_WAIT_MS.
  */
 export async function runLanes(
   deps: LanesDeps,
@@ -778,6 +801,12 @@ export async function runLanes(
   /** The stacks ended lanes have left up. */
   let kept = 0
   const summary = new Map<string, { status: RunStatus; line: string }>()
+  const notRun = ({ lane }: LanePlan, status: RunStatus, why: string): void => {
+    summary.set(lane.name, {
+      status,
+      line: `${laneLabel(lane)}: ${status} (0 min) not run: ${why}`
+    })
+  }
   /**
    * After a lane waited for its phone in vain, when the next one that needs
    * such a phone would wait as long. While others of them run, their phones
@@ -804,12 +833,7 @@ export async function runLanes(
     for (const plan of [...waiting]) {
       if (describeNeed(plan.role) !== phone) continue
       waiting.splice(waiting.indexOf(plan), 1)
-      summary.set(plan.lane.name, {
-        status: 'blocked',
-        line: `${laneLabel(
-          plan.lane
-        )}: blocked (0 min) not run: no free ${phone} on ${client.name}`
-      })
+      notRun(plan, 'blocked', `no free ${phone} on ${client.name}`)
     }
   }
   const runOne = async (plan: LanePlan): Promise<void> => {
@@ -823,7 +847,8 @@ export async function runLanes(
     try {
       const code = await deps.laneProcess(
         ['lane', 'run', lane.name, '--surface', surface, '--run-dir', laneDir],
-        sayLane
+        sayLane,
+        stop.signal
       )
       ending = `its process ended (exit ${code})`
     } catch (error) {
@@ -896,6 +921,31 @@ export async function runLanes(
     }
   }
 
+  const signals: NonNullable<LanesDeps['signals']> = deps.signals ?? process
+  const stop = new AbortController()
+  const waitMs = deps.interruptedWaitMs ?? INTERRUPTED_WAIT_MS
+  let limit: NodeJS.Timeout | undefined
+  const tooLong = new Promise<'too long'>(resolve => {
+    stop.signal.addEventListener('abort', () => {
+      limit = setTimeout(() => {
+        resolve('too long')
+      }, waitMs)
+    })
+  })
+  // Once: npm hands a terminal's Ctrl-C on, so it comes twice.
+  const interrupt = (signal: string): void => {
+    if (stop.signal.aborted) return
+    say(
+      `${signal}: no more lanes start, and those that run end; letting go of their phones and stacks, for up to ${spanOf(
+        waitMs
+      )}`
+    )
+    for (const plan of waiting.splice(0))
+      notRun(plan, 'harness-error', `interrupted by ${signal}`)
+    stop.abort()
+  }
+  for (const signal of INTERRUPTS) signals.on(signal, interrupt)
+
   const startable = (): LanePlan | undefined =>
     running.size >= parallel
       ? undefined
@@ -913,8 +963,22 @@ export async function runLanes(
         runOne(started).finally(() => running.delete(started))
       )
     }
-    await Promise.race(running.values())
+    if ((await Promise.race([...running.values(), tooLong])) === 'too long')
+      break
   }
+  clearTimeout(limit)
+  for (const { lane } of running.keys())
+    summary.set(lane.name, {
+      status: 'harness-error',
+      line: `${laneLabel(
+        lane
+      )}: harness-error interrupted, and may have left its phone leased and its stack up, as named in ${join(
+        runsDir,
+        lane.name,
+        LANE_JSON
+      )}`
+    })
+  for (const signal of INTERRUPTS) signals.off(signal, interrupt)
 
   const rows = plans.map(({ lane }) => summary.get(lane.name)!)
   for (const { line } of rows) say(line)

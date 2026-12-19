@@ -367,6 +367,30 @@ describe('execLines', () => {
     assert.match(lines[0], /ENOENT/)
   })
 
+  it(
+    'ends a child when its stop aborts, and answers once it has ended',
+    { timeout: 20_000 },
+    async () => {
+      const stop = new AbortController()
+      const lines: string[] = []
+      const code = await execLines(
+        process.execPath,
+        [
+          '-e',
+          `process.on('SIGTERM', () => { console.log('ending'); setTimeout(() => process.exit(4), 50) })
+        setInterval(() => {}, 1000); console.log('up')`
+        ],
+        { stop: stop.signal },
+        text => {
+          lines.push(text)
+          if (text === 'up') stop.abort()
+        }
+      )
+      assert.equal(code, 4)
+      assert.deepEqual(lines, ['up', 'ending'])
+    }
+  )
+
   it('answers a child that exited, though a process it started holds its output', async () => {
     const from = Date.now()
     const { code, lines } = await collect(`
