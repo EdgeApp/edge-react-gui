@@ -310,6 +310,23 @@ async function leaseEnded(
   }
 }
 
+/**
+ * Runs one call of a lane's end in a scope of its own, where a stray error is
+ * that call's failure. Outside one it would leave the call unanswered and the
+ * rest of the end undone.
+ */
+async function endCall<T>(
+  containment: Containment,
+  label: string,
+  work: () => Promise<T>
+): Promise<T> {
+  return await containment.within(
+    label,
+    async () => await containment.guard(work()),
+    'as the lane ended'
+  )
+}
+
 /** Runs one lane; answers its status and exit code. Never throws. */
 export async function runLane(
   deps: RunDeps,
@@ -578,20 +595,14 @@ export async function runLane(
     result.reason = watch?.reason(errorMessage(error)) ?? errorMessage(error)
   }
 
-  // 6. The phone, then the stack. Each call in a scope of its own, where a
-  // stray error is that call's failure. Outside one it would leave the call
-  // unanswered and the lane unfinished:
+  // 6. The phone, then the stack:
   const letGo = async (
     what: string,
     /** Answers false when it failed, and said so. */
     work: () => Promise<boolean>
   ): Promise<boolean> => {
     try {
-      return await containment.within(
-        runId,
-        async () => await containment.guard(work()),
-        'as the lane ended'
-      )
+      return await endCall(containment, runId, work)
     } catch (error) {
       say(`could not ${what}: ${errorMessage(error)}`)
       return false
@@ -693,6 +704,7 @@ export interface LanesDeps
     | 'load'
     | 'devices'
     | 'stackDown'
+    | 'containment'
   > {
   /** Makes the stack image if it is missing, as `stack image` does. */
   stackImage: () => Promise<unknown>
@@ -715,6 +727,9 @@ export interface LanesAnswer {
   status: RunStatus
   exitCode: number
 }
+
+/** Hears an error of stdout or stderr, and does nothing about it. */
+const ignoreError = (): void => undefined
 
 /** Reads a lane's lane.json, or why it cannot be. */
 function readLaneResult(laneDir: string): {
@@ -746,6 +761,9 @@ function readLaneResult(laneDir: string): {
  * Once interrupted (INTERRUPTS) it starts no more lanes and ends those that
  * run. Each then counts as a lane that died, whose own phone and stack are let
  * go as ever, and the whole takes at most INTERRUPTED_WAIT_MS.
+ *
+ * From the first lane's start, no stray error (contain.ts) ends this process
+ * with lanes still running, nor does a line nobody reads any more.
  */
 export async function runLanes(
   deps: LanesDeps,
@@ -820,7 +838,12 @@ export async function runLanes(
     if (others > 0) return
     let free: number
     try {
-      free = candidates(await client.list(), role, { excluded }).length
+      const again = await endCall(
+        containment,
+        'lanes run',
+        async () => await client.list()
+      )
+      free = candidates(again, role, { excluded }).length
     } catch (error) {
       say(`could not list the phones again: ${errorMessage(error)}`)
       return
@@ -891,13 +914,25 @@ export async function runLanes(
         typeof label === 'string' &&
         label.startsWith(leaseLabel(runIdPrefix(lane.name, surface)))
       )
-        await releaseLeftovers(client, label, [], sayLane, 'its lane died')
+        try {
+          await endCall(containment, lane.name, async () => {
+            await releaseLeftovers(client, label, [], sayLane, 'its lane died')
+          })
+        } catch (error) {
+          sayLane(
+            `could not release the phone its label holds: ${errorMessage(
+              error
+            )}`
+          )
+        }
       if (stack == null)
         sayLane('it may have left a stack up: stack status lists yours')
     }
     if (json == null || stack == null) return
     try {
-      await deps.stackDown(stack.id)
+      await endCall(containment, lane.name, async () => {
+        await deps.stackDown(stack.id)
+      })
     } catch (error) {
       ++kept
       sayLane(
@@ -945,6 +980,13 @@ export async function runLanes(
     stop.abort()
   }
   for (const signal of INTERRUPTS) signals.on(signal, interrupt)
+  const containment = deps.containment ?? new Containment({ say })
+  const uninstall = containment.install()
+  // A Ctrl-C ends the `tee` this output goes to as well, and each line printed
+  // after that fails. Never taken off, since the last line's failure comes
+  // after this function has answered; off first, so it is there once:
+  for (const stream of [process.stdout, process.stderr])
+    stream.off('error', ignoreError).on('error', ignoreError)
 
   const startable = (): LanePlan | undefined =>
     running.size >= parallel
@@ -979,6 +1021,7 @@ export async function runLanes(
       )}`
     })
   for (const signal of INTERRUPTS) signals.off(signal, interrupt)
+  uninstall()
 
   const rows = plans.map(({ lane }) => summary.get(lane.name)!)
   for (const { line } of rows) say(line)
