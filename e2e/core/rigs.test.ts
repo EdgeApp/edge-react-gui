@@ -12,6 +12,7 @@ import {
 import { openPasswordSignIn } from '../rigs/login'
 import { dismissModals } from '../rigs/modals'
 import { SCROLLS_TO_END } from '../rigs/navigation'
+import { appName, launchCameraUnasked } from '../rigs/permissions'
 import { openSettings, SETTINGS_SCROLL_MS } from '../rigs/sideMenu'
 import {
   endQuoteSearch,
@@ -20,11 +21,12 @@ import {
   QUOTE_SEARCH_TITLE
 } from '../rigs/swap'
 import { type FakeDevice, makeFakeDevice, stepResult } from '../test/fakeDevice'
+import { DEVELOP_APP_ID, PRODUCTION_APP_ID } from './appName'
 import { callCli, type CliOptions, type CliRunner } from './cliCalls'
 import type { EdgeE2eContext } from './context'
 import { CheckpointFailure, HarnessError } from './result'
 
-const APP = 'app.edge.develop'
+const APP = DEVELOP_APP_ID
 
 const contextOf = (device: FakeDevice, logs: string[] = []): EdgeE2eContext =>
   ({
@@ -107,6 +109,48 @@ describe('launchOffStack', () => {
       device.steps().filter(step => step.startsWith('launchApp'))
     ).toHaveLength(OFF_STACK_TRIES)
     expect(sleeps).toHaveLength(OFF_STACK_TRIES - 1)
+  })
+})
+
+describe('launchCameraUnasked', () => {
+  it.each(['ios', 'android'])(
+    'launches with the camera unasked, and never clears the app, on %s',
+    async platform => {
+      const device = makeFakeDevice({ screen: [WELCOME_TEXT] })
+      const ctx = { ...contextOf(device), platform: () => platform }
+      await launchCameraUnasked(ctx as unknown as EdgeE2eContext, 'phone')
+      const unset = { appId: APP, permissions: { camera: 'unset' } }
+      expect(device.log).toEqual([
+        { command: 'killApp', params: { appId: APP } },
+        { command: 'setPermissions', params: unset },
+        { command: 'launchApp', params: unset },
+        {
+          command: 'assertVisible',
+          params: { text: WELCOME_TEXT, timeout: 30000 }
+        }
+      ])
+    }
+  )
+
+  it('fails when the welcome screen never shows', async () => {
+    const device = makeFakeDevice()
+    await expect(
+      launchCameraUnasked(contextOf(device), 'phone')
+    ).rejects.toMatchObject({ code: 'COMMAND_FAILED' })
+  })
+})
+
+describe('appName', () => {
+  it("names the role's app as the phone does", () => {
+    const apps: Record<string, string> = {
+      phone: DEVELOP_APP_ID,
+      other: PRODUCTION_APP_ID
+    }
+    const ctx = {
+      app: (role: string) => apps[role]
+    } as unknown as EdgeE2eContext
+    expect(appName(ctx, 'phone')).toBe('Edge Develop')
+    expect(appName(ctx, 'other')).toBe('Edge')
   })
 })
 
