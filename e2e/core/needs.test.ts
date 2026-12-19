@@ -419,6 +419,18 @@ describe('goldens', () => {
           'develop',
           'master'
         ],
+        paul_addE2ePlatform: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2ePlatform1: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
         '*': ['develop', 'master']
       }
     })
