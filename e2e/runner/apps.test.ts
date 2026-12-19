@@ -836,13 +836,12 @@ describe('apps', () => {
         path.endsWith('/killApp') && ++kills <= failures
           ? { status: 502, code: 'DEVICE_ERROR', message: 'gone' }
           : undefined
-      try {
-        await stopApp(ctx, app)
-      } catch (error) {
-        assert.equal((error as Error).name, 'HarnessFault')
-        assert.match((error as Error).message, /^killApp .* failed twice on/)
-        assert.equal(failures, 2)
-      }
+      if (failures < 2) await stopApp(ctx, app)
+      else
+        await assert.rejects(stopApp(ctx, app), {
+          name: 'HarnessFault',
+          message: /^killApp .* failed twice on/
+        })
       return fake.devices.seen.map(row =>
         row.path.replace(`devices/${IOS}/`, '')
       )

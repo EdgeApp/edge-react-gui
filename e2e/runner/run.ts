@@ -29,8 +29,9 @@
 //      stack the run brought up.
 //
 // A lane (lanes.ts) calls this once per scenario with the phone its scenarios
-// share (`RunOptions.phone`): only the first leases and installs, each later
-// one stops the app before step 6, and the lane releases the phone itself.
+// share (`RunOptions.phone`). The phone is leased once, and the app installed
+// by the first scenario whose install succeeds; a scenario that finds it
+// installed stops it before step 6. The lane releases the phone itself.
 //
 // `runScenario` writes `result.json`; the run then merges its own `runner`
 // object into it (`devices`, `apps`, `setupFailed`, `masonOutage`). When
@@ -45,6 +46,7 @@ import { NPM_PIN } from '../core/composition'
 import {
   type AppPhase,
   installBuild,
+  type InstalledApp,
   localBuild,
   pointAtStack,
   stopApp
@@ -137,8 +139,8 @@ export interface LanePhone {
   /** The lane's lease label. */
   label: string
   held?: Held
-  /** The lane's build is installed on it. */
-  installed?: boolean
+  /** The lane's app, once it is installed on the phone. */
+  app?: InstalledApp
   /**
    * A scenario that a stray error ended was still running its own code after
    * ABANDONED_WAIT_MS, so nothing else may run on the lane's stack.
@@ -672,11 +674,9 @@ export async function runTest(
     }
     // 6. The fixtures. The app a lane's last scenario left running, signed
     // in, would sync into a world while it is restored, so it stops first:
-    if (phone?.held != null && phone.installed === true) {
-      const { role } = surface.roles[0]
-      const deviceId = phone.held.device.id
-      setPhase('stopApp', role, deviceId)
-      await stopApp(appsCtx, { deviceId, platform, appId })
+    if (phone?.app != null) {
+      setPhase('stopApp', surface.roles[0].role, phone.app.deviceId)
+      await stopApp(appsCtx, phone.app)
     }
     setPhase('restore')
     const fixtures: Record<string, string> = {}
@@ -697,7 +697,7 @@ export async function runTest(
     // 8. Lease, install and point:
     const taken = new Set<string>()
     let file: string | undefined
-    if (phone?.installed !== true) {
+    if (phone?.app == null) {
       setPhase('installApp')
       file = await localBuild(appsCtx, { id: platformBuild.id, platform })
     }
@@ -783,7 +783,8 @@ export async function runTest(
       }
       if (file != null) {
         await installBuild(ctx, device.device.id, file, { appId, platform })
-        if (phone != null) phone.installed = true
+        if (phone != null)
+          phone.app = { deviceId: device.device.id, platform, appId }
       }
       await pointAtStack(ctx, {
         deviceId: device.device.id,

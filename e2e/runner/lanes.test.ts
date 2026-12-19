@@ -328,12 +328,37 @@ describe('lane run', () => {
     assert.equal(json.stack?.kept, true)
     assert.equal(json.stack?.expiresAt, EXPIRES)
     assert.ok(!b.events.some(event => event.startsWith('stack down')))
+    // The app is stopped after its last launch, before the phone goes:
+    assert.deepEqual(b.events.slice(-4), ['link', 'kill', 'kill', 'release'])
     assert.equal(b.fake.devices.leases.size, 0)
     assert.ok(
       b.deps.lines.includes(
         `stack ${STACK_ID} is kept for a re-run until ${EXPIRES}; take it down with stack down ${STACK_ID}`
       )
     )
+  })
+
+  it('releases the phone though the app cannot be stopped', async () => {
+    const b = bench({
+      scenarios: { one: "async () => { throw new Error('no such wallet') }" }
+    })
+    let kills = 0
+    b.fake.devices.fail = ({ path }) =>
+      path.endsWith('/killApp') && ++kills > 1
+        ? { status: 502, code: 'DEVICE_ERROR', message: 'gone' }
+        : undefined
+    const answer = await b.lane()
+    assert.equal(answer.status, 'failed')
+    assert.equal(answer.reason, undefined)
+    assert.equal(kills, 3)
+    assert.ok(
+      b.deps.lines.some(line =>
+        /^could not stop the app on phone-1@lab: killApp .* failed twice/.test(
+          line
+        )
+      )
+    )
+    assert.equal(b.fake.devices.leases.size, 0)
   })
 
   it('takes the stack down after a scenario that is blocked, stray or fails its setup', async () => {
@@ -834,6 +859,13 @@ describe('lane run', () => {
     )
     assert.equal(count(b.events, 'install'), 2)
     assert.equal(count(b.events, 'lease'), 1)
+    // No app is stopped on a phone that may not have it:
+    const { events } = b
+    assert.ok(
+      !events
+        .slice(events.indexOf('install'), events.lastIndexOf('install'))
+        .includes('kill')
+    )
     assert.equal(b.fake.devices.leases.size, 0)
   })
 

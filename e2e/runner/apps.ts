@@ -479,10 +479,17 @@ async function appStep(
   }
 }
 
+/** An app as it is installed on a device. */
+export interface InstalledApp {
+  deviceId: string
+  platform: 'ios' | 'android'
+  appId: string
+}
+
 /** A device's `appStep` state and its re-attach, from a fresh attach. */
 async function attachApp(
   ctx: AppsContext,
-  app: { deviceId: string; platform: 'ios' | 'android'; appId: string }
+  app: InstalledApp
 ): Promise<{
   state: { deviceId: string; device: EdgeDevice }
   reattach: () => Promise<EdgeDevice>
@@ -505,7 +512,7 @@ async function attachApp(
  */
 export async function stopApp(
   ctx: AppsContext,
-  app: { deviceId: string; platform: 'ios' | 'android'; appId: string }
+  app: InstalledApp
 ): Promise<void> {
   const { state, reattach } = await attachApp(ctx, app)
   ctx.say(`${app.deviceId}: killApp ${app.appId}, left by the last scenario`)
