@@ -27,11 +27,14 @@
 // in a scenario's set-up say, ends steps 2 to 5 as a harness error, and step 6
 // follows. One that comes while a scenario's code runs ends that scenario.
 //
+// `lanes run` (runLanes) runs several lanes at once, each a `lane run` in a
+// process of its own, on as many phones as are free.
+//
 // `<lane dir>/lane.json` (LaneResult) is written once step 1 has passed, and
 // after each scenario; only the last write, when the lane has ended, has
 // `status` and `exitCode`.
 
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { errorMessage } from '../../src/util/errorMessage'
@@ -48,13 +51,15 @@ import {
   Blocked,
   EXIT_CODES,
   HarnessFault,
+  isRunStatus,
   type RunStatus,
-  setupStatusOf
+  setupStatusOf,
+  statusOf
 } from './errors'
 import { osMajorOf, pinsFor, readSuite, scenarioPrefix } from './goldens'
 import { type NormalizedNeeds, readNeeds } from './harness'
 import { MasonWatch, spanOf } from './masonOutage'
-import { excludedSet, type Held } from './mesh'
+import { candidates, excludedSet, type Held } from './mesh'
 import { hide } from './redact'
 import {
   ABANDONED_WAIT_MS,
@@ -76,6 +81,12 @@ export const LANE_JSON = 'lane.json'
  * re-run of a scenario that failed.
  */
 export const LANE_STACK_TTL_MINUTES = 120
+
+/**
+ * How many ended lanes of one `lanes run` may leave their stacks up: the
+ * stack pool's names are shared by every developer.
+ */
+export const MAX_KEPT_STACKS = 4
 
 export interface LaneOptions {
   /** The lane's name in `lanes.json`. */
@@ -640,4 +651,205 @@ export async function runLane(
     `lane ${laneLabel(lane)}: ${status}${reason == null ? '' : `: ${reason}`}`
   )
   return { status, exitCode: result.exitCode, laneDir, reason }
+}
+
+export interface LanesOptions {
+  /** The lanes' names, in the order they start. */
+  lanes: string[]
+  surface: string
+  /** The most lanes at once; only the free phones limit it when absent. */
+  parallel?: number
+  checkout: string
+}
+
+export interface LanesDeps
+  extends Pick<
+    RunDeps,
+    | 'config'
+    | 'say'
+    | 'now'
+    | 'sleep'
+    | 'clock'
+    | 'load'
+    | 'devices'
+    | 'stackDown'
+  > {
+  /** Makes the stack image if it is missing, as `stack image` does. */
+  stackImage: () => Promise<unknown>
+  /** Runs this command line in a process of its own, answering its exit code. */
+  laneProcess: (args: string[], line: (text: string) => void) => Promise<number>
+}
+
+export interface LanesAnswer {
+  status: RunStatus
+  exitCode: number
+}
+
+/** Reads a lane's lane.json, or undefined when it is missing or unreadable. */
+function readLaneResult(laneDir: string): LaneResult | undefined {
+  try {
+    const json = JSON.parse(readFileSync(join(laneDir, LANE_JSON), 'utf8'))
+    return typeof json?.lane === 'string' ? json : undefined
+  } catch (error) {
+    return undefined
+  }
+}
+
+/**
+ * Runs several lanes at once, each a `lane run` in a process of its own;
+ * answers the worst one's status and exit code. Never throws.
+ *
+ * Every lane is checked first, so one that cannot run starts none. At most
+ * as many lanes of a phone class run at once as it had free phones at the
+ * start, and at least one, which waits for a phone as `run` does. The stack
+ * image is made once, before the first lane, so the lanes never each build it.
+ */
+export async function runLanes(
+  deps: LanesDeps,
+  options: LanesOptions
+): Promise<LanesAnswer> {
+  const { config, say } = deps
+  const { lanes, surface, parallel = Infinity } = options
+  const answer = (status: RunStatus): LanesAnswer => {
+    say(`lanes: ${status}`)
+    return { status, exitCode: EXIT_CODES[status] }
+  }
+
+  let plans: LanePlan[]
+  const limits = new Map<string, number>()
+  try {
+    plans = planLanes(deps.load, options)
+    const watch = new MasonWatch(deps.devices(), {
+      say,
+      sleep: deps.sleep,
+      clock: deps.clock
+    })
+    const listed = await watch.client.list()
+    const excluded = excludedSet(config.excludeDevices)
+    for (const { role } of plans) {
+      if (limits.has(role.class)) continue
+      const need = { class: role.class, features: [] }
+      const free = candidates(listed, need, { excluded }).length
+      limits.set(role.class, Math.max(1, free))
+      say(`${free} free ${role.class} on ${watch.client.name}`)
+    }
+    await deps.stackImage()
+  } catch (error) {
+    const status = setupStatusOf(error)
+    say(`${status}: ${errorMessage(error)}`)
+    return answer(status)
+  }
+
+  const runsDir = resolve(
+    config.runsDir,
+    `lanes-${surface}-${stampOf(deps.now())}-${stackSuffix()}`
+  )
+  say(`${lanes.length} lanes on ${surface} in ${runsDir}`)
+
+  /** The stacks ended lanes have left up. */
+  let kept = 0
+  const summary = new Map<string, { status: RunStatus; line: string }>()
+  const runOne = async ({ lane }: LanePlan): Promise<void> => {
+    const sayLane = (text: string): void => {
+      say(`[${lane.name}] ${text}`)
+    }
+    const laneDir = join(runsDir, lane.name)
+    const from = deps.now()
+    const code = await deps.laneProcess(
+      ['lane', 'run', lane.name, '--surface', surface, '--run-dir', laneDir],
+      sayLane
+    )
+    const json = readLaneResult(laneDir)
+    const ended = isRunStatus(json?.status)
+    const status = isRunStatus(json?.status) ? json.status : 'harness-error'
+    const minutes = json?.minutes ?? minutesBetween(from, deps.now())
+    summary.set(lane.name, {
+      status,
+      line: `${laneLabel(lane)}: ${status} (${minutes} min) ${
+        ended
+          ? join(laneDir, LANE_JSON)
+          : `its process ended (exit ${code}) with no status in ${join(
+              laneDir,
+              LANE_JSON
+            )}`
+      }`
+    })
+
+    // A lane that died left its stack to nobody, so that one is never kept.
+    // Counted before anything is awaited, so two lanes ending together never
+    // both take the last place:
+    const stack = json?.stack
+    if (json == null || stack == null || (ended && !stack.kept)) return
+    if (ended && kept < MAX_KEPT_STACKS) {
+      ++kept
+      return
+    }
+    try {
+      await deps.stackDown(stack.id)
+    } catch (error) {
+      ++kept
+      sayLane(
+        `could not take down ${stack.id}: ${errorMessage(error)}${
+          stack.expiresAt == null ? '' : `; Mason ends it at ${stack.expiresAt}`
+        }`
+      )
+      return
+    }
+    sayLane(
+      ended
+        ? `stack ${stack.id} is down: ${MAX_KEPT_STACKS} lanes already keep theirs`
+        : `stack ${stack.id} is down: its lane died`
+    )
+    if (!stack.kept) return
+    stack.kept = false
+    try {
+      writeHidden(laneDir, LANE_JSON, json)
+    } catch (error) {
+      sayLane(`could not write ${LANE_JSON}: ${errorMessage(error)}`)
+    }
+  }
+
+  const waiting = [...plans]
+  const running = new Map<LanePlan, Promise<void>>()
+  const startable = (): LanePlan | undefined =>
+    running.size >= parallel
+      ? undefined
+      : waiting.find(
+          ({ role }) =>
+            [...running.keys()].filter(plan => plan.role.class === role.class)
+              .length < limits.get(role.class)!
+        )
+  while (waiting.length > 0 || running.size > 0) {
+    for (let plan = startable(); plan != null; plan = startable()) {
+      const started = plan
+      waiting.splice(waiting.indexOf(started), 1)
+      running.set(
+        started,
+        runOne(started).finally(() => running.delete(started))
+      )
+    }
+    await Promise.race(running.values())
+  }
+
+  const rows = plans.map(({ lane }) => summary.get(lane.name)!)
+  for (const { line } of rows) say(line)
+  return answer(worstStatus(rows.map(({ status }) => status)))
+}
+
+/** Checks every lane as `lane run` does, so one problem starts none of them. */
+function planLanes(load: RunDeps['load'], options: LanesOptions): LanePlan[] {
+  const { lanes, surface, checkout } = options
+  const problems = [
+    ...new Set(lanes.filter((name, index) => lanes.indexOf(name) !== index))
+  ].map(name => `${name} is named twice`)
+  const plans: LanePlan[] = []
+  for (const lane of new Set(lanes))
+    try {
+      plans.push(planLane(load, { lane, surface, checkout }))
+    } catch (error) {
+      if (statusOf(error) !== 'blocked') throw error
+      problems.push(errorMessage(error))
+    }
+  if (problems.length > 0) throw new Blocked(problems.join('\n'))
+  return plans
 }
