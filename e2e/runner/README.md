@@ -5,7 +5,7 @@ navigation, their declared needs and their expected results. Everything
 about where a test runs is here, in `e2e/runner/`: the Edge test stacks, the compositions of
 modules and their builds on the builds server, the packs, the keys, and the
 run: leasing phones through Mason's test devices, installing the build,
-pointing it at a stack, running one scenario or a lane of them, and the
+pointing it at a stack, running one scenario or lanes of them, and the
 goldens.
 
 Run every command as `npm run -s e2e -- <command>` in the edge-react-gui
@@ -38,6 +38,7 @@ npm run -s e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
   [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] \
   [--fixed-rates <file>] [--app <kind>=<id>…] [--production]
 npm run -s e2e -- lane run <lane> --surface ios-app|android-app [--run-dir <dir>]
+npm run -s e2e -- lanes run --lanes <lane>,… --surface ios-app|android-app [--parallel <n>]
 npm run -s e2e -- devices                    # the test devices' phones, classes and holders
 npm run -s e2e -- goldens merge --from <stage> --to <stage> [--dry-run]
 npm run -s e2e -- goldens drop --stage <stage>
@@ -808,6 +809,31 @@ every secret hidden:
   it died, or when a stray error ended it, can have none, as those after it
   have none. One the lane stopped before in step 5 has a status, a `reason`
   that starts `not run: ` and no `runDir`.
+
+### Several lanes
+
+`npm run -s e2e -- lanes run --lanes <lane>,… --surface ios-app|android-app [--parallel <n>]`
+runs several lanes at once, each a `lane run` in a process of its own, with
+its own stack and phone:
+
+1. Every lane is checked as in step 1 above. One that cannot run, or is
+   named twice, starts none of them.
+2. The phones are listed once. At most as many lanes of a phone class run at
+   once as it has free phones, not counting excluded ones, and at least one,
+   which waits for a phone as a run does. `--parallel` caps them all.
+3. The stack image is made if it is missing (`stack image`), once, before
+   the first lane. If that fails, no lane starts.
+4. The lanes start in the order given. One whose class has no phone left
+   does not hold up one whose class has. Each line a lane prints is shown as
+   `[<lane>] …`.
+5. At most four ended lanes keep their stacks, since every developer shares
+   the pool's names. A later one's is taken down before another lane starts
+   in its place, and its `lane.json` then says `kept: false`.
+
+The last lines give each lane's status, minutes and `lane.json`, which is in
+`<runsDir>/lanes-<surface>-<start>-<hex>/<lane>/`. The exit code is the worst
+lane's. A lane whose process ended with no `status` in its `lane.json` counts
+as a harness error, and the stack it names is taken down.
 
 ## Goldens
 

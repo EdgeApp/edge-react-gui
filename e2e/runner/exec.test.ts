@@ -15,6 +15,7 @@ import {
   type Exec,
   execFile,
   execInherit,
+  execLines,
   type ExecOptions,
   type ExecResult,
   MACHINE_ID,
@@ -281,6 +282,81 @@ describe('execInherit', () => {
       await execInherit('/nonexistent/edge-e2e-binary', [], process.env),
       127
     )
+  })
+})
+
+describe('execLines', () => {
+  const collect = async (
+    script: string,
+    options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}
+  ): Promise<{ code: number; lines: string[] }> => {
+    const lines: string[] = []
+    const code = await execLines(
+      process.execPath,
+      ['-e', script],
+      options,
+      text => lines.push(text)
+    )
+    return { code, lines }
+  }
+
+  it('hands over whole lines of both streams, a last one with no newline too, then the exit code', async () => {
+    const { code, lines } = await collect(`
+      const bytes = Buffer.from('caf\u00e9 one\\ntwo\\r\\n\\nthr')
+      process.stdout.write(bytes.subarray(0, 4))
+      setTimeout(() => process.stdout.write(bytes.subarray(4)), 40)
+      setTimeout(() => process.stderr.write('a warning\\n'), 80)
+      setTimeout(() => { process.stdout.write('ee'); process.exitCode = 3 }, 120)
+    `)
+    assert.equal(code, 3)
+    assert.deepEqual(lines, ['caf\u00e9 one', 'two', '', 'a warning', 'three'])
+  })
+
+  it('hands a line over while the child still runs', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'edge-e2e-lines-'))
+    const path = join(root, 'go')
+    // The child ends only once its first line has been read:
+    const code = await execLines(
+      process.execPath,
+      [
+        '-e',
+        `console.log('ready')
+         const wait = () => require('fs').existsSync(process.env.GO) ? 0 : setTimeout(wait, 10)
+         wait()`
+      ],
+      { cwd: root, env: { ...process.env, GO: path } },
+      text => {
+        assert.equal(text, 'ready')
+        writeFileSync(path, '')
+      }
+    )
+    assert.equal(code, 0)
+  })
+
+  it('answers 1 for a killed child, and 127 with a line for one that does not start', async () => {
+    const killed = await collect("process.kill(process.pid, 'SIGKILL')")
+    assert.deepEqual(killed, { code: 1, lines: [] })
+    const lines: string[] = []
+    assert.equal(
+      await execLines('/nonexistent/edge-e2e-binary', [], {}, text =>
+        lines.push(text)
+      ),
+      127
+    )
+    assert.equal(lines.length, 1)
+    assert.match(lines[0], /ENOENT/)
+  })
+
+  it('answers a child that exited, though a process it started holds its output', async () => {
+    const from = Date.now()
+    const { code, lines } = await collect(`
+      const child = require('child_process').spawn('sleep', ['20'], { stdio: 'inherit', detached: true })
+      child.unref()
+      console.log(String(child.pid))
+    `)
+    process.kill(Number(lines[0]))
+    assert.equal(code, 0)
+    assert.ok(Date.now() - from < 10000)
   })
 })
 
