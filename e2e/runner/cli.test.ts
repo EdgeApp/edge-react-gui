@@ -827,11 +827,24 @@ describe('lanes run', () => {
     assert.equal(mason.machines.length, 1)
     const said: string[] = []
     const args = ['lane', 'run', 'a', '--surface', 'ios-app']
-    assert.equal(await made.laneProcess(args, text => said.push(text)), 4)
+    const stop = new AbortController()
+    const line = (text: string): number => said.push(text)
+    assert.equal(await made.laneProcess(args, line, stop.signal), 4)
     assert.deepEqual(
       said.map(text => JSON.parse(text)),
       [[args, TEST_MASON_URL, realpathSync(checkout)]]
     )
+    // One still running when the lanes are interrupted is ended:
+    writeFileSync(
+      join(checkout, 'e2e', 'cli.ts'),
+      `setInterval(() => {}, 1000); console.log('up')`
+    )
+    const onUp = (text: string): void => {
+      said.push(text)
+      stop.abort()
+    }
+    assert.equal(await made.laneProcess(args, onUp, stop.signal), 1)
+    assert.deepEqual(said.slice(1), ['up', 'killed by SIGTERM'])
 
     // Through main, a lane the checkout lacks starts none:
     assert.equal(

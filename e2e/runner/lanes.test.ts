@@ -1800,14 +1800,14 @@ describe('lanes run', () => {
     b.fake.devices.addPhone({ id: 'phone-3@lab', platform: 'ios' })
     // b holds the one phone left until after a has given up:
     const { laneProcess } = b.deps
-    b.deps.laneProcess = async (args, line) => {
+    b.deps.laneProcess = async (args, line, stop) => {
       if (args[2] === 'b') {
         b.fake.devices.phones[0].ready = false
         b.fake.devices.phones[2].ready = false
         await new Promise(resolve => setTimeout(resolve, 40))
         assert.deepEqual(starts(b), ['a'])
       }
-      return await laneProcess(args, line)
+      return await laneProcess(args, line, stop)
     }
     await b.lanes()
     assert.deepEqual(starts(b), names)
@@ -1983,7 +1983,7 @@ describe('lanes run', () => {
       })
     }
     const { laneProcess } = b.deps
-    b.deps.laneProcess = async (args, line) => {
+    b.deps.laneProcess = async (args, line, stop) => {
       b.events.push(`leases ${[...devices.leases.keys()].join(' ')}`)
       if (args[2] === 'a') {
         lease('lease-1@lab', {})
@@ -2001,7 +2001,7 @@ describe('lanes run', () => {
             ? { status: 503, code: 'PEER_UNAVAILABLE', message: 'relinking' }
             : undefined
       }
-      return await laneProcess(args, line)
+      return await laneProcess(args, line, stop)
     }
     assert.equal((await b.lanes()).status, 'harness-error')
     assert.deepEqual(b.events, [
@@ -2041,6 +2041,71 @@ describe('lanes run', () => {
     }
   })
 
+  it("lets go of its own lanes' phones and stacks once interrupted, and starts no more", async () => {
+    const names = ['a', 'b', 'c']
+    const label = 'edge-e2e lane-a-ios-app-20261204-120000-aaaa'
+    const b = lanesBench(names, lane => (lane === 'a' ? { label } : {}))
+    const signals = new EventEmitter()
+    b.deps.signals = signals
+    const { laneProcess } = b.deps
+    b.deps.laneProcess = async (args, line, stop) => {
+      const others = { device: ANDROID, holder: 'key:mine', label: 'mine' }
+      for (const [id, over] of Object.entries({
+        'lease-1@lab': { device: IOS, label },
+        // Another run of the lane, another lane of this key, and a person:
+        'lease-2@lab': { label: label.replace('aaaa', 'bbbb') },
+        'lease-3@lab': {},
+        'lease-4@lab': { label, holder: 'account:7' }
+      }))
+        b.fake.devices.leases.set(id, {
+          id,
+          ttlSec: 60,
+          state: 'active',
+          ...others,
+          ...over
+        })
+      // A Ctrl-C comes twice through npm:
+      setImmediate(() => {
+        signals.emit('SIGINT', 'SIGINT')
+        signals.emit('SIGINT', 'SIGINT')
+      })
+      await new Promise(resolve => {
+        stop.addEventListener('abort', resolve)
+      })
+      return await laneProcess(args, line, stop)
+    }
+    assert.deepEqual(await b.lanes(), { status: 'harness-error', exitCode: 3 })
+    assert.deepEqual(b.events, ['image', 'start a', 'end a', 'down stack-a'])
+    assert.deepEqual(
+      [...b.fake.devices.leases.keys()],
+      ['lease-2@lab', 'lease-3@lab', 'lease-4@lab']
+    )
+    assert.equal(b.lines.filter(line => line.startsWith('SIGINT: ')).length, 1)
+    assert.deepEqual(b.lines.slice(-3, -1), [
+      'b (LANE2): harness-error (0 min) not run: interrupted by SIGINT',
+      'c (LANE3): harness-error (0 min) not run: interrupted by SIGINT'
+    ])
+    for (const event of ['SIGINT', 'SIGTERM'])
+      assert.equal(signals.listenerCount(event), 0)
+  })
+
+  it('waits only so long for an interrupted lane, and names what it may have left', async () => {
+    const b = lanesBench(['a'])
+    const signals = new EventEmitter()
+    b.deps.signals = signals
+    b.deps.interruptedWaitMs = 20
+    b.deps.laneProcess = async () => {
+      setImmediate(() => signals.emit('SIGTERM', 'SIGTERM'))
+      return await new Promise(() => undefined)
+    }
+    assert.deepEqual(await b.lanes(), { status: 'harness-error', exitCode: 3 })
+    assert.match(
+      b.lines.at(-2) ?? '',
+      /^a \(LANE1\): harness-error interrupted, and may have left its phone leased and its stack up, as named in \S+\/a\/lane\.json$/
+    )
+    assert.deepEqual(b.events, ['image'])
+  })
+
   it('goes on when a lane.json cannot be rewritten', async () => {
     const names = ['a', 'b', 'c', 'd', 'e']
     const b = lanesBench(names, () => ({ status: 'failed', kept: true }))
@@ -2078,9 +2143,9 @@ describe('lanes run', () => {
   it('counts a lane whose process cannot be run as a harness error, and runs the others', async () => {
     const b = lanesBench(['a', 'b'])
     const { laneProcess } = b.deps
-    b.deps.laneProcess = async (args, line) => {
+    b.deps.laneProcess = async (args, line, stop) => {
       if (args[2] === 'a') throw new Error('spawn EAGAIN')
-      return await laneProcess(args, line)
+      return await laneProcess(args, line, stop)
     }
     assert.deepEqual(await b.lanes(), { status: 'harness-error', exitCode: 3 })
     assert.deepEqual(starts(b), ['b'])

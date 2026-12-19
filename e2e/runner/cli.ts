@@ -751,11 +751,11 @@ export function lanesDepsOf(
     ...runDepsOf(config, wiring, deps, print, env),
     stackImage: async () =>
       await stackImageFor(contextOf(config, wiring, {}, deps, print, env)),
-    laneProcess: async (args, line) =>
+    laneProcess: async (args, line, stop) =>
       await execLines(
         process.execPath,
         ['-r', 'sucrase/register', join('e2e', 'cli.ts'), ...args],
-        { cwd: deps.checkout ?? CHECKOUT, env },
+        { cwd: deps.checkout ?? CHECKOUT, env, stop },
         line
       ),
     ...deps.lanes
