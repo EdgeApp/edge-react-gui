@@ -764,8 +764,8 @@ one stack and one leased phone, with the app installed once:
 6. The phone is released, and the stack is taken down, unless a scenario
    `failed`. Then the stack stays up, and the app on the phone is stopped
    before the release, so it cannot sync into a world a re-run restores. When
-   the lease has ended that app cannot be stopped, so the stack comes down all
-   the same.
+   the lease has ended, or the app could not be stopped, the stack comes down
+   all the same.
 
 After a scenario that ended as a harness error, whose own cleanup a stray error
 or an outage may have cut off, the lane puts the phone back itself: the

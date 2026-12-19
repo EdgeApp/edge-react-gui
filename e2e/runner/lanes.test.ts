@@ -430,7 +430,7 @@ describe('lane run', () => {
     )
   })
 
-  it('releases the phone though the app cannot be stopped', async () => {
+  it('releases the phone and takes the stack down when the app cannot be stopped', async () => {
     const b = bench({
       scenarios: { one: "async () => { throw new Error('no such wallet') }" }
     })
@@ -443,14 +443,19 @@ describe('lane run', () => {
     assert.equal(answer.status, 'failed')
     assert.equal(answer.reason, undefined)
     assert.equal(kills, 3)
-    assert.ok(
-      b.deps.lines.some(line =>
-        /^could not stop the app on phone-1@lab: killApp .* failed twice/.test(
-          line
-        )
+    const said = b.deps.lines.findIndex(line =>
+      /^could not stop the app on phone-1@lab: killApp .* failed twice/.test(
+        line
       )
     )
+    assert.notEqual(said, -1, b.deps.lines.join('\n'))
+    assert.equal(
+      b.deps.lines[said + 1],
+      'the stack is not kept: that app may still sync into its worlds'
+    )
     assert.equal(b.fake.devices.leases.size, 0)
+    assert.equal(laneJson(answer).stack?.kept, false)
+    assert.deepEqual(b.events.slice(-2), ['release', `stack down ${STACK_ID}`])
   })
 
   it('takes the stack down after a scenario that is blocked, stray or fails its setup', async () => {
