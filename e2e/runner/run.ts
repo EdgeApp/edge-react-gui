@@ -152,8 +152,6 @@ export interface LanePhone {
    * ABANDONED_WAIT_MS, so nothing else may run on the lane's stack.
    */
   stuck?: boolean
-  /** Its lease is gone (released by an admin, say), so the lane lets it go. */
-  leaseLost?: boolean
 }
 
 export interface RunOptions {
@@ -478,16 +476,21 @@ export async function releaseLeftovers(
   }
 }
 
-/** Releases a leased phone, saying so or why not. Never throws. */
+/**
+ * Releases a leased phone, saying so or why not, and answers whether it did.
+ * Never throws.
+ */
 export async function releaseHeld(
   device: Held,
   say: (line: string) => void
-): Promise<void> {
+): Promise<boolean> {
   try {
     await device.release()
     say(`released ${device.device.id} (lease ${device.lease.id})`)
+    return true
   } catch (error) {
     say(`could not release ${device.device.id}: ${(error as Error).message}`)
+    return false
   }
 }
 
@@ -946,7 +949,6 @@ export async function runTest(
     }
   }
 
-  if (phone != null && watch?.leaseLost === true) phone.leaseLost = true
   const outage = watch?.outage()
   if (outage != null) {
     runner.masonOutage = outage

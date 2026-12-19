@@ -121,9 +121,6 @@ export const SAFE_CALLS = new Set([
   'foregroundApp'
 ])
 
-/** What a call on a phone answers once its lease has ended or been released. */
-const LEASE_LOST_CODES = new Set(['LEASE_REQUIRED', 'LEASE_EXPIRED'])
-
 export interface MasonOutage {
   code: string
   call: string
@@ -152,9 +149,6 @@ export class MasonWatch {
    * scenario is on.
    */
   ended = false
-
-  /** A call answered that its lease is gone, so no later one can work on that phone. */
-  leaseLost = false
 
   /** The devices target refused the key (401 or 403): the run is blocked. */
   refused?: string
@@ -262,8 +256,6 @@ export class MasonWatch {
         name !== 'leases'
       )
         this.refused = this.refused ?? (error as Error).message
-      if (LEASE_LOST_CODES.has(String((error as { code?: unknown })?.code)))
-        this.leaseLost = true
       const code = outageOf(error)
       if (code != null) {
         if (resent && !release) this.gaveUp = true
