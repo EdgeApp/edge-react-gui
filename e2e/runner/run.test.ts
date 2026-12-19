@@ -16,7 +16,6 @@ import { npmPinned } from '../core/composition'
 import { readStackRef, runDepsOf, wiringOf } from './cli'
 import { lockRunId, setLockRunId } from './compositions/dirLock'
 import { Containment } from './contain'
-import { devicesClient } from './devices'
 import { Blocked, EXIT_CODES, HarnessFault } from './errors'
 import { objectKey, sha256Of } from './goldens'
 import { loadSpec } from './load'
@@ -34,8 +33,7 @@ import {
   fakeMason,
   TEST_MASON_URL,
   TEST_TESTER_KEY,
-  TEST_WORK_KEY,
-  testTarget
+  TEST_WORK_KEY
 } from './test/fakeMason'
 import {
   BUILD,
@@ -1818,11 +1816,7 @@ export default {
   it("leases and installs a lane's phone once, and neither releases nor sweeps it", async () => {
     const b = bench(spec("async () => 'passed'"))
     // One client for both runs, as a lane hands them:
-    const client = devicesClient({
-      target: testTarget({ key: b.fake.devices.key }),
-      transport: b.fake.transport,
-      sleep: async () => undefined
-    })
+    const client = b.deps.devices()
     b.deps.devices = () => client
     const phone: LanePhone = { label: 'edge-e2e lane-things' }
     const run = async (): Promise<string[]> => {

@@ -72,7 +72,7 @@ import {
   EXIT_CODES,
   isRunStatus,
   type RunStatus,
-  statusOf
+  setupStatusOf
 } from './errors'
 import {
   acceptGoldens,
@@ -885,9 +885,7 @@ export async function runTest(
       runner.accepted = accepted.map(row => row.goldenKey)
     }
   } catch (error) {
-    status = statusOf(error)
-    // A setup step that broke is the runner's or the bench's, not the app's:
-    if (status === 'failed') status = 'harness-error'
+    status = setupStatusOf(error)
     reason = (error as Error)?.message ?? String(error)
     if (phase != null)
       runner.setupFailed = {
