@@ -500,6 +500,19 @@ async function attachApp(
 }
 
 /**
+ * Stops the app an earlier scenario left running, on a fresh attach. A kill
+ * that fails is tried once more, as pointAtStack's is.
+ */
+export async function stopApp(
+  ctx: AppsContext,
+  app: { deviceId: string; platform: 'ios' | 'android'; appId: string }
+): Promise<void> {
+  const { state, reattach } = await attachApp(ctx, app)
+  ctx.say(`${app.deviceId}: killApp ${app.appId}, left by the last scenario`)
+  await appStep(ctx, state, 'killApp', app.appId, reattach)
+}
+
+/**
  * Attaches the installed app and points it at the stack: clearState, the
  * stack link, the wait for "Test stack set" (up to STACK_LINK_TRIES links; a
  * "Test stack not set" refusal is a HarnessFault at once, with no other

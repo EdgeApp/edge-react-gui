@@ -32,6 +32,7 @@ const E2E_DIR = __dirname
 /** The runner's commands, which this command line hands to `runner/cli.ts` as typed. */
 export const RUNNER_COMMANDS = [
   'run',
+  'lane',
   'stack',
   'build',
   'builds',
