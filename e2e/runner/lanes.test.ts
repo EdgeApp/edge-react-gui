@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -229,6 +230,10 @@ describe('lane run', () => {
     assert.equal(json.lane, 'things')
     assert.equal(json.id, 'LANE5')
     assert.equal(json.surface, 'ios-app')
+    assert.match(
+      json.label,
+      /^edge-e2e lane-things-ios-app-20261204-120000-[0-9a-f]{4}$/
+    )
     assert.equal(json.status, 'passed')
     assert.equal(json.exitCode, 0)
     assert.equal(json.reason, undefined)
@@ -1442,6 +1447,9 @@ describe('lane run', () => {
         [undefined, undefined, STACK_ID, ['passed', undefined]]
       ]
     )
+    // From the first write, so a lane that dies at any time can be released:
+    assert.ok(seen.every(json => json.label === seen[0].label))
+    assert.match(seen[0].label, /^edge-e2e lane-things-ios-app-/)
     const text = read()
     assert.equal(JSON.parse(text).status, 'failed')
     assert.ok(!text.includes('hunter2'), text)
@@ -1479,6 +1487,10 @@ interface LaneEnd {
   silent?: boolean
   /** Writes this instead. */
   text?: string
+  /** Its phone's lease label. */
+  label?: string
+  /** It died, or was refused, before it had a stack. */
+  stackless?: boolean
 }
 
 interface LanesBench {
@@ -1559,7 +1571,14 @@ function lanesBench(
       count(cls, 1)
       line('hello')
       await new Promise(resolve => setTimeout(resolve, 5))
-      const { status, kept = false, silent, text } = ends(lane)
+      const {
+        status,
+        kept = false,
+        silent,
+        text,
+        label,
+        stackless
+      } = ends(lane)
       if (silent !== true) {
         mkdirSync(laneDir, { recursive: true })
         writeFileSync(
@@ -1567,13 +1586,17 @@ function lanesBench(
           text ??
             JSON.stringify({
               lane,
+              label,
               status,
-              stack: {
-                id: `stack-${lane}`,
-                name: 'p01',
-                kept,
-                expiresAt: EXPIRES
-              },
+              stack:
+                stackless === true
+                  ? undefined
+                  : {
+                      id: `stack-${lane}`,
+                      name: 'p01',
+                      kept,
+                      expiresAt: EXPIRES
+                    },
               minutes: 3.5,
               scenarios: []
             })
@@ -1758,12 +1781,13 @@ describe('lanes run', () => {
     }))
     assert.deepEqual(await worst.lanes(), { status: 'blocked', exitCode: 2 })
 
-    const deaths: LaneEnd[] = [
-      { silent: true },
-      { text: '{"lane' },
-      { text: '7' }
+    const deaths: Array<[LaneEnd, string]> = [
+      [{ silent: true }, ': the file is missing'],
+      [{ text: '{"lane' }, ': the file cannot be read: '],
+      [{ text: '7' }, ': the file holds no lane'],
+      [{ stackless: true }, '']
     ]
-    for (const end of deaths) {
+    for (const [end, problem] of deaths) {
       const b = lanesBench(['a', 'b'], lane =>
         lane === 'a' ? end : { status: 'passed' }
       )
@@ -1772,12 +1796,20 @@ describe('lanes run', () => {
         exitCode: 3
       })
       assert.deepEqual(starts(b), ['a', 'b'])
+      const said = `its process ended (exit 9) with no status in ${join(
+        b.dirs.a,
+        LANE_JSON
+      )}${problem}`
+      const line = b.lines.find(text => text.includes(said)) ?? ''
+      assert.match(
+        line,
+        /^a \(LANE1\): harness-error \([\d.]+ min\) its process/
+      )
+      if (!problem.endsWith(': ')) assert.ok(line.endsWith(said), line)
+      // Nothing names a stack it may have made:
       assert.ok(
         b.lines.includes(
-          `a (LANE1): harness-error (0 min) its process ended (exit 9) with no status in ${join(
-            b.dirs.a,
-            LANE_JSON
-          )}`
+          '[a] it may have left a stack up: stack status lists yours'
         )
       )
     }
@@ -1786,6 +1818,116 @@ describe('lanes run', () => {
     const b = lanesBench(['a'], () => ({}))
     assert.equal((await b.lanes()).status, 'harness-error')
     assert.equal(b.events.at(-1), 'down stack-a')
+  })
+
+  it("releases a dead lane's phone by its own label alone, before another lane starts", async () => {
+    const label = 'edge-e2e lane-a-ios-app-20261204-120000-aaaa'
+    const b = lanesBench(['a', 'b'], lane =>
+      lane === 'a' ? { label } : { status: 'passed' }
+    )
+    const { devices } = b.fake
+    const lease = (id: string, over: object): void => {
+      devices.leases.set(id, {
+        id,
+        device: IOS,
+        holder: 'key:mine',
+        label,
+        ttlSec: 60,
+        state: 'active',
+        ...over
+      })
+    }
+    const { laneProcess } = b.deps
+    b.deps.laneProcess = async (args, line) => {
+      b.events.push(`leases ${[...devices.leases.keys()].join(' ')}`)
+      if (args[2] === 'a') {
+        lease('lease-1@lab', {})
+        devices.phones[0].lease = 'lease-1@lab'
+        // Another run of the same lane, and a person under the same label:
+        lease('lease-2@lab', {
+          device: ANDROID,
+          label: 'edge-e2e lane-a-ios-app-20261204-120000-bbbb'
+        })
+        lease('lease-3@lab', { device: ANDROID, holder: 'account:7' })
+        // The first listing of leases meets an outage:
+        let lost = 0
+        devices.fail = ({ method, path }) =>
+          method === 'GET' && path === 'leases' && ++lost < 12
+            ? { status: 503, code: 'PEER_UNAVAILABLE', message: 'relinking' }
+            : undefined
+      }
+      return await laneProcess(args, line)
+    }
+    assert.equal((await b.lanes()).status, 'harness-error')
+    assert.deepEqual(b.events, [
+      'image',
+      'leases ',
+      'start a',
+      'end a',
+      'down stack-a',
+      'leases lease-2@lab lease-3@lab',
+      'start b',
+      'end b'
+    ])
+    assert.ok(
+      b.lines.includes(`[a] released ${IOS} (lease lease-1@lab, its lane died)`)
+    )
+  })
+
+  it('releases nothing for a lane that ended, or by a label that is not its own', async () => {
+    for (const [end, label] of [
+      // It let its own phone go, or said why not:
+      [{ status: 'passed' }, 'edge-e2e lane-a-ios-app-x'],
+      [{}, 'edge-e2e lane-b-ios-app-x'],
+      [{}, 'someone'],
+      [{}, '']
+    ] as Array<[LaneEnd, string]>) {
+      const b = lanesBench(['a'], () => ({ ...end, label }))
+      b.fake.devices.leases.set('lease-1@lab', {
+        id: 'lease-1@lab',
+        device: ANDROID,
+        holder: 'key:mine',
+        label,
+        ttlSec: 60,
+        state: 'active'
+      })
+      await b.lanes()
+      assert.deepEqual([...b.fake.devices.leases.keys()], ['lease-1@lab'])
+    }
+  })
+
+  it('goes on when a lane.json cannot be rewritten', async () => {
+    const names = ['a', 'b', 'c', 'd', 'e']
+    const b = lanesBench(names, () => ({ status: 'failed', kept: true }))
+    const { stackDown } = b.deps
+    b.deps.stackDown = async id => {
+      chmodSync(b.dirs.e, 0o500)
+      await stackDown(id)
+    }
+    assert.deepEqual(await b.lanes(), { status: 'failed', exitCode: 1 })
+    chmodSync(b.dirs.e, 0o700)
+    assert.equal(b.events.at(-1), 'down stack-e')
+    assert.ok(
+      b.lines.some(line => line.startsWith('[e] could not write lane.json: '))
+    )
+    assert.equal(b.json('e').stack?.kept, true)
+  })
+
+  it("counts a dead lane's stack that stays up among the four", async () => {
+    const names = ['dead', 'a', 'b', 'c', 'd']
+    const b = lanesBench(names, lane =>
+      lane === 'dead' ? {} : { status: 'failed', kept: true }
+    )
+    const { stackDown } = b.deps
+    b.deps.stackDown = async id => {
+      if (id === 'stack-dead') throw new Error('machine stuck')
+      await stackDown(id)
+    }
+    await b.lanes()
+    assert.deepEqual(
+      ['a', 'b', 'c', 'd'].map(name => b.json(name).stack?.kept),
+      [true, true, true, false]
+    )
   })
 
   it('starts nothing when a lane cannot run, naming every problem', async () => {
