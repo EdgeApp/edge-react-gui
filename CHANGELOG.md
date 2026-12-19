@@ -21,6 +21,7 @@
 - fixed: A Zcash or Pirate Chain send refused right after syncing retries on its own
 - fixed: A swap refused by a syncing wallet says the funds are not spendable yet
 - fixed: Send and stake errors from a syncing Zcash wallet say the funds are not spendable yet
+- fixed: Exchange converts the typed amount at the new wallet's rate after a wallet change
 
 ## 4.53.2 (staging)
 

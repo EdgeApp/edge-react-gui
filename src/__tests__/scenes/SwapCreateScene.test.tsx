@@ -20,17 +20,24 @@ import {
   type EdgeAccount,
   type EdgeContext,
   type EdgeCurrencyWallet,
+  type EdgeTokenId,
   lockEdgeCorePlugins,
-  makeFakeEdgeWorld
+  makeFakeEdgeWorld,
+  PendingFundsError
 } from 'edge-core-js'
 import * as React from 'react'
+import { TextInput } from 'react-native'
 import { sprintf } from 'sprintf-js'
 
 import type { SwapConfirmationParams } from '../../components/scenes/SwapConfirmationScene'
-import { SwapCreateScene } from '../../components/scenes/SwapCreateScene'
+import {
+  type SwapCreateParams,
+  SwapCreateScene
+} from '../../components/scenes/SwapCreateScene'
 import type { SwapProcessingParams } from '../../components/scenes/SwapProcessingScene'
 import { Airship, showToast } from '../../components/services/AirshipInstance'
 import { SwapInput } from '../../components/themed/SwapInput'
+import { ButtonBox } from '../../components/themed/ThemedButtons'
 import { lstrings } from '../../locales/strings'
 import type { EdgeAsset } from '../../types/types'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
@@ -46,6 +53,7 @@ import {
 import fakeUser from '../../util/fake/fakeUserDump.json'
 import { asHoudiniChains } from '../../util/houdiniChains'
 import { getStealthProviderName } from '../../util/stealthSwap'
+import type { SwapErrorDisplayInfo } from '../../util/swapErrorDisplay'
 
 jest.mock('../../components/services/AirshipInstance', () => ({
   ...jest.requireActual<object>('../../components/services/AirshipInstance'),
@@ -439,6 +447,320 @@ describe('SwapCreateScene', () => {
     })
   })
 
+  describe('wallet change with an amount entered', () => {
+    type SwapCard = ReturnType<RenderResult['UNSAFE_getByType']>
+
+    const initialParams = (): SwapCreateParams => ({
+      fromWalletId: btcWallet?.id,
+      fromTokenId: null,
+      toWalletId: ethWallet?.id,
+      toTokenId: null
+    })
+
+    const usdcTokenId = 'a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'
+    const crypto = fakeRootState.exchangeRates?.crypto
+    const ratedState = {
+      ...servedState,
+      exchangeRates: {
+        ...fakeRootState.exchangeRates,
+        crypto: {
+          ...crypto,
+          ethereum: {
+            ...crypto?.ethereum,
+            [usdcTokenId]: {
+              'iso:EUR': {
+                current: 0.8,
+                yesterday: 0,
+                expiration: 0,
+                yesterdayTimestamp: 0
+              }
+            }
+          }
+        }
+      }
+    } as unknown as FakeState
+
+    // The navigator re-renders the scene with the params `setParams` merges, so
+    // a picked wallet reaches the amount cards on the render after the pick:
+    const StatefulScene: React.FC = () => {
+      const [params, setParams] = React.useState(initialParams)
+      React.useEffect(() => {
+        jest
+          .spyOn(fakeNavigation, 'setParams')
+          .mockImplementation((changes: any) => {
+            setParams(params => ({ ...params, ...changes }))
+          })
+      }, [])
+      return (
+        <SwapCreateScene {...fakeSwapTabSceneProps('swapCreate', params)} />
+      )
+    }
+
+    const renderStateful = (state: FakeState = ratedState): RenderResult =>
+      render(
+        <FakeProviders initialState={{ ...state, core: { account } }}>
+          <StatefulScene />
+        </FakeProviders>
+      )
+
+    const getCard = (
+      rendered: RenderResult,
+      walletPillTestID: string
+    ): SwapCard => {
+      const card = rendered
+        .UNSAFE_getAllByType(SwapInput)
+        .find(node => node.props.walletPillTestID === walletPillTestID)
+      if (card == null) throw new Error(`No ${walletPillTestID} card`)
+      return card
+    }
+
+    const typeAmount = async (
+      card: SwapCard,
+      amount: string
+    ): Promise<void> => {
+      // Either text box edits the card's primary field, which starts as fiat:
+      await act(async () => {
+        fireEvent.changeText(card.findAllByType(TextInput)[0], amount)
+      })
+    }
+
+    const pickWallet = async (
+      card: SwapCard,
+      wallet: EdgeCurrencyWallet,
+      tokenId: EdgeTokenId = null
+    ): Promise<void> => {
+      jest.spyOn(Airship, 'show').mockImplementationOnce(async () => ({
+        type: 'wallet',
+        walletId: wallet.id,
+        tokenId
+      }))
+      await act(async () => {
+        await card.props.onSelectWallet()
+      })
+    }
+
+    /** Another scene opens this one with a pair, as a Trade button does. */
+    const openWithParams = async (params: SwapCreateParams): Promise<void> => {
+      await act(async () => {
+        fakeNavigation.setParams(params)
+      })
+    }
+
+    /** Presses Next and returns the request it sends. */
+    const requestQuote = (
+      rendered: RenderResult
+    ): SwapProcessingParams['swapRequest'] => {
+      const navigate = jest
+        .spyOn(fakeNavigation, 'navigate')
+        .mockImplementation(() => undefined)
+      fireEvent.press(
+        rendered.getAllByText(lstrings.string_next_capitalized)[0]
+      )
+      const calls = navigate.mock.calls as unknown as Array<[string, unknown]>
+      const call = calls.find(call => call[0] === 'swapProcessing')
+      if (call == null) throw new Error('No quote request')
+      return (call[1] as SwapProcessingParams).swapRequest
+    }
+
+    it('converts a typed send amount at the new wallet rate', async () => {
+      if (btcWallet == null || ethWallet == null) throw new Error('No wallets')
+      const rendered = renderStateful()
+      const fromCard = (): SwapCard => getCard(rendered, 'swapFromWalletPill')
+
+      await typeAmount(fromCard(), '10')
+      expect(rendered.getByText('0.00054624 BTC')).toBeTruthy()
+
+      await pickWallet(fromCard(), ethWallet)
+      expect(rendered.getByText('0.0075908 ETH')).toBeTruthy()
+
+      // Another token in the same wallet:
+      await pickWallet(fromCard(), ethWallet, usdcTokenId)
+      expect(rendered.getByText('12.5 USDC')).toBeTruthy()
+
+      await pickWallet(fromCard(), btcWallet)
+      expect(rendered.getByText('0.00054624 BTC')).toBeTruthy()
+      rendered.unmount()
+    })
+
+    it('quotes a typed receive amount at the new wallet rate', async () => {
+      if (btcWallet == null) throw new Error('No wallet')
+      const rendered = renderStateful()
+      const toCard = (): SwapCard => getCard(rendered, 'swapToWalletPill')
+
+      await typeAmount(toCard(), '10')
+      expect(rendered.getByText('0.0075908 ETH')).toBeTruthy()
+
+      await pickWallet(toCard(), btcWallet)
+      expect(rendered.getByText('0.00054624 BTC')).toBeTruthy()
+
+      // The request carries the converted amount too, not just the card:
+      expect(requestQuote(rendered)).toMatchObject({
+        nativeAmount: '54624',
+        quoteFor: 'to',
+        toWallet: btcWallet
+      })
+      rendered.unmount()
+    })
+
+    it('converts a typed amount when another scene changes the pair', async () => {
+      if (btcWallet == null || ethWallet == null) throw new Error('No wallets')
+      const rendered = renderStateful()
+
+      await typeAmount(getCard(rendered, 'swapFromWalletPill'), '10')
+      expect(rendered.getByText('0.00054624 BTC')).toBeTruthy()
+
+      await openWithParams({
+        fromWalletId: ethWallet.id,
+        fromTokenId: null,
+        toWalletId: btcWallet.id,
+        toTokenId: null
+      })
+      expect(rendered.getByText('0.0075908 ETH')).toBeTruthy()
+      expect(requestQuote(rendered)).toMatchObject({
+        fromWallet: ethWallet,
+        nativeAmount: '7590800000000000',
+        quoteFor: 'from'
+      })
+      rendered.unmount()
+    })
+
+    it('converts a typed amount for another token in the same wallet', async () => {
+      if (ethWallet == null) throw new Error('No wallet')
+      const rendered = renderStateful()
+      const toCard = (): SwapCard => getCard(rendered, 'swapToWalletPill')
+
+      await typeAmount(toCard(), '10')
+      expect(rendered.getByText('0.0075908 ETH')).toBeTruthy()
+
+      await pickWallet(toCard(), ethWallet, usdcTokenId)
+      expect(rendered.getByText('12.5 USDC')).toBeTruthy()
+      expect(requestQuote(rendered)).toMatchObject({
+        nativeAmount: '12500000',
+        quoteFor: 'to',
+        toTokenId: usdcTokenId
+      })
+      rendered.unmount()
+    })
+
+    it('keeps the typed amount when the other side changes', async () => {
+      if (ethWallet == null) throw new Error('No wallet')
+      const rendered = renderStateful()
+
+      await typeAmount(getCard(rendered, 'swapFromWalletPill'), '10')
+      await pickWallet(
+        getCard(rendered, 'swapToWalletPill'),
+        ethWallet,
+        usdcTokenId
+      )
+
+      expect(rendered.getByText('0.00054624 BTC')).toBeTruthy()
+      expect(requestQuote(rendered)).toMatchObject({
+        nativeAmount: '54624',
+        quoteFor: 'from',
+        toTokenId: usdcTokenId
+      })
+      rendered.unmount()
+    })
+
+    it('drops a not-spendable error once the user edits the swap', async () => {
+      if (btcWallet == null || ethWallet == null) throw new Error('No wallets')
+      const newFromWallet = ethWallet
+      const rendered = renderStateful()
+      const fromCard = (): SwapCard => getCard(rendered, 'swapFromWalletPill')
+      const notSpendable = lstrings.send_funds_not_spendable_error_message
+      const edits: Array<() => Promise<void>> = [
+        async () => {
+          await typeAmount(fromCard(), '10')
+        },
+        async () => {
+          await pickWallet(fromCard(), newFromWallet)
+        }
+      ]
+
+      for (const edit of edits) {
+        await openWithParams({
+          ...initialParams(),
+          errorDisplayInfo: {
+            title: lstrings.exchange_generic_error_title,
+            message: notSpendable,
+            error: new PendingFundsError('')
+          }
+        })
+        expect(rendered.getByText(notSpendable)).toBeTruthy()
+        await edit()
+        expect(rendered.queryByText(notSpendable)).toBeNull()
+      }
+      rendered.unmount()
+    })
+
+    it('moves the typed amount across when the pair flips', async () => {
+      if (btcWallet == null || ethWallet == null) throw new Error('No wallets')
+      const rendered = renderStateful()
+
+      await typeAmount(getCard(rendered, 'swapFromWalletPill'), '10')
+      act(() => {
+        // The scene's flip button sits between the two cards' own:
+        rendered.UNSAFE_getAllByType(ButtonBox)[1].props.onPress()
+      })
+      // The scene moves the amounts in a timeout, once the new pair renders:
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+
+      expect(rendered.getByText('0.00054624 BTC')).toBeTruthy()
+      expect(requestQuote(rendered)).toMatchObject({
+        fromWallet: ethWallet,
+        nativeAmount: '54624',
+        quoteFor: 'to',
+        toWallet: btcWallet
+      })
+      rendered.unmount()
+    })
+
+    it('drops the typed amount with the wallet it was for', async () => {
+      if (btcWallet == null || ethWallet == null) throw new Error('No wallets')
+      const rendered = renderStateful()
+
+      await typeAmount(getCard(rendered, 'swapFromWalletPill'), '10')
+      await openWithParams({
+        fromWalletId: undefined,
+        fromTokenId: undefined,
+        toWalletId: ethWallet.id,
+        toTokenId: null
+      })
+      await openWithParams({ fromWalletId: btcWallet.id, fromTokenId: null })
+
+      // The new card is empty, so there is nothing to quote:
+      expect(rendered.queryByText('0.00054624 BTC')).toBeNull()
+      expect(rendered.queryByText(lstrings.string_next_capitalized)).toBeNull()
+      rendered.unmount()
+    })
+
+    it('quotes whole native units of a coin amount typed for another asset', async () => {
+      if (btcWallet == null || ethWallet == null) throw new Error('No wallets')
+      // A card whose coin has no rate opens on its coin field:
+      const rendered = renderStateful({
+        ...servedState,
+        exchangeRates: {
+          ...fakeRootState.exchangeRates,
+          crypto: { bitcoin: crypto?.bitcoin }
+        } as unknown as FakeState['exchangeRates']
+      })
+      const toCard = (): SwapCard => getCard(rendered, 'swapToWalletPill')
+
+      // More decimals than BTC has:
+      await typeAmount(toCard(), '0.000220001234')
+      await pickWallet(toCard(), btcWallet)
+
+      expect(requestQuote(rendered)).toMatchObject({
+        nativeAmount: '22000',
+        quoteFor: 'to',
+        toWallet: btcWallet
+      })
+      rendered.unmount()
+    })
+  })
+
   describe('saved Stealth Swap choice', () => {
     beforeEach(() => {
       mockSetStealthSwapEnabled.mockReset()
@@ -596,19 +918,28 @@ describe('SwapCreateScene Stealth Swap bans', () => {
 
   interface RenderedSwap {
     navigate: ReturnType<typeof jest.spyOn>
+    /** Whether the scene's own Next button shows. */
+    nextShown: () => boolean
     pickPair: (fromWalletId: string, toWalletId: string) => void
     /** The assets a wallet picker offers, or `undefined` for every asset. */
     pickerAssets: (side: 'from' | 'to') => Promise<EdgeAsset[] | undefined>
+    /** Asks for the quote from the sending card's keyboard. */
+    pressKeyboardNext: () => void
     pressMax: () => void
+    /** The hint the sending card shows in place of an amount. */
+    quoteHint: () => string | undefined
     reasonShown: (currencyCode: string) => boolean
     stealthArmed: () => boolean
     stealthDimmed: () => boolean
     syncCardShown: () => boolean
     toggleStealth: () => void
+    typeSendAmount: (nativeAmount: string) => void
     unmount: () => void
   }
 
   const renderScene = (opts: {
+    errorDisplayInfo?: SwapErrorDisplayInfo
+    fromWalletId?: string
     houdiniBans?: {
       source: Array<{ pluginId: string }>
       destination: Array<{ pluginId: string }>
@@ -617,6 +948,8 @@ describe('SwapCreateScene Stealth Swap bans', () => {
     toWalletId?: string
   }): RenderedSwap => {
     const {
+      errorDisplayInfo,
+      fromWalletId = 'btc',
       houdiniBans = { source: [], destination: [] },
       stealthSwapEnabled = false,
       toWalletId = 'eth'
@@ -660,16 +993,29 @@ describe('SwapCreateScene Stealth Swap bans', () => {
     ): React.JSX.Element => (
       <FakeProviders initialState={rootState}>
         <SwapCreateScene
-          {...fakeSwapTabSceneProps('swapCreate', { fromWalletId, toWalletId })}
+          {...fakeSwapTabSceneProps('swapCreate', {
+            fromWalletId,
+            toWalletId,
+            errorDisplayInfo
+          })}
         />
       </FakeProviders>
     )
     const navigate = jest.spyOn(fakeNavigation, 'navigate')
-    const rendered = render(sceneElement('btc', toWalletId))
+    const rendered = render(sceneElement(fromWalletId, toWalletId))
     const toggleProps = (): { disabled?: boolean } =>
       rendered.UNSAFE_getByProps({ label: lstrings.stealth_swap_toggle }).props
+    const fromCardProps = (): React.ComponentProps<typeof SwapInput> => {
+      const card = rendered
+        .UNSAFE_getAllByType(SwapInput)
+        .find(node => node.props.walletPillTestID === 'swapFromWalletPill')
+      if (card == null) throw new Error('No sending card')
+      return card.props as React.ComponentProps<typeof SwapInput>
+    }
     return {
       navigate,
+      nextShown: () =>
+        rendered.queryAllByText(lstrings.string_next_capitalized).length > 0,
       pickPair: (fromWalletId, toWalletId) => {
         rendered.rerender(sceneElement(fromWalletId, toWalletId))
       },
@@ -699,6 +1045,22 @@ describe('SwapCreateScene Stealth Swap bans', () => {
         })
         show.mockRestore()
         return allowedAssets
+      },
+      pressKeyboardNext: () => {
+        act(() => {
+          fromCardProps().onNext?.()
+        })
+      },
+      quoteHint: () => fromCardProps().placeholders?.[1],
+      typeSendAmount: nativeAmount => {
+        act(() => {
+          fromCardProps().onAmountChanged({
+            exchangeAmount: '1',
+            fiatAmount: '100',
+            nativeAmount,
+            fieldChanged: 'crypto'
+          })
+        })
       },
       pressMax: () => {
         fireEvent.press(rendered.getByText(lstrings.string_max_cap))
@@ -848,6 +1210,70 @@ describe('SwapCreateScene Stealth Swap bans', () => {
     scene.pickPair('zec', 'eth')
     expect(scene.syncCardShown()).toBe(false)
     scene.pressMax()
+    expect(scene.navigate).toHaveBeenCalledWith(
+      'swapProcessing',
+      expect.anything()
+    )
+    scene.unmount()
+  })
+
+  it('drops a not-spendable error once the sync card replaces it', () => {
+    const setParams = jest.spyOn(fakeNavigation, 'setParams')
+    const errorDisplayInfo = {
+      title: lstrings.exchange_generic_error_title,
+      message: lstrings.send_funds_not_spendable_error_message,
+      error: new PendingFundsError('')
+    }
+    const dropped = [{ errorDisplayInfo: undefined }]
+
+    // A synced wallet that refused keeps the error on screen:
+    zecSyncRatio = 1
+    const scene = renderScene({ errorDisplayInfo, fromWalletId: 'zec' })
+    expect(setParams.mock.calls).not.toContainEqual(dropped)
+
+    zecSyncRatio = 0.5
+    scene.pickPair('zec', 'eth')
+    expect(scene.syncCardShown()).toBe(true)
+    expect(setParams.mock.calls).toContainEqual(dropped)
+    setParams.mockRestore()
+    scene.unmount()
+  })
+
+  it('offers no Next while the source wallet syncs', () => {
+    zecSyncRatio = 0.5
+    const scene = renderScene({})
+    scene.pickPair('zec', 'eth')
+    scene.typeSendAmount('50000000')
+    expect(scene.nextShown()).toBe(false)
+    expect(scene.quoteHint()).toBe('')
+    // The amount card's keyboard can still ask for the quote:
+    scene.pressKeyboardNext()
+    expect(scene.navigate).not.toHaveBeenCalledWith(
+      'swapProcessing',
+      expect.anything()
+    )
+
+    // The typed amount quotes once the sync completes:
+    zecSyncRatio = 1
+    scene.pickPair('zec', 'eth')
+    expect(scene.nextShown()).toBe(true)
+    expect(scene.quoteHint()).toBe(lstrings.string_tap_next_for_quote)
+    scene.pressKeyboardNext()
+    expect(scene.navigate).toHaveBeenCalledWith(
+      'swapProcessing',
+      expect.anything()
+    )
+    scene.unmount()
+  })
+
+  it('quotes to a receiving wallet that is still syncing', () => {
+    zecSyncRatio = 0.5
+    const scene = renderScene({})
+    scene.pickPair('btc', 'zec')
+    scene.typeSendAmount('50000000')
+    expect(scene.syncCardShown()).toBe(false)
+    expect(scene.nextShown()).toBe(true)
+    scene.pressKeyboardNext()
     expect(scene.navigate).toHaveBeenCalledWith(
       'swapProcessing',
       expect.anything()
