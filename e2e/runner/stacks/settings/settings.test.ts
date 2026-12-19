@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { asStackConfig } from '../../../stack/config'
 import { execFile } from '../../exec'
+import { CHECKOUT } from '../../load'
 import {
   TEST_FIREBASE_ADMIN,
   TEST_FIREBASE_KEY_LINE
 } from '../../test/fakeMason'
+import { readCaptchaModes } from '../captcha'
 import type { Coinrank } from '../coinrank'
 import type { FixedRates } from '../fixedRates'
 import { pinnedServers } from '../stackServers'
@@ -74,6 +77,7 @@ const COINRANK: Coinrank = {
     }
   ]
 }
+const CAPTCHA = readCaptchaModes(CHECKOUT)
 const IP_API = 'test-ip-api-key-0001'
 const CERT_KEY =
   '-----BEGIN PRIVATE KEY-----\ntest-private-key-body-0001\n-----END PRIVATE KEY-----\n'
@@ -124,7 +128,8 @@ const input = (rebuild: DeployInput['rebuild'] = []): DeployInput => ({
   },
   edgeServersInternal: edgeServersInternalOf(defaultsFixture, 'p01'),
   fixedRates: FIXED,
-  coinrank: COINRANK
+  coinrank: COINRANK,
+  captcha: CAPTCHA
 })
 
 /** Answers, per line of a script, whether it is a heredoc body line. */
@@ -164,7 +169,7 @@ describe('settings: server configs', () => {
   })
 
   it('builds the login settings document', () => {
-    const doc: any = loginSettingsOf('p02', secrets, IP_API)
+    const doc: any = loginSettingsOf('p02', secrets, IP_API, CAPTCHA.off)
     assert.equal(doc._id, 'settings')
     assert.deepEqual(doc.infoServers, ['https://info.p02.edgetest.co'])
     assert.deepEqual(doc.syncServers, ['https://sync.p02.edgetest.co'])
@@ -172,7 +177,13 @@ describe('settings: server configs', () => {
     assert.equal(doc.ipApiKey, IP_API)
     assert.equal(doc.ipPerMinute, 600)
     assert.equal(doc.ipPerDay, 20000)
+    assert.equal(doc.captchaPerDay, 20000)
     assert.deepEqual(doc.ipValidationBypass, [])
+    // The stack starts with no sign-up or password login challenged by rate:
+    assert.deepEqual(doc.challengeCreationsPerSecond, { altcha: 1000000000 })
+    assert.deepEqual(doc.challengePasswordsPerSecond, { altcha: 1000000000 })
+    assert.deepEqual(doc.captchaSiteKeys, {})
+    assert.deepEqual(doc.captchaSecrets, {})
   })
 
   it('builds the sync and info configs', () => {
@@ -365,7 +376,13 @@ describe('settings: stack machine files', () => {
 
   it('builds the Caddyfile', () => {
     const caddy = caddyfileOf('p01', servers)
-    const control: any = controlConfigOf(secrets, servers, FIXED, COINRANK)
+    const control: any = controlConfigOf(
+      secrets,
+      servers,
+      FIXED,
+      COINRANK,
+      CAPTCHA
+    )
     assert.equal(control.accessLog, CADDY_ACCESS_LOG)
     assert.equal(CADDY_ACCESS_LOG, '/var/log/caddy/edge-e2e-access.log')
     const sites = caddy
@@ -583,7 +600,13 @@ describe('settings: stack machine files', () => {
       referral: 8070,
       logs: 8080
     }
-    const config: any = controlConfigOf(secrets, servers, FIXED, COINRANK)
+    const config: any = controlConfigOf(
+      secrets,
+      servers,
+      FIXED,
+      COINRANK,
+      CAPTCHA
+    )
     assert.deepEqual(config, {
       port: 8090,
       token: secrets.controlToken,
@@ -616,9 +639,13 @@ describe('settings: stack machine files', () => {
       push: {
         url: 'http://127.0.0.1:8060',
         adminKey: secrets.pushAdminKey
-      }
+      },
+      captcha: CAPTCHA
     })
     assert.equal(config.units.length, 11)
+    assert.equal(Object.keys(config.captcha).length, 6)
+    // The control server takes it as written:
+    assert.deepEqual(asStackConfig(config).captcha, CAPTCHA)
   })
 
   it('serves only the challenge directory before the certificate exists', () => {

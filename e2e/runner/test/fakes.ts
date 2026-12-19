@@ -8,7 +8,13 @@
 
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -27,6 +33,7 @@ import {
 } from '../exec'
 import { LIVE_STATES, type MachineState } from '../machines'
 import type { SpaceKey, SpacesClient } from '../spaces'
+import { checkoutCaptchaPath } from '../stacks/captcha'
 import type { AcmeClient } from '../stacks/certs'
 import { pairNameOf, POOL } from '../stacks/names'
 import { HANDLE_FILE } from '../stacks/settings/layout'
@@ -665,7 +672,7 @@ export function serverRepo(): ServerRepo {
   }
 }
 
-/** A GUI checkout with the control server, a world and the API-key fixture. */
+/** A GUI checkout with the control server, a world, the API-key fixture and the CAPTCHA modes. */
 export function guiCheckout(): { path: string; apiKeysPath: string } {
   const path = mkdtempSync(join(tmpdir(), 'edge-e2e-gui-'))
   mkdirSync(join(path, 'e2e', 'stack'), { recursive: true })
@@ -680,7 +687,12 @@ export function guiCheckout(): { path: string; apiKeysPath: string } {
     join(path, 'e2e', 'fixtures', 'worlds', 'hello', 'accounts.json'),
     '[]\n'
   )
-  return { path, apiKeysPath: writeFixtureApiKeys(path) }
+  const apiKeysPath = writeFixtureApiKeys(path)
+  copyFileSync(
+    checkoutCaptchaPath(join(__dirname, '..', '..', '..')),
+    checkoutCaptchaPath(path)
+  )
+  return { path, apiKeysPath }
 }
 
 /**
