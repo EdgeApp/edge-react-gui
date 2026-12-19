@@ -11,6 +11,7 @@ import {
   HarnessFault,
   isRunStatus,
   MasonError,
+  sentenceOf,
   statusOf,
   wireStatusOf
 } from './errors'
@@ -124,6 +125,35 @@ describe('errors', () => {
     assert.equal(new Blocked('x').name, 'Blocked')
     assert.equal(new HarnessFault('x').name, 'HarnessFault')
     assert.ok(new Blocked('x') instanceof Error)
+  })
+
+  it("reads Mason's own sentence, whichever way the error carries it", () => {
+    // No prefix: an engine's reason, and a master's as either class has it.
+    assert.equal(
+      sentenceOf(LibraryError.of('DEVICE_IN_USE', 'p1 is leased')),
+      'p1 is leased'
+    )
+    assert.equal(
+      sentenceOf(new MasonError(409, 'is taken by x')),
+      'is taken by x'
+    )
+    // After a prefix, the body's own error:
+    const body = (text: string): LibraryError =>
+      LibraryError.fromResponse(422, text)
+    assert.equal(
+      sentenceOf(body('{"error":"No free address pair"}')),
+      'No free address pair'
+    )
+    assert.equal(sentenceOf(body('{"message":"x"}')), '{"message":"x"}')
+    assert.equal(sentenceOf(body('null')), 'null')
+    // A body cut at 200 characters is no JSON, so it is raw text:
+    const cut = sentenceOf(body(JSON.stringify({ error: 'y'.repeat(300) })))
+    assert.ok(cut.startsWith('{"error":"yyy'))
+    assert.ok(cut.endsWith('…'))
+    assert.equal(sentenceOf(body('a plain page')), 'a plain page')
+    // An error that is not Mason's:
+    assert.equal(sentenceOf(new Error('plain')), 'plain')
+    assert.equal(sentenceOf('text'), 'text')
   })
 
   it('has the exit codes', () => {

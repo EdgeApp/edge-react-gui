@@ -35,6 +35,7 @@ import {
   INFO_HOST,
   makeE2eDir,
   makeHandoff,
+  makeLive,
   writeGolden,
   writePin
 } from '../test/handoff'
@@ -100,7 +101,7 @@ async function checkpoint(
     }),
     'go',
     handoff(),
-    { mason: { attach: async () => device } },
+    makeLive(device),
     { control, e2eDir }
   )
 }
@@ -244,7 +245,7 @@ describe('what counts against the app', () => {
       }),
       'go',
       handoff(),
-      { mason: { attach: async () => device } },
+      makeLive(device),
       { control, e2eDir }
     )
     expect(result).toMatchObject({
@@ -328,7 +329,7 @@ describe('the golden layer', () => {
       }),
       'go',
       handoff(),
-      { mason: { attach: async () => device } },
+      makeLive(device),
       { control, e2eDir }
     )
     expect(result.status).toBe('failed')
@@ -487,7 +488,7 @@ describe('the golden layer', () => {
       }),
       'go',
       handoff({ goldens: undefined }),
-      { mason: { attach: async () => device } },
+      makeLive(device),
       { control, e2eDir }
     )
     expect(noDir.status).toBe('unbaselined')
@@ -519,7 +520,7 @@ describe('the golden layer', () => {
         }),
         'go',
         handoff({ devices: { phone: { ...base, osMajor } } }),
-        { mason: { attach: async () => device } },
+        makeLive(device),
         { control, e2eDir }
       )
     }
@@ -642,7 +643,7 @@ describe('the golden layer', () => {
       }),
       'go',
       handoff({ goldens: undefined }),
-      { mason: { attach: async () => device } },
+      makeLive(device),
       { control, e2eDir }
     )
     expect(noGoldens.status).toBe('blocked')
@@ -799,13 +800,10 @@ describe('media', () => {
   async function media(
     go: (ctx: EdgeE2eContext) => Promise<void>
   ): Promise<RunResult> {
-    return await runScenario(
-      spec(go),
-      'go',
-      handoff(),
-      { mason: { attach: async () => device } },
-      { control, e2eDir }
-    )
+    return await runScenario(spec(go), 'go', handoff(), makeLive(device), {
+      control,
+      e2eDir
+    })
   }
 
   it('records around fn, even when fn throws, and fetches the file', async () => {
@@ -897,6 +895,16 @@ describe('media', () => {
       status: 'harness-error',
       reason: 'stopRecording: refused (PEER_UNAVAILABLE)'
     })
+  })
+
+  it('fails on a recording answered with a bare 501, which is no refusal of the phone', async () => {
+    device.startRecording = async () => {
+      throw MasonError.fromResponse(501, '<html>gateway</html>')
+    }
+    const result = await media(async ctx => {
+      await ctx.recordScreen('phone', 'clip', async () => {})
+    })
+    expect(result.status).toBe('harness-error')
   })
 
   it('fetches the recording by its name when the stop gives no path', async () => {
@@ -1131,7 +1139,7 @@ describe('the tour', () => {
       tour,
       'tour',
       handoff(),
-      { mason: { attach: async () => device }, cli },
+      { ...makeLive(device), cli },
       { control, e2eDir }
     )
     expect(result).toMatchObject({
@@ -1230,12 +1238,13 @@ describe('the tour', () => {
                     deviceClass: 'android-phone',
                     lease: 'lease-2',
                     os: 'android',
-                    osMajor: 16
+                    osMajor: 16,
+                    attach: {}
                   }
                 },
                 apps: { 'edge-android': appId }
               }),
-          { mason: { attach: async () => device }, cli: tourCli.cli },
+          { ...makeLive(device), cli: tourCli.cli },
           // The runner passes no e2eDir, so the pins come from this checkout:
           mode === 'default e2e dir' ? { control } : { control, e2eDir }
         )

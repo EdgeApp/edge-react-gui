@@ -2,8 +2,8 @@
 //
 //   - over every runner file (e2e/runner/**/*.ts but tests and e2e/runner/test/**,
 //     whose fakes name both on purpose): no runner file names maestro-d, a
-//     native device tool or an admin's machine view; only devices.ts names
-//     the test-devices routes or their headers; no module reads keys/ or
+//     native device tool or an admin's machine view; only masonClient.ts
+//     names the test-devices routes or their headers; no module reads keys/ or
 //     thirdParty/;
 //   - over every file under e2e/runner (code, tests, fakes, README, JSON): no
 //     Mason server or its port; no DigitalOcean API route; no real
@@ -227,13 +227,13 @@ describe('scans', () => {
     }
   })
 
-  it('only devices.ts names the test-devices routes or X-Maestro- headers', () => {
+  it('only masonClient.ts names the test-devices routes or X-Maestro- headers', () => {
     const naming = files.filter(file =>
       DEVICE_ROUTES.some(pattern => pattern.test(readFileSync(file, 'utf8')))
     )
     assert.deepEqual(
       naming.map(file => relative(ROOT, file)),
-      ['devices.ts']
+      ['masonClient.ts']
     )
   })
 

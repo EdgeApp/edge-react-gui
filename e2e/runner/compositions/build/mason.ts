@@ -1,9 +1,8 @@
-// Mason over `node:https` with its TLS pin: the runner's one transport, and
-// the builds server's client on it. The builds server answers published-build lookups, run
+// Mason's master over `node:https` with its TLS pin, and the builds server's
+// client on it. The builds server answers published-build lookups, run
 // requests (the e2e build and module packs), joining a run already in
-// flight, the wait, a pack run's record, and the build download. The devices
-// target's test-devices routes ride the same transport from devices.ts, the
-// only module that names them.
+// flight, the wait, a pack run's record, and the build download. The test
+// devices are reached through Mason's library (masonClient.ts).
 //
 // With a pin (`sha256//<base64 SHA-256 of the SPKI>`), the TLS connection is
 // made and its certificate checked before a request byte is written; without
@@ -24,6 +23,7 @@ import { connect, type TLSSocket } from 'node:tls'
 
 import { Blocked, HarnessFault } from '../../errors'
 import { type MasonTarget, pinMismatchOf, workKeyOf } from '../../mason'
+import { networkCode } from '../../masonOutage'
 import { remember } from '../../redact'
 import { ownSetupFailure } from '../cache'
 import { sortedPins } from './tarball'
@@ -409,36 +409,6 @@ export async function downloadTo(options: {
 /** How long a read rides out the builds server being away, and the waits between tries. */
 export const BUILDS_OUTAGE_MS = 5 * 60 * 1000
 export const BUILDS_BACKOFF_MS = [2_000, 4_000, 8_000, 16_000, 30_000]
-
-/** The network failures of a connection that broke or never came. */
-const BUILDS_NETWORK_CODES = new Set([
-  'ENOTFOUND',
-  'ECONNRESET',
-  'ECONNREFUSED',
-  'ECONNABORTED',
-  'ETIMEDOUT',
-  'EPIPE',
-  'EAI_AGAIN',
-  'ENETUNREACH',
-  'EHOSTUNREACH',
-  'UND_ERR_SOCKET',
-  'UND_ERR_CONNECT_TIMEOUT'
-])
-
-/** Why a call failed on the network (its code), or undefined for any other error. */
-export function networkCode(error: unknown): string | undefined {
-  for (
-    let at: any = error, depth = 0;
-    at != null && depth < 4;
-    at = at.cause, depth++
-  ) {
-    if (typeof at.code === 'string' && BUILDS_NETWORK_CODES.has(at.code))
-      return at.code
-  }
-  const message = String((error as Error | undefined)?.message ?? '')
-  if (/socket hang up|fetch failed/.test(message)) return 'ECONNRESET'
-  return undefined
-}
 
 /** The builds server stayed away past the ride: a harness error naming the outage. */
 export class BuildsOutage extends HarnessFault {

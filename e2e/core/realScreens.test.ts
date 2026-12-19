@@ -29,6 +29,7 @@ import {
   INFO_HOST,
   makeE2eDir,
   makeHandoff,
+  makeLive,
   writeGolden,
   writePin
 } from '../test/handoff'
@@ -153,7 +154,8 @@ function handoff(platform: 'ios' | 'android'): Handoff {
         deviceClass: platform === 'ios' ? 'ios-phone' : 'android-phone',
         lease: 'lease-1',
         os: platform,
-        osMajor: platform === 'ios' ? 26 : 16
+        osMajor: platform === 'ios' ? 26 : 16,
+        attach: {}
       }
     },
     surface: platform === 'ios' ? 'ios-app' : 'android-app'
@@ -170,7 +172,7 @@ async function run(
     spec,
     scenario,
     handoff(platform),
-    { mason: { attach: async () => device }, cli: makeFakeCli().cli },
+    { ...makeLive(device), cli: makeFakeCli().cli },
     // No pins: the goldens stay unbaselined whatever the gate commits:
     { control, e2eDir: makeE2eDir(dir) }
   )
@@ -230,7 +232,7 @@ async function runPinned(
       ...handoff(platform),
       goldens: { dir: goldensDir, stage: 'paul_e2eHarness' }
     },
-    { mason: { attach: async () => device }, cli: makeFakeCli().cli },
+    { ...makeLive(device), cli: makeFakeCli().cli },
     { control, e2eDir }
   )
   return { device, result, seen }

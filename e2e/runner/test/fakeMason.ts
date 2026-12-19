@@ -8,7 +8,9 @@
 // that made it; any other key meets `404 No test machine <id>`; the list
 // keeps every state, `destroyed` included, as Mason's does), as an
 // injected transport and as a local HTTPS server with a self-signed
-// certificate (so the real transport and its TLS pin are tested too).
+// certificate (so the real transport and its TLS pin are tested too). Mason's
+// library drives the devices half only over HTTPS: `target()` serves the fake
+// once and answers the work target for it.
 // `serveSpace` stands in for the Space a build download redirects to.
 //
 // A requested run starts `queued`; each GET of it counts a poll, and after
@@ -22,7 +24,7 @@
 
 import { createHash, generateKeyPairSync } from 'node:crypto'
 import { createServer, type Server } from 'node:https'
-import type { AddressInfo } from 'node:net'
+import type { AddressInfo, Socket } from 'node:net'
 import type { Readable } from 'node:stream'
 
 import {
@@ -136,6 +138,13 @@ export interface FakeMason {
   serve: (
     port?: number
   ) => Promise<{ url: string; pin: string; close: () => Promise<void> }>
+  /**
+   * The work target of this fake, served on 127.0.0.1 at the first call. Its
+   * sockets hold no test process open, so nothing has to close it.
+   */
+  target: (overrides?: Partial<MasonTarget>) => Promise<MasonTarget>
+  /** The target once served, for code that cannot wait. */
+  served?: MasonTarget
   /** The answer to a request, or a dropped connection (for `serve`). */
   answer: (
     request: MasonHttpRequest
@@ -437,6 +446,7 @@ export interface FakePhone {
     platform?: string
     appId?: string
     appFile?: string
+    noAppInstall?: boolean
     typingFrequency?: number
   }
   /**
@@ -536,6 +546,8 @@ export interface FakeDevices {
   replies: Map<string, MasonHttpResponse>
   /** A scripted failure for a request, while it answers one. */
   fail?: (request: { method: string; path: string }) => FakeFailure | undefined
+  /** Drops the connection after the request ran, so its answer is lost. */
+  lose?: (request: { method: string; path: string }) => boolean
   /** Drops the next blob upload's connection after this many bytes. */
   dropUploadAt?: number
   /**
@@ -552,7 +564,7 @@ export interface FakeDevices {
   /** The next uninstall fails with this device error (as for an app that is not there). */
   uninstallError?: string
   /** Every uninstall, in order. */
-  uninstalls: Array<{ device: string; appId: string; platform?: string }>
+  uninstalls: Array<{ device: string; appId: string }>
   screenshotPng: Buffer
   streamChunk: Buffer
   addPhone: (
@@ -722,6 +734,23 @@ export function fakeDevices(): FakeDevices {
 const READ_PATH =
   /^(devices(\/[^/]+(\/info)?)?|leases(\/[^/]+)?|events|status|hub)$/
 
+/**
+ * Attaches the phone with the options as sent, so a test sees each one, or
+ * answers the refusal of an app file that was never uploaded.
+ */
+function attachPhone(
+  devices: FakeDevices,
+  phone: FakePhone,
+  options: FakePhone['attached'] = {}
+): ReturnType<typeof deviceError> | undefined {
+  if (options.appFile != null) {
+    const ref = /^blob:sha256:([0-9a-f]{64})\//.exec(String(options.appFile))
+    if (ref == null || !devices.blobs.has(ref[1]))
+      return deviceError('USAGE', 'the appFile blob was never sent')
+  }
+  phone.attached = options
+}
+
 /** The fake devices target's answer to one request under the prefix. */
 function answerDevices(
   devices: FakeDevices,
@@ -735,7 +764,7 @@ function answerDevices(
   const authorization = header(headers, 'authorization')
   devices.seen.push({
     method,
-    path,
+    path: path.replace(/%40/g, '@'),
     lease,
     requestId,
     authorization,
@@ -752,7 +781,7 @@ function answerDevices(
     return json(403, {
       error: `This key's permission list does not include ${needs}`
     })
-  const failure = devices.fail?.({ method, path })
+  const failure = devices.fail?.({ method, path: path.replace(/%40/g, '@') })
   if (failure != null) return envelope(failure)
   if (requestId != null && devices.replies.has(requestId)) {
     const replay = devices.replies.get(requestId)!
@@ -790,6 +819,12 @@ function answerDevices(
     }
   }
   const [route, query = ''] = path.split('?')
+  if (method === 'GET' && route === 'status')
+    return json(200, {
+      ok: true,
+      daemon: { name: 'hub', hub: 'fake-mason', apiVersion: '1' },
+      devices: devices.phones.map(view)
+    })
   if (method === 'GET' && route === 'devices')
     return json(200, { ok: true, devices: devices.phones.map(view) })
   if (method === 'GET' && route === 'leases')
@@ -804,6 +839,12 @@ function answerDevices(
       return remember(
         deviceError('DEVICE_IN_USE', `${phone.id} is leased by another holder`)
       )
+    // An `attach` in the body, `{}` included, attaches the phone in the same
+    // call, and one that is refused leaves no lease:
+    if (parsed.attach != null) {
+      const refused = attachPhone(devices, phone, parsed.attach)
+      if (refused != null) return remember(refused)
+    }
     const made: FakeLease = {
       id: `lease-${devices.leases.size + 1}@${phone.id.split('@')[1] ?? 'lab'}`,
       device: phone.id,
@@ -824,6 +865,7 @@ function answerDevices(
       held.ttlSec = Number(parsed?.ttlSec ?? held.ttlSec)
       return json(200, { ok: true, lease: held })
     }
+    if (method === 'GET') return json(200, { ok: true, lease: held })
     if (method === 'DELETE') {
       devices.leases.delete(held.id)
       const phone = devices.phones.find(item => item.id === held.device)
@@ -833,6 +875,14 @@ function answerDevices(
       }
       return json(200, { ok: true, lease: held })
     }
+  }
+  const one = /^devices\/([^/]+)$/.exec(route)
+  if (method === 'GET' && one != null) {
+    const id = decodeURIComponent(one[1])
+    const found = devices.phones.find(item => item.id === id)
+    return found == null
+      ? deviceError('DEVICE_NOT_FOUND', `no device ${id}`)
+      : json(200, { ok: true, device: view(found) })
   }
   const deviceRoute = /^devices\/([^/]+)\/(.+)$/.exec(route)
   if (deviceRoute == null)
@@ -918,15 +968,10 @@ function answerDevices(
       json(200, { ok: true, device: phone.id, appId: 'co.edgesecure.app' })
     )
   }
-  const uninstall = /^apps\/([^/?]+)$/.exec(rest)
+  const uninstall = /^apps\/([^/]+)$/.exec(rest)
   if (method === 'DELETE' && uninstall != null) {
     const appId = decodeURIComponent(uninstall[1])
-    const platform = new URLSearchParams(query).get('platform')
-    devices.uninstalls.push({
-      device: phone.id,
-      appId,
-      ...(platform == null ? {} : { platform })
-    })
+    devices.uninstalls.push({ device: phone.id, appId })
     if (devices.uninstallError != null) {
       const message = devices.uninstallError
       devices.uninstallError = undefined
@@ -937,20 +982,8 @@ function answerDevices(
     return remember(json(200, { ok: true, device: phone.id, appId }))
   }
   if (method === 'POST' && rest === 'attach') {
-    if (parsed?.appFile != null) {
-      const ref = /^blob:sha256:([0-9a-f]{64})\//.exec(String(parsed.appFile))
-      if (ref == null || !devices.blobs.has(ref[1]))
-        return deviceError('USAGE', 'the appFile blob was never sent')
-    }
-    phone.attached = {
-      platform: parsed?.platform,
-      appId: parsed?.appId,
-      appFile: parsed?.appFile,
-      ...(parsed?.typingFrequency == null
-        ? {}
-        : { typingFrequency: parsed.typingFrequency })
-    }
-    return json(200, { ok: true, device: view(phone) })
+    const refused = attachPhone(devices, phone, parsed)
+    return refused ?? json(200, { ok: true, device: view(phone) })
   }
   if (method === 'POST' && rest === 'detach') {
     if (phone.attached == null)
@@ -1035,6 +1068,7 @@ function answerDevices(
           ok: true,
           exitCode: 0,
           device: phone.id,
+          step: name,
           type: name,
           ...(data === undefined ? {} : { data }),
           ...extra
@@ -1051,6 +1085,8 @@ function answerDevices(
           {
             ok: false,
             exitCode: 1,
+            device: phone.id,
+            step: name,
             ...(data == null ? {} : { data }),
             ...(outputs == null ? {} : { outputs }),
             error: {
@@ -1062,6 +1098,15 @@ function answerDevices(
           { 'x-maestro-error-code': 'COMMAND_FAILED' }
         )
       )
+    // An output's place in the report: the name a client that names its own
+    // outputs sent, else `outputs/<hash8>/<path>`:
+    const outputOf = (path: string): string =>
+      header(headers, 'x-maestro-client-outputs') === '1'
+        ? `outputs/${path}`
+        : `outputs/${createHash('sha256')
+            .update(path)
+            .digest('hex')
+            .slice(0, 8)}/${path}`
     const selector =
       typeof parsed === 'string' ? { text: parsed } : parsed ?? {}
     const text = String(selector.text ?? selector.id)
@@ -1162,6 +1207,13 @@ function answerDevices(
           phone.files.set(recording, devices.streamChunk)
         return step(recording)
       }
+      case 'takeScreenshot': {
+        const out = outputOf(
+          String(typeof parsed === 'string' ? parsed : parsed?.path)
+        )
+        phone.files.set(out, devices.screenshotPng)
+        return step(undefined, { outputs: [out] })
+      }
       case 'assertWithAI':
         return step({
           verdict: devices.aiVerdict,
@@ -1172,18 +1224,12 @@ function answerDevices(
           budgetUsd: parsed?.budgetUsd
         })
       case 'assertScreenshot': {
-        // As Mason does: the capture is an output, `outputs/<hash8>/<path>`,
-        // which the artifacts route serves; `capturePath` is its path on the
+        // As Mason does: the capture is an output, which the artifacts route
+        // serves; `capturePath` is its path on the
         // node's host, which that route refuses.
         const captureOut =
           parsed?.captureOut == null ? undefined : String(parsed.captureOut)
-        const out =
-          captureOut == null
-            ? undefined
-            : `outputs/${createHash('sha256')
-                .update(captureOut)
-                .digest('hex')
-                .slice(0, 8)}/${captureOut}`
+        const out = captureOut == null ? undefined : outputOf(captureOut)
         if (out != null) phone.files.set(out, devices.screenshotPng)
         const outputs = out == null ? undefined : [out]
         const ref = /^blob:sha256:([0-9a-f]{64})\//.exec(String(parsed?.path))
@@ -1493,7 +1539,11 @@ function answerOwn(
   })
 }
 
+/** The served fakes' certificate, made once per process: a key is slow to make. */
+let masonPair: ReturnType<typeof selfSignedPair> | undefined
+
 export function fakeMason(): FakeMason {
+  let serving: Promise<MasonTarget> | undefined
   let nextBuild = 100
   let nextRun = 1
   let nextSecret = 1
@@ -1613,14 +1663,20 @@ export function fakeMason(): FakeMason {
     answer: async (request: MasonHttpRequest) => {
       const path = `${request.url.pathname}${request.url.search}`
       const raw = await bodyBytes(request.body)
-      if (path.startsWith('/api/v2/test-devices/'))
-        return answerDevices(
+      if (path.startsWith('/api/v2/test-devices/')) {
+        const { method } = request
+        const asked = path.slice('/api/v2/test-devices/'.length)
+        const answer = answerDevices(
           fake.devices,
-          request.method,
-          path.slice('/api/v2/test-devices/'.length),
+          method,
+          asked,
           request.headers,
           raw
         )
+        return fake.devices.lose?.({ method, path: asked }) === true
+          ? DROP
+          : answer
+      }
       const body =
         raw.length === 0 ? undefined : JSON.parse(raw.toString('utf8'))
       fake.requests.push({
@@ -1750,8 +1806,22 @@ export function fakeMason(): FakeMason {
       }
       return json(404, { error: 'no route' })
     },
+    target: async (overrides = {}) => {
+      serving =
+        serving ??
+        fake.serve().then(({ url, pin }) => {
+          fake.served = testTarget({
+            origin: url,
+            pin,
+            key: fake.devices.key
+          })
+          return fake.served
+        })
+      return { ...(await serving), ...overrides }
+    },
     serve: async (port = 0) => {
-      const { key, cert } = selfSignedPair('mason.example.test')
+      masonPair = masonPair ?? selfSignedPair('mason.example.test')
+      const { key, cert } = masonPair
       const server: Server = createServer({ key, cert }, (req, res) => {
         const chunks: Buffer[] = []
         req.on('data', (chunk: Buffer) => chunks.push(chunk))
@@ -1789,10 +1859,12 @@ export function fakeMason(): FakeMason {
             })
         })
       })
+      server.on('connection', (socket: Socket) => socket.unref())
       await new Promise<void>(resolve =>
         server.listen(port, '127.0.0.1', resolve)
       )
       const bound = (server.address() as AddressInfo).port
+      server.unref()
       return {
         url: `https://127.0.0.1:${bound}`,
         pin: spkiPin(Buffer.from(cert)),
@@ -1864,6 +1936,9 @@ export async function serveSpace(
     }
   }
 }
+
+/** A well-formed pin that no certificate has. */
+export const WRONG_PIN = `sha256//${Buffer.alloc(32, 7).toString('base64')}`
 
 /** A self-signed key and certificate, PEM, for the name and 127.0.0.1. */
 export function selfSignedPair(commonName: string): {

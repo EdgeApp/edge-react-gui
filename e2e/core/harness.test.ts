@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { MasonError } from '@edge.app/mason'
+import { type DeviceAttachOptions, MasonError } from '@edge.app/mason'
 import {
   afterEach,
   beforeEach,
@@ -24,7 +24,7 @@ import {
 
 import { launchCleared } from '../rigs/launch'
 import { type FakeDevice, makeFakeDevice, stepResult } from '../test/fakeDevice'
-import { makeHandoff } from '../test/handoff'
+import { makeHandoff, makeLive } from '../test/handoff'
 import hello from '../tests/accounts/login/wallets.e2e'
 import largePhone from '../tests/platform/devices/largePhone.e2e'
 import type { EdgeE2eContext } from './context'
@@ -66,15 +66,8 @@ function handoff(over: Partial<Handoff> = {}): Handoff {
   })
 }
 
-let attaches: Array<{ id: string; opts: unknown }>
-const live = (): Live => ({
-  mason: {
-    attach: async (id, opts) => {
-      attaches.push({ id, opts })
-      return device
-    }
-  }
-})
+let attaches: DeviceAttachOptions[]
+const live = (): Live => makeLive(device, attaches)
 
 beforeEach(() => {
   jest.useRealTimers()
@@ -222,7 +215,14 @@ describe('the hello spec', () => {
     expect(existsSync(join(dir, 'run', 'wallets-listed-phone.png'))).toBe(true)
     expect(saved.media).toEqual([])
     expect(attaches).toEqual([
-      { id: 'device-1', opts: { platform: 'ios', appId: 'test.edge.ios' } }
+      {
+        device: 'device-1',
+        platform: 'ios',
+        appId: 'test.edge.ios',
+        noAppInstall: true,
+        appFile: '/builds/edge.ipa',
+        typingFrequency: 10
+      }
     ])
   })
 
@@ -238,7 +238,8 @@ describe('the hello spec', () => {
             deviceClass: 'android-phone',
             lease: 'lease-2',
             os: 'android',
-            osMajor: 16
+            osMajor: 16,
+            attach: { appFile: '/builds/edge.apk' }
           }
         }
       }),
@@ -250,8 +251,11 @@ describe('the hello spec', () => {
     expect(device.steps()[0]).toBe('killApp test.edge.android')
     expect(attaches).toEqual([
       {
-        id: 'device-2',
-        opts: { platform: 'android', appId: 'test.edge.android' }
+        device: 'device-2',
+        platform: 'android',
+        appId: 'test.edge.android',
+        noAppInstall: true,
+        appFile: '/builds/edge.apk'
       }
     ])
   })
@@ -307,11 +311,18 @@ describe('the hello spec', () => {
   })
 })
 
-describe('runScenario attaches through a MasonClient', () => {
-  it('attaches each role with its platform and app id', async () => {
+describe('runScenario attaches through the handed client', () => {
+  it('attaches each role with its platform, its app id and its handoff, and calls nothing else', async () => {
     await runScenario(hello, 'hello', handoff(), live(), { control })
     expect(attaches).toEqual([
-      { id: 'device-1', opts: { platform: 'ios', appId: 'test.edge.ios' } }
+      {
+        device: 'device-1',
+        platform: 'ios',
+        appId: 'test.edge.ios',
+        noAppInstall: true,
+        appFile: '/builds/edge.ipa',
+        typingFrequency: 10
+      }
     ])
   })
 })
@@ -430,7 +441,8 @@ describe('runScenario checks the handoff first', () => {
           attach: async () => {
             throw new Error('lease gone')
           }
-        }
+        },
+        edgeDevice: () => device
       },
       { control }
     )
@@ -735,7 +747,8 @@ describe('a single-surface run', () => {
             deviceClass: 'android-phone',
             lease: 'lease-2',
             os: 'android',
-            osMajor: 16
+            osMajor: 16,
+            attach: {}
           }
         },
         apps: { 'edge-ios': 'test.edge.ios' }
@@ -770,6 +783,7 @@ describe('the larger iPhone', () => {
       lease: 'lease-3',
       os: 'ios',
       osMajor: 26,
+      attach: {},
       ...over
     }
   })
@@ -801,7 +815,12 @@ describe('the larger iPhone', () => {
     expect([result.status, result.surface]).toEqual(['passed', 'ios-app'])
     expect(seen).toEqual(['ios', 'test.edge.ios'])
     expect(attaches).toEqual([
-      { id: 'device-3', opts: { platform: 'ios', appId: 'test.edge.ios' } }
+      {
+        device: 'device-3',
+        platform: 'ios',
+        appId: 'test.edge.ios',
+        noAppInstall: true
+      }
     ])
   })
 
@@ -994,14 +1013,16 @@ describe('what is not the app', () => {
             deviceClass: 'ios-phone',
             lease: 'lease-1',
             os: 'ios',
-            osMajor: 26
+            osMajor: 26,
+            attach: {}
           },
           b: {
             id: 'device-3',
             deviceClass: 'ios-phone',
             lease: 'lease-1',
             os: 'ios',
-            osMajor: 26
+            osMajor: 26,
+            attach: {}
           }
         }
       }),
@@ -1142,7 +1163,8 @@ describe('pickSurface', () => {
           deviceClass: 'android-phone',
           lease: 'lease-2',
           os: 'android',
-          osMajor: 16
+          osMajor: 16,
+          attach: {}
         }
       })
     ).toBe('android-app')

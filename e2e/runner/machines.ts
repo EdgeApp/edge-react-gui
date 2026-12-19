@@ -16,13 +16,10 @@
 // `MasonError` with Mason's status and its own sentence; the caller turns
 // the sentences it knows into a `Blocked`.
 
-import {
-  httpsTransport,
-  type MasonTransport,
-  networkCode
-} from './compositions/build/mason'
+import { httpsTransport, type MasonTransport } from './compositions/build/mason'
 import { HarnessFault, MasonError } from './errors'
 import { type MasonTarget, pinMismatchOf } from './mason'
+import { networkCode } from './masonOutage'
 
 /** A Mason test machine's states. */
 export type MachineState =

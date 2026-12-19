@@ -6,7 +6,7 @@ import { COMMANDS, type ErrorCode } from '@edge.app/mason-types/testing'
 import { describe, expect, it } from '@jest/globals'
 
 import { commandFailure, makeFakeDevice, stepResult } from '../test/fakeDevice'
-import { isCommandFailure, masonCodeOf } from './device'
+import { engineCodeOf, isCommandFailure, masonCodeOf } from './device'
 
 describe('isCommandFailure', () => {
   it("is true for the library's COMMAND_FAILED, whose result has the step's data and outputs", () => {
@@ -23,6 +23,21 @@ describe('isCommandFailure', () => {
       JSON.stringify({ error: { code: 'COMMAND_FAILED', message: 'gone' } })
     )
     expect(isCommandFailure(answered)).toBe(true)
+    expect(engineCodeOf(answered)).toBe('COMMAND_FAILED')
+  })
+
+  it('is false for an answer that names no code, whose code is made up from its status', () => {
+    for (const [status, code] of [
+      [422, 'COMMAND_FAILED'],
+      [501, 'UNSUPPORTED']
+    ] as const) {
+      for (const body of ['{"error":"no such thing"}', '<html/>', '']) {
+        const error = MasonError.fromResponse(status, body)
+        expect(masonCodeOf(error)).toBe(code)
+        expect(engineCodeOf(error)).toBeUndefined()
+        expect(isCommandFailure(error)).toBe(false)
+      }
+    }
   })
 
   it('is false for every other code', () => {

@@ -1,5 +1,5 @@
 import type { EdgeE2eContext } from './context'
-import { type EdgeDevice, isCommandFailure, masonCodeOf } from './device'
+import { type EdgeDevice, engineCodeOf, isCommandFailure } from './device'
 import { HarnessError, type MediaRecord, saveRunFile } from './result'
 
 /** Mason's codes for a device that has no screen capture to give. */
@@ -12,7 +12,7 @@ function messageOf(error: unknown): string {
 
 /** Why Mason refused a capture it cannot make, or undefined for any other error. */
 function refusedCapture(error: unknown): string | undefined {
-  const code = masonCodeOf(error)
+  const code = engineCodeOf(error)
   if (code != null && CAPTURE_REFUSED.includes(code)) return messageOf(error)
 }
 

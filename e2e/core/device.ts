@@ -18,9 +18,6 @@ import type {
 
 export type { AICheckResult, HierarchyNode, StepResult }
 
-// ---------------------------------------------------------------------------
-// Edge's own: the answers and the device
-
 /**
  * How long a step waits for its element unless it says otherwise: a rig's
  * tap or assert, and a checkpoint's `expect`. An iPhone's deep hierarchy
@@ -111,13 +108,25 @@ export function masonCodeOf(error: unknown): string | undefined {
 }
 
 /**
+ * The code the device's engine gave its failure. Undefined for an answer that
+ * named none, such as a gateway's bare 422 or 501: the library makes its code
+ * up from the status, and begins its `reason` with `HTTP <status>: `.
+ */
+export function engineCodeOf(error: unknown): string | undefined {
+  const { reason } = (error ?? {}) as { reason?: unknown }
+  if (typeof reason === 'string' && /^HTTP \d{3}: /.test(reason))
+    return undefined
+  return masonCodeOf(error)
+}
+
+/**
  * A command that ran and failed: the app's failure, and the only device error
  * that is. Any other code is the device's or the runner's, a harness error.
  * The failed step's numbers and files are the error's `result.data` and
  * `result.outputs`.
  */
 export function isCommandFailure(error: unknown): boolean {
-  return masonCodeOf(error) === 'COMMAND_FAILED'
+  return engineCodeOf(error) === 'COMMAND_FAILED'
 }
 
 /** Every text an element or its descendants show, depth first. */

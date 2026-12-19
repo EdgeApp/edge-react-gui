@@ -3,6 +3,8 @@
 // runner's own reading of them (a spec is any object with an id and
 // scenarios). realHarness.test.ts runs both specs through the real harness.
 
+import type { DeviceAttachOptions } from '@edge.app/mason'
+
 import { Blocked, HarnessFault } from './errors'
 
 export type DeviceClass = string
@@ -70,6 +72,8 @@ export interface Handoff {
       lease: string
       os?: 'ios' | 'android'
       osMajor?: number
+      /** What the harness's attach adds (devices.ts `attachOptionsOf`). */
+      attach: Pick<DeviceAttachOptions, 'appFile' | 'typingFrequency'>
     }
   >
   apps: Partial<Record<AppKind, string>>
@@ -98,7 +102,7 @@ export interface HarnessModule {
     spec: Spec,
     scenario: string,
     handoff: Handoff,
-    live: { mason: unknown; cli?: unknown },
+    live: { mason: unknown; edgeDevice: unknown; cli?: unknown },
     opts?: { log?: (line: string) => void }
   ) => Promise<{ status?: string; [field: string]: unknown }>
 }

@@ -1,76 +1,50 @@
-// The runner's one client of Mason's test devices: the devices target's
-// `/api/v2/test-devices/<path>`, which is the device engine's `/v1/<path>`
-// with its bodies, error codes and headers unchanged (Mason docs/api.md
-// section 18, engine/docs/daemon/rest.md). No other runner module names
-// those routes or their `X-Maestro-` headers; a scan test holds that.
+// The runner's one client of Mason's test devices, on the library's
+// (`@edge.app/mason`, opened by masonClient.ts). It holds what a run has to
+// remember between calls:
 //
-// It rides build/mason.ts's pinned transport to the work target (mason.ts),
-// with the work key as the bearer (remembered for redaction the moment it is
-// read):
+//   - the leases it took, by device: the library sends each with its
+//     device's requests, and `install`, `renew` and the rest use its handle;
+//   - the app file it installed on each device. Every attach names it
+//     (`attachOptionsOf`) with `noAppInstall: true`, so `clearState` on a
+//     physical iPhone (an uninstall and a reinstall) has the build to
+//     reinstall. The library uploads the file and sends no byte the device's
+//     node already holds.
 //
-//   - every request for a device carries the lease this client took on it
-//     (`X-Maestro-Lease`);
-//   - every command, install and lease carries an `X-Maestro-Request-Id`,
-//     fresh per call. A transport retry of the same call (a reset or refused
-//     connection, `PEER_UNAVAILABLE`, a gateway's 502 or 504 that is not the
-//     engine's own `DEVICE_ERROR`) reuses it, up to 3 retries after 0.5, 1
-//     and 2 s, so Mason runs the call at most once. A deliberate second
-//     attempt is a new call, with a new id;
-//   - an error answer becomes the library's `MasonError` carrying Mason's
-//     `error.code`, read from `X-Maestro-Error-Code` when the answer has no
-//     body, and a failed step's `result`. A 401 or a node's own 403 blocks,
-//     naming the work key's source and the permission.
+// The library sends a read, an attach, a command, an install or a lease again
+// for 3.5 s under one request id, so Mason runs it at most once. `renew`,
+// `release`, `detach` and `uninstall` it sends once. A longer outage is
+// masonOutage.ts's to ride out.
 //
-// `attach` answers an `EdgeDevice` (core/device.ts) with a method for every
-// command in mason-types' `COMMANDS`, so a new version of the package brings
-// its new commands. A command's local input files are uploaded and sent as
-// blob refs. Every attach sends the blob this client installed on that device
-// as `appFile`, with `noAppInstall: true`, so `clearState` on a physical
-// iPhone (an uninstall and a reinstall) has the build to reinstall.
+// `edgeDevice` turns the library's device into the one a spec drives
+// (core/device.ts): a method for every command in mason-types' `COMMANDS`, so
+// a new version of the package brings its new commands. A command's local
+// input files are uploaded and its output files brought back by the library; a
+// relative path is under the run's directory.
 //
-// Its shapes are Mason's, from `@edge.app/mason-types/testing`, and the
-// library builds a command's value and its errors. Its HTTP stays
-// the runner's own: `@edge.app/mason`'s `Mason.connect` reaches a target too,
-// but its transport is not exported, so the tests' fake could not stand in
-// for it, and the request-id rule, the refusals, redaction and the outage
-// ride above all go through the runner's own transport.
+// Every failure of a call is the library's `MasonError`, but one of the run's
+// own setup, which blocks (`outcomeOf`, masonCli.ts): a refused key, named
+// with its source and the permission, a certificate that does not match the
+// pin, a pin or key of no use, and a missing `mason` binary.
 
-import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, existsSync, statSync } from 'node:fs'
-import { basename, resolve as resolvePath } from 'node:path'
+import { resolve as resolvePath } from 'node:path'
 
-import {
-  buildValue,
-  type CallOptions as CommandCallOptions,
-  type CommandMethods,
-  EXIT_CODES as ENGINE_CODES,
-  MasonError
+import type {
+  CommandMethods,
+  DeviceAttachOptions,
+  MasonDevice as DeviceHandle
 } from '@edge.app/mason'
 import {
   COMMANDS,
-  type CommandSpec,
   type DeviceInfo,
   type DeviceLease,
-  type ErrorCode,
-  type FileMark,
-  type Lease as MasonLease,
-  type StepResult
+  type Lease as MasonLease
 } from '@edge.app/mason-types/testing'
 
-import type { EdgeDevice } from '../core/device'
-import {
-  httpsTransport,
-  type MasonHttpResponse,
-  type MasonTransport
-} from './compositions/build/mason'
-import { Blocked, wireStatusOf } from './errors'
-import { type MasonTarget, pinMismatchOf, workKeyOf } from './mason'
-import { remember } from './redact'
-
-export const DEVICES_PREFIX = '/api/v2/test-devices'
-const LEASE_HEADER = 'X-Maestro-Lease'
-const REQUEST_ID_HEADER = 'X-Maestro-Request-Id'
-const ERROR_CODE_HEADER = 'x-maestro-error-code'
+import { type EdgeDevice, masonCodeOf } from '../core/device'
+import type { HandoffDevice } from '../core/harness'
+import { wireStatusOf } from './errors'
+import type { MasonTarget } from './mason'
+import { masonError, openMason, outcomeOf } from './masonClient'
 
 /**
  * The keys per second a physical iPhone types at. WebDriverAgent's default,
@@ -81,10 +55,10 @@ const ERROR_CODE_HEADER = 'x-maestro-error-code'
 export const IOS_TYPING_FREQUENCY = 10
 
 /**
- * A device as `GET devices` lists it: Mason's `DeviceInfo`, in which the
- * runner relies only on `id` (fakes and older masters leave the rest out).
+ * A device as Mason lists it: its `DeviceInfo`, in which the runner relies
+ * only on `id` (fakes and older masters leave the rest out).
  */
-export type MasonDevice = Pick<DeviceInfo, 'id'> &
+export type ListedDevice = Pick<DeviceInfo, 'id'> &
   Partial<Omit<DeviceInfo, 'id' | 'lease'>> & {
     lease?: Partial<DeviceLease>
   }
@@ -92,44 +66,45 @@ export type MasonDevice = Pick<DeviceInfo, 'id'> &
 /** Mason's `Lease`, in which the runner relies only on `id` and `device`. */
 export type Lease = Pick<MasonLease, 'id' | 'device'> & Partial<MasonLease>
 
+/** The library's handle of one device, leased or attached. */
+export type { DeviceHandle }
+
 export interface DevicesOptions {
   /** The work target: its origin, pin and work key. */
   target: MasonTarget
-  transport?: MasonTransport
-  sleep?: (ms: number) => Promise<void>
-  newId?: () => string
-  /** The waits before each transport retry of one call. */
-  retryMs?: number[]
+  /** The run's directory: Mason's home goes in it, and a command's relative paths are under it. */
+  runDir?: string
+  env?: NodeJS.ProcessEnv
 }
+
+/** The attach options that follow from what a run installed on a device. */
+export type InstalledAttach = HandoffDevice['attach']
 
 export interface DevicesClient {
   name: string
-  list: () => Promise<MasonDevice[]>
+  list: () => Promise<ListedDevice[]>
   /**
-   * `requestId` names the logical lease: a caller that asks again after an
-   * outage sends the same one, so Mason answers the grant it already made
-   * instead of DEVICE_IN_USE.
+   * `requestId` names this one attempt: a caller that asks again after an
+   * answer was lost sends the same one, so Mason answers the grant it already
+   * made instead of DEVICE_IN_USE. Another device, or another try after a
+   * refusal, takes a fresh one.
    */
   lease: (
     device: string,
     opts: { ttlSec: number; label: string; requestId?: string }
   ) => Promise<Lease>
-  /** The target's live leases (`GET leases`). */
+  /** The target's live leases. */
   leases: () => Promise<Lease[]>
   renew: (leaseId: string, ttlSec?: number) => Promise<Lease>
+  /** Ends a lease, held by this client or not; one already gone resolves. */
   release: (leaseId: string) => Promise<void>
   detach: (deviceId: string) => Promise<void>
-  /** Uploads a file to the device's node; answers its `blob:` ref. */
-  upload: (deviceId: string, file: string) => Promise<string>
+  /** Uploads a local app file to the device's node and installs it. */
   install: (
     deviceId: string,
     opts: { app: string }
   ) => Promise<{ appId?: string }>
-  /** Uninstalls an app (`DELETE …/apps/{appId}`). */
-  uninstall: (
-    deviceId: string,
-    opts: { appId: string; platform: string }
-  ) => Promise<void>
+  uninstall: (deviceId: string, opts: { appId: string }) => Promise<void>
   artifact: (deviceId: string, path: string) => Promise<Buffer>
   stream: (
     deviceId: string,
@@ -139,559 +114,304 @@ export interface DevicesClient {
     deviceId: string,
     opts: { platform: string; appId: string }
   ) => Promise<EdgeDevice>
-  /** The lease this client holds on a device, if any. */
+  /** The library's own attach, for the harness, which names every option. */
+  attachDevice: (opts: DeviceAttachOptions) => Promise<DeviceHandle>
+  /** The device a spec drives, over one the library attached. */
+  edgeDevice: (device: DeviceHandle) => EdgeDevice
+  attachOptionsOf: (deviceId: string, platform: string) => InstalledAttach
+  /** The lease this client holds on a device, if any; one Mason has answered is over is none. */
   leaseOf: (deviceId: string) => string | undefined
+  /** Ends what it still holds and closes its connections. */
+  close: () => Promise<void>
 }
 
-/** The harness's attach client (`Live.mason`). */
-export interface MasonClient {
-  attach: (
-    deviceId: string,
-    opts: { platform: 'ios' | 'android'; appId: string }
-  ) => Promise<EdgeDevice>
-}
+/** The calls that need only `testDevices.read`; every other needs the lease permission. */
+const READS = new Set(['connect', 'list', 'leases'])
 
-/** A path segment, keeping the `@` of a mesh id readable. */
-const segment = (text: string): string =>
-  encodeURIComponent(text).replace(/%40/g, '@')
+/** The permission a `DevicesClient` call needs. */
+export const permissionOf = (call: string): string =>
+  READS.has(call) ? 'testDevices.read' : 'testDevices.lease'
 
-const headerOf = (
-  answer: MasonHttpResponse,
-  name: string
-): string | undefined => {
-  const value = answer.headers[name] ?? answer.headers[name.toLowerCase()]
-  return Array.isArray(value) ? value[0] : value
-}
-
-const jsonOf = (answer: MasonHttpResponse): any => {
-  const text = answer.body.toString('utf8')
-  if (text === '') return undefined
+/** Reads the device's live screen for `seconds` from when it opens. */
+async function readStream(
+  device: DeviceHandle,
+  opts: { seconds: number; fps?: number }
+): Promise<Buffer> {
+  const stop = new AbortController()
+  const video = await device.stream({
+    fps: opts.fps ?? 15,
+    audio: false,
+    signal: stop.signal
+  })
+  const timer = setTimeout(() => {
+    stop.abort()
+  }, opts.seconds * 1000)
+  const chunks: Uint8Array[] = []
   try {
-    return JSON.parse(text)
+    // The library ends the body on a whole MP4 box:
+    const reader = video.body.getReader()
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return Buffer.concat(chunks)
+      chunks.push(value)
+    }
   } catch (error) {
-    return undefined
+    // A stream cut off is worth what it sent; each chunk is whole boxes:
+    if (chunks.length === 0) throw error
+    return Buffer.concat(chunks)
+  } finally {
+    clearTimeout(timer)
   }
-}
-
-/** A header's code, when it is one of the engine's. */
-const knownCode = (code: string | undefined): ErrorCode | undefined =>
-  code != null && Object.prototype.hasOwnProperty.call(ENGINE_CODES, code)
-    ? (code as ErrorCode)
-    : undefined
-
-/**
- * The failed step an error answer carries, for the error's `result`: its
- * numbers (`data`) and the files it wrote (`outputs`), which Mason gives
- * beside the error or in its details.
- */
-const resultOf = (json: any): StepResult | undefined => {
-  const details = json?.error?.details
-  const data: unknown = json?.data ?? details?.data
-  const outputs: unknown = json?.outputs ?? details?.outputs
-  if (data == null && outputs == null && json?.step == null) return undefined
-  return {
-    ...json,
-    ...(data == null ? {} : { data }),
-    ...(Array.isArray(outputs) ? { outputs: outputs.map(String) } : {})
-  }
-}
-
-/** The error code of an answer: its envelope's, else its header's. */
-export function errorCodeOf(answer: MasonHttpResponse): string | undefined {
-  const envelope = jsonOf(answer)?.error
-  if (envelope != null && typeof envelope === 'object') {
-    if (typeof envelope.code === 'string') return envelope.code
-  }
-  return headerOf(answer, ERROR_CODE_HEADER)
-}
-
-/** The network failures a retry of the same call may ride out. */
-const NETWORK_CODES = new Set([
-  'ECONNRESET',
-  'ECONNREFUSED',
-  'EPIPE',
-  'ECONNABORTED'
-])
-
-export const isNetworkFailure = (error: unknown): boolean => {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code
-  return (
-    (code != null && NETWORK_CODES.has(code)) ||
-    String((error as Error | undefined)?.message).includes('socket hang up')
-  )
-}
-
-/** Whether an answer is one a retry of the same call may ride out. */
-export function retryableAnswer(answer: MasonHttpResponse): boolean {
-  const code = errorCodeOf(answer)
-  if (code === 'PEER_UNAVAILABLE') return true
-  // A gateway's 502 or 504, never the engine's own DEVICE_ERROR:
-  return (answer.status === 502 || answer.status === 504) && code == null
-}
-
-/** The permission a route needs (Mason api.md section 18). */
-export function permissionOf(method: string, path: string): string {
-  if (method === 'GET' || method === 'HEAD') {
-    if (
-      /^(devices(\/[^/]+(\/info)?)?|leases(\/[^/]+)?|events|status|hub)$/.test(
-        path
-      )
-    )
-      return 'testDevices.read'
-  }
-  return 'testDevices.lease'
-}
-
-interface CallOptions {
-  body?: unknown
-  raw?: Buffer
-  device?: string
-  /** True for a fresh request id, or the id itself. */
-  requestId?: boolean | string
-  abortAfterMs?: number
-  accept?: string
 }
 
 export function devicesClient(options: DevicesOptions): DevicesClient {
-  const {
+  const { target, runDir, env } = options
+  const mason = openMason({
     target,
-    transport = httpsTransport,
-    sleep = async ms => {
-      await new Promise(resolve => setTimeout(resolve, ms))
-    },
-    newId = randomUUID,
-    retryMs = [500, 1000, 2000]
-  } = options
-  const { key, pin } = target
-  const base = target.origin
-  remember(key)
-  // The target's name, for messages (`no free ios-phone on <name>`):
-  const name = new URL(base).hostname
-  const pinMismatch = pinMismatchOf(target)
-  const leases = new Map<string, string>()
-  const blobs = new Map<string, string>()
+    env,
+    home: runDir == null ? undefined : resolvePath(runDir, 'mason-home')
+  })
+  /**
+   * The library's handle of each lease this client took, by device id: the
+   * one it was asked for and the handle's own, since the library normalizes
+   * the id it is given and the two can differ.
+   */
+  const held = new Map<string, DeviceHandle>()
+  /** The app file installed on each device. */
+  const installed = new Map<string, string>()
 
-  const fail = (
-    method: string,
-    path: string,
-    answer: MasonHttpResponse
-  ): Error => {
-    const json = jsonOf(answer)
-    const envelope = json?.error
-    const code = errorCodeOf(answer)
-    const where = `${method} ${path.split('?')[0]}`
-    // The node's own refusal of the key (its body is `{ error: "…" }`):
-    if (
-      answer.status === 401 ||
-      (answer.status === 403 && (code == null || typeof envelope === 'string'))
-    ) {
-      return new Blocked(
-        `${name} answered ${answer.status} to ${where}: ${workKeyOf(
-          target
-        )} needs ${permissionOf(method, path)}${
-          typeof envelope === 'string' ? ` (${envelope})` : ''
-        }`
-      )
-    }
-    // The library's own error, as `MasonDevice` throws it. An answer whose
-    // body names no code has the prefix `HTTP <status>: ` in its reason:
-    return MasonError.fromResponse(
-      answer.status,
-      answer.body.toString('utf8'),
-      resultOf(json),
-      knownCode(headerOf(answer, ERROR_CODE_HEADER))
-    )
-  }
-
-  /** Sends one call, retrying the same call (same request id) through a blip. */
-  const call = async (
-    method: string,
-    path: string,
-    opts: CallOptions = {}
-  ): Promise<MasonHttpResponse> => {
-    const headers: Record<string, string> = {
-      accept: opts.accept ?? 'application/json',
-      authorization: `Bearer ${key}`
-    }
-    const lease = opts.device == null ? undefined : leases.get(opts.device)
-    if (lease != null) headers[LEASE_HEADER] = lease
-    if (opts.requestId === true) headers[REQUEST_ID_HEADER] = newId()
-    else if (typeof opts.requestId === 'string')
-      headers[REQUEST_ID_HEADER] = opts.requestId
-    let body: string | Buffer | undefined = opts.raw
-    if (opts.body !== undefined) {
-      body = JSON.stringify(opts.body)
-      headers['content-type'] = 'application/json'
-    }
-    for (let attempt = 0; ; attempt++) {
-      let answer: MasonHttpResponse
-      try {
-        answer = await transport({
-          method,
-          url: new URL(`${base}${DEVICES_PREFIX}/${path}`),
-          headers,
-          body,
-          pin,
-          pinMismatch,
-          abortAfterMs: opts.abortAfterMs
-        })
-      } catch (error) {
-        if (!isNetworkFailure(error) || attempt >= retryMs.length) throw error
-        await sleep(retryMs[attempt])
-        continue
-      }
-      if (answer.status < 300) return answer
-      if (retryableAnswer(answer) && attempt < retryMs.length) {
-        await sleep(retryMs[attempt])
-        continue
-      }
-      throw fail(method, path, answer)
-    }
-  }
-
-  const jsonCall = async (
-    method: string,
-    path: string,
-    opts: CallOptions = {}
-  ): Promise<any> => jsonOf(await call(method, path, opts)) ?? {}
-
-  const devicePath = (deviceId: string, rest: string): string =>
-    `devices/${segment(deviceId)}/${rest}`
-
-  const sha256File = async (file: string): Promise<string> =>
-    await new Promise((resolve, reject) => {
-      const hash = createHash('sha256')
-      createReadStream(file)
-        .on('data', chunk => hash.update(chunk))
-        .on('end', () => {
-          resolve(hash.digest('hex'))
-        })
-        .on('error', reject)
-    })
-
-  const upload = async (deviceId: string, file: string): Promise<string> => {
-    const sha = await sha256File(file)
-    const size = statSync(file).size
-    const ref = `blob:sha256:${sha}/${basename(file)}`
-    const blobPath = devicePath(deviceId, `blobs/${sha}`)
-    for (let attempt = 0; ; attempt++) {
-      try {
-        // HEAD answers what the node holds: the whole blob, or a partial
-        // upload's offset to resume from.
-        const head = await transport({
-          method: 'HEAD',
-          url: new URL(`${base}${DEVICES_PREFIX}/${blobPath}`),
-          headers: {
-            authorization: `Bearer ${key}`,
-            ...(leases.has(deviceId)
-              ? { [LEASE_HEADER]: leases.get(deviceId)! }
-              : {})
-          },
-          pin,
-          pinMismatch
-        })
-        if (head.status === 200) return ref
-        if (head.status !== 404 || errorCodeOf(head) != null) {
-          if (retryableAnswer(head) || head.status === 503)
-            throw Object.assign(new Error(`HEAD answered ${head.status}`), {
-              code: 'ECONNRESET',
-              answer: head,
-              method: 'HEAD'
-            })
-          throw fail('HEAD', blobPath, head)
-        }
-        const reported = Number(headerOf(head, 'upload-offset') ?? 0)
-        const offset = Math.min(Number.isNaN(reported) ? 0 : reported, size)
-        const headers: Record<string, string> = {
-          authorization: `Bearer ${key}`,
-          'content-type': 'application/octet-stream',
-          'content-length': String(size - offset)
-        }
-        if (leases.has(deviceId)) headers[LEASE_HEADER] = leases.get(deviceId)!
-        if (offset > 0)
-          headers['content-range'] = `bytes ${offset}-${size - 1}/${size}`
-        const put = await transport({
-          method: 'PUT',
-          url: new URL(`${base}${DEVICES_PREFIX}/${blobPath}`),
-          headers,
-          body: createReadStream(file, { start: offset }),
-          pin,
-          pinMismatch
-        })
-        if (put.status < 300 && jsonOf(put)?.complete !== false) return ref
-        if (put.status < 300 || retryableAnswer(put) || put.status === 503)
-          throw Object.assign(new Error(`PUT answered ${put.status}`), {
-            code: 'ECONNRESET',
-            answer: put,
-            method: 'PUT'
-          })
-        throw fail('PUT', blobPath, put)
-      } catch (error) {
-        if (!isNetworkFailure(error)) throw error
-        if (attempt >= retryMs.length) {
-          // The last answer Mason gave, as its own error (a 503 rides the outage):
-          const { answer, method } = error as {
-            answer?: MasonHttpResponse
-            method?: string
-          }
-          if (answer != null && answer.status >= 300)
-            throw fail(method ?? 'PUT', blobPath, answer)
-          throw error
-        }
-        await sleep(retryMs[attempt])
-      }
-    }
-  }
-
-  /** One input of a command: a local file is uploaded, and its ref sent. */
-  const inputOf = async (
-    deviceId: string,
-    mark: FileMark | undefined,
-    value: unknown,
-    cwd: string
-  ): Promise<unknown> => {
-    if (mark?.kind !== 'path') return value
-    if (Array.isArray(value)) {
-      const out: unknown[] = []
-      for (const item of value)
-        out.push(await inputOf(deviceId, mark, item, cwd))
-      return out
-    }
-    if (
-      typeof value !== 'string' ||
-      value.startsWith('blob:') ||
-      (mark.suffix != null && !value.endsWith(mark.suffix))
-    )
-      return value
-    const file = resolvePath(cwd, value)
-    return existsSync(file) && statSync(file).isFile()
-      ? await upload(deviceId, file)
-      : value
-  }
+  /** The leases Mason has answered are over. */
+  const ended = new Set<string>()
 
   /**
-   * A command's value with its input files uploaded: each field `COMMANDS`
-   * marks `path`, or a bare value (or list) that stands for such a field. A
-   * ref, or a file that does not exist, is sent as given. An output field
-   * (assertScreenshot's `captureOut`) is too: Mason writes it under the
-   * call's outputs, which the harness reads through `artifact`.
+   * Makes one call of the library's, a refusal of the key mapped once. One
+   * that needs a device's lease names the device as `deviceId`, so an answer
+   * that the lease is over is remembered: the library's handle keeps the
+   * lease all the same. `said` is the call in a message, if not its name.
    */
-  const withUploads = async (
-    deviceId: string,
-    commandName: string,
-    value: unknown,
-    cwd: string
-  ): Promise<unknown> => {
-    const spec = (COMMANDS as Record<string, CommandSpec | undefined>)[
-      commandName
-    ]
-    const files = spec?.files
-    if (spec == null || files == null || value == null) return value
-    if (typeof value !== 'object' || Array.isArray(value)) {
-      const mark = spec.bareField == null ? undefined : files[spec.bareField]
-      return await inputOf(deviceId, mark, value, cwd)
+  const call = async <T>(
+    name: string,
+    make: () => Promise<T>,
+    { deviceId, said = name }: { deviceId?: string; said?: string } = {}
+  ): Promise<T> => {
+    try {
+      return await make()
+    } catch (error) {
+      const lease = deviceId == null ? undefined : held.get(deviceId)?.lease
+      if (lease != null && masonCodeOf(error) === 'LEASE_EXPIRED')
+        ended.add(lease.id)
+      throw outcomeOf(error, {
+        target,
+        call: `the devices target ${said}`,
+        permission: permissionOf(name)
+      })
     }
-    const out: Record<string, unknown> = {}
-    for (const [field, item] of Object.entries(value))
-      out[field] = await inputOf(deviceId, files[field], item, cwd)
-    return out
   }
 
-  /**
-   * Runs one command by name, as the library's `MasonDevice.command` does:
-   * `opts` holds more of the step's fields, and the library's per-call
-   * options, of which this transport has no `signal`.
-   */
-  const command = async (
-    deviceId: string,
-    commandName: string,
-    value?: unknown,
-    opts: Record<string, unknown> = {}
-  ): Promise<StepResult> => {
-    const { wait, cwd, signal, ...rest }: CommandCallOptions = opts
-    if (signal != null)
-      throw new TypeError(`${commandName}: signal is not supported`)
-    const fields = Object.fromEntries(
-      Object.entries(rest).filter(([, item]) => item !== undefined)
-    )
-    const body = await withUploads(
-      deviceId,
-      commandName,
-      buildValue(commandName, value, fields),
-      cwd ?? process.cwd()
-    )
-    const route = `commands/${segment(commandName)}`
-    return await jsonCall(
-      'POST',
-      devicePath(deviceId, wait === false ? `${route}?wait=false` : route),
-      { body: body ?? undefined, device: deviceId, requestId: true }
-    )
+  const connected = async (): ReturnType<typeof mason.devices> =>
+    await call('connect', mason.devices)
+
+  /** The handle of the lease this client holds on a device. */
+  const handleOf = (deviceId: string): DeviceHandle => {
+    const handle = held.get(deviceId)
+    if (handle?.lease == null)
+      throw masonError(
+        'LEASE_REQUIRED',
+        `this run holds no lease on ${deviceId}`
+      )
+    return handle
   }
 
-  const artifact = async (deviceId: string, path: string): Promise<Buffer> =>
-    (
-      await call(
-        'GET',
-        devicePath(
-          deviceId,
-          `artifacts/${path.split('/').map(segment).join('/')}`
-        ),
-        { device: deviceId, accept: '*/*' }
+  const edgeDevice = (device: DeviceHandle): EdgeDevice => {
+    const on = async <T>(
+      name: string,
+      make: () => Promise<T>,
+      said?: string
+    ): Promise<T> => await call(name, make, { deviceId: device.id, said })
+    const command = async (
+      name: string,
+      value?: unknown,
+      opts?: Record<string, unknown>
+    ): ReturnType<EdgeDevice['command']> =>
+      await on(
+        'command',
+        async () =>
+          await device.command(name, value, {
+            ...(runDir == null ? {} : { cwd: resolvePath(runDir) }),
+            ...opts
+          }),
+        name
       )
-    ).body
-
-  const stream = async (
-    deviceId: string,
-    opts: { seconds: number; fps?: number }
-  ): Promise<Buffer> =>
-    (
-      await call(
-        'GET',
-        devicePath(deviceId, `stream?fps=${opts.fps ?? 15}&audio=false`),
-        {
-          device: deviceId,
-          accept: 'video/mp4',
-          abortAfterMs: opts.seconds * 1000
-        }
-      )
-    ).body
-
-  const edgeDevice = (deviceId: string): EdgeDevice => {
     const commands = Object.fromEntries(
-      Object.keys(COMMANDS).map(commandName => [
-        commandName,
+      Object.keys(COMMANDS).map(name => [
+        name,
         async (value?: unknown, opts?: Record<string, unknown>) =>
-          await command(deviceId, commandName, value, opts)
+          await command(name, value, opts)
       ])
     ) as CommandMethods
     return {
       ...commands,
-      command: async (commandName, value, opts) =>
-        await command(deviceId, commandName, value, opts),
+      command,
       screenshot: async () =>
-        (
-          await call('GET', devicePath(deviceId, 'screenshot'), {
-            device: deviceId,
-            accept: 'image/png'
-          })
-        ).body,
+        await on('screenshot', async () => await device.screenshot()),
       hierarchy: async () =>
-        (
-          await jsonCall('GET', devicePath(deviceId, 'hierarchy'), {
-            device: deviceId
-          })
-        ).data,
+        await on('hierarchy', async () => await device.hierarchy()),
       foregroundApp: async () => {
-        const state = (
-          await jsonCall('GET', devicePath(deviceId, 'state'), {
-            device: deviceId
-          })
-        ).data
+        const state = (await on('state', async () => await device.state())) as
+          | { foregroundApp?: unknown }
+          | undefined
         return typeof state?.foregroundApp === 'string'
           ? state.foregroundApp
           : undefined
       },
       screenSize: async () => {
-        const info = (
-          await jsonCall('GET', devicePath(deviceId, 'info'), {
-            device: deviceId
-          })
-        ).data
+        const info = await on('info', async () => await device.platformInfo())
         return typeof info?.screenWidth === 'number' &&
           typeof info?.screenHeight === 'number'
           ? { width: info.screenWidth, height: info.screenHeight }
           : undefined
       },
       media: {
-        artifact: async path => await artifact(deviceId, path),
-        stream: async opts => await stream(deviceId, opts)
+        artifact: async path =>
+          await on('artifact', async () => await device.artifact(path)),
+        stream: async opts =>
+          await on('stream', async () => await readStream(device, opts))
       }
     }
   }
 
+  const attachOptionsOf = (
+    deviceId: string,
+    platform: string
+  ): InstalledAttach => {
+    const appFile = installed.get(deviceId)
+    return {
+      ...(appFile == null ? {} : { appFile }),
+      ...(platform === 'ios' ? { typingFrequency: IOS_TYPING_FREQUENCY } : {})
+    }
+  }
+
+  const attachDevice = async (
+    opts: DeviceAttachOptions
+  ): Promise<DeviceHandle> => {
+    const client = await connected()
+    return await call('attach', async () => await client.attach(opts), {
+      deviceId: opts.device
+    })
+  }
+
   return {
-    name,
-    list: async () => (await jsonCall('GET', 'devices')).devices ?? [],
-    lease: async (device, opts) => {
-      const answer = await jsonCall('POST', 'leases', {
-        body: { device, ttlSec: opts.ttlSec, holder: opts.label },
-        requestId: opts.requestId ?? true
-      })
-      const lease: Lease = answer.lease
-      leases.set(device, lease.id)
-      if (lease.device != null) leases.set(lease.device, lease.id)
+    // The target's name, for messages (`no free ios-phone on <name>`):
+    name: new URL(target.origin).hostname,
+    list: async () => {
+      const client = await connected()
+      return await call('list', async () => await client.devices())
+    },
+    lease: async (device, { ttlSec, label, requestId }) => {
+      const client = await connected()
+      const handle = await call(
+        'lease',
+        async () =>
+          await client.lease({
+            device,
+            ttlSec,
+            holder: label,
+            requestId,
+            attach: false
+          })
+      )
+      held.set(device, handle)
+      held.set(handle.id, handle)
+      // A lease() answers a handle that holds its lease:
+      return handle.lease as Lease
+    },
+    leases: async () => {
+      const client = await connected()
+      return await call('leases', async () => await client.leases())
+    },
+    renew: async (leaseId, ttlSec) => {
+      const handle = [...held.values()].find(item => item.lease?.id === leaseId)
+      const lease = await call(
+        'renew',
+        async () => await handle?.renew({ ttlSec })
+      )
+      if (lease == null)
+        throw masonError('LEASE_EXPIRED', `this run holds no lease ${leaseId}`)
       return lease
     },
-    leases: async () => (await jsonCall('GET', 'leases')).leases ?? [],
-    renew: async (leaseId, ttlSec) =>
-      (
-        await jsonCall('POST', `leases/${segment(leaseId)}/renew`, {
-          body: ttlSec == null ? {} : { ttlSec }
-        })
-      ).lease,
     release: async leaseId => {
-      await call('DELETE', `leases/${segment(leaseId)}`)
-      for (const [device, id] of [...leases])
-        if (id === leaseId) leases.delete(device)
+      const client = await connected()
+      // By its id, held or not: the library then forgets every handle of it.
+      await call('release', async () => await client.release(leaseId))
     },
     detach: async deviceId => {
-      await call('POST', devicePath(deviceId, 'detach'), { device: deviceId })
-    },
-    upload,
-    install: async (deviceId, opts) => {
-      const answer = await jsonCall('POST', devicePath(deviceId, 'apps'), {
-        body: { app: opts.app },
-        device: deviceId,
-        requestId: true
-      })
-      blobs.set(deviceId, opts.app)
-      return { appId: answer.appId }
-    },
-    uninstall: async (deviceId, opts) => {
+      const client = await connected()
       await call(
-        'DELETE',
-        devicePath(
-          deviceId,
-          `apps/${segment(opts.appId)}?platform=${segment(opts.platform)}`
-        ),
-        { device: deviceId, requestId: true }
+        'detach',
+        async () => {
+          await client.detach(deviceId)
+        },
+        { deviceId }
       )
     },
-    artifact,
-    stream,
-    attach: async (deviceId, opts) => {
-      const appFile = blobs.get(deviceId)
-      await jsonCall('POST', devicePath(deviceId, 'attach'), {
-        body: {
-          platform: opts.platform,
-          appId: opts.appId,
-          ...(appFile == null ? {} : { appFile }),
-          ...(opts.platform === 'ios'
-            ? { typingFrequency: IOS_TYPING_FREQUENCY }
-            : {}),
-          noAppInstall: true
-        },
-        device: deviceId
-      })
-      return edgeDevice(deviceId)
+    install: async (deviceId, { app }) => {
+      const file = resolvePath(app)
+      const answer = await call(
+        'install',
+        async () => await handleOf(deviceId).installApp(file),
+        { deviceId }
+      )
+      installed.set(deviceId, file)
+      return answer
     },
-    leaseOf: deviceId => leases.get(deviceId)
+    uninstall: async (deviceId, { appId }) => {
+      await call(
+        'uninstall',
+        async () => {
+          await handleOf(deviceId).uninstallApp(appId)
+        },
+        { deviceId }
+      )
+    },
+    artifact: async (deviceId, path) =>
+      await call(
+        'artifact',
+        async () => await handleOf(deviceId).artifact(path),
+        { deviceId }
+      ),
+    stream: async (deviceId, opts) =>
+      await call(
+        'stream',
+        async () => await readStream(handleOf(deviceId), opts),
+        { deviceId }
+      ),
+    attach: async (deviceId, { platform, appId }) =>
+      edgeDevice(
+        await attachDevice({
+          device: deviceId,
+          platform,
+          appId,
+          noAppInstall: true,
+          ...attachOptionsOf(deviceId, platform)
+        })
+      ),
+    attachDevice,
+    edgeDevice,
+    attachOptionsOf,
+    leaseOf: deviceId => {
+      const id = held.get(deviceId)?.lease?.id
+      return id == null || ended.has(id) ? undefined : id
+    },
+    close: mason.close
   }
 }
-
-/** The harness's attach client over a devices client: the leases and blobs it holds. */
-export const masonDevices = (client: {
-  attach: DevicesClient['attach']
-}): MasonClient => ({
-  attach: async (deviceId, opts) => await client.attach(deviceId, opts)
-})
 
 /** A device id no node lists, for the lease permission's check. */
 export const NO_SUCH_DEVICE = 'edge-e2e-secrets-check@no-such-node'
 
 /**
- * Checks the work key against the devices routes, granting nothing:
- * `GET devices` (testDevices.read), then a lease of a device that cannot
+ * Checks the work key against the devices target, granting nothing: a
+ * listing (testDevices.read), then a lease of a device that cannot
  * exist, which a key with testDevices.lease is refused as
  * `DEVICE_NOT_FOUND`. Answers one line per check; a refusal names the
  * permission the key lacks.

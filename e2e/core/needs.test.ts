@@ -89,14 +89,16 @@ function handoff(over: Partial<Handoff> = {}): Handoff {
         deviceClass: 'ios-phone',
         lease: 'l1',
         os: 'ios',
-        osMajor: 26
+        osMajor: 26,
+        attach: {}
       },
       seller: {
         id: 'd2',
         deviceClass: 'ios-phone',
         lease: 'l2',
         os: 'ios',
-        osMajor: 26
+        osMajor: 26,
+        attach: {}
       }
     },
     apps: { 'edge-ios': 'test.ios' },
@@ -183,7 +185,8 @@ describe('handoffProblem', () => {
               deviceClass: 'ios-phone',
               lease: 'l',
               os: 'ios',
-              osMajor: 26
+              osMajor: 26,
+              attach: {}
             }
           }
         })
@@ -216,7 +219,8 @@ describe('handoffProblem', () => {
               deviceClass: 'ios-phone',
               lease: 'l',
               os: 'ios',
-              osMajor: 26
+              osMajor: 26,
+              attach: {}
             }
           }
         })
@@ -238,7 +242,8 @@ describe('handoffProblem', () => {
               deviceClass: 'android-phone',
               lease: 'l',
               os: 'android',
-              osMajor: 16
+              osMajor: 16,
+              attach: {}
             }
           },
           apps: { 'edge-android': 'test.android' }
@@ -262,7 +267,8 @@ describe('handoffProblem', () => {
           deviceClass: 'android-phone',
           lease: 'l',
           os: 'android',
-          osMajor: 16
+          osMajor: 16,
+          attach: {}
         }
       })
     ).toBe('android-app')

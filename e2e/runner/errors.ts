@@ -71,6 +71,34 @@ export function wireStatusOf(error: unknown): number | undefined {
     : answered
 }
 
+/**
+ * Mason's own sentence in an error: a master's, or the library's `reason`.
+ * After the `HTTP <status>: ` prefix of an answer that names no engine code
+ * it is the body's `error`, else the body as it came. The library cuts that
+ * body at 200 characters and adds `…`, so a longer one no longer parses and
+ * is answered as raw text.
+ */
+export function sentenceOf(error: unknown): string {
+  const { sentence, reason, message } = (error ?? {}) as {
+    sentence?: unknown
+    reason?: unknown
+    message?: unknown
+  }
+  if (typeof sentence === 'string') return sentence
+  if (typeof reason !== 'string')
+    return typeof message === 'string' ? message : String(error)
+  const prefix = /^HTTP \d{3}: /.exec(reason)
+  if (prefix == null) return reason
+  const body = reason.slice(prefix[0].length)
+  try {
+    const { error: said } = JSON.parse(body) ?? {}
+    if (typeof said === 'string') return said
+  } catch (notJson) {
+    // Raw text: a gateway's page, or a body the library cut.
+  }
+  return body
+}
+
 export type RunStatus =
   | 'passed'
   | 'failed'
