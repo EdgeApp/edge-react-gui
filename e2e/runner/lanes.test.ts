@@ -1555,6 +1555,20 @@ describe('lanes run', () => {
     }))
     assert.deepEqual(await worst.lanes(), { status: 'blocked', exitCode: 2 })
 
+    // With no lane.json to say, its minutes are the process's:
+    const slow = lanesBench(['a'], () => ({ silent: true }))
+    const { laneProcess, sleep } = slow.deps
+    slow.deps.laneProcess = async (...given) => {
+      await sleep(90_000)
+      return await laneProcess(...given)
+    }
+    await slow.lanes()
+    assert.ok(
+      slow.lines.some(line =>
+        line.startsWith('a (LANE1): harness-error (1.5 min) ')
+      )
+    )
+
     const deaths: Array<[LaneEnd, string]> = [
       [{ silent: true }, ': the file is missing'],
       [{ text: '{"lane' }, ': the file cannot be read: '],
@@ -1744,12 +1758,17 @@ describe('lanes run', () => {
       assert.equal(existsSync(b.deps.config.runsDir), false)
     }
 
-    // A spec that does not load is the harness's fault:
+    // A spec that does not load is the harness's fault, named beside the rest:
     const b = lanesBench(['a'])
     b.deps.load = () => {
       throw new Error('bad syntax')
     }
-    assert.equal((await b.lanes()).status, 'harness-error')
+    assert.equal(
+      (await b.lanes({ lanes: ['gone', 'a'] })).status,
+      'harness-error'
+    )
+    assert.match(b.lines[0], /^harness-error: .*has no lane gone/)
+    assert.match(b.lines[0], /\ncat\/a: does not load: bad syntax$/)
     assert.deepEqual(b.events, [])
   })
 })

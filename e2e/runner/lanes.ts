@@ -849,13 +849,16 @@ function planLanes(load: RunDeps['load'], options: LanesOptions): LanePlan[] {
     ...new Set(lanes.filter((name, index) => lanes.indexOf(name) !== index))
   ].map(name => `${name} is named twice`)
   const plans: LanePlan[] = []
+  let fault = false
   for (const lane of new Set(lanes))
     try {
       plans.push(planLane(load, { lane, surface, checkout }))
     } catch (error) {
-      if (statusOf(error) !== 'blocked') throw error
+      if (statusOf(error) !== 'blocked') fault = true
       problems.push(errorMessage(error))
     }
-  if (problems.length > 0) throw new Blocked(problems.join('\n'))
+  const text = problems.join('\n')
+  if (fault) throw new HarnessFault(text)
+  if (problems.length > 0) throw new Blocked(text)
   return plans
 }
