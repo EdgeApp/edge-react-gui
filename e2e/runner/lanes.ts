@@ -416,6 +416,14 @@ export async function runLane(
       }
       write()
       if (reason != null) break
+      if (phone.held != null && phone.leaseLost === true) {
+        // Ours no longer, so the next scenario leases and installs again:
+        say(`${phone.held.device.id} lost the lane's lease during ${id}`)
+        await releaseHeld(phone.held, say)
+        phone.held = undefined
+        phone.installed = undefined
+        phone.leaseLost = undefined
+      }
     }
   } catch (error) {
     stopped = setupStatusOf(error)

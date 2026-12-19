@@ -144,6 +144,8 @@ export interface LanePhone {
    * ABANDONED_WAIT_MS, so nothing else may run on the lane's stack.
    */
   stuck?: boolean
+  /** Its lease is gone (released by an admin, say), so the lane lets it go. */
+  leaseLost?: boolean
 }
 
 export interface RunOptions {
@@ -935,6 +937,7 @@ export async function runTest(
     }
   }
 
+  if (phone != null && watch?.leaseLost === true) phone.leaseLost = true
   const outage = watch?.outage()
   if (outage != null) {
     runner.masonOutage = outage
