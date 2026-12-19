@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import {
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   writeFileSync
@@ -27,7 +29,8 @@ import {
   failedOnlyOnGoldens,
   hideValues,
   pickSurface,
-  runTest
+  runTest,
+  writeHidden
 } from './run'
 import {
   envelope,
@@ -1966,6 +1969,20 @@ export default {
           'could not take down e2e-paul_e2eHarness-20261204-120000: machine stuck'
       )
     )
+  })
+
+  it('replaces a JSON file whole, so no reader or crash meets half of one', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'edge-e2e-write-')), 'run')
+    writeHidden(dir, 'lane.json', { first: true })
+    const open = openSync(join(dir, 'lane.json'), 'r')
+    writeHidden(dir, 'lane.json', { second: true })
+    // The file opened before is still the whole first one:
+    assert.deepEqual(JSON.parse(readFileSync(open, 'utf8')), { first: true })
+    closeSync(open)
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'lane.json'), 'utf8')), {
+      second: true
+    })
+    assert.deepEqual(readdirSync(dir), ['lane.json'])
   })
 
   it('writes result.json itself when the harness wrote none', async () => {

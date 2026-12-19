@@ -120,6 +120,15 @@ export function statusOf(error: unknown): RunStatus {
   return 'failed'
 }
 
+/**
+ * A setup error's status: a step that broke there is the runner's or the
+ * bench's, never the app's failure.
+ */
+export function setupStatusOf(error: unknown): RunStatus {
+  const status = statusOf(error)
+  return status === 'failed' ? 'harness-error' : status
+}
+
 /** Answers the line a CLI prints for an error, prefixed by its status. */
 export function errorLine(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error)
