@@ -13,7 +13,8 @@ import {
   STACK_OPTIONS,
   type Surface,
   SURFACE_APP,
-  SURFACES
+  SURFACES,
+  WORLD_KINDS
 } from './e2eSpec'
 import { walkFiles } from './files'
 import { lintGoldens, lintTree } from './lint'
@@ -76,9 +77,7 @@ export function validateSpec(
   }
   if (!isStringList(spec.covers)) problems.push('covers must list globs')
   if (spec.stack !== 'isolated') problems.push("stack must be 'isolated'")
-  if (typeof spec.minutes !== 'number' || spec.minutes <= 0) {
-    problems.push('minutes must be positive')
-  }
+  problems.push(...worldKindProblems(spec), ...minutesProblems(spec))
   if (spec.secrets != null && !isStringList(spec.secrets)) {
     problems.push('secrets must list names')
   }
@@ -121,6 +120,51 @@ export function validateSpec(
   }
   for (const world of fixtures as string[]) {
     problems.push(...worldProblems(world, e2eDir, loaders))
+  }
+  return problems
+}
+
+/** The world kind and the funds mark, and the CLI that each may need. */
+function worldKindProblems(spec: Partial<EdgeE2eSpec>): string[] {
+  const problems: string[] = []
+  if (!(WORLD_KINDS as readonly unknown[]).includes(spec.world)) {
+    problems.push(`world must be ${WORLD_KINDS.join(' or ')}`)
+  }
+  const funds: unknown = spec.funds
+  if (funds !== undefined && funds !== true) {
+    problems.push('funds must be true, or left out')
+  }
+  if (spec.cli !== true) {
+    if (funds === true) problems.push('funds needs cli: true')
+    if (spec.world === 'fresh' || spec.world === 'secret') {
+      problems.push(`world '${spec.world}' needs cli: true`)
+    }
+  }
+  return problems
+}
+
+function isPositive(raw: unknown): boolean {
+  return typeof raw === 'number' && Number.isFinite(raw) && raw > 0
+}
+
+/** One positive figure, or a map with one for exactly the spec's scenarios. */
+function minutesProblems(spec: Partial<EdgeE2eSpec>): string[] {
+  const minutes: unknown = spec.minutes
+  if (minutes == null || typeof minutes !== 'object') {
+    return isPositive(minutes) ? [] : ['minutes must be positive']
+  }
+  if (Array.isArray(minutes)) return ['minutes must map scenarios to minutes']
+  const scenarios = Object.keys(spec.scenarios ?? {})
+  const figures = new Map<string, unknown>(Object.entries(minutes))
+  const problems: string[] = []
+  for (const name of scenarios) {
+    if (!figures.has(name)) problems.push(`minutes misses scenario ${name}`)
+  }
+  for (const [name, figure] of figures) {
+    if (!scenarios.includes(name)) {
+      problems.push(`minutes names no scenario ${name}`)
+    }
+    if (!isPositive(figure)) problems.push(`minutes.${name} must be positive`)
   }
   return problems
 }

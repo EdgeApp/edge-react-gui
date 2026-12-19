@@ -42,7 +42,7 @@ export function normalizedNeeds(spec) {
     cli: spec.cli === true,
     stack: 'isolated',
     stackOptions: { ...(spec.stackOptions ?? {}) },
-    minutes: spec.minutes ?? 5
+    minutes: Object.fromEntries(Object.keys(spec.scenarios).map(name => [name, spec.minutes ?? 5]))
   }
 }
 

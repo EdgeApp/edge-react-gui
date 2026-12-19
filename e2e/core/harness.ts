@@ -18,11 +18,13 @@ import {
   type AppKind,
   type DeviceClass,
   type EdgeE2eSpec,
+  minutesOf,
   type Platform,
   type StackOptions,
   type Surface,
   SURFACE_APP,
-  SURFACE_PLATFORM
+  SURFACE_PLATFORM,
+  type WorldKind
 } from './e2eSpec'
 import { osFitsClass } from './goldens'
 import { makeRecordScreen, makeStreamScreen } from './media'
@@ -112,6 +114,10 @@ export interface NormalizedNeeds {
     }>
     apps: string[]
   }>
+  /** Where the accounts come from. */
+  world: WorldKind
+  /** The scenarios spend from the fund pool. */
+  funds: boolean
   fixtures: string[]
   secrets: string[]
   /** The scenarios call `ctx.cli`, so the runner builds and hands the CLI. */
@@ -119,7 +125,8 @@ export interface NormalizedNeeds {
   stack: 'isolated'
   /** Scenario name → what its stack needs beyond the default. */
   stackOptions: Record<string, StackOptions>
-  minutes: number
+  /** Scenario name → its own minutes, for every scenario. */
+  minutes: Record<string, number>
 }
 
 export function normalizedNeeds(spec: EdgeE2eSpec): NormalizedNeeds {
@@ -134,12 +141,16 @@ export function normalizedNeeds(spec: EdgeE2eSpec): NormalizedNeeds {
       })),
       apps: [SURFACE_APP[surface as Surface]]
     })),
+    world: spec.world,
+    funds: spec.funds === true,
     fixtures: [...(spec.fixtures ?? [])],
     secrets: [...(spec.secrets ?? [])],
     cli: spec.cli === true,
     stack: spec.stack,
     stackOptions: { ...(spec.stackOptions ?? {}) },
-    minutes: spec.minutes
+    minutes: Object.fromEntries(
+      Object.keys(spec.scenarios).map(name => [name, minutesOf(spec, name)])
+    )
   }
 }
 

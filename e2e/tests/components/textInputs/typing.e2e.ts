@@ -135,6 +135,7 @@ export default defineHarness({
     }
   },
   stack: 'isolated',
+  world: 'fixture',
   apps: ['edge-ios', 'edge-android'],
   minutes: 30,
   scenarios: {
