@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
+  realpathSync,
   statSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -14,8 +17,10 @@ import {
   cacheOf,
   type CliDeps,
   contextOf,
+  lanesDepsOf,
   main,
   NO_CHECKOUT,
+  parallelOf,
   parseArgs,
   pushOf,
   runDepsOf,
@@ -27,6 +32,7 @@ import {
 import type { BuildAnswer } from './compositions/build/compose'
 import { defaultConfig, loadConfig } from './config'
 import type { PushMode } from './harness'
+import { CHECKOUT } from './load'
 import { machinesClient } from './machines'
 import { NO_TARGET } from './mason'
 import { forgetAll } from './redact'
@@ -112,6 +118,8 @@ interface Harness {
     env: Record<string, string>,
     homeDir?: string
   ) => Promise<unknown>
+  /** What the stack commands are wired to, on the first work key. */
+  deps: () => CliDeps
 }
 
 async function harness(): Promise<Harness> {
@@ -246,7 +254,11 @@ async function harness(): Promise<Harness> {
     mason,
     s3,
     interactive,
-    readStackAs
+    readStackAs,
+    deps: () => ({
+      openMaster: mason.open,
+      context: contextFor(TEST_WORK_KEY)
+    })
   }
 }
 
@@ -959,8 +971,84 @@ describe('the e2e CLI', () => {
     assert.match(lines[lines.length - 1], /^blocked: lane run needs --surface/)
     assert.equal(await run(['lane', 'run', 'a', '--with', 'b=c']), 2)
     assert.match(lines[lines.length - 1], /unknown flag --with/)
+    const lanes = ['--lanes', 'a,b', '--surface', 'ios-app']
+    for (const args of [
+      ['lanes'],
+      ['lanes', 'stop', ...lanes],
+      ['lanes', 'run', 'a', ...lanes]
+    ]) {
+      assert.equal(await run(args), 2)
+      assert.match(lines[lines.length - 1], /^blocked: usage: e2e run/)
+    }
+    for (const args of [lanes.slice(0, 2), lanes.slice(2)]) {
+      assert.equal(await run(['lanes', 'run', ...args]), 2)
+      assert.match(
+        lines[lines.length - 1],
+        /^blocked: lanes run needs --lanes and --surface/
+      )
+    }
+    assert.equal(await run(['lanes', 'run', ...lanes, '--parallel', '0']), 2)
+    assert.match(lines[lines.length - 1], /--parallel takes a whole number/)
     assert.equal(await run(['stack', 'up', '--bogus', 'x']), 2)
     assert.match(lines[lines.length - 1], /unknown flag --bogus/)
+  })
+})
+
+describe('lanes run', () => {
+  it('makes the stack image once, and runs each lane as a command line of its own', async () => {
+    const { run, lines, mason, deps } = await harness()
+    const checkout = mkdtempSync(join(tmpdir(), 'edge-e2e-lanes-cli-'))
+    mkdirSync(join(checkout, 'e2e'))
+    // Stands in for e2e/cli.ts, saying what it was given:
+    writeFileSync(
+      join(checkout, 'e2e', 'cli.ts'),
+      `console.log(JSON.stringify([process.argv.slice(2), process.env.MASON_URL, process.env.MASON_CONFIG, process.cwd()])); process.exitCode = 4`
+    )
+    symlinkSync(join(CHECKOUT, 'node_modules'), join(checkout, 'node_modules'))
+    const name = mason.snapshots[0].name
+    mason.snapshots.splice(0)
+    const MASON_CONFIG = join(checkout, 'mine.json')
+    const env = { ...process.env, ...MASON_ENV, MASON_CONFIG }
+    const wired = { ...deps(), checkout }
+    const made = lanesDepsOf(
+      testConfig(),
+      wiringOf(env, wired),
+      wired,
+      line => lines.push(line),
+      env
+    )
+    assert.equal(await made.stackImage(), name)
+    assert.equal(mason.machines.length, 1)
+    // As while this process has a Mason client open, whose home is its own:
+    env.MASON_CONFIG = join(checkout, 'mason-home', 'config.json')
+    const said: string[] = []
+    const args = ['lane', 'run', 'a', '--surface', 'ios-app']
+    const stop = new AbortController()
+    const line = (text: string): number => said.push(text)
+    assert.equal(await made.laneProcess(args, line, stop.signal), 4)
+    assert.deepEqual(
+      said.map(text => JSON.parse(text)),
+      [[args, TEST_MASON_URL, MASON_CONFIG, realpathSync(checkout)]]
+    )
+    // One still running when the lanes are interrupted is ended:
+    writeFileSync(
+      join(checkout, 'e2e', 'cli.ts'),
+      `setInterval(() => {}, 1000); console.log('up')`
+    )
+    const onUp = (text: string): void => {
+      said.push(text)
+      stop.abort()
+    }
+    assert.equal(await made.laneProcess(args, onUp, stop.signal), 1)
+    assert.deepEqual(said.slice(1), ['up', 'killed by SIGTERM'])
+
+    // Through main, a lane the checkout lacks starts none:
+    assert.equal(
+      await run(['lanes', 'run', '--lanes', 'a,b', '--surface', 'ios-app']),
+      2
+    )
+    assert.equal(lines[lines.length - 1], 'lanes: blocked')
+    assert.ok(lines.some(line => line.includes('lanes.json has no lane b')))
   })
 })
 
@@ -995,6 +1083,17 @@ describe('argument parsing', () => {
         name: 'Blocked',
         message: '--dry-run takes no value, or =true or =false'
       })
+  })
+
+  it('reads --parallel: a whole number of lanes, 1 or more', () => {
+    assert.equal(parallelOf(undefined), undefined)
+    assert.equal(parallelOf('1'), 1)
+    assert.equal(parallelOf('12'), 12)
+    for (const bad of ['0', '-1', '1.5', 'two', ''])
+      assert.throws(
+        () => parallelOf(bad),
+        /--parallel takes a whole number of lanes, 1 or more/
+      )
   })
 
   it('maps server modules to servers', () => {

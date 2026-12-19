@@ -5,7 +5,7 @@ navigation, their declared needs and their expected results. Everything
 about where a test runs is here, in `e2e/runner/`: the Edge test stacks, the compositions of
 modules and their builds on the builds server, the packs, the keys, and the
 run: leasing phones through Mason's test devices, installing the build,
-pointing it at a stack, running one scenario or a lane of them, and the
+pointing it at a stack, running one scenario or lanes of them, and the
 goldens.
 
 Run every command as `npm run -s e2e -- <command>` in the edge-react-gui
@@ -38,6 +38,7 @@ npm run -s e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
   [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] \
   [--fixed-rates <file>] [--app <kind>=<id>…] [--production]
 npm run -s e2e -- lane run <lane> --surface ios-app|android-app [--run-dir <dir>]
+npm run -s e2e -- lanes run --lanes <lane>,… --surface ios-app|android-app [--parallel <n>]
 npm run -s e2e -- devices                    # the test devices' phones, classes and holders
 npm run -s e2e -- goldens merge --from <stage> --to <stage> [--dry-run]
 npm run -s e2e -- goldens drop --stage <stage>
@@ -224,8 +225,8 @@ device tool.
   `<run dir>/mason-home` and reads its config there, so the client neither
   reads nor writes your `~/.mason`. The runner reads your work key from there
   before that, when no `MASON_API_KEY` is set. A lane's scenarios share the
-  one in the lane's directory. `devices` and `secrets check`
-  use a temporary home, removed when they end.
+  one in the lane's directory, and `lanes run` has its own beside its lanes.
+  `devices` and `secrets check` use a temporary home, removed when they end.
 - **One devices client.** `devices.ts` holds the run's leases and the app
   file installed on each phone; `mesh.ts` leases, and the harness attaches,
   through one watched view of it (`masonOutage.ts`). The client uploads the
@@ -882,6 +883,7 @@ slashes turned into `_` (`platform_stack_servers-prices`), and so is
 scenario, with every secret hidden:
 
 - `lane`, `id`, `surface`, `with`, `startedAt` and `minutes`, elapsed;
+- `label`, its phone's lease label, which no other run has;
 - `status` and `exitCode`, only once the lane has ended. The status is the
   worst of its scenarios': `failed`, `harness-error`, `blocked`,
   `needs-review`, `unbaselined`, then `passed`. The exit code is that
@@ -898,6 +900,49 @@ scenario, with every secret hidden:
   it died, or when a stray error ended it, can have none, as those after it
   have none. One the lane stopped before in step 5 has a status, a `reason`
   that starts `not run: ` and no `runDir`.
+
+### Several lanes
+
+`npm run -s e2e -- lanes run --lanes <lane>,… --surface ios-app|android-app [--parallel <n>]`
+runs several lanes at once, each a `lane run` in a process of its own, with
+its own stack and phone:
+
+1. Every lane is checked as in step 1 above. One that cannot run, or is
+   named twice, starts none of them.
+2. The stack image is made if it is missing (`stack image`), once, before
+   the first lane. If that fails, no lane starts.
+3. The phones are listed. At most as many lanes of a phone class run at
+   once as it has free phones, not counting excluded ones, and at least one,
+   which waits for a phone as a run does. `--parallel` caps them all. When a
+   lane has waited in vain and no other of its class is running, the phones
+   are listed again. With none free, the class's other lanes are `blocked`,
+   `not run: no free <class> on <target>`, with no stack and no `lane.json`,
+   so one command waits for a class once. The other classes' lanes go on.
+4. The lanes start in the order given. One whose class has no phone left
+   does not hold up one whose class has. Each line a lane prints is shown as
+   `[<lane>] …`.
+5. At most four ended lanes keep their stacks, since every developer shares
+   the pool's names. A later one's is taken down before another lane starts
+   in its place, and its `lane.json` then says `kept: false`.
+
+Ctrl-C (or SIGTERM, or the SIGHUP of a terminal that closes) starts no more
+lanes and ends those that run. For up to
+two minutes the command then lets go of each one's phone and stack, as for any
+lane whose process ended early (below), even when the Ctrl-C also ended the
+`tee` its output goes to. Those lanes count as harness errors, so it exits 3,
+or 1 when a lane had already failed. It touches no other lease
+or stack. A `lane run` of its own that is interrupted lets go of nothing,
+unlike a `run`, since its scenarios leave the phone and the stack to the lane:
+its phone stays leased until the lease's window ends, and `stack status` lists
+its stack.
+
+The last lines give each lane's status, minutes and `lane.json`, which is in
+`<runsDir>/lanes-<surface>-<start>-<hex>/<lane>/`. The exit code is the worst
+lane's. A lane whose process ended with no `status` in its `lane.json` counts
+as a harness error. The phone leased under the `label` it names is released
+and the stack it names is taken down, both before another lane takes its
+place. When it names no stack, the lane may have left one that was still
+coming up: `stack status` lists it.
 
 ## Goldens
 

@@ -11,6 +11,8 @@
 //   lane run <lane> --surface ios-app|android-app [--run-dir <dir>]
 //                                   one lane of e2e/lanes.json: its scenarios, in
 //                                   order, on one stack and one phone (lanes.ts)
+//   lanes run --lanes <lane>,… --surface ios-app|android-app [--parallel <n>]
+//                                   several lanes at once, each a lane run of its own
 //   devices                         the work target's devices, classes and holders
 //   goldens merge --from <stage> --to <stage> [--dry-run]
 //   goldens drop --stage <stage>
@@ -76,7 +78,13 @@ import {
 } from './devices'
 import { buildEdgeCli } from './edgeCli'
 import { Blocked, errorLine, EXIT_CODES, statusOf } from './errors'
-import { execFile, execInherit, relayEnvOf, relayRemote } from './exec'
+import {
+  execFile,
+  execInherit,
+  execLines,
+  relayEnvOf,
+  relayRemote
+} from './exec'
 import {
   dropStage,
   type GoldenStore,
@@ -90,7 +98,7 @@ import {
   type PushMode,
   type StackHandle
 } from './harness'
-import { LANE_JSON, runLane } from './lanes'
+import { LANE_JSON, type LanesDeps, runLane, runLanes } from './lanes'
 import { CHECKOUT, loadSpec } from './load'
 import { type Machines, machinesClient } from './machines'
 import { type MasonTarget, secretsKeyOf, workKeyOf, workTarget } from './mason'
@@ -166,6 +174,8 @@ export interface CliDeps {
   signals?: RunSignals
   /** Overrides parts of `run`'s dependencies. */
   run?: Partial<RunDeps>
+  /** Overrides parts of `lanes run`'s dependencies. */
+  lanes?: Partial<LanesDeps>
   /** The checkout the runner runs: its own, unless a test names a fixture's. */
   checkout?: string
   /** The harness `run` hands specs to: the checkout's own, unless a test names a fixture's. */
@@ -174,6 +184,7 @@ export interface CliDeps {
 
 export const USAGE = `usage: e2e run e2e/tests/<…>.e2e.ts [--scenario s] [--surface ios-app|android-app] [--stack <id|handle file>] [--with <module>=<ref>…] [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] [--fixed-rates <file>] [--app <kind>=<id>…] [--production]
        e2e lane run <lane> --surface ios-app|android-app [--run-dir <dir>]
+       e2e lanes run --lanes <lane>,… --surface ios-app|android-app [--parallel <n>]
        e2e devices
        e2e goldens merge --from <stage> --to <stage> [--dry-run]
        e2e goldens drop --stage <stage>
@@ -208,7 +219,7 @@ interface Parsed {
 /** Flags that take no value. */
 const SWITCHES = ['dry-run', 'production']
 /** Flags that repeat, each value kept. */
-const REPEATS = ['app', 'exclude-devices', 'accept-goldens', 'forward']
+const REPEATS = ['app', 'exclude-devices', 'accept-goldens', 'forward', 'lanes']
 /** Flags whose value runs on through the next words that are not flags. */
 const GREEDY = ['accept-goldens']
 
@@ -538,6 +549,16 @@ export function ttlOf(text: string | undefined): number | undefined {
   return minutes
 }
 
+/** Reads `--parallel <n>`: a whole number of lanes, 1 or more. */
+export function parallelOf(text: string | undefined): number | undefined {
+  if (text == null) return undefined
+  if (!/^\d+$/.test(text) || Number(text) < 1)
+    throw new Blocked(
+      `--parallel takes a whole number of lanes, 1 or more, not ${text}`
+    )
+  return Number(text)
+}
+
 /** Brings a stack up for a checkout, with `--with`'s servers. */
 async function stackUpFor(
   config: RunnerConfig,
@@ -723,6 +744,32 @@ export function runDepsOf(
   }
 }
 
+/** Every dependency `lanes run` needs: a run's, the image and the lanes' processes. */
+export function lanesDepsOf(
+  config: RunnerConfig,
+  wiring: Wiring,
+  deps: CliDeps,
+  print: (line: string) => void,
+  env: NodeJS.ProcessEnv
+): LanesDeps {
+  // Taken now: while a Mason client is open here, this process's environment
+  // names that client's own home, where a lane would find no work target.
+  const laneEnv = { ...env }
+  return {
+    ...runDepsOf(config, wiring, deps, print, env),
+    stackImage: async () =>
+      await makeImage(contextOf(config, wiring, {}, deps, print, env)),
+    laneProcess: async (args, line, stop) =>
+      await execLines(
+        process.execPath,
+        ['-r', 'sucrase/register', join('e2e', 'cli.ts'), ...args],
+        { cwd: deps.checkout ?? CHECKOUT, env: laneEnv, stop },
+        line
+      ),
+    ...deps.lanes
+  }
+}
+
 /**
  * `secrets check`: both keys, the project the tester key sees and the
  * testing secrets, names only. Answers the exit code: 2 when the work target
@@ -902,6 +949,21 @@ export async function main(
       )
       if (answer.laneDir !== '')
         print(`lane: ${join(answer.laneDir, LANE_JSON)}`)
+      return answer.exitCode
+    }
+    if (group === 'lanes') {
+      const parsed = parseArgs(rest, ['lanes', 'surface', 'parallel'])
+      const lanes = parsed.lists.lanes ?? []
+      const { surface } = parsed.flags
+      if (command !== 'run' || parsed.positional.length > 0)
+        throw new Blocked(USAGE)
+      if (lanes.length === 0 || surface == null)
+        throw new Blocked(`lanes run needs --lanes and --surface\n${USAGE}`)
+      const parallel = parallelOf(parsed.flags.parallel)
+      const answer = await runLanes(
+        lanesDepsOf(config, wiring, deps, print, env),
+        { lanes, surface, parallel, checkout }
+      )
       return answer.exitCode
     }
     if (group === 'devices') {
