@@ -59,7 +59,7 @@ import type { BuildAnswer } from './compositions/build/compose'
 import type { Platform } from './compositions/build/mason'
 import { setLockRunId } from './compositions/dirLock'
 import type { RunnerConfig } from './config'
-import { Containment } from './contain'
+import { Containment, settles } from './contain'
 import {
   type DevicesClient,
   type Lease,
@@ -99,7 +99,7 @@ import {
   type SurfaceName
 } from './harness'
 import type { Loaded } from './load'
-import { MasonWatch } from './masonOutage'
+import { MasonWatch, spanOf } from './masonOutage'
 import {
   allMatchesExcluded,
   excludedSet,
@@ -124,6 +124,12 @@ export type SetupPhase =
   | 'handoff'
 
 /**
+ * How long a lane waits for a scenario that a stray error ended to stop
+ * running its own code: longer than any one device call takes.
+ */
+export const ABANDONED_WAIT_MS = 3 * 60_000
+
+/**
  * The one phone a lane's scenarios share (lanes.ts). The lane makes it and
  * lets its lease go; the first scenario that gets that far fills it in.
  */
@@ -133,6 +139,11 @@ export interface LanePhone {
   held?: Held
   /** The lane's build is installed on it. */
   installed?: boolean
+  /**
+   * A scenario that a stray error ended was still running its own code after
+   * ABANDONED_WAIT_MS, so nothing else may run on the lane's stack.
+   */
+  stuck?: boolean
 }
 
 export interface RunOptions {
@@ -201,6 +212,8 @@ export interface RunDeps {
   /** Builds the checkout's CLI (edgeCli.ts), for a spec that declares `cli: true`. */
   edgeCli: (checkout: string) => Promise<EdgeCli>
   containment?: Containment
+  /** ABANDONED_WAIT_MS, unless a test gives another. */
+  abandonedWaitMs?: number
 }
 
 export interface RunnerRecord {
@@ -823,20 +836,20 @@ export async function runTest(
       })
       throw error
     }
+    let running: Promise<unknown> = Promise.resolve()
     try {
       await containment.within(runId, async () => {
-        await containment.guard(
-          harness.runScenario(
-            spec,
-            scenario,
-            handoff,
-            {
-              mason: masonDevices(devices),
-              ...(cliSession == null ? {} : { cli: cliSession })
-            },
-            { log: say }
-          )
+        running = harness.runScenario(
+          spec,
+          scenario,
+          handoff,
+          {
+            mason: masonDevices(devices),
+            ...(cliSession == null ? {} : { cli: cliSession })
+          },
+          { log: say }
         )
+        await containment.guard(running)
       })
     } catch (error) {
       reason = (error as Error)?.message ?? String(error)
@@ -849,6 +862,14 @@ export async function runTest(
       await cliSession?.close().catch((error: unknown) => {
         say(`the CLI session did not close: ${errorMessage(error)}`)
       })
+      // A scenario that a stray error ended still runs its own code, which
+      // ends by putting the stack back as it was and writing result.json. A
+      // lane's next scenario is on the same stack, so it waits for that:
+      const waitMs = deps.abandonedWaitMs ?? ABANDONED_WAIT_MS
+      if (phone != null && !(await settles(running, waitMs))) {
+        phone.stuck = true
+        say(`the scenario's own code still runs after ${spanOf(waitMs)}`)
+      }
       uninstall()
     }
     result = readResult(runDir)

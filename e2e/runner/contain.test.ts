@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { describe, it } from 'node:test'
 
-import { Containment, type StrayError } from './contain'
+import { Containment, settles, type StrayError } from './contain'
 
 const proc = (): EventEmitter & { on: any; off: any } =>
   new EventEmitter() as any
@@ -70,6 +70,12 @@ describe('contain', () => {
       /an uncaught exception during the scenario: from a handler/
     )
     release()
+  })
+
+  it('says whether a promise settles in time', async () => {
+    assert.equal(await settles(Promise.resolve(), 1000), true)
+    assert.equal(await settles(Promise.reject(new Error('x')), 1000), true)
+    assert.equal(await settles(new Promise(() => undefined), 5), false)
   })
 
   it('ignores a stray error from a scope that has ended, and passes a settled guard through', async () => {
