@@ -270,12 +270,24 @@ async function chooseCurrency(
   await openAssets(ctx, 'phone')
 }
 
-/** Opens Markets from the side menu and waits for its first row. */
-async function openMarkets(ctx: EdgeE2eContext): Promise<void> {
+/**
+ * Opens Markets from the side menu and waits for its first row, by the price
+ * that row shows. 'BTC' is not enough: the wallet list behind the side menu
+ * shows it too, so that wait could end before Markets has any row. Call it
+ * from the wallet list: Home's own markets card shows the same price.
+ *
+ * The wait is long for EdgeApp/edge-react-gui#6382: after a currency change
+ * the scene can show no rows until its 30 s refresh. Once that is fixed, a
+ * checkpoint's usual wait is enough.
+ */
+async function openMarkets(
+  ctx: EdgeE2eContext,
+  firstPrice: string
+): Promise<void> {
   const device = ctx.device('phone')
   await openSideMenu(ctx, 'phone')
   await tapFirm(device, { text: 'Markets' })
-  await device.assertVisible({ text: 'BTC', timeout: 60000 })
+  await device.assertVisible({ text: firstPrice, timeout: 60000 })
 }
 
 /**
@@ -453,7 +465,8 @@ export default defineHarness({
         await launchCleared(ctx, 'phone')
         await signInWithPassword(ctx, ctx.account('user'), 'phone')
         await dismissModals(ctx, 'phone')
-        await openMarkets(ctx)
+        await openAssets(ctx, 'phone')
+        await openMarkets(ctx, '$20,000')
         await ctx.checkpoint('markets-usd', {
           on: 'phone',
           expect: [
@@ -474,7 +487,7 @@ export default defineHarness({
         // In euros the rates server converts the list through the fixed rates:
         await goBack(ctx, 'phone')
         await chooseCurrency(ctx, 'EUR', 'Euro')
-        await openMarkets(ctx)
+        await openMarkets(ctx, '€18,000')
         await ctx.checkpoint('markets-eur', {
           on: 'phone',
           expect: [{ text: '€18,000' }, { text: '€4,500' }]
