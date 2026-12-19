@@ -19,6 +19,9 @@
 //   6. release the phone, and take the stack down unless a scenario failed:
 //      a failed lane's stack is kept for a re-run of that scenario alone.
 //
+// A stray error that no scenario raised (contain.ts) ends steps 2 to 5 as a
+// harness error, and step 6 follows.
+//
 // `<lane dir>/lane.json` (LaneResult) is written once step 1 has passed, and
 // after each scenario; only the last write, when the lane has ended, has
 // `status` and `exitCode`.
@@ -34,7 +37,8 @@ import { type LoadedSpec, validateSpec } from '../core/validate'
 import { describeNeed } from './capabilities'
 import { parseWiths } from './compositions/compositions'
 import { setLockRunId } from './compositions/dirLock'
-import { Containment } from './contain'
+import { Containment, settles } from './contain'
+import type { DevicesClient } from './devices'
 import {
   Blocked,
   EXIT_CODES,
@@ -44,10 +48,11 @@ import {
 } from './errors'
 import { osMajorOf, pinsFor, readSuite, scenarioPrefix } from './goldens'
 import { type NormalizedNeeds, readNeeds } from './harness'
-import { MasonWatch } from './masonOutage'
+import { MasonWatch, spanOf } from './masonOutage'
 import { excludedSet } from './mesh'
 import { hide } from './redact'
 import {
+  ABANDONED_WAIT_MS,
   checkListed,
   type LanePhone,
   releaseHeld,
@@ -287,17 +292,22 @@ export async function runLane(
     writeHidden(laneDir, LANE_JSON, result)
   }
 
-  // A stray error between two scenarios must not end the process with the
-  // lane's stack and phone still up, so the lane listens throughout:
+  // A stray error must not end the process with the lane's stack and phone
+  // still up, so the lane listens throughout. One that no scenario raised ends
+  // the lane, since a step whose answer it took away would never end:
   const containment = deps.containment ?? new Containment({ say })
   const uninstall = containment.install()
   let watch: MasonWatch | undefined
   let stopped: RunStatus | undefined
-  try {
-    write()
-    say(`lane ${laneLabel(lane)} on ${surface} in ${laneDir}`)
-    setLockRunId(runId)
-
+  /** `ending`: a stray error has ended the lane. `leasing`: a scenario ran. */
+  const state = { ending: false, leasing: false }
+  const goOn = (): void => {
+    if (state.ending) throw new HarnessFault('the lane is ending')
+  }
+  const steps = async (
+    devices: DevicesClient,
+    client: DevicesClient
+  ): Promise<void> => {
     // 2. The secrets and the phones:
     const suite = readSuite(checkout)
     await deps.checkKeys({
@@ -313,36 +323,46 @@ export async function runLane(
       ],
       push: lane.push
     })
-    // One client for the lane: it remembers the build it installed, which
-    // clearState needs on an iPhone.
-    const devices = deps.devices()
-    watch = new MasonWatch(devices, {
-      say,
-      sleep: deps.sleep,
-      clock: deps.clock
-    })
     checkListed(
-      await watch.client.list(),
+      await client.list(),
       [role],
       excludedSet(config.excludeDevices),
-      watch.client.name
+      client.name
     )
 
     // 3. The CLI and the app, answered to every scenario from memory:
     const edgeCli = scenarios.some(({ needs }) => needs.cli === true)
       ? await deps.edgeCli(checkout)
       : undefined
+    goOn()
     const build = await deps.build(withs, checkout, { production: false })
+    // A scenario still setting up when the lane ends takes no phone:
+    const laneDevices: DevicesClient = {
+      ...devices,
+      list: async () => {
+        goOn()
+        return await devices.list()
+      },
+      lease: async (...args) => {
+        goOn()
+        return await devices.lease(...args)
+      },
+      attach: async (...args) => {
+        goOn()
+        return await devices.attach(...args)
+      }
+    }
     const laneDeps: RunDeps = {
       ...deps,
       containment,
-      devices: () => devices,
+      devices: () => laneDevices,
       build: async () => build,
       // Asked for only by a scenario that declares `cli`, as above:
       edgeCli: async () => edgeCli!
     }
 
     // 4. The stack:
+    goOn()
     const up = await deps.stackUp(
       checkout,
       withs,
@@ -364,6 +384,8 @@ export async function runLane(
 
     // 5. The scenarios:
     for (const [index, { id, specId, scenario, file }] of scenarios.entries()) {
+      goOn()
+      state.leasing = true
       const from = deps.now()
       const answer = await runTest(laneDeps, {
         file,
@@ -398,6 +420,7 @@ export async function runLane(
             : { os: `${device.platform}${osMajor}` })
         }
       }
+      goOn()
       // Without a phone there is nothing to run the rest on, and waiting again
       // would cost as long. A scenario still running could change the stack
       // under the next one:
@@ -425,6 +448,42 @@ export async function runLane(
         phone.leaseLost = undefined
       }
     }
+  }
+  try {
+    write()
+    say(`lane ${laneLabel(lane)} on ${surface} in ${laneDir}`)
+    setLockRunId(runId)
+    // One client for the lane: it remembers the build it installed, which
+    // clearState needs on an iPhone.
+    const devices = deps.devices()
+    watch = new MasonWatch(devices, {
+      say,
+      sleep: deps.sleep,
+      clock: deps.clock
+    })
+    const { client } = watch
+    await containment.within(
+      runId,
+      async () => {
+        const work = steps(devices, client)
+        try {
+          await containment.guard(work)
+        } catch (error) {
+          // What a stray error ended may still make the stack or take the
+          // phone that step 6 lets go of, so it stops first:
+          state.ending = true
+          const waitMs = deps.abandonedWaitMs ?? ABANDONED_WAIT_MS
+          if (!(await settles(work, waitMs)))
+            say(
+              `what the lane was doing still runs after ${spanOf(
+                waitMs
+              )}; stack status lists a stack it may leave up`
+            )
+          throw error
+        }
+      },
+      'during the lane'
+    )
   } catch (error) {
     stopped = setupStatusOf(error)
     result.reason = watch?.reason(errorMessage(error)) ?? errorMessage(error)
@@ -432,7 +491,9 @@ export async function runLane(
 
   // 6. The phone, then the stack:
   if (phone.held != null) await releaseHeld(phone.held, say)
-  if (watch != null && result.scenarios[0].status != null)
+  // Only a scenario asks for a lease, so a lane that stopped before its first
+  // one has none to look for:
+  if (watch != null && state.leasing)
     await releaseLeftovers(
       watch.client,
       phone.label,

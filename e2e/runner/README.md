@@ -760,6 +760,10 @@ one stack and one leased phone, with the app installed once:
 6. The phone is released, and the stack is taken down, unless a scenario
    `failed`.
 
+A stray error outside a scenario, in a build or a bring-up say, ends the lane
+as a harness error. Step 6 follows once the step it broke has stopped, or
+after three minutes.
+
 **A failed lane's stack is kept**, so that scenario can be re-run alone on
 it before its `expiresAt`, with a `--with` for each entry of the lane's:
 `run e2e/tests/<spec id>.e2e.ts --scenario <s> --surface <s> --stack <id>`.
