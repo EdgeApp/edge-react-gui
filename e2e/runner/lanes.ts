@@ -92,7 +92,10 @@ export interface LaneResult {
   /** Absent until the lane has ended, as `exitCode` is. */
   status?: RunStatus
   exitCode?: number
-  /** Why the lane itself stopped, before or between its scenarios. */
+  /**
+   * Why the lane itself stopped, before or between its scenarios, or on a
+   * stray error in a scenario's set-up.
+   */
   reason?: string
   with: Record<string, string>
   /** `kept` is true only when the lane has ended and left its stack up. */
