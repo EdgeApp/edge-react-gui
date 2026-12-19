@@ -716,6 +716,38 @@ describe('lane run', () => {
     assert.equal(b.fake.devices.leases.size, 0)
   })
 
+  it('leases and installs again for the next scenario once the lease is lost', async () => {
+    const b = bench({
+      scenarios: {
+        one: `async ctx => {
+          globalThis.loseLaneLease()
+          await ctx.device('phone').tapOn({ text: 'x' })
+        }`,
+        two: PASS,
+        three: PASS
+      }
+    })
+    b.fake.devices.addPhone({ id: 'phone-3@lab', platform: 'ios' })
+    ;(globalThis as any).loseLaneLease = () => {
+      // An admin releases it, and another person takes the phone:
+      b.fake.devices.leases.clear()
+      occupy(b)
+    }
+    const answer = await b.lane()
+    const json = laneJson(answer)
+    assert.deepEqual(
+      json.scenarios.map(row => row.status),
+      ['failed', 'passed', 'passed']
+    )
+    assert.equal(json.phone?.id, 'phone-3@lab')
+    assert.equal(count(b.events, 'lease'), 2)
+    assert.equal(count(b.events, 'install'), 2)
+    assert.ok(
+      b.deps.lines.includes(`${IOS} lost the lane's lease during ${SPEC}#one`)
+    )
+    assert.deepEqual([...b.fake.devices.leases.keys()], ['lease-9@lab'])
+  })
+
   it("releases its own lost lease by label, and no other run's of the same lane", async () => {
     const b = bench()
     const others = ['ios-app', 'android-app'].map((surface, index) => ({
