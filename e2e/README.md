@@ -33,11 +33,12 @@ npm run -s e2e -- world build|verify <world> --stack <handle file>
 | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                |
 | `rigs/`                         | shared navigation (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `swap`) and fixed prices (`prices`)  |
-| `core/`                         | the spec, the harness, its context, checkpoints, goldens and media, world tooling, `validate`, the lint, `manifest` and `select`    |
+| `core/`                         | the spec, the harness, its context, checkpoints, goldens, media, world tooling, `validate`, the lint, `manifest`, `select`, lanes   |
 | `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it |
 | `fixtures/`                     | `stack/apiKeys.json` (the app's key pair), `stack/fixedRates.json`, `stack/coinrank.json`, and one folder per world under `worlds/` |
 | `goldens.json`, `goldens/edge/` | the goldens' folder and stage parents, and one pin per golden checkpoint                                                            |
-| `manifest.json`                 | every spec's id, scenarios, surfaces, needs, `covers` and minutes                                                                   |
+| `lanes.json`                    | the lanes, each with its scenarios in the order they run; see Lanes below                                                           |
+| `manifest.json`                 | every scenario's spec, surfaces, needs, world kind, funds mark, `covers` and its own minutes                                        |
 | `stack/`                        | the control server, copied onto every stack                                                                                         |
 
 ## Writing a spec
@@ -51,9 +52,14 @@ npm run -s e2e -- world build|verify <world> --stack <handle file>
   - To ask for the larger phone, give the iOS surface's role `{ role: 'phone', needs: { class: 'ios-phone-plus' }, simulator: 'never' }`, as `tests/platform/devices/largePhone.e2e.ts` does. Its goldens are keyed by that class (`…-ios-phone-plus-ios26`), so they are never compared with an iPhone 15's, and the first run accepts them with `--accept-goldens`.
 - `stack: 'isolated'`, a pool stack of the test's own.
 - `stackOptions` (optional): what a scenario's stack needs beyond the default, `{ <scenario>: { push: 'deliver' } }`. That scenario's stack sends pushes through Firebase to the phone; every other scenario's stack captures them. Validation refuses an entry that names no scenario, or an unknown option or push mode. See the runner README's Delivering push.
+- `world`: where the accounts come from. `fixture` is the worlds in `fixtures`, `fresh` is accounts made during the run, and `secret` is a world kept outside the repository. `fresh` and `secret` need `cli: true`.
+- `funds: true` (optional): the scenarios spend real money from the fund pool. It needs `cli: true`.
 - `fixtures`: the worlds the runner restores before the scenario; `apps`: `edge-ios` and `edge-android`, whose ids the caller passes; `secrets`: the third-party keys the test reads with `ctx.secret`, none today.
 - `cli: true` (optional): the scenario drives this checkout's own CLI with `ctx.cli`. The runner builds it (`npm run build:cli`, `lib/edgeCli.js`) before it procures anything, so a CLI that does not build costs no app build, stack or lease. See The CLI below.
-- `minutes`, and `scenarios`, named functions of the context.
+- `minutes`: one figure for every scenario, or a map with each scenario's own, `{ <scenario>: 8 }`, which names every scenario.
+- `scenarios`, named functions of the context.
+
+Then add each scenario to its lane in `lanes.json` and run `manifest`.
 
 A scenario takes an `EdgeE2eContext`: `ctx.device(role)`, the Mason device the
 runner leased for the role; `ctx.platform(role)`; `ctx.app(kind or role)`;
@@ -72,6 +78,34 @@ writes.
 - Launch with `launchCleared` (`rigs/launch.ts`), never `clearState`. The runner has cleared the app and pointed it at the stack with `edge://e2e/stack?name=<pool name>`, and clearing again would erase the saved stack. The one exception is a scenario that checks the app off a stack, as its last step: `launchOffStack` (`rigs/launch.ts`) clears the app and launches it on no stack, trying the launch again while an iPhone's reinstall is still in progress.
 - Select by visible text first. An id is safe only when it is the app's own `testID` and the device's hierarchy shows it: a library's testID (edge-login-ui-rn's, say) may not reach the native view on an iPhone, so `tapOneOf` (`rigs/tap.ts`) tries the text and then the id. A form field is the other way round: tap its input's id (`usernameFormField.textInput`) only, never its label, since on an iPhone a tap on the field's label does not move focus and the text would go into another field. When a screen has nothing that holds still, ask for a `testID` in the app.
 - A signed-in account lands on Home: open the wallet list with `openAssets`. Go back with `goBack` (`rigs/navigation.ts`), never `back` alone: an iPhone's driver has no back, so it taps the header's chevron there.
+
+## Lanes
+
+A lane is an ordered list of scenarios that runs on one stack and one leased
+phone, with the app installed once. Every scenario is in exactly one lane of
+`lanes.json`. A lane has:
+
+- `id` (`LANE<n>`, a new lane's being the next free number, never one used before) and `name`;
+- `world` and `push` (`capture` or `deliver`), which every one of its scenarios shares;
+- `funds`, true when one of them spends from the fund pool;
+- `iosClass` (optional), the class of iPhone it runs on; `ios-phone` without it;
+- `with` (optional), module → ref, what the lane's app and stack are built with, as `--with` gives for one run;
+- `scenarios`, one `<spec id>#<scenario>` per line, in the order they run. A lane no test is written for yet has none.
+
+`validate` refuses a `lanes.json` it cannot read, a field of the wrong shape,
+and a lane that breaks a rule:
+
+- every scenario exists and is in exactly one lane, listed once, and lane ids and names are unique;
+- every scenario's `world` is the lane's, and so is its push mode (`stackOptions`, `capture` without one);
+- the scenarios' own minutes add up to at most 30;
+- `funds` is true exactly when a scenario declares it; an empty lane keeps its mark;
+- the iOS class its scenarios' roles need is the lane's.
+
+The rules run once every spec is valid. `list`, `needs` and `manifest` do not
+check them, so a spec can be written before it has a lane.
+
+`select` prints each scenario a change touches with its lane, such as
+`platform/stack/servers#prices  platform-rates (LANE5)`, or `(no lane)`.
 
 ## The CLI
 
@@ -101,7 +135,7 @@ after its first checkpoint, and checks it lists the wallets the app shows.
 
 ## The lint
 
-`validate` loads every spec and checks its shape: a role without
+`validate` loads every spec and checks its shape and the [lanes](#lanes): a role without
 `simulator: 'never'`, a class outside `DEVICE_CLASSES`, a duplicate role, a role
 whose class does not fit its surface, and a fixture that does not exist are
 each a problem. `validate --strict` also holds every `.ts`, `.tsx`, `.js`,

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 
-import type { EdgeE2eSpec } from './e2eSpec'
+import { type EdgeE2eSpec, minutesOf } from './e2eSpec'
 
 /**
  * One scenario as `e2e/manifest.json` lists it, in TeamStation's shape, so
@@ -14,6 +14,8 @@ export interface ManifestEntry {
   kind: EdgeE2eSpec['kind']
   covers: string[]
   stack: EdgeE2eSpec['stack']
+  world: EdgeE2eSpec['world']
+  funds: boolean
   fixtures: string[]
   /** Each role's needs flattened to its class, then its features, as TeamStation lists them. */
   surfaces: Record<
@@ -24,6 +26,7 @@ export interface ManifestEntry {
   secrets: string[]
   /** Edge's specs declare no cost; the AI checks' spend is in each run's result.json. */
   costUsd: number
+  /** This scenario's own. */
   minutes: number
   spec: string
   /** The spec's file, from the repository root. */
@@ -45,6 +48,8 @@ export function manifestEntries(
     kind: spec.kind,
     covers: [...spec.covers],
     stack: spec.stack,
+    world: spec.world,
+    funds: spec.funds === true,
     fixtures: [...(spec.fixtures ?? [])],
     surfaces: Object.fromEntries(
       Object.entries(spec.surfaces).map(([surface, needs]) => [
@@ -61,7 +66,7 @@ export function manifestEntries(
     apps: [...spec.apps],
     secrets: [...(spec.secrets ?? [])],
     costUsd: 0,
-    minutes: spec.minutes,
+    minutes: minutesOf(spec, scenario),
     spec: spec.id,
     file
   }))

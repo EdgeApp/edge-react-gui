@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 
 import { makeControlClient, readStackHandle } from './core/control'
+import { minutesOf } from './core/e2eSpec'
 import { openNodeContext } from './core/edgeNode'
 import { normalizedNeeds } from './core/harness'
+import { checkTree, laneLabel, lanesOf, readLanes } from './core/lanes'
 import { writeManifest } from './core/manifest'
 import { selectScenarios } from './core/select'
 import {
@@ -195,7 +197,7 @@ function listCommand(flags: Record<string, string>, deps: CliDeps): number {
         kind: spec.kind,
         surfaces: Object.keys(spec.surfaces),
         fixtures: spec.fixtures ?? [],
-        minutes: spec.minutes
+        minutes: minutesOf(spec, scenario)
       }))
     )
   if (flags.json === 'true') {
@@ -279,7 +281,7 @@ function typedPath(path: string, root: string, deps: CliDeps): string {
   return typed
 }
 
-/** Prints the scenarios the changed files touch, one per line. */
+/** Prints the scenarios the changed files touch, one per line, each with its lane. */
 function selectCommand(
   rest: string[],
   flags: Record<string, string>,
@@ -295,22 +297,25 @@ function selectCommand(
   } else {
     throw new UsageError(`select needs --changed or --base\n${USAGE}`)
   }
-  const { specs, problems } = validateTree(deps.e2eDir, false, deps.loaders)
+  const { specs, ...tree } = validateTree(deps.e2eDir, false, deps.loaders)
+  const { lanes, ...file } = readLanes(deps.e2eDir)
+  const problems = [...tree.problems, ...file.problems]
   for (const problem of problems) deps.log(`problem: ${problem}`)
   for (const id of selectScenarios(specs, changed, root)) {
-    deps.log(id)
+    const labels = lanesOf(lanes, id).map(laneLabel)
+    deps.log(`${id}  ${labels.length > 0 ? labels.join(', ') : '(no lane)'}`)
   }
   return problems.length === 0 ? 0 : 1
 }
 
 /**
- * Checks every spec, and with `--strict` also lints tests and rigs, checks
+ * Checks every spec and `lanes.json`, and with `--strict` also lints tests and rigs, checks
  * that every golden pin names a golden checkpoint, and that `manifest.json`
  * matches the specs.
  */
 function validateCommand(flags: Record<string, string>, deps: CliDeps): number {
   const strict = flags.strict === 'true'
-  const { specs, problems } = validateTree(deps.e2eDir, strict, deps.loaders)
+  const { specs, problems } = checkTree(deps.e2eDir, strict, deps.loaders)
   for (const problem of problems) deps.log(problem)
   deps.log(
     `${specs.length} specs, ${problems.length} problems${
