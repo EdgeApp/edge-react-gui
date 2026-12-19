@@ -953,6 +953,11 @@ describe('lane run', () => {
         {},
         /cat\/gone#one names no scenario/
       ],
+      [
+        { lane: { scenarios: [`${SPEC}#one`, `${SPEC}#two`, `${SPEC}#one`] } },
+        {},
+        /cat\/thing#one is listed 2 times/
+      ],
       [{ extra: 'title: 7,' }, {}, /cat\/thing: title is required/],
       [
         {},
