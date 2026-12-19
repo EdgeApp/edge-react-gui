@@ -23,6 +23,7 @@ import {
   runDepsOf,
   wiringOf
 } from './cli'
+import { STRAY_EVENTS } from './contain'
 import { Blocked } from './errors'
 import { execFile } from './exec'
 import { CHECKOUT } from './load'
@@ -233,6 +234,87 @@ describe('the run, devices and goldens commands', () => {
       const json = JSON.parse(readFileSync(join(runDir, 'lane.json'), 'utf8'))
       assert.equal(json.status, 'blocked')
       assert.equal(json.reason, 'no build today')
+      noSecrets(s.lines)
+    } finally {
+      await s.server.close()
+    }
+  })
+
+  it('runs lanes with --surface and --parallel as given, and answers the worst exit code', async () => {
+    const s = await served()
+    s.fake.devices.addPhone({ id: 'phone-4@lab', platform: 'android' })
+    try {
+      const { checkout, harness } = fixtureCheckout()
+      const lane = {
+        id: 'LANE1',
+        name: 'a',
+        world: 'fixture',
+        funds: false,
+        push: 'capture',
+        scenarios: ['accounts/login/wallets#hello']
+      }
+      writeFileSync(
+        join(checkout, 'e2e', 'lanes.json'),
+        JSON.stringify({ lanes: [lane, { ...lane, id: 'LANE2', name: 'b' }] })
+      )
+      const given: string[][] = []
+      let running = 0
+      let most = 0
+      /** How many listen for each interrupt and stray error on this process. */
+      const listening = (): number[] =>
+        ['SIGINT', 'SIGTERM', 'SIGHUP', ...STRAY_EVENTS].map(event =>
+          process.listenerCount(event)
+        )
+      const before = listening()
+      const run = async (...flags: string[]): Promise<number> => {
+        given.length = 0
+        most = 0
+        const args = ['lanes', 'run', '--lanes', 'a,b']
+        return await main([...args, '--surface', 'android-app', ...flags], {
+          env: s.env,
+          print: line => s.lines.push(line),
+          checkout,
+          harness,
+          lanes: {
+            stackImage: async () => undefined,
+            laneProcess: async laneArgs => {
+              given.push(laneArgs)
+              assert.deepEqual(
+                listening(),
+                before.map(count => count + 1)
+              )
+              most = Math.max(most, ++running)
+              await new Promise(resolve => setTimeout(resolve, 5))
+              --running
+              const dir = laneArgs[laneArgs.indexOf('--run-dir') + 1]
+              const status = laneArgs[2] === 'a' ? 'failed' : 'passed'
+              mkdirSync(dir, { recursive: true })
+              writeFileSync(
+                join(dir, 'lane.json'),
+                JSON.stringify({ lane: laneArgs[2], status, minutes: 1 })
+              )
+              return 0
+            }
+          }
+        })
+      }
+      assert.equal(await run('--parallel', '1'), 1, s.lines.join('\n'))
+      assert.equal(most, 1)
+      assert.deepEqual(
+        given.map(args => args.slice(0, 6)),
+        ['a', 'b'].map(name => [
+          'lane',
+          'run',
+          name,
+          '--surface',
+          'android-app',
+          '--run-dir'
+        ])
+      )
+      // Without it, both free phones are used:
+      assert.equal(await run(), 1)
+      assert.equal(most, 2)
+      assert.deepEqual(listening(), before)
       noSecrets(s.lines)
     } finally {
       await s.server.close()
