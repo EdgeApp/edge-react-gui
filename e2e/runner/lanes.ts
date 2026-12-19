@@ -30,8 +30,8 @@
 // `lanes run` (runLanes) runs several lanes at once, each a `lane run` in a
 // process of its own, on as many phones as are free.
 //
-// `<lane dir>/lane.json` (LaneResult) is written once step 1 has passed, and
-// after each scenario; only the last write, when the lane has ended, has
+// `<lane dir>/lane.json` (LaneResult) is written once step 1 has passed, once
+// the stack is up, and after each scenario; only the last write, when the lane has ended, has
 // `status` and `exitCode`.
 
 import { existsSync, readFileSync } from 'node:fs'
@@ -100,6 +100,8 @@ export interface LaneResult {
   lane: string
   id: string
   surface: string
+  /** Its phone's lease label, this run's alone: `lanes run` releases by it. */
+  label: string
   /** Absent until the lane has ended, as `exitCode` is. */
   status?: RunStatus
   exitCode?: number
@@ -325,6 +327,7 @@ export async function runLane(
     lane: lane.name,
     id: lane.id,
     surface,
+    label: phone.label,
     with: lane.with ?? {},
     startedAt: started.toISOString(),
     minutes: 0,
@@ -434,6 +437,8 @@ export async function runLane(
         up.expiresAt == null ? '' : `, until ${up.expiresAt}`
       }`
     )
+    // By this write `lanes run` finds the stack of a lane that died in its
+    // first scenario:
     write()
 
     // 5. The scenarios:
@@ -685,13 +690,20 @@ export interface LanesAnswer {
   exitCode: number
 }
 
-/** Reads a lane's lane.json, or undefined when it is missing or unreadable. */
-function readLaneResult(laneDir: string): LaneResult | undefined {
+/** Reads a lane's lane.json, or why it cannot be. */
+function readLaneResult(laneDir: string): {
+  json?: LaneResult
+  problem?: string
+} {
+  const path = join(laneDir, LANE_JSON)
+  if (!existsSync(path)) return { problem: 'the file is missing' }
   try {
-    const json = JSON.parse(readFileSync(join(laneDir, LANE_JSON), 'utf8'))
-    return typeof json?.lane === 'string' ? json : undefined
+    const json = JSON.parse(readFileSync(path, 'utf8'))
+    return typeof json?.lane === 'string'
+      ? { json }
+      : { problem: 'the file holds no lane' }
   } catch (error) {
-    return undefined
+    return { problem: `the file cannot be read: ${errorMessage(error)}` }
   }
 }
 
@@ -716,22 +728,23 @@ export async function runLanes(
   }
 
   let plans: LanePlan[]
+  let client: DevicesClient
   const limits = new Map<string, number>()
   try {
     plans = planLanes(deps.load, options)
-    const watch = new MasonWatch(deps.devices(), {
+    client = new MasonWatch(deps.devices(), {
       say,
       sleep: deps.sleep,
       clock: deps.clock
-    })
-    const listed = await watch.client.list()
+    }).client
+    const listed = await client.list()
     const excluded = excludedSet(config.excludeDevices)
     for (const { role } of plans) {
       if (limits.has(role.class)) continue
       const need = { class: role.class, features: [] }
       const free = candidates(listed, need, { excluded }).length
       limits.set(role.class, Math.max(1, free))
-      say(`${free} free ${role.class} on ${watch.client.name}`)
+      say(`${free} free ${role.class} on ${client.name}`)
     }
     await deps.stackImage()
   } catch (error) {
@@ -759,31 +772,44 @@ export async function runLanes(
       ['lane', 'run', lane.name, '--surface', surface, '--run-dir', laneDir],
       sayLane
     )
-    const json = readLaneResult(laneDir)
-    const ended = isRunStatus(json?.status)
-    const status = isRunStatus(json?.status) ? json.status : 'harness-error'
+    const { json, problem } = readLaneResult(laneDir)
+    const status = isRunStatus(json?.status) ? json.status : undefined
     const minutes = json?.minutes ?? minutesBetween(from, deps.now())
+    const path = join(laneDir, LANE_JSON)
+    const end = status ?? 'harness-error'
     summary.set(lane.name, {
-      status,
-      line: `${laneLabel(lane)}: ${status} (${minutes} min) ${
-        ended
-          ? join(laneDir, LANE_JSON)
-          : `its process ended (exit ${code}) with no status in ${join(
-              laneDir,
-              LANE_JSON
-            )}`
+      status: end,
+      line: `${laneLabel(lane)}: ${end} (${minutes} min) ${
+        status != null
+          ? path
+          : `its process ended (exit ${code}) with no status in ${path}${
+              problem == null ? '' : `: ${problem}`
+            }`
       }`
     })
 
-    // A lane that died left its stack to nobody, so that one is never kept.
     // Counted before anything is awaited, so two lanes ending together never
     // both take the last place:
     const stack = json?.stack
-    if (json == null || stack == null || (ended && !stack.kept)) return
-    if (ended && kept < MAX_KEPT_STACKS) {
+    if (status != null && stack?.kept !== true) return
+    if (status != null && kept < MAX_KEPT_STACKS) {
       ++kept
       return
     }
+    // A lane that died left its phone and its stack to nobody, so both go
+    // before another lane takes its place. Only a label of this lane's own
+    // making is released by:
+    if (status == null) {
+      const label = json?.label
+      if (
+        typeof label === 'string' &&
+        label.startsWith(`edge-e2e lane-${lane.name}-${surface}-`)
+      )
+        await releaseLeftovers(client, label, [], sayLane, 'its lane died')
+      if (stack == null)
+        sayLane('it may have left a stack up: stack status lists yours')
+    }
+    if (json == null || stack == null) return
     try {
       await deps.stackDown(stack.id)
     } catch (error) {
@@ -796,7 +822,7 @@ export async function runLanes(
       return
     }
     sayLane(
-      ended
+      status != null
         ? `stack ${stack.id} is down: ${MAX_KEPT_STACKS} lanes already keep theirs`
         : `stack ${stack.id} is down: its lane died`
     )
