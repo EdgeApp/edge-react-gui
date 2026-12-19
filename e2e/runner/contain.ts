@@ -11,7 +11,8 @@
 //     one scenario and not the lane;
 //   - so is each call of a lane's end (lanes.ts `endCall`), once the lane's
 //     own scope has ended. A stray error in it is that call's failure, and
-//     the rest of the end goes on;
+//     the rest of the end goes on. `lanes run` makes the calls that clean up
+//     after a lane, or list the phones again, in the same way;
 //   - an error raised outside any scope goes to every scope still running
 //     that has none running inside it; with none running it is only logged;
 //   - a faulted scope's `guard` rejects at once with the error, even when

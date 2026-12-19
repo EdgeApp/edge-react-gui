@@ -33,6 +33,7 @@ const E2E_DIR = __dirname
 export const RUNNER_COMMANDS = [
   'run',
   'lane',
+  'lanes',
   'stack',
   'build',
   'builds',
