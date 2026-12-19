@@ -751,7 +751,10 @@ one stack and one leased phone, with the app installed once:
    restores its fixtures, clears the app and links it to the stack like any
    run. A scenario that does not pass does not stop the next. One that ends
    before the lane has a phone does: the rest are recorded as `not run`, with
-   its status, so a phone is waited for once.
+   its status, so a phone is waited for once. So does one that a stray error
+   (a rejection nothing awaited, a throw from a timer) ended and whose own
+   code still runs three minutes later: the next one starts only once that
+   code has stopped, since it would share the stack with it.
 6. The phone is released, and the stack is taken down, unless a scenario
    `failed`.
 
@@ -771,7 +774,8 @@ every secret hidden:
   worst of its scenarios': `failed`, `harness-error`, `blocked`,
   `needs-review`, `unbaselined`, then `passed`. The exit code is that
   status's;
-- `reason`, when the lane itself stopped: in steps 2 to 4, or with no phone;
+- `reason`, when the lane itself stopped: in steps 2 to 4, with no phone, or
+  with a scenario that did not stop running;
 - `stack`: `id`, `name`, `expiresAt`, and `kept`, true when the lane ended
   and left it up (a scenario failed, or it could not be taken down);
 - `phone`: `id`, `class` and `os`;

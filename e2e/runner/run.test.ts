@@ -1813,6 +1813,23 @@ export default {
     )
   })
 
+  it("leaves a plain run's device answering after its scenario has ended", async () => {
+    const b = bench(
+      spec(
+        "async ctx => { globalThis.lastDevice = ctx.device('phone'); return 'passed' }"
+      )
+    )
+    // Its lease stays, so only the runner could refuse the device's calls:
+    b.fake.devices.fail = ({ method, path }) =>
+      method === 'DELETE' && path.startsWith('leases/')
+        ? { status: 409, code: 'LEASE_EXPIRED', message: 'gone' }
+        : undefined
+    const answer = await runTest(b.deps, options(b.testFile))
+    assert.equal(answer.status, 'passed', answer.reason)
+    await (globalThis as any).lastDevice.tapOn({ text: 'Sign in' })
+    assert.equal(b.fake.devices.commands.at(-1)?.name, 'tapOn')
+  })
+
   it("leases and installs a lane's phone once, and neither releases nor sweeps it", async () => {
     const b = bench(spec("async () => 'passed'"))
     // One client for both runs, as a lane hands them:

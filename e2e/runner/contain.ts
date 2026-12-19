@@ -61,6 +61,28 @@ export interface StrayTarget {
   off: (event: StrayEvent, listener: (error: unknown) => void) => unknown
 }
 
+/** Whether a promise settles, either way, within `ms`. */
+export async function settles(
+  promise: Promise<unknown>,
+  ms: number
+): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<boolean>(resolve => {
+    timer = setTimeout(() => {
+      resolve(false)
+    }, ms)
+  })
+  const settled = promise.then(
+    () => true,
+    () => true
+  )
+  try {
+    return await Promise.race([settled, late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export class Containment {
   private readonly proc: StrayTarget
   private readonly say: (line: string) => void

@@ -13,8 +13,9 @@
 //      LANE_STACK_TTL_MINUTES;
 //   5. run each scenario with run.ts's `runTest` on that stack and the lane's
 //      phone, which restores its worlds and clears and links the app each
-//      time. A scenario that fails does not stop the next; one that ends
-//      before the lane has a phone does, so a phone is waited for once;
+//      time. A scenario that fails does not stop the next. One that ends
+//      before the lane has a phone does, so a phone is waited for once, and
+//      so does one whose own code will not stop, since it shares the stack;
 //   6. release the phone, and take the stack down unless a scenario failed:
 //      a failed lane's stack is kept for a re-run of that scenario alone.
 //
@@ -386,27 +387,35 @@ export async function runLane(
         minutes: minutesSince(from),
         runDir: answer.runDir
       }
-      if (phone.held == null) {
-        // Nothing to run the rest on, and waiting again would cost as long:
-        const reason = answer.reason ?? 'the lane has no phone'
+      if (phone.held != null) {
+        const { device } = phone.held
+        const osMajor = osMajorOf(device.osVersion)
+        result.phone = {
+          id: device.id,
+          class: role.class,
+          ...(osMajor == null || device.platform == null
+            ? {}
+            : { os: `${device.platform}${osMajor}` })
+        }
+      }
+      // Without a phone there is nothing to run the rest on, and waiting again
+      // would cost as long. A scenario still running could change the stack
+      // under the next one:
+      const reason =
+        phone.held == null
+          ? answer.reason ?? 'the lane has no phone'
+          : phone.stuck === true
+          ? `${id} did not stop running: ${String(answer.reason)}`
+          : undefined
+      if (reason != null) {
         result.reason = reason
         for (const left of result.scenarios.slice(index + 1)) {
           left.status = answer.status
           left.reason = `not run: ${reason}`
         }
-        write()
-        break
-      }
-      const { device } = phone.held
-      const osMajor = osMajorOf(device.osVersion)
-      result.phone = {
-        id: device.id,
-        class: role.class,
-        ...(osMajor == null || device.platform == null
-          ? {}
-          : { os: `${device.platform}${osMajor}` })
       }
       write()
+      if (reason != null) break
     }
   } catch (error) {
     stopped = setupStatusOf(error)

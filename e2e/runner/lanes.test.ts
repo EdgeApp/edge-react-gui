@@ -396,6 +396,71 @@ describe('lane run', () => {
     )
   })
 
+  it('starts the next scenario once the code of one a stray error ended has stopped', async () => {
+    remember('hunter2-hunter2')
+    const log: string[] = []
+    ;(globalThis as any).laneLog = log
+    const b = bench({
+      scenarios: {
+        // Its cleanup puts the shared stack back, as a rates scenario does:
+        one: `async () => {
+          ${STRAY}
+          try {
+            await new Promise(resolve => setTimeout(resolve, 60))
+            throw new Error('saw hunter2-hunter2')
+          } finally { globalThis.laneLog.push('one cleaned up') }
+        }`,
+        two: "async () => { globalThis.laneLog.push('two started') }"
+      }
+    })
+    standInProcess(b)
+    const answer = await b.lane()
+    assert.deepEqual(log, ['one cleaned up', 'two started'])
+    const [one, two] = laneJson(answer).scenarios
+    assert.deepEqual([one.status, two.status], ['harness-error', 'passed'])
+    // The harness's own late result.json did not replace the run's:
+    const text = readFileSync(join(one.runDir!, 'result.json'), 'utf8')
+    const result = JSON.parse(text)
+    assert.equal(result.status, 'harness-error')
+    assert.equal(
+      result.reason,
+      'an unhandled rejection during the scenario: stray'
+    )
+    assert.equal(result.reason, one.reason)
+    assert.equal(result.runner.devices.phone.id, IOS)
+    assert.ok(!text.includes('hunter2'), text)
+  })
+
+  it('runs nothing more on the stack of a scenario whose code does not stop', async () => {
+    const b = bench({
+      scenarios: {
+        one: `async () => { ${STRAY}; await new Promise(() => {}) }`,
+        two: PASS
+      }
+    })
+    standInProcess(b)
+    b.deps.abandonedWaitMs = 20
+    const answer = await b.lane()
+    const stray = 'an unhandled rejection during the scenario: stray'
+    const reason = `${SPEC}#one did not stop running: ${stray}`
+    assert.equal(answer.status, 'harness-error')
+    assert.equal(answer.reason, reason)
+    const json = laneJson(answer)
+    assert.deepEqual(
+      json.scenarios.map(row => [row.status, row.reason, row.runDir != null]),
+      [
+        ['harness-error', stray, true],
+        ['harness-error', `not run: ${reason}`, false]
+      ]
+    )
+    assert.equal(json.phone?.id, IOS)
+    assert.ok(
+      b.deps.lines.includes("the scenario's own code still runs after 0 s")
+    )
+    assert.equal(b.fake.devices.leases.size, 0)
+    assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
+  })
+
   it('answers the worst status, and its exit code, for each pair', async () => {
     const order: RunStatus[] = [
       'failed',
