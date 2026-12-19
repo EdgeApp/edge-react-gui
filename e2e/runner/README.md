@@ -314,11 +314,12 @@ in the bucket.
   file is missing or has a bad shape, and hands every mode to the control
   server. A spec changes the mode with `POST /login/captcha`
   (`ctx.stack.control.captcha`). One IP may leave 20000 CAPTCHAs a day
-  unsolved, where the login server's own default is 5: past the limit it
-  refuses a login or sign-up with no CAPTCHA to solve. The login server asks the provider to
-  verify a solved CAPTCHA: `stack check egress --stack <id|handle file>`
-  says whether each provider's host answers your stack, and ends blocked
-  (exit 2), naming the hosts, when one does not.
+  unanswered (the login server's own default is 5). Past that, a login,
+  username check or sign-up that needs a CAPTCHA is refused without being
+  given one. The login server asks the provider to verify a solved CAPTCHA:
+  `stack check egress --stack <id|handle file>` says whether each provider's
+  host answers your stack, and ends blocked (exit 2), naming the hosts, when
+  one does not.
 - **Capture-only push.** The push server stores the app's registrations
   and runs its delivery decision, but sends nothing: each would-be push is
   a document in the `push-captures` CouchDB database, which a spec reads

@@ -66,9 +66,11 @@ export function loginConfigOf(
 export const STACK_IP_PER_MINUTE = 600
 export const STACK_IP_PER_DAY = 20000
 /**
- * The CAPTCHAs one IP may leave unsolved in a day. Past it the login server
- * refuses a login or sign-up with no CAPTCHA to solve. Its own default is 5,
- * and a dismissed CAPTCHA, or one that never gives a token, counts.
+ * The CAPTCHAs one IP may leave unanswered in a day (the login server's own
+ * default is 5). Past that, a login, username check or sign-up that needs a
+ * CAPTCHA is refused without being given one. Only a CAPTCHA that answers such
+ * a request counts, not one asked for ahead of it, as the app's username scene
+ * does. A wrong answer is an answer; a dismissed CAPTCHA has none.
  */
 export const STACK_CAPTCHAS_PER_DAY = 20000
 

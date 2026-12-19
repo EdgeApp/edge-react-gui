@@ -245,7 +245,7 @@ Behind a bearer token it answers:
   - `hcaptcha`, `recaptcha`: that provider's CAPTCHA, with the provider's published test keys, which always pass;
   - `procaptcha-pass`, `procaptcha-fail`: Prosopo's, with its always-pass or always-fail test key.
 
-  Every mode but `off` challenges every sign-up and every password login, except those the login server exempts (its `src/util/challenge-rules.ts`). A key registered through `POST /login/api-keys` with the flag `skipCreationChallenge` has no sign-up challenged, and one with `skipLoginChallenge` no password login. With any other key, a password login is exempt when:
+  Every mode but `off` challenges every sign-up and every password login, except those the login server exempts (its `src/util/challenge-rules.ts`). The sign-up rate also covers the username check, so the app shows the CAPTCHA as its username scene opens, before any account exists. One solved there serves up to 10 calls (the login server's `callsPerCreateChallenge`): the username checks, then the sign-up, which uses it up. A key registered through `POST /login/api-keys` with the flag `skipCreationChallenge` has no sign-up or username check challenged, and one with `skipLoginChallenge` no password login. With any other key, a password login is exempt when:
 
   - the account has already been used from the caller's IP, such as one signed up on the same phone;
   - the account has 2FA on;

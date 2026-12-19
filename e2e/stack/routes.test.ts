@@ -20,6 +20,7 @@ import {
   jest
 } from '@jest/globals'
 
+import { captchaFixture } from '../test/captchaFixture'
 import { type FakeCouch, makeFakeCouch } from '../test/fakeCouch'
 import { asCaptchaModes, CAPTCHA_MODES } from './captcha'
 import { COINRANK_KEY } from './coinrank'
@@ -695,14 +696,7 @@ describe('API keys on a stack with a push server', () => {
 })
 
 describe('setCaptcha', () => {
-  const modes = asCaptchaModes(
-    JSON.parse(
-      readFileSync(
-        join(__dirname, '..', 'fixtures', 'stack', 'captcha.json'),
-        'utf8'
-      )
-    )
-  )
+  const modes = asCaptchaModes(captchaFixture())
   const STORED = {
     _id: 'settings',
     syncApiKey: 'test-sync-key',

@@ -1,11 +1,9 @@
 /**
  * @jest-environment node
  */
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-
 import { describe, expect, it } from '@jest/globals'
 
+import { captchaFixture } from '../test/captchaFixture'
 import {
   asCaptchaModes,
   CAPTCHA_MODES,
@@ -13,14 +11,6 @@ import {
   type CaptchaSettings,
   isCaptchaMode
 } from './captcha'
-
-const committed = (): any =>
-  JSON.parse(
-    readFileSync(
-      join(__dirname, '..', 'fixtures', 'stack', 'captcha.json'),
-      'utf8'
-    )
-  )
 
 const settings = (
   rates: Record<string, number>,
@@ -59,7 +49,7 @@ const EXPECTED: Record<CaptchaMode, CaptchaSettings> = {
 
 describe('asCaptchaModes', () => {
   it("accepts the committed captcha.json, each mode the design's", () => {
-    expect(asCaptchaModes(committed())).toEqual(EXPECTED)
+    expect(asCaptchaModes(captchaFixture())).toEqual(EXPECTED)
     expect(Object.keys(EXPECTED).sort()).toEqual([...CAPTCHA_MODES].sort())
   })
 
@@ -158,7 +148,7 @@ describe('asCaptchaModes', () => {
       'captcha.off.captchaSiteKeys.hcaptcha is missing'
     ]
   ])('refuses %s, naming the field', (_name, edit, message) => {
-    const modes = committed()
+    const modes = captchaFixture()
     const replaced = edit(modes)
     const raw = replaced === undefined ? modes : replaced
     expect(() => asCaptchaModes(raw)).toThrow(TypeError)

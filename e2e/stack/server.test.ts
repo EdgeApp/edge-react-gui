@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -16,6 +16,7 @@ import {
   jest
 } from '@jest/globals'
 
+import { captchaFixture } from '../test/captchaFixture'
 import { makeFakeCouch } from '../test/fakeCouch'
 import { asCaptchaModes } from './captcha'
 import { asStackConfig, loadStackConfig } from './config'
@@ -45,14 +46,6 @@ const config = asStackConfig({
     }
   ]
 })
-
-const captchaFixture = (): any =>
-  JSON.parse(
-    readFileSync(
-      join(__dirname, '..', 'fixtures', 'stack', 'captcha.json'),
-      'utf8'
-    )
-  )
 
 let deps: ControlDeps
 let server: Server | undefined
