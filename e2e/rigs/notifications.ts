@@ -1,9 +1,10 @@
 import type { EdgeE2eContext } from '../core/context'
 import {
   ELEMENT_TIMEOUT_MS,
-  type HierarchyNode,
+  findInHierarchy,
   hierarchyTexts
 } from '../core/device'
+import { HarnessError } from '../core/result'
 
 /**
  * How long the shade is looked at for a text, and how long apart. Firebase
@@ -91,9 +92,15 @@ export async function openNotification(
     return
   }
   await device.assertVisible({ text, timeout: ELEMENT_TIMEOUT_MS })
-  const bounds = boundsShowing(await device.hierarchy(), wholeText(text))
+  const tree = await device.hierarchy()
+  const pattern = wholeText(text)
+  const shown = hierarchyTexts(tree).find(found => pattern.test(found))
+  const bounds =
+    shown == null ? undefined : findInHierarchy(tree, { text: shown })?.bounds
   if (bounds == null) {
-    throw new Error(`The notification "${text}" has no place on the screen`)
+    throw new HarnessError(
+      `The hierarchy gives no bounds for the notification "${text}"`
+    )
   }
   const y = Math.round(bounds.y + bounds.height / 2)
   await device.swipe({
@@ -105,20 +112,6 @@ export async function openNotification(
 
 /** `text` as a pattern for an element's whole text. */
 const wholeText = (text: string): RegExp => new RegExp(`^(?:${text})$`, 's')
-
-/** The box of the first element, depth first, whose text matches. */
-function boundsShowing(
-  node: HierarchyNode,
-  pattern: RegExp
-): HierarchyNode['bounds'] {
-  if (node.bounds != null && node.text != null && pattern.test(node.text)) {
-    return node.bounds
-  }
-  for (const child of node.children ?? []) {
-    const found = boundsShowing(child, pattern)
-    if (found != null) return found
-  }
-}
 
 /**
  * Puts the notifications away and leaves the phone on its home screen. On

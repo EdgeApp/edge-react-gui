@@ -495,8 +495,12 @@ describe('openNotification', () => {
     const text = 'is up'
     const device = makeFakeDevice({ screen: [text] })
     const ctx: EdgeE2eContext = { ...contextOf(device), platform: () => 'ios' }
-    await expect(openNotification(ctx, text)).rejects.toThrow(
-      'The notification "is up" has no place on the screen'
+    const error = await openNotification(ctx, text).catch(
+      (error: unknown) => error
+    )
+    expect(error).toBeInstanceOf(HarnessError)
+    expect((error as Error).message).toBe(
+      'The hierarchy gives no bounds for the notification "is up"'
     )
     expect(device.steps()).not.toContain('swipe')
   })
