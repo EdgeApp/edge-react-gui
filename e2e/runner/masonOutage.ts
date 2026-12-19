@@ -15,7 +15,7 @@ import { randomUUID } from 'node:crypto'
 
 import type { EdgeDevice } from '../core/device'
 import type { DevicesClient } from './devices'
-import { wireStatusOf } from './errors'
+import { HarnessFault, wireStatusOf } from './errors'
 
 export const OUTAGE_MS = 5 * 60 * 1000
 
@@ -143,6 +143,13 @@ export class MasonWatch {
     limitMs: number
   }
 
+  /**
+   * Set once a lane's scenario has ended: its devices then refuse every call,
+   * so code a stray error left running cannot drive the phone the lane's next
+   * scenario is on.
+   */
+  ended = false
+
   /** The devices target refused the key (401 or 403): the run is blocked. */
   refused?: string
   /** Once a call has ridden out the whole limit, the next fail at once: the run is ending. */
@@ -191,6 +198,11 @@ export class MasonWatch {
    * id. `command` is labelled with the command it names.
    */
   device(deviceId: string, device: EdgeDevice): EdgeDevice {
+    const live = (label: string): string => {
+      if (this.ended)
+        throw new HarnessFault(`${label}: the scenario that sent it has ended`)
+      return label
+    }
     const out: any = { ...device }
     for (const [name, value] of Object.entries(device)) {
       if (typeof value !== 'function') continue
@@ -199,7 +211,7 @@ export class MasonWatch {
         await this.call(
           name,
           async () => await fn(...args),
-          `${deviceId} ${name === 'command' ? String(args[0]) : name}`
+          live(`${deviceId} ${name === 'command' ? String(args[0]) : name}`)
         )
     }
     out.media = {
@@ -207,13 +219,13 @@ export class MasonWatch {
         await this.call(
           'artifact',
           async () => await device.media.artifact(path),
-          `${deviceId} artifact`
+          live(`${deviceId} artifact`)
         ),
       stream: async (opts: { seconds: number; fps?: number }) =>
         await this.call(
           'stream',
           async () => await device.media.stream(opts),
-          `${deviceId} stream`
+          live(`${deviceId} stream`)
         )
     }
     return out
