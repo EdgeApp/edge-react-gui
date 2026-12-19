@@ -23,10 +23,15 @@ import {
   QUOTE_SEARCH_TITLE
 } from '../rigs/swap'
 import { type FakeDevice, makeFakeDevice, stepResult } from '../test/fakeDevice'
+import {
+  type FakePushStack,
+  type FakePushStackOptions,
+  makeFakePushStack,
+  PUSH_ACCOUNT
+} from '../test/fakePushStack'
 import { DEVELOP_APP_ID, PRODUCTION_APP_ID } from './appName'
 import { callCli, type CliOptions, type CliRunner } from './cliCalls'
 import type { EdgeE2eContext } from './context'
-import type { ControlClient } from './control'
 import { RATES_DATA } from './rateHistory'
 import { CheckpointFailure, HarnessError } from './result'
 
@@ -332,25 +337,14 @@ describe('dismissModals', () => {
 })
 
 describe('withBitcoinAlert', () => {
-  type CouchDoc = Awaited<ReturnType<ControlClient['find']>>[number]
-
-  const LOGIN_ID = 'bG9naW4='
-  const pushDevice = (_id: string): CouchDoc => ({
-    _id,
-    loginIds: [LOGIN_ID],
-    deviceToken: `${_id}-token`
-  })
-
   /**
-   * A reused stack: an earlier run's device still holds the login, with a
-   * Bitcoin alert of its own, and this launch's registers once the app is
-   * up. `calls` has each change to the stack in order, and `roles` every
-   * role the rig asked the context for.
+   * A phone on a reused stack. `roles` has every role the rig asked the
+   * context for.
    */
-  function alertContext(): {
+  function alertContext(opts?: FakePushStackOptions): {
     ctx: EdgeE2eContext
     device: FakeDevice
-    calls: unknown[]
+    stack: FakePushStack
     roles: Set<string | undefined>
     logs: string[]
   } {
@@ -362,41 +356,9 @@ describe('withBitcoinAlert', () => {
         'passwordFormField.textInput'
       ]
     })
-    const calls: unknown[] = []
+    const stack = makeFakePushStack(device, opts)
     const roles = new Set<string | undefined>()
     const logs: string[] = []
-    const units: Record<string, string> = {
-      'push-price-change': 'Sending price change\n',
-      'push-publish': 'Send to device: mine\n'
-    }
-    const control: Partial<ControlClient> = {
-      find: async (db, selector) => {
-        if (db === 'push-devices') {
-          const launched = device.steps().includes(`launchApp ${APP}`)
-          return [
-            pushDevice('earlier'),
-            ...(launched ? [pushDevice('mine')] : [])
-          ]
-        }
-        const { deviceId } = selector as { deviceId: string }
-        return [
-          { _id: `${deviceId}-alert`, deviceId, trigger: { hourlyChange: 3 } }
-        ]
-      },
-      serverLog: async (unit, since) =>
-        since === 'end'
-          ? { unit, from: 0, to: 7, text: '' }
-          : { unit, from: 7, to: 15, text: units[unit] },
-      putDocs: async (db, docs) => {
-        calls.push({ put: db, ids: docs.map(doc => doc._id) })
-      },
-      removeDocs: async (db, ids) => {
-        calls.push({ remove: db, ids })
-      },
-      setFixedRates: async rates => {
-        calls.push({ rates })
-      }
-    }
     const asked =
       <T>(answer: T) =>
       (role?: string): T => {
@@ -407,15 +369,11 @@ describe('withBitcoinAlert', () => {
       device: asked(device),
       platform: asked('android'),
       app: asked(APP),
-      account: () => ({
-        username: 'hello',
-        password: 'password',
-        loginId: LOGIN_ID
-      }),
-      stack: { control },
+      account: () => PUSH_ACCOUNT,
+      stack: { control: stack.control },
       log: (line: string) => logs.push(line)
     } as unknown as EdgeE2eContext
-    return { ctx, device, calls, roles, logs }
+    return { ctx, device, stack, roles, logs }
   }
 
   /** What the stack is told when Bitcoin moves by twice its 3% threshold. */
@@ -430,7 +388,8 @@ describe('withBitcoinAlert', () => {
   }
 
   it("hands over this launch's device, never an earlier run's, with Edge in the background", async () => {
-    const { ctx, device, calls, roles, logs } = alertContext()
+    const { ctx, device, stack, roles, logs } = alertContext()
+    const { calls, stepsAtMove } = stack
     const sent: SentAlert[] = []
     let callsAtSend: unknown[] = []
     await withBitcoinAlert(ctx, 'receiver', WALLET_PRICES, async alert => {
@@ -440,8 +399,12 @@ describe('withBitcoinAlert', () => {
       expect(await alert.readPublish()).toBe('Send to device: mine\n')
     })
     expect(sent.map(({ deviceId }) => deviceId)).toEqual(['mine'])
-    expect(logs[0]).toContain('price alert mine-alert on device mine')
+    expect(logs[0]).toContain('price alert mine-bitcoin on device mine')
     expect(logs).toContain('push-publish log:\nSend to device: mine\n')
+    // This run's part of the log, not the earlier run's before it:
+    expect(logs).toContain('push-price-change log:\nSending price change\n')
+    // Edge was in the background before the price moved:
+    expect(stepsAtMove.slice(-1)).toEqual(['pressKey Home'])
     // Every step is on the role's own phone:
     expect([...roles]).toEqual(['receiver'])
 
@@ -462,7 +425,8 @@ describe('withBitcoinAlert', () => {
   })
 
   it('cleans up, and keeps the error, when onSent throws', async () => {
-    const { ctx, device, calls } = alertContext()
+    const { ctx, device, stack } = alertContext()
+    const { calls } = stack
     let stepsAtSend = 0
     await expect(
       withBitcoinAlert(ctx, 'receiver', WALLET_PRICES, async () => {
@@ -472,6 +436,27 @@ describe('withBitcoinAlert', () => {
     ).rejects.toThrow('no modal')
     // The notifications are put away, then the stack is as it was:
     expect(device.steps().slice(stepsAtSend)).toEqual(['pressKey Home'])
+    const { ids } = calls[1] as { ids: string[] }
+    expect(calls.slice(3)).toEqual([
+      { remove: RATES_DATA, ids },
+      { rates: null }
+    ])
+  })
+
+  it('fails, and cleans up, for a push the price-change daemon did not decide on', async () => {
+    const { ctx, stack } = alertContext({
+      logs: { 'push-price-change': 'started\n' }
+    })
+    const { calls } = stack
+    let sent = false
+    await expect(
+      withBitcoinAlert(ctx, 'receiver', WALLET_PRICES, async () => {
+        sent = true
+      })
+    ).rejects.toThrow(
+      'The price-change daemon logged no "Sending price change":\nstarted\n'
+    )
+    expect(sent).toBe(false)
     const { ids } = calls[1] as { ids: string[] }
     expect(calls.slice(3)).toEqual([
       { remove: RATES_DATA, ids },
