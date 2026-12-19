@@ -15,8 +15,8 @@ npm run -s e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
 
 Its flags, exit codes, keys and goldens commands are in
 [`runner/README.md`](runner/README.md). The runner runs the checkout it is in:
-`npm run -s e2e -- <command>` hands `run`, `lane`, `stack`, `build`,
-`builds`, `devices`, `goldens` and `secrets` to it. Nothing outside `runner/` leases,
+`npm run -s e2e -- <command>` hands `run`, `lane`, `lanes`, `stack`,
+`build`, `builds`, `devices`, `goldens` and `secrets` to it. Nothing outside `runner/` leases,
 installs or deploys anything, and the rest of the command line is the
 authoring commands:
 
@@ -107,8 +107,9 @@ check them, so a spec can be written before it has a lane.
 `select` prints each scenario a change touches with its lane, such as
 `platform/stack/servers#prices  platform-rates (LANE5)`, or `(no lane)`.
 
-`npm run -s e2e -- lane run <lane> --surface <s>` runs a lane: see the
-runner README's [A lane](runner/README.md#a-lane).
+`npm run -s e2e -- lane run <lane> --surface <s>` runs a lane, and
+`lanes run --lanes <lane>,… --surface <s>` several at once: see the runner
+README's [A lane](runner/README.md#a-lane).
 
 ## The CLI
 
