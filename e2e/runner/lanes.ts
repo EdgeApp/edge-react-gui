@@ -17,7 +17,8 @@
 //      before the lane has a phone does, so a phone is waited for once, and
 //      so does one whose own code will not stop, since it shares the stack;
 //   6. release the phone, and take the stack down unless a scenario failed:
-//      a failed lane's stack is kept for a re-run of that scenario alone.
+//      a failed lane's stack is kept for a re-run of that scenario alone, and
+//      the app on the phone is stopped first, so it cannot sync into it.
 //
 // A stray error that no scenario raised (contain.ts) ends steps 2 to 5 as a
 // harness error, and step 6 follows.
@@ -34,6 +35,7 @@ import { errorMessage } from '../../src/util/errorMessage'
 import type { EdgeE2eSpec } from '../core/e2eSpec'
 import { type Lane, laneLabel, laneProblems, readLanes } from '../core/lanes'
 import { type LoadedSpec, validateSpec } from '../core/validate'
+import { stopApp } from './apps'
 import { describeNeed } from './capabilities'
 import { parseWiths } from './compositions/compositions'
 import { setLockRunId } from './compositions/dirLock'
@@ -444,7 +446,7 @@ export async function runLane(
         say(`${phone.held.device.id} lost the lane's lease during ${id}`)
         await releaseHeld(phone.held, say)
         phone.held = undefined
-        phone.installed = undefined
+        phone.app = undefined
         phone.leaseLost = undefined
       }
     }
@@ -490,6 +492,29 @@ export async function runLane(
   }
 
   // 6. The phone, then the stack:
+  const status = worstStatus([
+    ...(stopped == null ? [] : [stopped]),
+    ...result.scenarios.flatMap(row => row.status ?? [])
+  ])
+  const keep = status === 'failed' && result.stack != null
+  // The app, still signed in, would sync into the kept stack's worlds while a
+  // re-run restores them:
+  if (keep && watch != null && phone.app != null) {
+    const { buildsDir } = config
+    const { download } = deps
+    try {
+      await stopApp(
+        { devices: watch.client, buildsDir, download, say },
+        phone.app
+      )
+    } catch (error) {
+      say(
+        `could not stop the app on ${phone.app.deviceId}: ${errorMessage(
+          error
+        )}`
+      )
+    }
+  }
   if (phone.held != null) await releaseHeld(phone.held, say)
   // Only a scenario asks for a lease, so a lane that stopped before its first
   // one has none to look for:
@@ -500,13 +525,9 @@ export async function runLane(
       phone.held == null ? [] : [phone.held],
       say
     )
-  const status = worstStatus([
-    ...(stopped == null ? [] : [stopped]),
-    ...result.scenarios.flatMap(row => row.status ?? [])
-  ])
   if (result.stack != null) {
     const { id, expiresAt } = result.stack
-    if (status === 'failed') {
+    if (keep) {
       result.stack.kept = true
       say(
         `stack ${id} is kept for a re-run${

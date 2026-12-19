@@ -1851,7 +1851,11 @@ export default {
     const first = await run()
     assert.deepEqual(first.slice(0, 1), ['leases'])
     assert.ok(first.includes('apps'))
-    assert.equal(phone.installed, true)
+    assert.deepEqual(phone.app, {
+      deviceId: IOS,
+      platform: 'ios',
+      appId: 'co.edgesecure.app'
+    })
     assert.equal(phone.held?.device.id, IOS)
     assert.equal(
       b.fake.devices.leases.get('lease-1@lab')?.label,
