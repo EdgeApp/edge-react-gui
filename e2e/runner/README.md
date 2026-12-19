@@ -5,7 +5,8 @@ navigation, their declared needs and their expected results. Everything
 about where a test runs is here, in `e2e/runner/`: the Edge test stacks, the compositions of
 modules and their builds on the builds server, the packs, the keys, and the
 run: leasing phones through Mason's test devices, installing the build,
-pointing it at a stack, running one scenario, and the goldens.
+pointing it at a stack, running one scenario or a lane of them, and the
+goldens.
 
 Run every command as `npm run -s e2e -- <command>` in the edge-react-gui
 checkout you mean to test, after `npm ci` there. The runner runs the checkout
@@ -36,6 +37,7 @@ npm run -s e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
   [--scenario s] [--surface ios-app|android-app] [--stack <stack id|handle file>] [--with <module>=<ref>…] \
   [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] \
   [--fixed-rates <file>] [--app <kind>=<id>…] [--production]
+npm run -s e2e -- lane run <lane> --surface ios-app|android-app [--run-dir <dir>]
 npm run -s e2e -- devices                    # the test devices' phones, classes and holders
 npm run -s e2e -- goldens merge --from <stage> --to <stage> [--dry-run]
 npm run -s e2e -- goldens drop --stage <stage>
@@ -206,7 +208,7 @@ taken.
 
 Phones are leased from the work target's master, with your work key, through
 Mason's own client, `@edge.app/mason`. `masonClient.ts` opens it, one per
-run, at the run's first call; no runner file runs maestro-d or a native
+run or lane, at its first call; no runner file runs maestro-d or a native
 device tool.
 
 - **The library is the only way to Mason.** Builds, runs, packs, secrets,
@@ -219,7 +221,8 @@ device tool.
 - **The run's own Mason home.** The client records its leases under
   `<run dir>/mason-home` and reads its config there, so the client neither
   reads nor writes your `~/.mason`. The runner reads your work key from there
-  before that, when no `MASON_API_KEY` is set. `devices` and `secrets check`
+  before that, when no `MASON_API_KEY` is set. A lane's scenarios share the
+  one in the lane's directory. `devices` and `secrets check`
   use a temporary home, removed when they end.
 - **One devices client.** `devices.ts` holds the run's leases and the app
   file installed on each phone; `mesh.ts` leases, and the harness attaches,
@@ -252,7 +255,8 @@ device tool.
 - **Waiting.** With no free match the run waits up to `deviceWaitMinutes`,
   then blocks: `no free <class> on <host>`, the work target's host name. A role whose every
   match is excluded blocks at once, naming them.
-- **Leases** are taken without an attach, labelled `edge-e2e <run id>` (the
+- **Leases** are taken without an attach, labelled `edge-e2e <run id>`, or
+  `edge-e2e lane-<name>-<surface>-<start>-<hex>` for a lane (the
   lease's holder is the key), renewed at two thirds of `leaseSeconds`, and
   released at the end. Use never extends a lease, so a renewal that fails is
   tried again up to three times before the lease ends.
@@ -378,7 +382,7 @@ machine list --all --target <admin target>`.
   server's admin key on the push server is in neither: it is only in the
   control server's config on the machine.
 - **TTL.** Mason ends a stack after `stackTtlMinutes` (1440, a day), or
-  `--ttl <minutes>` (5 or more). Take stacks down yourself when you are done.
+  `--ttl <minutes>` (5 or more); a lane's stack always after two hours. Take stacks down yourself when you are done.
 - **The image** is a Mason snapshot `edge-e2e-stack-<hash>-<place>`, named
   by the pinned servers, the image script and where the pool's pairs are.
   Any developer's `stack up` reuses it; `stack image` makes it when it is
@@ -748,7 +752,7 @@ it; a test file of another checkout blocks. In order:
 The runner merges its own `runner` object into `result.json`: `devices`
 (role → device id, lease id, class), `apps` (app kind → the app id it
 used), `setupFailed` (`{ phase, role, device }`
-when setup broke: `cli`, `build`, `stack`, `restore`, `lease`, `installApp`,
+when setup broke: `cli`, `build`, `stack`, `stopApp`, `restore`, `lease`, `installApp`,
 `clearState`, `stackLink`, `launch` or `handoff`), and `masonOutage`. When
 setup fails before the harness runs, the runner writes `result.json` itself.
 
@@ -775,6 +779,91 @@ is asked for again, once. Mason lists a requested run only
 once it has fetched the repository, so when the look comes too early the
 same commit is built twice; either run's builds serve. A test machine is
 never asked for twice: a create that failed in any way is an error.
+
+## A lane
+
+`npm run -s e2e -- lane run <lane> --surface ios-app|android-app [--run-dir <dir>]`
+runs the scenarios of one lane of `e2e/lanes.json`, in order, on one build,
+one stack and one leased phone, through one Mason client, with the app
+installed once:
+
+1. The lane and its specs. An unknown or empty lane, one that breaks a lane
+   rule (`e2e/README.md`, Lanes), a `with` that names no known module, a
+   scenario without the surface, a surface that needs several phones, and
+   scenarios that need different phones each block here, before the lane has
+   a directory.
+2. The testing secrets and the device pre-check, as for a run.
+3. The checkout's CLI, when a scenario calls it, and the app, built with the
+   lane's `with`. Each is made once and serves every scenario, so a branch
+   that moves during the lane does not change the app under test.
+4. One stack, in the lane's push mode, with the lane's `with`. Mason fixes a
+   stack's end when it makes it: a lane's lasts two hours.
+5. Each scenario as a run on that stack (The run). The phone is leased once,
+   and the app is installed by the first scenario whose install succeeds, and
+   again by the one after a scenario whose `clearState` broke.
+   Each one after that stops the app the last one left running, so it cannot sync into a world while it is restored, and then
+   restores its fixtures, clears the app and links it to the stack like any
+   run. A scenario that does not pass does not stop the next, but for three:
+
+   - one that ends before the lane has a phone, so a phone is waited for once;
+   - one after which the phone's lease has ended (an admin released it, say).
+     Its app is still signed in to the lane's stack, on a phone the lane can
+     no longer reach to stop it;
+   - one that a stray error (a rejection nothing awaited, a throw from a
+     timer) ended and whose own code still runs three minutes later. The next
+     one starts only once that code has stopped, since it would share the
+     stack with it.
+
+   The rest are then recorded as `not run`, with its status, or as a
+   `harness-error` when the lease ended.
+
+6. The phone is released, and the stack is taken down, unless a scenario
+   `failed`. Then the stack stays up, and the app on the phone is stopped
+   before the release, so it cannot sync into a world a re-run restores. When
+   the lease has ended, or the app could not be stopped, the stack comes down
+   all the same.
+
+After a scenario that ended as a harness error, whose own cleanup a stray error
+or an outage may have cut off, the lane puts the phone back itself: the
+notifications away, the home screen up, and no recording left running.
+
+A stray error that comes while no scenario's own code is running, in a build,
+a bring-up or a scenario's set-up (restore, install, link) say, ends the lane
+as a harness error. Step 6 follows once the step it broke has stopped, or
+after three minutes. Any other ends only its scenario.
+
+A lane runs to its end, and lets go of its phone and stack, even when nobody
+reads its output any more (it was piped to `head`, say).
+
+**A failed lane's stack is kept**, so that scenario can be re-run alone on
+it before its `expiresAt`, with a `--with` for each entry of the lane's:
+`run e2e/tests/<spec id>.e2e.ts --scenario <s> --surface <s> --stack <id>`.
+Take it down with `stack down <id>` when you are done.
+
+The lane's directory is `--run-dir`, else
+`<runsDir>/lane-<name>-<surface>-<start>-<hex>`. Each scenario's run
+directory, with its `result.json`, is in it as `<spec id>-<scenario>`, the id's
+slashes turned into `_` (`platform_stack_servers-prices`), and so is
+`lane.json`, written when the lane starts, once its stack is up and after each
+scenario, with every secret hidden:
+
+- `lane`, `id`, `surface`, `with`, `startedAt` and `minutes`, elapsed;
+- `status` and `exitCode`, only once the lane has ended. The status is the
+  worst of its scenarios': `failed`, `harness-error`, `blocked`,
+  `needs-review`, `unbaselined`, then `passed`. The exit code is that
+  status's;
+- `reason`, when the lane itself stopped: in steps 2 to 4, with no phone,
+  with its lease ended, with a scenario that did not stop running, or on a
+  stray error that came while no scenario's own code ran, in a scenario's
+  set-up say;
+- `stack`: `id`, `name`, `expiresAt`, and `kept`, true when the lane ended
+  and left it up (a scenario failed, or it could not be taken down);
+- `phone`: `id`, `class` and `os`;
+- `scenarios`: each one's `id`, `status`, `reason`, elapsed `minutes` and
+  `runDir`. One that has not ended has no `status`: the one a lane was in when
+  it died, or when a stray error ended it, can have none, as those after it
+  have none. One the lane stopped before in step 5 has a status, a `reason`
+  that starts `not run: ` and no `runDir`.
 
 ## Goldens
 
@@ -814,7 +903,7 @@ default.
 
 | Key                   | Default                               | For                                                                                                                                   |
 | --------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `stackTtlMinutes`     | 1440                                  | how long Mason keeps a stack, unless `--ttl` says otherwise                                                                           |
+| `stackTtlMinutes`     | 1440                                  | how long Mason keeps a stack, unless `--ttl` says otherwise; a lane's, always two hours                                               |
 | `stackCores`          | 4                                     | a stack machine's minimum cores                                                                                                       |
 | `stackMemoryGb`       | 8                                     | a stack machine's minimum memory                                                                                                      |
 | `devSpace`            | `publicBase` `https://balls.edge.app` | the public base local packs are fetched from (their bucket and key are `DEV_SPACE`'s)                                                 |
