@@ -740,10 +740,11 @@ again: the run is a harness error, with `runner.masonOutage`
 its own, which a retry of a dropped connection reuses, so Mason runs it at
 most once.
 
-The builds server has a ride of its own: its lists, looks and requests wait
-out an unknown host, a lost connection, a 502, 503 or 504, or a silent
-master for up to five minutes. A build or pack request whose answer was lost
-is looked for before it is asked for again. Mason lists a requested run only
+The builds server has a ride of its own: its lists and looks wait out an
+unknown host, a lost connection, a 502, 503 or 504, or a silent master for up
+to five minutes. A build or pack request does not wait: a 502, 503 or 504 to
+it is an error at once, and one whose answer was lost is looked for before it
+is asked for again, once. Mason lists a requested run only
 once it has fetched the repository, so when the look comes too early the
 same commit is built twice; either run's builds serve. A test machine is
 never asked for twice: a create that failed in any way is an error.
