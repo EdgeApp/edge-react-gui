@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {
-  cpSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -213,18 +213,9 @@ describe('the run, devices and goldens commands', () => {
         /accounts\/login\/wallets: world must be/
       )
 
-      const world = join(checkout, 'e2e', 'fixtures', 'worlds', 'hello')
-      mkdirSync(world, { recursive: true })
-      writeFileSync(
-        join(world, 'world.ts'),
-        'export const world = { accounts: [{}] }'
-      )
-      writeFileSync(join(world, 'accounts.json'), '{}')
       const valid = fixtureCheckout()
-      for (const path of ['lanes.json', 'fixtures'])
-        cpSync(join(checkout, 'e2e', path), join(valid.checkout, 'e2e', path), {
-          recursive: true
-        })
+      const lanes = join('e2e', 'lanes.json')
+      copyFileSync(join(checkout, lanes), join(valid.checkout, lanes))
       const runDir = join(s.home, 'my-lane')
       assert.equal(
         await main([...args, '--run-dir', runDir], {

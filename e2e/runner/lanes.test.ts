@@ -114,11 +114,6 @@ function bench(
     mkdirSync(dirname(join(checkout, 'e2e', path)), { recursive: true })
     writeFileSync(join(checkout, 'e2e', path), text)
   }
-  write(
-    'fixtures/worlds/hello/world.ts',
-    'export const world = { accounts: [{}] }'
-  )
-  write('fixtures/worlds/hello/accounts.json', '{}')
   const scenarios = options.scenarios ?? THREE
   const specs = options.specs ?? {
     [SPEC]: specOf(SPEC, scenarios, options.extra)
