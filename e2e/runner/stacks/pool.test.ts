@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync
 } from 'node:fs'
@@ -38,6 +39,7 @@ import {
   serverRepo,
   testConfig
 } from '../test/fakes'
+import { checkoutCaptchaPath } from './captcha'
 import { certPaths } from './certs'
 import { imageNameOf, imageScriptOf } from './image'
 import { IMAGE_LABEL, nameLabelOf, STACK_LABEL } from './names'
@@ -276,6 +278,14 @@ describe('stack up', () => {
       /"fixedRates": \{\n {4}"default": 10000,\n {4}"overrides": \[\]\n {2}\}/
     )
     assert.match(deploy, /"defaultFixedRates": \{\n {6}"default": 10000,/)
+    // The CAPTCHA modes: the login server's first settings are `off`'s, and
+    // the control server holds all six:
+    assert.match(
+      deploy,
+      /"ipValidationBypass": \[\],\n {2}"challengeCreationsPerSecond": \{\n {4}"altcha": 1000000000\n/
+    )
+    assert.match(deploy, /"captcha": \{\n {4}"off": \{/)
+    assert.match(deploy, /\n {4}"procaptcha-fail": \{/)
     assert.match(deploy, /"captureOnly": true/)
     assert.match(deploy, /reverse_proxy 127\.0\.0\.1:8040/)
     assert.doesNotMatch(deploy, /couch\.p01|6984/)
@@ -746,6 +756,22 @@ describe('stack up', () => {
     await assert.rejects(
       up(w.ctx, w.options),
       blockedWith(/fixedRates\.default must be a finite positive number$/)
+    )
+    assert.equal(w.mason.machines.length, 0)
+  })
+
+  it('blocks on a missing or bad captcha.json before asking for a machine', async () => {
+    const w = world()
+    const path = checkoutCaptchaPath(w.options.checkout)
+    writeFileSync(path, '{}')
+    await assert.rejects(
+      up(w.ctx, w.options),
+      blockedWith(/captcha\.json: captcha\.off is missing$/)
+    )
+    rmSync(path)
+    await assert.rejects(
+      up(w.ctx, w.options),
+      blockedWith(/captcha\.json is missing$/)
     )
     assert.equal(w.mason.machines.length, 0)
   })

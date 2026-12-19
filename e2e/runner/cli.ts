@@ -27,6 +27,8 @@
 //   stack reap
 //   stack handle <id>
 //   stack ssh <id> [--forward <local>:<remote>]… [-- <command>…]
+//   stack check egress --stack <id|handle file>
+//                                   whether the stack reaches each CAPTCHA provider
 //                                   a stack is a Mason machine of your work key's (stacks/pool.ts)
 //   secrets check                   both Mason keys and the testing secrets, by name
 //
@@ -106,6 +108,7 @@ import { excludedSet, isExcluded } from './mesh'
 import { hide } from './redact'
 import { type RunDeps, runTest } from './run'
 import { type SpacesClient, spacesClient } from './spaces'
+import { checkEgress } from './stacks/egress'
 import {
   identifierOf,
   parseStackId,
@@ -194,6 +197,7 @@ export const USAGE = `usage: e2e run e2e/tests/<…>.e2e.ts [--scenario s] [--su
        e2e stack reap
        e2e stack handle <id>
        e2e stack ssh <id> [--forward <local>:<remote>]… [-- <command>…]
+       e2e stack check egress --stack <id|handle file>
        e2e secrets check
 The runner runs the checkout it is in. Every command reaches Mason with your work key (MASON_API_KEY with MASON_URL and MASON_PIN,
 or a mason login target) and reads the testing secrets with your tester key (MASON_SECRETS_KEY).`
@@ -602,6 +606,15 @@ async function stackUpFor(
   })
 }
 
+/** A handle file's JSON, or a Blocked naming the file. */
+function readHandleFile(path: string): any {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch (error) {
+    throw new Blocked(`${path} is not a JSON handle file`)
+  }
+}
+
 /**
  * A stack handle from a handle file (a stack's record, or the harness's
  * handle: its four fields, and `push` on a delivering stack), or a stack
@@ -614,11 +627,7 @@ export async function readStackRef(
 ): Promise<StackHandle> {
   let handle: any
   if (existsSync(ref)) {
-    try {
-      handle = JSON.parse(readFileSync(ref, 'utf8'))
-    } catch (error) {
-      throw new Blocked(`${ref} is not a JSON handle file`)
-    }
+    handle = readHandleFile(ref)
   } else if (parseStackId(ref) != null) {
     handle = (await readHandle(ctx, ref)).record
   } else {
@@ -1137,6 +1146,26 @@ export async function main(
           relayEnv
         )
       }
+      case 'check': {
+        const { positional, flags } = parseArgs(rest, ['stack'])
+        if (positional.length !== 1 || positional[0] !== 'egress')
+          throw new Blocked(`stack check takes egress\n${USAGE}`)
+        if (flags.stack == null)
+          throw new Blocked(`stack check egress needs --stack\n${USAGE}`)
+        const ctx = contextOf(config, wiring, {}, deps, print, env)
+        const machine = await stackMachine(ctx, stackIdOf(flags.stack))
+        const rows = await checkEgress(ctx.relayFor(machine.id))
+        for (const row of rows)
+          print(
+            'status' in row
+              ? `${row.host}: answered ${row.status}`
+              : `${row.host}: no answer (curl exit ${row.curlExit})`
+          )
+        const shut = rows.filter(row => 'curlExit' in row).map(row => row.host)
+        if (shut.length > 0)
+          throw new Blocked(`the stack cannot reach ${shut.join(', ')}`)
+        return 0
+      }
       case 'image': {
         if (parseArgs(rest, []).positional.length > 0) throw new Blocked(USAGE)
         const name = await stackImageFor(
@@ -1156,6 +1185,14 @@ export async function main(
   } finally {
     wiring.close()
   }
+}
+
+/** The stack id `--stack` names: itself, or the `id` of a handle file. */
+function stackIdOf(ref: string): string {
+  if (!existsSync(ref)) return ref
+  const { id } = readHandleFile(ref) ?? {}
+  if (typeof id !== 'string') throw new Blocked(`${ref} names no stack id`)
+  return id
 }
 
 /** The one stack id a `stack <command> <id>` takes. */

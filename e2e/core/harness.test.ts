@@ -127,6 +127,7 @@ beforeEach(() => {
     deleteApiKey: async () => {},
     setFixedRates: async () => {},
     setCoinrank: async () => {},
+    captcha: async () => {},
     putDocs: async () => {},
     removeDocs: async () => {},
     notifyPush: async () => ({ status: 200 }),

@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs'
 
+import type { CaptchaMode } from '../stack/captcha'
 import type { CoinrankInput } from '../stack/coinrank'
 import type { CouchDoc } from '../stack/couch'
 import type { FixedRates } from '../stack/fixedRates'
 import type { WorldFiles } from '../stack/world'
 
+export type { CaptchaMode } from '../stack/captcha'
 export type { CoinrankInput } from '../stack/coinrank'
 export type { FixedRates } from '../stack/fixedRates'
 
@@ -80,6 +82,11 @@ export interface ControlClient {
    * convert through the fixed rates); `null` puts the stack's own back.
    */
   setCoinrank: (coinrank: CoinrankInput | null) => Promise<void>
+  /**
+   * Puts the login server in a CAPTCHA mode and waits for it to restart, so
+   * call it before driving the app; `'off'` is the stack's own.
+   */
+  captcha: (mode: CaptchaMode) => Promise<void>
   /** Sends a push to a login (base64) through the stack's push server. */
   notifyPush: (push: {
     loginId: string
@@ -229,6 +236,9 @@ export function makeControlClient(
     },
     setCoinrank: async coinrank => {
       await call<unknown>('POST', '/rates/coinrank', { coinrank })
+    },
+    captcha: async mode => {
+      await call<unknown>('POST', '/login/captcha', { mode })
     },
     notifyPush: async push =>
       await call<{ status: number }>('POST', '/push/notify', push)

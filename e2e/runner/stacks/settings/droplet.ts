@@ -2,6 +2,7 @@
 // script Mason runs at creation (the firewall), and the control server's
 // config.
 
+import type { CaptchaModes } from '../../../stack/captcha'
 import { type Coinrank, STACK_REDIS_URL } from '../coinrank'
 import type { FixedRates } from '../fixedRates'
 import { hostOf } from '../names'
@@ -197,13 +198,15 @@ WantedBy=multi-user.target
  * `defaultCoinrank` let the control server write the coinrank the rates
  * server answers (as it starts, and on `POST /rates/coinrank`); `push` lets
  * `POST /push/notify` send through the push server with the stack's admin
- * key, which is held here alone.
+ * key, which is held here alone; `captcha` holds the modes
+ * `POST /login/captcha` sets.
  */
 export function controlConfigOf(
   secrets: StackSecrets,
   servers: Servers,
   defaultFixedRates: FixedRates,
-  defaultCoinrank: Coinrank
+  defaultCoinrank: Coinrank,
+  captcha: CaptchaModes
 ): object {
   return {
     port: CONTROL_PORT,
@@ -237,7 +240,8 @@ export function controlConfigOf(
     push: {
       url: loopbackOf(servers.push.port),
       adminKey: secrets.pushAdminKey
-    }
+    },
+    captcha
   }
 }
 

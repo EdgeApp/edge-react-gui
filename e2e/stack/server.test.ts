@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -117,6 +117,9 @@ describe('route', () => {
     expect(
       (await route(deps, 'POST', at('/rates/coinrank'), noBody)).status
     ).toBe(404)
+    expect(
+      (await route(deps, 'POST', at('/login/captcha'), noBody)).body
+    ).toEqual({ error: 'this stack has no CAPTCHA modes' })
     expect((await route(deps, 'POST', at('/couch/docs'), noBody)).status).toBe(
       400
     )
@@ -299,6 +302,17 @@ describe('config and main', () => {
     expect(() => asStackConfig({ ...base, push: { url: 'u' } })).toThrow(
       'push.adminKey'
     )
+    const captcha = JSON.parse(
+      readFileSync(
+        join(__dirname, '..', 'fixtures', 'stack', 'captcha.json'),
+        'utf8'
+      )
+    )
+    expect(asStackConfig({ ...base, captcha }).captcha).toEqual(captcha)
+    expect(asStackConfig(base).captcha).toBeUndefined()
+    expect(() =>
+      asStackConfig({ ...base, captcha: { ...captcha, off: {} } })
+    ).toThrow('config: captcha.off.challengeCreationsPerSecond is missing')
   })
 
   it('starts from a config file, and asks for one', async () => {

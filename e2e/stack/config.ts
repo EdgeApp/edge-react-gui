@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 
+import { asCaptchaModes, type CaptchaModes } from './captcha.ts'
 import { asCoinrank, type Coinrank } from './coinrank.ts'
 import { asFixedRates, type FixedRates } from './fixedRates.ts'
 
@@ -36,6 +37,8 @@ export interface StackConfig {
   rates?: StackRates
   /** The push server, which `POST /push/notify` sends through. */
   push?: StackPush
+  /** The modes `POST /login/captcha` sets. A stack from before them has none. */
+  captcha?: CaptchaModes
 }
 
 export interface StackRates {
@@ -127,6 +130,15 @@ function asOptionalPush(raw: unknown): StackPush | undefined {
   }
 }
 
+function asOptionalCaptcha(raw: unknown): CaptchaModes | undefined {
+  if (raw == null) return
+  try {
+    return asCaptchaModes(raw)
+  } catch (error: unknown) {
+    throw new TypeError(`config: ${(error as Error).message}`)
+  }
+}
+
 function asOptionalPort(raw: unknown, name: string): number | undefined {
   if (raw == null) return
   if (typeof raw !== 'number' || !Number.isInteger(raw) || raw <= 0) {
@@ -156,6 +168,7 @@ export function asStackConfig(raw: unknown): StackConfig {
     accessLog: asOptionalString(obj.accessLog, 'accessLog'),
     rates: asOptionalRates(obj.rates),
     push: asOptionalPush(obj.push),
+    captcha: asOptionalCaptcha(obj.captcha),
     units: units.map((unit: unknown, i): StackUnit => {
       const row = (unit ?? {}) as Record<string, unknown>
       return {
