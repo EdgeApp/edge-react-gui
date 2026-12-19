@@ -10,8 +10,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 
+import { readLanes } from '../core/lanes'
 import { objectKey } from './goldens'
 import { readNeeds } from './harness'
+import { planLane } from './lanes'
 import { CHECKOUT, loadSpec } from './load'
 import { runTest } from './run'
 import { controlServer } from './test/fakeBench'
@@ -115,6 +117,23 @@ describe('the real harness', () => {
       [['ios-app', ['ios-phone-plus'], ['edge-ios']]]
     )
     assert.deepEqual(needs.fixtures, ['hello'])
+  })
+
+  it("plans each of this checkout's lanes that has scenarios, on a surface at least", () => {
+    const lanes = readLanes(join(CHECKOUT, 'e2e')).lanes.filter(
+      ({ scenarios }) => scenarios.length > 0
+    )
+    assert.ok(lanes.length > 0)
+    for (const { name: lane } of lanes) {
+      const refusals: string[] = []
+      for (const surface of ['ios-app', 'android-app'])
+        try {
+          planLane(loadSpec, { lane, surface, checkout: CHECKOUT })
+        } catch (error) {
+          refusals.push((error as Error).message)
+        }
+      assert.ok(refusals.length < 2, refusals.join('\n'))
+    }
   })
 
   it('passes the hello world, with its checkpoint layers in result.json', async () => {
