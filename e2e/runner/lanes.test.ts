@@ -1294,6 +1294,10 @@ describe('lane run', () => {
       // Nor is that app's stack kept, whatever the scenario's status:
       assert.equal(json.stack?.kept, false)
       assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
+      // Nor does the lane try to stop it, on a phone that is another's now:
+      assert.ok(
+        !b.deps.lines.some(line => line.startsWith('could not stop the app on'))
+      )
       // The dead lease is renewed no more, and the other holder's stays:
       assert.equal(timers, 1)
       assert.equal(renewing.size, 0)

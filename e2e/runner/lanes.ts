@@ -1,6 +1,6 @@
 // `lane run`: one lane of `e2e/lanes.json` on one surface, its scenarios in
 // order on one build, one stack and one leased phone, with the app installed
-// once. In order:
+// once, and again after a scenario whose `clearState` broke. In order:
 //
 //   1. read the lane and its specs, and hold it to the lane rules
 //      (core/lanes.ts), to modules --with knows and to one phone on the

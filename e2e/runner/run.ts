@@ -30,8 +30,9 @@
 //
 // A lane (lanes.ts) calls this once per scenario with the phone its scenarios
 // share (`RunOptions.phone`). The phone is leased once, and the app installed
-// by the first scenario whose install succeeds; a scenario that finds it
-// installed stops it before step 6. The lane releases the phone itself.
+// by the first scenario whose install succeeds, and again by the one after a
+// scenario whose `clearState` broke; a scenario that finds it installed stops
+// it before step 6. The lane releases the phone itself.
 //
 // `runScenario` writes `result.json`; the run then merges its own `runner`
 // object into it (`devices`, `apps`, `setupFailed`, `masonOutage`). When
@@ -175,7 +176,10 @@ export interface RunOptions {
   apps: Record<string, string>
   /** `--production`: the production app's build, not the develop app's. */
   production?: boolean
-  /** A lane's phone: leased and installed once, and never released here. */
+  /**
+   * A lane's phone: leased once, and never released here. The app is installed
+   * on it once, and again after a scenario whose `clearState` broke.
+   */
   phone?: LanePhone
 }
 
