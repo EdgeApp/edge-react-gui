@@ -12,6 +12,7 @@ import {
 import { openPasswordSignIn, SIGN_IN_TEXT } from '../rigs/login'
 import { dismissModals } from '../rigs/modals'
 import { SCROLLS_TO_END } from '../rigs/navigation'
+import { openNotification } from '../rigs/notifications'
 import { appName, launchCameraUnasked } from '../rigs/permissions'
 import { type SentAlert, withBitcoinAlert } from '../rigs/priceAlert'
 import { WALLET_PRICES } from '../rigs/prices'
@@ -477,6 +478,18 @@ describe('withBitcoinAlert', () => {
       { remove: RATES_DATA, ids },
       { rates: null }
     ])
+  })
+})
+
+describe('openNotification', () => {
+  it('fails for an iPhone notification the hierarchy gives no box', async () => {
+    const text = 'is up'
+    const device = makeFakeDevice({ screen: [text] })
+    const ctx: EdgeE2eContext = { ...contextOf(device), platform: () => 'ios' }
+    await expect(openNotification(ctx, text)).rejects.toThrow(
+      'The notification "is up" has no place on the screen'
+    )
+    expect(device.steps()).not.toContain('swipe')
   })
 })
 
