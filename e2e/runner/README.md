@@ -745,9 +745,9 @@ one stack and one leased phone, with the app installed once:
    that moves during the lane does not change the app under test.
 4. One stack, in the lane's push mode, with the lane's `with`. Mason fixes a
    stack's end when it makes it: a lane's lasts two hours.
-5. Each scenario as a run on that stack (The run). The first leases the
-   phone and installs the app. Each later one stops the app the last one left
-   running, so it cannot sync into a world while it is restored, and then
+5. Each scenario as a run on that stack (The run). The phone is leased once,
+   and the app is installed by the first scenario whose install succeeds.
+   Each one after that stops the app the last one left running, so it cannot sync into a world while it is restored, and then
    restores its fixtures, clears the app and links it to the stack like any
    run. If the phone's lease is lost on the way (an admin released it, say),
    the next scenario leases a phone and installs the app again. A scenario
@@ -758,7 +758,8 @@ one stack and one leased phone, with the app installed once:
    code still runs three minutes later: the next one starts only once that
    code has stopped, since it would share the stack with it.
 6. The phone is released, and the stack is taken down, unless a scenario
-   `failed`.
+   `failed`. Then the stack stays up, and the app on the phone is stopped
+   before the release, so it cannot sync into a world a re-run restores.
 
 A stray error outside a scenario, in a build or a bring-up say, ends the lane
 as a harness error. Step 6 follows once the step it broke has stopped, or
