@@ -2,16 +2,16 @@ import { describe, expect, it, jest } from '@jest/globals'
 
 import { DEVELOP_APP_ID } from '../../../core/appName'
 import type { CheckpointOptions, EdgeE2eContext } from '../../../core/context'
-import type { ControlClient } from '../../../core/control'
+import { RATES_DATA } from '../../../core/rateHistory'
 import { HarnessError } from '../../../core/result'
 import { WELCOME_TEXT } from '../../../rigs/launch'
 import { SIGN_IN_TEXT } from '../../../rigs/login'
 import { BITCOIN_UP } from '../../../rigs/priceAlert'
 import { WALLET_PRICES } from '../../../rigs/prices'
 import { type FakeDevice, makeFakeDevice } from '../../../test/fakeDevice'
+import { makeFakePushStack, PUSH_ACCOUNT } from '../../../test/fakePushStack'
 import spec from './priceChange.e2e'
 
-const LOGIN_ID = 'bG9naW4='
 const PUSH = '📈 Bitcoin (BTC) is up +6% to $10,600 in the last hour.'
 const MESSAGE = `${PUSH} Would you like to buy, sell, or exchange BTC?`
 const MESSAGE_PATTERN =
@@ -37,8 +37,7 @@ interface Run {
   steps: string[]
   checkpoints: Record<string, CheckpointOptions>
   /** Each change to the stack, in order. */
-  calls: string[]
-  rates: unknown[]
+  calls: unknown[]
   /** What ended the scenario, if it failed. */
   error: unknown
 }
@@ -52,7 +51,7 @@ async function run(options: Options = {}): Promise<Run> {
     platform = 'android',
     tappable = true,
     buttons = TABS,
-    publishLog = 'Send to device: mine\n'
+    publishLog
   } = options
   const device = makeFakeDevice({
     boundsOf: { [PUSH]: { x: 14, y: 645, width: 365, height: 79 } },
@@ -73,45 +72,16 @@ async function run(options: Options = {}): Promise<Run> {
       'Select Receiving Wallet'
     ]
   })
-  const calls: string[] = []
-  const rates: unknown[] = []
-  const control: Partial<ControlClient> = {
-    find: async db => {
-      if (db !== 'push-devices') {
-        return [{ _id: 'alert', trigger: { hourlyChange: 3 } }]
-      }
-      return device.steps().includes(`launchApp ${DEVELOP_APP_ID}`)
-        ? [{ _id: 'mine', loginIds: [LOGIN_ID], deviceToken: 'fake-token' }]
-        : []
-    },
-    serverLog: async (unit, since) => {
-      if (since === 'end') return { unit, from: 0, to: 7, text: '' }
-      const text =
-        unit === 'push-publish' ? publishLog : 'Sending price change\n'
-      return { unit, from: 7, to: 15, text }
-    },
-    putDocs: async () => {
-      calls.push('put')
-    },
-    removeDocs: async () => {
-      calls.push('remove')
-    },
-    setFixedRates: async value => {
-      calls.push(value == null ? 'clear rates' : 'set rates')
-      rates.push(value)
-    }
-  }
+  const stack = makeFakePushStack(device, {
+    logs: publishLog == null ? {} : { 'push-publish': publishLog }
+  })
   const checkpoints: Run['checkpoints'] = {}
   const ctx = {
     device: () => device,
     platform: () => platform,
     app: () => DEVELOP_APP_ID,
-    account: () => ({
-      username: 'hello',
-      password: 'password',
-      loginId: LOGIN_ID
-    }),
-    stack: { control },
+    account: () => PUSH_ACCOUNT,
+    stack: { control: stack.control },
     log: () => {},
     checkpoint: async (id: string, opts: CheckpointOptions) => {
       checkpoints[id] = opts
@@ -138,14 +108,27 @@ async function run(options: Options = {}): Promise<Run> {
     device,
     steps: all.slice(all.indexOf(`${open} ${BITCOIN_UP}`)),
     checkpoints,
-    calls,
-    rates,
+    calls: stack.calls,
     error
   }
 }
 
 /** The stack's prices moved, then put back. */
-const STACK_CALLS = ['set rates', 'put', 'set rates', 'remove', 'clear rates']
+const STACK_CALLS = [
+  { rates: WALLET_PRICES },
+  { put: RATES_DATA, ids: expect.any(Array) },
+  {
+    rates: {
+      ...WALLET_PRICES,
+      overrides: [
+        { rate: 10600, pluginId: 'bitcoin', tokenId: null },
+        ...WALLET_PRICES.overrides
+      ]
+    }
+  },
+  { remove: RATES_DATA, ids: expect.any(Array) },
+  { rates: null }
+]
 
 describe('the price push spec', () => {
   it('asks for a stack that delivers its pushes', () => {
@@ -155,7 +138,7 @@ describe('the price push spec', () => {
   })
 
   it('taps the push in the shade, checks the modal, then goes on to the swap scene', async () => {
-    const { device, steps, checkpoints, calls, rates, error } = await run()
+    const { device, steps, checkpoints, calls, error } = await run()
     expect(error).toBeUndefined()
     const all = device.steps()
     const tap = all.indexOf(`tapOn ${BITCOIN_UP}`)
@@ -179,7 +162,6 @@ describe('the price push spec', () => {
       HOME
     ])
     expect(calls).toEqual(STACK_CALLS)
-    expect(rates[0]).toEqual(WALLET_PRICES)
 
     // Both are the app's own screens, so the app must be in front:
     expect(checkpoints['price-modal'].systemScreen).toBeUndefined()
