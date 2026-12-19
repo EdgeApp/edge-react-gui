@@ -1,6 +1,12 @@
 import { HarnessError } from './result'
 
-/** Edge's own app ids: the develop build's and the store app's. */
+/**
+ * Edge's own app ids: the develop build's and the store app's. The runner has
+ * the ids and names too (`DEVELOP_APP` and `PRODUCTION_APP` in
+ * `runner/compositions/build/mason.ts`, `CHOOSER_DEVELOP_APP` and
+ * `CHOOSER_PRODUCTION_APP` in `runner/apps.ts`), but `core` may not import
+ * the runner, so a changed id or name is changed in both.
+ */
 export const DEVELOP_APP_ID = 'app.edge.develop'
 export const PRODUCTION_APP_ID = 'co.edgesecure.app'
 
