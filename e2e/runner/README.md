@@ -746,7 +746,8 @@ one stack and one leased phone, with the app installed once:
 4. One stack, in the lane's push mode, with the lane's `with`. Mason fixes a
    stack's end when it makes it: a lane's lasts two hours.
 5. Each scenario as a run on that stack (The run). The phone is leased once,
-   and the app is installed by the first scenario whose install succeeds.
+   and the app is installed by the first scenario whose install succeeds, and
+   again by the one after a scenario whose `clearState` broke.
    Each one after that stops the app the last one left running, so it cannot sync into a world while it is restored, and then
    restores its fixtures, clears the app and links it to the stack like any
    run. A scenario that does not pass does not stop the next, but for three:

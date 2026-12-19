@@ -150,6 +150,11 @@ export interface LanePhone {
   /** The lane's app, once it is installed on the phone. */
   app?: InstalledApp
   /**
+   * Its clearState broke: on an iPhone that uninstalls the app and installs it
+   * again, so the app may be gone, and the next scenario installs it.
+   */
+  reinstall?: boolean
+  /**
    * A scenario that a stray error ended was still running its own code after
    * ABANDONED_WAIT_MS, so nothing else may run on the lane's stack.
    */
@@ -706,7 +711,7 @@ export async function runTest(
     // 8. Lease, install and point:
     const taken = new Set<string>()
     let file: string | undefined
-    if (phone?.app == null) {
+    if (phone?.app == null || phone.reinstall === true) {
       setPhase('installApp')
       file = await localBuild(appsCtx, { id: platformBuild.id, platform })
     }
@@ -792,8 +797,10 @@ export async function runTest(
       }
       if (file != null) {
         await installBuild(ctx, device.device.id, file, { appId, platform })
-        if (phone != null)
+        if (phone != null) {
           phone.app = { deviceId: device.device.id, platform, appId }
+          phone.reinstall = false
+        }
       }
       await pointAtStack(ctx, {
         deviceId: device.device.id,
@@ -920,6 +927,7 @@ export async function runTest(
   } catch (error) {
     status = setupStatusOf(error)
     reason = (error as Error)?.message ?? String(error)
+    if (phone != null && phase === 'clearState') phone.reinstall = true
     if (phase != null)
       runner.setupFailed = {
         phase,
