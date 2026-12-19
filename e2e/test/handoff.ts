@@ -2,8 +2,11 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
+import type { DeviceAttachOptions, MasonDevice } from '@edge.app/mason'
+
+import type { EdgeDevice } from '../core/device'
 import { goldenPinPath } from '../core/goldens'
-import type { Handoff } from '../core/harness'
+import type { Handoff, Live } from '../core/harness'
 
 /** The stack's info host, whose request in the access log shows a launch reached the stack. */
 export const INFO_HOST = 'info.p01.example.com'
@@ -20,7 +23,8 @@ export function makeHandoff(dir: string, over: Partial<Handoff> = {}): Handoff {
         deviceClass: 'ios-phone',
         lease: 'lease-1',
         os: 'ios',
-        osMajor: 26
+        osMajor: 26,
+        attach: { appFile: '/builds/edge.ipa', typingFrequency: 10 }
       }
     },
     apps: { 'edge-ios': 'test.edge.ios', 'edge-android': 'test.edge.android' },
@@ -39,6 +43,33 @@ export function makeHandoff(dir: string, over: Partial<Handoff> = {}): Handoff {
     fixtures: { hello: join(dir, 'hello') },
     runDir: join(dir, 'run'),
     ...over
+  }
+}
+
+/**
+ * What the runner hands the harness to attach `device` with. The Mason
+ * client has an attach only, and the device it answers an id only, so a
+ * harness that leased, released or closed anything would throw. `attaches`
+ * gets each attach's options.
+ */
+export function makeLive(
+  device: EdgeDevice,
+  attaches: DeviceAttachOptions[] = []
+): Live {
+  const made = new Set<MasonDevice>()
+  return {
+    mason: {
+      attach: async (opts = {}) => {
+        attaches.push(opts)
+        const attached: any = Object.freeze({ id: opts.device })
+        made.add(attached)
+        return attached
+      }
+    },
+    edgeDevice: attached => {
+      if (!made.has(attached)) throw new Error('not a device Mason attached')
+      return device
+    }
   }
 }
 

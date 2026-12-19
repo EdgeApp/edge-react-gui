@@ -13,23 +13,35 @@ import {
   matches,
   platformOf
 } from './capabilities'
-import type { DevicesClient, MasonDevice } from './devices'
+import { devicesClient, type MasonDevice } from './devices'
+import { type LeaseHandle, type MasonView, MasonWatch } from './masonOutage'
 import {
   allMatchesExcluded,
   candidates,
   excludedSet,
   isExcluded,
+  leaseDevice,
   leaseFirstFree,
   leasesByNode,
   nodeOf,
   procureDevice,
-  RENEW_RETRIES,
   renewEvery
 } from './mesh'
-import { TEST_MASON_HOST } from './test/fakeMason'
+import { fakeMason, TEST_MASON_HOST } from './test/fakeMason'
 import { waitForDevice } from './wait'
 
 const IOS = { class: 'ios-phone', features: [] }
+
+/** A lease's handle that renews and releases. */
+const handleOf = (device: string): LeaseHandle => {
+  const lease = { id: `lease-${device}`, device }
+  return {
+    id: device,
+    lease,
+    renew: async () => lease,
+    release: async () => undefined
+  }
+}
 
 const phone = (
   id: string,
@@ -210,25 +222,28 @@ describe('matching', () => {
     )
   })
 
+  const timers = { setInterval: () => 1, clearInterval: () => undefined }
+
   it('passes over a device another holder leased since the listing (DEVICE_IN_USE)', async () => {
     const lines: string[] = []
-    const asked: string[] = []
-    const client = {
-      lease: async (device: string) => {
-        asked.push(device)
-        if (device === 'a@lab') throw MasonError.of('DEVICE_IN_USE', 'held')
-        return { id: `lease-${device}`, device }
-      },
-      renew: async () => ({ id: 'x', device: 'x' }),
-      release: async () => undefined
+    const asked: Array<{ device: string; requestId?: string }> = []
+    const mason = {
+      lease: async (opts: {
+        device: string
+        requestId?: string
+      }): Promise<LeaseHandle> => {
+        asked.push(opts)
+        if (opts.device === 'a@lab')
+          throw MasonError.of('DEVICE_IN_USE', 'held')
+        return handleOf(opts.device)
+      }
     }
-    const timers = { setInterval: () => 1, clearInterval: () => undefined }
     const held = await leaseFirstFree(
-      client,
+      mason,
       [phone('a@lab'), phone('x@lab'), phone('b@lab')],
       {
         ttlSec: 60,
-        label: 'edge-e2e r',
+        holder: 'edge-e2e r',
         timers,
         say: line => lines.push(line),
         role: 'phone',
@@ -236,166 +251,170 @@ describe('matching', () => {
       }
     )
     assert.equal(held?.device.id, 'b@lab')
-    assert.deepEqual(asked, ['a@lab', 'b@lab'])
+    assert.equal(held?.handle.lease.id, 'lease-b@lab')
+    assert.deepEqual(
+      asked.map(opts => opts.device),
+      ['a@lab', 'b@lab']
+    )
+    // Each device is an attempt of its own:
+    assert.ok(asked.every(opts => opts.requestId != null))
+    assert.notEqual(asked[0].requestId, asked[1].requestId)
     assert.match(
       lines[0],
       /phone: a@lab was leased by another holder after the listing \(DEVICE_IN_USE\)/
     )
+    const options = { ttlSec: 60, holder: 'l', timers }
     assert.equal(
-      await leaseFirstFree(client, [phone('a@lab')], {
-        ttlSec: 60,
-        label: 'l',
-        timers
-      }),
+      await leaseFirstFree(mason, [phone('a@lab')], options),
       undefined
     )
     const broken = {
-      ...client,
       lease: async () => {
         throw MasonError.of('DEVICE_ERROR', 'boom')
       }
     }
     await assert.rejects(
-      leaseFirstFree(broken, [phone('a@lab')], {
-        ttlSec: 60,
-        label: 'l',
-        timers
-      }),
+      leaseFirstFree(broken, [phone('a@lab'), phone('b@lab')], options),
       /boom/
     )
   })
 
-  it('renews at two thirds of the window, and stops on release', async () => {
-    const renewed: Array<[string, number | undefined]> = []
-    let tick: (() => void) | undefined
+  it('renews at two thirds of the window, says one that fails, and stops at the release', async () => {
+    const renewed: number[] = []
+    const lines: string[] = []
+    const events: string[] = []
+    let tick: () => void = () => undefined
     let every = 0
-    let cleared = false
-    const timers = {
+    let late: ((error: Error) => void) | undefined
+    const fakeTimers = {
       setInterval: (fn: () => void, ms: number) => {
         tick = fn
         every = ms
         return { unref: () => undefined }
       },
       clearInterval: () => {
-        cleared = true
+        events.push('stopped')
       }
     }
-    const released: string[] = []
-    const client = {
-      lease: async (device: string) => ({ id: 'lease-1@lab', device }),
-      renew: async (id: string, ttl?: number) => {
-        renewed.push([id, ttl])
-        if (renewed.length > 1) throw new Error('renew failed')
-        return { id, device: 'a@lab' }
+    const handle: LeaseHandle = {
+      ...handleOf('a@lab'),
+      renew: async ({ ttlSec }) => {
+        renewed.push(ttlSec)
+        if (renewed.length === 2) throw new Error('renew failed')
+        if (renewed.length === 4)
+          return await new Promise((_resolve, reject) => {
+            late = reject
+          })
+        return { id: 'lease-a@lab', device: 'a@lab' }
       },
-      release: async (id: string) => {
-        released.push(id)
+      release: async () => {
+        events.push('released')
       }
     }
-    const held = await leaseFirstFree(client, [phone('a@lab')], {
-      ttlSec: 7200,
-      label: 'l',
-      timers
-    })
+    const held = await leaseDevice(
+      { lease: async () => handle },
+      phone('a@lab'),
+      {
+        ttlSec: 7200,
+        holder: 'l',
+        timers: fakeTimers,
+        say: line => lines.push(line)
+      }
+    )
     assert.equal(every, 4_800_000)
-    tick?.()
-    tick?.()
-    await new Promise(resolve => setImmediate(resolve))
-    assert.deepEqual(renewed, [
-      ['lease-1@lab', 7200],
-      ['lease-1@lab', 7200]
-    ])
-    await held?.release()
-    assert.equal(cleared, true)
-    assert.deepEqual(released, ['lease-1@lab'])
-    assert.equal(renewEvery(async () => undefined, 0, timers).everyMs, 1)
-    const real = renewEvery(async () => undefined, 60)
-    real.stop()
-  })
-})
-
-describe('renewal retries', () => {
-  it('says a failed renewal and tries again before the window ends, up to three more times', async () => {
-    let tick: () => void = () => undefined
-    const later: Array<{ fn: () => void; ms: number }> = []
-    const cleared: unknown[] = []
-    const timers = {
-      setInterval: (fn: () => void) => {
-        tick = fn
-        return 1
-      },
-      clearInterval: () => undefined,
-      setTimeout: (fn: () => void, ms: number) => {
-        later.push({ fn, ms })
-        return later.length
-      },
-      clearTimeout: (timer: unknown) => {
-        cleared.push(timer)
-      }
-    }
-    const lines: string[] = []
-    let tries = 0
-    let failUntil = 3
     const settle = async (): Promise<void> => {
       await new Promise(resolve => setImmediate(resolve))
     }
-    const renewal = renewEvery(
-      async () => {
-        if (++tries < failUntil) throw new Error('PEER_UNAVAILABLE')
-      },
-      7200,
-      timers,
-      line => lines.push(line)
-    )
-    assert.equal(renewal.retryMs, 600_000)
-    // Two thirds in (4800 s), plus three retries a twelfth apart, ends at 6600 s: before 7200 s.
-    assert.ok(renewal.everyMs + RENEW_RETRIES * renewal.retryMs < 7_200_000)
+    tick()
     tick()
     await settle()
-    assert.equal(later.length, 1)
-    later[0].fn()
-    await settle()
-    assert.equal(tries, 2)
-    assert.equal(later.length, 2)
-    later[1].fn()
-    await settle()
-    assert.equal(tries, 3)
-    assert.equal(later.length, 2)
-    assert.deepEqual(lines, [
-      'renewing the lease failed (PEER_UNAVAILABLE); trying again in 600 s',
-      'renewing the lease failed (PEER_UNAVAILABLE); trying again in 600 s'
-    ])
-    // Out of tries:
-    failUntil = 100
-    lines.length = 0
+    // Said, and left to the next tick:
+    assert.deepEqual(lines, ['renewing the lease failed (renew failed)'])
+    assert.deepEqual(renewed, [7200, 7200])
+    tick()
     tick()
     await settle()
-    for (let i = 0; i < 3; i++) {
-      later[later.length - 1].fn()
-      await settle()
+    assert.equal(renewed.length, 4)
+    await held.release()
+    assert.deepEqual(events, ['stopped', 'released'])
+    // One still on its way when the lease was released is not said:
+    late?.(new Error('the lease has ended'))
+    await settle()
+    assert.equal(lines.length, 1)
+    renewEvery(handle, 60).stop()
+  })
+
+  it('rides an outage out inside the window, through a real watch', async () => {
+    const fake = fakeMason()
+    fake.devices.addPhone({ id: 'a@lab', platform: 'ios' })
+    const client = devicesClient({ target: await fake.target() })
+    try {
+      const ttlSec = 60
+      let now = 0
+      let landed: number | undefined
+      let tick: () => void = () => undefined
+      let every = 0
+      const lines: string[] = []
+      const watch = new MasonWatch(client, {
+        clock: () => now,
+        sleep: async ms => {
+          now += ms
+        },
+        say: line => lines.push(line)
+      })
+      const done = new Promise<void>(resolve => {
+        const { lease } = watch.mason
+        watch.mason.lease = async opts => {
+          const handle = await lease(opts)
+          return {
+            ...handle,
+            renew: async sent => {
+              const renewed = await handle.renew(sent)
+              landed = now
+              resolve()
+              return renewed
+            }
+          }
+        }
+      })
+      const held = await leaseFirstFree(watch.mason, [phone('a@lab')], {
+        ttlSec,
+        holder: 'l',
+        say: line => lines.push(line),
+        timers: {
+          setInterval: (fn, ms) => {
+            tick = fn
+            every = ms
+          },
+          clearInterval: () => undefined
+        }
+      })
+      let left = 3
+      fake.devices.fail = ({ path }) =>
+        path.endsWith('/renew') && left-- > 0
+          ? { status: 503, code: 'DAEMON_UNAVAILABLE', message: 'restarting' }
+          : undefined
+      now = every
+      tick()
+      await done
+      assert.equal(landed, every + 2000 + 4000 + 8000)
+      assert.ok((landed ?? 0) < ttlSec * 1000)
+      assert.equal(lines.length, 1)
+      assert.match(lines[0], /the devices target renew: Mason is away/)
+      await held?.release()
+      assert.equal(fake.devices.leases.size, 0)
+    } finally {
+      await client.close()
     }
-    assert.equal(
-      lines[lines.length - 1],
-      'renewing the lease failed (PEER_UNAVAILABLE); no tries left before it ends'
-    )
-    assert.equal(lines.length, 4)
-    // Stopped: a pending retry is cleared, and a late failure says nothing.
-    tick()
-    renewal.stop()
-    await settle()
-    assert.ok(cleared.length >= 1)
   })
 })
 
 describe('procuring a role', () => {
   const listing = (
     devices: MasonDevice[]
-  ): Pick<DevicesClient, 'name' | 'list' | 'lease' | 'renew' | 'release'> => ({
-    name: TEST_MASON_HOST,
-    list: async () => devices,
-    lease: async (device: string) => ({ id: `lease-${device}`, device }),
-    renew: async () => ({ id: 'x', device: 'x' }),
-    release: async () => undefined
+  ): Pick<MasonView, 'devices' | 'lease'> => ({
+    devices: async () => devices,
+    lease: async ({ device }) => handleOf(device)
   })
   const timers = { setInterval: () => 1, clearInterval: () => undefined }
 
@@ -404,7 +423,8 @@ describe('procuring a role', () => {
     await assert.rejects(
       procureDevice(listing([phone('a@lab'), phone('b@lab')]), IOS, {
         ttlSec: 60,
-        label: 'l',
+        holder: 'l',
+        target: TEST_MASON_HOST,
         timers,
         excluded: excludedSet(['a@lab', 'b@lab']),
         wait: {
@@ -437,7 +457,8 @@ describe('procuring a role', () => {
         IOS,
         {
           ttlSec: 60,
-          label: 'l',
+          holder: 'l',
+          target: TEST_MASON_HOST,
           timers,
           say: line => lines.push(line),
           wait: {
@@ -466,11 +487,12 @@ describe('procuring a role', () => {
     const devices = [phone('a@lab', { lease: { holder: 'x' } })]
     const client = {
       ...listing(devices),
-      list: async () => (++polls < 3 ? devices : [phone('a@lab')])
+      devices: async () => (++polls < 3 ? devices : [phone('a@lab')])
     }
     const held = await procureDevice(client, IOS, {
       ttlSec: 60,
-      label: 'l',
+      holder: 'l',
+      target: TEST_MASON_HOST,
       timers,
       wait: { minutes: 5, sleep: async () => undefined }
     })

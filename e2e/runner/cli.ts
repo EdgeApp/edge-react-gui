@@ -67,7 +67,12 @@ import {
   stackLogsDir
 } from './config'
 import { Containment } from './contain'
-import { checkDevicesKey, type DevicesClient, devicesClient } from './devices'
+import {
+  checkDevicesKey,
+  type DevicesClient,
+  devicesClient,
+  type MasonDevice
+} from './devices'
 import { buildEdgeCli } from './edgeCli'
 import { Blocked, errorLine, EXIT_CODES, MasonError, statusOf } from './errors'
 import { execFile, execInherit, relayEnvOf, relayRemote } from './exec'
@@ -499,12 +504,16 @@ export function contextOf(
   }
 }
 
-/** The devices client on the work target. */
-export function devicesOf(wiring: Wiring, deps: CliDeps): DevicesClient {
-  return devicesClient({
-    target: wiring.target(),
-    transport: deps.masonTransport
-  })
+/**
+ * The devices client on the work target, for its caller to close: its Mason
+ * home is in the run's directory, or a temporary one for a command with none.
+ */
+export function devicesOf(
+  wiring: Wiring,
+  env: NodeJS.ProcessEnv,
+  runDir?: string
+): DevicesClient {
+  return devicesClient({ target: wiring.target(), env, runDir })
 }
 
 /** Reads `--ttl <minutes>`: a whole number of minutes, 5 or more. */
@@ -605,7 +614,6 @@ export function runDepsOf(
   /** `run --fixed-rates <file>`, for the stack it brings up. */
   fixedRates?: string
 ): RunDeps {
-  let devices: DevicesClient | undefined
   return {
     config,
     say: print,
@@ -634,10 +642,7 @@ export function runDepsOf(
       for (const name of needs.specSecrets) out[name] = values[name]
       return out
     },
-    devices: () => {
-      devices = devices ?? devicesOf(wiring, deps)
-      return devices
-    },
+    devices: runDir => devicesOf(wiring, env, runDir),
     build: async (withs, checkout, options = {}): Promise<BuildAnswer> => {
       // Servers change only the stack; the build takes the app's modules:
       const ctx = buildContextOf(config, wiring, deps, print)
@@ -716,9 +721,14 @@ async function secretsCheck(
   const target = wiring.target()
   let ok = true
   print(`work key: ${target.source} on ${target.origin}`)
-  for (const check of await checkDevicesKey(devicesOf(wiring, deps))) {
-    ok = ok && check.ok
-    print(check.line)
+  const devices = devicesOf(wiring, env)
+  try {
+    for (const check of await checkDevicesKey(devices)) {
+      ok = ok && check.ok
+      print(check.line)
+    }
+  } finally {
+    await devices.close()
   }
   const mason = masonClient({
     target,
@@ -888,9 +898,14 @@ export async function main(
     }
     if (group === 'devices') {
       if (command != null) throw new Blocked(USAGE)
-      const client = devicesOf(wiring, deps)
+      const client = devicesOf(wiring, env)
       const excluded = excludedSet(config.excludeDevices)
-      const listed = await client.list()
+      let listed: MasonDevice[]
+      try {
+        listed = await client.list()
+      } finally {
+        await client.close()
+      }
       for (const device of listed) {
         const own = capabilitiesOf(device)
         const holder =

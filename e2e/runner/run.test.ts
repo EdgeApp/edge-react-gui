@@ -16,6 +16,7 @@ import { npmPinned } from '../core/composition'
 import { readStackRef, runDepsOf, wiringOf } from './cli'
 import { lockRunId, setLockRunId } from './compositions/dirLock'
 import { Containment } from './contain'
+import { IOS_TYPING_FREQUENCY } from './devices'
 import { Blocked, EXIT_CODES, HarnessFault } from './errors'
 import { objectKey, sha256Of } from './goldens'
 import { loadSpec } from './load'
@@ -29,6 +30,7 @@ import {
   runTest
 } from './run'
 import {
+  envelope,
   fakeMason,
   TEST_MASON_URL,
   TEST_TESTER_KEY,
@@ -45,13 +47,14 @@ import {
 const IOS = 'phone-1@lab'
 const ANDROID = 'phone-2@lab'
 
-function bench(spec?: string): {
+async function bench(spec?: string): Promise<{
   fake: ReturnType<typeof fakeMason>
   deps: ReturnType<typeof runDeps>
   testFile: string
   checkout: string
-} {
+}> {
   const fake = fakeMason()
+  await fake.target()
   fake.devices.addPhone({ id: IOS, platform: 'ios' })
   fake.devices.addPhone({ id: ANDROID, platform: 'android' })
   const { checkout, testFile, harness } = fixtureCheckout({ spec })
@@ -95,7 +98,7 @@ export default {
 
 describe('run', () => {
   it("hands the harness a stack record's four handle fields only", async () => {
-    const { deps, testFile } = bench()
+    const { deps, testFile } = await bench()
     const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-record-'))
     const file = join(dir, 'stack.json')
     // The record `stack up` writes on the machine, secrets and all:
@@ -133,7 +136,8 @@ describe('run', () => {
   })
 
   it('passes: leases, installs, points, runs, releases, and merges runner into result.json', async () => {
-    const { fake, deps, testFile, checkout } = bench()
+    const { fake, deps, testFile, checkout } = await bench()
+    const masonHome = process.env.MASON_DAEMON_HOME
     const answer = await runTest(
       deps,
       options(testFile, { stack: '/ledger.json' })
@@ -160,9 +164,17 @@ describe('run', () => {
         deviceClass: 'ios-phone',
         lease: 'lease-1@lab',
         os: 'ios',
-        osMajor: 26
+        osMajor: 26,
+        // What the harness's attach adds: the build the run installed.
+        attach: {
+          appFile: join(deps.config.buildsDir, '41', 'edge-41.ipa'),
+          typingFrequency: IOS_TYPING_FREQUENCY
+        }
       }
     })
+    // Mason's home is the run's own, and the process has its own back:
+    assert.ok(existsSync(join(answer.runDir, 'mason-home')))
+    assert.equal(process.env.MASON_DAEMON_HOME, masonHome)
     assert.equal(json.runner.setupFailed, undefined)
     assert.deepEqual(json.goldens, {
       dir: join(answer.runDir, 'goldens-in'),
@@ -180,13 +192,13 @@ describe('run', () => {
     // The order of the device calls:
     assert.deepEqual(
       fake.devices.seen
-        .filter(row => !/blobs|^devices$/.test(row.path))
+        .filter(row => row.method !== 'GET' && !row.path.includes('/blobs/'))
         .map(row => `${row.method} ${row.path.replace(`devices/${IOS}/`, '')}`),
       [
         'POST leases',
-        'DELETE apps/co.edgesecure.app?platform=ios',
+        'DELETE apps/co.edgesecure.app',
         // The other Edge app, which takes the same links:
-        'DELETE apps/app.edge.develop?platform=ios',
+        'DELETE apps/app.edge.develop',
         'POST apps',
         'POST attach',
         'POST commands/clearState',
@@ -197,9 +209,7 @@ describe('run', () => {
         'POST attach',
         'POST commands/tapOn',
         'POST commands/assertVisible',
-        'DELETE leases/lease-1@lab',
-        // The sweep for a lease an outage left behind:
-        'GET leases'
+        'DELETE leases/lease-1@lab'
       ]
     )
     // A stack it took is not taken down; the fixtures were restored:
@@ -209,7 +219,7 @@ describe('run', () => {
   })
 
   it('names every lock and claim it takes, and its download, with its run id', async () => {
-    const { deps, testFile } = bench()
+    const { deps, testFile } = await bench()
     setLockRunId(undefined)
     let during: string | undefined
     const download = deps.download
@@ -247,7 +257,7 @@ export default {
   scenarios: { pair: async () => 'failed' }
 }
 `
-    const { fake, deps, testFile } = bench(twoRoles)
+    const { fake, deps, testFile } = await bench(twoRoles)
     fake.devices.addPhone({ id: 'phone-3@lab', platform: 'ios' })
     const answer = await runTest(
       deps,
@@ -275,7 +285,7 @@ export default {
       "async () => 'passed'",
       "stackOptions: { hello: { push: 'deliver' } },"
     )
-    const { deps, testFile } = bench(deliverSpec)
+    const { deps, testFile } = await bench(deliverSpec)
     const asked: unknown[] = []
     deps.checkKeys = async needs => {
       asked.push(needs.push)
@@ -297,7 +307,7 @@ export default {
     assert.ok(deps.events.includes('stack up deliver'))
 
     // A capture-only stack taken with --stack would capture the push:
-    const taken = bench(deliverSpec)
+    const taken = await bench(deliverSpec)
     const refused = await runTest(
       taken.deps,
       options(taken.testFile, { surface: 'ios-app', stack: 'p01.json' })
@@ -315,7 +325,7 @@ export default {
     // It is refused before the build, which can wait up to its timeout:
     assert.deepEqual(taken.deps.events, [])
     // One that delivers is taken:
-    const delivering = bench(deliverSpec)
+    const delivering = await bench(deliverSpec)
     delivering.deps.readStack = async () => ({ ...STACK, push: 'deliver' })
     const ok = await runTest(
       delivering.deps,
@@ -325,7 +335,7 @@ export default {
   })
 
   it('reads a --stack handle again after the build, and blocks on a stack gone meanwhile', async () => {
-    const { deps, testFile } = bench(spec("async () => 'passed'"))
+    const { deps, testFile } = await bench(spec("async () => 'passed'"))
     const reads: string[] = []
     deps.readStack = async ref => {
       reads.push(ref)
@@ -345,7 +355,7 @@ export default {
     assert.deepEqual(deps.events, ['build'])
 
     // A handle whose push mode changed meanwhile is refused there too:
-    const changed = bench(spec("async () => 'passed'"))
+    const changed = await bench(spec("async () => 'passed'"))
     let read = 0
     changed.deps.readStack = async () =>
       ++read === 1 ? STACK : { ...STACK, push: 'deliver' }
@@ -359,7 +369,7 @@ export default {
   })
 
   it('refuses a capture scenario on a --stack that delivers, before the build', async () => {
-    const { deps, testFile } = bench(spec("async () => 'passed'"))
+    const { deps, testFile } = await bench(spec("async () => 'passed'"))
     deps.readStack = async () => ({ ...STACK, push: 'deliver' })
     const refused = await runTest(
       deps,
@@ -385,7 +395,7 @@ export default {
     )
     const modes: Record<string, unknown[]> = {}
     for (const scenario of ['hello', 'other', 'plain']) {
-      const { deps, testFile } = bench(perScenarioSpec)
+      const { deps, testFile } = await bench(perScenarioSpec)
       const seen: unknown[] = []
       deps.checkKeys = async needs => {
         seen.push(needs.push)
@@ -413,7 +423,7 @@ export default {
   })
 
   it('keeps a scenario with no stack options on a capture-only stack', async () => {
-    const { deps, testFile } = bench(spec("async () => 'passed'"))
+    const { deps, testFile } = await bench(spec("async () => 'passed'"))
     const pushes: unknown[] = []
     deps.checkKeys = async needs => {
       pushes.push(needs.push)
@@ -438,7 +448,7 @@ export default {
     ['needs-review', 4]
   ] as const) {
     it(`answers the harness's ${status} with exit ${code}`, async () => {
-      const { deps, testFile } = bench(spec(`async () => '${status}'`))
+      const { deps, testFile } = await bench(spec(`async () => '${status}'`))
       const answer = await runTest(deps, options(testFile, { stack: 'p07' }))
       assert.equal(answer.status, status)
       assert.equal(answer.exitCode, code)
@@ -456,7 +466,7 @@ export default {
       setImmediate(() => globalThis.edgeE2eStrayTarget.emit('unhandledRejection', new Error('nobody awaited this')))
       await new Promise(() => undefined)
     }`
-    const { fake, deps, testFile } = bench(spec(stray))
+    const { fake, deps, testFile } = await bench(spec(stray))
     deps.containment = new Containment({ proc: events as any })
     const answer = await runTest(deps, options(testFile, { stack: 'p07' }))
     assert.equal(answer.status, 'harness-error')
@@ -472,7 +482,7 @@ export default {
   })
 
   it('records a Mason outage mid-step as runner.masonOutage, exit 3', async () => {
-    const { fake, deps, testFile } = bench()
+    const { fake, deps, testFile } = await bench()
     fake.devices.fail = ({ path }) =>
       path.endsWith('/tapOn')
         ? { status: 503, code: 'PEER_UNAVAILABLE', message: 'relinking' }
@@ -494,7 +504,7 @@ export default {
   })
 
   it('rides out a listing outage', async () => {
-    const { fake, deps, testFile } = bench()
+    const { fake, deps, testFile } = await bench()
     let listings = 0
     fake.devices.fail = ({ path }) =>
       path === 'devices' && ++listings <= 5
@@ -508,7 +518,7 @@ export default {
   })
 
   it('blocks at once when every iOS phone is excluded, before any build, stack or lease', async () => {
-    const { fake, deps, testFile } = bench()
+    const { fake, deps, testFile } = await bench()
     const answer = await runTest(
       deps,
       options(testFile, { excludeDevices: [IOS] })
@@ -517,7 +527,7 @@ export default {
     assert.deepEqual(deps.events, [])
     assert.deepEqual(
       fake.devices.seen.map(row => `${row.method} ${row.path}`),
-      ['GET devices', 'GET leases']
+      ['GET status', 'GET devices', 'GET leases']
     )
     assert.equal(answer.status, 'blocked')
     assert.equal(answer.exitCode, 2)
@@ -536,7 +546,7 @@ export default {
       role: 'phone'
     })
     // The settings' list counts too:
-    const second = bench()
+    const second = await bench()
     second.deps.config.excludeDevices = [IOS]
     assert.equal(
       (await runTest(second.deps, options(second.testFile, { stack: 'p07' })))
@@ -547,14 +557,14 @@ export default {
   })
 
   it('blocks at once when the target has no device of the class, before any build', async () => {
-    const { fake, deps, testFile } = bench()
+    const { fake, deps, testFile } = await bench()
     fake.devices.phones.splice(0, 1)
     const answer = await runTest(
       deps,
       options(testFile, { surface: 'ios-app' })
     )
     assert.equal(answer.status, 'blocked')
-    assert.equal(answer.reason, 'no ios-phone on mason.example.test')
+    assert.equal(answer.reason, 'no ios-phone on 127.0.0.1')
     assert.deepEqual(deps.events, [])
     // A simulator or a cloud phone of the class is no match either:
     fake.devices.addPhone({
@@ -563,7 +573,7 @@ export default {
       kind: 'simulator'
     })
     const again = await runTest(deps, options(testFile, { surface: 'ios-app' }))
-    assert.equal(again.reason, 'no ios-phone on mason.example.test')
+    assert.equal(again.reason, 'no ios-phone on 127.0.0.1')
   })
 
   it('leases the larger iPhone only for a role that needs it', async () => {
@@ -573,17 +583,17 @@ export default {
     )
     assert.notEqual(plusSpec, FIXTURE_SPEC)
     // No Plus on the target: blocked at once, naming the class.
-    const missing = bench(plusSpec)
+    const missing = await bench(plusSpec)
     const blocked = await runTest(
       missing.deps,
       options(missing.testFile, { surface: 'ios-app', stack: 'p07' })
     )
     assert.equal(blocked.status, 'blocked')
-    assert.equal(blocked.reason, 'no ios-phone-plus on mason.example.test')
+    assert.equal(blocked.reason, 'no ios-phone-plus on 127.0.0.1')
     assert.deepEqual(missing.deps.events, [])
 
     // A Plus that is attached but busy is waited for, after the build:
-    const busy = bench(plusSpec)
+    const busy = await bench(plusSpec)
     busy.fake.devices.addPhone({
       id: 'plus-3@lab',
       platform: 'ios',
@@ -605,15 +615,15 @@ export default {
       options(busy.testFile, { surface: 'ios-app', stack: 'p07' })
     )
     assert.equal(busy.deps.events[0], 'build')
-    assert.equal(waited.reason, 'no free ios-phone-plus on mason.example.test')
+    assert.equal(waited.reason, 'no free ios-phone-plus on 127.0.0.1')
     assert.ok(
       busy.deps.lines.includes(
-        'no free ios-phone-plus on mason.example.test yet; waiting up to 1 min'
+        'no free ios-phone-plus on 127.0.0.1 yet; waiting up to 1 min'
       )
     )
 
     // With a Plus beside the iPhone, the Plus role takes the Plus:
-    const plus = bench(plusSpec)
+    const plus = await bench(plusSpec)
     plus.fake.devices.addPhone({
       id: 'plus-3@lab',
       platform: 'ios',
@@ -631,7 +641,7 @@ export default {
     )
 
     // And an ios-phone role never takes it, even listed first:
-    const iphone = bench()
+    const iphone = await bench()
     iphone.fake.devices.phones.unshift({
       ...iphone.fake.devices.phones[0],
       id: 'plus-0@lab',
@@ -647,7 +657,7 @@ export default {
   })
 
   it('does not block on a phone that is only busy: it builds, then waits for it', async () => {
-    const { fake, deps, testFile } = bench()
+    const { fake, deps, testFile } = await bench()
     fake.devices.leases.set('lease-9@lab', {
       id: 'lease-9@lab',
       device: IOS,
@@ -668,98 +678,99 @@ export default {
       'restore hello'
     ])
     assert.equal(answer.status, 'blocked')
-    assert.equal(answer.reason, 'no free ios-phone on mason.example.test')
+    assert.equal(answer.reason, 'no free ios-phone on 127.0.0.1')
     assert.ok(
       deps.lines.includes(
-        'no free ios-phone on mason.example.test yet; waiting up to 1 min'
+        'no free ios-phone on 127.0.0.1 yet; waiting up to 1 min'
       )
     )
   })
 
-  const PHASES: Array<[string, (b: ReturnType<typeof bench>) => void, object]> =
+  const PHASES: Array<
+    [string, (b: Awaited<ReturnType<typeof bench>>) => void, object]
+  > = [
     [
-      [
-        'build',
-        b => {
-          b.deps.build = async () => {
-            throw new Error('the build broke')
+      'build',
+      b => {
+        b.deps.build = async () => {
+          throw new Error('the build broke')
+        }
+      },
+      {}
+    ],
+    [
+      'stack',
+      b => {
+        b.deps.readStack = () => {
+          throw new Error('no ledger')
+        }
+      },
+      {}
+    ],
+    [
+      'restore',
+      b => {
+        b.deps.control = () => ({
+          health: async () => ({ active: true, units: {} }),
+          registerKey: async () => ({}),
+          restoreWorld: async () => {
+            throw new Error('restore failed')
           }
-        },
-        {}
-      ],
-      [
-        'stack',
-        b => {
-          b.deps.readStack = () => {
-            throw new Error('no ledger')
-          }
-        },
-        {}
-      ],
-      [
-        'restore',
-        b => {
-          b.deps.control = () => ({
-            health: async () => ({ active: true, units: {} }),
-            registerKey: async () => ({}),
-            restoreWorld: async () => {
-              throw new Error('restore failed')
-            }
-          })
-        },
-        {}
-      ],
-      [
-        'lease',
-        b => {
-          b.fake.devices.fail = ({ path }) =>
-            path === 'leases'
-              ? { status: 502, code: 'DEVICE_ERROR', message: 'x' }
-              : undefined
-        },
-        { role: 'phone' }
-      ],
-      [
-        'installApp',
-        b => {
-          b.fake.devices.fail = ({ path }) =>
-            path.endsWith('/apps')
-              ? { status: 502, code: 'DEVICE_ERROR', message: 'devicectl' }
-              : undefined
-        },
-        { role: 'phone', device: IOS }
-      ],
-      [
-        'clearState',
-        b => {
-          b.fake.devices.fail = ({ path }) =>
-            path.endsWith('/clearState')
-              ? { status: 422, code: 'COMMAND_FAILED', message: 'x' }
-              : undefined
-        },
-        { role: 'phone', device: IOS }
-      ],
-      [
-        'stackLink',
-        b => {
-          b.fake.devices.visible = () => false
-        },
-        { role: 'phone', device: IOS }
-      ],
-      [
-        'launch',
-        b => {
-          b.fake.devices.fail = ({ path }) =>
-            path.endsWith('/launchApp')
-              ? { status: 502, code: 'DEVICE_ERROR', message: 'x' }
-              : undefined
-        },
-        { role: 'phone', device: IOS }
-      ]
+        })
+      },
+      {}
+    ],
+    [
+      'lease',
+      b => {
+        b.fake.devices.fail = ({ path }) =>
+          path === 'leases'
+            ? { status: 502, code: 'DEVICE_ERROR', message: 'x' }
+            : undefined
+      },
+      { role: 'phone' }
+    ],
+    [
+      'installApp',
+      b => {
+        b.fake.devices.fail = ({ path }) =>
+          path.endsWith('/apps')
+            ? { status: 502, code: 'DEVICE_ERROR', message: 'devicectl' }
+            : undefined
+      },
+      { role: 'phone', device: IOS }
+    ],
+    [
+      'clearState',
+      b => {
+        b.fake.devices.fail = ({ path }) =>
+          path.endsWith('/clearState')
+            ? { status: 422, code: 'COMMAND_FAILED', message: 'x' }
+            : undefined
+      },
+      { role: 'phone', device: IOS }
+    ],
+    [
+      'stackLink',
+      b => {
+        b.fake.devices.visible = () => false
+      },
+      { role: 'phone', device: IOS }
+    ],
+    [
+      'launch',
+      b => {
+        b.fake.devices.fail = ({ path }) =>
+          path.endsWith('/launchApp')
+            ? { status: 502, code: 'DEVICE_ERROR', message: 'x' }
+            : undefined
+      },
+      { role: 'phone', device: IOS }
     ]
+  ]
   for (const [phase, breakIt, where] of PHASES) {
     it(`records setupFailed in the ${phase} phase`, async () => {
-      const b = bench()
+      const b = await bench()
       breakIt(b)
       const answer = await runTest(
         b.deps,
@@ -774,7 +785,7 @@ export default {
   }
 
   it("builds the checkout's CLI before the app, hands its session to a spec that declares cli, and closes it", async () => {
-    const b = bench(
+    const b = await bench(
       spec(
         `async ctx => {
           const answer = await ctx.cli.run(['account-info'], {})
@@ -798,7 +809,7 @@ export default {
   })
 
   it('closes the CLI session when the scenario fails', async () => {
-    const b = bench(
+    const b = await bench(
       spec(
         `async () => {
           throw new Error('broken')
@@ -812,7 +823,7 @@ export default {
   })
 
   it('closes the CLI session when the containment cannot be installed', async () => {
-    const b = bench(spec('async () => undefined', 'cli: true,'))
+    const b = await bench(spec('async () => undefined', 'cli: true,'))
     b.deps.containment = new Containment({ proc: new EventEmitter() as any })
     b.deps.containment.install = () => {
       throw new Error('no listeners')
@@ -824,7 +835,7 @@ export default {
   })
 
   it('says so when the CLI session does not close after the containment failed', async () => {
-    const b = bench(spec('async () => undefined', 'cli: true,'))
+    const b = await bench(spec('async () => undefined', 'cli: true,'))
     b.deps.containment = new Containment({ proc: new EventEmitter() as any })
     b.deps.containment.install = () => {
       throw new Error('no listeners')
@@ -846,7 +857,7 @@ export default {
   })
 
   it('closes the CLI session while the containment is still installed', async () => {
-    const b = bench(spec('async () => undefined', 'cli: true,'))
+    const b = await bench(spec('async () => undefined', 'cli: true,'))
     const events = new EventEmitter()
     b.deps.containment = new Containment({ proc: events as any })
     const listening: number[] = []
@@ -865,7 +876,7 @@ export default {
   })
 
   it('says so, and still finishes, when the CLI session does not close', async () => {
-    const b = bench(spec('async () => undefined', 'cli: true,'))
+    const b = await bench(spec('async () => undefined', 'cli: true,'))
     b.deps.edgeCli = async () => ({
       open: () => ({
         run: async () => ({ code: 0, stdout: '', stderr: '' }),
@@ -882,7 +893,7 @@ export default {
   })
 
   it('records setupFailed in the cli phase, before any build, when the CLI does not build', async () => {
-    const b = bench(spec('async () => undefined', 'cli: true,'))
+    const b = await bench(spec('async () => undefined', 'cli: true,'))
     b.deps.edgeCli = async () => {
       throw new HarnessFault('npm run build:cli failed (exit 1)')
     }
@@ -895,7 +906,7 @@ export default {
   })
 
   it('records setupFailed in the cli phase, installs no containment and still releases, when the session does not open', async () => {
-    const b = bench(spec('async () => undefined', 'cli: true,'))
+    const b = await bench(spec('async () => undefined', 'cli: true,'))
     b.deps.edgeCli = async () => ({
       open: () => {
         throw new Error('EACCES: /tmp')
@@ -918,7 +929,7 @@ export default {
   })
 
   it('builds no CLI for a spec that does not declare cli', async () => {
-    const b = bench()
+    const b = await bench()
     const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
     assert.equal(answer.status, 'passed', answer.reason)
     assert.equal(
@@ -928,7 +939,7 @@ export default {
   })
 
   it('fetches a declared secret from Mason with the others, by name, and blocks one Mason lacks', async () => {
-    const b = bench(spec('async () => undefined', "secrets: ['ipApi'],"))
+    const b = await bench(spec('async () => undefined', "secrets: ['ipApi'],"))
     const withWiring = (): void => {
       const env = {
         MASON_URL: TEST_MASON_URL,
@@ -979,7 +990,7 @@ export default {
   })
 
   it('records setupFailed in the handoff phase, blocked', async () => {
-    const b = bench(spec('async () => undefined', "secrets: ['ipApi'],"))
+    const b = await bench(spec('async () => undefined', "secrets: ['ipApi'],"))
     b.deps.checkKeys = async () => ({ ipApi: 'test-ip-key-0001' })
     const harness = b.deps.load(b.testFile)
     b.deps.load = () => ({
@@ -998,7 +1009,7 @@ export default {
   })
 
   it('blocks on a missing secret or surface before anything is procured', async () => {
-    const b = bench(spec('async () => undefined', "secrets: ['ipApi'],"))
+    const b = await bench(spec('async () => undefined', "secrets: ['ipApi'],"))
     b.deps.config.apps = {}
     let answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
     assert.equal(
@@ -1031,7 +1042,7 @@ export default {
   })
 
   it("takes each app id from --app, else the settings, else the build's bundle id, and blocks an override naming another app", async () => {
-    const appIds = (b: ReturnType<typeof bench>): string[] =>
+    const appIds = (b: Awaited<ReturnType<typeof bench>>): string[] =>
       b.fake.devices.commands
         .filter(command => command.name === 'clearState')
         .map(command => command.body?.appId)
@@ -1043,7 +1054,7 @@ export default {
       }
     })
     // No --app and no settings: Mason's record of the build names it.
-    const recorded = bench()
+    const recorded = await bench()
     recorded.deps.config.apps = {}
     recorded.deps.build = async () => withBundle('co.edgesecure.e2e')
     let answer = await runTest(
@@ -1053,14 +1064,14 @@ export default {
     assert.equal(answer.status, 'passed', answer.reason)
     assert.deepEqual(appIds(recorded), ['co.edgesecure.e2e'])
     // An override that names the recorded app is taken:
-    const same = bench()
+    const same = await bench()
     same.deps.build = async () => withBundle('co.edgesecure.app')
     answer = await runTest(same.deps, options(same.testFile, { stack: 'p07' }))
     assert.equal(answer.status, 'passed', answer.reason)
     assert.deepEqual(appIds(same), ['co.edgesecure.app'])
     // One that names another app blocks, before a stack or a lease: the
     // build installs the recorded app, not the override's.
-    const other = bench()
+    const other = await bench()
     other.deps.build = async () => withBundle('app.edge.develop')
     answer = await runTest(
       other.deps,
@@ -1086,7 +1097,7 @@ export default {
     assert.deepEqual(appIds(other), [])
     assert.equal(other.fake.devices.leases.size, 0)
     // A build with no recorded app takes the settings, and --app before them:
-    const set = bench()
+    const set = await bench()
     set.deps.build = async () => withBundle('')
     answer = await runTest(set.deps, options(set.testFile, { stack: 'p07' }))
     assert.equal(answer.status, 'passed', answer.reason)
@@ -1100,7 +1111,7 @@ export default {
     assert.equal(answer.status, 'passed', answer.reason)
     assert.deepEqual(appIds(set), ['co.edgesecure.app', 'co.edgesecure.given'])
     // A build Mason recorded no bundle id for blocks before a stack or a lease:
-    const bare = bench()
+    const bare = await bench()
     bare.deps.config.apps = {}
     bare.deps.build = async () => withBundle('')
     answer = await runTest(bare.deps, options(bare.testFile, { stack: 'p07' }))
@@ -1147,7 +1158,7 @@ export default {
   })
 
   it('blocks a load that fails, writing no result outside a run directory', async () => {
-    const b = bench()
+    const b = await bench()
     b.deps.load = () => {
       throw Object.assign(new Error('harness is version 1'), {
         name: 'HarnessFault'
@@ -1168,7 +1179,7 @@ export default {
       writeFileSync(file, 'a new capture')
       return 'unbaselined'
     }`
-    const b = bench(spec(accepting))
+    const b = await bench(spec(accepting))
     const pinned = 'accounts/login/wallets#hello/wallets-listed-ios-phone-ios26'
     const pin = join(b.checkout, 'e2e', 'goldens', 'edge', `${pinned}.sha256`)
     mkdirSync(dirname(pin), { recursive: true })
@@ -1198,7 +1209,7 @@ export default {
     )
     assert.deepEqual(result(answer.runDir).runner.accepted, [pinned])
     // Into develop: refused before anything is leased.
-    const d = bench(spec(accepting))
+    const d = await bench(spec(accepting))
     d.deps.build = async () => ({
       ...BUILD,
       composition: {
@@ -1217,7 +1228,7 @@ export default {
     })
     // With --production: refused before the build, since a stage's goldens
     // are the develop app's.
-    const p = bench(spec(accepting))
+    const p = await bench(spec(accepting))
     let built = false
     p.deps.build = async () => {
       built = true
@@ -1297,7 +1308,7 @@ export default {
   scenarios: { z: async () => undefined }
 }
 `
-    const b = bench(odd)
+    const b = await bench(odd)
     const answer = await runTest(
       b.deps,
       options(b.testFile, { surface: 'ios-app', stack: 'p07' })
@@ -1309,16 +1320,18 @@ export default {
   })
 
   it('releases a lease granted under its label that it never got the answer for', async () => {
-    const { fake, deps, testFile } = bench()
-    const inner = fake.transport
-    fake.transport = async request => {
+    const { fake, deps, testFile } = await bench()
+    const inner = fake.answer
+    fake.answer = async request => {
       const answer = await inner(request)
       if (
         request.method === 'POST' &&
         request.url.pathname.endsWith('/leases')
       ) {
         // A person's lease carrying this run's label, which is not the run's:
-        const label = JSON.parse(request.body as string).holder
+        const label = JSON.parse(
+          (request.body as Buffer).toString('utf8')
+        ).holder
         fake.devices.leases.set('lease-8@lab', {
           id: 'lease-8@lab',
           device: 'phone-2@lab',
@@ -1328,11 +1341,11 @@ export default {
           state: 'active'
         })
         // The grant is made, but its answer never reaches the run:
-        return {
+        return envelope({
           status: 502,
-          headers: { 'x-maestro-error-code': 'DEVICE_ERROR' },
-          body: Buffer.from('{}')
-        }
+          code: 'DEVICE_ERROR',
+          message: 'the answer was lost'
+        })
       }
       return answer
     }
@@ -1347,7 +1360,7 @@ export default {
     // Only the account's lease is left:
     assert.deepEqual([...fake.devices.leases.keys()], ['lease-8@lab'])
     // Another key's lease under another label is left alone too:
-    const second = bench()
+    const second = await bench()
     second.fake.devices.leases.set('lease-9@lab', {
       id: 'lease-9@lab',
       device: 'phone-2@lab',
@@ -1361,7 +1374,7 @@ export default {
   })
 
   it('lists the leases once more when the first listing fails, and releases each on its own', async () => {
-    const once = bench()
+    const once = await bench()
     let listings = 0
     once.fake.devices.fail = ({ method, path }) =>
       method === 'GET' && path === 'leases' && ++listings === 1
@@ -1373,7 +1386,7 @@ export default {
       once.deps.lines.filter(line => line.startsWith('could not list')),
       ["could not list this run's leases (trying once more): no (USAGE)"]
     )
-    const twice = bench()
+    const twice = await bench()
     twice.fake.devices.fail = ({ method, path }) =>
       method === 'GET' && path === 'leases'
         ? { status: 400, code: 'USAGE', message: 'no' }
@@ -1384,16 +1397,18 @@ export default {
       2
     )
     // One release that fails does not stop the next:
-    const both = bench()
-    const inner = both.fake.transport
-    both.fake.transport = async request => {
+    const both = await bench()
+    const inner = both.fake.answer
+    both.fake.answer = async request => {
       const answer = await inner(request)
       if (
         request.method === 'POST' &&
         request.url.pathname.endsWith('/leases')
       ) {
         // A second lease of this run's, as an earlier lost answer left it:
-        const label = JSON.parse(request.body as string).holder
+        const label = JSON.parse(
+          (request.body as Buffer).toString('utf8')
+        ).holder
         both.fake.devices.leases.set('lease-7@lab', {
           id: 'lease-7@lab',
           device: 'phone-2@lab',
@@ -1402,11 +1417,11 @@ export default {
           ttlSec: 60,
           state: 'active'
         })
-        return {
+        return envelope({
           status: 502,
-          headers: { 'x-maestro-error-code': 'DEVICE_ERROR' },
-          body: Buffer.from('{}')
-        }
+          code: 'DEVICE_ERROR',
+          message: 'the answer was lost'
+        })
       }
       return answer
     }
@@ -1428,7 +1443,7 @@ export default {
   })
 
   it('ends blocked (exit 2) when the devices target refuses the key mid-scenario', async () => {
-    const { fake, deps, testFile } = bench()
+    const { fake, deps, testFile } = await bench()
     fake.devices.fail = ({ path }) => {
       if (path.endsWith('/commands/tapOn'))
         fake.devices.key = 'a-revoked-key-0001'
@@ -1439,14 +1454,14 @@ export default {
     assert.equal(answer.exitCode, 2)
     assert.match(
       answer.reason ?? '',
-      /answered 401 to POST devices\/phone-1@lab\/commands\/assertVisible: your work key \(MASON_API_KEY\) needs testDevices\.lease/
+      /answered 401 to the devices target assertVisible: your work key \(MASON_API_KEY\) needs testDevices\.lease/
     )
   })
 
   it('hides every remembered secret in result.json', async () => {
     remember('test-secret-in-a-reason-0001')
     try {
-      const { deps, testFile } = bench(
+      const { deps, testFile } = await bench(
         spec(
           "async () => { throw new Error('saw test-secret-in-a-reason-0001') }"
         )
@@ -1464,7 +1479,7 @@ export default {
 
   it('checks the testing key up front only when the scenario has pins or accepts goldens', async () => {
     const asked: boolean[] = []
-    const plain = bench()
+    const plain = await bench()
     plain.deps.checkKeys = async needs => {
       asked.push(needs.goldens)
       return {}
@@ -1477,7 +1492,7 @@ export default {
         acceptGoldens: ['wallets-listed']
       })
     )
-    const pinned = bench()
+    const pinned = await bench()
     const pin = join(
       pinned.checkout,
       'e2e',
@@ -1524,7 +1539,7 @@ export default {
         try { await ctx.device('phone').tapOn({ text }) } catch (error) {}
       return 'unbaselined'
     }`
-    const outage = bench(spec(writing))
+    const outage = await bench(spec(writing))
     outage.fake.devices.fail = ({ path }) =>
       path.endsWith('/tapOn')
         ? { status: 503, code: 'PEER_UNAVAILABLE', message: 'relinking' }
@@ -1541,7 +1556,7 @@ export default {
     assert.ok(
       outage.deps.lines.some(line => line.startsWith('not accepting goldens'))
     )
-    const refused = bench(spec(writing))
+    const refused = await bench(spec(writing))
     refused.fake.devices.fail = ({ path }) => {
       if (path.endsWith('/tapOn'))
         refused.fake.devices.key = 'a-revoked-key-0001'
@@ -1596,7 +1611,9 @@ export default {
       writeFileSync(file, 'a capture')
       ${outcome}
     }`
-    const failed = bench(spec(writing("throw new Error('the app crashed')")))
+    const failed = await bench(
+      spec(writing("throw new Error('the app crashed')"))
+    )
     const answer = await runTest(
       failed.deps,
       options(failed.testFile, {
@@ -1616,7 +1633,7 @@ export default {
         .runner.accepted,
       undefined
     )
-    const passed = bench(spec(writing('')))
+    const passed = await bench(spec(writing('')))
     await runTest(
       passed.deps,
       options(passed.testFile, {
@@ -1628,7 +1645,7 @@ export default {
   })
 
   it("fetches only the pins for the leased device's class and OS major", async () => {
-    const b = bench()
+    const b = await bench()
     const write = (key: string, bytes: Buffer): void => {
       const pin = join(b.checkout, 'e2e', 'goldens', 'edge', `${key}.sha256`)
       mkdirSync(dirname(pin), { recursive: true })
@@ -1666,7 +1683,7 @@ export default {
       )
     )
     // On iOS 27 the other pin is the one:
-    const c = bench()
+    const c = await bench()
     c.fake.devices.phones[0].osVersion = '27.0.1'
     const pin = join(
       c.checkout,
@@ -1701,7 +1718,7 @@ export default {
       )
     )
     // A pin for the device's OS that no stage holds blocks after the lease, naming it, and the lease is released:
-    const d = bench()
+    const d = await bench()
     const missing = join(
       d.checkout,
       'e2e',
@@ -1721,7 +1738,7 @@ export default {
   })
 
   it("blocks a device with no OS version: the harness needs each role's OS", async () => {
-    const plain = bench()
+    const plain = await bench()
     plain.fake.devices.phones[0].osVersion = undefined
     const blocked = await runTest(
       plain.deps,
@@ -1788,19 +1805,19 @@ export default {
   })
 
   it('says a release or a stack down that fails, and keeps its answer', async () => {
-    const b = bench()
+    const b = await bench()
     b.deps.stackDown = async () => {
       throw new Error('machine stuck')
     }
     b.fake.devices.fail = ({ method, path }) =>
       method === 'DELETE' && path.startsWith('leases/')
-        ? { status: 409, code: 'LEASE_EXPIRED', message: 'gone' }
+        ? { status: 403, code: 'FORBIDDEN', message: 'not yours' }
         : undefined
     const answer = await runTest(b.deps, options(b.testFile))
     assert.equal(answer.status, 'passed', answer.reason)
     assert.ok(
       b.deps.lines.some(line =>
-        /^could not release phone-1@lab: .*LEASE_EXPIRED/.test(line)
+        /^could not release phone-1@lab: .*FORBIDDEN/.test(line)
       )
     )
     assert.ok(
@@ -1813,7 +1830,7 @@ export default {
   })
 
   it('writes result.json itself when the harness wrote none', async () => {
-    const b = bench()
+    const b = await bench()
     const loaded = b.deps.load(b.testFile)
     b.deps.load = () => ({
       ...loaded,

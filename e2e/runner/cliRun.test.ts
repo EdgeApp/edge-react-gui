@@ -400,7 +400,7 @@ describe('the run, devices and goldens commands', () => {
       assert.equal(await run(), 2)
       assert.ok(
         s.lines.some((line: string) =>
-          /^testDevices\.lease: .*answered 403 to POST leases: your work key \(MASON_API_KEY\) needs testDevices\.lease/.test(
+          /^testDevices\.lease: .*answered 403 to the devices target lease: your work key \(MASON_API_KEY\) needs testDevices\.lease/.test(
             line
           )
         )
@@ -841,8 +841,10 @@ describe('the run, devices and goldens commands', () => {
         }),
         {}
       )
-      assert.equal(deps.devices(), deps.devices())
-      assert.equal((await deps.devices().list()).length, 3)
+      const devices = deps.devices(join(s.home, 'a-run'))
+      assert.equal((await devices.list()).length, 3)
+      assert.ok(existsSync(join(s.home, 'a-run', 'mason-home')))
+      await devices.close()
       const build = s.fake.addBuild({
         branch: 'b',
         commit: 'c'.repeat(40),

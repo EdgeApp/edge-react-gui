@@ -1,4 +1,5 @@
-// Devices across the devices target's mesh: listed through devices.ts,
+// Devices across the devices target's mesh: listed and leased through the
+// watched view of the client (masonOutage.ts `MasonWatch.mason`),
 // matched against each role by Edge's capabilities (capabilities.ts),
 // physical phones only (`kind: device`; never a simulator, an emulator or a
 // cloud phone). `excludeDevices` (the settings' list plus
@@ -6,11 +7,15 @@
 // device on the node with fewer active leases wins, then the lower id. A
 // device another holder leases between the listing and this lease (Mason's
 // `DEVICE_IN_USE`) is passed over for the next. A lease is renewed at two
-// thirds of its window until it is released.
+// thirds of its window until it is released. The view rides out an outage,
+// so nothing here sends a call again.
+
+import { randomUUID } from 'node:crypto'
 
 import { describeNeed, matches, type Need } from './capabilities'
-import type { DevicesClient, Lease, MasonDevice } from './devices'
+import type { MasonDevice } from './devices'
 import { Blocked } from './errors'
+import type { LeaseHandle, MasonView } from './masonOutage'
 import { waitForDevice, type WaitOptions } from './wait'
 
 /** A device a person holds in their hand: never a simulator, an emulator or a cloud phone. */
@@ -115,76 +120,50 @@ export function candidates(
 export interface Timers {
   setInterval: (fn: () => void, ms: number) => any
   clearInterval: (timer: any) => void
-  setTimeout?: (fn: () => void, ms: number) => any
-  clearTimeout?: (timer: any) => void
 }
 
-/** Renewal tries after the first, each a twelfth of the window apart: all before it ends. */
-export const RENEW_RETRIES = 3
-
 /**
- * Renews a lease at two thirds of its window, until stopped. A failed
- * renewal is said and tried again a twelfth of the window later, up to
- * three more times, so the last try still lands before the lease ends.
+ * Renews the handle's lease at two thirds of its window, until stopped. The
+ * handle's `renew` is the watched one, so an outage is ridden out inside the
+ * window. A renewal that fails is said and left to the next tick.
  */
 export function renewEvery(
-  renew: () => Promise<unknown>,
+  handle: Pick<LeaseHandle, 'renew'>,
   ttlSec: number,
   timers: Timers = globalThis,
   say: (line: string) => void = () => undefined
-): { stop: () => void; everyMs: number; retryMs: number } {
-  const everyMs = Math.max(1, Math.floor((ttlSec * 1000 * 2) / 3))
-  const retryMs = Math.max(1, Math.floor((ttlSec * 1000) / 12))
-  const setTimer = timers.setTimeout ?? globalThis.setTimeout
-  const clearTimer = timers.clearTimeout ?? globalThis.clearTimeout
+): { stop: () => void } {
   let stopped = false
-  let retry: any
-  const attempt = (left: number): void => {
-    renew().catch((error: unknown) => {
-      if (stopped) return
-      const message = error instanceof Error ? error.message : String(error)
-      if (left === 0) {
-        say(
-          `renewing the lease failed (${message}); no tries left before it ends`
-        )
-        return
-      }
-      say(
-        `renewing the lease failed (${message}); trying again in ${Math.round(
-          retryMs / 1000
-        )} s`
-      )
-      retry = setTimer(() => {
-        attempt(left - 1)
-      }, retryMs)
-      retry?.unref?.()
-    })
-  }
   const timer = timers.setInterval(() => {
-    attempt(RENEW_RETRIES)
-  }, everyMs)
+    handle.renew({ ttlSec }).catch((error: unknown) => {
+      if (stopped) return
+      say(
+        `renewing the lease failed (${
+          error instanceof Error ? error.message : String(error)
+        })`
+      )
+    })
+  }, Math.max(1, Math.floor((ttlSec * 1000 * 2) / 3)))
   timer?.unref?.()
   return {
     stop: () => {
       stopped = true
       timers.clearInterval(timer)
-      if (retry != null) clearTimer(retry)
-    },
-    everyMs,
-    retryMs
+    }
   }
 }
 
 /** A device this run leased, kept renewed until `release`. */
 export interface Held {
+  handle: LeaseHandle
   device: MasonDevice
-  lease: Lease
   release: () => Promise<void>
 }
 
 export interface LeaseOptions {
   ttlSec: number
-  label: string
+  /** The lease's holder text, which Mason keeps as its label. */
+  holder: string
   timers?: Timers
   say?: (line: string) => void
   role?: string
@@ -193,26 +172,24 @@ export interface LeaseOptions {
 
 /** Takes a lease on the device (no attach) and keeps it renewed. */
 export async function leaseDevice(
-  client: Pick<DevicesClient, 'lease' | 'renew' | 'release'>,
+  mason: Pick<MasonView, 'lease'>,
   device: MasonDevice,
-  options: LeaseOptions
+  options: LeaseOptions & { requestId?: string }
 ): Promise<Held> {
-  const lease = await client.lease(device.id, {
-    ttlSec: options.ttlSec,
-    label: options.label
+  const { ttlSec, holder, requestId } = options
+  const handle = await mason.lease({
+    device: device.id,
+    ttlSec,
+    holder,
+    requestId
   })
-  const renewal = renewEvery(
-    async () => await client.renew(lease.id, options.ttlSec),
-    options.ttlSec,
-    options.timers,
-    options.say
-  )
+  const renewal = renewEvery(handle, ttlSec, options.timers, options.say)
   return {
+    handle,
     device,
-    lease,
     release: async () => {
       renewal.stop()
-      await client.release(lease.id)
+      await handle.release()
     }
   }
 }
@@ -225,10 +202,11 @@ export const leasedElsewhere = (error: unknown): boolean =>
  * Leases the first of `devices` (best first) Mason still gives. One another
  * holder leased since the listing is passed over, said, for the next; any
  * other failure is thrown. One `excluded` names is never leased. Answers
- * undefined when another holder took every one.
+ * undefined when another holder took every one. Each device is a new attempt,
+ * so each takes a request id of its own.
  */
 export async function leaseFirstFree(
-  client: Pick<DevicesClient, 'lease' | 'renew' | 'release'>,
+  mason: Pick<MasonView, 'lease'>,
   devices: MasonDevice[],
   options: LeaseOptions
 ): Promise<Held | undefined> {
@@ -236,7 +214,10 @@ export async function leaseFirstFree(
   for (const device of devices) {
     if (isExcluded(device, options.excluded)) continue
     try {
-      return await leaseDevice(client, device, options)
+      return await leaseDevice(mason, device, {
+        ...options,
+        requestId: randomUUID()
+      })
     } catch (error) {
       if (!leasedElsewhere(error)) throw error
       say(
@@ -255,12 +236,17 @@ export async function leaseFirstFree(
  * `wait.minutes` for one; then blocks with `no free <class> on <target>`.
  */
 export async function procureDevice(
-  client: Pick<DevicesClient, 'name' | 'list' | 'lease' | 'renew' | 'release'>,
+  mason: Pick<MasonView, 'devices' | 'lease'>,
   need: Need,
-  options: LeaseOptions & { taken?: Set<string>; wait: WaitOptions }
+  options: LeaseOptions & {
+    /** The target's name, for the message. */
+    target: string
+    taken?: Set<string>
+    wait: WaitOptions
+  }
 ): Promise<Held> {
   const find = async (): Promise<Held | undefined> => {
-    const devices = await client.list()
+    const devices = await mason.devices()
     const excludedMatches = allMatchesExcluded(devices, need, options.excluded)
     if (excludedMatches != null) {
       throw new Blocked(
@@ -270,7 +256,7 @@ export async function procureDevice(
       )
     }
     return await leaseFirstFree(
-      client,
+      mason,
       candidates(devices, need, {
         taken: options.taken,
         excluded: options.excluded
@@ -278,8 +264,12 @@ export async function procureDevice(
       options
     )
   }
-  return await waitForDevice(find, `${describeNeed(need)} on ${client.name}`, {
-    ...options.wait,
-    say: options.say
-  })
+  return await waitForDevice(
+    find,
+    `${describeNeed(need)} on ${options.target}`,
+    {
+      ...options.wait,
+      say: options.say
+    }
+  )
 }

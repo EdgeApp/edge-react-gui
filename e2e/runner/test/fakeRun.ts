@@ -14,7 +14,7 @@ import { devicesClient } from '../devices'
 import type { GoldenStore } from '../goldens'
 import type { HarnessModule, StackHandle } from '../harness'
 import type { RunDeps } from '../run'
-import { type FakeMason, testTarget } from './fakeMason'
+import type { FakeMason } from './fakeMason'
 import { testConfig, writeFixtureApiKeys } from './fakes'
 
 /** The fixture harness: the harness's exports, recording each attach. */
@@ -58,10 +58,16 @@ export function handoffProblem(spec, scenario, handoff) {
 export async function runScenario(spec, scenario, handoff, live) {
   const devices = {}
   for (const role of spec.surfaces[handoff.surface].devices) {
-    devices[role.role] = await live.mason.attach(handoff.devices[role.role].id, {
-      platform: PLATFORM[handoff.surface],
-      appId: handoff.apps[APP[handoff.surface]]
-    })
+    const device = handoff.devices[role.role]
+    devices[role.role] = live.edgeDevice(
+      await live.mason.attach({
+        device: device.id,
+        platform: PLATFORM[handoff.surface],
+        appId: handoff.apps[APP[handoff.surface]],
+        noAppInstall: true,
+        ...device.attach
+      })
+    )
   }
   let status = 'passed'
   let reason
@@ -232,12 +238,11 @@ export function runDeps(
       throw new Error('no loader')
     },
     checkKeys: async () => ({}),
-    devices: () =>
-      devicesClient({
-        target: testTarget({ key: fake.devices.key }),
-        transport: fake.transport,
-        sleep: async () => undefined
-      }),
+    devices: (runDir: string) => {
+      // The test awaited `fake.target()`, since this cannot wait:
+      if (fake.served == null) throw new Error('the fake Mason is not served')
+      return devicesClient({ target: fake.served, runDir })
+    },
     build: async () => {
       events.push('build')
       return BUILD

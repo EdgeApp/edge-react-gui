@@ -1065,10 +1065,12 @@ describe('e2e secrets check', () => {
   ): Promise<{ code: number; lines: string[]; mason: FakeMason }> {
     const mason = fakeMason()
     setup(mason)
+    // The devices checks go through Mason's library, to the served fake:
+    const { origin, pin = '' } = await mason.target()
     const lines: string[] = []
     const home = mkdtempSync(join(tmpdir(), 'edge-e2e-cli-check-'))
     const code = await main(['secrets', 'check'], {
-      env: { HOME: home, ...env },
+      env: { HOME: home, ...env, MASON_URL: origin, MASON_PIN: pin },
       print: line => lines.push(line),
       masonTransport: mason.transport
     })
@@ -1085,12 +1087,10 @@ describe('e2e secrets check', () => {
   }
 
   it('prints each key, permission and name by state, with no value, exit 0', async () => {
-    const { code, lines } = await check()
+    const { code, lines, mason } = await check()
+    const { origin } = await mason.target()
     assert.equal(code, 0, lines.join('\n'))
-    assert.equal(
-      lines[0],
-      `work key: MASON_API_KEY on ${new URL(TEST_MASON_URL).origin}`
-    )
+    assert.equal(lines[0], `work key: MASON_API_KEY on ${origin}`)
     assert.ok(
       lines.some(line =>
         /^testDevices\.read: \d+ device\(s\) listed$/.test(line)
@@ -1104,11 +1104,7 @@ describe('e2e secrets check', () => {
         "work key and fixture-project's secrets: refused (403), as it should be"
       )
     )
-    assert.ok(
-      lines.includes(
-        `tester key: MASON_SECRETS_KEY on ${new URL(TEST_MASON_URL).origin}`
-      )
-    )
+    assert.ok(lines.includes(`tester key: MASON_SECRETS_KEY on ${origin}`))
     for (const name of [
       'TESTING_SPACE',
       'DEV_SPACE',

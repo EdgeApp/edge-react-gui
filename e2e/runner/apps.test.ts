@@ -9,7 +9,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, it } from 'node:test'
+import { afterEach, describe, it } from 'node:test'
 
 import { isMasonError, MasonError } from '@edge.app/mason'
 
@@ -30,26 +30,29 @@ import {
   STACK_SET
 } from './apps'
 import { type DevicesClient, devicesClient } from './devices'
-import { type FakeMason, fakeMason, testTarget } from './test/fakeMason'
+import { type FakeMason, fakeMason } from './test/fakeMason'
 
 const IOS = 'phone-1@lab'
-const IOS_APP = { appId: 'co.edgesecure.app', platform: 'ios' }
+const IOS_APP = { appId: 'co.edgesecure.app' }
 
-function setup(): {
+const open: DevicesClient[] = []
+
+afterEach(async () => {
+  for (const client of open.splice(0)) await client.close()
+})
+
+async function setup(): Promise<{
   fake: FakeMason
   devices: DevicesClient
   lines: string[]
   phases: AppPhase[]
   ctx: any
   dir: string
-} {
+}> {
   const fake = fakeMason()
   fake.devices.addPhone({ id: IOS, platform: 'ios' })
-  const devices = devicesClient({
-    target: testTarget({ key: fake.devices.key }),
-    transport: fake.transport,
-    sleep: async () => undefined
-  })
+  const devices = devicesClient({ target: await fake.target() })
+  open.push(devices)
   const lines: string[] = []
   const phases: AppPhase[] = []
   const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-apps-'))
@@ -70,7 +73,7 @@ function setup(): {
 }
 
 const ANDROID = 'pixel-1@lab'
-const ANDROID_APP = { appId: 'co.edgesecure.app', platform: 'android' }
+const ANDROID_APP = { appId: 'co.edgesecure.app' }
 
 /** Points a leased, installed Android phone at a stack, answering the commands sent after openLink. */
 async function pointAndroid(
@@ -85,7 +88,7 @@ async function pointAndroid(
   stackSet: boolean
   lines: string[]
 }> {
-  const { ctx, fake, devices, lines } = setup()
+  const { ctx, fake, devices, lines } = await setup()
   const phone = fake.devices.addPhone({ id: ANDROID, platform: 'android' })
   phone.linkChooser = chooser
   phone.chooserDelay = delay
@@ -304,14 +307,13 @@ describe('apps', () => {
 
   it('stops at once with a harness error when the app refuses the stack link', async () => {
     for (const platform of ['ios', 'android'] as const) {
-      const { ctx, fake, devices } = setup()
+      const { ctx, fake, devices } = await setup()
       const id = platform === 'ios' ? IOS : ANDROID
       if (platform === 'android')
         fake.devices.addPhone({ id, platform, linkChooser: true })
       await devices.lease(id, { ttlSec: 60, label: 'l' })
       await installBuild(ctx, id, await localBuild(ctx, { id: 41, platform }), {
-        appId: 'app.edge.develop',
-        platform
+        appId: 'app.edge.develop'
       })
       const phone = fake.devices.phones.find(row => row.id === id)
       assert.ok(phone != null)
@@ -429,7 +431,7 @@ describe('apps', () => {
   })
 
   it('downloads one build once for two runs installing it at once, each getting the whole file', async () => {
-    const { ctx, fake } = setup()
+    const { ctx, fake } = await setup()
     const bytes = fake.buildBytes(44)
     const parts: string[] = []
     // A slow download, written in two halves, so the other run looks while
@@ -460,7 +462,7 @@ describe('apps', () => {
   })
 
   it('names in its lock when its download must end, and a run waiting for it waits until then', async () => {
-    const { ctx, fake } = setup()
+    const { ctx, fake } = await setup()
     const bytes = fake.buildBytes(47)
     const lockPath = join(ctx.buildsDir, '47', 'edge-e2e.lock')
     let t = Date.parse('2026-12-13T16:00:00.000Z')
@@ -506,7 +508,7 @@ describe('apps', () => {
   })
 
   it('removes the part file a gone run left, under the lock, before it downloads', async () => {
-    const { ctx } = setup()
+    const { ctx } = await setup()
     const dir = join(ctx.buildsDir, '46')
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'edge-46.ipa.20261201-0900-dead.part'), 'half')
@@ -521,7 +523,7 @@ describe('apps', () => {
   })
 
   it('leaves no part file and no build after a failed download', async () => {
-    const { ctx } = setup()
+    const { ctx } = await setup()
     ctx.download = async (_id: number, _path: string, part: string) => {
       writeFileSync(part, 'half')
       throw new Error('connection reset')
@@ -534,7 +536,7 @@ describe('apps', () => {
   })
 
   it('downloads a build once per build id and reuses it', async () => {
-    const { ctx, fake } = setup()
+    const { ctx, fake } = await setup()
     const first = await localBuild(ctx, { id: 41, platform: 'ios' })
     assert.equal(first, join(ctx.buildsDir, '41', 'edge-41.ipa'))
     assert.ok(readFileSync(first).equals(fake.buildBytes(41)))
@@ -552,11 +554,14 @@ describe('apps', () => {
   })
 
   it('installs, clears, links, waits, kills and launches, in order', async () => {
-    const { ctx, fake, devices, phases } = setup()
+    const { ctx, fake, devices, phases } = await setup()
     await devices.lease(IOS, { ttlSec: 60, label: 'l' })
     const file = await localBuild(ctx, { id: 41, platform: 'ios' })
-    const ref = await installBuild(ctx, IOS, file, IOS_APP)
-    assert.match(ref, /^blob:sha256:[0-9a-f]{64}\/edge-41\.ipa$/)
+    await installBuild(ctx, IOS, file, IOS_APP)
+    assert.match(
+      fake.devices.phones[0].installed ?? '',
+      /^blob:sha256:[0-9a-f]{64}\/edge-41\.ipa$/
+    )
     const device = await pointAtStack(ctx, {
       deviceId: IOS,
       platform: 'ios',
@@ -567,12 +572,12 @@ describe('apps', () => {
     assert.ok(fake.devices.commands.every(row => row.device === IOS))
     assert.deepEqual(
       fake.devices.seen
-        .filter(row => !row.path.includes('/blobs/'))
+        .filter(row => row.method !== 'GET' && !row.path.includes('/blobs/'))
         .map(row => `${row.method} ${row.path.replace(`devices/${IOS}/`, '')}`),
       [
         'POST leases',
-        'DELETE apps/co.edgesecure.app?platform=ios',
-        'DELETE apps/app.edge.develop?platform=ios',
+        'DELETE apps/co.edgesecure.app',
+        'DELETE apps/app.edge.develop',
         'POST apps',
         'POST attach',
         'POST commands/clearState',
@@ -599,15 +604,15 @@ describe('apps', () => {
   })
 
   it('uninstalls the app before every install, so a downgrade installs', async () => {
-    const { ctx, fake, devices, lines } = setup()
+    const { ctx, fake, devices, lines } = await setup()
     const file = await localBuild(ctx, { id: 41, platform: 'ios' })
     await devices.lease(IOS, { ttlSec: 60, label: 'l' })
     fake.devices.downgrade = true
     await installBuild(ctx, IOS, file, IOS_APP)
     // The run's app, then the other Edge app, which takes the same links:
     assert.deepEqual(fake.devices.uninstalls, [
-      { device: IOS, appId: 'co.edgesecure.app', platform: 'ios' },
-      { device: IOS, appId: 'app.edge.develop', platform: 'ios' }
+      { device: IOS, appId: 'co.edgesecure.app' },
+      { device: IOS, appId: 'app.edge.develop' }
     ])
     const installs = fake.devices.seen.filter(row => row.path.endsWith('/apps'))
     assert.equal(installs.length, 1)
@@ -622,16 +627,14 @@ describe('apps', () => {
       )
     )
     assert.equal(fake.devices.uninstalls.length, 4)
-    // Any other answer is passed over too, said in full (message, HTTP status
-    // and data), since what Mason answers for a missing app is not yet known:
+    // Any other answer is passed over too, said in full, since what Mason answers for a missing app is not yet known:
     let refusals = 0
     fake.devices.fail = ({ method }) =>
       method === 'DELETE' && refusals++ === 0
         ? {
             status: 404,
             code: 'COMMAND_FAILED',
-            message: 'no such bundle',
-            data: { exitCode: 3 }
+            message: 'no such bundle'
           }
         : undefined
     await installBuild(ctx, IOS, file, IOS_APP)
@@ -639,7 +642,7 @@ describe('apps', () => {
     assert.ok(
       lines.includes(
         `${IOS}: uninstall co.edgesecure.app passed over: ` +
-          'no such bundle (COMMAND_FAILED) data {"exitCode":3}'
+          'no such bundle (COMMAND_FAILED)'
       ),
       lines.join('\n')
     )
@@ -669,12 +672,15 @@ describe('apps', () => {
         ? { status: 409, code: 'LEASE_EXPIRED', message: 'lease gone' }
         : undefined
     await assert.rejects(installBuild(ctx, IOS, file, IOS_APP), /lease gone/)
+    // The library has let go of that lease, so the rest takes another:
+    fake.devices.phones[0].lease = undefined
+    await devices.lease(IOS, { ttlSec: 60, label: 'l' })
     fake.devices.fail = ({ method }) =>
       method === 'DELETE'
         ? { status: 403, code: 'FORBIDDEN', message: 'key refused' }
         : undefined
     await assert.rejects(installBuild(ctx, IOS, file, IOS_APP), /key refused/)
-    // A Mason outage leaves the uninstall's outcome unknown, so it is thrown
+    // A Mason outage that outlasts the ride is thrown,
     // and nothing is installed:
     const installsBefore = fake.devices.seen.filter(
       row => row.method === 'POST' && row.path.endsWith('/apps')
@@ -710,21 +716,7 @@ describe('apps', () => {
       ).length,
       installsBefore
     )
-    // A passed-over answer whose data is null says no data:
-    ctx.devices.uninstall = async () => {
-      throw new MasonError(
-        { code: 'COMMAND_FAILED', message: 'gone' },
-        { result: { data: null } as any }
-      )
-    }
-    await installBuild(ctx, IOS, file, IOS_APP)
     ctx.devices.uninstall = uninstall
-    assert.ok(
-      lines.includes(
-        `${IOS}: uninstall co.edgesecure.app passed over: gone (COMMAND_FAILED)`
-      ),
-      lines.join('\n')
-    )
     // An install error is thrown as it is:
     fake.devices.fail = ({ method, path }) =>
       method === 'POST' && path.endsWith('/apps')
@@ -737,7 +729,7 @@ describe('apps', () => {
   })
 
   it('retries a kill or a launch once after a detach and a re-attach, as a new call', async () => {
-    const { ctx, fake, devices, lines } = setup()
+    const { ctx, fake, devices, lines } = await setup()
     await devices.lease(IOS, { ttlSec: 60, label: 'l' })
     await installBuild(
       ctx,
@@ -757,6 +749,7 @@ describe('apps', () => {
       stackName: 'p07'
     })
     const tail = fake.devices.seen
+      .filter(row => row.method === 'POST')
       .slice(-4)
       .map(row => row.path.replace(`devices/${IOS}/`, ''))
     assert.deepEqual(tail, [
@@ -788,7 +781,7 @@ describe('apps', () => {
   })
 
   it('fails a kill that fails twice as a harness error naming both', async () => {
-    const { ctx, fake, devices } = setup()
+    const { ctx, fake, devices } = await setup()
     await devices.lease(IOS, { ttlSec: 60, label: 'l' })
     await installBuild(
       ctx,
@@ -821,7 +814,7 @@ describe('apps', () => {
   })
 
   it("opens the stack link again while an iPhone's reinstall is still in progress", async () => {
-    const { ctx, fake, devices, lines } = setup()
+    const { ctx, fake, devices, lines } = await setup()
     await devices.lease(IOS, { ttlSec: 60, label: 'l' })
     await installBuild(
       ctx,
@@ -863,7 +856,7 @@ describe('apps', () => {
   })
 
   it('opens the link again when the screen cannot be read after a missed "Test stack set"', async () => {
-    const { ctx, fake, devices, lines } = setup()
+    const { ctx, fake, devices, lines } = await setup()
     await devices.lease(IOS, { ttlSec: 60, label: 'l' })
     await installBuild(
       ctx,
@@ -894,7 +887,7 @@ describe('apps', () => {
   })
 
   it('stops when the link never shows "Test stack set"', async () => {
-    const { ctx, fake, devices } = setup()
+    const { ctx, fake, devices } = await setup()
     await devices.lease(IOS, { ttlSec: 60, label: 'l' })
     await installBuild(
       ctx,

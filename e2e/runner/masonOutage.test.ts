@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, it } from 'node:test'
 
 import { MasonError } from '@edge.app/mason'
 import type { ErrorCode } from '@edge.app/mason-types/testing'
 
 import type { EdgeDevice } from '../core/device'
-import { devicesClient } from './devices'
+import { type DevicesClient, devicesClient } from './devices'
 import {
   MasonWatch,
+  networkCode,
   OUTAGE_MS,
   outageOf,
   RELEASE_RIDE_MS,
@@ -15,9 +19,47 @@ import {
   SAFE_CALLS,
   spanOf
 } from './masonOutage'
-import { fakeMason, testTarget } from './test/fakeMason'
+import { type FakeMason, fakeMason } from './test/fakeMason'
 
 const away = (code: ErrorCode): MasonError => MasonError.of(code, 'away')
+
+const IOS = 'phone-1@lab'
+const open: DevicesClient[] = []
+
+afterEach(async () => {
+  for (const client of open.splice(0)) await client.close()
+})
+
+/** A devices client on a fake Mason with one iPhone. */
+async function setup(): Promise<{ fake: FakeMason; client: DevicesClient }> {
+  const fake = fakeMason()
+  fake.devices.addPhone({ id: IOS, platform: 'ios' })
+  const client = devicesClient({ target: await fake.target() })
+  open.push(client)
+  return { fake, client }
+}
+
+/** Answers `times` requests of a kind as Mason away, which the library does not send again. */
+const awayFor = (
+  fake: FakeMason,
+  times: number,
+  match: (request: { method: string; path: string }) => boolean
+): void => {
+  let left = times
+  fake.devices.fail = request =>
+    match(request) && left-- > 0
+      ? { status: 503, code: 'DAEMON_UNAVAILABLE', message: 'restarting' }
+      : undefined
+}
+
+/** A failure as the library makes it for a lost connection or a refused one. */
+const lost = (cause: unknown): MasonError =>
+  Object.assign(MasonError.of('DAEMON_UNAVAILABLE', 'mason: no answer'), {
+    cause
+  })
+
+const coded = (code: string): Error =>
+  Object.assign(new Error(`connect ${code}`), { code })
 
 function clockAndSleep(): {
   clock: () => number
@@ -37,7 +79,7 @@ function clockAndSleep(): {
 }
 
 describe('masonOutage', () => {
-  it('knows an outage by its code or a 503', () => {
+  it('knows an outage by its code or a bare 502, 503 or 504', () => {
     assert.equal(outageOf(away('DAEMON_UNAVAILABLE')), 'DAEMON_UNAVAILABLE')
     assert.equal(outageOf(away('PEER_UNAVAILABLE')), 'PEER_UNAVAILABLE')
     assert.equal(
@@ -57,10 +99,58 @@ describe('masonOutage', () => {
       undefined
     )
     assert.equal(outageOf(MasonError.of('DEVICE_ERROR', 'x')), undefined)
-    // A bare 502 or 504 is none:
+    // A gateway's bare 502 or 504 is one, and the engine's own code is not:
     for (const status of [502, 504])
-      assert.equal(outageOf(MasonError.fromResponse(status, '')), undefined)
+      for (const body of ['', '<html>gateway</html>'])
+        assert.equal(
+          outageOf(MasonError.fromResponse(status, body)),
+          `HTTP ${status}`
+        )
+    assert.equal(outageOf(MasonError.fromResponse(500, '')), undefined)
     assert.equal(outageOf(undefined), undefined)
+  })
+
+  it('rides a lost connection, and fails at once on what waiting does not mend', () => {
+    for (const code of [
+      'ECONNRESET',
+      'ECONNREFUSED',
+      'ETIMEDOUT',
+      'EHOSTUNREACH',
+      'EAI_AGAIN'
+    ])
+      assert.equal(outageOf(lost(coded(code))), code)
+    // An unknown host, a refused certificate and any other cause:
+    assert.equal(networkCode(lost(coded('ENOTFOUND'))), 'ENOTFOUND')
+    for (const cause of [
+      coded('ENOTFOUND'),
+      coded('DEPTH_ZERO_SELF_SIGNED_CERT'),
+      coded('CERT_HAS_EXPIRED'),
+      new Error('something else')
+    ])
+      assert.equal(outageOf(lost(cause)), undefined, String(cause))
+  })
+
+  it("reads the library's own time limits as ETIMEDOUT, and a caller's abort as none", () => {
+    // The messages of @edge.app/mason's transport.js:
+    assert.equal(
+      networkCode(lost(new Error('no response within 120000ms'))),
+      'ETIMEDOUT'
+    )
+    assert.equal(
+      networkCode(
+        MasonError.of(
+          'DAEMON_UNAVAILABLE',
+          'https://mason.example.test did not finish the TLS handshake within 120000ms'
+        )
+      ),
+      'ETIMEDOUT'
+    )
+    const aborted = Object.assign(MasonError.of('INTERRUPTED', 'aborted'), {
+      cause: coded('ECONNRESET')
+    })
+    assert.equal(networkCode(aborted), undefined)
+    assert.equal(outageOf(aborted), undefined)
+    assert.equal(networkCode(new Error('fetch failed')), 'ECONNRESET')
   })
 
   for (const [code, error] of [
@@ -117,88 +207,138 @@ describe('masonOutage', () => {
   })
 
   it('rides out a listing outage on the watched client, and never re-sends a step', async () => {
-    const fake = fakeMason()
-    fake.devices.addPhone({ id: 'phone-1@lab', platform: 'ios' })
+    const { fake, client } = await setup()
     const time = clockAndSleep()
-    const client = devicesClient({
-      target: testTarget({ key: fake.devices.key }),
-      transport: fake.transport,
-      sleep: async () => undefined
-    })
     const watch = new MasonWatch(client, time)
-    let listings = 0
-    fake.devices.fail = ({ path }) =>
-      path === 'devices' && ++listings <= 8
-        ? { status: 503, code: 'PEER_UNAVAILABLE', message: 'relinking' }
-        : undefined
-    const listed = await watch.client.list()
-    assert.equal(listed.length, 1)
+    // The connect is ridden too, in the first call:
+    awayFor(fake, 3, ({ path }) => path === 'status' || path === 'devices')
+    assert.equal((await watch.client.list()).length, 1)
+    assert.deepEqual(time.slept, [2000, 4000, 8000])
     assert.equal(watch.outage(), undefined)
     assert.equal(watch.reason('x'), 'x')
-    await watch.client.lease('phone-1@lab', { ttlSec: 60, label: 'l' })
-    assert.equal(watch.client.leaseOf('phone-1@lab'), 'lease-1@lab')
-    const device = await watch.client.attach('phone-1@lab', {
+    const { id } = await watch.client.lease(IOS, { ttlSec: 60, label: 'l' })
+    assert.equal(watch.client.leaseOf(IOS), id)
+    const device = await watch.client.attach(IOS, {
       platform: 'ios',
       appId: 'a'
     })
     assert.ok((await device.screenshot()).length > 0)
-    assert.ok((await device.media.stream({ seconds: 1 })).length > 0)
+    assert.ok((await device.media.stream({ seconds: 0.1 })).length > 0)
     await device.stopRecording({ path: 'r' })
     assert.ok((await device.media.artifact('recordings/r.mp4')).length > 0)
     watch.during = 'scenario'
-    fake.devices.fail = ({ path }) =>
-      path.endsWith('/tapOn')
-        ? { status: 503, code: 'PEER_UNAVAILABLE', message: 'relinking' }
-        : undefined
-    await assert.rejects(device.tapOn({ text: 'Sign in' }), /PEER_UNAVAILABLE/)
-    // Sent once by the watch (the transport's own retries keep one request id):
-    const taps = fake.devices.seen.filter(row => row.path.endsWith('/tapOn'))
-    assert.equal(new Set(taps.map(row => row.requestId)).size, 1)
+    awayFor(fake, 1, ({ path }) => path.endsWith('/tapOn'))
+    await assert.rejects(
+      device.tapOn({ text: 'Sign in' }),
+      /DAEMON_UNAVAILABLE/
+    )
     assert.deepEqual(watch.outage(), {
-      code: 'PEER_UNAVAILABLE',
+      code: 'DAEMON_UNAVAILABLE',
       call: 'phone-1@lab tapOn',
       during: 'scenario'
     })
     assert.match(
       watch.reason('the tap failed') ?? '',
-      /^Mason was away \(PEER_UNAVAILABLE\) during phone-1@lab tapOn, away mid-step, which is not sent again: .*; the scenario: the tap failed$/
+      /^Mason was away \(DAEMON_UNAVAILABLE\) during phone-1@lab tapOn, away mid-step, which is not sent again: .*; the scenario: the tap failed$/
     )
   })
 
-  it('never sends any command twice, by its method or by name', async () => {
-    const fake = fakeMason()
-    fake.devices.addPhone({ id: 'phone-1@lab', platform: 'ios' })
-    const client = devicesClient({
-      target: testTarget({ key: fake.devices.key }),
-      transport: fake.transport,
-      sleep: async () => undefined,
-      retryMs: []
-    })
-    await client.lease('phone-1@lab', { ttlSec: 60, label: 'l' })
-    const send: Array<[string, (device: EdgeDevice) => Promise<unknown>]> = [
-      ['longPressOn', async device => await device.longPressOn({ id: 'row' })],
-      ['removeMedia', async device => await device.removeMedia()],
-      ['brandNew', async device => await device.command('brandNew', { a: 1 })]
+  it('never sends any command or an install twice, by its method or by name', async () => {
+    const { fake, client } = await setup()
+    await client.lease(IOS, { ttlSec: 60, label: 'l' })
+    const app = join(mkdtempSync(join(tmpdir(), 'edge-e2e-outage-')), 'a.ipa')
+    writeFileSync(app, 'an app')
+    const send: Array<
+      [string, string, (d: EdgeDevice, w: MasonWatch) => Promise<unknown>]
+    > = [
+      [
+        'longPressOn',
+        'phone-1@lab longPressOn',
+        async device => await device.longPressOn({ id: 'row' })
+      ],
+      [
+        'removeMedia',
+        'phone-1@lab removeMedia',
+        async device => await device.removeMedia()
+      ],
+      [
+        'brandNew',
+        'phone-1@lab brandNew',
+        async device => await device.command('brandNew', { a: 1 })
+      ],
+      [
+        'apps',
+        'the devices target install',
+        async (_device, watch) => await watch.client.install(IOS, { app })
+      ]
     ]
-    for (const [name, run] of send) {
+    for (const [end, call, run] of send) {
       fake.devices.fail = undefined
       const time = clockAndSleep()
       const watch = new MasonWatch(client, time)
-      const device = await watch.client.attach('phone-1@lab', {
-        platform: 'ios',
-        appId: 'a'
-      })
-      fake.devices.fail = ({ path }) =>
-        path.endsWith(`/${name}`)
-          ? { status: 503, code: 'DAEMON_UNAVAILABLE', message: 'restarting' }
-          : undefined
-      await assert.rejects(run(device), /restarting/)
-      const sent = fake.devices.seen.filter(row => row.path.endsWith(name))
-      assert.equal(sent.length, 1, name)
+      // As the harness attaches:
+      const device = watch.edgeDevice(
+        await watch.mason.attach({ device: IOS, platform: 'ios', appId: 'a' })
+      )
+      awayFor(fake, 9, ({ path }) => path.endsWith(`/${end}`))
+      await assert.rejects(run(device, watch), /restarting/)
+      const sent = fake.devices.seen.filter(row => row.path.endsWith(end))
+      assert.equal(sent.length, 1, end)
       assert.deepEqual(time.slept, [])
-      assert.equal(watch.outage()?.call, `phone-1@lab ${name}`)
+      assert.equal(watch.outage()?.call, call)
       assert.match(watch.reason() ?? '', /which is not sent again/)
     }
+  })
+
+  it('rides a lease, a renewal, an attach, an uninstall and a release through the watched view', async () => {
+    const { fake, client } = await setup()
+    const time = clockAndSleep()
+    const watch = new MasonWatch(client, time)
+    awayFor(fake, 2, ({ method }) => method === 'POST')
+    const handle = await watch.mason.lease({
+      device: IOS,
+      ttlSec: 60,
+      holder: 'edge-e2e r1'
+    })
+    assert.equal(handle.id, IOS)
+    assert.deepEqual(time.slept, [2000, 4000])
+    // The lease is the client's own, however it was taken:
+    assert.equal(client.leaseOf(IOS), handle.lease.id)
+    const app = join(mkdtempSync(join(tmpdir(), 'edge-e2e-outage-')), 'a.ipa')
+    writeFileSync(app, 'an app')
+    await client.install(IOS, { app })
+    awayFor(fake, 2, ({ path }) => path.endsWith('/renew'))
+    assert.equal((await handle.renew({ ttlSec: 120 })).ttlSec, 120)
+    assert.equal((await client.renew(handle.lease.id, 90)).ttlSec, 90)
+    awayFor(fake, 2, ({ path }) => path.endsWith('/attach'))
+    const attached = await watch.mason.attach({
+      device: IOS,
+      platform: 'ios',
+      appId: 'a'
+    })
+    assert.equal(attached.id, IOS)
+    awayFor(fake, 2, ({ path }) => path.includes('/apps/'))
+    await watch.client.uninstall(IOS, { appId: 'a' })
+    assert.equal(fake.devices.uninstalls.length, 1)
+    // A connection lost after the uninstall ran: it is sent again.
+    let drops = 0
+    fake.devices.fail = undefined
+    fake.devices.lose = ({ method }) => method === 'DELETE' && ++drops === 1
+    await watch.client.uninstall(IOS, { appId: 'a' })
+    assert.equal(fake.devices.uninstalls.length, 3)
+    await watch.mason.detach(IOS)
+    assert.equal((await watch.mason.devices()).length, 1)
+    assert.deepEqual(
+      (await watch.mason.leases()).map(row => row.label),
+      ['edge-e2e r1']
+    )
+    awayFor(fake, 2, ({ method }) => method === 'DELETE')
+    await handle.release()
+    assert.equal(client.leaseOf(IOS), undefined)
+    assert.equal(fake.devices.leases.size, 0)
+    // One already gone is released:
+    await watch.mason.release(handle.lease.id)
+    assert.equal(watch.outage(), undefined)
   })
 
   it('gives up on safe calls once one has outlasted the limit', async () => {
@@ -279,55 +419,58 @@ describe('masonOutage', () => {
   })
 
   it('asks a lease again under an outage with the same request id, and gets the grant back', async () => {
-    const fake = fakeMason()
-    fake.devices.addPhone({ id: 'phone-1@lab', platform: 'ios' })
-    const time = clockAndSleep()
-    const client = devicesClient({
-      target: testTarget({ key: fake.devices.key }),
-      transport: fake.transport,
-      sleep: async () => undefined
-    })
-    // The grant is made, but its answer is lost to the outage four times:
-    let lost = 0
-    const inner = fake.transport
-    fake.transport = async request => {
-      const answer = await inner(request)
-      if (
-        request.url.pathname.endsWith('/leases') &&
-        request.method === 'POST' &&
-        ++lost <= 4
-      )
-        return {
-          status: 503,
-          headers: { 'x-maestro-error-code': 'PEER_UNAVAILABLE' },
-          body: Buffer.alloc(0)
-        }
-      return answer
-    }
-    const watched = new MasonWatch(
-      devicesClient({
-        target: testTarget({ key: fake.devices.key }),
-        transport: fake.transport,
-        sleep: async () => undefined
-      }),
-      time
-    )
-    const lease = await watched.client.lease('phone-1@lab', {
+    const { fake, client } = await setup()
+    // The grant is made, but its answer is lost for longer than the library's
+    // own retries:
+    let lostAnswers = 0
+    fake.devices.lose = ({ method, path }) =>
+      method === 'POST' && path === 'leases' && ++lostAnswers <= 5
+    const watch = new MasonWatch(client, clockAndSleep())
+    const lease = await watch.client.lease(IOS, {
       ttlSec: 60,
       label: 'edge-e2e r1'
     })
-    assert.equal(lease.id, 'lease-1@lab')
     assert.equal(fake.devices.leases.size, 1)
+    assert.ok(fake.devices.leases.has(lease.id))
     const ids = fake.devices.seen
       .filter(row => row.method === 'POST' && row.path === 'leases')
       .map(row => row.requestId)
-    assert.ok(ids.length >= 2)
+    assert.equal(ids.length, 6)
     assert.equal(new Set(ids).size, 1)
-    assert.equal(client.leaseOf('phone-1@lab'), undefined)
-    // The live listing names it:
-    assert.deepEqual(
-      (await watched.client.leases()).map(row => row.label),
-      ['edge-e2e r1']
+  })
+
+  it('ends a grant it found again and could not read, once the ride is over', async () => {
+    const released: string[] = []
+    const lines: string[] = []
+    let tries = 0
+    let refuse = false
+    const client: any = {
+      lease: async () => {
+        // Found on the first try, and unread for as long as Mason is away:
+        throw Object.assign(
+          ++tries < 3 ? away('PEER_UNAVAILABLE') : away('LEASE_EXPIRED'),
+          { details: { lease: 'lease-5@lab' } }
+        )
+      },
+      release: async (id: string) => {
+        released.push(id)
+        if (refuse) throw away('FORBIDDEN')
+      }
+    }
+    const watch = new MasonWatch(client, {
+      ...clockAndSleep(),
+      say: line => lines.push(line)
+    })
+    const ask = async (): Promise<unknown> =>
+      await watch.mason.lease({ device: IOS, ttlSec: 60, holder: 'l' })
+    await assert.rejects(ask(), /LEASE_EXPIRED/)
+    assert.equal(tries, 3)
+    assert.deepEqual(released, ['lease-5@lab'])
+    refuse = true
+    await assert.rejects(ask(), /LEASE_EXPIRED/)
+    assert.match(
+      lines.slice(-1)[0],
+      /could not release phone-1@lab \(lease lease-5@lab\): away \(FORBIDDEN\)/
     )
   })
 

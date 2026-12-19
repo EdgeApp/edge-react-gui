@@ -56,11 +56,12 @@ describe('the real harness', () => {
     await new Promise(resolve => control.close(resolve))
   })
 
-  const bench = (): {
+  const bench = async (): Promise<{
     fake: ReturnType<typeof fakeMason>
     deps: ReturnType<typeof runDeps>
-  } => {
+  }> => {
     const fake = fakeMason()
+    await fake.target()
     fake.devices.addPhone({ id: IOS, platform: 'ios' })
     fake.devices.addPhone({ id: 'phone-2@lab', platform: 'android' })
     const deps = runDeps(fake, {
@@ -116,7 +117,7 @@ describe('the real harness', () => {
   })
 
   it('passes the hello world, with its checkpoint layers in result.json', async () => {
-    const { fake, deps } = bench()
+    const { fake, deps } = await bench()
     const answer = await runTest(deps, options(HELLO))
     assert.equal(answer.status, 'passed', answer.reason)
     assert.equal(answer.exitCode, 0)
@@ -129,11 +130,21 @@ describe('the real harness', () => {
     )
     assert.equal(json.runner.devices.phone.id, IOS)
     assert.ok(existsSync(join(answer.runDir, 'wallets-listed-phone.png')))
+    // Two attaches, the setup's and the harness's, alike; one lease, which
+    // only the runner takes and ends:
+    const sent = (method: string, path: RegExp): number =>
+      fake.devices.seen.filter(
+        row => row.method === method && path.test(row.path)
+      ).length
+    assert.equal(sent('POST', /\/attach$/), 2)
+    assert.equal(sent('POST', /^leases$/), 1)
+    assert.equal(sent('DELETE', /^leases\//), 1)
+    assert.equal(sent('POST', /\/renew$/), 0)
     assert.equal(fake.devices.leases.size, 0)
   })
 
   it('runs the tour to unbaselined: its golden new, the AI checks and both videos', async () => {
-    const { fake, deps } = bench()
+    const { fake, deps } = await bench()
     const runDir = mkdtempSync(join(tmpdir(), 'edge-e2e-real-'))
     // The bucket is empty, so a checkout that pins the golden is blocked;
     // the comparison itself is the next test's.
@@ -232,7 +243,7 @@ describe('the real harness', () => {
   })
 
   it('compares the pinned golden in the harness when the bucket holds it', async () => {
-    const { fake, deps } = bench()
+    const { fake, deps } = await bench()
     const key = 'platform/devices/tour#tour/settings-scrolled-ios-phone-ios26'
     // The harness compares only a pinned golden, and pins live in the GUI
     // checkout, which this test never writes. Run it on a checkout holding
@@ -286,7 +297,7 @@ describe('the real harness', () => {
   })
 
   it('records a recording Mason refuses to start (COMMAND_FAILED) as not available, and runs on', async () => {
-    const { fake, deps } = bench()
+    const { fake, deps } = await bench()
     fake.devices.fail = ({ path }) =>
       path.endsWith('/commands/startRecording')
         ? {

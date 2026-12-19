@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 
 import { errorLine } from '../../errors'
+import { networkCode } from '../../masonOutage'
 import { forgetAll, hide } from '../../redact'
 import {
   type FakeMason,
@@ -40,7 +41,6 @@ import {
   type MasonClient,
   masonClient,
   type MasonHttpRequest,
-  networkCode,
   packRecordOf,
   type PackRequest,
   packRunRequest,
