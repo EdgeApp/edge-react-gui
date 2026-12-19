@@ -2,6 +2,7 @@ import { MasonError } from '@edge.app/mason'
 import { describe, expect, it } from '@jest/globals'
 import { asBoolean, asObject } from 'cleaners'
 
+import { cleanUp } from '../rigs/cleanUp'
 import { cliOk, cliRequirePlugins, cliWalletNames } from '../rigs/edgeCli'
 import {
   launchOffStack,
@@ -461,6 +462,29 @@ describe('withBitcoinAlert', () => {
     expect(calls.slice(3)).toEqual([
       { remove: RATES_DATA, ids },
       { rates: null }
+    ])
+  })
+})
+
+describe('cleanUp', () => {
+  it('runs every step and throws the first failure after a body that passed', async () => {
+    const logs: string[] = []
+    const ran: string[] = []
+    const step = (name: string, fails: boolean) => async (): Promise<void> => {
+      ran.push(name)
+      if (fails) throw new Error(`${name} failed`)
+    }
+    await expect(
+      cleanUp(contextOf(makeFakeDevice(), logs), true, [
+        step('first', true),
+        step('second', true),
+        step('third', false)
+      ])
+    ).rejects.toThrow('first failed')
+    expect(ran).toEqual(['first', 'second', 'third'])
+    expect(logs).toEqual([
+      'cleanup failed: first failed',
+      'cleanup failed: second failed'
     ])
   })
 })
