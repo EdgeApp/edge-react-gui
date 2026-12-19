@@ -731,6 +731,75 @@ describe('the e2e CLI', () => {
     )
   })
 
+  it('checks whether a stack reaches the CAPTCHA providers, by id and by handle file', async () => {
+    const { gui, run, lines, relay, home, mason } = await harness()
+    assert.equal(await run(['stack', 'up', '--api-keys', gui.apiKeysPath]), 0)
+    const handle = join(home, '.cache', 'edge-e2e', 'stacks', `${UP_ID}.json`)
+    const answer = (prosopo: string): void => {
+      relay.sshAnswers = [
+        {
+          match: 'siteverify',
+          result: {
+            stdout: `api.hcaptcha.com 200 0\napi.prosopo.io ${prosopo}\nwww.google.com 200 0\n`
+          }
+        }
+      ]
+    }
+    const check = async (
+      ref: string,
+      env?: Record<string, string>
+    ): Promise<number> => {
+      lines.length = 0
+      return await run(['stack', 'check', 'egress', '--stack', ref], env)
+    }
+    answer('400 0')
+    for (const ref of [UP_ID, handle]) {
+      assert.equal(await check(ref), 0)
+      assert.deepEqual(lines, [
+        'api.hcaptcha.com: answered 200',
+        'api.prosopo.io: answered 400',
+        'www.google.com: answered 200'
+      ])
+      const [last] = relay.calls.slice(-1)
+      assert.equal(last.machine, mason.machines[0].id)
+    }
+    answer('000 28')
+    assert.equal(await check(handle), 2)
+    assert.deepEqual(lines, [
+      'api.hcaptcha.com: answered 200',
+      'api.prosopo.io: no answer (curl exit 28)',
+      'www.google.com: answered 200',
+      'blocked: the stack cannot reach api.prosopo.io'
+    ])
+    // A relay that fails says nothing of the providers:
+    relay.sshAnswers = [{ match: 'siteverify', result: { code: 255 } }]
+    assert.equal(await check(UP_ID), 3)
+    assert.match(lines[0], /^harness-error: the egress check did not run/)
+
+    // The refusals:
+    assert.equal(await check(handle, { ...MASON_ENV, MASON_API_KEY: KEY_B }), 2)
+    assert.match(lines[0], /^blocked: no stack .* among the machines/)
+    const bare = join(home, 'bare.json')
+    writeFileSync(bare, '{"name":"p01"}')
+    assert.equal(await check(bare), 2)
+    assert.equal(lines[0], `blocked: ${bare} names no stack id`)
+    writeFileSync(bare, '{')
+    assert.equal(await check(bare), 2)
+    assert.equal(lines[0], `blocked: ${bare} is not a JSON handle file`)
+    assert.equal(await run(['stack', 'check', 'egress']), 2)
+    assert.match(
+      lines[lines.length - 1],
+      /^blocked: stack check egress needs --stack/
+    )
+    for (const words of [[], ['ingress'], ['egress', 'x']]) {
+      assert.equal(await run(['stack', 'check', ...words, '--stack', UP_ID]), 2)
+      assert.match(
+        lines[lines.length - 1],
+        /^blocked: stack check takes egress/
+      )
+    }
+  })
+
   it('hands the stack commands a module cache, and refuses the bucket to a command that did not fetch it', () => {
     const config = defaultConfig({ HOME: tmpdir() })
     const print = (): void => undefined
