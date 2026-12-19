@@ -814,11 +814,15 @@ its own stack and phone:
 
 1. Every lane is checked as in step 1 above. One that cannot run, or is
    named twice, starts none of them.
-2. The phones are listed once. At most as many lanes of a phone class run at
-   once as it has free phones, not counting excluded ones, and at least one,
-   which waits for a phone as a run does. `--parallel` caps them all.
-3. The stack image is made if it is missing (`stack image`), once, before
+2. The stack image is made if it is missing (`stack image`), once, before
    the first lane. If that fails, no lane starts.
+3. The phones are listed. At most as many lanes of a phone class run at
+   once as it has free phones, not counting excluded ones, and at least one,
+   which waits for a phone as a run does. `--parallel` caps them all. When a
+   lane has waited in vain and no other of its class is running, the phones
+   are listed again. With none free, the class's other lanes are `blocked`,
+   `not run: no free <class> on <target>`, with no stack and no `lane.json`,
+   so one command waits for a class once. The other classes' lanes go on.
 4. The lanes start in the order given. One whose class has no phone left
    does not hold up one whose class has. Each line a lane prints is shown as
    `[<lane>] …`.
