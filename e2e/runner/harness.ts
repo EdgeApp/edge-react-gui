@@ -35,6 +35,10 @@ export interface NormalizedNeeds {
     }>
     apps: string[]
   }>
+  /** Where the accounts come from; absent from an older harness, as `funds` is. */
+  world?: 'fixture' | 'fresh' | 'secret'
+  /** The scenarios spend from the fund pool. */
+  funds?: boolean
   fixtures: string[]
   secrets: string[]
   /** The spec calls `ctx.cli`: the runner builds the checkout's CLI and hands a session. */
@@ -42,7 +46,8 @@ export interface NormalizedNeeds {
   stack: 'isolated'
   /** Scenario name → its stack's needs (`push: 'deliver'`); absent from an older harness. */
   stackOptions?: Record<string, { push?: PushMode }>
-  minutes: number
+  /** Scenario name → its own minutes; an older harness gives one number for them all. */
+  minutes: Record<string, number>
 }
 
 export interface StackHandle {
