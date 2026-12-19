@@ -1748,9 +1748,16 @@ describe('lanes run', () => {
       b.fake.devices.phones[0].ready = false
     }
     // Freed by the time a has given up:
-    const freed = lanesBench(names, first({ status: 'blocked' }))
+    const freed = lanesBench(names, lane => {
+      if (lane === 'a')
+        freed.fake.devices.addPhone({ id: 'phone-3@lab', platform: 'ios' })
+      return first({ status: 'blocked' })(lane)
+    })
     assert.equal((await freed.lanes()).status, 'blocked')
     assert.deepEqual(starts(freed), names)
+    // Both phones free by then are used, though one was at the start:
+    assert.ok(freed.lines.includes('1 free ios-phone on mason.example.test'))
+    assert.equal(freed.most.phone, 2)
 
     // Blocked before it waited, or with a phone:
     for (const end of [
@@ -1957,7 +1964,9 @@ describe('lanes run', () => {
   })
 
   it("releases a dead lane's phone by its own label alone, before another lane starts", async () => {
-    const label = 'edge-e2e lane-a-ios-app-20261204-120000-aaaa'
+    // As a lane run of it makes it:
+    const own = bench({ lane: { name: 'a' }, scenarios: { one: PASS } })
+    const { label } = laneJson(await own.lane({ lane: 'a' }))
     const b = lanesBench(['a', 'b'], lane =>
       lane === 'a' ? { label } : { status: 'passed' }
     )
