@@ -43,6 +43,9 @@ export default defineHarness({
     'src/components/modals/ButtonsModal.tsx',
     'src/components/scenes/SwapCreateScene.tsx',
     'e2e/core/priceAlert.ts',
+    'e2e/core/rateHistory.ts',
+    'e2e/core/serverChecks.ts',
+    'e2e/rigs/cleanUp.ts',
     'e2e/rigs/notifications.ts',
     'e2e/rigs/priceAlert.ts'
   ],
