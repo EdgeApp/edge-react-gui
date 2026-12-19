@@ -38,9 +38,13 @@ import {
 } from '../../../rigs/launch'
 import { openPasswordSignIn, signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
-import { goBack, openAssets } from '../../../rigs/navigation'
+import { goBack, openAssets, scrollToEnd } from '../../../rigs/navigation'
 import { WALLET_PRICES } from '../../../rigs/prices'
-import { openSettings, openSideMenu } from '../../../rigs/sideMenu'
+import {
+  openSettings,
+  openSideMenu,
+  SETTINGS_SCROLL_MS
+} from '../../../rigs/sideMenu'
 import { endQuoteSearch, EXCHANGE_ERROR } from '../../../rigs/swap'
 import { tapFirm } from '../../../rigs/tap'
 
@@ -287,8 +291,16 @@ async function openMarkets(ctx: EdgeE2eContext): Promise<void> {
 async function sendLogs(ctx: EdgeE2eContext): Promise<void> {
   const device = ctx.device('phone')
   await openSideMenu(ctx, 'phone')
-  // The row is at the foot of Settings:
-  await openSettings(ctx, 'phone', 'Export Logs')
+  await openSettings(ctx, 'phone')
+  // The button is at the foot of Settings. Scrolling until it shows can stop
+  // with it under Android's navigation bar, which would take the tap:
+  await device.scrollUntilVisible({
+    element: { text: 'Export Logs' },
+    direction: 'DOWN',
+    timeout: SETTINGS_SCROLL_MS
+  })
+  await scrollToEnd(ctx, 'phone')
+  await tapFirm(device, { text: 'Export Logs' })
   // The send button names the app (`Send to Edge`, or the develop app's name):
   await tapFirm(device, { text: 'Send to .*' })
   await device.assertVisible({ text: 'Logs have been sent', timeout: 60000 })
