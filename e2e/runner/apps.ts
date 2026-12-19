@@ -57,11 +57,11 @@ export interface AppsContext {
   devices: Pick<DevicesClient, 'install' | 'uninstall' | 'attach' | 'detach'>
   buildsDir: string
   /**
-   * Downloads a build from the builds server to a file, through the part
-   * file given, renamed into place once whole, within BUILD_DOWNLOAD_MS
-   * (build/mason.ts downloadTo).
+   * Downloads a build from the builds server to a file, which appears there
+   * once it is whole, within BUILD_DOWNLOAD_MS (masonClient.ts
+   * downloadBuild).
    */
-  download: (buildId: number, path: string, part: string) => Promise<void>
+  download: (buildId: number, path: string) => Promise<void>
   say: (line: string) => void
   onStep?: (phase: AppPhase) => void
   /** Waits between looks for Android's chooser (tests pass a fake). */
@@ -312,12 +312,13 @@ const EXTENSIONS: Record<string, string> = { ios: 'ipa', android: 'apk' }
  * The build's file, downloaded once per build id into `<buildsDir>/<id>/`
  * and reused after that (a partial download is never taken for one). The
  * download holds the directory's lock, which names when it must end
- * (BUILD_DOWNLOAD_MS), and writes this run's own `<file>.<run id>.part`,
- * renamed into place once whole; a run that waited for the lock finds the
- * finished file and reuses it. Part files named that way found there under
- * the lock are a gone run's (only the holder writes one), and are removed;
- * a bare `<file>.part` is left alone, as an older runner, which takes no
- * lock, may still be writing it.
+ * (BUILD_DOWNLOAD_MS), and Mason's library writes a part file of its own,
+ * `<file>.part-<uuid>`, renamed into place once whole; a run that waited for
+ * the lock finds the finished file and reuses it. Part files found there
+ * under the lock are a killed run's (only the holder writes one), and are
+ * removed, those an older runner named `<file>.<run id>.part` among them. A
+ * bare `<file>.part` is left alone, as a still older runner, which takes no
+ * lock, may be writing it.
  */
 export async function localBuild(
   ctx: Pick<AppsContext, 'buildsDir' | 'download' | 'say' | 'lock'>,
@@ -341,23 +342,19 @@ export async function localBuild(
   const file = join(dir, name)
   return await withDirLock(
     dir,
-    async holder => {
+    async () => {
       const after = kept()
       if (after != null) return reuse(after)
       for (const left of readdirSync(dir).filter(
         entry =>
-          entry.startsWith(`${name}.`) &&
-          entry.endsWith('.part') &&
-          entry !== `${name}.part`
+          entry.startsWith(`${name}.part-`) ||
+          (entry.startsWith(`${name}.`) &&
+            entry.endsWith('.part') &&
+            entry !== `${name}.part`)
       ))
         rmSync(join(dir, left), { force: true })
-      const part = `${file}.${holder.runId}.part`
       ctx.say(`build ${build.id}: downloading from the builds server`)
-      try {
-        await ctx.download(build.id, file, part)
-      } finally {
-        rmSync(part, { force: true })
-      }
+      await ctx.download(build.id, file)
       ctx.say(`build ${build.id}: downloaded`)
       return file
     },

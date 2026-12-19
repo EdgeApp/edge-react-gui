@@ -41,7 +41,7 @@ import {
 } from 'node:fs'
 import { join, sep } from 'node:path'
 
-import { Blocked, HarnessFault } from '../errors'
+import { Blocked, HarnessFault, wireStatusOf } from '../errors'
 import { type Exec, type ExecOptions, mustSucceed } from '../exec'
 import {
   holderAlive,
@@ -248,7 +248,7 @@ export async function claim<T>(
             at: now().toISOString(),
             name: error instanceof Error ? error.name : 'Error',
             message: errorText(error),
-            status: (error as { status?: number })?.status
+            status: wireStatusOf(error)
           })
         throw error
       }

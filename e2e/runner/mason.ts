@@ -20,11 +20,6 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import {
-  httpsTransport,
-  type MasonHttpResponse,
-  type MasonTransport
-} from './compositions/build/mason'
 import { Blocked } from './errors'
 import { remember } from './redact'
 
@@ -163,33 +158,3 @@ export const pinMismatchOf = (target: MasonTarget): string =>
   `Mason's certificate at ${
     target.origin
   } does not match the pin of ${workKeyOf(target)}`
-
-/**
- * One JSON request to the work target's master with a key (the work key,
- * or the tester key on the same origin and pin). Answers the status and the
- * parsed body (`undefined` when it is empty or not JSON) beside the raw
- * answer; the caller decides what a status means.
- */
-export async function masonJson(
-  target: MasonTarget,
-  key: string,
-  method: string,
-  path: string,
-  transport: MasonTransport = httpsTransport
-): Promise<{ status: number; json: any; answer: MasonHttpResponse }> {
-  const answer = await transport({
-    method,
-    url: new URL(`${target.origin}${path}`),
-    headers: { accept: 'application/json', authorization: `Bearer ${key}` },
-    pin: target.pin,
-    pinMismatch: pinMismatchOf(target)
-  })
-  const text = answer.body.toString('utf8')
-  let json: any
-  try {
-    json = text === '' ? undefined : JSON.parse(text)
-  } catch (error) {
-    json = undefined
-  }
-  return { status: answer.status, json, answer }
-}

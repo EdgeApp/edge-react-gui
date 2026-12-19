@@ -139,8 +139,7 @@ async function harness(): Promise<Harness> {
   // The machines client and relay of the key the run's environment names:
   const contextFor = (key: string): Partial<StackContext> => ({
     machines: machinesClient({
-      target: testTarget({ key }),
-      transport: mason.transport,
+      master: mason.open({ target: testTarget({ key }) }),
       sleep: async () => undefined,
       pollMs: 0
     }),
@@ -168,7 +167,7 @@ async function harness(): Promise<Harness> {
       env: { HOME: homeDir, EDGE_E2E_CONFIG: configFile, ...env },
       print: line => lines.push(line),
       checkout: gui.path,
-      masonTransport: mason.transport,
+      openMaster: mason.open,
       s3For: () => s3,
       context: contextFor(env.MASON_API_KEY ?? ''),
       masonBin: async () => FAKE_MASON_BIN,
@@ -184,7 +183,7 @@ async function harness(): Promise<Harness> {
   ): Promise<unknown> => {
     const runEnv = { HOME: homeDir, EDGE_E2E_CONFIG: configFile, ...env }
     const deps = {
-      masonTransport: mason.transport,
+      openMaster: mason.open,
       context: contextFor(env.MASON_API_KEY ?? '')
     }
     return await runDepsOf(
@@ -204,7 +203,7 @@ async function harness(): Promise<Harness> {
   ): Promise<{ id: string; handle: StackHandle }> => {
     const runEnv = { HOME: home, EDGE_E2E_CONFIG: configFile, ...MASON_ENV }
     const deps = {
-      masonTransport: mason.transport,
+      openMaster: mason.open,
       s3For: () => s3,
       context: contextFor(TEST_WORK_KEY)
     }
@@ -835,7 +834,7 @@ describe('e2e build and builds prune', () => {
         exec: exec.exec,
         remoteFor: module => world.origins[module]
       },
-      masonTransport: mason.transport,
+      openMaster: mason.open,
       build: {
         exec: exec.exec,
         env: { ...FIXTURE_GIT_ENV },
@@ -1065,14 +1064,13 @@ describe('e2e secrets check', () => {
   ): Promise<{ code: number; lines: string[]; mason: FakeMason }> {
     const mason = fakeMason()
     setup(mason)
-    // The devices checks go through Mason's library, to the served fake:
+    // Every check goes through Mason's library, to the served fake:
     const { origin, pin = '' } = await mason.target()
     const lines: string[] = []
     const home = mkdtempSync(join(tmpdir(), 'edge-e2e-cli-check-'))
     const code = await main(['secrets', 'check'], {
       env: { HOME: home, ...env, MASON_URL: origin, MASON_PIN: pin },
-      print: line => lines.push(line),
-      masonTransport: mason.transport
+      print: line => lines.push(line)
     })
     return { code, lines, mason }
   }
@@ -1146,7 +1144,7 @@ describe('e2e secrets check', () => {
     assert.equal(code, 2)
     assert.ok(
       lines.includes(
-        'testMachines.lease: Mason answered 403: your work key (MASON_API_KEY) needs testMachines.lease'
+        'testMachines.lease: 127.0.0.1 answered 403 to the test machine list: your work key (MASON_API_KEY) needs testMachines.lease (Forbidden)'
       ),
       lines.join('\n')
     )

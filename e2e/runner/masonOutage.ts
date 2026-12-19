@@ -52,9 +52,9 @@ const NETWORK_CODES = new Set([
   'UND_ERR_CONNECT_TIMEOUT'
 ])
 
-/** The library's two messages for its own time limit, which has no code. */
+/** The library's messages for its own time limit, which has no code. */
 const TIME_LIMIT =
-  /\bno response within \d+ms|did not finish the TLS handshake within \d+ms/
+  /\bno (?:response|free connection) within \d+ms|did not finish the TLS handshake within \d+ms/
 
 /**
  * Why a call failed on the network: the lost connection's code, from the
@@ -109,6 +109,18 @@ export function outageOf(error: unknown): string | undefined {
   if (typeof code === 'string' && OUTAGE_CODES.has(code) && cause == null)
     return code
   return undefined
+}
+
+/**
+ * Why a call to the master may be asked again: `HTTP <status>` for a 502, 503
+ * or 504, or the code of a connection that was lost or never made. An unknown
+ * host is ridden here, as it is not for a device. Any other answer, a refused
+ * certificate and a call its caller ended are none.
+ */
+export function masterAwayOf(error: unknown): string | undefined {
+  const status = wireStatusOf(error)
+  if (status == null) return networkCode(error)
+  return status in AWAY_STATUSES ? `HTTP ${status}` : undefined
 }
 
 /** A limit as people say it: `30 s`, or `5 min`. */

@@ -125,8 +125,7 @@ function world(overrides: Partial<StackContext> = {}): World {
     const home = mkdtempSync(join(tmpdir(), 'edge-e2e-pool-'))
     return {
       machines: machinesClient({
-        target: testTarget({ key }),
-        transport: mason.transport,
+        master: mason.open({ target: testTarget({ key }) }),
         sleep: async () => undefined,
         pollMs: 0
       }),

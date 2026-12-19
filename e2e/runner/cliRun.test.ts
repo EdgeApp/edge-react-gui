@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   writeFileSync
 } from 'node:fs'
@@ -21,7 +22,6 @@ import {
   runDepsOf,
   wiringOf
 } from './cli'
-import { downloadTo } from './compositions/build/mason'
 import { CHECKOUT } from './load'
 import { NO_TARGET } from './mason'
 import { forgetAll } from './redact'
@@ -428,7 +428,7 @@ describe('the run, devices and goldens commands', () => {
       await main(args, {
         env: s.env,
         print: line => s.lines.push(line),
-        masonTransport: s.fake.transport,
+        openMaster: s.fake.open,
         s3For: () => s3
       })
     assert.equal(
@@ -484,7 +484,7 @@ describe('the run, devices and goldens commands', () => {
       await main(args, {
         env: s.env,
         print: line => s.lines.push(line),
-        masonTransport: s.fake.transport,
+        openMaster: s.fake.open,
         s3For: () => s3,
         checkout: gui
       })
@@ -536,7 +536,7 @@ describe('the run, devices and goldens commands', () => {
       MASON_SECRETS_KEY: TEST_TESTER_KEY
     }
     const depsFor = (): ReturnType<typeof runDepsOf> => {
-      const deps = { masonTransport: mason.transport }
+      const deps = { openMaster: mason.open }
       return runDepsOf(
         testConfig(),
         wiringOf(env, deps),
@@ -784,20 +784,15 @@ describe('the run, devices and goldens commands', () => {
     assert.equal(commits != null, true)
   })
 
-  it("downloads a build to the run's own part file, within BUILD_DOWNLOAD_MS", async () => {
+  it('downloads a build whole, on the work key, within BUILD_DOWNLOAD_MS', async t => {
     const s = await served()
     try {
       const config = JSON.parse(readFileSync(s.configFile, 'utf8'))
-      const given: Array<Parameters<typeof downloadTo>[0]> = []
+      const wiring = wiringOf(s.env, {})
       const deps = runDepsOf(
         { ...testConfig(), ...config },
-        wiringOf(s.env, {}),
-        {
-          downloadTo: async options => {
-            given.push(options)
-            return await downloadTo(options)
-          }
-        },
+        wiring,
+        {},
         line => s.lines.push(line),
         s.env
       )
@@ -806,16 +801,20 @@ describe('the run, devices and goldens commands', () => {
         commit: 'c'.repeat(40),
         platform: 'ios'
       })
-      const file = join(s.home, 'edge.ipa')
-      await deps.download(build.id, file, `${file}.run-1.part`)
-      assert.ok(readFileSync(file).equals(s.fake.buildBytes(build.id)))
+      const dir = join(s.home, 'builds')
+      mkdirSync(dir)
+      const file = join(dir, 'edge.ipa')
+      const timers = t.mock.method(globalThis, 'setTimeout')
+      await deps.download(build.id, file)
       // The lock on the build's download names its end BUILD_DOWNLOAD_MS
-      // after it is taken, and its waiters trust the download to end by
-      // then; the part file is this run's, never another runner's:
-      assert.equal(given.length, 1)
-      assert.equal(given[0].path, file)
-      assert.equal(given[0].part, `${file}.run-1.part`)
-      assert.equal(given[0].timeoutMs, BUILD_DOWNLOAD_MS)
+      // after it is taken, and its waiters trust the download to end by then:
+      const limits = timers.mock.calls.filter(
+        call => call.arguments[1] === BUILD_DOWNLOAD_MS
+      )
+      assert.equal(limits.length, 1)
+      assert.ok(readFileSync(file).equals(s.fake.buildBytes(build.id)))
+      assert.deepEqual(readdirSync(dir), ['edge.ipa'])
+      wiring.close()
     } finally {
       await s.server.close()
     }
@@ -851,7 +850,7 @@ describe('the run, devices and goldens commands', () => {
         platform: 'ios'
       })
       const file = join(s.home, 'edge.ipa')
-      await deps.download(build.id, file, `${file}.run-1.part`)
+      await deps.download(build.id, file)
       assert.ok(readFileSync(file).equals(s.fake.buildBytes(build.id)))
       assert.equal(typeof (await deps.goldens()).get, 'function')
       assert.equal(typeof deps.control(STACK).restoreWorld, 'function')
@@ -865,13 +864,10 @@ describe('the run, devices and goldens commands', () => {
         () => undefined,
         bare
       )
-      await assert.rejects(
-        noUrl.download(1, file, `${file}.run-1.part`),
-        (error: Error) => {
-          assert.equal(error.message, NO_TARGET)
-          return true
-        }
-      )
+      await assert.rejects(noUrl.download(1, file), (error: Error) => {
+        assert.equal(error.message, NO_TARGET)
+        return true
+      })
       assert.equal(
         deps.load(join(CHECKOUT, 'e2e/tests/accounts/login/wallets.e2e.ts'))
           .spec.id,

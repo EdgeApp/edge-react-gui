@@ -166,7 +166,7 @@ export interface RunDeps {
   readStack: (ref: string) => Promise<StackHandle>
   control: (handle: StackHandle) => ControlClient
   goldens: () => Promise<GoldenStore>
-  download: (buildId: number, path: string, part: string) => Promise<void>
+  download: (buildId: number, path: string) => Promise<void>
   /** Builds the checkout's CLI (edgeCli.ts), for a spec that declares `cli: true`. */
   edgeCli: (checkout: string) => Promise<EdgeCli>
   containment?: Containment

@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import type {
-  MasonHttpRequest,
-  MasonTransport
-} from './compositions/build/mason'
-import { MasonError } from './errors'
+import type { MasonError } from '@edge.app/mason'
+
+import {
+  Blocked,
+  HarnessFault,
+  sentenceOf,
+  statusOf,
+  wireStatusOf
+} from './errors'
 import {
   LIVE_STATES,
   logTail,
@@ -13,59 +17,66 @@ import {
   PAIR_TIMEOUT_MS,
   READ_RETRIES
 } from './machines'
-import { fakeMason, TEST_WORK_KEY, testTarget } from './test/fakeMason'
+import {
+  failingLookup,
+  type FakeFault,
+  fakeMason,
+  type FakeMasterOptions,
+  TEST_WORK_KEY
+} from './test/fakeMason'
 
-function client(
-  transport?: MasonTransport,
-  options: { clock?: () => number } = {}
-): {
+/**
+ * The machines client on a fake Mason. The library's own retries are left
+ * out, so a request the fake counts is one this module made, unless `master`
+ * gives them back.
+ */
+async function client(
+  options: {
+    clock?: () => number
+    master?: FakeMasterOptions
+    /** What the fake's first calls meet, in order. */
+    faults?: FakeFault[]
+  } = {}
+): Promise<{
   mason: ReturnType<typeof fakeMason>
   machines: ReturnType<typeof machinesClient>
   slept: number[]
-} {
+}> {
+  const { clock, faults = [] } = options
   const mason = fakeMason()
+  mason.fault = () => faults.shift()
   const slept: number[] = []
   const machines = machinesClient({
-    target: testTarget(),
-    transport: transport ?? mason.transport,
+    master: await mason.master({ retryDelays: [], ...options.master }),
     sleep: async ms => {
       slept.push(ms)
     },
     pollMs: 1,
-    ...options
+    clock
   })
   return { mason, machines, slept }
 }
 
-/** A transport that answers `faults` first (a status, or a dropped connection), then the fake. */
-function faulty(
-  mason: ReturnType<typeof fakeMason>,
-  faults: Array<number | 'drop'>
-): { transport: MasonTransport; seen: MasonHttpRequest[] } {
-  const seen: MasonHttpRequest[] = []
-  return {
-    seen,
-    transport: async request => {
-      seen.push(request)
-      const fault = faults.shift()
-      if (fault === 'drop')
-        throw Object.assign(new Error('socket hang up'), {
-          code: 'ECONNRESET'
-        })
-      if (fault != null)
-        return {
-          status: fault,
-          headers: {},
-          body: Buffer.from(JSON.stringify({ error: `gateway ${fault}` }))
-        }
-      return await mason.transport(request)
-    }
+/** An answer of the master's own. */
+const answer = (status: number, body: string): FakeFault => ({
+  status,
+  headers: {},
+  body: Buffer.from(body)
+})
+
+/** A refusal's status and sentence, as the callers read them. */
+const refused =
+  (status: number, sentence: string) =>
+  (error: unknown): boolean => {
+    assert.equal((error as Error).name, 'MasonError')
+    assert.equal(wireStatusOf(error), status)
+    assert.equal(sentenceOf(error), sentence)
+    return true
   }
-}
 
 describe('machinesClient', () => {
   it('sends each route, method and body with the work key', async () => {
-    const { mason, machines } = client()
+    const { mason, machines } = await client()
     mason.pairs.push({
       name: '*.p01.example.test',
       ip: '192.0.2.1',
@@ -134,29 +145,21 @@ describe('machinesClient', () => {
     ])
   })
 
-  it('sends the pin and a content type only with a body', async () => {
-    const seen: MasonHttpRequest[] = []
-    const mason = fakeMason()
-    const machines = machinesClient({
-      target: testTarget({ pin: 'sha256//fixture' }),
-      transport: async request => {
-        seen.push(request)
-        return await mason.transport(request)
+  it('blocks a certificate that does not match the pin, before any request', async () => {
+    const { mason, machines } = await client({
+      master: {
+        target: { pin: `sha256//${Buffer.alloc(32, 7).toString('base64')}` }
       }
     })
-    await machines.list()
-    await machines.create({ ttlMinutes: 10, purpose: 'p' })
-    assert.equal(seen[0].pin, 'sha256//fixture')
-    assert.match(
-      String(seen[0].pinMismatch),
-      /does not match the pin of your work key \(MASON_API_KEY\)$/
-    )
-    assert.equal(seen[0].headers['content-type'], undefined)
-    assert.equal(seen[1].headers['content-type'], 'application/json')
+    await assert.rejects(machines.create({ ttlMinutes: 10, purpose: 'p' }), {
+      name: 'Blocked',
+      message: /does not match the pin of your work key \(MASON_API_KEY\)$/
+    })
+    assert.deepEqual(mason.requests, [])
   })
 
   it('builds the addresses query', async () => {
-    const { mason, machines } = client()
+    const { mason, machines } = await client()
     mason.pairs.push(
       {
         name: '*.p01.example.test',
@@ -183,7 +186,7 @@ describe('machinesClient', () => {
   })
 
   it('lists only live machines, and never asks for all', async () => {
-    const { mason, machines } = client()
+    const { mason, machines } = await client()
     const states = [...LIVE_STATES, 'destroying', 'destroyed']
     assert.equal(states.length, 8)
     for (const state of states) mason.addMachine(TEST_WORK_KEY, { state })
@@ -205,7 +208,7 @@ describe('machinesClient', () => {
   })
 
   it('make waits through creating and initializing to ready', async () => {
-    const { mason, machines } = client()
+    const { mason, machines } = await client()
     const created: string[] = []
     const ready = await machines.make(
       { ttlMinutes: 10, purpose: 'p' },
@@ -222,7 +225,7 @@ describe('machinesClient', () => {
   })
 
   it('make throws on init-failed with the init log tail, and destroys the machine', async () => {
-    const second = client()
+    const second = await client()
     second.mason.machineSteps = ['initializing', 'init-failed']
     const original = second.mason.addMachine
     second.mason.addMachine = (owner, machine) => {
@@ -245,7 +248,7 @@ describe('machinesClient', () => {
   })
 
   it('make throws on destroyed with its reason', async () => {
-    const { mason, machines } = client()
+    const { mason, machines } = await client()
     mason.machineSteps = ['destroyed']
     const original = mason.addMachine
     mason.addMachine = (owner, machine) => {
@@ -267,7 +270,7 @@ describe('machinesClient', () => {
   })
 
   it('make reads a ready machine again until the address pair it was made on shows', async () => {
-    const { mason, machines, slept } = client()
+    const { mason, machines, slept } = await client()
     mason.pairs.push({
       name: '*.p01.example.test',
       ip: '192.0.2.1',
@@ -301,7 +304,7 @@ describe('machinesClient', () => {
 
   it('make gives up on a ready machine whose address pair never shows', async () => {
     let now = 0
-    const { mason, machines } = client(undefined, {
+    const { mason, machines } = await client({
       clock: () => (now += 30_000)
     })
     mason.pairs.push({
@@ -335,7 +338,7 @@ describe('machinesClient', () => {
 
   it('waitFor times out as a HarnessFault', async () => {
     let now = 0
-    const { mason, machines } = client(undefined, {
+    const { mason, machines } = await client({
       clock: () => (now += 6000)
     })
     const machine = mason.addMachine(TEST_WORK_KEY, {
@@ -362,68 +365,167 @@ describe('machinesClient', () => {
     assert.deepEqual(seen, ['creating'])
   })
 
-  it('retries reads three times on 502, 503, 504 and network failures', async () => {
-    const mason = fakeMason()
-    const { transport, seen } = faulty(mason, [502, 'drop', 504])
-    const { machines, slept } = client(transport)
+  it('asks a read again three times on 502, 503, 504 and a lost connection', async () => {
+    const { mason, machines, slept } = await client({
+      faults: [502, 'drop', 504]
+    })
     assert.deepEqual(await machines.list(), [])
-    assert.equal(seen.length, READ_RETRIES + 1)
+    assert.equal(mason.requests.length, READ_RETRIES + 1)
     assert.equal(slept.length, READ_RETRIES)
-    const once = faulty(mason, [503])
-    assert.deepEqual(await client(once.transport).machines.list(), [])
-    assert.equal(once.seen.length, 2)
+    const once = await client({ faults: [503] })
+    assert.deepEqual(await once.machines.list(), [])
+    assert.equal(once.mason.requests.length, 2)
 
     // A fourth failure is answered:
-    const more = faulty(mason, [502, 502, 502, 502])
+    const more = await client({ faults: [502, 502, 502, 502] })
+    await assert.rejects(more.machines.list(), refused(502, 'gateway 502'))
+    assert.equal(more.mason.requests.length, READ_RETRIES + 1)
+
+    const drops = await client({ faults: ['drop', 'drop', 'drop', 'drop'] })
     await assert.rejects(
-      client(more.transport).machines.list(),
-      (error: Error) => {
-        assert.ok(error instanceof MasonError)
-        assert.equal(error.status, 502)
-        assert.equal(error.sentence, 'gateway 502')
+      drops.machines.get('tm-aaaaaaaaaa'),
+      /socket hang up|ECONNRESET/
+    )
+    assert.equal(drops.mason.requests.length, READ_RETRIES + 1)
+  })
+
+  it("adds its tries to the library's own, which leave out a 503", async () => {
+    const retryDelays = [1, 1, 1]
+    // The library's four tries are one of this module's:
+    const gateway = await client({
+      master: { retryDelays },
+      faults: [502, 502, 502, 502]
+    })
+    assert.deepEqual(await gateway.machines.list(), [])
+    assert.equal(gateway.mason.requests.length, 5)
+    assert.equal(gateway.slept.length, 1)
+    const away = await client({ master: { retryDelays }, faults: [503] })
+    assert.deepEqual(await away.machines.list(), [])
+    assert.equal(away.mason.requests.length, 2)
+    assert.equal(away.slept.length, 1)
+  })
+
+  for (const code of ['ENOTFOUND', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN'])
+    it(`asks a read again after ${code}`, async () => {
+      let left = 2
+      const { machines, slept } = await client({
+        master: {
+          lookup: failingLookup(code, () => left-- > 0)
+        }
+      })
+      assert.deepEqual(await machines.list(), [])
+      assert.equal(slept.length, 2)
+    })
+
+  it(
+    "asks a read again past the library's time limit, but never a call its caller ended",
+    { timeout: 10_000 },
+    async () => {
+      const { mason, machines, slept } = await client({
+        master: { limitMs: 150 },
+        faults: ['silent']
+      })
+      assert.deepEqual(await machines.list(), [])
+      assert.equal(mason.requests.length, 2)
+      assert.equal(slept.length, 1)
+
+      const ended = new AbortController()
+      const aborted = await client({
+        master: { signal: ended.signal },
+        faults: ['silent']
+      })
+      const listing = assert.rejects(aborted.machines.list(), {
+        code: 'INTERRUPTED'
+      })
+      setTimeout(() => {
+        ended.abort()
+      }, 50)
+      await listing
+      assert.equal(aborted.slept.length, 0)
+    }
+  )
+
+  it(
+    'never repeats a write, whatever it met',
+    { timeout: 10_000 },
+    async () => {
+      // With the library's own retries in place, which leave a write alone.
+      // A 2xx that is not JSON, a lost answer and a silent master may each
+      // have followed an accepted create:
+      const faults: FakeFault[] = [
+        502,
+        503,
+        504,
+        'drop',
+        'lose',
+        'silent',
+        answer(201, '<html>made</html>')
+      ]
+      for (const fault of faults) {
+        const what = JSON.stringify(fault)
+        const { mason, machines, slept } = await client({
+          master: { retryDelays: [1, 1, 1], limitMs: 150 },
+          faults: [fault, fault, fault]
+        })
+        await assert.rejects(
+          machines.create({ ttlMinutes: 10, purpose: 'p' }),
+          (error: Error) => {
+            // None is one a caller takes for a pair that was taken:
+            assert.notEqual(wireStatusOf(error), 422)
+            return true
+          },
+          what
+        )
+        await assert.rejects(machines.destroy('tm-aaaaaaaaaa'), what)
+        await assert.rejects(machines.takeSnapshot('tm-aaaaaaaaaa', {}), what)
+        assert.deepEqual(
+          mason.requests.map(item => item.method),
+          ['POST', 'DELETE', 'POST'],
+          what
+        )
+        assert.deepEqual(slept, [])
+      }
+    }
+  )
+
+  it("make asks for one machine when a create's answer is not JSON, though it was made", async () => {
+    const { mason, machines } = await client()
+    const inner = mason.answer
+    mason.answer = async request => {
+      const made = await inner(request)
+      return request.method === 'POST'
+        ? { status: 201, headers: {}, body: Buffer.from('not json') }
+        : made
+    }
+    await assert.rejects(
+      machines.make({ ttlMinutes: 10, purpose: 'p', labels: ['mine'] }),
+      (error: MasonError) => {
+        assert.equal(error.code, 'INTERNAL')
+        assert.equal(error.httpStatus, 500)
         return true
       }
     )
-    assert.equal(more.seen.length, READ_RETRIES + 1)
-
-    const drops = faulty(mason, ['drop', 'drop', 'drop', 'drop'])
-    await assert.rejects(
-      client(drops.transport).machines.get('tm-aaaaaaaaaa'),
-      /socket hang up/
+    assert.equal(
+      mason.requests.filter(item => item.method === 'POST').length,
+      1
     )
-    assert.equal(drops.seen.length, READ_RETRIES + 1)
+    // The caller finds it by its label:
+    assert.deepEqual(
+      (await machines.list()).map(machine => machine.labels),
+      [['mine']]
+    )
   })
 
-  it('never repeats a write', async () => {
-    const mason = fakeMason()
-    for (const fault of [502, 'drop'] as const) {
-      const { transport, seen } = faulty(mason, [fault])
-      const { machines } = client(transport)
-      await assert.rejects(machines.create({ ttlMinutes: 10, purpose: 'p' }))
-      await assert.rejects(machines.destroy('tm-aaaaaaaaaa'))
-      assert.equal(seen.length, 2)
-      assert.deepEqual(
-        seen.map(item => item.method),
-        ['POST', 'DELETE']
-      )
-    }
-  })
-
-  it("carries Mason's status and sentence in a MasonError", async () => {
-    const { mason, machines } = client()
+  it("carries Mason's status and sentence in the library's error", async () => {
+    const { mason, machines } = await client()
     const theirs = mason.addMachine('another-key')
+    const none = `No test machine ${theirs.id}`
     await assert.rejects(machines.get(theirs.id), (error: Error) => {
-      assert.ok(error instanceof MasonError)
-      assert.equal(error.name, 'MasonError')
-      assert.equal(error.status, 404)
-      assert.equal(error.sentence, `No test machine ${theirs.id}`)
-      assert.equal(
-        error.message,
-        `Mason answered 404: No test machine ${theirs.id}`
-      )
+      assert.ok(refused(404, none)(error))
+      assert.equal(error.message, `Mason answered 404: ${none}`)
       return true
     })
-    await assert.rejects(machines.destroy(theirs.id), { status: 404 })
+    await assert.rejects(machines.destroy(theirs.id), refused(404, none))
     assert.equal(theirs.state, 'ready')
 
     mason.pairs.push({
@@ -440,78 +542,63 @@ describe('machinesClient', () => {
         purpose: 'p',
         addressPairName: '*.p01.example.test'
       }),
-      { status: 422, sentence: 'Address pair *.p01.example.test is assigned' }
+      refused(422, 'Address pair *.p01.example.test is assigned')
     )
 
     // A sentence that is not JSON is read as text:
-    const text = machinesClient({
-      target: testTarget(),
-      transport: async () => ({
-        status: 500,
-        headers: {},
-        body: Buffer.from('upstream broke\n')
-      })
+    const text = await client({ faults: [answer(500, 'upstream broke\n')] })
+    await assert.rejects(
+      text.machines.create({ ttlMinutes: 1, purpose: 'p' }),
+      refused(500, 'upstream broke')
+    )
+  })
+
+  it('blocks a refused key, naming the call and the permission', async () => {
+    const { machines } = await client({ master: { key: 'nobody' } })
+    await assert.rejects(machines.list(), (error: Error) => {
+      assert.ok(error instanceof Blocked)
+      assert.equal(
+        error.message,
+        '127.0.0.1 answered 401 to the test machine list: your work key (MASON_API_KEY) needs testMachines.lease (Sign in or use an API key)'
+      )
+      return true
     })
-    await assert.rejects(text.create({ ttlMinutes: 1, purpose: 'p' }), {
-      status: 500,
-      sentence: 'upstream broke'
+    const { machines: forbidden } = await client({
+      faults: [answer(403, '{"error":"Forbidden"}')]
+    })
+    await assert.rejects(forbidden.snapshot('x'), {
+      name: 'Blocked',
+      message: /answered 403 to the look at snapshot x: .*testMachines\.lease/
     })
   })
 
-  it('a 2xx with no JSON, or a list that is not one, is a HarnessFault', async () => {
-    const answer =
-      (body: string): MasonTransport =>
-      async () => ({
-        status: 200,
-        headers: {},
-        body: Buffer.from(body)
-      })
-    await assert.rejects(
-      machinesClient({ target: testTarget(), transport: answer('') }).get(
-        'tm-aaaaaaaaaa'
-      ),
-      { name: 'HarnessFault' }
-    )
-    await assert.rejects(
-      machinesClient({
-        target: testTarget(),
-        transport: answer('{"a":1}')
-      }).list(),
-      { name: 'HarnessFault' }
-    )
-    assert.deepEqual(
-      await machinesClient({
-        target: testTarget(),
-        transport: answer('{}')
-      }).addresses(),
-      []
-    )
+  it('a 2xx with no JSON, or a list that is not one, is a harness error', async () => {
+    const empty = await client({ faults: [answer(200, '')] })
+    await assert.rejects(empty.machines.get('tm-aaaaaaaaaa'), error => {
+      assert.equal(statusOf(error), 'harness-error')
+      return true
+    })
+    const odd = await client({ faults: [answer(200, '{"a":1}')] })
+    await assert.rejects(odd.machines.list(), HarnessFault)
+    const none = await client({ faults: [answer(200, '{}')] })
+    assert.deepEqual(await none.machines.addresses(), [])
   })
 
   it('snapshots: a missing name answers undefined; a taken name is a 409', async () => {
-    const { mason, machines } = client()
+    const { mason, machines } = await client()
     assert.equal(await machines.snapshot('none'), undefined)
     const mine = mason.addMachine(TEST_WORK_KEY)
     await machines.takeSnapshot(mine.id, { name: 'taken' })
-    await assert.rejects(machines.takeSnapshot(mine.id, { name: 'taken' }), {
-      status: 409,
-      sentence: 'Snapshot name taken is taken by snap-1'
-    })
+    await assert.rejects(
+      machines.takeSnapshot(mine.id, { name: 'taken' }),
+      refused(409, 'Snapshot name taken is taken by snap-1')
+    )
     const other = await machines.takeSnapshot(mine.id, { mode: 'live' })
     assert.equal(other.mode, 'live')
-    const forbidden = machinesClient({
-      target: testTarget(),
-      transport: async () => ({
-        status: 403,
-        headers: {},
-        body: Buffer.from('{"error":"Forbidden"}')
-      })
-    })
-    await assert.rejects(forbidden.snapshot('x'), { status: 403 })
   })
 
   it('waitSnapshot waits for available, faults on failed or gone, and times out as a HarnessFault', async () => {
-    const { mason, machines } = client()
+    const { mason, machines } = await client()
     const mine = mason.addMachine(TEST_WORK_KEY)
     mason.snapshotSteps = ['creating', 'available']
     await machines.takeSnapshot(mine.id, { name: 'one' })
@@ -531,7 +618,7 @@ describe('machinesClient', () => {
     })
 
     let now = 0
-    const slow = client(undefined, { clock: () => (now += 40_000) })
+    const slow = await client({ clock: () => (now += 40_000) })
     const theirs = slow.mason.addMachine(TEST_WORK_KEY)
     slow.mason.snapshotSteps = []
     await slow.machines.takeSnapshot(theirs.id, { name: 'slow' })

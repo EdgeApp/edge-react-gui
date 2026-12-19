@@ -1,14 +1,15 @@
 // The testing secrets: shared service credentials (never a Mason key) kept
 // in one Mason project, read with the developer's tester key on the work
-// target's origin and pin. The runner names no project:
+// target's origin and pin, over the library's client of the master
+// (masonClient.ts `openMaster`). The runner names no project:
 //
-//   1. `GET /api/v2/projects` answers the projects the tester key's scopes
-//      cover (projects.read); it must be exactly one, the secrets' project;
-//   2. `GET /api/v2/projects/<project>/secrets` lists its variants without
-//      their contents (projects.read);
+//   1. the projects list answers those the tester key's scopes cover
+//      (projects.read); it must be exactly one, the secrets' project;
+//   2. the project's secrets list answers its variants without their
+//      contents (projects.read);
 //   3. each name's default variant is the one whose `configs` is empty;
-//   4. each is fetched by id, all at once (`GET …/secrets/:id`, secrets.read,
-//      which Mason audits as viewed);
+//   4. each is fetched by id, all at once (secrets.read, which Mason audits
+//      as viewed);
 //   5. its `{ value }`, `{ text }` or base64 `{ contents }` is remembered for
 //      redaction at once.
 //
@@ -17,16 +18,12 @@
 
 import { createPrivateKey } from 'node:crypto'
 
-import type { MasonTransport } from './compositions/build/mason'
-import { Blocked, HarnessFault } from './errors'
+import type { MasonMaster, SecretVariant } from '@edge.app/mason'
+
+import { Blocked, HarnessFault, wireStatusOf } from './errors'
 import type { PushMode } from './harness'
-import {
-  masonJson,
-  type MasonTarget,
-  type SecretsKey,
-  secretsKeyOf,
-  TESTER_KEY
-} from './mason'
+import { type MasonTarget, TESTER_KEY } from './mason'
+import { isNotJson, type Master, outcomeOf } from './masonClient'
 import { remember } from './redact'
 import type { SpaceKey } from './spaces'
 
@@ -254,26 +251,31 @@ function refusal(
   return undefined
 }
 
-/** One call with a key, a network failure being the harness's. */
-async function call(
-  target: MasonTarget,
-  key: string,
-  path: string,
+/**
+ * One call with the master's key. A refusal is answered as its status, for
+ * the caller to say, since either key may be refused here: `secrets check`
+ * expects the work key to be. A pin that does not match blocks, and a call
+ * that met no answer is the harness's failure.
+ */
+async function ask<T>(
+  master: Master,
   what: string,
-  transport?: MasonTransport
-): Promise<{ status: number; json: any }> {
+  permission: string,
+  make: (client: MasonMaster) => Promise<T>
+): Promise<{ status: number; value?: T }> {
+  const { target } = master
   try {
-    return await masonJson(target, key, 'GET', path, transport)
+    return { status: 200, value: await master.call(make) }
   } catch (error) {
-    // A pin mismatch is the caller's to fix:
-    if ((error as Error).name === 'Blocked') throw error
+    const status = wireStatusOf(error)
+    if (status != null && !isNotJson(error)) return { status }
+    const outcome = outcomeOf(error, { target, call: what, permission })
+    if (outcome instanceof Blocked) throw outcome
     throw new HarnessFault(
       `${what} on ${target.origin} failed: ${(error as Error).message}`
     )
   }
 }
-
-export const PROJECTS_PATH = '/api/v2/projects'
 
 /** The refusal for a tester key that sees no project, or several. */
 export const oneProject = (seen: number): string =>
@@ -283,17 +285,13 @@ export const oneProject = (seen: number): string =>
  * The project of the testing secrets: the one project Mason shows the tester
  * key, its scopes filtering the list.
  */
-export async function secretsProjectOf(
-  target: MasonTarget,
-  key: string,
-  transport?: MasonTransport
-): Promise<string> {
-  const { status, json } = await call(
-    target,
-    key,
-    PROJECTS_PATH,
+export async function secretsProjectOf(master: Master): Promise<string> {
+  const { target } = master
+  const { status, value: list } = await ask(
+    master,
     `listing the projects ${TESTER_KEY} sees`,
-    transport
+    'projects.read',
+    async client => await client.projects.list()
   )
   if (status === 401)
     throw new Blocked(`Mason refused ${TESTER_KEY} (${status})`)
@@ -305,94 +303,69 @@ export async function secretsProjectOf(
     throw new HarnessFault(
       `Mason answered ${status} for the projects ${TESTER_KEY} sees on ${target.origin}`
     )
-  const list: unknown = Array.isArray(json) ? json : json?.projects
   if (!Array.isArray(list))
     throw new HarnessFault(
       `Mason's list of the projects ${TESTER_KEY} sees is not a list`
     )
   const slugs = list
-    .map((item: unknown) =>
-      typeof item === 'string'
-        ? item
-        : (item as { slug?: unknown } | null)?.slug
-    )
-    .filter((slug): slug is string => typeof slug === 'string' && slug !== '')
+    .map(item => item.slug)
+    .filter(slug => typeof slug === 'string' && slug !== '')
   if (slugs.length !== 1) throw new Blocked(oneProject(slugs.length))
   return slugs[0]
 }
 
-export interface Variant {
-  id: string
-  name: string
-  configs: unknown[]
-}
+export type Variant = Pick<SecretVariant, 'id' | 'name' | 'configs'>
 
-/** Where a project's secrets are listed, and each is read by id under. */
-export const listPathOf = (project: string): string =>
-  `${PROJECTS_PATH}/${encodeURIComponent(project)}/secrets`
-
-/** Lists a project's secret variants (no contents) with a key. */
+/** Lists a project's secret variants (no contents) with the master's key. */
 export async function listVariants(
-  target: MasonTarget,
-  key: string,
-  project: string,
-  transport?: MasonTransport
+  master: Master,
+  project: string
 ): Promise<{ status: number; variants?: Variant[] }> {
-  const { status, json } = await call(
-    target,
-    key,
-    listPathOf(project),
+  const { status, value: list } = await ask(
+    master,
     `the list of the ${project} project's secrets`,
-    transport
+    'projects.read',
+    async client => await client.secrets.list(project)
   )
   if (status !== 200) return { status }
-  const list = Array.isArray(json) ? json : json?.secrets
   if (!Array.isArray(list))
     throw new HarnessFault(
       `Mason's list of the ${project} project's secrets is not a list`
     )
-  return {
-    status,
-    variants: list
-      .filter(item => item != null && typeof item === 'object')
-      .map(item => ({
-        id: String(item.id),
-        name: String(item.name),
-        configs: Array.isArray(item.configs) ? item.configs : []
-      }))
-  }
+  return { status, variants: list }
 }
 
-/** A variant's contents with a key: `{ value }`, `{ text }` or base64 `{ contents }`. */
+/**
+ * A variant's contents with the master's key: a value, a text file's text, or
+ * a binary file in base64.
+ */
 export async function fetchVariant(
-  target: MasonTarget,
-  key: string,
+  master: Master,
   project: string,
-  variant: Variant,
-  transport?: MasonTransport
+  variant: Variant
 ): Promise<{ status: number; value?: string }> {
-  const { status, json } = await call(
-    target,
-    key,
-    `${listPathOf(project)}/${encodeURIComponent(variant.id)}`,
+  const { status, value: secret } = await ask(
+    master,
     `${variant.name} of the ${project} project's secrets`,
-    transport
+    'secrets.read',
+    async client => await client.secrets.get(project, variant.id)
   )
   if (status !== 200) return { status }
-  const value =
-    typeof json?.value === 'string'
-      ? json.value
-      : typeof json?.text === 'string'
-      ? json.text
-      : typeof json?.contents === 'string'
-      ? Buffer.from(json.contents, 'base64').toString('utf8')
+  const { value, text, contents } = (secret ?? {}) as Record<string, unknown>
+  const read =
+    typeof value === 'string'
+      ? value
+      : typeof text === 'string'
+      ? text
+      : typeof contents === 'string'
+      ? Buffer.from(contents, 'base64').toString('utf8')
       : undefined
-  if (value == null)
+  if (read == null)
     throw new HarnessFault(
       `Mason's answer for ${variant.name} of the ${project} project's secrets holds no value`
     )
-  remember(value)
-  return { status, value }
+  remember(read)
+  return { status, value: read }
 }
 
 /** The default variant of each name: the one whose configs are empty. */
@@ -431,9 +404,8 @@ const runnerNameOf = (name: string): string =>
  */
 export async function fetchTestingSecrets(
   ctx: {
-    target: MasonTarget
-    secretsKey: SecretsKey
-    transport?: MasonTransport
+    /** The master, on the tester key. */
+    master: Master
     /** The secrets' project, when already found. */
     project?: string
     /** A name the spec declares, for its own refusal. */
@@ -441,11 +413,11 @@ export async function fetchTestingSecrets(
   },
   names: string[]
 ): Promise<Record<string, string>> {
-  const { target, secretsKey, transport, declared = [] } = ctx
+  const { master, declared = [] } = ctx
   if (names.length === 0) return {}
-  const project =
-    ctx.project ?? (await secretsProjectOf(target, secretsKey.key, transport))
-  const listed = await listVariants(target, secretsKey.key, project, transport)
+  const { target } = master
+  const project = ctx.project ?? (await secretsProjectOf(master))
+  const listed = await listVariants(master, project)
   const listRefusal = refusal(listed.status, 'the list', target, project)
   if (listRefusal != null) throw listRefusal
   const variants = listed.variants!
@@ -459,10 +431,7 @@ export async function fetchTestingSecrets(
     throw absent(variants, name, runnerNameOf(name), project)
   })
   const fetched = await Promise.all(
-    chosen.map(
-      async variant =>
-        await fetchVariant(target, secretsKey.key, project, variant, transport)
-    )
+    chosen.map(async variant => await fetchVariant(master, project, variant))
   )
   const out: Record<string, string> = {}
   fetched.forEach((answer, i) => {
@@ -477,13 +446,11 @@ export type SecretState = 'present' | 'missing' | 'no default variant'
 
 /** Each required name's state in the project, listed with the tester key (names only). */
 export async function checkTestingSecrets(
-  target: MasonTarget,
-  secretsKey: SecretsKey,
-  project: string,
-  transport?: MasonTransport
+  master: Master,
+  project: string
 ): Promise<Array<{ name: SecretName; state: SecretState }>> {
-  const listed = await listVariants(target, secretsKey.key, project, transport)
-  const listRefusal = refusal(listed.status, 'the list', target, project)
+  const listed = await listVariants(master, project)
+  const listRefusal = refusal(listed.status, 'the list', master.target, project)
   if (listRefusal != null) throw listRefusal
   const variants = listed.variants!
   return REQUIRED.map(name => ({
@@ -508,9 +475,8 @@ export interface TestingSecrets {
 }
 
 export function testingSecrets(options: {
-  target: () => MasonTarget
-  env: NodeJS.ProcessEnv
-  transport?: MasonTransport
+  /** Opens the master on the tester key, at the first name needed. */
+  master: () => Master
 }): TestingSecrets {
   const values = new Map<string, string>()
   // The secrets' project, found on the first fetch:
@@ -518,15 +484,10 @@ export function testingSecrets(options: {
   const get: TestingSecrets['get'] = async (names, declared = []) => {
     const missing = [...new Set(names)].filter(name => !values.has(name))
     if (missing.length > 0) {
-      const target = options.target()
-      const secretsKey = secretsKeyOf(options.env)
-      project ??= await secretsProjectOf(
-        target,
-        secretsKey.key,
-        options.transport
-      )
+      const master = options.master()
+      project ??= await secretsProjectOf(master)
       const fetched = await fetchTestingSecrets(
-        { target, secretsKey, transport: options.transport, project, declared },
+        { master, project, declared },
         missing
       )
       for (const [name, value] of Object.entries(fetched))

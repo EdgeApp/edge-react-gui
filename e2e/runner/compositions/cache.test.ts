@@ -19,6 +19,7 @@ import { Blocked, statusOf } from '../errors'
 import { type Exec, execFile, type ExecOptions, mustSucceed } from '../exec'
 import { forgetAll } from '../redact'
 import { fakeClock } from '../test/fakeClock'
+import { fakeMason } from '../test/fakeMason'
 import { fixtureGit } from '../test/fakes'
 import { lockChecked } from '../test/lockChecks'
 import {
@@ -824,6 +825,38 @@ process.stdin.on('data', chunk => {
       readFileSync(join(ctx.dir, 'claims', 'mason', 'failed.json'), 'utf8')
     )
     assert.equal(failure.status, 409)
+  })
+
+  it("blocks a holder and its waiter on the master's own refusal", async () => {
+    for (const status of [404, 409, 422]) {
+      const ctx = contextOf()
+      const timed = { ...ctx, lock: { pollMs: 5 } }
+      const use = {
+        label: 'mason',
+        step: 'its request',
+        waitMs: 60 * 60 * 1000
+      }
+      const fake = fakeMason()
+      fake.fault = () => status
+      const master = await fake.master({ retryDelays: [] })
+      let release: () => void = () => {}
+      const held = new Promise<void>(resolve => {
+        release = resolve
+      })
+      const holder = claim(timed, 'mason', use, async () => {
+        await held
+        await master.call(async client => await client.runs.list())
+      })
+      const waiter = claim(timed, 'mason', use, async () => undefined)
+      release()
+      for (const run of [holder, waiter])
+        await assert.rejects(run, (error: Error) => {
+          assert.equal(statusOf(error), 'blocked')
+          assert.match(error.message, new RegExp(`gateway ${status}`))
+          return true
+        })
+      assert.equal(fake.requests.length, 1)
+    }
   })
 
   it("passes the holder's Mason status to a waiter, and keeps a claim's own wait", async () => {

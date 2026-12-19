@@ -223,9 +223,9 @@ describe('run', () => {
     setLockRunId(undefined)
     let during: string | undefined
     const download = deps.download
-    deps.download = async (buildId, path, part) => {
+    deps.download = async (buildId, path) => {
       during = lockRunId()
-      await download(buildId, path, part)
+      await download(buildId, path)
     }
     try {
       const answer = await runTest(
@@ -946,7 +946,7 @@ export default {
         MASON_API_KEY: TEST_WORK_KEY,
         MASON_SECRETS_KEY: TEST_TESTER_KEY
       }
-      const cli = { masonTransport: b.fake.transport }
+      const cli = { openMaster: b.fake.open }
       b.deps.checkKeys = runDepsOf(
         b.deps.config,
         wiringOf(env, cli),
@@ -1329,9 +1329,7 @@ export default {
         request.url.pathname.endsWith('/leases')
       ) {
         // A person's lease carrying this run's label, which is not the run's:
-        const label = JSON.parse(
-          (request.body as Buffer).toString('utf8')
-        ).holder
+        const label = JSON.parse(request.body!.toString('utf8')).holder
         fake.devices.leases.set('lease-8@lab', {
           id: 'lease-8@lab',
           device: 'phone-2@lab',
@@ -1406,9 +1404,7 @@ export default {
         request.url.pathname.endsWith('/leases')
       ) {
         // A second lease of this run's, as an earlier lost answer left it:
-        const label = JSON.parse(
-          (request.body as Buffer).toString('utf8')
-        ).holder
+        const label = JSON.parse(request.body!.toString('utf8')).holder
         both.fake.devices.leases.set('lease-7@lab', {
           id: 'lease-7@lab',
           device: 'phone-2@lab',

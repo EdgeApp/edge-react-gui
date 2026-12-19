@@ -7,7 +7,12 @@ import { defaultConfig } from '../../config'
 import { Blocked, HarnessFault } from '../../errors'
 import { forgetAll } from '../../redact'
 import { fakeClock } from '../../test/fakeClock'
-import { type FakeMason, fakeMason, testTarget } from '../../test/fakeMason'
+import {
+  type FakeMason,
+  fakeMason,
+  type FakeRequest,
+  testTarget
+} from '../../test/fakeMason'
 import {
   DEV_SPACE,
   DEVELOP_MASONFILE,
@@ -25,7 +30,7 @@ import type { CacheContext } from '../cache'
 import { parseWiths, resolveComposition } from '../compositions'
 import { LOCK_FILE, type LockHolder, readHolder } from '../dirLock'
 import { buildComposition, type BuildContext, ownRefClaimKey } from './compose'
-import { masonClient, type MasonHttpRequest } from './mason'
+import { buildsClient } from './mason'
 import { packCacheKey, planPacks } from './packs'
 
 const config = defaultConfig({ HOME: '/nowhere' })
@@ -109,7 +114,7 @@ function harness(
     pause: async () => {
       clock += 30000
     },
-    mason: masonClient({ target: testTarget(), request: mason.transport }),
+    mason: buildsClient({ master: mason.open({ target: testTarget() }) }),
     testingKey: async () => TESTING_SPACE,
     buildTimeoutMinutes: 90
   }
@@ -262,16 +267,15 @@ async function racing<T>(
     [a, b],
     [b, a]
   ]) {
-    me.ctx.mason = masonClient({
-      target: testTarget(),
-      request: async (request: MasonHttpRequest) => {
-        if (request.method === 'POST') {
-          mark(me)
-          await readied(other)
-        }
-        return await me.mason.transport(request)
+    const mason = me.ctx.mason
+    me.ctx.mason = {
+      ...mason,
+      send: async (what, permission, ask) => {
+        mark(me)
+        await readied(other)
+        return await mason.send(what, permission, ask)
       }
-    })
+    }
     const say = me.ctx.say
     me.ctx.say = line => {
       say(line)
@@ -1294,24 +1298,22 @@ function finishOnFirstLook(
   h: Harness,
   run: ReturnType<FakeMason['addRun']>
 ): void {
-  const transport = h.mason.transport
-  h.ctx.mason = masonClient({
-    target: testTarget(),
-    request: async (request: MasonHttpRequest) => {
-      if (
-        request.method === 'GET' &&
-        request.url.pathname === '/api/v2/runs' &&
-        ['queued', 'running'].includes(run.status)
-      )
-        // The fake finishes a run on its first poll:
-        await transport({
-          method: 'GET',
-          url: new URL(`/api/v2/runs/${run.id}`, request.url),
-          headers: {}
-        })
-      return await transport(request)
-    }
-  })
+  const { mason } = h
+  const inner = mason.answer
+  mason.answer = async request => {
+    if (
+      request.method === 'GET' &&
+      request.url.pathname === '/api/v2/runs' &&
+      ['queued', 'running'].includes(run.status)
+    )
+      // The fake finishes a run on its first poll:
+      await inner({
+        method: 'GET',
+        url: new URL(`/api/v2/runs/${run.id}`, request.url),
+        headers: {}
+      })
+    return await inner(request)
+  }
 }
 
 describe('a build whose run finishes as a run looks for it', () => {
@@ -1362,7 +1364,7 @@ describe('a build whose run finishes as a run looks for it', () => {
  * call or git command that `blip` picks fails, once.
  */
 function threeRuns(blip: {
-  mason?: (request: MasonHttpRequest) => boolean
+  mason?: (request: FakeRequest) => boolean
   git?: (args: string[]) => boolean
 }): { runs: Harness[]; blipped: () => boolean } {
   const a = harness({ fresh: true })
@@ -1377,26 +1379,25 @@ function threeRuns(blip: {
   const othersWait = async (h: Harness): Promise<void> => {
     for (const other of runs) if (other !== h) await untilWaiting(other)
   }
-  for (const h of runs) {
-    const transport = h.mason.transport
-    h.ctx.mason = masonClient({
-      target: testTarget(),
-      request: async (request: MasonHttpRequest) => {
-        if (request.method === 'POST') {
-          await othersWait(h)
-          const answer = await transport(request)
-          requested = true
-          return answer
+  a.mason.fault = request =>
+    blips(blip.mason?.(request) === true)
+      ? {
+          status: 500,
+          headers: {},
+          body: Buffer.from('{"error":"connection reset"}')
         }
-        if (blips(blip.mason?.(request) === true))
-          return {
-            status: 500,
-            headers: {},
-            body: Buffer.from('{"error":"connection reset"}')
-          }
-        return await transport(request)
+      : undefined
+  for (const h of runs) {
+    const { mason } = h.ctx
+    h.ctx.mason = {
+      ...mason,
+      send: async (what, permission, ask) => {
+        await othersWait(h)
+        const answer = await mason.send(what, permission, ask)
+        requested = true
+        return answer
       }
-    })
+    }
     const inner = h.exec.exec
     h.ctx.exec = async (file, args, options) => {
       if (file === 'sh' && args[1].includes('npm ci')) await othersWait(h)
@@ -1441,7 +1442,7 @@ describe("a claim's waiter whose look fails", () => {
     assert.equal(failed.length, 1, String(failed))
     assert.match(
       String(failed[0]),
-      /^HarnessFault: Mason answered 500 to GET \/api\/v2\/runs\?.*: connection reset$/
+      /^HarnessFault: Mason answered 500 to the run list: connection reset$/
     )
     assert.equal(built.length, 2)
     assert.equal(built[0].run, built[1].run)

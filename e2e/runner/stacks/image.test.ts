@@ -234,8 +234,7 @@ describe('ensureImage', () => {
     const packed: ServerName[] = []
     const ctxFor = (key: string): ImageContext => ({
       machines: machinesClient({
-        target: testTarget({ key }),
-        transport: mason.transport,
+        master: mason.open({ target: testTarget({ key }) }),
         sleep: async () => undefined,
         pollMs: 0
       }),

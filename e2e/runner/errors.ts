@@ -3,17 +3,17 @@
 //   - `Blocked`: a need the run cannot meet (a missing key, setting, file or
 //     free pool name). It is raised before any side effect wherever it can be.
 //   - `HarnessFault`: the runner itself broke.
-//   - `MasonError`: Mason refused or failed a call. Two classes have the
-//     name: the one here, a master's refusal with its status and its own
-//     sentence, and the `@edge.app/mason` library's, a test device's failure
-//     with its code. `wireStatusOf` reads the HTTP status of either. 401,
-//     403, 404, 409 and 422 are a need the caller's key or Mason's state
-//     does not meet (blocked); any other status is a fault. A failure with
-//     no status of its own is the engine's: `COMMAND_FAILED` is a command
-//     that ran and failed, and any other code is a fault.
+//   - `MasonError`: the `@edge.app/mason` library's error, for a test
+//     device's failure and for a call to Mason's master. It is matched by
+//     name, since this module loads nothing of Mason's. `wireStatusOf` reads
+//     the HTTP status Mason answered: 401, 403, 404, 409 and 422 are a need
+//     the caller's key or Mason's state does not meet (blocked); any other
+//     status is a fault. A failure with no such status is the engine's, or
+//     a call that met no answer: `COMMAND_FAILED` is a command that ran and
+//     failed, and any other code is a fault.
 //
-// Any other error is a plain failure. Each kind is recognised by `name` as
-// well as `instanceof`, so a duplicated module still maps them.
+// Any other error is a plain failure. The runner's own two are recognised by
+// `name` as well as `instanceof`, so a duplicated module still maps them.
 
 export class Blocked extends Error {
   constructor(message: string) {
@@ -29,27 +29,16 @@ export class HarnessFault extends Error {
   }
 }
 
-/** A refusal from Mason's master: its HTTP status and its own sentence. */
-export class MasonError extends Error {
-  status: number
-  sentence: string
-  constructor(status: number, sentence: string) {
-    super(`Mason answered ${status}: ${sentence}`)
-    this.name = 'MasonError'
-    this.status = status
-    this.sentence = sentence
-  }
-}
-
 /** The statuses a MasonError is blocked on: the key or Mason's state does not allow the call. */
 export const BLOCKED_MASON_STATUSES = [401, 403, 404, 409, 422]
 
 /**
  * The HTTP status Mason answered, when the error is an answer that names no
- * engine code: the error's own `status`, else the one in the library's
- * `HTTP <status>: <body>` reason, which it gives an answer with no code in
- * its body. Undefined for an engine's error, whose `httpStatus` the library
- * derives from its code.
+ * engine code: the error's own `status`, which masonClient.ts records on a
+ * master's refusal (and a claim on a failure it passes on), else the one in
+ * the library's `HTTP <status>: <body>` reason, which it gives an answer
+ * with no code in its body. Undefined for an engine's error, whose
+ * `httpStatus` the library derives from its code.
  *
  * A reason with no body behind it (`HTTP 409: HTTP 409`) is a refused `HEAD`,
  * whose code came in a header, so a 4xx there is the engine's too. No engine
@@ -72,19 +61,17 @@ export function wireStatusOf(error: unknown): number | undefined {
 }
 
 /**
- * Mason's own sentence in an error: a master's, or the library's `reason`.
- * After the `HTTP <status>: ` prefix of an answer that names no engine code
- * it is the body's `error`, else the body as it came. The library cuts that
- * body at 200 characters and adds `…`, so a longer one no longer parses and
- * is answered as raw text.
+ * Mason's own sentence in an error, the library's `reason`. After the
+ * `HTTP <status>: ` prefix of an answer that names no engine code it is the
+ * body's `error`, else the body as it came. The library cuts that body at
+ * 200 characters and adds `…`, so a longer one no longer parses and is
+ * answered as raw text.
  */
 export function sentenceOf(error: unknown): string {
-  const { sentence, reason, message } = (error ?? {}) as {
-    sentence?: unknown
+  const { reason, message } = (error ?? {}) as {
     reason?: unknown
     message?: unknown
   }
-  if (typeof sentence === 'string') return sentence
   if (typeof reason !== 'string')
     return typeof message === 'string' ? message : String(error)
   const prefix = /^HTTP \d{3}: /.exec(reason)
@@ -132,7 +119,7 @@ export function statusOf(error: unknown): RunStatus {
   if (error instanceof HarnessFault || name === 'HarnessFault') {
     return 'harness-error'
   }
-  if (error instanceof MasonError || name === 'MasonError') {
+  if (name === 'MasonError') {
     const status = wireStatusOf(error)
     if (status != null) {
       return BLOCKED_MASON_STATUSES.includes(status)

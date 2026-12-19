@@ -8,11 +8,26 @@ import { MasonError } from '@edge.app/mason'
 import type { ErrorCode } from '@edge.app/mason-types/testing'
 
 import { claim } from './compositions/cache'
-import { Blocked, statusOf } from './errors'
+import { Blocked, sentenceOf, statusOf, wireStatusOf } from './errors'
 import { masonCliBin } from './masonCli'
-import { openMason, outcomeOf } from './masonClient'
+import {
+  downloadBuild,
+  isNotJson,
+  type Master,
+  openMason,
+  openMaster,
+  outcomeOf
+} from './masonClient'
+import { masterAwayOf } from './masonOutage'
 import { forgetAll, hide } from './redact'
-import { type FakeMason, fakeMason, testTarget } from './test/fakeMason'
+import {
+  type FakeFault,
+  type FakeMason,
+  fakeMason,
+  type FakeMasterOptions,
+  TEST_WORK_KEY,
+  testTarget
+} from './test/fakeMason'
 
 const VARIABLES = ['MASON_DAEMON_HOME', 'MASON_CONFIG', 'MASON_CLI_BIN']
 const environment = (): Array<string | undefined> =>
@@ -214,5 +229,161 @@ describe('outcomeOf', () => {
       await client.close()
     }
     assert.deepEqual(fake.devices.seen, [])
+  })
+})
+
+describe('openMaster', () => {
+  const body = (status: number, text: string): FakeFault => ({
+    status,
+    headers: {},
+    body: Buffer.from(text)
+  })
+  const refusal = (status: number): FakeFault =>
+    body(status, JSON.stringify({ error: `said at ${status}` }))
+
+  /** What a list of projects fails with, on a master that meets `fault`. */
+  async function failureOf(
+    fault: FakeFault | undefined,
+    options: FakeMasterOptions = {}
+  ): Promise<{ error: Error; master: Master }> {
+    const fake = fakeMason()
+    fake.fault = () => fault
+    const master = await fake.master({ retryDelays: [], ...options })
+    try {
+      await master.call(async client => await client.projects.list())
+    } catch (error) {
+      return { error: error as Error, master }
+    }
+    assert.fail('the master answered')
+  }
+
+  it('sends nothing until its first call, and can be closed before it', async () => {
+    const fake = fakeMason()
+    const target = await fake.target()
+    const unused = openMaster({ target, key: 'test-other-key-0003' })
+    assert.equal(hide('test-other-key-0003'), '<hidden>')
+    unused.close()
+    assert.equal(fake.requests.length, 0)
+    const master = openMaster({ target })
+    await master.call(async client => await client.runs.list())
+    assert.equal(fake.requests[0].authorization, `Bearer ${TEST_WORK_KEY}`)
+    master.close()
+    await assert.rejects(
+      master.call(async client => await client.runs.list()),
+      /closed/
+    )
+  })
+
+  it("records the status the master answered, with Mason's sentence", async () => {
+    for (const status of [400, 401, 403, 404, 409, 422, 503]) {
+      const { error } = await failureOf(refusal(status))
+      assert.equal(error.name, 'MasonError')
+      assert.equal(wireStatusOf(error), status)
+      assert.equal(sentenceOf(error), `said at ${status}`)
+      assert.equal(error.message, `Mason answered ${status}: said at ${status}`)
+    }
+    assert.equal(
+      masterAwayOf((await failureOf(refusal(503))).error),
+      'HTTP 503'
+    )
+    assert.equal(masterAwayOf((await failureOf(refusal(404))).error), undefined)
+  })
+
+  it("blocks a refused key, as this run's own failure", async () => {
+    for (const status of [401, 403]) {
+      const { error, master } = await failureOf(refusal(status))
+      const outcome = outcomeOf(error, {
+        target: master.target,
+        call: 'the project list',
+        permission: 'projects.read'
+      })
+      assert.ok(outcome instanceof Blocked)
+      assert.equal(
+        outcome.message,
+        `127.0.0.1 answered ${status} to the project list: your work key (MASON_API_KEY) needs projects.read (said at ${status})`
+      )
+      const dir = scratch()
+      await assert.rejects(
+        claim(
+          { dir, say: () => undefined } as any,
+          'a-key',
+          { label: 'l', step: 's', waitMs: 1000 },
+          async () => {
+            throw outcome
+          }
+        )
+      )
+      assert.equal(
+        existsSync(join(dir, 'claims', 'a-key', 'failed.json')),
+        false
+      )
+    }
+  })
+
+  it(
+    'records no status for a call the master never answered',
+    { timeout: 10_000 },
+    async () => {
+      const signal = AbortSignal.timeout(100)
+      const cases: Array<
+        [string, FakeFault | undefined, FakeMasterOptions, string | undefined]
+      > = [
+        ['a reset connection', 'drop', {}, 'ECONNRESET'],
+        ['a lost answer', 'lose', {}, 'ECONNRESET'],
+        ['the time limit', 'silent', { limitMs: 100 }, 'ETIMEDOUT'],
+        ['an abort', 'silent', { signal }, undefined],
+        [
+          'a certificate no CA signed',
+          undefined,
+          { target: { pin: undefined } },
+          undefined
+        ],
+        [
+          'a pin mismatch',
+          undefined,
+          {
+            target: { pin: `sha256//${Buffer.alloc(32, 7).toString('base64')}` }
+          },
+          undefined
+        ]
+      ]
+      for (const [what, fault, options, away] of cases) {
+        const { error } = await failureOf(fault, options)
+        assert.equal(wireStatusOf(error), undefined, what)
+        assert.equal(masterAwayOf(error), away, what)
+        assert.notEqual(statusOf(error), 'blocked', what)
+      }
+    }
+  )
+
+  it('records no status for a download that stalled', async () => {
+    const fake = fakeMason()
+    fake.fault = () => 'silent'
+    const master = await fake.master({ retryDelays: [] })
+    const file = join(scratch(), 'a.ipa')
+    await assert.rejects(
+      master.call(
+        async client => await client.builds.download(1, file, { stallMs: 50 })
+      ),
+      (error: unknown) => {
+        assert.equal(wireStatusOf(error), undefined)
+        return true
+      }
+    )
+    await assert.rejects(
+      downloadBuild(master, 1, file, { timeoutMs: 60_000, stallMs: 50 }),
+      { name: 'HarnessFault' }
+    )
+  })
+
+  it('says a 2xx that is not JSON is one, quoting none of it', async () => {
+    const { error } = await failureOf(body(200, 'a page'))
+    assert.equal(isNotJson(error), true)
+    assert.equal(masterAwayOf(error), undefined)
+    assert.equal(statusOf(error), 'harness-error')
+    assert.ok(!error.message.includes('a page'))
+    const { error: plain } = await failureOf(refusal(500))
+    assert.equal(isNotJson(plain), false)
+    assert.equal(isNotJson(new Error('x: the answer is not JSON')), false)
   })
 })
