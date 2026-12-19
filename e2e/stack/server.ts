@@ -23,6 +23,7 @@ import {
   restoreWorld,
   seedCoinrank,
   serverLog,
+  setCaptcha,
   setCoinrank,
   setFixedRates,
   UnitsNotReady
@@ -90,6 +91,9 @@ export async function route(
   }
   if (method === 'POST' && pathname === '/login/api-keys') {
     return await createApiKey(deps, await readBody())
+  }
+  if (method === 'POST' && pathname === '/login/captcha') {
+    return await setCaptcha(deps, await readBody())
   }
   const keyMatch = /^\/login\/api-keys\/([^/]+)$/.exec(pathname)
   if (method === 'DELETE' && keyMatch != null) {

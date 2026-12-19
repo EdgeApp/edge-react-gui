@@ -51,6 +51,7 @@ npm run -s e2e -- stack status
 npm run -s e2e -- stack reap
 npm run -s e2e -- stack handle <stack id>    # copy the stack's handle here, print its path
 npm run -s e2e -- stack ssh <stack id> [--forward <local>:<remote>]… [-- <command>…]
+npm run -s e2e -- stack check egress --stack <stack id|handle file>   # whether the stack reaches each CAPTCHA provider
 npm run -s e2e -- secrets check              # your two Mason keys and the testing secrets (names only)
 npm run test:runner                          # the runner's unit tests, 90% line coverage or more
 ```
@@ -307,6 +308,15 @@ in the bucket.
   blocks on a bad shape and hands it to the control server, which writes it
   into the stack's Redis as it starts. A spec changes it with
   `POST /rates/coinrank` (`null` puts the stack's own back).
+- **CAPTCHA.** The login server starts in the mode `off`, which challenges
+  no sign-up or password login because of its rate. The modes come from the
+  checkout's `e2e/fixtures/stack/captcha.json`; `stack up` blocks when the
+  file is missing or has a bad shape, and hands every mode to the control
+  server. A spec changes the mode with `POST /login/captcha`
+  (`ctx.stack.control.captcha`). The login server asks the provider to
+  verify a solved CAPTCHA: `stack check egress --stack <id|handle file>`
+  says whether each provider's host answers your stack, and ends blocked
+  (exit 2), naming the hosts, when one does not.
 - **Capture-only push.** The push server stores the app's registrations
   and runs its delivery decision, but sends nothing: each would-be push is
   a document in the `push-captures` CouchDB database, which a spec reads
