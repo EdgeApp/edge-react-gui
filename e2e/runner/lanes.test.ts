@@ -1,0 +1,1538 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, describe, it } from 'node:test'
+
+import { Containment } from './contain'
+import { Blocked, EXIT_CODES, type RunStatus } from './errors'
+import { execFile } from './exec'
+import {
+  LANE_JSON,
+  LANE_STACK_TTL_MINUTES,
+  type LaneAnswer,
+  type LaneResult,
+  runLane,
+  worstStatus
+} from './lanes'
+import { loadSpec } from './load'
+import { forgetAll, remember } from './redact'
+import { envelope, fakeMason } from './test/fakeMason'
+import { BUILD, fixtureCheckout, runDeps, STACK } from './test/fakeRun'
+
+const IOS = 'phone-1@lab'
+const ANDROID = 'phone-2@lab'
+const STACK_ID = 'e2e-paul_e2eHarness-20261204-120000'
+const EXPIRES = '2026-12-04T14:00:00.000Z'
+const SPEC = 'cat/thing'
+
+afterEach(() => {
+  forgetAll()
+})
+
+/** A valid spec's source: each scenario's name → its body, and more fields. */
+const specOf = (
+  id: string,
+  scenarios: Record<string, string>,
+  extra = ''
+): string => `
+const phone = cls => ({
+  devices: [{ role: 'phone', needs: { class: cls }, simulator: 'never' }]
+})
+export default {
+  id: '${id}', title: 'A thing', kind: 'e2e', covers: [], stack: 'isolated',
+  world: 'fixture', fixtures: ['hello'], apps: ['edge-ios', 'edge-android'],
+  minutes: 5,
+  surfaces: {
+    'ios-app': phone('ios-phone'), 'android-app': phone('android-phone')
+  },
+  ${extra}
+  scenarios: { ${Object.entries(scenarios)
+    .map(([name, body]) => `${name}: ${body}`)
+    .join(', ')} }
+}
+`
+
+const PASS = "async () => 'passed'"
+const THREE = { one: PASS, two: PASS, three: PASS }
+
+const LANE = {
+  id: 'LANE5',
+  name: 'things',
+  world: 'fixture',
+  funds: false,
+  push: 'capture',
+  scenarios: [`${SPEC}#one`, `${SPEC}#two`, `${SPEC}#three`]
+}
+
+interface Bench {
+  fake: ReturnType<typeof fakeMason>
+  deps: ReturnType<typeof runDeps>
+  checkout: string
+  /** Runs the lane `things`. */
+  lane: (options?: {
+    lane?: string
+    surface?: string
+    runDir?: string
+  }) => Promise<LaneAnswer>
+  /** The phone's leases, installs and app commands, among the run's events. */
+  events: string[]
+}
+
+/**
+ * Sends a scenario's stray errors through a stand-in for the process, so the
+ * test runner's own handler never sees them: `STRAY` raises one.
+ */
+function standInProcess(b: Bench): void {
+  const events = new EventEmitter()
+  ;(globalThis as any).edgeE2eLaneProcess = events
+  b.deps.containment = new Containment({
+    proc: events as any,
+    say: b.deps.say
+  })
+}
+const STRAY = `setImmediate(() => globalThis.edgeE2eLaneProcess.emit('unhandledRejection', new Error('stray')))`
+
+/** A checkout with one lane, its specs and their world, over a fake target. */
+async function bench(
+  options: {
+    lane?: object
+    specs?: Record<string, string>
+    scenarios?: Record<string, string>
+    extra?: string
+  } = {}
+): Promise<Bench> {
+  const fake = fakeMason()
+  await fake.target()
+  fake.devices.addPhone({ id: IOS, platform: 'ios' })
+  fake.devices.addPhone({ id: ANDROID, platform: 'android' })
+  const { checkout, harness } = fixtureCheckout()
+  const write = (path: string, text: string): void => {
+    mkdirSync(dirname(join(checkout, 'e2e', path)), { recursive: true })
+    writeFileSync(join(checkout, 'e2e', path), text)
+  }
+  const scenarios = options.scenarios ?? THREE
+  const specs = options.specs ?? {
+    [SPEC]: specOf(SPEC, scenarios, options.extra)
+  }
+  for (const [id, text] of Object.entries(specs))
+    write(`tests/${id}.e2e.ts`, text)
+  const lane = {
+    ...LANE,
+    scenarios: Object.keys(scenarios).map(name => `${SPEC}#${name}`),
+    ...options.lane
+  }
+  write('lanes.json', JSON.stringify({ lanes: [lane] }))
+
+  const deps = runDeps(fake, {
+    load: file => loadSpec(file, { checkout, harness }),
+    stackUp: async (_checkout, withs, push, ttlMinutes) => {
+      deps.events.push(
+        `stack up ${String(push)} ${String(ttlMinutes)} [${withs.join(' ')}]`
+      )
+      return {
+        id: STACK_ID,
+        handle: push === 'deliver' ? { ...STACK, push } : STACK,
+        expiresAt: EXPIRES
+      }
+    }
+  })
+  const inner = fake.answer
+  fake.answer = async request => {
+    const path = request.url.pathname.replace(/^.*\/test-devices\//, '')
+    const known: Array<[string, RegExp, string]> = [
+      ['POST', /^leases$/, 'lease'],
+      ['DELETE', /^leases\//, 'release'],
+      ['POST', /\/apps$/, 'install'],
+      ['POST', /\/commands\/clearState$/, 'clear'],
+      ['POST', /\/commands\/openLink$/, 'link'],
+      ['POST', /\/commands\/killApp$/, 'kill']
+    ]
+    for (const [method, pattern, name] of known)
+      if (request.method === method && pattern.test(path))
+        deps.events.push(name)
+    return await inner(request)
+  }
+  return {
+    fake,
+    deps,
+    checkout,
+    events: deps.events,
+    lane: async (given = {}) =>
+      await runLane(deps, {
+        lane: 'things',
+        surface: 'ios-app',
+        checkout,
+        ...given
+      })
+  }
+}
+
+/** What a lane is told of a grant whose own answer was lost. */
+const LOST_GRANT = envelope({
+  status: 502,
+  code: 'DEVICE_ERROR',
+  message: 'the answer was lost'
+})
+
+const laneJson = (answer: LaneAnswer): LaneResult =>
+  JSON.parse(readFileSync(join(answer.laneDir, LANE_JSON), 'utf8'))
+
+const count = (events: string[], event: string): number =>
+  events.filter(item => item === event).length
+
+/** Leases a phone to another holder, so the lane finds none free. */
+function occupy(b: Bench, id = 'lease-9@lab', label = 'someone'): void {
+  b.fake.devices.leases.set(id, {
+    id,
+    device: IOS,
+    holder: 'key:other',
+    label,
+    ttlSec: 60,
+    state: 'active'
+  })
+  b.fake.devices.phones[0].lease = id
+}
+
+describe('lane run', () => {
+  it('runs three scenarios on one build, stack, lease and install, its app stopped before each later restore', async () => {
+    const b = await bench()
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    assert.equal(answer.exitCode, 0)
+    const next = ['kill', 'restore hello', 'clear', 'link', 'kill']
+    assert.deepEqual(b.events, [
+      'build',
+      `stack up capture ${LANE_STACK_TTL_MINUTES} []`,
+      'restore hello',
+      'download 41',
+      'lease',
+      'install',
+      'clear',
+      'link',
+      'kill',
+      ...next,
+      ...next,
+      'release',
+      `stack down ${STACK_ID}`
+    ])
+    assert.equal(LANE_STACK_TTL_MINUTES, 120)
+    assert.equal(b.fake.devices.leases.size, 0)
+
+    const json = laneJson(answer)
+    assert.equal(json.lane, 'things')
+    assert.equal(json.id, 'LANE5')
+    assert.equal(json.surface, 'ios-app')
+    assert.equal(json.status, 'passed')
+    assert.equal(json.exitCode, 0)
+    assert.equal(json.reason, undefined)
+    assert.deepEqual(json.stack, {
+      id: STACK_ID,
+      name: 'p07',
+      kept: false,
+      expiresAt: EXPIRES
+    })
+    assert.deepEqual(json.phone, { id: IOS, class: 'ios-phone', os: 'ios26' })
+    assert.deepEqual(
+      json.scenarios.map(({ id, status, runDir }) => ({ id, status, runDir })),
+      ['one', 'two', 'three'].map(name => ({
+        id: `${SPEC}#${name}`,
+        status: 'passed',
+        runDir: join(answer.laneDir, `cat_thing-${name}`)
+      }))
+    )
+    // Each scenario has its own result.json, on the lane's one lease:
+    for (const { runDir } of json.scenarios) {
+      const result = JSON.parse(
+        readFileSync(join(runDir!, 'result.json'), 'utf8')
+      )
+      assert.equal(result.runner.devices.phone.lease, 'lease-1@lab')
+    }
+    assert.match(
+      answer.laneDir,
+      /\/lane-things-ios-app-20261204-120000-[0-9a-f]{4}$/
+    )
+  })
+
+  it("brings the stack up in the lane's push mode, and builds with its modules", async () => {
+    const b = await bench({
+      lane: { push: 'deliver', with: { 'edge-core-js': 'paul/x' } },
+      scenarios: { one: PASS },
+      extra: "stackOptions: { one: { push: 'deliver' } },"
+    })
+    const asked: unknown[] = []
+    b.deps.checkKeys = async needs => {
+      asked.push(needs)
+      return {}
+    }
+    b.deps.readStack = async ref => {
+      assert.equal(ref, STACK_ID)
+      return { ...STACK, push: 'deliver' }
+    }
+    const builds: unknown[] = []
+    b.deps.build = async (withs, _checkout, options) => {
+      builds.push([withs, options])
+      return BUILD
+    }
+    // Its chooser shows at once, so the run does not wait for one:
+    b.fake.devices.phones[1].linkChooser = true
+    const runDir = mkdtempSync(join(tmpdir(), 'edge-e2e-lane-'))
+    const answer = await b.lane({ surface: 'android-app', runDir })
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    assert.equal(answer.laneDir, runDir)
+    assert.deepEqual(asked[0], {
+      goldens: false,
+      stack: 'up',
+      specSecrets: [],
+      push: 'deliver'
+    })
+    assert.deepEqual(builds, [[['edge-core-js=paul/x'], { production: false }]])
+    assert.ok(b.events.includes('stack up deliver 120 [edge-core-js=paul/x]'))
+    assert.deepEqual(laneJson(answer).with, { 'edge-core-js': 'paul/x' })
+    assert.equal(laneJson(answer).phone?.class, 'android-phone')
+  })
+
+  it('checks the keys its scenarios need, each once, before it builds', async () => {
+    const asks = ['cat/a', 'cat/b']
+    const extra = "secrets: ['ipApi'],"
+    const b = await bench({
+      specs: Object.fromEntries(
+        asks.map(id => [id, specOf(id, { one: PASS }, extra)])
+      ),
+      lane: { scenarios: asks.map(id => `${id}#one`) }
+    })
+    const asked: unknown[] = []
+    b.deps.checkKeys = async needs => {
+      asked.push(needs)
+      throw new Blocked('no keys today')
+    }
+    /** What the lane asks with a pin for `variant`. */
+    const goldensWith = async (variant: string): Promise<unknown> => {
+      const dir = join(b.checkout, 'e2e', 'goldens', 'edge', 'cat', 'b#one')
+      rmSync(dir, { recursive: true, force: true })
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, `home-${variant}.sha256`), 'a'.repeat(64))
+      await b.lane()
+      return asked.pop()
+    }
+    const needs = { stack: 'up', specSecrets: ['ipApi'], push: 'capture' }
+    assert.deepEqual(await goldensWith('ios-phone-ios26'), {
+      goldens: true,
+      ...needs
+    })
+    // A pin for another phone needs no goldens' key:
+    assert.deepEqual(await goldensWith('android-phone-android16'), {
+      goldens: false,
+      ...needs
+    })
+    assert.deepEqual(b.events, [])
+  })
+
+  it('rides out a Mason outage that loses its release, and leaves no lease', async () => {
+    const b = await bench()
+    let lost = 0
+    b.fake.devices.fail = ({ method, path }) =>
+      ((method === 'DELETE' && path.startsWith('leases/')) ||
+        (method === 'GET' && path === 'leases')) &&
+      ++lost % 12 !== 0
+        ? { status: 503, code: 'DAEMON_UNAVAILABLE', message: 'restarting' }
+        : undefined
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    assert.ok(lost >= 24, String(lost))
+    assert.equal(b.fake.devices.leases.size, 0)
+
+    // The grant's answer is lost too, so only the sweep can release it:
+    const swept = await bench()
+    const inner = swept.fake.answer
+    let sweeps = 0
+    swept.fake.answer = async request => {
+      const path = request.url.pathname
+      const lease = request.method === 'POST' && path.endsWith('/leases')
+      if (request.method === 'GET' && path.endsWith('/leases') && ++sweeps < 12)
+        return envelope({
+          status: 503,
+          code: 'DAEMON_UNAVAILABLE',
+          message: 'restarting'
+        })
+      const given = await inner(request)
+      return lease ? LOST_GRANT : given
+    }
+    assert.equal((await swept.lane()).status, 'harness-error')
+    assert.ok(sweeps >= 12, String(sweeps))
+    assert.equal(swept.fake.devices.leases.size, 0)
+  })
+
+  it('names the Mason outage that stopped it', async () => {
+    const b = await bench()
+    b.fake.devices.fail = ({ path }) =>
+      path === 'devices'
+        ? { status: 503, code: 'DAEMON_UNAVAILABLE', message: 'restarting' }
+        : undefined
+    const answer = await b.lane()
+    assert.equal(answer.status, 'harness-error')
+    assert.match(
+      laneJson(answer).reason ?? '',
+      /^Mason was away \(DAEMON_UNAVAILABLE\) during the devices target list, still away after 5 min/
+    )
+    assert.deepEqual(b.events, [])
+  })
+
+  it('builds the CLI once, before the app, only for a lane whose scenarios call it', async () => {
+    const without = await bench()
+    await without.lane()
+    assert.equal(count(without.events, 'cli build'), 0)
+
+    const b = await bench({ extra: 'cli: true,' })
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    assert.deepEqual(b.events.slice(0, 2), ['cli build', 'build'])
+    assert.equal(count(b.events, 'cli build'), 1)
+    assert.equal(count(b.events, 'cli close'), 3)
+  })
+
+  it("keeps a failed lane's stack, runs the rest, and releases the phone", async () => {
+    const b = await bench({
+      scenarios: {
+        one: "async () => { throw new Error('no such wallet') }",
+        two: PASS
+      }
+    })
+    const answer = await b.lane()
+    assert.equal(answer.status, 'failed')
+    assert.equal(answer.exitCode, 1)
+    const json = laneJson(answer)
+    assert.deepEqual(
+      json.scenarios.map(row => [row.status, row.reason]),
+      [
+        ['failed', 'no such wallet'],
+        ['passed', undefined]
+      ]
+    )
+    // The lane ran to its end, so the failure is the scenario's alone:
+    assert.equal(json.reason, undefined)
+    assert.equal(json.stack?.kept, true)
+    assert.equal(json.stack?.expiresAt, EXPIRES)
+    assert.ok(!b.events.some(event => event.startsWith('stack down')))
+    // The app is stopped after its last launch, before the phone goes:
+    assert.deepEqual(b.events.slice(-4), ['link', 'kill', 'kill', 'release'])
+    assert.equal(b.fake.devices.leases.size, 0)
+    assert.ok(
+      b.deps.lines.includes(
+        `stack ${STACK_ID} is kept for a re-run until ${EXPIRES}; take it down with stack down ${STACK_ID}`
+      )
+    )
+  })
+
+  it('releases the phone and takes the stack down when the app cannot be stopped', async () => {
+    const b = await bench({
+      scenarios: { one: "async () => { throw new Error('no such wallet') }" }
+    })
+    let kills = 0
+    b.fake.devices.fail = ({ path }) =>
+      path.endsWith('/killApp') && ++kills > 1
+        ? { status: 502, code: 'DEVICE_ERROR', message: 'gone' }
+        : undefined
+    const answer = await b.lane()
+    assert.equal(answer.status, 'failed')
+    assert.equal(answer.reason, undefined)
+    assert.equal(kills, 3)
+    const said = b.deps.lines.findIndex(line =>
+      /^could not stop the app on phone-1@lab: killApp .* failed twice/.test(
+        line
+      )
+    )
+    assert.notEqual(said, -1, b.deps.lines.join('\n'))
+    assert.equal(
+      b.deps.lines[said + 1],
+      'the stack is not kept: that app may still sync into its worlds'
+    )
+    assert.equal(b.fake.devices.leases.size, 0)
+    assert.equal(laneJson(answer).stack?.kept, false)
+    assert.deepEqual(b.events.slice(-2), ['release', `stack down ${STACK_ID}`])
+  })
+
+  it('takes the stack down after a scenario that is blocked, stray or fails its setup', async () => {
+    for (const [body, status] of [
+      ["async () => 'blocked'", 'blocked'],
+      [
+        `async () => { ${STRAY}; await new Promise(resolve => setTimeout(resolve, 50)) }`,
+        'harness-error'
+      ]
+    ]) {
+      const b = await bench({ scenarios: { one: PASS, two: body } })
+      standInProcess(b)
+      const answer = await b.lane()
+      assert.equal(answer.status, status, b.deps.lines.join('\n'))
+      assert.equal(laneJson(answer).stack?.kept, false)
+      assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
+      assert.equal(b.fake.devices.leases.size, 0)
+    }
+
+    // A later scenario whose setup breaks:
+    const b = await bench()
+    let clears = 0
+    b.fake.devices.fail = ({ path }) =>
+      path.endsWith('/clearState') && ++clears === 2
+        ? { status: 422, code: 'COMMAND_FAILED', message: 'x' }
+        : undefined
+    const answer = await b.lane()
+    assert.deepEqual(
+      laneJson(answer).scenarios.map(row => row.status),
+      ['passed', 'harness-error', 'passed']
+    )
+    assert.equal(b.fake.devices.leases.size, 0)
+    assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
+  })
+
+  it('lets no scenario that a stray error ended drive the phone under the next one', async () => {
+    const b = await bench({
+      scenarios: {
+        // Its code goes on after the run has given it up:
+        one: `async ctx => {
+          ${STRAY}
+          await new Promise(resolve => setTimeout(resolve, 60))
+          try {
+            await ctx.device('phone').tapOn({ text: 'from the last one' })
+          } catch (error) { globalThis.laneLateTap = error.message }
+        }`,
+        two: 'async () => { await new Promise(resolve => setTimeout(resolve, 120)) }'
+      }
+    })
+    standInProcess(b)
+    const answer = await b.lane()
+    assert.deepEqual(
+      laneJson(answer).scenarios.map(row => row.status),
+      ['harness-error', 'passed']
+    )
+    assert.ok(!b.fake.devices.commands.some(row => row.name === 'tapOn'))
+    assert.equal(
+      (globalThis as { laneLateTap?: string }).laneLateTap,
+      `${IOS} tapOn: the scenario that sent it has ended`
+    )
+  })
+
+  it('puts the phone back after a scenario a stray error kept from doing it, before the next', async () => {
+    for (const broken of [false, true]) {
+      const b = await bench({
+        scenarios: {
+          one: `async ctx => {
+            const phone = ctx.device('phone')
+            await phone.startRecording({ path: 'x' })
+            ${STRAY}
+            try {
+              await new Promise(resolve => setTimeout(resolve, 20))
+            } finally { await phone.stopRecording({ path: 'x' }) }
+          }`,
+          two: PASS
+        }
+      })
+      standInProcess(b)
+      if (broken)
+        b.fake.devices.fail = ({ path }) =>
+          path.endsWith('/pressKey')
+            ? { status: 422, code: 'COMMAND_FAILED', message: 'x' }
+            : undefined
+      const answer = await b.lane()
+      assert.deepEqual(
+        laneJson(answer).scenarios.map(row => row.status),
+        ['harness-error', 'passed']
+      )
+      // Each attach asks whether the node still has the app's file:
+      const calls = b.fake.devices.seen
+        .filter(row => !row.path.includes('/blobs/'))
+        .map(row => row.path.split('/').at(-1))
+      const from = calls.indexOf('startRecording')
+      assert.deepEqual(
+        calls.slice(from, calls.indexOf('killApp', from)),
+        // The renewal tells that the phone is still the lane's:
+        [
+          'startRecording',
+          'renew',
+          'attach',
+          'swipe',
+          'pressKey',
+          'detach'
+        ].concat(['devices', 'attach']),
+        calls.join(' ')
+      )
+      assert.equal(
+        b.deps.lines.some(line =>
+          line.startsWith(`could not put ${IOS} back: `)
+        ),
+        broken
+      )
+    }
+  })
+
+  it('starts the next scenario once the code of one a stray error ended has stopped', async () => {
+    remember('hunter2-hunter2')
+    const log: string[] = []
+    ;(globalThis as any).laneLog = log
+    const b = await bench({
+      scenarios: {
+        // Its cleanup puts the shared stack back, as a rates scenario does:
+        one: `async () => {
+          ${STRAY}
+          try {
+            await new Promise(resolve => setTimeout(resolve, 60))
+            throw new Error('saw hunter2-hunter2')
+          } finally { globalThis.laneLog.push('one cleaned up') }
+        }`,
+        two: "async () => { globalThis.laneLog.push('two started') }"
+      }
+    })
+    standInProcess(b)
+    const answer = await b.lane()
+    assert.deepEqual(log, ['one cleaned up', 'two started'])
+    const [one, two] = laneJson(answer).scenarios
+    assert.deepEqual([one.status, two.status], ['harness-error', 'passed'])
+    // The harness's own late result.json did not replace the run's:
+    const text = readFileSync(join(one.runDir!, 'result.json'), 'utf8')
+    const result = JSON.parse(text)
+    assert.equal(result.status, 'harness-error')
+    assert.equal(
+      result.reason,
+      'an unhandled rejection during the scenario: stray'
+    )
+    assert.equal(result.reason, one.reason)
+    assert.equal(result.runner.devices.phone.id, IOS)
+    assert.ok(!text.includes('hunter2'), text)
+  })
+
+  it('runs nothing more on the stack of a scenario whose code does not stop', async () => {
+    const b = await bench({
+      scenarios: {
+        one: `async () => { ${STRAY}; await new Promise(() => {}) }`,
+        two: PASS
+      }
+    })
+    standInProcess(b)
+    b.deps.abandonedWaitMs = 20
+    const answer = await b.lane()
+    const stray = 'an unhandled rejection during the scenario: stray'
+    const reason = `${SPEC}#one did not stop running: ${stray}`
+    assert.equal(answer.status, 'harness-error')
+    assert.equal(answer.reason, reason)
+    const json = laneJson(answer)
+    assert.deepEqual(
+      json.scenarios.map(row => [row.status, row.reason, row.runDir != null]),
+      [
+        ['harness-error', stray, true],
+        ['harness-error', `not run: ${reason}`, false]
+      ]
+    )
+    assert.equal(json.phone?.id, IOS)
+    assert.ok(
+      b.deps.lines.includes("the scenario's own code still runs after 0 s")
+    )
+    assert.equal(b.fake.devices.leases.size, 0)
+    assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
+  })
+
+  it('listens for stray errors from its start to its end, once', async () => {
+    const event = 'unhandledRejection'
+    const before = process.listenerCount(event)
+    const seen: number[] = []
+    ;(globalThis as any).laneListeners = () =>
+      seen.push(process.listenerCount(event) - before)
+    const b = await bench({
+      scenarios: {
+        one: 'async () => { globalThis.laneListeners() }',
+        two: PASS
+      }
+    })
+    // None of its own, so the lane makes the one its scenarios share:
+    b.deps.containment = undefined
+    const control = b.deps.control(STACK)
+    b.deps.control = () => ({
+      ...control,
+      restoreWorld: async world => {
+        ;(globalThis as any).laneListeners()
+        return await control.restoreWorld(world)
+      }
+    })
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    assert.deepEqual(seen, [1, 1, 1])
+    assert.equal(process.listenerCount(event), before)
+  })
+
+  it('ends as a harness error on a stray error outside a scenario, with its phone and stack let go', async () => {
+    const threw = 'an uncaught exception during the lane: a handler threw'
+    const raise = (): void => {
+      setImmediate(() =>
+        (globalThis as any).edgeE2eLaneProcess.emit(
+          'uncaughtException',
+          new Error('a handler threw')
+        )
+      )
+    }
+    const never = async (): Promise<never> => {
+      raise()
+      return await new Promise(() => undefined)
+    }
+    const late = async (): Promise<void> => {
+      raise()
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    const cases: Array<
+      [(b: Bench) => void, Array<RunStatus | undefined>, string[], boolean?]
+    > = [
+      // A build that never answers:
+      [
+        b => {
+          b.deps.build = never
+        },
+        [undefined, undefined, undefined],
+        [],
+        true
+      ],
+      // A CLI, then a build, that answers after the error:
+      [
+        b => {
+          const { load } = b.deps
+          b.deps.load = file => {
+            const loaded = load(file)
+            const normalizedNeeds = (spec: any): any => ({
+              ...loaded.harness.normalizedNeeds(spec),
+              cli: true
+            })
+            return {
+              ...loaded,
+              harness: { ...loaded.harness, normalizedNeeds }
+            }
+          }
+          const { edgeCli } = b.deps
+          b.deps.edgeCli = async checkout => {
+            await late()
+            return await edgeCli(checkout)
+          }
+        },
+        [undefined, undefined, undefined],
+        ['cli build']
+      ],
+      [
+        b => {
+          const { build } = b.deps
+          b.deps.build = async (...args) => {
+            await late()
+            return await build(...args)
+          }
+        },
+        [undefined, undefined, undefined],
+        ['build']
+      ],
+      // A stack that comes up after the error:
+      [
+        b => {
+          const { stackUp } = b.deps
+          b.deps.stackUp = async (...args) => {
+            await late()
+            return await stackUp(...args)
+          }
+        },
+        [undefined, undefined, undefined],
+        ['build', 'stack up capture 120 []', `stack down ${STACK_ID}`]
+      ],
+      // A later scenario's setup that never answers:
+      [
+        b => {
+          const control = b.deps.control(STACK)
+          let restores = 0
+          b.deps.control = () => ({
+            ...control,
+            restoreWorld: async world =>
+              ++restores === 2
+                ? await never()
+                : await control.restoreWorld(world)
+          })
+        },
+        ['passed', undefined, undefined],
+        ['release', `stack down ${STACK_ID}`],
+        true
+      ],
+      // And one that answers after the error, and goes on to the phone:
+      [
+        b => {
+          const control = b.deps.control(STACK)
+          let restores = 0
+          b.deps.control = () => ({
+            ...control,
+            restoreWorld: async world => {
+              if (++restores === 2) await late()
+              return await control.restoreWorld(world)
+            }
+          })
+        },
+        ['passed', 'harness-error', undefined],
+        ['kill', 'restore hello', 'release', `stack down ${STACK_ID}`]
+      ],
+      // The first one's, which goes on to ask for a phone:
+      [
+        b => {
+          const control = b.deps.control(STACK)
+          b.deps.control = () => ({
+            ...control,
+            restoreWorld: async world => {
+              await late()
+              return await control.restoreWorld(world)
+            }
+          })
+        },
+        ['harness-error', undefined, undefined],
+        ['restore hello', 'download 41', `stack down ${STACK_ID}`]
+      ]
+    ]
+    for (const [breakIt, statuses, events, still = false] of cases) {
+      const b = await bench()
+      standInProcess(b)
+      b.deps.abandonedWaitMs = 100
+      breakIt(b)
+      const answer = await b.lane()
+      assert.equal(answer.status, 'harness-error')
+      assert.equal(answer.reason, threw)
+      const json = laneJson(answer)
+      assert.equal(json.status, 'harness-error')
+      assert.deepEqual(
+        json.scenarios.map(row => row.status),
+        statuses
+      )
+      assert.deepEqual(
+        // Every event, for one that ended before its first scenario:
+        json.scenarios[0].status == null
+          ? b.events
+          : b.events.slice(-events.length),
+        events
+      )
+      assert.equal(b.fake.devices.leases.size, 0)
+      // Said only of a step that never stopped:
+      assert.equal(
+        b.deps.lines.includes(
+          'what the lane was doing still runs after 0 s; stack status lists a stack it may leave up'
+        ),
+        still,
+        b.deps.lines.join('\n')
+      )
+    }
+  })
+
+  it('ends its process with its own exit code when a call of its end throws from a handler', async () => {
+    for (const [call, said, kept] of [
+      ['release', `could not release ${IOS}`, false],
+      ['leases', "could not release what else the lane's label holds", false],
+      ['stackDown', `could not take down ${STACK_ID}`, true]
+    ] as const) {
+      const runDir = mkdtempSync(join(tmpdir(), 'edge-e2e-lane-'))
+      const { code, stdout, stderr } = await execFile(process.execPath, [
+        '-r',
+        'sucrase/register',
+        join(__dirname, 'test', 'strayLane.ts'),
+        call,
+        runDir
+      ])
+      assert.equal(code, EXIT_CODES.blocked, `${stdout}${stderr}`)
+      assert.ok(
+        stdout.includes(
+          `${said}: an uncaught exception as the lane ended: a handler threw`
+        ),
+        stdout
+      )
+      // The rest of its end still ran, to lane.json's last write:
+      assert.equal(stdout.includes(`stack ${STACK_ID} is down`), !kept)
+      const json = JSON.parse(readFileSync(join(runDir, LANE_JSON), 'utf8'))
+      assert.equal(json.status, 'blocked')
+      assert.equal(json.stack.kept, kept)
+    }
+  })
+
+  it('lets go of its phone and stack, and ends, though nobody reads its output', async () => {
+    const runDir = mkdtempSync(join(tmpdir(), 'edge-e2e-lane-'))
+    const script = join(__dirname, 'test', 'strayLane.ts')
+    // One that never ends is killed, and so has no exit code:
+    const child = spawn(
+      process.execPath,
+      ['-r', 'sucrase/register', script, 'unread', runDir],
+      {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 60_000,
+        killSignal: 'SIGKILL'
+      }
+    )
+    // Its readers go before it has printed a line:
+    child.stdout.destroy()
+    child.stderr.destroy()
+    const code = await new Promise(resolve => child.on('exit', resolve))
+    assert.equal(code, EXIT_CODES.blocked)
+    const json = JSON.parse(readFileSync(join(runDir, LANE_JSON), 'utf8'))
+    assert.equal(json.status, 'blocked')
+    assert.equal(json.phone.id, IOS)
+    assert.equal(json.stack.kept, false)
+    assert.equal(readFileSync(join(runDir, 'leases'), 'utf8'), '0')
+  })
+
+  it('says at once the stray error that stops it, and what its steps do after it', async () => {
+    const b = await bench()
+    standInProcess(b)
+    b.deps.abandonedWaitMs = 20
+    const emit = (message: string): void => {
+      ;(globalThis as any).edgeE2eLaneProcess.emit(
+        'uncaughtException',
+        new Error(message)
+      )
+    }
+    let atOnce: string[] = []
+    b.deps.build = async () => {
+      setImmediate(() => {
+        emit('first')
+      })
+      await new Promise(resolve => setTimeout(resolve, 5))
+      atOnce = [...b.deps.lines]
+      emit('second')
+      throw new Error('Mason answered 500: no machine')
+    }
+    const answer = await b.lane()
+    const first = 'an uncaught exception during the lane: first'
+    assert.equal(answer.reason, first)
+    assert.equal(atOnce.at(-1), `the lane stops: ${first}`)
+    for (const line of [
+      'an uncaught exception during the lane: second (after the one that stopped it)',
+      'what the lane was doing then failed: Mason answered 500: no machine'
+    ])
+      assert.ok(b.deps.lines.includes(line), b.deps.lines.join('\n'))
+  })
+
+  it("drives its scenarios through one Mason client, closed at its end, each one's files in its own directory", async () => {
+    const shot = `async ctx => {
+      const { attach } = ctx.handoff.devices.phone
+      globalThis.laneAttaches.push(attach.appFile)
+      await ctx.device('phone').takeScreenshot({ path: 'shot.png' })
+    }`
+    const attaches: string[] = []
+    ;(globalThis as any).laneAttaches = attaches
+    const b = await bench({ scenarios: { one: shot, two: shot } })
+    const { devices } = b.deps
+    const opened: string[] = []
+    let closed = 0
+    b.deps.devices = runDir => {
+      opened.push(runDir)
+      const client = devices(runDir)
+      return {
+        ...client,
+        close: async () => {
+          // With its phone let go, and its stack down:
+          assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
+          ++closed
+          await client.close()
+        }
+      }
+    }
+    const masonHome = process.env.MASON_DAEMON_HOME
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    assert.deepEqual(opened, [answer.laneDir])
+    assert.equal(closed, 1)
+    assert.ok(existsSync(join(answer.laneDir, 'mason-home')))
+    assert.equal(process.env.MASON_DAEMON_HOME, masonHome)
+    // The second installs nothing, and its attach names the build all the same:
+    assert.equal(count(b.events, 'install'), 1)
+    assert.equal(attaches.length, 2)
+    assert.equal(attaches[0], attaches[1])
+    assert.ok(existsSync(attaches[0]))
+    for (const { runDir } of laneJson(answer).scenarios)
+      assert.ok(existsSync(join(runDir!, 'shot.png')), runDir)
+    assert.ok(!existsSync(join(answer.laneDir, 'shot.png')))
+  })
+
+  it('ends with its own status when its Mason client does not close', async () => {
+    const b = await bench({ scenarios: { one: PASS } })
+    const { devices } = b.deps
+    b.deps.devices = runDir => {
+      const client = devices(runDir)
+      return {
+        ...client,
+        close: async () => {
+          await client.close()
+          throw new Error('socket wedged')
+        }
+      }
+    }
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed')
+    assert.equal(laneJson(answer).status, 'passed')
+    assert.ok(
+      b.deps.lines.includes('could not close the Mason client: socket wedged')
+    )
+  })
+
+  it('answers the worst status, and its exit code, for each pair', async () => {
+    const order: RunStatus[] = [
+      'failed',
+      'harness-error',
+      'blocked',
+      'needs-review',
+      'unbaselined',
+      'passed'
+    ]
+    for (const [i, worse] of order.entries())
+      for (const better of order.slice(i)) {
+        assert.equal(worstStatus([worse, better]), worse)
+        assert.equal(worstStatus([better, worse]), worse)
+      }
+    for (const status of order) {
+      const b = await bench({
+        scenarios: { one: `async () => '${status}'`, two: PASS }
+      })
+      const answer = await b.lane()
+      assert.equal(answer.status, status)
+      assert.equal(answer.exitCode, EXIT_CODES[status])
+      assert.equal(laneJson(answer).exitCode, EXIT_CODES[status])
+      assert.equal(laneJson(answer).stack?.kept, status === 'failed')
+    }
+  })
+
+  it('waits for a phone once, and records the rest as not run', async () => {
+    const b = await bench()
+    occupy(b)
+    b.deps.config.deviceWaitMinutes = 1
+    const answer = await b.lane()
+    const reason = 'no free ios-phone on 127.0.0.1'
+    assert.equal(answer.status, 'blocked')
+    assert.equal(answer.reason, reason)
+    const json = laneJson(answer)
+    assert.deepEqual(
+      json.scenarios.map(row => [row.status, row.reason, row.runDir != null]),
+      [
+        ['blocked', reason, true],
+        ['blocked', `not run: ${reason}`, false],
+        ['blocked', `not run: ${reason}`, false]
+      ]
+    )
+    assert.equal(json.minutes, 1)
+    assert.deepEqual(
+      json.scenarios.map(row => row.minutes),
+      [1, 0, 0]
+    )
+    assert.equal(json.phone, undefined)
+    assert.equal(
+      b.deps.lines.filter(line => line.includes('waiting up to 1 min')).length,
+      1
+    )
+    assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
+    assert.ok(b.fake.devices.leases.has('lease-9@lab'))
+  })
+
+  it('refuses a lane it cannot run before anything is procured', async () => {
+    const cases: Array<
+      [Parameters<typeof bench>[0], Parameters<Bench['lane']>[0], RegExp]
+    > = [
+      [{}, { lane: 'nope' }, /has no lane nope; it has things/],
+      [
+        { lane: { world: 'elsewhere' } },
+        {},
+        /has no lane things[^]*things LANE5: world must be/
+      ],
+      [{ lane: { scenarios: [] } }, {}, /things \(LANE5\) has no scenarios/],
+      [
+        { lane: { push: 'deliver' } },
+        {},
+        /push: cat\/thing#one needs capture, not the lane's deliver/
+      ],
+      [
+        { lane: { scenarios: ['cat/gone#one'] } },
+        {},
+        /cat\/gone#one names no scenario/
+      ],
+      [
+        { lane: { scenarios: [`${SPEC}#one`, `${SPEC}#two`, `${SPEC}#one`] } },
+        {},
+        /cat\/thing#one is listed 2 times/
+      ],
+      [{ extra: 'title: 7,' }, {}, /cat\/thing: title is required/],
+      [
+        {},
+        { surface: 'web' },
+        /cannot run on web: cat\/thing#one does not declare it/
+      ],
+      [
+        {
+          extra: `surfaces: { 'ios-app': { devices: [
+            { role: 'a', needs: { class: 'ios-phone' }, simulator: 'never' },
+            { role: 'b', needs: { class: 'ios-phone' }, simulator: 'never' }
+          ] } },`
+        },
+        {},
+        /has one phone, and cat\/thing#one needs 2 on ios-app/
+      ],
+      [
+        { lane: { with: { 'edge-core-jss': 'x' } } },
+        {},
+        /^things \(LANE5\): with: --with names no known module edge-core-jss; the modules are .*edge-core-js/
+      ]
+    ]
+    for (const [setup, given, reason] of cases) {
+      const b = await bench(setup)
+      const answer = await b.lane(given)
+      assert.equal(answer.status, 'blocked', answer.reason)
+      assert.equal(answer.exitCode, 2)
+      assert.equal(answer.laneDir, '')
+      assert.match(answer.reason ?? '', reason)
+      assert.deepEqual(b.events, [])
+      assert.equal(existsSync(b.deps.config.runsDir), false)
+    }
+  })
+
+  it('refuses a lane whose scenarios need different phones', async () => {
+    const b = await bench({
+      specs: {
+        'cat/a': specOf('cat/a', { one: PASS }),
+        'cat/b': specOf('cat/b', { one: PASS })
+      },
+      lane: { scenarios: ['cat/a#one', 'cat/b#one'] }
+    })
+    // A feature, which no spec can name yet, so the harness answers it:
+    const { load } = b.deps
+    b.deps.load = file => {
+      const loaded = load(file)
+      const normalizedNeeds = (spec: any): any => {
+        const needs = loaded.harness.normalizedNeeds(spec)
+        if (spec.id === 'cat/b') needs.surfaces[0].roles[0].features.push('nfc')
+        return needs
+      }
+      return { ...loaded, harness: { ...loaded.harness, normalizedNeeds } }
+    }
+    const answer = await b.lane()
+    assert.equal(answer.status, 'blocked')
+    assert.equal(
+      answer.reason,
+      'things (LANE5) has one phone, and cat/b#one needs ios-phone nfc, not the ios-phone of cat/a#one'
+    )
+    assert.deepEqual(b.events, [])
+  })
+
+  it('names the spec that does not load or cannot be checked', async () => {
+    const throwing = await bench({
+      specs: { [SPEC]: 'const none = undefined\nexport default none.b' }
+    })
+    const answer = await throwing.lane()
+    assert.equal(answer.status, 'harness-error')
+    assert.match(
+      answer.reason ?? '',
+      /^cat\/thing: does not load: Cannot read properties of undefined/
+    )
+
+    const b = await bench()
+    const { load } = b.deps
+    b.deps.load = file => ({
+      ...load(file),
+      get spec(): any {
+        return new Proxy(
+          {},
+          {
+            get: () => {
+              throw new Error('unreadable')
+            }
+          }
+        )
+      }
+    })
+    assert.equal(
+      (await b.lane()).reason,
+      'cat/thing: could not be checked: unreadable'
+    )
+    // One that blocks still does:
+    b.deps.load = () => {
+      throw new Blocked('no harness here')
+    }
+    const refused = await b.lane()
+    assert.equal(refused.status, 'blocked')
+    assert.equal(refused.reason, 'cat/thing: does not load: no harness here')
+  })
+
+  it('leaves a lane.json with the status and reason when it stops before its scenarios', async () => {
+    const cases: Array<[(b: Bench) => void, RunStatus, RegExp, string[]]> = [
+      [
+        b => {
+          b.deps.checkKeys = async () => {
+            throw new Blocked('secret ipApi is missing')
+          }
+        },
+        'blocked',
+        /secret ipApi is missing/,
+        []
+      ],
+      [
+        b => {
+          b.fake.devices.phones.shift()
+        },
+        'blocked',
+        /^no ios-phone on 127\.0\.0\.1$/,
+        []
+      ],
+      [
+        b => {
+          b.deps.config.excludeDevices = [IOS]
+        },
+        'blocked',
+        /no physical ios-phone that is not excluded \(excluded: phone-1@lab\)/,
+        []
+      ],
+      [
+        b => {
+          b.deps.build = async () => {
+            throw new Blocked('the build branch is refused')
+          }
+        },
+        'blocked',
+        /the build branch is refused/,
+        []
+      ],
+      [
+        b => {
+          b.deps.stackUp = async () => {
+            throw new Error('no machine')
+          }
+        },
+        'harness-error',
+        /^no machine$/,
+        ['build']
+      ]
+    ]
+    for (const [breakIt, status, reason, events] of cases) {
+      const b = await bench()
+      breakIt(b)
+      const answer = await b.lane()
+      assert.equal(answer.status, status)
+      assert.match(answer.reason ?? '', reason)
+      const json = laneJson(answer)
+      assert.equal(json.status, status)
+      assert.equal(json.exitCode, EXIT_CODES[status])
+      assert.match(json.reason ?? '', reason)
+      assert.equal(json.stack, undefined)
+      assert.ok(json.scenarios.every(row => row.status == null))
+      assert.deepEqual(b.events, events)
+    }
+  })
+
+  it('installs again for the next scenario after an install that failed', async () => {
+    const b = await bench()
+    let installs = 0
+    b.fake.devices.fail = ({ method, path }) =>
+      method === 'POST' && path.endsWith('/apps') && ++installs === 1
+        ? { status: 502, code: 'DEVICE_ERROR', message: 'devicectl' }
+        : undefined
+    const answer = await b.lane()
+    assert.deepEqual(
+      laneJson(answer).scenarios.map(row => row.status),
+      ['harness-error', 'passed', 'passed']
+    )
+    assert.equal(count(b.events, 'install'), 2)
+    assert.equal(count(b.events, 'lease'), 1)
+    // No app is stopped on a phone that may not have it:
+    const { events } = b
+    assert.ok(
+      !events
+        .slice(events.indexOf('install'), events.lastIndexOf('install'))
+        .includes('kill')
+    )
+    assert.equal(b.fake.devices.leases.size, 0)
+  })
+
+  it('installs again for the next scenario after a clearState that broke, its app stopped first', async () => {
+    const b = await bench()
+    let clears = 0
+    b.fake.devices.fail = ({ path }) =>
+      path.endsWith('/clearState') && ++clears === 1
+        ? { status: 502, code: 'DEVICE_ERROR', message: 'devicectl' }
+        : undefined
+    const answer = await b.lane()
+    assert.deepEqual(
+      laneJson(answer).scenarios.map(row => row.status),
+      ['harness-error', 'passed', 'passed'],
+      b.deps.lines.join('\n')
+    )
+    // Once more, and not for the third:
+    const { events } = b
+    assert.equal(count(events, 'install'), 2)
+    const broken = events.indexOf('clear')
+    assert.deepEqual(
+      events
+        .slice(broken + 1)
+        .filter(event => ['kill', 'restore hello', 'install'].includes(event))
+        .slice(0, 3),
+      ['kill', 'restore hello', 'install']
+    )
+    assert.equal(count(events, 'lease'), 1)
+  })
+
+  it('ends at a scenario during which its lease ended, with the rest not run and its stack down', async () => {
+    const lose = (b: Bench): void => {
+      // An admin releases it, and another person takes the phone:
+      b.fake.devices.leases.clear()
+      occupy(b)
+    }
+    const tap = "await ctx.device('phone').tapOn({ text: 'x' })"
+    const cases: Array<[string, Record<string, string>, RunStatus[]]> = [
+      // Between two steps:
+      [
+        'one',
+        {
+          one: `async ctx => { globalThis.loseLaneLease(); ${tap} }`,
+          two: PASS,
+          three: PASS
+        },
+        ['failed', 'harness-error', 'harness-error']
+      ],
+      // Under a step, which answers INTERRUPTED:
+      [
+        'one',
+        {
+          one: `async ctx => { globalThis.interrupted = true; ${tap} }`,
+          two: PASS,
+          three: PASS
+        },
+        ['failed', 'harness-error', 'harness-error']
+      ],
+      // After the last step of one that passed, as the next one finds:
+      [
+        'two',
+        {
+          one: 'async () => { globalThis.loseLaneLease() }',
+          two: PASS,
+          three: PASS
+        },
+        ['passed', 'harness-error', 'harness-error']
+      ]
+    ]
+    for (const [during, scenarios, statuses] of cases) {
+      const b = await bench({ scenarios })
+      b.fake.devices.addPhone({ id: 'phone-3@lab', platform: 'ios' })
+      ;(globalThis as any).interrupted = false
+      ;(globalThis as any).loseLaneLease = () => {
+        lose(b)
+      }
+      b.fake.devices.fail = ({ path }) => {
+        if (
+          !path.endsWith('/tapOn') ||
+          (globalThis as any).interrupted !== true
+        )
+          return undefined
+        lose(b)
+        return { status: 499, code: 'INTERRUPTED', message: 'cancelled' }
+      }
+      const renewing = new Set<number>()
+      let timers = 0
+      b.deps.timers = {
+        setTimeout: () => {
+          renewing.add(++timers)
+          return timers
+        },
+        clearTimeout: timer => {
+          renewing.delete(timer as number)
+        }
+      }
+      const answer = await b.lane()
+      const json = laneJson(answer)
+      const reason = `${IOS} lost the lane's lease during ${SPEC}#${during}`
+      assert.equal(answer.reason, reason)
+      assert.deepEqual(
+        json.scenarios.map(row => row.status),
+        statuses
+      )
+      assert.deepEqual(
+        json.scenarios.filter(row => row.runDir == null).map(row => row.reason),
+        json.scenarios
+          .slice(during === 'one' ? 1 : 2)
+          .map(() => `not run: ${reason}`)
+      )
+      // No other phone is leased, though one is free, and no world is
+      // restored under the app left on the first:
+      assert.equal(json.phone?.id, IOS)
+      assert.equal(count(b.events, 'lease'), 1)
+      assert.equal(count(b.events, 'restore hello'), 1)
+      // Nor is that app's stack kept, whatever the scenario's status:
+      assert.equal(json.stack?.kept, false)
+      assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
+      // Nor does the lane try to stop it, on a phone that is another's now:
+      assert.ok(
+        !b.deps.lines.some(line => line.startsWith('could not stop the app on'))
+      )
+      // The log says that the lease was lost, not that the phone was released:
+      assert.ok(
+        b.deps.lines.includes(
+          `the lease lease-1@lab on ${IOS} had already ended`
+        ),
+        b.deps.lines.join('\n')
+      )
+      // The dead lease is renewed no more, and the other holder's stays:
+      assert.equal(timers, 1)
+      assert.equal(renewing.size, 0)
+      assert.deepEqual([...b.fake.devices.leases.keys()], ['lease-9@lab'])
+    }
+  })
+
+  it('goes on when it cannot tell whether its lease has ended', async () => {
+    const b = await bench({
+      scenarios: { one: "async () => { throw new Error('x') }", two: PASS }
+    })
+    b.fake.devices.fail = ({ path }) =>
+      path.endsWith('/renew')
+        ? { status: 500, code: 'INTERNAL', message: 'broken' }
+        : undefined
+    assert.deepEqual(
+      laneJson(await b.lane()).scenarios.map(row => row.status),
+      ['failed', 'passed']
+    )
+  })
+
+  it("releases its phone though the first scenario's watch has given up on Mason", async () => {
+    const b = await bench({
+      scenarios: {
+        one: "async ctx => { await ctx.device('phone').hierarchy() }",
+        two: PASS
+      }
+    })
+    // One read rides out the whole limit, then Mason is back until the lane's
+    // release, which meets an outage longer than the 30 s a watch that gave
+    // up rides out:
+    let releasing: number | undefined
+    const now = b.deps.clock!
+    b.fake.devices.fail = ({ method, path }) => {
+      const away = { status: 503, code: 'DAEMON_UNAVAILABLE', message: 'gone' }
+      if (path.endsWith('/hierarchy')) return away
+      if (method !== 'DELETE' || !path.startsWith('leases/')) return undefined
+      releasing = releasing ?? now()
+      return now() - releasing < 60_000 ? away : undefined
+    }
+    const answer = await b.lane()
+    assert.deepEqual(
+      laneJson(answer).scenarios.map(row => row.status),
+      ['harness-error', 'passed'],
+      b.deps.lines.join('\n')
+    )
+    assert.ok(now() - releasing! >= 60_000)
+    assert.equal(b.fake.devices.leases.size, 0, b.deps.lines.join('\n'))
+  })
+
+  it("releases its own lost lease by label, and no other run's of the same lane", async () => {
+    const b = await bench()
+    const others = ['ios-app', 'android-app'].map((surface, index) => ({
+      id: `lease-${index + 7}@lab`,
+      device: ANDROID,
+      holder: 'key:mine',
+      label: `edge-e2e lane-things-${surface}-20261204-120000-zzzz`,
+      ttlSec: 60,
+      state: 'active' as const
+    }))
+    let label = ''
+    const inner = b.fake.answer
+    b.fake.answer = async request => {
+      const answer = await inner(request)
+      if (
+        request.method !== 'POST' ||
+        !request.url.pathname.endsWith('/leases')
+      )
+        return answer
+      label = JSON.parse(request.body!.toString('utf8')).holder
+      for (const lease of others) b.fake.devices.leases.set(lease.id, lease)
+      // A person's lease that carries the lane's own label:
+      b.fake.devices.leases.set('lease-6@lab', {
+        ...others[0],
+        id: 'lease-6@lab',
+        holder: 'account:7',
+        label
+      })
+      // The grant is made, but its answer never reaches the lane:
+      return LOST_GRANT
+    }
+    // --run-dir names the directory, never the label:
+    const runDir = mkdtempSync(join(tmpdir(), 'edge-e2e-lane-'))
+    const answer = await b.lane({ runDir })
+    assert.equal(answer.status, 'harness-error')
+    assert.match(
+      label,
+      /^edge-e2e lane-things-ios-app-20261204-120000-[0-9a-f]{4}$/
+    )
+    assert.deepEqual([...b.fake.devices.leases.keys()].sort(), [
+      'lease-6@lab',
+      'lease-7@lab',
+      'lease-8@lab'
+    ])
+    assert.equal(count(b.events, 'lease'), 1)
+  })
+
+  it('writes lane.json as it goes, with no status until it ends and no secret', async () => {
+    remember('hunter2-hunter2')
+    const seen: LaneResult[] = []
+    const b = await bench({
+      scenarios: {
+        one: PASS,
+        two: "async () => { throw new Error('saw hunter2-hunter2') }"
+      }
+    })
+    const runDir = mkdtempSync(join(tmpdir(), 'edge-e2e-lane-'))
+    const read = (): string => readFileSync(join(runDir, LANE_JSON), 'utf8')
+    const { build } = b.deps
+    b.deps.build = async (...args) => {
+      seen.push(JSON.parse(read()))
+      return await build(...args)
+    }
+    const control = b.deps.control(STACK)
+    b.deps.control = () => ({
+      ...control,
+      restoreWorld: async world => {
+        seen.push(JSON.parse(read()))
+        return await control.restoreWorld(world)
+      }
+    })
+    await b.lane({ runDir })
+    assert.deepEqual(
+      seen.map(json => [
+        json.status,
+        json.exitCode,
+        json.stack?.id,
+        json.scenarios.map(row => row.status)
+      ]),
+      [
+        [undefined, undefined, undefined, [undefined, undefined]],
+        [undefined, undefined, STACK_ID, [undefined, undefined]],
+        [undefined, undefined, STACK_ID, ['passed', undefined]]
+      ]
+    )
+    const text = read()
+    assert.equal(JSON.parse(text).status, 'failed')
+    assert.ok(!text.includes('hunter2'), text)
+    assert.ok(!text.includes(STACK.control.token), text)
+  })
+
+  it('says a stack it could not take down, and marks it kept', async () => {
+    const b = await bench()
+    b.deps.stackDown = async () => {
+      throw new Error('machine stuck')
+    }
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed')
+    assert.equal(laneJson(answer).stack?.kept, true)
+    assert.ok(
+      b.deps.lines.includes(`could not take down ${STACK_ID}: machine stuck`)
+    )
+  })
+
+  it('answers a harness error when its directory cannot be made', async () => {
+    const b = await bench()
+    const runDir = join(b.checkout, 'package.json', 'lane')
+    const answer = await b.lane({ runDir })
+    assert.equal(answer.status, 'harness-error')
+    assert.deepEqual(b.events, [])
+    assert.ok(b.deps.lines.some(line => line.startsWith('could not write ')))
+  })
+})
