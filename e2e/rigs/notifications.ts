@@ -15,7 +15,12 @@ const NOTIFICATION_WAIT_MS = 120000
 const NOTIFICATION_RETRY_MS = 10000
 /** How long a new notification's banner shows before it joins the list. */
 const BANNER_MS = 8000
-/** How long the swipe that opens an iPhone's notification takes. */
+/**
+ * How long the swipe that opens an iPhone's notification takes. This time,
+ * and the swipe's start an eighth of the way in from the notification's left
+ * edge, are the values that opened it on the test phones, not measured
+ * limits.
+ */
 const OPEN_SWIPE_MS = 600
 
 /** Opens the phone's notification shade (Android) or Notification Center (iOS) from the home screen. */
