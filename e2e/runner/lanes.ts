@@ -15,10 +15,13 @@
 //      phone, which restores its worlds and clears and links the app each
 //      time. A scenario that fails does not stop the next. One that ends
 //      before the lane has a phone does, so a phone is waited for once, and
-//      so does one whose own code will not stop, since it shares the stack;
+//      so does one whose own code will not stop, since it shares the stack.
+//      So does one that did not pass and whose phone's lease has ended: its
+//      app, still signed in, can then no longer be stopped;
 //   6. release the phone, and take the stack down unless a scenario failed:
 //      a failed lane's stack is kept for a re-run of that scenario alone, and
-//      the app on the phone is stopped first, so it cannot sync into it.
+//      the app on the phone is stopped first, so it cannot sync into it. The
+//      stack of a lane that lost its lease is never kept.
 //
 // A stray error that no scenario raised (contain.ts) ends steps 2 to 5 as a
 // harness error, and step 6 follows.
@@ -51,7 +54,7 @@ import {
 import { osMajorOf, pinsFor, readSuite, scenarioPrefix } from './goldens'
 import { type NormalizedNeeds, readNeeds } from './harness'
 import { MasonWatch, spanOf } from './masonOutage'
-import { excludedSet } from './mesh'
+import { excludedSet, type Held } from './mesh'
 import { hide } from './redact'
 import {
   ABANDONED_WAIT_MS,
@@ -256,6 +259,25 @@ export function planLane(
   return { lane, withs, role: roles[0], scenarios }
 }
 
+/**
+ * Whether a phone's lease has ended: run out, or released by an admin. It
+ * renews the lease, since the phone's own node answers that, while a listing
+ * of leases leaves out a node that is away. An answer that does not say so,
+ * an outage's say, counts as a lease still held.
+ */
+async function leaseEnded(
+  client: DevicesClient,
+  held: Held,
+  ttlSec: number
+): Promise<boolean> {
+  try {
+    await client.renew(held.lease.id, ttlSec)
+    return false
+  } catch (error) {
+    return (error as { code?: unknown } | undefined)?.code === 'LEASE_EXPIRED'
+  }
+}
+
 /** Runs one lane; answers its status and exit code. Never throws. */
 export async function runLane(
   deps: RunDeps,
@@ -305,8 +327,11 @@ export async function runLane(
   const uninstall = containment.install()
   let watch: MasonWatch | undefined
   let stopped: RunStatus | undefined
-  /** `ending`: a stray error has ended the lane. `leasing`: a scenario ran. */
-  const state = { ending: false, leasing: false }
+  /**
+   * `ending`: a stray error has ended the lane. `leasing`: a scenario ran.
+   * `lost`: the lane's lease has ended.
+   */
+  const state = { ending: false, leasing: false, lost: false }
   const ended = new HarnessFault('the lane is ending')
   const goOn = (): void => {
     if (state.ending) throw ended
@@ -428,32 +453,32 @@ export async function runLane(
         }
       }
       goOn()
+      write()
+      const { held } = phone
+      // No step says so for certain: one the lease ended under answers
+      // INTERRUPTED, which has other causes too.
+      state.lost =
+        held != null &&
+        answer.status !== 'passed' &&
+        (await leaseEnded(client, held, config.leaseSeconds))
       // Without a phone there is nothing to run the rest on, and waiting again
-      // would cost as long. A scenario still running could change the stack
-      // under the next one:
+      // would cost as long. A scenario still running, or an app on a phone
+      // that is no longer the lane's, could change the stack under the next:
       const reason =
-        phone.held == null
+        held == null
           ? answer.reason ?? 'the lane has no phone'
+          : state.lost
+          ? `${held.device.id} lost the lane's lease during ${id}`
           : phone.stuck === true
           ? `${id} did not stop running: ${String(answer.reason)}`
           : undefined
-      if (reason != null) {
-        result.reason = reason
-        for (const left of result.scenarios.slice(index + 1)) {
-          left.status = answer.status
-          left.reason = `not run: ${reason}`
-        }
+      if (reason == null) continue
+      result.reason = reason
+      for (const left of result.scenarios.slice(index + 1)) {
+        left.status = state.lost ? 'harness-error' : answer.status
+        left.reason = `not run: ${reason}`
       }
-      write()
-      if (reason != null) break
-      if (phone.held != null && phone.leaseLost === true) {
-        // Ours no longer, so the next scenario leases and installs again:
-        say(`${phone.held.device.id} lost the lane's lease during ${id}`)
-        await releaseHeld(phone.held, say)
-        phone.held = undefined
-        phone.app = undefined
-        phone.leaseLost = undefined
-      }
+      break
     }
   }
   try {
@@ -507,17 +532,15 @@ export async function runLane(
   // unanswered and the lane unfinished:
   const letGo = async (
     what: string,
-    work: () => Promise<void>
+    /** Answers false when it failed, and said so. */
+    work: () => Promise<boolean>
   ): Promise<boolean> => {
     try {
-      await containment.within(
+      return await containment.within(
         runId,
-        async () => {
-          await containment.guard(work())
-        },
+        async () => await containment.guard(work()),
         'as the lane ended'
       )
-      return true
     } catch (error) {
       say(`could not ${what}: ${errorMessage(error)}`)
       return false
@@ -527,7 +550,7 @@ export async function runLane(
     ...(stopped == null ? [] : [stopped]),
     ...result.scenarios.flatMap(row => row.status ?? [])
   ])
-  const keep = status === 'failed' && result.stack != null
+  const keep = status === 'failed' && result.stack != null && !state.lost
   // The app, still signed in, would sync into the kept stack's worlds while a
   // re-run restores them:
   const { app, held } = phone
@@ -537,23 +560,24 @@ export async function runLane(
     const ctx = { devices: watch.client, buildsDir, download, say }
     await letGo(`stop the app on ${app.deviceId}`, async () => {
       await stopApp(ctx, app)
+      return true
     })
   }
-  if (held != null)
-    await letGo(`release ${held.device.id}`, async () => {
-      await releaseHeld(held, say)
-    })
+  const released =
+    held != null &&
+    (await letGo(
+      `release ${held.device.id}`,
+      async () => await releaseHeld(held, say)
+    ))
   // Only a scenario asks for a lease, so a lane that stopped before its first
-  // one has none to look for:
+  // one has none to look for. One whose release failed is tried again: it
+  // goes out through the first scenario's watch, which may have given up on
+  // Mason long ago.
   if (watch != null && state.leasing) {
     const { client } = watch
     await letGo("release what else the lane's label holds", async () => {
-      await releaseLeftovers(
-        client,
-        phone.label,
-        held == null ? [] : [held],
-        say
-      )
+      await releaseLeftovers(client, phone.label, released ? [held] : [], say)
+      return true
     })
   }
   if (result.stack != null) {
@@ -568,6 +592,7 @@ export async function runLane(
     } else if (
       await letGo(`take down ${id}`, async () => {
         await deps.stackDown(id)
+        return true
       })
     ) {
       say(`stack ${id} is down`)

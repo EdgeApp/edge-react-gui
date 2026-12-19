@@ -1027,36 +1027,142 @@ describe('lane run', () => {
     assert.equal(b.fake.devices.leases.size, 0)
   })
 
-  it('leases and installs again for the next scenario once the lease is lost', async () => {
-    const b = bench({
-      scenarios: {
-        one: `async ctx => {
-          globalThis.loseLaneLease()
-          await ctx.device('phone').tapOn({ text: 'x' })
-        }`,
-        two: PASS,
-        three: PASS
-      }
-    })
-    b.fake.devices.addPhone({ id: 'phone-3@lab', platform: 'ios' })
-    ;(globalThis as any).loseLaneLease = () => {
+  it('ends at a scenario during which its lease ended, with the rest not run and its stack down', async () => {
+    const lose = (b: Bench): void => {
       // An admin releases it, and another person takes the phone:
       b.fake.devices.leases.clear()
       occupy(b)
     }
-    const answer = await b.lane()
-    const json = laneJson(answer)
+    const tap = "await ctx.device('phone').tapOn({ text: 'x' })"
+    const cases: Array<[string, Record<string, string>, RunStatus[]]> = [
+      // Between two steps:
+      [
+        'one',
+        {
+          one: `async ctx => { globalThis.loseLaneLease(); ${tap} }`,
+          two: PASS,
+          three: PASS
+        },
+        ['failed', 'harness-error', 'harness-error']
+      ],
+      // Under a step, which answers INTERRUPTED:
+      [
+        'one',
+        {
+          one: `async ctx => { globalThis.interrupted = true; ${tap} }`,
+          two: PASS,
+          three: PASS
+        },
+        ['failed', 'harness-error', 'harness-error']
+      ],
+      // After the last step of one that passed, as the next one finds:
+      [
+        'two',
+        {
+          one: 'async () => { globalThis.loseLaneLease() }',
+          two: PASS,
+          three: PASS
+        },
+        ['passed', 'harness-error', 'harness-error']
+      ]
+    ]
+    for (const [during, scenarios, statuses] of cases) {
+      const b = bench({ scenarios })
+      b.fake.devices.addPhone({ id: 'phone-3@lab', platform: 'ios' })
+      ;(globalThis as any).interrupted = false
+      ;(globalThis as any).loseLaneLease = () => {
+        lose(b)
+      }
+      b.fake.devices.fail = ({ path }) => {
+        if (
+          !path.endsWith('/tapOn') ||
+          (globalThis as any).interrupted !== true
+        )
+          return undefined
+        lose(b)
+        return { status: 499, code: 'INTERRUPTED', message: 'cancelled' }
+      }
+      const renewing = new Set<number>()
+      let timers = 0
+      b.deps.timers = {
+        setInterval: () => {
+          renewing.add(++timers)
+          return timers
+        },
+        clearInterval: timer => {
+          renewing.delete(timer as number)
+        }
+      }
+      const answer = await b.lane()
+      const json = laneJson(answer)
+      const reason = `${IOS} lost the lane's lease during ${SPEC}#${during}`
+      assert.equal(answer.reason, reason)
+      assert.deepEqual(
+        json.scenarios.map(row => row.status),
+        statuses
+      )
+      assert.deepEqual(
+        json.scenarios.filter(row => row.runDir == null).map(row => row.reason),
+        json.scenarios
+          .slice(during === 'one' ? 1 : 2)
+          .map(() => `not run: ${reason}`)
+      )
+      // No other phone is leased, though one is free, and no world is
+      // restored under the app left on the first:
+      assert.equal(json.phone?.id, IOS)
+      assert.equal(count(b.events, 'lease'), 1)
+      assert.equal(count(b.events, 'restore hello'), 1)
+      // Nor is that app's stack kept, whatever the scenario's status:
+      assert.equal(json.stack?.kept, false)
+      assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
+      // The dead lease is renewed no more, and the other holder's stays:
+      assert.equal(timers, 1)
+      assert.equal(renewing.size, 0)
+      assert.deepEqual([...b.fake.devices.leases.keys()], ['lease-9@lab'])
+    }
+  })
+
+  it('goes on when it cannot tell whether its lease has ended', async () => {
+    const b = bench({
+      scenarios: { one: "async () => { throw new Error('x') }", two: PASS }
+    })
+    b.fake.devices.fail = ({ path }) =>
+      path.endsWith('/renew')
+        ? { status: 500, code: 'INTERNAL', message: 'broken' }
+        : undefined
     assert.deepEqual(
-      json.scenarios.map(row => row.status),
-      ['failed', 'passed', 'passed']
+      laneJson(await b.lane()).scenarios.map(row => row.status),
+      ['failed', 'passed']
     )
-    assert.equal(json.phone?.id, 'phone-3@lab')
-    assert.equal(count(b.events, 'lease'), 2)
-    assert.equal(count(b.events, 'install'), 2)
-    assert.ok(
-      b.deps.lines.includes(`${IOS} lost the lane's lease during ${SPEC}#one`)
+  })
+
+  it("releases its phone though the first scenario's watch has given up on Mason", async () => {
+    const b = bench({
+      scenarios: {
+        one: "async ctx => { await ctx.device('phone').hierarchy() }",
+        two: PASS
+      }
+    })
+    // One read rides out the whole limit, then Mason is back until the lane's
+    // release, which meets an outage longer than the 30 s a watch that gave
+    // up rides out:
+    let releasing: number | undefined
+    const now = b.deps.clock!
+    b.fake.devices.fail = ({ method, path }) => {
+      const away = { status: 503, code: 'PEER_UNAVAILABLE', message: 'gone' }
+      if (path.endsWith('/hierarchy')) return away
+      if (method !== 'DELETE' || !path.startsWith('leases/')) return undefined
+      releasing = releasing ?? now()
+      return now() - releasing < 60_000 ? away : undefined
+    }
+    const answer = await b.lane()
+    assert.deepEqual(
+      laneJson(answer).scenarios.map(row => row.status),
+      ['harness-error', 'passed'],
+      b.deps.lines.join('\n')
     )
-    assert.deepEqual([...b.fake.devices.leases.keys()], ['lease-9@lab'])
+    assert.ok(now() - releasing! >= 60_000)
+    assert.equal(b.fake.devices.leases.size, 0, b.deps.lines.join('\n'))
   })
 
   it("releases its own lost lease by label, and no other run's of the same lane", async () => {

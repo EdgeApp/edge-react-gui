@@ -749,17 +749,23 @@ one stack and one leased phone, with the app installed once:
    and the app is installed by the first scenario whose install succeeds.
    Each one after that stops the app the last one left running, so it cannot sync into a world while it is restored, and then
    restores its fixtures, clears the app and links it to the stack like any
-   run. If the phone's lease is lost on the way (an admin released it, say),
-   the next scenario leases a phone and installs the app again. A scenario
-   that does not pass does not stop the next. One that ends
-   before the lane has a phone does: the rest are recorded as `not run`, with
-   its status, so a phone is waited for once. So does one that a stray error
-   (a rejection nothing awaited, a throw from a timer) ended and whose own
-   code still runs three minutes later: the next one starts only once that
-   code has stopped, since it would share the stack with it.
+   run. A scenario that does not pass does not stop the next, but for three:
+   - one that ends before the lane has a phone, so a phone is waited for once;
+   - one after which the phone's lease has ended (an admin released it, say).
+     Its app is still signed in to the lane's stack, on a phone the lane can
+     no longer reach to stop it;
+   - one that a stray error (a rejection nothing awaited, a throw from a
+     timer) ended and whose own code still runs three minutes later. The next
+     one starts only once that code has stopped, since it would share the
+     stack with it.
+
+   The rest are then recorded as `not run`, with its status, or as a
+   `harness-error` when the lease ended.
 6. The phone is released, and the stack is taken down, unless a scenario
    `failed`. Then the stack stays up, and the app on the phone is stopped
-   before the release, so it cannot sync into a world a re-run restores.
+   before the release, so it cannot sync into a world a re-run restores. When
+   the lease has ended that app cannot be stopped, so the stack comes down all
+   the same.
 
 A stray error outside a scenario, in a build or a bring-up say, ends the lane
 as a harness error. Step 6 follows once the step it broke has stopped, or
@@ -781,8 +787,8 @@ every secret hidden:
   worst of its scenarios': `failed`, `harness-error`, `blocked`,
   `needs-review`, `unbaselined`, then `passed`. The exit code is that
   status's;
-- `reason`, when the lane itself stopped: in steps 2 to 4, with no phone, or
-  with a scenario that did not stop running;
+- `reason`, when the lane itself stopped: in steps 2 to 4, with no phone,
+  with its lease ended, or with a scenario that did not stop running;
 - `stack`: `id`, `name`, `expiresAt`, and `kept`, true when the lane ended
   and left it up (a scenario failed, or it could not be taken down);
 - `phone`: `id`, `class` and `os`;
