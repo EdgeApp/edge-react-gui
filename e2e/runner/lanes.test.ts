@@ -461,6 +461,127 @@ describe('lane run', () => {
     assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
   })
 
+  it('listens for stray errors from its start to its end, once', async () => {
+    const event = 'unhandledRejection'
+    const before = process.listenerCount(event)
+    const seen: number[] = []
+    ;(globalThis as any).laneListeners = () =>
+      seen.push(process.listenerCount(event) - before)
+    const b = bench({
+      scenarios: {
+        one: 'async () => { globalThis.laneListeners() }',
+        two: PASS
+      }
+    })
+    // None of its own, so the lane makes the one its scenarios share:
+    b.deps.containment = undefined
+    const control = b.deps.control(STACK)
+    b.deps.control = () => ({
+      ...control,
+      restoreWorld: async world => {
+        ;(globalThis as any).laneListeners()
+        return await control.restoreWorld(world)
+      }
+    })
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    assert.deepEqual(seen, [1, 1, 1])
+    assert.equal(process.listenerCount(event), before)
+  })
+
+  it('ends as a harness error on a stray error outside a scenario, with its phone and stack let go', async () => {
+    const threw = 'an uncaught exception during the lane: a handler threw'
+    const raise = (): void => {
+      setImmediate(() =>
+        (globalThis as any).edgeE2eLaneProcess.emit(
+          'uncaughtException',
+          new Error('a handler threw')
+        )
+      )
+    }
+    const never = async (): Promise<never> => {
+      raise()
+      return await new Promise(() => undefined)
+    }
+    const cases: Array<
+      [(b: Bench) => void, Array<RunStatus | undefined>, string[]]
+    > = [
+      // A build that never answers:
+      [
+        b => {
+          b.deps.build = never
+        },
+        [undefined, undefined, undefined],
+        []
+      ],
+      // A stack that comes up after the error:
+      [
+        b => {
+          const { stackUp } = b.deps
+          b.deps.stackUp = async (...args) => {
+            raise()
+            await new Promise(resolve => setTimeout(resolve, 10))
+            return await stackUp(...args)
+          }
+        },
+        [undefined, undefined, undefined],
+        ['build', 'stack up capture 120 []', `stack down ${STACK_ID}`]
+      ],
+      // A later scenario's setup that never answers:
+      [
+        b => {
+          const control = b.deps.control(STACK)
+          let restores = 0
+          b.deps.control = () => ({
+            ...control,
+            restoreWorld: async world =>
+              ++restores === 2
+                ? await never()
+                : await control.restoreWorld(world)
+          })
+        },
+        ['passed', undefined, undefined],
+        ['release', `stack down ${STACK_ID}`]
+      ],
+      // The first one's, which goes on to ask for a phone:
+      [
+        b => {
+          const control = b.deps.control(STACK)
+          b.deps.control = () => ({
+            ...control,
+            restoreWorld: async world => {
+              raise()
+              await new Promise(resolve => setTimeout(resolve, 10))
+              return await control.restoreWorld(world)
+            }
+          })
+        },
+        ['harness-error', undefined, undefined],
+        ['restore hello', 'download 41', `stack down ${STACK_ID}`]
+      ]
+    ]
+    for (const [breakIt, statuses, events] of cases) {
+      const b = bench()
+      standInProcess(b)
+      b.deps.abandonedWaitMs = 100
+      breakIt(b)
+      const answer = await b.lane()
+      assert.equal(answer.status, 'harness-error')
+      assert.equal(answer.reason, threw)
+      const json = laneJson(answer)
+      assert.equal(json.status, 'harness-error')
+      assert.deepEqual(
+        json.scenarios.map(row => row.status),
+        statuses
+      )
+      assert.deepEqual(
+        b.events.slice(events.length === 0 ? 0 : -events.length),
+        events
+      )
+      assert.equal(b.fake.devices.leases.size, 0)
+    }
+  })
+
   it('answers the worst status, and its exit code, for each pair', async () => {
     const order: RunStatus[] = [
       'failed',

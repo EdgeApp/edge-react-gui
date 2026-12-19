@@ -78,6 +78,50 @@ describe('contain', () => {
     assert.equal(await settles(new Promise(() => undefined), 5), false)
   })
 
+  it("gives a lane's stray error to the scenario running inside it, and to the lane between two", async () => {
+    const containment = new Containment({ proc: proc() })
+    const never = new Promise<void>(() => undefined)
+    const stray = (): void => {
+      containment.stray('uncaughtException', new Error('x'))
+    }
+    const ends: string[] = []
+    /** A scenario in the lane, ended by what `raise` does beside it. */
+    const scenario = async (raise: () => void): Promise<void> => {
+      const run = containment.within('scenario', async () => {
+        await containment.guard(never)
+      })
+      raise()
+      await assert.rejects(run, (error: Error) => {
+        ends.push(error.message)
+        return true
+      })
+    }
+    await assert.rejects(
+      containment.within(
+        'lane',
+        async () => {
+          await containment.guard(
+            (async () => {
+              // Raised by the lane's own code, then outside every scope:
+              await scenario(stray)
+              await scenario(() => {
+                ;(containment as any).storage.exit(stray)
+              })
+              stray()
+              await never
+            })()
+          )
+        },
+        'during the lane'
+      ),
+      { message: 'an uncaught exception during the lane: x' }
+    )
+    assert.deepEqual(ends, [
+      'an uncaught exception during the scenario: x',
+      'an uncaught exception during the scenario: x'
+    ])
+  })
+
   it('ignores a stray error from a scope that has ended, and passes a settled guard through', async () => {
     const lines: string[] = []
     const containment = new Containment({
