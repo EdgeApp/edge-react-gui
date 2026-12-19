@@ -287,8 +287,7 @@ async function openMarkets(ctx: EdgeE2eContext): Promise<void> {
 async function sendLogs(ctx: EdgeE2eContext): Promise<void> {
   const device = ctx.device('phone')
   await openSideMenu(ctx, 'phone')
-  // The row is at the foot of Settings:
-  await openSettings(ctx, 'phone', 'Export Logs')
+  await openSettings(ctx, 'phone', 'Export Logs', { atFoot: true })
   // The send button names the app (`Send to Edge`, or the develop app's name):
   await tapFirm(device, { text: 'Send to .*' })
   await device.assertVisible({ text: 'Logs have been sent', timeout: 60000 })
