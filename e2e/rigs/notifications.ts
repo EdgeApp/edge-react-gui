@@ -37,9 +37,10 @@ async function openNotifications(
 /**
  * Opens the shade until it shows `text`, for NOTIFICATION_WAIT_MS: each look
  * is a read of the screen's elements, which changes nothing on it, and a
- * shade without the text is put away before the next look. The shade is
- * left open, for the checkpoint after it, which fails with its screenshot
- * when the text never showed.
+ * shade without the text is put away before the next look. It returns with
+ * the shade open whether or not the text showed, so the caller's next step
+ * is what fails for a text that never did: a checkpoint, which saves a
+ * screenshot, or `openNotification`, which does not.
  *
  * A look can find the text on the banner the phone shows when the push
  * lands, which a swipe that starts on it does not get past, and which is
