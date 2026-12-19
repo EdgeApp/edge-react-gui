@@ -23,14 +23,14 @@
 //      the app on the phone is stopped first, so it cannot sync into it. The
 //      stack of a lane that lost its lease is never kept.
 //
-// A stray error that no scenario raised (contain.ts) ends steps 2 to 5 as a
-// harness error, and step 6 follows.
+// A stray error (contain.ts) that comes while no scenario's own code runs,
+// in a scenario's set-up say, ends steps 2 to 5 as a harness error, and step 6
+// follows. One that comes while a scenario's code runs ends that scenario.
 //
 // `<lane dir>/lane.json` (LaneResult) is written once step 1 has passed, and
 // after each scenario; only the last write, when the lane has ended, has
 // `status` and `exitCode`.
 
-import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
@@ -38,7 +38,7 @@ import { errorMessage } from '../../src/util/errorMessage'
 import type { EdgeE2eSpec } from '../core/e2eSpec'
 import { type Lane, laneLabel, laneProblems, readLanes } from '../core/lanes'
 import { type LoadedSpec, validateSpec } from '../core/validate'
-import { stopApp } from './apps'
+import { type AppsContext, putPhoneBack, stopApp } from './apps'
 import { describeNeed } from './capabilities'
 import { parseWiths } from './compositions/compositions'
 import { setLockRunId } from './compositions/dirLock'
@@ -64,9 +64,9 @@ import {
   releaseLeftovers,
   type RunDeps,
   runTest,
-  stamp,
   writeHidden
 } from './run'
+import { stackSuffix, stampOf } from './stacks/names'
 
 export const LANE_JSON = 'lane.json'
 
@@ -105,9 +105,10 @@ export interface LaneResult {
     /** `<spec id>#<scenario>`. */
     id: string
     /**
-     * Absent until the lane has reached it, and for good when the lane stopped
-     * first. One skipped, for want of a phone say, has the status of the
-     * scenario the lane stopped at, a `not run: …` reason and no `runDir`.
+     * Absent until it has ended, so the one a lane died in, or a stray error
+     * ended the lane in, may have none, as those after it have none. One the
+     * lane stopped before, for want of a phone say, has a status, a
+     * `not run: …` reason and no `runDir`.
      */
     status?: RunStatus
     reason?: string
@@ -301,9 +302,9 @@ export async function runLane(
   const minutesSince = (from: Date): number => minutesBetween(from, deps.now())
   // This run's own, whatever --run-dir is: it labels the lane's lease, and
   // another run of the lane under the same key must not share it.
-  const runId = `lane-${lane.name}-${surface}-${stamp(started)}-${randomBytes(
-    2
-  ).toString('hex')}`
+  const runId = `lane-${lane.name}-${surface}-${stampOf(
+    started
+  )}-${stackSuffix()}`
   const laneDir = resolve(options.runDir ?? join(config.runsDir, runId))
   const phone: LanePhone = { label: `edge-e2e ${runId}` }
   const result: LaneResult = {
@@ -321,8 +322,9 @@ export async function runLane(
   }
 
   // A stray error must not end the process with the lane's stack and phone
-  // still up, so the lane listens throughout. One that no scenario raised ends
-  // the lane, since a step whose answer it took away would never end:
+  // still up, so the lane listens throughout. One that comes while no
+  // scenario's own code runs ends the lane, since a step whose answer it took
+  // away would never end:
   const containment = deps.containment ?? new Containment({ say })
   const uninstall = containment.install()
   let watch: MasonWatch | undefined
@@ -332,6 +334,12 @@ export async function runLane(
    * `lost`: the lane's lease has ended.
    */
   const state = { ending: false, leasing: false, lost: false }
+  const appsCtx = (devices: DevicesClient): AppsContext => ({
+    devices,
+    buildsDir: config.buildsDir,
+    download: deps.download,
+    say
+  })
   const ended = new HarnessFault('the lane is ending')
   const goOn = (): void => {
     if (state.ending) throw ended
@@ -461,6 +469,15 @@ export async function runLane(
         held != null &&
         answer.status !== 'passed' &&
         (await leaseEnded(client, held, config.leaseSeconds))
+      // One a stray error or an outage ended may have been refused its own
+      // cleanup, so the phone is put back for the next scenario or holder:
+      const { app } = phone
+      if (answer.status === 'harness-error' && app != null && !state.lost)
+        try {
+          await putPhoneBack(appsCtx(client), app)
+        } catch (error) {
+          say(`could not put ${app.deviceId} back: ${errorMessage(error)}`)
+        }
       // Without a phone there is nothing to run the rest on, and waiting again
       // would cost as long. A scenario still running, or an app on a phone
       // that is no longer the lane's, could change the stack under the next:
@@ -555,9 +572,7 @@ export async function runLane(
   // re-run restores them:
   const { app, held } = phone
   if (keep && watch != null && app != null) {
-    const { buildsDir } = config
-    const { download } = deps
-    const ctx = { devices: watch.client, buildsDir, download, say }
+    const ctx = appsCtx(watch.client)
     await letGo(`stop the app on ${app.deviceId}`, async () => {
       await stopApp(ctx, app)
       return true

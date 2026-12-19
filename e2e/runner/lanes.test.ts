@@ -513,6 +513,56 @@ describe('lane run', () => {
     )
   })
 
+  it('puts the phone back after a scenario a stray error kept from doing it, before the next', async () => {
+    for (const broken of [false, true]) {
+      const b = bench({
+        scenarios: {
+          one: `async ctx => {
+            const phone = ctx.device('phone')
+            await phone.startRecording({ path: 'x' })
+            ${STRAY}
+            try {
+              await new Promise(resolve => setTimeout(resolve, 20))
+            } finally { await phone.stopRecording({ path: 'x' }) }
+          }`,
+          two: PASS
+        }
+      })
+      standInProcess(b)
+      if (broken)
+        b.fake.devices.fail = ({ path }) =>
+          path.endsWith('/pressKey')
+            ? { status: 422, code: 'COMMAND_FAILED', message: 'x' }
+            : undefined
+      const answer = await b.lane()
+      assert.deepEqual(
+        laneJson(answer).scenarios.map(row => row.status),
+        ['harness-error', 'passed']
+      )
+      const calls = b.fake.devices.seen.map(row => row.path.split('/').at(-1))
+      const from = calls.indexOf('startRecording')
+      assert.deepEqual(
+        calls.slice(from, calls.indexOf('killApp', from)),
+        // The renewal tells that the phone is still the lane's:
+        [
+          'startRecording',
+          'renew',
+          'attach',
+          'swipe',
+          'pressKey',
+          'detach'
+        ].concat(['devices', 'attach']),
+        calls.join(' ')
+      )
+      assert.equal(
+        b.deps.lines.some(line =>
+          line.startsWith(`could not put ${IOS} back: `)
+        ),
+        broken
+      )
+    }
+  })
+
   it('starts the next scenario once the code of one a stray error ended has stopped', async () => {
     remember('hunter2-hunter2')
     const log: string[] = []
@@ -620,8 +670,12 @@ describe('lane run', () => {
       raise()
       return await new Promise(() => undefined)
     }
+    const late = async (): Promise<void> => {
+      raise()
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
     const cases: Array<
-      [(b: Bench) => void, Array<RunStatus | undefined>, string[]]
+      [(b: Bench) => void, Array<RunStatus | undefined>, string[], boolean?]
     > = [
       // A build that never answers:
       [
@@ -629,15 +683,50 @@ describe('lane run', () => {
           b.deps.build = never
         },
         [undefined, undefined, undefined],
-        []
+        [],
+        true
+      ],
+      // A CLI, then a build, that answers after the error:
+      [
+        b => {
+          const { load } = b.deps
+          b.deps.load = file => {
+            const loaded = load(file)
+            const normalizedNeeds = (spec: any): any => ({
+              ...loaded.harness.normalizedNeeds(spec),
+              cli: true
+            })
+            return {
+              ...loaded,
+              harness: { ...loaded.harness, normalizedNeeds }
+            }
+          }
+          const { edgeCli } = b.deps
+          b.deps.edgeCli = async checkout => {
+            await late()
+            return await edgeCli(checkout)
+          }
+        },
+        [undefined, undefined, undefined],
+        ['cli build']
+      ],
+      [
+        b => {
+          const { build } = b.deps
+          b.deps.build = async (...args) => {
+            await late()
+            return await build(...args)
+          }
+        },
+        [undefined, undefined, undefined],
+        ['build']
       ],
       // A stack that comes up after the error:
       [
         b => {
           const { stackUp } = b.deps
           b.deps.stackUp = async (...args) => {
-            raise()
-            await new Promise(resolve => setTimeout(resolve, 10))
+            await late()
             return await stackUp(...args)
           }
         },
@@ -658,7 +747,24 @@ describe('lane run', () => {
           })
         },
         ['passed', undefined, undefined],
-        ['release', `stack down ${STACK_ID}`]
+        ['release', `stack down ${STACK_ID}`],
+        true
+      ],
+      // And one that answers after the error, and goes on to the phone:
+      [
+        b => {
+          const control = b.deps.control(STACK)
+          let restores = 0
+          b.deps.control = () => ({
+            ...control,
+            restoreWorld: async world => {
+              if (++restores === 2) await late()
+              return await control.restoreWorld(world)
+            }
+          })
+        },
+        ['passed', 'harness-error', undefined],
+        ['kill', 'restore hello', 'release', `stack down ${STACK_ID}`]
       ],
       // The first one's, which goes on to ask for a phone:
       [
@@ -667,8 +773,7 @@ describe('lane run', () => {
           b.deps.control = () => ({
             ...control,
             restoreWorld: async world => {
-              raise()
-              await new Promise(resolve => setTimeout(resolve, 10))
+              await late()
               return await control.restoreWorld(world)
             }
           })
@@ -677,7 +782,7 @@ describe('lane run', () => {
         ['restore hello', 'download 41', `stack down ${STACK_ID}`]
       ]
     ]
-    for (const [breakIt, statuses, events] of cases) {
+    for (const [breakIt, statuses, events, still = false] of cases) {
       const b = bench()
       standInProcess(b)
       b.deps.abandonedWaitMs = 100
@@ -692,10 +797,21 @@ describe('lane run', () => {
         statuses
       )
       assert.deepEqual(
-        b.events.slice(events.length === 0 ? 0 : -events.length),
+        // Every event, for one that ended before its first scenario:
+        json.scenarios[0].status == null
+          ? b.events
+          : b.events.slice(-events.length),
         events
       )
       assert.equal(b.fake.devices.leases.size, 0)
+      // Said only of a step that never stopped:
+      assert.equal(
+        b.deps.lines.includes(
+          'what the lane was doing still runs after 0 s; stack status lists a stack it may leave up'
+        ),
+        still,
+        b.deps.lines.join('\n')
+      )
     }
   })
 
