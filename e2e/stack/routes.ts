@@ -9,6 +9,7 @@ import {
 } from 'node:fs'
 
 import { base58Encode } from './base58.ts'
+import { CAPTCHA_MODES, isCaptchaMode } from './captcha.ts'
 import { asCoinrank, type Coinrank, writeCoinrank } from './coinrank.ts'
 import type { StackConfig, StackUnit } from './config.ts'
 import { type CouchClient, type CouchDoc, purgeBatches } from './couch.ts'
@@ -606,6 +607,37 @@ export async function deleteApiKey(
   // makes them refuse a deleted key at once:
   const restarted = await restartUnits(deps, ['login', 'info'])
   return ok({ apiKey, deleted: true, restarted })
+}
+
+// ---------------------------------------------------------------------
+// POST /login/captcha
+// ---------------------------------------------------------------------
+
+/**
+ * Puts the login server in a CAPTCHA mode, `{ mode }`: the mode's four
+ * fields replace the `settings` document's, and every other field stays.
+ * Each of the server's processes picks up a changed document in its own
+ * time and none says when, but each reads it before it listens, so the
+ * server is restarted, and whatever answers after this has the mode.
+ */
+export async function setCaptcha(
+  deps: ControlDeps,
+  body: unknown
+): Promise<Reply> {
+  const modes = deps.config.captcha
+  if (modes == null) return notFound('this stack has no CAPTCHA modes')
+  const { mode } = asObject(body)
+  if (!isCaptchaMode(mode)) {
+    return badRequest(`mode must be one of ${CAPTCHA_MODES.join(', ')}`)
+  }
+  const { couch } = deps
+  const stored = await couch.get(LOGIN_SETTINGS, 'settings')
+  await couch.put(LOGIN_SETTINGS, {
+    ...(stored ?? { _id: 'settings' }),
+    ...modes[mode]
+  })
+  // Never the document, which holds the stack's service keys:
+  return ok({ mode, restarted: await restartUnits(deps, ['login']) })
 }
 
 // ---------------------------------------------------------------------

@@ -23,6 +23,7 @@ import {
 } from '@jest/globals'
 
 import { HELLO_CLI_ANSWERS, makeFakeCli } from '../test/fakeCli'
+import { fakeServerLog, makeFakeControl } from '../test/fakeControl'
 import {
   type FakeDevice,
   type FakeDeviceOptions,
@@ -173,22 +174,7 @@ beforeEach(() => {
   )
   accessLog = ''
   fake()
-  control = {
-    health: async () => ({ active: true, units: {} }),
-    restoreWorld: async () => ({ restored: {} }),
-    find: async () => [],
-    createApiKey: async () => {},
-    deleteApiKey: async () => {},
-    setFixedRates: async () => {},
-    setCoinrank: async () => {},
-    putDocs: async () => {},
-    removeDocs: async () => {},
-    notifyPush: async () => ({ status: 200 }),
-    serverLog: async (unit, since = 0) => {
-      const from = since === 'end' ? accessLog.length : since
-      return { unit, from, to: accessLog.length, text: accessLog.slice(from) }
-    }
-  }
+  control = makeFakeControl({ serverLog: fakeServerLog(() => accessLog) })
 })
 afterEach(() => {
   jest.restoreAllMocks()
