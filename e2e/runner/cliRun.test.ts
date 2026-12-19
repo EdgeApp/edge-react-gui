@@ -259,9 +259,11 @@ describe('the run, devices and goldens commands', () => {
       const given: string[][] = []
       let running = 0
       let most = 0
-      /** How many listen for a Ctrl-C, and for a SIGTERM, on this process. */
+      /** How many listen for each interrupt on this process. */
       const listening = (): number[] =>
-        ['SIGINT', 'SIGTERM'].map(signal => process.listenerCount(signal))
+        ['SIGINT', 'SIGTERM', 'SIGHUP'].map(signal =>
+          process.listenerCount(signal)
+        )
       const before = listening()
       const run = async (...flags: string[]): Promise<number> => {
         given.length = 0

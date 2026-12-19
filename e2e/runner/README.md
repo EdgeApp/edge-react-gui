@@ -836,7 +836,8 @@ its own stack and phone:
    the pool's names. A later one's is taken down before another lane starts
    in its place, and its `lane.json` then says `kept: false`.
 
-Ctrl-C (or SIGTERM) starts no more lanes and ends those that run. For up to
+Ctrl-C (or SIGTERM, or the SIGHUP of a terminal that closes) starts no more
+lanes and ends those that run. For up to
 two minutes the command then lets go of each one's phone and stack, as for any
 lane whose process ended early (below), even when the Ctrl-C also ended the
 `tee` its output goes to. Those lanes count as harness errors, so it exits 3,

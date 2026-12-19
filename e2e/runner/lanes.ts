@@ -94,7 +94,8 @@ export const MAX_KEPT_STACKS = 4
  */
 export const INTERRUPTED_WAIT_MS = 2 * 60_000
 
-const INTERRUPTS = ['SIGINT', 'SIGTERM'] as const
+/** A Ctrl-C, a plain `kill`, and a terminal that closes. */
+const INTERRUPTS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 
 export interface LaneOptions {
   /** The lane's name in `lanes.json`. */
