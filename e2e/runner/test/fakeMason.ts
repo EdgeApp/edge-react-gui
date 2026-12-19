@@ -1416,6 +1416,7 @@ function answerMachines(
             error: `No available snapshot ${String(body.fromSnapshot)}`
           })
       }
+      const createdAt = Date.now()
       const machine = fake.addMachine(bearer, {
         state: 'creating',
         steps: [...fake.machineSteps],
@@ -1427,7 +1428,8 @@ function answerMachines(
         ...(body.fromSnapshot == null
           ? {}
           : { fromSnapshot: body.fromSnapshot }),
-        expiresAt: Date.now() + Number(body.ttlMinutes ?? 60) * 60_000
+        createdAt,
+        expiresAt: createdAt + Number(body.ttlMinutes ?? 60) * 60_000
       })
       if (pair != null) {
         pair.state = 'assigned'
@@ -1789,6 +1791,7 @@ export function fakeMason(): FakeMason {
     snapshots: [],
     snapshotSteps: ['available'],
     addMachine: (owner, machine = {}) => {
+      const createdAt = machine.createdAt ?? Date.now()
       const made: FakeMachine = {
         id: fakeMachineId(),
         owner,
@@ -1796,8 +1799,8 @@ export function fakeMason(): FakeMason {
         region: 'fixture-1',
         purpose: 'a fake machine',
         labels: [],
-        createdAt: Date.now(),
-        expiresAt: Date.now() + 3_600_000,
+        createdAt,
+        expiresAt: createdAt + 3_600_000,
         steps: [],
         log: '',
         ...machine

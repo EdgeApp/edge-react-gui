@@ -106,6 +106,7 @@ export default {
   kind: 'e2e',
   covers: [],
   stack: 'isolated',
+  world: 'fixture',
   fixtures: ['hello'],
   apps: ['edge-ios', 'edge-android'],
   minutes: 5,
@@ -122,7 +123,7 @@ export default {
 }
 `
 
-/** A fixture GUI checkout: its harness, a test file and `node_modules/sucrase`. */
+/** A fixture GUI checkout: its harness, a test file and the world it restores. */
 export function fixtureCheckout(options: { spec?: string } = {}): {
   checkout: string
   testFile: string
@@ -137,6 +138,11 @@ export function fixtureCheckout(options: { spec?: string } = {}): {
   write('e2e/core/harness.ts', FIXTURE_HARNESS)
   writeFixtureApiKeys(checkout)
   write('e2e/tests/accounts/login/wallets.e2e.ts', options.spec ?? FIXTURE_SPEC)
+  write(
+    'e2e/fixtures/worlds/hello/world.ts',
+    'export const world = { accounts: [{}] }'
+  )
+  write('e2e/fixtures/worlds/hello/accounts.json', '{}')
   return {
     checkout,
     testFile: join(checkout, 'e2e/tests/accounts/login/wallets.e2e.ts'),
