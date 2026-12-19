@@ -774,10 +774,11 @@ Take it down with `stack down <id>` when you are done.
 The lane's directory is `--run-dir`, else
 `<runsDir>/lane-<name>-<surface>-<start>-<hex>`. Each scenario's run
 directory, with its `result.json`, is in it as `<spec id>-<scenario>`, and so
-is `lane.json`, written when the lane starts and after each scenario, with
-every secret hidden:
+is `lane.json`, written when the lane starts, once its stack is up and after
+each scenario, with every secret hidden:
 
 - `lane`, `id`, `surface`, `with`, `startedAt` and `minutes`, elapsed;
+- `label`, its phone's lease label, which no other run has;
 - `status` and `exitCode`, only once the lane has ended. The status is the
   worst of its scenarios': `failed`, `harness-error`, `blocked`,
   `needs-review`, `unbaselined`, then `passed`. The exit code is that
@@ -816,7 +817,10 @@ its own stack and phone:
 The last lines give each lane's status, minutes and `lane.json`, which is in
 `<runsDir>/lanes-<surface>-<start>-<hex>/<lane>/`. The exit code is the worst
 lane's. A lane whose process ended with no `status` in its `lane.json` counts
-as a harness error, and the stack it names is taken down.
+as a harness error. The phone leased under the `label` it names is released
+and the stack it names is taken down, both before another lane takes its
+place. When it names no stack, the lane may have left one that was still
+coming up: `stack status` lists it.
 
 ## Goldens
 
