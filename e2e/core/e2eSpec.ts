@@ -27,6 +27,14 @@ export type AppKind = (typeof APP_KINDS)[number]
 export const KINDS = ['e2e', 'integration'] as const
 export type Kind = (typeof KINDS)[number]
 
+/**
+ * Where a spec's accounts come from: `fixture` (the worlds it restores),
+ * `fresh` (accounts made during the run) or `secret` (a world kept outside
+ * the repository).
+ */
+export const WORLD_KINDS = ['fixture', 'fresh', 'secret'] as const
+export type WorldKind = (typeof WORLD_KINDS)[number]
+
 export type Platform = 'ios' | 'android'
 
 /** The app each surface runs. */
@@ -97,6 +105,10 @@ export interface EdgeE2eSpec {
   stack: 'isolated'
   /** Scenario name → what its stack needs beyond the default. */
   stackOptions?: Record<string, StackOptions>
+  /** Where the accounts come from; a lane holds scenarios of one kind. */
+  world: WorldKind
+  /** The scenarios spend real money from the fund pool. */
+  funds?: true
   /** The worlds the runner restores before the scenario. */
   fixtures?: string[]
   apps: AppKind[]
@@ -105,11 +117,19 @@ export interface EdgeE2eSpec {
   /**
    * The scenarios run this checkout's own CLI against their stack, through
    * `ctx.cli`. The runner builds it (`npm run build:cli`) before it procures
-   * anything.
+   * anything. Required with `funds`, and for a `fresh` or `secret` world.
    */
   cli?: boolean
-  minutes: number
+  /** One figure for every scenario, or each scenario's own: read it with `minutesOf`. */
+  minutes: number | Record<string, number>
   scenarios: Record<string, (ctx: EdgeE2eContext) => Promise<void>>
+}
+
+/** How long one of the spec's scenarios takes, in minutes. */
+export function minutesOf(spec: EdgeE2eSpec, scenario: string): number {
+  return typeof spec.minutes === 'number'
+    ? spec.minutes
+    : spec.minutes[scenario]
 }
 
 /** Types a spec; a test file's default export. */

@@ -10,6 +10,8 @@
         "src/util/e2eStack.ts"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -61,6 +63,8 @@
         "src/components/scenes/WalletListScene.tsx"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -97,6 +101,8 @@
         "src/cli/**"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -166,9 +172,13 @@
         "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
+        "e2e/fixtures/stack/coinrank.json",
+        "e2e/fixtures/stack/fixedRates.json",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -238,9 +248,13 @@
         "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
+        "e2e/fixtures/stack/coinrank.json",
+        "e2e/fixtures/stack/fixedRates.json",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -310,9 +324,13 @@
         "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
+        "e2e/fixtures/stack/coinrank.json",
+        "e2e/fixtures/stack/fixedRates.json",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -382,9 +400,13 @@
         "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
+        "e2e/fixtures/stack/coinrank.json",
+        "e2e/fixtures/stack/fixedRates.json",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -454,9 +476,13 @@
         "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
+        "e2e/fixtures/stack/coinrank.json",
+        "e2e/fixtures/stack/fixedRates.json",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -526,9 +552,13 @@
         "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
+        "e2e/fixtures/stack/coinrank.json",
+        "e2e/fixtures/stack/fixedRates.json",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -598,9 +628,13 @@
         "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
+        "e2e/fixtures/stack/coinrank.json",
+        "e2e/fixtures/stack/fixedRates.json",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -670,9 +704,13 @@
         "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
+        "e2e/fixtures/stack/coinrank.json",
+        "e2e/fixtures/stack/fixedRates.json",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],

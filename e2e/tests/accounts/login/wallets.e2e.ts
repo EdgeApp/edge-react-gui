@@ -30,6 +30,7 @@ export default defineHarness({
     }
   },
   stack: 'isolated',
+  world: 'fixture',
   fixtures: ['hello'],
   apps: ['edge-ios', 'edge-android'],
   minutes: 5,
