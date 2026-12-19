@@ -1,7 +1,13 @@
 /**
  * @jest-environment node
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -661,6 +667,7 @@ describe('validate', () => {
     covers: ['src/thing.ts'],
     surfaces: { 'ios-app': { devices: [phone('ios-phone')] } },
     stack: 'isolated',
+    world: 'fixture',
     apps: ['edge-ios'],
     fixtures: ['w'],
     minutes: 2,
@@ -746,6 +753,57 @@ describe('validate', () => {
     ])
   })
 
+  it('checks the world kind and the funds mark, and the CLI they need', () => {
+    const file = writeTree()
+    const problemsOf = (over: object): string[] =>
+      validateSpec({ ...good, ...over }, file, dir, loaders)
+    expect(problemsOf({ world: undefined })).toEqual([
+      'world must be fixture or fresh or secret'
+    ])
+    expect(problemsOf({ world: 'shared' })).toEqual([
+      'world must be fixture or fresh or secret'
+    ])
+    for (const funds of [false, null, 'yes']) {
+      expect(problemsOf({ funds })).toEqual(['funds must be true, or left out'])
+    }
+    expect(problemsOf({ funds: true })).toEqual(['funds needs cli: true'])
+    expect(problemsOf({ world: 'fresh' })).toEqual([
+      "world 'fresh' needs cli: true"
+    ])
+    expect(problemsOf({ world: 'secret', cli: false })).toEqual([
+      "world 'secret' needs cli: true"
+    ])
+    expect(problemsOf({ world: 'fresh', funds: true, cli: true })).toEqual([])
+  })
+
+  it("checks one figure of minutes, or each scenario's own", () => {
+    const file = writeTree()
+    const two = { go: async () => {}, stop: async () => {} }
+    const problemsOf = (minutes: unknown): string[] =>
+      validateSpec({ ...good, scenarios: two, minutes }, file, dir, loaders)
+    expect(problemsOf({ go: 2, stop: 0.5 })).toEqual([])
+    for (const minutes of [undefined, null, '5', -1, NaN, Infinity]) {
+      expect(problemsOf(minutes)).toEqual(['minutes must be positive'])
+    }
+    expect(problemsOf([2, 3])).toEqual([
+      'minutes must map scenarios to minutes'
+    ])
+    expect(problemsOf({ go: 0, gone: 3 })).toEqual([
+      'minutes misses scenario stop',
+      'minutes.go must be positive',
+      'minutes names no scenario gone'
+    ])
+    // A name every object inherits is no figure:
+    expect(
+      validateSpec(
+        { ...good, scenarios: { toString: async () => {} }, minutes: {} },
+        file,
+        dir,
+        loaders
+      )
+    ).toEqual(['minutes misses scenario toString'])
+  })
+
   it('accepts a good spec and lists each problem of a bad one', () => {
     const file = writeTree()
     expect(validateSpec(good, file, dir, loaders)).toEqual([])
@@ -782,6 +840,7 @@ describe('validate', () => {
       'kind must be e2e or integration',
       'covers must list globs',
       "stack must be 'isolated'",
+      'world must be fixture or fresh or secret',
       'minutes must be positive',
       'secrets must list names',
       'cli must be a boolean',
@@ -949,11 +1008,13 @@ describe('validate', () => {
     const e2eDir = join(__dirname, '..')
     const report = validateTree(e2eDir, true)
     expect(report.problems).toEqual([])
-    expect(report.specs.map(({ spec }) => spec.id)).toEqual([
-      'accounts/login/wallets',
-      'platform/devices/largePhone',
-      'platform/devices/tour',
-      'platform/stack/servers'
-    ])
+    const manifest: { scenarios: Array<{ spec: string }> } = JSON.parse(
+      readFileSync(join(e2eDir, 'manifest.json'), 'utf8')
+    )
+    const listed = new Set(manifest.scenarios.map(({ spec }) => spec))
+    expect(listed.size).toBeGreaterThan(0)
+    expect(report.specs.map(({ spec }) => spec.id).sort()).toEqual(
+      [...listed].sort()
+    )
   })
 })

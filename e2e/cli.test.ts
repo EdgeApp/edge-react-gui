@@ -148,8 +148,9 @@ beforeEach(() => {
           }
         },
         stack: 'isolated',
+        world: 'fixture',
         apps: ['edge-ios', 'edge-android'],
-        minutes: 1,
+        minutes: { one: 1, two: 2 },
         scenarios: { one: async () => {}, two: async () => {} }
       }),
       world: () => ({ accounts: [] })
@@ -167,12 +168,35 @@ afterEach(() => {
 })
 
 describe('list and validate', () => {
+  const lane = {
+    id: 'LANE5',
+    name: 'things',
+    world: 'fixture',
+    funds: false,
+    push: 'capture',
+    scenarios: ['cat/feature/thing#one']
+  }
+  const other = {
+    ...lane,
+    id: 'LANE6',
+    name: 'others',
+    scenarios: ['cat/feature/thing#two']
+  }
+  const writeLanes = (...lanes: unknown[]): void => {
+    writeFileSync(join(dir, 'e2e', 'lanes.json'), JSON.stringify({ lanes }))
+  }
+  const SELECTED = [
+    'cat/feature/thing#one  things (LANE5)',
+    'cat/feature/thing#two  others (LANE6)'
+  ]
+
   beforeEach(() => {
     mkdirSync(join(dir, 'e2e', 'tests', 'cat', 'feature'), { recursive: true })
     writeFileSync(
       join(dir, 'e2e', 'tests', 'cat', 'feature', 'thing.e2e.ts'),
       ''
     )
+    writeLanes(lane, other)
   })
 
   it('lists each scenario with its surfaces and fixtures', async () => {
@@ -186,12 +210,11 @@ describe('list and validate', () => {
     const row = {
       kind: 'e2e',
       surfaces: ['ios-app', 'android-app'],
-      fixtures: [],
-      minutes: 1
+      fixtures: []
     }
     expect(JSON.parse(lines[0])).toEqual([
-      { id: 'cat/feature/thing#one', ...row },
-      { id: 'cat/feature/thing#two', ...row }
+      { id: 'cat/feature/thing#one', ...row, minutes: 1 },
+      { id: 'cat/feature/thing#two', ...row, minutes: 2 }
     ])
     lines = []
     expect(await main(['list', '--surface', 'web'], deps)).toBe(0)
@@ -236,8 +259,7 @@ describe('list and validate', () => {
     expect(lines).toEqual([
       'warning: README.md names no file',
       'warning: src/thing/b.ts names no file',
-      'cat/feature/thing#one',
-      'cat/feature/thing#two'
+      ...SELECTED
     ])
     lines = []
     expect(await main(['select', '--base', 'origin/develop'], deps)).toBe(0)
@@ -283,21 +305,47 @@ describe('list and validate', () => {
     writeFileSync(join(dir, 'src', 'thing', 'b.ts'), '')
     deps.cwd = join(dir, 'e2e')
     expect(await main(['select', '--changed', 'src/thing/b.ts'], deps)).toBe(0)
-    expect(lines).toEqual(['cat/feature/thing#one', 'cat/feature/thing#two'])
+    expect(lines).toEqual(SELECTED)
 
     // Relative to the subfolder wins when it names a file there:
     lines = []
     deps.cwd = join(dir, 'src')
     expect(await main(['select', '--changed', 'thing/b.ts'], deps)).toBe(0)
-    expect(lines).toEqual(['cat/feature/thing#one', 'cat/feature/thing#two'])
+    expect(lines).toEqual(SELECTED)
 
     lines = []
     expect(await main(['select', '--changed', 'thing/gone.ts'], deps)).toBe(0)
+    expect(lines).toEqual(['warning: thing/gone.ts names no file', ...SELECTED])
+  })
+
+  it('selects a scenario in no lane, and fails on an unreadable lanes.json', async () => {
+    const argv = ['select', '--base', 'origin/develop']
+    writeLanes(lane)
+    expect(await main(argv, deps)).toBe(0)
+    expect(lines).toEqual([SELECTED[0], 'cat/feature/thing#two  (no lane)'])
+
+    rmSync(join(dir, 'e2e', 'lanes.json'))
+    lines = []
+    expect(await main(argv, deps)).toBe(1)
     expect(lines).toEqual([
-      'warning: thing/gone.ts names no file',
-      'cat/feature/thing#one',
-      'cat/feature/thing#two'
+      'problem: lanes.json: does not exist',
+      'cat/feature/thing#one  (no lane)',
+      'cat/feature/thing#two  (no lane)'
     ])
+  })
+
+  it('fails validate on a lane problem, but not list, needs or manifest', async () => {
+    writeLanes(lane)
+    for (const argv of [['validate'], ['validate', '--strict']]) {
+      await main(['manifest'], deps)
+      lines = []
+      expect(await main(argv, deps)).toBe(1)
+      expect(lines[0]).toBe('lanes.json: cat/feature/thing#two is in no lane')
+      expect(lines[1]).toMatch(/^1 specs, 1 problems/)
+    }
+    expect(await main(['list'], deps)).toBe(0)
+    expect(await main(['needs', 'cat/feature/thing', '--json'], deps)).toBe(0)
+    expect(await main(['manifest'], deps)).toBe(0)
   })
 
   it('validates, and fails on a problem or a lint hit with --strict', async () => {
