@@ -14,6 +14,7 @@ import { afterEach, describe, it } from 'node:test'
 
 import { Containment } from './contain'
 import { Blocked, EXIT_CODES, type RunStatus } from './errors'
+import { execFile } from './exec'
 import {
   LANE_JSON,
   LANE_STACK_TTL_MINUTES,
@@ -93,7 +94,10 @@ interface Bench {
 function standInProcess(b: Bench): void {
   const events = new EventEmitter()
   ;(globalThis as any).edgeE2eLaneProcess = events
-  b.deps.containment = new Containment({ proc: events as any })
+  b.deps.containment = new Containment({
+    proc: events as any,
+    say: b.deps.say
+  })
 }
 const STRAY = `setImmediate(() => globalThis.edgeE2eLaneProcess.emit('unhandledRejection', new Error('stray')))`
 
@@ -693,6 +697,66 @@ describe('lane run', () => {
       )
       assert.equal(b.fake.devices.leases.size, 0)
     }
+  })
+
+  it('ends its process with its own exit code when a call of its end throws from a handler', async () => {
+    for (const [call, said, kept] of [
+      ['release', `could not release ${IOS}`, false],
+      ['leases', "could not release what else the lane's label holds", false],
+      ['stackDown', `could not take down ${STACK_ID}`, true]
+    ] as const) {
+      const runDir = mkdtempSync(join(tmpdir(), 'edge-e2e-lane-'))
+      const { code, stdout, stderr } = await execFile(process.execPath, [
+        '-r',
+        'sucrase/register',
+        join(__dirname, 'test', 'strayLane.ts'),
+        call,
+        runDir
+      ])
+      assert.equal(code, EXIT_CODES.blocked, `${stdout}${stderr}`)
+      assert.ok(
+        stdout.includes(
+          `${said}: an uncaught exception as the lane ended: a handler threw`
+        ),
+        stdout
+      )
+      // The rest of its end still ran, to lane.json's last write:
+      assert.equal(stdout.includes(`stack ${STACK_ID} is down`), !kept)
+      const json = JSON.parse(readFileSync(join(runDir, LANE_JSON), 'utf8'))
+      assert.equal(json.status, 'blocked')
+      assert.equal(json.stack.kept, kept)
+    }
+  })
+
+  it('says at once the stray error that stops it, and what its steps do after it', async () => {
+    const b = bench()
+    standInProcess(b)
+    b.deps.abandonedWaitMs = 20
+    const emit = (message: string): void => {
+      ;(globalThis as any).edgeE2eLaneProcess.emit(
+        'uncaughtException',
+        new Error(message)
+      )
+    }
+    let atOnce: string[] = []
+    b.deps.build = async () => {
+      setImmediate(() => {
+        emit('first')
+      })
+      await new Promise(resolve => setTimeout(resolve, 5))
+      atOnce = [...b.deps.lines]
+      emit('second')
+      throw new Error('Mason answered 500: no machine')
+    }
+    const answer = await b.lane()
+    const first = 'an uncaught exception during the lane: first'
+    assert.equal(answer.reason, first)
+    assert.equal(atOnce.at(-1), `the lane stops: ${first}`)
+    for (const line of [
+      'an uncaught exception during the lane: second (after the one that stopped it)',
+      'what the lane was doing then failed: Mason answered 500: no machine'
+    ])
+      assert.ok(b.deps.lines.includes(line), b.deps.lines.join('\n'))
   })
 
   it('answers the worst status, and its exit code, for each pair', async () => {

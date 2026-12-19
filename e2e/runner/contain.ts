@@ -154,8 +154,11 @@ export class Containment {
       if (
         (own == null || scope === own || scope.isInside(own)) &&
         !running.some(other => other.isInside(scope))
-      )
-        scope.fault(new StrayError(event, error, scope.during))
+      ) {
+        const fault = new StrayError(event, error, scope.during)
+        if (scope.error == null) scope.fault(fault)
+        else this.say(`${fault.message} (after the one that stopped it)`)
+      }
   }
 
   /** Runs `work` in a scope of its own until it settles. */

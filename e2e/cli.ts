@@ -359,6 +359,9 @@ export async function main(
 }
 
 if (require.main === module) {
+  // What Node exits with when nothing is left to wait for and the command has
+  // not answered. Its own default, 0, would say the command passed:
+  process.exitCode = 3
   main(process.argv.slice(2)).then(
     code => process.exit(code),
     (error: unknown) => {
