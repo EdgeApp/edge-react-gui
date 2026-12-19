@@ -31,22 +31,38 @@ interface Run {
   checkpoints: Record<string, CheckpointOptions>
   /** What ended the scenario, if it failed. */
   error: unknown
+  logs: string[]
 }
 
-/** Runs the scenario, its checkpoints looking at the fake's screen. */
+/**
+ * Runs the scenario, its checkpoints looking at the fake's screen. With
+ * `homeFails`, the phone refuses the Home key that ends it.
+ */
 async function run(
   platform: 'ios' | 'android',
   screen: string[],
-  appId: string = DEVELOP_APP_ID
+  appId: string = DEVELOP_APP_ID,
+  homeFails: boolean = false
 ): Promise<Run> {
   const device = makeFakeDevice({ screen })
+  if (homeFails) {
+    const pressKey = device.pressKey.bind(device)
+    device.pressKey = async (...args) => {
+      const result = await pressKey(...args)
+      if (device.steps().slice(-1)[0] === 'pressKey Home') {
+        throw new Error('Home refused')
+      }
+      return result
+    }
+  }
+  const logs: string[] = []
   const checkpoints: Run['checkpoints'] = {}
   const ctx = {
     device: () => device,
     platform: () => platform,
     app: () => appId,
     account: () => ({ username: 'hello', password: 'password' }),
-    log: () => {},
+    log: (line: string) => logs.push(line),
     checkpoint: async (id: string, opts: CheckpointOptions) => {
       checkpoints[id] = opts
       device.log.push({ command: 'checkpoint', params: { id } })
@@ -64,7 +80,8 @@ async function run(
     device,
     steps: all.slice(all.indexOf('tapOn Scan QR')),
     checkpoints,
-    error
+    error,
+    logs
   }
 }
 
@@ -129,6 +146,32 @@ describe('the camera permission spec', () => {
       `assertVisible ${DENY}`,
       'pressKey Home'
     ])
+  })
+
+  it('keeps its own error when the Home key fails too', async () => {
+    const { steps, error, logs } = await run(
+      'android',
+      SCREEN.filter(text => text !== DENY),
+      DEVELOP_APP_ID,
+      true
+    )
+    expect(error).toMatchObject({
+      code: 'COMMAND_FAILED',
+      message: expect.stringContaining(`${DENY} is not visible`)
+    })
+    expect(steps.slice(-1)).toEqual(['pressKey Home'])
+    expect(logs).toEqual(['cleanup failed: Home refused'])
+  })
+
+  it('fails on the Home key alone after its checks have passed', async () => {
+    const { checkpoints, error } = await run(
+      'ios',
+      [...SCREEN, '^Edge Develop$', '^Camera$'],
+      DEVELOP_APP_ID,
+      true
+    )
+    expect(error).toEqual(new Error('Home refused'))
+    expect(Object.keys(checkpoints)).toContain('system-settings')
   })
 
   it('fails when the scanner opens after the denial', async () => {

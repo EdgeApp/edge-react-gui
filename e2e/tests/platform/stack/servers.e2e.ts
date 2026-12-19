@@ -1,20 +1,13 @@
 import { npmPinned } from '../../../core/composition'
 import type { EdgeE2eContext } from '../../../core/context'
 import type { CoinrankInput } from '../../../core/control'
-import { hierarchyTexts } from '../../../core/device'
 import { defineHarness } from '../../../core/e2eSpec'
 import {
   LOGS_RECORDS,
   logUploadSelector,
   pickLogUpload
 } from '../../../core/logUploads'
-import {
-  checkDelivered,
-  priceAlertHistory,
-  priceAlertRate,
-  type PushUnit,
-  waitForSend
-} from '../../../core/priceAlert'
+import { checkDelivered } from '../../../core/priceAlert'
 import {
   rateHistoryDocs,
   type RateHistoryEntry,
@@ -39,6 +32,8 @@ import {
 import { openPasswordSignIn, signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
 import { goBack, openAssets } from '../../../rigs/navigation'
+import { openNotificationsShowing } from '../../../rigs/notifications'
+import { BITCOIN_UP, withBitcoinAlert } from '../../../rigs/priceAlert'
 import { WALLET_PRICES } from '../../../rigs/prices'
 import { openSettings, openSideMenu } from '../../../rigs/sideMenu'
 import { endQuoteSearch, EXCHANGE_ERROR } from '../../../rigs/swap'
@@ -101,111 +96,6 @@ const COINRANK: CoinrankInput = {
       percentChange: { hours24: -3.5 }
     }
   ]
-}
-
-/** The notification the hourly Bitcoin alert sends, as the app words it. */
-const BITCOIN_UP = '.*Bitcoin \\(BTC\\) is up.*'
-
-/**
- * How long the shade is looked at for the alert once the push server has
- * sent it, and how long apart. Firebase hands an iPhone's push to APNs,
- * which took up to a minute to show on Jack3's phones.
- */
-const NOTIFICATION_WAIT_MS = 120000
-const NOTIFICATION_RETRY_MS = 10000
-/** How long a new notification's banner shows before it joins the list. */
-const BANNER_MS = 8000
-
-/** Opens the phone's notification shade (Android) or Notification Center (iOS) from the home screen. */
-async function openNotifications(ctx: EdgeE2eContext): Promise<void> {
-  const device = ctx.device('phone')
-  // Notification Center comes down from the top left on an iPhone; the
-  // shade from anywhere along an Android phone's top edge:
-  await device.swipe({
-    start: ctx.platform('phone') === 'ios' ? '10%, 0%' : '50%, 0%',
-    end: ctx.platform('phone') === 'ios' ? '10%, 70%' : '50%, 70%'
-  })
-  // A read of the screen while it still slides down can find it closed:
-  await device.waitForAnimationToEnd({})
-}
-
-/**
- * Opens the shade until it shows `text`, for NOTIFICATION_WAIT_MS: each look
- * is a read of the screen's elements, which changes nothing on it, and a
- * shade without the text is put away before the next look. The shade is
- * left open, for the checkpoint after it, which fails with its screenshot
- * when the text never showed.
- *
- * A look can find the text on the banner the phone shows when the push
- * lands, which a swipe that starts on it does not get past, and which is
- * gone a few seconds later. So once the text shows, the shade is put away
- * and opened again after the banner has joined the list.
- */
-async function openNotificationsShowing(
-  ctx: EdgeE2eContext,
-  text: string
-): Promise<void> {
-  const pattern = new RegExp(`^(?:${text})$`, 's')
-  const deadline = Date.now() + NOTIFICATION_WAIT_MS
-  for (;;) {
-    await openNotifications(ctx)
-    const texts = hierarchyTexts(await ctx.device('phone').hierarchy())
-    if (texts.some(shown => pattern.test(shown))) {
-      await closeNotifications(ctx)
-      await new Promise(resolve => setTimeout(resolve, BANNER_MS))
-      await openNotifications(ctx)
-      return
-    }
-    if (Date.now() >= deadline) {
-      ctx.log(
-        `no "${text}" in the shade after ${NOTIFICATION_WAIT_MS / 1000} s`
-      )
-      return
-    }
-    await closeNotifications(ctx)
-    await new Promise(resolve => setTimeout(resolve, NOTIFICATION_RETRY_MS))
-  }
-}
-
-/**
- * Puts the notifications away and leaves the phone on its home screen. On
- * an iPhone, Notification Center is the Cover Sheet: while it is down the
- * phone counts as locked, and the next run's stack link fails with "the
- * device is locked", so a swipe up from the bottom edge puts it away first.
- */
-async function closeNotifications(ctx: EdgeE2eContext): Promise<void> {
-  const device = ctx.device('phone')
-  if (ctx.platform('phone') === 'ios') {
-    await device.swipe({ start: '50%, 99%', end: '50%, 20%' })
-  }
-  await device.pressKey({ key: 'Home' })
-}
-
-/**
- * Runs a scenario's cleanup steps in order, each one whether or not an
- * earlier one failed, and logs each failure. After a body that threw, the
- * body's error says what the run found, so it is the one that ends the
- * run; after a body that passed, the first failure is thrown.
- */
-async function cleanUp(
-  ctx: EdgeE2eContext,
-  bodyPassed: boolean,
-  steps: Array<() => Promise<void>>
-): Promise<void> {
-  let failure: { error: unknown } | undefined
-  for (const step of steps) {
-    try {
-      await step()
-    } catch (error: unknown) {
-      ctx.log(
-        `cleanup failed: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      )
-      failure ??= { error }
-    }
-  }
-  if (bodyPassed && failure != null) throw failure.error
 }
 
 /**
@@ -353,6 +243,9 @@ export default defineHarness({
     'e2e/core/stackLink.ts',
     'e2e/fixtures/stack/coinrank.json',
     'e2e/fixtures/stack/fixedRates.json',
+    'e2e/rigs/cleanUp.ts',
+    'e2e/rigs/notifications.ts',
+    'e2e/rigs/priceAlert.ts',
     'e2e/stack/routes.ts'
   ],
   surfaces: {
@@ -767,135 +660,29 @@ export default defineHarness({
     },
 
     async pushReal(ctx) {
-      const { control } = ctx.stack
-      const { loginId } = ctx.account('user')
-      // Bitcoin is the default fixed rate, $10,000:
-      const price = FIXED_RATES.default
-      let rows: Array<{ _id: string }> = []
-      // A stack reused with --stack keeps earlier runs' devices, whose
-      // tokens are stale, and their price alerts; none of them is this
-      // launch's:
-      const holdsLogin = { loginIds: { $elemMatch: { $eq: loginId } } }
-      const earlier = new Set(
-        (await control.find('push-devices', holdsLogin)).map(doc => doc._id)
-      )
-      let passed = false
-      try {
-        await control.setFixedRates(FIXED_RATES)
-        await launchCleared(ctx, 'phone')
-        await signInWithPassword(ctx, ctx.account('user'), 'phone')
-        // The push needs the permission: Enable on the login's sheet, then
-        // Allow on the phone's prompt (nothing else in the app asks for it):
-        await dismissModals(ctx, 'phone', { notifications: 'enable' })
-
-        // Logging in registers the device, with its Firebase token, and
-        // turns on a price alert for each wallet asset (the app's default):
-        const device = await pollPushDevice(
-          async () => await control.find('push-devices', holdsLogin),
-          earlier
-        )
-        const alert = await poll('Bitcoin price alert', async () => {
-          const docs = await control.find('push-events', {
-            deviceId: device._id,
-            state: 'waiting',
-            'trigger.type': 'price-change',
-            'trigger.pluginId': 'bitcoin'
-          })
-          return docs[0]
-        })
-        const trigger = alert.trigger as { hourlyChange?: number }
-        ctx.log(
-          `price alert ${alert._id} on device ${device._id}: ${JSON.stringify(
-            alert.trigger
-          )}`
-        )
-
-        // The price an hour and a day ago, then a price past the hourly
-        // threshold, which the daemon turns into a push:
-        const { to: publishFrom } = await control.serverLog(
-          'push-publish',
-          'end'
-        )
-        const { to: changeFrom } = await control.serverLog(
-          'push-price-change',
-          'end'
-        )
-        rows = rateHistoryDocs(priceAlertHistory(Date.now(), 'bitcoin', price))
-        await control.putDocs(RATES_DATA, rows)
-        // In the foreground the push is only an in-app flash, which neither
-        // phone posts as a notification, so Edge goes to the background first:
-        await ctx.device('phone').pressKey({ key: 'Home' })
-        const moved = priceAlertRate(price, trigger.hourlyChange)
-        await control.setFixedRates({
-          ...FIXED_RATES,
-          overrides: [
-            { rate: moved, pluginId: 'bitcoin', tokenId: null },
-            ...FIXED_RATES.overrides
-          ]
-        })
-        ctx.log(`Bitcoin moved from ${price} to ${moved} USD`)
-
-        // The publish daemon took the message for this device. It logs that
-        // before it calls Firebase, so the outcome is judged below, once the
-        // phone has had the push:
-        const readLog = async (unit: PushUnit): Promise<string> =>
-          (
-            await control.serverLog(
-              unit,
-              unit === 'push-publish' ? publishFrom : changeFrom
-            )
-          ).text
-        await waitForSend(device._id, readLog, line => {
-          ctx.log(line)
-        })
-        // The price-change daemon's decision that set it off:
-        const change = await readLog('push-price-change')
-        if (!change.includes('Sending price change')) {
-          throw new Error(
-            `The price-change daemon logged no "Sending price change":\n${change}`
+      await withBitcoinAlert(
+        ctx,
+        'phone',
+        FIXED_RATES,
+        async ({ deviceId, readPublish }) => {
+          // The notification on the phone, then the publish log again, now
+          // that the send has settled: a delivering stack never captures, and
+          // Firebase refused nothing for the device. On a failed shade check
+          // the log says why the push never came:
+          await openNotificationsShowing(ctx, BITCOIN_UP, 'phone')
+          await checkDelivered(
+            async () => {
+              await ctx.checkpoint('push-real-shade', {
+                on: 'phone',
+                systemScreen: true,
+                expect: [{ text: BITCOIN_UP }]
+              })
+            },
+            readPublish,
+            deviceId
           )
         }
-        ctx.log(`push-price-change log:\n${change}`)
-
-        // The notification on the phone, then the publish log again, now
-        // that the send has settled: a delivering stack never captures, and
-        // Firebase refused nothing for the device. On a failed shade check
-        // the log says why the push never came:
-        await openNotificationsShowing(ctx, BITCOIN_UP)
-        await checkDelivered(
-          async () => {
-            await ctx.checkpoint('push-real-shade', {
-              on: 'phone',
-              systemScreen: true,
-              expect: [{ text: BITCOIN_UP }]
-            })
-          },
-          async () => {
-            const text = await readLog('push-publish')
-            ctx.log(`push-publish log:\n${text}`)
-            return text
-          },
-          device._id
-        )
-        passed = true
-      } finally {
-        await cleanUp(ctx, passed, [
-          async () => {
-            await closeNotifications(ctx)
-          },
-          async () => {
-            if (rows.length > 0) {
-              await control.removeDocs(
-                RATES_DATA,
-                rows.map(row => row._id)
-              )
-            }
-          },
-          async () => {
-            await control.setFixedRates(null)
-          }
-        ])
-      }
+      )
     }
   }
 })
