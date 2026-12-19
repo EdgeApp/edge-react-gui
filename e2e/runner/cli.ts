@@ -679,8 +679,11 @@ export function runDepsOf(
         expiresAt: record.expiresAt
       }
     },
+    // One that is gone already (past its TTL, or taken down by hand) is down:
     stackDown: async id => {
-      await down(contextOf(config, wiring, {}, deps, print, env), id)
+      await down(contextOf(config, wiring, {}, deps, print, env), id, {
+        quiet: true
+      })
     },
     readStack: async ref =>
       await readStackRef(contextOf(config, wiring, {}, deps, print, env), ref),

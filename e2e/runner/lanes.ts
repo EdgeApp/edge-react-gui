@@ -101,7 +101,11 @@ export interface LaneResult {
   scenarios: Array<{
     /** `<spec id>#<scenario>`. */
     id: string
-    /** Absent until it has run. */
+    /**
+     * Absent until the lane has reached it, and for good when the lane stopped
+     * first. One skipped, for want of a phone say, has the status of the
+     * scenario the lane stopped at, a `not run: …` reason and no `runDir`.
+     */
     status?: RunStatus
     reason?: string
     minutes: number
