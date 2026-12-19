@@ -363,7 +363,7 @@ machine list --all --target <admin target>`.
   server's admin key on the push server is in neither: it is only in the
   control server's config on the machine.
 - **TTL.** Mason ends a stack after `stackTtlMinutes` (1440, a day), or
-  `--ttl <minutes>` (5 or more). Take stacks down yourself when you are done.
+  `--ttl <minutes>` (5 or more); a lane's stack always after two hours. Take stacks down yourself when you are done.
 - **The image** is a Mason snapshot `edge-e2e-stack-<hash>-<place>`, named
   by the pinned servers, the image script and where the pool's pairs are.
   Any developer's `stack up` reuses it; `stack image` makes it when it is
@@ -794,7 +794,9 @@ every secret hidden:
   `needs-review`, `unbaselined`, then `passed`. The exit code is that
   status's;
 - `reason`, when the lane itself stopped: in steps 2 to 4, with no phone,
-  with its lease ended, or with a scenario that did not stop running;
+  with its lease ended, with a scenario that did not stop running, or on a
+  stray error that came while no scenario's own code ran, in a scenario's
+  set-up say;
 - `stack`: `id`, `name`, `expiresAt`, and `kept`, true when the lane ended
   and left it up (a scenario failed, or it could not be taken down);
 - `phone`: `id`, `class` and `os`;
@@ -842,7 +844,7 @@ default.
 
 | Key                   | Default                               | For                                                                                                                                   |
 | --------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `stackTtlMinutes`     | 1440                                  | how long Mason keeps a stack, unless `--ttl` says otherwise                                                                           |
+| `stackTtlMinutes`     | 1440                                  | how long Mason keeps a stack, unless `--ttl` says otherwise; a lane's, always two hours                                               |
 | `stackCores`          | 4                                     | a stack machine's minimum cores                                                                                                       |
 | `stackMemoryGb`       | 8                                     | a stack machine's minimum memory                                                                                                      |
 | `devSpace`            | `publicBase` `https://balls.edge.app` | the public base local packs are fetched from (their bucket and key are `DEV_SPACE`'s)                                                 |
