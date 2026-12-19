@@ -79,6 +79,13 @@ export interface Interrupt {
   off: () => void
 }
 
+/** The hold of work that listens for no signal, since what it runs on is its caller's. */
+export const NEVER_INTERRUPTED: Interrupt = {
+  signal: new AbortController().signal,
+  exited: async () => {},
+  off: () => {}
+}
+
 /**
  * Listens for every signal in SIGNAL_EXIT_CODES. The first aborts `signal`,
  * runs the cleanup and exits with the shell's code for it; a second exits at

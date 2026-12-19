@@ -32,7 +32,7 @@ import type {
   Lease,
   ListedDevice
 } from './devices'
-import { wireStatusOf } from './errors'
+import { HarnessFault, wireStatusOf } from './errors'
 import { unlessAborted } from './signals'
 
 export const OUTAGE_MS = 5 * 60 * 1000
@@ -318,6 +318,13 @@ export class MasonWatch {
   }
 
   /**
+   * Set once a lane's scenario has ended: its devices then refuse every call,
+   * so code a stray error left running cannot drive the phone the lane's next
+   * scenario is on.
+   */
+  ended = false
+
+  /**
    * A devices call met a block: a refused key (401 or 403), a certificate
    * that does not match the pin, a pin or key of no use, or no `mason`
    * binary. The run is blocked.
@@ -436,6 +443,11 @@ export class MasonWatch {
    * id. `command` is labelled with the command it names.
    */
   device(deviceId: string, device: EdgeDevice): EdgeDevice {
+    const live = (label: string): string => {
+      if (this.ended)
+        throw new HarnessFault(`${label}: the scenario that sent it has ended`)
+      return label
+    }
     const out: any = { ...device }
     for (const [name, value] of Object.entries(device)) {
       if (typeof value !== 'function') continue
@@ -444,7 +456,7 @@ export class MasonWatch {
         await this.call(
           name,
           async () => await fn(...args),
-          `${deviceId} ${name === 'command' ? String(args[0]) : name}`
+          live(`${deviceId} ${name === 'command' ? String(args[0]) : name}`)
         )
     }
     out.media = {
@@ -452,13 +464,13 @@ export class MasonWatch {
         await this.call(
           'artifact',
           async () => await device.media.artifact(path),
-          `${deviceId} artifact`
+          live(`${deviceId} artifact`)
         ),
       stream: async (opts: { seconds: number; fps?: number }) =>
         await this.call(
           'stream',
           async () => await device.media.stream(opts),
-          `${deviceId} stream`
+          live(`${deviceId} stream`)
         )
     }
     return out
