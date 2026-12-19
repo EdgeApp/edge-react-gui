@@ -2106,6 +2106,96 @@ describe('lanes run', () => {
     assert.deepEqual(b.events, ['image'])
   })
 
+  /** strayLanes.ts's command line for `call`, and the file of its events. */
+  const strayLanes = (call: string): { args: string[]; events: string } => {
+    const events = join(
+      mkdtempSync(join(tmpdir(), 'edge-e2e-lanes-')),
+      'events'
+    )
+    const script = join(__dirname, 'test', 'strayLanes.ts')
+    return { args: ['-r', 'sucrase/register', script, call, events], events }
+  }
+  const eventsOf = (path: string): string[] =>
+    existsSync(path) ? readFileSync(path, 'utf8').split('\n').slice(0, -1) : []
+
+  it("counts a stray error in one lane's end as that call's failure, and goes on with the other lane", async () => {
+    const stray = 'an uncaught exception as the lane ended: a handler threw'
+    for (const [call, said, did, code, last] of [
+      [
+        'stackDown',
+        `[a] could not take down stack-a: ${stray}`,
+        'release lease-a@lab',
+        3,
+        'lanes: harness-error'
+      ],
+      [
+        'leases',
+        `[a] could not release the phone its label holds: ${stray}`,
+        'down stack-a',
+        3,
+        'lanes: harness-error'
+      ],
+      [
+        'list',
+        `could not list the phones again: ${stray}`,
+        'start b',
+        2,
+        'lanes: blocked'
+      ]
+    ] as const) {
+      const { args, events } = strayLanes(call)
+      const ran = await execFile(process.execPath, args)
+      const lines = ran.stdout.trim().split('\n')
+      assert.equal(ran.code, code, `${ran.stdout}${ran.stderr}`)
+      assert.ok(lines.includes(said), ran.stdout)
+      assert.ok(eventsOf(events).includes(did), ran.stdout)
+      assert.ok(eventsOf(events).includes('end b'), ran.stdout)
+      assert.match(lines.at(-2) ?? '', /^b \(LANE2\): passed /)
+      assert.equal(lines.at(-1), last)
+    }
+  })
+
+  it('lets go of every lane after a Ctrl-C that also ended what its output is piped to', async () => {
+    for (const [call, ends] of [
+      ['none', ['down stack-a', 'down stack-b', 'release lease-a@lab']],
+      // A stray error is printed to the same gone reader:
+      ['leases', ['down stack-a', 'down stack-b']]
+    ] as const) {
+      const { args, events } = strayLanes(call)
+      // In a process group of its own, as a terminal's command is:
+      const shell = spawn(
+        'sh',
+        [
+          '-c',
+          '"$0" "$@" 2>&1 | tee /dev/null',
+          process.execPath,
+          ...args,
+          'interrupted'
+        ],
+        { detached: true, stdio: 'ignore' }
+      )
+      const until = async (done: () => boolean): Promise<void> => {
+        for (let tries = 0; !done() && tries < 600; ++tries)
+          await new Promise(resolve => setTimeout(resolve, 50))
+        assert.ok(done(), `${call}: ${eventsOf(events).join(', ')}`)
+      }
+      const has = (text: string) => () => eventsOf(events).includes(text)
+      try {
+        await until(has('start b'))
+        process.kill(-shell.pid!, 'SIGINT')
+        await until(() => eventsOf(events).at(-1)?.startsWith('exit') === true)
+      } finally {
+        try {
+          process.kill(-shell.pid!, 'SIGKILL')
+        } catch {
+          // The group has ended, as it should have.
+        }
+      }
+      for (const end of ends) assert.ok(has(end)(), `${call}: no ${end}`)
+      assert.equal(eventsOf(events).at(-1), 'exit 3')
+    }
+  })
+
   it('goes on when a lane.json cannot be rewritten', async () => {
     const names = ['a', 'b', 'c', 'd', 'e']
     const b = lanesBench(names, () => ({ status: 'failed', kept: true }))

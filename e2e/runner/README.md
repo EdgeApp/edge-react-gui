@@ -838,7 +838,9 @@ its own stack and phone:
 
 Ctrl-C (or SIGTERM) starts no more lanes and ends those that run. For up to
 two minutes the command then lets go of each one's phone and stack, as for any
-lane whose process ended early (below), and exits 3. It touches no other lease
+lane whose process ended early (below), even when the Ctrl-C also ended the
+`tee` its output goes to. Those lanes count as harness errors, so it exits 3,
+or 1 when a lane had already failed. It touches no other lease
 or stack. A `lane run` of its own that is interrupted lets go of nothing, as a
 `run`: its phone stays leased until the lease's window ends, and `stack status`
 lists its stack.
