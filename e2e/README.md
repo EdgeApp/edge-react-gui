@@ -85,8 +85,9 @@ A lane is an ordered list of scenarios that runs on one stack and one leased
 phone, with the app installed once. Every scenario is in exactly one lane of
 `lanes.json`. A lane has:
 
-- `id` (`LANE<n>`) and `name`;
-- `world`, `funds` and `push` (`capture` or `deliver`), which its scenarios share;
+- `id` (`LANE<n>`, a new lane's being the next free number, never one used before) and `name`;
+- `world` and `push` (`capture` or `deliver`), which every one of its scenarios shares;
+- `funds`, true when one of them spends from the fund pool;
 - `iosClass` (optional), the class of iPhone it runs on; `ios-phone` without it;
 - `with` (optional), module → ref, what the lane's app and stack are built with, as `--with` gives for one run;
 - `scenarios`, one `<spec id>#<scenario>` per line, in the order they run. A lane no test is written for yet has none.

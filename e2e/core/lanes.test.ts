@@ -149,6 +149,21 @@ describe('the lane rules', () => {
       'lanes.json: things (LANE1): funds: is false, and one of its scenarios declares funds'
     ])
     expect(problemsOf([{ ...lane, funds: true }], specs)).toEqual([])
+    // Nor of one whose scenario is not known:
+    expect(
+      problemsOf([
+        lane,
+        {
+          ...lane,
+          id: 'LANE2',
+          name: 'more',
+          funds: true,
+          scenarios: ['cat/gone#one']
+        }
+      ])
+    ).toEqual([
+      'lanes.json: more (LANE2): scenarios: cat/gone#one names no scenario'
+    ])
     // Nothing says otherwise of a lane that is still empty:
     expect(
       problemsOf([
@@ -233,6 +248,9 @@ describe('readLanes', () => {
     const bad: Array<[object, string]> = [
       [{ id: 'five' }, 'things five: id must be LANE<n>'],
       [{ name: 'a b/c' }, 'a b/c LANE1: name must be letters, digits, - and _'],
+      [{ name: 'a/b' }, 'a/b LANE1: name must be letters, digits, - and _'],
+      [{ name: '-a' }, '-a LANE1: name must be letters, digits, - and _'],
+      [{ id: 'LANE0' }, 'things LANE0: id must be LANE<n>'],
       [{ name: undefined }, 'LANE1: name must be letters, digits, - and _'],
       [
         { world: 'shared' },
@@ -291,6 +309,8 @@ describe("this checkout's lanes.json", () => {
       ({ name }) => name === 'platform-rates'
     )!
     expect(laneProblems(rates, specs)).toEqual([])
-    expect(laneProblems({ ...rates, push: 'deliver' }, specs)).toHaveLength(3)
+    expect(laneProblems({ ...rates, push: 'deliver' }, specs)).toHaveLength(
+      rates.scenarios.length
+    )
   })
 })

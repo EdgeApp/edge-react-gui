@@ -31,7 +31,10 @@ const DEFAULT_IOS_CLASS: DeviceClass = 'ios-phone'
  * with the app installed once: an entry of `e2e/lanes.json`.
  */
 export interface Lane {
-  /** `LANE<n>`, as the migration plan numbers it. */
+  /**
+   * `LANE<n>`: names the lane for good, even if its `name` changes. A new lane
+   * takes the next free number; a number is never used again.
+   */
   id: string
   name: string
   world: WorldKind
@@ -53,12 +56,12 @@ export interface LanesFile {
   problems: string[]
 }
 
-export function lanesPath(e2eDir: string): string {
+function lanesPath(e2eDir: string): string {
   return join(e2eDir, 'lanes.json')
 }
 
 /** The class of phone the lane's iOS run leases. */
-export function laneIosClass(lane: Lane): DeviceClass {
+function laneIosClass(lane: Lane): DeviceClass {
   return lane.iosClass ?? DEFAULT_IOS_CLASS
 }
 
