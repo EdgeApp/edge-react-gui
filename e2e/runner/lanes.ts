@@ -27,11 +27,14 @@
 // in a scenario's set-up say, ends steps 2 to 5 as a harness error, and step 6
 // follows. One that comes while a scenario's code runs ends that scenario.
 //
+// `lanes run` (runLanes) runs several lanes at once, each a `lane run` in a
+// process of its own, on as many phones as are free.
+//
 // `<lane dir>/lane.json` (LaneResult) is written once step 1 has passed, once
 // the stack is up, and after each scenario; only the last write, when the lane has ended, has
 // `status` and `exitCode`.
 
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { errorMessage } from '../../src/util/errorMessage'
@@ -49,13 +52,15 @@ import {
   Blocked,
   EXIT_CODES,
   HarnessFault,
+  isRunStatus,
   type RunStatus,
-  setupStatusOf
+  setupStatusOf,
+  statusOf
 } from './errors'
 import { osMajorOf, pinsFor, readSuite, scenarioPrefix } from './goldens'
 import { type NormalizedNeeds, readNeeds } from './harness'
 import { MasonWatch, spanOf } from './masonOutage'
-import { excludedSet, type Held } from './mesh'
+import { candidates, excludedSet, type Held } from './mesh'
 import { hide } from './redact'
 import {
   ABANDONED_WAIT_MS,
@@ -78,6 +83,21 @@ export const LANE_JSON = 'lane.json'
  */
 export const LANE_STACK_TTL_MINUTES = 120
 
+/**
+ * How many ended lanes of one `lanes run` may leave their stacks up: the
+ * stack pool's names are shared by every developer.
+ */
+export const MAX_KEPT_STACKS = 4
+
+/**
+ * How long an interrupted `lanes run` goes on, for its lanes to end and for
+ * their phones and stacks to be let go.
+ */
+export const INTERRUPTED_WAIT_MS = 2 * 60_000
+
+/** A Ctrl-C, a plain `kill`, and a terminal that closes. */
+const INTERRUPTS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+
 export interface LaneOptions {
   /** The lane's name in `lanes.json`. */
   lane: string
@@ -90,6 +110,8 @@ export interface LaneResult {
   lane: string
   id: string
   surface: string
+  /** Its phone's lease label, this run's alone: `lanes run` releases by it. */
+  label: string
   /** Absent until the lane has ended, as `exitCode` is. */
   status?: RunStatus
   exitCode?: number
@@ -293,7 +315,8 @@ async function leaseEnded(
 /**
  * Runs one call of a lane's end in a scope of its own, where a stray error is
  * that call's failure. Outside one it would leave the call unanswered and the
- * rest of the end undone.
+ * rest of the end undone. `lanes run` makes its calls so too, when it cleans
+ * up after a lane and when it lists the phones again.
  */
 async function endCall<T>(
   containment: Containment,
@@ -339,6 +362,7 @@ export async function runLane(
     lane: lane.name,
     id: lane.id,
     surface,
+    label: phone.label,
     with: lane.with ?? {},
     startedAt: started.toISOString(),
     minutes: 0,
@@ -457,6 +481,8 @@ export async function runLane(
         up.expiresAt == null ? '' : `, until ${up.expiresAt}`
       }`
     )
+    // By this write `lanes run` finds the stack of a lane that died in its
+    // first scenario:
     write()
 
     // 5. The scenarios:
@@ -678,4 +704,380 @@ export async function runLane(
     `lane ${laneLabel(lane)}: ${status}${reason == null ? '' : `: ${reason}`}`
   )
   return { status, exitCode: result.exitCode, laneDir, reason }
+}
+
+export interface LanesOptions {
+  /** The lanes' names, in the order they start. */
+  lanes: string[]
+  surface: string
+  /** The most lanes at once; only the free phones limit it when absent. */
+  parallel?: number
+  checkout: string
+}
+
+export interface LanesDeps
+  extends Pick<
+    RunDeps,
+    | 'config'
+    | 'say'
+    | 'now'
+    | 'sleep'
+    | 'clock'
+    | 'load'
+    | 'devices'
+    | 'stackDown'
+    | 'containment'
+  > {
+  /** Makes the stack image if it is missing, as `stack image` does. */
+  stackImage: () => Promise<unknown>
+  /**
+   * Runs this command line in a process of its own, answering its exit code.
+   * `stop` ends the process when it aborts.
+   */
+  laneProcess: (
+    args: string[],
+    line: (text: string) => void,
+    stop: AbortSignal
+  ) => Promise<number>
+  /** Where INTERRUPTS come from: this process, unless a test gives another. */
+  signals?: Pick<NodeJS.EventEmitter, 'on' | 'off'>
+  /** INTERRUPTED_WAIT_MS, unless a test gives another. */
+  interruptedWaitMs?: number
+}
+
+export interface LanesAnswer {
+  status: RunStatus
+  exitCode: number
+}
+
+/** Reads a lane's lane.json, or why it cannot be. */
+function readLaneResult(laneDir: string): {
+  json?: LaneResult
+  problem?: string
+} {
+  const path = join(laneDir, LANE_JSON)
+  if (!existsSync(path)) return { problem: 'the file is missing' }
+  try {
+    const json = JSON.parse(readFileSync(path, 'utf8'))
+    return typeof json?.lane === 'string'
+      ? { json }
+      : { problem: 'the file holds no lane' }
+  } catch (error) {
+    return { problem: `the file cannot be read: ${errorMessage(error)}` }
+  }
+}
+
+/**
+ * Runs several lanes at once, each a `lane run` in a process of its own;
+ * answers the worst one's status and exit code. Never throws.
+ *
+ * Every lane is checked first, so one that cannot run starts none. The stack
+ * image is made once, before the first lane, so the lanes never each build it.
+ * At most as many lanes of a phone class run at once as it then has free
+ * phones, and at least one, which waits for a phone as `run` does. Once one has
+ * waited in vain and none is free, the class's other lanes are not run.
+ *
+ * Once interrupted (INTERRUPTS) it starts no more lanes and ends those that
+ * run. Each then counts as a lane that died, whose own phone and stack are let
+ * go as ever, and the whole takes at most INTERRUPTED_WAIT_MS.
+ *
+ * From the first lane's start, no stray error (contain.ts) ends this process
+ * with lanes still running, nor does a line nobody reads any more.
+ */
+export async function runLanes(
+  deps: LanesDeps,
+  options: LanesOptions
+): Promise<LanesAnswer> {
+  const { config, say } = deps
+  const { lanes, surface, parallel = Infinity } = options
+  const answer = (status: RunStatus): LanesAnswer => {
+    say(`lanes: ${status}`)
+    return { status, exitCode: EXIT_CODES[status] }
+  }
+
+  const runsDir = resolve(
+    config.runsDir,
+    `lanes-${surface}-${stampOf(deps.now())}-${stackSuffix()}`
+  )
+  let plans: LanePlan[]
+  let opened: DevicesClient | undefined
+  const closing = async (close: () => Promise<void>): Promise<void> => {
+    try {
+      await close()
+    } catch (error) {
+      say(`could not close the Mason client: ${errorMessage(error)}`)
+    }
+  }
+  const excluded = excludedSet(config.excludeDevices)
+  /** The most lanes at once, by the phone they need. */
+  const limits = new Map<string, number>()
+  try {
+    plans = planLanes(deps.load, options)
+    const client = new MasonWatch(deps.devices(runsDir), {
+      say,
+      sleep: deps.sleep,
+      clock: deps.clock
+    }).client
+    opened = client
+    await deps.stackImage()
+    // Listed after the image, which can take long enough to build for a phone
+    // to be leased or let go meanwhile:
+    const listed = await client.list()
+    for (const { role } of plans) {
+      const phone = describeNeed(role)
+      if (limits.has(phone)) continue
+      const free = candidates(listed, role, { excluded }).length
+      limits.set(phone, Math.max(1, free))
+      say(`${free} free ${phone} on ${client.name}`)
+    }
+  } catch (error) {
+    const status = setupStatusOf(error)
+    say(`${status}: ${errorMessage(error)}`)
+    await closing(async () => await opened?.close())
+    return answer(status)
+  }
+  const client = opened
+  say(`${lanes.length} lanes on ${surface} in ${runsDir}`)
+
+  const waiting = [...plans]
+  const running = new Map<LanePlan, Promise<void>>()
+  const runningOn = (phone: string): LanePlan[] =>
+    [...running.keys()].filter(({ role }) => describeNeed(role) === phone)
+
+  /** The stacks ended lanes have left up. */
+  let kept = 0
+  const summary = new Map<string, { status: RunStatus; line: string }>()
+  const notRun = ({ lane }: LanePlan, status: RunStatus, why: string): void => {
+    summary.set(lane.name, {
+      status,
+      line: `${laneLabel(lane)}: ${status} (0 min) not run: ${why}`
+    })
+  }
+  /**
+   * After a lane waited for its phone in vain, when the next one that needs
+   * such a phone would wait as long. While others of them run, their phones
+   * are the only places left. With none running, the phones are listed once
+   * more, and when none is free those lanes are not run.
+   */
+  const afterNoPhone = async ({ role }: LanePlan): Promise<void> => {
+    const phone = describeNeed(role)
+    const others = runningOn(phone).length - 1
+    limits.set(phone, Math.max(1, others))
+    if (others > 0) return
+    let free: number
+    try {
+      const again = await endCall(
+        containment,
+        'lanes run',
+        async () => await client.list()
+      )
+      free = candidates(again, role, { excluded }).length
+    } catch (error) {
+      say(`could not list the phones again: ${errorMessage(error)}`)
+      return
+    }
+    say(`${free} free ${phone} on ${client.name}`)
+    if (free > 0) {
+      limits.set(phone, free)
+      return
+    }
+    for (const plan of [...waiting]) {
+      if (describeNeed(plan.role) !== phone) continue
+      waiting.splice(waiting.indexOf(plan), 1)
+      notRun(plan, 'blocked', `no free ${phone} on ${client.name}`)
+    }
+  }
+  const runOne = async (plan: LanePlan): Promise<void> => {
+    const { lane } = plan
+    const sayLane = (text: string): void => {
+      say(`[${lane.name}] ${text}`)
+    }
+    const laneDir = join(runsDir, lane.name)
+    const from = deps.now()
+    let ending: string
+    try {
+      const code = await deps.laneProcess(
+        ['lane', 'run', lane.name, '--surface', surface, '--run-dir', laneDir],
+        sayLane,
+        stop.signal
+      )
+      ending = `its process ended (exit ${code})`
+    } catch (error) {
+      ending = `its process could not be run (${errorMessage(error)})`
+    }
+    const { json, problem } = readLaneResult(laneDir)
+    const status = isRunStatus(json?.status) ? json.status : undefined
+    const minutes = json?.minutes ?? minutesBetween(from, deps.now())
+    const path = join(laneDir, LANE_JSON)
+    const end = status ?? 'harness-error'
+    summary.set(lane.name, {
+      status: end,
+      line: `${laneLabel(lane)}: ${end} (${minutes} min) ${
+        status != null
+          ? path
+          : `${ending} with no status in ${path}${
+              problem == null ? '' : `: ${problem}`
+            }`
+      }`
+    })
+
+    // A lane with a stack and no phone got as far as the wait for one:
+    if (status === 'blocked' && json?.stack != null && json.phone == null)
+      await afterNoPhone(plan)
+
+    // Counted before anything is awaited, so two lanes ending together never
+    // both take the last place:
+    const stack = json?.stack
+    if (status != null && stack?.kept !== true) return
+    if (status != null && kept < MAX_KEPT_STACKS) {
+      ++kept
+      return
+    }
+    // A lane that died left its phone and its stack to nobody, so both go
+    // before another lane takes its place. Only a label of this lane's own
+    // making is released by:
+    if (status == null) {
+      const label = json?.label
+      if (
+        typeof label === 'string' &&
+        label.startsWith(leaseLabel(runIdPrefix(lane.name, surface)))
+      )
+        try {
+          await endCall(containment, lane.name, async () => {
+            await releaseLeftovers(client, label, [], sayLane, 'its lane died')
+          })
+        } catch (error) {
+          sayLane(
+            `could not release the phone its label holds: ${errorMessage(
+              error
+            )}`
+          )
+        }
+      if (stack == null)
+        sayLane('it may have left a stack up: stack status lists yours')
+    }
+    if (json == null || stack == null) return
+    try {
+      await endCall(containment, lane.name, async () => {
+        await deps.stackDown(stack.id)
+      })
+    } catch (error) {
+      ++kept
+      sayLane(
+        `could not take down ${stack.id}: ${errorMessage(error)}${
+          stack.expiresAt == null ? '' : `; Mason ends it at ${stack.expiresAt}`
+        }`
+      )
+      return
+    }
+    sayLane(
+      status != null
+        ? `stack ${stack.id} is down: ${MAX_KEPT_STACKS} lanes already keep theirs`
+        : `stack ${stack.id} is down: its lane died`
+    )
+    if (!stack.kept) return
+    stack.kept = false
+    try {
+      writeHidden(laneDir, LANE_JSON, json)
+    } catch (error) {
+      sayLane(`could not write ${LANE_JSON}: ${errorMessage(error)}`)
+    }
+  }
+
+  const signals: NonNullable<LanesDeps['signals']> = deps.signals ?? process
+  const stop = new AbortController()
+  const waitMs = deps.interruptedWaitMs ?? INTERRUPTED_WAIT_MS
+  let limit: NodeJS.Timeout | undefined
+  const tooLong = new Promise<'too long'>(resolve => {
+    stop.signal.addEventListener('abort', () => {
+      limit = setTimeout(() => {
+        resolve('too long')
+      }, waitMs)
+    })
+  })
+  // Once: npm hands a terminal's Ctrl-C on, so it comes twice.
+  const interrupt = (signal: string): void => {
+    if (stop.signal.aborted) return
+    say(
+      `${signal}: no more lanes start, and those that run end; letting go of their phones and stacks, for up to ${spanOf(
+        waitMs
+      )}`
+    )
+    for (const plan of waiting.splice(0))
+      notRun(plan, 'harness-error', `interrupted by ${signal}`)
+    stop.abort()
+  }
+  for (const signal of INTERRUPTS) signals.on(signal, interrupt)
+  const containment = deps.containment ?? new Containment({ say })
+  const uninstall = containment.install()
+  // A Ctrl-C ends the `tee` this output goes to as well:
+  ignoreOutputErrors()
+
+  const startable = (): LanePlan | undefined =>
+    running.size >= parallel
+      ? undefined
+      : waiting.find(
+          ({ role }) =>
+            runningOn(describeNeed(role)).length <
+            limits.get(describeNeed(role))!
+        )
+  while (waiting.length > 0 || running.size > 0) {
+    for (let plan = startable(); plan != null; plan = startable()) {
+      const started = plan
+      waiting.splice(waiting.indexOf(started), 1)
+      running.set(
+        started,
+        runOne(started).finally(() => running.delete(started))
+      )
+    }
+    if ((await Promise.race([...running.values(), tooLong])) === 'too long')
+      break
+  }
+  await Promise.race([
+    closing(async () => {
+      await endCall(containment, 'lanes run', async () => {
+        await client.close()
+      })
+    }),
+    tooLong
+  ])
+  clearTimeout(limit)
+  for (const { lane } of running.keys())
+    summary.set(lane.name, {
+      status: 'harness-error',
+      line: `${laneLabel(
+        lane
+      )}: harness-error interrupted, and may have left its phone leased and its stack up, as named in ${join(
+        runsDir,
+        lane.name,
+        LANE_JSON
+      )}`
+    })
+  for (const signal of INTERRUPTS) signals.off(signal, interrupt)
+  uninstall()
+
+  const rows = plans.map(({ lane }) => summary.get(lane.name)!)
+  for (const { line } of rows) say(line)
+  return answer(worstStatus(rows.map(({ status }) => status)))
+}
+
+/** Checks every lane as `lane run` does, so one problem starts none of them. */
+function planLanes(load: RunDeps['load'], options: LanesOptions): LanePlan[] {
+  const { lanes, surface, checkout } = options
+  const problems = [
+    ...new Set(lanes.filter((name, index) => lanes.indexOf(name) !== index))
+  ].map(name => `${name} is named twice`)
+  const plans: LanePlan[] = []
+  let fault = false
+  for (const lane of new Set(lanes))
+    try {
+      plans.push(planLane(load, { lane, surface, checkout }))
+    } catch (error) {
+      if (statusOf(error) !== 'blocked') fault = true
+      problems.push(errorMessage(error))
+    }
+  const text = problems.join('\n')
+  if (fault) throw new HarnessFault(text)
+  if (problems.length > 0) throw new Blocked(text)
+  return plans
 }
