@@ -21,7 +21,7 @@
 //   6. release the phone, and take the stack down unless a scenario failed:
 //      a failed lane's stack is kept for a re-run of that scenario alone, and
 //      the app on the phone is stopped first, so it cannot sync into it. The
-//      stack of a lane that lost its lease is never kept.
+//      stack of a lane that could not stop it, or lost its lease, is not kept.
 //
 // A stray error (contain.ts) that comes while no scenario's own code runs,
 // in a scenario's set-up say, ends steps 2 to 5 as a harness error, and step 6
@@ -567,16 +567,18 @@ export async function runLane(
     ...(stopped == null ? [] : [stopped]),
     ...result.scenarios.flatMap(row => row.status ?? [])
   ])
-  const keep = status === 'failed' && result.stack != null && !state.lost
+  let keep = status === 'failed' && result.stack != null && !state.lost
   // The app, still signed in, would sync into the kept stack's worlds while a
   // re-run restores them:
   const { app, held } = phone
   if (keep && watch != null && app != null) {
     const ctx = appsCtx(watch.client)
-    await letGo(`stop the app on ${app.deviceId}`, async () => {
+    keep = await letGo(`stop the app on ${app.deviceId}`, async () => {
       await stopApp(ctx, app)
       return true
     })
+    if (!keep)
+      say('the stack is not kept: that app may still sync into its worlds')
   }
   const released =
     held != null &&
