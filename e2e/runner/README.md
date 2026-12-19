@@ -5,7 +5,8 @@ navigation, their declared needs and their expected results. Everything
 about where a test runs is here, in `e2e/runner/`: the Edge test stacks, the compositions of
 modules and their builds on the builds server, the packs, the keys, and the
 run: leasing phones through Mason's test devices, installing the build,
-pointing it at a stack, running one scenario, and the goldens.
+pointing it at a stack, running one scenario or a lane of them, and the
+goldens.
 
 Run every command as `npm run -s e2e -- <command>` in the edge-react-gui
 checkout you mean to test, after `npm ci` there. The runner runs the checkout
@@ -36,6 +37,7 @@ npm run -s e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
   [--scenario s] [--surface ios-app|android-app] [--stack <stack id|handle file>] [--with <module>=<ref>…] \
   [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] \
   [--fixed-rates <file>] [--app <kind>=<id>…] [--production]
+npm run -s e2e -- lane run <lane> --surface ios-app|android-app [--run-dir <dir>]
 npm run -s e2e -- devices                    # the test devices' phones, classes and holders
 npm run -s e2e -- goldens merge --from <stage> --to <stage> [--dry-run]
 npm run -s e2e -- goldens drop --stage <stage>
@@ -236,7 +238,8 @@ ssh`, `mason scp`, `mason ssh-config`) from `@edge.app/mason`, which
 - **Waiting.** With no free match the run waits up to `deviceWaitMinutes`,
   then blocks: `no free <class> on <host>`, the work target's host name. A role whose every
   match is excluded blocks at once, naming them.
-- **Leases** are taken without an attach, labelled `edge-e2e <run id>` (the
+- **Leases** are taken without an attach, labelled `edge-e2e <run id>`, or
+  `edge-e2e lane-<name>-<surface>-<start>-<hex>` for a lane (the
   lease's holder is the key), renewed at two thirds of `leaseSeconds`, and
   released at the end.
 - **`npm run -s e2e -- devices`** lists each phone: its id, class, features, its
@@ -712,7 +715,7 @@ it; a test file of another checkout blocks. In order:
 The runner merges its own `runner` object into `result.json`: `devices`
 (role → device id, lease id, class), `apps` (app kind → the app id it
 used), `setupFailed` (`{ phase, role, device }`
-when setup broke: `cli`, `build`, `stack`, `restore`, `lease`, `installApp`,
+when setup broke: `cli`, `build`, `stack`, `stopApp`, `restore`, `lease`, `installApp`,
 `clearState`, `stackLink`, `launch` or `handoff`), and `masonOutage`. When
 setup fails before the harness runs, the runner writes `result.json` itself.
 
@@ -724,6 +727,55 @@ again: the run is a harness error, with `runner.masonOutage`
 `{ code, call, during }`. Each command and install carries a request id of
 its own, which a retry of a dropped connection reuses, so Mason runs it at
 most once.
+
+## A lane
+
+`npm run -s e2e -- lane run <lane> --surface ios-app|android-app [--run-dir <dir>]`
+runs the scenarios of one lane of `e2e/lanes.json`, in order, on one build,
+one stack and one leased phone, with the app installed once:
+
+1. The lane and its specs. An unknown or empty lane, one that breaks a lane
+   rule (`e2e/README.md`, Lanes), a scenario without the surface, and a
+   surface that needs several phones each block here, before the lane has a
+   directory.
+2. The testing secrets and the device pre-check, as for a run.
+3. The checkout's CLI, when a scenario calls it, and the app, built with the
+   lane's `with`. Each is made once and serves every scenario, so a branch
+   that moves during the lane does not change the app under test.
+4. One stack, in the lane's push mode, with the lane's `with`. Mason fixes a
+   stack's end when it makes it: a lane's lasts two hours.
+5. Each scenario as a run on that stack (The run). The first leases the
+   phone and installs the app. Each later one stops the app the last one left
+   running, so it cannot sync into a world while it is restored, and then
+   restores its fixtures, clears the app and links it to the stack like any
+   run. A scenario that does not pass does not stop the next. One that ends
+   before the lane has a phone does: the rest are recorded as `not run`, with
+   its status, so a phone is waited for once.
+6. The phone is released, and the stack is taken down, unless a scenario
+   `failed`.
+
+**A failed lane's stack is kept**, so that scenario can be re-run alone on
+it before its `expiresAt`, with a `--with` for each entry of the lane's:
+`run e2e/tests/<spec id>.e2e.ts --scenario <s> --surface <s> --stack <id>`.
+Take it down with `stack down <id>` when you are done.
+
+The lane's directory is `--run-dir`, else
+`<runsDir>/lane-<name>-<surface>-<start>-<hex>`. Each scenario's run
+directory, with its `result.json`, is in it as `<spec id>-<scenario>`, and so
+is `lane.json`, written when the lane starts and after each scenario, with
+every secret hidden:
+
+- `lane`, `id`, `surface`, `with`, `startedAt` and `minutes`, elapsed;
+- `status` and `exitCode`, only once the lane has ended. The status is the
+  worst of its scenarios': `failed`, `harness-error`, `blocked`,
+  `needs-review`, `unbaselined`, then `passed`. The exit code is that
+  status's;
+- `reason`, when the lane itself stopped: in steps 2 to 4, or with no phone;
+- `stack`: `id`, `name`, `expiresAt`, and `kept`, true when the lane ended
+  and left it up (a scenario failed, or it could not be taken down);
+- `phone`: `id`, `class` and `os`;
+- `scenarios`: each one's `id`, `status`, `reason`, elapsed `minutes` and
+  `runDir`. One that has not run has no `status`.
 
 ## Goldens
 
