@@ -226,19 +226,25 @@ export const execInherit = async (
  * Runs a child process, handing each line of its stdout and stderr to `line`
  * as it is written, and answers its exit code after the last one. A spawn
  * failure is a line and code 127, and a signal that killed the child is a
- * last line and code 1. For `lanes run`.
+ * last line and code 1. `stop` sends the child SIGTERM when it aborts, and the
+ * answer still waits for its end. For `lanes run`.
  */
 export const execLines = async (
   file: string,
   args: string[],
-  options: { cwd?: string; env?: NodeJS.ProcessEnv },
+  options: { cwd?: string; env?: NodeJS.ProcessEnv; stop?: AbortSignal },
   line: (text: string) => void
 ): Promise<number> =>
   await new Promise(resolve => {
+    const { stop, ...spawning } = options
     const child = spawn(file, args, {
-      ...options,
+      ...spawning,
       stdio: ['ignore', 'pipe', 'pipe']
     })
+    const terminate = (): void => {
+      child.kill('SIGTERM')
+    }
+    stop?.addEventListener('abort', terminate)
     // A child that could not start for want of a file descriptor has no pipes,
     // whatever their types say:
     const pipes = [child.stdout, child.stderr].filter(
@@ -260,6 +266,7 @@ export const execLines = async (
     let drain: NodeJS.Timeout | undefined
     const settle = (code: number, last?: string): void => {
       clearTimeout(drain)
+      stop?.removeEventListener('abort', terminate)
       for (const { text } of rests) if (text !== '') line(text)
       if (last != null) line(last)
       resolve(code)
