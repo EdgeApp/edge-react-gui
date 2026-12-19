@@ -259,6 +259,10 @@ describe('the run, devices and goldens commands', () => {
       const given: string[][] = []
       let running = 0
       let most = 0
+      /** How many listen for a Ctrl-C, and for a SIGTERM, on this process. */
+      const listening = (): number[] =>
+        ['SIGINT', 'SIGTERM'].map(signal => process.listenerCount(signal))
+      const before = listening()
       const run = async (...flags: string[]): Promise<number> => {
         given.length = 0
         most = 0
@@ -272,6 +276,10 @@ describe('the run, devices and goldens commands', () => {
             stackImage: async () => undefined,
             laneProcess: async laneArgs => {
               given.push(laneArgs)
+              assert.deepEqual(
+                listening(),
+                before.map(count => count + 1)
+              )
               most = Math.max(most, ++running)
               await new Promise(resolve => setTimeout(resolve, 5))
               --running
@@ -303,6 +311,7 @@ describe('the run, devices and goldens commands', () => {
       // Without it, both free phones are used:
       assert.equal(await run(), 1)
       assert.equal(most, 2)
+      assert.deepEqual(listening(), before)
       noSecrets(s.lines)
     } finally {
       await s.server.close()
