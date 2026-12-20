@@ -122,17 +122,22 @@ export function nonceClient(options: NonceClientOptions): NonceClient {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-        // The address goes to the server that was chosen, and to no other:
-        redirect: 'error',
+        // The address goes to the server that was chosen, and to no other. A
+        // redirect is then an answer like any that is not a 200:
+        redirect: 'manual',
         signal: controller.signal
       })
       status = response.status
       text = await response.text()
-    } catch {
+    } catch (error: unknown) {
+      if (controller.signal.aborted) {
+        throw new ServerFailure(`no answer in ${answerMs / 1000} s`)
+      }
+      // Node's code alone, such as ENOTFOUND: the messages may quote anything.
+      const { cause } = (error ?? {}) as { cause?: { code?: unknown } }
+      const code = String(cause?.code)
       throw new ServerFailure(
-        controller.signal.aborted
-          ? `no answer in ${answerMs / 1000} s`
-          : 'no connection'
+        `no connection${/^[A-Z][A-Z0-9_]+$/.test(code) ? ` (${code})` : ''}`
       )
     } finally {
       clearTimeout(timer)
