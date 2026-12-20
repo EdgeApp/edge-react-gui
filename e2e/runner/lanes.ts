@@ -23,8 +23,9 @@
 //      released look whether the worlds' accounts sent anything
 //      (checkUnspent), while the stack is still up. A spend, or an account
 //      nobody could read, makes the lane a harness error even when no
-//      scenario asked for that account;
-//   7. release the phone, and take the stack down unless a scenario failed:
+//      scenario asked for that account, unless one still counts as failed;
+//   7. release the phone, if step 6 has not, and take the stack down unless a
+//      scenario failed:
 //      a failed lane's stack is kept for a re-run of that scenario alone, and
 //      the app on the phone is stopped first, so it cannot sync into it. The
 //      stack of a lane that could not stop it, or lost its lease, is not kept.
@@ -705,7 +706,7 @@ export async function runLane(
         } catch (error) {
           if (!(error instanceof StrayError)) throw error
           // What a stray error ended may still make the stack or take the
-          // phone that step 6 lets go of, so it stops first:
+          // phone that steps 6 and 7 let go of, so it stops first:
           state.ending = true
           say(`the lane stops: ${error.message}`)
           work.catch((late: unknown) => {
