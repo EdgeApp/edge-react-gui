@@ -242,6 +242,30 @@ describe('machinesClient', () => {
     assert.equal(second.mason.machines[0].state, 'destroying')
   })
 
+  it('make names the machine and the destroy error when an init-failed machine cannot be destroyed', async () => {
+    const second = await client()
+    second.mason.machineSteps = ['initializing', 'init-failed']
+    second.mason.fault = request =>
+      request.method === 'DELETE'
+        ? answerOf(403, JSON.stringify({ error: 'not yours to destroy' }))
+        : undefined
+    await assert.rejects(
+      second.machines.make({ ttlMinutes: 10, purpose: 'p' }),
+      (error: Error) => {
+        assert.equal(error.name, 'HarnessFault')
+        const id = second.mason.machines[0].id
+        assert.match(
+          error.message,
+          new RegExp(
+            `^${id} is init-failed\\n${id} could not be destroyed, so it stays up until its TTL \\(mason machine destroy ${id}\\): .+`
+          )
+        )
+        return true
+      }
+    )
+    assert.equal(second.mason.machines[0].state, 'init-failed')
+  })
+
   it('make throws on destroyed with its reason', async () => {
     const { mason, machines } = await client()
     mason.machineSteps = ['destroyed']

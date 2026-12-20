@@ -30,6 +30,7 @@ import type {
   TestMachineState
 } from '@edge.app/mason'
 
+import { errorMessage } from '../../src/util/errorMessage'
 import { HarnessFault, wireStatusOf } from './errors'
 import { type Master, outcomeOf } from './masonClient'
 import { masterAwayOf } from './masonOutage'
@@ -279,12 +280,22 @@ export function machinesClient(options: MachinesOptions): Machines {
         }
       }
       const log = logTail(await machines.logs(made.id).catch(() => undefined))
+      // A machine whose init failed is destroyed here; when that fails too,
+      // the fault says so, naming the machine, which stays up (and paid
+      // for) until its TTL unless someone destroys it:
+      let undestroyed = ''
       if (ended.state === 'init-failed')
-        await machines.destroy(made.id).catch(() => undefined)
+        await machines.destroy(made.id).catch((error: unknown) => {
+          undestroyed = `\n${
+            made.id
+          } could not be destroyed, so it stays up until its TTL (mason machine destroy ${
+            made.id
+          }): ${errorMessage(error)}`
+        })
       throw new HarnessFault(
         `${made.id} is ${ended.state}${
           ended.reason == null ? '' : `: ${ended.reason}`
-        }${log === '' ? '' : `\n${log}`}`
+        }${log === '' ? '' : `\n${log}`}${undestroyed}`
       )
     },
     addresses: async ({ available = false } = {}) => {
