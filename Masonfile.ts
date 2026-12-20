@@ -1,4 +1,10 @@
-import type { NodeSelector, Setup, Stage, Tools } from '@mason/types'
+import type {
+  NodeSelector,
+  SequenceStage,
+  Setup,
+  Stage,
+  Tools
+} from '@edge.app/mason-types'
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
@@ -63,15 +69,15 @@ import { basename, join } from 'node:path'
 // share with a shipped Jenkins build would otherwise symbolicate its crashes
 // against these files.
 //
-// Every run also builds the CLI, as app.edge.cli, in a group of its own
-// beside the app's builds, after the tests: on a Mac for macOS (arm64) and on
-// a Linux machine for Linux (x64), so each compiles its own platform's Node
-// signer. Each builds a release (scripts/buildCliRelease.ts): a tarball
-// holding a Node.js runtime and the CLI's package, whose dependencies
-// install.sh then installs with that runtime's npm, so a machine needs no
-// Node.js of its own; and install.sh and SHA256SUMS. Each installs its
-// tarball as `curl … | bash` would and runs the offline suites against it,
-// then keeps the release as the run's app.edge.cli.<platform> artifact.
+// Every run but an e2e run also builds the CLI, as app.edge.cli, in a group
+// of its own beside the app's builds, after the tests: on a Mac for macOS
+// (arm64) and on a Linux machine for Linux (x64), so each compiles its own
+// platform's Node signer. Each builds a release (scripts/buildCliRelease.ts):
+// a tarball holding a Node.js runtime and the CLI's package, whose
+// dependencies install.sh then installs with that runtime's npm, so a machine
+// needs no Node.js of its own; and install.sh and SHA256SUMS. Each installs
+// its tarball as `curl … | bash` would and runs the offline suites against
+// it, then keeps the release as the run's app.edge.cli.<platform> artifact.
 // app.edge.cli is an app of this project, and both stages publish it, so
 // Mason lists the runs under it as well as under the app's ID, and reserves
 // its build numbers.
@@ -84,25 +90,57 @@ import { basename, join } from 'node:path'
 // CLI_RELEASE_GITHUB_TOKEN, and it has no checkout, so nothing an npm install
 // brought in runs beside the token.
 //
+// Five boolean request params change the run. `testServers` points the
+// builds at the tester servers (ENABLE_TEST_SERVERS), and `publishCli` adds
+// the CLI's release stage, as above. `maestro` adds the Maestro chains on any
+// branch, as the Maestro branches always build them. `e2e` replaces the
+// whole run with the e2e variant alone, whatever `maestro` or `publishCli`
+// says: no test stage, no CLI group, and none of the default, Maestro or
+// TestFlight builds. `production` is read by an e2e run only, below. The
+// variant is for the end-to-end tests that run against Edge test stacks: an
+// ad hoc signed iOS device build and a signed release APK, each with the
+// Maestro flag, ENABLE_E2E_STACKS and the e2e/fixtures/stack/apiKeys.json app
+// key in place of the project's edgeKey.json, published as variant e2e. No
+// other build sets the flag or carries that key.
+//
+// An e2e run builds the develop app, app.edge.develop, on any branch but a
+// store branch or coinhub: the develop profile's configs, deploy patches
+// (bundle id and display name), build number and ad hoc signing, as a
+// develop branch build has (profileOf). `production`, which only an e2e run
+// reads, builds the production app, co.edgesecure.app, with the default
+// configs instead. Every e2e APK, develop or production, is signed with the
+// develop keystore from the develop configs (keystoreProfileOf), so none
+// can upgrade a store install of Edge, which carries the release keystore's
+// signature.
+// A store branch (master, beta, staging) refuses `e2e` all the same, as a
+// second guard against an e2e build passing for a store build: whatever app
+// it built, the run would stamp the store branch's version (no suffix on
+// master and beta) and, on master, take a block of three build numbers.
+// coinhub refuses it too: its project builds CoinHub's wallet, which no
+// develop deploy patch applies to, and its version has no suffix either
+// (refuseE2eOn).
+//
 // This needs a Mason master with stage configs, ctx.writeSecretFile,
-// build-number blocks, published variants, node selector lists, the
-// cocoapods and androidLicenses tools, and the setup label (so the signing
-// node, which lacks it, never runs a branch's setup). The CLI's Linux stage
-// asks for build-essential, which a Linux node's privileged helper installs
-// (a pool machine runs `mason worker --install` as root): node-gyp needs make
-// and a C compiler to build the CLI's signer there.
+// build-number blocks, published variants, request params (workflow params
+// and m.params), node selector lists, the cocoapods and androidLicenses
+// tools, and the setup label (so the signing node, which lacks it, never
+// runs a branch's setup). The CLI's Linux stage asks for build-essential,
+// which a Linux node's privileged helper installs (a pool machine runs
+// `mason worker --install` as root): node-gyp needs make and a C compiler to
+// build the CLI's signer there.
 
 const APP = 'co.edgesecure.app'
 
 /**
- * The app ID a branch builds: develop and beta have their own, as their
- * deploy patches set, and coinhub builds CoinHub's wallet, whose project
- * sets its own bundle ID (and Apple team).
+ * The app ID a deploy profile builds, not a branch: pass a run's profile
+ * (profileOf), which is its branch only outside an e2e run. develop and beta
+ * have their own, as their deploy patches set, and coinhub builds CoinHub's
+ * wallet, whose project sets its own bundle ID (and Apple team).
  */
-export function appFor(branch: string): string {
-  if (branch === 'develop') return 'app.edge.develop'
-  if (branch === 'beta') return 'app.edge.beta'
-  if (branch === 'coinhub') return 'app.coinhubatm.wallet'
+export function appFor(profile: string): string {
+  if (profile === 'develop') return 'app.edge.develop'
+  if (profile === 'beta') return 'app.edge.beta'
+  if (profile === 'coinhub') return 'app.coinhubatm.wallet'
   return APP
 }
 
@@ -160,13 +198,32 @@ const CLI_INSTALL = 'build/cli-install'
 const CLI_RELEASE_STASH = 'cli-release'
 const CLI_PARTS = 'build/cli-parts'
 /**
+ * What the e2e variant's builds read: the same, without the project's
+ * edgeKey.json, which the fixture's app key replaces (writeE2eKey).
+ */
+const E2E_IOS_SECRETS = IOS_SECRETS.filter(name => name !== 'edgeKey.json')
+const E2E_ANDROID_SECRETS = ANDROID_SECRETS.filter(
+  name => name !== 'edgeKey.json'
+)
+/** The app's API key pair (`app`) on end-to-end test stacks, which the e2e variant embeds. */
+const E2E_FIXTURE = 'e2e/fixtures/stack/apiKeys.json'
+/**
+ * The largest API secret scripts/makeApiSigner.ts embeds, in bytes: a copy of
+ * its MAX_SECRET_LEN. The sign stages load this file with no checkout, so it
+ * imports nothing from the repository; Masonfile.test.ts pins the two
+ * together.
+ */
+const MAX_SECRET_BYTES = 32
+/** The keystore that signs the store builds of co.edgesecure.app. */
+export const RELEASE_KEYSTORE = 'edge-release-keystore.jks'
+/**
  * What signing an Android build reads, on the signing node only: each
  * branch's keystore, alias and password are in deploy-config.json, and the
  * keystore it names is one of these.
  */
 const SIGNING_SECRETS = [
   'deploy-config.json',
-  'edge-release-keystore.jks',
+  RELEASE_KEYSTORE,
   'edge-beta-keystore.jks',
   'edge-develop-keystore.jks',
   'coinhub-keystore.jks',
@@ -208,6 +265,9 @@ export const MAESTRO_BRANCHES = [
 ]
 /** The stash the Android Maestro build leaves its unsigned APK in. */
 const UNSIGNED_MAESTRO_APK = 'android-maestro-apk'
+/** The stashes the e2e variant's builds leave their archive and APK in. */
+const UNSIGNED_IOS_E2E = 'ios-e2e-build'
+const UNSIGNED_E2E_APK = 'android-e2e-apk'
 /** Where the iOS Maestro build's iPhone Simulator app lands, and the zip it publishes. */
 const SIMULATOR_PRODUCTS =
   'build/derivedData/Build/Products/Release-iphonesimulator'
@@ -218,9 +278,74 @@ const APK_DIR = 'android/app/build/outputs/apk/release'
 /** Branches with their own variants of some secret files. */
 const CONFIG_BRANCHES = ['develop', 'beta', 'coinhub', 'airbitz', 'yolo']
 
-/** The build configs of a branch's stages. */
-export function configsFor(branch: string): string[] {
-  return CONFIG_BRANCHES.includes(branch) ? [branch] : []
+/**
+ * The profile an e2e run with `production` builds: no branch has its name,
+ * so it has the default app and configs and no deploy patches. Its APK is
+ * signed with the develop keystore, as every e2e APK is (keystoreProfileOf).
+ */
+export const PRODUCTION_PROFILE = 'e2e-production'
+
+/** The branches whose builds reach the stores, which never build the e2e variant. */
+export const STORE_BRANCHES = ['master', 'beta', 'staging']
+
+/**
+ * Every branch that refuses the e2e variant: the store branches, and
+ * coinhub, whose project builds CoinHub's wallet (app.coinhubatm.wallet), so
+ * the develop app's deploy patches do not apply to it, and whose version,
+ * as on master and beta, has no suffix. The e2e runner blocks a build of
+ * any of these branches before it asks Mason, and a build branch made from
+ * coinhub, which keeps its project; a build branch made from a store branch
+ * builds, as this refuses a store branch by its name
+ * (e2e/runner/compositions/build/mason.ts).
+ */
+export const E2E_REFUSED_BRANCHES = [...STORE_BRANCHES, 'coinhub']
+
+/** Throws when a run asks for the e2e variant on a branch that refuses it. */
+export function refuseE2eOn(branch: string): void {
+  if (STORE_BRANCHES.includes(branch))
+    throw new Error(
+      `The e2e variant is refused on ${branch}: an e2e build must never pass for a store build, and a store branch's run would stamp its store version on one. Build e2e from another branch.`
+    )
+  if (E2E_REFUSED_BRANCHES.includes(branch))
+    throw new Error(
+      `The e2e variant is refused on ${branch}: its project builds another app than Edge, and its version has no suffix. Build e2e from another branch.`
+    )
+}
+
+/**
+ * The deploy profile a run builds, which names its app (appFor), configs
+ * (configsFor) and deploy patches: the run's branch, or for an e2e run the
+ * develop app's, unless the run asks for production. Its Android keystore
+ * is keystoreProfileOf's, develop for every e2e run.
+ */
+export function profileOf(run: {
+  branch: string
+  params?: Readonly<Record<string, unknown>>
+}): string {
+  const params = run.params ?? {}
+  if (params.e2e !== true) return run.branch
+  return params.production === true ? PRODUCTION_PROFILE : 'develop'
+}
+
+/**
+ * The deploy profile whose keystore signs a run's APKs: the run's own profile,
+ * except that every e2e build, develop or production, is signed with the
+ * develop keystore. A store install of Edge is signed with the release
+ * keystore, so an e2e APK can never upgrade it.
+ */
+export function keystoreProfileOf(run: {
+  branch: string
+  params?: Readonly<Record<string, unknown>>
+}): string {
+  return run.params?.e2e === true ? 'develop' : profileOf(run)
+}
+
+/**
+ * The build configs of a deploy profile's stages, not a branch's: pass a
+ * run's profile (profileOf), or keystoreProfileOf's for an e2e sign stage.
+ */
+export function configsFor(profile: string): string[] {
+  return CONFIG_BRANCHES.includes(profile) ? [profile] : []
 }
 
 // Node selectors. A node's type says where it runs (on-prem or cloud), and
@@ -276,10 +401,14 @@ export const PUBLISH_CLI_PARAM = { type: 'boolean', default: false } as const
 
 export function setup(m: Setup) {
   m.apiVersion(1)
+  if (m.params.e2e === true) refuseE2eOn(m.branch)
   // Date and a counter (26102901); iOS and Android of one run share the
   // number. A master run takes three (26102901 to 26102903), leaving room
-  // for the per-ABI APKs' version codes; other branches take one.
-  const app = appFor(m.branch)
+  // for the per-ABI APKs' version codes; other branches take one. The
+  // number is the app's the run builds (an e2e run's is develop's or
+  // production's, whatever the branch).
+  const profile = profileOf(m)
+  const app = appFor(profile)
   m.buildNumber(app, {
     format: 'YYMMDDCC',
     timeZone: 'America/Los_Angeles',
@@ -290,6 +419,65 @@ export function setup(m: Setup) {
     format: 'YYMMDDCC',
     timeZone: 'America/Los_Angeles'
   })
+
+  // Run options, from a request's params:
+  const e2e = m.params.e2e === true
+  const maestro =
+    m.params.maestro === true || MAESTRO_BRANCHES.includes(m.branch)
+
+  const configs = configsFor(profile)
+  // A cold pool machine installs, pods and archives within this; a hung step
+  // (a pod repo update, a Gradle daemon) stops printing long before.
+  const limits = { timeout: '3h', activityTimeout: '30m' } as const
+  const env = { SENTRY_DISABLE_AUTO_UPLOAD: 'true' }
+
+  // The stages each variant's chain is made of, so the e2e chains copy them
+  // with only their secrets and run changed:
+  const iosBuild: SequenceStage = {
+    name: 'build',
+    on: APPLE,
+    tools: { node: '22', xcode: '>=26', cocoapods: '1.16.2' },
+    configs,
+    secrets: IOS_SECRETS,
+    env,
+    ...limits,
+    buildNumbers: [app],
+    run: buildIos
+  }
+  const iosSign: SequenceStage = {
+    name: 'sign',
+    on: APPLE,
+    // Only the stashed archive: no repository on the signing Mac.
+    checkout: false,
+    apple: { distribution: 'adHoc', app },
+    timeout: '2h',
+    activityTimeout: '30m',
+    publishes: [app],
+    run: signIos
+  }
+  const androidMaestroBuild: SequenceStage = {
+    name: 'build',
+    on: ANDROID,
+    tools: ANDROID_TOOLS,
+    configs,
+    secrets: ANDROID_SECRETS,
+    env,
+    ...limits,
+    buildNumbers: [app],
+    run: buildAndroidMaestro
+  }
+  const androidMaestroSign: SequenceStage = {
+    name: 'sign',
+    on: SIGN,
+    checkout: false,
+    tools: SIGNING_TOOLS,
+    configs,
+    secrets: SIGNING_SECRETS,
+    timeout: '30m',
+    activityTimeout: '10m',
+    publishes: [app],
+    run: signAndroidMaestro
+  }
 
   // As the Jenkinsfile's branches did: these build on every push, and any
   // other branch on request. The master's rule (`*` automatic) is the ceiling.
@@ -302,10 +490,49 @@ export function setup(m: Setup) {
       ],
       params: {
         testServers: TEST_SERVERS_PARAM,
-        publishCli: PUBLISH_CLI_PARAM
+        publishCli: PUBLISH_CLI_PARAM,
+        e2e: { type: 'boolean', default: false },
+        maestro: { type: 'boolean', default: false },
+        // Read by an e2e run only: build co.edgesecure.app, not app.edge.develop.
+        production: { type: 'boolean', default: false }
       }
     },
     w => {
+      // The e2e variant alone: the branch's ordinary runs test and build the
+      // rest. iOS is a device build signed ad hoc, so a phone in the ad hoc
+      // profile installs it; Android is the Maestro APK's path.
+      if (e2e) {
+        w.parallel(
+          'build',
+          {
+            'ios-e2e': [
+              {
+                ...iosBuild,
+                secrets: E2E_IOS_SECRETS,
+                run: buildIosE2e
+              },
+              { ...iosSign, run: signIosE2e }
+            ],
+            'android-e2e': [
+              {
+                ...androidMaestroBuild,
+                secrets: E2E_ANDROID_SECRETS,
+                run: buildAndroidE2e
+              },
+              // Signed from the develop configs' deploy-config.json and
+              // keystores, as a develop build is, even for production:
+              {
+                ...androidMaestroSign,
+                configs: configsFor(keystoreProfileOf(m)),
+                run: signAndroidE2e
+              }
+            ]
+          },
+          { failFast: false }
+        )
+        return
+      }
+
       // `npm run prepare` makes the config and API signer it needs without
       // secrets, so the tests run on any free machine.
       const test = w.stage('test', {
@@ -316,11 +543,6 @@ export function setup(m: Setup) {
         run: runTests
       })
 
-      const configs = configsFor(m.branch)
-      // A cold pool machine installs, pods and archives within this; a hung step
-      // (a pod repo update, a Gradle daemon) stops printing long before.
-      const limits = { timeout: '3h', activityTimeout: '30m' } as const
-      const env = { SENTRY_DISABLE_AUTO_UPLOAD: 'true' }
       // Each platform reports its own result, as the Jenkinsfile's parallel did.
       w.parallel(
         'build',
@@ -328,28 +550,8 @@ export function setup(m: Setup) {
           // Archived unsigned, then signed ad hoc and published for testers;
           // master's is also signed for the App Store and sent to TestFlight.
           ios: [
-            {
-              name: 'build',
-              on: APPLE,
-              tools: { node: '22', xcode: '>=26', cocoapods: '1.16.2' },
-              configs,
-              secrets: IOS_SECRETS,
-              env,
-              ...limits,
-              buildNumbers: [app],
-              run: buildIos
-            },
-            {
-              name: 'sign',
-              on: APPLE,
-              // Only the stashed archive: no repository on the signing Mac.
-              checkout: false,
-              apple: { distribution: 'adHoc', app },
-              timeout: '2h',
-              activityTimeout: '30m',
-              publishes: [app],
-              run: signIos
-            },
+            iosBuild,
+            iosSign,
             ...(uploadsToTestflight(m.branch)
               ? [
                   {
@@ -393,8 +595,9 @@ export function setup(m: Setup) {
             }
           ],
           // Maestro variants of the same app, with the Maestro flag set: an
-          // iPhone Simulator build, and an APK signed as the branch's is.
-          ...(MAESTRO_BRANCHES.includes(m.branch)
+          // iPhone Simulator build, and an APK signed as the branch's is. The
+          // Maestro branches always build them; any branch on request.
+          ...(maestro
             ? {
                 'ios-maestro': {
                   on: APPLE,
@@ -407,31 +610,7 @@ export function setup(m: Setup) {
                   publishes: [app],
                   run: buildIosMaestro
                 },
-                'android-maestro': [
-                  {
-                    name: 'build',
-                    on: ANDROID,
-                    tools: ANDROID_TOOLS,
-                    configs,
-                    secrets: ANDROID_SECRETS,
-                    env,
-                    ...limits,
-                    buildNumbers: [app],
-                    run: buildAndroidMaestro
-                  },
-                  {
-                    name: 'sign',
-                    on: SIGN,
-                    checkout: false,
-                    tools: SIGNING_TOOLS,
-                    configs,
-                    secrets: SIGNING_SECRETS,
-                    timeout: '30m',
-                    activityTimeout: '10m',
-                    publishes: [app],
-                    run: signAndroidMaestro
-                  }
-                ]
+                'android-maestro': [androidMaestroBuild, androidMaestroSign]
               }
             : {})
         },
@@ -492,15 +671,18 @@ export async function runTests(ctx: Stage) {
 
 /**
  * Prepares the checkout as the Jenkinsfile does: the secret files, packages,
- * the branch's deploy patches and Sentry keys, then npm's `prepare` (config,
- * patched packages, generated signer and contract code). Each platform
- * stamps its own version.
+ * the run's profile's deploy patches (profileOf: the branch's, or for an e2e
+ * run the develop app's or, with `production`, none) and Sentry keys, then
+ * npm's `prepare` (config, patched packages, generated signer and contract
+ * code). Each platform stamps its own version.
  */
 async function prepare(
   ctx: Stage,
   secrets: string[],
-  options: { maestro?: boolean } = {}
+  options: { maestro?: boolean; e2e?: boolean } = {}
 ): Promise<void> {
+  // Checked again before any file is written, whatever the run's graph said:
+  if (options.e2e === true) refuseE2eOn(ctx.run.branch)
   await ctx.log.section(
     'Secret files',
     async () => await writeSecrets(ctx, secrets)
@@ -508,13 +690,32 @@ async function prepare(
   if (ctx.run.params?.testServers === true)
     await ctx.log.section(
       'Tester servers',
-      async () => await setTestServersFlag(ctx.workspace)
+      async () =>
+        await setConfigFlags(ctx.workspace, { ENABLE_TEST_SERVERS: true })
     )
   if (options.maestro === true)
     await ctx.log.section(
       'Maestro',
-      async () => await setMaestroFlag(ctx.workspace)
+      async () =>
+        await setConfigFlags(ctx.workspace, { ENABLE_MAESTRO_BUILD: true })
     )
+  if (options.e2e === true) {
+    await ctx.log.section(
+      'E2E flags',
+      async () =>
+        await setConfigFlags(ctx.workspace, { ENABLE_E2E_STACKS: true })
+    )
+    // Read and checked once, in its own section, so a refusal is logged
+    // there. The key is named by a digest, never its values:
+    const key = await ctx.log.section(
+      'E2E fixture',
+      async () => await readE2eKey(ctx.workspace)
+    )
+    await ctx.log.section(
+      `E2E key ${e2eKeyDigest(key)} (the fixture's app entry)`,
+      async () => await writeE2eKey(ctx.workspace, key)
+    )
+  }
   // The repository's .npmrc turns install scripts off, so `prepare` runs below.
   await ctx.log.section('Install packages', async () => await ctx.sh('npm ci'))
   await ctx.log.section('Prepare', async () => {
@@ -523,7 +724,7 @@ async function prepare(
       'sucrase/register',
       './scripts/patchFiles.ts',
       'edge',
-      ctx.run.branch
+      profileOf(ctx.run)
     ])
     await ctx.sh('npm run prepare')
   })
@@ -535,7 +736,7 @@ async function stampVersion(
   stamp: (version: string, build: string) => Promise<void>
 ): Promise<string> {
   const version = await versionOf(ctx)
-  const build = ctx.getBuildNumber(appFor(ctx.run.branch))
+  const build = ctx.getBuildNumber(appFor(profileOf(ctx.run)))
   await ctx.log.section(
     `Version ${version} (${build})`,
     async () => await stamp(version, build)
@@ -597,6 +798,29 @@ export async function writeSecrets(
 
 export async function buildIos(ctx: Stage) {
   await prepare(ctx, IOS_SECRETS)
+  const version = await archiveIos(ctx, UNSIGNED_IOS)
+  // The testflight stage reserves no number of its own, so it names the
+  // build by this.
+  return { version, build: ctx.getBuildNumber(appFor(profileOf(ctx.run))) }
+}
+
+/**
+ * Builds the iOS e2e variant: the run's device build (the develop app, or
+ * production with `production`), archived as buildIos does, with the e2e
+ * flags and the fixture's app key.
+ */
+export async function buildIosE2e(ctx: Stage) {
+  await prepare(ctx, E2E_IOS_SECRETS, { maestro: true, e2e: true })
+  const version = await archiveIos(ctx, UNSIGNED_IOS_E2E)
+  return { version }
+}
+
+/**
+ * Stamps the version, installs the pods and archives the app for iOS
+ * devices without code signing, then keeps the archive and stashes it with
+ * the entitlements for signing.
+ */
+async function archiveIos(ctx: Stage, stash: string): Promise<string> {
   const version = await stampVersion(
     ctx,
     async (version, build) => await setIosVersion(ctx, version, build)
@@ -628,26 +852,47 @@ export async function buildIos(ctx: Stage) {
   )
   await ctx.log.section(
     'Stash the archive for signing',
-    async () =>
-      await ctx.stash(UNSIGNED_IOS, [`${IOS_ARCHIVE}/**`, IOS_ENTITLEMENTS])
+    async () => await ctx.stash(stash, [`${IOS_ARCHIVE}/**`, IOS_ENTITLEMENTS])
   )
-  // The sign stage reserves no number of its own, so it names the build by this.
-  return { version, build: ctx.getBuildNumber(appFor(ctx.run.branch)) }
+  return version
 }
 
 /**
  * Signs the stashed archive ad hoc with the stage's distribution certificate
  * and ad hoc profile, so the devices registered on the host can install it,
- * and publishes it. The unsigned archive carries no entitlements, so the
- * project's are given; the profile decides aps-environment.
+ * and publishes it.
  */
 export async function signIos(ctx: Stage) {
-  const app = appFor(ctx.run.branch)
+  return await resignAndPublish(ctx, {
+    stash: UNSIGNED_IOS,
+    built: 'build/ios/build'
+  })
+}
+
+/** Signs the iOS e2e build ad hoc and publishes it as the e2e variant. */
+export async function signIosE2e(ctx: Stage) {
+  return await resignAndPublish(ctx, {
+    stash: UNSIGNED_IOS_E2E,
+    built: 'build/ios-e2e/build',
+    variant: 'e2e'
+  })
+}
+
+/**
+ * Resigns a stashed archive ad hoc under the run's app and publishes it.
+ * The unsigned archive carries no entitlements, so the project's are given;
+ * the profile decides aps-environment.
+ */
+async function resignAndPublish(
+  ctx: Stage,
+  options: { stash: string; built: string; variant?: string }
+): Promise<{ version: string }> {
+  const app = appFor(profileOf(ctx.run))
   await ctx.log.section(
     'Unstash the archive',
-    async () => await ctx.unstash(UNSIGNED_IOS)
+    async () => await ctx.unstash(options.stash)
   )
-  const { version } = await ctx.output<{ version: string }>('build/ios/build')
+  const { version } = await ctx.output<{ version: string }>(options.built)
   const { ipa } = await ctx.apple.resign({
     path: IOS_ARCHIVE,
     output: 'build/edge-adhoc.ipa',
@@ -659,6 +904,7 @@ export async function signIos(ctx: Stage) {
       await ctx.publish({
         app,
         platform: 'ios',
+        ...(options.variant == null ? {} : { variant: options.variant }),
         path: ipa,
         changelog: `${ctx.run.branch} ${version}`
       })
@@ -760,25 +1006,85 @@ export async function buildAndroid(ctx: Stage) {
 }
 
 /**
- * Points this test build at the tester servers, where the test accounts
- * live, by setting ENABLE_TEST_SERVERS in config.json.
+ * Sets flags in config.json, keeping the rest: ENABLE_TEST_SERVERS to point
+ * a test build at the tester servers, where the test accounts live;
+ * ENABLE_MAESTRO_BUILD for a Maestro build, as scripts/deploy.ts does; and
+ * ENABLE_E2E_STACKS for the e2e variant.
  */
-export async function setTestServersFlag(root: string): Promise<void> {
+export async function setConfigFlags(
+  root: string,
+  flags: Record<string, boolean>
+): Promise<void> {
   const file = join(root, 'config.json')
-  const config = JSON.parse(await readFile(file, 'utf8'))
-  await writeFile(
-    file,
-    JSON.stringify({ ...config, ENABLE_TEST_SERVERS: true }, null, 2)
-  )
+  const text = await readFile(file, 'utf8')
+  let config
+  try {
+    config = JSON.parse(text)
+  } catch {
+    // JSON.parse's own message quotes the text around the error:
+    throw new Error('config.json is not valid JSON')
+  }
+  await writeFile(file, JSON.stringify({ ...config, ...flags }, null, 2))
 }
 
-/** Sets the Maestro flag in config.json, as scripts/deploy.ts does for a Maestro build. */
-export async function setMaestroFlag(root: string): Promise<void> {
-  const file = join(root, 'config.json')
-  const config = JSON.parse(await readFile(file, 'utf8'))
+interface ApiKeyPair {
+  apiKey: string
+  apiSecret: string
+}
+
+/**
+ * The fixture's app key, checked against the fixture's own shape: an apiKey
+ * that is non-empty printable ASCII with no whitespace, and an apiSecret of
+ * even-length lowercase hex no longer than the limit scripts/makeApiSigner.ts
+ * embeds. A refusal names the field, never a value.
+ */
+export async function readE2eKey(root: string): Promise<ApiKeyPair> {
+  const text = await readFile(join(root, E2E_FIXTURE), 'utf8')
+  let fixture
+  try {
+    fixture = JSON.parse(text)
+  } catch {
+    // JSON.parse's own message quotes the text around the error:
+    throw new Error(`${E2E_FIXTURE} is not valid JSON`)
+  }
+  const app = fixture?.app
+  if (app == null || typeof app !== 'object')
+    throw new Error(`${E2E_FIXTURE} has no app entry`)
+  const { apiKey, apiSecret } = app
+  if (typeof apiKey !== 'string' || apiKey === '' || /\s/.test(apiKey))
+    throw new Error(
+      `${E2E_FIXTURE} app.apiKey must be a non-empty string with no whitespace`
+    )
+  if (!/^[\x20-\x7e]+$/.test(apiKey))
+    throw new Error(`${E2E_FIXTURE} app.apiKey must be printable ASCII`)
+  if (
+    typeof apiSecret !== 'string' ||
+    !/^(?:[0-9a-f]{2})+$/.test(apiSecret) ||
+    apiSecret.length / 2 > MAX_SECRET_BYTES
+  )
+    throw new Error(
+      `${E2E_FIXTURE} app.apiSecret must be even-length lowercase hex of 1 to ${MAX_SECRET_BYTES} bytes`
+    )
+  return { apiKey, apiSecret }
+}
+
+/** The first 8 hex characters of the key's SHA-256, to name it in logs. */
+export function e2eKeyDigest(key: ApiKeyPair): string {
+  return createHash('sha256')
+    .update(JSON.stringify(key))
+    .digest('hex')
+    .slice(0, 8)
+}
+
+/** Writes the fixture's app key as edgeKey.json, owner-only, as the project secret would be. */
+export async function writeE2eKey(
+  root: string,
+  key: ApiKeyPair
+): Promise<void> {
   await writeFile(
-    file,
-    JSON.stringify({ ...config, ENABLE_MAESTRO_BUILD: true }, null, 2)
+    join(root, 'edgeKey.json'),
+    JSON.stringify(key, null, 2) + '\n',
+    { mode: 0o600 }
   )
 }
 
@@ -847,7 +1153,7 @@ export async function buildIosMaestro(ctx: Stage) {
     'Publish',
     async () =>
       await ctx.publish({
-        app: appFor(ctx.run.branch),
+        app: appFor(profileOf(ctx.run)),
         platform: 'ios',
         variant: 'maestro',
         path: MAESTRO_ZIP,
@@ -860,6 +1166,23 @@ export async function buildIosMaestro(ctx: Stage) {
 /** Builds the Android Maestro variant: the release APK with the Maestro flag, signed on the signing node. */
 export async function buildAndroidMaestro(ctx: Stage) {
   await prepare(ctx, ANDROID_SECRETS, { maestro: true })
+  return await buildReleaseApk(ctx, UNSIGNED_MAESTRO_APK)
+}
+
+/**
+ * Builds the Android e2e variant: the Maestro APK's path, with the e2e
+ * flags and the fixture's app key.
+ */
+export async function buildAndroidE2e(ctx: Stage) {
+  await prepare(ctx, E2E_ANDROID_SECRETS, { maestro: true, e2e: true })
+  return await buildReleaseApk(ctx, UNSIGNED_E2E_APK)
+}
+
+/** Stamps the version, builds the plain release APK and stashes it for signing. */
+async function buildReleaseApk(
+  ctx: Stage,
+  stash: string
+): Promise<{ version: string }> {
   const version = await stampVersion(
     ctx,
     async (version, build) =>
@@ -871,8 +1194,7 @@ export async function buildAndroidMaestro(ctx: Stage) {
   )
   await ctx.log.section(
     'Stash the APK for signing',
-    async () =>
-      await ctx.stash(UNSIGNED_MAESTRO_APK, [`${APK_DIR}/app-release.apk`])
+    async () => await ctx.stash(stash, [`${APK_DIR}/app-release.apk`])
   )
   return { version }
 }
@@ -894,12 +1216,13 @@ export function androidApks(
 
 /**
  * The keystore file, key alias and password deploy-config.json gives a
- * branch's Android build, merged as scripts/deploy.ts merges them: the edge
- * entry, then its android entry, then the branch's.
+ * deploy profile's Android build (keystoreProfileOf gives a run's), merged
+ * as scripts/deploy.ts merges them: the edge entry, then its android entry,
+ * then the profile's.
  */
 export function androidSigning(
   config: unknown,
-  branch: string
+  profile: string
 ): { keystore: string; alias: string; password: string } {
   const at = (value: unknown, key: string): Record<string, unknown> => {
     const out =
@@ -912,11 +1235,11 @@ export function androidSigning(
   }
   const edge = at(config, 'edge')
   const android = at(edge, 'android')
-  const merged = { ...edge, ...android, ...at(android, branch) }
+  const merged = { ...edge, ...android, ...at(android, profile) }
   const text = (key: string): string => {
     const value = merged[key]
     if (typeof value !== 'string' || value === '')
-      throw new Error(`deploy-config.json has no ${key} for ${branch}`)
+      throw new Error(`deploy-config.json has no ${key} for ${profile}`)
     return value
   }
   return {
@@ -948,7 +1271,16 @@ export async function signAndroidMaestro(ctx: Stage) {
   })
 }
 
-/** Signs a stash's APKs with the branch's keystore from deploy-config.json and publishes them. */
+/** Signs the Android e2e APK with the develop keystore and publishes it under the run's app as the e2e variant. */
+export async function signAndroidE2e(ctx: Stage) {
+  await signApks(ctx, {
+    stash: UNSIGNED_E2E_APK,
+    built: 'build/android-e2e/build',
+    apks: [{ file: 'app-release.apk', variant: 'e2e' }]
+  })
+}
+
+/** Signs a stash's APKs with the run's keystore from deploy-config.json and publishes them. */
 async function signApks(
   ctx: Stage,
   options: {
@@ -964,8 +1296,12 @@ async function signApks(
   const { version } = await ctx.output<{ version: string }>(options.built)
   const signing = androidSigning(
     JSON.parse(await readFile(ctx.secretFile('deploy-config.json'), 'utf8')),
-    ctx.run.branch
+    keystoreProfileOf(ctx.run)
   )
+  if (ctx.run.params?.e2e === true && signing.keystore === RELEASE_KEYSTORE)
+    throw new Error(
+      `deploy-config.json gives the e2e build ${RELEASE_KEYSTORE}; an e2e APK is never signed with the release keystore`
+    )
   const keystore = ctx.secretFile(signing.keystore)
   const apksigner = `"$ANDROID_HOME/build-tools/${BUILD_TOOLS}/apksigner"`
   const { apks } = options
@@ -983,7 +1319,7 @@ async function signApks(
   await ctx.log.section('Publish', async () => {
     for (const apk of apks)
       await ctx.publish({
-        app: appFor(ctx.run.branch),
+        app: appFor(profileOf(ctx.run)),
         platform: 'android',
         ...(apk.variant == null ? {} : { variant: apk.variant }),
         path: `signed/${apk.file}`,
@@ -1260,7 +1596,7 @@ export async function publishCliRelease(options: {
 
   ) {
     const response = await send('GET', url)
-    releases.push(...(await response.json()))
+    releases.push(...((await response.json()) as typeof releases))
     url = nextPage(response.headers.get('link'))
   }
   let replacesTag = false

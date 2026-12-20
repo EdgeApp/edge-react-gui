@@ -1,0 +1,11 @@
+{
+  // Masonfile.ts and its test are Node code, typed by @edge.app/mason-types.
+  // They are their own project, as the runner is, because Node's globals
+  // (a setTimeout answering a Timeout) would change the app's types:
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["Masonfile.ts", "Masonfile.test.ts"],
+  "exclude": []
+}

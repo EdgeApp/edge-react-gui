@@ -5,7 +5,14 @@
     "noEmit": true
   },
   // An exclude here replaces the base config's, so Pods stays out explicitly.
-  // Masonfile.ts runs on Mason's machines, typed by @mason/types (not on npm),
-  // and Masonfile.test.ts imports it, so both stay out of tsc:
-  "exclude": ["**/Pods/**", "Masonfile.ts", "Masonfile.test.ts"]
+  // The end-to-end runner and the Masonfile are Node code with their own
+  // projects (e2e/runner/tsconfig.json, which npm run test:runner checks, and
+  // tsconfig.masonfile.json, which precommit checks), so Node's globals stay
+  // out of the app's types:
+  "exclude": [
+    "**/Pods/**",
+    "e2e/runner/**",
+    "Masonfile.ts",
+    "Masonfile.test.ts"
+  ]
 }
