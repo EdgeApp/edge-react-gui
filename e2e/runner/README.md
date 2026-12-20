@@ -423,15 +423,17 @@ machine list --all --target <admin target>`.
   or the file `--api-keys` names), which the app's e2e build carries, and
   two pairs it makes for this stack alone and keeps only in its handle:
   `harness`, which creates and deletes accounts (the baseline check, `world
-build` and `world verify`), and `cli`, which every `ctx.cli` session
+build` and `world verify`) and signs in to a secret world's (`world
+capture`), and `cli`, which every `ctx.cli` session
   signs with. It then checks that the harness key creates and deletes an
   account. The `harness` and `cli` pairs are not in the repository, but the
   `app` pair is public, since the build embeds it before any stack exists.
   It is registered with the same rights as the other two, and a login server
   is reachable from anywhere, so anyone who knows a running stack's name can
   create accounts on it, and delete those they can sign in to, until it is
-  taken down. A stack brought up before stacks made their own pairs (a version 2 handle) has none: a
-  `cli: true` run, `world build` and `world verify` refuse it, naming it.
+  taken down. A stack brought up before stacks made their own pairs (a
+  version 2 handle) has none: a `cli: true` run, `world build`, `world
+capture` and `world verify` refuse it, naming it.
 - **The firewall** admits 80 and 443 from anywhere, and SSH only from
   Mason's relay. CouchDB listens on the machine alone: reach it with `stack
 ssh <id> --forward 15984:5984 sleep 600`, then
@@ -1021,6 +1023,7 @@ default.
 | `leaseSeconds`        | 7200                                  | each device lease's window, renewed at two thirds of it                                                                               |
 | `runsDir`             | `~/.cache/edge-e2e/runs`              | each run's directory, when `--run-dir` names none                                                                                     |
 | `buildsDir`           | `~/.cache/edge-e2e/builds`            | builds downloaded from the builds server, one folder per build id                                                                     |
+| `evmRpcServers`       | two public hosts a chain              | plugin id → the two `https` servers that count an address's transactions ([Secret worlds](../README.md#secret-worlds))                |
 | `moduleRemotes`       | none                                  | module → a git URL or path its cache clone fetches instead of GitHub (a fake bench's local GUI repository; empty on a runner machine) |
 
 Stack handle copies and logs go to `~/.cache/edge-e2e/stacks/` and

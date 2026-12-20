@@ -19,6 +19,7 @@ import {
 } from './core/validate'
 import {
   buildWorld,
+  isSecretWorld,
   type OpenContext,
   stackHarnessKey,
   verifyWorld,
@@ -50,6 +51,7 @@ const USAGE = `Usage:
   npm run -s e2e -- select --changed <file>… | --base <ref>
   npm run -s e2e -- world build <world> --stack <handle file>
   npm run -s e2e -- world verify <world> --stack <handle file>
+  npm run -s e2e -- world capture <world> --stack <id|handle file> --secret --accounts <file> [--as <name>]
   npm run -s e2e -- ${RUNNER_COMMANDS.join(
     '|'
   )} …   (the runner: e2e/runner/README.md)`
@@ -100,7 +102,7 @@ export const defaultDeps: CliDeps = {
 }
 
 /** Flags that take no value. */
-const BOOLEAN_FLAGS = ['--json', '--strict']
+const BOOLEAN_FLAGS = ['--json', '--secret', '--strict']
 
 /** Splits `--name value` pairs and value-less flags from the positional arguments. */
 export function parseArgs(argv: string[]): {
@@ -138,6 +140,12 @@ async function worldCommand(
   if (verb !== 'build' && verb !== 'verify') throw new UsageError(USAGE)
   if (world == null || !isWorldName(world)) {
     throw new UsageError(`A world name is required\n${USAGE}`)
+  }
+  if (isSecretWorld(world)) {
+    // A build writes accounts.json, with the credentials, into the checkout:
+    throw new UsageError(
+      `${world} is a secret world, which is captured and never built: world capture`
+    )
   }
   if (flags.stack == null) throw new UsageError(`--stack is required\n${USAGE}`)
 
@@ -338,6 +346,12 @@ export async function main(
     const { args, flags } = parseArgs(argv)
     const [command, ...rest] = args
     if (command === 'world') {
+      // The runner holds what a secret world needs: the testing Space, and
+      // the redactor its credentials go through.
+      const [verb, world = ''] = rest
+      if (verb === 'capture' || (verb === 'verify' && isSecretWorld(world))) {
+        return await deps.runner(argv)
+      }
       return await worldCommand(rest[0], rest[1], flags, deps)
     }
     if (command === 'list') return listCommand(flags, deps)
