@@ -112,8 +112,10 @@ function readConfigFile(env: NodeJS.ProcessEnv): RunnerConfig {
   let parsed: any
   try {
     parsed = JSON.parse(text)
-  } catch (error) {
-    throw new Blocked(`${path} is not valid JSON: ${(error as Error).message}`)
+  } catch {
+    // Not the parser's message: it quotes the text around the bad token,
+    // which may be an RPC server's URL with a key in its path.
+    throw new Blocked(`${path} is not valid JSON`)
   }
   if (parsed == null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Blocked(`${path} must hold a JSON object`)
