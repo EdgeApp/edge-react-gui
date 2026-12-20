@@ -33,6 +33,7 @@ import {
   runTest,
   writeHidden
 } from './run'
+import { makeFakeControl } from './test/fakeControl'
 import {
   envelope,
   fakeMason,
@@ -802,13 +803,12 @@ export default {
     [
       'restore',
       b => {
-        b.deps.control = () => ({
-          health: async () => ({ active: true, units: {} }),
-          registerKey: async () => ({}),
-          restoreWorld: async () => {
-            throw new Error('restore failed')
-          }
-        })
+        b.deps.control = () =>
+          makeFakeControl({
+            restoreWorld: async () => {
+              throw new Error('restore failed')
+            }
+          })
       },
       {}
     ],
@@ -1018,6 +1018,43 @@ export default {
     })
     assert.equal(installs, 0)
     assert.equal(b.fake.devices.leases.size, 0)
+  })
+
+  it('hands a scenario its account functions, on its own CLI session, stack and clock', async () => {
+    const b = await bench(
+      spec(
+        `async ctx => {
+          const { username } = ctx.accounts.newCredentials()
+          if (!username.startsWith('e2e-20261204-120000-')) throw new Error(username)
+          await ctx.accounts.freshAccount()
+          await ctx.accounts.freshAccount({ ipValidation: 'enforce' })
+        }`,
+        'cli: true,'
+      )
+    )
+    // A clock on which every reading comes 30 s after the last:
+    let time = 0
+    b.deps.clock = () => (time += 30_000)
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.match(
+      answer.reason ?? '',
+      /^Fresh account: create-account and logout took 30 s together/
+    )
+    const events = b.deps.events.map(event =>
+      event.replace(/--username=e2e-.*/, '--username=<fresh>')
+    )
+    assert.deepEqual(
+      events.slice(events.indexOf('cli create-account --username=<fresh>')),
+      [
+        'cli create-account --username=<fresh>',
+        'cli account-info',
+        'ip validation bypass on p07',
+        'cli engine-status',
+        'cli create-account --username=<fresh>',
+        'cli logout',
+        'cli close'
+      ]
+    )
   })
 
   it('builds no CLI for a spec that does not declare cli', async () => {

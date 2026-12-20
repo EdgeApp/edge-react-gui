@@ -77,6 +77,7 @@ import {
   type RunStatus,
   setupStatusOf
 } from './errors'
+import { type LaneAccount, makeFreshAccounts } from './freshAccount'
 import {
   acceptGoldens,
   checkAccept,
@@ -176,6 +177,8 @@ export interface RunOptions {
    * on it once, and again after a scenario whose `clearState` broke.
    */
   phone?: LanePhone
+  /** A lane's shared fresh account, in memory only. */
+  laneAccount?: LaneAccount
 }
 
 export interface RunDeps {
@@ -886,7 +889,14 @@ export async function runTest(
           {
             mason,
             edgeDevice,
-            ...(cliSession == null ? {} : { cli: cliSession })
+            ...(cliSession == null ? {} : { cli: cliSession }),
+            accounts: makeFreshAccounts({
+              cli: cliSession,
+              control: deps.control(stack),
+              runId,
+              laneAccount: options.laneAccount,
+              now: deps.clock
+            })
           },
           { log: say }
         )
