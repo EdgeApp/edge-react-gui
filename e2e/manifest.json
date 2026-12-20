@@ -141,6 +141,59 @@
       "file": "e2e/tests/platform/devices/tour.e2e.ts"
     },
     {
+      "id": "platform/permissions/camera#deniedThenSettings",
+      "title": "Denying the camera shows why the scanner needs it, with a button to the phone’s settings",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/ScanActions.tsx",
+        "src/components/modals/CameraPermissionDeniedModal.tsx",
+        "src/components/services/PermissionsManager.tsx",
+        "src/components/themed/SideMenu.tsx",
+        "e2e/core/appName.ts",
+        "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/permissions.ts"
+      ],
+      "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "spec": "platform/permissions/camera",
+      "file": "e2e/tests/platform/permissions/camera.e2e.ts"
+    },
+    {
       "id": "platform/stack/servers#helpStack",
       "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, a real price alert reaches the phone, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
       "kind": "e2e",
