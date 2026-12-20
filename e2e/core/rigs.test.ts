@@ -1343,6 +1343,24 @@ describe('the 2FA rigs', () => {
     expect(device.screen).toContain('Show 2FA code')
   })
 
+  it('looks once more when a read that started in time outlasts the wait to hide the key', async () => {
+    const { device } = makeFakeTwoFactor()
+    const read = device.hierarchy.bind(device)
+    let after = 0
+    device.hierarchy = async () => {
+      const tree = await read()
+      if (taps(device) < 2) return tree
+      after += 1
+      // The first read after the hiding tap stalls past the wait:
+      if (after === 1) jest.setSystemTime(Date.now() + 60000)
+      return tree
+    }
+    expect(await settle(readTwoFactorKey(contextOf(device)))).toBe(FAKE_KEY)
+    expect(after).toBe(2)
+    expect(device.steps()).not.toContain(`killApp ${APP}`)
+    expect(device.screen).toContain('Show 2FA code')
+  })
+
   it('fails the app when the key never shows, and leaves the app running', async () => {
     const { device } = makeFakeTwoFactor({ showFailures: Infinity })
     const error = await settle(
