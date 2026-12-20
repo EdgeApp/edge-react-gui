@@ -40,7 +40,7 @@ function fakeRpc(servers: Record<string, Record<string, Answer>>): FakeRpc {
       rpc.asked.push(`${new URL(input).host} ${String(method)}`)
       rpc.bodies.push(body)
       rpc.urls.push(input)
-      assert.equal(init.redirect, 'error')
+      assert.equal(init.redirect, 'manual')
       const answer = {
         eth_chainId: hex(1),
         eth_getBlockByNumber: { timestamp: hex(NOW / 1000 - 5) },
@@ -89,7 +89,35 @@ const FAILURES: Array<[string, Record<string, Answer>, RegExp]> = [
         throw new TypeError(`fetch failed for ${ADDRESS}`)
       }
     },
-    /no connection/
+    /no connection[;)]/
+  ],
+  [
+    'a name that is not found',
+    {
+      eth_chainId: () => {
+        const cause = { code: 'ENOTFOUND', message: ADDRESS }
+        throw Object.assign(new TypeError('fetch failed'), { cause })
+      }
+    },
+    /no connection \(ENOTFOUND\)/
+  ],
+  [
+    'a failure whose code is no code',
+    {
+      eth_chainId: () => {
+        const cause = { code: `bad address ${ADDRESS}` }
+        throw Object.assign(new TypeError('fetch failed'), { cause })
+      }
+    },
+    /no connection[;)]/
+  ],
+  [
+    'a redirect',
+    {
+      eth_chainId: () =>
+        new Response(null, { status: 302, headers: { location: TWO } })
+    },
+    /HTTP 302/
   ],
   [
     'an HTTP error',

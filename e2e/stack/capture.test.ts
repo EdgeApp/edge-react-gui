@@ -93,12 +93,31 @@ describe('POST /world/capture', () => {
     await expect(captureWorld(deps, { accounts: [mine] })).rejects.toThrow(
       /^Reading login-logins failed: 500$/
     )
-    couch.find = async () => {
-      throw new TypeError('fetch failed, sending {"secret":"document"}')
+    const quoted = '{"secret":"document"}'
+    const failures: Array<[Error, RegExp]> = [
+      [
+        Object.assign(new TypeError(`fetch failed, sending ${quoted}`), {
+          cause: new Error('ECONNREFUSED')
+        }),
+        /^Reading login-logins failed: no answer$/
+      ],
+      [
+        new SyntaxError(`Unexpected end of ${quoted}`),
+        /^Reading login-logins failed: an answer that could not be read$/
+      ],
+      [
+        new TypeError('reply.docs is not iterable'),
+        /^Reading login-logins failed: an answer that could not be read$/
+      ]
+    ]
+    for (const [error, pattern] of failures) {
+      couch.find = async () => {
+        throw error
+      }
+      await expect(captureWorld(deps, { accounts: [mine] })).rejects.toThrow(
+        pattern
+      )
     }
-    await expect(captureWorld(deps, { accounts: [mine] })).rejects.toThrow(
-      /^Reading login-logins failed: no answer$/
-    )
   })
 
   it('captures 3,000 documents whose restore costs the same each time', async () => {
