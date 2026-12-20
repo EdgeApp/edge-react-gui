@@ -2155,6 +2155,31 @@ describe('signInOnNewPhone', () => {
     expect(device.steps()).not.toContain(`launchApp ${APP}`)
   })
 
+  it('blames the harness, with its message, for a clear that fails', async () => {
+    const { ctx, device } = settingsPhone()
+    device.clearState = async () => {
+      throw commandFailure('Installation failed')
+    }
+    await expect(
+      signInOnNewPhone(ctx, FRESH_ACCOUNT, undefined, sleep)
+    ).rejects.toThrow(
+      new HarnessError(
+        'clearState could not empty the app for a new phone: Installation failed (COMMAND_FAILED)'
+      )
+    )
+    expect(device.steps()).not.toContain(LINK)
+    expect(device.steps()).not.toContain(`launchApp ${APP}`)
+
+    const fault = new Error('the phone went away')
+    const lost = settingsPhone()
+    lost.device.clearState = async () => {
+      throw fault
+    }
+    await expect(
+      signInOnNewPhone(lost.ctx, FRESH_ACCOUNT, undefined, sleep)
+    ).rejects.toBe(fault)
+  })
+
   it('stops at once when the app refuses the stack', async () => {
     const { ctx, device } = settingsPhone({ refusesLink: true })
     const step = signInOnNewPhone(ctx, FRESH_ACCOUNT, undefined, sleep)

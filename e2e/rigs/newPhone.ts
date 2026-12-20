@@ -25,7 +25,8 @@ const NOTICE_WAIT_MS = 30000
  * `clearState` on a physical iPhone is an uninstall and a reinstall that can
  * still be in progress when the call returns, so a link that shows no notice
  * is opened again after a pause, as often as `launchOffStack` launches again.
- * All of that is setup, so a stack that is not saved is a harness error.
+ * All of that is setup, so a clear that fails, or a stack that is not saved,
+ * is a harness error.
  */
 export async function signInOnNewPhone(
   ctx: EdgeE2eContext,
@@ -38,7 +39,16 @@ export async function signInOnNewPhone(
   const device = ctx.device(role)
   const appId = ctx.app(role)
   const link = stackLinkOf(ctx.stack.name)
-  await device.clearState({ appId })
+  try {
+    await device.clearState({ appId })
+  } catch (error: unknown) {
+    if (!isCommandFailure(error)) throw error
+    throw new HarnessError(
+      `clearState could not empty the app for a new phone: ${errorMessage(
+        error
+      )}`
+    )
+  }
   for (let tries = 1; ; ++tries) {
     try {
       await device.openLink({ link })
