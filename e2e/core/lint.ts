@@ -117,7 +117,12 @@ const RULES: Rule[] = [
     pattern:
       /\b(?:[0-9A-F]{8}-[0-9A-F]{16}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}|[0-9a-f]{40}|(?=[0-9A-Z]*\d)(?=[0-9A-Z]*[A-Z])[0-9A-Z]{10,16})\b/
   },
-  { rule: 'home-path', pattern: /(?:\/Users\/|\/home\/|['"`]~\/)/ }
+  {
+    // A string that is a relative path, such as the spec id
+    // 'navigation/home/shortcuts', is not one; '/mnt/home/ann' is:
+    rule: 'home-path',
+    pattern: /(?:\/Users\/|(?<!['"`]\w[\w-]*(?:\/[\w-]+)*)\/home\/|['"`]~\/)/
+  }
 ]
 
 /** Rules a selector's own value is exempt from: visible text or an element id is neither a host nor a device. */
