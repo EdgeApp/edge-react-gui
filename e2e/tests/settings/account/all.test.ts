@@ -14,7 +14,8 @@ import {
   type FakeSettings,
   type FakeSettingsOptions,
   makeFakeSettings,
-  SETTINGS_ACCOUNT
+  SETTINGS_ACCOUNT,
+  SLOW_READ_MS
 } from '../../../test/fakeSettings'
 import spec from './all.e2e'
 
@@ -59,7 +60,7 @@ async function run(options: FakeSettingsOptions = {}): Promise<Run> {
     .finally(() => {
       progress.done = true
     })
-  while (!progress.done) await jest.advanceTimersByTimeAsync(100)
+  while (!progress.done) await jest.advanceTimersToNextTimerAsync()
   return { ...fake, steps: device.steps(), logs, error: await ended }
 }
 
@@ -270,7 +271,10 @@ describe('the settings spec', () => {
 
   it('fails the harness, naming what the build leaves out', async () => {
     for (const without of ['Polygon', 'Thorchain', 'Ethereum'] as const) {
-      const { error, promotions } = await run({ without })
+      const { error, promotions } = await run({
+        without,
+        readMs: SLOW_READ_MS
+      })
       expect(error).toBeInstanceOf(HarnessError)
       expect(String(error)).toContain(`No row "${without}"`)
       expect(promotions.size).toBe(0)

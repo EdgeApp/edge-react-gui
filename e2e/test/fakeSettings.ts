@@ -32,6 +32,12 @@ const ROWS_TOP = 100
 const FOOT_PADDING = 300
 /** How long one read of the hierarchy takes; the tests' clock is a fake. */
 const READ_MS = 200
+/**
+ * How long one takes an iPhone, for `readMs`: a test that waits out a whole
+ * search for a row then makes a dozen reads and not 600, which on a busy
+ * machine took longer than Jest gives a test.
+ */
+export const SLOW_READ_MS = 10000
 /** How long the app takes to save a switch, or to replace the alerts. */
 const SAVE_MS = 1500
 /** How long the phone's alerts take to follow a new currency. */
@@ -109,6 +115,8 @@ export interface FakeSettingsOptions {
   deadLinks?: number
   /** Android asks which app opens the stack link. */
   chooser?: boolean
+  /** How long one read of the hierarchy takes; 200 ms by default. */
+  readMs?: number
 }
 
 export interface FakeSettings {
@@ -158,7 +166,7 @@ interface Row {
 export function makeFakeSettings(
   options: FakeSettingsOptions = {}
 ): FakeSettings {
-  const { platform = 'android' } = options
+  const { platform = 'android', readMs = READ_MS } = options
   const ios = platform === 'ios'
   const device = makeFakeDevice()
   const synced = freshSynced()
@@ -751,7 +759,7 @@ export function makeFakeSettings(
   device.screenSize = async () => SCREEN
   device.hierarchy = async () => {
     await own.hierarchy()
-    await new Promise(resolve => setTimeout(resolve, READ_MS))
+    await new Promise(resolve => setTimeout(resolve, readMs))
     return {
       children: draw().map(({ tap, under, ...node }): HierarchyNode => node)
     }
