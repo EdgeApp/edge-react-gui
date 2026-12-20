@@ -442,7 +442,8 @@ describe('lane run', () => {
             stderr: ''
           }
         },
-        close: async () => {}
+        close: async () => {},
+        abort: () => {}
       })
     })
     const answer = await b.lane()
@@ -2019,6 +2020,7 @@ describe('a lane on a secret world', () => {
     assert.equal(answer.exitCode, 3)
     const json = laneJson(answer)
     assert.equal(json.status, 'harness-error')
+    assert.match(String(json.reason), /^world .*spent, 1 .*; .*spent, 3 /)
     const line = (role: string, type: string, sent: number): string =>
       `world ${WORLD}: ${role}'s ${role} ${type} (wallet:${type}): spent, ${sent} transaction(s) sent since the capture`
     const spends = [
@@ -2047,6 +2049,97 @@ describe('a lane on a secret world', () => {
     // The one that had failed keeps no stack: it is no longer the app's failure.
     assert.equal(json.stack?.kept, false)
     assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
+  })
+
+  it('makes a harness error of a lane whose world was spent from or left unread by an account no scenario asked for', async () => {
+    const spend: FakeHistory = { transactions: [{ txid: 'a', isSend: true }] }
+    const never: FakeHistory = { ratio: () => 0.5 }
+    const cases: Array<{
+      name: string
+      scenarios?: Record<string, string>
+      history?: FakeHistory
+      sent?: number | Error
+      /** The other account's answers. */
+      answers: string[]
+      statuses: RunStatus[]
+      lane: RunStatus
+      exitCode: number
+    }> = [
+      {
+        name: 'spent, by its count',
+        sent: 1,
+        answers: ['bitcoin unspent', 'ethereum spent 1'],
+        statuses: ['passed', 'passed'],
+        lane: 'harness-error',
+        exitCode: 3
+      },
+      {
+        name: 'spent, by its history, and no scenario asked for any account',
+        scenarios: { one: "async () => 'passed'" },
+        history: spend,
+        answers: ['bitcoin spent 1', 'ethereum unspent'],
+        statuses: ['passed'],
+        lane: 'harness-error',
+        exitCode: 3
+      },
+      {
+        name: 'unread',
+        history: never,
+        answers: ['bitcoin unread', 'ethereum unspent'],
+        statuses: ['passed', 'passed'],
+        lane: 'harness-error',
+        exitCode: 3
+      },
+      {
+        name: 'could not check',
+        sent: DOWN,
+        answers: ['bitcoin unspent', 'ethereum could not check'],
+        statuses: ['passed', 'passed'],
+        lane: 'passed',
+        exitCode: 0
+      },
+      {
+        name: 'spent, beside a scenario that failed',
+        scenarios: { one: as('quiet', FAIL), none: "async () => 'passed'" },
+        sent: 1,
+        answers: ['bitcoin unspent', 'ethereum spent 1'],
+        statuses: ['failed', 'passed'],
+        lane: 'failed',
+        exitCode: 1
+      }
+    ]
+    for (const c of cases) {
+      const b = await secretBench({
+        roles: { quiet: ['bitcoin'], other: ['bitcoin', 'ethereum'] },
+        scenarios: c.scenarios ?? {
+          one: as('quiet'),
+          none: "async () => 'passed'"
+        },
+        histories: c.history == null ? {} : { other: c.history },
+        sent: c.sent == null ? {} : { other: c.sent }
+      })
+      const answer = await b.lane()
+      const json = laneJson(answer)
+      assert.deepEqual(
+        answersOf(json),
+        ['quiet bitcoin unspent', ...c.answers.map(text => `other ${text}`)],
+        c.name
+      )
+      assert.deepEqual(
+        json.scenarios.map(({ status }) => status),
+        c.statuses,
+        c.name
+      )
+      assert.deepEqual(
+        [answer.status, answer.exitCode, json.status, json.exitCode],
+        [c.lane, c.exitCode, c.lane, c.exitCode],
+        c.name
+      )
+      // The lane says which wallet, unless a scenario's failure outranks it:
+      const why = c.lane === 'harness-error' ? /^world .*: other's / : /^$/
+      assert.match(json.reason ?? '', why, c.name)
+      assert.equal(json.stack?.kept, c.lane === 'failed', c.name)
+    }
   })
 
   it('keeps the stack of a lane that failed on accounts that spent nothing', async () => {
@@ -2245,6 +2338,7 @@ describe('a lane on a secret world', () => {
         said
       )
       assert.match(String(json.scenarios[0].reason), /\(was passed\)$/)
+      assert.equal(json.status, worstStatus(statuses))
       assert.equal(b.sent.length, 2, said)
       assert.equal(checks(b), 0)
       assert.equal(count(b.events, 'rpc'), 0)
