@@ -1,0 +1,11 @@
+{
+  "name": "edge-e2e-stack",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The end-to-end stack's control server: health, world restore, read-back, API keys and server logs",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=22.18"
+  }
+}
