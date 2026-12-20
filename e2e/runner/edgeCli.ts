@@ -24,7 +24,8 @@
 //     is written to `<runDir>/cli.log` (mode 0600) through `hide`, with each
 //     sessionId's token, each key field and each value of 8 or more
 //     characters the call passed hidden too (a PIN, shorter, only as a
-//     `pin` field);
+//     `pin` field). With `answers: false` it holds each command and exit code
+//     and nothing of what was answered, and no engine log is kept;
 //   - `close` stops the session's engines, waits for them to be gone (ending
 //     by pid any still there that `ps` shows running this session's engine
 //     bundle; one `ps` cannot describe is waited for, never signalled),
@@ -56,7 +57,8 @@ import { readRunFileAt, RUN_FILE_NAME } from '../../src/cli/engine/runFile'
 import { SHUTDOWN_WAIT_MS } from '../../src/cli/engine/shutdownTiming'
 import { isStackName } from '../../src/cli/engine/stackName'
 import { errorMessage } from '../../src/util/errorMessage'
-import type { CliRunner } from '../core/cliCalls'
+import { type CliRunner, parseCliJson } from '../core/cliCalls'
+import { cliErrorCode } from '../rigs/edgeCli'
 import {
   type LockProcess,
   pidAlive,
@@ -112,12 +114,46 @@ export interface CliSession extends CliRunner {
   close: () => Promise<void>
 }
 
+export interface SessionOptions {
+  stackName: string
+  /** Where `cli.log` goes, and the engine's logs. */
+  runDir: string
+  key: ApiKeyPair
+  /**
+   * False for a session whose answers may not be written down, since they
+   * hold what nothing remembers to hide, such as the other side's address in
+   * a transaction. True by default.
+   */
+  answers?: boolean
+}
+
 export interface EdgeCli {
-  open: (options: {
-    stackName: string
-    runDir: string
-    key: ApiKeyPair
-  }) => CliSession
+  open: (options: SessionOptions) => CliSession
+}
+
+/**
+ * Runs one CLI call that must succeed, and answers its JSON, or nothing when
+ * it printed none. An error names the command and the CLI's error code, and
+ * never quotes what the CLI said.
+ */
+export async function cliStep(
+  cli: CliRunner,
+  args: string[],
+  env: Record<string, string> = {}
+): Promise<Record<string, unknown>> {
+  const [command] = args
+  const answer = await cli.run(args, env).catch((error: unknown) => {
+    throw new HarnessFault(`${command} did not run: ${errorMessage(error)}`)
+  })
+  if (answer.killed === true)
+    throw new HarnessFault(`${command} was killed at its time limit`)
+  if (answer.code !== 0) {
+    const code = cliErrorCode(answer)
+    throw new HarnessFault(
+      `${command} exited ${answer.code}${code == null ? '' : ` with ${code}`}`
+    )
+  }
+  return (parseCliJson(answer.stdout) ?? {}) as Record<string, unknown>
 }
 
 export interface EdgeCliDeps {
@@ -566,9 +602,10 @@ function openSession(
   bundle: Record<string, Buffer>,
   appConfig: Partial<CliAppConfig>,
   lib: string,
-  options: { stackName: string; runDir: string; key: ApiKeyPair },
+  options: SessionOptions,
   deps: EdgeCliDeps
 ): CliSession {
+  const { answers = true } = options
   const home = mkdtempSync(join(sessionRoot(deps), SESSION_PREFIX))
   const data = join(home, 'data')
   const log = join(options.runDir, 'cli.log')
@@ -642,15 +679,18 @@ function openSession(
       ],
       { cwd: home, env: env(extra), timeoutMs: CLI_CALL_MS }
     )
+    const said = answers
+      ? `${lineEnded(answer.stdout)}${lineEnded(answer.stderr)}`
+      : ''
     // The command, its answer and its exit, in one append:
     transcript(
       `$ edge-cli ${args.join(' ')}${
         Object.keys(extra).length > 0
           ? `   (with ${Object.keys(extra).sort().join(', ')})`
           : ''
-      }\n${lineEnded(answer.stdout)}${lineEnded(answer.stderr)}[exit ${
-        answer.code
-      }${answer.killed != null ? ', killed at its time limit' : ''}]\n\n`
+      }\n${said}[exit ${answer.code}${
+        answer.killed != null ? ', killed at its time limit' : ''
+      }]\n\n`
     )
     return answer
   }
@@ -763,7 +803,7 @@ function openSession(
         // A log that cannot be kept never leaves the home, and its keys,
         // behind:
         try {
-          keepEngineLogs()
+          if (answers) keepEngineLogs()
         } catch (error) {
           deps.say(
             `could not keep the CLI engine's logs: ${errorMessage(error)}`

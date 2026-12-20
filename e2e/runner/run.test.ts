@@ -8,11 +8,12 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  statSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { describe, it } from 'node:test'
+import { afterEach, describe, it } from 'node:test'
 
 import { npmPinned } from '../core/composition'
 import { readStackRef, runDepsOf, wiringOf } from './cli'
@@ -22,7 +23,7 @@ import { type DevicesClient, IOS_TYPING_FREQUENCY } from './devices'
 import { Blocked, EXIT_CODES, HarnessFault } from './errors'
 import { objectKey, sha256Of } from './goldens'
 import { loadSpec } from './load'
-import { forgetAll, hide, remember } from './redact'
+import { forgetAll, hide, isRemembered, remember } from './redact'
 import {
   appIdsOf,
   compositionOf,
@@ -33,6 +34,7 @@ import {
   runTest,
   writeHidden
 } from './run'
+import { fetchRunWorld } from './secretWorlds'
 import { makeFakeControl } from './test/fakeControl'
 import {
   envelope,
@@ -48,6 +50,13 @@ import {
   runDeps,
   STACK
 } from './test/fakeRun'
+import { fakeSpaces } from './test/fakes'
+import {
+  privateTexts,
+  secretFiles,
+  writeSecretWorld
+} from './test/fakeSecretWorld'
+import { packWorld } from './worldArchive'
 
 const IOS = 'phone-1@lab'
 const ANDROID = 'phone-2@lab'
@@ -2142,5 +2151,144 @@ export default {
     assert.equal(json.status, 'harness-error')
     assert.equal(json.spec, 'accounts/login/wallets')
     assert.equal(json.runner.devices.phone.id, IOS)
+  })
+})
+
+describe('a run on a secret world', () => {
+  const WORLD = 'secret-run'
+  const SECRET = (scenario: string): string =>
+    spec(scenario, `cli: true,`).replace(`['hello']`, `['${WORLD}']`)
+  /** A bench whose checkout pins the world's blob, and a Space that holds it. */
+  const secretBench = async (
+    scenario: string,
+    committed: { capturedAt?: string; pin?: string } = {}
+  ): Promise<
+    Awaited<ReturnType<typeof bench>> & {
+      files: ReturnType<typeof secretFiles>
+      sent: unknown[][]
+    }
+  > => {
+    const b = await bench(SECRET(scenario))
+    const files = secretFiles(WORLD)
+    const blob = packWorld(files)
+    const pin = sha256Of(blob)
+    writeSecretWorld(b.checkout, files, { pin, ...committed })
+    const s3 = fakeSpaces()
+    s3.objects.set(
+      `fixture-bucket/worlds/${WORLD}/${committed.pin ?? pin}.tar.zst`,
+      blob
+    )
+    const { deps } = b
+    deps.secretWorld = async (checkout, world) => {
+      deps.events.push(`fetch ${world}`)
+      return await fetchRunWorld(
+        {
+          checkout,
+          store: async () => ({
+            s3,
+            space: {
+              key: { accessKey: 'a', secretKey: 's' },
+              bucket: 'fixture-bucket'
+            }
+          })
+        },
+        world
+      )
+    }
+    const sent: unknown[][] = []
+    const control = deps.control(STACK)
+    deps.control = () => ({
+      ...control,
+      restoreWorld: async (...args) => {
+        sent.push(args)
+        return await control.restoreWorld(...args)
+      }
+    })
+    return { ...b, files, sent }
+  }
+  /** Every file under a directory, as text. */
+  const textsUnder = (dir: string): string[] =>
+    (readdirSync(dir, { recursive: true }) as string[])
+      .map(name => join(dir, name))
+      .filter(path => statSync(path).isFile())
+      .map(path => `${path}\n${readFileSync(path, 'utf8')}`)
+
+  afterEach(() => {
+    forgetAll()
+  })
+
+  it('fetches it before the build, and restores and signs in from memory', async () => {
+    const { deps, testFile, files, sent } = await secretBench(
+      `async ctx => {
+        const { username, password } = ctx.account('user')
+        await ctx.device('phone').inputText(username)
+        throw new Error('typed ' + username + ' and ' + password)
+      }`
+    )
+    const answer = await runTest(deps, options(testFile))
+    assert.equal(answer.status, 'failed', answer.reason)
+    assert.equal(answer.reason, 'typed <hidden> and <hidden>')
+    assert.deepEqual(answer.secretWorlds, [WORLD])
+    assert.deepEqual(answer.accountRoles, ['user'])
+    assert.deepEqual(deps.events.slice(0, 5), [
+      `fetch ${WORLD}`,
+      'cli build',
+      'build',
+      'stack up',
+      `restore ${WORLD}`
+    ])
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0][0], WORLD)
+    const { couch } = sent[0][1] as typeof files
+    assert.deepEqual(couch, files.couch)
+    // Neither the stack, a file of the run nor a line gets a credential:
+    assert.ok(isRemembered(files.accounts.accounts[0].password))
+    const texts = [
+      JSON.stringify(sent),
+      deps.lines.map(hide).join('\n'),
+      ...textsUnder(answer.runDir)
+    ]
+    assert.ok(texts.length > 2)
+    for (const secret of privateTexts(files))
+      for (const text of texts) assert.ok(!text.includes(secret), text)
+    assert.ok(
+      deps.lines.includes(
+        `world ${WORLD}: nothing checked whether its accounts sent anything; only a lane does`
+      )
+    )
+  })
+
+  it('blocks on a wrong hash or another capture, with no build, stack or lease', async () => {
+    const cases: Array<[{ capturedAt?: string; pin?: string }, RegExp]> = [
+      [
+        { pin: 'b'.repeat(64) },
+        /the blob of world secret-run is not the one pinned/
+      ],
+      [
+        { capturedAt: '2026-12-19T10:00:00.000Z' },
+        /expected\.json is for another capture/
+      ]
+    ]
+    for (const [committed, reason] of cases) {
+      const { deps, testFile, fake } = await secretBench(
+        "async () => 'passed'",
+        committed
+      )
+      const answer = await runTest(deps, options(testFile))
+      assert.equal(answer.status, 'blocked')
+      assert.equal(answer.exitCode, 2)
+      assert.match(answer.reason ?? '', reason)
+      assert.equal(answer.secretWorlds, undefined)
+      assert.deepEqual(deps.events, [`fetch ${WORLD}`])
+      assert.ok(!fake.devices.seen.some(row => row.method !== 'GET'))
+    }
+  })
+
+  it('says nothing of a check on a public world', async () => {
+    const { deps, testFile } = await bench()
+    const answer = await runTest(deps, options(testFile))
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.deepEqual(answer.secretWorlds, [])
+    assert.ok(!deps.lines.some(line => line.includes('nothing checked')))
   })
 })
