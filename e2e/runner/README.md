@@ -837,8 +837,10 @@ installed once:
    The lane holds it in memory only, never in `lane.json`, and drops it after
    a scenario that does not pass, so the next call makes another.
 
-6. After scenarios on secret worlds, the app is stopped and the phone
-   released, and the lane [looks for spends](#after-a-lane-on-a-secret-world).
+6. After scenarios on secret worlds, the app is stopped, its data cleared
+   (`clearState`, or an uninstall when that fails) so the phone's next holder
+   finds no secret account's sign-in on it, and the phone released, and the
+   lane [looks for spends](#after-a-lane-on-a-secret-world).
    The lane's status is taken after that. A spend, or an account nobody could
    read, makes it a `harness-error`, unless a scenario still counts as
    `failed` after the check.
@@ -932,8 +934,8 @@ did. A lane stays `failed` only while a scenario still is after the check: a
 scenario that failed on an account that spent becomes a `harness-error`, and
 its stack is not kept.
 
-Every wallet is `unread`, with no check, when the app could not be stopped, the
-phone's lease has ended, or what a stray error ended may still run. `could not
+Every wallet is `unread`, with no check, when the app could not be stopped or
+cleared, the phone's lease has ended, or what a stray error ended may still run. `could not
 check` changes nothing because those servers are public, and a spend it
 missed is not lost: the next check compares with the same captured count. A
 scenario changed here says the wallet and its earlier status in its `reason`,
