@@ -64,8 +64,12 @@ const BLOCK_POLL_MS = 3000
 
 /** Why a server was passed over. It holds no text of the server's, which may quote the address. */
 class ServerFailure extends Error {}
-/** One that asking again in a moment may mend. */
-class ServerBehind extends ServerFailure {}
+/**
+ * One that asking again in a moment may mend: a newest block too old, or any
+ * JSON-RPC error, which is how a node without the asked block refuses (see
+ * `ask`), so a rate limit or an unknown method gets here too.
+ */
+class ServerMayMend extends ServerFailure {}
 
 /** Neither of a chain's servers answered: the count is unknown, not zero. */
 export class NonceUnread extends Error {
@@ -115,8 +119,8 @@ const PROVEN_CHAINS = new Set<string>()
  * by its chain id and the time of its newest block, and each count is then
  * read at that block, so a server that lags never reads as "unspent". When
  * nothing lags that is at most two requests a server and one a wallet. One
- * that is behind is asked again every 3 s for a minute, and one that failed
- * is not asked again.
+ * that is behind, or answers a JSON-RPC error, is asked again every 3 s for
+ * a minute, and one that failed is not asked again.
  */
 export function nonceClient(options: NonceClientOptions): NonceClient {
   const {
@@ -178,8 +182,12 @@ export function nonceClient(options: NonceClientOptions): NonceClient {
       throw new ServerFailure('an answer that is not JSON')
     }
     if (reply?.error != null) {
+      // A node without the asked block refuses with an ordinary JSON-RPC
+      // error, which no code tells apart from a rate limit or an unknown
+      // method. So every one is taken as possibly behind, and a lasting one
+      // costs BLOCK_WAIT_MS of asking again before the other server is asked.
       const { code } = reply.error
-      throw new ServerBehind(
+      throw new ServerMayMend(
         `JSON-RPC error${Number.isInteger(code) ? ` ${String(code)}` : ''}`
       )
     }
@@ -195,7 +203,10 @@ export function nonceClient(options: NonceClientOptions): NonceClient {
     return count
   }
 
-  /** Asks again, until `ends`, while the server is behind. */
+  /**
+   * Asks again, until `ends`, while the server fails in a way that may mend:
+   * it is behind, or answered a JSON-RPC error.
+   */
   const untilCaughtUp = async <T>(
     ends: number,
     work: () => Promise<T>
@@ -204,7 +215,7 @@ export function nonceClient(options: NonceClientOptions): NonceClient {
       try {
         return await work()
       } catch (error: unknown) {
-        if (!(error instanceof ServerBehind) || now() >= ends) throw error
+        if (!(error instanceof ServerMayMend) || now() >= ends) throw error
       }
       await sleep(BLOCK_POLL_MS)
     }
@@ -227,7 +238,7 @@ export function nonceClient(options: NonceClientOptions): NonceClient {
       const stamped = asCount(timestamp, method) * 1000
       if (stamped < (after ?? now() - MAX_BLOCK_AGE_MS)) {
         const age = Math.round((now() - stamped) / 1000)
-        throw new ServerBehind(`a newest block ${age} s old`)
+        throw new ServerMayMend(`a newest block ${age} s old`)
       }
       return String(number)
     })
