@@ -30,6 +30,7 @@ import { CHECKOUT } from './load'
 import { NO_TARGET } from './mason'
 import { forgetAll } from './redact'
 import { IPHONE, PINNED, startBench } from './test/fakeBench'
+import { makeFakeControl } from './test/fakeControl'
 import {
   type FakeMason,
   fakeMason,
@@ -140,11 +141,7 @@ describe('the run, devices and goldens commands', () => {
                 })
               }
             }),
-            control: () => ({
-              health: async () => ({ active: true, units: {} }),
-              registerKey: async () => ({}),
-              restoreWorld: async () => ({})
-            }),
+            control: () => makeFakeControl(),
             sleep: async () => undefined
           }
         }
@@ -416,11 +413,7 @@ Module._load = (id, ...rest) => id === './lanes'
                   }
                 }
               },
-              control: () => ({
-                health: async () => ({ active: true, units: {} }),
-                registerKey: async () => ({}),
-                restoreWorld: async () => ({})
-              }),
+              control: () => makeFakeControl(),
               sleep: async () => undefined
             }
           }
