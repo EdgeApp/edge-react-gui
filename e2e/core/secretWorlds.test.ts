@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 
+import { lintSecretSpends, SPEND_COMMANDS } from './lint'
 import { findSpecFiles, type Loaders, validateTree } from './validate'
 import { isUtcTime, readWorldPin } from './worlds'
 
@@ -283,18 +284,10 @@ export const go = async (ctx: any) => {
     ])
   })
 
-  it('refuses each CLI command that broadcasts, wherever its name is', () => {
-    for (const command of [
-      'spend',
-      'spend-max',
-      'sweep-private-keys',
-      'approve-swap-quote',
-      'broadcast-tx',
-      'accelerate',
-      'split'
-    ]) {
+  it('refuses each CLI command that spends, wherever its name is', () => {
+    for (const command of SPEND_COMMANDS) {
       const hit = (line: number): string =>
-        `${SPEC}:${line}: secret-spend: names the CLI command ${command}, which sends`
+        `${SPEC}:${line}: secret-spend: names the CLI command ${command}, which spends`
       write(SPEC, `\nexport const go = (ctx: any) => ctx.cli(['${command}'])\n`)
       expect(spends()).toEqual([hit(2)])
       write(SPEC, `cliOk(ctx, [\`${command}\`, '--x'], asAny)\n`)
@@ -321,11 +314,24 @@ export const go = async (ctx: any) => {
 })
 
 describe('this checkout', () => {
-  it('has a swap rig whose name the lint knows', () => {
-    const e2eDir = join(__dirname, '..')
-    const users = findSpecFiles(e2eDir).filter(file =>
-      readFileSync(file, 'utf8').includes("rigs/swap'")
+  const e2eDir = join(__dirname, '..')
+
+  it('has a swap rig that the lint refuses a secret spec', () => {
+    const file = findSpecFiles(e2eDir).find(path =>
+      readFileSync(path, 'utf8').includes("rigs/swap'")
     )
-    expect(users.length).toBeGreaterThan(0)
+    expect(file).toBeDefined()
+    const hits = lintSecretSpends(e2eDir, [
+      { file: file ?? '', spec: { ...spec, fixtures: ['secret-one'] } as any }
+    ])
+    expect(hits.map(({ text }) => text)).toContain(
+      'imports swap, a rig that sends'
+    )
+  })
+
+  it("names only the CLI's own commands as ones that spend", () => {
+    const { commands } = require('../../src/cli/generated/commands.json')
+    const names = commands.map(({ command }: { command: string }) => command)
+    expect(names).toEqual(expect.arrayContaining([...SPEND_COMMANDS]))
   })
 })
