@@ -1,0 +1,72 @@
+{
+  "world": "three-accounts",
+  "accounts": [
+    {
+      "role": "pin",
+      "username": "e2e-three-pin",
+      "password": "Three-Pin-Fixture-2026",
+      "pin": "3690",
+      "ipValidation": "bypass",
+      "loginId": "n4gRdJUo0XxCEa3xNnSur7EOraS7aLGuNlfDXYCGcmQ=",
+      "loginIds": [
+        "n4gRdJUo0XxCEa3xNnSur7EOraS7aLGuNlfDXYCGcmQ="
+      ],
+      "repos": [
+        "2UgjFzfGHTTT3LwQHP8txrfahW3kMiS8uLDkgo9236Hf",
+        "5gp6cbN6Kj8ZZmSYGC5HtfrxyrUQjS38T9bvzTwRG1NU"
+      ],
+      "wallets": [
+        {
+          "name": "Pin Bitcoin",
+          "type": "wallet:bitcoin",
+          "id": "kTr1tWjx/3I2Aq9h6G1s2gLJ6L7jSsV/1BS5+gJiJGE=",
+          "receiveAddress": "bc1q5mputfr574573g8yv6lfh9fcc2lrt2ptuss68a"
+        }
+      ]
+    },
+    {
+      "role": "second",
+      "username": "e2e-three-second",
+      "password": "Three-Second-Fixture-2026",
+      "ipValidation": "bypass",
+      "loginId": "7P5W4PYkqun3nQuK11wNxW3S+Cjli7vlyHCZVVDgxT8=",
+      "loginIds": [
+        "7P5W4PYkqun3nQuK11wNxW3S+Cjli7vlyHCZVVDgxT8="
+      ],
+      "repos": [
+        "2LfTRxAYUUe4ymdBJWsXyrcgxWBEu8tWGZdoYqCcpnAE",
+        "GNVosrE2B9pQjwsDrmc5e9j9FccecHz65FCw5qSWhKth"
+      ],
+      "wallets": [
+        {
+          "name": "Second Bitcoin",
+          "type": "wallet:bitcoin",
+          "id": "ZCbEShPvfESdsJ82zv03lzylesZ7P4Rm9P2YPTQQxMs=",
+          "receiveAddress": "bc1qzhrjwcdc0uwg3kk5rqmramnqe47yehxx94qdf5"
+        }
+      ]
+    },
+    {
+      "role": "third",
+      "username": "e2e-three-third",
+      "password": "Three-Third-Fixture-2026",
+      "ipValidation": "bypass",
+      "loginId": "NremD/3JhqzZC1TGrRRpfyrNMd7yg8V0LCpNjlNjixY=",
+      "loginIds": [
+        "NremD/3JhqzZC1TGrRRpfyrNMd7yg8V0LCpNjlNjixY="
+      ],
+      "repos": [
+        "Sepirgc3zA4tKU1Wj5B8z2sNUXXobDs7CKrMurfyyqT",
+        "verhPSVup2bnfwSijqX6gUY7zR8wX3TQb4VXb48dF82"
+      ],
+      "wallets": [
+        {
+          "name": "Third Bitcoin",
+          "type": "wallet:bitcoin",
+          "id": "N2x7idIR9fl8RFrzC8vRSBlFdoQltfmC7lV3J9CIYIo=",
+          "receiveAddress": "bc1qca8mqkslh0at7p9g3f442wg6xhvrz0ypa8e38h"
+        }
+      ]
+    }
+  ]
+}
