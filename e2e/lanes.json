@@ -169,7 +169,8 @@
       "funds": false,
       "push": "deliver",
       "scenarios": [
-        "platform/stack/servers#pushReal"
+        "platform/stack/servers#pushReal",
+        "notifications/push/priceChange#tapOpensPriceModal"
       ]
     },
     {
