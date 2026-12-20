@@ -3,7 +3,9 @@
  * because its package.json has `"main": "./lib"` instead of a file path).
  */
 import { hasCommand, UsageError } from './command'
+import { stackDirectoryError } from './engine/cliConfig'
 import { errorMessage } from './engine/errors'
+import { serverFlagsError } from './engine/stackServers'
 import { EXAMPLE_TCP_PORT, parseTcpPort } from './engine/tcpPort'
 import {
   GLOBAL_FLAGS,
@@ -21,6 +23,7 @@ export interface CliOptions {
   password?: string
   test?: boolean
   fake?: boolean
+  stack?: string
   session?: string
   'no-spawn'?: boolean
   'solve-captcha'?: boolean
@@ -139,6 +142,12 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
     positional.push(...argv.slice(i + 1))
     break
   }
+
+  // After the loop, so the order the flags were written in does not matter.
+  const serverError =
+    serverFlagsError(options) ??
+    stackDirectoryError(options.directory, options.stack)
+  if (serverError != null) throw new UsageError(undefined, serverError)
 
   return { options, argv: positional }
 }

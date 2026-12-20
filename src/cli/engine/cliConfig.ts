@@ -3,6 +3,7 @@ import os from 'os'
 import { join, resolve } from 'path'
 
 import { errorMessage } from '../../util/errorMessage'
+import { canonicalDirectory } from './discovery'
 import { readJsonConfig } from './readJsonConfig'
 
 /**
@@ -25,7 +26,7 @@ const asCliConfig = asObject({
   locale: asOptional(asString),
   testMode: asOptional(asBoolean),
   // A second spelling of `directory`, and nothing more: both halves read it
-  // as `args.directory ?? fileConfig.directory ?? fileConfig.workingDir`.
+  // through `resolveDirectory`, after `directory` and never under `--stack`.
   // It is not the base for relative paths — those resolve against
   // `process.cwd()`, which nothing here changes — so setting it to give
   // `--out` a scratch directory silently selects a second profile with an
@@ -102,4 +103,45 @@ export function loadConfig(configPath?: string): CliConfig {
 
 export function defaultDirectory(): string {
   return join(os.homedir(), '.config', 'edge-cli')
+}
+
+/** A stack's default account data directory: one per stack, never production's. */
+export function defaultStackDirectory(stack: string): string {
+  return join(os.homedir(), '.config', 'edge-cli-stacks', stack)
+}
+
+/**
+ * The account data directory: `-d`, else the config file's `directory` (or
+ * `workingDir`), else the default. One function for both halves, since both
+ * hash it into the profile.
+ *
+ * Under `--stack` the config file's directory is ignored, as its `testMode`
+ * is, and the default is the stack's own: the directory holds the login
+ * stashes, and signing in from a production account's stash would send that
+ * account's login and sync credentials to the stack. The parsers refuse a
+ * `-d` that is the production default (`stackDirectoryError`).
+ */
+export function resolveDirectory(opts: {
+  explicit?: string
+  file: Partial<Pick<CliConfig, 'directory' | 'workingDir'>>
+  stack?: string
+}): string {
+  const { explicit, file, stack } = opts
+  if (explicit != null) return explicit
+  if (stack != null) return defaultStackDirectory(stack)
+  return file.directory ?? file.workingDir ?? defaultDirectory()
+}
+
+/** Why a `-d` cannot go with `--stack`, or undefined. */
+export function stackDirectoryError(
+  directory: string | undefined,
+  stack: string | undefined
+): string | undefined {
+  if (stack == null || directory == null) return undefined
+  if (
+    canonicalDirectory(directory) !== canonicalDirectory(defaultDirectory())
+  ) {
+    return undefined
+  }
+  return `--stack cannot use the production data directory ${defaultDirectory()}: its login stashes would send production credentials to the stack. Leave out -d, or name another`
 }

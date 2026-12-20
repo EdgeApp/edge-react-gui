@@ -8,6 +8,7 @@ interface GatePaths {
   GATE_PATHS: string[]
   SHARED_MODULES: string[]
   isGatedPath: (file: string) => boolean
+  unbundledCliModules: () => string[]
   uncoveredModules: () => string[]
   ungatedCliModules: () => string[]
   unwatchedCliModules: () => string[]
@@ -46,6 +47,12 @@ describe('CLI gate paths', () => {
     // `cli:manifest:check`, `cli:plugins:check`, `test:cli:node-safe` and
     // `test:cli:offline`.
     expect(gate.ungatedCliModules()).toStrictEqual([])
+  })
+
+  it('bundles every TypeScript module the CLI imports', () => {
+    // An import from outside `src/`, such as `e2e/`, runs from source and
+    // type-checks, but breaks `npm run build:cli`.
+    expect(gate.unbundledCliModules()).toStrictEqual([])
   })
 
   it('watches the shared GUI trees the old pathspec missed', () => {
