@@ -456,13 +456,21 @@ npm run cli -- --stack p07 -d /tmp/e2e-data engine-config
 ```
 
 It selects servers and the key. Every request is signed with one of the
-stack's own test keys (`e2e/fixtures/stack/apiKeys.json`), never with the
-native signer or a production `keys.json` pair: the signed text names no
-host, so a production signature sent to a stack could be replayed against
-production. The key that would be used without `--stack` (`-k`, else the
-config file's, else `keys.json`'s) is kept when it is one of the stack's,
-with its stack secret; otherwise the stack's `cli` pair is used, and a `-k`
-that is not a stack key is refused. A `keys.json`'s `pluginApiKeys` are not
+stack's own test keys, never with the native signer or a production
+`keys.json` pair: the signed text names no host, so a production signature
+sent to a stack could be replayed against production. A stack's keys are
+the e2e fixture's `app` pair (`e2e/fixtures/stack/apiKeys.json`), which
+every stack registers for the app's e2e build, and the `harness` and `cli`
+pairs that `stack up` generates for that stack alone and keeps in its
+handle. The CLI reads those from `~/.edge-cli/stacks/<name>.json`: copy the
+stack's handle there, mode 0600 (`npm run -s e2e -- stack handle <id>`
+prints its path), or a file of its `apiKeys` alone, as the e2e runner
+writes for `ctx.cli`. Without that file there is no
+`cli` pair, and the engine refuses to start, naming the file. The key that
+would be used without `--stack` (`-k`, else the config file's, else
+`keys.json`'s) is kept when it is one of the stack's, with its stack
+secret; otherwise the stack's `cli` pair is used, and a `-k` that is not a
+stack key is refused. A file that names another stack is refused too. A `keys.json`'s `pluginApiKeys` are not
 used either: a stack's info server can point a plugin at any host with a key
 in its URL, so local plugin keys would reach the stack's logs.
 
@@ -880,6 +888,7 @@ src/cli/
     apiCredentials.ts  # Which key and which signer every request uses
     testerServers.ts   # Re-export of src/util/testerServers
     fakeServers.ts     # The in-process --fake server URLs
+    stackKeys.ts       # The key pairs --stack signs with, from ~/.edge-cli/stacks
     stackName.ts       # The stack pool's names, with no imports
     stackServers.ts    # --stack names and their edgetest.co hosts
     serverMode.ts      # -t / --fake / --stack, resolved for the profile hash

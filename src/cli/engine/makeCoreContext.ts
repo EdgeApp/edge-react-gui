@@ -12,7 +12,6 @@ import accountbasedPluginsImport from 'edge-currency-accountbased'
 import currencyPluginsImport from 'edge-currency-plugins'
 import exchangePluginsImport from 'edge-exchange-plugins'
 
-import STACK_API_KEYS_JSON from '../../../e2e/fixtures/stack/apiKeys.json'
 import { mergePluginInit, resolvePluginMaps } from '../../configKeysMerge'
 import {
   buildCurrencyPlugins,
@@ -42,6 +41,7 @@ import { keysSearchPaths, loadKeysFrom, mergePluginApiKeys } from './keysConfig'
 import type { EngineLogger } from './logger'
 import { hasNodeApiSigner, makeNodeApiSigner } from './nodeApiSigner'
 import { asPluginKeysEntry, withoutUndefined } from './schemas'
+import { loadStackKeys, stackKeysPath } from './stackKeys'
 import {
   stackServerResolver,
   type StackServers,
@@ -49,9 +49,6 @@ import {
   stackSwapInit
 } from './stackServers'
 import { TESTER_SERVERS } from './testerServers'
-
-/** The key pairs every stack registers, tracked test keys (`e2e/fixtures/stack/apiKeys.json`). */
-const STACK_API_KEYS: StackApiKeys = STACK_API_KEYS_JSON
 
 /**
  * The ceiling on the signed `infoRollup` fetch during boot.
@@ -433,6 +430,8 @@ export interface EngineServerPlan {
   stackHosts?: StackServers
   resolveServers?: ServerResolver
   stackKeys?: StackApiKeys
+  /** Where the stack's own pairs are read from (`stackKeysPath`). */
+  stackKeysFile?: string
   /** Whether `keys.json`'s `pluginApiKeys` may be used. */
   localPluginKeys: boolean
 }
@@ -442,17 +441,20 @@ export interface EngineServerPlan {
  * tested: jest never reaches `makeCoreContext` past its `--fake` return.
  * Under a stack the engine is not production (`testMode`), core talks to the
  * stack's hosts, every info, rates, push and referral request is resolved to
- * them, and requests are signed only with one of the stack's own test keys.
- * Nor are `keys.json`'s `pluginApiKeys` used: the stack's info server can
+ * them, and requests are signed only with one of the stack's own test keys
+ * (`loadStackKeys`, which `readStackKeys` replaces in tests). Nor are `keys.json`'s `pluginApiKeys` used: the stack's info server can
  * name any RPC host for a plugin and have a key templated into its URL, so
  * the operator's plugin keys would reach the stack's logs. A stack's plugins
  * run with no keys; `config.json`'s `corePlugins` only turns on the ones that
  * need them.
  */
-export function engineServerPlan(opts: {
-  testMode?: boolean
-  stack?: string
-}): EngineServerPlan {
+export function engineServerPlan(
+  opts: {
+    testMode?: boolean
+    stack?: string
+  },
+  readStackKeys: (stack: string) => StackApiKeys = loadStackKeys
+): EngineServerPlan {
   if (opts.stack == null) {
     const testMode = opts.testMode === true
     return {
@@ -467,7 +469,8 @@ export function engineServerPlan(opts: {
     servers: coreServersFor({ testMode: true, stackHosts }),
     stackHosts,
     resolveServers: stackServerResolver(stackHosts),
-    stackKeys: STACK_API_KEYS,
+    stackKeys: readStackKeys(opts.stack),
+    stackKeysFile: stackKeysPath(opts.stack),
     localPluginKeys: false
   }
 }
@@ -508,7 +511,8 @@ export async function makeCoreContext(
         hasSigner: hasNodeApiSigner(),
         forceKeysJson: process.env.EDGE_CLI_FORCE_KEYS_JSON === '1'
       },
-      plan.stackKeys
+      plan.stackKeys,
+      plan.stackKeysFile
     )
   const apiSigner = useNativeSigner ? makeNodeApiSigner() : undefined
   if (!plan.localPluginKeys) {

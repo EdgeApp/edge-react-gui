@@ -10,7 +10,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-import STACK_API_KEYS from '../../../e2e/fixtures/stack/apiKeys.json'
+import STACK_FIXTURE_KEYS from '../../../e2e/fixtures/stack/apiKeys.json'
 import { POOL } from '../../../e2e/runner/stacks/names'
 import { ensureEngine } from '../../cli/client/spawnEngine'
 import { UsageError } from '../../cli/command'
@@ -30,6 +30,7 @@ import {
   makeCoreContext
 } from '../../cli/engine/makeCoreContext'
 import { resolveServerMode } from '../../cli/engine/serverMode'
+import { loadStackKeys, stackKeysPath } from '../../cli/engine/stackKeys'
 import {
   isStackName,
   serverFlagsError,
@@ -352,13 +353,20 @@ describe('coreServersFor', () => {
 
 describe('engineServerPlan', () => {
   it('under a stack: not production, its hosts, its resolver, its keys', async () => {
-    const plan = engineServerPlan({ stack: 'p07' })
+    const stackKeys = { cli: { apiKey: 'stack-cli', apiSecret: 'bb' } }
+    const asked: string[] = []
+    const plan = engineServerPlan({ stack: 'p07' }, stack => {
+      asked.push(stack)
+      return stackKeys
+    })
     expect(plan.testMode).toBe(true)
     expect(plan.servers).toStrictEqual(
       coreServersFor({ testMode: true, stackHosts: stackServers('p07') })
     )
     expect(plan.stackHosts).toStrictEqual(stackServers('p07'))
-    expect(plan.stackKeys).toStrictEqual(STACK_API_KEYS)
+    expect(asked).toEqual(['p07'])
+    expect(plan.stackKeys).toBe(stackKeys)
+    expect(plan.stackKeysFile).toBe(stackKeysPath('p07'))
     // keys.json's plugin keys never reach a stack's hosts:
     expect(plan.localPluginKeys).toBe(false)
     expect(
@@ -367,14 +375,80 @@ describe('engineServerPlan', () => {
   })
 
   it('without a stack: the tester fleet or production, no resolver, no stack keys', () => {
+    const readStackKeys = jest.fn(loadStackKeys)
     for (const testMode of [true, false]) {
-      expect(engineServerPlan({ testMode })).toStrictEqual({
+      expect(engineServerPlan({ testMode }, readStackKeys)).toStrictEqual({
         testMode,
         servers: coreServersFor({ testMode }),
         localPluginKeys: true
       })
     }
     expect(engineServerPlan({}).testMode).toBe(false)
+    expect(readStackKeys).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * A stack's own pairs, which only its handle holds, come from
+ * `~/.edge-cli/stacks/<name>.json`; the fixture adds the app pair every
+ * stack registers.
+ */
+describe('loadStackKeys', () => {
+  let home: string
+  beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'stack-keys-'))
+    jest.spyOn(os, 'homedir').mockReturnValue(home)
+  })
+  afterEach(() => {
+    jest.restoreAllMocks()
+    fs.rmSync(home, { recursive: true, force: true })
+  })
+  const write = (name: string, value: unknown): void => {
+    fs.mkdirSync(path.join(home, '.edge-cli', 'stacks'), { recursive: true })
+    fs.writeFileSync(
+      path.join(home, '.edge-cli', 'stacks', `${name}.json`),
+      JSON.stringify(value)
+    )
+  }
+
+  it('reads the file under ~/.edge-cli/stacks named for the stack', () => {
+    expect(stackKeysPath('p07')).toBe(
+      path.join(home, '.edge-cli', 'stacks', 'p07.json')
+    )
+  })
+
+  it('has only the fixture app pair when the stack has no key file', () => {
+    expect(loadStackKeys('p07')).toStrictEqual({ app: STACK_FIXTURE_KEYS.app })
+  })
+
+  it("takes a stack handle's pairs, over the fixture's app pair", () => {
+    const cli = { apiKey: 'stack-cli', apiSecret: 'bb' }
+    const harness = { apiKey: 'stack-harness', apiSecret: 'cc' }
+    write('p07', {
+      version: 3,
+      name: 'p07',
+      control: { url: 'https://control.p07.edgetest.co', token: 't' },
+      apiKeys: { harness, cli }
+    })
+    expect(loadStackKeys('p07')).toStrictEqual({
+      app: STACK_FIXTURE_KEYS.app,
+      harness,
+      cli
+    })
+    const app = { apiKey: 'other-app', apiSecret: 'dd' }
+    write('p08', { apiKeys: { app } })
+    expect(loadStackKeys('p08')).toStrictEqual({ app })
+  })
+
+  it("refuses another stack's handle, and a file of the wrong shape", () => {
+    write('p07', { name: 'p08', apiKeys: {} })
+    expect(() => loadStackKeys('p07')).toThrow(
+      `${stackKeysPath('p07')} holds the keys of stack p08, not p07`
+    )
+    write('p07', { apiKeys: { cli: { apiKey: 'k' } } })
+    expect(() => loadStackKeys('p07')).toThrow(
+      `Invalid stack key file at ${stackKeysPath('p07')}`
+    )
   })
 })
 
