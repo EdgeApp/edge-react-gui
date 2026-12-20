@@ -32,7 +32,8 @@ export interface FakePushPhoneOptions {
  * labels come before the modal's message, and the modal's buttons after it.
  *
  * The swipe that opens an iPhone's notification, the only one with a
- * duration, takes the push off the screen.
+ * duration, takes the push off the screen. After the Home key the hierarchy
+ * is empty until the next swipe: the home screen shows no banner.
  */
 export function makeFakePushPhone(opts: FakePushPhoneOptions = {}): FakeDevice {
   const { buttons = LABELS, foreground, tappable = true } = opts
@@ -62,6 +63,16 @@ export function makeFakePushPhone(opts: FakePushPhoneOptions = {}): FakeDevice {
       device.screen.splice(device.screen.indexOf(PUSH), 1)
     }
     return await swipe(params)
+  }
+  const hierarchy = device.hierarchy
+  device.hierarchy = async () => {
+    const tree = await hierarchy()
+    const moves = device
+      .steps()
+      .filter(step => step === 'swipe' || step === 'pressKey Home')
+    return moves.slice(-1)[0] === 'pressKey Home'
+      ? { ...tree, children: [] }
+      : tree
   }
   return device
 }
