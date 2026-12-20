@@ -10,13 +10,15 @@ import {
 import { DEVELOP_APP_ID } from '../../../core/appName'
 import type { CheckpointOptions, EdgeE2eContext } from '../../../core/context'
 import { CheckpointFailure, HarnessError } from '../../../core/result'
+import { commandFailure } from '../../../test/fakeDevice'
+import { FRESH_ACCOUNT } from '../../../test/fakePeer'
 import {
   type FakeSettings,
   type FakeSettingsOptions,
   makeFakeSettings,
-  SETTINGS_ACCOUNT,
   SLOW_READ_MS
 } from '../../../test/fakeSettings'
+import { settle } from '../../../test/settle'
 import spec from './all.e2e'
 
 beforeEach(() => {
@@ -29,39 +31,51 @@ afterEach(() => {
 interface Run extends FakeSettings {
   steps: string[]
   logs: string[]
+  /** What each checkpoint was asked to show. */
+  checkpoints: Record<string, CheckpointOptions>
+  /** The arguments of each call of the peer. */
+  calls: string[][]
   /** What ended the scenario, if it failed. */
   error: unknown
 }
 
-async function run(options: FakeSettingsOptions = {}): Promise<Run> {
+/** Runs the scenario on a fake, after `change` has had its way with it. */
+async function run(
+  options: FakeSettingsOptions = {},
+  change: (fake: FakeSettings) => void = () => {}
+): Promise<Run> {
   const fake = makeFakeSettings(options)
+  change(fake)
   const { device } = fake
   const logs: string[] = []
+  const checkpoints: Run['checkpoints'] = {}
+  const calls: string[][] = []
   const ctx = {
     device: () => device,
     platform: () => options.platform ?? 'android',
     app: () => DEVELOP_APP_ID,
-    cli: fake.cli,
-    freshAccount: async () => SETTINGS_ACCOUNT,
+    cli: async (...params: Parameters<FakeSettings['cli']>) => {
+      calls.push(params[0])
+      return await fake.cli(...params)
+    },
+    freshAccount: async () => FRESH_ACCOUNT,
     stack: { name: 'e2e-stack', control: fake.control },
     log: (line: string) => logs.push(line),
     checkpoint: async (id: string, opts: CheckpointOptions) => {
       device.log.push({ command: 'checkpoint', params: { id } })
+      checkpoints[id] = opts
       for (const selector of opts.expect ?? []) {
         await device.assertVisible(selector)
       }
     }
   } as unknown as EdgeE2eContext
-  const progress = { done: false }
-  const ended = spec.scenarios
-    .each(ctx)
-    .then(() => undefined)
-    .catch((error: unknown) => error)
-    .finally(() => {
-      progress.done = true
-    })
-  while (!progress.done) await jest.advanceTimersToNextTimerAsync()
-  return { ...fake, steps: device.steps(), logs, error: await ended }
+  const error = await settle(
+    spec.scenarios
+      .each(ctx)
+      .then(() => undefined)
+      .catch((error: unknown) => error)
+  )
+  return { ...fake, steps: device.steps(), logs, checkpoints, calls, error }
 }
 
 /** Fails the test unless the scenario failed the app with this message. */
@@ -79,11 +93,10 @@ async function expectFailure(
 
 describe('the settings spec', () => {
   it.each(['android', 'ios'] as const)(
-    'changes every setting, and reads each in three places, on %s',
+    'changes each setting, and reads it wherever it must be, on %s',
     async platform => {
-      const { error, synced, local, steps, promotions, logs } = await run({
-        platform
-      })
+      const result = await run({ platform })
+      const { error, synced, local, steps, promotions, logs } = result
       expect(error).toBeUndefined()
       expect(synced).toEqual({
         currency: 'EUR',
@@ -111,9 +124,66 @@ describe('the settings spec', () => {
         'checkpoint settings-device-only'
       ])
       expect(promotions.size).toBe(0)
-      expect(JSON.stringify(logs)).not.toContain(SETTINGS_ACCOUNT.password)
+      expect(JSON.stringify(logs)).not.toContain(FRESH_ACCOUNT.password)
+
+      const on = 'phone'
+      const ios = platform === 'ios'
+      const hours = `^${synced.autoLogoutSeconds / 3600} Hour\\(s\\)$`
+      const shown = { on, expect: [{ text: hours }, { text: '^EUR$' }] }
+      expect(result.checkpoints).toEqual({
+        'settings-kept': shown,
+        'contacts-system-settings': {
+          on,
+          // Edge is behind the phone's own screen there:
+          systemScreen: true,
+          expect: [
+            { text: '^Edge Develop$' },
+            { text: ios ? '^Contacts$' : '^App info$' }
+          ]
+        },
+        'settings-synced': shown,
+        'settings-device-only': {
+          on,
+          expect: [
+            { text: '^Contacts Access$' },
+            { text: '^Hide spam transactions$' }
+          ]
+        }
+      })
     }
   )
+
+  it('reads the currency by the Bitcoin wallet, and has the peer ask for no rates', async () => {
+    const { calls } = await run()
+    const reads = calls.filter(([command]) => command === 'get-transactions')
+    expect(reads.length).toBeGreaterThan(1)
+    for (const read of reads) {
+      expect(read).toEqual([
+        'get-transactions',
+        '--wallet-id=id of --wallet-type=wallet:bitcoin',
+        '--spam-threshold=0'
+      ])
+    }
+  })
+
+  it('waits for what the app is slow to save, and changes nothing twice', async () => {
+    const { error, steps } = await run({ saveMs: 20000 })
+    expect(error).toBeUndefined()
+    for (const step of ['tapOn Euro', 'tapOn ^Save$', 'pressKey Enter']) {
+      expect(steps.filter(s => s === step)).toHaveLength(
+        step === 'pressKey Enter' ? 4 : 1
+      )
+    }
+  })
+
+  it('judges the promotion by its own row, once its modal has gone', async () => {
+    const { steps } = await run({ saveMs: 20000 })
+    const gone = steps.indexOf('assertNotVisible textInputModal.textInput')
+    expect(gone).toBeGreaterThan(-1)
+    expect(steps[gone + 1]).toMatch(/^assertVisible \^e2e-code-/)
+    // A code the app does not take keeps it open, with the code in its field:
+    await expectFailure({ saveMs: 40000 }, 'its modal is still open')
+  })
 
   it('dismisses the modals after each sign-in before it taps anything', async () => {
     const { steps } = await run()
@@ -193,7 +263,7 @@ describe('the settings spec', () => {
     ['promotion', 'The promotion does not show'],
     // The peer is asked for these two first:
     ['currency', 'No Default Currency iso:EUR on the peer within 58 s'],
-    ['autoLogoutSeconds', 'on the peer within 60 s: it has "1 Hour(s)"']
+    ['autoLogoutSeconds', 'on the peer within 58 s: it has "1 Hour(s)"']
   ])(
     'fails the app, naming the setting, when %s does not sync',
     async (keepsBack, message) => {
@@ -205,6 +275,7 @@ describe('the settings spec', () => {
     ['contacts', 'Contacts Access is on on the new phone'],
     ['spam', 'Hide spam transactions is off on the new phone'],
     ['marketing', 'Enable Marketing Alerts is off on the new phone'],
+    ['prices', 'Enable Price Alerts is off on the new phone'],
     ['hourly', 'Bitcoin\'s "3% change within 1 hour" is off on the new phone']
   ])(
     'fails the app, naming the setting, when %s travels',
@@ -249,7 +320,7 @@ describe('the settings spec', () => {
   it('fails the app when the peer never reads the new auto-logout', async () => {
     await expectFailure(
       { peerNeverSweeps: true },
-      'on the peer within 60 s: it has "1 Hour(s)"'
+      'on the peer within 58 s: it has "1 Hour(s)"'
     )
   })
 
@@ -262,15 +333,69 @@ describe('the settings spec', () => {
     expect(asked).toHaveLength(9)
   })
 
-  it('fails the app when the push server never hears of the choices', async () => {
+  it.each<[NonNullable<FakeSettingsOptions['pushDeaf']>, string]>([
+    ['marketing', '{"marketing":true,"prices":false,"hourly":false}'],
+    ['prices', '{"marketing":false,"prices":true,"hourly":false}'],
+    ['hourly', '{"marketing":false,"prices":false,"hourly":true}']
+  ])(
+    'fails the app when the push server never hears of the choice of %s',
+    async (pushDeaf, found) => {
+      await expectFailure(
+        { pushDeaf },
+        `No notification choices on the push server within 58 s: it has ${found}, not {"marketing":false,"prices":false,"hourly":false}`
+      )
+    }
+  )
+
+  it('says what the push server has when no alert in euros comes', async () => {
     await expectFailure(
-      { pushDeaf: true },
-      'No notification choices on the push server'
+      { keepsOldAlert: true },
+      'No Bitcoin price alert in euros within 58 s: it has BTC_iso:USD'
+    )
+    const { error } = await run({}, ({ events }) => {
+      events.push = () => 0
+    })
+    expect(error).toEqual(
+      new CheckpointFailure(
+        'No Bitcoin price alert in euros within 58 s: the device has no waiting alert'
+      )
     )
   })
 
-  it('fails the harness, naming what the build leaves out', async () => {
-    for (const without of ['Polygon', 'Thorchain', 'Ethereum'] as const) {
+  it('says so when the push server loses the device or its alert', async () => {
+    const without = async (db: string): Promise<unknown> => {
+      const { error } = await run({}, ({ control, local }) => {
+        const find = control.find.bind(control)
+        // Gone once the last choice, price alerts, is off:
+        control.find = async (name, selector) =>
+          name === db && !local.prices ? [] : await find(name, selector)
+      })
+      return error
+    }
+    expect(String(await without('push-devices'))).toContain(
+      'on the push server within 58 s: it has no such device'
+    )
+    expect(String(await without('push-events'))).toContain(
+      'on the push server within 58 s: it has no waiting alert'
+    )
+  })
+
+  it.each([
+    ['after the sign-in', 2],
+    ['on the new phone', 3]
+  ])(
+    'blames the app, not the build, for an alert it lost %s',
+    async (_when, losesAlertAt) => {
+      await expectFailure(
+        { losesAlertAt, readMs: SLOW_READ_MS },
+        'No row "Bitcoin" on the scene'
+      )
+    }
+  )
+
+  it.each(['Polygon', 'Thorchain', 'Ethereum'])(
+    'fails the harness when the build leaves out %s',
+    async without => {
       const { error, promotions } = await run({
         without,
         readMs: SLOW_READ_MS
@@ -279,10 +404,57 @@ describe('the settings spec', () => {
       expect(String(error)).toContain(`No row "${without}"`)
       expect(promotions.size).toBe(0)
     }
+  )
+
+  it.each(['Privacy Settings', 'Exchange Settings', 'Asset Settings'])(
+    'blames the app, not the build, when it crashes on %s',
+    async crashesOn => {
+      await expectFailure(
+        { crashesOn, readMs: SLOW_READ_MS },
+        'No settings scene opened within 120 s'
+      )
+    }
+  )
+
+  it('fails the harness for a phone that gave the contacts before it was asked', async () => {
+    const { error } = await run({ contactsGiven: true })
+    expect(error).toEqual(
+      new HarnessError(
+        'The phone gave the app its contacts before the scenario allowed it'
+      )
+    )
+  })
+
+  it('fails the app for a switch that is changed before its change', async () => {
+    await expectFailure(
+      { starts: { polygon: true } },
+      '"Polygon" was on already, before its change'
+    )
+    await expectFailure(
+      { starts: { thorchain: false } },
+      '"Thorchain" was off already, before its change'
+    )
+  })
+
+  it('fails the harness when the peer cannot read the settings at the start', async () => {
+    const { error, steps } = await run({ peerUnread: 'at first' })
+    expect(error).toEqual(
+      new HarnessError(
+        'The peer could not read the settings a fresh account starts with'
+      )
+    )
+    expect(steps.some(step => step.startsWith('launchApp'))).toBe(false)
+  })
+
+  it('takes no auto-logout from a peer that has not read the settings', async () => {
+    await expectFailure(
+      { peerUnread: 'later' },
+      "on the peer within 58 s: it has not read the account's settings"
+    )
   })
 
   it('fails the harness when the account does not start at the defaults', async () => {
-    const { error, steps } = await run({ startCurrency: 'GBP' })
+    const { error, steps } = await run({ starts: { currency: 'GBP' } })
     expect(error).toBeInstanceOf(HarnessError)
     expect(String(error)).toContain('A fresh account starts with iso:GBP')
     expect(steps.some(step => step.startsWith('launchApp'))).toBe(false)
@@ -290,21 +462,25 @@ describe('the settings spec', () => {
 
   it('throws an error that is not the screen’s answer as it came', async () => {
     const fault = new Error('the phone went away')
-    const result = makeFakeSettings()
-    const { device } = result
-    device.launchApp = async () => {
-      throw fault
+    for (const [command, about] of [
+      ['assertVisible', /^\^e2e-code-/],
+      ['assertNotVisible', /^textInputModal/]
+    ] as const) {
+      const failWith = async (thrown: Error): Promise<Run> =>
+        await run({}, ({ device }) => {
+          const own = device[command].bind(device)
+          device[command] = async (...args: Parameters<typeof own>) => {
+            const { text, id } = args[0] as { text?: string; id?: string }
+            if (about.test(text ?? id ?? '')) throw thrown
+            return await own(...args)
+          }
+        })
+      const { error, promotions } = await failWith(fault)
+      expect(error).toBe(fault)
+      expect(promotions.size).toBe(0)
+      // The screen's own answer is the app's failure:
+      const { error: failure } = await failWith(commandFailure('not there'))
+      expect(failure).toBeInstanceOf(CheckpointFailure)
     }
-    const ctx = {
-      device: () => device,
-      platform: () => 'android',
-      app: () => DEVELOP_APP_ID,
-      cli: result.cli,
-      freshAccount: async () => SETTINGS_ACCOUNT,
-      stack: { name: 'e2e-stack', control: result.control },
-      log: () => {}
-    } as unknown as EdgeE2eContext
-    await expect(spec.scenarios.each(ctx)).rejects.toBe(fault)
-    expect(result.promotions.size).toBe(0)
   })
 })

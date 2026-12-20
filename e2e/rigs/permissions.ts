@@ -3,8 +3,11 @@ import type { EdgeE2eContext } from '../core/context'
 import { WELCOME_TEXT } from './launch'
 
 /**
- * Relaunches the app the runner prepared with one permission not yet asked
- * for, so the app's first use of it shows the phone's own prompt.
+ * Relaunches an app that is cleared and pointed at the stack, by the runner
+ * or by `signInOnNewPhone`, with one permission not yet asked for, so the
+ * app's first use of it shows the phone's own prompt. On an iPhone that needs
+ * a `clearState` since the question was last answered: nothing here takes an
+ * answer back.
  * `launchCleared` cannot do that, since a `launchApp` with no `permissions`
  * answers the question itself on both platforms:
  *
@@ -12,8 +15,8 @@ import { WELCOME_TEXT } from './launch'
  *   granted this one already, and `setPermissions` takes it back;
  * - on a physical iPhone it makes Mason accept system prompts by itself, so
  *   the prompt could be allowed before the scenario answers it.
- *   `setPermissions` changes nothing there: the runner's reinstall has reset
- *   the answer.
+ *   `setPermissions` changes nothing there: the reinstall that `clearState`
+ *   is has reset the answer.
  *
  * So the launch names the permission on both platforms, never on Android
  * alone. Like `launchCleared`, it never clears the app, which would erase the
