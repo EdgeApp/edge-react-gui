@@ -32,7 +32,7 @@ npm run -s e2e -- world build|verify <world> --stack <handle file>
 | Path                            | Holds                                                                                                                                                     |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                                      |
-| `rigs/`                         | shared navigation (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `swap`) and fixed prices (`prices`)                        |
+| `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `swap`, `cleanUp`) and fixed `prices`                           |
 | `core/`                         | the spec, the harness, its context, checkpoints, goldens, media, world tooling, `validate`, the lint, `manifest`, `select`, lanes                         |
 | `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it                       |
 | `fixtures/`                     | `stack/apiKeys.json` (the app's key pair), `stack/fixedRates.json`, `stack/coinrank.json`, `stack/captcha.json`, and one folder per world under `worlds/` |
