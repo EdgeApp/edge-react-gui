@@ -499,6 +499,35 @@ export async function stopApp(
 }
 
 /**
+ * Clears the app on a phone a lane signed in to a secret world's account on,
+ * before the phone goes back to Mason: else the next holder would open Edge
+ * to that account's username, its login stash (the PIN key with it) still on
+ * the phone. `clearState`, on a fresh attach; when that fails, an uninstall,
+ * as installBuild does, and the next run installs the app again. Throws when
+ * both fail.
+ */
+export async function clearApp(
+  ctx: AppsContext,
+  app: InstalledApp
+): Promise<void> {
+  const { state } = await attachApp(ctx, app)
+  const { deviceId, appId } = app
+  ctx.say(`${deviceId}: clearState ${appId}, signed in to a secret world`)
+  try {
+    await state.device.clearState({ appId })
+    return
+  } catch (error) {
+    ctx.say(
+      `${deviceId}: clearState ${appId} failed (${messageOf(
+        error
+      )}), so it is uninstalled`
+    )
+  }
+  await ctx.devices.uninstall(deviceId, { appId })
+  ctx.say(`${deviceId}: uninstalled ${appId}`)
+}
+
+/**
  * Puts a phone back as a scenario should leave it, for one that could not:
  * the notifications away and the home screen up, then a detach, which ends a
  * recording left running. On an iPhone, Notification Center is the Cover

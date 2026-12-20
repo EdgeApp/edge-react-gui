@@ -2027,6 +2027,7 @@ describe('a lane on a secret world', () => {
         'link',
         'kill',
         'kill',
+        'clear',
         'release',
         `restore ${WORLD}`,
         'cli login-with-password',
@@ -2349,6 +2350,38 @@ describe('a lane on a secret world', () => {
     }
   })
 
+  it('uninstalls the app before the release when its clear fails, and checks', async () => {
+    const b = await secretBench()
+    let clears = 0
+    b.fake.devices.fail = ({ path }) =>
+      path.endsWith('/clearState') && ++clears > 2
+        ? { status: 502, code: 'DEVICE_ERROR', message: 'gone' }
+        : undefined
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    const end = b.events.slice(b.events.lastIndexOf('link'))
+    assert.deepEqual(end.slice(0, 5), [
+      'link',
+      'kill',
+      'kill',
+      'clear',
+      'release'
+    ])
+    assert.equal(b.fake.devices.uninstalls.at(-1)?.appId, 'co.edgesecure.app')
+    assert.ok(
+      b.deps.lines.some(line =>
+        /: clearState co\.edgesecure\.app failed \(.*\), so it is uninstalled$/.test(
+          line
+        )
+      ),
+      b.deps.lines.join('\n')
+    )
+    assert.ok(
+      b.deps.lines.some(line => line.endsWith(' uninstalled co.edgesecure.app'))
+    )
+    assert.equal(checks(b), 1)
+  })
+
   it('answers unread for every wallet, and asks nothing, while something may still change the stack', async () => {
     const tap = "await ctx.device('phone').tapOn({ text: 'x' })"
     const cases: Array<{
@@ -2365,6 +2398,21 @@ describe('a lane on a secret world', () => {
           // The stack link's kills work, and so does the stop between two:
           b.fake.devices.fail = ({ path }) =>
             path.endsWith('/killApp') && ++kills > 3
+              ? { status: 502, code: 'DEVICE_ERROR', message: 'gone' }
+              : undefined
+        },
+        statuses: ['harness-error', 'harness-error']
+      },
+      {
+        why: "the app could not be cleared of a secret world's sign-in",
+        second: as('user'),
+        change: b => {
+          let clears = 0
+          // Each scenario's own clear works; the one before the release,
+          // and the uninstall after it, do not:
+          b.fake.devices.fail = ({ method, path }) =>
+            (path.endsWith('/clearState') && ++clears > 2) ||
+            (method === 'DELETE' && path.includes('/apps/') && clears > 2)
               ? { status: 502, code: 'DEVICE_ERROR', message: 'gone' }
               : undefined
         },
