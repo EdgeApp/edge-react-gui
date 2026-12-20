@@ -555,6 +555,7 @@ describe('lint', () => {
       ["const serial = 'R5CT12ABCDE'", 'device-id'],
       ["const app = 'co.edgesecure.app'", 'app-id'],
       ["const path = '~/git/thing'", 'home-path'],
+      ["const path = '/home/ann/thing'", 'home-path'],
       ["import type { Stats } from 'node:fs'", 'node-import'],
       ['const { env: e } = process', 'process-env'],
       ['const p = globalThis.process', 'process-alias'],
@@ -595,7 +596,8 @@ describe('lint', () => {
       "await device.tapOn({ id: 'BTC2024ABCD' })",
       "await device.assertVisible({ 'text': 'edge.app' })",
       'const t = globalThis.setTimeout',
-      "ctx.log('the process starts')"
+      "ctx.log('the process starts')",
+      "id: 'navigation/home/shortcuts',"
     ]
     for (const line of clean) expect(lintText('x.ts', line)).toEqual([])
   })
