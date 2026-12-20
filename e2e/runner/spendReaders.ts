@@ -51,11 +51,21 @@ export const isEvmAddress = (raw: unknown): raw is string =>
 
 /** How long one request may take. */
 const ANSWER_MS = 10_000
-/** The greatest age of a server's newest block, so a server that fell behind never reads as "unspent". */
-export const MAX_BLOCK_AGE_MS = 60_000
+/** The greatest age of a server's newest block, when no time is asked for. */
+const MAX_BLOCK_AGE_MS = 60_000
+/**
+ * How long a server may take to have a block that will do, from when it is
+ * first asked: five of Ethereum's blocks, so one it lags behind by, or a node
+ * of it that has not seen the newest yet, is no failure.
+ */
+export const BLOCK_WAIT_MS = 60_000
+/** How long before a server that is behind is asked again. */
+const BLOCK_POLL_MS = 3000
 
 /** Why a server was passed over. It holds no text of the server's, which may quote the address. */
 class ServerFailure extends Error {}
+/** One that asking again in a moment may mend. */
+class ServerBehind extends ServerFailure {}
 
 /** Neither of a chain's servers answered: the count is unknown, not zero. */
 export class NonceUnread extends Error {
@@ -77,7 +87,17 @@ export interface NonceClient {
   ) => Promise<number>
 }
 
-export interface NonceClientOptions {
+/** What one capture or one check asks of its counts. */
+export interface NonceTerms {
+  /**
+   * Each count is of a block stamped at or after this, in milliseconds. When
+   * absent, of one at most a minute old.
+   */
+  after?: number
+  sleep?: (ms: number) => Promise<void>
+}
+
+export interface NonceClientOptions extends NonceTerms {
   /** The settings' `evmRpcServers`. */
   servers: Record<string, string[]>
   fetchFn?: typeof fetch
@@ -92,8 +112,11 @@ const PROVEN_CHAINS = new Set<string>()
 
 /**
  * Reads nonces for one capture or one check. A server first proves itself,
- * by its chain id and the age of its newest block, and one that failed is not
- * asked again: at most two requests a server and one a wallet.
+ * by its chain id and the time of its newest block, and each count is then
+ * read at that block, so a server that lags never reads as "unspent". When
+ * nothing lags that is at most two requests a server and one a wallet. One
+ * that is behind is asked again every 3 s for a minute, and one that failed
+ * is not asked again.
  */
 export function nonceClient(options: NonceClientOptions): NonceClient {
   const {
@@ -101,9 +124,14 @@ export function nonceClient(options: NonceClientOptions): NonceClient {
     fetchFn = fetch,
     now = Date.now,
     answerMs = ANSWER_MS,
-    provenChains = PROVEN_CHAINS
+    provenChains = PROVEN_CHAINS,
+    after,
+    sleep = async ms => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    }
   } = options
-  const proofs = new Map<string, Promise<void>>()
+  /** Each server's block that the counts are read at, as it wrote the number. */
+  const proofs = new Map<string, Promise<string>>()
   const failures = new Map<string, string>()
 
   const ask = async (
@@ -151,7 +179,7 @@ export function nonceClient(options: NonceClientOptions): NonceClient {
     }
     if (reply?.error != null) {
       const { code } = reply.error
-      throw new ServerFailure(
+      throw new ServerBehind(
         `JSON-RPC error${Number.isInteger(code) ? ` ${String(code)}` : ''}`
       )
     }
@@ -167,7 +195,22 @@ export function nonceClient(options: NonceClientOptions): NonceClient {
     return count
   }
 
-  const prove = async (url: string, chainId: number): Promise<void> => {
+  /** Asks again, until `ends`, while the server is behind. */
+  const untilCaughtUp = async <T>(
+    ends: number,
+    work: () => Promise<T>
+  ): Promise<T> => {
+    while (true) {
+      try {
+        return await work()
+      } catch (error: unknown) {
+        if (!(error instanceof ServerBehind) || now() >= ends) throw error
+      }
+      await sleep(BLOCK_POLL_MS)
+    }
+  }
+
+  const prove = async (url: string, chainId: number): Promise<string> => {
     const proven = `${chainId} ${url}`
     if (!provenChains.has(proven)) {
       const answered = asCount(await ask(url, 'eth_chainId', []), 'eth_chainId')
@@ -177,12 +220,17 @@ export function nonceClient(options: NonceClientOptions): NonceClient {
       provenChains.add(proven)
     }
     const method = 'eth_getBlockByNumber'
-    const block = await ask(url, method, ['latest', false])
-    const { timestamp } = (block ?? {}) as { timestamp?: unknown }
-    const age = now() - asCount(timestamp, method) * 1000
-    if (age > MAX_BLOCK_AGE_MS) {
-      throw new ServerFailure(`a newest block ${Math.round(age / 1000)} s old`)
-    }
+    return await untilCaughtUp(now() + BLOCK_WAIT_MS, async () => {
+      const block = await ask(url, method, ['latest', false])
+      const { number, timestamp } = (block ?? {}) as Record<string, unknown>
+      asCount(number, method)
+      const stamped = asCount(timestamp, method) * 1000
+      if (stamped < (after ?? now() - MAX_BLOCK_AGE_MS)) {
+        const age = Math.round((now() - stamped) / 1000)
+        throw new ServerBehind(`a newest block ${age} s old`)
+      }
+      return String(number)
+    })
   }
 
   return {
@@ -200,10 +248,15 @@ export function nonceClient(options: NonceClientOptions): NonceClient {
           try {
             const proof = proofs.get(url) ?? prove(url, reader.chainId)
             proofs.set(url, proof)
-            await proof
+            const block = await proof
             const method = 'eth_getTransactionCount'
+            // Another node of the server's may not have that block yet, and
+            // then refuses, where 'latest' would be its own older one:
             const nonce = asCount(
-              await ask(url, method, [address, 'latest']),
+              await untilCaughtUp(
+                now() + BLOCK_WAIT_MS,
+                async () => await ask(url, method, [address, block])
+              ),
               method
             )
             // A count only grows, so a lower one is an older state's:

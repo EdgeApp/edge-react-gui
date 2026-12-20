@@ -2,11 +2,18 @@
 // its files, its committed half in a checkout, a CLI that answers for its
 // accounts, and a clock two loops can wait on at once.
 
-import { mkdirSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { join } from 'node:path'
 
 import type { WorldAccount, WorldFiles, WorldWallet } from '../../stack/world'
 import type { EdgeCli, SessionOptions } from '../edgeCli'
+import type { RunDeps } from '../run'
 
 export const CAPTURED_AT = '2026-12-20T10:00:00.000Z'
 /** An EVM wallet's count in the blob. */
@@ -88,6 +95,30 @@ export const privateTexts = (files: WorldFiles): string[] =>
     ])
   ])
 
+/** Every file under a directory, as its path and its text. */
+export const textsUnder = (dir: string): string[] =>
+  (readdirSync(dir, { recursive: true }) as string[])
+    .map(name => join(dir, name))
+    .filter(path => statSync(path).isFile())
+    .map(path => `${path}\n${readFileSync(path, 'utf8')}`)
+
+/** Records the arguments of each restore, and restores as before. */
+export function recordRestores(
+  deps: Pick<RunDeps, 'control'>,
+  handle: Parameters<RunDeps['control']>[0]
+): unknown[][] {
+  const sent: unknown[][] = []
+  const control = deps.control(handle)
+  deps.control = () => ({
+    ...control,
+    restoreWorld: async (...args) => {
+      sent.push(args)
+      return await control.restoreWorld(...args)
+    }
+  })
+  return sent
+}
+
 export interface FakeTransaction {
   txid: string
   isSend: boolean
@@ -107,7 +138,16 @@ export interface FakeHistory {
   detectedTokenIds?: string[]
   /** The command that fails for it. */
   fails?: string
+  /** Its wallets are listed with no `syncStatus`. */
+  noSyncStatus?: boolean
 }
+
+/** An account that sent one transaction since the capture. */
+export const SPENT: FakeHistory = {
+  transactions: [{ txid: 'a', isSend: true }]
+}
+/** An account whose wallets never finish syncing. */
+export const NEVER_SYNCS: FakeHistory = { ratio: () => 0.5 }
 
 /** A clock that several loops wait on at once: it moves to the next wake when all wait. */
 export function fakeTimeline(start = Date.parse('2026-12-20T12:00:00.000Z')): {
@@ -154,11 +194,14 @@ export function fakeHistoryCli(
   opened: SessionOptions[]
   calls: Array<{ args: string[]; env: Record<string, string>; role?: string }>
   closed: () => number
+  /** How many sessions were aborted. */
+  aborted: () => number
 } {
   const opened: SessionOptions[] = []
   const calls: ReturnType<typeof fakeHistoryCli>['calls'] = []
   const since = new Map<string, number>()
   let closed = 0
+  let aborted = 0
   const { accounts } = files.accounts
   const flag = (args: string[], name: string): string | undefined =>
     args.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3)
@@ -187,7 +230,9 @@ export function fakeHistoryCli(
             const totalRatio = type === 'wallet:ethereum' ? 0.25 : synced
             return {
               walletId: id,
-              syncStatus: { totalRatio },
+              ...(history.noSyncStatus === true
+                ? {}
+                : { syncStatus: { totalRatio } }),
               syncRatio: `${Math.round(totalRatio * 100)}%`,
               enabledTokenIds: history.enabledTokenIds ?? [],
               detectedTokenIds: history.detectedTokenIds ?? []
@@ -196,11 +241,16 @@ export function fakeHistoryCli(
       }
     }
     const from = Date.parse(flag(args, 'start-date') ?? '')
+    // With no end date, a plugin stops at now:
+    const end = flag(args, 'end-date')
+    const to = end == null ? now() : Date.parse(end)
     return {
       transactions: transactions
         .filter(
-          ({ tokenId, date = '2026-12-20T11:00:00.000Z' }) =>
-            tokenId === flag(args, 'token-id') && Date.parse(date) >= from
+          ({ tokenId, date = new Date(now()).toISOString() }) =>
+            tokenId === flag(args, 'token-id') &&
+            Date.parse(date) >= from &&
+            Date.parse(date) <= to
         )
         .map(({ txid, isSend }) => ({ txid, isSend, ourReceiveAddresses: [] }))
     }
@@ -209,6 +259,7 @@ export function fakeHistoryCli(
     opened,
     calls,
     closed: () => closed,
+    aborted: () => aborted,
     cli: {
       open: options => {
         opened.push(options)
@@ -244,7 +295,9 @@ export function fakeHistoryCli(
           close: async () => {
             ++closed
           },
-          abort: () => {}
+          abort: () => {
+            ++aborted
+          }
         }
       }
     }

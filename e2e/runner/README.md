@@ -902,12 +902,20 @@ rest. With the app stopped and the stack still up, each wallet of each account
 gets one answer. `SPEND_READERS` (`spendReaders.ts`) says how its chain is read:
 
 - An EVM wallet by its count of sent transactions, from the chain's public RPC
-  servers (`evmRpcServers`, Settings), a minute after the app stopped. A count
-  above the captured one is a spend.
+  servers (`evmRpcServers`, Settings). The count is read at a block stamped at
+  least a minute after the app stopped, five of Ethereum's blocks, so what the
+  app sent last has been mined into it however far the server lags. A server
+  is given a minute more to have such a block, asked every 3 s, before the
+  other is asked. A count above the captured one is a spend; one mined later
+  is found by the next check.
 - Any other by its history. The world is restored again, and one CLI session
   signs in to every account with such a wallet. They sync together, for at most
-  5 minutes each and 20 in all. Then each one's transactions since `capturedAt`
-  are read, of the coin and of its tokens. Its `cli.log`, in
+  5 minutes each and 20 in all. Then each one's transactions are read, of the
+  coin and of its tokens, from two hours before `capturedAt` to a day after
+  now: a transaction is dated by its block, whose stamp may trail the real
+  time or lead it by up to two hours. So an account's last send before its
+  capture must be older than two hours, or each check finds it. If a read
+  fails after a spend was found, the spend stands. Its `cli.log`, in
   `<lane dir>/unspent-<world>/`, holds the commands and not the answers, which
   name addresses nothing could hide.
 
@@ -931,6 +939,12 @@ its accounts (`accountRoles` in `result.json`) counts as having used them all.
 
 Every lane that runs a scenario on a world that was spent from finds that spend
 again, until the world is captured again (`world capture`).
+
+A stray error during the check cuts it off: it starts no other call, and its
+waits end. What it read by then stands, a spend above all, and the rest is
+`unread`. A check that has not ended three minutes later has its CLI session
+ended before the stack goes, and the lane's later secret worlds are not
+checked: their wallets are `unread`.
 
 Ctrl-C, SIGTERM or SIGHUP during the check kills its CLI session's engine and
 removes the session's home, which names the account
