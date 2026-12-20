@@ -4,6 +4,7 @@ import {
   type CliResult,
   type CliRunner
 } from '../core/cliCalls'
+import type { HierarchyNode } from '../core/device'
 import { type FakeDevice, makeFakeDevice } from './fakeDevice'
 import { cliAnswer } from './fakePeer'
 
@@ -33,6 +34,8 @@ const NEW_PIN = ['Your PIN is a 4 digit code', '^SKIP$']
 export interface FakeTwoFactorOptions {
   /** What the phone shows first; the 2FA scene with 2FA on by default. */
   start?: 'on' | 'settings'
+  /** The key's row is labelled as an iPhone labels it: "Show 2FA code, ". */
+  ios?: boolean
   /** The texts the scene shows as the key. */
   keys?: string[]
   /** Taps on "Show 2FA code" that the scene swallows before one works. */
@@ -72,6 +75,17 @@ export function makeFakeTwoFactor(
     screen: [...extraScreen, ...(start === 'on' ? ON : SETTINGS_LOCKED)],
     boundsOf: { 'Show 2FA code': KEY_ROW, 'Hide 2FA code': KEY_ROW }
   })
+  if (options.ios === true) {
+    const read = device.hierarchy.bind(device)
+    device.hierarchy = async () => {
+      const tree = await read()
+      const label = (node: HierarchyNode): HierarchyNode =>
+        /^(Show|Hide) 2FA code$/.test(node.text ?? '')
+          ? { ...node, text: `${String(node.text)}, ` }
+          : node
+      return { ...tree, children: tree.children?.map(label) }
+    }
+  }
   const show = (texts: string[]): void => {
     device.screen.splice(0, device.screen.length, ...texts)
   }

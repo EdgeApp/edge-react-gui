@@ -3,7 +3,7 @@ import type { EdgeE2eContext } from '../core/context'
 import {
   type EdgeDevice,
   ELEMENT_TIMEOUT_MS,
-  findInHierarchy,
+  type HierarchyNode,
   hierarchyTexts
 } from '../core/device'
 import { CheckpointFailure, HarnessError } from '../core/result'
@@ -56,6 +56,18 @@ export async function unlockSettings(
 }
 
 /**
+ * The row with this text. Android has the text by itself; an iPhone has only
+ * the touchable row, whose label joins its texts, "Show 2FA code, ".
+ */
+function rowOf(tree: HierarchyNode, text: string): HierarchyNode | undefined {
+  if (tree.text?.split(', ').includes(text) === true) return tree
+  for (const child of tree.children ?? []) {
+    const found = rowOf(child, text)
+    if (found != null) return found
+  }
+}
+
+/**
  * Puts the key away, and proves it gone by the row that shows it being back.
  * The scene can swallow a tap, so each read that still has the key's row
  * taps it again.
@@ -65,12 +77,10 @@ async function hideKey(device: EdgeDevice): Promise<void> {
     device,
     KEY_WAIT_MS,
     async tree => {
-      const row = findInHierarchy(tree, { text: HIDE_KEY_TEXT })
+      const row = rowOf(tree, HIDE_KEY_TEXT)
       if (row?.bounds != null) await tapCenter(device, { bounds: row.bounds })
       if (row != null) return undefined
-      return findInHierarchy(tree, { text: SHOW_KEY_TEXT }) == null
-        ? undefined
-        : true
+      return rowOf(tree, SHOW_KEY_TEXT) == null ? undefined : true
     },
     KEY_PAUSE_MS
   )
@@ -103,7 +113,7 @@ export async function readTwoFactorKey(
     timeout: ELEMENT_TIMEOUT_MS
   })
   await device.waitForAnimationToEnd({})
-  const row = findInHierarchy(await device.hierarchy(), { text: SHOW_KEY_TEXT })
+  const row = rowOf(await device.hierarchy(), SHOW_KEY_TEXT)
   if (row?.bounds == null) {
     throw new HarnessError(
       `The hierarchy gives no bounds for the row "${SHOW_KEY_TEXT}"`
@@ -118,9 +128,7 @@ export async function readTwoFactorKey(
       device,
       KEY_WAIT_MS,
       tree =>
-        findInHierarchy(tree, { text: HIDE_KEY_TEXT }) == null
-          ? undefined
-          : hierarchyTexts(tree),
+        rowOf(tree, HIDE_KEY_TEXT) == null ? undefined : hierarchyTexts(tree),
       KEY_PAUSE_MS
     )
     if (texts == null) {

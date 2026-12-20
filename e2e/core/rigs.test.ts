@@ -1183,25 +1183,28 @@ describe('the 2FA rigs', () => {
   const safe = (steps: string[]): string[] =>
     steps.filter(step => step !== 'hierarchy' && step !== KEY_TAP)
 
-  it('reads the key once, and hides it again, with no step that could save it', async () => {
-    const { device } = makeFakeTwoFactor()
-    const logs: string[] = []
-    expect(await settle(readTwoFactorKey(contextOf(device, logs)))).toBe(
-      FAKE_KEY
-    )
-    expect(device.steps()).toEqual([
-      'assertVisible Show 2FA code',
-      'waitForAnimationToEnd',
-      'hierarchy',
-      KEY_TAP,
-      'hierarchy',
-      'hierarchy',
-      KEY_TAP,
-      'hierarchy'
-    ])
-    expect(device.screen).toContain('Show 2FA code')
-    expect(traces(device, logs)).not.toContain(FAKE_KEY)
-  })
+  it.each([false, true])(
+    'reads the key once, and hides it again, with no step that could save it (iPhone: %s)',
+    async ios => {
+      const { device } = makeFakeTwoFactor({ ios })
+      const logs: string[] = []
+      expect(await settle(readTwoFactorKey(contextOf(device, logs)))).toBe(
+        FAKE_KEY
+      )
+      expect(device.steps()).toEqual([
+        'assertVisible Show 2FA code',
+        'waitForAnimationToEnd',
+        'hierarchy',
+        KEY_TAP,
+        'hierarchy',
+        'hierarchy',
+        KEY_TAP,
+        'hierarchy'
+      ])
+      expect(device.screen).toContain('Show 2FA code')
+      expect(traces(device, logs)).not.toContain(FAKE_KEY)
+    }
+  )
 
   it('taps again to hide the key when the scene swallows a tap', async () => {
     const { device } = makeFakeTwoFactor({ hideFailures: 2 })
