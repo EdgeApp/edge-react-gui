@@ -356,6 +356,7 @@ What signs in to an account keeps files of its own, under the temporary
 directory, in a directory only you can read (mode 0700):
 
 - `world capture` and `world verify` give edge-core-js one for its files, which hold each login's PIN key. It is removed when the command ends, and on Ctrl-C, SIGTERM and SIGHUP.
+- A CLI session, of a scenario's `ctx.cli` or of the check after a lane, has a home, `/tmp/e2e-cli-*`. It holds the username and the wallets' addresses in clear, with core's login files, and no password. It is removed, once its engine has stopped, when the scenario or the check ends. On the same signals the check ends its session and removes the home too. A scenario's session stays after one, signed in, until the next build of the CLI [removes it](runner/README.md#the-run), as either does after a SIGKILL.
 
 Three things are not hidden:
 

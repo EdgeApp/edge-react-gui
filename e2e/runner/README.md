@@ -730,7 +730,8 @@ it; a test file of another checkout blocks. In order:
    killed before that (Ctrl-C, SIGKILL) leaves its session, and its
    detached engine, which keeps a signed-in account syncing with the stack:
    each home names the run that opened it (`e2e-owner.json`: pid, start,
-   bundle copy, stack). Every CLI build reaps first, before it reads the
+   bundle copy, stack). The one session a signal does end is that of the
+   [check after a lane](#after-a-lane-on-a-secret-world). Every CLI build reaps first, before it reads the
    checkout's `config.json`, so a build step 2 refuses still reaps: every
    one of this user's homes whose run is gone, judged as a lock's holder
    is. Runs that start together claim a home first, by renaming it to
@@ -838,7 +839,8 @@ installed once:
 
 6. After scenarios on secret worlds, the app is stopped and the phone
    released, and the lane [looks for spends](#after-a-lane-on-a-secret-world).
-   The lane's status is taken after that.
+   The lane's status is taken after that. A spend, or an account nobody could
+   read, makes it a `harness-error`, unless a scenario `failed`.
 7. The phone is released, if it has not been, and the stack is taken down, unless a scenario
    `failed`. Then the stack stays up, and the app on the phone is stopped
    before the release, so it cannot sync into a world a re-run restores. When
@@ -872,13 +874,15 @@ scenario, with every secret hidden:
 - `lane`, `id`, `surface`, `with`, `startedAt` and `minutes`, elapsed;
 - `label`, its phone's lease label, which no other run has;
 - `status` and `exitCode`, only once the lane has ended. The status is the
-  worst of its scenarios': `failed`, `harness-error`, `blocked`,
-  `needs-review`, `unbaselined`, then `passed`. The exit code is that
-  status's;
+  worst of its scenarios', of what stopped the lane, and of the
+  [check](#after-a-lane-on-a-secret-world)'s: `failed`, `harness-error`,
+  `blocked`, `needs-review`, `unbaselined`, then `passed`. The exit code is
+  that status's;
 - `reason`, when the lane itself stopped: in steps 2 to 4, with no phone,
   with its lease ended, with a scenario that did not stop running, or on a
   stray error that came while no scenario's own code ran, in a scenario's
-  set-up say;
+  set-up say. Else, when the check made the lane a `harness-error`, the
+  wallets it holds against it;
 - `stack`: `id`, `name`, `expiresAt`, and `kept`, true when the lane ended
   and left it up (a scenario failed, or it could not be taken down);
 - `phone`: `id`, `class` and `os`;
@@ -907,23 +911,31 @@ gets one answer. `SPEND_READERS` (`spendReaders.ts`) says how its chain is read:
   `<lane dir>/unspent-<world>/`, holds the commands and not the answers, which
   name addresses nothing could hide.
 
-| Answer            | Means                                                      | Scenarios that asked for the account        |
-| ----------------- | ---------------------------------------------------------- | ------------------------------------------- |
-| `unspent`         | it was read, and sent nothing                              | none changes                                |
-| `spent`           | it has sent `sent` transactions since the capture          | each becomes a `harness-error`              |
-| `unread`          | its history could not be read, or nothing could be checked | each `passed` one becomes a `harness-error` |
-| `could not check` | both RPC servers of an EVM wallet's chain failed           | none changes                                |
+| Answer            | Means                                                      | Scenarios that asked for the account        | The lane        |
+| ----------------- | ---------------------------------------------------------- | ------------------------------------------- | --------------- |
+| `unspent`         | it was read, and sent nothing                              | none changes                                | no change       |
+| `spent`           | it has sent `sent` transactions since the capture          | each becomes a `harness-error`              | `harness-error` |
+| `unread`          | its history could not be read, or nothing could be checked | each `passed` one becomes a `harness-error` | `harness-error` |
+| `could not check` | both RPC servers of an EVM wallet's chain failed           | none changes                                | no change       |
+
+The lane changes whichever scenario asked for the account, and even when none
+did. A lane with a scenario that `failed` stays `failed`, which is worse.
 
 Every wallet is `unread`, with no check, when the app could not be stopped, the
 phone's lease has ended, or what a stray error ended may still run. `could not
-check` changes no scenario because those servers are public, and a spend it
+check` changes nothing because those servers are public, and a spend it
 missed is not lost: the next check compares with the same captured count. A
 scenario changed here says the wallet and its earlier status in its `reason`,
 in `lane.json` and in its own `result.json`. A scenario that left no record of
 its accounts (`accountRoles` in `result.json`) counts as having used them all.
 
-A world that was spent from fails every lane until it is captured again
-(`world capture`).
+Every lane that runs a scenario on a world that was spent from finds that spend
+again, until the world is captured again (`world capture`).
+
+Ctrl-C, SIGTERM or SIGHUP during the check kills its CLI session's engine and
+removes the session's home, which names the account
+([Secret worlds](../README.md#secret-worlds)), before the lane ends with no
+`status`.
 
 ### Several lanes
 
@@ -955,7 +967,7 @@ two minutes the command then lets go of each one's phone and stack, as for any
 lane whose process ended early (below), even when the Ctrl-C also ended the
 `tee` its output goes to. Those lanes count as harness errors, so it exits 3,
 or 1 when a lane had already failed. It touches no other lease
-or stack. A `lane run` of its own that is interrupted lets go of nothing, as a
+or stack. A `lane run` of its own that is interrupted lets go of neither, as a
 `run`: its phone stays leased until the lease's window ends, and `stack status`
 lists its stack.
 

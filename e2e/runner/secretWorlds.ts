@@ -20,7 +20,9 @@
 // log is dropped.
 //
 // Nothing may spend from one. `checkUnspent` looks, after a lane, for anything
-// its wallets have sent since the capture.
+// its wallets have sent since the capture. The CLI session it signs in with
+// keeps usernames and addresses in its private home while it is open, and is
+// ended, home and all, when the check ends or a signal ends the process.
 
 import { execFileSync } from 'node:child_process'
 import {
@@ -139,7 +141,7 @@ export interface SecretWorldDeps {
   /** Where the scratch directory is made. */
   scratchRoot?: string
   /** This process: its signals and stray errors, and what ends it. */
-  process?: Pick<NodeJS.Process, 'kill' | 'off' | 'on' | 'pid'>
+  process?: SignalTarget
 }
 
 export interface CaptureOptions {
@@ -450,6 +452,30 @@ function sweepScratch(root: string): void {
   }
 }
 
+type SignalTarget = Pick<NodeJS.Process, 'kill' | 'off' | 'on' | 'pid'>
+
+/**
+ * Has `clear` run when a signal ends the process, which then ends as it would
+ * have. Answers what takes that back.
+ */
+function clearOnSignal(proc: SignalTarget, clear: () => void): () => void {
+  const off = (): void => {
+    for (const signal of SIGNALS) proc.off(signal, onSignal)
+  }
+  const onSignal = (signal: NodeJS.Signals): void => {
+    try {
+      clear()
+    } finally {
+      // Only now: a second signal, such as the SIGTERM `lanes run` sends
+      // after a Ctrl-C, would otherwise end the process halfway through.
+      off()
+      proc.kill(proc.pid, signal)
+    }
+  }
+  for (const signal of SIGNALS) proc.on(signal, onSignal)
+  return off
+}
+
 /**
  * Runs a step with a private directory for edge-core-js's files, which hold
  * each login's PIN key. It goes when the step ends, and on a signal, which
@@ -464,17 +490,13 @@ async function withScratch<T>(
   // `mkdtemp` makes it with mode 0700:
   const dir = mkdtempSync(join(root, `${SCRATCH}${proc.pid}-`))
   const clear = (): void => {
-    for (const signal of SIGNALS) proc.off(signal, onSignal)
     rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
   }
-  const onSignal = (signal: NodeJS.Signals): void => {
-    clear()
-    proc.kill(proc.pid, signal)
-  }
-  for (const signal of SIGNALS) proc.on(signal, onSignal)
+  const off = clearOnSignal(proc, clear)
   try {
     return await step(dir)
   } finally {
+    off()
     clear()
   }
 }
@@ -982,6 +1004,8 @@ export interface UnspentDeps {
   key: ApiKeyPair
   /** Makes the nonce reader of one check. */
   nonces: () => NonceClient
+  /** This process: its signals, and what ends it. */
+  process?: SignalTarget
 }
 
 export interface UnspentOptions {
@@ -1096,6 +1120,7 @@ async function readHistories(
 
   let doing = 'the restore'
   let session: CliSession | undefined
+  let off = (): void => {}
   const ask = async <T>(
     args: string[],
     env: Record<string, string>,
@@ -1162,6 +1187,7 @@ async function readHistories(
       key: deps.key,
       answers: false
     })
+    off = clearOnSignal(deps.process ?? process, session.abort)
 
     const syncing: Array<{
       wallets: WorldWallet[]
@@ -1241,6 +1267,7 @@ async function readHistories(
     await session?.close().catch((error: unknown) => {
       say(`the CLI session did not close: ${errorMessage(error)}`)
     })
+    off()
   }
 }
 
