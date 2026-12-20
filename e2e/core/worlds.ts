@@ -1,9 +1,22 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { join } from 'node:path'
 
 import baseX from 'base-x'
-import type { EdgeAccount, EdgeContext, EdgeCurrencyWallet } from 'edge-core-js'
+import type {
+  EdgeAccount,
+  EdgeContext,
+  EdgeCurrencyWallet,
+  EdgeOnLog,
+  EdgeWalletInfoFull
+} from 'edge-core-js'
 
 import {
   findOwnedDocs,
@@ -18,17 +31,82 @@ const base58 = baseX(
   '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
 )
 
+interface DeclaredAccount {
+  role: string
+  ipValidation: 'bypass' | 'enforce'
+  wallets: Array<{ type: string; name: string }>
+}
+
+/** An account with what signs in to it. */
+export interface AccountSpec extends DeclaredAccount {
+  username: string
+  password: string
+  /** Left out, the account has no PIN. */
+  pin?: string
+}
+
 /** What `world.ts` declares: the accounts, and the wallets each one holds. */
 export interface WorldSpec {
-  accounts: Array<{
-    role: string
-    username: string
-    password: string
-    /** Left out, the account has no PIN. */
-    pin?: string
-    ipValidation: 'bypass' | 'enforce'
-    wallets: Array<{ type: string; name: string }>
-  }>
+  accounts: AccountSpec[]
+}
+
+/**
+ * What a secret world's `world.ts` declares. It names no credential: those
+ * are in the world's blob. Its accounts are all `bypass`, since the check
+ * after a lane signs in to them from a new device.
+ */
+export interface SecretWorldSpec {
+  accounts: Array<DeclaredAccount & { ipValidation: 'bypass' }>
+}
+
+/**
+ * Whether a world is kept outside the repository: only its declaration and
+ * the hash of its blob are committed.
+ */
+export const isSecretWorld = (world: string): boolean =>
+  world.startsWith('secret')
+
+/** The file that pins a secret world's blob by its SHA-256. */
+export const WORLD_PIN = 'pin.sha256'
+
+const SECRET_WORLD_FILES = ['world.ts', 'expected.json', WORLD_PIN]
+
+/**
+ * What a secret world's directory holds that the repository may not: any
+ * file or directory but its declaration, expectations and pin. `.DS_Store`
+ * is Finder's, and git ignores it.
+ */
+export function secretWorldStrays(dir: string): string[] {
+  if (!existsSync(dir)) return []
+  return readdirSync(dir, { withFileTypes: true })
+    .filter(
+      entry =>
+        entry.name !== '.DS_Store' &&
+        !(entry.isFile() && SECRET_WORLD_FILES.includes(entry.name))
+    )
+    .map(entry => (entry.isDirectory() ? `${entry.name}/` : entry.name))
+    .sort()
+}
+
+/** The SHA-256 a secret world's directory pins, or nothing when it pins none. */
+export function readWorldPin(dir: string): string | undefined {
+  const path = join(dir, WORLD_PIN)
+  if (!existsSync(path) || !statSync(path).isFile()) return
+  return /^([0-9a-f]{64})\n?$/.exec(readFileSync(path, 'utf8'))?.[1]
+}
+
+/** An ISO UTC time, as `Date.toISOString` writes it, its fraction optional. */
+export const isUtcTime = (raw: unknown): raw is string =>
+  typeof raw === 'string' &&
+  /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(raw) &&
+  !Number.isNaN(Date.parse(raw))
+
+/** An account that cannot be captured or built as it is: its author must change it. */
+export class WorldRefusal extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'WorldRefusal'
+  }
 }
 
 /** One pair of `e2e/fixtures/stack/apiKeys.json`. */
@@ -48,6 +126,8 @@ export interface OpenContextOptions {
   /** edge-core-js's disk in Node: a fresh directory per build or verify. */
   path: string
   log?: (line: string) => void
+  /** Takes edge-core-js's own log, which otherwise goes to `console.info`. */
+  onLog?: EdgeOnLog
 }
 
 export type OpenContext = (opts: OpenContextOptions) => Promise<EdgeContext>
@@ -60,6 +140,10 @@ export interface WorldDeps {
   scratchDir: string
   /** How long a wallet may take to appear or to give an address. */
   walletTimeoutMs?: number
+  /** Takes edge-core-js's own log, which otherwise goes to `console.info`. */
+  onLog?: EdgeOnLog
+  /** Told of each wallet as soon as it is read, so its address can be hidden. */
+  onWallet?: (wallet: WorldWallet) => void
 }
 
 const API_KEY_ROLES: ApiKeyRole[] = ['app', 'harness', 'cli']
@@ -155,6 +239,147 @@ async function readAddress(wallet: EdgeCurrencyWallet): Promise<string> {
 }
 
 /**
+ * The key and wallet of each one `world.ts` declares, in its order, taking
+ * each once. `allKeys` is read and not `activeWalletIds`, which leaves out a
+ * wallet whose plugin this context did not load: the very one the
+ * declaration forgot. An error names the wallet's type, and never its name or
+ * id.
+ */
+function matchWallets(
+  account: EdgeAccount,
+  declared: DeclaredAccount,
+  where: string
+): EdgeCurrencyWallet[] {
+  const left = account.allKeys.filter(({ type }) => type.startsWith('wallet:'))
+  const stateOf = ({
+    archived,
+    deleted,
+    hidden
+  }: Partial<EdgeWalletInfoFull>): string =>
+    deleted === true
+      ? 'deleted'
+      : archived === true
+      ? 'archived'
+      : hidden === true
+      ? 'hidden'
+      : 'active'
+  for (const info of left) {
+    const state = stateOf(info)
+    if (state !== 'archived' && state !== 'deleted') continue
+    throw new WorldRefusal(
+      `${where} has ${state === 'archived' ? 'an' : 'a'} ${state} ${
+        info.type
+      } wallet, which the app can restore and nothing here can read: use an account without one`
+    )
+  }
+
+  const wallets = declared.wallets.map(({ type, name }) => {
+    const at = left.findIndex(
+      info =>
+        info.type === type && account.currencyWallets[info.id]?.name === name
+    )
+    if (at < 0) {
+      throw new WorldRefusal(
+        `${where} lacks a ${type} wallet that world.ts declares`
+      )
+    }
+    const [info] = left.splice(at, 1)
+    return account.currencyWallets[info.id]
+  })
+  if (left.length > 0) {
+    throw new WorldRefusal(
+      `${where} has a wallet world.ts does not declare: ${left
+        .map(info => `${stateOf(info)} ${info.type}`)
+        .join(', ')}`
+    )
+  }
+  return wallets
+}
+
+/**
+ * Signs in to each account through `open`, syncs it, and reads what its
+ * `accounts.json` row holds: its login id, its sync repositories, and the id
+ * and address of every wallet, which must be the ones it declares.
+ */
+export async function describeAccounts(
+  world: string,
+  specs: AccountSpec[],
+  open: (context: EdgeContext, want: AccountSpec) => Promise<EdgeAccount>,
+  key: ApiKeyPair,
+  hosts: StackHandle['hosts'],
+  deps: Omit<WorldDeps, 'control'> & {
+    /** Names edge-core-js's disk within the scratch directory. */
+    disk: string
+  }
+): Promise<WorldAccount[]> {
+  const { log, onLog, onWallet, walletTimeoutMs = 60000 } = deps
+  const context = await deps.openContext({
+    hosts,
+    key,
+    pluginIds: pluginIdsFor(specs),
+    path: join(deps.scratchDir, deps.disk),
+    log,
+    ...(onLog == null ? {} : { onLog })
+  })
+  const accounts: WorldAccount[] = []
+  try {
+    for (const want of specs) {
+      const where = `world ${world}: ${want.role}`
+      const account = await open(context, want)
+      await withTimeout(account.sync(), walletTimeoutMs, 'Syncing the account')
+      await withTimeout(
+        account.waitForAllWallets(),
+        walletTimeoutMs,
+        'Loading the wallets'
+      )
+      for (const wallet of Object.values(account.currencyWallets)) {
+        // A wallet's name is in its own repository. A new wallet's files
+        // reach the sync server now, not on some later timer:
+        await withTimeout(
+          wallet.sync(),
+          walletTimeoutMs,
+          `Syncing a ${wallet.type} wallet`
+        )
+      }
+      const wallets: WorldWallet[] = []
+      const found = matchWallets(account, want, where)
+      for (const [i, { name, type }] of want.wallets.entries()) {
+        const row: WorldWallet = { name, type, id: found[i].id }
+        try {
+          row.receiveAddress = await withTimeout(
+            readAddress(found[i]),
+            walletTimeoutMs,
+            `The ${type} address`
+          )
+        } catch (error: unknown) {
+          log(
+            `world ${world}: ${name} has no receive address: ${String(error)}`
+          )
+        }
+        onWallet?.(row)
+        wallets.push(row)
+      }
+      const loginId = loginIdToBase64(account.rootLoginId)
+      accounts.push({
+        role: want.role,
+        username: want.username,
+        password: want.password,
+        ...(want.pin == null ? {} : { pin: want.pin }),
+        ipValidation: want.ipValidation,
+        loginId,
+        loginIds: [loginId],
+        repos: await repoIdsOf(account),
+        wallets
+      })
+      await account.logout()
+    }
+  } finally {
+    await context.close()
+  }
+  return accounts
+}
+
+/**
  * Builds a world on a running stack: creates each account and its wallets
  * through the stack's login and sync servers, then dumps every document
  * those accounts own, read back through the control server.
@@ -167,83 +392,95 @@ export async function buildWorld(
   deps: WorldDeps
 ): Promise<WorldFiles> {
   const { control, log, walletTimeoutMs = 60000 } = deps
-  const context = await deps.openContext({
-    hosts,
-    key,
-    pluginIds: pluginIdsFor(spec.accounts),
-    path: join(deps.scratchDir, `build-${world}`),
-    log
-  })
-  const accounts: WorldAccount[] = []
-  try {
-    for (const want of spec.accounts) {
-      log(`world ${world}: creating ${want.role}`)
-      if (!(await context.usernameAvailable(want.username))) {
-        throw new Error(
-          `world ${world}: ${want.username} already exists on this stack; build on a fresh stack`
-        )
-      }
-      const pin = want.pin == null ? {} : { pin: want.pin }
-      const account = await context.createAccount({
-        username: want.username,
-        password: want.password,
-        ...pin
-      })
-      const wallets: WorldWallet[] = []
-      for (const { type, name } of want.wallets) {
-        const wallet = await withTimeout(
-          account.createCurrencyWallet(type, {
-            name,
-            fiatCurrencyCode: 'iso:USD'
-          }),
-          walletTimeoutMs,
-          `Creating ${type}`
-        )
-        const row: WorldWallet = { name, type, id: wallet.id }
-        try {
-          row.receiveAddress = await withTimeout(
-            readAddress(wallet),
-            walletTimeoutMs,
-            `The ${type} address`
-          )
-        } catch (error: unknown) {
-          log(
-            `world ${world}: ${name} has no receive address: ${String(error)}`
-          )
-        }
-        wallets.push(row)
-        // Its files reach the sync server now, not on some later timer:
-        await withTimeout(wallet.sync(), walletTimeoutMs, `Syncing ${name}`)
-      }
-      await withTimeout(account.sync(), walletTimeoutMs, 'Syncing the account')
-      const loginId = loginIdToBase64(account.rootLoginId)
-      accounts.push({
-        role: want.role,
-        username: want.username,
-        password: want.password,
-        ...pin,
-        ipValidation: want.ipValidation,
-        loginId,
-        loginIds: [loginId],
-        repos: await repoIdsOf(account),
-        wallets
-      })
-      await account.logout()
+  const create = async (
+    context: EdgeContext,
+    want: AccountSpec
+  ): Promise<EdgeAccount> => {
+    log(`world ${world}: creating ${want.role}`)
+    if (!(await context.usernameAvailable(want.username))) {
+      throw new Error(
+        `world ${world}: ${want.username} already exists on this stack; build on a fresh stack`
+      )
     }
-  } finally {
-    await context.close()
+    const account = await context.createAccount({
+      username: want.username,
+      password: want.password,
+      ...(want.pin == null ? {} : { pin: want.pin })
+    })
+    for (const { type, name } of want.wallets) {
+      await withTimeout(
+        account.createCurrencyWallet(type, {
+          name,
+          fiatCurrencyCode: 'iso:USD'
+        }),
+        walletTimeoutMs,
+        `Creating ${type}`
+      )
+    }
+    return account
   }
+  const accounts = await describeAccounts(
+    world,
+    spec.accounts,
+    create,
+    key,
+    hosts,
+    { ...deps, disk: `build-${world}` }
+  )
 
   log(`world ${world}: reading back what ${accounts.length} accounts own`)
   const couch = await findOwnedDocs(
     async (db, selector) => await control.find(db, selector),
     accounts
   )
-  // Each account's login ids: its root and every login below it.
-  for (const account of accounts) {
-    account.loginIds = descendantLogins(couch['login-logins'], account.loginId)
+  return worldFilesOf(world, accounts, couch)
+}
+
+/** A world's files, each account given every login id below its root. */
+export function worldFilesOf(
+  world: string,
+  accounts: WorldAccount[],
+  couch: WorldFiles['couch'],
+  capturedAt?: string
+): WorldFiles {
+  const rows = accounts.map(account => ({
+    ...account,
+    loginIds: descendantLogins(couch['login-logins'] ?? [], account.loginId)
+  }))
+  return {
+    accounts: {
+      world,
+      ...(capturedAt == null ? {} : { capturedAt }),
+      accounts: rows
+    },
+    couch
   }
-  return { accounts: { world, accounts }, couch }
+}
+
+/**
+ * What a stack is sent of a secret world: the documents, and of each account
+ * only what a restore reads. It needs a username and password of no one's,
+ * since `asWorldFiles` requires both.
+ */
+export function withoutCredentials(files: WorldFiles): WorldFiles {
+  return {
+    accounts: {
+      world: files.accounts.world,
+      accounts: files.accounts.accounts.map(
+        ({ role, ipValidation, loginId, loginIds, repos }) => ({
+          role,
+          username: 'withheld',
+          password: 'withheld',
+          ipValidation,
+          loginId,
+          loginIds,
+          repos,
+          wallets: []
+        })
+      )
+    },
+    couch: files.couch
+  }
 }
 
 /** A login id and every login whose `parentId` chain reaches it, root first. */
@@ -288,17 +525,25 @@ export interface VerifyReport {
 /**
  * Restores a world on a stack and signs in to each account with its password,
  * then its PIN when it has one, checking its wallets against `accounts.json`.
+ * A secret world's credentials are not sent to the stack.
  */
 export async function verifyWorld(
   world: string,
   files: WorldFiles,
   key: ApiKeyPair,
   hosts: StackHandle['hosts'],
-  deps: WorldDeps
+  deps: Omit<WorldDeps, 'control'> & {
+    control: {
+      restoreWorld: (world: string, files: WorldFiles) => Promise<unknown>
+    }
+  }
 ): Promise<VerifyReport> {
-  const { control, log, walletTimeoutMs = 60000 } = deps
+  const { control, log, onLog, walletTimeoutMs = 60000 } = deps
   const problems: string[] = []
-  await control.restoreWorld(world, files)
+  await control.restoreWorld(
+    world,
+    isSecretWorld(world) ? withoutCredentials(files) : files
+  )
   log(`world ${world}: restored`)
 
   const context = await deps.openContext({
@@ -306,7 +551,8 @@ export async function verifyWorld(
     key,
     pluginIds: pluginIdsFor(files.accounts.accounts),
     path: join(deps.scratchDir, `verify-${world}`),
-    log
+    log,
+    ...(onLog == null ? {} : { onLog })
   })
   try {
     for (const want of files.accounts.accounts) {

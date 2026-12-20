@@ -1,5 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+
+import ts from 'typescript'
 
 import type { EdgeE2eSpec } from './e2eSpec'
 import { walkFiles } from './files'
@@ -12,6 +14,7 @@ import {
   readGoldenSuite
 } from './goldens'
 import { lintSteps } from './stepLint'
+import { isSecretWorld } from './worlds'
 
 /** One banned shape in one file. */
 export interface LintViolation {
@@ -351,6 +354,106 @@ export function lintGoldens(
         text: `${key} names no golden checkpoint`
       })
     }
+  }
+  return out
+}
+
+/**
+ * The rigs that send, by how their file names start. A new rig that can spend
+ * takes one of these, so that this lint sees it.
+ */
+const SPEND_RIG = /^(?:swap|send|stake|sweep)/i
+
+/** The CLI's commands that broadcast a transaction. */
+const SPEND_COMMANDS = new Set([
+  'spend',
+  'spend-max',
+  'sweep-private-keys',
+  'approve-swap-quote',
+  'broadcast-tx',
+  'accelerate',
+  'split'
+])
+
+const MODULE_FILES = ['', '.ts', '.tsx', '/index.ts', '/index.tsx']
+
+/** The module a node names: an import, a re-export, `require(…)` or `import(…)`. */
+function moduleNameOf(node: ts.Node): ts.StringLiteralLike | undefined {
+  let named: ts.Node | undefined
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+    named = node.moduleSpecifier
+  } else if (ts.isExternalModuleReference(node)) {
+    named = node.expression
+  } else if (
+    ts.isCallExpression(node) &&
+    (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+      (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
+  ) {
+    named = node.arguments[0]
+  }
+  return named != null && ts.isStringLiteralLike(named) ? named : undefined
+}
+
+/**
+ * No spec on a secret world spends from it, whose accounts hold real money:
+ * neither the spec nor a rig it reaches may import a rig that sends, or name
+ * a CLI command that broadcasts. A command's name alone is refused, so one
+ * held in a constant is caught. Taps that send are not seen here: the runner
+ * looks for new outgoing transactions after the lane.
+ */
+export function lintSecretSpends(
+  e2eDir: string,
+  specs: Array<{ file: string; spec: EdgeE2eSpec }>
+): LintViolation[] {
+  const rigsDir = resolve(e2eDir, 'rigs') + sep
+  const followed = [rigsDir, resolve(e2eDir, 'tests') + sep]
+  const out: LintViolation[] = []
+  // Each file once, however many specs reach it. It grows as it is walked:
+  const files = new Set(
+    specs
+      .filter(({ spec }) => (spec.fixtures ?? []).some(isSecretWorld))
+      .map(({ file }) => resolve(file))
+  )
+  for (const path of files) {
+    const file = relative(e2eDir, path)
+    const root = ts.createSourceFile(
+      path,
+      readFileSync(path, 'utf8'),
+      ts.ScriptTarget.Latest
+    )
+    const refuse = (node: ts.Node, text: string): void => {
+      const { line } = root.getLineAndCharacterOfPosition(node.getStart(root))
+      out.push({ file, line: line + 1, rule: 'secret-spend', text })
+    }
+    const visit = (node: ts.Node): void => {
+      const name = moduleNameOf(node)
+      if (name?.text.startsWith('.') === true) {
+        const target = resolve(dirname(path), name.text)
+        if (
+          target.startsWith(rigsDir) &&
+          relative(rigsDir, target)
+            .split(sep)
+            .some(part => SPEND_RIG.test(part))
+        ) {
+          refuse(name, `imports ${basename(target)}, a rig that sends`)
+        }
+        const found = MODULE_FILES.map(end => target + end).find(
+          at => existsSync(at) && statSync(at).isFile()
+        )
+        // A rig, or a helper beside the spec; core/ holds no step that sends:
+        if (found != null && followed.some(dir => found.startsWith(dir))) {
+          files.add(found)
+        }
+      } else if (
+        name == null &&
+        ts.isStringLiteralLike(node) &&
+        SPEND_COMMANDS.has(node.text)
+      ) {
+        refuse(node, `names the CLI command ${node.text}, which sends`)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(root)
   }
   return out
 }
