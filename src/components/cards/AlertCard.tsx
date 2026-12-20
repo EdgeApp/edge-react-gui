@@ -1,11 +1,12 @@
 import * as React from 'react'
 import { View } from 'react-native'
-import IonIcon from 'react-native-vector-icons/Ionicons'
 
+import { useHandler } from '../../hooks/useHandler'
 import type { ButtonInfo } from '../buttons/ButtonsView'
 import { PillButton } from '../buttons/PillButton'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { EdgeText } from '../themed/EdgeText'
+import { VectorIcon } from '../themed/VectorIcon'
 import { EdgeCard } from './EdgeCard'
 
 interface Props {
@@ -44,6 +45,8 @@ export const AlertCardUi4: React.FC<Props> = (props: Props) => {
   const theme = useTheme()
   const styles = getStyles(theme)
 
+  const handleButtonPress = useHandler(async () => await button?.onPress())
+
   const bulletPoint = (bulletPoint: string): React.JSX.Element => {
     return (
       <View style={styles.bulletpointRow} key={bulletPoint}>
@@ -71,7 +74,8 @@ export const AlertCardUi4: React.FC<Props> = (props: Props) => {
               : styles.titleContainerClosable
           }
         >
-          <IonIcon
+          <VectorIcon
+            font="Ionicons"
             name="warning-outline"
             style={styles.icon}
             color={theme.primaryText}
@@ -108,7 +112,7 @@ export const AlertCardUi4: React.FC<Props> = (props: Props) => {
           alignSelf="center"
           disabled={button.disabled}
           label={button.label}
-          onPress={button.onPress}
+          onPress={handleButtonPress}
         />
       )}
     </EdgeCard>
