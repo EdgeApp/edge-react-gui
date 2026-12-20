@@ -243,7 +243,8 @@ export function fakeHistoryCli(
           },
           close: async () => {
             ++closed
-          }
+          },
+          abort: () => {}
         }
       }
     }

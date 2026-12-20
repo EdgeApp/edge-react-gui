@@ -317,6 +317,9 @@ export function runDeps(
             },
             close: async () => {
               events.push('cli close')
+            },
+            abort: () => {
+              events.push('cli abort')
             }
           }
         }
