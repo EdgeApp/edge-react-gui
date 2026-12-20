@@ -76,6 +76,9 @@ const USERNAME = '  Secret  "Keeper"  One '
 const NORMALIZED = 'secret "keeper" one'
 const PASSWORD = 'Pa55 "word"\\for tests'
 const PIN = '4821'
+/** What is said of something given up on that outlived the wait for it. */
+const GONE =
+  'edge-core-js: a sign-in or context given up on had not ended after 0.02s, and its directory is removed while it may still write there'
 const HOSTS = {
   login: 'https://login.p01.example.com',
   sync: 'https://sync.p01.example.com',
@@ -782,6 +785,8 @@ describe('world capture', () => {
       'HarnessFault'
     )
     nothingLeft(world)
+    // What never lands is not waited for past its time, and said:
+    assert.equal(bench.lines.filter(line => line === GONE).length, 1)
     bench.deps.openContext = async () => ({
       ...fakeContext(),
       loginWithPassword: never
@@ -791,6 +796,32 @@ describe('world capture', () => {
       /reading the accounts: user's sign-in took longer than 0\.02s/,
       'HarnessFault'
     )
+    nothingLeft(world)
+    assert.equal(bench.lines.filter(line => line === GONE).length, 2)
+  })
+
+  it('closes a context that opens after its time, before its directory goes', async () => {
+    bench.deps.walletTimeoutMs = 20
+    const world = declare([declared()])
+    const scratch = join(bench.home, 'scratch')
+    const seen: string[][] = []
+    bench.deps.openContext = async () => {
+      await new Promise(resolve => setTimeout(resolve, 30))
+      return {
+        ...fakeContext(),
+        close: async () => {
+          seen.push(readdirSync(scratch))
+        }
+      }
+    }
+    await blocks(
+      capture(world),
+      /reading the accounts: Opening edge-core-js took longer than 0\.02s/,
+      'HarnessFault'
+    )
+    assert.equal(seen.length, 1)
+    assert.equal(seen[0].length, 1)
+    assert.ok(!bench.lines.includes(GONE))
     nothingLeft(world)
   })
 
@@ -1243,11 +1274,70 @@ describe('reading a secret world back', () => {
         await verifySecretWorld(bench.deps, { world, stack: 'stack.json' }),
         false
       )
+      // Then the sign-in given up on, which never lands, is said as the
+      // scratch directory goes:
       assert.match(
-        bench.lines.at(-2) ?? '',
+        bench.lines.at(-3) ?? '',
         /login failed: Error: The sign-in took longer than 0\.02s$/
       )
+      assert.equal(bench.lines.at(-2), `world ${world}: FAILED`)
+      assert.equal(bench.lines.at(-1), GONE)
     }
+  })
+
+  it('ends a verify sign-in or context that lands after its time, before its directory goes', async () => {
+    const world = await captured()
+    bench.deps.walletTimeoutMs = 20
+    const scratch = join(bench.home, 'scratch')
+    const late = async (): Promise<void> => {
+      await new Promise(resolve => setTimeout(resolve, 30))
+    }
+    for (const method of ['loginWithPassword', 'loginWithPIN'] as const) {
+      const seen: string[][] = []
+      bench.deps.openContext = async () => {
+        const context = fakeContext()
+        return {
+          ...context,
+          [method]: async (username: string, secret: string) => {
+            await late()
+            const account = await context[method](username, secret)
+            return {
+              ...account,
+              logout: async () => {
+                seen.push(readdirSync(scratch))
+              }
+            }
+          }
+        }
+      }
+      assert.equal(
+        await verifySecretWorld(bench.deps, { world, stack: 'stack.json' }),
+        false,
+        method
+      )
+      // Logged out by the wait for it, while its directory was there:
+      assert.equal(seen.length, 1, method)
+      assert.equal(seen[0].length, 1, method)
+      assert.deepEqual(readdirSync(scratch), [], method)
+    }
+    const closed: string[][] = []
+    bench.deps.openContext = async () => {
+      await late()
+      return {
+        ...fakeContext(),
+        close: async () => {
+          closed.push(readdirSync(scratch))
+        }
+      }
+    }
+    await assert.rejects(
+      verifySecretWorld(bench.deps, { world, stack: 'stack.json' }),
+      /Opening edge-core-js took longer than 0\.02s/
+    )
+    assert.equal(closed.length, 1)
+    assert.equal(closed[0].length, 1)
+    assert.deepEqual(readdirSync(scratch), [])
+    assert.ok(!bench.lines.includes(GONE))
   })
 
   it('fails verify with its problems, hidden', async () => {

@@ -496,10 +496,12 @@ interface Scratch {
  * Waits, for at most `ms` in all, for what a step stopped waiting for: a
  * sign-in that lands is logged out and a context that opens is closed, so
  * that neither writes a stash, PIN key and all, after its directory goes.
+ * When that takes longer, says so, for one may write it still.
  */
 async function endAbandoned(
   late: Array<Promise<unknown>>,
-  ms: number
+  ms: number,
+  say: (line: string) => void
 ): Promise<void> {
   if (late.length === 0) return
   const ends = late.map(async promise => {
@@ -508,9 +510,16 @@ async function endAbandoned(
     if (typeof logout === 'function') await logout.call(value)
     else if (typeof close === 'function') await close.call(value)
   })
-  await withTimeout(Promise.allSettled(ends), ms, 'What was abandoned').catch(
-    () => {}
-  )
+  try {
+    await withTimeout(Promise.allSettled(ends), ms, 'What was abandoned')
+  } catch {
+    // Its text is our own, but say only what it means:
+    say(
+      `edge-core-js: a sign-in or context given up on had not ended after ${
+        ms / 1000
+      }s, and its directory is removed while it may still write there`
+    )
+  }
 }
 
 /**
@@ -536,7 +545,7 @@ async function withScratch<T>(
     return await step({ dir, abandon: promise => late.push(promise) })
   } finally {
     try {
-      await endAbandoned(late, deps.walletTimeoutMs ?? 60_000)
+      await endAbandoned(late, deps.walletTimeoutMs ?? 60_000, deps.say)
     } finally {
       off()
       clear()
