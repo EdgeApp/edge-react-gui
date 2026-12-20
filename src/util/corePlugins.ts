@@ -8,6 +8,7 @@ import {
   buildUtxoPlugins,
   type CorePluginMaps
 } from './corePluginsTable'
+import { stackSwapInit } from './e2eStack'
 
 /** The table's inputs: the resolved plugin maps, and whether this is a beta build. */
 function tableInputs(): CorePluginMaps {
@@ -18,10 +19,24 @@ function tableInputs(): CorePluginMaps {
   }
 }
 
+/**
+ * The swap plugins. With a saved test stack, every enabled plugin also gets
+ * the stack's info and rates servers (`stackSwapInit`), once the stack has
+ * been read. The module-load build comes before that read;
+ * `buildContextOptions` rebuilds the plugins after it.
+ */
+function buildAppSwapPlugins(): EdgeCorePluginsInit {
+  const out: EdgeCorePluginsInit = {}
+  for (const [id, init] of Object.entries(buildSwapPlugins(tableInputs()))) {
+    out[id] = stackSwapInit(init)
+  }
+  return out
+}
+
 export function buildAllPlugins(): EdgeCorePluginsInit {
   return {
     ...buildCurrencyPlugins(tableInputs()),
-    ...buildSwapPlugins(tableInputs())
+    ...buildAppSwapPlugins()
   }
 }
 
@@ -29,13 +44,13 @@ export let utxoPlugins: EdgeCorePluginsInit = buildUtxoPlugins(tableInputs())
 export let currencyPlugins: EdgeCorePluginsInit = buildCurrencyPlugins(
   tableInputs()
 )
-export let swapPlugins: EdgeCorePluginsInit = buildSwapPlugins(tableInputs())
+export let swapPlugins: EdgeCorePluginsInit = buildAppSwapPlugins()
 export let allPlugins: EdgeCorePluginsInit = buildAllPlugins()
 
 export function rebuildAllPlugins(): void {
   utxoPlugins = buildUtxoPlugins(tableInputs())
   currencyPlugins = buildCurrencyPlugins(tableInputs())
-  swapPlugins = buildSwapPlugins(tableInputs())
+  swapPlugins = buildAppSwapPlugins()
   allPlugins = buildAllPlugins()
 }
 
