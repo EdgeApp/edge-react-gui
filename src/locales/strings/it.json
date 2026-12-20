@@ -393,6 +393,7 @@
   "transaction_failure_504_message": "504 Server Timeout - Prova nuovamente la transazione",
   "transaction_success": "Transazione riuscita",
   "transaction_success_message": "La transazione è avvenuta con successo.",
+  "error_details_title": "Dettagli dell'errore",
   "send_broadcast_failure_title": "Stato della transazione sconosciuto",
   "send_broadcast_failure_message_s": "La rete ha restituito un errore durante la trasmissione di questa transazione, ma potrebbe essere passata lo stesso. Prima di riprovare, controlla la transazione in un block explorer o attendi una email di conferma dal destinatario o dal servizio. Un nuovo invio potrebbe comportare un pagamento duplicato.\n\nErrore: %s",
   "send_broadcast_post_error_message_s": "Questa transazione è stata trasmessa alla rete, ma in seguito si è verificato un errore. Controlla un block explorer per confermare il suo stato. Un nuovo invio potrebbe comportare un pagamento duplicato.\n\nErrore: %s",

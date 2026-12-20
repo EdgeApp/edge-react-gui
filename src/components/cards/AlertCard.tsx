@@ -2,8 +2,11 @@ import * as React from 'react'
 import { View } from 'react-native'
 
 import { useHandler } from '../../hooks/useHandler'
+import { lstrings } from '../../locales/strings'
 import type { ButtonInfo } from '../buttons/ButtonsView'
 import { PillButton } from '../buttons/PillButton'
+import { EdgeTouchableOpacity } from '../common/EdgeTouchableOpacity'
+import { ChevronDownIcon, ChevronUpIcon } from '../icons/ThemedIcons'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { EdgeText } from '../themed/EdgeText'
 import { VectorIcon } from '../themed/VectorIcon'
@@ -15,6 +18,7 @@ interface Props {
   type: 'error' | 'warning'
   footer?: string
   header?: string
+  details?: string // Technical text, collapsed until the user expands it
   button?: ButtonInfo
   onClose?: () => Promise<void> | void // If specified, adds a close button
 
@@ -27,6 +31,7 @@ interface Props {
  * strings is given.
  * Bullet points, if provided, are rendered with the correct vertical alignment when
  * the messages overflow.
+ * Details, if provided, sit behind a row that expands and collapses them.
  *  .___________________________.
  *  | ⚠ Title Text              |
  *  |                           |
@@ -37,15 +42,37 @@ interface Props {
  *  | • This one's short        |
  *  |                           |
  *  | This is the footer text   |
+ *  |                           |
+ *  | Error Details           ⌄ |
  *  |___________________________|
  */
 export const AlertCardUi4: React.FC<Props> = (props: Props) => {
-  const { title, type, header, body, button, footer, marginRem, onClose } =
-    props
+  const {
+    title,
+    type,
+    header,
+    body,
+    button,
+    details,
+    footer,
+    marginRem,
+    onClose
+  } = props
   const theme = useTheme()
   const styles = getStyles(theme)
 
+  const [detailsExpanded, setDetailsExpanded] = React.useState(false)
+
   const handleButtonPress = useHandler(async () => await button?.onPress())
+
+  const handleDetailsToggle = useHandler(() => {
+    setDetailsExpanded(expanded => !expanded)
+  })
+
+  // Different details belong to a different alert, which starts collapsed:
+  React.useEffect(() => {
+    setDetailsExpanded(false)
+  }, [details])
 
   const bulletPoint = (bulletPoint: string): React.JSX.Element => {
     return (
@@ -105,6 +132,37 @@ export const AlertCardUi4: React.FC<Props> = (props: Props) => {
             {footer}
           </EdgeText>
         )}
+
+        {details == null || details === '' ? null : (
+          <>
+            <EdgeTouchableOpacity
+              accessibilityRole="button"
+              accessibilityState={{ expanded: detailsExpanded }}
+              style={styles.detailsHeader}
+              onPress={handleDetailsToggle}
+            >
+              <EdgeText style={styles.detailsTitle}>
+                {lstrings.error_details_title}
+              </EdgeText>
+              {detailsExpanded ? (
+                <ChevronUpIcon
+                  color={theme.iconTappable}
+                  size={theme.rem(1.25)}
+                />
+              ) : (
+                <ChevronDownIcon
+                  color={theme.iconTappable}
+                  size={theme.rem(1.25)}
+                />
+              )}
+            </EdgeTouchableOpacity>
+            {detailsExpanded ? (
+              <EdgeText style={styles.detailsText} numberOfLines={0}>
+                {details}
+              </EdgeText>
+            ) : null}
+          </>
+        )}
       </View>
 
       {button == null ? null : (
@@ -145,6 +203,23 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontSize: theme.rem(0.75),
     marginHorizontal: theme.rem(0.25),
     marginTop: theme.rem(0.5)
+  },
+  detailsHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginHorizontal: theme.rem(0.25),
+    marginTop: theme.rem(0.5)
+  },
+  detailsTitle: {
+    fontSize: theme.rem(0.75),
+    fontFamily: theme.fontFaceMedium,
+    flexShrink: 1
+  },
+  detailsText: {
+    fontSize: theme.rem(0.75),
+    marginHorizontal: theme.rem(0.25),
+    marginTop: theme.rem(0.25)
   },
   bulletPointContainer: {
     marginTop: theme.rem(0.5)
