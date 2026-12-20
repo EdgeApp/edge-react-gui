@@ -1312,8 +1312,35 @@ describe('the 2FA rigs', () => {
     }
     expect(await settle(readTwoFactorKey(contextOf(device)))).toBe(FAKE_KEY)
     expect(taps(device)).toBe(3)
+    // The read before the bounce does not count toward the two after it:
+    const steps = device.steps()
+    expect(steps.slice(steps.lastIndexOf(KEY_TAP) + 1)).toEqual([
+      'hierarchy',
+      'hierarchy'
+    ])
     expect(device.screen).toContain('Show 2FA code')
     expect(device.screen).not.toContain(FAKE_KEY)
+  })
+
+  it('counts only reads in a row without the key, across a redraw between them', async () => {
+    const { device } = makeFakeTwoFactor()
+    const read = device.hierarchy.bind(device)
+    let after = 0
+    device.hierarchy = async () => {
+      const tree = await read()
+      if (taps(device) < 2) return tree
+      // After the hiding tap: "Show", neither row, "Show", "Show".
+      after += 1
+      if (after !== 2) return tree
+      const children = tree.children?.filter(
+        node => !/^(Show|Hide) 2FA code$/.test(node.text ?? '')
+      )
+      return { ...tree, children }
+    }
+    expect(await settle(readTwoFactorKey(contextOf(device)))).toBe(FAKE_KEY)
+    expect(taps(device)).toBe(2)
+    expect(after).toBe(4)
+    expect(device.screen).toContain('Show 2FA code')
   })
 
   it('fails the app when the key never shows, and leaves the app running', async () => {
