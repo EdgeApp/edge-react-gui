@@ -95,7 +95,18 @@ describe('config', () => {
     const env = envWith('{ nope')
     blocked(
       () => loadConfig(env),
-      new RegExp(`^${env.EDGE_E2E_CONFIG ?? ''} is not valid JSON`)
+      new RegExp(`^${env.EDGE_E2E_CONFIG ?? ''} is not valid JSON$`)
+    )
+  })
+
+  it('quotes nothing of bad JSON, which may hold a key in a URL', () => {
+    const env = envWith(
+      '{"evmRpcServers": ["https://a.example/v3/SECRETKEY123",]}'
+    )
+    assert.throws(
+      () => loadConfig(env),
+      (error: unknown) =>
+        error instanceof Blocked && !error.message.includes('KEY123')
     )
   })
 
