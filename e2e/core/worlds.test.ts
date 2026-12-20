@@ -149,6 +149,7 @@ function makeFakeContext(
           walletKeys().map(({ id }) => [id, makeWallet(id)])
         )
       },
+      currencyWalletErrors: {},
       async waitForAllWallets() {},
       async getRawPrivateKey(id: string) {
         if (id === 'locked') throw new Error('Not allowed')

@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 
 import {
@@ -21,8 +21,9 @@ import { lintGoldens, lintSecretSpends, lintTree } from './lint'
 import { manifestProblem } from './manifest'
 import {
   isSecretWorld,
-  isUtcTime,
+  readCapturedAt,
   readWorldPin,
+  secretAccountProblems,
   secretWorldStrays,
   WORLD_PIN,
   type WorldSpec
@@ -303,7 +304,7 @@ function worldProblems(
   }
   if (isSecretWorld(world)) {
     problems.push(
-      ...secretAccountProblems(world, declared),
+      ...declaredProblems(world, declared),
       ...capturedProblems(world, dir)
     )
   } else if (!existsSync(join(dir, 'accounts.json'))) {
@@ -335,43 +336,25 @@ const strayProblems = (world: string, dir: string): string[] =>
     name => `fixture ${world} is secret, so ${name} may not be in the checkout`
   )
 
-/** A secret world's declaration names no credential, and no `enforce` account. */
-function secretAccountProblems(
+/** What a secret world's declaration may not have, by account. */
+function declaredProblems(
   world: string,
   { accounts }: Partial<WorldSpec>
 ): string[] {
   if (!Array.isArray(accounts)) return []
-  return accounts.flatMap((account: unknown, i) => {
-    const row = (account ?? {}) as Record<string, unknown>
-    const where = `fixture ${world}'s world.ts accounts[${i}]`
-    const problems = ['username', 'password', 'pin']
-      .filter(field => row[field] !== undefined)
-      .map(field => `${where} is secret, so it may not give a ${field}`)
-    if (row.ipValidation !== 'bypass') {
-      problems.push(`${where} needs ipValidation: 'bypass'`)
-    }
-    return problems
-  })
+  return accounts.flatMap((account: unknown, i) =>
+    secretAccountProblems(account).map(
+      problem => `fixture ${world}'s world.ts accounts[${i}] ${problem}`
+    )
+  )
 }
 
 /** A secret world's `expected.json` says when it was captured, and its pin which blob holds it. */
 function capturedProblems(world: string, dir: string): string[] {
   const problems: string[] = []
-  const path = join(dir, 'expected.json')
-  if (!existsSync(path)) {
-    problems.push(`fixture ${world} has no expected.json`)
-  } else {
-    let capturedAt: unknown
-    try {
-      capturedAt = JSON.parse(readFileSync(path, 'utf8'))?.capturedAt
-    } catch {
-      problems.push(`fixture ${world}'s expected.json is not JSON`)
-    }
-    if (problems.length === 0 && !isUtcTime(capturedAt)) {
-      problems.push(
-        `fixture ${world}'s expected.json needs capturedAt, an ISO UTC time`
-      )
-    }
+  const expected = readCapturedAt(dir)
+  if ('problem' in expected) {
+    problems.push(`fixture ${world} ${expected.problem}`)
   }
   if (readWorldPin(dir) == null) {
     problems.push(
@@ -407,7 +390,7 @@ function unnamedSecretProblems(
       const declared = declarationOf(name, dir, loaders)
       return typeof declared === 'string'
         ? [...problems, declared]
-        : [...problems, ...secretAccountProblems(name, declared)]
+        : [...problems, ...declaredProblems(name, declared)]
     })
     .sort()
 }

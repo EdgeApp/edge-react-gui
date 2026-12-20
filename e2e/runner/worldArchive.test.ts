@@ -24,7 +24,12 @@ function worldOf(): WorldFiles {
           loginIds: ['bG9naW4='],
           repos: ['repo1'],
           wallets: [
-            { name: 'Coins', type: 'wallet:bitcoin', id: 'w1' },
+            {
+              name: 'Coins',
+              type: 'wallet:bitcoin',
+              id: 'w1',
+              receiveAddress: 'bc1qarchive'
+            },
             {
               name: 'Ether',
               type: 'wallet:ethereum',
@@ -156,7 +161,7 @@ describe('the archive of a secret world', () => {
     )
   })
 
-  it('refuses a wallet whose spends nothing could tell', () => {
+  it('refuses a wallet whose spends nothing could tell, or whose address nothing could hide', () => {
     const wallet = (edit: (row: any) => void): Buffer =>
       changed(files => {
         edit(files.accounts.accounts[0].wallets[1])
@@ -168,6 +173,16 @@ describe('the archive of a secret world', () => {
     refused(
       wallet(row => delete row.receiveAddress),
       /user: wallet:ethereum has no address/
+    )
+    refused(
+      wallet(row => (row.receiveAddress = 'bc1qarchive')),
+      /user: wallet:ethereum has no EVM address/
+    )
+    refused(
+      changed(files => {
+        delete files.accounts.accounts[0].wallets[0].receiveAddress
+      }),
+      /user: wallet:bitcoin has no address/
     )
     for (const nonce of [undefined, 1.5, -1, '3'])
       refused(

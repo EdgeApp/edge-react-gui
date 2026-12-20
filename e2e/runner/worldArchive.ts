@@ -8,7 +8,7 @@
 
 import * as zlib from 'node:zlib'
 
-import { isUtcTime } from '../core/worlds'
+import { isUtcTime, pluginIdOf } from '../core/worlds'
 import {
   asWorldFiles,
   parseJsonl,
@@ -18,7 +18,7 @@ import {
   type WorldWallet
 } from '../stack/world'
 import { Blocked } from './errors'
-import { isEvmAddress, pluginIdOf, spendReaderOf } from './spendReaders'
+import { isEvmAddress, spendReaderOf } from './spendReaders'
 
 /** The most a blob may unpack to. */
 export const MAX_UNPACKED_BYTES = 64 * 1024 * 1024
@@ -142,15 +142,17 @@ export function packWorld(files: WorldFiles): Buffer {
   )
 }
 
-/** What is wrong with a wallet, when nothing could tell a spend from it. */
+/** What is wrong with a wallet: its address could not be hidden, or a spend from it told. */
 function walletProblem(wallet: WorldWallet): string | undefined {
   const reader = spendReaderOf(wallet.type)
   if (reader == null) {
     return `no reader tells a spend on ${pluginIdOf(wallet.type)}`
   }
-  if (reader.reader !== 'evm-nonce') return
   const { nonce, receiveAddress } = wallet
-  if (!isEvmAddress(receiveAddress)) return `${wallet.type} has no address`
+  // Without one, nothing would hide the address in a run's lines and files:
+  if (receiveAddress == null) return `${wallet.type} has no address`
+  if (reader.reader !== 'evm-nonce') return
+  if (!isEvmAddress(receiveAddress)) return `${wallet.type} has no EVM address`
   if (!Number.isSafeInteger(nonce) || Number(nonce) < 0) {
     return `${wallet.type} has no nonce`
   }

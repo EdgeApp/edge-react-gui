@@ -336,7 +336,7 @@ To capture one:
 1. Make the accounts for the scenario, with no wallet `world.ts` does not declare. A hidden wallet counts. An archived or deleted one is refused even when it is declared: the app can restore it, and nothing here could read it.
 2. Let every transaction confirm, and sign the accounts out of every other device. One still pending raises an EVM wallet's count of sent transactions later, which then reads as a spend, and another device may sync a change halfway through.
 3. Write the usernames and passwords, and the PINs of the accounts that have one, to a file outside every git repository, in the shape of `accounts.json` (`{ "accounts": [{ "role", "username", "password", "pin" }] }`), and `chmod 600` it. A macOS access control list that lets anyone else at the file is refused too; `chmod -N` removes it. A username and a password have at least 8 characters each, since a shorter one could not be hidden.
-4. Run `world capture <world> --stack <stack> --secret --accounts <file>` with the accounts on that stack. It signs in to each by password, and stores what they own.
+4. Run `world capture <world> --stack <stack> --secret --accounts <file>` with the accounts on that stack. It signs in to each by password, and stores what they own. It refuses a wallet whose address it could not read, since nothing could hide that address later: run it again.
 5. Copy the `capturedAt` it prints into `expected.json`, commit the three files, and delete the accounts file.
 
 A world holds at most 5,000 documents, since a restore asks for each one's

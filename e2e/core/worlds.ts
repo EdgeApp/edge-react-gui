@@ -10,6 +10,7 @@ import {
 import { join } from 'node:path'
 
 import baseX from 'base-x'
+import { asMaybe, asObject, asString } from 'cleaners'
 import type {
   EdgeAccount,
   EdgeContext,
@@ -101,6 +102,59 @@ export const isUtcTime = (raw: unknown): raw is string =>
   /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(raw) &&
   !Number.isNaN(Date.parse(raw))
 
+const asExpected = asObject({ capturedAt: asString })
+
+/** When a world's `expected.json` says it was captured, or what is wrong with the file. */
+export function readCapturedAt(
+  dir: string
+): { capturedAt: string } | { problem: string } {
+  const path = join(dir, 'expected.json')
+  if (!existsSync(path)) return { problem: 'has no expected.json' }
+  let raw: unknown
+  try {
+    raw = JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    return { problem: 'has an expected.json that is not JSON' }
+  }
+  const capturedAt = asMaybe(asExpected)(raw)?.capturedAt
+  return isUtcTime(capturedAt)
+    ? { capturedAt }
+    : { problem: 'has an expected.json without capturedAt, an ISO UTC time' }
+}
+/**
+ * What a secret world may not have in one account of its `world.ts`. The
+ * credentials of a public world, captured under a secret name, are allowed.
+ */
+export function secretAccountProblems(
+  raw: unknown,
+  isPublic: boolean = false
+): string[] {
+  const row = (raw ?? {}) as Record<string, unknown>
+  const { ipValidation, role, wallets } = row
+  const problems: string[] = []
+  if (typeof role !== 'string' || role === '') problems.push('needs a role')
+  if (
+    !Array.isArray(wallets) ||
+    wallets.some(
+      wallet =>
+        typeof wallet?.type !== 'string' || typeof wallet?.name !== 'string'
+    )
+  ) {
+    problems.push('needs wallets, each with a type and a name')
+  }
+  if (!isPublic) {
+    for (const field of ['username', 'password', 'pin']) {
+      if (row[field] === undefined) continue
+      problems.push(`is secret, so it may not give a ${field}`)
+    }
+  }
+  if (ipValidation !== 'bypass') {
+    // The check after a lane signs in to it from a new device:
+    problems.push("needs ipValidation: 'bypass'")
+  }
+  return problems
+}
+
 /** An account that cannot be captured or built as it is: its author must change it. */
 export class WorldRefusal extends Error {
   constructor(message: string) {
@@ -138,7 +192,7 @@ export interface WorldDeps {
   log: (line: string) => void
   /** Scratch space for edge-core-js's disk. */
   scratchDir: string
-  /** How long a wallet may take to appear or to give an address. */
+  /** How long core may take to open, to sign in, or to load a wallet or its address. */
   walletTimeoutMs?: number
   /** Takes edge-core-js's own log, which otherwise goes to `console.info`. */
   onLog?: EdgeOnLog
@@ -169,12 +223,16 @@ export function readApiKeys(path: string): Record<ApiKeyRole, ApiKeyPair> {
   return out as Record<ApiKeyRole, ApiKeyPair>
 }
 
-/** `wallet:bitcoin` → `bitcoin`, once each. */
+/** `wallet:bitcoin` → `bitcoin`. */
+export const pluginIdOf = (walletType: string): string =>
+  walletType.replace(/^wallet:/, '')
+
+/** The plugin ids of the accounts' wallets, once each. */
 export function pluginIdsFor(
   accounts: Array<{ wallets: Array<{ type: string }> }>
 ): string[] {
   const ids = accounts.flatMap(account =>
-    account.wallets.map(wallet => wallet.type.replace(/^wallet:/, ''))
+    account.wallets.map(({ type }) => pluginIdOf(type))
   )
   return [...new Set(ids)].sort()
 }
@@ -214,7 +272,8 @@ export async function repoIdsOf(account: EdgeAccount): Promise<string[]> {
   return [...repos].sort()
 }
 
-async function withTimeout<T>(
+/** `promise`, or an error that names it once `ms` have passed. */
+export async function withTimeout<T>(
   promise: Promise<T>,
   ms: number,
   what: string
@@ -251,6 +310,12 @@ function matchWallets(
   where: string
 ): EdgeCurrencyWallet[] {
   const left = account.allKeys.filter(({ type }) => type.startsWith('wallet:'))
+  for (const { id, type } of left) {
+    // It has no name to match, so it would read as one the account lacks:
+    const error = account.currencyWalletErrors[id]
+    if (error == null) continue
+    throw new Error(`${where}'s ${type} wallet did not load: ${String(error)}`)
+  }
   const stateOf = ({
     archived,
     deleted,
@@ -313,14 +378,18 @@ export async function describeAccounts(
   }
 ): Promise<WorldAccount[]> {
   const { log, onLog, onWallet, walletTimeoutMs = 60000 } = deps
-  const context = await deps.openContext({
-    hosts,
-    key,
-    pluginIds: pluginIdsFor(specs),
-    path: join(deps.scratchDir, deps.disk),
-    log,
-    ...(onLog == null ? {} : { onLog })
-  })
+  const context = await withTimeout(
+    deps.openContext({
+      hosts,
+      key,
+      pluginIds: pluginIdsFor(specs),
+      path: join(deps.scratchDir, deps.disk),
+      log,
+      ...(onLog == null ? {} : { onLog })
+    }),
+    walletTimeoutMs,
+    'Opening edge-core-js'
+  )
   const accounts: WorldAccount[] = []
   try {
     for (const want of specs) {
@@ -546,20 +615,28 @@ export async function verifyWorld(
   )
   log(`world ${world}: restored`)
 
-  const context = await deps.openContext({
-    hosts,
-    key,
-    pluginIds: pluginIdsFor(files.accounts.accounts),
-    path: join(deps.scratchDir, `verify-${world}`),
-    log,
-    ...(onLog == null ? {} : { onLog })
-  })
+  const context = await withTimeout(
+    deps.openContext({
+      hosts,
+      key,
+      pluginIds: pluginIdsFor(files.accounts.accounts),
+      path: join(deps.scratchDir, `verify-${world}`),
+      log,
+      ...(onLog == null ? {} : { onLog })
+    }),
+    walletTimeoutMs,
+    'Opening edge-core-js'
+  )
   try {
     for (const want of files.accounts.accounts) {
       const where = `${world}/${want.role}`
       let account: EdgeAccount
       try {
-        account = await context.loginWithPassword(want.username, want.password)
+        account = await withTimeout(
+          context.loginWithPassword(want.username, want.password),
+          walletTimeoutMs,
+          'The sign-in'
+        )
       } catch (error: unknown) {
         // An `enforce` account meets the IP challenge from any machine it
         // has not logged in from, as a real account would: that is a pass.
@@ -594,7 +671,11 @@ export async function verifyWorld(
       await account.logout()
       if (want.pin != null) {
         try {
-          const again = await context.loginWithPIN(want.username, want.pin)
+          const again = await withTimeout(
+            context.loginWithPIN(want.username, want.pin),
+            walletTimeoutMs,
+            'The sign-in'
+          )
           await again.logout()
         } catch (error: unknown) {
           problems.push(`${where}: PIN login failed: ${String(error)}`)

@@ -18,6 +18,7 @@
 // A chain joins the list with proof of that. The RPC host sees the address it
 // is asked about, as it does when the app asks it.
 
+import { pluginIdOf } from '../core/worlds'
 import { HarnessFault } from './errors'
 
 export type SpendReader =
@@ -33,13 +34,12 @@ export const SPEND_READERS: Record<string, SpendReader> = {
   dogecoin: { reader: 'cli-history' }
 }
 
-/** `wallet:bitcoin` → `bitcoin`. */
-export const pluginIdOf = (walletType: string): string =>
-  walletType.replace(/^wallet:/, '')
-
-/** How a wallet's spends are read, or nothing for a chain that cannot be. */
-export function spendReaderOf(walletType: string): SpendReader | undefined {
-  const pluginId = pluginIdOf(walletType)
+/**
+ * How the spends of a wallet type, or of a plugin id, are read, or nothing for
+ * a chain where they cannot be.
+ */
+export function spendReaderOf(type: string): SpendReader | undefined {
+  const pluginId = pluginIdOf(type)
   return Object.prototype.hasOwnProperty.call(SPEND_READERS, pluginId)
     ? SPEND_READERS[pluginId]
     : undefined

@@ -55,6 +55,7 @@ import {
   asNumber,
   asObject,
   asString,
+  asUnknown,
   type Cleaner
 } from 'cleaners'
 import type { EdgeAccount, EdgeContext } from 'edge-core-js'
@@ -64,13 +65,18 @@ import {
   type AccountSpec,
   type ApiKeyPair,
   describeAccounts,
+  isIpChallenge,
   isSecretWorld,
   type OpenContext,
+  pluginIdOf,
+  readCapturedAt,
   readWorldPin,
+  secretAccountProblems,
   type SecretWorldSpec,
   secretWorldStrays,
   verifyWorld,
   withoutCredentials,
+  withTimeout,
   WORLD_PIN,
   type WorldDeps,
   worldFilesOf
@@ -79,10 +85,12 @@ import { MAX_BODY_BYTES } from '../stack/server.ts' // Not '../stack/server', wh
 import {
   asWorldFiles,
   isWorldName,
+  WORLD_DATABASES,
   type WorldAccount,
   type WorldFiles,
   type WorldWallet
 } from '../stack/world'
+import { pidAlive } from './compositions/dirLock'
 import { Containment, type StrayTarget } from './contain'
 import { type CliSession, cliStep, type EdgeCli } from './edgeCli'
 import { Blocked, HarnessFault, statusOf } from './errors'
@@ -94,7 +102,6 @@ import {
   isEvmAddress,
   type NonceClient,
   NonceUnread,
-  pluginIdOf,
   spendReaderOf
 } from './spendReaders'
 import type { ControlClient } from './stacks/restore'
@@ -178,11 +185,11 @@ function rememberText(text: string): void {
   remember(inspect(text).slice(1, -1))
 }
 
-function rememberCredentials(username: unknown, password: unknown): void {
+function rememberCredentials(username?: string, password?: string): void {
   for (const text of [username, password]) {
-    if (typeof text === 'string') rememberText(text)
+    if (text != null) rememberText(text)
   }
-  if (typeof username !== 'string') return
+  if (username == null) return
   const normalized = normalizedUsername(username)
   if (normalized != null) rememberText(normalized)
 }
@@ -192,6 +199,15 @@ function rememberWallet({ id, receiveAddress }: WorldWallet): void {
   if (receiveAddress == null) return
   remember(receiveAddress)
   remember(receiveAddress.toLowerCase())
+}
+
+/** No credential, but an error of the stack's may quote one, and they name the account. */
+function rememberIds({
+  loginId,
+  loginIds,
+  repos
+}: Pick<WorldAccount, 'loginId' | 'loginIds' | 'repos'>): void {
+  remember([loginId, ...loginIds, ...repos])
 }
 
 /** Why an account's credentials cannot be hidden or used, by field alone. */
@@ -256,8 +272,9 @@ function aclProblem(path: string): string | undefined {
 
 /**
  * Reads a file of credentials that only its owner can read and no repository
- * holds. It is opened once, and everything is checked through that
- * descriptor, so the file checked is the file read.
+ * holds. It is opened once, and its type, owner and mode are checked through
+ * that descriptor. Its access control list and its place can only be asked by
+ * path, so a comparison ties the path to the open file.
  */
 function readPrivateFile(path: string): string {
   const refuse = (why: string): Blocked =>
@@ -291,6 +308,7 @@ function readPrivateFile(path: string): string {
     const real = realpathSync(path)
     const shared = aclProblem(real)
     if (shared != null) throw refuse(shared)
+    // Without this, both checks by path could be of another file:
     const { dev, ino } = statSync(real)
     if (dev !== stats.dev || ino !== stats.ino) {
       throw refuse('was replaced while it was read')
@@ -304,6 +322,26 @@ function readPrivateFile(path: string): string {
   }
 }
 
+/** An accounts file, each field loose where the refusal must name its role. */
+const asAccountsFile = asObject({
+  accounts: asArray(
+    asMaybe(
+      asObject({
+        role: asMaybe(asString),
+        username: asMaybe(asString),
+        password: asMaybe(asString),
+        pin: asUnknown
+      }),
+      () => ({
+        role: undefined,
+        username: undefined,
+        password: undefined,
+        pin: undefined
+      })
+    )
+  )
+})
+
 /**
  * The declared accounts with the credentials of an accounts file, in the
  * shape of `accounts.json`, of which nothing else is read. An error names the
@@ -312,35 +350,38 @@ function readPrivateFile(path: string): string {
 function readCredentials(path: string, spec: SecretWorldSpec): AccountSpec[] {
   const refuse = (why: string): Blocked => new Blocked(`--accounts: ${why}`)
   const text = readPrivateFile(path)
-  let rows: unknown
+  let raw: unknown
   try {
-    rows = JSON.parse(text)?.accounts
+    raw = JSON.parse(text)
   } catch {
-    // The parser's message quotes the text:
+    // The parser's message quotes the text, and a cleaner's the value:
     throw refuse('the file is not JSON')
   }
-  if (!Array.isArray(rows)) throw refuse('the file has no accounts list')
-  const byRole = new Map<unknown, Record<string, unknown>>()
-  for (const [i, raw] of (rows as unknown[]).entries()) {
-    const row = (raw ?? {}) as Record<string, unknown>
-    rememberCredentials(row.username, row.password)
-    if (!spec.accounts.some(({ role }) => role === row.role)) {
+  const rows = asMaybe(asAccountsFile)(raw)?.accounts
+  if (rows == null) throw refuse('the file has no accounts list')
+  for (const row of rows) rememberCredentials(row.username, row.password)
+  const byRole = new Map<string, (typeof rows)[number]>()
+  for (const [i, row] of rows.entries()) {
+    const { role } = row
+    if (role == null || !spec.accounts.some(one => one.role === role)) {
       throw refuse(`accounts[${i}] has no role that world.ts declares`)
     }
-    if (byRole.has(row.role)) {
+    if (byRole.has(role)) {
       throw refuse(`accounts[${i}] repeats the role of another`)
     }
-    byRole.set(row.role, row)
+    byRole.set(role, row)
   }
   return spec.accounts.map(({ role, ipValidation, wallets }) => {
     const row = byRole.get(role)
     if (row == null) throw refuse(`no account has the role ${role}`)
     const { username, password, pin } = row
-    const isText = (value: unknown): value is string =>
-      typeof value === 'string' && value !== ''
-    if (!isText(username)) throw refuse(`${role} has no username`)
-    if (!isText(password)) throw refuse(`${role} has no password`)
-    if (pin !== undefined && !isText(pin)) {
+    if (username == null || username === '') {
+      throw refuse(`${role} has no username`)
+    }
+    if (password == null || password === '') {
+      throw refuse(`${role} has no password`)
+    }
+    if (pin !== undefined && (typeof pin !== 'string' || pin === '')) {
       throw refuse(`${role}'s pin must be a string, or left out`)
     }
     const problem = credentialProblem(username, password)
@@ -374,18 +415,12 @@ function readDeclaration(checkout: string, world: string): SecretWorldSpec {
     throw refuse('declares no accounts')
   }
   return {
-    accounts: accounts.map((raw: Partial<AccountSpec> | null) => {
-      const { role, ipValidation, wallets } = raw ?? {}
-      if (typeof role !== 'string' || !Array.isArray(wallets)) {
-        throw refuse('must give each account a role and wallets')
+    accounts: accounts.map((raw: SecretWorldSpec['accounts'][number], i) => {
+      const [problem] = secretAccountProblems(raw, !isSecretWorld(world))
+      if (problem != null) {
+        throw refuse(`accounts[${i}] (${String(raw?.role)}) ${problem}`)
       }
-      if (ipValidation !== 'bypass') {
-        throw refuse(
-          `gives ${role} ipValidation ${String(
-            ipValidation
-          )}; a secret world's accounts are all bypass, since they are signed in to from a new device after a lane`
-        )
-      }
+      const { role, ipValidation, wallets } = raw
       for (const { type } of wallets) {
         if (spendReaderOf(type) == null) {
           throw refuse(
@@ -405,23 +440,15 @@ function readDeclaration(checkout: string, world: string): SecretWorldSpec {
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 const SCRATCH = 'edge-e2e-secret-'
 
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error: unknown) {
-    // Another user's process is refused, and is alive:
-    return (error as { code?: unknown }).code !== 'ESRCH'
-  }
-}
-
 /** Removes this user's scratch directories whose processes ended without doing so. */
 function sweepScratch(root: string): void {
   for (const name of readdirSync(root)) {
     const pid = new RegExp(`^${SCRATCH}(\\d+)-`).exec(name)?.[1]
-    if (pid == null || isAlive(Number(pid))) continue
+    if (pid == null || pidAlive(Number(pid))) continue
     const path = join(root, name)
-    if (lstatSync(path).uid !== process.getuid?.()) continue
+    // Another command may have swept it since the listing:
+    const stats = lstatSync(path, { throwIfNoEntry: false })
+    if (stats?.uid !== process.getuid?.()) continue
     rmSync(path, { recursive: true, force: true })
   }
 }
@@ -548,9 +575,7 @@ async function inStep<T>(what: string, step: () => Promise<T>): Promise<T> {
     return await step()
   } catch (error: unknown) {
     const { name } = (error ?? {}) as { name?: unknown }
-    const message = `${what}: ${hide(
-      error instanceof Error ? error.message : String(error)
-    )}`
+    const message = `${what}: ${hide(errorMessage(error))}`
     if (name === 'WorldRefusal' || statusOf(error) === 'blocked') {
       throw new Blocked(message)
     }
@@ -563,19 +588,21 @@ async function inStep<T>(what: string, step: () => Promise<T>): Promise<T> {
 /** Signs in to an account as it stands on the stack. */
 async function signIn(
   context: EdgeContext,
-  { role, username, password }: AccountSpec
+  { role, username, password }: AccountSpec,
+  timeoutMs = 60_000
 ): Promise<EdgeAccount> {
   try {
-    return await context.loginWithPassword(username, password)
+    return await withTimeout(
+      context.loginWithPassword(username, password),
+      timeoutMs,
+      `${role}'s sign-in`
+    )
   } catch (error: unknown) {
-    const { name, reason } = (error ?? {}) as {
-      name?: unknown
-      reason?: unknown
-    }
+    const { name } = (error ?? {}) as { name?: unknown }
     if (name === 'OtpError') {
       throw new Blocked(
         `${role} met ${
-          reason === 'ip' ? 'the IP challenge' : '2FA'
+          isIpChallenge(error) ? 'the IP challenge' : '2FA'
         } on this stack; a secret world's accounts sign in by password alone`
       )
     }
@@ -612,18 +639,15 @@ async function readNonces(
   }
 }
 
-/** Everything a blob holds of accounts as they stand on a stack. */
+/** A world's files as its accounts stand on a stack: everything a blob holds. */
 async function readStackWorld(
   deps: SecretWorldDeps,
   handle: StackHandle,
   world: string,
   specs: AccountSpec[],
   scratchDir: string
-): Promise<{
-  accounts: WorldAccount[]
-  capturedAt: string
-  couch: WorldFiles['couch']
-}> {
+): Promise<WorldFiles> {
+  const { walletTimeoutMs } = deps
   const capturedAt = deps.now().toISOString()
   const accounts = await inStep(
     `world ${world}: reading the accounts`,
@@ -631,27 +655,44 @@ async function readStackWorld(
       const found = await describeAccounts(
         world,
         specs,
-        signIn,
+        async (context, want) => await signIn(context, want, walletTimeoutMs),
         deps.harnessKey(),
         handle.hosts,
         { ...quietDeps(deps, scratchDir), disk: 'capture' }
       )
+      found.forEach(rememberIds)
+      for (const { role, wallets } of found) {
+        const bare = wallets.find(wallet => wallet.receiveAddress == null)
+        if (bare == null) continue
+        // Every later run would print the address it has, which none knows:
+        throw new Blocked(`${role}'s ${bare.type} wallet has no address`)
+      }
       await readNonces(deps.nonces(), found)
       return found
     }
   )
-  const { couch } = await inStep(
-    `world ${world}: reading the documents`,
-    async () =>
-      await deps.control(handle).captureWorld(
-        accounts.map(({ loginId, loginIds, repos }) => ({
-          loginId,
-          loginIds,
-          repos
-        }))
-      )
-  )
-  return { accounts, capturedAt, couch }
+  return await inStep(`world ${world}: reading the documents`, async () => {
+    const answer: unknown = await deps.control(handle).captureWorld(
+      accounts.map(({ loginId, loginIds, repos }) => ({
+        loginId,
+        loginIds,
+        repos
+      }))
+    )
+    const { couch } = (answer ?? {}) as { couch?: object }
+    const raw = { accounts: { world, accounts }, couch }
+    const found = asWorldFiles(raw, world).couch
+    for (const db of WORLD_DATABASES) {
+      if (found[db] == null) throw new Error(`the stack answered no ${db}`)
+    }
+    for (const { role, loginId } of accounts) {
+      if (found['login-logins'].some(({ _id }) => _id === loginId)) continue
+      throw new Error(`the stack answered no login document of ${role}'s`)
+    }
+    const files = worldFilesOf(world, accounts, found, capturedAt)
+    files.accounts.accounts.forEach(rememberIds)
+    return files
+  })
 }
 
 /** The documents and the size of a world's restore, each within its limit. */
@@ -694,7 +735,7 @@ async function storeBlob(
   const dir = worldDirOf(deps.checkout, world)
   const pin = join(dir, WORLD_PIN)
   const draft = `${pin}.${process.pid}`
-  const isNewDir = !existsSync(dir)
+  let isNewDir = false
   const wasThere = await s3.objectExists(space.key, space.bucket, key)
   // Printed first, so a process killed after the upload has named what it left:
   deps.say(`world ${world}: uploading ${key}`)
@@ -711,12 +752,11 @@ async function storeBlob(
     if (stored == null || sha256Of(stored) !== sha) {
       throw new HarnessFault('the blob read back is not the one uploaded')
     }
-    mkdirSync(dir, { recursive: true })
+    isNewDir = mkdirSync(dir, { recursive: true }) != null
     writeFileSync(draft, `${sha}\n`)
     renameSync(draft, pin)
   } catch (error: unknown) {
-    rmSync(draft, { force: true })
-    if (isNewDir && existsSync(dir)) rmdirSync(dir)
+    // Nothing that fails here may hide why the capture did, or keep the blob:
     if (!wasThere) {
       await s3
         .deleteObject(space.key, space.bucket, key)
@@ -727,6 +767,12 @@ async function storeBlob(
             )})`
           )
         })
+    }
+    try {
+      rmSync(draft, { force: true })
+      if (isNewDir) rmdirSync(dir)
+    } catch (failed: unknown) {
+      deps.say(`world ${world}: left ${dir} behind: ${errorMessage(failed)}`)
     }
     throw error
   }
@@ -769,20 +815,17 @@ export async function captureSecretWorld(
   const spec = readDeclaration(checkout, source)
   const specs = readCredentials(resolve(deps.cwd, options.accounts), spec)
 
-  const store = await deps.store()
-  const handle = await deps.readStack(options.stack)
+  const store = await inStep(
+    `world ${world}: opening the testing Space`,
+    deps.store
+  )
+  const handle = await inStep(
+    `world ${world}: finding the stack`,
+    async () => await deps.readStack(options.stack)
+  )
   await quietly(deps, async scratchDir => {
-    const { accounts, capturedAt, couch } = await readStackWorld(
-      deps,
-      handle,
-      world,
-      specs,
-      scratchDir
-    )
-    const files = asWorldFiles(
-      worldFilesOf(world, accounts, couch, capturedAt),
-      world
-    )
+    const files = await readStackWorld(deps, handle, world, specs, scratchDir)
+    const { capturedAt } = files.accounts
     const sizes = sizesOf(world, files)
     const { key, pin } = await inStep(
       `world ${world}: storing the blob`,
@@ -796,7 +839,11 @@ export async function captureSecretWorld(
     )
     say(`world ${world}: stored as ${key}`)
     say(`world ${world}: pinned in ${pin}`)
-    say(`world ${world}: capturedAt ${capturedAt} (copy it into expected.json)`)
+    say(
+      `world ${world}: capturedAt ${String(
+        capturedAt
+      )} (copy it into expected.json)`
+    )
   })
 }
 
@@ -831,9 +878,10 @@ export async function fetchSecretWorld(
   }
   const files = unpackWorld(blob, world)
   const { accounts } = files.accounts
-  for (const { username, password, wallets } of accounts) {
-    rememberCredentials(username, password)
-    wallets.forEach(rememberWallet)
+  for (const account of accounts) {
+    rememberCredentials(account.username, account.password)
+    account.wallets.forEach(rememberWallet)
+    rememberIds(account)
   }
   for (const { role, username, password, ipValidation } of accounts) {
     const problem =
@@ -855,18 +903,12 @@ export async function fetchRunWorld(
   deps: Pick<SecretWorldDeps, 'checkout' | 'store'>,
   world: string
 ): Promise<WorldFiles> {
-  const path = join(worldDirOf(deps.checkout, world), 'expected.json')
-  if (!existsSync(path)) {
-    throw new Blocked(`world ${world} has no expected.json`)
-  }
-  let capturedAt: unknown
-  try {
-    capturedAt = JSON.parse(readFileSync(path, 'utf8'))?.capturedAt
-  } catch {
-    throw new Blocked(`world ${world}'s expected.json is not JSON`)
+  const expected = readCapturedAt(worldDirOf(deps.checkout, world))
+  if ('problem' in expected) {
+    throw new Blocked(`world ${world} ${expected.problem}`)
   }
   const files = await fetchSecretWorld(deps, world)
-  if (files.accounts.capturedAt !== capturedAt) {
+  if (files.accounts.capturedAt !== expected.capturedAt) {
     throw new Blocked(
       `world ${world}'s expected.json is for another capture: its capturedAt is not the pinned blob's, ${String(
         files.accounts.capturedAt
@@ -885,8 +927,14 @@ export async function verifySecretWorld(
   options: { world: string; stack: string }
 ): Promise<boolean> {
   const { world } = options
-  const files = await fetchSecretWorld(deps, world)
-  const handle = await deps.readStack(options.stack)
+  const files = await inStep(
+    `world ${world}: fetching its blob`,
+    async () => await fetchSecretWorld(deps, world)
+  )
+  const handle = await inStep(
+    `world ${world}: finding the stack`,
+    async () => await deps.readStack(options.stack)
+  )
   return await quietly(deps, async scratchDir => {
     const report = await inStep(
       `world ${world}: verifying it`,
