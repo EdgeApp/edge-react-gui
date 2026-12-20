@@ -71,8 +71,9 @@ let missingPluginsReported = false
  * such a plugin out of `currencyConfig` / `swapConfig` rather than failing the
  * login, so the app still works without whatever that plugin provides.
  *
- * Keys-only plugins are skipped: they take nothing from the info server, so
- * remote keys can never break them, and the user cannot use them anyway.
+ * Keys-only plugins are skipped. Some of them still take keys from the info
+ * server, so one can go missing, but the app never starts their engines, so no
+ * working wallet is lost.
  */
 function reportMissingPlugins(account: EdgeAccount): void {
   if (missingPluginsReported) return
