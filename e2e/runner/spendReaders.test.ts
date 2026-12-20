@@ -166,6 +166,11 @@ const FAILURES: Array<[string, Record<string, Answer>, RegExp]> = [
     { eth_getBlockByNumber: null },
     /a malformed eth_getBlockByNumber result/
   ],
+  [
+    'a block with a time and no number',
+    { eth_getBlockByNumber: () => ({ timestamp: hex(NOW / 1000) }) },
+    /a malformed eth_getBlockByNumber result/
+  ],
   ['another chain', { eth_chainId: hex(5) }, /chain id 5, not 1/],
   [
     'an old block',

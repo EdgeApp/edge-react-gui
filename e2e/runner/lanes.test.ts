@@ -2555,6 +2555,33 @@ describe('a lane on a secret world', () => {
     assert.ok(closedFirst)
   })
 
+  it('answers unread when the check fails before it starts, and takes the stack down', async () => {
+    const b = await secretBench()
+    const keys = join(b.checkout, 'e2e', 'fixtures', 'stack', 'apiKeys.json')
+    // Gone as the phone is released, just before the check reads it:
+    b.fake.devices.fail = ({ method, path }) => {
+      if (
+        method === 'DELETE' &&
+        path.replace(/^.*\/test-devices\//, '').startsWith('leases/')
+      )
+        rmSync(keys, { force: true })
+      return undefined
+    }
+    const answer = await b.lane()
+    const said = b.deps.lines.join('\n')
+    const json = laneJson(answer)
+    assert.deepEqual(
+      answersOf(json),
+      ['user bitcoin unread', 'user ethereum unread'],
+      said
+    )
+    for (const { reason } of json.unspent ?? [])
+      assert.match(String(reason), /^the check stopped: /, said)
+    assert.equal(answer.status, 'harness-error', said)
+    assert.equal(checks(b), 0)
+    assert.equal(b.events.at(-1), `stack down ${STACK_ID}`, said)
+  })
+
   it('ends a check that outlasts its cut before the stack goes, keeps its spend, and starts no other world', async () => {
     const b = await secretBench({
       scenarios: { one: as('user') },
