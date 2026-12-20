@@ -42,7 +42,11 @@ import { lstrings } from '../../locales/strings'
 import { addMetadataToContext } from '../../util/addMetadataToContext'
 import { onAttestationToken } from '../../util/attestation'
 import { allPlugins, rebuildAllPlugins } from '../../util/corePlugins'
-import { chooseCoreServers, loadE2eStack } from '../../util/e2eStack'
+import {
+  chooseCoreServers,
+  e2eStackName,
+  loadE2eStack
+} from '../../util/e2eStack'
 import { getNativeApiSigner, isUsableApiKey } from '../../util/edgeApiSigner'
 import { fakeUser } from '../../util/fake-user'
 import { initializeKeys } from '../../util/keysStore'
@@ -149,10 +153,11 @@ async function buildContextOptions(): Promise<EdgeContextOptions> {
     )
   }
   // The plugins were first built at module load, before the saved test stack
-  // was read, and only a remote or cached keys payload rebuilds them. Build
-  // them again now, after loadE2eStack(), so the swap plugins get a stack's
-  // servers on every keys tier, the baked-in one included:
-  rebuildAllPlugins()
+  // was read, and only a remote or cached keys payload rebuilds them. With a
+  // stack, build them again now, after loadE2eStack(), so the swap plugins
+  // get its servers and no plugin keeps a key on every keys tier, the
+  // baked-in one included. Without one, the module-load build stands:
+  if (e2eStackName() != null) rebuildAllPlugins()
   return {
     ...(nativeApiSigner != null
       ? { apiSigner: nativeApiSigner }

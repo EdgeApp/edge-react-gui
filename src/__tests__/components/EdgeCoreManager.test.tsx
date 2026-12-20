@@ -172,6 +172,8 @@ interface Boot {
   requests: Request[]
   /** How many times the stack file was asked for. */
   stackReads: () => number
+  /** How many times the plugin tables were rebuilt after module load. */
+  rebuilds: () => number
   release: () => void
 }
 
@@ -208,7 +210,10 @@ function boot(flag: boolean, file?: string): Boot {
   })
   restoreFetch = fake.restore
 
-  let out: Omit<Boot, 'requests' | 'stackReads' | 'release'> | undefined
+  let out:
+    | Omit<Boot, 'requests' | 'stackReads' | 'rebuilds' | 'release'>
+    | undefined
+  let rebuild: { mock: { calls: unknown[] } } | undefined
   mockStackIsRead = isRead
   jest.isolateModules(() => {
     mockCaseDisklet = disklet
@@ -217,6 +222,10 @@ function boot(flag: boolean, file?: string): Boot {
     // The network's stack routing, as `app.ts` sets it at startup:
     require('../../util/network').configureNetwork(
       require('../../util/appNetwork').appNetworkOptions()
+    )
+    rebuild = jest.spyOn(
+      require('../../util/corePlugins') as { rebuildAllPlugins: () => void },
+      'rebuildAllPlugins'
     )
     out = {
       config,
@@ -229,7 +238,8 @@ function boot(flag: boolean, file?: string): Boot {
   if (out == null) throw new Error('no modules')
   const stackReads = (): number =>
     getText.mock.calls.filter(([path]) => path === 'e2eStack.json').length
-  return { ...out, requests, stackReads, release }
+  const rebuilds = (): number => rebuild?.mock.calls.length ?? 0
+  return { ...out, requests, stackReads, rebuilds, release }
 }
 
 const productionHost = /\.edge\.app(\/|$)/
@@ -245,7 +255,7 @@ describe('EdgeCoreManager boot order', () => {
   it(
     'reads the saved stack before any info request, and hands the core its servers',
     async () => {
-      const { React, rtl, ecm, requests, stackReads, release } = boot(
+      const { React, rtl, ecm, requests, stackReads, rebuilds, release } = boot(
         true,
         '{"name":"p07"}'
       )
@@ -297,6 +307,7 @@ describe('EdgeCoreManager boot order', () => {
       // stack's servers, since the context builds them after the stack read:
       const plugins = props.plugins as Record<string, unknown>
       expect(plugins.transfer).toEqual(P07_SWAP_LISTS)
+      expect(rebuilds()).toBeGreaterThan(0)
       rendered.unmount()
     },
     BOOT_TIMEOUT_MS
@@ -312,7 +323,7 @@ describe('EdgeCoreManager boot order', () => {
       jest.useFakeTimers({
         doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask']
       })
-      const { React, rtl, ecm, requests, stackReads } = boot(false)
+      const { React, rtl, ecm, requests, stackReads, rebuilds } = boot(false)
       // Nothing waits on the stack file, which is never read:
       await rtl.waitFor(() => {
         expect(requests.length).toBeGreaterThan(0)
@@ -335,6 +346,8 @@ describe('EdgeCoreManager boot order', () => {
       // The swap plugins' inits are the plain ones:
       const plugins = props.plugins as Record<string, unknown>
       expect(plugins.transfer).toBe(true)
+      // With no stack, the plugins built at module load stand:
+      expect(rebuilds()).toBe(0)
       rendered.unmount()
     },
     BOOT_TIMEOUT_MS
