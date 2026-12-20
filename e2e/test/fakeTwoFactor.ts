@@ -42,6 +42,16 @@ export interface FakeTwoFactorOptions {
   showFailures?: number
   /** The same, of "Hide 2FA code". */
   hideFailures?: number
+  /**
+   * How long the scene takes to draw a change, as when the app's JS thread is
+   * busy: a read before then still shows the scene as it was.
+   */
+  renderMs?: number
+  /**
+   * Reads after the tap that hides the key with neither of its rows, as an
+   * iPhone gives while it redraws the scene.
+   */
+  redrawReads?: number
   /** The phone never hears of a refused login. */
   noAlert?: boolean
   /** The login server lets the peer in without the key. */
@@ -75,6 +85,36 @@ export function makeFakeTwoFactor(
     screen: [...extraScreen, ...(start === 'on' ? ON : SETTINGS_LOCKED)],
     boundsOf: { 'Show 2FA code': KEY_ROW, 'Hide 2FA code': KEY_ROW }
   })
+  // Each screen the scene has been told to show, from when it is drawn:
+  const drawn = [{ at: -Infinity, screen: [...device.screen] }]
+  const { renderMs } = options
+  if (renderMs != null) {
+    const read = device.hierarchy.bind(device)
+    device.hierarchy = async () => {
+      const now = Date.now()
+      const real = [...device.screen]
+      const { screen } = drawn.filter(({ at }) => at <= now).slice(-1)[0]
+      device.screen.splice(0, device.screen.length, ...screen)
+      try {
+        return await read()
+      } finally {
+        device.screen.splice(0, device.screen.length, ...real)
+      }
+    }
+  }
+  let redrawReads = 0
+  if (options.redrawReads != null) {
+    const read = device.hierarchy.bind(device)
+    device.hierarchy = async () => {
+      const tree = await read()
+      if (redrawReads <= 0) return tree
+      redrawReads -= 1
+      const children = tree.children?.filter(
+        node => !/^(Show|Hide) 2FA code$/.test(node.text ?? '')
+      )
+      return { ...tree, children }
+    }
+  }
   if (options.ios === true) {
     const read = device.hierarchy.bind(device)
     device.hierarchy = async () => {
@@ -88,6 +128,7 @@ export function makeFakeTwoFactor(
   }
   const show = (texts: string[]): void => {
     device.screen.splice(0, device.screen.length, ...texts)
+    drawn.push({ at: Date.now() + (renderMs ?? 0), screen: [...texts] })
   }
 
   let serverOn = start === 'on'
@@ -130,6 +171,7 @@ export function makeFakeTwoFactor(
         break
       case 'Hide 2FA code':
         if (hideFailures-- > 0) break
+        redrawReads = options.redrawReads ?? 0
         show(ON)
         break
       case '^Deny$':

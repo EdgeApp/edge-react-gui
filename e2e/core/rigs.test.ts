@@ -1199,6 +1199,8 @@ describe('the 2FA rigs', () => {
         'hierarchy',
         'hierarchy',
         KEY_TAP,
+        // Two reads in a row without the key:
+        'hierarchy',
         'hierarchy'
       ])
       expect(device.screen).toContain('Show 2FA code')
@@ -1206,11 +1208,68 @@ describe('the 2FA rigs', () => {
     }
   )
 
+  const taps = (device: FakeDevice): number =>
+    device.steps().filter(step => step === KEY_TAP).length
+
   it('taps again to hide the key when the scene swallows a tap', async () => {
     const { device } = makeFakeTwoFactor({ hideFailures: 2 })
     expect(await settle(readTwoFactorKey(contextOf(device)))).toBe(FAKE_KEY)
-    expect(device.steps().filter(step => step === KEY_TAP)).toHaveLength(4)
+    expect(taps(device)).toBe(4)
     expect(device.screen).toContain('Show 2FA code')
+  })
+
+  it.each([false, true])(
+    'taps the key away once when the scene draws each tap late (iPhone: %s)',
+    async ios => {
+      // A read a second after a tap still shows the scene before it:
+      const { device } = makeFakeTwoFactor({ ios, renderMs: 2000 })
+      expect(await settle(readTwoFactorKey(contextOf(device)))).toBe(FAKE_KEY)
+      expect(taps(device)).toBe(2)
+      expect(device.screen).toContain('Show 2FA code')
+      expect(device.screen).not.toContain(FAKE_KEY)
+    }
+  )
+
+  it.each([false, true])(
+    'keeps reading while the scene redraws with neither row (iPhone: %s)',
+    async ios => {
+      const { device } = makeFakeTwoFactor({ ios, redrawReads: 2 })
+      expect(await settle(readTwoFactorKey(contextOf(device)))).toBe(FAKE_KEY)
+      const steps = device.steps()
+      expect(steps.slice(steps.lastIndexOf(KEY_TAP) + 1)).toEqual([
+        'hierarchy',
+        'hierarchy',
+        'hierarchy',
+        'hierarchy'
+      ])
+      expect(device.screen).toContain('Show 2FA code')
+    }
+  )
+
+  it('taps again when the key comes back after one read without it', async () => {
+    const { device } = makeFakeTwoFactor()
+    const read = device.hierarchy.bind(device)
+    let bounced = false
+    device.hierarchy = async () => {
+      const tree = await read()
+      // A late tap shows the key again just after a read without it:
+      if (!bounced && taps(device) === 2) {
+        bounced = true
+        device.screen.splice(
+          0,
+          device.screen.length,
+          '2FA is enabled',
+          'Hide 2FA code',
+          FAKE_KEY,
+          'Disable 2FA'
+        )
+      }
+      return tree
+    }
+    expect(await settle(readTwoFactorKey(contextOf(device)))).toBe(FAKE_KEY)
+    expect(taps(device)).toBe(3)
+    expect(device.screen).toContain('Show 2FA code')
+    expect(device.screen).not.toContain(FAKE_KEY)
   })
 
   it('fails the app when the key never shows, and leaves the app running', async () => {

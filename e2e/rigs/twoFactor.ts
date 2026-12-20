@@ -25,6 +25,11 @@ const KEY_PATTERN = /^[A-Z2-7]{16}$/
 /** How long the key may take to show or to go, and the pause between looks. */
 const KEY_WAIT_MS = 2 * ELEMENT_TIMEOUT_MS
 const KEY_PAUSE_MS = 1000
+/**
+ * How long after a tap on the key's row a read may still show the scene as
+ * it was before it, while the app's JS thread is busy.
+ */
+const KEY_RENDER_MS = 3000
 
 /** The alert a login from a new device raises over the owner's scene. */
 export const ALERT_TEXT = 'A new device would like to log in to your account.'
@@ -69,25 +74,45 @@ function rowOf(tree: HierarchyNode, text: string): HierarchyNode | undefined {
 
 /**
  * Puts the key away, and proves it gone by the row that shows it being back.
- * The scene can swallow a tap, so each read that still has the key's row
- * taps it again.
+ * The row is one toggle, so a tap on a screen that has not yet drawn the last
+ * tap would show the key again: each read starts once the last tap had
+ * `KEY_RENDER_MS` to draw, and only such a read is acted on. The scene can
+ * swallow a tap, so a read that still has "Hide 2FA code" taps it again, and
+ * the key counts as hidden only when two reads in a row have "Show 2FA code"
+ * and not "Hide 2FA code": an iPhone has neither row while it redraws.
+ *
+ * `tappedAt` is when the key was last tapped to show. As in `readUntil`, the
+ * last read starts after the time is up.
  */
-async function hideKey(device: EdgeDevice): Promise<void> {
-  const hidden = await readUntil(
-    device,
-    KEY_WAIT_MS,
-    async tree => {
-      const row = rowOf(tree, HIDE_KEY_TEXT)
-      if (row?.bounds != null) await tapCenter(device, { bounds: row.bounds })
-      if (row != null) return undefined
-      return rowOf(tree, SHOW_KEY_TEXT) == null ? undefined : true
-    },
-    KEY_PAUSE_MS
-  )
-  if (hidden == null) {
-    throw new CheckpointFailure(
-      `The 2FA scene did not hide its key within ${KEY_WAIT_MS / 1000} s`
-    )
+async function hideKey(device: EdgeDevice, tappedAt: number): Promise<void> {
+  const deadline = Date.now() + KEY_WAIT_MS
+  let hiddenReads = 0
+  let pause = 0
+  for (;;) {
+    const wait = Math.max(pause, tappedAt + KEY_RENDER_MS - Date.now())
+    await new Promise(resolve => setTimeout(resolve, wait))
+    const startedAt = Date.now()
+    const tree = await device.hierarchy()
+    const row = rowOf(tree, HIDE_KEY_TEXT)
+    if (row != null) {
+      hiddenReads = 0
+      if (row.bounds != null) {
+        await tapCenter(device, { bounds: row.bounds })
+        tappedAt = Date.now()
+      }
+    } else if (rowOf(tree, SHOW_KEY_TEXT) != null) {
+      hiddenReads += 1
+      if (hiddenReads >= 2) return
+    } else {
+      hiddenReads = 0
+    }
+    if (startedAt >= deadline) {
+      throw new CheckpointFailure(
+        `The 2FA scene did not hide its key within ${KEY_WAIT_MS / 1000} s`
+      )
+    }
+    // A read that saw the key's row come back is checked by the next at once:
+    pause = hiddenReads === 0 ? KEY_PAUSE_MS : 0
   }
 }
 
@@ -122,8 +147,10 @@ export async function readTwoFactorKey(
 
   let keys: string[] = []
   let failure: { error: unknown } | undefined
+  let tappedAt = Date.now()
   try {
     await tapCenter(device, { bounds: row.bounds })
+    tappedAt = Date.now()
     const texts = await readUntil(
       device,
       KEY_WAIT_MS,
@@ -142,7 +169,7 @@ export async function readTwoFactorKey(
     failure = { error }
   }
   try {
-    await hideKey(device)
+    await hideKey(device, tappedAt)
   } catch (error: unknown) {
     failure ??= { error }
     ctx.log(
