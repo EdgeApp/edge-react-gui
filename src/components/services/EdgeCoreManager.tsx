@@ -66,6 +66,12 @@ import { cacheStyles, type Theme, useTheme } from './ThemeContext'
 // and the plugins it rebuilds take the stack's servers (`stackSwapInit`).
 // The effect below awaits the same two promises in turn, which by then have
 // usually already resolved.
+//
+// So initializeKeys() waits for loadE2eStack(): run first, it would read and
+// tag the keys cache before the stack is known, and one stack's keys could
+// serve another's launch. Without ENABLE_E2E_STACKS the wait is a few
+// microtasks; in an e2e build a hung stack read holds the keys, and the
+// splash screen with them, for at most E2E_STACK_READ_TIMEOUT_MS.
 loadE2eStack()
   .then(async () => {
     await initializeKeys()
