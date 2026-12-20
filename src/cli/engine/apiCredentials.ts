@@ -20,9 +20,10 @@ interface ApiCredentialsInput {
 }
 
 /**
- * The key pairs an end-to-end test stack registers, by name
- * (`e2e/fixtures/stack/apiKeys.json`). Test keys, tracked in the repository,
- * and the only ones a stack's servers accept.
+ * The key pairs an end-to-end test stack registers that the CLI knows, by
+ * name (`stackKeys.ts`): the e2e fixture's `app` pair, and the stack's own
+ * `cli` pair (and any other) from its key file. The only ones a stack's
+ * servers accept.
  */
 export type StackApiKeys = Record<string, { apiKey: string; apiSecret: string }>
 
@@ -37,7 +38,7 @@ interface ApiCredentials {
   effectiveApiKey: string
   /**
    * The secret paired with `effectiveApiKey`, parsed: `keys.json`'s, or under
-   * `--stack` the stack fixture's; undefined when it does not apply.
+   * `--stack` the stack key pair's; undefined when it does not apply.
    */
   apiSecret?: Uint8Array
   useNativeSigner: boolean
@@ -63,13 +64,15 @@ export function resolveApiCredentials(
   keys: { edgeApiKey: string; edgeApiSecret?: string },
   env: ApiCredentialsEnv,
   /** Under `--stack`: the stack's own key pairs, the only ones it may use. */
-  stackKeys?: StackApiKeys
+  stackKeys?: StackApiKeys,
+  /** Under `--stack`: the file the stack's own pairs come from, for messages. */
+  stackKeysFile = 'the stack key file'
 ): ApiCredentials {
   // Order: an explicit `-k`, then the config file, then keys.json. Only the
   // first is an override.
   const effectiveApiKey = opts.apiKey ?? opts.configApiKey ?? keys.edgeApiKey
   if (stackKeys != null)
-    return stackCredentials(opts, effectiveApiKey, stackKeys)
+    return stackCredentials(opts, effectiveApiKey, stackKeys, stackKeysFile)
   // The secret in `keys.json` and the secret the native addon was built
   // with both belong to `keys.edgeApiKey`, so neither is usable once the
   // effective key is a different one: signing key B with A's secret fails
@@ -104,9 +107,9 @@ export function resolveApiCredentials(
 
 /**
  * Under `--stack`, every request is signed with one of the stack's own test
- * pairs, never with the operator's. The HMAC signed text names no host, so a
- * request signed with a production pair or the native addon's built-in secret
- * and sent to a stack (whose traffic its operator can read) could be replayed
+ * pairs (`stackKeys.ts`), never with the operator's. The HMAC signed text
+ * names no host, so a request signed with a production pair or the native
+ * addon's built-in secret and sent to a stack (whose traffic its operator can read) could be replayed
  * against production. The key that would be used without `--stack` (`-k`,
  * else the config file's, else `keys.json`'s) is kept when it is one of the
  * stack's, with the stack's own secret for it; otherwise the stack's `cli`
@@ -117,24 +120,26 @@ function stackCredentials(
   opts: ApiCredentialsInput,
   /** The key that would be used without `--stack`. */
   named: string,
-  stackKeys: StackApiKeys
+  stackKeys: StackApiKeys,
+  stackKeysFile: string
 ): ApiCredentials {
   const pairs = Object.values(stackKeys)
   const pair = pairs.find(p => p.apiKey === named) ?? stackKeys.cli
   if (opts.apiKey != null && pair?.apiKey !== opts.apiKey) {
     throw new ApiCredentialsError(
-      '--stack signs only with a stack test key (e2e/fixtures/stack/apiKeys.json), so -k must name one of them'
+      `--stack signs only with one of the stack's keys (the e2e fixture's app key, or a pair in ${stackKeysFile}), so -k must name one of them`
     )
   }
   if (pair == null) {
-    throw new ApiCredentialsError('--stack has no cli test key to sign with')
+    throw new ApiCredentialsError(
+      `--stack has no cli test key to sign with: copy the stack's handle (npm run -s e2e -- stack handle <id>) to ${stackKeysFile}`
+    )
   }
+  const source =
+    pair === stackKeys.app ? 'e2e/fixtures/stack/apiKeys.json' : stackKeysFile
   return {
     effectiveApiKey: pair.apiKey,
-    apiSecret: parseSecret(
-      pair.apiSecret,
-      'the stack test key in e2e/fixtures/stack/apiKeys.json'
-    ),
+    apiSecret: parseSecret(pair.apiSecret, `the stack test key in ${source}`),
     useNativeSigner: false,
     forceKeysJson: true
   }

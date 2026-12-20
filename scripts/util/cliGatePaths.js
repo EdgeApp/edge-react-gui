@@ -103,8 +103,8 @@ const GATE_PATHS = [
   'src/actions/ExchangeInfoActions.ts',
   'src/types/AppleAdsAttributionTypes.ts',
   'src/types/TweakTypes.ts',
-  // The test keys every e2e stack registers, the only ones `--stack` signs
-  // with (`makeCoreContext.ts`).
+  // The app test key every e2e stack registers, one `--stack` may sign
+  // with (`stackKeys.ts`).
   'e2e/fixtures/stack/apiKeys.json'
 ]
 
