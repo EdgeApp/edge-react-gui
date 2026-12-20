@@ -6,18 +6,18 @@
 //     from one checkout never build at once, and keeps a copy of the two
 //     bundles it wrote, so a later run's build cannot rewrite them under this
 //     run's calls;
-//   - `open` gives one scenario, or one check, a session on its stack: the bundle's copy in
-//     a private directory under the checkout's `lib/`, so its bare requires
-//     resolve from the checkout's `node_modules` and never walk up through a
-//     shared directory such as `/tmp`, whose `node_modules` any local user
-//     could plant; and a private home under `/tmp` (the engine's socket
-//     lives under it, and macOS caps a socket's path at 104 bytes, which the
-//     per-user temporary directory's long path can exceed), holding a data
-//     directory, a `keys.json` holding the API-key fixture's `cli` pair,
-//     which every stack registers, and a `config.json` of the checkout's own
+//   - `open` gives one scenario, or one check, a session on its stack: the
+//     bundle's copy in a private directory under the checkout's `lib/`, so its
+//     bare requires resolve from the checkout's `node_modules` and never walk
+//     up through a shared directory such as `/tmp`, whose `node_modules` any
+//     local user could plant; and a private home under `/tmp` (the engine's
+//     socket lives under it, and macOS caps a socket's path at 104 bytes, which
+//     the per-user temporary directory's long path can exceed), holding a data
+//     directory, a `keys.json` holding the API-key fixture's `cli` pair, which
+//     every stack registers, and a `config.json` of the checkout's own
 //     `corePlugins`, `swapPlugins` and `BETA_FEATURES`. A stack's info server
-//     gives every key an empty layer, so that file is what turns on the
-//     plugins that need keys, as the app's does. Each call is
+//     gives every key an empty layer, so that file is what turns on the plugins
+//     that need keys, as the app's does. Each call is
 //     `node <lib>/e2e-cli-…/edgeCli.js --stack <name> -d <data>
 //     --timeout=270 …`, run one at a time, with no other variable of the
 //     runner's than PATH, so the work and tester keys never reach it. Each
@@ -35,8 +35,9 @@
 //     and calls and removes both. The check calls it when a signal ends its
 //     process, and the lane when a check it cut off does not end;
 //   - a run killed before its sessions close leaves them behind, engine and
-//     all: a scenario's after Ctrl-C, and either's after a SIGKILL: each home records the run that opened it, and
-//     the next `buildEdgeCli` reaps the sessions whose run is gone.
+//     all: a scenario's after Ctrl-C, and either's after a SIGKILL. Each home
+//     records the run that opened it, and the next `buildEdgeCli` reaps the
+//     sessions whose run is gone.
 
 import { execFileSync } from 'node:child_process'
 import {
@@ -119,9 +120,10 @@ export interface CliSession extends CliRunner {
   close: () => Promise<void>
   /**
    * Ends the session before it answers, for a process a signal is ending or
-   * a check that does not end: kills each engine and call of its bundle's copy that `ps` shows, and
-   * removes the home and the copy. Nothing is logged out or kept. When one
-   * may still run, the home stays for a later run to reap.
+   * a check that does not end: kills each engine and call of its bundle's
+   * copy that `ps` shows, and removes the home and the copy. Nothing is
+   * logged out or kept. When one may still run, the home stays for a later
+   * run to reap. It blocks the whole process for at most `ABORT_MS`.
    */
   abort: () => void
 }
@@ -805,7 +807,11 @@ function openSession(
           kill(pid, 'SIGKILL')
         } catch {}
       }
-      // This process is ending, and no other code of it may run meanwhile:
+      // Synchronous, so a signal handler can run it before the process ends.
+      // The wait blocks the whole process, for at most ABORT_MS in all: no
+      // matter when a signal is ending it, and for the lane that cut off a
+      // check, nothing it still has to do (take the stack down, write
+      // lane.json) is that pressed for time.
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
     }
     return false
