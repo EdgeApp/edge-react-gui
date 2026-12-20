@@ -39,7 +39,7 @@ function asOwners(raw: unknown): Owner[] | string {
  * nothing and restarts nothing.
  *
  * CouchDB may quote what it was sent, so an error names the database and the
- * status alone.
+ * status alone, or whether there was an answer at all.
  */
 export async function captureWorld(
   deps: ControlDeps,
@@ -50,8 +50,15 @@ export async function captureWorld(
 
   const find: FindDocs = async (db, selector) =>
     await deps.couch.find(db, selector).catch((error: unknown) => {
-      const status = error instanceof CouchError ? error.status : 'no answer'
-      throw new Error(`Reading ${db} failed: ${status}`)
+      // Only a `fetch` that met no answer carries a cause:
+      const { cause } = (error ?? {}) as { cause?: unknown }
+      const why =
+        error instanceof CouchError
+          ? error.status
+          : cause == null
+          ? 'an answer that could not be read'
+          : 'no answer'
+      throw new Error(`Reading ${db} failed: ${why}`)
     })
   return ok({ couch: await findOwnedDocs(find, owners) })
 }
