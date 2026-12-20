@@ -1122,6 +1122,39 @@ describe('a CLI session', () => {
     assert.equal(existsSync(home), false)
   })
 
+  it('writes down no answer and keeps no engine log with answers: false', async () => {
+    const theirs = 'bc1qtheothersideofatransaction'
+    const b = bench(call =>
+      !call.args.includes('get-transactions')
+        ? { code: 0, stdout: theirs }
+        : { code: 3, stdout: `{"to":"${theirs}"}`, stderr: `no ${theirs}` }
+    )
+    const cli = await buildEdgeCli(checkout(), b.deps)
+    const runDir = tempDir('edge-cli-run-')
+    const session = cli.open({
+      stackName: 'p07',
+      runDir,
+      key: KEY,
+      answers: false
+    })
+    const home = homeOf(b.tmp)
+    startEngine(home)
+    mkdirSync(join(home, '.edge-cli', 'logs'), { recursive: true })
+    writeFileSync(join(home, '.edge-cli', 'logs', 'engine-abc.log'), theirs)
+    const answer = await session.run(['get-transactions', '--limit=0'], {
+      EDGE_CLI_SESSION: 'sess_fMgK47ANfCJgE8mjM3Rse'
+    })
+    assert.match(answer.stdout, /theotherside/)
+    await session.close()
+    assert.equal(
+      readFileSync(join(runDir, 'cli.log'), 'utf8'),
+      '$ edge-cli get-transactions --limit=0   (with EDGE_CLI_SESSION)\n[exit 3]\n\n' +
+        '$ edge-cli --no-spawn engine-stop\n[exit 0]\n\n'
+    )
+    assert.deepEqual(readdirSync(runDir), ['cli.log'])
+    assert.equal(existsSync(home), false)
+  })
+
   it('says a log it cannot keep, and keeps the rest', async () => {
     const b = bench()
     const cli = await buildEdgeCli(checkout(), b.deps)
