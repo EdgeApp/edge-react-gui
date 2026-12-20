@@ -132,6 +132,14 @@ export const SIGNAL_EXIT_CODES: Record<RunSignal, number> = {
   SIGTERM: 143
 }
 
+/**
+ * How long after a signal the same signal again counts as that one. A Ctrl-C
+ * reaches the whole foreground process group, and `npm run` forwards the
+ * SIGINT it got to the runner too, so one keypress arrives twice within
+ * milliseconds.
+ */
+export const SIGNAL_ECHO_MS = 1000
+
 /** Where a run listens for signals, and how it exits after one (`process`'s by default). */
 export interface RunSignals {
   on: (signal: RunSignal, handler: () => void) => void
@@ -488,17 +496,21 @@ export async function runTest(
   }
   // A signal runs the cleanup, waiting for one already running, and then
   // exits with the shell's code for it; a second signal exits at once. The
-  // handlers come off when the run ends by itself.
+  // same signal within SIGNAL_ECHO_MS of the first is that one delivered
+  // twice (by the terminal and by npm), and is ignored. The handlers come off
+  // when the run ends by itself.
   const signals = deps.signals ?? PROCESS_SIGNALS
-  let signalled = false
+  let first: { signal: RunSignal; at: number } | undefined
   const onSignal = (signal: RunSignal): void => {
     const code = SIGNAL_EXIT_CODES[signal]
-    if (signalled) {
+    const at = deps.now().getTime()
+    if (first != null) {
+      if (signal === first.signal && at - first.at < SIGNAL_ECHO_MS) return
       say(`${signal} again: exiting without waiting for the cleanup`)
       signals.exit(code)
       return
     }
-    signalled = true
+    first = { signal, at }
     say(`${signal}: releasing this run's leases and its stack, then exiting`)
     cleanUpOnce()
       .catch((error: unknown) => {

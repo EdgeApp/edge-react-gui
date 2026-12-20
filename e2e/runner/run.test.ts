@@ -29,7 +29,8 @@ import {
   pickSurface,
   type RunSignal,
   type RunSignals,
-  runTest
+  runTest,
+  SIGNAL_ECHO_MS
 } from './run'
 import {
   envelope,
@@ -1684,6 +1685,8 @@ export default {
     b.deps.edgeCli = async () => ({
       open: () => {
         signals.send('SIGINT')
+        // Past the echo window, so this is a second signal:
+        b.deps.sleep(SIGNAL_ECHO_MS).catch(() => undefined)
         signals.send('SIGTERM')
         return {
           run: async () => ({ code: 0, stdout: '', stderr: '' }),
@@ -1698,6 +1701,40 @@ export default {
       b.deps.lines.includes(
         'SIGTERM again: exiting without waiting for the cleanup'
       )
+    )
+    assert.equal(b.deps.events.filter(event => event === STACK_DOWN).length, 1)
+  })
+
+  it('takes the same signal again at once as one keypress, which npm forwards', async () => {
+    const b = await bench(spec('async () => undefined', 'cli: true,'))
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    let leasedAtExit = -1
+    b.deps.edgeCli = async () => ({
+      open: () => {
+        // The terminal's SIGINT and the one npm forwards:
+        signals.send('SIGINT')
+        signals.send('SIGINT')
+        b.deps.sleep(SIGNAL_ECHO_MS - 1).catch(() => undefined)
+        signals.send('SIGINT')
+        return {
+          run: async () => ({ code: 0, stdout: '', stderr: '' }),
+          close: async () => {
+            await signals.exited
+          }
+        }
+      }
+    })
+    const atExit = signals.exited.then(() => {
+      leasedAtExit = b.fake.devices.leases.size
+    })
+    await runTest(b.deps, options(b.testFile))
+    await atExit
+    assert.deepEqual(signals.exits, [130])
+    assert.equal(leasedAtExit, 0)
+    assert.equal(
+      b.deps.lines.some(line => line.includes('again')),
+      false
     )
     assert.equal(b.deps.events.filter(event => event === STACK_DOWN).length, 1)
   })

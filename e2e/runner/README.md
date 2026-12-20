@@ -737,7 +737,10 @@ it; a test file of another checkout blocks. In order:
 10. Every lease is released, in reverse order, and a stack the run brought
     up is taken down, whatever happened. A SIGINT (Ctrl-C) or SIGTERM (a
     job's time limit) mid-run does the same at once, says so, and exits 130
-    or 143; a second signal exits without waiting. The cleanup runs once,
+    or 143; a second signal exits without waiting. The same signal again
+    within a second is the first one delivered twice (the terminal sends
+    Ctrl-C to npm and the runner, and npm forwards it), and is ignored. The
+    cleanup runs once,
     so the run's own end never repeats it, and the handlers come off when
     the run ends by itself. A SIGKILL skips it: the leases lapse after
     their lease time, and the stack stays up until its TTL.
