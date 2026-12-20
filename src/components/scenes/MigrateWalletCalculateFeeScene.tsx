@@ -109,7 +109,9 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
           </EdgeText>
         )
 
-        if (fee instanceof InsufficientFundsError) {
+        // Core errors lose their class crossing the bridge, so match by name:
+        const insufficientFundsError = asMaybeInsufficientFundsError(fee)
+        if (insufficientFundsError != null) {
           return (
             <CreateWalletSelectCryptoRow
               pluginId={pluginId}
@@ -117,7 +119,7 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
               walletName={walletName}
               rightSide={rightSide}
               onPress={async () => {
-                await handleInsufficientFunds(wallet, fee)
+                await handleInsufficientFunds(wallet, insufficientFundsError)
               }}
             />
           )

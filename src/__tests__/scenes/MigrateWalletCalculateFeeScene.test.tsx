@@ -6,10 +6,17 @@ import {
   it,
   jest
 } from '@jest/globals'
-import { act, render } from '@testing-library/react-native'
+import {
+  act,
+  fireEvent,
+  render,
+  type RenderResult
+} from '@testing-library/react-native'
 import type { EdgeCurrencyWallet, EdgeSpendInfo } from 'edge-core-js'
 import * as React from 'react'
+import type * as ReactNative from 'react-native'
 
+import { showInsufficientFeesModal } from '../../components/modals/InsufficientFeesModal'
 import { MigrateWalletCalculateFeeScene } from '../../components/scenes/MigrateWalletCalculateFeeScene'
 import type { MigrateWalletItem } from '../../components/scenes/MigrateWalletSelectCryptoScene'
 import type * as AirshipInstance from '../../components/services/AirshipInstance'
@@ -27,16 +34,32 @@ jest.mock('../../components/services/AirshipInstance', () => ({
   showToast: jest.fn()
 }))
 
-// The row reads far more of the account than the fee routine under test:
-jest.mock('../../components/themed/CreateWalletSelectCryptoRow', () => ({
-  CreateWalletSelectCryptoRow: () => null
+jest.mock('../../components/modals/InsufficientFeesModal', () => ({
+  showInsufficientFeesModal: jest.fn()
 }))
+
+// The row reads far more of the account than the fee routine under test. Like
+// the real row, it ignores taps when it has no press handler:
+jest.mock('../../components/themed/CreateWalletSelectCryptoRow', () => {
+  const { TouchableOpacity } =
+    jest.requireActual<typeof ReactNative>('react-native')
+  return {
+    CreateWalletSelectCryptoRow: (props: { onPress?: () => void }) => (
+      <TouchableOpacity
+        testID="walletRow"
+        disabled={props.onPress == null}
+        onPress={props.onPress}
+      />
+    )
+  }
+})
 
 const OWN_ADDRESS = '0x0d73358506663d484945BA85D0cd435ad610B0A0'
 const WALLET_ID = 'fakeWallet'
 
 const makeFakeWallet = (
-  currencyInfo: typeof ethCurrencyInfo
+  currencyInfo: typeof ethCurrencyInfo,
+  coreError?: Error
 ): { wallet: EdgeCurrencyWallet; spends: EdgeSpendInfo[] } => {
   const spends: EdgeSpendInfo[] = []
   const wallet: unknown = {
@@ -47,6 +70,7 @@ const makeFakeWallet = (
       { addressType: 'publicAddress', publicAddress: OWN_ADDRESS }
     ],
     getMaxSpendable: async (spendInfo: EdgeSpendInfo) => {
+      if (coreError != null) throw coreError
       spends.push(spendInfo)
       return '900000'
     },
@@ -63,7 +87,9 @@ const makeFakeWallet = (
 }
 
 /** Opens the fee screen for one wallet and waits for it to price the move. */
-const priceMigration = async (wallet: EdgeCurrencyWallet): Promise<void> => {
+const priceMigration = async (
+  wallet: EdgeCurrencyWallet
+): Promise<RenderResult> => {
   const { currencyCode, displayName, pluginId, walletType } =
     wallet.currencyInfo
   const item: MigrateWalletItem = {
@@ -86,7 +112,7 @@ const priceMigration = async (wallet: EdgeCurrencyWallet): Promise<void> => {
     core: { ...fakeRootState.core, account }
   }
 
-  render(
+  const rendered = render(
     <FakeProviders initialState={initialState}>
       <MigrateWalletCalculateFeeScene
         {...fakeEdgeAppSceneProps('migrateWalletCalculateFee', {
@@ -99,10 +125,19 @@ const priceMigration = async (wallet: EdgeCurrencyWallet): Promise<void> => {
   await act(async () => {
     await jest.advanceTimersByTimeAsync(5000)
   })
+  return rendered
+}
+
+/** An error as the app receives it: the core bridge keeps only the name. */
+const makeBridgedError = (name: string): Error => {
+  const error = new Error('Insufficient funds')
+  error.name = name
+  return error
 }
 
 describe('MigrateWalletCalculateFeeScene', () => {
   beforeEach(() => {
+    jest.mocked(showInsufficientFeesModal).mockClear()
     jest.useFakeTimers()
   })
 
@@ -129,5 +164,32 @@ describe('MigrateWalletCalculateFeeScene', () => {
       [{ publicAddress: OWN_ADDRESS }],
       [{ publicAddress: OWN_ADDRESS, nativeAmount: '900000' }]
     ])
+  })
+
+  it('offers more options for a wallet that cannot pay the fee', async () => {
+    const coreError = makeBridgedError('InsufficientFundsError')
+    const { wallet } = makeFakeWallet(ethCurrencyInfo, coreError)
+    const rendered = await priceMigration(wallet)
+
+    await act(async () => {
+      fireEvent.press(rendered.getByTestId('walletRow'))
+    })
+    expect(showInsufficientFeesModal).toHaveBeenCalledTimes(1)
+    expect(showInsufficientFeesModal).toHaveBeenCalledWith(
+      expect.objectContaining({ coreError, wallet })
+    )
+  })
+
+  it('offers nothing to press for other errors', async () => {
+    const { wallet } = makeFakeWallet(
+      ethCurrencyInfo,
+      makeBridgedError('Error')
+    )
+    const rendered = await priceMigration(wallet)
+
+    await act(async () => {
+      fireEvent.press(rendered.getByTestId('walletRow'))
+    })
+    expect(showInsufficientFeesModal).not.toHaveBeenCalled()
   })
 })

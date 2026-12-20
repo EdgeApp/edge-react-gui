@@ -18,13 +18,13 @@ import { useHandler } from '../../hooks/useHandler'
 import { lstrings } from '../../locales/strings'
 import { getExchangeDenom } from '../../selectors/DenominationSelectors'
 import { useSelector } from '../../types/reactRedux'
-import type { EdgeAppSceneProps, NavigationBase } from '../../types/routerTypes'
+import type { EdgeAppSceneProps } from '../../types/routerTypes'
 import {
   convertTransactionFeeToDisplayFee,
   truncateDecimals
 } from '../../util/utils'
-import { SceneWrapper } from '../common/SceneWrapper'
-import { showInsufficientFeesModal } from '../modals/InsufficientFeesModal'
+import { SceneWrapper, type SceneWrapperInfo } from '../common/SceneWrapper'
+import { showError } from '../services/AirshipInstance'
 import { cacheStyles, type Theme, useTheme } from '../services/ThemeContext'
 import { CreateWalletSelectCryptoRow } from '../themed/CreateWalletSelectCryptoRow'
 import { EdgeText } from '../themed/EdgeText'
@@ -55,7 +55,6 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
 
   const defaultFiat = useSelector(state => state.ui.settings.defaultIsoFiat)
   const exchangeRates = useSelector(state => state.exchangeRates)
-  const countryCode = useSelector(state => state.ui.countryCode)
   const displayDenominations = useSelector(state => {
     const { denominationSettings = {} } = state.ui.settings
     return denominationSettings
@@ -105,16 +104,16 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
           </EdgeText>
         )
 
-        if (tx instanceof InsufficientFundsError) {
+        // Core errors lose their class crossing the bridge, so match by name:
+        const insufficientFundsError = asMaybeInsufficientFundsError(tx)
+        if (insufficientFundsError != null) {
           return (
             <CreateWalletSelectCryptoRow
               pluginId={pluginId}
               tokenId={tokenId}
               walletName=""
               rightSide={rightSide}
-              onPress={async () => {
-                await handleInsufficientFunds(receivingWallet, tx)
-              }}
+              onPress={handleInsufficientFunds}
             />
           )
         }
@@ -172,13 +171,10 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
     }
   )
 
-  const handleInsufficientFunds = useHandler(async (wallet, error) => {
-    await showInsufficientFeesModal({
-      coreError: error,
-      countryCode,
-      navigation: navigation as NavigationBase,
-      wallet
-    })
+  // The private key's own address pays the fee, so adding funds to the
+  // receiving wallet would not help:
+  const handleInsufficientFunds = useHandler(() => {
+    showError(lstrings.private_key_modal_sweep_insufficient_funds)
   })
 
   const handleSlidingComplete = useHandler(() => {
@@ -237,13 +233,16 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
             )
           )
           enableSlider = true
-        } catch (e) {
-          const insufficientFundsError = asMaybeInsufficientFundsError(e)
-          const error =
+        } catch (error: unknown) {
+          const insufficientFundsError = asMaybeInsufficientFundsError(error)
+          if (insufficientFundsError == null) {
+            console.warn('Cannot price the key sweep:', error)
+          }
+          const rowError =
             insufficientFundsError ??
             Error(lstrings.migrate_unknown_error_fragment)
           setTransactionState(
-            new Map(sweepPrivateKeyList.map(item => [item.key, error]))
+            new Map(sweepPrivateKeyList.map(item => [item.key, rowError]))
           )
         }
       } else {
@@ -306,14 +305,15 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
               })
             }
             enableSlider = true
-          } catch (e) {
-            const insufficientFundsError = asMaybeInsufficientFundsError(e)
+          } catch (error: unknown) {
+            const insufficientFundsError = asMaybeInsufficientFundsError(error)
             if (insufficientFundsError != null) {
               setTransactionState(
                 prevState =>
                   new Map([...prevState, [asset.key, insufficientFundsError]])
               )
             } else {
+              console.warn('Cannot price the key sweep:', error)
               setTransactionState(
                 prevState =>
                   new Map([
@@ -349,8 +349,11 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
   const extraData = React.useMemo(() => [], [transactionState, exchangeRates])
   const keyExtractor = useHandler((item: SweepPrivateKeyItem) => item.key)
 
-  return (
-    <SceneWrapper>
+  const renderContent = ({
+    insetStyle,
+    undoInsetStyle
+  }: SceneWrapperInfo): React.ReactElement => {
+    return (
       <View style={styles.content}>
         <SceneHeader
           title={lstrings.sweep_private_key_calculate_fee_title}
@@ -361,12 +364,20 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
         </EdgeText>
         <FlatList
           automaticallyAdjustContentInsets={false}
+          style={{
+            marginLeft: undoInsetStyle.marginLeft,
+            marginRight: undoInsetStyle.marginRight
+          }}
           data={sweepPrivateKeyList}
           extraData={extraData}
           keyExtractor={keyExtractor}
           renderItem={renderCurrencyRow}
           scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
-          contentContainerStyle={{ marginHorizontal: theme.rem(0.5) }}
+          contentContainerStyle={{
+            marginHorizontal: theme.rem(0.5),
+            paddingLeft: insetStyle.paddingLeft,
+            paddingRight: insetStyle.paddingRight
+          }}
         />
         <SafeSlider
           parentStyle={{
@@ -378,8 +389,10 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
           onSlidingComplete={handleSlidingComplete}
         />
       </View>
-    </SceneWrapper>
-  )
+    )
+  }
+
+  return <SceneWrapper>{renderContent}</SceneWrapper>
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
