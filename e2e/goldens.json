@@ -1,0 +1,21 @@
+{
+  "directory": "edge",
+  "parents": {
+    "develop": ["master"],
+    "paul_e2eTesting": ["develop", "master"],
+    "paul_e2eHarness": ["paul_e2eTesting", "develop", "master"],
+    "paul_e2eTestingRunnerApp": [
+      "paul_e2eTesting",
+      "paul_e2eHarness",
+      "develop",
+      "master"
+    ],
+    "paul_e2eTestingAppBuild": [
+      "paul_e2eTesting",
+      "paul_e2eHarness",
+      "develop",
+      "master"
+    ],
+    "*": ["develop", "master"]
+  }
+}
