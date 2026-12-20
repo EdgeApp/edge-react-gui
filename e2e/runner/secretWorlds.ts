@@ -1023,7 +1023,10 @@ export const UNSPENT_TOTAL_MS = 20 * 60_000
 /**
  * How long before the capture a history is read from. A transaction is dated
  * by its block, whose stamp may trail the real time by an hour or so, and a
- * send dated before the capture would be missed by every check.
+ * send made after the capture but stamped before it would be missed by every
+ * check. The cost: a send made within this window before the capture counts
+ * as a spend in every check, which is why the README's capture waits two
+ * hours after an account's last send. Change one, change the other.
  */
 const HISTORY_BEFORE_MS = 2 * 60 * 60_000
 /**
