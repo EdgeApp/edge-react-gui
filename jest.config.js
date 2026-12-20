@@ -15,6 +15,8 @@ module.exports = {
   // msw -> node export conditions (the RN preset's react-native condition nulls them).
   resolver: './scripts/jestResolver.js',
   setupFilesAfterEnv: ['./jestSetup.js'],
+  // e2e/runner holds node:test suites (npm run test:runner), not Jest's:
+  testPathIgnorePatterns: ['/node_modules/', '<rootDir>/e2e/runner/'],
   transformIgnorePatterns: [
     '<rootDir>/node_modules/(?!(@react-native|react-native|@react-navigation|zcashname-sdk|@noble/ed25519))'
   ]
