@@ -85,7 +85,10 @@ export interface Handoff {
   apps: Partial<Record<AppKind, string>>
   stack: StackHandle
   composition: Record<string, string>
-  /** World → the directory the runner restored it from. */
+  /**
+   * World → its directory in the checkout. A secret world's holds only its
+   * declaration, expected.json and pin; its accounts come in `Live.worlds`.
+   */
   fixtures: Record<string, string>
   build?: { masonRunId: string; buildId: string; branch: string }
   surface?: SurfaceName
