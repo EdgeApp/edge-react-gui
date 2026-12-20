@@ -71,7 +71,7 @@ const REFUSED_COMMAND_FLAGS = new Set(['out'])
  * object, and `admin-repo-get` a repo's decrypted text, which for a wallet
  * repo is its keys.
  */
-const KEY_EXPORT_COMMANDS = new Set([
+export const KEY_EXPORT_COMMANDS = new Set([
   'all-keys',
   'get-display-private-key',
   'get-raw-private-key',

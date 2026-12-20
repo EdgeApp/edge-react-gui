@@ -33,7 +33,7 @@ import {
   validateSpec,
   validateTree
 } from './validate'
-import type { WorldSpec } from './worlds'
+import { isSecretWorld, type WorldSpec } from './worlds'
 
 let dir: string
 beforeEach(() => {
@@ -775,7 +775,8 @@ describe('validate', () => {
       "world 'fresh' needs cli: true"
     ])
     expect(problemsOf({ world: 'secret', cli: false })).toEqual([
-      "world 'secret' needs cli: true"
+      "world 'secret' needs cli: true",
+      "world 'secret' needs fixtures that name secret worlds, and no other world"
     ])
     expect(problemsOf({ world: 'fresh', funds: true, cli: true })).toEqual([])
   })
@@ -1020,9 +1021,10 @@ describe('validate', () => {
   })
 
   const worldsDir = join(__dirname, '..', 'fixtures', 'worlds')
-  // Directories only: Finder leaves a `.DS_Store` there.
+  // Directories only: Finder leaves a `.DS_Store` there. A secret world's
+  // accounts are in its blob.
   const worldNames = readdirSync(worldsDir, { withFileTypes: true })
-    .filter(entry => entry.isDirectory())
+    .filter(entry => entry.isDirectory() && !isSecretWorld(entry.name))
     .map(entry => entry.name)
   it.each(worldNames)(
     'reads the world %s as its world.ts declares it',

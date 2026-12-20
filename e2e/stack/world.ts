@@ -11,11 +11,15 @@ export interface WorldWallet {
   type: string
   id: string
   receiveAddress?: string
+  /** In a secret world's blob alone: how many transactions an EVM wallet had sent when it was captured. */
+  nonce?: number
 }
 
 /**
- * One fixture account. Its secrets are fixture data: the account exists
- * only on stacks, which live for one run.
+ * One account of a world. A public world's secrets are fixture data: the
+ * account exists only on stacks, which live for one run. A secret world's are
+ * real, and open wallets that hold money: they stay in memory, and every line
+ * and file goes through the runner's `hide` (runner/redact.ts).
  */
 export interface WorldAccount {
   role: string
@@ -36,6 +40,8 @@ export interface WorldAccount {
 
 export interface WorldAccounts {
   world: string
+  /** In a secret world's blob alone: when it was captured, as an ISO UTC time. */
+  capturedAt?: string
   accounts: WorldAccount[]
 }
 
