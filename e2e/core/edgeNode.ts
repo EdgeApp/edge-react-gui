@@ -90,7 +90,7 @@ export async function openNodeContext(
   opts: OpenContextOptions,
   packages: PluginPackages = defaultPackages
 ): Promise<EdgeContext> {
-  const { hosts, key, path, pluginIds } = opts
+  const { hosts, key, onLog, path, pluginIds } = opts
   installAbiStandIns(opts.log ?? (() => {}))
   if (registered == null) {
     // Every plugin the packages supply, since edge-core-js locks the list;
@@ -120,6 +120,7 @@ export async function openNodeContext(
     // The stack answers nothing here, so no wallet subscribes to production's:
     changeServer: changeServerOf(hosts.login),
     plugins,
-    skipBlockHeight: true
+    skipBlockHeight: true,
+    ...(onLog == null ? {} : { onLog })
   })
 }

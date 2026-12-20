@@ -1,0 +1,220 @@
+// How the runner tells whether a secret world's wallet has sent anything.
+//
+// A chain is never assumed readable. With no plugin key, a wallet whose
+// history source drops out can read as complete and empty, which would say
+// "nothing was sent" of a wallet nobody could look at. So `SPEND_READERS`
+// names each chain shown to be readable without a key, and how:
+//
+//   - `evm-nonce`: every transaction an account sends, of the coin or of a
+//     token, raises its nonce on that chain, and a receipt does not. The
+//     count at capture is kept in the world's blob, and a higher one later is
+//     a spend. It needs no history, no key and no sync, only a public RPC
+//     server (`evmRpcServers`, config.ts). It does not see a token that
+//     another's contract pulls through an approval given earlier;
+//   - `cli-history`: the wallet's own transactions, as the CLI lists them
+//     once the wallet has synced. Its plugin must reach a sync ratio of 1
+//     only after every read has succeeded.
+//
+// A chain joins the list with proof of that. The RPC host sees the address it
+// is asked about, as it does when the app asks it.
+
+import { HarnessFault } from './errors'
+
+export type SpendReader =
+  | { reader: 'evm-nonce'; chainId: number }
+  | { reader: 'cli-history' }
+
+/** Plugin id → how its spends are read. No other chain may be in a secret world. */
+export const SPEND_READERS: Record<string, SpendReader> = {
+  ethereum: { reader: 'evm-nonce', chainId: 1 },
+  base: { reader: 'evm-nonce', chainId: 8453 },
+  bitcoin: { reader: 'cli-history' },
+  litecoin: { reader: 'cli-history' },
+  dogecoin: { reader: 'cli-history' }
+}
+
+/** `wallet:bitcoin` → `bitcoin`. */
+export const pluginIdOf = (walletType: string): string =>
+  walletType.replace(/^wallet:/, '')
+
+/** How a wallet's spends are read, or nothing for a chain that cannot be. */
+export function spendReaderOf(walletType: string): SpendReader | undefined {
+  const pluginId = pluginIdOf(walletType)
+  return Object.prototype.hasOwnProperty.call(SPEND_READERS, pluginId)
+    ? SPEND_READERS[pluginId]
+    : undefined
+}
+
+/** An address `eth_getTransactionCount` takes. */
+export const isEvmAddress = (raw: unknown): raw is string =>
+  typeof raw === 'string' && /^0x[0-9a-fA-F]{40}$/.test(raw)
+
+/** How long one request may take. */
+const ANSWER_MS = 10_000
+/** The greatest age of a server's newest block, so a server that fell behind never reads as "unspent". */
+export const MAX_BLOCK_AGE_MS = 60_000
+
+/** Why a server was passed over. It holds no text of the server's, which may quote the address. */
+class ServerFailure extends Error {}
+
+/** Neither of a chain's servers answered: the count is unknown, not zero. */
+export class NonceUnread extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'NonceUnread'
+  }
+}
+
+export interface NonceClient {
+  /**
+   * How many transactions an address has sent on a chain. A count below
+   * `atLeast`, the captured one, is a server's failure.
+   */
+  nonce: (
+    pluginId: string,
+    address: string,
+    atLeast?: number
+  ) => Promise<number>
+}
+
+export interface NonceClientOptions {
+  /** The settings' `evmRpcServers`. */
+  servers: Record<string, string[]>
+  fetchFn?: typeof fetch
+  now?: () => number
+  answerMs?: number
+  /** The servers whose chain id was right: this process's, unless a test gives its own. */
+  provenChains?: Set<string>
+}
+
+/** A server's chain does not change, so it is asked once in a process. */
+const PROVEN_CHAINS = new Set<string>()
+
+/**
+ * Reads nonces for one capture or one check. A server first proves itself,
+ * by its chain id and the age of its newest block, and one that failed is not
+ * asked again: at most two requests a server and one a wallet.
+ */
+export function nonceClient(options: NonceClientOptions): NonceClient {
+  const {
+    servers,
+    fetchFn = fetch,
+    now = Date.now,
+    answerMs = ANSWER_MS,
+    provenChains = PROVEN_CHAINS
+  } = options
+  const proofs = new Map<string, Promise<void>>()
+  const failures = new Map<string, string>()
+
+  const ask = async (
+    url: string,
+    method: string,
+    params: unknown[]
+  ): Promise<unknown> => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      controller.abort()
+    }, answerMs)
+    let status: number
+    let text: string
+    try {
+      const response = await fetchFn(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        // The address goes to the server that was chosen, and to no other:
+        redirect: 'error',
+        signal: controller.signal
+      })
+      status = response.status
+      text = await response.text()
+    } catch {
+      throw new ServerFailure(
+        controller.signal.aborted
+          ? `no answer in ${answerMs / 1000} s`
+          : 'no connection'
+      )
+    } finally {
+      clearTimeout(timer)
+    }
+    if (status !== 200) throw new ServerFailure(`HTTP ${status}`)
+    let reply: { result?: unknown; error?: { code?: unknown } } | null
+    try {
+      reply = JSON.parse(text)
+    } catch {
+      throw new ServerFailure('an answer that is not JSON')
+    }
+    if (reply?.error != null) {
+      const { code } = reply.error
+      throw new ServerFailure(
+        `JSON-RPC error${Number.isInteger(code) ? ` ${String(code)}` : ''}`
+      )
+    }
+    return reply?.result
+  }
+
+  const asCount = (raw: unknown, method: string): number => {
+    const count =
+      typeof raw === 'string' && /^0x[0-9a-f]+$/i.test(raw) ? Number(raw) : NaN
+    if (!Number.isSafeInteger(count)) {
+      throw new ServerFailure(`a malformed ${method} result`)
+    }
+    return count
+  }
+
+  const prove = async (url: string, chainId: number): Promise<void> => {
+    const proven = `${chainId} ${url}`
+    if (!provenChains.has(proven)) {
+      const answered = asCount(await ask(url, 'eth_chainId', []), 'eth_chainId')
+      if (answered !== chainId) {
+        throw new ServerFailure(`chain id ${answered}, not ${chainId}`)
+      }
+      provenChains.add(proven)
+    }
+    const method = 'eth_getBlockByNumber'
+    const block = await ask(url, method, ['latest', false])
+    const { timestamp } = (block ?? {}) as { timestamp?: unknown }
+    const age = now() - asCount(timestamp, method) * 1000
+    if (age > MAX_BLOCK_AGE_MS) {
+      throw new ServerFailure(`a newest block ${Math.round(age / 1000)} s old`)
+    }
+  }
+
+  return {
+    async nonce(pluginId, address, atLeast = 0) {
+      const reader = spendReaderOf(pluginId)
+      const urls = servers[pluginId] ?? []
+      if (reader?.reader !== 'evm-nonce' || urls.length === 0) {
+        throw new HarnessFault(`No RPC server reads ${pluginId}`)
+      }
+      const whys: string[] = []
+      for (const url of urls) {
+        const { host } = new URL(url)
+        let why = failures.get(url)
+        if (why == null) {
+          try {
+            const proof = proofs.get(url) ?? prove(url, reader.chainId)
+            proofs.set(url, proof)
+            await proof
+            const method = 'eth_getTransactionCount'
+            const nonce = asCount(
+              await ask(url, method, [address, 'latest']),
+              method
+            )
+            // A count only grows, so a lower one is an older state's:
+            if (nonce >= atLeast) return nonce
+            why = 'a count below the captured one'
+          } catch (error: unknown) {
+            if (!(error instanceof ServerFailure)) throw error
+            why = error.message
+          }
+          failures.set(url, why)
+        }
+        whys.push(`${host}: ${why}`)
+      }
+      throw new NonceUnread(
+        `no RPC server of ${pluginId} could be read (${whys.join('; ')})`
+      )
+    }
+  }
+}

@@ -162,6 +162,58 @@ describe('config', () => {
     assert.deepEqual(config.excludeDevices, ['phone-1@lab'])
   })
 
+  it('defaults and replaces the pairs of EVM RPC servers', () => {
+    const { evmRpcServers } = defaultConfig({ HOME: home })
+    assert.deepEqual(evmRpcServers, {
+      ethereum: [
+        'https://ethereum-rpc.publicnode.com',
+        'https://cloudflare-eth.com'
+      ],
+      base: ['https://base-rpc.publicnode.com', 'https://mainnet.base.org']
+    })
+    const base = ['https://a.example.com/rpc', 'https://b.example.com']
+    const env = envWith(JSON.stringify({ evmRpcServers: { base } }))
+    assert.deepEqual(loadConfig(env).evmRpcServers, {
+      ethereum: evmRpcServers.ethereum,
+      base
+    })
+  })
+
+  it('blocks RPC servers that are no pair, or where a key could sit', () => {
+    const good = 'https://a.example.com'
+    const withServers = (evmRpcServers: unknown) => () =>
+      loadConfig(envWith(JSON.stringify({ evmRpcServers })))
+    for (const servers of [
+      good,
+      [],
+      [good],
+      [good, 'https://b.example.com', 'https://c.example.com'],
+      [good, `${good}/other`],
+      [good, 'http://b.example.com'],
+      [good, 'wss://b.example.com'],
+      [good, 'b.example.com'],
+      [good, 7],
+      [good, 'https://user:hunter2pass@b.example.com'],
+      [good, 'https://b.example.com/?key=hunter2pass'],
+      [good, 'https://b.example.com/?'],
+      [good, 'https://b.example.com/#hunter2pass']
+    ])
+      assert.throws(withServers({ base: servers }), (error: Error) => {
+        assert.ok(error instanceof Blocked)
+        assert.match(
+          error.message,
+          /evmRpcServers\.base must be two https URLs on different hosts/
+        )
+        assert.doesNotMatch(error.message, /hunter2pass/)
+        return true
+      })
+    for (const value of [null, 'x', [good]])
+      blocked(
+        withServers(value),
+        /evmRpcServers must map plugin ids to servers/
+      )
+  })
+
   it('ignores the keys of a local.json it does not know, servers and keys among them', () => {
     const env = {
       ...envWith(
