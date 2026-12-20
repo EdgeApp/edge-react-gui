@@ -38,6 +38,9 @@ const READ_MS = 200
  * machine took longer than Jest gives a test.
  */
 export const SLOW_READ_MS = 10000
+
+/** The stack the fake phone is on, which its notice names once it is saved. */
+export const FAKE_STACK_NAME = 'e2e-stack'
 /** How long the app takes to save a change, by default. */
 const SAVE_MS = 1500
 /** How long the phone's alerts take to follow a new currency. */
@@ -140,6 +143,8 @@ export interface FakeSettingsOptions {
 export interface FakeSettings {
   device: FakeDevice
   control: ControlClient
+  /** The stack, as a scenario's context has it. */
+  stack: { name: string; control: ControlClient }
   cli: (args: string[], opts?: CliOptions) => Promise<CliResult>
   synced: Synced
   local: Local
@@ -573,7 +578,7 @@ export function makeFakeSettings(
         modal = 'notice'
       })
     ],
-    notice: () => [button('Test stack set: e2e-stack', 300)],
+    notice: () => [button(`Test stack set: ${FAKE_STACK_NAME}`, 300)],
     refusal: () => [button('Test stack not set', 300)]
   }
   let wheelHours = 1
@@ -924,6 +929,7 @@ export function makeFakeSettings(
   return {
     device,
     control,
+    stack: { name: FAKE_STACK_NAME, control },
     cli: async (args, opts = {}) => await callCli(runner, args, opts, () => {}),
     synced,
     local,

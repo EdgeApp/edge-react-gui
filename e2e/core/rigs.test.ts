@@ -88,6 +88,7 @@ import {
   PUSH_ACCOUNT
 } from '../test/fakePushStack'
 import {
+  FAKE_STACK_NAME,
   type FakeSettings,
   type FakeSettingsOptions,
   makeFakeSettings,
@@ -1444,7 +1445,7 @@ function settingsPhone(options: FakeSettingsOptions = {}): FakeSettings & {
   const ctx = {
     ...contextOf(fake.device, logs),
     platform: () => options.platform ?? 'android',
-    stack: { name: 'e2e-stack', control: fake.control }
+    stack: fake.stack
   } as unknown as EdgeE2eContext
   return { ...fake, ctx, logs }
 }
@@ -1997,7 +1998,8 @@ describe('signInOnNewPhone', () => {
   beforeEach(() => {
     pauses.length = 0
   })
-  const LINK = 'openLink edge://e2e/stack?name=e2e-stack'
+  const LINK = `openLink edge://e2e/stack?name=${FAKE_STACK_NAME}`
+  const NOTICE = `Test stack set: ${FAKE_STACK_NAME}`
 
   it('clears the app, saves the stack, then launches with contacts unset and signs in', async () => {
     const { ctx, device, scene } = settingsPhone()
@@ -2008,7 +2010,7 @@ describe('signInOnNewPhone', () => {
       LINK,
       // No app chooser showed, and the rig went on:
       'tapOn Just once',
-      'assertVisible Test stack set: e2e-stack',
+      `assertVisible ${NOTICE}`,
       `killApp ${APP}`,
       `setPermissions ${APP}`,
       `launchApp ${APP}`
@@ -2048,7 +2050,7 @@ describe('signInOnNewPhone', () => {
       signInOnNewPhone(ctx, FRESH_ACCOUNT, undefined, sleep)
     ).rejects.toThrow(
       new HarnessError(
-        'The stack could not be saved again after clearState, in 3 tries: Test stack set: e2e-stack is not visible (COMMAND_FAILED)'
+        `The stack could not be saved again after clearState, in 3 tries: ${NOTICE} is not visible (COMMAND_FAILED)`
       )
     )
     expect(device.steps().filter(step => step === LINK)).toHaveLength(

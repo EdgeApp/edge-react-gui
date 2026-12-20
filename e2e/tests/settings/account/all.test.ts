@@ -59,7 +59,7 @@ async function run(
       return await fake.cli(...params)
     },
     freshAccount: async () => FRESH_ACCOUNT,
-    stack: { name: 'e2e-stack', control: fake.control },
+    stack: fake.stack,
     log: (line: string) => logs.push(line),
     checkpoint: async (id: string, opts: CheckpointOptions) => {
       device.log.push({ command: 'checkpoint', params: { id } })
