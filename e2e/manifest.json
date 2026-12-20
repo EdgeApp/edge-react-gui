@@ -1,0 +1,714 @@
+{
+  "scenarios": [
+    {
+      "id": "accounts/login/wallets#hello",
+      "title": "A fixture account signs in on a stack and sees its wallets",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/WalletListScene.tsx",
+        "src/components/scenes/LoginScene.tsx",
+        "src/util/e2eStack.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "spec": "accounts/login/wallets",
+      "file": "e2e/tests/accounts/login/wallets.e2e.ts"
+    },
+    {
+      "id": "platform/devices/largePhone#walletList",
+      "title": "The wallet list on the larger iPhone",
+      "kind": "e2e",
+      "covers": [
+        "e2e/runner/classes.json",
+        "e2e/runner/capabilities.ts",
+        "e2e/runner/goldens.ts",
+        "e2e/core/e2eSpec.ts",
+        "e2e/core/validate.ts",
+        "e2e/core/goldens.ts",
+        "src/components/scenes/WalletListScene.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone-plus"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "spec": "platform/devices/largePhone",
+      "file": "e2e/tests/platform/devices/largePhone.e2e.ts"
+    },
+    {
+      "id": "platform/devices/tour#tour",
+      "title": "A tour of every device tool on the wallet list and Settings, and of the checkout's CLI",
+      "kind": "e2e",
+      "covers": [
+        "e2e/core/**",
+        "e2e/rigs/**",
+        "e2e/runner/edgeCli.ts",
+        "src/cli/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "spec": "platform/devices/tour",
+      "file": "e2e/tests/platform/devices/tour.e2e.ts"
+    },
+    {
+      "id": "platform/stack/servers#helpStack",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, a real price alert reaches the phone, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
+      "kind": "e2e",
+      "covers": [
+        "src/util/e2eStack.ts",
+        "src/util/network.ts",
+        "src/util/PushClient/PushClient.ts",
+        "src/util/corePlugins.ts",
+        "src/actions/NotificationActions.ts",
+        "src/actions/DeviceReferralActions.ts",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/components/text/AssetChangeText.tsx",
+        "src/actions/ExchangeRateActions.ts",
+        "src/components/scenes/CoinRankingScene.tsx",
+        "src/components/rows/CoinRankRow.tsx",
+        "src/components/scenes/DefaultFiatSettingScene.tsx",
+        "src/actions/LogActions.tsx",
+        "src/components/modals/LogsModal.tsx",
+        "src/components/scenes/SwapCreateScene.tsx",
+        "src/components/scenes/SwapProcessingScene.tsx",
+        "src/hooks/swap/useSwapRequestOptions.ts",
+        "src/components/progress-indicators/CancellableProcessingScene.tsx",
+        "src/util/swapErrorDisplay.ts",
+        "src/components/modals/HelpModal.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
+        "e2e/core/serverChecks.ts",
+        "e2e/core/stackLink.ts",
+        "e2e/stack/routes.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "spec": "platform/stack/servers",
+      "file": "e2e/tests/platform/stack/servers.e2e.ts"
+    },
+    {
+      "id": "platform/stack/servers#history",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, a real price alert reaches the phone, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
+      "kind": "e2e",
+      "covers": [
+        "src/util/e2eStack.ts",
+        "src/util/network.ts",
+        "src/util/PushClient/PushClient.ts",
+        "src/util/corePlugins.ts",
+        "src/actions/NotificationActions.ts",
+        "src/actions/DeviceReferralActions.ts",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/components/text/AssetChangeText.tsx",
+        "src/actions/ExchangeRateActions.ts",
+        "src/components/scenes/CoinRankingScene.tsx",
+        "src/components/rows/CoinRankRow.tsx",
+        "src/components/scenes/DefaultFiatSettingScene.tsx",
+        "src/actions/LogActions.tsx",
+        "src/components/modals/LogsModal.tsx",
+        "src/components/scenes/SwapCreateScene.tsx",
+        "src/components/scenes/SwapProcessingScene.tsx",
+        "src/hooks/swap/useSwapRequestOptions.ts",
+        "src/components/progress-indicators/CancellableProcessingScene.tsx",
+        "src/util/swapErrorDisplay.ts",
+        "src/components/modals/HelpModal.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
+        "e2e/core/serverChecks.ts",
+        "e2e/core/stackLink.ts",
+        "e2e/stack/routes.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "spec": "platform/stack/servers",
+      "file": "e2e/tests/platform/stack/servers.e2e.ts"
+    },
+    {
+      "id": "platform/stack/servers#logs",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, a real price alert reaches the phone, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
+      "kind": "e2e",
+      "covers": [
+        "src/util/e2eStack.ts",
+        "src/util/network.ts",
+        "src/util/PushClient/PushClient.ts",
+        "src/util/corePlugins.ts",
+        "src/actions/NotificationActions.ts",
+        "src/actions/DeviceReferralActions.ts",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/components/text/AssetChangeText.tsx",
+        "src/actions/ExchangeRateActions.ts",
+        "src/components/scenes/CoinRankingScene.tsx",
+        "src/components/rows/CoinRankRow.tsx",
+        "src/components/scenes/DefaultFiatSettingScene.tsx",
+        "src/actions/LogActions.tsx",
+        "src/components/modals/LogsModal.tsx",
+        "src/components/scenes/SwapCreateScene.tsx",
+        "src/components/scenes/SwapProcessingScene.tsx",
+        "src/hooks/swap/useSwapRequestOptions.ts",
+        "src/components/progress-indicators/CancellableProcessingScene.tsx",
+        "src/util/swapErrorDisplay.ts",
+        "src/components/modals/HelpModal.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
+        "e2e/core/serverChecks.ts",
+        "e2e/core/stackLink.ts",
+        "e2e/stack/routes.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "spec": "platform/stack/servers",
+      "file": "e2e/tests/platform/stack/servers.e2e.ts"
+    },
+    {
+      "id": "platform/stack/servers#markets",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, a real price alert reaches the phone, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
+      "kind": "e2e",
+      "covers": [
+        "src/util/e2eStack.ts",
+        "src/util/network.ts",
+        "src/util/PushClient/PushClient.ts",
+        "src/util/corePlugins.ts",
+        "src/actions/NotificationActions.ts",
+        "src/actions/DeviceReferralActions.ts",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/components/text/AssetChangeText.tsx",
+        "src/actions/ExchangeRateActions.ts",
+        "src/components/scenes/CoinRankingScene.tsx",
+        "src/components/rows/CoinRankRow.tsx",
+        "src/components/scenes/DefaultFiatSettingScene.tsx",
+        "src/actions/LogActions.tsx",
+        "src/components/modals/LogsModal.tsx",
+        "src/components/scenes/SwapCreateScene.tsx",
+        "src/components/scenes/SwapProcessingScene.tsx",
+        "src/hooks/swap/useSwapRequestOptions.ts",
+        "src/components/progress-indicators/CancellableProcessingScene.tsx",
+        "src/util/swapErrorDisplay.ts",
+        "src/components/modals/HelpModal.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
+        "e2e/core/serverChecks.ts",
+        "e2e/core/stackLink.ts",
+        "e2e/stack/routes.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "spec": "platform/stack/servers",
+      "file": "e2e/tests/platform/stack/servers.e2e.ts"
+    },
+    {
+      "id": "platform/stack/servers#prices",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, a real price alert reaches the phone, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
+      "kind": "e2e",
+      "covers": [
+        "src/util/e2eStack.ts",
+        "src/util/network.ts",
+        "src/util/PushClient/PushClient.ts",
+        "src/util/corePlugins.ts",
+        "src/actions/NotificationActions.ts",
+        "src/actions/DeviceReferralActions.ts",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/components/text/AssetChangeText.tsx",
+        "src/actions/ExchangeRateActions.ts",
+        "src/components/scenes/CoinRankingScene.tsx",
+        "src/components/rows/CoinRankRow.tsx",
+        "src/components/scenes/DefaultFiatSettingScene.tsx",
+        "src/actions/LogActions.tsx",
+        "src/components/modals/LogsModal.tsx",
+        "src/components/scenes/SwapCreateScene.tsx",
+        "src/components/scenes/SwapProcessingScene.tsx",
+        "src/hooks/swap/useSwapRequestOptions.ts",
+        "src/components/progress-indicators/CancellableProcessingScene.tsx",
+        "src/util/swapErrorDisplay.ts",
+        "src/components/modals/HelpModal.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
+        "e2e/core/serverChecks.ts",
+        "e2e/core/stackLink.ts",
+        "e2e/stack/routes.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "spec": "platform/stack/servers",
+      "file": "e2e/tests/platform/stack/servers.e2e.ts"
+    },
+    {
+      "id": "platform/stack/servers#push",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, a real price alert reaches the phone, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
+      "kind": "e2e",
+      "covers": [
+        "src/util/e2eStack.ts",
+        "src/util/network.ts",
+        "src/util/PushClient/PushClient.ts",
+        "src/util/corePlugins.ts",
+        "src/actions/NotificationActions.ts",
+        "src/actions/DeviceReferralActions.ts",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/components/text/AssetChangeText.tsx",
+        "src/actions/ExchangeRateActions.ts",
+        "src/components/scenes/CoinRankingScene.tsx",
+        "src/components/rows/CoinRankRow.tsx",
+        "src/components/scenes/DefaultFiatSettingScene.tsx",
+        "src/actions/LogActions.tsx",
+        "src/components/modals/LogsModal.tsx",
+        "src/components/scenes/SwapCreateScene.tsx",
+        "src/components/scenes/SwapProcessingScene.tsx",
+        "src/hooks/swap/useSwapRequestOptions.ts",
+        "src/components/progress-indicators/CancellableProcessingScene.tsx",
+        "src/util/swapErrorDisplay.ts",
+        "src/components/modals/HelpModal.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
+        "e2e/core/serverChecks.ts",
+        "e2e/core/stackLink.ts",
+        "e2e/stack/routes.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "spec": "platform/stack/servers",
+      "file": "e2e/tests/platform/stack/servers.e2e.ts"
+    },
+    {
+      "id": "platform/stack/servers#pushReal",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, a real price alert reaches the phone, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
+      "kind": "e2e",
+      "covers": [
+        "src/util/e2eStack.ts",
+        "src/util/network.ts",
+        "src/util/PushClient/PushClient.ts",
+        "src/util/corePlugins.ts",
+        "src/actions/NotificationActions.ts",
+        "src/actions/DeviceReferralActions.ts",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/components/text/AssetChangeText.tsx",
+        "src/actions/ExchangeRateActions.ts",
+        "src/components/scenes/CoinRankingScene.tsx",
+        "src/components/rows/CoinRankRow.tsx",
+        "src/components/scenes/DefaultFiatSettingScene.tsx",
+        "src/actions/LogActions.tsx",
+        "src/components/modals/LogsModal.tsx",
+        "src/components/scenes/SwapCreateScene.tsx",
+        "src/components/scenes/SwapProcessingScene.tsx",
+        "src/hooks/swap/useSwapRequestOptions.ts",
+        "src/components/progress-indicators/CancellableProcessingScene.tsx",
+        "src/util/swapErrorDisplay.ts",
+        "src/components/modals/HelpModal.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
+        "e2e/core/serverChecks.ts",
+        "e2e/core/stackLink.ts",
+        "e2e/stack/routes.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "spec": "platform/stack/servers",
+      "file": "e2e/tests/platform/stack/servers.e2e.ts"
+    },
+    {
+      "id": "platform/stack/servers#swapQuote",
+      "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, a real price alert reaches the phone, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
+      "kind": "e2e",
+      "covers": [
+        "src/util/e2eStack.ts",
+        "src/util/network.ts",
+        "src/util/PushClient/PushClient.ts",
+        "src/util/corePlugins.ts",
+        "src/actions/NotificationActions.ts",
+        "src/actions/DeviceReferralActions.ts",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/components/text/AssetChangeText.tsx",
+        "src/actions/ExchangeRateActions.ts",
+        "src/components/scenes/CoinRankingScene.tsx",
+        "src/components/rows/CoinRankRow.tsx",
+        "src/components/scenes/DefaultFiatSettingScene.tsx",
+        "src/actions/LogActions.tsx",
+        "src/components/modals/LogsModal.tsx",
+        "src/components/scenes/SwapCreateScene.tsx",
+        "src/components/scenes/SwapProcessingScene.tsx",
+        "src/hooks/swap/useSwapRequestOptions.ts",
+        "src/components/progress-indicators/CancellableProcessingScene.tsx",
+        "src/util/swapErrorDisplay.ts",
+        "src/components/modals/HelpModal.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "e2e/core/logUploads.ts",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
+        "e2e/core/serverChecks.ts",
+        "e2e/core/stackLink.ts",
+        "e2e/stack/routes.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "spec": "platform/stack/servers",
+      "file": "e2e/tests/platform/stack/servers.e2e.ts"
+    }
+  ]
+}
