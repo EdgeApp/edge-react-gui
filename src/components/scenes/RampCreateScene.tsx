@@ -1,11 +1,7 @@
 import { useFocusEffect } from '@react-navigation/native'
 import { useQuery } from '@tanstack/react-query'
 import { div, gt, mul, round, toBns } from 'biggystring'
-import type {
-  EdgeCurrencyWallet,
-  EdgeDenomination,
-  EdgeTokenId
-} from 'edge-core-js'
+import type { EdgeTokenId } from 'edge-core-js'
 import * as React from 'react'
 import { useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
@@ -20,7 +16,6 @@ import {
   setRampFiatCurrencyCode
 } from '../../actions/SettingsActions'
 import { COUNTRY_CODES, FIAT_COUNTRY } from '../../constants/CountryConstants'
-import { getSpecialCurrencyInfo } from '../../constants/WalletAndCurrencyConstants'
 import { useHandler } from '../../hooks/useHandler'
 import { useLinkPromoRelease } from '../../hooks/useLinkPromoRelease'
 import { useRampLastCryptoSelection } from '../../hooks/useRampLastCryptoSelection'
@@ -42,6 +37,7 @@ import type {
   RampQuoteRequest
 } from '../../plugins/ramps/rampPluginTypes'
 import { getBestQuoteError } from '../../plugins/ramps/utils/getBestError'
+import { getMaxSpendExchangeAmount } from '../../plugins/ramps/utils/getMaxSpendExchangeAmount'
 import { getRateFromRampQuoteResult } from '../../plugins/ramps/utils/getRateFromRampQuoteResult'
 import {
   getBestRateRampQuote,
@@ -1372,42 +1368,6 @@ function getRoundedFiatEquivalent(fiatAmount: string, rate: string): string {
   // Keep only the first decimal place (i.e., round to a nice whole-ish number)
   usdAmount = round(usdAmount, usdAmount.length - 1)
   return usdAmount
-}
-
-async function getMaxSpendExchangeAmount(
-  wallet: EdgeCurrencyWallet,
-  tokenId: EdgeTokenId,
-  denomination: EdgeDenomination
-): Promise<string> {
-  async function getDummyAddress(): Promise<string> {
-    const pluginId = wallet.currencyInfo.pluginId
-    const { dummyPublicAddress, maxSellAddressType } =
-      getSpecialCurrencyInfo(pluginId)
-    if (maxSellAddressType != null) {
-      const addresses = await wallet.getAddresses({ tokenId: null })
-      const address = addresses.find(
-        address => address.addressType === maxSellAddressType
-      )
-      if (address != null) return address.publicAddress
-    }
-    if (dummyPublicAddress != null) {
-      return dummyPublicAddress
-    }
-    const addresses = await wallet.getAddresses({ tokenId: null })
-    return addresses.length > 0 ? addresses[0].publicAddress : ''
-  }
-  // Sell providers lock the deposit amount, and the send happens minutes
-  // later at the standard fee. Pricing the max at the high fee leaves a
-  // cushion so a fee refresh in between does not cause InsufficientFunds:
-  const maxSpendNativeAmount = await wallet.getMaxSpendable({
-    tokenId,
-    networkFeeOption: 'high',
-    spendTargets: [{ publicAddress: await getDummyAddress() }]
-  })
-  const maxSpendExchangeAmount = convertNativeToDenomination(
-    denomination.multiplier
-  )(maxSpendNativeAmount)
-  return maxSpendExchangeAmount
 }
 
 /**

@@ -11,6 +11,7 @@ import { getPartnerIconUri } from '../../util/CdnUris'
 import { getCurrencyCode } from '../../util/CurrencyInfoHelpers'
 import { getHistoricalFiatRate } from '../../util/exchangeRates'
 import { infoServerData } from '../../util/network'
+import { getNewAccountAddress } from '../../util/newAccountAddress'
 import {
   DECIMAL_PRECISION,
   fuzzyTimeout,
@@ -474,7 +475,11 @@ export const amountQuoteFiatPlugin: FiatPluginFactory = async (
             }
           } else {
             // Get the max amount of the wallet's currency
-            const publicAddress = dummyAddressMap[currencyPluginId]
+            // The provider's deposit address may have no account yet, so use an
+            // address like that where it changes the fee:
+            const publicAddress =
+              (await getNewAccountAddress(coreWallet)) ??
+              dummyAddressMap[currencyPluginId]
             if (publicAddress == null) {
               stateManager.update({
                 statusText: {
