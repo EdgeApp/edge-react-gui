@@ -55,6 +55,7 @@ import { isSecretWorld } from '../core/worlds'
 import type { WorldFiles } from '../stack/world'
 import {
   type AppPhase,
+  clearApp,
   installBuild,
   type InstalledApp,
   localBuild,
@@ -556,6 +557,8 @@ export async function runTest(
   let reason: string | undefined
   let result: any
   let ranOn: string[] | undefined
+  // The app as this run installed it on each phone it holds itself:
+  const installed: InstalledApp[] = []
   try {
     // 1. The test and its harness:
     const loaded = deps.load(options.file)
@@ -833,7 +836,9 @@ export async function runTest(
       }
       if (file != null) {
         await installBuild(ctx, device.device.id, file, { appId })
-        if (phone != null) {
+        if (phone == null)
+          installed.push({ deviceId: device.device.id, platform, appId })
+        else {
           phone.app = { deviceId: device.device.id, platform, appId }
           phone.reinstall = false
         }
@@ -997,6 +1002,29 @@ export async function runTest(
     // lane's to release, and so are any lease under its label and the client:
     const devices = watch?.client
     if (phone == null && devices != null) {
+      // The app holds a secret world's sign-in, its login stash and PIN key
+      // with it, which the phone's next holder would find. A lane clears its
+      // own phone; not cleared, the run is a harness error, as a lane is:
+      if ((ranOn ?? []).length > 0)
+        for (const app of installed)
+          try {
+            await clearApp(
+              {
+                devices,
+                buildsDir: config.buildsDir,
+                download: deps.download,
+                say
+              },
+              app
+            )
+          } catch (error) {
+            const why = `could not clear the app on ${
+              app.deviceId
+            } of a secret world's sign-in: ${errorMessage(error)}`
+            say(why)
+            status = 'harness-error'
+            reason = reason == null ? why : `${why}; ${reason}`
+          }
       for (const device of [...held].reverse())
         await releaseHeld(devices, device, say)
       // A lease granted under an outage whose answer never came back is
