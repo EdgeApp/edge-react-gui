@@ -63,15 +63,27 @@ const WHEEL_SAVE = 'Save'
 
 const middle = (bounds: Bounds): number => bounds.y + bounds.height / 2
 
+/** An element that has its place on the screen. */
+type PlacedNode = HierarchyNode & { bounds: Bounds }
+
+/** Every element with bounds that passes, depth first. */
+function nodesWhere(
+  node: HierarchyNode,
+  passes: (node: PlacedNode) => boolean
+): PlacedNode[] {
+  const placed = node.bounds != null ? (node as PlacedNode) : undefined
+  return [
+    ...(placed != null && passes(placed) ? [placed] : []),
+    ...(node.children ?? []).flatMap(child => nodesWhere(child, passes))
+  ]
+}
+
 /** The bounds of every element that passes, depth first. */
 function boundsOf(
   node: HierarchyNode,
-  passes: (node: HierarchyNode) => boolean
+  passes: (node: PlacedNode) => boolean
 ): Bounds[] {
-  return [
-    ...(node.bounds != null && passes(node) ? [node.bounds] : []),
-    ...(node.children ?? []).flatMap(child => boundsOf(child, passes))
-  ]
+  return nodesWhere(node, passes).map(({ bounds }) => bounds)
 }
 
 async function screenOf(
@@ -248,20 +260,12 @@ async function findRow<T>(
 
 /** The texts a read has between two heights, and where: the same again when a scroll moved nothing. */
 function textsBetween(tree: HierarchyNode, top: number, foot: number): string {
-  const out: Array<string | number> = []
-  const walk = ({ bounds, children, text }: HierarchyNode): void => {
-    if (
-      bounds != null &&
-      text != null &&
-      middle(bounds) > top &&
-      middle(bounds) < foot
-    ) {
-      out.push(text, bounds.y)
-    }
-    for (const child of children ?? []) walk(child)
-  }
-  walk(tree)
-  return JSON.stringify(out)
+  const between = nodesWhere(
+    tree,
+    ({ bounds, text }) =>
+      text != null && middle(bounds) > top && middle(bounds) < foot
+  )
+  return JSON.stringify(between.flatMap(({ bounds, text }) => [text, bounds.y]))
 }
 
 /** On a settings scene, scrolls to the row with this label and taps it, and waits for what it opens. */
@@ -301,25 +305,17 @@ function switchOn(
   label: Bounds,
   tree: HierarchyNode
 ): boolean | undefined {
-  const states: Array<boolean | undefined> = []
-  const walk = (node: HierarchyNode): void => {
-    const { bounds } = node
-    if (
-      node.type === 'Switch' &&
-      bounds != null &&
+  const switches = nodesWhere(
+    tree,
+    ({ bounds, type }) =>
+      type === 'Switch' &&
       bounds.y < label.y + label.height &&
       label.y < bounds.y + bounds.height
-    ) {
-      states.push(
-        node.checked ??
-          (node.text === '1' ? true : node.text === '0' ? false : undefined)
-      )
-    }
-    for (const child of node.children ?? []) walk(child)
-  }
-  walk(tree)
-  if (states.length === 0) return undefined
-  const [state] = states
+  )
+  if (switches.length === 0) return undefined
+  const [{ checked, text: shown }] = switches
+  const state =
+    checked ?? (shown === '1' ? true : shown === '0' ? false : undefined)
   if (state == null) {
     throw new HarnessError(
       `The switch of "${text}" says neither that it is on nor that it is off`
@@ -400,27 +396,20 @@ function valuesOf({
   tree,
   width
 }: Pick<FoundRow, 'label' | 'tree' | 'width'>): string[] {
-  const values = new Set<string>()
-  const walk = (node: HierarchyNode): void => {
-    const { bounds } = node
-    // Between the label's end and the screen's, where an iPhone lists the
-    // closed side menu, and no taller than a row, as its scroll bars are:
-    if (
-      bounds != null &&
-      node.text != null &&
-      node.text !== '' &&
+  // Between the label's end and the screen's, where an iPhone lists the
+  // closed side menu, and no taller than a row, as its scroll bars are:
+  const values = nodesWhere(
+    tree,
+    ({ bounds, text }) =>
+      text != null &&
+      text !== '' &&
       bounds.x >= label.x + label.width &&
       bounds.x < width &&
       bounds.height < 2 * label.height &&
       middle(bounds) > label.y &&
       middle(bounds) < label.y + label.height
-    ) {
-      values.add(node.text)
-    }
-    for (const child of node.children ?? []) walk(child)
-  }
-  walk(tree)
-  return [...values]
+  )
+  return [...new Set(values.map(({ text }) => String(text)))]
 }
 
 /** Whether the switch on the row with this label is on. */
