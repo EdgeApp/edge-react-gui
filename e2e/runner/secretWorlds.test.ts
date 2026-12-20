@@ -1523,6 +1523,8 @@ describe('checkUnspent', () => {
     restoreError?: Error
     openError?: Error
     closeError?: Error
+    /** Thrown by `deps.nonces` as the nonce reader is made. */
+    noncesError?: Error
     signal?: AbortSignal
   }
   const run = async (
@@ -1592,6 +1594,7 @@ describe('checkUnspent', () => {
         key: { apiKey: 'cli-key', apiSecret: 'ab' },
         nonces: given => {
           terms.push(given)
+          if (options.noncesError != null) throw options.noncesError
           return {
             nonce: async (pluginId, address, atLeast) => {
               counted.push(clock.elapsed())
@@ -1901,7 +1904,7 @@ describe('checkUnspent', () => {
 
   it('stops where its signal finds it, and keeps what it had read', async () => {
     const cancel = new AbortController()
-    const { byRole, reasons, clock, calls, closed } = await run({
+    const { byRole, reasons, clock, calls, closed, terms } = await run({
       roles: { spender: ['bitcoin'], slow: ['bitcoin', 'ethereum'] },
       histories: {
         spender: SPENT,
@@ -1926,6 +1929,11 @@ describe('checkUnspent', () => {
     assert.equal(calls.at(-1)?.args[0], 'currency-wallets')
     assert.ok(clock.elapsed() < 80_000, String(clock.elapsed()))
     assert.equal(closed, 1)
+    // The nonce reader waits on the check's own pause, which the signal ends:
+    assert.equal(terms.length, 1)
+    const { sleep } = terms[0]
+    assert.equal(typeof sleep, 'function')
+    await assert.rejects(sleep!(1000), /^Error: the check stopped: stray$/)
   })
 
   it('opens no session and reads no count once it has been stopped', async () => {
@@ -1941,6 +1949,112 @@ describe('checkUnspent', () => {
     )
     assert.equal(opened.length, 0)
     assert.deepEqual(counted, [])
+  })
+
+  it('gives the error of a part that fails as the reason of what it left unread', async () => {
+    const { readings } = await run({
+      noncesError: new Error('no nonce reader')
+    })
+    assert.deepEqual(
+      readings.map(({ type, answer, reason }) => [type, answer, reason]),
+      [
+        ['wallet:bitcoin', 'unspent', undefined],
+        ['wallet:ethereum', 'unread', 'no nonce reader']
+      ]
+    )
+  })
+
+  it('makes no CLI call after its cut, and signs nothing out', async () => {
+    const STOP = 'the check stopped: stray'
+    const cutAt =
+      (command: string, nth: number) => (cancel: AbortController) => () => {
+        let seen = 0
+        return async (asked: string) => {
+          if (asked === command && ++seen === nth) cancel.abort(new Error(STOP))
+        }
+      }
+    const cases: Array<{
+      roles: Record<string, string[]>
+      cut: ReturnType<typeof cutAt>
+      made: string[]
+    }> = [
+      // Cut during the first sign-in: the second account is never signed in to.
+      {
+        roles: { one: ['bitcoin'], two: ['bitcoin'] },
+        cut: cutAt('login-with-password', 1),
+        made: ['login-with-password']
+      },
+      // Cut during a history: no other history, and no sign-out.
+      {
+        roles: { one: ['bitcoin', 'litecoin'] },
+        cut: cutAt('get-transactions', 1),
+        made: ['login-with-password', 'currency-wallets', 'get-transactions']
+      },
+      // Cut during the last history: no sign-out.
+      {
+        roles: { one: ['bitcoin', 'litecoin'] },
+        cut: cutAt('get-transactions', 2),
+        made: [
+          'login-with-password',
+          'currency-wallets',
+          'get-transactions',
+          'get-transactions'
+        ]
+      }
+    ]
+    for (const { roles, cut, made } of cases) {
+      const cancel = new AbortController()
+      const { calls, reasons } = await run({
+        roles,
+        during: cut(cancel),
+        signal: cancel.signal
+      })
+      assert.deepEqual(
+        calls.map(({ args }) => args[0]),
+        made
+      )
+      // Both histories were read before the last cut, so neither is unread:
+      if (made.length < 4) assert.match(reasons, new RegExp(`^${STOP}$`, 'm'))
+      else assert.equal(reasons.includes(STOP), false)
+    }
+  })
+
+  it('reads no count after its cut, and keeps its reason for the one it cut', async () => {
+    const STOP = 'the check stopped: stray'
+    const roles = { one: ['ethereum'], two: ['ethereum'] }
+    // Cut during the first count, which answers:
+    let cancel = new AbortController()
+    const answered = await run({
+      roles,
+      count: () => {
+        cancel.abort(new Error(STOP))
+        return NONCE
+      },
+      signal: cancel.signal
+    })
+    assert.equal(answered.counted.length, 1)
+    assert.deepEqual(answered.byRole, {
+      one: { ethereum: 'unspent' },
+      two: { ethereum: 'unread' }
+    })
+    // Cut during the first count, which fails: its reason is the cut's.
+    cancel = new AbortController()
+    const failed = await run({
+      roles,
+      count: () => {
+        cancel.abort(new Error(STOP))
+        throw new NonceUnread('no RPC server of ethereum could be read')
+      },
+      signal: cancel.signal
+    })
+    assert.equal(failed.counted.length, 1)
+    assert.deepEqual(
+      failed.readings.map(({ answer, reason }) => [answer, reason]),
+      [
+        ['unread', STOP],
+        ['unread', STOP]
+      ]
+    )
   })
 
   it('keeps a spend it found when a later read of the account fails', async () => {

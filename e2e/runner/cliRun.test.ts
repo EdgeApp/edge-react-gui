@@ -10,7 +10,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, it } from 'node:test'
+import { afterEach, describe, it, mock } from 'node:test'
 
 import { BUILD_DOWNLOAD_MS } from './apps'
 import {
@@ -1067,6 +1067,56 @@ Module._load = (id, ...rest) => id === './lanes'
         )} of world secret-wired`
       })
       assert.equal(typeof withSpace.nonces().nonce, 'function')
+      // The check's terms reach the real nonce client: a server whose newest
+      // block is stamped before `after` is waited for with the given sleep,
+      // and the count is read at the block stamped after it.
+      const after = Date.now() - 5000
+      const blocks = [
+        { number: '0x10', timestamp: after - 15_000 },
+        { number: '0x11', timestamp: after + 1000 }
+      ]
+      const countedAt: unknown[] = []
+      const fetched = mock.method(
+        globalThis,
+        'fetch',
+        async (url: string, init: RequestInit) => {
+          const { id, method, params } = JSON.parse(init.body as string)
+          const result =
+            method === 'eth_chainId'
+              ? '0x1'
+              : method === 'eth_getBlockByNumber'
+              ? {
+                  number: blocks[0].number,
+                  timestamp: `0x${Math.floor(
+                    blocks[0].timestamp / 1000
+                  ).toString(16)}`
+                }
+              : (countedAt.push(params[1]), '0x5')
+          return new Response(JSON.stringify({ jsonrpc: '2.0', id, result }))
+        }
+      )
+      try {
+        const slept: number[] = []
+        const terms = {
+          after,
+          sleep: async (ms: number) => {
+            slept.push(ms)
+            blocks.shift()
+          }
+        }
+        const rpc = runDepsOf(
+          { ...full, evmRpcServers: { ethereum: ['https://rpc.example'] } },
+          wiringOf(s.env, {}),
+          {},
+          () => undefined,
+          s.env
+        ).nonces(terms)
+        assert.equal(await rpc.nonce('ethereum', `0x${'ab'.repeat(20)}`), 5)
+        assert.equal(slept.length, 1)
+        assert.deepEqual(countedAt, ['0x11'])
+      } finally {
+        fetched.mock.restore()
+      }
       await deps.sleep(1)
       assert.ok(deps.now() instanceof Date)
       const bare = { HOME: s.home }
