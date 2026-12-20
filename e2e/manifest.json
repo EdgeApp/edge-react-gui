@@ -50,6 +50,59 @@
       "file": "e2e/tests/accounts/login/wallets.e2e.ts"
     },
     {
+      "id": "accounts/security/otp#enableAndLogin",
+      "title": "2FA turned on from the phone keeps a second device out until it has the key, or until 2FA is off",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/OtpSettingsScene.tsx",
+        "src/components/scenes/SettingsScene.tsx",
+        "src/components/scenes/SecurityAlertsScene.tsx",
+        "src/components/services/AccountCallbackManager.tsx",
+        "src/cli/engine/routes/login.ts",
+        "src/cli/secretFlags.ts",
+        "e2e/rigs/edgePeer.ts",
+        "e2e/rigs/readUntil.ts",
+        "e2e/rigs/twoFactor.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 7,
+      "spec": "accounts/security/otp",
+      "file": "e2e/tests/accounts/security/otp.e2e.ts"
+    },
+    {
       "id": "notifications/push/priceChange#tapOpensPriceModal",
       "title": "Opening a price push shows the Price Notification modal for its asset, and Exchange opens the swap scene",
       "kind": "e2e",

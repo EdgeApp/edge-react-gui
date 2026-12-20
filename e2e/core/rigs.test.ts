@@ -1,9 +1,22 @@
 import { MasonError } from '@edge.app/mason'
-import { describe, expect, it, jest } from '@jest/globals'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest
+} from '@jest/globals'
 import { asBoolean, asObject } from 'cleaners'
 
 import { cleanUp } from '../rigs/cleanUp'
-import { cliOk, cliRequirePlugins, cliWalletNames } from '../rigs/edgeCli'
+import {
+  cliOk,
+  cliRequirePlugins,
+  cliSignIn,
+  cliWalletNames
+} from '../rigs/edgeCli'
+import { peerForget, peerLoginRefused } from '../rigs/edgePeer'
 import {
   launchOffStack,
   OFF_STACK_RETRY_MS,
@@ -20,6 +33,7 @@ import {
 import { appName, launchCameraUnasked } from '../rigs/permissions'
 import { type SentAlert, withBitcoinAlert } from '../rigs/priceAlert'
 import { WALLET_PRICES } from '../rigs/prices'
+import { readUntil } from '../rigs/readUntil'
 import { openSettings, SETTINGS_SCROLL_MS } from '../rigs/sideMenu'
 import {
   endQuoteSearch,
@@ -27,6 +41,11 @@ import {
   QUOTE_SEARCH_MS,
   QUOTE_SEARCH_TITLE
 } from '../rigs/swap'
+import {
+  denySecurityAlert,
+  readTwoFactorKey,
+  unlockSettings
+} from '../rigs/twoFactor'
 import { type FakeDevice, makeFakeDevice, stepResult } from '../test/fakeDevice'
 import {
   type FakePushStack,
@@ -34,10 +53,16 @@ import {
   makeFakePushStack,
   PUSH_ACCOUNT
 } from '../test/fakePushStack'
+import {
+  FAKE_KEY,
+  KEY_ROW_POINT,
+  makeFakeTwoFactor
+} from '../test/fakeTwoFactor'
+import { settle } from '../test/settle'
 import { DEVELOP_APP_ID, PRODUCTION_APP_ID } from './appName'
 import { callCli, type CliOptions, type CliRunner } from './cliCalls'
 import type { EdgeE2eContext } from './context'
-import type { HierarchyNode } from './device'
+import { type HierarchyNode, isCommandFailure } from './device'
 import { RATES_DATA } from './rateHistory'
 import { CheckpointFailure, HarnessError } from './result'
 
@@ -989,5 +1014,530 @@ describe('the CLI rigs', () => {
     await expect(cliWalletNames(ctx)).rejects.toThrow(
       /wait-for-all-wallets answered an unexpected shape/
     )
+  })
+
+  describe('the peer', () => {
+    const account = { username: 'alice', password: 'a-long-password' }
+    const refusal = (code: string): { code: number; stderr: string } => ({
+      code: 3,
+      stderr: JSON.stringify(
+        { error: { code, message: 'no', status: 403 } },
+        null,
+        2
+      )
+    })
+
+    it('reads its login id before it signs out, then forgets that login', async () => {
+      const info = { loggedIn: true, otpEnabled: false, rootLoginId: 'abc' }
+      const { ctx, calls } = cliCtx([
+        { code: 0, stdout: JSON.stringify(info) },
+        { code: 0, stdout: '{"ok":true}' },
+        { code: 0, stdout: '{"ok":true}' }
+      ])
+      await peerForget(ctx)
+      expect(calls).toEqual([
+        ['account-info'],
+        ['logout'],
+        ['forget-account', '--root-login-id=abc']
+      ])
+    })
+
+    it('takes only a refusal for want of the 2FA key as refused', async () => {
+      const refused = cliCtx([refusal('OTP_REQUIRED')])
+      await peerLoginRefused(refused.ctx, account)
+      expect(refused.calls).toEqual([
+        ['login-with-password', '--username=alice']
+      ])
+
+      await expect(
+        peerLoginRefused(cliCtx([{ code: 0, stdout: '{}' }]).ctx, account)
+      ).rejects.toThrow(
+        new CheckpointFailure(
+          'edge-cli login-with-password signed in without the 2FA key of an account with 2FA on'
+        )
+      )
+      const wrong = cliCtx([refusal('PASSWORD_ERROR')])
+      await expect(peerLoginRefused(wrong.ctx, account)).rejects.toThrow(
+        new CheckpointFailure(
+          'edge-cli login-with-password exited 3: PASSWORD_ERROR: no'
+        )
+      )
+      // The answer it has is judged, with no second login:
+      expect(wrong.calls).toHaveLength(1)
+      // The code alone is not enough: the CLI files a 2FA refusal under 3.
+      await expect(
+        peerLoginRefused(
+          cliCtx([{ ...refusal('OTP_REQUIRED'), code: 1 }]).ctx,
+          account
+        )
+      ).rejects.toThrow(CheckpointFailure)
+    })
+
+    it('blames the harness for a login that was killed or got no answer', async () => {
+      await expect(
+        peerLoginRefused(
+          cliCtx([{ ...refusal('OTP_REQUIRED'), killed: true }]).ctx,
+          account
+        )
+      ).rejects.toThrow(HarnessError)
+      await expect(
+        peerLoginRefused(
+          cliCtx([{ ...refusal('NETWORK_ERROR'), code: 6 }]).ctx,
+          account
+        )
+      ).rejects.toThrow(HarnessError)
+    })
+
+    it('gives the password and the key in the environment alone', async () => {
+      const calls: Array<{ args: string[]; opts?: CliOptions }> = []
+      const ctx = {
+        cli: async (args: string[], opts?: CliOptions) => {
+          calls.push({ args, opts })
+          return { code: 0, stdout: '{}', stderr: '', json: {} }
+        }
+      } as unknown as EdgeE2eContext
+      await cliSignIn(ctx, account, FAKE_KEY)
+      expect(calls).toEqual([
+        {
+          args: ['login-with-password', '--username=alice'],
+          opts: {
+            env: {
+              EDGE_CLI_PASSWORD: 'a-long-password',
+              EDGE_CLI_OTP_KEY: FAKE_KEY
+            }
+          }
+        }
+      ])
+    })
+  })
+})
+
+describe('readUntil', () => {
+  beforeEach(() => {
+    jest.useFakeTimers()
+  })
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  it('looks once more when its first read outlasts the wait', async () => {
+    const device = makeFakeDevice()
+    let reads = 0
+    device.hierarchy = async () => {
+      reads += 1
+      // The first read started before the change, and stalled:
+      const text = reads === 1 ? 'old' : 'new'
+      if (reads === 1) jest.setSystemTime(Date.now() + 60000)
+      return { text }
+    }
+    const read = async (wanted: string): Promise<string | undefined> => {
+      reads = 0
+      return await settle(
+        readUntil(
+          device,
+          30000,
+          ({ text }) => (text === wanted ? text : undefined),
+          1000
+        )
+      )
+    }
+    expect(await read('new')).toBe('new')
+    expect(await read('never')).toBeUndefined()
+    expect(reads).toBe(2)
+  })
+})
+
+describe('the 2FA rigs', () => {
+  beforeEach(() => {
+    jest.useFakeTimers()
+  })
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  /** What a rig left behind, none of which may hold the key. */
+  const traces = (
+    device: FakeDevice,
+    logs: string[],
+    error?: unknown
+  ): string => JSON.stringify([device.log, logs, String(error)])
+
+  it("unlocks Settings with the password, in its modal's own field", async () => {
+    const { device } = makeFakeTwoFactor({ start: 'settings' })
+    await unlockSettings(contextOf(device), 'a-long-password')
+    expect(device.inputs).toEqual([
+      { field: 'textInputModal.textInput', text: 'a-long-password' }
+    ])
+    expect(device.steps()).toEqual([
+      'tapOn Tap to Unlock Account Settings',
+      'tapOn textInputModal.textInput',
+      'inputText a-long-password',
+      'pressKey Enter',
+      'assertVisible Tap to Lock Account Settings',
+      'waitForAnimationToEnd'
+    ])
+  })
+
+  it('scrolls up to the unlocked row when the modal leaves the scene scrolled past it', async () => {
+    const { device } = makeFakeTwoFactor({
+      start: 'settings',
+      unlock: 'scrolled'
+    })
+    await unlockSettings(contextOf(device), 'a-long-password')
+    expect(device.steps()).toEqual([
+      'tapOn Tap to Unlock Account Settings',
+      'tapOn textInputModal.textInput',
+      'inputText a-long-password',
+      'pressKey Enter',
+      'assertVisible Tap to Lock Account Settings',
+      'scrollUntilVisible Tap to Lock Account Settings',
+      'waitForAnimationToEnd'
+    ])
+    const scroll = device.log.find(
+      ({ command }) => command === 'scrollUntilVisible'
+    )
+    expect(scroll?.params).toMatchObject({ direction: 'UP' })
+    expect(device.screen).toContain('Tap to Lock Account Settings')
+  })
+
+  it('fails the app when the rows stay locked, after looking above them too', async () => {
+    const { device } = makeFakeTwoFactor({
+      start: 'settings',
+      unlock: 'locked'
+    })
+    const error = await unlockSettings(
+      contextOf(device),
+      'a-long-password'
+    ).catch((error: unknown) => error)
+    expect(isCommandFailure(error)).toBe(true)
+    expect(device.steps().slice(-2)).toEqual([
+      'assertVisible Tap to Lock Account Settings',
+      'scrollUntilVisible Tap to Lock Account Settings'
+    ])
+  })
+
+  it('scrolls nowhere after an error that is not a step failure', async () => {
+    const { device } = makeFakeTwoFactor({
+      start: 'settings',
+      unlock: 'scrolled'
+    })
+    const fault = new Error('the phone went away')
+    device.assertVisible = async () => {
+      throw fault
+    }
+    await expect(
+      unlockSettings(contextOf(device), 'a-long-password')
+    ).rejects.toBe(fault)
+    expect(device.steps()).not.toContain(
+      'scrollUntilVisible Tap to Lock Account Settings'
+    )
+  })
+
+  const KEY_TAP = `tapOn ${KEY_ROW_POINT}`
+  /** The calls that cannot fail for what is on the screen, so Mason saves none of it. */
+  const safe = (steps: string[]): string[] =>
+    steps.filter(step => step !== 'hierarchy' && step !== KEY_TAP)
+
+  it.each([false, true])(
+    'reads the key once, and hides it again, with no step that could save it (iPhone: %s)',
+    async ios => {
+      const { device } = makeFakeTwoFactor({ ios })
+      const logs: string[] = []
+      expect(await settle(readTwoFactorKey(contextOf(device, logs)))).toBe(
+        FAKE_KEY
+      )
+      expect(device.steps()).toEqual([
+        'assertVisible Show 2FA code',
+        'waitForAnimationToEnd',
+        'hierarchy',
+        KEY_TAP,
+        'hierarchy',
+        'hierarchy',
+        KEY_TAP,
+        // Two reads in a row without the key:
+        'hierarchy',
+        'hierarchy'
+      ])
+      expect(device.screen).toContain('Show 2FA code')
+      expect(traces(device, logs)).not.toContain(FAKE_KEY)
+    }
+  )
+
+  const taps = (device: FakeDevice): number =>
+    device.steps().filter(step => step === KEY_TAP).length
+
+  it('taps again to hide the key when the scene swallows a tap', async () => {
+    const { device } = makeFakeTwoFactor({ hideFailures: 2 })
+    expect(await settle(readTwoFactorKey(contextOf(device)))).toBe(FAKE_KEY)
+    expect(taps(device)).toBe(4)
+    expect(device.screen).toContain('Show 2FA code')
+  })
+
+  it.each([false, true])(
+    'taps again to show the key when the scene swallows a tap, with no step that could save it (iPhone: %s)',
+    async ios => {
+      const { device } = makeFakeTwoFactor({ ios, showFailures: 1 })
+      const logs: string[] = []
+      expect(await settle(readTwoFactorKey(contextOf(device, logs)))).toBe(
+        FAKE_KEY
+      )
+      const steps = device.steps()
+      const hiding = steps.lastIndexOf(KEY_TAP)
+      // Two taps to show it, the second only once the first had time to draw:
+      expect(steps.slice(0, hiding).filter(step => step === KEY_TAP)).toEqual([
+        KEY_TAP,
+        KEY_TAP
+      ])
+      expect(steps.slice(steps.indexOf(KEY_TAP) + 1, hiding)).toEqual([
+        'hierarchy',
+        'hierarchy',
+        'hierarchy',
+        'hierarchy',
+        KEY_TAP,
+        'hierarchy',
+        // The hiding tap waits for the second one to draw:
+        'hierarchy'
+      ])
+      expect(safe(steps)).toEqual([
+        'assertVisible Show 2FA code',
+        'waitForAnimationToEnd'
+      ])
+      expect(device.screen).toContain('Show 2FA code')
+      expect(traces(device, logs)).not.toContain(FAKE_KEY)
+    }
+  )
+
+  it('taps no more than once per draw while the key never shows', async () => {
+    const { device } = makeFakeTwoFactor({ showFailures: Infinity })
+    const tappedAt: number[] = []
+    const tapOn = device.tapOn.bind(device)
+    device.tapOn = async (...args) => {
+      tappedAt.push(Date.now())
+      return await tapOn(...args)
+    }
+    await settle(
+      readTwoFactorKey(contextOf(device)).catch((error: unknown) => error)
+    )
+    expect(tappedAt.length).toBeGreaterThan(2)
+    for (let i = 1; i < tappedAt.length; ++i) {
+      expect(tappedAt[i] - tappedAt[i - 1]).toBeGreaterThanOrEqual(3000)
+    }
+  })
+
+  it.each([false, true])(
+    'taps the key away once when the scene draws each tap late (iPhone: %s)',
+    async ios => {
+      // A read a second after a tap still shows the scene before it:
+      const { device } = makeFakeTwoFactor({ ios, renderMs: 2000 })
+      expect(await settle(readTwoFactorKey(contextOf(device)))).toBe(FAKE_KEY)
+      expect(taps(device)).toBe(2)
+      expect(device.screen).toContain('Show 2FA code')
+      expect(device.screen).not.toContain(FAKE_KEY)
+    }
+  )
+
+  it.each([false, true])(
+    'keeps reading while the scene redraws with neither row (iPhone: %s)',
+    async ios => {
+      const { device } = makeFakeTwoFactor({ ios, redrawReads: 2 })
+      expect(await settle(readTwoFactorKey(contextOf(device)))).toBe(FAKE_KEY)
+      const steps = device.steps()
+      expect(steps.slice(steps.lastIndexOf(KEY_TAP) + 1)).toEqual([
+        'hierarchy',
+        'hierarchy',
+        'hierarchy',
+        'hierarchy'
+      ])
+      expect(device.screen).toContain('Show 2FA code')
+    }
+  )
+
+  it('taps again when the key comes back after one read without it', async () => {
+    const { device } = makeFakeTwoFactor()
+    const read = device.hierarchy.bind(device)
+    let bounced = false
+    device.hierarchy = async () => {
+      const tree = await read()
+      // A late tap shows the key again just after a read without it:
+      if (!bounced && taps(device) === 2) {
+        bounced = true
+        device.screen.splice(
+          0,
+          device.screen.length,
+          '2FA is enabled',
+          'Hide 2FA code',
+          FAKE_KEY,
+          'Disable 2FA'
+        )
+      }
+      return tree
+    }
+    expect(await settle(readTwoFactorKey(contextOf(device)))).toBe(FAKE_KEY)
+    expect(taps(device)).toBe(3)
+    // The read before the bounce does not count toward the two after it:
+    const steps = device.steps()
+    expect(steps.slice(steps.lastIndexOf(KEY_TAP) + 1)).toEqual([
+      'hierarchy',
+      'hierarchy'
+    ])
+    expect(device.screen).toContain('Show 2FA code')
+    expect(device.screen).not.toContain(FAKE_KEY)
+  })
+
+  it('counts only reads in a row without the key, across a redraw between them', async () => {
+    const { device } = makeFakeTwoFactor()
+    const read = device.hierarchy.bind(device)
+    let after = 0
+    device.hierarchy = async () => {
+      const tree = await read()
+      if (taps(device) < 2) return tree
+      // After the hiding tap: "Show", neither row, "Show", "Show".
+      after += 1
+      if (after !== 2) return tree
+      const children = tree.children?.filter(
+        node => !/^(Show|Hide) 2FA code$/.test(node.text ?? '')
+      )
+      return { ...tree, children }
+    }
+    expect(await settle(readTwoFactorKey(contextOf(device)))).toBe(FAKE_KEY)
+    expect(taps(device)).toBe(2)
+    expect(after).toBe(4)
+    expect(device.screen).toContain('Show 2FA code')
+  })
+
+  it('looks once more when a read that started in time outlasts the wait to hide the key', async () => {
+    const { device } = makeFakeTwoFactor()
+    const read = device.hierarchy.bind(device)
+    let after = 0
+    device.hierarchy = async () => {
+      const tree = await read()
+      if (taps(device) < 2) return tree
+      after += 1
+      // The first read after the hiding tap stalls past the wait:
+      if (after === 1) jest.setSystemTime(Date.now() + 60000)
+      return tree
+    }
+    expect(await settle(readTwoFactorKey(contextOf(device)))).toBe(FAKE_KEY)
+    expect(after).toBe(2)
+    expect(device.steps()).not.toContain(`killApp ${APP}`)
+    expect(device.screen).toContain('Show 2FA code')
+  })
+
+  it('fails the app when the key never shows, and leaves the app running', async () => {
+    const { device } = makeFakeTwoFactor({ showFailures: Infinity })
+    const error = await settle(
+      readTwoFactorKey(contextOf(device)).catch((error: unknown) => error)
+    )
+    expect(error).toEqual(
+      new CheckpointFailure('The 2FA scene did not show its key within 30 s')
+    )
+    expect(device.steps()).not.toContain(`killApp ${APP}`)
+  })
+
+  it('blames the harness for a row it cannot place', async () => {
+    const device = makeFakeDevice({ screen: ['Show 2FA code'] })
+    await expect(readTwoFactorKey(contextOf(device))).rejects.toThrow(
+      new HarnessError(
+        'The hierarchy gives no bounds for the row "Show 2FA code"'
+      )
+    )
+    expect(device.steps().some(step => step.startsWith('tapOn'))).toBe(false)
+  })
+
+  it('hides the key after a read that failed, and keeps its error', async () => {
+    const { device } = makeFakeTwoFactor()
+    const read = device.hierarchy.bind(device)
+    let reads = 0
+    device.hierarchy = async () => {
+      reads += 1
+      if (reads === 2) throw new Error('no answer')
+      return await read()
+    }
+    const step = settle(readTwoFactorKey(contextOf(device)))
+    await expect(step).rejects.toThrow('no answer')
+    expect(device.screen).not.toContain(FAKE_KEY)
+    expect(device.screen).toContain('Show 2FA code')
+  })
+
+  it('refuses no key, and two, without saying what it read', async () => {
+    const other = 'NMLKJIHGFEDCBA76'
+    const cases: Array<[string[], Error]> = [
+      [[], new CheckpointFailure('The 2FA scene showed no 2FA key')],
+      // Not a whole key, and not one's alphabet:
+      [
+        [`${FAKE_KEY}A`, 'abcdefghijklmn23', 'ABCDEFGHIJKLMN01'],
+        new CheckpointFailure('The 2FA scene showed no 2FA key')
+      ],
+      [
+        [FAKE_KEY, other],
+        new HarnessError(
+          '2 different texts on the 2FA scene look like a 2FA key, so which one is the key is unknown'
+        )
+      ]
+    ]
+    for (const [keys, expected] of cases) {
+      const { device } = makeFakeTwoFactor({ keys })
+      const logs: string[] = []
+      const error = await settle(
+        readTwoFactorKey(contextOf(device, logs)).catch(
+          (error: unknown) => error
+        )
+      )
+      expect(error).toEqual(expected)
+      expect(error).toBeInstanceOf(expected.constructor)
+      expect(traces(device, logs, error)).not.toContain(FAKE_KEY)
+      expect(traces(device, logs, error)).not.toContain(other)
+      expect(device.screen).toContain('Show 2FA code')
+    }
+  })
+
+  it('ends the app, and says why, when the key cannot be hidden', async () => {
+    const { device } = makeFakeTwoFactor({ hideFailures: Infinity })
+    const logs: string[] = []
+    const error = await settle(
+      readTwoFactorKey(contextOf(device, logs)).catch((error: unknown) => error)
+    )
+    const message = 'The 2FA scene did not hide its key within 30 s'
+    expect(error).toEqual(new CheckpointFailure(message))
+    expect(device.steps().slice(-1)).toEqual([`killApp ${APP}`])
+    expect(logs).toEqual([
+      `the 2FA key could not be hidden (${message}), so the app is ended on purpose`
+    ])
+    // Nothing that looks for an element ran while the key showed:
+    expect(safe(device.steps())).toEqual([
+      'assertVisible Show 2FA code',
+      'waitForAnimationToEnd',
+      `killApp ${APP}`
+    ])
+    expect(traces(device, logs, error)).not.toContain(FAKE_KEY)
+  })
+
+  it('keeps the first error when the app cannot be ended either', async () => {
+    const { device } = makeFakeTwoFactor({ hideFailures: Infinity })
+    device.killApp = async () => {
+      throw new Error('the phone went away')
+    }
+    const logs: string[] = []
+    const step = settle(readTwoFactorKey(contextOf(device, logs)))
+    await expect(step).rejects.toBeInstanceOf(CheckpointFailure)
+    expect(logs.slice(-1)).toEqual([
+      'the app could not be ended: the phone went away'
+    ])
+  })
+
+  it("denies the alert, then skips the new password and the new PIN, each by its own scene's text", async () => {
+    const { device } = makeFakeTwoFactor()
+    device.screen.splice(0, device.screen.length, '^Deny$')
+    await denySecurityAlert(contextOf(device))
+    expect(device.steps()).toEqual([
+      'tapOn ^Deny$',
+      'assertVisible Your password is used to encrypt your account',
+      'tapOn ^SKIP$',
+      'assertVisible Your PIN is a 4 digit code',
+      'tapOn ^SKIP$',
+      'assertNotVisible Your PIN is a 4 digit code',
+      'waitForAnimationToEnd'
+    ])
+    expect(device.screen).toContain('2FA is enabled')
   })
 })
