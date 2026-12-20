@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import {
   chmodSync,
@@ -13,7 +14,7 @@ import {
   symlinkSync,
   writeFileSync
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
@@ -462,6 +463,49 @@ describe('world capture', () => {
       await blocks(capture(world, { accounts }), /inside a git working tree/)
     assert.deepEqual(bench.asked, [])
   })
+
+  it(
+    'refuses an accounts file whose macOS access control list lets others at it',
+    { skip: process.platform !== 'darwin' && 'only macOS has such lists' },
+    async () => {
+      const world = declare([declared()])
+      const own = userInfo().username
+      const chmod = (...args: string[]): void => {
+        execFileSync('/bin/chmod', [...args, bench.accountsFile])
+      }
+      for (const entry of [
+        'group:everyone allow read',
+        'user:nobody allow writesecurity'
+      ]) {
+        writeAccounts([credentials()])
+        chmod('+a', entry)
+        assert.equal(statSync(bench.accountsFile).mode & 0o777, 0o600)
+        await blocks(
+          capture(world),
+          new RegExp(`allows ${entry.split(' ')[0]}, .*chmod -N`)
+        )
+        chmod('-N')
+      }
+      // One its folder hands down:
+      execFileSync('/bin/chmod', [
+        '+a',
+        'group:everyone allow read,file_inherit',
+        bench.home
+      ])
+      const inherited = join(bench.home, 'inherited.json')
+      writeFileSync(inherited, '{}', { mode: 0o600 })
+      await blocks(
+        capture(world, { accounts: 'inherited.json' }),
+        /allows group:everyone, /
+      )
+      assert.deepEqual(bench.asked, [])
+
+      // A refusal, and a right of the owner's own, let nobody else in:
+      chmod('+a', 'group:everyone deny delete')
+      chmod('+a', `user:${own} allow read`)
+      await capture(world)
+    }
+  )
 
   it("refuses an accounts file of another user's", async t => {
     const world = declare([declared()])

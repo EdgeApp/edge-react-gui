@@ -19,6 +19,7 @@
 // files are in a private directory that goes when the command ends, and its
 // log is dropped.
 
+import { execFileSync } from 'node:child_process'
 import {
   closeSync,
   constants,
@@ -38,7 +39,7 @@ import {
   statSync,
   writeFileSync
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { format, inspect } from 'node:util'
 
@@ -210,6 +211,34 @@ const modeOf = (stats: Stats): string =>
   (stats.mode & 0o777).toString(8).padStart(4, '0')
 
 /**
+ * Why a file's macOS access control list lets others at it, which its mode
+ * does not show. Any right given to another is refused, since one such as
+ * `writesecurity` leads to the rest. Elsewhere there is nothing to ask: a
+ * Linux list shows in the mode, as its group's bits.
+ */
+function aclProblem(path: string): string | undefined {
+  if (process.platform !== 'darwin') return
+  let listing: string
+  try {
+    listing = execFileSync('/bin/ls', ['-lde', path], {
+      encoding: 'utf8',
+      env: { LC_ALL: 'C' },
+      stdio: ['ignore', 'pipe', 'ignore']
+    })
+  } catch {
+    return 'has an access control list that could not be read'
+  }
+  // ` 0: group:everyone inherited allow read`, after the file's own line:
+  const others = [...listing.matchAll(/^ \d+: (.+?) (?:inherited )?allow /gm)]
+    .map(([, who]) => who)
+    .filter(who => who !== `user:${userInfo().username}`)
+  if (others.length === 0) return
+  return `has an access control list that allows ${others.join(
+    ', '
+  )}, so others can reach it: chmod -N it`
+}
+
+/**
  * Reads a file of credentials that only its owner can read and no repository
  * holds. It is opened once, and everything is checked through that
  * descriptor, so the file checked is the file read.
@@ -244,6 +273,8 @@ function readPrivateFile(path: string): string {
       )
     }
     const real = realpathSync(path)
+    const shared = aclProblem(real)
+    if (shared != null) throw refuse(shared)
     const { dev, ino } = statSync(real)
     if (dev !== stats.dev || ino !== stats.ino) {
       throw refuse('was replaced while it was read')
