@@ -21,7 +21,8 @@ export interface WorldAccount {
   role: string
   username: string
   password: string
-  pin: string
+  /** Absent for an account that has none, which signs in by password alone. */
+  pin?: string
   /** `bypass` writes the login id into the login server's `ipValidationBypass`. */
   ipValidation: 'bypass' | 'enforce'
   /** The root login id, base64, as the login server stores it. */
@@ -73,7 +74,9 @@ export function asWorldFiles(raw: unknown, world: string): WorldFiles {
   files.accounts.accounts.forEach((account: unknown, i) => {
     const row = (account ?? {}) as Record<string, unknown>
     const where = `World ${world} accounts[${i}]`
-    for (const field of ['role', 'username', 'password', 'pin', 'loginId']) {
+    const fields = ['role', 'username', 'password', 'loginId']
+    if (row.pin !== undefined) fields.push('pin')
+    for (const field of fields) {
       if (typeof row[field] !== 'string' || row[field] === '') {
         throw new TypeError(`${where}.${field} must be a non-empty string`)
       }
