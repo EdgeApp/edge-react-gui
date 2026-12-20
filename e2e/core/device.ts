@@ -1,0 +1,186 @@
+/**
+ * The device the harness and rigs drive. The runner turns Mason's device API
+ * into one of these. Tests and rigs call Mason's commands with Mason's
+ * fields, but never see Mason's client, a lease or a device id.
+ *
+ * Its commands are the `@edge.app/mason` library's own methods, and its
+ * selectors and the reads' answers are Mason's, from
+ * `@edge.app/mason-types/testing`. Both are imported as types only: nothing
+ * here loads Mason.
+ */
+
+import type { CommandMethods, StepResult } from '@edge.app/mason'
+import type {
+  AICheckResult,
+  HierarchyNode,
+  TapOnParams
+} from '@edge.app/mason-types/testing'
+
+export type { AICheckResult, HierarchyNode, StepResult }
+
+/**
+ * How long a step waits for its element unless it says otherwise: a rig's
+ * tap or assert, and a checkpoint's `expect`. An iPhone's deep hierarchy
+ * snapshot takes seconds, so nothing waits less than this.
+ */
+export const ELEMENT_TIMEOUT_MS = 15000
+
+/**
+ * What finds one element, as the taps and asserts take it and a screenshot
+ * mask lists it: the selector fields Edge's tests use.
+ */
+export type ElementSelector = Pick<
+  TapOnParams,
+  | 'text'
+  | 'id'
+  | 'textContains'
+  | 'textRegex'
+  | 'index'
+  | 'enabled'
+  | 'childOf'
+  | 'below'
+  | 'above'
+  | 'leftOf'
+  | 'rightOf'
+  | 'containsChild'
+  | 'optional'
+  | 'timeout'
+  | 'label'
+>
+
+/**
+ * `assertScreenshot`'s `data` with `requireBaseline` or `captureOut`
+ * (rest.md, Screenshot comparison), passing or failing. `code` is absent
+ * after a comparison, and names what stopped one: `BASELINE_MISSING`,
+ * `SIZE_MISMATCH`.
+ */
+export interface ScreenshotCompareData {
+  code?: string
+  matchPercentage: number
+  differingPixels: number
+  totalPixels: number
+  diffPath?: string
+  capturePath?: string
+}
+
+/** A recording or output file the device wrote, and its live screen. */
+export interface MediaClient {
+  /** A file under the attached session's report directory, by its path there. */
+  artifact: (path: string) => Promise<Uint8Array>
+  /** The live screen as fragmented MP4, read for `seconds`. */
+  stream: (opts: { seconds: number; fps?: number }) => Promise<Uint8Array>
+}
+
+/**
+ * One attached device. It has a method for every command the installed
+ * mason-types lists, each posting Mason's command of that name with Mason's
+ * fields; the reads are Mason's screenshot, hierarchy, state and info routes.
+ *
+ * `clearState` erases the app's data, saved stack included. The runner calls
+ * it before the stack link; a spec calls it only through `launchOffStack`
+ * (`rigs/launch.ts`), to check the app off a stack.
+ */
+export type EdgeDevice = CommandMethods & {
+  /** Any command by name, for one newer than this checkout's types. */
+  command: (
+    name: string,
+    value?: unknown,
+    opts?: Record<string, unknown>
+  ) => Promise<StepResult>
+  /** A PNG of the screen. */
+  screenshot: () => Promise<Uint8Array>
+  hierarchy: () => Promise<HierarchyNode>
+  /** The app id in front, or undefined when the device could not tell in time. */
+  foregroundApp: () => Promise<string | undefined>
+  /** The screen's size, in the units swipes and bounds use. */
+  screenSize: () => Promise<{ width: number; height: number } | undefined>
+  media: MediaClient
+}
+
+/**
+ * The code of Mason's own error, or undefined for any other error. Mason's
+ * errors are the library's `MasonError`, matched by name since nothing in
+ * `core` loads the library.
+ */
+export function masonCodeOf(error: unknown): string | undefined {
+  const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown }
+  return name === 'MasonError' && typeof code === 'string' ? code : undefined
+}
+
+/** What the library begins its `reason` with for an answer with no code in its body. */
+export const BARE_ANSWER = /^HTTP (\d{3}): /
+
+/** The code the library makes up for such an answer, by its status; `INTERNAL` for any other. */
+const MADE_UP_CODES: Record<number, string> = {
+  400: 'USAGE',
+  401: 'USAGE',
+  403: 'FORBIDDEN',
+  404: 'DEVICE_NOT_FOUND',
+  409: 'BUSY',
+  422: 'COMMAND_FAILED',
+  501: 'UNSUPPORTED',
+  502: 'DEVICE_ERROR',
+  503: 'DAEMON_UNAVAILABLE'
+}
+
+/**
+ * The status of an answer that names no engine code, such as a gateway's bare
+ * 422; undefined for any other error. An answer with no code in its body, as a
+ * refused `HEAD`, may name one in a header. Only a code its status would not
+ * give shows that (`LEASE_EXPIRED` on a 409): `BUSY` on a 409 and `FORBIDDEN`
+ * on a 403 cannot be told from a bare answer's, so they count as one. No
+ * engine code is a 401: that one is always the key's.
+ */
+export function bareStatusOf(error: unknown): number | undefined {
+  const { code, reason } = (error ?? {}) as { code?: unknown; reason?: unknown }
+  const prefix = typeof reason === 'string' ? BARE_ANSWER.exec(reason) : null
+  if (prefix == null) return undefined
+  const status = Number(prefix[1])
+  return status === 401 || code === (MADE_UP_CODES[status] ?? 'INTERNAL')
+    ? status
+    : undefined
+}
+
+/**
+ * The code the device's engine gave its failure. Undefined for an answer that
+ * named none (`bareStatusOf`), whose code the library made up.
+ */
+export function engineCodeOf(error: unknown): string | undefined {
+  return bareStatusOf(error) == null ? masonCodeOf(error) : undefined
+}
+
+/**
+ * A command that ran and failed: the app's failure, and the only device error
+ * that is. Any other code is the device's or the runner's, a harness error.
+ * The failed step's numbers and files are the error's `result.data` and
+ * `result.outputs`.
+ */
+export function isCommandFailure(error: unknown): boolean {
+  return engineCodeOf(error) === 'COMMAND_FAILED'
+}
+
+/** Every text an element or its descendants show, depth first. */
+export function hierarchyTexts(node: HierarchyNode): string[] {
+  const out: string[] = []
+  const walk = (n: HierarchyNode): void => {
+    if (n.text != null && n.text !== '') out.push(n.text)
+    for (const child of n.children ?? []) walk(child)
+  }
+  walk(node)
+  return out
+}
+
+/** The first element showing exactly this text, or with this id. */
+export function findInHierarchy(
+  node: HierarchyNode,
+  selector: ElementSelector
+): HierarchyNode | undefined {
+  const matches = (n: HierarchyNode): boolean =>
+    (selector.text != null && n.text === selector.text) ||
+    (selector.id != null && n.id === selector.id)
+  if (matches(node)) return node
+  for (const child of node.children ?? []) {
+    const found = findInHierarchy(child, selector)
+    if (found != null) return found
+  }
+}
