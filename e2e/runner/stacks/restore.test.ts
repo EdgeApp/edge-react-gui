@@ -92,6 +92,26 @@ describe('controlClient', () => {
     assert.deepEqual(seen[0].body, { world: 'funded' })
   })
 
+  it('restores a world from the files it is given', async () => {
+    const { fetchFn, seen } = fakeFetch(() => [200, ''])
+    const files = { accounts: { world: 'secret-x', accounts: [] }, couch: {} }
+    await controlClient(TARGET, fetchFn).restoreWorld('secret-x', files)
+    assert.deepEqual(seen[0].body, { world: 'secret-x', files })
+  })
+
+  it('captures what accounts own', async () => {
+    const couch = { sync_store: [{ _id: 'r:1', _rev: '1-a' }] }
+    const { fetchFn, seen } = fakeFetch(() => [200, JSON.stringify({ couch })])
+    const accounts = [{ loginId: 'a', loginIds: ['a'], repos: ['r'] }]
+    assert.deepEqual(
+      await controlClient(TARGET, fetchFn).captureWorld(accounts),
+      { couch }
+    )
+    assert.equal(seen[0].url, 'https://control.p01.example.com/world/capture')
+    assert.equal(seen[0].method, 'POST')
+    assert.deepEqual(seen[0].body, { accounts })
+  })
+
   it("sets a login's IP validation", async () => {
     const { fetchFn, seen } = fakeFetch(() => [200, '{"removed":2}'])
     const client = controlClient(TARGET, fetchFn)

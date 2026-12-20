@@ -5,7 +5,7 @@
 const secrets = new Set<string>()
 
 /** Values shorter than this are not secrets worth hiding (and would garble output). */
-const MIN_SECRET = 8
+export const MIN_SECRET = 8
 
 /** Remembers a secret value, or every string inside an object or array. */
 export function remember(value: unknown): void {

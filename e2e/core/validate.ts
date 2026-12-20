@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 
 import {
@@ -17,9 +17,17 @@ import {
   WORLD_KINDS
 } from './e2eSpec'
 import { walkFiles } from './files'
-import { lintGoldens, lintTree } from './lint'
+import { lintGoldens, lintSecretSpends, lintTree } from './lint'
 import { manifestProblem } from './manifest'
-import type { WorldSpec } from './worlds'
+import {
+  isSecretWorld,
+  readCapturedAt,
+  readWorldPin,
+  secretAccountProblems,
+  secretWorldStrays,
+  WORLD_PIN,
+  type WorldSpec
+} from './worlds'
 
 export interface LoadedSpec {
   file: string
@@ -118,10 +126,26 @@ export function validateSpec(
     problems.push('fixtures must list world names')
     return problems
   }
-  for (const world of fixtures as string[]) {
+  const worlds = fixtures as string[]
+  problems.push(...secretFixtureProblems(spec.world, worlds))
+  for (const world of worlds) {
     problems.push(...worldProblems(world, e2eDir, loaders))
   }
   return problems
+}
+
+/** A spec's fixtures are secret worlds exactly when its world kind is `secret`. */
+function secretFixtureProblems(kind: unknown, worlds: string[]): string[] {
+  if (kind === 'secret') {
+    return worlds.length > 0 && worlds.every(isSecretWorld)
+      ? []
+      : [
+          "world 'secret' needs fixtures that name secret worlds, and no other world"
+        ]
+  }
+  return worlds
+    .filter(isSecretWorld)
+    .map(world => `fixture ${world} needs world: 'secret'`)
 }
 
 /** The world kind and the funds mark, and the CLI that each may need. */
@@ -261,29 +285,114 @@ function surfaceProblems(surface: string, needs: unknown): string[] {
   return problems
 }
 
-/** A fixture world exists: its `world.ts` loads and declares accounts, and it is built. */
+/**
+ * A fixture world exists: its `world.ts` loads and declares accounts. A
+ * public one is built; a secret one is pinned, says when it was captured, and
+ * holds no credential.
+ */
 function worldProblems(
   world: string,
   e2eDir: string,
   loaders: Loaders
 ): string[] {
-  const dir = join(e2eDir, 'fixtures', 'worlds', world)
-  const worldFile = join(dir, 'world.ts')
-  if (!existsSync(worldFile)) return [`fixture ${world} has no world.ts`]
-  let declared: Partial<WorldSpec> | undefined
-  try {
-    declared = loaders.world(worldFile) as Partial<WorldSpec> | undefined
-  } catch (error: unknown) {
-    return [`fixture ${world}: world.ts does not load: ${String(error)}`]
-  }
-  const problems: string[] = []
-  if (!Array.isArray(declared?.accounts) || declared.accounts.length === 0) {
+  const dir = worldDir(e2eDir, world)
+  const problems = isSecretWorld(world) ? strayProblems(world, dir) : []
+  const declared = declarationOf(world, dir, loaders)
+  if (typeof declared === 'string') return [...problems, declared]
+  if (!Array.isArray(declared.accounts) || declared.accounts.length === 0) {
     problems.push(`fixture ${world}'s world.ts declares no accounts`)
   }
-  if (!existsSync(join(dir, 'accounts.json'))) {
+  if (isSecretWorld(world)) {
+    problems.push(
+      ...declaredProblems(world, declared),
+      ...capturedProblems(world, dir)
+    )
+  } else if (!existsSync(join(dir, 'accounts.json'))) {
     problems.push(`fixture ${world} is not built: run world build`)
   }
   return problems
+}
+
+const worldDir = (e2eDir: string, world: string): string =>
+  join(e2eDir, 'fixtures', 'worlds', world)
+
+/** What a `world.ts` exports, or the problem that it does not load. */
+function declarationOf(
+  world: string,
+  dir: string,
+  loaders: Loaders
+): Partial<WorldSpec> | string {
+  const path = join(dir, 'world.ts')
+  if (!existsSync(path)) return `fixture ${world} has no world.ts`
+  try {
+    return (loaders.world(path) ?? {}) as Partial<WorldSpec>
+  } catch (error: unknown) {
+    return `fixture ${world}: world.ts does not load: ${String(error)}`
+  }
+}
+
+const strayProblems = (world: string, dir: string): string[] =>
+  secretWorldStrays(dir).map(
+    name => `fixture ${world} is secret, so ${name} may not be in the checkout`
+  )
+
+/** What a secret world's declaration may not have, by account. */
+function declaredProblems(
+  world: string,
+  { accounts }: Partial<WorldSpec>
+): string[] {
+  if (!Array.isArray(accounts)) return []
+  return accounts.flatMap((account: unknown, i) =>
+    secretAccountProblems(account).map(
+      problem => `fixture ${world}'s world.ts accounts[${i}] ${problem}`
+    )
+  )
+}
+
+/** A secret world's `expected.json` says when it was captured, and its pin which blob holds it. */
+function capturedProblems(world: string, dir: string): string[] {
+  const problems: string[] = []
+  const expected = readCapturedAt(dir)
+  if ('problem' in expected) {
+    problems.push(`fixture ${world} ${expected.problem}`)
+  }
+  if (readWorldPin(dir) == null) {
+    problems.push(
+      `fixture ${world}'s ${WORLD_PIN} holds no SHA-256: run world capture`
+    )
+  }
+  return problems
+}
+
+/**
+ * What no secret world may hold in the checkout, over every `secret*`
+ * directory but those in `named`, which the specs' own checks read. A
+ * directory with only a pin is a capture not yet written up.
+ */
+function unnamedSecretProblems(
+  e2eDir: string,
+  named: Set<string>,
+  loaders: Loaders
+): string[] {
+  const worldsDir = join(e2eDir, 'fixtures', 'worlds')
+  if (!existsSync(worldsDir)) return []
+  return readdirSync(worldsDir, { withFileTypes: true })
+    .filter(
+      entry =>
+        entry.isDirectory() &&
+        isSecretWorld(entry.name) &&
+        !named.has(entry.name)
+    )
+    .flatMap(({ name }) => {
+      const dir = worldDir(e2eDir, name)
+      const problems = strayProblems(name, dir)
+      if (!existsSync(join(dir, 'world.ts'))) return problems
+      const declared = declarationOf(name, dir, loaders)
+      return typeof declared === 'string'
+        ? [...problems, declared]
+        : [...problems, ...declaredProblems(name, declared)]
+    })
+    .sort()
 }
 
 export interface ValidateReport {
@@ -292,9 +401,10 @@ export interface ValidateReport {
 }
 
 /**
- * Loads and checks every spec. `strict` adds the lint of tests and rigs, the
- * check that every golden pin names a golden checkpoint, and the check that
- * `manifest.json` matches the specs.
+ * Loads and checks every spec, and every secret world's directory, named by a
+ * spec or not. `strict` adds the lint of tests and rigs, the check that every
+ * golden pin names a golden checkpoint, the one that no spec spends from a
+ * secret world, and the check that `manifest.json` matches the specs.
  */
 export function validateTree(
   e2eDir: string,
@@ -303,6 +413,7 @@ export function validateTree(
 ): ValidateReport {
   const specs: LoadedSpec[] = []
   const problems: string[] = []
+  const named = new Set<string>()
   for (const file of findSpecFiles(e2eDir)) {
     const name = relative(e2eDir, file)
     let raw: unknown
@@ -315,14 +426,24 @@ export function validateTree(
     let found: string[]
     try {
       found = validateSpec(raw, file, e2eDir, loaders)
+      // Checked whole, so the pass over the directories leaves them out:
+      const { fixtures } = (raw ?? {}) as { fixtures?: unknown }
+      if (isStringList(fixtures)) {
+        for (const world of fixtures as string[]) named.add(world)
+      }
     } catch (error: unknown) {
       found = [`could not be checked: ${String(error)}`]
     }
     problems.push(...found.map(problem => `${name}: ${problem}`))
     if (found.length === 0) specs.push({ file, spec: raw as EdgeE2eSpec })
   }
+  problems.push(...unnamedSecretProblems(e2eDir, named, loaders))
   if (strict) {
-    for (const v of [...lintTree(e2eDir), ...lintGoldens(e2eDir, specs)]) {
+    for (const v of [
+      ...lintTree(e2eDir),
+      ...lintGoldens(e2eDir, specs),
+      ...lintSecretSpends(e2eDir, specs)
+    ]) {
       problems.push(`${v.file}:${v.line}: ${v.rule}: ${v.text}`)
     }
     const stale = manifestProblem(e2eDir, specs)

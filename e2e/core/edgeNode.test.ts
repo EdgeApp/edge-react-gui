@@ -71,6 +71,12 @@ describe('openNodeContext', () => {
       plugins: { bitcoin: true },
       skipBlockHeight: true
     })
+    // Core's own log only when there is a place for it:
+    const onLog = (): void => {}
+    await openNodeContext({ ...opts, onLog }, packages)
+    expect(makeEdgeContext).toHaveBeenLastCalledWith(
+      expect.objectContaining({ onLog })
+    )
   })
 })
 

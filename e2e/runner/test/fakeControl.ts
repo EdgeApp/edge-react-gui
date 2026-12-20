@@ -8,6 +8,7 @@ export function makeFakeControl(
     health: async () => ({ active: true, units: {} }),
     registerKey: async () => ({}),
     restoreWorld: async () => ({}),
+    captureWorld: async () => ({ couch: {} }),
     ipValidation: async () => ({}),
     ...over
   }
