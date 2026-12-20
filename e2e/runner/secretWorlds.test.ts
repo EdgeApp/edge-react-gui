@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { EventEmitter } from 'node:events'
+import { execFileSync, spawn } from 'node:child_process'
+import { EventEmitter, once } from 'node:events'
 import {
   chmodSync,
   cpSync,
@@ -29,6 +29,7 @@ import {
 } from 'edge-core-js'
 
 import type { WorldFiles } from '../stack/world'
+import { pidAlive } from './compositions/dirLock'
 import { CHECKOUT } from './load'
 import { forgetAll, isRemembered } from './redact'
 import {
@@ -1597,6 +1598,149 @@ describe('checkUnspent', () => {
       }
     })
     assert.equal(broken.byRole.user.ethereum, 'unread')
+  })
+
+  describe('in a process that a signal ends', () => {
+    /**
+     * The CLI's two scripts, as they matter here: the first call leaves a
+     * detached engine behind, which writes in the home, and makes it again if
+     * it must, for as long as it lives.
+     */
+    const ENGINE = `
+      const fs = require('fs'), { join } = require('path')
+      fs.writeFileSync(process.env.MARKS + '/engine', String(process.pid))
+      setInterval(() => {
+        fs.mkdirSync(join(process.env.HOME, 'data'), { recursive: true })
+        fs.writeFileSync(join(process.env.HOME, 'data', 'cache'), 'bc1qaddress')
+      }, 1)`
+    const cliOf = (marks: string, hangs: boolean): string => `
+      const fs = require('fs'), { join } = require('path')
+      const env = { ...process.env, MARKS: ${JSON.stringify(marks)} }
+      if (process.argv.includes('login-with-password')) {
+        fs.writeFileSync(join(env.HOME, 'session.json'), process.argv.join(' '))
+        fs.writeFileSync(env.MARKS + '/client', String(process.pid))
+        require('child_process').spawn(
+          process.execPath, [join(__dirname, 'edgeEngine.js')],
+          { detached: true, env, stdio: 'ignore' }
+        ).unref()
+        if (${String(hangs)}) setInterval(() => {}, 1000)
+        else console.log('{"sessionId":"sess_1"}')
+      } else {
+        fs.writeFileSync(env.MARKS + '/asked', '')
+        console.log(JSON.stringify({ currencyWallets: [] }))
+      }`
+    /** Runs the check with the real `buildEdgeCli`, until it is stopped. */
+    const CHECK = `
+      const [runner, home] = process.argv.slice(2)
+      const { buildEdgeCli } = require(runner + '/edgeCli')
+      const { execFile } = require(runner + '/exec')
+      const { checkUnspent } = require(runner + '/secretWorlds')
+      const { secretFiles } = require(runner + '/test/fakeSecretWorld')
+      const main = async () => {
+        const cli = await buildEdgeCli(home + '/built', {
+          exec: async (file, ...rest) => file === 'npm'
+            ? { code: 0, stdout: '', stderr: '' }
+            : await execFile(file, ...rest),
+          say: console.log,
+          tmp: home + '/tmp'
+        })
+        await checkUnspent(
+          {
+            say: console.log,
+            now: Date.now,
+            sleep: async ms => await new Promise(resolve => setTimeout(resolve, ms)),
+            stackName: 'p07',
+            control: { restoreWorld: async () => {} },
+            cli,
+            key: { apiKey: 'cli-key', apiSecret: 'ab' }
+          },
+          {
+            files: secretFiles('secret-killed', { user: ['bitcoin'] }),
+            stoppedAt: Date.now(),
+            dir: home + '/unspent'
+          }
+        )
+      }
+      main().then(() => console.log('the check ended'), console.error)`
+    const wait = async (what: string, done: () => boolean): Promise<void> => {
+      for (const ends = Date.now() + 20_000; !done(); ) {
+        assert.ok(Date.now() < ends, `no ${what} in 20 s`)
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+    }
+
+    const cases: Array<{
+      name: string
+      signals: NodeJS.Signals[]
+      hangs?: boolean
+    }> = [
+      { name: 'SIGINT', signals: ['SIGINT'] },
+      { name: 'SIGHUP', signals: ['SIGHUP'] },
+      {
+        name: 'SIGTERM, while a call that started an engine has not answered',
+        signals: ['SIGTERM'],
+        hangs: true
+      },
+      { name: 'SIGINT, with SIGTERM after it', signals: ['SIGINT', 'SIGTERM'] }
+    ]
+    for (const { name, signals, hangs = false } of cases)
+      it(`ends its CLI session and removes its home on ${name}`, async t => {
+        const at = (...parts: string[]): string => join(bench.home, ...parts)
+        const marks = at('marks')
+        for (const dir of [marks, at('tmp')]) mkdirSync(dir)
+        mkdirSync(at('built', 'lib'), { recursive: true })
+        writeFileSync(at('built', 'config.json'), '{"corePlugins":{}}')
+        writeFileSync(at('built', 'lib', 'edgeCli.js'), cliOf(marks, hangs))
+        writeFileSync(at('built', 'lib', 'edgeEngine.js'), ENGINE)
+        writeFileSync(at('check.js'), CHECK)
+        const child = spawn(
+          process.execPath,
+          [
+            '-r',
+            'sucrase/register',
+            at('check.js'),
+            join(CHECKOUT, 'e2e', 'runner'),
+            bench.home
+          ],
+          { cwd: CHECKOUT, stdio: ['ignore', 'pipe', 'pipe'] }
+        )
+        let said = ''
+        for (const pipe of [child.stdout, child.stderr])
+          pipe.on('data', (chunk: Buffer) => (said += String(chunk)))
+        const pidIn = (mark: string): number =>
+          Number(readFileSync(join(marks, mark), 'utf8'))
+        t.after(() => {
+          child.kill('SIGKILL')
+          if (!existsSync(join(marks, 'engine'))) return
+          try {
+            process.kill(pidIn('engine'), 'SIGKILL')
+          } catch {}
+        })
+        const exit = once(child, 'exit')
+        await wait('engine', () => existsSync(join(marks, 'engine')))
+        if (!hangs) await wait('call', () => existsSync(join(marks, 'asked')))
+        const [home] = readdirSync(at('tmp'))
+        assert.equal(statSync(at('tmp', home)).mode & 0o777, 0o700)
+        assert.match(
+          readFileSync(at('tmp', home, 'session.json'), 'utf8'),
+          /secret keeper user/
+        )
+
+        for (const signal of signals) child.kill(signal)
+        const [code, signal] = await exit
+        assert.equal(code, null, said)
+        assert.ok(signals.includes(signal), `${String(signal)}\n${said}`)
+        assert.deepEqual(readdirSync(at('tmp')), [], said)
+        assert.deepEqual(
+          readdirSync(at('built', 'lib')).filter(name =>
+            name.startsWith('e2e-cli-')
+          ),
+          []
+        )
+        for (const mark of ['client', 'engine'])
+          await wait(`end of the ${mark}`, () => !pidAlive(pidIn(mark)))
+        assert.doesNotMatch(said, /the check ended/)
+      })
   })
 
   it('never signs in to an account with EVM wallets alone', async () => {

@@ -959,6 +959,64 @@ describe('a CLI session', () => {
     assert.equal(b.calls.length, 1)
   })
 
+  it('aborts at once: kills what runs its copy, however it was started, and removes the home', async () => {
+    const b = bench()
+    const running = new Map<number, string>()
+    b.deps.kill = (pid, signal) => {
+      b.signals.push([pid, signal])
+      running.delete(pid)
+      // One that was gone already:
+      if (pid === 1) throw new Error('ESRCH')
+    }
+    const dir = checkout()
+    const cli = await buildEdgeCli(dir, b.deps)
+    const runDir = tempDir('edge-cli-run-')
+    const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+    const home = homeOf(b.tmp)
+    const bin = binOf(dir)
+    // Found by what they run, since no engine.json names the second engine:
+    running.set(1, `node ${join(bin, 'edgeCli.js')} --stack p07`)
+    running.set(2, `node ${join(bin, 'edgeEngine.js')} --stack p07`)
+    running.set(3, `node ${join(dir, 'lib', 'edgeEngine.js')} --stack p07`)
+    let looks = 0
+    b.deps.commands = () => {
+      if (++looks === 2) running.set(4, `node ${join(bin, 'edgeEngine.js')}`)
+      return running
+    }
+    const calls = b.calls.length
+    session.abort()
+    assert.deepEqual(b.signals, [
+      [1, 'SIGKILL'],
+      [2, 'SIGKILL'],
+      [4, 'SIGKILL']
+    ])
+    assert.equal(existsSync(home), false)
+    assert.equal(existsSync(bin), false)
+    assert.equal(b.calls.length, calls)
+    await assert.rejects(session.run(['status'], {}), /session is closed/)
+    await session.close()
+  })
+
+  it('leaves the home of an aborted session to be reaped while something may still run', async () => {
+    // No ps, and an engine no signal ends:
+    for (const canList of [false, true]) {
+      const b = bench()
+      const dir = checkout()
+      const cli = await buildEdgeCli(dir, b.deps)
+      const runDir = tempDir('edge-cli-run-')
+      const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+      const bin = binOf(dir)
+      b.deps.commands = () =>
+        canList
+          ? new Map([[7, `node ${join(bin, 'edgeEngine.js')}`]])
+          : undefined
+      session.abort()
+      assert.ok(existsSync(join(homeOf(b.tmp), 'e2e-owner.json')))
+      assert.ok(existsSync(bin))
+      assert.match(b.lines.at(-1) ?? '', /may still run, so the next CLI build/)
+    }
+  })
+
   it('waits for a stopped engine to be gone before it removes the home', async () => {
     const b = bench()
     let polls = 0

@@ -21,7 +21,9 @@
 //      app, still signed in, can then no longer be stopped;
 //   6. after scenarios on secret worlds, stop the app, and once the phone is
 //      released look whether the worlds' accounts sent anything
-//      (checkUnspent), while the stack is still up;
+//      (checkUnspent), while the stack is still up. A spend, or an account
+//      nobody could read, makes the lane a harness error even when no
+//      scenario asked for that account;
 //   7. release the phone, and take the stack down unless a scenario failed:
 //      a failed lane's stack is kept for a re-run of that scenario alone, and
 //      the app on the phone is stopped first, so it cannot sync into it. The
@@ -128,7 +130,8 @@ export interface LaneResult {
   exitCode?: number
   /**
    * Why the lane itself stopped, before or between its scenarios, or on a
-   * stray error in a scenario's set-up.
+   * stray error in a scenario's set-up. Else, for a harness error, the
+   * wallets that the check after the last scenario holds against it.
    */
   reason?: string
   with: Record<string, string>
@@ -190,7 +193,7 @@ const runIdPrefix = (lane: string, surface: string): string =>
 /** The lease label of a lane's run id, or what it starts with, given that. */
 const leaseLabel = (runId: string): string => `edge-e2e ${runId}`
 
-/** Best first: a lane's status is its worst scenario's. */
+/** Best first: a lane's status is the worst of its scenarios' and its own. */
 const WORST_LAST: RunStatus[] = [
   'passed',
   'unbaselined',
@@ -363,6 +366,10 @@ function readingLine(reading: WalletReading): string {
   }`
 }
 
+/** Whether a wallet was spent from, or nobody could look whether it was. */
+const isAgainst = ({ answer }: WalletReading): boolean =>
+  answer === 'spent' || answer === 'unread'
+
 /**
  * Makes a harness error of each scenario that asked for an account with a
  * spent wallet, whatever it was, and of each passed one whose account has an
@@ -382,9 +389,7 @@ function applyReadings(
     )
     const isSpent = own.some(({ answer }) => answer === 'spent')
     if (!isSpent && row.status !== 'passed') continue
-    const against = own.filter(
-      ({ answer }) => answer === 'spent' || answer === 'unread'
-    )
+    const against = own.filter(isAgainst)
     if (against.length === 0) continue
     const was = `${row.status ?? 'not ended'}${
       row.reason == null ? '' : `: ${row.reason}`
@@ -834,8 +839,14 @@ export async function runLane(
       result.unspent.push(...(await readWorld(world, files)))
     applyReadings(result, ran, say)
   }
+  // Whichever scenario asked for the account, and even if none did: every
+  // later lane would start from a world that was spent from.
+  const against = (result.unspent ?? []).filter(isAgainst)
+  if (against.length > 0) stopped = 'harness-error'
 
   const status = statusNow()
+  if (against.length > 0 && status === 'harness-error')
+    result.reason = result.reason ?? against.map(readingLine).join('; ')
   const keep = mayKeep() && isAppStopped
   if (result.stack != null) {
     const { id, expiresAt } = result.stack
