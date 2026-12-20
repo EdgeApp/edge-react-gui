@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 
+import { newCredentials } from './freshAccount'
 import { forgetAll, hide, isRemembered, remember } from './redact'
 
 describe('redact', () => {
@@ -30,6 +31,13 @@ describe('redact', () => {
       assert.ok(isRemembered(value), value)
     }
     assert.equal(hide('object-secret-01 nested-secret-01'), '<hidden> <hidden>')
+  })
+
+  it("hides a fresh account's password, and leaves its PIN to its maker", () => {
+    const { password, pin } = newCredentials('run-1')
+    assert.equal(password.length, 24)
+    assert.equal(hide(`typed ${password}.`), 'typed <hidden>.')
+    assert.equal(isRemembered(pin), false)
   })
 
   it('ignores values shorter than eight characters and non-strings', () => {

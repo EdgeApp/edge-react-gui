@@ -14,8 +14,17 @@ import { devicesClient } from '../devices'
 import type { GoldenStore } from '../goldens'
 import type { HarnessModule, PushMode, StackHandle } from '../harness'
 import type { RunDeps, StackUpOptions } from '../run'
+import { makeFakeControl } from './fakeControl'
 import type { FakeMason } from './fakeMason'
 import { testConfig } from './fakes'
+
+/** What the fake CLI answers, a fresh account's steps among them. */
+const CLI_ANSWERS: Record<string, object> = {
+  ...HELLO_CLI_ANSWERS,
+  'create-account': { sessionId: 'sess_fresh' },
+  // 32 bytes of 1, in base58:
+  'account-info': { rootLoginId: '4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi' }
+}
 
 /** The fixture harness: the harness's exports, recording each attach. */
 export const FIXTURE_HARNESS = `
@@ -72,7 +81,7 @@ export async function runScenario(spec, scenario, handoff, live) {
   let status = 'passed'
   let reason
   try {
-    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli })
+    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli, accounts: live.accounts })
     if (typeof answer === 'string') status = answer
   } catch (error) {
     status = error.status ?? 'failed'
@@ -276,14 +285,17 @@ export function runDeps(
       events.push(`stack down ${id}`)
     },
     readStack: async () => ({ ...STACK, apiKeys: STACK_KEYS }),
-    control: () => ({
-      health: async () => ({ active: true, units: {} }),
-      registerKey: async () => ({}),
-      restoreWorld: async (world: string) => {
-        events.push(`restore ${world}`)
-        return {}
-      }
-    }),
+    control: ({ name }: Pick<StackHandle, 'name'>) =>
+      makeFakeControl({
+        restoreWorld: async world => {
+          events.push(`restore ${world}`)
+          return {}
+        },
+        ipValidation: async (_loginId, mode) => {
+          events.push(`ip validation ${mode} on ${name}`)
+          return {}
+        }
+      }),
     goldens: async () => store,
     download: async (buildId: number, path: string) => {
       events.push(`download ${buildId}`)
@@ -303,7 +315,7 @@ export function runDeps(
           return {
             run: async (args: string[]) => {
               events.push(`cli ${args.join(' ')}`)
-              const answer = HELLO_CLI_ANSWERS[args[0]] ?? { ok: true }
+              const answer = CLI_ANSWERS[args[0]] ?? { ok: true }
               return { code: 0, stdout: JSON.stringify(answer), stderr: '' }
             },
             close: async () => {

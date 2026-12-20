@@ -6,7 +6,7 @@ import type { DeviceAttachOptions, Mason, MasonDevice } from '@edge.app/mason'
 import type { WorldAccount, WorldAccounts } from '../stack/world'
 import { checkpointStatus, makeCheckpoint } from './checkpoint'
 import type { CliRunner } from './cliCalls'
-import { makeContext } from './context'
+import { type AccountMaker, makeContext } from './context'
 import {
   type ControlClient,
   ControlError,
@@ -64,6 +64,8 @@ export interface Live {
   edgeDevice: (device: MasonDevice) => EdgeDevice
   /** The checkout's CLI on the run's stack; given when the spec declares `cli: true`. */
   cli?: CliRunner
+  /** What makes the scenario's fresh accounts and credentials. */
+  accounts?: AccountMaker
 }
 
 /**
@@ -393,6 +395,7 @@ export async function runScenario(
       declaredSecrets: spec.secrets ?? [],
       secrets: handoff.secrets ?? {},
       ...(spec.cli === true ? { cli: live.cli } : {}),
+      accountMaker: live.accounts,
       runDir: handoff.runDir,
       log,
       checkpoint: makeCheckpoint({
