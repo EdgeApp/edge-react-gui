@@ -84,7 +84,8 @@ import {
   type FakeSettings,
   type FakeSettingsOptions,
   makeFakeSettings,
-  SETTINGS_ACCOUNT
+  SETTINGS_ACCOUNT,
+  SLOW_READ_MS
 } from '../test/fakeSettings'
 import {
   FAKE_KEY,
@@ -1388,7 +1389,7 @@ function settingsPhone(options: FakeSettingsOptions = {}): FakeSettings & {
         progress.done = true
       }
       step.then(finish, finish)
-      while (!progress.done) await jest.advanceTimersByTimeAsync(100)
+      while (!progress.done) await jest.advanceTimersToNextTimerAsync()
       return await step
     }
   }
@@ -1543,7 +1544,9 @@ describe('the settings rigs', () => {
   })
 
   it('names a row that never shows, the app’s failure unless the build has it', async () => {
-    const { device, settle } = await settingsScene()
+    const { device, settle } = await settingsScene([], {
+      readMs: SLOW_READ_MS
+    })
     const missing = settle(readSwitch(device, 'Dogecoin'))
     await expect(missing).rejects.toBeInstanceOf(CheckpointFailure)
     const fromBuild = settle(
