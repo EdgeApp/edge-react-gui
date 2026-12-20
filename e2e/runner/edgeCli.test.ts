@@ -1237,9 +1237,9 @@ describe('hideKeyFields', () => {
   it('hides the value of every key field, and nothing else', () => {
     assert.equal(
       hideKeyFields(
-        '{"loginKey": "a", "recoveryKey":"b","otpKey":"c","otpResetToken":"d","dataKey":"e","syncKey":"f","pin2Key":"h","pin":"1234","bitcoinKey":"i","name":"g","pinEnabled":true,"keyName":"k"}'
+        '{"loginKey": "a", "recoveryKey":"b","otpKey":"c","otpResetToken":"d","dataKey":"e","syncKey":"f","pin2Key":"h","pin":"1234","bitcoinKey":"i","name":"g","pinEnabled":true,"keyName":"k","key":"seed words","keys":"l"}'
       ),
-      '{"loginKey": "<hidden>", "recoveryKey":"<hidden>","otpKey":"<hidden>","otpResetToken":"<hidden>","dataKey":"<hidden>","syncKey":"<hidden>","pin2Key":"<hidden>","pin":"<hidden>","bitcoinKey":"<hidden>","name":"g","pinEnabled":true,"keyName":"k"}'
+      '{"loginKey": "<hidden>", "recoveryKey":"<hidden>","otpKey":"<hidden>","otpResetToken":"<hidden>","dataKey":"<hidden>","syncKey":"<hidden>","pin2Key":"<hidden>","pin":"<hidden>","bitcoinKey":"<hidden>","name":"g","pinEnabled":true,"keyName":"k","key":"<hidden>","keys":"l"}'
     )
   })
 })
