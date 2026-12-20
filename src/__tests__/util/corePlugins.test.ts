@@ -137,16 +137,17 @@ describe('swap plugins on a test stack', () => {
     return core
   }
 
-  it('drops every plugin key on a saved stack, as the CLI does under --stack', async () => {
+  it('drops the currency plugin keys on a saved stack, and keeps the swap keys', async () => {
     const core = await builtWithPluginKeys('{"name":"p07"}')
     for (const table of [
       core.allPlugins,
       core.currencyPlugins,
-      core.swapPlugins,
       core.utxoPlugins
     ]) {
-      expect(JSON.stringify(table)).not.toContain('test-plugin-key-')
+      expect(JSON.stringify(table)).not.toContain('test-plugin-key-0001')
     }
+    // A swap plugin sends its key only to its provider, and needs it to start:
+    expect(JSON.stringify(core.swapPlugins)).toContain('test-plugin-key-0002')
     // config.json still decides which plugins run:
     expect(core.currencyPlugins.ethereum).not.toBe(false)
     expect(core.swapPlugins.spookySwap).toBe(false)

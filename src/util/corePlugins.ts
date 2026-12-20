@@ -15,20 +15,24 @@ import { e2eStackName, stackSwapInit } from './e2eStack'
  * The table's inputs: the resolved plugin maps, and whether this is a beta
  * build.
  *
- * With a saved test stack, the plugins take `config.json`'s settings alone,
- * none of the keys from `keys.json` or an overlay, as the CLI drops its
+ * With a saved test stack, the currency plugins take `config.json`'s settings
+ * alone, none of the keys from `keys.json` or an overlay, as the CLI drops its
  * plugin keys under `--stack` (`engineServerPlan`). The stack's info server
- * can name any RPC host for a plugin, with a key templated into its URL, so
- * a real plugin key would reach whoever runs that host. `config.json` still
- * turns on the plugins that need keys, which then run with none. Without a
- * stack the plugins are built as they always were.
+ * can name any RPC host for a currency plugin, with a key templated into its
+ * URL, so a real key would reach whoever runs that host. `config.json` still
+ * turns on the plugins that need keys, which then run with none. The swap
+ * plugins keep their keys: each sends its key only to its provider's own
+ * address, never to a host the info server names, and most refuse to start
+ * without one. Without a stack the plugins are built as they always were.
  */
 function tableInputs(): CorePluginMaps {
-  const maps =
-    e2eStackName() == null ? pluginMaps : resolvePluginMaps(CONFIG, {})
+  const corePlugins =
+    e2eStackName() == null
+      ? pluginMaps.corePlugins
+      : resolvePluginMaps(CONFIG, {}).corePlugins
   return {
-    corePlugins: maps.corePlugins,
-    swapPlugins: maps.swapPlugins,
+    corePlugins,
+    swapPlugins: pluginMaps.swapPlugins,
     betaFeatures: CONFIG.BETA_FEATURES
   }
 }
