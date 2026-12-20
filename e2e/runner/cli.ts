@@ -30,6 +30,12 @@
 //                                   whether the stack reaches each CAPTCHA provider
 //   stack ssh <id> [--forward <local>:<remote>]… [-- <command>…]
 //                                   a stack is a Mason machine of your work key's (stacks/pool.ts)
+//   world capture <world> --stack <id|handle file> --secret --accounts <file> [--as <name>]
+//                                   a stack's accounts, as a blob in the testing Space
+//                                   and its pin in the checkout (secretWorlds.ts)
+//   world verify <secret world> --stack <id|handle file>
+//                                   restores that blob on a stack and signs in;
+//                                   e2e/cli.ts builds and verifies the public worlds
 //   secrets check                   both Mason keys and the testing secrets, by name
 //
 // Every command reaches Mason with the developer's own two keys (mason.ts):
@@ -44,8 +50,10 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
+import { openNodeContext } from '../core/edgeNode'
+import { isSecretWorld } from '../core/worlds'
 import { BUILD_DOWNLOAD_MS } from './apps'
 import { capabilitiesOf } from './capabilities'
 import { type BranchContext, pruneBuilds } from './compositions/build/branch'
@@ -107,7 +115,14 @@ import { downloadBuild, type Master, openMaster } from './masonClient'
 import { excludedSet, isExcluded } from './mesh'
 import { hide } from './redact'
 import { type RunDeps, runTest } from './run'
+import {
+  captureSecretWorld,
+  type SecretWorldDeps,
+  verifySecretWorld,
+  type WorldStore
+} from './secretWorlds'
 import { type SpacesClient, spacesClient } from './spaces'
+import { nonceClient } from './spendReaders'
 import { checkEgress } from './stacks/egress'
 import {
   identifierOf,
@@ -178,6 +193,8 @@ export interface CliDeps {
   run?: Partial<RunDeps>
   /** Overrides parts of `lanes run`'s dependencies. */
   lanes?: Partial<LanesDeps>
+  /** Overrides parts of `world`'s dependencies. */
+  world?: Partial<SecretWorldDeps>
   /** The checkout the runner runs: its own, unless a test names a fixture's. */
   checkout?: string
   /** The harness `run` hands specs to: the checkout's own, unless a test names a fixture's. */
@@ -200,6 +217,8 @@ export const USAGE = `usage: e2e run e2e/tests/<…>.e2e.ts [--scenario s] [--su
        e2e stack handle <id>
        e2e stack ssh <id> [--forward <local>:<remote>]… [-- <command>…]
        e2e stack check egress --stack <id|handle file>
+       e2e world capture <world> --stack <id|handle file> --secret --accounts <file> [--as <name>]
+       e2e world verify <secret world> --stack <id|handle file>
        e2e secrets check
 The runner runs the checkout it is in. Every command reaches Mason with your work key (MASON_API_KEY with MASON_URL and MASON_PIN,
 or a mason login target) and reads the testing secrets with your tester key (MASON_SECRETS_KEY).`
@@ -220,7 +239,7 @@ interface Parsed {
 }
 
 /** Flags that take no value. */
-const SWITCHES = ['dry-run', 'production']
+const SWITCHES = ['dry-run', 'production', 'secret']
 /** Flags that repeat, each value kept. */
 const REPEATS = ['app', 'exclude-devices', 'accept-goldens', 'forward', 'lanes']
 /** Flags whose value runs on through the next words that are not flags. */
@@ -657,6 +676,15 @@ export async function readStackRef(
   return { ...handleOf(handle), ...(apiKeys == null ? {} : { apiKeys }) }
 }
 
+/** The testing Space, where the secret worlds' blobs are. */
+async function worldStoreOf(
+  wiring: Wiring,
+  deps: CliDeps
+): Promise<WorldStore> {
+  const space = await wiring.secrets.space(SECRETS.testingSpace)
+  return { s3: s3Of(deps)(space), space }
+}
+
 /** Every dependency `run` needs, the real ones unless `deps.run` replaces them. */
 export function runDepsOf(
   config: RunnerConfig,
@@ -756,6 +784,79 @@ export function runDepsOf(
     containment: new Containment({ say: print }),
     ...deps.run
   }
+}
+
+/** Every dependency `world capture` and `world verify` need. */
+function worldDepsOf(
+  config: RunnerConfig,
+  wiring: Wiring,
+  deps: CliDeps,
+  print: (line: string) => void,
+  env: NodeJS.ProcessEnv,
+  options: { checkout: string }
+): SecretWorldDeps {
+  const { checkout } = options
+  // npm runs scripts from the package root, and records where it was called:
+  const cwd = env.INIT_CWD ?? process.cwd()
+  return {
+    checkout,
+    say: print,
+    now: () => new Date(),
+    store: async () => await worldStoreOf(wiring, deps),
+    readStack: async ref => {
+      const file = resolve(cwd, ref)
+      return await readStackRef(
+        contextOf(config, wiring, {}, deps, print, env),
+        existsSync(file) ? file : ref
+      )
+    },
+    control: handle => controlClient(handle.control),
+    openContext: openNodeContext,
+    nonces: () => nonceClient({ servers: config.evmRpcServers }),
+    cwd,
+    ...deps.world
+  }
+}
+
+/** `world capture` and a secret world's `world verify`; answers the exit code. */
+async function worldCommand(
+  args: string[],
+  config: RunnerConfig,
+  wiring: Wiring,
+  deps: CliDeps,
+  print: (line: string) => void,
+  env: NodeJS.ProcessEnv
+): Promise<number> {
+  let parsed = parseArgs(args, ['stack', 'secret', 'accounts', 'as'])
+  // A verify that passed over `--as` would be of another world than was meant:
+  if (parsed.positional[0] === 'verify') parsed = parseArgs(args, ['stack'])
+  const [verb, world, ...extra] = parsed.positional
+  const { accounts, stack } = parsed.flags
+  if ((verb !== 'capture' && verb !== 'verify') || extra.length > 0)
+    throw new Blocked(USAGE)
+  if (world == null || stack == null)
+    throw new Blocked(`world ${verb} needs a world and --stack\n${USAGE}`)
+  const worldDeps = worldDepsOf(config, wiring, deps, print, env, {
+    checkout: deps.checkout ?? CHECKOUT
+  })
+  if (verb === 'verify') {
+    if (!isSecretWorld(world))
+      throw new Blocked(
+        `${world} is a public world: npm run -s e2e -- world verify ${world}`
+      )
+    const passed = await verifySecretWorld(worldDeps, { world, stack })
+    return passed ? EXIT_CODES.passed : EXIT_CODES.failed
+  }
+  if (accounts == null)
+    throw new Blocked(`world capture needs --accounts\n${USAGE}`)
+  await captureSecretWorld(worldDeps, {
+    world,
+    as: parsed.flags.as,
+    secret: parsed.flags.secret === 'true',
+    stack,
+    accounts
+  })
+  return EXIT_CODES.passed
 }
 
 /** Makes the stack image if it is missing, answering its name. */
@@ -1040,6 +1141,8 @@ export async function main(
       await dropStage(store, { stage, say: print })
       return 0
     }
+    if (group === 'world')
+      return await worldCommand(args.slice(1), config, wiring, deps, print, env)
     if (group === 'secrets' && command === 'check') {
       if (parseArgs(rest, []).positional.length > 0) throw new Blocked(USAGE)
       return await secretsCheck(wiring, env, print)

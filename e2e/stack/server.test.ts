@@ -110,6 +110,9 @@ describe('route', () => {
     expect(
       (await route(deps, 'GET', at('/server-log?unit=login'), noBody)).status
     ).toBe(200)
+    expect(
+      (await route(deps, 'POST', at('/world/capture'), noBody)).status
+    ).toBe(400)
     // This config has no rates or push server:
     expect((await route(deps, 'POST', at('/rates/fixed'), noBody)).status).toBe(
       404

@@ -22,9 +22,11 @@ const defaultPackages: PluginPackages = [
 /**
  * edge-currency-accountbased's Node build ships without its Ethereum ABI JSON
  * (`lib/ethereum/abi/*.json`), so requiring its Ethereum plugin throws before
- * a wallet can be made. Its app build inlines them. A world build only makes
- * keys and reads an address, which use no ABI, so a missing one resolves to
- * an empty ABI. Nothing else is redirected.
+ * a wallet can be made. Its app build inlines them. A missing one resolves to
+ * an empty ABI here, which does for what a world's build, capture and verify
+ * do: make keys, sign in, sync and read an address. Nothing that needs an ABI,
+ * such as a token's balance, may be read through this context. Nothing else
+ * is redirected.
  */
 export function missingAbiStandIn(
   request: string,
@@ -90,7 +92,7 @@ export async function openNodeContext(
   opts: OpenContextOptions,
   packages: PluginPackages = defaultPackages
 ): Promise<EdgeContext> {
-  const { hosts, key, path, pluginIds } = opts
+  const { hosts, key, onLog, path, pluginIds } = opts
   installAbiStandIns(opts.log ?? (() => {}))
   if (registered == null) {
     // Every plugin the packages supply, since edge-core-js locks the list;
@@ -120,6 +122,7 @@ export async function openNodeContext(
     // The stack answers nothing here, so no wallet subscribes to production's:
     changeServer: changeServerOf(hosts.login),
     plugins,
-    skipBlockHeight: true
+    skipBlockHeight: true,
+    ...(onLog == null ? {} : { onLog })
   })
 }

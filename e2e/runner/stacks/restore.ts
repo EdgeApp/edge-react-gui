@@ -1,7 +1,9 @@
 // The runner's client of a stack's control server (edge-react-gui
 // e2e/stack/, behind `control.<name>.edgetest.co` and a per-stack bearer
-// token): health, fixture-key registration, world restore, and a login's IP
-// validation.
+// token): health, fixture-key registration, world restore and capture, and a
+// login's IP validation.
+
+import type { WorldAccount, WorldFiles } from '../../stack/world'
 
 export interface ControlTarget {
   url: string
@@ -27,7 +29,12 @@ export interface ControlClient {
     appId?: string
     flags?: object
   }) => Promise<unknown>
-  restoreWorld: (world: string) => Promise<unknown>
+  /** Restores a world from the stack's copy, or from `files` when given. */
+  restoreWorld: (world: string, files?: WorldFiles) => Promise<unknown>
+  /** Every document the accounts own, by database. */
+  captureWorld: (
+    accounts: Array<Pick<WorldAccount, 'loginId' | 'loginIds' | 'repos'>>
+  ) => Promise<{ couch: WorldFiles['couch'] }>
   /**
    * Has the login server let a login (base64) in from any IP, or challenge
    * its next password login from a new device.
@@ -68,8 +75,10 @@ export function controlClient(
   return {
     health: async () => await call('GET', '/health'),
     registerKey: async key => await call('POST', '/login/api-keys', key),
-    restoreWorld: async world =>
-      await call('POST', '/world/restore', { world }),
+    restoreWorld: async (world, files) =>
+      await call('POST', '/world/restore', { world, files }),
+    captureWorld: async accounts =>
+      await call('POST', '/world/capture', { accounts }),
     ipValidation: async (loginId, mode) =>
       await call('POST', '/login/ipValidation', { loginId, mode })
   }
