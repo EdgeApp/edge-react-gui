@@ -107,7 +107,12 @@ export interface HarnessModule {
     spec: Spec,
     scenario: string,
     handoff: Handoff,
-    live: { mason: unknown; edgeDevice: unknown; cli?: unknown },
+    live: {
+      mason: unknown
+      edgeDevice: unknown
+      cli?: unknown
+      accounts?: unknown
+    },
     opts?: { log?: (line: string) => void }
   ) => Promise<{ status?: string; [field: string]: unknown }>
 }

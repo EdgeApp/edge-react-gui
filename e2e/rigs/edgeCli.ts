@@ -59,6 +59,11 @@ function envelopeOf(answer: CliResult): ReturnType<typeof asErrorEnvelope> {
   return asErrorEnvelope(leadingJson(answer.stderr) ?? answer.json)
 }
 
+/** The code of the CLI's error envelope in a failed call, if it printed one. */
+export function cliErrorCode(answer: CliResult): string | undefined {
+  return envelopeOf(answer)?.error.code
+}
+
 /**
  * What a failed call said: the message of the CLI's error envelope, wherever
  * it is in stderr; else, for a crash, Node's `…Error: …`
@@ -113,7 +118,7 @@ export async function cliOk<T>(
   }
   const said = cliSaid(answer)
   const detail = said === '' ? '' : `: ${said}`
-  const notOurs = ENGINE_FAILED_CODES.has(envelopeOf(answer)?.error.code ?? '')
+  const notOurs = ENGINE_FAILED_CODES.has(cliErrorCode(answer) ?? '')
     ? undefined
     : NOT_THE_PRODUCT[answer.code]
   if (notOurs != null)
@@ -123,10 +128,10 @@ export async function cliOk<T>(
   throw new CheckpointFailure(`${command} exited ${answer.code}${detail}`)
 }
 
-/** Signs the CLI in as a world's account, by its password. */
+/** Signs the CLI in to a world's account or a fresh one, by its password. */
 export async function cliSignIn(
   ctx: EdgeE2eContext,
-  account: WorldAccount
+  account: Pick<WorldAccount, 'username' | 'password'>
 ): Promise<void> {
   await cliOk(
     ctx,
