@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, relative, sep } from 'node:path'
 
 import type { EdgeE2eSpec } from './e2eSpec'
 import { walkFiles } from './files'
@@ -11,6 +11,7 @@ import {
   parseGoldenKey,
   readGoldenSuite
 } from './goldens'
+import { lintSteps } from './stepLint'
 
 /** One banned shape in one file. */
 export interface LintViolation {
@@ -30,8 +31,11 @@ const IMPORT = String.raw`(?:\bfrom|\bimport|\brequire\s*\(|\bimport\s*\()\s*['"
 
 const imports = (target: string): RegExp => new RegExp(IMPORT + target + `['"]`)
 
-/** The rule `e2e/core` is held to as well: it may not import `e2e/runner/`. */
+/** The rule of `RULES` that `e2e/core` is held to as well: it may not import `e2e/runner/`. */
 const RUNNER_IMPORT = 'runner-import'
+
+/** The modules of `core/` that only Node loads, which no spec or rig may import. */
+const NODE_ONLY = String.raw`core\/(?:worlds|edgeNode)`
 
 /** A string that is a host or URL, not text that happens to mention one. */
 const HOST_STRING = String.raw`['"\x60](?:[a-z][a-z0-9+.-]*:\/\/)?`
@@ -65,9 +69,7 @@ const RULES: Rule[] = [
   {
     // These load edge-core-js, its plugins and Node's resolver hook:
     rule: 'node-tooling-import',
-    pattern: imports(
-      String.raw`[^'"]*\/(?:core\/(?:worlds|edgeNode)|cli)(?:\.[cm]?[jt]s)?`
-    )
+    pattern: imports(String.raw`[^'"]*\/(?:${NODE_ONLY}|cli)(?:\.[cm]?[jt]s)?`)
   },
   {
     // process.env, process?.env, process['env'], and env destructured out of process:
@@ -168,6 +170,12 @@ export function lintText(file: string, text: string): LintViolation[] {
   return out.sort((a, b) => a.line - b.line)
 }
 
+const isNodeOnly = (file: string): boolean =>
+  new RegExp(`^${NODE_ONLY}\\.[cm]?[jt]sx?$`).test(file.split(sep).join('/'))
+
+/** A unit test's file, beside what it tests. */
+const UNIT_TEST = /\.test\.[cm]?[jt]sx?$/
+
 /** The bracket that closes each opening one. */
 const CLOSING: Record<string, string> = { '(': ')', '{': '}', '[': ']' }
 
@@ -250,10 +258,22 @@ export function lintCheckpoints(file: string, text: string): LintViolation[] {
   return out
 }
 
+/** Runs a file's checks; an error in them names the file it came from. */
+function checked(file: string, check: () => LintViolation[]): LintViolation[] {
+  try {
+    return check()
+  } catch (error: unknown) {
+    throw new Error(`The lint failed on ${file}: ${String(error)}`)
+  }
+}
+
 /**
  * Lints every `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts` and `.cts`
  * file under `e2e/tests` and `e2e/rigs` of an `e2e` directory, and holds
- * `e2e/core` to the one rule that it may not import the runner.
+ * `e2e/core` to two of its rules: it may not import the runner, and its steps
+ * are held to the step rules, since a spec can call whatever it exports. The
+ * step rules pass over unit tests, which drive no phone, and the modules of
+ * `core/` that no spec may import.
  */
 export function lintTree(e2eDir: string): LintViolation[] {
   const sources = (sub: string): string[] =>
@@ -263,13 +283,20 @@ export function lintTree(e2eDir: string): LintViolation[] {
   const specSide = ['tests', 'rigs'].flatMap(sources).flatMap(path => {
     const file = relative(e2eDir, path)
     const text = readFileSync(path, 'utf8')
-    return [...lintText(file, text), ...lintCheckpoints(file, text)]
+    return checked(file, () => [
+      ...lintText(file, text),
+      ...lintCheckpoints(file, text),
+      ...(UNIT_TEST.test(file) ? [] : lintSteps(file, text))
+    ])
   })
-  const core = sources('core').flatMap(path =>
-    lintText(relative(e2eDir, path), readFileSync(path, 'utf8')).filter(
-      violation => violation.rule === RUNNER_IMPORT
-    )
-  )
+  const core = sources('core').flatMap(path => {
+    const file = relative(e2eDir, path)
+    const text = readFileSync(path, 'utf8')
+    return checked(file, () => [
+      ...lintText(file, text).filter(({ rule }) => rule === RUNNER_IMPORT),
+      ...(UNIT_TEST.test(file) || isNodeOnly(file) ? [] : lintSteps(file, text))
+    ])
+  })
   return [...specSide, ...core]
 }
 

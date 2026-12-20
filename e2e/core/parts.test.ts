@@ -24,6 +24,7 @@ import { findInHierarchy, hierarchyTexts } from './device'
 import { appInFront, errorTexts, pointedAt } from './invariants'
 import { lintText, lintTree } from './lint'
 import { BlockedError, HarnessError } from './result'
+import { lintSteps } from './stepLint'
 import {
   findSpecFiles,
   specIdFor,
@@ -1002,6 +1003,17 @@ describe('validate', () => {
     expect(broken.problems).toEqual([
       'tests/cat/feature/thing.e2e.ts: does not load: Error: syntax'
     ])
+  })
+
+  it('finds no wait, tap or clipboard the step rules refuse in the real tree', () => {
+    const e2eDir = join(__dirname, '..')
+    expect(lintTree(e2eDir)).toEqual([])
+    // The two rigs nearest to what the rules refuse:
+    for (const file of ['rigs/launch.ts', 'rigs/tap.ts']) {
+      const text = readFileSync(join(e2eDir, file), 'utf8')
+      expect(text).toMatch(/setTimeout|point:/)
+      expect(lintSteps(file, text)).toEqual([])
+    }
   })
 
   it('loads the real specs and worlds of this checkout', () => {
