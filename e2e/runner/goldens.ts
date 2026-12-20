@@ -358,16 +358,23 @@ export function checkAccept(stage: string, accept: string[]): void {
 /**
  * Uploads the accepted checkpoints' candidates into the run's stage,
  * rereads each, and rewrites their pin files in the checkout. Answers what
- * was accepted.
+ * was accepted, and tells `onAccepted` of each as its pin is written. Once
+ * `signal` is aborted no further checkpoint starts, and its reason is thrown.
  */
 export async function acceptGoldens(
   store: GoldenStore,
-  options: RunGoldens & { runDir: string; accept: string[] }
+  options: RunGoldens & {
+    runDir: string
+    accept: string[]
+    signal?: AbortSignal
+    onAccepted?: (goldenKey: string) => void
+  }
 ): Promise<Array<Pin & { before?: string; file: string }>> {
   const { suite, stage, say = () => undefined } = options
   checkAccept(stage, options.accept)
   const accepted: Array<Pin & { before?: string; file: string }> = []
   for (const checkpoint of options.accept) {
+    options.signal?.throwIfAborted()
     let found = false
     for (const variant of options.variants) {
       const goldenKey = `${options.prefix}${checkpoint}-${variant}`
@@ -392,6 +399,7 @@ export async function acceptGoldens(
         } -> ${sha}, in ${stage}; rewrote ${file}`
       )
       accepted.push({ goldenKey, sha, before, file })
+      options.onAccepted?.(goldenKey)
     }
     if (!found)
       say(`nothing to accept for ${checkpoint}: no candidate in this run`)
