@@ -97,6 +97,8 @@ interface FakeOptions {
   /** What each createAccount is asked for. */
   asked?: object[]
   otherLogin?: boolean
+  /** Logouts and the context's close never answer. */
+  hangEnd?: boolean
 }
 
 /** A context that behaves like edge-core-js for what worlds.ts touches. */
@@ -168,7 +170,9 @@ function makeFakeContext(
       async waitForCurrencyWallet(id: string) {
         return { id, name: opts.names?.[id] ?? created[id]?.name }
       },
-      async logout() {}
+      async logout() {
+        if (opts.hangEnd === true) await new Promise(() => {})
+      }
     }
   }
 
@@ -207,7 +211,9 @@ function makeFakeContext(
       if (opts.badPin === true) throw new Error('bad pin')
       return makeAccount(ROOT)
     },
-    async close() {}
+    async close() {
+      if (opts.hangEnd === true) await new Promise(() => {})
+    }
   } as unknown as EdgeContext
 }
 
@@ -345,6 +351,23 @@ describe('buildWorld', () => {
     )
   })
 
+  it('says so and goes on when the logout or the close never answers', async () => {
+    const files = await buildWorld(
+      'tiny',
+      spec,
+      key,
+      hosts,
+      deps({ hangEnd: true })
+    )
+    expect(files.accounts.accounts).toHaveLength(1)
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        "world tiny: user's sign-out took longer than 0.05s",
+        'world tiny: closing edge-core-js took longer than 0.05s'
+      ])
+    )
+  })
+
   it('keeps a wallet whose address cannot be read, and says so', async () => {
     const files = await buildWorld(
       'tiny',
@@ -424,6 +447,25 @@ describe('verifyWorld', () => {
   async function built(): Promise<ReturnType<typeof readWorld>> {
     return await buildWorld('tiny', spec, key, hosts, deps())
   }
+
+  it('says so and goes on when a logout or the close never answers', async () => {
+    const files = await built()
+    const report = await verifyWorld(
+      'tiny',
+      files,
+      key,
+      hosts,
+      deps({ hangEnd: true })
+    )
+    expect(report).toEqual({ world: 'tiny', ok: true, problems: [] })
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        "world tiny: user's sign-out took longer than 0.05s",
+        "world tiny: user's PIN sign-out took longer than 0.05s",
+        'world tiny: closing edge-core-js took longer than 0.05s'
+      ])
+    )
+  })
 
   it('restores inline and passes a world as built', async () => {
     const files = await built()
