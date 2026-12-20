@@ -30,14 +30,12 @@ export interface WorldSpec {
   }>
 }
 
-/** One pair of `e2e/fixtures/stack/apiKeys.json`. */
+/** An API key pair, as a stack's handle holds it. */
 export interface ApiKeyPair {
   apiKey: string
   /** Lowercase hex, 1 to 32 bytes. */
   apiSecret: string
 }
-
-export type ApiKeyRole = 'app' | 'harness' | 'cli'
 
 export interface OpenContextOptions {
   hosts: StackHandle['hosts']
@@ -61,27 +59,35 @@ export interface WorldDeps {
   walletTimeoutMs?: number
 }
 
-const API_KEY_ROLES: ApiKeyRole[] = ['app', 'harness', 'cli']
 const API_SECRET = /^(?:[0-9a-f]{2}){1,32}$/
 
-/** Reads `e2e/fixtures/stack/apiKeys.json`, checking each pair's shape. */
-export function readApiKeys(path: string): Record<ApiKeyRole, ApiKeyPair> {
-  const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
-  const out: Partial<Record<ApiKeyRole, ApiKeyPair>> = {}
-  for (const role of API_KEY_ROLES) {
-    const pair = (raw[role] ?? {}) as Partial<ApiKeyPair>
-    if (typeof pair.apiKey !== 'string' || !/^\S+$/.test(pair.apiKey)) {
-      throw new TypeError(`${path}: ${role}.apiKey is missing`)
-    }
-    if (
-      typeof pair.apiSecret !== 'string' ||
-      !API_SECRET.test(pair.apiSecret)
-    ) {
-      throw new TypeError(`${path}: ${role}.apiSecret must be lowercase hex`)
-    }
-    out[role] = { apiKey: pair.apiKey, apiSecret: pair.apiSecret }
+/**
+ * The `harness` pair of a stack's handle file, the record `stack up` and
+ * `stack handle` write to `~/.cache/edge-e2e/stacks/<id>.json`, checking its
+ * shape. Each stack makes the pair for itself and registers it on its own
+ * login server; the repository holds no key that can create accounts. A
+ * handle from before stacks made their own pairs, or the harness's
+ * four-field handle, has none.
+ */
+export function readStackHarnessKey(path: string): ApiKeyPair {
+  const raw = JSON.parse(readFileSync(path, 'utf8')) as {
+    apiKeys?: { harness?: Partial<ApiKeyPair> }
   }
-  return out as Record<ApiKeyRole, ApiKeyPair>
+  const pair = raw?.apiKeys?.harness
+  if (pair == null) {
+    throw new TypeError(
+      `${path} holds no harness key: pass the stack's own handle (stack up and stack handle write it to ~/.cache/edge-e2e/stacks/<id>.json). A stack brought up before stacks made their own keys has none; bring up a new one`
+    )
+  }
+  if (typeof pair.apiKey !== 'string' || !/^\S+$/.test(pair.apiKey)) {
+    throw new TypeError(`${path}: apiKeys.harness.apiKey is missing`)
+  }
+  if (typeof pair.apiSecret !== 'string' || !API_SECRET.test(pair.apiSecret)) {
+    throw new TypeError(
+      `${path}: apiKeys.harness.apiSecret must be lowercase hex`
+    )
+  }
+  return { apiKey: pair.apiKey, apiSecret: pair.apiSecret }
 }
 
 /** `wallet:bitcoin` → `bitcoin`, once each. */

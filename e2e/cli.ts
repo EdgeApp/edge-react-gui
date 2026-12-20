@@ -18,7 +18,7 @@ import {
 import {
   buildWorld,
   type OpenContext,
-  readApiKeys,
+  readStackHarnessKey,
   verifyWorld,
   type WorldSpec,
   writeWorld
@@ -44,8 +44,8 @@ const USAGE = `Usage:
   npm run -s e2e -- validate [--strict]
   npm run -s e2e -- manifest
   npm run -s e2e -- select --changed <file>… | --base <ref>
-  npm run -s e2e -- world build <world> --stack <handle file> [--api-keys <file>]
-  npm run -s e2e -- world verify <world> --stack <handle file> [--api-keys <file>]
+  npm run -s e2e -- world build <world> --stack <handle file>
+  npm run -s e2e -- world verify <world> --stack <handle file>
   npm run -s e2e -- ${RUNNER_COMMANDS.join(
     '|'
   )} …   (the runner: e2e/runner/README.md)`
@@ -54,8 +54,6 @@ export interface CliDeps {
   log: (line: string) => void
   /** `e2e/fixtures/worlds`, where each world's `world.ts` and files live. */
   worldsDir: string
-  /** `e2e/fixtures/stack/apiKeys.json`, unless `--api-keys` names another. */
-  apiKeysPath: string
   openContext: OpenContext
   fetch: typeof fetch
   /** Loads a world's `world.ts`. */
@@ -76,7 +74,6 @@ export const defaultDeps: CliDeps = {
     console.log(line)
   },
   worldsDir: join(E2E_DIR, 'fixtures', 'worlds'),
-  apiKeysPath: join(E2E_DIR, 'fixtures', 'stack', 'apiKeys.json'),
   openContext: async opts => await openNodeContext(opts),
   fetch,
   loadSpec: path => require(path).world,
@@ -141,7 +138,8 @@ async function worldCommand(
   if (flags.stack == null) throw new UsageError(`--stack is required\n${USAGE}`)
 
   const handle = readStackHandle(flags.stack)
-  const { harness } = readApiKeys(flags['api-keys'] ?? deps.apiKeysPath)
+  // The stack's own harness pair, which only its handle holds:
+  const harness = readStackHarnessKey(flags.stack)
   const scratchDir = mkdtempSync(join(tmpdir(), 'edge-e2e-world-'))
   const worldDeps = {
     control: makeControlClient(handle.control, deps.fetch),

@@ -36,7 +36,9 @@ const base58 = baseX(
 )
 const ROOT = Buffer.from('cli-root')
 const pair = { apiKey: 'k', apiSecret: 'ab' }
+/** A stack's record, as `stack up` writes it: its own pairs beside the handle. */
 const stack = {
+  version: 3,
   name: 'p01',
   hosts: {
     login: 'https://login.p01.example.com',
@@ -45,7 +47,8 @@ const stack = {
     control: 'https://control.p01.example.com'
   },
   control: { url: 'https://control.p01.example.com', token: 'tok' },
-  commits: {}
+  commits: {},
+  apiKeys: { harness: pair, cli: { apiKey: 'c', apiSecret: 'cd' } }
 }
 
 function fakeAccount(): any {
@@ -87,10 +90,6 @@ beforeEach(() => {
   forwarded = []
   mkdirSync(join(dir, 'worlds', 'tiny'), { recursive: true })
   writeFileSync(join(dir, 'stack.json'), JSON.stringify(stack))
-  writeFileSync(
-    join(dir, 'apiKeys.json'),
-    JSON.stringify({ app: pair, harness: pair, cli: pair })
-  )
   const fakeFetch = (async (url: any) => {
     const body = String(url).endsWith('/couch/find')
       ? { docs: [] }
@@ -102,8 +101,9 @@ beforeEach(() => {
       lines.push(line)
     },
     worldsDir: join(dir, 'worlds'),
-    apiKeysPath: join(dir, 'apiKeys.json'),
     openContext: async opts => {
+      // Every world command signs with the stack's own harness pair:
+      expect(opts.key).toEqual(pair)
       paths.push(opts.path)
       return fakeContext
     },
@@ -354,6 +354,18 @@ describe('main', () => {
     expect(paths.every(path => !existsSync(path))).toBe(true)
   })
 
+  it("refuses a handle that holds no harness pair of the stack's own", async () => {
+    const { apiKeys: _keys, ...old } = stack
+    writeFileSync(join(dir, 'old.json'), JSON.stringify({ ...old, version: 2 }))
+    expect(
+      await main(
+        ['world', 'build', 'tiny', '--stack', join(dir, 'old.json')],
+        deps
+      )
+    ).toBe(3)
+    expect(lines.at(-1)).toMatch(/^error: .*old\.json holds no harness key/)
+  })
+
   it('fails verify with the problems listed', async () => {
     const stackFlag = ['--stack', join(dir, 'stack.json')]
     await main(['world', 'build', 'tiny', ...stackFlag], deps)
@@ -415,8 +427,5 @@ describe('main', () => {
 
   it('defaults to the fixtures beside the CLI', () => {
     expect(defaultDeps.worldsDir).toBe(join(__dirname, 'fixtures', 'worlds'))
-    expect(defaultDeps.apiKeysPath).toBe(
-      join(__dirname, 'fixtures', 'stack', 'apiKeys.json')
-    )
   })
 })

@@ -25,7 +25,7 @@ import {
   loginIdToBase64,
   type OpenContextOptions,
   pluginIdsFor,
-  readApiKeys,
+  readStackHarnessKey,
   verifyWorld,
   type WorldDeps,
   type WorldSpec,
@@ -245,23 +245,33 @@ describe('helpers', () => {
     expect(loginIdToBase64(base58.encode(ROOT))).toBe(ROOT_B64)
   })
 
-  it('reads the API-key fixture and checks its shape', () => {
-    const path = join(dir, 'apiKeys.json')
+  it("reads the harness pair from a stack's handle and checks its shape", () => {
+    const path = join(dir, 'stack.json')
     const pair = { apiKey: 'k', apiSecret: 'ab01' }
-    writeFileSync(path, JSON.stringify({ app: pair, harness: pair, cli: pair }))
-    expect(readApiKeys(path).harness).toEqual(pair)
-    writeFileSync(path, JSON.stringify({ app: pair, harness: pair }))
-    expect(() => readApiKeys(path)).toThrow('cli.apiKey is missing')
+    const cli = { apiKey: 'c', apiSecret: 'cd' }
     writeFileSync(
       path,
-      JSON.stringify({
-        app: pair,
-        harness: { apiKey: 'k', apiSecret: 'AB' },
-        cli: pair
-      })
+      JSON.stringify({ version: 3, apiKeys: { harness: pair, cli } })
     )
-    expect(() => readApiKeys(path)).toThrow(
-      'harness.apiSecret must be lowercase hex'
+    expect(readStackHarnessKey(path)).toEqual(pair)
+    // A handle from before stacks made their own pairs:
+    writeFileSync(path, JSON.stringify({ version: 2, name: 'p01' }))
+    expect(() => readStackHarnessKey(path)).toThrow(
+      `${path} holds no harness key`
+    )
+    writeFileSync(
+      path,
+      JSON.stringify({ apiKeys: { harness: { apiSecret: 'ab' } } })
+    )
+    expect(() => readStackHarnessKey(path)).toThrow(
+      'apiKeys.harness.apiKey is missing'
+    )
+    writeFileSync(
+      path,
+      JSON.stringify({ apiKeys: { harness: { apiKey: 'k', apiSecret: 'AB' } } })
+    )
+    expect(() => readStackHarnessKey(path)).toThrow(
+      'apiKeys.harness.apiSecret must be lowercase hex'
     )
   })
 })
