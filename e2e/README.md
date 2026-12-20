@@ -16,7 +16,9 @@ npm run -s e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
 Its flags, exit codes, keys and goldens commands are in
 [`runner/README.md`](runner/README.md). The runner runs the checkout it is in:
 `npm run -s e2e -- <command>` hands `run`, `lane`, `lanes`, `stack`,
-`build`, `builds`, `devices`, `goldens` and `secrets` to it. Nothing outside `runner/` leases,
+`build`, `builds`, `devices`, `goldens` and `secrets` to it, and also
+`world capture` and the `world verify` of a
+[secret world](#secret-worlds). Nothing outside `runner/` leases,
 installs or deploys anything, and the rest of the command line is the
 authoring commands:
 
@@ -27,6 +29,7 @@ npm run -s e2e -- validate [--strict]
 npm run -s e2e -- manifest                             # rewrites e2e/manifest.json
 npm run -s e2e -- select --changed <file>… | --base <ref>
 npm run -s e2e -- world build|verify <world> --stack <handle file>
+npm run -s e2e -- world capture <world> --stack <id | handle file> --secret --accounts <file> [--as <name>]
 ```
 
 | Path                            | Holds                                                                                                                                                                                    |
@@ -207,6 +210,17 @@ rejects:
 - a `compare: 'ai'` without a `prompt`, and a golden `maxDifferingPercent` above 0.1 without a `reason` or above 1;
 - a golden pin that names no golden checkpoint of any spec: a key without its OS major (the old `…-<device class>` form) or with an OS its class does not run, an unknown spec, scenario or checkpoint, a class none of the spec's roles need, or a checkpoint with no `golden`.
 
+It also keeps a spec whose fixtures are [secret worlds](#secret-worlds) from
+spending their money, under the rule `secret-spend`. In the spec, and in every
+rig and helper it reaches by imports, it refuses:
+
+- an import of a rig whose file or folder name starts with `swap`, `send`, `stake` or `sweep`. So **name a rig that sends a transaction with one of these four**; that is how the lint knows it;
+- the name of a CLI command that spends, as a string anywhere: `spend`, `spend-max`, `approve-swap-quote`, `broadcast-tx` and `split`, which broadcast, and `sweep-private-keys` and `accelerate`, which build a transaction that has no use but to be sent. A new command of either kind joins `SPEND_COMMANDS` in `core/lint.ts`.
+
+Under the rule `secret-keys`, it refuses the same way the name of a CLI command that gives away a key: `get-display-private-key`, `get-raw-private-key`, `all-keys`, `get-wallet-info`, `get-login-key`, `otp-key`, `get-pin` and `admin-repo-get`, which answer keys or the PIN (and which `ctx.cli` refuses every scenario at run time, as `KEY_EXPORT_COMMANDS` in `core/cliCalls.ts`), and `approve-login-request`, which hands the account's keys to the app that asked. A new one joins `KEY_COMMANDS` in `core/lint.ts`, or `KEY_EXPORT_COMMANDS` when every scenario must be refused it.
+
+It cannot see a send made of taps alone.
+
 It also reads the steps of every spec and rig, but not of a `*.test.ts` file,
 and rejects:
 
@@ -279,9 +293,10 @@ fails nothing.
 ## Worlds
 
 A world is the CouchDB documents of its accounts plus `accounts.json`: their
-usernames, passwords, PINs, login ids, sync repositories and wallets. All of
-it is fixture data. The accounts exist only on test stacks, and no one funds
-their wallets. A world never names a real person.
+usernames, passwords, PINs, login ids, sync repositories and wallets. A public
+world's, all of it here, is fixture data: the accounts exist only on test
+stacks, and no one funds their wallets. A [secret world](#secret-worlds)'s
+credentials are real, and are not here. No world names a real person.
 
 - `world.ts` declares the accounts and their wallets. An account's `pin` may be left out: it then has none, and signs in by its password alone.
 - `world build <world> --stack <handle>` creates them on a running stack with edge-core-js in Node, signing with the stack's own `harness` key, which `stack up` makes for that stack alone and keeps in its handle (a handle from before stacks made their own keys is refused). It then writes every document those accounts own, read back through the control server.
@@ -302,6 +317,53 @@ query from those rows, and from its fixed rates where a row is missing. A
 scenario that sets fixed rates puts the stack's own back with
 `setFixedRates(null)` in a `finally`.
 
+### Secret worlds
+
+An account with a real balance or history cannot be in this repository, which
+is public. Its world is secret: the name starts with `secret`, and its
+credentials and documents are one private blob in the testing Space,
+`worlds/<world>/<sha256>.tar.zst`. The checkout holds three files of it, and
+`validate` refuses any other:
+
+- `world.ts`: a `SecretWorldSpec`, the accounts' roles and wallets, with no username, password or PIN. Each account is `bypass`, and each wallet's chain is one of `SPEND_READERS` (`runner/spendReaders.ts`), where a spend can be told;
+- `expected.json`: what the specs expect to see, and `capturedAt`;
+- `pin.sha256`: the blob's hash. `world capture` writes it, and a fetch refuses a blob with another.
+
+A spec on one has `world: 'secret'`, with only secret worlds in `fixtures`. It
+may read an account and never [spend from it](#the-lint).
+
+To capture one:
+
+1. Make the accounts for the scenario, with no wallet `world.ts` does not declare. A hidden wallet counts. An archived or deleted one is refused even when it is declared: the app can restore it, and nothing here could read it.
+2. Let every transaction confirm, and sign the accounts out of every other device. One still pending raises an EVM wallet's count of sent transactions later, which then reads as a spend, and another device may sync a change halfway through.
+3. Write the usernames and passwords, and the PINs of the accounts that have one, to a file outside every git repository, in the shape of `accounts.json` (`{ "accounts": [{ "role", "username", "password", "pin" }] }`), and `chmod 600` it. A macOS access control list that lets anyone else at the file is refused too; `chmod -N` removes it. A username and a password have at least 8 characters each, since a shorter one could not be hidden.
+4. Run `world capture <world> --stack <stack> --secret --accounts <file>` with the accounts on that stack. It signs in to each by password, with the stack's own `harness` key from its handle (a stack brought up before stacks made their own keys is refused), and stores what they own. It refuses a wallet whose address it could not read, since nothing could hide that address later: run it again.
+5. Copy the `capturedAt` it prints into `expected.json`, commit the three files, and delete the accounts file.
+
+A world holds at most 5,000 documents, since a restore asks for each one's
+revisions, and its restore at most the control server's 16 MiB. Split a larger
+one by account. `--as <name>` captures `<world>`'s accounts as another world. A
+second capture leaves the old blob, which another branch may still pin, and one
+that fails leaves no blob, or names the one it could not delete.
+
+`world verify <world> --stack <stack>` fetches the pinned blob, restores it and
+signs in, as for any world. The stack is sent the documents without a
+username, password, PIN or address. Both commands need the tester key, for the
+Space.
+
+The credentials and the wallets' addresses are hidden in every line the runner
+prints, and in every record it writes. The runner itself keeps them in memory.
+What signs in to an account keeps files of its own, under the temporary
+directory, in a directory only you can read (mode 0700):
+
+- `world capture` and `world verify` give edge-core-js one for its files, which hold each login's PIN key. It is removed when the command ends, and on Ctrl-C, SIGTERM and SIGHUP.
+
+Three things are not hidden:
+
+- A public RPC server of an EVM chain is asked how many transactions an address has sent, so it sees the address. The servers are `evmRpcServers` in the [runner's settings](runner/README.md#settings). The chains' own history servers see the rest, as they do for the app.
+- A scenario that asks the CLI for addresses or transactions has the answer in its run directory, with only the captured addresses hidden.
+- A run's screenshots and recordings show what the phone showed.
+
 ## The control server
 
 `stack/` is a zero-dependency package. Each stack runs it as
@@ -310,6 +372,7 @@ Behind a bearer token it answers:
 
 - `GET /health`: each unit's state and commit;
 - `POST /world/restore`: from the stack's copy of a world, or inline `files`;
+- `POST /world/capture { accounts }`: every document the given accounts own, `accounts` being a list of `{ loginId, loginIds, repos }`. It writes nothing. Only `world capture` calls it;
 - `POST /couch/find`: a read-back query of any database but `db_api_keys`, which holds a delivering stack's Firebase sender;
 - `POST /login/api-keys` and `DELETE /login/api-keys/:apiKey`: register or remove a key with the login and info servers, and with the push server when the stack has one;
 - `GET /server-log?unit=&since=`: a unit's log from a byte offset, `caddy` for the access log;
