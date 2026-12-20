@@ -14,6 +14,24 @@ import { errorMessage } from '../../src/util/errorMessage'
 import { type CliOptions, type CliResult, parseCliJson } from '../core/cliCalls'
 import type { EdgeE2eContext, WorldAccount } from '../core/context'
 import { CheckpointFailure, HarnessError } from '../core/result'
+import { pollUntil, type WaitClock } from './pollUntil'
+
+/**
+ * How long a phone has to show what the CLI changed, which takes two syncs:
+ * the CLI's, since its change is only local until then, and the phone's.
+ * Core syncs a login, an account and a wallet every 30 s, the first time 30
+ * to 60 s after it opens, so each can take up to 60 s.
+ */
+export const PHONE_SYNC_MS = 120000
+
+/**
+ * How long the CLI has to list what a phone changed, by the same two syncs;
+ * at most one of them is the first since its account or wallet opened.
+ */
+export const PEER_SYNC_MS = 90000
+
+/** The pause between two looks at what the CLI lists. */
+export const PEER_POLL_MS = 2000
 
 /**
  * The CLI's exit codes that are not the product's failure: bad arguments
@@ -226,4 +244,85 @@ export async function cliWalletNames(ctx: EdgeE2eContext): Promise<string[]> {
     )
   const listed = await cliOk(ctx, ['currency-wallets'], asWalletsAnswer)
   return listed.currencyWallets.map(wallet => wallet.name ?? '')
+}
+
+/**
+ * Reads what the CLI lists until `find` picks something out of it, for up to
+ * `PEER_SYNC_MS`. Running out is the product's failure, and names what was
+ * expected and what the CLI listed last.
+ */
+async function pollPeer<L, T>(
+  expected: string,
+  list: () => Promise<L>,
+  find: (listed: L) => T | undefined,
+  clock?: WaitClock
+): Promise<T> {
+  return await pollUntil(list, find, {
+    timeoutMs: PEER_SYNC_MS,
+    intervalMs: PEER_POLL_MS,
+    failure: last =>
+      `edge-cli lists no ${expected} within ${
+        PEER_SYNC_MS / 1000
+      } s: it last listed ${JSON.stringify(last)}`,
+    clock
+  })
+}
+
+/**
+ * Waits until the signed-in account's wallets, as the CLI lists them, hold
+ * one with this name: a change made on a phone reaches the CLI by a sync.
+ */
+export async function cliWaitForWalletName(
+  ctx: EdgeE2eContext,
+  name: string,
+  clock?: WaitClock
+): Promise<void> {
+  await pollPeer(
+    `wallet named ${name}`,
+    async () => await cliWalletNames(ctx),
+    names => names.find(listed => listed === name),
+    clock
+  )
+}
+
+/** `create-currency-wallet`: the new wallet, of which only its id is read. */
+const asCreatedWallet = asObject({ walletId: asString })
+
+export interface CliWalletChanges {
+  /** Makes a wallet of a type such as `wallet:bitcoin`; answers its id. */
+  create: (walletType: string, name: string) => Promise<string>
+  rename: (walletId: string, name: string) => Promise<void>
+  archive: (walletId: string) => Promise<void>
+}
+
+/** The changes the CLI makes to the wallets of its signed-in account. */
+export function cliWalletChanges(ctx: EdgeE2eContext): CliWalletChanges {
+  return {
+    async create(walletType, name) {
+      const { walletId } = await cliOk(
+        ctx,
+        [
+          'create-currency-wallet',
+          `--wallet-type=${walletType}`,
+          `--name=${name}`
+        ],
+        asCreatedWallet
+      )
+      return walletId
+    },
+    async rename(walletId, name) {
+      await cliOk(
+        ctx,
+        ['rename-wallet', `--wallet-id=${walletId}`, `--name=${name}`],
+        asObject({})
+      )
+    },
+    async archive(walletId) {
+      await cliOk(
+        ctx,
+        ['change-wallet-states', `--wallet-id=${walletId}`, '--archived=true'],
+        asObject({})
+      )
+    }
+  }
 }
