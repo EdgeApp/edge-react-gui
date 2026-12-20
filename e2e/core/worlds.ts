@@ -25,7 +25,8 @@ export interface WorldSpec {
     role: string
     username: string
     password: string
-    pin: string
+    /** Left out, the account has no PIN. */
+    pin?: string
     ipValidation: 'bypass' | 'enforce'
     wallets: Array<{ type: string; name: string }>
   }>
@@ -179,10 +180,11 @@ export async function buildWorld(
           `world ${world}: ${want.username} already exists on this stack; build on a fresh stack`
         )
       }
+      const pin = want.pin == null ? {} : { pin: want.pin }
       const account = await context.createAccount({
         username: want.username,
         password: want.password,
-        pin: want.pin
+        ...pin
       })
       const wallets: WorldWallet[] = []
       for (const { type, name } of want.wallets) {
@@ -216,7 +218,7 @@ export async function buildWorld(
         role: want.role,
         username: want.username,
         password: want.password,
-        pin: want.pin,
+        ...pin,
         ipValidation: want.ipValidation,
         loginId,
         loginIds: [loginId],
@@ -282,7 +284,7 @@ export interface VerifyReport {
 
 /**
  * Restores a world on a stack and signs in to each account with its password,
- * then its PIN, checking its wallets against `accounts.json`.
+ * then its PIN when it has one, checking its wallets against `accounts.json`.
  */
 export async function verifyWorld(
   world: string,
@@ -341,11 +343,13 @@ export async function verifyWorld(
         }
       }
       await account.logout()
-      try {
-        const again = await context.loginWithPIN(want.username, want.pin)
-        await again.logout()
-      } catch (error: unknown) {
-        problems.push(`${where}: PIN login failed: ${String(error)}`)
+      if (want.pin != null) {
+        try {
+          const again = await context.loginWithPIN(want.username, want.pin)
+          await again.logout()
+        } catch (error: unknown) {
+          problems.push(`${where}: PIN login failed: ${String(error)}`)
+        }
       }
       log(`world ${world}: checked ${want.role}`)
     }
