@@ -74,7 +74,7 @@ writes.
 - Name a test for the behaviour it proves.
 - A scenario sets up its own state and depends on no other scenario.
 - Drive the app through the device's Mason commands. `ctx.device` has a method for every command the installed `@edge.app/mason-types` lists, with Mason's own fields, most often `tapOn`, `inputText`, `pressKey`, `swipe`, `scroll`, `scrollUntilVisible`, `assertVisible`, `assertNotVisible`, `waitForAnimationToEnd`, `openLink`, `launchApp` and `killApp`; `device.command(name, value)` sends one newer than those types. The reference is `engine/docs/daemon/commands.md` in the Mason repository (EdgeApp/mason). A command that takes no value is called with none: `device.hideKeyboard()`.
-- A command's local files go to the phone's node and back: an input (`addMedia`'s `files`, `assertScreenshot`'s `path`, a `runFlow`'s `file`) is uploaded, and an output (`takeScreenshot`'s `path`, `assertScreenshot`'s `captureOut`) is fetched. A relative path, of either kind, is under the run's directory, so name a file of the checkout by its full path (`join(__dirname, …)`). One file lands elsewhere: after a mismatch, `assertScreenshot` writes `<name>_diff.png` beside its reference `<name>.png`. `ctx.checkpoint` writes only in the run's directory, but a spec that calls `assertScreenshot` on a reference in the checkout finds that image in the checkout, and does not commit it.
+- A command's local files go to the phone's node and back: an input (`addMedia`'s `files`, `assertScreenshot`'s `path`) is uploaded, and an output (`takeScreenshot`'s `path`, `assertScreenshot`'s `captureOut`) is fetched. A relative path, of either kind, is under the run's directory, so name a file of the checkout by its full path (`join(__dirname, …)`). One file lands elsewhere: after a mismatch, `assertScreenshot` writes `<name>_diff.png` beside its reference `<name>.png`. `ctx.checkpoint` writes only in the run's directory, but a spec that calls `assertScreenshot` on a reference in the checkout finds that image in the checkout, and does not commit it.
 - Launch with `launchCleared` (`rigs/launch.ts`), never `clearState`. The runner has cleared the app and pointed it at the stack with `edge://e2e/stack?name=<pool name>`, and clearing again would erase the saved stack. The one exception is a scenario that checks the app off a stack, as its last step: `launchOffStack` (`rigs/launch.ts`) clears the app and launches it on no stack, trying the launch again while an iPhone's reinstall is still in progress.
 - A scenario that needs the phone's own camera prompt launches with `launchCameraUnasked` (`rigs/permissions.ts`) instead, which names the camera as unset on both platforms: `launchApp` with no `permissions` grants every permission on Android, and on a physical iPhone makes Mason accept system prompts by itself.
 - Select by visible text first. An id is safe only when it is the app's own `testID` and the device's hierarchy shows it: a library's testID (edge-login-ui-rn's, say) may not reach the native view on an iPhone, so `tapOneOf` (`rigs/tap.ts`) tries the text and then the id. A form field is the other way round: tap its input's id (`usernameFormField.textInput`) only, never its label, since on an iPhone a tap on the field's label does not move focus and the text would go into another field. When a screen has nothing that holds still, ask for a `testID` in the app.
@@ -154,8 +154,28 @@ rejects:
 - a `compare: 'ai'` without a `prompt`, and a golden `maxDifferingPercent` above 0.1 without a `reason` or above 1;
 - a golden pin that names no golden checkpoint of any spec: a key without its OS major (the old `…-<device class>` form) or with an OS its class does not run, an unknown spec, scenario or checkpoint, a class none of the spec's roles need, or a checkpoint with no `golden`.
 
-`core/` is held to one rule of these: it may not import `runner/`. The runner
-imports `core/harness.ts`, never the other way round.
+It also reads the steps of every spec and rig, but not of a `*.test.ts` file,
+and rejects:
+
+- `fixed-sleep`: a wait outside a loop that something bounds, one its loop runs only once, or one in a loop that looks at nothing. A wait is `setTimeout`, `setInterval`, anything from `timers/promises`, the app's own `sleep` and `snooze`, or a function that only wraps one. So is a parameter, option or member typed `(ms: number) => Promise<void>`, when its own name or its parameter's says it waits. A loop is bounded when its condition, or an exit inside it, compares the clock with a deadline or a counter with a limit, and every way through a round that waits passes that exit and moves that counter. An `if`, a `continue` or an empty list may lead past them, and so may a throw: each `throw`, `new`, `await` and call is taken to throw at times, but for a wait, a read of the clock and a log. So in a `try` that catches, keep the exit and the count before all of these, with none in the exit's own way out, or put them in the `catch` of a `try` that otherwise always leaves the loop. It runs a wait once when an exit always follows it, or when the file gives the counter's start, step and limit as numbers that allow one round; a deadline is not compared with how long the wait is. It looks at something when it calls anything but waits, logs, arithmetic and the clock, or reads a field or what a callback sets. A field in a bound is taken to hold still, so keep a count in a variable. A wrapper may not be exported: each file polls in a loop of its own. A wait may be handed to another file's function only when that function says how long it is: a length with a default does not count, since that function may leave it out;
+- `coordinate-tap`: a point given to any device command but `scrollAt` that is not worked out, in the same function, from an element's `bounds`. A device command is a method with the name of one of Mason's, `device.command`, any method of a device or handed one, or one whose name the file does not give; a point in any other call is left alone. Nor may a file export a fixed point, in an object or a class or as what a function answers, since the spec that taps it could not see it: export a function that taps the element itself. Tap by selector, or read the element with `findInHierarchy`, as `tapFirm` (`rigs/tap.ts`) does;
+- `clipboard`: `setClipboard`, `copyTextFrom` and `pasteText`. A phone's clipboard is not the scenario's own, and a paste hides what was typed;
+- `nested-steps`: `repeat`, `retry` and `runFlow`, whose steps nothing here would read. Write the loop in the spec;
+- `command-name`: a `device.command` whose name is not a string or a constant holding one. With a name, it is read as the method it names.
+
+These five catch honest mistakes; they are no barrier to a way around them.
+They read one file at a time and follow a value through its names, not
+through everything that can be done with it. Among what they do not see: a
+point set on an object after it is made (`at.point = '50%, 50%'`), or handed to
+the callback of a `forEach`; and what a call they do not know makes of a wait,
+a point or a command (`const nap = wrap(pause)`). A function that waits among
+other statements is refused where it waits, not where it is called. A review
+still has to look for these.
+
+`core/` may not import `runner/`, since the runner imports `core/harness.ts`
+and never the other way round. Its steps are read as a rig's are, since a spec
+can call what it exports, but for the Node-only modules, which no spec may
+import.
 
 It fails, too, when `manifest.json` differs from the specs: run `manifest`.
 
