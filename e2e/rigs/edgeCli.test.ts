@@ -4,8 +4,13 @@ import { CheckpointFailure } from '../core/result'
 import { type FakeCliAnswer, makeCliContext } from '../test/fakeCli'
 import { inTurn, makeFakeClock } from '../test/fakeClock'
 import {
+  cliApproveVoucher,
+  cliEnable2fa,
+  cliRejectVoucher,
+  cliWaitForVoucher,
   cliWaitForWalletName,
   cliWalletChanges,
+  lockIdOf,
   PEER_POLL_MS,
   PEER_SYNC_MS
 } from './edgeCli'
@@ -103,5 +108,108 @@ describe('cliWaitForWalletName', () => {
       'edge-cli lists no wallet named New within 90 s: it last listed ["Old","Newer"]'
     )
     expect(sleeps).toHaveLength(PEER_SYNC_MS / PEER_POLL_MS)
+  })
+})
+
+describe('vouchers', () => {
+  // Base64 ids whose first four bytes are 1a2b4c5e and fbff0001:
+  const WANTED = 'GitMXn8='
+  const OTHER = '+/8AAX8='
+  const ACTIVATES = '2026-12-27T00:00:00.000Z'
+
+  const voucherCtx = (lists: string[][]): ReturnType<typeof makeCliContext> => {
+    const next = inTurn(lists)
+    return makeCliContext(([command]) =>
+      json(
+        command === 'pending-vouchers'
+          ? {
+              pendingVouchers: next().map(voucherId => ({
+                voucherId,
+                activates: ACTIVATES
+              }))
+            }
+          : { ok: true }
+      )
+    )
+  }
+  const commands = (calls: string[][]): string[] =>
+    calls.map(([command]) => command)
+
+  it('names a voucher as the phone does, by its first 8 hex digits', () => {
+    expect(lockIdOf(WANTED)).toBe('1a2b4c5e')
+    expect(lockIdOf(OTHER)).toBe('fbff0001')
+  })
+
+  it('waits for the voucher with the Lock ID, among several', async () => {
+    const { ctx, calls } = voucherCtx([[], [OTHER], [OTHER, WANTED]])
+    const { clock, sleeps } = makeFakeClock()
+    expect(await cliWaitForVoucher(ctx, '1a2b4c5e', clock)).toBe(WANTED)
+    expect(sleeps).toEqual([PEER_POLL_MS, PEER_POLL_MS])
+    expect(commands(calls)).toEqual(Array(3).fill('pending-vouchers'))
+  })
+
+  it('approves and rejects by the whole id', async () => {
+    const { ctx, calls } = voucherCtx([[OTHER, WANTED]])
+    await cliApproveVoucher(ctx, '1a2b4c5e')
+    await cliRejectVoucher(ctx, 'fbff0001')
+    expect(calls).toEqual([
+      ['pending-vouchers'],
+      ['approve-voucher', `--voucher-id=${WANTED}`],
+      ['pending-vouchers'],
+      ['reject-voucher', `--voucher-id=${OTHER}`]
+    ])
+  })
+
+  it('refuses a voucher with no approval date', async () => {
+    const { ctx, calls } = makeCliContext(() =>
+      json({ pendingVouchers: [{ voucherId: WANTED }] })
+    )
+    await expect(cliApproveVoucher(ctx, '1a2b4c5e')).rejects.toThrow(
+      /^edge-cli pending-vouchers answered an unexpected shape: .*activates/
+    )
+    expect(commands(calls)).toEqual(['pending-vouchers'])
+  })
+
+  it('refuses a voucher id that is not base64', async () => {
+    const { ctx, calls } = voucherCtx([['GitM-n8=']])
+    const error = await cliApproveVoucher(ctx, '1a2b4c5e').catch(
+      (error: unknown) => error
+    )
+    expect(error).toBeInstanceOf(CheckpointFailure)
+    expect((error as Error).message).toMatch(
+      /^edge-cli pending-vouchers answered an unexpected shape: .*voucherId/
+    )
+    expect(commands(calls)).toEqual(['pending-vouchers'])
+  })
+
+  it('fails at its deadline without approving or rejecting', async () => {
+    const { ctx, calls } = voucherCtx([[OTHER]])
+    for (const act of [cliApproveVoucher, cliRejectVoucher]) {
+      const { clock, sleeps } = makeFakeClock()
+      await expect(act(ctx, '1a2b4c5e', clock)).rejects.toThrow(
+        new CheckpointFailure(
+          `edge-cli lists no pending voucher with the Lock ID 1a2b4c5e within 90 s: it last listed [{"voucherId":"${OTHER}","lockId":"fbff0001"}]`
+        )
+      )
+      expect(sleeps).toHaveLength(PEER_SYNC_MS / PEER_POLL_MS)
+    }
+    expect(new Set(commands(calls))).toEqual(new Set(['pending-vouchers']))
+  })
+})
+
+describe('cliEnable2fa', () => {
+  it('answers the backup code', async () => {
+    const { ctx, calls } = makeCliContext(() =>
+      json({ otpKey: 'NOT-A-REAL-CODE' })
+    )
+    expect(await cliEnable2fa(ctx)).toBe('NOT-A-REAL-CODE')
+    expect(calls).toEqual([['enable-otp']])
+  })
+
+  it('fails when 2FA is still off', async () => {
+    const { ctx } = makeCliContext(() => json({ otpKey: null }))
+    await expect(cliEnable2fa(ctx)).rejects.toThrow(
+      /^edge-cli enable-otp answered an unexpected shape: .*otpKey/
+    )
   })
 })

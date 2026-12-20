@@ -23,7 +23,9 @@
       "funds": false,
       "push": "capture",
       "scenarios": [
-        "sync/crossDevice/cli#walletsAndSettings"
+        "sync/crossDevice/cli#walletsAndSettings",
+        "accounts/login/approval#cliApproves",
+        "accounts/login/approval#cliRejects"
       ]
     },
     {
