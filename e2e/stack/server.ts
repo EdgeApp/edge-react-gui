@@ -9,6 +9,7 @@ import {
 
 import { loadStackConfig } from './config.ts'
 import { makeCouchClient } from './couch.ts'
+import { setIpValidation } from './ipValidation.ts'
 import { makeRedisClient } from './redis.ts'
 import {
   type ControlDeps,
@@ -97,6 +98,9 @@ export async function route(
   }
   if (method === 'POST' && pathname === '/login/captcha') {
     return await setCaptcha(deps, await readBody())
+  }
+  if (method === 'POST' && pathname === '/login/ipValidation') {
+    return await setIpValidation(deps, await readBody())
   }
   const keyMatch = /^\/login\/api-keys\/([^/]+)$/.exec(pathname)
   if (method === 'DELETE' && keyMatch != null) {

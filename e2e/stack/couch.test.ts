@@ -160,4 +160,66 @@ describe('makeCouchClient', () => {
     expect(error).toBeInstanceOf(CouchError)
     expect((error as CouchError).status).toBe(409)
   })
+
+  it('deletes a partition in bulk, a page at a time', async () => {
+    const row = (i: number): object => ({
+      id: `a+/b=:${i}`,
+      value: { rev: '1-a' }
+    })
+    const page = Array.from({ length: 1000 }, (_, i) => row(i))
+    const { calls, fetch } = scriptedFetch([
+      { body: { rows: page } },
+      { body: page.map(() => ({ ok: true })) },
+      { body: { rows: [row(1000)] } },
+      { body: [{ ok: true }] },
+      { body: { rows: [] } }
+    ])
+    const couch = makeCouchClient('http://127.0.0.1:5984', fetch)
+    expect(await couch.removePartition('log', 'a+/b=')).toBe(1001)
+    const read =
+      'GET http://127.0.0.1:5984/log/_partition/a%2B%2Fb%3D/_all_docs?limit=1000'
+    const write = 'POST http://127.0.0.1:5984/log/_bulk_docs'
+    expect(calls.map(call => `${call.method} ${call.url}`)).toEqual([
+      read,
+      write,
+      read,
+      write
+    ])
+    expect(calls[1].body.docs).toHaveLength(1000)
+    expect(calls[3].body).toEqual({
+      docs: [{ _id: 'a+/b=:1000', _rev: '1-a', _deleted: true }]
+    })
+
+    // One with no documents writes nothing:
+    expect(await couch.removePartition('log', 'a+/b=')).toBe(0)
+    expect(calls).toHaveLength(5)
+  })
+
+  it('reports documents of a partition that were not deleted, without ids', async () => {
+    const { fetch } = scriptedFetch([
+      { body: { rows: [{ id: 'a:1', value: { rev: '1-a' } }] } },
+      { body: [{ id: 'a:1', error: 'conflict' }] }
+    ])
+    const couch = makeCouchClient('http://127.0.0.1:5984', fetch)
+    await expect(couch.removePartition('log', 'a')).rejects.toThrow(
+      /^CouchDB log: 1 documents not deleted: conflict$/
+    )
+  })
+
+  it('lists the databases and brings a view up to date', async () => {
+    const { calls, fetch } = scriptedFetch([
+      { body: ['_users', 'login-accesses-2026'] },
+      { body: { rows: [] } },
+      { body: { rows: [] } }
+    ])
+    const couch = makeCouchClient('http://127.0.0.1:5984', fetch)
+    expect(await couch.databases()).toEqual(['_users', 'login-accesses-2026'])
+    await couch.updateView('login-accesses-2026', 'login-ip', 'ip', 'a+/b=')
+    await couch.updateView('login-accesses-2026', 'global-ip', 'ip')
+    expect(calls.map(call => `${call.method} ${call.url}`)).toEqual([
+      'GET http://127.0.0.1:5984/_all_dbs',
+      'GET http://127.0.0.1:5984/login-accesses-2026/_partition/a%2B%2Fb%3D/_design/login-ip/_view/ip?limit=1&update=true',
+      'GET http://127.0.0.1:5984/login-accesses-2026/_design/global-ip/_view/ip?limit=1&update=true'
+    ])
+  })
 })
