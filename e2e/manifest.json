@@ -333,6 +333,7 @@
         "e2e/core/stackLink.ts",
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
@@ -409,6 +410,7 @@
         "e2e/core/stackLink.ts",
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
@@ -485,6 +487,7 @@
         "e2e/core/stackLink.ts",
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
@@ -561,6 +564,7 @@
         "e2e/core/stackLink.ts",
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
@@ -637,6 +641,7 @@
         "e2e/core/stackLink.ts",
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
@@ -713,6 +718,7 @@
         "e2e/core/stackLink.ts",
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
@@ -789,6 +795,7 @@
         "e2e/core/stackLink.ts",
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
@@ -865,6 +872,7 @@
         "e2e/core/stackLink.ts",
         "e2e/fixtures/stack/coinrank.json",
         "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
