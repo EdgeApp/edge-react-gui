@@ -7,7 +7,6 @@ import {
   hierarchyTexts
 } from '../core/device'
 import { CheckpointFailure, HarnessError } from '../core/result'
-import { readUntil } from './readUntil'
 import { tapCenter, tapFirm, tapOneOf } from './tap'
 
 /** The account rows of Settings, before and after they are unlocked. */
@@ -69,6 +68,44 @@ function rowOf(tree: HierarchyNode, text: string): HierarchyNode | undefined {
   for (const child of tree.children ?? []) {
     const found = rowOf(child, text)
     if (found != null) return found
+  }
+}
+
+/** When the key's row was last tapped; the clock it gets to draw that tap. */
+interface KeyTap {
+  at: number
+}
+
+/**
+ * Shows the key, and answers every text of the first read that has "Hide 2FA
+ * code", or undefined once the time is up. The scene can swallow a tap, so a
+ * read that still has "Show 2FA code" taps it again, but only a read that
+ * starts once the last tap had `KEY_RENDER_MS` to draw: the row is one
+ * toggle, and a tap on a screen that has not yet drawn the last one would
+ * hide the key again. As in `readUntil`, the last read starts after the time
+ * is up, and it taps nothing.
+ *
+ * `tap.at` is kept current, so the caller hides the key by the last tap.
+ */
+async function showKey(
+  device: EdgeDevice,
+  bounds: NonNullable<HierarchyNode['bounds']>,
+  tap: KeyTap
+): Promise<string[] | undefined> {
+  await tapCenter(device, { bounds })
+  tap.at = Date.now()
+  const deadline = tap.at + KEY_WAIT_MS
+  for (;;) {
+    const startedAt = Date.now()
+    const tree = await device.hierarchy()
+    if (rowOf(tree, HIDE_KEY_TEXT) != null) return hierarchyTexts(tree)
+    if (startedAt >= deadline) return undefined
+    const row = rowOf(tree, SHOW_KEY_TEXT)
+    if (row?.bounds != null && startedAt >= tap.at + KEY_RENDER_MS) {
+      await tapCenter(device, { bounds: row.bounds })
+      tap.at = Date.now()
+    }
+    await new Promise(resolve => setTimeout(resolve, KEY_PAUSE_MS))
   }
 }
 
@@ -147,17 +184,9 @@ export async function readTwoFactorKey(
 
   let keys: string[] = []
   let failure: { error: unknown } | undefined
-  let tappedAt = Date.now()
+  const tap: KeyTap = { at: Date.now() }
   try {
-    await tapCenter(device, { bounds: row.bounds })
-    tappedAt = Date.now()
-    const texts = await readUntil(
-      device,
-      KEY_WAIT_MS,
-      tree =>
-        rowOf(tree, HIDE_KEY_TEXT) == null ? undefined : hierarchyTexts(tree),
-      KEY_PAUSE_MS
-    )
+    const texts = await showKey(device, row.bounds, tap)
     if (texts == null) {
       throw new CheckpointFailure(
         `The 2FA scene did not show its key within ${KEY_WAIT_MS / 1000} s`
@@ -169,7 +198,7 @@ export async function readTwoFactorKey(
     failure = { error }
   }
   try {
-    await hideKey(device, tappedAt)
+    await hideKey(device, tap.at)
   } catch (error: unknown) {
     failure ??= { error }
     ctx.log(

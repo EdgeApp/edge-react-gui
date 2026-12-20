@@ -1263,6 +1263,57 @@ describe('the 2FA rigs', () => {
   })
 
   it.each([false, true])(
+    'taps again to show the key when the scene swallows a tap, with no step that could save it (iPhone: %s)',
+    async ios => {
+      const { device } = makeFakeTwoFactor({ ios, showFailures: 1 })
+      const logs: string[] = []
+      expect(await settle(readTwoFactorKey(contextOf(device, logs)))).toBe(
+        FAKE_KEY
+      )
+      const steps = device.steps()
+      const hiding = steps.lastIndexOf(KEY_TAP)
+      // Two taps to show it, the second only once the first had time to draw:
+      expect(steps.slice(0, hiding).filter(step => step === KEY_TAP)).toEqual([
+        KEY_TAP,
+        KEY_TAP
+      ])
+      expect(steps.slice(steps.indexOf(KEY_TAP) + 1, hiding)).toEqual([
+        'hierarchy',
+        'hierarchy',
+        'hierarchy',
+        'hierarchy',
+        KEY_TAP,
+        'hierarchy',
+        // The hiding tap waits for the second one to draw:
+        'hierarchy'
+      ])
+      expect(safe(steps)).toEqual([
+        'assertVisible Show 2FA code',
+        'waitForAnimationToEnd'
+      ])
+      expect(device.screen).toContain('Show 2FA code')
+      expect(traces(device, logs)).not.toContain(FAKE_KEY)
+    }
+  )
+
+  it('taps no more than once per draw while the key never shows', async () => {
+    const { device } = makeFakeTwoFactor({ showFailures: Infinity })
+    const tappedAt: number[] = []
+    const tapOn = device.tapOn.bind(device)
+    device.tapOn = async (...args) => {
+      tappedAt.push(Date.now())
+      return await tapOn(...args)
+    }
+    await settle(
+      readTwoFactorKey(contextOf(device)).catch((error: unknown) => error)
+    )
+    expect(tappedAt.length).toBeGreaterThan(2)
+    for (let i = 1; i < tappedAt.length; ++i) {
+      expect(tappedAt[i] - tappedAt[i - 1]).toBeGreaterThanOrEqual(3000)
+    }
+  })
+
+  it.each([false, true])(
     'taps the key away once when the scene draws each tap late (iPhone: %s)',
     async ios => {
       // A read a second after a tap still shows the scene before it:
