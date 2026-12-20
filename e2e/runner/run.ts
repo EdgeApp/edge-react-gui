@@ -26,7 +26,8 @@
 //  10. with `--accept-goldens`, accept the named checkpoints' candidates
 //      into the run's stage and rewrite their pins in the GUI checkout;
 //  11. in `finally`, release every lease in reverse order and take down a
-//      stack the run brought up.
+//      stack the run brought up; a SIGINT or SIGTERM does the same first,
+//      once, and then exits 130 or 143.
 //
 // `runScenario` writes `result.json`; the run then merges its own `runner`
 // object into it (`devices`, `apps`, `setupFailed`, `masonOutage`). When
@@ -122,6 +123,34 @@ export interface RunOptions {
   production?: boolean
 }
 
+/** The signals a run cleans up after: Ctrl-C, and a job's time limit. */
+export type RunSignal = 'SIGINT' | 'SIGTERM'
+
+/** The shell's exit code for a process a signal ended: 128 plus its number. */
+export const SIGNAL_EXIT_CODES: Record<RunSignal, number> = {
+  SIGINT: 130,
+  SIGTERM: 143
+}
+
+/** Where a run listens for signals, and how it exits after one (`process`'s by default). */
+export interface RunSignals {
+  on: (signal: RunSignal, handler: () => void) => void
+  off: (signal: RunSignal, handler: () => void) => void
+  exit: (code: number) => void
+}
+
+const PROCESS_SIGNALS: RunSignals = {
+  on: (signal, handler) => {
+    process.on(signal, handler)
+  },
+  off: (signal, handler) => {
+    process.off(signal, handler)
+  },
+  exit: code => {
+    process.exit(code)
+  }
+}
+
 export interface RunDeps {
   config: RunnerConfig
   say: (line: string) => void
@@ -170,6 +199,8 @@ export interface RunDeps {
   /** Builds the checkout's CLI (edgeCli.ts), for a spec that declares `cli: true`. */
   edgeCli: (checkout: string) => Promise<EdgeCli>
   containment?: Containment
+  /** Where the run listens for SIGINT and SIGTERM (`process`, by default). */
+  signals?: RunSignals
 }
 
 export interface RunnerRecord {
@@ -373,6 +404,118 @@ export async function runTest(
     phaseDevice = device
     if (watch != null) watch.during = next
   }
+
+  // Step 11, the releases and the stack, which the run's `finally` runs,
+  // and which a SIGINT (Ctrl-C) or SIGTERM (a job's time limit) runs too:
+  // without it the phones would stay leased for leaseSeconds, and a stack
+  // the run brought up would stay up until its TTL. It runs once either way.
+  const cleanUp = async (): Promise<void> => {
+    for (const device of [...held].reverse()) {
+      const lease = device.handle.lease.id
+      // The release of a lease that was over already resolves like any other,
+      // so the log has to say that the phone was lost before the end:
+      const ended = watch?.client.leaseOf(device.device.id) !== lease
+      try {
+        await device.release()
+        say(
+          ended
+            ? `the lease ${lease} on ${device.device.id} had already ended`
+            : `released ${device.device.id} (lease ${lease})`
+        )
+      } catch (error) {
+        say(
+          `could not release ${device.device.id}: ${(error as Error).message}`
+        )
+      }
+    }
+    // A lease granted under an outage whose answer never came back is
+    // still this run's, by its label: let it go too.
+    if (watch != null && label != null) {
+      let live: Lease[] | undefined
+      for (let tries = 0; live == null && tries < 2; tries++) {
+        try {
+          live = await watch.client.leases()
+        } catch (error) {
+          // The watch has ridden an outage out already, so it is not asked
+          // again after one:
+          const last = tries > 0 || outageOf(error) != null
+          say(
+            `could not list this run's leases${
+              last ? '' : ' (trying once more)'
+            }: ${(error as Error).message}`
+          )
+          if (last) break
+        }
+      }
+      const ours = (live ?? []).filter(
+        lease =>
+          lease.label === label &&
+          String(lease.holder ?? '').startsWith('key:') &&
+          !held.some(device => device.handle.lease.id === lease.id)
+      )
+      for (const lease of ours) {
+        try {
+          await watch.client.release(lease.id)
+          say(
+            `released ${lease.device} (lease ${lease.id}, granted to this run without its answer reaching it)`
+          )
+        } catch (error) {
+          say(
+            `could not release ${lease.device} (lease ${lease.id}): ${
+              (error as Error).message
+            }`
+          )
+        }
+      }
+    }
+    // The client last: it would release a lease it still holds, too.
+    await client?.close().catch((error: unknown) => {
+      say(`the Mason client did not close: ${errorMessage(error)}`)
+    })
+    if (stackId != null) {
+      try {
+        await deps.stackDown(stackId)
+        say(`stack ${stackId} is down`)
+      } catch (error) {
+        say(`could not take down ${stackId}: ${(error as Error).message}`)
+      }
+    }
+  }
+  let cleaning: Promise<void> | undefined
+  const cleanUpOnce = async (): Promise<void> => {
+    cleaning ??= cleanUp()
+    await cleaning
+  }
+  // A signal runs the cleanup, waiting for one already running, and then
+  // exits with the shell's code for it; a second signal exits at once. The
+  // handlers come off when the run ends by itself.
+  const signals = deps.signals ?? PROCESS_SIGNALS
+  let signalled = false
+  const onSignal = (signal: RunSignal): void => {
+    const code = SIGNAL_EXIT_CODES[signal]
+    if (signalled) {
+      say(`${signal} again: exiting without waiting for the cleanup`)
+      signals.exit(code)
+      return
+    }
+    signalled = true
+    say(`${signal}: releasing this run's leases and its stack, then exiting`)
+    cleanUpOnce()
+      .catch((error: unknown) => {
+        say(`the cleanup after ${signal} failed: ${errorMessage(error)}`)
+      })
+      .finally(() => {
+        signals.exit(code)
+      })
+  }
+  const onSigint = (): void => {
+    onSignal('SIGINT')
+  }
+  const onSigterm = (): void => {
+    onSignal('SIGTERM')
+  }
+  signals.on('SIGINT', onSigint)
+  signals.on('SIGTERM', onSigterm)
 
   let runDir = options.runDir ?? ''
   let status: RunStatus = 'harness-error'
@@ -790,77 +933,11 @@ export async function runTest(
       }
     say(`${status}: ${reason}`)
   } finally {
-    // 11. Releases in reverse order, then the stack:
-    for (const device of [...held].reverse()) {
-      const lease = device.handle.lease.id
-      // The release of a lease that was over already resolves like any other,
-      // so the log has to say that the phone was lost before the end:
-      const ended = watch?.client.leaseOf(device.device.id) !== lease
-      try {
-        await device.release()
-        say(
-          ended
-            ? `the lease ${lease} on ${device.device.id} had already ended`
-            : `released ${device.device.id} (lease ${lease})`
-        )
-      } catch (error) {
-        say(
-          `could not release ${device.device.id}: ${(error as Error).message}`
-        )
-      }
-    }
-    // A lease granted under an outage whose answer never came back is
-    // still this run's, by its label: let it go too.
-    if (watch != null && label != null) {
-      let live: Lease[] | undefined
-      for (let tries = 0; live == null && tries < 2; tries++) {
-        try {
-          live = await watch.client.leases()
-        } catch (error) {
-          // The watch has ridden an outage out already, so it is not asked
-          // again after one:
-          const last = tries > 0 || outageOf(error) != null
-          say(
-            `could not list this run's leases${
-              last ? '' : ' (trying once more)'
-            }: ${(error as Error).message}`
-          )
-          if (last) break
-        }
-      }
-      const ours = (live ?? []).filter(
-        lease =>
-          lease.label === label &&
-          String(lease.holder ?? '').startsWith('key:') &&
-          !held.some(device => device.handle.lease.id === lease.id)
-      )
-      for (const lease of ours) {
-        try {
-          await watch.client.release(lease.id)
-          say(
-            `released ${lease.device} (lease ${lease.id}, granted to this run without its answer reaching it)`
-          )
-        } catch (error) {
-          say(
-            `could not release ${lease.device} (lease ${lease.id}): ${
-              (error as Error).message
-            }`
-          )
-        }
-      }
-    }
-    // The client last: it would release a lease it still holds, too.
-    await client?.close().catch((error: unknown) => {
-      say(`the Mason client did not close: ${errorMessage(error)}`)
-    })
-    if (stackId != null) {
-      try {
-        await deps.stackDown(stackId)
-        say(`stack ${stackId} is down`)
-      } catch (error) {
-        say(`could not take down ${stackId}: ${(error as Error).message}`)
-      }
-    }
+    // 11. Releases in reverse order, then the stack, once, whether the run
+    // ends here or a signal ended it first:
+    await cleanUpOnce()
+    signals.off('SIGINT', onSigint)
+    signals.off('SIGTERM', onSigterm)
   }
 
   const outage = watch?.outage()

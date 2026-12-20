@@ -714,7 +714,7 @@ it; a test file of another checkout blocks. In order:
    ever signalled, and one `ps` cannot describe is waited for and left),
    its logs are kept, redacted, in `<run dir>/cli-engine-logs/`, and its
    home and the bundle's copy are removed, whatever failed before. A run
-   killed before that (Ctrl-C, SIGKILL) leaves its session, and its
+   ended before that (Ctrl-C, SIGTERM, SIGKILL) leaves its session, and its
    detached engine, which keeps a signed-in account syncing with the stack:
    each home names the run that opened it (`e2e-owner.json`: pid, start,
    bundle copy, stack). Every CLI build reaps first, before it reads the
@@ -735,7 +735,12 @@ it; a test file of another checkout blocks. In order:
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).
 10. Every lease is released, in reverse order, and a stack the run brought
-    up is taken down, whatever happened.
+    up is taken down, whatever happened. A SIGINT (Ctrl-C) or SIGTERM (a
+    job's time limit) mid-run does the same at once, says so, and exits 130
+    or 143; a second signal exits without waiting. The cleanup runs once,
+    so the run's own end never repeats it, and the handlers come off when
+    the run ends by itself. A SIGKILL skips it: the leases lapse after
+    their lease time, and the stack stays up until its TTL.
 
 The runner merges its own `runner` object into `result.json`: `devices`
 (role → device id, lease id, class), `apps` (app kind → the app id it

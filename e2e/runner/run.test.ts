@@ -27,6 +27,8 @@ import {
   failedOnlyOnGoldens,
   hideValues,
   pickSurface,
+  type RunSignal,
+  type RunSignals,
   runTest
 } from './run'
 import {
@@ -1589,6 +1591,161 @@ export default {
       b.deps.lines.join('\n')
     )
     assert.ok(!b.deps.lines.some(line => line.startsWith('released')))
+  })
+
+  /** Signals a test sends by hand, and the exits a run asks for. */
+  function fakeSignals(): RunSignals & {
+    handlers: Map<string, Set<() => void>>
+    send: (signal: RunSignal) => void
+    exits: number[]
+    exited: Promise<number>
+  } {
+    const handlers = new Map<string, Set<() => void>>()
+    const exits: number[] = []
+    let resolveExit = (_code: number): void => {}
+    const exited = new Promise<number>(resolve => {
+      resolveExit = resolve
+    })
+    return {
+      handlers,
+      exits,
+      exited,
+      on: (signal, handler) => {
+        handlers.set(signal, handlers.get(signal) ?? new Set())
+        handlers.get(signal)?.add(handler)
+      },
+      off: (signal, handler) => {
+        handlers.get(signal)?.delete(handler)
+      },
+      send: signal => {
+        for (const handler of handlers.get(signal) ?? []) handler()
+      },
+      exit: code => {
+        exits.push(code)
+        resolveExit(code)
+      }
+    }
+  }
+
+  const STACK_DOWN = 'stack down e2e-paul_e2eHarness-20261204-120000'
+
+  for (const [signal, code] of [
+    ['SIGINT', 130],
+    ['SIGTERM', 143]
+  ] as const) {
+    it(`releases its leases and takes its stack down once on ${signal}, then exits ${code}`, async () => {
+      const b = await bench(spec('async () => undefined', 'cli: true,'))
+      const signals = fakeSignals()
+      b.deps.signals = signals
+      let leasedAtExit = -1
+      let downsAtExit = -1
+      // A signal with the phones leased and the stack up, as the scenario
+      // is about to start:
+      b.deps.edgeCli = async () => ({
+        open: () => {
+          signals.send(signal)
+          return {
+            run: async () => ({ code: 0, stdout: '', stderr: '' }),
+            close: async () => {
+              await signals.exited
+            }
+          }
+        }
+      })
+      const atExit = signals.exited.then(() => {
+        leasedAtExit = b.fake.devices.leases.size
+        downsAtExit = b.deps.events.filter(event => event === STACK_DOWN).length
+      })
+      await runTest(b.deps, options(b.testFile))
+      await atExit
+      assert.deepEqual(signals.exits, [code])
+      assert.equal(leasedAtExit, 0)
+      assert.equal(downsAtExit, 1)
+      // The run's own end did not clean up again:
+      assert.equal(
+        b.deps.events.filter(event => event === STACK_DOWN).length,
+        1
+      )
+      assert.ok(
+        b.deps.lines.includes(
+          `${signal}: releasing this run's leases and its stack, then exiting`
+        )
+      )
+      // Its handlers came off:
+      assert.equal(signals.handlers.get('SIGINT')?.size, 0)
+      assert.equal(signals.handlers.get('SIGTERM')?.size, 0)
+    })
+  }
+
+  it('exits at once on a second signal, still cleaning up only once', async () => {
+    const b = await bench(spec('async () => undefined', 'cli: true,'))
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    b.deps.edgeCli = async () => ({
+      open: () => {
+        signals.send('SIGINT')
+        signals.send('SIGTERM')
+        return {
+          run: async () => ({ code: 0, stdout: '', stderr: '' }),
+          close: async () => {}
+        }
+      }
+    })
+    await runTest(b.deps, options(b.testFile))
+    assert.equal(signals.exits[0], 143)
+    assert.deepEqual(signals.exits, [143, 130])
+    assert.ok(
+      b.deps.lines.includes(
+        'SIGTERM again: exiting without waiting for the cleanup'
+      )
+    )
+    assert.equal(b.deps.events.filter(event => event === STACK_DOWN).length, 1)
+  })
+
+  it('listens for signals only while it runs, and never exits by itself', async () => {
+    const b = await bench()
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    let listening = 0
+    const control = b.deps.control
+    b.deps.control = handle => {
+      listening = signals.handlers.get('SIGINT')?.size ?? 0
+      return control(handle)
+    }
+    const answer = await runTest(b.deps, options(b.testFile))
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.equal(listening, 1)
+    assert.equal(signals.handlers.get('SIGINT')?.size, 0)
+    assert.equal(signals.handlers.get('SIGTERM')?.size, 0)
+    assert.deepEqual(signals.exits, [])
+    assert.equal(b.deps.events.filter(event => event === STACK_DOWN).length, 1)
+  })
+
+  it('still exits when its stack does not come down after a signal', async () => {
+    const b = await bench(spec('async () => undefined', 'cli: true,'))
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    b.deps.stackDown = async () => {
+      throw new Error('mason away')
+    }
+    b.deps.edgeCli = async () => ({
+      open: () => {
+        signals.send('SIGTERM')
+        return {
+          run: async () => ({ code: 0, stdout: '', stderr: '' }),
+          close: async () => {
+            await signals.exited
+          }
+        }
+      }
+    })
+    await runTest(b.deps, options(b.testFile))
+    assert.deepEqual(signals.exits, [143])
+    assert.ok(
+      b.deps.lines.some(line =>
+        line.startsWith('could not take down e2e-paul_e2eHarness-')
+      )
+    )
   })
 
   it('takes its stack down and writes its result when the Mason client does not close', async () => {
