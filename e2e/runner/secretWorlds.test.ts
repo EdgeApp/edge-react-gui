@@ -35,15 +35,30 @@ import { forgetAll, isRemembered } from './redact'
 import {
   blobKey,
   captureSecretWorld,
+  checkUnspent,
+  EVM_SETTLE_MS,
+  fetchRunWorld,
   fetchSecretWorld,
   normalizedUsername,
   type SecretWorldDeps,
+  UNSPENT_POLL_MS,
+  UNSPENT_SYNC_MS,
   verifySecretWorld,
+  type WalletReading,
   withHiddenConsole
 } from './secretWorlds'
 import { type NonceClient, NonceUnread } from './spendReaders'
 import { controlClient } from './stacks/restore'
 import { fakeSpaces } from './test/fakes'
+import {
+  CAPTURED_AT,
+  type FakeHistory,
+  fakeHistoryCli,
+  fakeTimeline,
+  NONCE as COUNT,
+  privateTexts,
+  secretFiles
+} from './test/fakeSecretWorld'
 import { packWorld } from './worldArchive'
 
 const base58 = baseX(
@@ -1169,6 +1184,29 @@ describe('reading a secret world back', () => {
     assert.ok(!isRemembered(PIN))
   })
 
+  it('gives a run only the capture its expected.json is for', async () => {
+    const world = await captured()
+    const path = join(worldDir(world), 'expected.json')
+    const fetched = async (): Promise<WorldFiles> =>
+      await fetchRunWorld(bench.deps, world)
+    await blocks(fetched(), /has no expected\.json/)
+    writeFileSync(path, '{')
+    await blocks(fetched(), /expected\.json is not JSON/)
+    for (const text of [
+      'null',
+      '{}',
+      '{"capturedAt":"2026-12-19T10:00:00Z"}'
+    ]) {
+      writeFileSync(path, text)
+      await blocks(fetched(), /expected\.json is for another capture/)
+    }
+    writeFileSync(path, JSON.stringify({ capturedAt: NOW.toISOString() }))
+    const { accounts } = await fetched()
+    assert.equal(accounts.accounts[0].password, PASSWORD)
+    bench.s3.objects.set(keyOf(world), Buffer.from('tampered'))
+    await blocks(fetched(), /is not the one pinned/)
+  })
+
   it('holds a blob to the rules of a capture', async () => {
     const cases: Array<[(files: any) => void, RegExp]> = [
       [
@@ -1577,5 +1615,443 @@ describe('with the real edge-core-js', () => {
       /has a deleted wallet:bitcoin wallet/
     )
     assert.deepEqual(logged, [])
+  })
+})
+
+describe('checkUnspent', () => {
+  const MINUTE = 60_000
+  const WORLD = 'secret-checked'
+
+  interface Check {
+    roles?: Record<string, string[]>
+    histories?: Record<string, FakeHistory>
+    /** An EVM wallet's count now, given its captured one and the time since the app stopped. */
+    count?: (elapsed: number) => number
+    during?: (
+      clock: ReturnType<typeof fakeTimeline>
+    ) => (command: string) => Promise<void>
+    restoreError?: Error
+    openError?: Error
+    closeError?: Error
+  }
+  const run = async (
+    options: Check = {}
+  ): Promise<{
+    readings: WalletReading[]
+    /** Role → its wallets' answers, by plugin id. */
+    byRole: Record<string, Record<string, string>>
+    reasons: string
+    calls: ReturnType<typeof fakeHistoryCli>['calls']
+    opened: ReturnType<typeof fakeHistoryCli>['opened']
+    closed: number
+    clock: ReturnType<typeof fakeTimeline>
+    restored: WorldFiles[]
+    /** When each count was read, since the app stopped. */
+    counted: number[]
+    lines: string[]
+    /** When each call was made, since the app stopped. */
+    times: Array<[string, number]>
+  }> => {
+    const files = secretFiles(WORLD, options.roles)
+    const clock = fakeTimeline()
+    const times: Array<[string, number]> = []
+    const during = options.during?.(clock)
+    const fake = fakeHistoryCli(
+      files,
+      options.histories ?? {},
+      clock.now,
+      async command => {
+        times.push([command, clock.elapsed()])
+        await during?.(command)
+      }
+    )
+    const restored: WorldFiles[] = []
+    const counted: number[] = []
+    const lines: string[] = []
+    const readings = await checkUnspent(
+      {
+        say: line => lines.push(line),
+        now: clock.now,
+        sleep: clock.sleep,
+        stackName: 'p07',
+        control: {
+          restoreWorld: async (world, sent) => {
+            assert.equal(world, WORLD)
+            if (options.restoreError != null) throw options.restoreError
+            restored.push(sent!)
+          }
+        },
+        cli: {
+          open: given => {
+            if (options.openError != null) throw options.openError
+            const session = fake.cli.open(given)
+            return {
+              ...session,
+              close: async () => {
+                await session.close()
+                if (options.closeError != null) throw options.closeError
+              }
+            }
+          }
+        },
+        key: { apiKey: 'cli-key', apiSecret: 'ab' },
+        nonces: () => ({
+          nonce: async (pluginId, address, atLeast) => {
+            counted.push(clock.elapsed())
+            assert.equal(pluginId, 'ethereum')
+            assert.match(address, /^0x[0-9a-f]{40}$/)
+            assert.equal(atLeast, COUNT)
+            return options.count?.(clock.elapsed()) ?? COUNT
+          }
+        })
+      },
+      { files, stoppedAt: clock.now(), dir: join(bench.home, 'unspent') }
+    )
+    const byRole: Record<string, Record<string, string>> = {}
+    for (const { role, type, answer, sent } of readings) {
+      byRole[role] = byRole[role] ?? {}
+      byRole[role][type.replace('wallet:', '')] =
+        sent == null ? answer : `${answer} ${sent}`
+    }
+    // The readings go into lane.json, and the lines to the terminal:
+    for (const secret of privateTexts(files))
+      for (const text of [JSON.stringify(readings), ...lines])
+        assert.ok(!text.includes(secret), text)
+    return {
+      readings,
+      byRole,
+      reasons: readings.map(({ reason }) => reason ?? '').join('\n'),
+      calls: fake.calls,
+      opened: fake.opened,
+      closed: fake.closed(),
+      clock,
+      restored,
+      counted,
+      lines,
+      times
+    }
+  }
+  const DOWN = (): never => {
+    throw new NonceUnread(
+      'no RPC server of ethereum could be read (a: HTTP 500; b: no answer in 10 s)'
+    )
+  }
+  const THREE = { one: ['bitcoin'], two: ['bitcoin'], three: ['bitcoin'] }
+
+  it('reads Bitcoin from its synced history and Ethereum from its count, whatever its sync ratio', async () => {
+    const { readings, restored, opened, closed } = await run()
+    assert.deepEqual(readings, [
+      {
+        world: WORLD,
+        role: 'user',
+        wallet: 'user bitcoin',
+        type: 'wallet:bitcoin',
+        answer: 'unspent'
+      },
+      {
+        world: WORLD,
+        role: 'user',
+        wallet: 'user ethereum',
+        type: 'wallet:ethereum',
+        answer: 'unspent'
+      }
+    ])
+    // Restored once more, with none of the credentials:
+    assert.equal(restored.length, 1)
+    for (const secret of privateTexts(secretFiles(WORLD)))
+      assert.ok(!JSON.stringify(restored).includes(secret), secret)
+    assert.deepEqual(opened, [
+      {
+        stackName: 'p07',
+        runDir: join(bench.home, 'unspent'),
+        key: { apiKey: 'cli-key', apiSecret: 'ab' },
+        answers: false
+      }
+    ])
+    assert.equal(closed, 1)
+  })
+
+  it('signs in to every account first, in one session, and names each by its own', async () => {
+    const { calls, opened, byRole } = await run({
+      roles: THREE,
+      histories: {
+        two: { ratio: ms => (ms < 25_000 ? 0.5 : 1) }
+      }
+    })
+    assert.equal(opened.length, 1)
+    assert.deepEqual(
+      calls.map(({ args, role }) => `${args[0]} ${String(role)}`),
+      [
+        'login-with-password one',
+        'login-with-password two',
+        'login-with-password three',
+        // One and three are read and logged out while two still syncs:
+        'currency-wallets one',
+        'get-transactions one',
+        'logout one',
+        'currency-wallets two',
+        'currency-wallets three',
+        'get-transactions three',
+        'logout three',
+        'currency-wallets two',
+        'currency-wallets two',
+        'currency-wallets two',
+        'get-transactions two',
+        'logout two'
+      ]
+    )
+    for (const { args, env, role } of calls) {
+      const text = args.join(' ')
+      assert.ok(!text.includes('sess_'), text)
+      assert.ok(!text.includes('Pa55'), text)
+      assert.deepEqual(
+        Object.keys(env),
+        args[0] === 'login-with-password'
+          ? ['EDGE_CLI_PASSWORD']
+          : ['EDGE_CLI_SESSION']
+      )
+      if (args[0] !== 'login-with-password')
+        assert.equal(env.EDGE_CLI_SESSION, `sess_${String(role)}`)
+    }
+    assert.deepEqual(calls[4].args, [
+      'get-transactions',
+      '--wallet-id=wallet-id-one-bitcoin',
+      `--start-date=${CAPTURED_AT}`,
+      '--limit=0',
+      '--spam-threshold=0'
+    ])
+    assert.deepEqual(byRole, {
+      one: { bitcoin: 'unspent' },
+      two: { bitcoin: 'unspent' },
+      three: { bitcoin: 'unspent' }
+    })
+  })
+
+  it('reads seven slow accounts in the time of one', async () => {
+    const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+    const { readings, clock } = await run({
+      roles: Object.fromEntries(names.map(name => [name, ['bitcoin']])),
+      histories: Object.fromEntries(
+        names.map(name => [
+          name,
+          { ratio: (ms: number) => (ms < 4 * MINUTE ? 0.9 : 1) }
+        ])
+      )
+    })
+    assert.deepEqual(
+      readings.map(({ answer }) => answer),
+      names.map(() => 'unspent')
+    )
+    assert.ok(clock.elapsed() < 6 * MINUTE, String(clock.elapsed()))
+    assert.ok(clock.waits.every(ms => ms === UNSPENT_POLL_MS))
+    assert.equal(UNSPENT_POLL_MS, 10_000)
+  })
+
+  it('counts each outgoing transaction since the capture once, of the coin and of each token', async () => {
+    const { byRole, calls } = await run({
+      roles: { ...THREE, four: ['bitcoin'] },
+      histories: {
+        one: { transactions: [{ txid: 'a', isSend: true }] },
+        two: {
+          enabledTokenIds: ['tok1'],
+          detectedTokenIds: ['tok1', 'tok2'],
+          transactions: [
+            { txid: 'b', isSend: true, tokenId: 'tok2' },
+            { txid: 'b', isSend: true },
+            { txid: 'c', isSend: true, tokenId: 'tok1' }
+          ]
+        },
+        three: { transactions: [{ txid: 'd', isSend: false }] },
+        four: {
+          transactions: [
+            { txid: 'e', isSend: true, date: '2026-12-20T09:59:59.000Z' }
+          ]
+        }
+      }
+    })
+    assert.deepEqual(byRole, {
+      one: { bitcoin: 'spent 1' },
+      two: { bitcoin: 'spent 2' },
+      three: { bitcoin: 'unspent' },
+      four: { bitcoin: 'unspent' }
+    })
+    assert.deepEqual(
+      calls
+        .filter(
+          ({ args, role }) => args[0] === 'get-transactions' && role === 'two'
+        )
+        .map(({ args }) => args[2]),
+      [`--start-date=${CAPTURED_AT}`, '--token-id=tok1', '--token-id=tok2']
+    )
+  })
+
+  it('leaves unread the history wallets of the account that fails, and no other', async () => {
+    const roles = {
+      bad: ['bitcoin', 'litecoin', 'ethereum'],
+      good: ['bitcoin']
+    }
+    const BAD = {
+      bitcoin: 'unread',
+      litecoin: 'unread',
+      ethereum: 'unspent'
+    }
+    const cases: Array<[FakeHistory, RegExp]> = [
+      [
+        { fails: 'login-with-password' },
+        /^login-with-password exited 4 with REFUSED$/m
+      ],
+      [
+        { fails: 'currency-wallets' },
+        /^currency-wallets exited 4 with REFUSED$/m
+      ],
+      [
+        { fails: 'get-transactions' },
+        /^get-transactions exited 4 with REFUSED$/m
+      ],
+      [
+        { missing: true },
+        /^not synced 5 minutes after its sign-in: wallet:bitcoin is missing$/m
+      ],
+      // `syncRatio` says 100% of this one:
+      [
+        { ratio: () => 0.996 },
+        /^not synced 5 minutes after its sign-in: wallet:bitcoin has synced to 0\.996, wallet:litecoin has synced to 0\.996$/m
+      ]
+    ]
+    for (const [bad, pattern] of cases) {
+      const { byRole, reasons, closed, clock } = await run({
+        roles,
+        histories: { bad }
+      })
+      assert.deepEqual(byRole, { bad: BAD, good: { bitcoin: 'unspent' } })
+      assert.match(reasons, pattern)
+      assert.equal(closed, 1)
+      if (bad.ratio != null || bad.missing === true)
+        assert.equal(clock.elapsed(), UNSPENT_SYNC_MS)
+    }
+  })
+
+  it('keeps a spend it found when a later read of the account fails', async () => {
+    let reads = 0
+    const { byRole } = await run({
+      roles: { user: ['bitcoin', 'litecoin'] },
+      histories: { user: { transactions: [{ txid: 'a', isSend: true }] } },
+      during: () => async command => {
+        if (command === 'get-transactions' && ++reads === 2)
+          throw new Error('gone')
+      }
+    })
+    assert.deepEqual(byRole, {
+      user: { bitcoin: 'spent 1', litecoin: 'unread' }
+    })
+  })
+
+  it('reports an answer of another shape, and a session that does not log out or close', async () => {
+    const odd = await run({
+      histories: { user: { enabledTokenIds: [5 as unknown as string] } }
+    })
+    assert.equal(odd.byRole.user.bitcoin, 'unread')
+    assert.match(odd.reasons, /currency-wallets answered an unexpected shape/)
+    const { byRole, lines } = await run({
+      histories: { user: { fails: 'logout' } },
+      closeError: new Error('stuck')
+    })
+    assert.equal(byRole.user.bitcoin, 'unspent')
+    assert.deepEqual(lines, [
+      `world ${WORLD}: logout exited 4 with REFUSED`,
+      'the CLI session did not close: stuck'
+    ])
+  })
+
+  it('gives up after 20 minutes on every account not yet read', async () => {
+    const roles = Object.fromEntries(
+      ['a', 'b', 'c', 'd', 'e', 'f'].map(name => [name, ['bitcoin']])
+    )
+    // Six sign-ins of 3 minutes, then a first account whose read takes 3 more:
+    const slow = await run({
+      roles,
+      during: clock => async command => {
+        if (command === 'login-with-password' || command === 'get-transactions')
+          await clock.sleep(3 * MINUTE)
+      }
+    })
+    const late = 'not read within 20 minutes in all'
+    assert.deepEqual(
+      slow.readings.map(({ answer, reason }) => [answer, reason]),
+      [['unspent', undefined], ...Array(5).fill(['unread', late])]
+    )
+    assert.equal(slow.closed, 1)
+    // It signs in to no more once the time is up:
+    const slower = await run({
+      roles,
+      during: clock => async () => {
+        await clock.sleep(5 * MINUTE)
+      }
+    })
+    assert.equal(slower.calls.length, 4)
+    assert.ok(slower.readings.every(({ reason }) => reason === late))
+    assert.equal(slower.closed, 1)
+  })
+
+  it('keeps the EVM answers when the restore or the session fails', async () => {
+    const restore = await run({ restoreError: new Error('no CouchDB') })
+    assert.deepEqual(restore.byRole.user, {
+      bitcoin: 'unread',
+      ethereum: 'unspent'
+    })
+    assert.match(restore.reasons, /^the restore failed: no CouchDB$/m)
+    assert.equal(restore.opened.length, 0)
+    const open = await run({
+      openError: new Error('no home'),
+      count: () => COUNT + 1
+    })
+    assert.deepEqual(open.byRole.user, {
+      bitcoin: 'unread',
+      ethereum: 'spent 1'
+    })
+    assert.match(open.reasons, /^the CLI session failed: no home$/m)
+  })
+
+  it('reads a count once a minute has passed since the app stopped, and finds what was mined by then', async () => {
+    const unspent = await run()
+    assert.deepEqual(unspent.counted, [EVM_SETTLE_MS])
+    assert.equal(EVM_SETTLE_MS, 60_000)
+    const minedAt = (at: number) => (elapsed: number) =>
+      elapsed >= at ? COUNT + 2 : COUNT
+    const within = await run({ count: minedAt(59_000) })
+    assert.equal(within.byRole.user.ethereum, 'spent 2')
+    // One mined later is found by the next check of the same blob:
+    const after = await run({ count: minedAt(61_000) })
+    assert.equal(after.byRole.user.ethereum, 'unspent')
+    const next = await run({ count: () => COUNT + 2 })
+    assert.equal(next.byRole.user.ethereum, 'spent 2')
+  })
+
+  it('could not check an EVM wallet whose servers both fail, and says which', async () => {
+    const { byRole, reasons } = await run({ count: DOWN })
+    assert.deepEqual(byRole.user, {
+      bitcoin: 'unspent',
+      ethereum: 'could not check'
+    })
+    assert.match(reasons, /a: HTTP 500; b: no answer in 10 s/)
+    // Only failed servers are; anything else leaves it unread:
+    const broken = await run({
+      count: () => {
+        throw new Error('a bug')
+      }
+    })
+    assert.equal(broken.byRole.user.ethereum, 'unread')
+  })
+
+  it('never signs in to an account with EVM wallets alone', async () => {
+    const mixed = await run({
+      roles: { evm: ['ethereum'], user: ['bitcoin'] }
+    })
+    assert.ok(mixed.calls.length > 0)
+    assert.ok(mixed.calls.every(({ role }) => role === 'user'))
+    const alone = await run({ roles: { evm: ['ethereum'] } })
+    assert.deepEqual(alone.byRole, { evm: { ethereum: 'unspent' } })
+    assert.equal(alone.opened.length, 0)
+    assert.equal(alone.restored.length, 0)
   })
 })
