@@ -30,7 +30,7 @@ import {
 } from '../rigs/login'
 import { dismissModals } from '../rigs/modals'
 import { goBack, openAssets, SCROLLS_TO_END } from '../rigs/navigation'
-import { LINK_RETRY_MS, LINK_TRIES, signInOnNewPhone } from '../rigs/newPhone'
+import { signInOnNewPhone } from '../rigs/newPhone'
 import {
   openNotification,
   openNotificationsShowing
@@ -49,13 +49,14 @@ import {
   chooseDenomination,
   dragWheel,
   openSettingsRow,
-  readRows,
+  readSwitch,
+  readValue,
   readWalletSymbols,
-  type RowOptions,
   type SceneRead,
   setSwitch,
   showsText,
-  tapSettingsRow
+  tapSettingsRow,
+  waitForValue
 } from '../rigs/settings'
 import {
   openSettings,
@@ -73,7 +74,13 @@ import {
   readTwoFactorKey,
   unlockSettings
 } from '../rigs/twoFactor'
-import { type FakeDevice, makeFakeDevice, stepResult } from '../test/fakeDevice'
+import {
+  commandFailure,
+  type FakeDevice,
+  makeFakeDevice,
+  stepResult
+} from '../test/fakeDevice'
+import { FRESH_ACCOUNT } from '../test/fakePeer'
 import {
   type FakePushStack,
   type FakePushStackOptions,
@@ -84,7 +91,6 @@ import {
   type FakeSettings,
   type FakeSettingsOptions,
   makeFakeSettings,
-  SETTINGS_ACCOUNT,
   SLOW_READ_MS
 } from '../test/fakeSettings'
 import {
@@ -1366,11 +1372,10 @@ describe('the 2FA rigs', () => {
   })
 })
 
-/** The fake's context, on Jest's clock: `settle` runs a step to its end. */
+/** The fake's context. */
 function settingsPhone(options: FakeSettingsOptions = {}): FakeSettings & {
   ctx: EdgeE2eContext
   logs: string[]
-  settle: <T>(step: Promise<T>) => Promise<T>
 } {
   const fake = makeFakeSettings(options)
   const logs: string[] = []
@@ -1379,20 +1384,7 @@ function settingsPhone(options: FakeSettingsOptions = {}): FakeSettings & {
     platform: () => options.platform ?? 'android',
     stack: { name: 'e2e-stack', control: fake.control }
   } as unknown as EdgeE2eContext
-  return {
-    ...fake,
-    ctx,
-    logs,
-    settle: async step => {
-      const progress = { done: false }
-      const finish = (): void => {
-        progress.done = true
-      }
-      step.then(finish, finish)
-      while (!progress.done) await jest.advanceTimersToNextTimerAsync()
-      return await step
-    }
-  }
+  return { ...fake, ctx, logs }
 }
 
 /** The same, signed in, with nothing over the app, on a settings scene. */
@@ -1401,9 +1393,9 @@ async function settingsScene(
   options: FakeSettingsOptions = {}
 ): Promise<ReturnType<typeof settingsPhone>> {
   const phone = settingsPhone(options)
-  const { ctx, device, settle } = phone
+  const { ctx, device } = phone
   await launchContactsUnasked(ctx)
-  await signInWithPassword(ctx, SETTINGS_ACCOUNT)
+  await signInWithPassword(ctx, FRESH_ACCOUNT)
   await dismissModals(ctx)
   await openSideMenu(ctx)
   await openSettings(ctx)
@@ -1427,19 +1419,6 @@ function stillPhone(
     ] as never
   })
 }
-
-/** One row's switch, and one row's value, through `readRows`. */
-const readSwitch = async (
-  device: FakeDevice,
-  label: string,
-  options?: RowOptions
-): Promise<boolean | string> =>
-  (await readRows(device, [{ label, shows: 'switch' }], options))[0]
-const readRowValue = async (
-  device: FakeDevice,
-  label: string
-): Promise<boolean | string> =>
-  (await readRows(device, [{ label, shows: 'value' }]))[0]
 
 const at = (y: number, x = 10): NonNullable<HierarchyNode['bounds']> => ({
   x,
@@ -1491,7 +1470,7 @@ describe('the settings rigs', () => {
   })
 
   it('does not tap a switch that is right, and waits out one that spins', async () => {
-    const { device, local, settle } = await settingsScene()
+    const { device, local } = await settingsScene()
     const taps = (): number =>
       device.steps().filter(step => step.startsWith('tapOn')).length
     const before = taps()
@@ -1507,7 +1486,7 @@ describe('the settings rigs', () => {
   })
 
   it('fails the app when a tapped switch never changes', async () => {
-    const { device, settle } = await settingsScene([], { ignores: 'spam' })
+    const { device } = await settingsScene([], { ignores: 'spam' })
     const step = settle(setSwitch(device, 'Hide spam transactions', false))
     await expect(step).rejects.toBeInstanceOf(CheckpointFailure)
   })
@@ -1515,7 +1494,7 @@ describe('the settings rigs', () => {
   it.each(['android', 'ios'] as const)(
     'scrolls to a row and taps it clear of the header and the foot, on %s',
     async platform => {
-      const { device, scene, settle } = await settingsScene([], { platform })
+      const { device, scene } = await settingsScene([], { platform })
       await settle(openSettingsRow(device, 'Promotion Settings'))
       expect(scene()).toBe('Promotion Settings')
       for (const { params } of device.log.filter(
@@ -1535,7 +1514,7 @@ describe('the settings rigs', () => {
   )
 
   it('scrolls up to a row it has passed', async () => {
-    const { device, scene, settle } = await settingsScene()
+    const { device, scene } = await settingsScene()
     await settle(readSwitch(device, 'Disable Animations', { clear: true }))
     await settle(
       openSettingsRow(device, 'Privacy Settings', { direction: 'UP' })
@@ -1544,16 +1523,91 @@ describe('the settings rigs', () => {
   })
 
   it('names a row that never shows, the app’s failure unless the build has it', async () => {
-    const { device, settle } = await settingsScene([], {
+    const { device } = await settingsScene([], {
       readMs: SLOW_READ_MS
     })
     const missing = settle(readSwitch(device, 'Dogecoin'))
     await expect(missing).rejects.toBeInstanceOf(CheckpointFailure)
     const fromBuild = settle(
-      openSettingsRow(device, 'Dogecoin', { fromBuild: true })
+      openSettingsRow(device, 'Dogecoin', { fromBuild: 'PIN Re-login' })
     )
     await expect(fromBuild).rejects.toBeInstanceOf(HarnessError)
     await expect(fromBuild).rejects.toThrow('No row "Dogecoin" on the scene')
+  })
+
+  it('blames the app for a scene that never opened, whatever the build has', async () => {
+    const phone = { readMs: SLOW_READ_MS }
+    const privacy = { fromBuild: 'Nym Mixnet' }
+    const ways: Array<[FakeSettingsOptions, string]> = [
+      [{ crashesOn: 'Privacy Settings' }, 'No settings scene opened'],
+      // The tap left the phone on Settings, which has a header too:
+      [
+        { deadRow: 'Privacy Settings' },
+        'The scene with "Nym Mixnet" did not open within 120 s'
+      ]
+    ]
+    for (const [options, message] of ways) {
+      const { device } = await settingsScene(['Privacy Settings'], {
+        ...phone,
+        ...options
+      })
+      const step = settle(openSettingsRow(device, 'Polygon', privacy))
+      await expect(step).rejects.toBeInstanceOf(CheckpointFailure)
+      await expect(step).rejects.toThrow(message)
+    }
+  })
+
+  it('waits for a scene whose header is not there yet', async () => {
+    const { device, scene } = await settingsScene(['Asset Settings'], {
+      opensAfter: 2
+    })
+    await settle(openSettingsRow(device, 'Ethereum'))
+    expect(scene()).toBe('ETH')
+  })
+
+  it('turns round at the list’s end for a row its first read missed', async () => {
+    const { device, scene } = await settingsScene([], {
+      drawsLate: 'Exchange Settings'
+    })
+    await settle(openSettingsRow(device, 'Exchange Settings'))
+    expect(scene()).toBe('Exchange Settings')
+  })
+
+  it('scrolls a row out from under the header before it taps it', async () => {
+    const { device, scene } = await settingsScene([], { platform: 'ios' })
+    // It comes to rest with its middle under the chevron, on the screen:
+    await device.swipe({ start: '200, 400', end: '200, 335', duration: 600 })
+    const taps = device.steps().length
+    await settle(openSettingsRow(device, 'Account: e2e fresh'))
+    const steps = device.steps().slice(taps)
+    expect(steps.filter(step => step.startsWith('swipe'))).not.toEqual([])
+    const tap = steps.find(step => step.startsWith('tapOn')) ?? ''
+    const y = Number(tap.split(', ')[1])
+    expect(y).toBeGreaterThan(90)
+    expect(scene()).toBe('Settings')
+  })
+
+  it("takes a row, and never the closed side menu's item of the same name", async () => {
+    const { device, scene } = await settingsScene([], { platform: 'ios' })
+    await settle(openSettingsRow(device, 'Notifications'))
+    expect(scene()).toBe('Notifications')
+  })
+
+  it('waits for a value the app is slow to save, and answers the last one', async () => {
+    const { ctx, device, synced } = await settingsScene([], { saveMs: 20000 })
+    const wait = async (code: string): Promise<string | undefined> =>
+      await settle(
+        waitForValue(device, 'Default Currency', value => value === code)
+      )
+    await settle(chooseDefaultFiat(ctx, 'EUR', 'Euro'))
+    expect(synced.currency).toBe('USD')
+    expect(await wait('EUR')).toBe('EUR')
+    expect(await wait('GBP')).toBe('EUR')
+    // A row that spins shows no value:
+    const bare = stillPhone([{ text: 'Auto Log Off After', bounds: at(300) }])
+    expect(
+      await settle(waitForValue(bare, 'Auto Log Off After', () => true))
+    ).toBeUndefined()
   })
 
   it('needs the size of the screen', async () => {
@@ -1575,9 +1629,18 @@ describe('the settings rigs', () => {
       { text: 'Markets', bounds: at(200, 450) },
       { text: 'Auto Log Off After', bounds: at(300) }
     ])
-    expect(await readRowValue(device, 'Default Currency')).toBe('USD')
-    await expect(readRowValue(device, 'Auto Log Off After')).rejects.toThrow(
+    expect(await readValue(device, 'Default Currency')).toBe('USD')
+    await expect(readValue(device, 'Auto Log Off After')).rejects.toThrow(
       'The row "Auto Log Off After" shows 0 values, not one'
+    )
+    // Nor does it choose between two:
+    const two = stillPhone([
+      { text: 'Default Currency', bounds: at(200) },
+      { text: 'USD', bounds: at(200, 250) },
+      { text: 'EUR', bounds: at(200, 320) }
+    ])
+    await expect(readValue(two, 'Default Currency')).rejects.toThrow(
+      new HarnessError('The row "Default Currency" shows 2 values, not one')
     )
   })
 
@@ -1588,17 +1651,18 @@ describe('the settings rigs', () => {
   ] as Array<['ios' | 'android', number]>)(
     'reads several rows with as few reads as %s allows',
     async (platform, most) => {
-      const { device, settle } = await settingsScene([], { platform })
+      const { device } = await settingsScene([], { platform })
       const reads = (): number =>
         device.steps().filter(step => step === 'hierarchy').length
       const before = reads()
+      const last: SceneRead = {}
       const found = await settle(
-        readRows(device, [
-          { label: 'Auto Log Off After', shows: 'value' },
-          { label: 'Default Currency', shows: 'value' },
-          { label: 'Contacts Access', shows: 'switch' },
-          { label: 'Hide spam transactions', shows: 'switch' }
-        ])
+        (async () => [
+          await readValue(device, 'Auto Log Off After', { last }),
+          await readValue(device, 'Default Currency', { last }),
+          await readSwitch(device, 'Contacts Access', { last }),
+          await readSwitch(device, 'Hide spam transactions', { last })
+        ])()
       )
       expect(found).toEqual(['1 Hour(s)', 'USD', false, true])
       expect(reads() - before).toBeLessThanOrEqual(most)
@@ -1606,7 +1670,7 @@ describe('the settings rigs', () => {
   )
 
   it('shares one read between steps on a scene, and drops it at a tap or a scroll', async () => {
-    const { device, scene, settle } = await settingsScene([], {
+    const { device, scene } = await settingsScene([], {
       platform: 'ios'
     })
     const last: SceneRead = {}
@@ -1623,12 +1687,7 @@ describe('the settings rigs', () => {
     // The read that showed the switch off is not one from before its tap:
     expect(
       await reads(async () => {
-        const [off] = await readRows(
-          device,
-          [{ label: spam, shows: 'switch' }],
-          { last }
-        )
-        expect(off).toBe(false)
+        expect(await readSwitch(device, spam, { last })).toBe(false)
       })
     ).toBe(0)
     // A row to scroll to is read again where it then is:
@@ -1664,7 +1723,9 @@ describe('the settings rigs', () => {
         return await read()
       }
       const options = { gone, last }
-      const shown = await showsText(device, 'Prefer Decentralized', options)
+      const shown = await settle(
+        showsText(device, 'Prefer Decentralized', options)
+      )
       return [shown, last.tree != null]
     }
     expect(await shows(list.slice(1), 'Pick best price')).toEqual([true, true])
@@ -1677,7 +1738,7 @@ describe('the settings rigs', () => {
   })
 
   it('scrolls a row clear before it reads it, when a checkpoint is to show it', async () => {
-    const { device, settle } = await settingsScene([], { platform: 'ios' })
+    const { device } = await settingsScene([], { platform: 'ios' })
     const swipes = (): number =>
       device.steps().filter(step => step.startsWith('swipe')).length
     const label = 'Disable Animations'
@@ -1690,7 +1751,7 @@ describe('the settings rigs', () => {
   })
 
   it('does not wait on a row that opens something of the phone’s own', async () => {
-    const { device, settle } = await settingsScene()
+    const { device } = await settingsScene()
     await settle(tapSettingsRow(device, 'Contacts Access'))
     expect(device.steps().slice(-1)[0]).toMatch(/^tapOn \d+, \d+$/)
   })
@@ -1725,7 +1786,7 @@ describe('the settings rigs', () => {
     })
     await expect(dragWheel(bare)).rejects.toBeInstanceOf(HarnessError)
     // Nor one that never opens:
-    const { device, settle } = await settingsScene()
+    const { device } = await settingsScene()
     const closed = settle(dragWheel(device))
     await expect(closed).rejects.toBeInstanceOf(CheckpointFailure)
     await expect(closed).rejects.toThrow('"Save" did not show within')
@@ -1735,17 +1796,16 @@ describe('the settings rigs', () => {
   })
 
   it("chooses a denomination on the asset's own page", async () => {
-    const { ctx, synced, scene, settle } = await settingsScene([
-      'Asset Settings'
-    ])
+    const { ctx, synced, scene } = await settingsScene(['Asset Settings'])
     await settle(chooseDenomination(ctx, 'Ethereum', 'mETH'))
     expect(synced).toMatchObject({ bitcoin: '₿', ethereum: 'mΞ' })
     expect(scene()).toBe('Asset Settings')
   })
 
   it('chooses the currency by its name', async () => {
-    const { ctx, synced, scene, settle } = await settingsScene()
+    const { ctx, synced, scene } = await settingsScene()
     await settle(chooseDefaultFiat(ctx, 'EUR', 'Euro'))
+    await jest.advanceTimersByTimeAsync(2000)
     expect(synced.currency).toBe('EUR')
     expect(scene()).toBe('Settings')
   })
@@ -1754,7 +1814,7 @@ describe('the settings rigs', () => {
     "reads the symbol on the named wallet's row alone, on %s",
     async platform => {
       const phone = await settingsScene([], { platform })
-      const { ctx, device, settle, synced } = phone
+      const { ctx, device, synced } = phone
       await goBack(ctx)
       await openAssets(ctx)
       const read = async (): Promise<string[]> =>
@@ -1778,6 +1838,30 @@ describe('the settings rigs', () => {
     await expect(
       readWalletSymbols(device, [{ name: 'Kept Bitcoin', code: 'BTC' }])
     ).rejects.toThrow(`The row ${id} shows 0 crypto amounts`)
+    const two = stillPhone([{ id, text: 'BTC, ₿ 0, s 0, Kept Bitcoin' }])
+    await expect(
+      readWalletSymbols(two, [{ name: 'Kept Bitcoin', code: 'BTC' }])
+    ).rejects.toThrow(`The row ${id} shows 2 crypto amounts`)
+  })
+
+  it('waits until every wallet is listed, so no symbol is another wallet’s', async () => {
+    const row = (name: string, code: string, text: string): HierarchyNode => ({
+      id: `walletListRow.${name}.${code}`,
+      text
+    })
+    const bitcoin = row('Kept Bitcoin', 'BTC', 'BTC, s 0, Kept Bitcoin')
+    const ethereum = row('Kept Ethereum', 'ETH', 'ETH, mΞ 0, Kept Ethereum')
+    const device = makeFakeDevice()
+    const reads = [[ethereum], [bitcoin, ethereum]]
+    device.hierarchy = async () => ({ children: reads.shift() })
+    expect(
+      await settle(
+        readWalletSymbols(device, [
+          { name: 'Kept Bitcoin', code: 'BTC' },
+          { name: 'Kept Ethereum', code: 'ETH' }
+        ])
+      )
+    ).toEqual(['s', 'mΞ'])
   })
 })
 
@@ -1787,11 +1871,11 @@ describe('logoutAndBack', () => {
     await goBack(ctx)
     const typed = device.inputs.length
     const start = device.steps().length
-    await logoutAndBack(ctx, SETTINGS_ACCOUNT)
+    await logoutAndBack(ctx, FRESH_ACCOUNT)
     expect(device.inputs.slice(typed)).toEqual([
       {
         field: 'passwordFormField.textInput',
-        text: SETTINGS_ACCOUNT.password
+        text: FRESH_ACCOUNT.password
       }
     ])
     const steps = device.steps().slice(start)
@@ -1801,13 +1885,13 @@ describe('logoutAndBack', () => {
       'tapOn Exit PIN',
       'assertVisible passwordFormField.textInput',
       'tapOn passwordFormField.textInput',
-      `inputText ${SETTINGS_ACCOUNT.password}`,
+      `inputText ${FRESH_ACCOUNT.password}`,
       'pressKey Enter',
       'tapOn Cancel',
       'tapOn Dismiss',
       'tapOn Not Now'
     ])
-    expect(JSON.stringify(logs)).not.toContain(SETTINGS_ACCOUNT.password)
+    expect(JSON.stringify(logs)).not.toContain(FRESH_ACCOUNT.password)
     // The survey is gone, so the app can be used:
     expect(scene()).toBe('Home')
     await openAssets(ctx)
@@ -1827,7 +1911,7 @@ describe('signInOnNewPhone', () => {
 
   it('clears the app, saves the stack, then launches with contacts unset and signs in', async () => {
     const { ctx, device, scene } = settingsPhone()
-    await signInOnNewPhone(ctx, SETTINGS_ACCOUNT, undefined, sleep)
+    await signInOnNewPhone(ctx, FRESH_ACCOUNT, undefined, sleep)
     const steps = device.steps()
     expect(steps.slice(0, 7)).toEqual([
       `clearState ${APP}`,
@@ -1854,28 +1938,61 @@ describe('signInOnNewPhone', () => {
 
   it('answers the Android chooser', async () => {
     const { ctx, scene } = settingsPhone({ chooser: true })
-    await signInOnNewPhone(ctx, SETTINGS_ACCOUNT, undefined, sleep)
+    await signInOnNewPhone(ctx, FRESH_ACCOUNT, undefined, sleep)
     expect(scene()).toBe('Home')
     expect(pauses).toEqual([])
   })
 
   it('opens the link again after a pause when no notice shows', async () => {
     const { ctx, device, logs, scene } = settingsPhone({ deadLinks: 2 })
-    await signInOnNewPhone(ctx, SETTINGS_ACCOUNT, undefined, sleep)
+    await signInOnNewPhone(ctx, FRESH_ACCOUNT, undefined, sleep)
     expect(device.steps().filter(step => step === LINK)).toHaveLength(3)
-    expect(pauses).toEqual([LINK_RETRY_MS, LINK_RETRY_MS])
+    expect(pauses).toEqual([OFF_STACK_RETRY_MS, OFF_STACK_RETRY_MS])
     expect(logs).toHaveLength(2)
     expect(scene()).toBe('Home')
   })
 
   it('gives up after its last try, and never launches off the stack', async () => {
-    const { ctx, device } = settingsPhone({ deadLinks: LINK_TRIES })
+    const { ctx, device } = settingsPhone({ deadLinks: OFF_STACK_TRIES })
     await expect(
-      signInOnNewPhone(ctx, SETTINGS_ACCOUNT, undefined, sleep)
-    ).rejects.toMatchObject({ code: 'COMMAND_FAILED' })
+      signInOnNewPhone(ctx, FRESH_ACCOUNT, undefined, sleep)
+    ).rejects.toThrow(
+      new HarnessError(
+        'The stack could not be saved again after clearState, in 3 tries: Test stack set: e2e-stack is not visible (COMMAND_FAILED)'
+      )
+    )
     expect(device.steps().filter(step => step === LINK)).toHaveLength(
-      LINK_TRIES
+      OFF_STACK_TRIES
     )
     expect(device.steps()).not.toContain(`launchApp ${APP}`)
+  })
+
+  it('stops at once when the app refuses the stack', async () => {
+    const { ctx, device } = settingsPhone({ refusesLink: true })
+    const step = signInOnNewPhone(ctx, FRESH_ACCOUNT, undefined, sleep)
+    await expect(step).rejects.toBeInstanceOf(HarnessError)
+    await expect(step).rejects.toThrow('it still holds a login')
+    expect(device.steps().filter(step => step === LINK)).toHaveLength(1)
+    expect(pauses).toEqual([])
+  })
+
+  it('opens the link again only for a step that failed on the screen', async () => {
+    const fault = new Error('the phone went away')
+    const lost = settingsPhone()
+    lost.device.openLink = async () => {
+      throw fault
+    }
+    await expect(
+      signInOnNewPhone(lost.ctx, FRESH_ACCOUNT, undefined, sleep)
+    ).rejects.toBe(fault)
+    expect(pauses).toEqual([])
+
+    // A screen that cannot be read says nothing of a refusal:
+    const slow = settingsPhone({ deadLinks: 1 })
+    slow.device.hierarchy = async () => {
+      throw commandFailure('no source')
+    }
+    await signInOnNewPhone(slow.ctx, FRESH_ACCOUNT, undefined, sleep)
+    expect(pauses).toEqual([OFF_STACK_RETRY_MS])
   })
 })

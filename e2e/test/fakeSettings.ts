@@ -12,18 +12,12 @@ import { WELCOME_TEXT } from '../rigs/launch'
 import { SIGN_IN_TEXT } from '../rigs/login'
 import type { CouchDoc } from '../stack/couch'
 import { makeFakeControl } from './fakeControl'
+import { matchSelector } from './fakeCouch'
 import { type FakeDevice, makeFakeDevice } from './fakeDevice'
-
-export const SETTINGS_ACCOUNT = {
-  username: 'e2e fresh',
-  password: 'a-fresh-password',
-  pin: '0000',
-  loginId: 'bG9naW4=',
-  sessionId: 'sess_1'
-}
+import { cliAnswer, FRESH_ACCOUNT } from './fakePeer'
 
 /** The fake phone's screen, its header and its rows. */
-export const SCREEN = { width: 400, height: 800 }
+const SCREEN = { width: 400, height: 800 }
 const CHEVRON = { x: 10, y: 40, width: 20, height: 20 }
 const ROW_HEIGHT = 60
 /** Where the first row starts, under the header. */
@@ -38,7 +32,7 @@ const READ_MS = 200
  * machine took longer than Jest gives a test.
  */
 export const SLOW_READ_MS = 10000
-/** How long the app takes to save a switch, or to replace the alerts. */
+/** How long the app takes to save a change, by default. */
 const SAVE_MS = 1500
 /** How long the phone's alerts take to follow a new currency. */
 const ALERTS_MS = 5000
@@ -105,18 +99,36 @@ export interface FakeSettingsOptions {
   peerNeverSweeps?: boolean
   /** The build has no row with this label. */
   without?: string
-  /** What the peer reads before the phone is driven. */
-  startCurrency?: string
-  /** The phone's push device does not hear of a change. */
-  pushDeaf?: boolean
+  /** The first read of a scene misses its row with this label. */
+  drawsLate?: string
+  /** The app crashes as it opens this scene: nothing shows from then on. */
+  crashesOn?: string
+  /** A tap on the row with this label opens nothing. */
+  deadRow?: string
+  /** How many reads of each newly opened scene have no header yet. */
+  opensAfter?: number
+  /** From this sign-in of the run on, the app has no alert for Bitcoin. */
+  losesAlertAt?: number
+  /** A new currency does not replace the alerts. */
+  keepsOldAlert?: boolean
+  /** The account's settings where they do not start at the defaults. */
+  starts?: Partial<Synced>
+  /** The push server does not hear of a change of this choice. */
+  pushDeaf?: 'marketing' | 'prices' | 'hourly'
+  /** The peer cannot read the account's settings: from the start, or once they changed. */
+  peerUnread?: 'at first' | 'later'
   /** The app is let at the contacts before it asks. */
   contactsGiven?: boolean
   /** How many times the stack link shows no notice. */
   deadLinks?: number
   /** Android asks which app opens the stack link. */
   chooser?: boolean
+  /** The app refuses the stack link, as it does while it holds a login. */
+  refusesLink?: boolean
   /** How long one read of the hierarchy takes; 200 ms by default. */
   readMs?: number
+  /** How long the app takes to save a change; 1.5 s by default. */
+  saveMs?: number
 }
 
 export interface FakeSettings {
@@ -125,7 +137,7 @@ export interface FakeSettings {
   cli: (args: string[], opts?: CliOptions) => Promise<CliResult>
   synced: Synced
   local: Local
-  /** The promotion documents the stack holds, by id. */
+  /** The promotion documents the stack holds, by database and id. */
   promotions: Map<string, CouchDoc>
   /** The push server's alerts, the cancelled ones too. */
   events: CouchDoc[]
@@ -151,7 +163,6 @@ interface Row {
   label: string
   value?: string
   on?: boolean
-  saving?: boolean
   tap?: () => void
 }
 
@@ -166,11 +177,10 @@ interface Row {
 export function makeFakeSettings(
   options: FakeSettingsOptions = {}
 ): FakeSettings {
-  const { platform = 'android', readMs = READ_MS } = options
+  const { platform = 'android', readMs = READ_MS, saveMs = SAVE_MS } = options
   const ios = platform === 'ios'
   const device = makeFakeDevice()
-  const synced = freshSynced()
-  synced.currency = options.startCurrency ?? synced.currency
+  const synced = { ...freshSynced(), ...options.starts }
   const local = freshLocal()
   if (options.contactsGiven === true) local.contacts = true
   const promotions = new Map<string, CouchDoc>()
@@ -179,7 +189,10 @@ export function makeFakeSettings(
   let scenes = ['Welcome']
   let modal: string | undefined
   let offset = 0
+  /** Reads of the scene in front since it opened. */
+  let reads = 0
   let logins = 0
+  let allLogins = 0
   let launches = 0
   let typed = ''
   let saving: string | undefined
@@ -210,7 +223,9 @@ export function makeFakeSettings(
         pluginId: 'bitcoin',
         currencyPair,
         dailyChange: 10,
-        ...(local.hourly ? { hourlyChange: 3 } : {})
+        ...(local.hourly || options.pushDeaf === 'hourly'
+          ? { hourlyChange: 3 }
+          : {})
       }
     })
   }
@@ -224,7 +239,7 @@ export function makeFakeSettings(
     done: () => void = () => {}
   ): void => {
     saving = label
-    later(SAVE_MS, () => {
+    later(saveMs, () => {
       set(settings, name, !(settings[name] as boolean) as T[typeof name])
       saving = undefined
       done()
@@ -236,14 +251,17 @@ export function makeFakeSettings(
   const open = (next: string): void => {
     scenes.push(next)
     offset = 0
+    reads = 0
   }
   const back = (): void => {
     scenes.pop()
     offset = 0
+    reads = 0
   }
   const signIn = (): void => {
-    if (typed !== SETTINGS_ACCOUNT.password) return
+    if (typed !== FRESH_ACCOUNT.password) return
     logins += 1
+    allLogins += 1
     if (deviceId !== `device-${launches}`) {
       deviceId = `device-${launches}`
       registerAlerts()
@@ -269,7 +287,7 @@ export function makeFakeSettings(
   const link = (label: string, to: string = label): Row => ({
     label,
     tap: () => {
-      open(to)
+      if (options.deadRow !== label) open(to)
     }
   })
 
@@ -310,6 +328,7 @@ export function makeFakeSettings(
       { label: 'Terms of Service' }
     ],
     'Privacy Settings': () => [
+      { label: 'Nym Mixnet' },
       ...['Arbitrum', 'Avalanche', 'Base', 'Bitcoin', 'Celo', 'Ethereum'].map(
         label => ({ label, on: false })
       ),
@@ -326,6 +345,7 @@ export function makeFakeSettings(
       }
     ],
     'Exchange Settings': () => [
+      { label: 'Preferred Exchange' },
       {
         label: synced.preferred,
         tap: () => {
@@ -344,7 +364,11 @@ export function makeFakeSettings(
         }
       }
     ],
-    'Asset Settings': () => [link('Bitcoin', 'BTC'), link('Ethereum', 'ETH')],
+    'Asset Settings': () => [
+      { label: 'Detect & Enable Tokens' },
+      link('Bitcoin', 'BTC'),
+      link('Ethereum', 'ETH')
+    ],
     BTC: () => [
       {
         label: '₿ - BTC',
@@ -393,7 +417,15 @@ export function makeFakeSettings(
           toggle(local, 'prices', 'Enable Price Alerts')
         }
       },
-      { ...link('Bitcoin', 'Bitcoin Alerts') },
+      // The app lists an asset it holds an alert for, and opens its page only
+      // while price alerts are on:
+      ...(allLogins >= (options.losesAlertAt ?? Infinity)
+        ? []
+        : [
+            local.prices
+              ? link('Bitcoin', 'Bitcoin Alerts')
+              : { label: 'Bitcoin' }
+          ]),
       { label: 'Ethereum' }
     ],
     'Bitcoin Alerts': () => [
@@ -409,23 +441,26 @@ export function makeFakeSettings(
   }
 
   const drawRows = (): Element[] => {
+    if (reads < (options.opensAfter ?? 0)) return []
     const rows = rowsOf[scene()]().filter(row => row.label !== options.without)
     const out: Element[] = []
     rows.forEach(({ label, value, on, tap }, i) => {
       const y = ROWS_TOP + i * ROW_HEIGHT - offset
       // Android lists what is on the screen alone:
       if (!ios && (y < 0 || y + ROW_HEIGHT > SCREEN.height)) return
+      if (label === options.drawsLate && reads === 0) return
       const act = saving == null ? tap : undefined
       const labelled = { x: 10, y: y + 20, width: 200, height: 20 }
       out.push({ text: label, bounds: labelled, tap: act })
-      if (value != null) {
+      // The row spins while its change is saved, and an iPhone names that:
+      const beside = saving !== label ? value : ios ? 'In progress' : undefined
+      if (beside != null) {
         out.push({
-          text: value,
+          text: beside,
           bounds: { x: 300, y: y + 20, width: 50, height: 20 },
           tap: act
         })
       }
-      // The row spins while its change is saved:
       if (on != null && saving !== label) {
         out.push({
           type: 'Switch',
@@ -436,7 +471,6 @@ export function makeFakeSettings(
     })
     return [
       { id: 'chevronBack', bounds: CHEVRON, tap: back },
-      ...out,
       // An iPhone lists the closed side menu, beside the screen:
       ...(ios
         ? [
@@ -449,7 +483,8 @@ export function makeFakeSettings(
               bounds: { x: 450, y: 400, width: 100, height: 20 }
             }
           ]
-        : [])
+        : []),
+      ...out
     ]
   }
 
@@ -491,7 +526,11 @@ export function makeFakeSettings(
       button('Set Auto Logoff time', 300),
       button('Save', 700, () => {
         closeModal()
-        set(synced, 'autoLogoutSeconds', wheelHours * 3600)
+        saving = 'Auto Log Off After'
+        later(saveMs, () => {
+          set(synced, 'autoLogoutSeconds', wheelHours * 3600)
+          saving = undefined
+        })
       })
     ],
     preferred: () =>
@@ -503,7 +542,8 @@ export function makeFakeSettings(
           })
       ),
     promotion: () => [
-      button('', 300, () => {}, { id: 'textInputModal.textInput' })
+      // Its field shows what was typed, as a phone matches it:
+      button(typed, 300, () => {}, { id: 'textInputModal.textInput' })
     ],
     contacts: () => [
       button('Allow', 400, () => {
@@ -527,7 +567,8 @@ export function makeFakeSettings(
         modal = 'notice'
       })
     ],
-    notice: () => [button('Test stack set: e2e-stack', 300)]
+    notice: () => [button('Test stack set: e2e-stack', 300)],
+    refusal: () => [button('Test stack not set', 300)]
   }
   let wheelHours = 1
 
@@ -592,9 +633,13 @@ export function makeFakeSettings(
         typed = ''
       }),
       button('Euro', 250, () => {
+        // The app goes back before it has saved the currency:
         back()
-        set(synced, 'currency', 'EUR')
-        later(ALERTS_MS, () => {
+        later(saveMs, () => {
+          set(synced, 'currency', 'EUR')
+        })
+        later(saveMs + ALERTS_MS, () => {
+          if (options.keepsOldAlert === true) return
           // Registered anew, with both changes on:
           local.hourly = true
           registerAlerts()
@@ -608,7 +653,9 @@ export function makeFakeSettings(
   }
 
   const draw = (): Element[] =>
-    modal != null
+    scene() === options.crashesOn
+      ? []
+      : modal != null
       ? modals[modal]()
       : scene() in rowsOf
       ? drawRows()
@@ -688,7 +735,12 @@ export function makeFakeSettings(
     return await own.assertVisible(...args)
   }
   device.assertNotVisible = async (...args) => {
-    reveal(args[0] as { text?: string })
+    const params = args[0] as { text?: string; timeout?: number }
+    const deadline = Date.now() + (params.timeout ?? 0)
+    while (find(params) != null && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, readMs))
+    }
+    reveal(params)
     return await own.assertNotVisible(...args)
   }
   device.inputText = async (...args) => {
@@ -700,16 +752,23 @@ export function makeFakeSettings(
     const result = await own.pressKey(...args)
     if ((args[0] as { key?: string }).key !== 'Enter') return result
     if (modal === 'promotion') {
-      closeModal()
-      // The app adds no code the server does not know:
-      const promotion = promotions.get(typed)?.promotion
-      if (promotions.has(String(promotion))) set(synced, 'promotion', typed)
+      const code = typed
+      // The modal stays until the server has answered, and for a code the
+      // server does not know:
+      later(saveMs, () => {
+        const promotion = promotions.get(`referral_links/${code}`)?.promotion
+        if (!promotions.has(`referral_promos/${String(promotion)}`)) return
+        closeModal()
+        set(synced, 'promotion', code)
+      })
     } else if (scene() === 'Password') signIn()
     return result
   }
   device.back = async (...args) => {
     const result = await own.back(...args)
-    back()
+    // Android's back only puts a modal away:
+    if (modal != null) closeModal()
+    else back()
     return result
   }
   device.swipe = async (...args) => {
@@ -753,6 +812,7 @@ export function makeFakeSettings(
   device.openLink = async (...args) => {
     const result = await own.openLink(...args)
     if (deadLinks > 0) deadLinks -= 1
+    else if (options.refusesLink === true) modal = 'refusal'
     else modal = options.chooser === true ? 'chooser' : 'notice'
     return result
   }
@@ -760,45 +820,64 @@ export function makeFakeSettings(
   device.hierarchy = async () => {
     await own.hierarchy()
     await new Promise(resolve => setTimeout(resolve, readMs))
-    return {
-      children: draw().map(({ tap, under, ...node }): HierarchyNode => node)
-    }
+    const children = draw().map(
+      ({ tap, under, ...node }): HierarchyNode => node
+    )
+    reads += 1
+    return { children }
   }
 
   // ---- the stack's databases ----
 
-  const control = makeFakeControl({
-    putDocs: async (db, docs) => {
-      device.log.push({ command: 'putDocs', params: { text: db } })
-      for (const doc of docs) promotions.set(doc._id, doc)
-    },
-    removeDocs: async (db, ids) => {
-      device.log.push({ command: 'removeDocs', params: { text: db } })
-      for (const id of ids) promotions.delete(id)
-    },
-    find: async (db, selector) => {
-      if (db === 'push-devices') {
-        if (deviceId === '') return []
-        const deaf = options.pushDeaf === true
-        return [
+  const { pushDeaf } = options
+  /** This launch's device, behind one that holds another login. */
+  const pushDevices = (): CouchDoc[] => [
+    { _id: 'other', deviceToken: 'token', loginIds: ['b3RoZXI='] },
+    ...(deviceId === ''
+      ? []
+      : [
           {
             _id: deviceId,
             deviceToken: 'token',
-            ignoreMarketing: !deaf && !local.marketing,
-            ignorePriceChanges: !deaf && !local.prices
+            loginIds: [FRESH_ACCOUNT.loginId],
+            ignoreMarketing: pushDeaf !== 'marketing' && !local.marketing,
+            ignorePriceChanges: pushDeaf !== 'prices' && !local.prices
           }
-        ]
-      }
-      const { state, deviceId: asked } = selector as {
-        state?: string
-        deviceId?: string
-      }
-      return events.filter(
-        event =>
-          (state == null || event.state === state) &&
-          (asked == null || event.deviceId === asked)
-      )
+        ])
+  ]
+  /** This device's alerts, behind near misses: each wrong in one way. */
+  const pushEvents = (): CouchDoc[] => {
+    const trigger = {
+      type: 'price-change',
+      pluginId: 'bitcoin',
+      currencyPair: 'BTC_iso:JPY',
+      hourlyChange: 3
     }
+    const miss = { deviceId, state: 'waiting', trigger }
+    return [
+      { ...miss, _id: 'of-other', deviceId: 'other' },
+      {
+        ...miss,
+        _id: 'of-asset',
+        trigger: { ...trigger, pluginId: 'ethereum' }
+      },
+      { ...miss, _id: 'of-type', trigger: { ...trigger, type: 'price-level' } },
+      ...events
+    ]
+  }
+  const control = makeFakeControl({
+    putDocs: async (db, docs) => {
+      device.log.push({ command: 'putDocs', params: { text: db } })
+      for (const doc of docs) promotions.set(`${db}/${doc._id}`, doc)
+    },
+    removeDocs: async (db, ids) => {
+      device.log.push({ command: 'removeDocs', params: { text: db } })
+      for (const id of ids) promotions.delete(`${db}/${id}`)
+    },
+    find: async (db, selector) =>
+      (db === 'push-devices' ? pushDevices() : pushEvents()).filter(doc =>
+        matchSelector(doc, selector)
+      )
   })
 
   // ---- the account's CLI peer ----
@@ -808,34 +887,41 @@ export function makeFakeSettings(
   const runner: CliRunner = {
     run: async args => {
       device.log.push({ command: `cli ${args[0]}` })
-      const ok = (answer: object): Omit<CliResult, 'json'> => ({
-        code: 0,
-        stdout: JSON.stringify(answer),
-        stderr: ''
-      })
       const fromPhone = <K extends keyof Synced>(name: K): Synced[K] =>
         options.keepsBack === name ? freshSynced()[name] : synced[name]
       switch (args[0]) {
         case 'engine-config':
-          return ok({ plugins: ['bitcoin', 'ethereum'] })
+          return cliAnswer({ plugins: ['bitcoin', 'ethereum'] })
         case 'create-currency-wallet':
-          return ok({ walletId: 'wallet-id' })
+          return cliAnswer({ walletId: `id of ${args[1]}` })
         case 'get-transactions':
+          // The Bitcoin wallet's, with no rates asked for:
+          if (
+            !args.includes('--wallet-id=id of --wallet-type=wallet:bitcoin') ||
+            !args.includes('--spam-threshold=0')
+          ) {
+            return { code: 1, stdout: '', stderr: `not for ${args.join(' ')}` }
+          }
           if (synced.currency === 'EUR' && sweepAt === Infinity) {
             sweepAt = Date.now() + PEER_SWEEP_MS
           }
-          return ok({ isoFiat: `iso:${fromPhone('currency')}` })
+          return cliAnswer({ isoFiat: `iso:${fromPhone('currency')}` })
         case 'account-info':
           if (options.peerNeverSweeps !== true && Date.now() >= sweepAt) {
             sessionSeconds = fromPhone('autoLogoutSeconds')
           }
-          return ok({ autoLogoutSeconds: sessionSeconds, autoLogoutRead: true })
+          return cliAnswer({
+            autoLogoutSeconds: sessionSeconds,
+            autoLogoutRead:
+              options.peerUnread == null ||
+              (options.peerUnread === 'later' && sweepAt === Infinity)
+          })
         case 'local-settings':
-          return ok({
+          return cliAnswer({
             spamFilterOn: options.leaksToPeer === true ? local.spam : true
           })
         default:
-          return ok({})
+          return cliAnswer({})
       }
     }
   }

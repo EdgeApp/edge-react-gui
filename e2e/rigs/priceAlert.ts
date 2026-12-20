@@ -1,7 +1,7 @@
-import { asNumber, asObject, asOptional } from 'cleaners'
+import { asNumber, asObject, asOptional, asString } from 'cleaners'
 
 import type { EdgeE2eContext } from '../core/context'
-import type { FixedRates } from '../core/control'
+import type { ControlClient, FixedRates } from '../core/control'
 import {
   priceAlertHistory,
   priceAlertRate,
@@ -20,8 +20,28 @@ import { closeNotifications } from './notifications'
 /** The notification the hourly Bitcoin alert sends, as the app words it. */
 export const BITCOIN_UP = '.*Bitcoin \\(BTC\\) is up.*'
 
-/** What the rig reads of a price alert's trigger, as the push server stores it. */
-const asPriceTrigger = asObject({ hourlyChange: asOptional(asNumber) })
+/** What a scenario reads of a price alert's trigger, as the push server stores it. */
+export const asPriceTrigger = asObject({
+  currencyPair: asOptional(asString),
+  hourlyChange: asOptional(asNumber)
+})
+
+/**
+ * A push device's waiting Bitcoin price alert. One that another replaced
+ * stays in the database as cancelled, so only a waiting one counts.
+ */
+export async function findBitcoinAlert(
+  ctx: EdgeE2eContext,
+  deviceId: string
+): Promise<Awaited<ReturnType<ControlClient['find']>>[number] | undefined> {
+  const [alert] = await ctx.stack.control.find('push-events', {
+    deviceId,
+    state: 'waiting',
+    'trigger.type': 'price-change',
+    'trigger.pluginId': 'bitcoin'
+  })
+  return alert
+}
 
 /** A price alert the push server has sent, as `withBitcoinAlert` hands it over. */
 export interface SentAlert {
@@ -80,15 +100,10 @@ export async function withBitcoinAlert(
       async () => await control.find('push-devices', holdsLogin),
       earlier
     )
-    const alert = await poll('Bitcoin price alert', async () => {
-      const docs = await control.find('push-events', {
-        deviceId: device._id,
-        state: 'waiting',
-        'trigger.type': 'price-change',
-        'trigger.pluginId': 'bitcoin'
-      })
-      return docs[0]
-    })
+    const alert = await poll(
+      'Bitcoin price alert',
+      async () => await findBitcoinAlert(ctx, device._id)
+    )
     const { hourlyChange } = asPriceTrigger(alert.trigger)
     ctx.log(
       `price alert ${alert._id} on device ${device._id}: ${JSON.stringify(

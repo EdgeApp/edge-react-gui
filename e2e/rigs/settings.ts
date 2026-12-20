@@ -8,7 +8,8 @@ import {
 } from '../core/device'
 import { CheckpointFailure, HarnessError } from '../core/result'
 import { goBack } from './navigation'
-import { tapFirm } from './tap'
+import { readUntil } from './readUntil'
+import { tapCenter, tapFirm } from './tap'
 import { walletRowId } from './walletList'
 
 type Bounds = NonNullable<HierarchyNode['bounds']>
@@ -20,13 +21,33 @@ type Bounds = NonNullable<HierarchyNode['bounds']>
 const ROW_WAIT_MS = 120000
 /** How long an element of another scene may take to show. */
 const ELEMENT_WAIT_MS = 2 * ELEMENT_TIMEOUT_MS
-/** How long a switch may take to show its change: its row spins while the change is saved. */
-const SWITCH_WAIT_MS = 60000
-const SWITCH_RETRY_MS = 1000
+/**
+ * How long a row may take to show its change, which it does only once the
+ * app has saved it, and the pause between looks.
+ */
+const SAVE_WAIT_MS = 60000
+const SAVE_RETRY_MS = 1000
 /** How long a scroll's drag takes. */
 const SCROLL_MS = 600
 /** How far a list goes for such a drag, over the finger's own way: it coasts on. */
 const SCROLL_COAST = 1.2
+/**
+ * How much of the list's part of the screen one drag crosses. With the coast
+ * the list then goes just less than that part, so no row is scrolled past
+ * between two reads.
+ */
+const SCROLL_SHARE = 0.8
+/**
+ * Where Edge's header ends, in chevron heights from the top of its chevron:
+ * the chevron, as much again below it, and half of one as a margin.
+ */
+const HEADER_CHEVRONS = 2.5
+/**
+ * Where a tap is still clear of the phone's own bar, as a share of the
+ * screen's height. Android's three buttons start at 0.94 of a screen 2340
+ * pixels high, and what is between is more than a row.
+ */
+const FOOT = 0.85
 /**
  * How long a scene may take to come to rest. Android never sees the
  * auto-logout modal at rest, and would wait 15 s for it each time.
@@ -71,13 +92,12 @@ async function screenOf(
 async function hierarchyWith(
   device: EdgeDevice,
   what: string,
-  holds: (tree: HierarchyNode) => unknown
+  holds: (tree: HierarchyNode) => boolean
 ): Promise<HierarchyNode> {
-  const deadline = Date.now() + ELEMENT_WAIT_MS
-  while (Date.now() < deadline) {
-    const tree = await device.hierarchy()
-    if (holds(tree) != null) return tree
-  }
+  const found = await readUntil(device, ELEMENT_WAIT_MS, tree =>
+    holds(tree) ? tree : undefined
+  )
+  if (found != null) return found
   throw new CheckpointFailure(
     `"${what}" did not show within ${ELEMENT_WAIT_MS / 1000} s`
   )
@@ -98,9 +118,13 @@ const labelIn = (
 
 /**
  * The last read of the scene in front, which steps that follow each other on
- * one scene share: each starts from it, where a read of its own would take an
- * iPhone 7 s to 15 s more, and leaves its own last read there. A tap or a
- * scroll empties it, since what it says is then no longer so.
+ * one visit to a scene share: each starts from it, where a read of its own
+ * would take an iPhone 7 s to 15 s more, and leaves its own last read there.
+ *
+ * A step of this file that is handed it empties it when it taps or scrolls,
+ * since what it says is then no longer so. Nothing else does: not `tapFirm`,
+ * not `goBack`, and not a step that is not handed it. So make a new one for
+ * each visit to a scene.
  */
 export interface SceneRead {
   tree?: HierarchyNode
@@ -112,8 +136,10 @@ export interface RowOptions {
   /**
    * The row is an asset or an exchange, which the build's configuration
    * turns on, so a scene without it is the setup's fault and not the app's.
+   * This is another text of the scene, which every build has: only a read
+   * that showed it proves that the scene opened at all.
    */
-  fromBuild?: boolean
+  fromBuild?: string
   /** Scroll the row clear of what can cover it before reading it, for a checkpoint of it. */
   clear?: boolean
   /** The read this step shares with those before and after it on the scene. */
@@ -137,34 +163,40 @@ interface FoundRow {
  * where Edge's header can lie over it and take the tap, and it reads the
  * whole scene after each short scroll, which took an iPhone 100 s for one
  * row of Privacy Settings. An iPhone lists the rows off the screen, so one
- * read says how far to scroll.
+ * read says how far to scroll. Android does not, and a read of a scene still
+ * being drawn can miss a row, so at the list's end the search turns round.
  */
 async function findRow<T>(
   device: EdgeDevice,
   text: string,
-  {
-    direction = 'DOWN',
-    fromBuild = false,
-    clear: mustClear,
-    last = {}
-  }: RowOptions,
+  { direction = 'DOWN', fromBuild, clear: mustClear, last = {} }: RowOptions,
   read: (row: FoundRow) => T | undefined
 ): Promise<T> {
   const { width, height } = await screenOf(device)
   const deadline = Date.now() + ROW_WAIT_MS
-  for (
-    let tree = last.tree ?? (await device.hierarchy());
-    Date.now() < deadline;
-    tree = await device.hierarchy()
-  ) {
+  const foot = height * FOOT
+  let down = direction === 'DOWN'
+  let opened = false
+  let sceneShown = fromBuild == null
+  // What the list showed before the last scroll for a row it does not list:
+  let before: string | undefined
+  for (let tree = last.tree; ; tree = undefined) {
+    // As in `readUntil`, the last read starts after the time is up:
+    const late = Date.now() >= deadline
+    tree ??= await device.hierarchy()
     last.tree = tree
     const back = findInHierarchy(tree, { id: 'chevronBack' })?.bounds
-    // Every settings scene has one, so a scene without it is still opening:
-    if (back == null) continue
-    // Edge's header reaches about a chevron's height below its chevron, and
-    // the phone's own bar covers the foot of the screen:
-    const top = back.y + back.height * 2.5
-    const foot = height * 0.85
+    if (back == null) {
+      // Every settings scene has one, so this one is still opening:
+      last.tree = undefined
+      if (late) break
+      continue
+    }
+    opened = true
+    if (fromBuild != null && labelIn(tree, fromBuild, width) != null) {
+      sceneShown = true
+    }
+    const top = back.y + back.height * HEADER_CHEVRONS
     const label = labelIn(tree, text, width)
     if (label != null) {
       const clear = middle(label) > top && middle(label) < foot
@@ -172,16 +204,17 @@ async function findRow<T>(
         const answer = read({ label, clear, tree, width })
         if (answer != null) return answer
       }
+      before = undefined
+    } else {
+      const shown = textsBetween(tree, top, foot)
+      if (shown === before) down = !down
+      before = shown
     }
+    if (late) break
 
-    const room = (foot - top) * 0.8
+    const room = (foot - top) * SCROLL_SHARE
     const center = (top + foot) / 2
-    const away =
-      label != null
-        ? middle(label) - center
-        : direction === 'DOWN'
-        ? room
-        : -room
+    const away = label != null ? middle(label) - center : down ? room : -room
     const x = Math.round(width / 2)
     last.tree = undefined
     for (let left = Math.abs(away); left > 0; left -= room * SCROLL_COAST) {
@@ -194,12 +227,41 @@ async function findRow<T>(
     }
     await device.waitForAnimationToEnd({ timeout: SETTLE_MS })
   }
-  const message = `No row "${text}" on the scene within ${ROW_WAIT_MS / 1000} s`
-  throw fromBuild
-    ? new HarnessError(
+  const waited = `within ${ROW_WAIT_MS / 1000} s`
+  if (!opened) {
+    throw new CheckpointFailure(
+      `No settings scene opened ${waited}, so no row "${text}" was looked for`
+    )
+  }
+  if (fromBuild != null && !sceneShown) {
+    throw new CheckpointFailure(
+      `The scene with "${fromBuild}" did not open ${waited}, so its row "${text}" was not found`
+    )
+  }
+  const message = `No row "${text}" on the scene ${waited}`
+  throw fromBuild == null
+    ? new CheckpointFailure(message)
+    : new HarnessError(
         `${message}: the build's configuration leaves it out, or the scroll never reached it`
       )
-    : new CheckpointFailure(message)
+}
+
+/** The texts a read has between two heights, and where: the same again when a scroll moved nothing. */
+function textsBetween(tree: HierarchyNode, top: number, foot: number): string {
+  const out: Array<string | number> = []
+  const walk = ({ bounds, children, text }: HierarchyNode): void => {
+    if (
+      bounds != null &&
+      text != null &&
+      middle(bounds) > top &&
+      middle(bounds) < foot
+    ) {
+      out.push(text, bounds.y)
+    }
+    for (const child of children ?? []) walk(child)
+  }
+  walk(tree)
+  return JSON.stringify(out)
 }
 
 /** On a settings scene, scrolls to the row with this label and taps it, and waits for what it opens. */
@@ -225,11 +287,7 @@ export async function tapSettingsRow(
   const { bounds } = await findRow(device, label, options, row =>
     row.clear ? { bounds: row.label } : undefined
   )
-  await device.tapOn({
-    point: `${Math.round(bounds.x + bounds.width / 2)}, ${Math.round(
-      bounds.y + bounds.height / 2
-    )}`
-  })
+  await tapCenter(device, { bounds })
   if (options.last != null) options.last.tree = undefined
 }
 
@@ -297,11 +355,7 @@ export async function setSwitch(
     return row.clear ? { was, bounds: row.label } : undefined
   })
   if (bounds != null) {
-    await device.tapOn({
-      point: `${Math.round(bounds.x + bounds.width / 2)}, ${Math.round(
-        bounds.y + bounds.height / 2
-      )}`
-    })
+    await tapCenter(device, { bounds })
     await waitForSwitch(device, label, !was, options.last)
   }
   return was
@@ -319,26 +373,33 @@ export async function waitForSwitch(
 ): Promise<void> {
   const { width } = await screenOf(device)
   last.tree = undefined
-  const deadline = Date.now() + SWITCH_WAIT_MS
-  while (Date.now() < deadline) {
-    const tree = await device.hierarchy()
-    const label = labelIn(tree, text, width)
-    // An iPhone may leave the switch out while its row spins:
-    if (label != null && switchOn(text, label, tree) === on) {
-      last.tree = tree
-      return
-    }
-    await new Promise(resolve => setTimeout(resolve, SWITCH_RETRY_MS))
-  }
-  throw new CheckpointFailure(
-    `"${text}" did not turn ${on ? 'on' : 'off'} within ${
-      SWITCH_WAIT_MS / 1000
-    } s of a tap`
+  last.tree = await readUntil(
+    device,
+    SAVE_WAIT_MS,
+    tree => {
+      const label = labelIn(tree, text, width)
+      // An iPhone may leave the switch out while its row spins:
+      return label != null && switchOn(text, label, tree) === on
+        ? tree
+        : undefined
+    },
+    SAVE_RETRY_MS
   )
+  if (last.tree == null) {
+    throw new CheckpointFailure(
+      `"${text}" did not turn ${on ? 'on' : 'off'} within ${
+        SAVE_WAIT_MS / 1000
+      } s of a tap`
+    )
+  }
 }
 
-/** The text to the right of a row's label, such as the currency's code. */
-function requireValue(text: string, { label, tree, width }: FoundRow): string {
+/** The texts to the right of a row's label: one, such as the currency's code, at rest. */
+function valuesOf({
+  label,
+  tree,
+  width
+}: Pick<FoundRow, 'label' | 'tree' | 'width'>): string[] {
   const values = new Set<string>()
   const walk = (node: HierarchyNode): void => {
     const { bounds } = node
@@ -359,44 +420,70 @@ function requireValue(text: string, { label, tree, width }: FoundRow): string {
     for (const child of node.children ?? []) walk(child)
   }
   walk(tree)
-  const [value] = values
-  if (value == null || values.size > 1) {
-    throw new HarnessError(
-      `The row "${text}" shows ${values.size} values, not one`
-    )
-  }
-  return value
+  return [...values]
 }
 
-/** What a row of a settings scene shows beside its label. */
-export interface RowToRead {
-  label: string
-  shows: 'switch' | 'value'
+/** Whether the switch on the row with this label is on. */
+export async function readSwitch(
+  device: EdgeDevice,
+  label: string,
+  options: RowOptions = {}
+): Promise<boolean> {
+  return await findRow(device, label, options, row => requireSwitch(label, row))
+}
+
+/** The text the row with this label shows beside it. */
+export async function readValue(
+  device: EdgeDevice,
+  label: string,
+  options: RowOptions = {}
+): Promise<string> {
+  return await findRow(device, label, options, row => {
+    const values = valuesOf(row)
+    if (values.length !== 1) {
+      throw new HarnessError(
+        `The row "${label}" shows ${values.length} values, not one`
+      )
+    }
+    return values[0]
+  })
 }
 
 /**
- * Reads several rows of one settings scene, in the scene's order: a switch
- * as whether it is on, a value as its text. An iPhone lists every row at
- * once but takes 7 s to 15 s to do it, so a read of the hierarchy answers
- * for every row it holds, and the next read is for a row it does not.
+ * Reads the row with this label until its value passes, for a change the row
+ * shows only once the app has saved it. Answers the last value it showed, for
+ * the caller to judge, or undefined while it showed none, or more than one.
  */
-export async function readRows(
+export async function waitForValue(
   device: EdgeDevice,
-  rows: RowToRead[],
+  label: string,
+  passes: (value: string) => boolean,
   options: RowOptions = {}
-): Promise<Array<boolean | string>> {
-  const out: Array<boolean | string> = []
-  const shared = { ...options, last: options.last ?? {} }
-  for (const { label, shows } of rows) {
-    out.push(
-      await findRow(device, label, shared, row =>
-        shows === 'switch'
-          ? requireSwitch(label, row)
-          : requireValue(label, row)
-      )
-    )
+): Promise<string | undefined> {
+  const last = options.last ?? {}
+  const valueIn = (row: Parameters<typeof valuesOf>[0]): string | undefined => {
+    const values = valuesOf(row)
+    return values.length === 1 ? values[0] : undefined
   }
-  return out
+  let { value, width } = await findRow(
+    device,
+    label,
+    { ...options, last },
+    row => ({ value: valueIn(row), width: row.width })
+  )
+  if (value != null && passes(value)) return value
+  last.tree = await readUntil(
+    device,
+    SAVE_WAIT_MS,
+    tree => {
+      const bounds = labelIn(tree, label, width)
+      value =
+        bounds == null ? undefined : valueIn({ label: bounds, tree, width })
+      return value != null && passes(value) ? tree : undefined
+    },
+    SAVE_RETRY_MS
+  )
+  return value
 }
 
 /**
@@ -412,21 +499,16 @@ export async function showsText(
 ): Promise<boolean> {
   const { width, height } = await screenOf(device)
   last.tree = undefined
-  const deadline = Date.now() + ELEMENT_WAIT_MS
-  while (Date.now() < deadline) {
-    const tree = await device.hierarchy()
+  last.tree = await readUntil(device, ELEMENT_WAIT_MS, tree => {
     const label = labelIn(tree, text, width)
-    if (
-      label != null &&
+    return label != null &&
       middle(label) > 0 &&
       middle(label) < height &&
       (gone == null || labelIn(tree, gone, width) == null)
-    ) {
-      last.tree = tree
-      return true
-    }
-  }
-  return false
+      ? tree
+      : undefined
+  })
+  return last.tree != null
 }
 
 /**
@@ -437,8 +519,10 @@ export async function showsText(
  */
 export async function dragWheel(device: EdgeDevice): Promise<void> {
   const { width } = await screenOf(device)
-  const tree = await hierarchyWith(device, WHEEL_SAVE, node =>
-    findInHierarchy(node, { text: WHEEL_SAVE })
+  const tree = await hierarchyWith(
+    device,
+    WHEEL_SAVE,
+    node => findInHierarchy(node, { text: WHEEL_SAVE }) != null
   )
   const title = findInHierarchy(tree, { text: WHEEL_TITLE })?.bounds
   const save = findInHierarchy(tree, { text: WHEEL_SAVE })?.bounds
@@ -471,7 +555,7 @@ export async function chooseDenomination(
   role?: string
 ): Promise<void> {
   const device = ctx.device(role)
-  await openSettingsRow(device, asset, { fromBuild: true })
+  await openSettingsRow(device, asset, { fromBuild: 'Detect & Enable Tokens' })
   await tapFirm(device, { text: ` - ${denomination}` })
   await device.waitForAnimationToEnd({ timeout: SETTLE_MS })
   await goBack(ctx, role)
@@ -498,8 +582,10 @@ export async function readWalletSymbols(
       .map(id => findInHierarchy(tree, { id }))
       .filter((row): row is HierarchyNode => row != null)
   // A row has its asset's own name until the wallet's name is synced:
-  const tree = await hierarchyWith(device, ids.join('" or "'), tree =>
-    rowsIn(tree).length === ids.length ? tree : undefined
+  const tree = await hierarchyWith(
+    device,
+    ids.join('" or "'),
+    tree => rowsIn(tree).length === ids.length
   )
   return rowsIn(tree).map((row, i) => {
     const symbols = new Set(
