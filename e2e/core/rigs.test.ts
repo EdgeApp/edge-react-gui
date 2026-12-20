@@ -13,7 +13,10 @@ import {
 import { openPasswordSignIn, SIGN_IN_TEXT } from '../rigs/login'
 import { dismissModals } from '../rigs/modals'
 import { SCROLLS_TO_END } from '../rigs/navigation'
-import { openNotificationsShowing } from '../rigs/notifications'
+import {
+  openNotification,
+  openNotificationsShowing
+} from '../rigs/notifications'
 import { appName, launchCameraUnasked } from '../rigs/permissions'
 import { type SentAlert, withBitcoinAlert } from '../rigs/priceAlert'
 import { WALLET_PRICES } from '../rigs/prices'
@@ -34,6 +37,7 @@ import {
 import { DEVELOP_APP_ID, PRODUCTION_APP_ID } from './appName'
 import { callCli, type CliOptions, type CliRunner } from './cliCalls'
 import type { EdgeE2eContext } from './context'
+import type { HierarchyNode } from './device'
 import { RATES_DATA } from './rateHistory'
 import { CheckpointFailure, HarnessError } from './result'
 
@@ -533,6 +537,85 @@ describe('cleanUp', () => {
       'cleanup failed: first failed',
       'cleanup failed: second failed'
     ])
+  })
+})
+
+describe('openNotification', () => {
+  it('fails for an iPhone notification the hierarchy gives no box', async () => {
+    const text = 'is up'
+    const device = makeFakeDevice({ screen: [text] })
+    const ctx: EdgeE2eContext = { ...contextOf(device), platform: () => 'ios' }
+    const error = await openNotification(ctx, text).catch(
+      (error: unknown) => error
+    )
+    expect(error).toBeInstanceOf(HarnessError)
+    expect((error as Error).message).toBe(
+      'The hierarchy gives no bounds for the notification "is up"'
+    )
+    expect(device.steps()).not.toContain('swipe')
+  })
+
+  const PUSH_TEXT = 'Bitcoin is up'
+  const PATTERN = '.*is up.*'
+  /** An iPhone's cell for the push; its age changes while it is listed. */
+  const cell = (age: string): HierarchyNode => ({
+    id: 'ListCell',
+    text: `EDGE, ${age}, ${PUSH_TEXT}`,
+    bounds: { x: 14, y: 645, width: 365, height: 79 }
+  })
+  /** The app's modal, whose message holds the push's text. */
+  const modal: HierarchyNode = {
+    id: `${PUSH_TEXT} Buy?`,
+    text: `${PUSH_TEXT} Buy?`
+  }
+
+  /** Opens the push on an iPhone that shows `looks` in turn after the swipe. */
+  const openOnIphone = async (
+    looks: HierarchyNode[]
+  ): Promise<{ reads: number; error: unknown }> => {
+    const device = makeFakeDevice({ screen: [PATTERN] })
+    let swiped = false
+    let reads = 0
+    const swipe = device.swipe
+    device.swipe = async params => {
+      swiped = true
+      return await swipe(params)
+    }
+    device.hierarchy = async () => ({
+      children: [
+        swiped ? looks[Math.min(reads++, looks.length - 1)] : cell('now')
+      ]
+    })
+    const ctx: EdgeE2eContext = { ...contextOf(device), platform: () => 'ios' }
+    const done = openNotification(ctx, PATTERN).catch((error: unknown) => error)
+    await jest.advanceTimersByTimeAsync(15000)
+    const error = await done
+    expect(device.steps().filter(step => step === 'swipe')).toHaveLength(1)
+    return { reads, error }
+  }
+
+  it("takes the app's modal, which holds the push's text, for an opened notification", async () => {
+    expect(await openOnIphone([modal])).toEqual({ reads: 1, error: undefined })
+  })
+
+  it('leaves an app that crashed on opening it to the caller', async () => {
+    const home = { id: 'Edge', text: 'Edge' }
+    expect(await openOnIphone([home])).toEqual({ reads: 1, error: undefined })
+  })
+
+  it('waits while Notification Center is still leaving', async () => {
+    expect(await openOnIphone([cell('now'), modal])).toEqual({
+      reads: 2,
+      error: undefined
+    })
+  })
+
+  it('blames the harness when the swipe opened nothing', async () => {
+    const { error } = await openOnIphone([cell('now'), cell('1m ago')])
+    expect(error).toBeInstanceOf(HarnessError)
+    expect((error as Error).message).toBe(
+      'The swipe did not open the notification ".*is up.*": Notification Center still shows it after 15 s'
+    )
   })
 })
 
