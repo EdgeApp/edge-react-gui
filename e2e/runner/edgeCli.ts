@@ -515,9 +515,10 @@ export function hideSessions(text: string): string {
  * Answer fields that hold a secret, as the CLI's JSON names them: every
  * field named `…Key` (an account's `loginKey`, `recoveryKey`, `otpKey`,
  * `pin2Key`, `dataKey` and `syncKey`, and a wallet's `bitcoinKey` and the
- * like), `otpResetToken`, and `pin`. A PIN is too short for `remember`.
+ * like), a bare `key` (`get-display-private-key`'s seed), `otpResetToken`,
+ * and `pin`. A PIN is too short for `remember`.
  */
-const KEY_FIELD = /("(?:[A-Za-z0-9]*Key|otpResetToken|pin)"\s*:\s*)"[^"]*"/g
+const KEY_FIELD = /("(?:[A-Za-z0-9]*Key|key|otpResetToken|pin)"\s*:\s*)"[^"]*"/g
 
 /** Hides the value of every key field in a JSON answer. */
 export function hideKeyFields(text: string): string {
