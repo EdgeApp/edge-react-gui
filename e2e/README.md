@@ -32,7 +32,7 @@ npm run -s e2e -- world build|verify <world> --stack <handle file>
 | Path                            | Holds                                                                                                                                                                                    |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                                                                     |
-| `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `swap`, `edgeCli`, `permissions`, `notifications`, `priceAlert`, `cleanUp`) and fixed `prices` |
+| `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `swap`, `edgeCli`, `permissions`, `notifications`, `priceAlert`, `cleanUp`, `pollUntil`) and fixed `prices` |
 | `core/`                         | the spec, the harness, its context, checkpoints, goldens, media, world tooling, `validate`, the lint, `manifest`, `select`, lanes                                                        |
 | `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it                                                      |
 | `fixtures/`                     | `stack/apiKeys.json`, `stack/fixedRates.json`, `stack/coinrank.json`, `stack/captcha.json`, and one folder per world under `worlds/`                                                     |
@@ -129,7 +129,10 @@ the runner's `--timeout=270` is the product's),
 `cliRequirePlugins(ctx, pluginIds)` (a harness error when one of the plugins is
 not on, naming the checkout's `config.json`, or the CLI's disabled plugins and
 the app's plugin table for one `config.json` cannot turn on), `cliSignIn(ctx,
-account)`, `cliWalletNames` and `cliLogout`.
+account)`, `cliWalletNames`, `cliWaitForWalletName` (until a change made on a
+phone reaches the CLI, for up to `PEER_SYNC_MS`), `cliWalletChanges(ctx)` (the
+wallets the CLI creates, renames and archives, which a signed-in phone shows
+within `PHONE_SYNC_MS`) and `cliLogout`.
 `tests/platform/devices/tour.e2e.ts` signs the CLI in to the world's account,
 after its first checkpoint, and checks it lists the wallets the app shows.
 

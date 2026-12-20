@@ -27,6 +27,7 @@ import {
   QUOTE_SEARCH_MS,
   QUOTE_SEARCH_TITLE
 } from '../rigs/swap'
+import { type FakeCliAnswer, makeCliContext } from '../test/fakeCli'
 import { type FakeDevice, makeFakeDevice, stepResult } from '../test/fakeDevice'
 import {
   type FakePushStack,
@@ -35,7 +36,6 @@ import {
   PUSH_ACCOUNT
 } from '../test/fakePushStack'
 import { DEVELOP_APP_ID, PRODUCTION_APP_ID } from './appName'
-import { callCli, type CliOptions, type CliRunner } from './cliCalls'
 import type { EdgeE2eContext } from './context'
 import type { HierarchyNode } from './device'
 import { RATES_DATA } from './rateHistory'
@@ -751,35 +751,11 @@ describe('openNotification', () => {
 })
 
 describe('the CLI rigs', () => {
+  /** A CLI that gives each raw answer in turn, then an empty one. */
   const cliCtx = (
-    answers: Array<{
-      code: number
-      stdout?: string
-      stderr?: string
-      killed?: boolean
-    }>
-  ): { ctx: EdgeE2eContext; calls: string[][] } => {
-    const calls: string[][] = []
-    // The runner's side answers each raw result in turn; `callCli` shapes it
-    // as `ctx.cli` does:
-    const runner: CliRunner = {
-      run: async args => {
-        calls.push(args)
-        const {
-          code,
-          stdout = '',
-          stderr = '',
-          killed
-        } = answers.shift() ?? { code: 0, stdout: '{}' }
-        return { code, stdout, stderr, ...(killed == null ? {} : { killed }) }
-      }
-    }
-    const ctx = {
-      cli: async (args: string[], opts?: CliOptions) =>
-        await callCli(runner, args, opts ?? {}, () => {})
-    } as unknown as EdgeE2eContext
-    return { ctx, calls }
-  }
+    answers: FakeCliAnswer[]
+  ): ReturnType<typeof makeCliContext> =>
+    makeCliContext(() => answers.shift() ?? { code: 0, stdout: '{}' })
   const asOkAnswer = asObject({ ok: asBoolean })
 
   it('answers the cleaned JSON of a call that succeeds', async () => {
