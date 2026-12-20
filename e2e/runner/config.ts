@@ -163,7 +163,10 @@ function readConfigFile(env: NodeJS.ProcessEnv): RunnerConfig {
   return out
 }
 
-/** Two `https` URLs on different hosts, with nowhere a key usually sits. */
+/**
+ * Two `https` URLs on different hosts, with no user, query or fragment. A key
+ * in the path is not seen, so nothing may print more of one than its host.
+ */
 function isServerPair(raw: unknown): boolean {
   if (!Array.isArray(raw) || raw.length !== 2) return false
   const hosts = raw.map(text => {
