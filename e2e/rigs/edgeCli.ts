@@ -101,7 +101,15 @@ export async function cliOk<T>(
   asAnswer: Cleaner<T>,
   opts?: CliOptions
 ): Promise<T> {
-  const answer = await ctx.cli(args, opts)
+  return cliJudge(args, await ctx.cli(args, opts), asAnswer)
+}
+
+/** What `cliOk` makes of the answer a call has already given. */
+export function cliJudge<T>(
+  args: string[],
+  answer: CliResult,
+  asAnswer: Cleaner<T>
+): T {
   const command = `edge-cli ${args[0] ?? ''}`
   if (answer.killed === true)
     throw new HarnessError(`${command} was killed at its time limit`)
@@ -128,16 +136,26 @@ export async function cliOk<T>(
   throw new CheckpointFailure(`${command} exited ${answer.code}${detail}`)
 }
 
-/** Signs the CLI in to a world's account or a fresh one, by its password. */
+/**
+ * Signs the CLI in to a world's account or a fresh one, by its password, and
+ * by its 2FA key when it has one. Both go in the call's environment, where
+ * the runner hides them from cli.log.
+ */
 export async function cliSignIn(
   ctx: EdgeE2eContext,
-  account: Pick<WorldAccount, 'username' | 'password'>
+  account: Pick<WorldAccount, 'username' | 'password'>,
+  otpKey?: string
 ): Promise<void> {
   await cliOk(
     ctx,
     ['login-with-password', `--username=${account.username}`],
     asObject({}),
-    { env: { EDGE_CLI_PASSWORD: account.password } }
+    {
+      env: {
+        EDGE_CLI_PASSWORD: account.password,
+        ...(otpKey == null ? {} : { EDGE_CLI_OTP_KEY: otpKey })
+      }
+    }
   )
 }
 

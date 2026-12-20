@@ -188,6 +188,14 @@
       "funds": false,
       "push": "capture",
       "scenarios": []
+    },
+    {
+      "id": "LANE22",
+      "name": "accounts-twoFactor",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["accounts/security/otp#enableAndLogin"]
     }
   ]
 }
