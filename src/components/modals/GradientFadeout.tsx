@@ -12,7 +12,7 @@ const END = { x: 0, y: 1 }
 /*
  * Used for adding a gradient fadeout to the bottom of a list modal
  */
-export const GradientFadeOut = (): React.ReactElement => {
+export const GradientFadeOut: React.FC = () => {
   const theme = useTheme()
   const styles = getStyles(theme)
   const color = theme.modal
