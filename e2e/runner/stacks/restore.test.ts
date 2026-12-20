@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { makeFakeControl } from '../test/fakeControl'
 import {
   type ControlClient,
   controlClient,
@@ -91,6 +92,20 @@ describe('controlClient', () => {
     assert.deepEqual(seen[0].body, { world: 'funded' })
   })
 
+  it("sets a login's IP validation", async () => {
+    const { fetchFn, seen } = fakeFetch(() => [200, '{"removed":2}'])
+    const client = controlClient(TARGET, fetchFn)
+    assert.deepEqual(await client.ipValidation('bG9naW4=', 'enforce'), {
+      removed: 2
+    })
+    assert.equal(
+      seen[0].url,
+      'https://control.p01.example.com/login/ipValidation'
+    )
+    assert.equal(seen[0].method, 'POST')
+    assert.deepEqual(seen[0].body, { loginId: 'bG9naW4=', mode: 'enforce' })
+  })
+
   it('throws on a non-2xx, naming the method, path and status', async () => {
     const { fetchFn } = fakeFetch(() => [401, 'no token'])
     await assert.rejects(controlClient(TARGET, fetchFn).restoreWorld('x'), {
@@ -109,15 +124,15 @@ describe('controlClient', () => {
 function scripted(
   replies: Array<Health | Error>
 ): ControlClient & { calls: number } {
-  const client = {
+  const client: ControlClient & { calls: number } = {
     calls: 0,
-    health: async () => {
-      const reply = replies[Math.min(client.calls++, replies.length - 1)]
-      if (reply instanceof Error) throw reply
-      return reply
-    },
-    registerKey: async () => ({}),
-    restoreWorld: async () => ({})
+    ...makeFakeControl({
+      health: async () => {
+        const reply = replies[Math.min(client.calls++, replies.length - 1)]
+        if (reply instanceof Error) throw reply
+        return reply
+      }
+    })
   }
   return client
 }
