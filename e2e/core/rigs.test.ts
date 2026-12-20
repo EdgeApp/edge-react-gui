@@ -491,30 +491,161 @@ describe('withBitcoinAlert', () => {
 })
 
 describe('openNotificationsShowing', () => {
-  it('opens the shade again only once the banner has left', async () => {
-    const text = 'is up'
-    const device = makeFakeDevice({ screen: [text] })
-    const ctx: EdgeE2eContext = {
-      ...contextOf(device),
-      platform: () => 'android'
+  const PUSH_TEXT = 'Bitcoin is up'
+  const step = (command: string, params: unknown): unknown => ({
+    command,
+    params
+  })
+  const look = (...texts: string[]): unknown => step('look', texts)
+  const HOME = step('pressKey', { key: 'Home' })
+  const SETTLED = step('waitForAnimationToEnd', {})
+  const DOWN = step('swipe', { start: '50%, 0%', end: '50%, 70%' })
+  const DOWN_IOS = step('swipe', { start: '10%, 0%', end: '10%, 70%' })
+  const UP_IOS = step('swipe', { start: '50%, 99%', end: '50%, 20%' })
+
+  /**
+   * Looks for the push on a phone whose reads, of the shade and of the home
+   * screen alike, show `looks` in turn and then the last one again, letting
+   * `ms` pass.
+   */
+  const showOn = async (
+    platform: 'android' | 'ios',
+    ms: number,
+    looks: string[][]
+  ): Promise<{ steps: unknown[]; waited: number; logs: string[] }> => {
+    const device = makeFakeDevice()
+    let reads = 0
+    device.hierarchy = async () => {
+      const texts = looks[Math.min(reads++, looks.length - 1)]
+      device.log.push({ command: 'look', params: texts })
+      return { children: texts.map(text => ({ text })) }
     }
-    const firstLook = [
-      'swipe',
-      'waitForAnimationToEnd',
-      'hierarchy',
-      'pressKey Home'
-    ]
-    const done = openNotificationsShowing(ctx, text)
-    await jest.advanceTimersByTimeAsync(7999)
-    expect(device.steps()).toEqual(firstLook)
-    await jest.advanceTimersByTimeAsync(1)
+    const roles = new Set<string | undefined>()
+    const asked =
+      <T>(answer: T) =>
+      (role?: string): T => {
+        roles.add(role)
+        return answer
+      }
+    const logs: string[] = []
+    const ctx = {
+      ...contextOf(device, logs),
+      device: asked(device),
+      platform: asked(platform)
+    } as unknown as EdgeE2eContext
+    const started = Date.now()
+    let waited = -1
+    const done = openNotificationsShowing(ctx, '.*is up.*', 'receiver').then(
+      () => {
+        waited = Date.now() - started
+      }
+    )
+    await jest.advanceTimersByTimeAsync(ms)
     await done
-    expect(device.steps()).toEqual([
-      ...firstLook,
-      'swipe',
-      'waitForAnimationToEnd'
+    // Every step is on the role's own phone:
+    expect([...roles]).toEqual(['receiver'])
+    return { steps: device.log, waited, logs }
+  }
+
+  it('opens the shade again at once when no banner shows the text', async () => {
+    const looks = [[PUSH_TEXT], [], [PUSH_TEXT]]
+    const { steps, waited } = await showOn('android', 0, looks)
+    expect(waited).toBe(0)
+    expect(steps).toEqual([
+      DOWN,
+      SETTLED,
+      look(PUSH_TEXT),
+      HOME,
+      // The home screen has no banner:
+      look(),
+      DOWN,
+      SETTLED,
+      look(PUSH_TEXT)
     ])
   })
+
+  it('opens the shade again only once the banner has left, and no later', async () => {
+    const { steps, waited } = await showOn('ios', 13000, [
+      ['Software Update'],
+      [PUSH_TEXT],
+      [PUSH_TEXT],
+      [PUSH_TEXT],
+      ['Edge'],
+      [PUSH_TEXT]
+    ])
+    // One look at the shade later, then two at the banner:
+    expect(waited).toBe(10000 + 2000)
+    expect(steps).toEqual([
+      DOWN_IOS,
+      SETTLED,
+      look('Software Update'),
+      // An iPhone's Notification Center goes back up before the next look:
+      UP_IOS,
+      HOME,
+      DOWN_IOS,
+      SETTLED,
+      look(PUSH_TEXT),
+      UP_IOS,
+      HOME,
+      look(PUSH_TEXT),
+      look(PUSH_TEXT),
+      look('Edge'),
+      DOWN_IOS,
+      SETTLED,
+      look(PUSH_TEXT)
+    ])
+  })
+
+  it('goes on looking when the shade opens again without the text', async () => {
+    const { steps, waited, logs } = await showOn('android', 10000, [
+      [PUSH_TEXT],
+      [],
+      ['Software Update'],
+      [PUSH_TEXT],
+      [],
+      [PUSH_TEXT]
+    ])
+    expect(waited).toBe(10000)
+    expect(steps).toEqual([
+      DOWN,
+      SETTLED,
+      look(PUSH_TEXT),
+      HOME,
+      look(),
+      DOWN,
+      SETTLED,
+      look('Software Update'),
+      HOME,
+      DOWN,
+      SETTLED,
+      look(PUSH_TEXT),
+      HOME,
+      look(),
+      DOWN,
+      SETTLED,
+      look(PUSH_TEXT)
+    ])
+    expect(logs).toEqual([])
+  })
+
+  it.each<[string, string, unknown, string[]]>([
+    ['a banner that never goes', PUSH_TEXT, look(PUSH_TEXT), []],
+    // Only a shade read without the text is said to lack it:
+    [
+      'a text that never shows',
+      'Software Update',
+      HOME,
+      ['no ".*is up.*" in the shade after 120 s']
+    ]
+  ])(
+    'leaves the shade open at its deadline, after %s',
+    async (_name, shown, last, said) => {
+      const { steps, waited, logs } = await showOn('android', 120000, [[shown]])
+      expect(waited).toBe(120000)
+      expect(logs).toEqual(said)
+      expect(steps.slice(-4)).toEqual([last, DOWN, SETTLED, look(shown)])
+    }
+  )
 })
 
 describe('cleanUp', () => {

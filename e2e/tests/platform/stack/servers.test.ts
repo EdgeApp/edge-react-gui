@@ -206,7 +206,8 @@ describe('the stack servers spec', () => {
       waitForAnimationToEnd: async () => {
         steps.push('settled')
       },
-      // Each read shows the next look's texts; past the list, the alert:
+      // Each read shows the next look's texts; past the list, the alert. A
+      // look at the shade and one at the home screen read alike:
       hierarchy: async () => {
         const texts = looks[look++] ?? [ALERT]
         steps.push({ look: texts })
@@ -295,10 +296,12 @@ describe('the stack servers spec', () => {
       if (rates == null) throw new Error('UnitsNotReady')
     })
     const removeDocs = jest.fn(async () => {})
-    const ctx = pushRealContext(SENT, { setFixedRates, removeDocs }, [])
+    const ctx = pushRealContext(SENT, { setFixedRates, removeDocs }, [], {
+      looks: [[ALERT], []]
+    })
 
     const done = spec.scenarios.pushReal(ctx).catch((error: unknown) => error)
-    await jest.advanceTimersByTimeAsync(8000)
+    await jest.advanceTimersByTimeAsync(0)
     expect(await done).toEqual(new Error('UnitsNotReady'))
     expect(ctx.checkpoint).toHaveBeenCalledWith(
       'push-real-shade',
@@ -307,37 +310,26 @@ describe('the stack servers spec', () => {
     expect(removeDocs).toHaveBeenCalled()
   })
 
-  it('pushReal looks at the shade until the alert shows, then opens it again once its banner has settled, and puts it away at the end', async () => {
-    const steps: unknown[] = []
-    // The alert is not in yet, then shows (on the banner or in the list):
-    const ctx = pushRealContext(SENT, CLEAN, [], {
-      platform: 'ios',
-      steps,
-      looks: [['Software Update'], [ALERT]]
-    })
+  const DOWN_ANDROID = { swipe: { start: '50%, 0%', end: '50%, 70%' } }
 
-    const done = spec.scenarios.pushReal(ctx)
-    await jest.advanceTimersByTimeAsync(10000 + 8000)
-    await done
+  it('pushReal opens the shade again at once when no banner shows the alert', async () => {
+    const steps: unknown[] = []
+    await spec.scenarios.pushReal(
+      pushRealContext(SENT, CLEAN, [], { steps, looks: [[ALERT], []] })
+    )
     expect(steps).toEqual([
       // Edge goes to the background before the price moves:
       HOME,
-      DOWN_IOS,
-      'settled',
-      { look: ['Software Update'] },
-      // An iPhone's Notification Center goes back up before the next look:
-      UP_IOS,
-      HOME,
-      DOWN_IOS,
+      DOWN_ANDROID,
       'settled',
       { look: [ALERT] },
-      UP_IOS,
       HOME,
-      DOWN_IOS,
+      // The home screen has no banner:
+      { look: [] },
+      DOWN_ANDROID,
       'settled',
+      { look: [ALERT] },
       'push-real-shade',
-      // The cleanup leaves no Cover Sheet down, which would lock the phone:
-      UP_IOS,
       HOME
     ])
   })
@@ -356,7 +348,7 @@ describe('the stack servers spec', () => {
     })
 
     const done = spec.scenarios.pushReal(ctx).catch((error: unknown) => error)
-    await jest.advanceTimersByTimeAsync(130000)
+    await jest.advanceTimersByTimeAsync(120000)
     expect(await done).toEqual(new Error('not visible'))
     expect(logs).toContain(
       'no ".*Bitcoin \\(BTC\\) is up.*" in the shade after 120 s'
@@ -367,27 +359,6 @@ describe('the stack servers spec', () => {
       { look: ['Software Update'] },
       'push-real-shade',
       UP_IOS,
-      HOME
-    ])
-  })
-
-  it("pushReal opens and closes an Android phone's shade with Home alone", async () => {
-    const steps: unknown[] = []
-    const ctx = pushRealContext(SENT, CLEAN, [], { steps })
-
-    const done = spec.scenarios.pushReal(ctx)
-    await jest.advanceTimersByTimeAsync(8000)
-    await done
-    const down = { swipe: { start: '50%, 0%', end: '50%, 70%' } }
-    expect(steps).toEqual([
-      HOME,
-      down,
-      'settled',
-      { look: [ALERT] },
-      HOME,
-      down,
-      'settled',
-      'push-real-shade',
       HOME
     ])
   })
