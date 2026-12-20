@@ -57,6 +57,7 @@ import {
   setupStatusOf,
   statusOf
 } from './errors'
+import type { LaneAccount } from './freshAccount'
 import { osMajorOf, pinsFor, readSuite, scenarioPrefix } from './goldens'
 import { type NormalizedNeeds, readNeeds } from './harness'
 import { MasonWatch, spanOf } from './masonOutage'
@@ -358,6 +359,7 @@ export async function runLane(
   )}-${stackSuffix()}`
   const laneDir = resolve(options.runDir ?? join(config.runsDir, runId))
   const phone: LanePhone = { label: leaseLabel(runId) }
+  const laneAccount: LaneAccount = {}
   const result: LaneResult = {
     lane: lane.name,
     id: lane.id,
@@ -503,8 +505,11 @@ export async function runLane(
           `${specId.replace(/[^A-Za-z0-9_-]+/g, '_')}-${scenario}`
         ),
         apps: {},
-        phone
+        phone,
+        laneAccount
       })
+      // One that did not pass may have left the shared account changed:
+      if (answer.status !== 'passed') laneAccount.account = undefined
       result.scenarios[index] = {
         id,
         status: answer.status,

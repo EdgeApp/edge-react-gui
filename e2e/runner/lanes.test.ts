@@ -410,6 +410,58 @@ describe('lane run', () => {
     assert.equal(count(b.events, 'cli close'), 3)
   })
 
+  it('shares one fresh account among its scenarios, until one does not pass', async () => {
+    const share = 'await ctx.accounts.freshAccount({ shared: true })'
+    const b = await bench({
+      extra: 'cli: true,',
+      scenarios: {
+        one: `async ctx => { ${share} }`,
+        two: `async ctx => { ${share}; throw new Error('left it changed') }`,
+        three: `async ctx => { ${share} }`,
+        four: `async ctx => { ${share} }`
+      }
+    })
+    b.deps.edgeCli = async () => ({
+      open: () => ({
+        run: async args => {
+          b.events.push(`cli ${args.join(' ')}`)
+          return {
+            code: 0,
+            stdout: JSON.stringify({ sessionId: 'sess_1', rootLoginId: '1' }),
+            stderr: ''
+          }
+        },
+        close: async () => {}
+      })
+    })
+    const answer = await b.lane()
+    assert.deepEqual(
+      laneJson(answer).scenarios.map(row => [row.status, row.reason]),
+      [
+        ['passed', undefined],
+        ['failed', 'left it changed'],
+        ['passed', undefined],
+        ['passed', undefined]
+      ]
+    )
+    const calls = b.events
+      .map(event =>
+        /^cli (create-account|login-with-password) --username=(.*)$/.exec(event)
+      )
+      .filter(match => match != null)
+      .map(match => [match?.[1], match?.[2]])
+    const [first, third] = [calls[0][1], calls[2][1]]
+    assert.notEqual(first, third)
+    assert.deepEqual(calls, [
+      ['create-account', first],
+      ['login-with-password', first],
+      ['create-account', third],
+      ['login-with-password', third]
+    ])
+    const text = readFileSync(join(answer.laneDir, LANE_JSON), 'utf8')
+    assert.ok(!text.includes(String(first)), text)
+  })
+
   it("keeps a failed lane's stack, runs the rest, and releases the phone", async () => {
     const b = await bench({
       scenarios: {
