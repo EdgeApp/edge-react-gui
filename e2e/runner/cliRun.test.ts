@@ -41,6 +41,7 @@ import {
 } from './test/fakeMason'
 import { BUILD, FIXTURE_SPEC, fixtureCheckout, STACK } from './test/fakeRun'
 import { fakeSpaces, testConfig } from './test/fakes'
+import { secretFiles, writeSecretWorld } from './test/fakeSecretWorld'
 
 afterEach(() => {
   forgetAll()
@@ -1049,6 +1050,23 @@ Module._load = (id, ...rest) => id === './lanes'
       assert.ok(readFileSync(file).equals(s.fake.buildBytes(build.id)))
       assert.equal(typeof (await deps.goldens()).get, 'function')
       assert.equal(typeof deps.control(STACK).restoreWorld, 'function')
+      // A pin of the checkout, whose blob the Space does not hold:
+      const { checkout } = fixtureCheckout()
+      writeSecretWorld(checkout, secretFiles('secret-wired'))
+      const withSpace = runDepsOf(
+        full,
+        wiringOf(s.env, {}),
+        { s3For: () => fakeSpaces() },
+        () => undefined,
+        s.env
+      )
+      await assert.rejects(withSpace.secretWorld(checkout, 'secret-wired'), {
+        name: 'Blocked',
+        message: `the testing Space has no blob ${'a'.repeat(
+          64
+        )} of world secret-wired`
+      })
+      assert.equal(typeof withSpace.nonces().nonce, 'function')
       await deps.sleep(1)
       assert.ok(deps.now() instanceof Date)
       const bare = { HOME: s.home }

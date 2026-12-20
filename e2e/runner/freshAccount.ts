@@ -16,7 +16,7 @@
 import { randomBytes } from 'node:crypto'
 
 import { errorMessage } from '../../src/util/errorMessage'
-import { type CliRunner, parseCliJson } from '../core/cliCalls'
+import type { CliRunner } from '../core/cliCalls'
 import type {
   AccountMaker,
   Credentials,
@@ -25,7 +25,7 @@ import type {
 } from '../core/context'
 import { HarnessError } from '../core/result'
 import { loginIdToBase64 } from '../core/worlds'
-import { cliErrorCode } from '../rigs/edgeCli'
+import { cliStep } from './edgeCli'
 import { remember } from './redact'
 import type { ControlClient } from './stacks/restore'
 
@@ -91,8 +91,8 @@ export function newCredentials(
 export function makeFreshAccounts(deps: FreshAccountDeps): AccountMaker {
   const { cli, control, runId, laneAccount, now = Date.now } = deps
 
-  const stepFailed = (command: string, why: string): HarnessError =>
-    new HarnessError(`Fresh account: ${command} ${why}`)
+  const failed = (why: string): HarnessError =>
+    new HarnessError(`Fresh account: ${why}`)
 
   /** Runs one CLI step, and answers its JSON, or nothing when it printed none. */
   const step = async (
@@ -102,18 +102,9 @@ export function makeFreshAccounts(deps: FreshAccountDeps): AccountMaker {
     if (cli == null) {
       throw new HarnessError("A fresh account needs the spec's cli: true")
     }
-    const failed = (why: string): HarnessError => stepFailed(args[0], why)
-    const answer = await cli.run(args, env).catch((error: unknown) => {
-      throw failed(`did not run: ${errorMessage(error)}`)
+    return await cliStep(cli, args, env).catch((error: unknown) => {
+      throw failed(errorMessage(error))
     })
-    if (answer.killed === true) throw failed('was killed at its time limit')
-    if (answer.code !== 0) {
-      const code = cliErrorCode(answer)
-      throw failed(
-        `exited ${answer.code}${code == null ? '' : ` with ${code}`}`
-      )
-    }
-    return (parseCliJson(answer.stdout) ?? {}) as Record<string, unknown>
   }
 
   /** Runs one CLI step that must answer a string field. */
@@ -124,7 +115,7 @@ export function makeFreshAccounts(deps: FreshAccountDeps): AccountMaker {
   ): Promise<string> => {
     const value = (await step(args, env))[field]
     if (typeof value !== 'string') {
-      throw stepFailed(args[0], `answered no ${field}`)
+      throw failed(`${args[0]} answered no ${field}`)
     }
     return value
   }
@@ -179,10 +170,7 @@ export function makeFreshAccounts(deps: FreshAccountDeps): AccountMaker {
     try {
       loginId = loginIdToBase64(rootLoginId)
     } catch {
-      throw stepFailed(
-        'account-info',
-        'answered a rootLoginId that is not base58'
-      )
+      throw failed('account-info answered a rootLoginId that is not base58')
     }
     await control
       .ipValidation(loginId, ipValidation)

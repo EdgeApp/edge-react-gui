@@ -9,7 +9,9 @@
 //      procured; a missing one blocks, naming it, and so does a malformed
 //      PUSH_FIREBASE_ADMIN for a delivering stack the run brings up. A
 //      `--stack` handle is read here too, and refused when its push mode is
-//      not the one the scenario's `stackOptions` ask for;
+//      not the one the scenario's `stackOptions` ask for. A secret world
+//      (secretWorlds.ts) is fetched here, into memory only, and a wrong hash
+//      blocks;
 //   4. resolve and build the composition (the builds server), and take each
 //      app's id (appIdsOf); a missing one, or an override naming another app
 //      than the build's, blocks;
@@ -49,6 +51,8 @@ import { join } from 'node:path'
 
 import { errorMessage } from '../../src/util/errorMessage'
 import { NPM_PIN } from '../core/composition'
+import { isSecretWorld } from '../core/worlds'
+import type { WorldFiles } from '../stack/world'
 import {
   type AppPhase,
   installBuild,
@@ -113,6 +117,7 @@ import {
   type Timers
 } from './mesh'
 import { hide } from './redact'
+import type { NonceClient } from './spendReaders'
 import type { ApiKeyPair } from './stacks/baseline'
 import { stackSuffix, stampOf } from './stacks/names'
 import { readApiKeys } from './stacks/pool'
@@ -226,6 +231,10 @@ export interface RunDeps {
   readStack: (ref: string) => Promise<StackHandle>
   control: (handle: StackHandle) => ControlClient
   goldens: () => Promise<GoldenStore>
+  /** Fetches a secret world by the checkout's pin (secretWorlds.ts `fetchRunWorld`). */
+  secretWorld: (checkout: string, world: string) => Promise<WorldFiles>
+  /** Makes the nonce reader of a lane's check of its secret worlds. */
+  nonces: () => NonceClient
   download: (buildId: number, path: string) => Promise<void>
   /** Builds the checkout's CLI (edgeCli.ts), for a spec that declares `cli: true`. */
   edgeCli: (checkout: string) => Promise<EdgeCli>
@@ -253,6 +262,10 @@ export interface RunAnswer {
   exitCode: number
   runDir: string
   reason?: string
+  /** The secret worlds its own code ran on; absent when that code never ran. */
+  secretWorlds?: string[]
+  /** The role of each account it asked for; absent when the harness left no record. */
+  accountRoles?: string[]
 }
 
 const SURFACE_PLATFORM: Record<string, Platform> = {
@@ -348,7 +361,7 @@ export function pickSurface(
 }
 
 /** Reads a run's result.json, or undefined. */
-function readResult(runDir: string): any {
+export function readResult(runDir: string): any {
   const file = join(runDir, 'result.json')
   if (!existsSync(file)) return undefined
   try {
@@ -542,6 +555,7 @@ export async function runTest(
   let status: RunStatus = 'harness-error'
   let reason: string | undefined
   let result: any
+  let ranOn: string[] | undefined
   try {
     // 1. The test and its harness:
     const loaded = deps.load(options.file)
@@ -600,6 +614,9 @@ export async function runTest(
       specSecrets: needs.secrets,
       push
     })
+    const secretWorlds: Record<string, WorldFiles> = {}
+    for (const world of needs.fixtures.filter(isSecretWorld))
+      secretWorlds[world] = await deps.secretWorld(checkout, world)
     const platform = SURFACE_PLATFORM[surface.surface]
     partial.surface = surface.surface
     const secrets: Record<string, string> = {}
@@ -711,7 +728,7 @@ export async function runTest(
     }
     setPhase('restore')
     const fixtures: Record<string, string> = {}
-    await restoreWorlds(deps.control(stack), needs.fixtures, say)
+    await restoreWorlds(deps.control(stack), needs.fixtures, say, secretWorlds)
     for (const world of needs.fixtures)
       fixtures[world] = join(checkout, 'e2e', 'fixtures', 'worlds', world)
 
@@ -882,6 +899,7 @@ export async function runTest(
     let running: Promise<unknown> = Promise.resolve()
     try {
       await containment.within(runId, async () => {
+        ranOn = Object.keys(secretWorlds)
         running = harness.runScenario(
           spec,
           scenario,
@@ -896,7 +914,14 @@ export async function runTest(
               runId,
               laneAccount: options.laneAccount,
               now: deps.clock
-            })
+            }),
+            worlds: Object.fromEntries(
+              Object.entries(secretWorlds).map(([world, files]) => [
+                world,
+                files.accounts.accounts
+              ])
+            ),
+            hide: hideValues
           },
           { log: say }
         )
@@ -1018,8 +1043,22 @@ export async function runTest(
     }
     writeHidden(runDir, 'result.json', merged)
   }
+  if (phone == null)
+    for (const world of ranOn ?? [])
+      say(
+        `world ${world}: nothing checked whether its accounts sent anything; only a lane does`
+      )
   say(`${status}${reason == null ? '' : `: ${reason}`}`)
-  return { status, exitCode: EXIT_CODES[status], runDir, reason }
+  return {
+    status,
+    exitCode: EXIT_CODES[status],
+    runDir,
+    reason,
+    secretWorlds: ranOn,
+    accountRoles: Array.isArray(result?.accountRoles)
+      ? result.accountRoles
+      : undefined
+  }
 }
 
 /** The composition as result.json records it: module → commit or version. */
