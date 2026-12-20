@@ -57,7 +57,11 @@ import {
   type EdgeGuiPluginOptions,
   type InfoServerResponse
 } from '../util/internalTypes'
-import { getEvmApprovalData, getEvmDepositWithExpiryData } from './defiUtils'
+import {
+  getEvmApprovalData,
+  getEvmDepositWithExpiryData,
+  getEvmSendGasLimit
+} from './defiUtils'
 
 const EXCHANGE_INFO_UPDATE_FREQ_MS = 10 * 60 * 1000 // 2 min
 const INBOUND_ADDRESSES_UPDATE_FREQ_MS = 10 * 60 * 1000 // 2 min
@@ -79,7 +83,6 @@ const DIVIDE_PRECISION = 18
 
 // Thorchain max units per 1 unit of any supported currency
 export const THOR_LIMIT_UNITS = '100000000'
-const EVM_SEND_GAS = '80000'
 
 interface PolicyCurrencyInfo {
   type: 'utxo' | 'evm'
@@ -827,7 +830,7 @@ const stakeRequest = async (
     spendInfo.networkFeeOption = 'custom'
     spendInfo.customNetworkFee = {
       ...spendInfo.customNetworkFee,
-      gasLimit: EVM_SEND_GAS
+      gasLimit: getEvmSendGasLimit(pluginId)
     }
   }
 
@@ -1269,7 +1272,7 @@ const unstakeRequestInner = async (
     spendInfo.networkFeeOption = 'custom'
     spendInfo.customNetworkFee = {
       ...spendInfo.customNetworkFee,
-      gasLimit: EVM_SEND_GAS
+      gasLimit: getEvmSendGasLimit(pluginId)
     }
   }
 
@@ -1541,7 +1544,7 @@ const claimRequest = async (
     spendInfo.networkFeeOption = 'custom'
     spendInfo.customNetworkFee = {
       ...spendInfo.customNetworkFee,
-      gasLimit: EVM_SEND_GAS
+      gasLimit: getEvmSendGasLimit(pluginId)
     }
   }
 
