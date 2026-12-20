@@ -160,4 +160,21 @@ describe('makeCouchClient', () => {
     expect(error).toBeInstanceOf(CouchError)
     expect((error as CouchError).status).toBe(409)
   })
+
+  it('lists the databases and brings a view up to date', async () => {
+    const { calls, fetch } = scriptedFetch([
+      { body: ['_users', 'login-accesses-2026'] },
+      { body: { rows: [] } },
+      { body: { rows: [] } }
+    ])
+    const couch = makeCouchClient('http://127.0.0.1:5984', fetch)
+    expect(await couch.databases()).toEqual(['_users', 'login-accesses-2026'])
+    await couch.updateView('login-accesses-2026', 'login-ip', 'ip', 'a+/b=')
+    await couch.updateView('login-accesses-2026', 'global-ip', 'ip')
+    expect(calls.map(call => `${call.method} ${call.url}`)).toEqual([
+      'GET http://127.0.0.1:5984/_all_dbs',
+      'GET http://127.0.0.1:5984/login-accesses-2026/_partition/a%2B%2Fb%3D/_design/login-ip/_view/ip?limit=1&update=true',
+      'GET http://127.0.0.1:5984/login-accesses-2026/_design/global-ip/_view/ip?limit=1&update=true'
+    ])
+  })
 })

@@ -143,7 +143,8 @@ describe('the run, devices and goldens commands', () => {
             control: () => ({
               health: async () => ({ active: true, units: {} }),
               registerKey: async () => ({}),
-              restoreWorld: async () => ({})
+              restoreWorld: async () => ({}),
+              ipValidation: async () => ({})
             }),
             sleep: async () => undefined
           }
@@ -419,7 +420,8 @@ Module._load = (id, ...rest) => id === './lanes'
               control: () => ({
                 health: async () => ({ active: true, units: {} }),
                 registerKey: async () => ({}),
-                restoreWorld: async () => ({})
+                restoreWorld: async () => ({}),
+                ipValidation: async () => ({})
               }),
               sleep: async () => undefined
             }

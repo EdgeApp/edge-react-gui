@@ -91,6 +91,20 @@ describe('controlClient', () => {
     assert.deepEqual(seen[0].body, { world: 'funded' })
   })
 
+  it("sets a login's IP validation", async () => {
+    const { fetchFn, seen } = fakeFetch(() => [200, '{"removed":2}'])
+    const client = controlClient(TARGET, fetchFn)
+    assert.deepEqual(await client.ipValidation('bG9naW4=', 'enforce'), {
+      removed: 2
+    })
+    assert.equal(
+      seen[0].url,
+      'https://control.p01.example.com/login/ipValidation'
+    )
+    assert.equal(seen[0].method, 'POST')
+    assert.deepEqual(seen[0].body, { loginId: 'bG9naW4=', mode: 'enforce' })
+  })
+
   it('throws on a non-2xx, naming the method, path and status', async () => {
     const { fetchFn } = fakeFetch(() => [401, 'no token'])
     await assert.rejects(controlClient(TARGET, fetchFn).restoreWorld('x'), {
@@ -117,7 +131,8 @@ function scripted(
       return reply
     },
     registerKey: async () => ({}),
-    restoreWorld: async () => ({})
+    restoreWorld: async () => ({}),
+    ipValidation: async () => ({})
   }
   return client
 }

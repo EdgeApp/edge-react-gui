@@ -10,10 +10,15 @@ export interface FakeCouch extends CouchClient {
   readonly dbs: Map<string, Map<string, CouchDoc[]>>
   /** Every revision ever purged, as `db/id@rev`. */
   readonly purged: string[]
+  /** Every view brought up to date, as `db/design/view`, then any `/partition`. */
+  readonly updated: string[]
   /** Seeds a document at an exact revision. */
   seed: (db: string, doc: CouchDoc) => void
   winner: (db: string, id: string) => CouchDoc | undefined
 }
+
+/** The order Mango compares strings in, where `;` comes before `:`. */
+const icu = new Intl.Collator('en')
 
 function revNumber(rev: string | undefined): number {
   return Number((rev ?? '0-').split('-')[0])
@@ -24,8 +29,11 @@ function matchValue(value: unknown, condition: unknown): boolean {
     const ops = condition as Record<string, unknown>
     return Object.entries(ops).every(([op, arg]) => {
       if (op === '$in') return (arg as unknown[]).includes(value)
-      if (op === '$gt') return typeof value === 'string' && value > String(arg)
-      if (op === '$lt') return typeof value === 'string' && value < String(arg)
+      if (op === '$gt' || op === '$lt') {
+        if (typeof value !== 'string') return false
+        const order = icu.compare(value, String(arg))
+        return op === '$gt' ? order > 0 : order < 0
+      }
       if (op === '$eq') return value === arg
       throw new Error(`fake couch: no ${op}`)
     })
@@ -58,6 +66,7 @@ export function matchSelector(doc: CouchDoc, selector: object): boolean {
 export function makeFakeCouch(): FakeCouch {
   const dbs = new Map<string, Map<string, CouchDoc[]>>()
   const purged: string[] = []
+  const updated: string[] = []
   let counter = 0
 
   function table(db: string): Map<string, CouchDoc[]> {
@@ -86,6 +95,7 @@ export function makeFakeCouch(): FakeCouch {
   return {
     dbs,
     purged,
+    updated,
     winner,
     seed: addLeaf,
 
@@ -159,6 +169,15 @@ export function makeFakeCouch(): FakeCouch {
           _deleted: true
         }
       ])
+    },
+
+    async databases() {
+      return [...dbs.keys()].sort()
+    },
+
+    async updateView(db, design, view, partition) {
+      const at = partition == null ? '' : `/${partition}`
+      updated.push(`${db}/${design}/${view}${at}`)
     }
   }
 }

@@ -65,6 +65,39 @@ export interface CheckpointOptions {
   budgetUsd?: number
 }
 
+/** What signs in to an account. A fresh account's live in the runner's memory only. */
+export interface Credentials {
+  username: string
+  password: string
+  pin: string
+}
+
+export interface FreshAccount extends Credentials {
+  /** The root login id, base64, as the login server stores it. */
+  loginId: string
+  /** The scenario's CLI session, signed in to the account. */
+  sessionId: string
+}
+
+export interface FreshAccountOptions {
+  /**
+   * Whether the login server challenges the account's next password login
+   * from a new device; `bypass`, which never does, by default.
+   */
+  ipValidation?: 'bypass' | 'enforce'
+  /**
+   * Takes the account the lane's scenarios share, or makes it, for a scenario
+   * that leaves it as it found it. Not with `enforce`.
+   */
+  shared?: boolean
+}
+
+/** The runner's side of `ctx.freshAccount` and `ctx.newCredentials`. */
+export interface AccountMaker {
+  freshAccount: (options?: FreshAccountOptions) => Promise<FreshAccount>
+  newCredentials: () => Credentials
+}
+
 /** What a scenario sees: its devices, apps, accounts and stack, checkpoints and media. */
 export interface EdgeE2eContext {
   device: (role?: string) => EdgeDevice
@@ -73,6 +106,15 @@ export interface EdgeE2eContext {
   app: (kindOrRole?: AppKind | string) => string
   /** A world account by its role in `accounts.json`. */
   account: (role: string) => WorldAccount
+  /**
+   * Makes an account nobody has used before, with the scenario's CLI left
+   * signed in to it. The spec declares `cli: true`. Call it before driving
+   * the app, and an `enforce` account last: a `bypass` one restarts the login
+   * server. `e2e/README.md` says what ends an `enforce` account's promise.
+   */
+  freshAccount: (options?: FreshAccountOptions) => Promise<FreshAccount>
+  /** Random credentials for an account the app itself creates. */
+  newCredentials: () => Credentials
   stack: {
     name: string
     hosts: StackHandle['hosts']
@@ -126,6 +168,8 @@ export interface ContextParts {
   secrets: Record<string, string>
   /** The runner's CLI, when the spec declares `cli: true`. */
   cli?: CliRunner
+  /** The runner's account functions. */
+  accountMaker?: AccountMaker
   checkpoint: EdgeE2eContext['checkpoint']
   recordScreen: EdgeE2eContext['recordScreen']
   streamScreen: EdgeE2eContext['streamScreen']
@@ -151,6 +195,13 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
     return found
   }
 
+  function accountMaker(): AccountMaker {
+    if (parts.accountMaker == null) {
+      throw new HarnessError('The runner gave no account functions')
+    }
+    return parts.accountMaker
+  }
+
   const platform = (role?: string): Platform =>
     SURFACE_PLATFORM[classSurface(pick(role).deviceClass)]
 
@@ -172,6 +223,13 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
       }
       return found
     },
+    async freshAccount(options) {
+      if (parts.cli == null) {
+        throw new HarnessError("ctx.freshAccount needs the spec's cli: true")
+      }
+      return await accountMaker().freshAccount(options)
+    },
+    newCredentials: () => accountMaker().newCredentials(),
     stack: parts.stack,
     composition: parts.composition ?? {},
     secret(name) {

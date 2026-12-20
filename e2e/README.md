@@ -63,7 +63,8 @@ Then add each scenario to its lane in `lanes.json` and run `manifest`.
 
 A scenario takes an `EdgeE2eContext`: `ctx.device(role)`, the Mason device the
 runner leased for the role; `ctx.platform(role)`; `ctx.app(kind or role)`;
-`ctx.account(role)`, from the world's `accounts.json`; `ctx.stack.control`, the
+`ctx.account(role)`, from the world's `accounts.json`; `ctx.freshAccount()` and
+`ctx.newCredentials()`, for an account nobody has used ([below](#fresh-accounts)); `ctx.stack.control`, the
 stack's control routes; `ctx.secret(name)`, declared names only;
 `ctx.composition`, the modules the app was built from (module → commit, or
 `npm:<version>`; a module the run did not name may be absent);
@@ -74,7 +75,7 @@ writes.
 - Name a test for the behaviour it proves.
 - A scenario sets up its own state and depends on no other scenario.
 - Drive the app through the device's Mason commands. `ctx.device` has a method for every command the installed `@edge.app/mason-types` lists, with Mason's own fields, most often `tapOn`, `inputText`, `pressKey`, `swipe`, `scroll`, `scrollUntilVisible`, `assertVisible`, `assertNotVisible`, `waitForAnimationToEnd`, `openLink`, `launchApp` and `killApp`; `device.command(name, value)` sends one newer than those types. The reference is `engine/docs/daemon/commands.md` in the Mason repository (EdgeApp/mason). A command that takes no value is called with none: `device.hideKeyboard()`.
-- A command's local files go to the phone's node and back: an input (`addMedia`'s `files`, `assertScreenshot`'s `path`, a `runFlow`'s `file`) is uploaded, and an output (`takeScreenshot`'s `path`, `assertScreenshot`'s `captureOut`) is fetched. A relative path, of either kind, is under the run's directory, so name a file of the checkout by its full path (`join(__dirname, …)`). One file lands elsewhere: after a mismatch, `assertScreenshot` writes `<name>_diff.png` beside its reference `<name>.png`. `ctx.checkpoint` writes only in the run's directory, but a spec that calls `assertScreenshot` on a reference in the checkout finds that image in the checkout, and does not commit it.
+- A command's local files go to the phone's node and back: an input (`addMedia`'s `files`, `assertScreenshot`'s `path`) is uploaded, and an output (`takeScreenshot`'s `path`, `assertScreenshot`'s `captureOut`) is fetched. A relative path, of either kind, is under the run's directory, so name a file of the checkout by its full path (`join(__dirname, …)`). One file lands elsewhere: after a mismatch, `assertScreenshot` writes `<name>_diff.png` beside its reference `<name>.png`. `ctx.checkpoint` writes only in the run's directory, but a spec that calls `assertScreenshot` on a reference in the checkout finds that image in the checkout, and does not commit it.
 - Launch with `launchCleared` (`rigs/launch.ts`), never `clearState`. The runner has cleared the app and pointed it at the stack with `edge://e2e/stack?name=<pool name>`, and clearing again would erase the saved stack. The one exception is a scenario that checks the app off a stack, as its last step: `launchOffStack` (`rigs/launch.ts`) clears the app and launches it on no stack, trying the launch again while an iPhone's reinstall is still in progress.
 - Select by visible text first. An id is safe only when it is the app's own `testID` and the device's hierarchy shows it: a library's testID (edge-login-ui-rn's, say) may not reach the native view on an iPhone, so `tapOneOf` (`rigs/tap.ts`) tries the text and then the id. A form field is the other way round: tap its input's id (`usernameFormField.textInput`) only, never its label, since on an iPhone a tap on the field's label does not move focus and the text would go into another field. When a screen has nothing that holds still, ask for a `testID` in the app.
 - A signed-in account lands on Home: open the wallet list with `openAssets`. Go back with `goBack` (`rigs/navigation.ts`), never `back` alone: an iPhone's driver has no back, so it taps the header's chevron there.
@@ -137,6 +138,44 @@ after its first checkpoint, and checks it lists the wallets the app shows.
 - The CLI's requests never count as the app reaching the stack: the first checkpoint's check that the app sent a request to the stack's login, info or sync host leaves out every request whose user agent is Node's (the CLI engine's, which keeps syncing a signed-in account in the background, and the harness's own). So a scenario may seed state with the CLI before it launches the app, or call it between launch and the first checkpoint.
 - Its engine runs under a short private home, and the runner stops it after the scenario, whatever the scenario's end, keeping its logs in `<runDir>/cli-engine-logs/`. Every call is written to `<runDir>/cli.log`, its variables named and not shown, with every secret the runner knows, each value of 8 or more characters the call passed, each sessionId, each `…Key` field, `otpResetToken` and `pin` hidden.
 
+## Fresh accounts
+
+`ctx.freshAccount()` makes an account nobody has used before, with random
+credentials, on the scenario's stack, and leaves the scenario's CLI signed in
+to it. The spec declares `cli: true`. It answers `{ username, password, pin,
+loginId, sessionId }`, `loginId` in base64 as the login server stores it. Its
+options are:
+
+- `ipValidation`: `bypass`, the default, lets the account's password in from any new device; `enforce` has its next password login from a new device challenged;
+- `shared: true`: in a lane, takes the account its scenarios share, or makes it. The lane drops it after a scenario that does not pass, and outside a lane each call makes one. Only a scenario that leaves the account as it found it may share it. A shared account is never `enforce`, since the next scenario's sign-in would be challenged.
+
+`ctx.newCredentials()` draws a username, password and PIN for an account the
+app itself creates, and needs no CLI. Credentials live in the runner's memory
+only. The password is hidden in every file and line the runner writes; a PIN
+is too short for that, so never log one.
+
+A `bypass` account restarts the login server, as a CAPTCHA mode does, and an
+`enforce` one does not. So a scenario makes its accounts before it drives the
+app: its `bypass` accounts and any CAPTCHA mode first, and an `enforce`
+account last. Any failure to make one is a harness error.
+
+**What `enforce` promises.** The next password login from a new device is
+challenged, from any IP, the runner's included, for as long as the peer (the
+scenario's CLI, signed in to the account) only stays signed in. The promise
+ends when the peer logs in fully again: that adds a success for the peer's IP,
+and a phone that shares the IP is then let in. Each of these does it:
+
+- **A pending voucher.** The first challenged login makes one, and the peer's next sync, within about 30 s, is a full login. So only the first attempt is certain to be challenged: check the challenge on that attempt, and do not expect a second one to be refused while it waits for approval.
+- **A change to the login or its keys**: a new wallet, or a new password, PIN, 2FA, recovery or username. The request that makes the change is itself logged as a success.
+- **An approval or rejection of a voucher**, which is logged the same way.
+- **Another online login of the peer**: `login-with-pin`, or any command that signs in from the server.
+- **The end of the peer's engine**, which holds the token that keeps its syncs from being logins: `engine-stop`, a crash, or five minutes with no account signed in, after which the engine stops itself. The next sign-in starts an engine with no token, and its first sync is a full login.
+- **A `/v2/sync` that gets no answer**, above all because the login server restarts: a CAPTCHA mode, an API key or a `bypass` account after this one. A scenario that must restart it calls `cliLogout` first and `cliSignIn` after, within five minutes: nothing syncs in between, and the same engine still holds the token. A lost connection does the same and cannot be ruled out.
+
+To see whether the peer logged in fully, read the `type` of the login's rows
+in the stack's access log (the `login-accesses-…` databases), with `fields`.
+The CLI's engine log cannot show it.
+
 ## The lint
 
 `validate` loads every spec and checks its shape and the [lanes](#lanes): a role without
@@ -153,8 +192,18 @@ rejects:
 - a `compare: 'ai'` without a `prompt`, and a golden `maxDifferingPercent` above 0.1 without a `reason` or above 1;
 - a golden pin that names no golden checkpoint of any spec: a key without its OS major (the old `…-<device class>` form) or with an OS its class does not run, an unknown spec, scenario or checkpoint, a class none of the spec's roles need, or a checkpoint with no `golden`.
 
-`core/` is held to one rule of these: it may not import `runner/`. The runner
-imports `core/harness.ts`, never the other way round.
+It also reads the steps of every spec and rig, but not of a `*.test.ts` file,
+and rejects:
+
+- `fixed-sleep`: a wait outside a loop that something bounds, or one its loop runs only once. A wait is `setTimeout`, anything from `timers/promises`, the app's own `sleep` and `snooze`, or a function that only wraps one, a parameter of that type included. A loop is bounded when its condition, or an exit inside it, compares the clock with a deadline or a counter with a limit. A wrapper may not be exported: each file polls in a loop of its own;
+- `coordinate-tap`: a point given to any device command but `scrollAt` that is not worked out, in the same function, from an element's `bounds`. Tap by selector, or read the element with `findInHierarchy`, as `tapFirm` (`rigs/tap.ts`) does;
+- `clipboard`: `setClipboard`, `copyTextFrom` and `pasteText`. A phone's clipboard is not the scenario's own, and a paste hides what was typed;
+- `nested-steps`: `repeat`, `retry` and `runFlow`, whose steps nothing here would read. Write the loop in the spec;
+- `command-name`: a `device.command` whose name is not a string or a constant holding one. With a name, it is read as the method it names.
+
+`core/` is held to two rules of these: it may not import `runner/`, since the
+runner imports `core/harness.ts` and never the other way round, and it may not
+export a wait.
 
 It fails, too, when `manifest.json` differs from the specs: run `manifest`.
 
@@ -209,15 +258,18 @@ usernames, passwords, PINs, login ids, sync repositories and wallets. All of
 it is fixture data. The accounts exist only on test stacks, and no one funds
 their wallets. A world never names a real person.
 
-- `world.ts` declares the accounts and their wallets.
+- `world.ts` declares the accounts and their wallets. An account's `pin` may be left out: it then has none, and signs in by its password alone.
 - `world build <world> --stack <handle>` creates them on a running stack with edge-core-js in Node, signing with the `harness` key of `fixtures/stack/apiKeys.json`. It then writes every document those accounts own, read back through the control server.
-- `world verify <world> --stack <handle>` restores the world on a stack and signs in to each account, with its password and then its PIN.
+- `world verify <world> --stack <handle>` restores the world on a stack and signs in to each account, with its password and then its PIN, when it has one.
 
 The handle is the runner's stack ledger. Restoring is exact: everything the
 world's accounts own is purged, including anything a scenario added, and the
 committed documents go back at their committed revisions. An account with
 `ipValidation: 'bypass'` skips IP validation. An `enforce` account meets the
 IP challenge from a new phone, as a real account would.
+
+`hello` has one account. `three-accounts` has three, `pin`, `second` and
+`third`, each with a Bitcoin wallet named for it, and only `pin` has a PIN.
 
 A world can also list databases that are not any account's. `couch/rates_data.jsonl`
 restores historical rates: the stack's rates server answers a historical
@@ -283,6 +335,7 @@ Behind a bearer token it answers:
   }
   ```
 
+- `POST /login/ipValidation { loginId, mode }`: whether the login server challenges a login's (base64) next password login from a new device. `bypass` puts it on `ipValidationBypass` in the `settings` document. `enforce` takes it off and deletes its rows from the access log, since a success of the last 180 days from an IP lets that IP in. Only a list that changed restarts the login server. It answers `{ mode, removed, restarted }`, and a CAPTCHA mode and a world restore both keep the entry. A scenario never calls it: `ctx.freshAccount` does, in the order that keeps an `enforce` account challenged ([Fresh accounts](#fresh-accounts));
 - `POST /couch/docs { db, docs }` and `POST /couch/remove { db, ids }`: write documents into a stack database (never a system one, nor `db_api_keys`, which holds a delivering stack's Firebase sender), replacing any with the same `_id`, and delete them by id, as a test seeds what a server reads and removes it after. Nothing restarts. The rates server answers every rate older than a minute from its `rates_data` rows, so a test that writes yesterday's prices there changes the wallet list's 24-hour change; `rateHistoryDocs()` in `core/rateHistory.ts` turns `{ from, to, crypto, fiat }` entries (USD prices for every five-minute slot from `from` to `to`) into those rows;
 - `POST /push/notify { loginId, title, body }`: sends a push to a login (base64, as worlds store it) through the stack's push server. By default the stack's push server is capture-only: each would-be send is written to the `push-captures` database, which `POST /couch/find` reads, and nothing reaches a phone. A scenario whose `stackOptions` ask for `push: 'deliver'` gets a stack that sends through Firebase instead. Its publish log (`GET /server-log?unit=push-publish`) shows each message the publish daemon takes: `Send to login: <loginId>` for this route, `Send to device: <id>` for a device's own event such as a price alert. After it, a capture-only stack logs `Captured push`, and a delivering one logs any send error, a token Firebase called unregistered (`Disabling device`), or a message the daemon failed to handle (`Failed to handle message`). A successful send and a dropped one (a key row with no `adminsdk`, a device with no token) both log nothing, so only the phone shows that a push was delivered. The Couch routes refuse the push server's `db_api_keys` database, which on such a stack holds the Firebase service account.
 

@@ -22,6 +22,18 @@ export interface CouchClient {
   /** Writes a new revision of a document. */
   put: (db: string, doc: CouchDoc) => Promise<void>
   remove: (db: string, id: string, rev: string) => Promise<void>
+  /** The name of every database. */
+  databases: () => Promise<string[]>
+  /**
+   * Brings a view up to date, for readers that take it as it is. A
+   * partitioned one is asked for one partition.
+   */
+  updateView: (
+    db: string,
+    design: string,
+    view: string,
+    partition?: string
+  ) => Promise<void>
 }
 
 export class CouchError extends Error {
@@ -188,6 +200,21 @@ export function makeCouchClient(
       await request(
         'DELETE',
         `${docPath(db, id)}?rev=${encodeURIComponent(rev)}`
+      )
+    },
+
+    async databases() {
+      return (await request('GET', '_all_dbs')) as string[]
+    },
+
+    async updateView(db, design, view, partition) {
+      const at =
+        partition == null ? '' : `_partition/${encodeURIComponent(partition)}/`
+      await request(
+        'GET',
+        `${encodeURIComponent(
+          db
+        )}/${at}_design/${design}/_view/${view}?limit=1&update=true`
       )
     }
   }

@@ -662,6 +662,92 @@ describe('runScenario checks the handoff first', () => {
     })
   })
 
+  describe("the runner's account functions", () => {
+    const credentials = { username: 'u', password: 'p', pin: '1' }
+    const cli = {
+      run: async () => ({ code: 0, stdout: '', stderr: '' })
+    }
+    /** Runs one scenario with the functions, unless `over` takes them out. */
+    const runWith = async (
+      scenario: (ctx: EdgeE2eContext) => Promise<void>,
+      over: Partial<Live> = {},
+      declared = true
+    ): Promise<Awaited<ReturnType<typeof runScenario>>> =>
+      await runScenario(
+        {
+          ...hello,
+          ...(declared ? { cli: true } : {}),
+          scenarios: { fresh: scenario }
+        },
+        'fresh',
+        handoff(),
+        {
+          ...live(),
+          cli,
+          accounts: {
+            freshAccount: async options => {
+              if (options?.shared === true) {
+                throw new HarnessError('Fresh account: logout exited 5')
+              }
+              return { ...credentials, loginId: 'eA==', sessionId: 'sess_1' }
+            },
+            newCredentials: () => credentials
+          },
+          ...over
+        },
+        { control }
+      )
+
+    it('reach a scenario', async () => {
+      const seen: unknown[] = []
+      const result = await runWith(async ctx => {
+        seen.push(await ctx.freshAccount(), ctx.newCredentials())
+      })
+      expect(result.status).toBe('passed')
+      expect(seen).toEqual([
+        { ...credentials, loginId: 'eA==', sessionId: 'sess_1' },
+        credentials
+      ])
+    })
+
+    it('need cli: true for an account, and not for credentials', async () => {
+      const result = await runWith(
+        async ctx => {
+          ctx.newCredentials()
+          await ctx.freshAccount()
+        },
+        {},
+        false
+      )
+      expect(result).toMatchObject({
+        status: 'harness-error',
+        reason: expect.stringContaining(
+          "ctx.freshAccount needs the spec's cli: true"
+        )
+      })
+    })
+
+    it('are a harness error when they reject, or the runner gave none', async () => {
+      const rejected = await runWith(async ctx => {
+        await ctx.freshAccount({ shared: true })
+      })
+      expect(rejected).toMatchObject({
+        status: 'harness-error',
+        reason: expect.stringContaining('Fresh account: logout exited 5')
+      })
+      const none = await runWith(
+        async ctx => {
+          ctx.newCredentials()
+        },
+        { accounts: undefined }
+      )
+      expect(none).toMatchObject({
+        status: 'harness-error',
+        reason: expect.stringContaining('The runner gave no account functions')
+      })
+    })
+  })
+
   it("gives a scenario the run's composition", async () => {
     const seen: Array<Record<string, string>> = []
     const spec = {

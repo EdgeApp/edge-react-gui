@@ -72,7 +72,7 @@ export async function runScenario(spec, scenario, handoff, live) {
   let status = 'passed'
   let reason
   try {
-    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli })
+    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli, accounts: live.accounts })
     if (typeof answer === 'string') status = answer
   } catch (error) {
     status = error.status ?? 'failed'
@@ -266,6 +266,10 @@ export function runDeps(
       registerKey: async () => ({}),
       restoreWorld: async (world: string) => {
         events.push(`restore ${world}`)
+        return {}
+      },
+      ipValidation: async (_loginId: string, mode: string) => {
+        events.push(`ip validation ${mode}`)
         return {}
       }
     }),
