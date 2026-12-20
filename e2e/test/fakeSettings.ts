@@ -15,6 +15,12 @@ import { makeFakeControl } from './fakeControl'
 import { matchSelector } from './fakeCouch'
 import { type FakeDevice, makeFakeDevice } from './fakeDevice'
 import { cliAnswer, FRESH_ACCOUNT } from './fakePeer'
+import {
+  alertsOf,
+  nearMissesOf,
+  OTHER_LOGIN_ID,
+  pushDevice
+} from './fakePushStack'
 
 /** The fake phone's screen, its header and its rows. */
 const SCREEN = { width: 400, height: 800 }
@@ -832,36 +838,25 @@ export function makeFakeSettings(
   const { pushDeaf } = options
   /** This launch's device, behind one that holds another login. */
   const pushDevices = (): CouchDoc[] => [
-    { _id: 'other', deviceToken: 'token', loginIds: ['b3RoZXI='] },
+    pushDevice('other', OTHER_LOGIN_ID),
     ...(deviceId === ''
       ? []
       : [
-          {
-            _id: deviceId,
-            deviceToken: 'token',
-            loginIds: [FRESH_ACCOUNT.loginId],
+          pushDevice(deviceId, FRESH_ACCOUNT.loginId, {
             ignoreMarketing: pushDeaf !== 'marketing' && !local.marketing,
             ignorePriceChanges: pushDeaf !== 'prices' && !local.prices
-          }
+          })
         ])
   ]
-  /** This device's alerts, behind near misses: each wrong in one way. */
+  /**
+   * This device's alerts, behind the other device's and its own near misses,
+   * all in yen where the alerts the app sets follow the account's currency.
+   */
   const pushEvents = (): CouchDoc[] => {
-    const trigger = {
-      type: 'price-change',
-      pluginId: 'bitcoin',
-      currencyPair: 'BTC_iso:JPY',
-      hourlyChange: 3
-    }
-    const miss = { deviceId, state: 'waiting', trigger }
+    const yen = { currencyPair: 'BTC_iso:JPY' }
     return [
-      { ...miss, _id: 'of-other', deviceId: 'other' },
-      {
-        ...miss,
-        _id: 'of-asset',
-        trigger: { ...trigger, pluginId: 'ethereum' }
-      },
-      { ...miss, _id: 'of-type', trigger: { ...trigger, type: 'price-level' } },
+      ...alertsOf('other', 3, yen),
+      ...nearMissesOf(deviceId, yen),
       ...events
     ]
   }
