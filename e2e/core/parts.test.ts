@@ -4,6 +4,7 @@
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync
@@ -18,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 import { signInWithPassword } from '../rigs/login'
 import { tapFirm, tapOneOf } from '../rigs/tap'
 import { closeRow, openRowActions } from '../rigs/walletList'
+import { readWorld } from '../stack/world'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
 import { type EdgeE2eContext, makeContext } from './context'
 import { findInHierarchy, hierarchyTexts } from './device'
@@ -31,6 +33,7 @@ import {
   validateSpec,
   validateTree
 } from './validate'
+import type { WorldSpec } from './worlds'
 
 let dir: string
 beforeEach(() => {
@@ -1016,7 +1019,41 @@ describe('validate', () => {
     }
   })
 
-  it('loads the real specs and worlds of this checkout', () => {
+  const worldsDir = join(__dirname, '..', 'fixtures', 'worlds')
+  // Directories only: Finder leaves a `.DS_Store` there.
+  const worldNames = readdirSync(worldsDir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory())
+    .map(entry => entry.name)
+  it.each(worldNames)(
+    'reads the world %s as its world.ts declares it',
+    name => {
+      const { world }: { world: WorldSpec } = require(join(
+        worldsDir,
+        name,
+        'world.ts'
+      ))
+      const { accounts, couch } = readWorld(worldsDir, name)
+      expect(
+        accounts.accounts.map(account => ({
+          role: account.role,
+          username: account.username,
+          password: account.password,
+          pin: account.pin,
+          ipValidation: account.ipValidation,
+          wallets: account.wallets.map(wallet => ({
+            type: wallet.type,
+            name: wallet.name
+          }))
+        }))
+      ).toEqual(world.accounts)
+      // Its own login documents are what a restore writes:
+      expect(couch['login-logins'].map(({ _id }) => _id).sort()).toEqual(
+        accounts.accounts.flatMap(({ loginIds }) => loginIds).sort()
+      )
+    }
+  )
+
+  it('loads the real specs of this checkout', () => {
     const e2eDir = join(__dirname, '..')
     const report = validateTree(e2eDir, true)
     expect(report.problems).toEqual([])

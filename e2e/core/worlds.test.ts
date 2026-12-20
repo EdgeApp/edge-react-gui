@@ -89,6 +89,8 @@ interface FakeOptions {
   /** Password logins meet the IP challenge, as from an unknown machine. */
   ipChallenge?: boolean
   badPin?: boolean
+  /** What each createAccount is asked for. */
+  asked?: object[]
   otherLogin?: boolean
 }
 
@@ -148,7 +150,8 @@ function makeFakeContext(
     async usernameAvailable() {
       return opts.taken !== true
     },
-    async createAccount() {
+    async createAccount(options: object) {
+      opts.asked?.push(options)
       couch.seed('login-logins', { _id: ROOT_B64, _rev: '1-a' })
       couch.seed('login-logins', {
         _id: CHILD_B64,
@@ -380,6 +383,31 @@ describe('verifyWorld', () => {
     expect(report).toEqual({ world: 'tiny', ok: true, problems: [] })
     expect(d.control.restored).toEqual([{ world: 'tiny', files }])
     expect(opened[1].path).toBe(join(dir, 'verify-tiny'))
+  })
+
+  it('builds and verifies an account with no PIN by its password alone', async () => {
+    const { pin, ...noPin } = spec.accounts[0]
+    const asked: object[] = []
+    const files = await buildWorld(
+      'tiny',
+      { accounts: [noPin] },
+      key,
+      hosts,
+      deps({ asked })
+    )
+    expect(asked).toEqual([
+      { username: 'fixture-user', password: 'fixture-pass' }
+    ])
+    expect(files.accounts.accounts[0]).not.toHaveProperty('pin')
+    // A PIN login would fail, and is not tried:
+    const report = await verifyWorld(
+      'tiny',
+      files,
+      key,
+      hosts,
+      deps({ badPin: true })
+    )
+    expect(report).toEqual({ world: 'tiny', ok: true, problems: [] })
   })
 
   it('reports a renamed wallet, another login, and a bad PIN', async () => {
