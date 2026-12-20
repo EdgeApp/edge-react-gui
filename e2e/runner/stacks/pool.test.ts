@@ -49,9 +49,11 @@ import {
   handlePath,
   LEFTOVER_MS,
   leftoverMsOf,
+  noStackKeys,
   readApiKeys,
   readHandle,
   reap,
+  stackApiKeysOf,
   type StackContext,
   stackImage,
   stackMachine,
@@ -208,7 +210,14 @@ describe('stack up', () => {
 
     assert.equal(record.id, 'e2e-jon_fixLogin-20261201-100000-a1b2')
     assert.equal(record.name, 'p01')
-    assert.equal(record.version, 2)
+    assert.equal(record.version, 3)
+    // The stack's own pairs, made for this stack alone:
+    for (const role of ['harness', 'cli'] as const) {
+      assert.match(record.apiKeys[role].apiKey, /^[0-9a-f]{64}$/)
+      assert.match(record.apiKeys[role].apiSecret, /^[0-9a-f]{64}$/)
+      assert.notEqual(record.apiKeys[role].apiKey, w.options.apiKeys.app.apiKey)
+    }
+    assert.notEqual(record.apiKeys.harness.apiKey, record.apiKeys.cli.apiKey)
     assert.deepEqual(record.hosts, {
       login: 'https://login.p01.edgetest.co',
       sync: 'https://sync.p01.edgetest.co',
@@ -850,7 +859,7 @@ describe('stack up', () => {
 describe('the handle', () => {
   it("answers the harness's four fields only", () => {
     const record: StackRecord = {
-      version: 2,
+      version: 3,
       id: 'e2e-a-20261201-100000',
       name: 'p01',
       machine: 'tm-aaaaaaaaaa',
@@ -864,6 +873,10 @@ describe('the handle', () => {
       control: { url: 'https://control.p01.edgetest.co', token: 't' },
       couch: { port: 5984, user: 'admin', password: 'p' },
       commits: { login: 'c' },
+      apiKeys: {
+        harness: { apiKey: 'h', apiSecret: 'aa' },
+        cli: { apiKey: 'c', apiSecret: 'bb' }
+      },
       createdAt: NOW.toISOString(),
       upAt: NOW.toISOString(),
       expiresAt: NOW.toISOString()
@@ -874,6 +887,27 @@ describe('the handle', () => {
       'hosts',
       'name'
     ])
+  })
+
+  it("answers a record's own key pairs, and none for a handle that predates them", () => {
+    const apiKeys = {
+      harness: { apiKey: 'h', apiSecret: 'aa' },
+      cli: { apiKey: 'c', apiSecret: 'bb' }
+    }
+    assert.deepEqual(stackApiKeysOf({ version: 3, apiKeys }), apiKeys)
+    assert.equal(stackApiKeysOf({ version: 2 }), undefined)
+    assert.equal(stackApiKeysOf(undefined), undefined)
+    assert.equal(
+      stackApiKeysOf({ apiKeys: { harness: apiKeys.harness } }),
+      undefined
+    )
+    assert.equal(
+      stackApiKeysOf({
+        apiKeys: { ...apiKeys, cli: { apiKey: 'c', apiSecret: 'ZZ' } }
+      }),
+      undefined
+    )
+    assert.match(noStackKeys('p07'), /^stack p07's handle holds no key pairs/)
   })
 })
 
@@ -1216,6 +1250,8 @@ describe('preflight', () => {
   it('reads the API-key fixture and refuses bad shapes', () => {
     const gui = guiCheckout()
     assert.equal(readApiKeys(gui.apiKeysPath).app.apiKey, 'fixture-key-1')
+    // Only the app pair: a stack makes its own harness and cli pairs.
+    assert.deepEqual(Object.keys(readApiKeys(gui.apiKeysPath)), ['app'])
     const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-keys-'))
     const write = (text: string): string => {
       const path = join(dir, `${Math.random()}.json`)

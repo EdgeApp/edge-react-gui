@@ -677,10 +677,16 @@ describe('the e2e CLI', () => {
     assert.match(lines[lines.length - 1], /stack ssh needs one stack id/)
     // A second client of A, with an empty cache:
     const a2 = mkdtempSync(join(tmpdir(), 'edge-e2e-cli-a2-'))
-    assert.deepEqual(
-      Object.keys((await readStackAs(MASON_ENV, a2)) as object).sort(),
-      ['commits', 'control', 'hosts', 'name']
-    )
+    // The handle's four fields, and the stack's own key pairs beside them:
+    const read = (await readStackAs(MASON_ENV, a2)) as any
+    assert.deepEqual(Object.keys(read).sort(), [
+      'apiKeys',
+      'commits',
+      'control',
+      'hosts',
+      'name'
+    ])
+    assert.deepEqual(Object.keys(read.apiKeys).sort(), ['cli', 'harness'])
     lines.length = 0
     assert.equal(await run(['stack', 'handle', UP_ID], MASON_ENV, a2), 0)
     const copy = join(a2, '.cache', 'edge-e2e', 'stacks', `${UP_ID}.json`)

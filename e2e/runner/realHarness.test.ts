@@ -16,7 +16,7 @@ import { CHECKOUT, loadSpec } from './load'
 import { runTest } from './run'
 import { controlServer } from './test/fakeBench'
 import { fakeMason, PNG } from './test/fakeMason'
-import { runDeps, STACK } from './test/fakeRun'
+import { runDeps, STACK, STACK_KEYS } from './test/fakeRun'
 
 const HELLO = join(
   CHECKOUT,
@@ -68,7 +68,8 @@ describe('the real harness', () => {
       load: file => loadSpec(file),
       readStack: async () => ({
         ...STACK,
-        control: { ...STACK.control, url }
+        control: { ...STACK.control, url },
+        apiKeys: STACK_KEYS
       })
     })
     return { fake, deps }
@@ -152,16 +153,10 @@ describe('the real harness', () => {
     // The checkout's CLI is built before the app, handed to the harness for
     // the stack, signs in and lists the wallets, and is closed at the end:
     const cli = deps.events.filter(event => event.startsWith('cli'))
-    // The open names the stack and the checkout's API-key fixture's cli key:
-    const { cli: cliKey } = JSON.parse(
-      readFileSync(
-        join(__dirname, '..', 'fixtures', 'stack', 'apiKeys.json'),
-        'utf8'
-      )
-    )
+    // The open names the stack and the stack's own cli key:
     assert.deepEqual(cli, [
       'cli build',
-      `cli open p07 ${cliKey.apiKey}`,
+      `cli open p07 ${STACK_KEYS.cli.apiKey}`,
       'cli engine-config',
       'cli login-with-password --username=e2e-hello-user',
       'cli wait-for-all-wallets',

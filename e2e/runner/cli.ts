@@ -108,6 +108,8 @@ import {
   readApiKeys,
   readHandle,
   reap,
+  type StackApiKeys,
+  stackApiKeysOf,
   type StackContext,
   stackImage,
   stackMachine,
@@ -580,12 +582,14 @@ async function stackUpFor(
  * A stack handle from a handle file (a stack's record, or the harness's
  * handle: its four fields, and `push` on a delivering stack), or a stack
  * id: the handle is read off the caller's own machine over the relay, and
- * cached.
+ * cached. A record's own key pairs (`stackApiKeysOf`) come beside the
+ * handle's fields; a record from before stacks made their own, or the
+ * harness's handle, has none.
  */
 export async function readStackRef(
   ctx: Pick<StackContext, 'machines' | 'source' | 'relayFor' | 'stacksDir'>,
   ref: string
-): Promise<StackHandle> {
+): Promise<StackHandle & { apiKeys?: StackApiKeys }> {
   let handle: any
   if (existsSync(ref)) {
     try {
@@ -604,7 +608,8 @@ export async function readStackRef(
     handle?.hosts == null
   )
     throw new Blocked(`${ref} holds no stack handle (name, hosts, control)`)
-  return handleOf(handle)
+  const apiKeys = stackApiKeysOf(handle)
+  return { ...handleOf(handle), ...(apiKeys == null ? {} : { apiKeys }) }
 }
 
 /** Every dependency `run` needs, the real ones unless `deps.run` replaces them. */
@@ -675,7 +680,11 @@ export function runDepsOf(
         fixedRates,
         push
       })
-      return { id: record.id, handle: handleOf(record) }
+      return {
+        id: record.id,
+        handle: handleOf(record),
+        apiKeys: record.apiKeys
+      }
     },
     stackDown: async id => {
       await down(contextOf(config, wiring, {}, deps, print, env), id)

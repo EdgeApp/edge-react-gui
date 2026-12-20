@@ -889,8 +889,8 @@ export default {
       'build',
       'restore hello',
       'download 41',
-      // The stack's name, and the API-key fixture's cli pair:
-      'cli open p07 fixture-key-3',
+      // The stack's name, and the stack's own cli pair:
+      'cli open p07 stack-cli-key',
       'cli account-info',
       'cli close'
     ])
@@ -1014,6 +1014,40 @@ export default {
     })
     assert.equal(installs, 0)
     assert.equal(b.fake.devices.leases.size, 0)
+  })
+
+  it('blocks a spec that declares cli on a taken stack whose handle holds no key pairs of its own, before building anything', async () => {
+    const b = await bench(spec('async () => undefined', 'cli: true,'))
+    // A version 2 handle, from before stacks made their own pairs:
+    b.deps.readStack = async () => STACK
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'blocked', answer.reason)
+    assert.match(
+      answer.reason ?? '',
+      /^stack p07's handle holds no key pairs of its own/
+    )
+    assert.deepEqual(b.deps.events, [])
+  })
+
+  it('still runs a spec that does not declare cli on a stack with no key pairs of its own', async () => {
+    const b = await bench()
+    b.deps.readStack = async () => STACK
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'passed', answer.reason)
+  })
+
+  it('blocks the cli phase when the stack it brought up answers no key pairs', async () => {
+    const b = await bench(spec('async () => undefined', 'cli: true,'))
+    b.deps.stackUp = async () => ({
+      id: 'e2e-paul_e2eHarness-20261204-120000',
+      handle: STACK
+    })
+    const answer = await runTest(b.deps, options(b.testFile))
+    assert.equal(answer.status, 'blocked', answer.reason)
+    assert.deepEqual(result(answer.runDir).runner.setupFailed, {
+      phase: 'cli'
+    })
+    assert.ok(!b.deps.events.some(event => event.startsWith('cli open')))
   })
 
   it('builds no CLI for a spec that does not declare cli', async () => {

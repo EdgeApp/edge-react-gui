@@ -684,9 +684,8 @@ export function guiCheckout(): { path: string; apiKeysPath: string } {
 }
 
 /**
- * Writes a checkout's `e2e/fixtures/stack/apiKeys.json`, with the app,
- * harness and cli pairs `fixture-key-1` … `fixture-key-3`, and answers its
- * path.
+ * Writes a checkout's `e2e/fixtures/stack/apiKeys.json`, with its app pair
+ * `fixture-key-1`, and answers its path.
  */
 export function writeFixtureApiKeys(checkout: string): string {
   mkdirSync(join(checkout, 'e2e', 'fixtures', 'stack'), { recursive: true })
@@ -695,10 +694,7 @@ export function writeFixtureApiKeys(checkout: string): string {
     apiKey: `fixture-key-${n}`,
     apiSecret: `${n}`.repeat(64)
   })
-  writeFileSync(
-    apiKeysPath,
-    JSON.stringify({ app: pair(1), harness: pair(2), cli: pair(3) })
-  )
+  writeFileSync(apiKeysPath, JSON.stringify({ app: pair(1) }))
   return apiKeysPath
 }
 

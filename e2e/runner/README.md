@@ -368,12 +368,13 @@ machine list --all --target <admin target>`.
 - **The handle** is `/etc/edge-e2e/handle.json` on the machine (root, mode
   0600), written last, once the stack is healthy: its presence is what "up"
   means. It holds the hosts, the control server's URL and token, the
-  CouchDB admin password, the server commits and, on a delivering stack,
+  CouchDB admin password, the server commits, the stack's own `harness`
+  and `cli` key pairs (`apiKeys`) and, on a delivering stack,
   `push: 'deliver'`. `stack handle <id>` reads it
   over `mason ssh`, copies it to `~/.cache/edge-e2e/stacks/<id>.json` (mode 0600) and prints that path; `run --stack <id>` does the same itself, from
   any computer holding your work key. The harness gets its four fields
   `name`, `hosts`, `control` and `commits`, and `push: 'deliver'` on a
-  delivering stack only, never the password. The control
+  delivering stack only, never the password or the key pairs. The control
   server's admin key on the push server is in neither: it is only in the
   control server's config on the machine.
 - **TTL.** Mason ends a stack after `stackTtlMinutes` (1440, a day), or
@@ -395,10 +396,17 @@ machine list --all --target <admin target>`.
   rebuilds one at a branch, tag or commit of its origin; the rates, push,
   referral and logs servers are `edge-rates-server`, `edge-push-server`,
   `edge-referral-server` and `edge-logs-server`.
-- **API keys.** Once the servers answer, `stack up` registers the
-  checkout's fixture keys (`e2e/fixtures/stack/apiKeys.json`, or the file
-  `--api-keys` names) through the control server, then checks that the
-  harness key creates and deletes an account.
+- **API keys.** Once the servers answer, `stack up` registers, through the
+  control server, the fixture's `app` pair (`e2e/fixtures/stack/apiKeys.json`,
+  or the file `--api-keys` names), which the app's e2e build carries, and
+  two pairs it makes for this stack alone and keeps only in its handle:
+  `harness`, which creates and deletes accounts (the baseline check, `world
+build` and `world verify`), and `cli`, which every `ctx.cli` session
+  signs with. It then checks that the harness key creates and deletes an
+  account. A login server is reachable from anywhere, so no pair that can
+  create or delete accounts is in the repository. A stack brought up
+  before stacks made their own pairs (a version 2 handle) has none: a
+  `cli: true` run, `world build` and `world verify` refuse it, naming it.
 - **The firewall** admits 80 and 443 from anywhere, and SSH only from
   Mason's relay. CouchDB listens on the machine alone: reach it with `stack
 ssh <id> --forward 15984:5984 sleep 600`, then
@@ -684,8 +692,10 @@ it; a test file of another checkout blocks. In order:
    (`edgeCli.ts`), opened before the scenario (a session that cannot be
    set up, its home, the bundle's copy or `cli.log`, fails the `cli`
    phase): a private home under `/tmp`, short enough for
-   the engine's socket path, holding the API-key fixture's `cli` pair as
-   `keys.json` and the checkout's `config.json` plugin settings; a private
+   the engine's socket path, holding the stack's own `cli` pair, from its
+   handle, as `keys.json` and as `.edge-cli/stacks/<name>.json` (where
+   `--stack` reads a stack's pairs), and the checkout's `config.json`
+   plugin settings; a private
    copy of the bundle in an `e2e-cli-*` directory under the checkout's
    `lib/`, so its requires resolve from the checkout's `node_modules`,
    never through a shared `/tmp`; and `<run dir>/cli.log` (mode 0600),

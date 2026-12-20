@@ -178,6 +178,12 @@ export const STACK: StackHandle = {
   commits: { 'edge-login-server': 'a'.repeat(40) }
 }
 
+/** The fake stack's own key pairs, as its record holds them. */
+export const STACK_KEYS = {
+  harness: { apiKey: 'stack-harness-key', apiSecret: '2'.repeat(64) },
+  cli: { apiKey: 'stack-cli-key', apiSecret: '3'.repeat(64) }
+}
+
 const build = (id: number, platform: string): MasonBuild => ({
   id,
   platform,
@@ -249,12 +255,16 @@ export function runDeps(
     },
     stackUp: async () => {
       events.push('stack up')
-      return { id: 'e2e-paul_e2eHarness-20261204-120000', handle: STACK }
+      return {
+        id: 'e2e-paul_e2eHarness-20261204-120000',
+        handle: STACK,
+        apiKeys: STACK_KEYS
+      }
     },
     stackDown: async (id: string) => {
       events.push(`stack down ${id}`)
     },
-    readStack: async () => STACK,
+    readStack: async () => ({ ...STACK, apiKeys: STACK_KEYS }),
     control: () => ({
       health: async () => ({ active: true, units: {} }),
       registerKey: async () => ({}),

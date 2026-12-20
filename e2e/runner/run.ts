@@ -94,8 +94,7 @@ import {
   type Timers
 } from './mesh'
 import { hide } from './redact'
-import type { ApiKeyPair } from './stacks/baseline'
-import { readApiKeys } from './stacks/pool'
+import { noStackKeys, type StackApiKeys } from './stacks/pool'
 import { type ControlClient, restoreWorlds } from './stacks/restore'
 
 export type SetupPhase =
@@ -157,13 +156,14 @@ export interface RunDeps {
     checkout: string,
     withs: string[],
     push?: PushMode
-  ) => Promise<{ id: string; handle: StackHandle }>
+  ) => Promise<{ id: string; handle: StackHandle; apiKeys?: StackApiKeys }>
   stackDown: (id: string) => Promise<void>
   /**
    * The harness's handle of a stack id or handle file: its four fields,
-   * and `push` on a delivering stack.
+   * and `push` on a delivering stack; with the stack's own key pairs beside
+   * them when the file or machine holds them, which never reach the harness.
    */
-  readStack: (ref: string) => Promise<StackHandle>
+  readStack: (ref: string) => Promise<StackHandle & { apiKeys?: StackApiKeys }>
   control: (handle: StackHandle) => ControlClient
   goldens: () => Promise<GoldenStore>
   download: (buildId: number, path: string) => Promise<void>
@@ -474,8 +474,15 @@ export async function runTest(
     // A stack taken with --stack is read now, before any build: a scenario
     // on a stack of the other push mode would wait for a push the stack
     // never captures, or never sends:
+    // Its own key pairs stay here, out of the harness's handle; a spec that
+    // calls ctx.cli needs its cli pair, which a stack from before stacks
+    // made their own does not have:
+    let stackKeys: StackApiKeys | undefined
     const takeStack = async (ref: string): Promise<StackHandle> => {
-      const given = await deps.readStack(ref)
+      const { apiKeys, ...given } = await deps.readStack(ref)
+      if (needs.cli === true && apiKeys == null)
+        throw new Blocked(noStackKeys(given.name))
+      stackKeys = apiKeys
       const mode: PushMode = given.push === 'deliver' ? 'deliver' : 'capture'
       if (mode !== push)
         throw new Blocked(
@@ -500,14 +507,10 @@ export async function runTest(
 
     // The checkout's own CLI, for a spec that calls ctx.cli, before anything
     // is procured: a CLI that does not build costs no build, stack or lease.
-    let edgeCli: { cli: EdgeCli; key: ApiKeyPair } | undefined
+    let edgeCli: EdgeCli | undefined
     if (needs.cli === true) {
       setPhase('cli')
-      // Every stack registers the API-key fixture's cli pair:
-      const key = readApiKeys(
-        join(checkout, 'e2e', 'fixtures', 'stack', 'apiKeys.json')
-      ).cli
-      edgeCli = { cli: await deps.edgeCli(checkout), key }
+      edgeCli = await deps.edgeCli(checkout)
       phase = undefined
     }
 
@@ -542,6 +545,7 @@ export async function runTest(
       const up = await deps.stackUp(checkout, options.withs, push)
       stackId = up.id
       stack = up.handle
+      stackKeys = up.apiKeys
       say(`stack: ${stack.name} (${up.id})`)
     }
     partial.stack = { name: stack.name, commits: stack.commits }
@@ -688,10 +692,12 @@ export async function runTest(
     let cliSession: CliSession | undefined
     if (edgeCli != null) {
       setPhase('cli')
-      cliSession = edgeCli.cli.open({
+      // Each session signs with the stack's own cli pair:
+      if (stackKeys == null) throw new Blocked(noStackKeys(stack.name))
+      cliSession = edgeCli.open({
         stackName: stack.name,
         runDir,
-        key: edgeCli.key
+        key: stackKeys.cli
       })
       phase = undefined
     }

@@ -1,4 +1,4 @@
-// The baseline check `stack up` ends with: the fixture's harness key creates
+// The baseline check `stack up` ends with: the stack's own harness key creates
 // an account through the stack's login server and deletes it again. It is raw
 // HTTP, signed the way edge-core-js signs, so the runner needs no core.
 

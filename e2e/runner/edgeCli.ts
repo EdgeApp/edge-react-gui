@@ -13,8 +13,9 @@
 //     could plant; and a private home under `/tmp` (the engine's socket
 //     lives under it, and macOS caps a socket's path at 104 bytes, which the
 //     per-user temporary directory's long path can exceed), holding a data
-//     directory, a `keys.json` holding the API-key fixture's `cli` pair,
-//     which every stack registers, and a `config.json` of the checkout's own
+//     directory, the stack's own `cli` pair (from its handle) as
+//     `keys.json` and as `.edge-cli/stacks/<name>.json`, the file
+//     `--stack` takes a stack's pairs from, and a `config.json` of the checkout's own
 //     `corePlugins`, `swapPlugins` and `BETA_FEATURES`. A stack's info server
 //     gives every key an empty layer, so that file is what turns on the
 //     plugins that need keys, as the app's does. Each call is
@@ -590,10 +591,19 @@ function openSession(
     mkdirSync(data, { recursive: true, mode: 0o700 })
     for (const [name, bytes] of Object.entries(bundle))
       writeFileSync(join(bin, name), bytes, { mode: 0o600 })
-    // The stack's `cli` pair, which `--stack` would sign with anyway (it
-    // never uses the native signer, and falls back to that pair), written
-    // so the key the session signs with is named here, not left to a
-    // default:
+    // The stack's own `cli` pair, in the file `--stack` reads a stack's
+    // pairs from (src/cli/engine/stackKeys.ts), and as `keys.json`, so the
+    // key the session signs with is named here, not left to a default:
+    const stackKeys = join(home, '.edge-cli', 'stacks')
+    mkdirSync(stackKeys, { recursive: true, mode: 0o700 })
+    writeFileSync(
+      join(stackKeys, `${options.stackName}.json`),
+      JSON.stringify({
+        name: options.stackName,
+        apiKeys: { cli: options.key }
+      }),
+      { mode: 0o600 }
+    )
     writeFileSync(
       join(home, 'keys.json'),
       JSON.stringify({

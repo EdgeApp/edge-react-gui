@@ -743,6 +743,17 @@ describe('a CLI session', () => {
       { corePlugins: { bitcoin: true } }
     )
     assert.equal(statSync(join(home, 'keys.json')).mode & 0o777, 0o600)
+    // The stack's cli pair, where --stack reads a stack's own pairs:
+    const stackKeys = join(home, '.edge-cli', 'stacks', 'p07.json')
+    assert.deepEqual(JSON.parse(readFileSync(stackKeys, 'utf8')), {
+      name: 'p07',
+      apiKeys: { cli: { apiKey: 'cli-key', apiSecret: 'ab'.repeat(32) } }
+    })
+    assert.equal(statSync(stackKeys).mode & 0o777, 0o600)
+    assert.equal(
+      statSync(join(home, '.edge-cli', 'stacks')).mode & 0o777,
+      0o700
+    )
     assert.equal(statSync(join(home, 'data')).mode & 0o777, 0o700)
     assert.equal(statSync(join(runDir, 'cli.log')).mode & 0o777, 0o600)
 

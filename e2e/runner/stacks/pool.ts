@@ -20,7 +20,8 @@
 //
 //   1. the stack image (image.ts), a Mason snapshot, built when missing;
 //   2. the stack's secrets: CouchDB's admin password, the control token, the
-//      login server's syncApiKey, the control server's push admin key;
+//      login server's syncApiKey, the control server's push admin key, and
+//      the stack's own `harness` and `cli` key pairs;
 //   3. a pool name: the stack's machine is made from the image with the
 //      name's address pair. Mason holds the pair in the machine's own
 //      transaction, so the pair is the lock, shared by every developer: a
@@ -31,8 +32,9 @@
 //   5. the control server and worlds from the GUI checkout (rsync over the
 //      relay), any server at another ref (git archive from the module
 //      cache), then the deploy script (settings/deploy.ts) on stdin;
-//   6. `/health` until every unit is active; the fixture's keys registered
-//      through the control server; `/health` again; the baseline check;
+//   6. `/health` until every unit is active; the fixture's app key and the
+//      stack's own pairs registered through the control server; `/health`
+//      again; the baseline check;
 //   7. last, the handle (`StackRecord`) at /etc/edge-e2e/handle.json on the
 //      machine, mode 0600. Its presence is what "up" means.
 //
@@ -112,9 +114,19 @@ export const LEFTOVER_MS = 2 * 60 * 60 * 1000
 /** An image builder is a leftover once this old (its TTL is two hours). */
 export const BUILDER_LEFTOVER_MS = 2 * 60 * 60 * 1000
 
+/**
+ * A stack's own key pairs, made by its `up` and registered on it alone:
+ * `harness`, which creates and deletes accounts (the baseline check, world
+ * build and verify), and `cli`, which `ctx.cli` sessions sign with. Only
+ * the handle holds them; the repository holds only the app's pair, which
+ * the app's e2e build needs before any stack exists.
+ */
+export type StackApiKeys = Record<'harness' | 'cli', ApiKeyPair>
+
 /** The handle, kept on the stack's machine. */
 export interface StackRecord {
-  version: 2
+  /** 3 since the handle holds `apiKeys`; a version 2 handle has none. */
+  version: 3
   id: string
   name: string
   /** The Mason test machine, `tm-…`. */
@@ -126,6 +138,8 @@ export interface StackRecord {
   commits: Record<string, string>
   /** `deliver` when the push server sends through Firebase; absent for capture-only. */
   push?: 'deliver'
+  /** The stack's own key pairs (`StackApiKeys`). */
+  apiKeys: StackApiKeys
   createdAt: string
   upAt: string
   expiresAt: string
@@ -181,7 +195,8 @@ export interface UpOptions {
   /** `--fixed-rates <file>`: the stack's fixed rates, over the checkout's own. */
   fixedRatesFile?: string
   ipApiKey: string
-  apiKeys: Record<'app' | 'harness' | 'cli', ApiKeyPair>
+  /** The fixture's app pair, which every stack registers for the app's build. */
+  apiKeys: { app: ApiKeyPair }
   /** The push server's mode: `capture` (the default) or `deliver`. */
   push?: PushMode
   /** PUSH_FIREBASE_ADMIN, parsed: a `deliver` stack's sender. */
@@ -190,10 +205,19 @@ export interface UpOptions {
 
 // ---- Preflight ----
 
-/** Reads the GUI checkout's API-key fixture, blocking on a bad shape. */
-export function readApiKeys(
-  path: string
-): Record<'app' | 'harness' | 'cli', ApiKeyPair> {
+/** A key pair's shape: a key with no spaces and a 1–32 byte lowercase hex secret. */
+const isKeyPair = (pair: any): pair is ApiKeyPair =>
+  typeof pair?.apiKey === 'string' &&
+  /^\S+$/.test(pair.apiKey) &&
+  typeof pair?.apiSecret === 'string' &&
+  /^([0-9a-f]{2}){1,32}$/.test(pair.apiSecret)
+
+/**
+ * Reads the GUI checkout's API-key fixture, its `app` pair (the app's e2e
+ * build carries it), blocking on a bad shape. The harness and cli pairs are
+ * each stack's own (`StackApiKeys`), never the fixture's.
+ */
+export function readApiKeys(path: string): { app: ApiKeyPair } {
   if (!existsSync(path))
     throw new Blocked(`the API-key fixture ${path} is missing`)
   let json: any
@@ -202,23 +226,33 @@ export function readApiKeys(
   } catch (error) {
     throw new Blocked(`the API-key fixture ${path} is not valid JSON`)
   }
-  const out: any = {}
-  for (const role of ['app', 'harness', 'cli']) {
-    const pair = json?.[role]
-    const ok =
-      typeof pair?.apiKey === 'string' &&
-      /^\S+$/.test(pair.apiKey) &&
-      typeof pair?.apiSecret === 'string' &&
-      /^([0-9a-f]{2}){1,32}$/.test(pair.apiSecret)
-    if (!ok)
-      throw new Blocked(
-        `the API-key fixture ${path} has no valid "${role}" key pair`
-      )
-    remember(pair.apiSecret)
-    out[role] = { apiKey: pair.apiKey, apiSecret: pair.apiSecret }
+  const pair = json?.app
+  if (!isKeyPair(pair))
+    throw new Blocked(`the API-key fixture ${path} has no valid "app" key pair`)
+  remember(pair.apiSecret)
+  return { app: { apiKey: pair.apiKey, apiSecret: pair.apiSecret } }
+}
+
+/**
+ * A stack record's own key pairs, remembered so no line shows their
+ * secrets; undefined for a record that holds none, such as a version 2
+ * handle from before stacks made their own, or the harness's handle.
+ */
+export function stackApiKeysOf(record: unknown): StackApiKeys | undefined {
+  const keys = (record as { apiKeys?: any } | undefined)?.apiKeys
+  if (!isKeyPair(keys?.harness) || !isKeyPair(keys?.cli)) return undefined
+  const out: StackApiKeys = {
+    harness: { apiKey: keys.harness.apiKey, apiSecret: keys.harness.apiSecret },
+    cli: { apiKey: keys.cli.apiKey, apiSecret: keys.cli.apiSecret }
   }
+  remember(out.harness.apiSecret)
+  remember(out.cli.apiSecret)
   return out
 }
+
+/** Why a stack has no key pairs of its own, for the refusals that need them. */
+export const noStackKeys = (stack: string): string =>
+  `stack ${stack}'s handle holds no key pairs of its own: it was brought up before stacks made their own harness and cli keys. Take it down and bring up a new one`
 
 /** Blocks when the GUI checkout lacks the control server. */
 export function checkCheckout(checkout: string): void {
@@ -297,6 +331,7 @@ export const handlePath = (
 function rememberRecord(record: StackRecord): void {
   remember(record.control?.token)
   remember(record.couch?.password)
+  stackApiKeysOf(record)
 }
 
 /**
@@ -631,6 +666,11 @@ async function build(
     // the redactor hides it from every line:
     pushAdminKey: secret(16)
   }
+  // The stack's own key pairs, which only its handle holds:
+  const apiKeys: StackApiKeys = {
+    harness: { apiKey: secret(32), apiSecret: secret(32) },
+    cli: { apiKey: secret(32), apiSecret: secret(32) }
+  }
 
   // 3. A pool name and its machine:
   const { name, machine } = await claim(ctx, id, {
@@ -769,17 +809,16 @@ async function build(
     fetchFn: ctx.fetchFn
   }
   await waitHealthy(client, answering)
-  for (const role of ['app', 'harness', 'cli'] as const) {
-    await client.registerKey({
-      ...options.apiKeys[role],
-      appId: APP_KEY_APP_ID
-    })
-    ctx.say(`Registered the fixture's ${role} key.`)
+  await client.registerKey({ ...options.apiKeys.app, appId: APP_KEY_APP_ID })
+  ctx.say("Registered the fixture's app key.")
+  for (const role of ['harness', 'cli'] as const) {
+    await client.registerKey({ ...apiKeys[role], appId: APP_KEY_APP_ID })
+    ctx.say(`Registered the stack's own ${role} key.`)
   }
   const health = await waitHealthy(client, answering)
   await baselineCheck({
     loginUrl: `https://${hostOf('login', name)}`,
-    key: options.apiKeys.harness,
+    key: apiKeys.harness,
     fetchFn: ctx.fetchFn
   })
   ctx.say(
@@ -792,7 +831,7 @@ async function build(
     commits[server] = health.units?.[server]?.commit ?? servers[server].commit
   if (controlCommit != null) commits.control = controlCommit
   const record: StackRecord = {
-    version: 2,
+    version: 3,
     id,
     name,
     machine: machine.id,
@@ -811,6 +850,7 @@ async function build(
     couch: { port: 5984, user: 'admin', password: secrets.couchPassword },
     commits,
     ...(delivery != null ? { push: 'deliver' as const } : {}),
+    apiKeys,
     createdAt,
     upAt: ctx.now().toISOString(),
     expiresAt: iso(machine.expiresAt)
