@@ -1,6 +1,58 @@
 {
   "scenarios": [
     {
+      "id": "accounts/login/pin#pinAndSwitch",
+      "title": "PIN login after a relaunch, and switching and forgetting saved accounts",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/LoginScene.tsx",
+        "src/components/themed/SideMenu.tsx",
+        "src/util/arrangeUsers.ts",
+        "src/actions/LoginActions.tsx",
+        "src/actions/DeviceSettingsActions.ts",
+        "src/components/themed/MenuTabs.tsx"
+      ],
+      "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
+      "fixtures": [
+        "three-accounts"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "spec": "accounts/login/pin",
+      "file": "e2e/tests/accounts/login/pin.e2e.ts"
+    },
+    {
       "id": "accounts/login/wallets#hello",
       "title": "A fixture account signs in on a stack and sees its wallets",
       "kind": "e2e",
