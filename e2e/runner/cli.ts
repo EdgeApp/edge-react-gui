@@ -51,7 +51,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 import { openNodeContext } from '../core/edgeNode'
 import { isSecretWorld } from '../core/worlds'
@@ -781,6 +781,8 @@ function worldDepsOf(
   options: { checkout: string; apiKeys?: string }
 ): SecretWorldDeps {
   const { checkout, apiKeys } = options
+  // npm runs scripts from the package root, and records where it was called:
+  const cwd = env.INIT_CWD ?? process.cwd()
   return {
     checkout,
     say: print,
@@ -789,17 +791,23 @@ function worldDepsOf(
       const space = await wiring.secrets.space(SECRETS.testingSpace)
       return { s3: s3Of(deps)(space), space }
     },
-    readStack: async ref =>
-      await readStackRef(contextOf(config, wiring, {}, deps, print, env), ref),
+    readStack: async ref => {
+      const file = resolve(cwd, ref)
+      return await readStackRef(
+        contextOf(config, wiring, {}, deps, print, env),
+        existsSync(file) ? file : ref
+      )
+    },
     control: handle => controlClient(handle.control),
     harnessKey: () =>
       readApiKeys(
-        apiKeys ?? join(checkout, 'e2e', 'fixtures', 'stack', 'apiKeys.json')
+        apiKeys == null
+          ? join(checkout, 'e2e', 'fixtures', 'stack', 'apiKeys.json')
+          : resolve(cwd, apiKeys)
       ).harness,
     openContext: openNodeContext,
     nonces: () => nonceClient({ servers: config.evmRpcServers }),
-    // npm runs scripts from the package root, and records where it was called:
-    cwd: env.INIT_CWD ?? process.cwd(),
+    cwd,
     ...deps.world
   }
 }
@@ -813,13 +821,10 @@ async function worldCommand(
   print: (line: string) => void,
   env: NodeJS.ProcessEnv
 ): Promise<number> {
-  const parsed = parseArgs(args, [
-    'stack',
-    'secret',
-    'accounts',
-    'as',
-    'api-keys'
-  ])
+  const both = ['stack', 'api-keys']
+  let parsed = parseArgs(args, [...both, 'secret', 'accounts', 'as'])
+  // A verify that passed over `--as` would be of another world than was meant:
+  if (parsed.positional[0] === 'verify') parsed = parseArgs(args, both)
   const [verb, world, ...extra] = parsed.positional
   const { accounts, stack } = parsed.flags
   if ((verb !== 'capture' && verb !== 'verify') || extra.length > 0)

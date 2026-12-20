@@ -62,6 +62,7 @@ function fakeAccount(): any {
     rootLoginId: base58.encode(ROOT),
     allKeys: [{ id: 'w1', type: 'wallet:bitcoin', keys: {} }],
     currencyWallets: { w1: fakeWallet },
+    currencyWalletErrors: {},
     waitForAllWallets: async () => {},
     getRawPrivateKey: async () => ({}),
     sync: async () => {},
