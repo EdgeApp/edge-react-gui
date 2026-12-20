@@ -22,6 +22,23 @@ export interface CouchClient {
   /** Writes a new revision of a document. */
   put: (db: string, doc: CouchDoc) => Promise<void>
   remove: (db: string, id: string, rev: string) => Promise<void>
+  /**
+   * Deletes every document of one partition, reading no other, and answers
+   * how many there were.
+   */
+  removePartition: (db: string, partition: string) => Promise<number>
+  /** The name of every database. */
+  databases: () => Promise<string[]>
+  /**
+   * Brings a view up to date, for readers that take it as it is. A
+   * partitioned one is asked for one partition.
+   */
+  updateView: (
+    db: string,
+    design: string,
+    view: string,
+    partition?: string
+  ) => Promise<void>
 }
 
 export class CouchError extends Error {
@@ -188,6 +205,53 @@ export function makeCouchClient(
       await request(
         'DELETE',
         `${docPath(db, id)}?rev=${encodeURIComponent(rev)}`
+      )
+    },
+
+    async removePartition(db, partition) {
+      const dbPath = encodeURIComponent(db)
+      let removed = 0
+      while (true) {
+        const { rows } = (await request(
+          'GET',
+          `${dbPath}/_partition/${encodeURIComponent(
+            partition
+          )}/_all_docs?limit=${PAGE_SIZE}`
+        )) as { rows: Array<{ id: string; value: { rev: string } }> }
+        if (rows.length === 0) return removed
+        const replies = (await request('POST', `${dbPath}/_bulk_docs`, {
+          docs: rows.map(({ id, value }) => ({
+            _id: id,
+            _rev: value.rev,
+            _deleted: true
+          }))
+        })) as Array<{ error?: string }>
+        const failed = replies.filter(reply => reply.error != null)
+        if (failed.length > 0) {
+          throw new CouchError(
+            500,
+            `CouchDB ${db}: ${failed.length} documents not deleted: ${String(
+              failed[0].error
+            )}`
+          )
+        }
+        removed += rows.length
+        if (rows.length < PAGE_SIZE) return removed
+      }
+    },
+
+    async databases() {
+      return (await request('GET', '_all_dbs')) as string[]
+    },
+
+    async updateView(db, design, view, partition) {
+      const partitionPath =
+        partition == null ? '' : `_partition/${encodeURIComponent(partition)}/`
+      await request(
+        'GET',
+        `${encodeURIComponent(
+          db
+        )}/${partitionPath}_design/${design}/_view/${view}?limit=1&update=true`
       )
     }
   }

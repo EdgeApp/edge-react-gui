@@ -57,8 +57,11 @@ const MAX_LOG_BYTES = 4 * 1024 * 1024
 /** How many documents' revisions are read at once during a restore. */
 const PARALLEL_READS = 16
 
-const ok = (body: unknown): Reply => ({ status: 200, body })
-const badRequest = (error: string): Reply => ({ status: 400, body: { error } })
+export const ok = (body: unknown): Reply => ({ status: 200, body })
+export const badRequest = (error: string): Reply => ({
+  status: 400,
+  body: { error }
+})
 const notFound = (error: string): Reply => ({ status: 404, body: { error } })
 
 /**
@@ -74,7 +77,7 @@ const sealed = (db: string): Reply => ({
   body: { error: `${db} is not open to the Couch routes` }
 })
 
-function asObject(raw: unknown): Record<string, unknown> {
+export function asObject(raw: unknown): Record<string, unknown> {
   return raw != null && typeof raw === 'object' && !Array.isArray(raw)
     ? (raw as Record<string, unknown>)
     : {}
@@ -89,7 +92,7 @@ function asObject(raw: unknown): Record<string, unknown> {
  * port answers HTTP. systemd says `active` as soon as a restart starts the
  * process, seconds before the server listens.
  */
-async function unitReady(
+export async function unitReady(
   deps: ControlDeps,
   row: StackUnit
 ): Promise<{ state: string; ready: boolean }> {
@@ -134,9 +137,34 @@ async function mapLimit<T, U>(
 }
 
 /** The login id part of an `ipValidationBypass` row, which may carry `# comment`. */
-function bypassId(row: string): string {
+export function bypassId(row: string): string {
   const hash = row.indexOf('#')
   return (hash < 0 ? row : row.slice(0, hash)).trim()
+}
+
+/**
+ * Changes the rows of `ipValidationBypass` in the login server's `settings`,
+ * and answers whether it did. Rows that come back the same are not written.
+ */
+export async function editBypass(
+  couch: CouchClient,
+  edit: (rows: string[]) => string[]
+): Promise<boolean> {
+  const stored = await couch.get(LOGIN_SETTINGS, 'settings')
+  const rows = Array.isArray(stored?.ipValidationBypass)
+    ? (stored.ipValidationBypass as string[])
+    : []
+  const edited = edit(rows)
+  if (
+    edited.length === rows.length &&
+    edited.every((row, i) => row === rows[i])
+  )
+    return false
+  await couch.put(LOGIN_SETTINGS, {
+    ...(stored ?? { _id: 'settings' }),
+    ipValidationBypass: edited
+  })
+  return true
 }
 
 /**
@@ -201,8 +229,11 @@ export async function restoreWorld(
     restored[db] = docs.length
   }
 
-  // The login server reads the bypass list live: `bypass` accounts must be
-  // on it, and `enforce` accounts off it, whatever an earlier restore left.
+  // `bypass` accounts must be on the bypass list, and `enforce` accounts off
+  // it, whatever an earlier restore left. Each of the login server's
+  // processes takes the changed list in its own time, with no restart here.
+  // A run does more work before it signs in. `world verify` signs in
+  // straight after, and relies on the processes having the list by then.
   const { accounts } = files.accounts
   const bypass = accounts.filter(account => account.ipValidation === 'bypass')
   const enforce = new Set(
@@ -210,21 +241,14 @@ export async function restoreWorld(
       .filter(account => account.ipValidation !== 'bypass')
       .map(account => account.loginId)
   )
-  const stored = await couch.get(LOGIN_SETTINGS, 'settings')
-  const rows = Array.isArray(stored?.ipValidationBypass)
-    ? (stored.ipValidationBypass as string[])
-    : []
-  const kept = rows.filter(row => !enforce.has(bypassId(row)))
-  const have = new Set(kept.map(bypassId))
-  const added = bypass
-    .filter(account => !have.has(account.loginId))
-    .map(account => `${account.loginId} # e2e ${world}/${account.role}`)
-  if (added.length > 0 || kept.length < rows.length) {
-    await couch.put(LOGIN_SETTINGS, {
-      ...(stored ?? { _id: 'settings' }),
-      ipValidationBypass: [...kept, ...added]
-    })
-  }
+  await editBypass(couch, rows => {
+    const kept = rows.filter(row => !enforce.has(bypassId(row)))
+    const have = new Set(kept.map(bypassId))
+    const added = bypass
+      .filter(account => !have.has(account.loginId))
+      .map(account => `${account.loginId} # e2e ${world}/${account.role}`)
+    return [...kept, ...added]
+  })
 
   return ok({
     world,
@@ -349,7 +373,7 @@ const HEX = /^(?:[0-9a-f]{2}){1,32}$/
 const API_KEY = /^\S{1,128}$/
 
 /** Restarts the config's units of these names; a local run may have none. */
-async function restartUnits(
+export async function restartUnits(
   deps: ControlDeps,
   names: string[]
 ): Promise<string[]> {
