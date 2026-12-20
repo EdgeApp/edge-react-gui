@@ -1,6 +1,14 @@
 import type { TapOnParams } from '@edge.app/mason-types/testing'
 import { describe, expect, it } from '@jest/globals'
 
+import { CARD_SWIPE, dismissCard } from '../rigs/cards'
+import {
+  confirmPassword,
+  pickUsername,
+  PIN_SCENE_TEXT,
+  setPassword,
+  typeNewPin
+} from '../rigs/credentials'
 import { typeSignIn } from '../rigs/login'
 import { dismissSurvey } from '../rigs/modals'
 import {
@@ -17,7 +25,12 @@ import {
   signInAs,
   typePin
 } from '../rigs/savedAccounts'
-import { forgetFromMenu, logout, openAccountList } from '../rigs/sideMenu'
+import {
+  closeSideMenu,
+  forgetFromMenu,
+  logout,
+  openAccountList
+} from '../rigs/sideMenu'
 import {
   type FakeDevice,
   type FakeDeviceOptions,
@@ -455,6 +468,29 @@ describe('the side menu', () => {
     ])
   })
 
+  it('closes by the strip of the scene the menu leaves uncovered', async () => {
+    const device = makePhone(
+      {
+        screen: ['Close drawer'],
+        boundsOf: { 'Close drawer': box(0, 0, 390, 850) }
+      },
+      { '39, 425': hide('Close drawer') }
+    )
+    await closeSideMenu(contextOf(device), 'phone')
+    expect(device.steps()).toEqual([
+      'hierarchy',
+      'tapOn 39, 425',
+      'assertNotVisible Close drawer',
+      'waitForAnimationToEnd'
+    ])
+  })
+
+  it('never guesses where to tap to close it', async () => {
+    const device = makeFakeDevice({ screen: ['Close drawer'] })
+    await expect(closeSideMenu(contextOf(device))).rejects.toThrow(HarnessError)
+    expect(taps(device)).toEqual([])
+  })
+
   it.each(['cancel', 'forget'] as const)(
     "asks about the first account's button and answers %s",
     async answer => {
@@ -504,5 +540,146 @@ describe('dismissSurvey', () => {
         })
       }
     ])
+  })
+})
+
+describe('confirmPassword', () => {
+  it("types into the modal's field and submits with Enter", async () => {
+    const device = makeFakeDevice({
+      screen: ['Confirm Password', 'textInputModal.textInput']
+    })
+    await confirmPassword(contextOf(device), 'ann-password', 'phone')
+    expect(device.steps()).toEqual([
+      'assertVisible Confirm Password',
+      'tapOn textInputModal.textInput',
+      'inputText ann-password',
+      'pressKey Enter'
+    ])
+    expect(device.inputs).toEqual([
+      { field: 'textInputModal.textInput', text: 'ann-password' }
+    ])
+  })
+})
+
+describe('typeNewPin', () => {
+  it.each(['Done', 'Next'] as const)(
+    'sends the PIN as text, a digit at a time, then taps %s',
+    async button => {
+      const device = makeFakeDevice({ screen: [PIN_SCENE_TEXT, `^${button}$`] })
+      await typeNewPin(contextOf(device), '3690', button, 'phone')
+      expect(device.steps()).toEqual([
+        `assertVisible ${PIN_SCENE_TEXT}`,
+        'waitForAnimationToEnd',
+        'inputText 3',
+        'inputText 6',
+        'inputText 9',
+        'inputText 0',
+        // The keyboard is gone, and no longer covers the button:
+        'assertNotVisible ^1$',
+        'waitForAnimationToEnd',
+        `tapOn ^${button}$`
+      ])
+    }
+  )
+
+  it('taps no button while the keyboard still covers it', async () => {
+    const device = makeFakeDevice({ screen: [PIN_SCENE_TEXT, '^Done$', '^1$'] })
+    await expect(
+      typeNewPin(contextOf(device), '3690', 'Done')
+    ).rejects.toMatchObject({ code: 'COMMAND_FAILED' })
+    expect(taps(device)).toEqual([])
+  })
+})
+
+describe('setPassword', () => {
+  it('fills the first field, moves to the second with Enter, and submits', async () => {
+    const device = makeFakeDevice({ screen: ['undefined.textInput'] })
+    await setPassword(contextOf(device), 'new-password', 'phone')
+    expect(device.log[0].params).toMatchObject({
+      id: 'undefined.textInput',
+      index: '0'
+    })
+    expect(device.steps()).toEqual([
+      'tapOn undefined.textInput',
+      'inputText new-password',
+      'pressKey Enter',
+      'waitForAnimationToEnd',
+      'inputText new-password',
+      'pressKey Enter'
+    ])
+  })
+})
+
+describe('pickUsername', () => {
+  const FIELD = ['undefined.clearIcon', 'undefined.textInput', '^Next$']
+
+  it('empties the field, types, and goes on once the name is free', async () => {
+    const device = makeFakeDevice({ screen: [...FIELD, 'Username available'] })
+    await pickUsername(contextOf(device), 'bob', 'phone')
+    expect(device.steps()).toEqual([
+      'tapOn undefined.clearIcon',
+      'tapOn undefined.textInput',
+      'inputText bob',
+      'assertVisible Username available',
+      'tapOn ^Next$'
+    ])
+    expect(device.inputs).toEqual([
+      { field: 'undefined.textInput', text: 'bob' }
+    ])
+  })
+
+  it('never goes on with a name that is taken', async () => {
+    const device = makeFakeDevice({
+      screen: [...FIELD, 'Username already exists']
+    })
+    await expect(pickUsername(contextOf(device), 'bob')).rejects.toMatchObject({
+      code: 'COMMAND_FAILED'
+    })
+    expect(taps(device)).not.toContain('tapOn ^Next$')
+  })
+})
+
+describe('dismissCard', () => {
+  it("swipes left inside the card's own bounds, past where it goes", async () => {
+    const card = box(10, 700, 360, 80)
+    const device = makeFakeDevice({
+      screen: ['notifIp2Fa'],
+      boundsOf: { notifIp2Fa: card }
+    })
+    const swipe = device.swipe.bind(device) as (
+      params: unknown
+    ) => ReturnType<FakeDevice['swipe']>
+    device.swipe = async (params: unknown) => {
+      hide('notifIp2Fa')(device)
+      return await swipe(params)
+    }
+    await dismissCard(contextOf(device), 'notifIp2Fa', 'phone')
+    expect(device.log.map(({ command }) => command)).toEqual([
+      'hierarchy',
+      'swipe',
+      'assertNotVisible'
+    ])
+    // 85% and 15% of the card's width, along its middle:
+    expect(device.log[1].params).toMatchObject({
+      startX: 316,
+      startY: 740,
+      endX: 64,
+      endY: 740
+    })
+    expect(CARD_SWIPE[0] - CARD_SWIPE[1]).toBeGreaterThan(25)
+  })
+
+  it('does nothing with no card', async () => {
+    const device = makeFakeDevice({ screen: ['Buy Crypto'] })
+    await dismissCard(contextOf(device), 'notifIp2Fa')
+    expect(device.steps()).toEqual(['hierarchy'])
+  })
+
+  it('never guesses where the card is', async () => {
+    const device = makeFakeDevice({ elements: [{ id: 'notifIp2Fa' }] })
+    await expect(dismissCard(contextOf(device), 'notifIp2Fa')).rejects.toThrow(
+      HarnessError
+    )
+    expect(device.steps()).toEqual(['hierarchy'])
   })
 })
