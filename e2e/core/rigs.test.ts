@@ -5,6 +5,11 @@ import { asBoolean, asObject } from 'cleaners'
 import { cleanUp } from '../rigs/cleanUp'
 import { cliOk, cliRequirePlugins, cliWalletNames } from '../rigs/edgeCli'
 import {
+  peerForget,
+  peerLoginRefused,
+  peerSignInWithKey
+} from '../rigs/edgePeer'
+import {
   launchOffStack,
   OFF_STACK_RETRY_MS,
   OFF_STACK_TRIES,
@@ -27,6 +32,11 @@ import {
   QUOTE_SEARCH_MS,
   QUOTE_SEARCH_TITLE
 } from '../rigs/swap'
+import {
+  denySecurityAlert,
+  readTwoFactorKey,
+  unlockSettings
+} from '../rigs/twoFactor'
 import { type FakeDevice, makeFakeDevice, stepResult } from '../test/fakeDevice'
 import {
   type FakePushStack,
@@ -34,6 +44,7 @@ import {
   makeFakePushStack,
   PUSH_ACCOUNT
 } from '../test/fakePushStack'
+import { FAKE_KEY, makeFakeTwoFactor } from '../test/fakeTwoFactor'
 import { DEVELOP_APP_ID, PRODUCTION_APP_ID } from './appName'
 import { callCli, type CliOptions, type CliRunner } from './cliCalls'
 import type { EdgeE2eContext } from './context'
@@ -989,5 +1000,212 @@ describe('the CLI rigs', () => {
     await expect(cliWalletNames(ctx)).rejects.toThrow(
       /wait-for-all-wallets answered an unexpected shape/
     )
+  })
+
+  describe('the peer', () => {
+    const account = { username: 'alice', password: 'a-long-password' }
+    const refusal = (code: string): { code: number; stderr: string } => ({
+      code: 3,
+      stderr: JSON.stringify(
+        { error: { code, message: 'no', status: 403 } },
+        null,
+        2
+      )
+    })
+
+    it('reads its login id before it signs out, then forgets that login', async () => {
+      const info = { loggedIn: true, otpEnabled: false, rootLoginId: 'abc' }
+      const { ctx, calls } = cliCtx([
+        { code: 0, stdout: JSON.stringify(info) },
+        { code: 0, stdout: '{"ok":true}' },
+        { code: 0, stdout: '{"ok":true}' }
+      ])
+      await peerForget(ctx)
+      expect(calls).toEqual([
+        ['account-info'],
+        ['logout'],
+        ['forget-account', '--root-login-id=abc']
+      ])
+    })
+
+    it('takes only a refusal for want of the 2FA key as refused', async () => {
+      const refused = cliCtx([refusal('OTP_REQUIRED')])
+      await peerLoginRefused(refused.ctx, account)
+      expect(refused.calls).toEqual([
+        ['login-with-password', '--username=alice']
+      ])
+
+      await expect(
+        peerLoginRefused(cliCtx([{ code: 0, stdout: '{}' }]).ctx, account)
+      ).rejects.toThrow(
+        new CheckpointFailure(
+          'edge-cli login-with-password signed in without the 2FA key of an account with 2FA on'
+        )
+      )
+      const wrong = cliCtx([refusal('PASSWORD_ERROR')])
+      await expect(peerLoginRefused(wrong.ctx, account)).rejects.toThrow(
+        new CheckpointFailure(
+          'edge-cli login-with-password exited 3: PASSWORD_ERROR: no'
+        )
+      )
+      // The answer it has is judged, with no second login:
+      expect(wrong.calls).toHaveLength(1)
+      // The code alone is not enough: the CLI files a 2FA refusal under 3.
+      await expect(
+        peerLoginRefused(
+          cliCtx([{ ...refusal('OTP_REQUIRED'), code: 1 }]).ctx,
+          account
+        )
+      ).rejects.toThrow(CheckpointFailure)
+    })
+
+    it('blames the harness for a login that was killed or got no answer', async () => {
+      await expect(
+        peerLoginRefused(
+          cliCtx([{ ...refusal('OTP_REQUIRED'), killed: true }]).ctx,
+          account
+        )
+      ).rejects.toThrow(HarnessError)
+      await expect(
+        peerLoginRefused(
+          cliCtx([{ ...refusal('NETWORK_ERROR'), code: 6 }]).ctx,
+          account
+        )
+      ).rejects.toThrow(HarnessError)
+    })
+
+    it('gives the password and the key in the environment alone', async () => {
+      const calls: Array<{ args: string[]; opts?: CliOptions }> = []
+      const ctx = {
+        cli: async (args: string[], opts?: CliOptions) => {
+          calls.push({ args, opts })
+          return { code: 0, stdout: '{}', stderr: '', json: {} }
+        }
+      } as unknown as EdgeE2eContext
+      await peerSignInWithKey(ctx, account, FAKE_KEY)
+      expect(calls).toEqual([
+        {
+          args: ['login-with-password', '--username=alice'],
+          opts: {
+            env: {
+              EDGE_CLI_PASSWORD: 'a-long-password',
+              EDGE_CLI_OTP_KEY: FAKE_KEY
+            }
+          }
+        }
+      ])
+    })
+  })
+})
+
+describe('the 2FA rigs', () => {
+  /** What a rig left behind, none of which may hold the key. */
+  const traces = (
+    device: FakeDevice,
+    logs: string[],
+    error?: unknown
+  ): string => JSON.stringify([device.log, logs, String(error)])
+
+  it("unlocks Settings with the password, in its modal's own field", async () => {
+    const { device } = makeFakeTwoFactor({ start: 'settings' })
+    await unlockSettings(contextOf(device), 'a-long-password')
+    expect(device.inputs).toEqual([
+      { field: 'textInputModal.textInput', text: 'a-long-password' }
+    ])
+    expect(device.steps()).toEqual([
+      'tapOn Tap to Unlock Account Settings',
+      'tapOn textInputModal.textInput',
+      'inputText a-long-password',
+      'pressKey Enter',
+      'assertVisible Tap to Lock Account Settings',
+      'waitForAnimationToEnd'
+    ])
+  })
+
+  it('reads the key once, and hides it again', async () => {
+    const { device } = makeFakeTwoFactor()
+    const logs: string[] = []
+    expect(await readTwoFactorKey(contextOf(device, logs))).toBe(FAKE_KEY)
+    expect(device.steps()).toEqual([
+      'tapOn Show 2FA code',
+      'assertVisible Hide 2FA code',
+      'hierarchy',
+      'tapOn Hide 2FA code',
+      'assertVisible Show 2FA code'
+    ])
+    expect(traces(device, logs)).not.toContain(FAKE_KEY)
+  })
+
+  it('hides the key after a read that failed, and keeps its error', async () => {
+    const { device } = makeFakeTwoFactor()
+    device.hierarchy = async () => {
+      throw new Error('no answer')
+    }
+    await expect(readTwoFactorKey(contextOf(device))).rejects.toThrow(
+      'no answer'
+    )
+    expect(device.screen).not.toContain(FAKE_KEY)
+    expect(device.steps().slice(-2)).toEqual([
+      'tapOn Hide 2FA code',
+      'assertVisible Show 2FA code'
+    ])
+  })
+
+  it('refuses no key, and two, without saying what it read', async () => {
+    const other = 'NMLKJIHGFEDCBA76'
+    const cases: Array<[string[], Error]> = [
+      [[], new CheckpointFailure('The 2FA scene showed no 2FA key')],
+      // Not a whole key, and not one's alphabet:
+      [
+        [`${FAKE_KEY}A`, 'abcdefghijklmn23', 'ABCDEFGHIJKLMN01'],
+        new CheckpointFailure('The 2FA scene showed no 2FA key')
+      ],
+      [
+        [FAKE_KEY, other],
+        new HarnessError(
+          '2 different texts on the 2FA scene look like a 2FA key, so which one is the key is unknown'
+        )
+      ]
+    ]
+    for (const [keys, expected] of cases) {
+      const { device } = makeFakeTwoFactor({ keys })
+      const logs: string[] = []
+      const error = await readTwoFactorKey(contextOf(device, logs)).catch(
+        (error: unknown) => error
+      )
+      expect(error).toEqual(expected)
+      expect(error).toBeInstanceOf(expected.constructor)
+      expect(traces(device, logs, error)).not.toContain(FAKE_KEY)
+      expect(traces(device, logs, error)).not.toContain(other)
+      expect(device.screen).toContain('Show 2FA code')
+    }
+  })
+
+  it('ends the app when the key cannot be hidden', async () => {
+    const { device } = makeFakeTwoFactor({ hideFailures: 2 })
+    // Neither tap nor the hierarchy's bounds reach the row:
+    const logs: string[] = []
+    const error = await readTwoFactorKey(contextOf(device, logs)).catch(
+      (error: unknown) => error
+    )
+    expect(error).toMatchObject({ code: 'COMMAND_FAILED' })
+    expect(device.steps().slice(-1)).toEqual([`killApp ${APP}`])
+    expect(traces(device, logs, error)).not.toContain(FAKE_KEY)
+  })
+
+  it("denies the alert, then skips the new password and the new PIN, each by its own scene's text", async () => {
+    const { device } = makeFakeTwoFactor()
+    device.screen.splice(0, device.screen.length, '^Deny$')
+    await denySecurityAlert(contextOf(device))
+    expect(device.steps()).toEqual([
+      'tapOn ^Deny$',
+      'assertVisible Your password is used to encrypt your account',
+      'tapOn ^SKIP$',
+      'assertVisible Your PIN is a 4 digit code',
+      'tapOn ^SKIP$',
+      'assertNotVisible Your PIN is a 4 digit code',
+      'waitForAnimationToEnd'
+    ])
+    expect(device.screen).toContain('2FA is enabled')
   })
 })
