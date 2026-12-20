@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 
-import { lintSecretSpends, SPEND_COMMANDS } from './lint'
+import { KEY_COMMANDS, lintSecretSpends, SPEND_COMMANDS } from './lint'
 import { findSpecFiles, type Loaders, validateTree } from './validate'
 import { isUtcTime, readWorldPin } from './worlds'
 
@@ -304,6 +304,36 @@ export const go = async (ctx: any) => {
     }
   })
 
+  it('refuses each CLI command that gives away keys, under its own rule', () => {
+    const keyHits = (): string[] =>
+      validateTree(dir, true, loaders).problems.filter(line =>
+        line.includes('secret-keys')
+      )
+    for (const command of [
+      'get-display-private-key',
+      'get-raw-private-key',
+      'all-keys',
+      'get-wallet-info',
+      'get-login-key',
+      'otp-key',
+      'approve-login-request'
+    ]) {
+      expect(KEY_COMMANDS.has(command)).toBe(true)
+    }
+    for (const command of KEY_COMMANDS) {
+      const hit = (line: number): string =>
+        `${SPEC}:${line}: secret-keys: names the CLI command ${command}, which gives away keys`
+      write(SPEC, `\nexport const go = (ctx: any) => ctx.cli(['${command}'])\n`)
+      expect(keyHits()).toEqual([hit(2)])
+      expect(spends()).toEqual([])
+      write(SPEC, `const COMMAND = '${command}'\nctx.cli([COMMAND])\n`)
+      expect(keyHits()).toEqual([hit(1)])
+    }
+    spec = { ...spec, world: 'fixture', fixtures: ['open'] }
+    write(SPEC, "ctx.cli(['get-raw-private-key'])\n")
+    expect(keyHits()).toEqual([])
+  })
+
   it('leaves the same spec on a public world alone', () => {
     spec = { ...spec, world: 'fixture', fixtures: ['open'] }
     write(SPEC, "import '../../../rigs/swap'\nctx.cli(['spend'])\n")
@@ -336,9 +366,10 @@ describe('this checkout', () => {
     )
   })
 
-  it("names only the CLI's own commands as ones that spend", () => {
+  it("names only the CLI's own commands as ones that spend or give away keys", () => {
     const { commands } = require('../../src/cli/generated/commands.json')
     const names = commands.map(({ command }: { command: string }) => command)
     expect(names).toEqual(expect.arrayContaining([...SPEND_COMMANDS]))
+    expect(names).toEqual(expect.arrayContaining([...KEY_COMMANDS]))
   })
 })

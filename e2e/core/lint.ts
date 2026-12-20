@@ -3,6 +3,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 
 import ts from 'typescript'
 
+import { KEY_EXPORT_COMMANDS } from './cliCalls'
 import type { EdgeE2eSpec } from './e2eSpec'
 import { walkFiles } from './files'
 import {
@@ -381,6 +382,18 @@ export const SPEND_COMMANDS = new Set([
   'split'
 ])
 
+/**
+ * The CLI's commands that answer an account's or a wallet's keys, the same
+ * set `ctx.cli` refuses every scenario at run time (`KEY_EXPORT_COMMANDS`),
+ * and `approve-login-request`, which hands the account's keys to the app
+ * that asked. On a secret world either gives away a real account's money,
+ * so the lint refuses them before a run, as it does a spend.
+ */
+export const KEY_COMMANDS = new Set([
+  ...KEY_EXPORT_COMMANDS,
+  'approve-login-request'
+])
+
 const MODULE_FILES = ['', '.ts', '.tsx', '/index.ts', '/index.tsx']
 
 /** The module a node names: an import, a re-export, `require(…)` or `import(…)`. */
@@ -403,7 +416,8 @@ function moduleNameOf(node: ts.Node): ts.StringLiteralLike | undefined {
 /**
  * No spec on a secret world spends from it, whose accounts hold real money:
  * neither the spec nor a rig it reaches may import a rig that sends, or name
- * a CLI command that spends. A command's name alone is refused, so one
+ * a CLI command that spends (`secret-spend`), or one that reveals or hands
+ * over keys (`secret-keys`). A command's name alone is refused, so one
  * held in a constant is caught. Taps that send are not seen here: the runner
  * looks for new outgoing transactions after the lane.
  */
@@ -427,9 +441,13 @@ export function lintSecretSpends(
       readFileSync(path, 'utf8'),
       ts.ScriptTarget.Latest
     )
-    const refuse = (node: ts.Node, text: string): void => {
+    const refuse = (
+      node: ts.Node,
+      text: string,
+      rule = 'secret-spend'
+    ): void => {
       const { line } = root.getLineAndCharacterOfPosition(node.getStart(root))
-      out.push({ file, line: line + 1, rule: 'secret-spend', text })
+      out.push({ file, line: line + 1, rule, text })
     }
     const visit = (node: ts.Node): void => {
       const name = moduleNameOf(node)
@@ -456,6 +474,16 @@ export function lintSecretSpends(
         SPEND_COMMANDS.has(node.text)
       ) {
         refuse(node, `names the CLI command ${node.text}, which spends`)
+      } else if (
+        name == null &&
+        ts.isStringLiteralLike(node) &&
+        KEY_COMMANDS.has(node.text)
+      ) {
+        refuse(
+          node,
+          `names the CLI command ${node.text}, which gives away keys`,
+          'secret-keys'
+        )
       }
       ts.forEachChild(node, visit)
     }
