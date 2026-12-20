@@ -1,4 +1,4 @@
-import { asBoolean, asNumber, asObject, asString } from 'cleaners'
+import { asBoolean, asNumber, asObject, asOptional, asString } from 'cleaners'
 
 import { secondsToDisplay } from '../../../../src/util/displayTime'
 import type { EdgeE2eContext, FreshAccount } from '../../../core/context'
@@ -13,20 +13,23 @@ import { dismissModals } from '../../../rigs/modals'
 import { goBack, openAssets } from '../../../rigs/navigation'
 import { signInOnNewPhone } from '../../../rigs/newPhone'
 import { appName, launchContactsUnasked } from '../../../rigs/permissions'
+import { asPriceTrigger, findBitcoinAlert } from '../../../rigs/priceAlert'
 import { logoutAndBack } from '../../../rigs/relogin'
 import {
   chooseDefaultFiat,
   chooseDenomination,
   dragWheel,
   openSettingsRow,
-  readRows,
+  readSwitch,
+  readValue,
   readWalletSymbols,
   type RowOptions,
   type SceneRead,
   setSwitch,
   showsText,
   tapSettingsRow,
-  waitForSwitch
+  waitForSwitch,
+  waitForValue
 } from '../../../rigs/settings'
 import { openSettings, openSideMenu } from '../../../rigs/sideMenu'
 import { tapFirm } from '../../../rigs/tap'
@@ -50,6 +53,10 @@ const PRIVATE_ASSET = 'Polygon'
 const SWAP_PROVIDER = 'Thorchain'
 const BEST_PRICE = 'Pick best price'
 const DECENTRALIZED = 'Prefer Decentralized'
+
+/** Texts that every build has on two scenes whose rows its configuration decides. */
+const PRIVACY_HEADER = 'Nym Mixnet'
+const EXCHANGE_HEADER = 'Preferred Exchange'
 
 /** The account's two wallets, each with the denomination part 1 gives its asset. */
 const WALLETS = [
@@ -89,6 +96,13 @@ function autoLogoutText(seconds: number): string {
   return `${value} ${UNITS[measurement]}`
 }
 
+/** Whether a text is an auto-logout time, and not what an iPhone names a spinner. */
+const isAutoLogout = (text: string): boolean =>
+  Object.values(UNITS).some(unit => text.endsWith(` ${unit}`))
+
+/** How long the app may take to ask for a promotion and save it, with its modal open. */
+const PROMOTION_WAIT_MS = 30000
+
 /** A visible text as a pattern Mason takes for the whole of it. */
 const whole = (text: string): string =>
   `^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`
@@ -105,7 +119,13 @@ function requireSetting<T>(
 ): void {
   if (found === expected) return
   const say = (value: T): string =>
-    value === true ? 'on' : value === false ? 'off' : `"${String(value)}"`
+    value === true
+      ? 'on'
+      : value === false
+      ? 'off'
+      : value == null
+      ? 'not shown'
+      : `"${String(value)}"`
   throw new CheckpointFailure(
     `${setting} is ${say(found)} ${when}, not ${say(expected)}`
   )
@@ -156,6 +176,12 @@ const asAutoLogout = asObject({
 })
 const asLocalSettings = asObject({ spamFilterOn: asBoolean })
 
+/** A push device's choices, which it has only once they were changed. */
+const asPushDevice = asObject({
+  ignoreMarketing: asOptional(asBoolean, false),
+  ignorePriceChanges: asOptional(asBoolean, false)
+})
+
 /** The account's currency as the peer reads it from the synced settings. */
 async function peerFiat(
   ctx: EdgeE2eContext,
@@ -198,7 +224,17 @@ async function setUpAccount(ctx: EdgeE2eContext): Promise<string> {
     ids.push(walletId)
   }
   const fiat = await peerFiat(ctx, ids[0])
-  const { autoLogoutSeconds } = await cliOk(ctx, ['account-info'], asAutoLogout)
+  const { autoLogoutRead, autoLogoutSeconds } = await cliOk(
+    ctx,
+    ['account-info'],
+    asAutoLogout
+  )
+  // The peer answers the default for settings it could not read, too:
+  if (!autoLogoutRead) {
+    throw new HarnessError(
+      'The peer could not read the settings a fresh account starts with'
+    )
+  }
   if (fiat !== DEFAULT_FIAT || autoLogoutSeconds !== DEFAULT_AUTO_LOGOUT_S) {
     throw new HarnessError(
       `A fresh account starts with ${fiat} and an auto-logout of ${autoLogoutSeconds} s, not ${DEFAULT_FIAT} and ${DEFAULT_AUTO_LOGOUT_S} s`
@@ -214,29 +250,6 @@ interface PushChoices {
   hourly: boolean
 }
 
-/**
- * This device's waiting Bitcoin alert: its currency pair, and whether it has
- * an hourly change. An alert that another replaced stays in the database as
- * cancelled, so only a waiting one counts.
- */
-async function bitcoinAlert(
-  ctx: EdgeE2eContext,
-  deviceId: string
-): Promise<{ currencyPair: unknown; hourly: boolean } | undefined> {
-  const [event] = await ctx.stack.control.find('push-events', {
-    deviceId,
-    state: 'waiting',
-    'trigger.type': 'price-change',
-    'trigger.pluginId': 'bitcoin'
-  })
-  if (event == null) return undefined
-  const trigger = (event.trigger ?? {}) as Record<string, unknown>
-  return {
-    currencyPair: trigger.currencyPair,
-    hourly: trigger.hourlyChange != null
-  }
-}
-
 /** Waits until the push server has this device's choices. */
 async function pollPushChoices(
   ctx: EdgeE2eContext,
@@ -247,19 +260,30 @@ async function pollPushChoices(
   await poll(
     'notification choices on the push server',
     async () => {
-      const [device] = await ctx.stack.control.find('push-devices', {
+      const [doc] = await ctx.stack.control.find('push-devices', {
         _id: deviceId
       })
-      const alert = await bitcoinAlert(ctx, deviceId)
-      const choices = {
-        marketing: device?.ignoreMarketing !== true,
-        prices: device?.ignorePriceChanges !== true,
-        hourly: alert?.hourly
+      const alert = await findBitcoinAlert(ctx, deviceId)
+      if (doc == null || alert == null) {
+        found = `it has no ${doc == null ? 'such device' : 'waiting alert'}`
+        return undefined
       }
-      found = JSON.stringify(choices)
-      return found === JSON.stringify(expected) ? true : undefined
+      const device = asPushDevice(doc)
+      const choices: PushChoices = {
+        marketing: !device.ignoreMarketing,
+        prices: !device.ignorePriceChanges,
+        hourly: asPriceTrigger(alert.trigger).hourlyChange != null
+      }
+      found = `it has ${JSON.stringify(choices)}, not ${JSON.stringify(
+        expected
+      )}`
+      return choices.marketing === expected.marketing &&
+        choices.prices === expected.prices &&
+        choices.hourly === expected.hourly
+        ? true
+        : undefined
     },
-    { why: () => `it has ${found}, not ${JSON.stringify(expected)}` }
+    { why: () => found }
   )
 }
 
@@ -303,17 +327,16 @@ async function requireRows(
   expected: Expected[],
   options: RowOptions = {}
 ): Promise<void> {
-  const found = await readRows(
-    ctx.device('phone'),
-    expected.map(([label, value]) => ({
-      label,
-      shows: typeof value === 'boolean' ? 'switch' : 'value'
-    })),
-    options
-  )
-  expected.forEach(([label, value, setting = label], i) => {
-    requireSetting(when, setting, found[i], value)
-  })
+  const device = ctx.device('phone')
+  // An iPhone lists every row at once, so one read can answer for them all:
+  const shared = { ...options, last: options.last ?? {} }
+  for (const [label, value, setting = label] of expected) {
+    const found =
+      typeof value === 'boolean'
+        ? await readSwitch(device, label, shared)
+        : await readValue(device, label, shared)
+    requireSetting(when, setting, found, value)
+  }
 }
 
 /**
@@ -337,7 +360,8 @@ async function requireDenominations(
 
 /**
  * Turns "Contacts Access" on through the phone's own prompt, which the
- * launch left unasked: one question on Android, two steps on an iPhone.
+ * launch left unasked: one question on Android, and two steps on an iPhone
+ * with iOS 18 or later.
  */
 async function allowContacts(
   ctx: EdgeE2eContext,
@@ -353,7 +377,7 @@ async function allowContacts(
   await waitForSwitch(device, CONTACTS, true, last)
 }
 
-/** Part 1: changes every setting, and ends on the wallet list. */
+/** Part 1: changes each setting, and ends on the wallet list. */
 async function changeSettings(
   ctx: EdgeE2eContext,
   deviceId: string,
@@ -364,7 +388,7 @@ async function changeSettings(
   await openSettings(ctx, 'phone')
 
   await openSettingsRow(device, PRIVACY)
-  await changeSwitch(ctx, PRIVATE_ASSET, true, { fromBuild: true })
+  await changeSwitch(ctx, PRIVATE_ASSET, true, { fromBuild: PRIVACY_HEADER })
   await goBack(ctx, 'phone')
 
   await openSettingsRow(device, EXCHANGE)
@@ -378,7 +402,7 @@ async function changeSettings(
     last: exchanges
   })
   await changeSwitch(ctx, SWAP_PROVIDER, false, {
-    fromBuild: true,
+    fromBuild: EXCHANGE_HEADER,
     last: exchanges
   })
   await goBack(ctx, 'phone')
@@ -389,22 +413,22 @@ async function changeSettings(
   await tapFirm(device, { text: '^Save$' })
   await device.waitForAnimationToEnd({})
   const settings: SceneRead = {}
-  const [autoLogout, contacts] = await readRows(
-    device,
-    [
-      { label: AUTO_LOGOUT, shows: 'value' },
-      { label: CONTACTS, shows: 'switch' }
-    ],
-    { last: settings }
-  )
-  if (autoLogout === autoLogoutText(DEFAULT_AUTO_LOGOUT_S)) {
+  const start = autoLogoutText(DEFAULT_AUTO_LOGOUT_S)
+  const changesLogout = (value: string): boolean =>
+    isAutoLogout(value) && value !== start
+  const autoLogout = await waitForValue(device, AUTO_LOGOUT, changesLogout, {
+    last: settings
+  })
+  if (autoLogout == null || !changesLogout(autoLogout)) {
     throw new CheckpointFailure(
-      `${AUTO_LOGOUT} still shows "${autoLogout}" after its wheel was turned and saved`
+      `${AUTO_LOGOUT} still shows ${
+        autoLogout == null ? 'no time' : `"${autoLogout}"`
+      } after its wheel was turned and saved`
     )
   }
   ctx.log(`auto-logout changed to "${autoLogout}"`)
 
-  if (contacts === true) {
+  if (await readSwitch(device, CONTACTS, { last: settings })) {
     throw new HarnessError(
       'The phone gave the app its contacts before the scenario allowed it'
     )
@@ -423,32 +447,69 @@ async function changeSettings(
   await tapFirm(device, { id: 'textInputModal.textInput' })
   await device.inputText({ text: code })
   await device.pressKey({ key: 'Enter' })
+  // The modal stays open while the app asks for the promotion and saves it.
+  // Until it goes, its field shows the code, as the code's own row does after:
+  try {
+    await device.assertNotVisible({
+      id: 'textInputModal.textInput',
+      timeout: PROMOTION_WAIT_MS
+    })
+  } catch (error: unknown) {
+    if (!isCommandFailure(error)) throw error
+    throw new CheckpointFailure(
+      `The app did not take the promotion's code within ${
+        PROMOTION_WAIT_MS / 1000
+      } s: its modal is still open`
+    )
+  }
   await requireText(ctx, 'after its change', 'The promotion', code)
   await goBack(ctx, 'phone')
 
-  // The last synced change: the account's settings share one synced
-  // repository, so a peer that sees it has been sent the earlier ones too.
+  // The last synced change. The account's settings share one synced
+  // repository, so the earlier ones have had their turn to sync by the time
+  // a peer sees this one. It does not prove that they did: core can drop one
+  // (see `requireDenominations`), so the new phone is read for each.
   await chooseDefaultFiat(ctx, 'EUR', 'Euro', 'phone')
-  await requireRows(ctx, 'after its change', [[CURRENCY, 'EUR']], {
-    direction: 'UP',
-    last: settings
-  })
+  const currency: SceneRead = {}
+  // The row shows the currency only once the app has saved it, which can be
+  // after the scene is back:
+  requireSetting(
+    'after its change',
+    CURRENCY,
+    await waitForValue(device, CURRENCY, value => value === 'EUR', {
+      direction: 'UP',
+      last: currency
+    }),
+    'EUR'
+  )
   // A new currency replaces each asset's price alert with one that has both
   // its changes on, some time after the row has changed, so an hourly change
   // turned off before that would come back on:
-  await poll('Bitcoin price alert in euros', async () => {
-    const alert = await bitcoinAlert(ctx, deviceId)
-    return alert?.currencyPair === 'BTC_iso:EUR' ? alert : undefined
-  })
+  let pair: string | undefined
+  await poll(
+    'Bitcoin price alert in euros',
+    async () => {
+      const alert = await findBitcoinAlert(ctx, deviceId)
+      pair =
+        alert == null
+          ? undefined
+          : asPriceTrigger(alert.trigger).currencyPair ?? 'no currency'
+      return pair === 'BTC_iso:EUR' ? true : undefined
+    },
+    {
+      why: () =>
+        pair == null ? 'the device has no waiting alert' : `it has ${pair}`
+    }
+  )
 
   // Each to the opposite of what it shows. "Enable Price Alerts" is the
   // last, since it disables the assets' rows when it is off:
-  await openSettingsRow(device, NOTIFICATIONS, { last: settings })
+  await openSettingsRow(device, NOTIFICATIONS, { last: currency })
   const last: SceneRead = {}
   const marketing = !(await setSwitch(device, MARKETING_ALERTS, undefined, {
     last
   }))
-  await openSettingsRow(device, 'Bitcoin', { fromBuild: true, last })
+  await openSettingsRow(device, 'Bitcoin', { last })
   const hourly = !(await setSwitch(device, HOURLY))
   await goBack(ctx, 'phone')
   const prices = !(await setSwitch(device, PRICE_ALERTS))
@@ -459,13 +520,14 @@ async function changeSettings(
   // The denomination's own page marks it by an icon alone, so a choice that
   // did not take shows first here:
   await requireDenominations(ctx, 'after its change')
-  return { marketing, prices, hourly, autoLogout: String(autoLogout), code }
+  return { marketing, prices, hourly, autoLogout, code }
 }
 
 /**
- * Reads every synced setting again, from a sign-in: first the two that
- * Settings shows itself, with a checkpoint of them, then each scene in turn.
- * Ends on Settings, near its foot.
+ * Reads every synced setting the scenario changes again, from a scene with
+ * the tab bar after a sign-in: first the denominations, on the wallet list,
+ * then the two that Settings shows itself, with a checkpoint of them, then
+ * each scene in turn. Ends on Settings, near its foot.
  */
 async function requireSynced(
   ctx: EdgeE2eContext,
@@ -497,7 +559,7 @@ async function requireSynced(
     ctx,
     when,
     [[PRIVATE_ASSET, true, `${PRIVATE_ASSET}'s Nym mixnet`]],
-    { fromBuild: true }
+    { fromBuild: PRIVACY_HEADER }
   )
   await goBack(ctx, 'phone')
 
@@ -505,7 +567,7 @@ async function requireSynced(
   const exchanges: SceneRead = {}
   await requirePreferred(ctx, when, { last: exchanges })
   await requireRows(ctx, when, [[SWAP_PROVIDER, false]], {
-    fromBuild: true,
+    fromBuild: EXCHANGE_HEADER,
     last: exchanges
   })
   await goBack(ctx, 'phone')
@@ -515,7 +577,7 @@ async function requireSynced(
   await goBack(ctx, 'phone')
 }
 
-/** Part 2: every setting is as part 1 left it after a sign-out and sign-in. */
+/** Part 2: each setting is as part 1 left it after a sign-out and sign-in. */
 async function requireKept(
   ctx: EdgeE2eContext,
   account: FreshAccount,
@@ -540,11 +602,14 @@ async function requireKept(
   )
   // The assets' rows open only while this is on:
   await setSwitch(device, PRICE_ALERTS, true, { last: alerts })
-  await openSettingsRow(device, 'Bitcoin', { fromBuild: true, last: alerts })
+  await openSettingsRow(device, 'Bitcoin', { last: alerts })
   await requireRows(ctx, when, [
     [HOURLY, changed.hourly, `Bitcoin's "${HOURLY}"`]
   ])
   await goBack(ctx, 'phone')
+  // As part 1 left it: with its default here, part 4 could not tell a choice
+  // that travelled to the new phone from that phone's own:
+  await setSwitch(device, PRICE_ALERTS, changed.prices)
   await goBack(ctx, 'phone')
 
   // From the foot of the scene up:
@@ -576,7 +641,11 @@ async function requireKept(
   })
 }
 
-/** Part 3: the peer reads the synced settings, and none of the phone's own. */
+/**
+ * Part 3: the peer has the account's currency and its auto-logout, and not
+ * the phone's spam filter. The CLI has no command that answers the other
+ * synced settings, so only the new phone shows that those synced.
+ */
 async function requireOnPeer(
   ctx: EdgeE2eContext,
   walletId: string,
@@ -609,7 +678,7 @@ async function requireOnPeer(
         ? true
         : undefined
     },
-    { tries: 31, why: () => found }
+    { why: () => found }
   )
   const { spamFilterOn } = await cliOk(ctx, ['local-settings'], asLocalSettings)
   if (!spamFilterOn) {
@@ -630,7 +699,8 @@ async function requireOnNewPhone(
   await signInOnNewPhone(ctx, account, 'phone')
   await requireSynced(ctx, when, changed, 'settings-synced')
 
-  // Part 1 turned each of these over, so its opposite is what it was before:
+  // Part 1 turned each of these over, and the phone held that until it was
+  // cleared, so the opposite is a new phone's own and no choice that travelled:
   const up = { direction: 'UP' } as const
   await openSettingsRow(device, NOTIFICATIONS, up)
   const alerts: SceneRead = {}
@@ -643,7 +713,7 @@ async function requireOnNewPhone(
     ],
     { last: alerts }
   )
-  await openSettingsRow(device, 'Bitcoin', { fromBuild: true, last: alerts })
+  await openSettingsRow(device, 'Bitcoin', { last: alerts })
   await requireRows(ctx, when, [
     [HOURLY, !changed.hourly, `Bitcoin's "${HOURLY}"`]
   ])
@@ -665,16 +735,24 @@ async function requireOnNewPhone(
 }
 
 /**
- * Every setting of an account, changed once and then read in three places:
- * on the same phone after a sign-out, on the account's CLI peer, and on a
- * phone that starts empty. The account's own settings must reach all three.
- * The phone's own (the contacts, the spam filter and the notifications) must
- * stay on it.
+ * The account's settings, each changed once on the phone and then read in up
+ * to three places: on the same phone after a sign-out, on the account's CLI
+ * peer, and on a phone that starts empty.
+ *
+ * - The account's own must reach the new phone: the currency, the
+ *   auto-logout, two denominations, an asset's Nym mixnet, the preferred
+ *   exchange, an exchange that is off and a promotion. The peer is asked for
+ *   the first two alone, since the CLI has no command that answers the rest.
+ * - The phone's own must stay on it: the contacts, the spam filter and the
+ *   notifications.
+ *
+ * Not read at all: PIN re-login, spending limits, animations, logging,
+ * developer mode and the theme.
  */
 export default defineHarness({
   id: 'settings/account/all',
   title:
-    'Every setting lasts a sign-out; the account’s reach its other devices, and the phone’s own stay on it',
+    'Changed settings last a sign-out: the currency, auto-logout, denominations, privacy, exchanges and promotion reach a new phone, and the contacts, spam filter and notifications do not',
   kind: 'e2e',
   covers: [
     'src/actions/AccountReferralActions.ts',
@@ -692,6 +770,8 @@ export default defineHarness({
     'src/components/scenes/SettingsScene.tsx',
     'src/components/scenes/SwapSettingsScene.tsx',
     'src/components/services/PermissionsManager.tsx',
+    // The words of the auto-logout row:
+    'src/util/displayTime.ts',
     // From the stored denomination to the symbol on a wallet's row:
     'src/components/text/CryptoText.tsx',
     'src/components/themed/WalletListCurrencyRow.tsx',
@@ -700,9 +780,11 @@ export default defineHarness({
     'src/selectors/DenominationSelectors.ts',
     'src/util/cryptoTextUtils.ts',
     'src/util/exchangeDenom.ts',
-    'src/util/displayTime.ts',
+    // The rigs:
     'e2e/rigs/newPhone.ts',
     'e2e/rigs/permissions.ts',
+    'e2e/rigs/priceAlert.ts',
+    'e2e/rigs/readUntil.ts',
     'e2e/rigs/relogin.ts',
     'e2e/rigs/settings.ts'
   ],
@@ -740,18 +822,17 @@ export default defineHarness({
         ])
         await control.putDocs('referral_links', [{ _id: code, promotion }])
 
-        // A stack reused with --stack keeps earlier runs' devices:
         const holdsLogin = {
           loginIds: { $elemMatch: { $eq: account.loginId } }
         }
-        const readDevices = async (): ReturnType<typeof control.find> =>
-          await control.find('push-devices', holdsLogin)
-        const earlier = new Set((await readDevices()).map(doc => doc._id))
-
         await launchContactsUnasked(ctx, 'phone')
         await signInWithPassword(ctx, account, 'phone')
         await dismissModals(ctx, 'phone')
-        const { _id: deviceId } = await pollPushDevice(readDevices, earlier)
+        const { _id: deviceId } = await pollPushDevice(
+          async () => await control.find('push-devices', holdsLogin),
+          // Nobody has used a fresh account, so it has no earlier device:
+          new Set()
+        )
 
         const changed = await changeSettings(ctx, deviceId, code)
         await requireKept(ctx, account, changed)

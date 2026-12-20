@@ -938,7 +938,7 @@
     },
     {
       "id": "settings/account/all#each",
-      "title": "Every setting lasts a sign-out; the account’s reach its other devices, and the phone’s own stay on it",
+      "title": "Changed settings last a sign-out: the currency, auto-logout, denominations, privacy, exchanges and promotion reach a new phone, and the contacts, spam filter and notifications do not",
       "kind": "e2e",
       "covers": [
         "src/actions/AccountReferralActions.ts",
@@ -956,6 +956,7 @@
         "src/components/scenes/SettingsScene.tsx",
         "src/components/scenes/SwapSettingsScene.tsx",
         "src/components/services/PermissionsManager.tsx",
+        "src/util/displayTime.ts",
         "src/components/text/CryptoText.tsx",
         "src/components/themed/WalletListCurrencyRow.tsx",
         "src/hooks/useCryptoText.ts",
@@ -963,9 +964,10 @@
         "src/selectors/DenominationSelectors.ts",
         "src/util/cryptoTextUtils.ts",
         "src/util/exchangeDenom.ts",
-        "src/util/displayTime.ts",
         "e2e/rigs/newPhone.ts",
         "e2e/rigs/permissions.ts",
+        "e2e/rigs/priceAlert.ts",
+        "e2e/rigs/readUntil.ts",
         "e2e/rigs/relogin.ts",
         "e2e/rigs/settings.ts"
       ],
