@@ -102,7 +102,10 @@ const GATE_PATHS = [
   // cleaners, which `fetch-swap-quotes` reads.
   'src/actions/ExchangeInfoActions.ts',
   'src/types/AppleAdsAttributionTypes.ts',
-  'src/types/TweakTypes.ts'
+  'src/types/TweakTypes.ts',
+  // The test keys every e2e stack registers, the only ones `--stack` signs
+  // with (`makeCoreContext.ts`).
+  'e2e/fixtures/stack/apiKeys.json'
 ]
 
 /** Whether a repo-relative path is one the gates watch. */
