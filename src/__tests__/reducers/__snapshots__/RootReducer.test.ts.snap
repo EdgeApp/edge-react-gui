@@ -33,6 +33,9 @@ exports[`initialState 1`] = `
     "context": {},
     "disklet": {},
     "enabledDetectedTokens": {},
+    "loginDates": {
+      "lastLogins": {},
+    },
     "otpErrorShown": false,
   },
   "deviceReferral": {
