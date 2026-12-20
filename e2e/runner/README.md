@@ -840,7 +840,8 @@ installed once:
 6. After scenarios on secret worlds, the app is stopped and the phone
    released, and the lane [looks for spends](#after-a-lane-on-a-secret-world).
    The lane's status is taken after that. A spend, or an account nobody could
-   read, makes it a `harness-error`, unless a scenario `failed`.
+   read, makes it a `harness-error`, unless a scenario still counts as
+   `failed` after the check.
 7. The phone is released, if it has not been, and the stack is taken down, unless a scenario
    `failed`. Then the stack stays up, and the app on the phone is stopped
    before the release, so it cannot sync into a world a re-run restores. When
@@ -927,7 +928,9 @@ gets one answer. `SPEND_READERS` (`spendReaders.ts`) says how its chain is read:
 | `could not check` | both RPC servers of an EVM wallet's chain failed           | none changes                                | no change       |
 
 The lane changes whichever scenario asked for the account, and even when none
-did. A lane with a scenario that `failed` stays `failed`, which is worse.
+did. A lane stays `failed` only while a scenario still is after the check: a
+scenario that failed on an account that spent becomes a `harness-error`, and
+its stack is not kept.
 
 Every wallet is `unread`, with no check, when the app could not be stopped, the
 phone's lease has ended, or what a stray error ended may still run. `could not
