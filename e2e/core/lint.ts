@@ -359,13 +359,19 @@ export function lintGoldens(
 }
 
 /**
- * The rigs that send, by how their file names start. A new rig that can spend
- * takes one of these, so that this lint sees it.
+ * The rigs that send, by how the name of their file, or of a folder it is in,
+ * starts. A new rig that can spend takes one of these, so that this lint sees
+ * it.
  */
 const SPEND_RIG = /^(?:swap|send|stake|sweep)/i
 
-/** The CLI's commands that broadcast a transaction. */
-const SPEND_COMMANDS = new Set([
+/**
+ * The CLI's commands that broadcast a transaction, and the two that only
+ * build one, `sweep-private-keys` and `accelerate`, since a spec has no use
+ * for either but to send it. Those that build or sign any other,
+ * `make-spend` and `sign-tx`, send nothing without `broadcast-tx`.
+ */
+export const SPEND_COMMANDS = new Set([
   'spend',
   'spend-max',
   'sweep-private-keys',
@@ -397,7 +403,7 @@ function moduleNameOf(node: ts.Node): ts.StringLiteralLike | undefined {
 /**
  * No spec on a secret world spends from it, whose accounts hold real money:
  * neither the spec nor a rig it reaches may import a rig that sends, or name
- * a CLI command that broadcasts. A command's name alone is refused, so one
+ * a CLI command that spends. A command's name alone is refused, so one
  * held in a constant is caught. Taps that send are not seen here: the runner
  * looks for new outgoing transactions after the lane.
  */
@@ -449,7 +455,7 @@ export function lintSecretSpends(
         ts.isStringLiteralLike(node) &&
         SPEND_COMMANDS.has(node.text)
       ) {
-        refuse(node, `names the CLI command ${node.text}, which sends`)
+        refuse(node, `names the CLI command ${node.text}, which spends`)
       }
       ts.forEachChild(node, visit)
     }

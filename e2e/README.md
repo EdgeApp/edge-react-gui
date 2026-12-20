@@ -215,7 +215,7 @@ spending their money, under the rule `secret-spend`. In the spec, and in every
 rig and helper it reaches by imports, it refuses:
 
 - an import of a rig whose file or folder name starts with `swap`, `send`, `stake` or `sweep`. So **name a rig that sends a transaction with one of these four**; that is how the lint knows it;
-- the name of a CLI command that broadcasts, as a string anywhere: `spend`, `spend-max`, `sweep-private-keys`, `approve-swap-quote`, `broadcast-tx`, `accelerate` or `split`.
+- the name of a CLI command that spends, as a string anywhere: `spend`, `spend-max`, `approve-swap-quote`, `broadcast-tx` and `split`, which broadcast, and `sweep-private-keys` and `accelerate`, which build a transaction that has no use but to be sent. A new command of either kind joins `SPEND_COMMANDS` in `core/lint.ts`.
 
 It cannot see a send made of taps alone.
 
