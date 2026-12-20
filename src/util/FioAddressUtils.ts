@@ -22,7 +22,6 @@ import { sprintf } from 'sprintf-js'
 import { PAYMENT_PROTOCOL_MAP } from '../actions/PaymentProtoActions'
 import { FIO_STR } from '../constants/WalletAndCurrencyConstants'
 import { lstrings } from '../locales/strings'
-import { pluginMaps } from '../pluginMaps'
 import type { CcWalletMap } from '../reducers/FioReducer'
 import type {
   EdgeAsset,
@@ -32,6 +31,7 @@ import type {
   StringMap
 } from '../types/types'
 import { asIntegerString } from './cleaners/asIntegerString'
+import { activePluginMaps } from './corePlugins'
 import { DECIMAL_PRECISION, truncateDecimals } from './utils'
 
 const CONNECTED_WALLETS = 'ConnectedWallets.json'
@@ -926,8 +926,9 @@ export const checkIsDomainPublic = async (
 }
 
 /**
- * Reads the FIO registration token out of `pluginMaps.corePlugins.fio`, which may also
- * be a bare boolean enablement flag carrying no token at all.
+ * Reads the FIO registration token out of the init the FIO plugin runs with
+ * (`activePluginMaps().corePlugins.fio`), which may also be a bare boolean
+ * enablement flag carrying no token at all.
  *
  * Absent and empty deliberately collapse to `''`. The retired `FIO_INIT`
  * cleaner defaulted this field to `''`, so an unconfigured token always arrived
@@ -983,7 +984,7 @@ export const getRegInfo = async (
   if (
     selectedDomain.walletId !== '' ||
     // Fall back to only allowing FIO payments if no fioRegApiToken is configured
-    asFioInit(pluginMaps.corePlugins.fio).fioRegApiToken === ''
+    asFioInit(activePluginMaps().corePlugins.fio).fioRegApiToken === ''
   ) {
     return {
       activationCost,

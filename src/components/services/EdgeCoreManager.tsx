@@ -41,30 +41,45 @@ import { KEYS } from '../../keys'
 import { lstrings } from '../../locales/strings'
 import { addMetadataToContext } from '../../util/addMetadataToContext'
 import { onAttestationToken } from '../../util/attestation'
-import { allPlugins } from '../../util/corePlugins'
+import { allPlugins, rebuildAllPlugins } from '../../util/corePlugins'
+import {
+  chooseCoreServers,
+  e2eStackName,
+  loadE2eStack
+} from '../../util/e2eStack'
 import { getNativeApiSigner, isUsableApiKey } from '../../util/edgeApiSigner'
 import { fakeUser } from '../../util/fake-user'
 import { initializeKeys } from '../../util/keysStore'
 import { debugLog } from '../../util/logger'
-import {
-  INFO_TEST_SERVER,
-  LOGIN_TEST_SERVER,
-  shouldUseTestServers,
-  SYNC_TEST_SERVER
-} from '../../util/maestro'
 import { getOsVersion } from '../../util/rnUtils'
 import { LoadingSplashScreen } from '../progress-indicators/LoadingSplashScreen'
 import { showError } from './AirshipInstance'
 import { Providers } from './Providers'
 import { cacheStyles, type Theme, useTheme } from './ThemeContext'
 
-// Start the disk read and signed infoRollup fetch during bundle evaluation so they
-// overlap the rest of startup. The WebView is gated behind keys and does not
-// overlap. The effect below awaits the same single-flighted promise, which by
-// then has usually already resolved.
-initializeKeys().catch((error: unknown) => {
-  console.warn('EdgeCoreManager: keys warm-up failed', String(error))
-})
+// Start the disk reads and signed infoRollup fetch during bundle evaluation so
+// they overlap the rest of startup. The WebView is gated behind keys and does
+// not overlap. The warm-up is two single-flighted steps, the saved test stack
+// and then the keys, because the keys step reads the loaded stack without
+// waiting for it: the keys cache is used only when its stack tag matches
+// (`cacheFitsStack`), a fresh cache is tagged with it (`cacheStackTag`),
+// and the plugins it rebuilds take the stack's servers (`stackSwapInit`).
+// The effect below awaits the same two promises in turn, which by then have
+// usually already resolved.
+//
+// So initializeKeys() waits for loadE2eStack(): run first, it would read the
+// keys cache before the stack is known, so the production servers' cached keys
+// would serve a stack's launch and that stack's own cache would be refused.
+// Without ENABLE_E2E_STACKS the wait is a few
+// microtasks; in an e2e build a hung stack read holds the keys, and the
+// splash screen with them, for at most E2E_STACK_READ_TIMEOUT_MS.
+loadE2eStack()
+  .then(async () => {
+    await initializeKeys()
+  })
+  .catch((error: unknown) => {
+    console.warn('EdgeCoreManager: keys warm-up failed', String(error))
+  })
 
 interface Props {}
 
@@ -144,6 +159,13 @@ async function buildContextOptions(): Promise<EdgeContextOptions> {
       'EdgeCoreManager: no usable native EdgeApiSigner and no KEYS.EDGE_API_KEY; falling back to the built-in public API key, which is rate limited'
     )
   }
+  // The plugins were first built at module load, before the saved test stack
+  // was read, and only a remote or cached keys payload rebuilds them. With a
+  // stack, build them again now, after loadE2eStack(), so that on every keys
+  // tier, the baked-in one included, the swap plugins get its servers, and
+  // the currency plugins and the swap plugins whose hosts its info server can
+  // name drop their keys. Without one, the module-load build stands:
+  if (e2eStackName() != null) rebuildAllPlugins()
   return {
     ...(nativeApiSigner != null
       ? { apiSigner: nativeApiSigner }
@@ -163,7 +185,10 @@ async function buildContextOptions(): Promise<EdgeContextOptions> {
     },
 
     plugins: allPlugins,
-    skipBlockHeight: true
+    skipBlockHeight: true,
+
+    // A saved test stack, the tester hosts or config.json's servers:
+    ...chooseCoreServers()
   }
 }
 
@@ -205,6 +230,7 @@ export const EdgeCoreManager: React.FC<Props> = props => {
   useAsyncEffect(
     async () => {
       try {
+        await loadE2eStack()
         await initializeKeys()
         setContextOptions(await buildContextOptions())
       } catch (error: unknown) {
@@ -282,24 +308,6 @@ export const EdgeCoreManager: React.FC<Props> = props => {
     CONFIG.DEBUG_EXCHANGES ? exchangeDebugUri : exchangeUri
   ]
 
-  let infoServer: string | string[] | undefined
-  let loginServer: string | string[] | undefined
-  let syncServer: string | undefined
-
-  if (shouldUseTestServers()) {
-    console.log('Using test servers')
-    infoServer = INFO_TEST_SERVER
-    loginServer = LOGIN_TEST_SERVER
-    syncServer = SYNC_TEST_SERVER
-  }
-
-  if (CONFIG.LOGIN_SERVER != null && CONFIG.LOGIN_SERVER.length > 0) {
-    loginServer = CONFIG.LOGIN_SERVER
-  }
-  if (CONFIG.INFO_SERVER != null && CONFIG.INFO_SERVER.length > 0) {
-    infoServer = CONFIG.INFO_SERVER
-  }
-
   if (bootFatalError != null) {
     return (
       <View style={styles.bootErrorContainer}>
@@ -340,9 +348,6 @@ export const EdgeCoreManager: React.FC<Props> = props => {
           pluginUris={pluginUris}
           onLoad={handleContext}
           onError={handleError}
-          loginServer={loginServer}
-          infoServer={infoServer}
-          syncServer={syncServer}
         />
       )}
       {context == null ? (

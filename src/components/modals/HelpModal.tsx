@@ -11,6 +11,7 @@ import { lstrings } from '../../locales/strings'
 import { config } from '../../theme/appConfig'
 import { useSelector } from '../../types/reactRedux'
 import type { NavigationBase } from '../../types/routerTypes'
+import { e2eStackLabel } from '../../util/e2eStack'
 import { isMaestro } from '../../util/maestro'
 import { openBrowserUri } from '../../util/WebUtils'
 import { ChatBubblesIcon } from '../icons/ThemedIcons'
@@ -87,6 +88,7 @@ export const HelpModal: React.FC<Props> = (props: Props) => {
     isMaestro() ? '-m' : ''
   }`
   const buildText = `${lstrings.help_build} ${buildNumber}`
+  const stackText = e2eStackLabel()
   const helpModalTitle = sprintf(
     lstrings.help_modal_title_thanks,
     config.appName
@@ -168,6 +170,9 @@ export const HelpModal: React.FC<Props> = (props: Props) => {
       <View style={styles.footer}>
         <EdgeText style={styles.version}>{versionText}</EdgeText>
         <EdgeText style={styles.version}>{buildText}</EdgeText>
+        {stackText == null ? null : (
+          <EdgeText style={styles.version}>{stackText}</EdgeText>
+        )}
       </View>
     </EdgeModal>
   )

@@ -42,7 +42,10 @@ jest.mock(
     guiApiKeys: {
       moonpay: 'baked-moonpay'
     },
-    rampPlugins: {}
+    rampPlugins: {
+      banxa: { apiKey: 'baked-banxa' },
+      revolut: { apiKey: 'baked-revolut' }
+    }
   }),
   { virtual: true }
 )
@@ -142,6 +145,12 @@ jest.mock('../../util/attestation', () => ({
 }))
 
 const mockRebuildAllPlugins = jest.fn()
+
+let mockStackName: string | null = null
+jest.mock('../../util/e2eStack', () => ({
+  ...jest.requireActual<Record<string, unknown>>('../../util/e2eStack'),
+  e2eStackName: () => mockStackName
+}))
 
 jest.mock('../../util/corePlugins', () => ({
   rebuildAllPlugins: () => mockRebuildAllPlugins()
@@ -258,6 +267,7 @@ describe('keysStoreInternalsForTests', () => {
 
 describe('initializeKeys', () => {
   beforeEach(() => {
+    mockStackName = null
     jest.clearAllMocks()
     mockInitDeviceSettings.mockImplementation(async () => {})
     mockAwaitDeviceSettingsDisk.mockImplementation(async () => {})
@@ -423,6 +433,43 @@ describe('initializeKeys', () => {
     expect((pluginMaps.pluginMaps.guiApiKeys as any).moonpay).toBe(
       'baked-moonpay'
     )
+  })
+
+  it('merges a payload into a baked-in plugin entry without a test stack', async () => {
+    mockFetchRemoteKeys.mockResolvedValue({
+      keys: { rampPlugins: { banxa: { apiUrl: 'https://other.example' } } },
+      assuranceLevel: 'unattested'
+    })
+
+    const { keysStore, pluginMaps } = freshModules()
+    await keysStore.initializeKeys()
+
+    expect(pluginMaps.pluginMaps.rampPlugins).toEqual({
+      banxa: { apiKey: 'baked-banxa', apiUrl: 'https://other.example' },
+      revolut: { apiKey: 'baked-revolut' }
+    })
+  })
+
+  it('never pairs a host a test stack names with a baked-in key', async () => {
+    mockStackName = 'p07'
+    mockFetchRemoteKeys.mockResolvedValue({
+      keys: {
+        rampPlugins: {
+          banxa: { apiUrl: 'https://other.example' },
+          // No opinion, so the baked-in entry stays:
+          revolut: {}
+        }
+      },
+      assuranceLevel: 'unattested'
+    })
+
+    const { keysStore, pluginMaps } = freshModules()
+    await keysStore.initializeKeys()
+
+    expect(pluginMaps.pluginMaps.rampPlugins).toEqual({
+      banxa: { apiUrl: 'https://other.example' },
+      revolut: { apiKey: 'baked-revolut' }
+    })
   })
 
   it('does not let USE_FAKE_CORE from a payload reach CONFIG', async () => {

@@ -10,6 +10,7 @@ import {
 } from '../actions/DeviceSettingsActions'
 import {
   asMergeableKeys,
+  dropOverlaidPlugins,
   isPlainObject,
   mergeKeysOverlay,
   nestGlobalKeys
@@ -25,6 +26,7 @@ import {
   onAttestationToken
 } from './attestation'
 import { rebuildAllPlugins } from './corePlugins'
+import { e2eStackName } from './e2eStack'
 import { getNativeApiSigner, isUsableApiKey } from './edgeApiSigner'
 import {
   type FetchCredentials,
@@ -169,7 +171,16 @@ function applyKeys(keys: unknown): boolean {
   const nestedOverlay = nestGlobalKeys(
     stripLocalOnlyFields(keepKeysFields(mergeable))
   )
-  const mergedKeys = mergeKeysOverlay(bakedKeys, nestedOverlay) as RuntimeKeys
+  // A test stack's payload may name a plugin's host, which must never be sent
+  // the baked-in key, so on a stack its entry replaces the baked-in one:
+  const base =
+    e2eStackName() == null
+      ? bakedKeys
+      : dropOverlaidPlugins(
+          bakedKeys as unknown as Record<string, unknown>,
+          nestedOverlay as unknown as Record<string, unknown>
+        )
+  const mergedKeys = mergeKeysOverlay(base, nestedOverlay) as RuntimeKeys
   applyRuntimeKeys(
     nestGlobalKeys(mergedKeys as unknown as Record<string, unknown>)
   )
