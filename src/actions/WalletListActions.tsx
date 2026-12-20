@@ -14,6 +14,12 @@ import type { NavigationBase } from '../types/routerTypes'
 import { parseDeepLink } from '../util/DeepLinkParser'
 import { logActivity } from '../util/logger'
 import { mapInnerDeepLink } from '../util/mapInnerDeepLink'
+import {
+  addSurveyFields,
+  getSurveyFields,
+  type SurveyFields,
+  withSurveyFields
+} from '../util/surveyLink'
 import { getUniqueWalletName } from './CreateWalletActions'
 import { launchDeepLink } from './DeepLinkingActions'
 
@@ -73,14 +79,14 @@ export function linkReferralWithCurrencies(
       }
     }
 
+    const getFields = (): SurveyFields => getSurveyFields(getState(), 'card')
     const parsed = parseDeepLink(uri)
     if (parsed.type === 'other') {
-      await Linking.openURL(uri)
+      await Linking.openURL(addSurveyFields(uri, getFields))
       return true
     }
-    return await dispatch(
-      launchDeepLink(navigation, withCardPromoId(parsed, promoId))
-    )
+    const link = withSurveyFields(withCardPromoId(parsed, promoId), getFields)
+    return await dispatch(launchDeepLink(navigation, link))
   }
 }
 
