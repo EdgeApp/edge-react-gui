@@ -326,7 +326,8 @@ credentials and documents are one private blob in the testing Space,
 - `pin.sha256`: the blob's hash. `world capture` writes it, and a fetch refuses a blob with another.
 
 A spec on one has `world: 'secret'`, with only secret worlds in `fixtures`. It
-may read an account and never [spend from it](#the-lint).
+may read an account and never [spend from it](#the-lint), and after a lane the
+runner [looks whether anything did](runner/README.md#after-a-lane-on-a-secret-world).
 
 To capture one:
 

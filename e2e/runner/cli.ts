@@ -118,8 +118,10 @@ import { hide } from './redact'
 import { type RunDeps, runTest } from './run'
 import {
   captureSecretWorld,
+  fetchRunWorld,
   type SecretWorldDeps,
-  verifySecretWorld
+  verifySecretWorld,
+  type WorldStore
 } from './secretWorlds'
 import { type SpacesClient, spacesClient } from './spaces'
 import { nonceClient } from './spendReaders'
@@ -671,6 +673,15 @@ export async function readStackRef(
   return handleOf(handle)
 }
 
+/** The testing Space, where the secret worlds' blobs are. */
+async function worldStoreOf(
+  wiring: Wiring,
+  deps: CliDeps
+): Promise<WorldStore> {
+  const space = await wiring.secrets.space(SECRETS.testingSpace)
+  return { s3: s3Of(deps)(space), space }
+}
+
 /** Every dependency `run` needs, the real ones unless `deps.run` replaces them. */
 export function runDepsOf(
   config: RunnerConfig,
@@ -764,6 +775,15 @@ export function runDepsOf(
         timeoutMs: BUILD_DOWNLOAD_MS
       })
     },
+    secretWorld: async (checkout, world) =>
+      await fetchRunWorld(
+        {
+          checkout,
+          store: async () => await worldStoreOf(wiring, deps)
+        },
+        world
+      ),
+    nonces: () => nonceClient({ servers: config.evmRpcServers }),
     edgeCli: async checkout =>
       await buildEdgeCli(checkout, { exec: execFile, say: print }),
     containment: new Containment({ say: print }),
@@ -785,10 +805,7 @@ function worldDepsOf(
     checkout,
     say: print,
     now: () => new Date(),
-    store: async () => {
-      const space = await wiring.secrets.space(SECRETS.testingSpace)
-      return { s3: s3Of(deps)(space), space }
-    },
+    store: async () => await worldStoreOf(wiring, deps),
     readStack: async ref =>
       await readStackRef(contextOf(config, wiring, {}, deps, print, env), ref),
     control: handle => controlClient(handle.control),

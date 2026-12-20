@@ -18,6 +18,9 @@
 // The stack is sent the documents without any of them. edge-core-js's own
 // files are in a private directory that goes when the command ends, and its
 // log is dropped.
+//
+// Nothing may spend from one. `checkUnspent` looks, after a lane, for anything
+// its wallets have sent since the capture.
 
 import { execFileSync } from 'node:child_process'
 import {
@@ -43,8 +46,18 @@ import { tmpdir, userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { format, inspect } from 'node:util'
 
+import {
+  asArray,
+  asBoolean,
+  asMaybe,
+  asNumber,
+  asObject,
+  asString,
+  type Cleaner
+} from 'cleaners'
 import type { EdgeAccount, EdgeContext } from 'edge-core-js'
 
+import { errorMessage } from '../../src/util/errorMessage'
 import {
   type AccountSpec,
   type ApiKeyPair,
@@ -69,6 +82,7 @@ import {
   type WorldWallet
 } from '../stack/world'
 import { Containment, type StrayTarget } from './contain'
+import { type CliSession, cliStep, type EdgeCli } from './edgeCli'
 import { Blocked, HarnessFault, statusOf } from './errors'
 import { sha256Of } from './goldens'
 import type { StackHandle } from './harness'
@@ -812,6 +826,35 @@ export async function fetchSecretWorld(
 }
 
 /**
+ * A secret world for a run: the pinned blob, which must be the capture the
+ * specs' `expected.json` was written for.
+ */
+export async function fetchRunWorld(
+  deps: Pick<SecretWorldDeps, 'checkout' | 'store'>,
+  world: string
+): Promise<WorldFiles> {
+  const path = join(worldDirOf(deps.checkout, world), 'expected.json')
+  if (!existsSync(path)) {
+    throw new Blocked(`world ${world} has no expected.json`)
+  }
+  let capturedAt: unknown
+  try {
+    capturedAt = JSON.parse(readFileSync(path, 'utf8'))?.capturedAt
+  } catch {
+    throw new Blocked(`world ${world}'s expected.json is not JSON`)
+  }
+  const files = await fetchSecretWorld(deps, world)
+  if (files.accounts.capturedAt !== capturedAt) {
+    throw new Blocked(
+      `world ${world}'s expected.json is for another capture: its capturedAt is not the pinned blob's, ${String(
+        files.accounts.capturedAt
+      )}`
+    )
+  }
+  return files
+}
+
+/**
  * `world verify` of a secret world: restores the pinned blob on a stack and
  * signs in to each account. Answers whether every account passed.
  */
@@ -835,4 +878,337 @@ export async function verifySecretWorld(
     deps.say(`world ${world}: ${report.ok ? 'verified' : 'FAILED'}`)
     return report.ok
   })
+}
+
+// ---- The check after a lane ----
+
+/**
+ * How long after the app stopped an EVM wallet's count is read, since a
+ * server counts only what was mined: five blocks of Ethereum's, and the
+ * greatest age a server's newest block may have.
+ */
+export const EVM_SETTLE_MS = 60_000
+/** How long the check waits before it asks again which wallets have synced. */
+export const UNSPENT_POLL_MS = 10_000
+/** How long an account's wallets may take to sync, from its sign-in. */
+export const UNSPENT_SYNC_MS = 5 * 60_000
+/** How long the history part may take for all the accounts. */
+export const UNSPENT_TOTAL_MS = 20 * 60_000
+
+interface WalletAnswer {
+  /**
+   * `unread`: nobody could look, so it may have spent. `could not check`: an
+   * EVM wallet whose chain's servers both failed. Those are outside our
+   * control, and the next check compares with the same count, so it finds
+   * what this one missed.
+   */
+  answer: 'unspent' | 'spent' | 'unread' | 'could not check'
+  /** How many transactions a spent one has sent since the capture. */
+  sent?: number
+  reason?: string
+}
+
+/** What the check says of one wallet. It holds no id, address or count of the blob's. */
+export interface WalletReading extends WalletAnswer {
+  world: string
+  role: string
+  /** Its name and type, as `world.ts` declares them. */
+  wallet: string
+  type: string
+}
+
+export interface UnspentDeps {
+  say: (line: string) => void
+  /** Milliseconds, as `Date.now` gives them. */
+  now: () => number
+  sleep: (ms: number) => Promise<void>
+  stackName: string
+  control: Pick<ControlClient, 'restoreWorld'>
+  cli: EdgeCli
+  /** The pair the CLI's session signs with. */
+  key: ApiKeyPair
+  /** Makes the nonce reader of one check. */
+  nonces: () => NonceClient
+}
+
+export interface UnspentOptions {
+  files: WorldFiles
+  /** When the app that was signed in to the world stopped. */
+  stoppedAt: number
+  /** Where the session's `cli.log` goes. */
+  dir: string
+}
+
+const readingsOf = (
+  { accounts: { world, accounts } }: WorldFiles,
+  answerOf: (wallet: WorldWallet) => WalletAnswer
+): WalletReading[] =>
+  accounts.flatMap(({ role, wallets }) =>
+    wallets.map(wallet => ({
+      world,
+      role,
+      wallet: wallet.name,
+      type: wallet.type,
+      ...answerOf(wallet)
+    }))
+  )
+
+/** The answers of a world nobody looked at. */
+export const unreadWorld = (
+  files: WorldFiles,
+  reason: string
+): WalletReading[] => readingsOf(files, () => ({ answer: 'unread', reason }))
+
+const sentAnswer = (sent: number): WalletAnswer =>
+  sent > 0 ? { answer: 'spent', sent } : { answer: 'unspent' }
+
+type Answers = Map<WorldWallet, WalletAnswer>
+
+/** Compares each EVM wallet's count of sent transactions with the captured one. */
+async function compareNonces(
+  deps: UnspentDeps,
+  { files, stoppedAt }: UnspentOptions,
+  answers: Answers
+): Promise<void> {
+  const wallets = files.accounts.accounts
+    .flatMap(account => account.wallets)
+    .filter(({ type }) => spendReaderOf(type)?.reader === 'evm-nonce')
+  if (wallets.length === 0) return
+  const settled = stoppedAt + EVM_SETTLE_MS
+  while (deps.now() < settled) await deps.sleep(settled - deps.now())
+  const nonces = deps.nonces()
+  for (const wallet of wallets) {
+    // `unpackWorld` refuses a blob whose EVM wallet lacks either:
+    const { type, receiveAddress = '', nonce = 0 } = wallet
+    try {
+      const now = await nonces.nonce(pluginIdOf(type), receiveAddress, nonce)
+      answers.set(wallet, sentAnswer(now - nonce))
+    } catch (error: unknown) {
+      answers.set(wallet, {
+        answer: error instanceof NonceUnread ? 'could not check' : 'unread',
+        reason: errorMessage(error)
+      })
+    }
+  }
+}
+
+const asLoginAnswer = asObject({ sessionId: asString })
+const asWalletsAnswer = asObject({
+  currencyWallets: asArray(
+    asObject({
+      walletId: asString,
+      syncStatus: asMaybe(asObject({ totalRatio: asNumber })),
+      enabledTokenIds: asArray(asString),
+      detectedTokenIds: asArray(asString)
+    })
+  )
+})
+type ListedWallets = ReturnType<typeof asWalletsAnswer>['currencyWallets']
+const asTransactionsAnswer = asObject({
+  transactions: asArray(asObject({ isSend: asBoolean, txid: asString }))
+})
+
+/**
+ * Reads the other wallets' histories through one CLI session. Every account
+ * is signed in to first, so they sync together and the wait is the slowest
+ * one's. What fails for one account leaves the others' answers.
+ */
+async function readHistories(
+  deps: UnspentDeps,
+  { files, dir }: UnspentOptions,
+  answers: Answers
+): Promise<void> {
+  const { now, say } = deps
+  const { world, capturedAt, accounts } = files.accounts
+  const rows = accounts
+    .map(account => ({
+      account,
+      wallets: account.wallets.filter(
+        ({ type }) => spendReaderOf(type)?.reader === 'cli-history'
+      )
+    }))
+    .filter(({ wallets }) => wallets.length > 0)
+  if (rows.length === 0) return
+
+  const unread = (wallets: WorldWallet[], reason: string): void => {
+    for (const wallet of wallets) {
+      // A spend that was found stays one, whatever failed after it:
+      if (answers.get(wallet)?.answer === 'spent') continue
+      answers.set(wallet, { answer: 'unread', reason })
+    }
+  }
+  const started = now()
+  const isLate = (): boolean => now() - started >= UNSPENT_TOTAL_MS
+  const late = `not read within ${UNSPENT_TOTAL_MS / 60_000} minutes in all`
+
+  let doing = 'the restore'
+  let session: CliSession | undefined
+  const ask = async <T>(
+    args: string[],
+    env: Record<string, string>,
+    asAnswer: Cleaner<T>
+  ): Promise<T> => {
+    const answer = await cliStep(session!, args, env)
+    try {
+      return asAnswer(answer)
+    } catch {
+      throw new HarnessFault(`${args[0]} answered an unexpected shape`)
+    }
+  }
+  /** What keeps a wallet from being read, or nothing once it has synced. */
+  const lagOf = (
+    { id, type }: WorldWallet,
+    listed: ListedWallets
+  ): string | undefined => {
+    const found = listed.find(({ walletId }) => walletId === id)
+    if (found == null) return `${type} is missing`
+    // `syncRatio` is rounded, and says 100% from 99.5%:
+    const ratio = found.syncStatus?.totalRatio ?? 0
+    return ratio >= 1 ? undefined : `${type} has synced to ${ratio}`
+  }
+  const countSends = async (
+    { id }: WorldWallet,
+    listed: ListedWallets,
+    env: Record<string, string>
+  ): Promise<number> => {
+    const { enabledTokenIds = [], detectedTokenIds = [] } =
+      listed.find(({ walletId }) => walletId === id) ?? {}
+    const sends = new Set<string>()
+    const tokenIds = new Set([
+      undefined,
+      ...enabledTokenIds,
+      ...detectedTokenIds
+    ])
+    for (const tokenId of tokenIds) {
+      const { transactions } = await ask(
+        [
+          'get-transactions',
+          `--wallet-id=${id}`,
+          ...(tokenId == null ? [] : [`--token-id=${tokenId}`]),
+          `--start-date=${String(capturedAt)}`,
+          // A page or the spam filter could each leave a small send out:
+          '--limit=0',
+          '--spam-threshold=0'
+        ],
+        env,
+        asTransactionsAnswer
+      )
+      for (const { isSend, txid } of transactions) if (isSend) sends.add(txid)
+    }
+    return sends.size
+  }
+
+  try {
+    // Again, so a scenario's own changes cannot hide a wallet:
+    await deps.control.restoreWorld(world, withoutCredentials(files))
+    doing = 'the CLI session'
+    mkdirSync(dir, { recursive: true })
+    session = deps.cli.open({
+      stackName: deps.stackName,
+      runDir: dir,
+      key: deps.key,
+      answers: false
+    })
+
+    const syncing: Array<{
+      wallets: WorldWallet[]
+      env: Record<string, string>
+      since: number
+    }> = []
+    for (const { account, wallets } of rows) {
+      if (isLate()) {
+        unread(wallets, late)
+        continue
+      }
+      try {
+        const { sessionId } = await ask(
+          ['login-with-password', `--username=${account.username}`],
+          { EDGE_CLI_PASSWORD: account.password },
+          asLoginAnswer
+        )
+        const env = { EDGE_CLI_SESSION: sessionId }
+        syncing.push({ wallets, env, since: now() })
+      } catch (error: unknown) {
+        unread(wallets, errorMessage(error))
+      }
+    }
+
+    /** Reads an account that has synced; answers whether it is done with. */
+    const look = async ({
+      wallets,
+      env,
+      since
+    }: (typeof syncing)[number]): Promise<boolean> => {
+      if (isLate()) {
+        unread(wallets, late)
+        return true
+      }
+      try {
+        const { currencyWallets: listed } = await ask(
+          ['currency-wallets'],
+          env,
+          asWalletsAnswer
+        )
+        const lags = wallets.flatMap(wallet => lagOf(wallet, listed) ?? [])
+        if (lags.length > 0) {
+          if (now() - since < UNSPENT_SYNC_MS) return false
+          unread(
+            wallets,
+            `not synced ${
+              UNSPENT_SYNC_MS / 60_000
+            } minutes after its sign-in: ${lags.join(', ')}`
+          )
+          return true
+        }
+        for (const wallet of wallets) {
+          answers.set(wallet, sentAnswer(await countSends(wallet, listed, env)))
+        }
+      } catch (error: unknown) {
+        unread(wallets, errorMessage(error))
+        return true
+      }
+      // It has been read. A session that stays is closed at the end:
+      await cliStep(session!, ['logout'], env).catch((error: unknown) => {
+        say(`world ${world}: ${errorMessage(error)}`)
+      })
+      return true
+    }
+    while (syncing.length > 0) {
+      for (const row of [...syncing]) {
+        if (await look(row)) syncing.splice(syncing.indexOf(row), 1)
+      }
+      if (syncing.length > 0) await deps.sleep(UNSPENT_POLL_MS)
+    }
+  } catch (error: unknown) {
+    unread(
+      rows.flatMap(({ wallets }) => wallets).filter(w => !answers.has(w)),
+      `${doing} failed: ${errorMessage(error)}`
+    )
+  } finally {
+    await session?.close().catch((error: unknown) => {
+      say(`the CLI session did not close: ${errorMessage(error)}`)
+    })
+  }
+}
+
+/**
+ * Whether anything was sent from a secret world's wallets since its capture,
+ * wallet by wallet. An EVM wallet is judged by its count of sent
+ * transactions, which needs no sign-in, and any other by its history in the
+ * CLI. The two go on at once, and neither changes the other's answers.
+ */
+export async function checkUnspent(
+  deps: UnspentDeps,
+  options: UnspentOptions
+): Promise<WalletReading[]> {
+  const answers: Answers = new Map()
+  await Promise.all([
+    compareNonces(deps, options, answers),
+    readHistories(deps, options, answers)
+  ])
+  return readingsOf(
+    options.files,
+    wallet =>
+      answers.get(wallet) ?? { answer: 'unread', reason: 'nothing reads it' }
+  )
 }

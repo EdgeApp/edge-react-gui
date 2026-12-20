@@ -5,6 +5,7 @@
 
 import type { DeviceAttachOptions } from '@edge.app/mason'
 
+import type { WorldAccount } from '../stack/world'
 import { Blocked, HarnessFault } from './errors'
 
 export type DeviceClass = string
@@ -112,6 +113,9 @@ export interface HarnessModule {
       edgeDevice: unknown
       cli?: unknown
       accounts?: unknown
+      /** Secret world → its accounts. */
+      worlds?: Record<string, WorldAccount[]>
+      hide?: (value: unknown) => unknown
     },
     opts?: { log?: (line: string) => void }
   ) => Promise<{ status?: string; [field: string]: unknown }>

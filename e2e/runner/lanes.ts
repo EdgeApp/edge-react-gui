@@ -5,8 +5,9 @@
 //   1. read the lane and its specs, and hold it to the lane rules
 //      (core/lanes.ts), to modules --with knows and to one phone on the
 //      surface (planLane);
-//   2. fetch the testing secrets it needs and check the devices target lists
-//      a phone for it;
+//   2. fetch the testing secrets it needs, and its secret worlds
+//      (secretWorlds.ts), each once and into memory only, and check the
+//      devices target lists a phone for it;
 //   3. build the checkout's CLI, when a scenario calls it, and the app with
 //      the lane's `with`, each once for the whole lane;
 //   4. bring up one stack, in the lane's push mode, for
@@ -18,14 +19,17 @@
 //      so does one whose own code will not stop, since it shares the stack.
 //      So does one that did not pass and whose phone's lease has ended: its
 //      app, still signed in, can then no longer be stopped;
-//   6. release the phone, and take the stack down unless a scenario failed:
+//   6. after scenarios on secret worlds, stop the app, and once the phone is
+//      released look whether the worlds' accounts sent anything
+//      (checkUnspent), while the stack is still up;
+//   7. release the phone, and take the stack down unless a scenario failed:
 //      a failed lane's stack is kept for a re-run of that scenario alone, and
 //      the app on the phone is stopped first, so it cannot sync into it. The
 //      stack of a lane that could not stop it, or lost its lease, is not kept.
 //
 // A stray error (contain.ts) that comes while no scenario's own code runs,
-// in a scenario's set-up say, ends steps 2 to 5 as a harness error, and step 6
-// follows. One that comes while a scenario's code runs ends that scenario.
+// in a scenario's set-up say, ends steps 2 to 5 as a harness error, and steps 6
+// and 7 follow. One that comes while a scenario's code runs ends that scenario.
 //
 // `lanes run` (runLanes) runs several lanes at once, each a `lane run` in a
 // process of its own, on as many phones as are free.
@@ -42,12 +46,15 @@ import { masonCodeOf } from '../core/device'
 import type { EdgeE2eSpec } from '../core/e2eSpec'
 import { type Lane, laneLabel, laneProblems, readLanes } from '../core/lanes'
 import { type LoadedSpec, validateSpec } from '../core/validate'
+import { isSecretWorld } from '../core/worlds'
+import type { WorldFiles } from '../stack/world'
 import { type AppsContext, putPhoneBack, stopApp } from './apps'
 import { describeNeed } from './capabilities'
 import { parseWiths } from './compositions/compositions'
 import { setLockRunId } from './compositions/dirLock'
 import { Containment, ignoreOutputErrors, settles, StrayError } from './contain'
 import type { DevicesClient } from './devices'
+import type { EdgeCli } from './edgeCli'
 import {
   Blocked,
   EXIT_CODES,
@@ -67,13 +74,16 @@ import {
   ABANDONED_WAIT_MS,
   checkListed,
   type LanePhone,
+  readResult,
   releaseHeld,
   releaseLeftovers,
   type RunDeps,
   runTest,
   writeHidden
 } from './run'
+import { checkUnspent, unreadWorld, type WalletReading } from './secretWorlds'
 import { stackSuffix, stampOf } from './stacks/names'
+import { readApiKeys } from './stacks/pool'
 
 export const LANE_JSON = 'lane.json'
 
@@ -142,6 +152,11 @@ export interface LaneResult {
     minutes: number
     runDir?: string
   }>
+  /**
+   * What the check after the last scenario says of each wallet of the secret
+   * worlds its scenarios ran on; absent when there were none.
+   */
+  unspent?: WalletReading[]
 }
 
 export interface LaneAnswer {
@@ -331,6 +346,69 @@ async function endCall<T>(
   )
 }
 
+/** The secret worlds a scenario ran on, and the accounts it asked for there. */
+interface RanOn {
+  worlds: string[]
+  /** Absent without a record, which counts as every account. */
+  roles?: string[]
+}
+
+/** A wallet's answer in one line, naming nothing but what `world.ts` declares. */
+function readingLine(reading: WalletReading): string {
+  const { world, role, wallet, type, answer, sent, reason } = reading
+  const why =
+    sent == null ? reason : `${sent} transaction(s) sent since the capture`
+  return `world ${world}: ${role}'s ${wallet} (${type}): ${answer}${
+    why == null ? '' : `, ${why}`
+  }`
+}
+
+/**
+ * Makes a harness error of each scenario that asked for an account with a
+ * spent wallet, whatever it was, and of each passed one whose account has an
+ * unread wallet. An EVM wallet that "could not check" changes none: its
+ * servers are not ours, and the next check finds what this one missed.
+ */
+function applyReadings(
+  result: LaneResult,
+  ran: Map<number, RanOn>,
+  say: (line: string) => void
+): void {
+  for (const [index, { worlds, roles }] of ran) {
+    const row = result.scenarios[index]
+    const own = (result.unspent ?? []).filter(
+      ({ world, role }) =>
+        worlds.includes(world) && (roles == null || roles.includes(role))
+    )
+    const isSpent = own.some(({ answer }) => answer === 'spent')
+    if (!isSpent && row.status !== 'passed') continue
+    const against = own.filter(
+      ({ answer }) => answer === 'spent' || answer === 'unread'
+    )
+    if (against.length === 0) continue
+    const was = `${row.status ?? 'not ended'}${
+      row.reason == null ? '' : `: ${row.reason}`
+    }`
+    row.status = 'harness-error'
+    row.reason = `${against.map(readingLine).join('; ')} (was ${was})`
+    if (row.runDir == null) continue
+    const { status, reason } = row
+    try {
+      writeHidden(row.runDir, 'result.json', {
+        ...readResult(row.runDir),
+        status,
+        reason
+      })
+    } catch (error) {
+      say(
+        `could not write ${join(row.runDir, 'result.json')}: ${errorMessage(
+          error
+        )}`
+      )
+    }
+  }
+}
+
 /** Runs one lane; answers its status and exit code. Never throws. */
 export async function runLane(
   deps: RunDeps,
@@ -386,9 +464,20 @@ export async function runLane(
   let stopped: RunStatus | undefined
   /**
    * `ending`: a stray error has ended the lane. `leasing`: a scenario ran.
-   * `lost`: the lane's lease has ended.
+   * `lost`: the lane's lease has ended. `unsettled`: what a stray error ended
+   * still runs.
    */
-  const state = { ending: false, leasing: false, lost: false }
+  const state = {
+    ending: false,
+    leasing: false,
+    lost: false,
+    unsettled: false
+  }
+  /** The lane's secret worlds, and which scenarios ran on them. */
+  const worlds = new Map<string, WorldFiles>()
+  const ran = new Map<number, RanOn>()
+  let edgeCli: EdgeCli | undefined
+  let stack: Awaited<ReturnType<RunDeps['stackUp']>> | undefined
   const appsCtx = (devices: DevicesClient): AppsContext => ({
     devices,
     buildsDir: config.buildsDir,
@@ -418,6 +507,10 @@ export async function runLane(
       ],
       push: lane.push
     })
+    for (const world of new Set(
+      scenarios.flatMap(({ needs }) => needs.fixtures.filter(isSecretWorld))
+    ))
+      worlds.set(world, await deps.secretWorld(checkout, world))
     checkListed(
       await client.list(),
       [role],
@@ -426,7 +519,7 @@ export async function runLane(
     )
 
     // 3. The CLI and the app, answered to every scenario from memory:
-    const edgeCli = scenarios.some(({ needs }) => needs.cli === true)
+    edgeCli = scenarios.some(({ needs }) => needs.cli === true)
       ? await deps.edgeCli(checkout)
       : undefined
     goOn()
@@ -461,17 +554,18 @@ export async function runLane(
       }),
       build: async () => build,
       // Asked for only by a scenario that declares `cli`, as above:
-      edgeCli: async () => edgeCli!
+      edgeCli: async () => edgeCli!,
+      secretWorld: async (_checkout, world) => worlds.get(world)!
     }
 
     // 4. The stack:
     goOn()
-    const up = await deps.stackUp(
+    const up = (stack = await deps.stackUp(
       checkout,
       withs,
       lane.push,
       LANE_STACK_TTL_MINUTES
-    )
+    ))
     result.stack = {
       id: up.id,
       name: up.handle.name,
@@ -488,9 +582,14 @@ export async function runLane(
     write()
 
     // 5. The scenarios:
-    for (const [index, { id, specId, scenario, file }] of scenarios.entries()) {
+    for (const [
+      index,
+      { id, specId, scenario, file, needs }
+    ] of scenarios.entries()) {
       goOn()
       state.leasing = true
+      // Until it answers, it may have run on them all:
+      ran.set(index, { worlds: needs.fixtures.filter(isSecretWorld) })
       const from = deps.now()
       const answer = await runTest(laneDeps, {
         file,
@@ -507,6 +606,10 @@ export async function runLane(
         apps: {},
         phone,
         laneAccount
+      })
+      ran.set(index, {
+        worlds: answer.secretWorlds ?? [],
+        roles: answer.accountRoles
       })
       // One that did not pass may have left the shared account changed:
       if (answer.status !== 'passed') laneAccount.account = undefined
@@ -600,12 +703,14 @@ export async function runLane(
               say(`what the lane was doing then failed: ${errorMessage(late)}`)
           })
           const waitMs = deps.abandonedWaitMs ?? ABANDONED_WAIT_MS
-          if (!(await settles(work, waitMs)))
+          if (!(await settles(work, waitMs))) {
+            state.unsettled = true
             say(
               `what the lane was doing still runs after ${spanOf(
                 waitMs
               )}; stack status lists a stack it may leave up`
             )
+          }
           throw error
         }
       },
@@ -616,7 +721,7 @@ export async function runLane(
     result.reason = watch?.reason(errorMessage(error)) ?? errorMessage(error)
   }
 
-  // 6. The phone, then the stack:
+  // 6 and 7. The app and the phone, the secret worlds, then the stack:
   const letGo = async (
     what: string,
     /** Answers false when it failed, and said so. */
@@ -629,23 +734,36 @@ export async function runLane(
       return false
     }
   }
-  const status = worstStatus([
-    ...(stopped == null ? [] : [stopped]),
-    ...result.scenarios.flatMap(row => row.status ?? [])
-  ])
-  let keep = status === 'failed' && result.stack != null && !state.lost
+  const statusNow = (): RunStatus =>
+    worstStatus([
+      ...(stopped == null ? [] : [stopped]),
+      ...result.scenarios.flatMap(row => row.status ?? [])
+    ])
+  const mayKeep = (): boolean =>
+    statusNow() === 'failed' && result.stack != null && !state.lost
+  const toCheck = [...worlds].filter(([world]) =>
+    [...ran.values()].some(on => on.worlds.includes(world))
+  )
   // The app, still signed in, would sync into the kept stack's worlds while a
-  // re-run restores them:
+  // re-run restores them, or into a world that is being checked:
   const { app, held } = phone
-  if (keep && watch != null && app != null) {
+  let isAppStopped = app == null
+  if (
+    watch != null &&
+    app != null &&
+    !state.lost &&
+    (toCheck.length > 0 || mayKeep())
+  ) {
     const ctx = appsCtx(watch.client)
-    keep = await letGo(`stop the app on ${app.deviceId}`, async () => {
+    isAppStopped = await letGo(`stop the app on ${app.deviceId}`, async () => {
       await stopApp(ctx, app)
       return true
     })
-    if (!keep)
+    if (!isAppStopped && mayKeep())
       say('the stack is not kept: that app may still sync into its worlds')
   }
+  const now = deps.clock ?? Date.now
+  const stoppedAt = now()
   const client = watch?.client
   const released =
     held != null &&
@@ -663,6 +781,62 @@ export async function runLane(
       await releaseLeftovers(client, phone.label, released ? [held] : [], say)
       return true
     })
+
+  // The check needs the stack and not the phone. While something may still
+  // change the stack, or send, its answers would mean nothing:
+  const cause =
+    phone.stuck === true || state.unsettled
+      ? 'what a stray error ended may still run'
+      : state.lost
+      ? "the lane's lease ended, so its app may still run"
+      : isAppStopped
+      ? undefined
+      : 'the app could not be stopped'
+  const readWorld = async (
+    world: string,
+    files: WorldFiles
+  ): Promise<WalletReading[]> => {
+    if (cause != null) return unreadWorld(files, cause)
+    say(`world ${world}: checking that its accounts sent nothing`)
+    let work: Promise<unknown> = Promise.resolve()
+    try {
+      return await endCall(containment, runId, async () => {
+        const { handle } = stack!
+        const check = checkUnspent(
+          {
+            say,
+            now,
+            sleep: deps.sleep,
+            stackName: handle.name,
+            control: deps.control(handle),
+            // `validate` has each spec on a secret world declare `cli`:
+            cli: edgeCli!,
+            key: readApiKeys(
+              join(checkout, 'e2e', 'fixtures', 'stack', 'apiKeys.json')
+            ).cli,
+            nonces: deps.nonces
+          },
+          { files, stoppedAt, dir: join(laneDir, `unspent-${world}`) }
+        )
+        work = check
+        return await check
+      })
+    } catch (error) {
+      // What a stray error cut off closes its CLI session before the stack
+      // goes:
+      await settles(work, deps.abandonedWaitMs ?? ABANDONED_WAIT_MS)
+      return unreadWorld(files, `the check stopped: ${errorMessage(error)}`)
+    }
+  }
+  if (toCheck.length > 0) {
+    result.unspent = []
+    for (const [world, files] of toCheck)
+      result.unspent.push(...(await readWorld(world, files)))
+    applyReadings(result, ran, say)
+  }
+
+  const status = statusNow()
+  const keep = mayKeep() && isAppStopped
   if (result.stack != null) {
     const { id, expiresAt } = result.stack
     if (keep) {
@@ -704,6 +878,8 @@ export async function runLane(
         row.reason == null ? '' : `: ${row.reason}`
       }`
     )
+  for (const reading of result.unspent ?? [])
+    if (reading.answer !== 'unspent') say(readingLine(reading))
   const reason = result.reason == null ? undefined : hide(result.reason)
   say(
     `lane ${laneLabel(lane)}: ${status}${reason == null ? '' : `: ${reason}`}`
