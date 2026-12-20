@@ -3,6 +3,15 @@ import { ethers } from 'ethers'
 import erc20Abi from '../../abi/ERC20_ABI.json'
 import abi from '../../abi/THORCHAIN_SWAP_ABI'
 
+/**
+ * The gas limit for depositing a chain's native coin through a THORChain
+ * router. The router forwards the coin to the current vault, and a newly
+ * rotated vault has no Ethereum account yet. Creating it costs extra gas
+ * (EIP-2780): such a deposit measured 240,113 gas.
+ */
+export const getEvmSendGasLimit = (pluginId: string): string =>
+  pluginId === 'ethereum' ? '300000' : '80000'
+
 export const getEvmApprovalData = async (params: {
   contractAddress: string
   assetAddress: string
