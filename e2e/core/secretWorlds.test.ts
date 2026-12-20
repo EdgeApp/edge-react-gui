@@ -134,6 +134,13 @@ describe('validate, on a secret world', () => {
       `${where} accounts[0] is secret, so it may not give a pin`,
       `${where} accounts[1] needs ipValidation: 'bypass'`
     ])
+    writeSecret('secret-one', [
+      account({ role: '', wallets: [{ type: 'wallet:bitcoin' }] })
+    ])
+    expect(problems()).toEqual([
+      `${where} accounts[0] needs a role`,
+      `${where} accounts[0] needs wallets, each with a type and a name`
+    ])
     expect(found.join()).not.toContain('hunter2')
     declared['secret-one'] = {}
     expect(problems()).toEqual([`${where} declares no accounts`])
@@ -142,7 +149,7 @@ describe('validate, on a secret world', () => {
   it('refuses an expected.json with no capturedAt, or a bad one', () => {
     const path = 'fixtures/worlds/secret-one/expected.json'
     const needs = [
-      `${PREFIX}fixture secret-one's expected.json needs capturedAt, an ISO UTC time`
+      `${PREFIX}fixture secret-one has an expected.json without capturedAt, an ISO UTC time`
     ]
     for (const text of [
       '{}',
@@ -156,7 +163,7 @@ describe('validate, on a secret world', () => {
     }
     write(path, '{')
     expect(problems()).toEqual([
-      `${PREFIX}fixture secret-one's expected.json is not JSON`
+      `${PREFIX}fixture secret-one has an expected.json that is not JSON`
     ])
     rmSync(join(dir, path))
     expect(problems()).toEqual([
