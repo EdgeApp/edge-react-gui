@@ -732,6 +732,26 @@ describe('world capture', () => {
       return true
     })
     nothingLeft(world)
+
+    // A code alone is said, which tells a server away from a plugin's fault:
+    bench.wallets = [
+      {
+        ...BITCOIN,
+        error: Object.assign(new Error(`fetch failed, ${BTC_ADDRESS}`), {
+          cause: { code: 'ENOTFOUND' }
+        })
+      },
+      ETHEREUM
+    ]
+    await assert.rejects(capture(world), (failed: Error) => {
+      assert.match(
+        failed.message,
+        /user's wallet:bitcoin wallet did not load: Error \(ENOTFOUND\)$/
+      )
+      assert.doesNotMatch(failed.message, /fetch failed/)
+      return true
+    })
+    nothingLeft(world)
   })
 
   it('gives up on a core that does not open or sign in, and clears up', async () => {
