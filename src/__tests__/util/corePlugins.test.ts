@@ -2,6 +2,8 @@ import { describe, expect, it, jest } from '@jest/globals'
 import type { Disklet } from 'disklet'
 
 import { isUtxoPluginId } from '../../constants/WalletAndCurrencyConstants'
+import type * as KeysModule from '../../keys'
+import type * as PluginMapsModule from '../../pluginMaps'
 import type * as CorePluginsModule from '../../util/corePlugins'
 import { currencyPlugins, utxoPlugins } from '../../util/corePlugins'
 import type * as E2eStackModule from '../../util/e2eStack'
@@ -69,12 +71,17 @@ describe('corePlugins', () => {
 })
 
 describe('swap plugins on a test stack', () => {
-  async function load(
-    file?: string
-  ): Promise<{ core: typeof CorePluginsModule; stack: typeof E2eStackModule }> {
+  async function load(file?: string): Promise<{
+    core: typeof CorePluginsModule
+    stack: typeof E2eStackModule
+    keys: typeof KeysModule
+    maps: typeof PluginMapsModule
+  }> {
     const disklet = await makeStackDisklet(file)
     let core: typeof CorePluginsModule | undefined
     let stack: typeof E2eStackModule | undefined
+    let keys: typeof KeysModule | undefined
+    let maps: typeof PluginMapsModule | undefined
     jest.isolateModules(() => {
       mockCaseDisklet = disklet
       setFakeServerConfig(require('../../config').CONFIG, {
@@ -82,9 +89,12 @@ describe('swap plugins on a test stack', () => {
       })
       stack = require('../../util/e2eStack')
       core = require('../../util/corePlugins')
+      keys = require('../../keys')
+      maps = require('../../pluginMaps')
     })
-    if (core == null || stack == null) throw new Error('no modules')
-    return { core, stack }
+    if (core == null || stack == null || keys == null || maps == null)
+      throw new Error('no modules')
+    return { core, stack, keys, maps }
   }
 
   it('gives every enabled swap plugin the stack’s lists once rebuilt', async () => {
@@ -103,6 +113,51 @@ describe('swap plugins on a test stack', () => {
     // A plugin the build turns off stays off:
     expect(core.swapPlugins.spookySwap).toBe(false)
     expect(core.swapPlugins.unizen).toBe(false)
+  })
+
+  /**
+   * The plugins built with a currency and a swap plugin key in KEYS, as
+   * keys.json or an overlay would put them there.
+   */
+  async function builtWithPluginKeys(
+    file?: string
+  ): Promise<typeof CorePluginsModule> {
+    const { core, stack, keys, maps } = await load(file)
+    keys.KEYS.corePlugins = {
+      ...keys.KEYS.corePlugins,
+      ethereum: { evmScanApiKey: ['test-plugin-key-0001'] }
+    }
+    keys.KEYS.swapPlugins = {
+      ...keys.KEYS.swapPlugins,
+      changenow: { apiKey: 'test-plugin-key-0002' }
+    }
+    maps.rebuildPluginMaps()
+    await stack.loadE2eStack()
+    core.rebuildAllPlugins()
+    return core
+  }
+
+  it('drops every plugin key on a saved stack, as the CLI does under --stack', async () => {
+    const core = await builtWithPluginKeys('{"name":"p07"}')
+    for (const table of [
+      core.allPlugins,
+      core.currencyPlugins,
+      core.swapPlugins,
+      core.utxoPlugins
+    ]) {
+      expect(JSON.stringify(table)).not.toContain('test-plugin-key-')
+    }
+    // config.json still decides which plugins run:
+    expect(core.currencyPlugins.ethereum).not.toBe(false)
+    expect(core.swapPlugins.spookySwap).toBe(false)
+  })
+
+  it('keeps the plugin keys without a stack', async () => {
+    const core = await builtWithPluginKeys()
+    expect(JSON.stringify(core.currencyPlugins)).toContain(
+      'test-plugin-key-0001'
+    )
+    expect(JSON.stringify(core.swapPlugins)).toContain('test-plugin-key-0002')
   })
 
   it('leaves every swap plugin’s init alone without a stack', async () => {

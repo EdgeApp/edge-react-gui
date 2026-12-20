@@ -1,6 +1,7 @@
 import type { EdgeCorePluginsInit } from 'edge-core-js'
 
 import { CONFIG } from '../config'
+import { resolvePluginMaps } from '../configKeysMerge'
 import { pluginMaps } from '../pluginMaps'
 import {
   buildCurrencyPlugins,
@@ -8,13 +9,26 @@ import {
   buildUtxoPlugins,
   type CorePluginMaps
 } from './corePluginsTable'
-import { stackSwapInit } from './e2eStack'
+import { e2eStackName, stackSwapInit } from './e2eStack'
 
-/** The table's inputs: the resolved plugin maps, and whether this is a beta build. */
+/**
+ * The table's inputs: the resolved plugin maps, and whether this is a beta
+ * build.
+ *
+ * With a saved test stack, the plugins take `config.json`'s settings alone,
+ * none of the keys from `keys.json` or an overlay, as the CLI drops its
+ * plugin keys under `--stack` (`engineServerPlan`). The stack's info server
+ * can name any RPC host for a plugin, with a key templated into its URL, so
+ * a real plugin key would reach whoever runs that host. `config.json` still
+ * turns on the plugins that need keys, which then run with none. Without a
+ * stack the plugins are built as they always were.
+ */
 function tableInputs(): CorePluginMaps {
+  const maps =
+    e2eStackName() == null ? pluginMaps : resolvePluginMaps(CONFIG, {})
   return {
-    corePlugins: pluginMaps.corePlugins,
-    swapPlugins: pluginMaps.swapPlugins,
+    corePlugins: maps.corePlugins,
+    swapPlugins: maps.swapPlugins,
     betaFeatures: CONFIG.BETA_FEATURES
   }
 }
