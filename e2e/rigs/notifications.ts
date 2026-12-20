@@ -14,8 +14,8 @@ import { HarnessError } from '../core/result'
  */
 const NOTIFICATION_WAIT_MS = 120000
 const NOTIFICATION_RETRY_MS = 10000
-/** How long a new notification's banner shows before it joins the list. */
-const BANNER_MS = 8000
+/** How long apart the home screen is looked at for a banner's end. */
+const BANNER_RETRY_MS = 1000
 /**
  * How long the swipe that opens an iPhone's notification takes. This time,
  * and the swipe's start an eighth of the way in from the notification's left
@@ -53,7 +53,8 @@ async function openNotifications(
  * A look can find the text on the banner the phone shows when the push
  * lands, which a swipe that starts on it does not get past, and which is
  * gone a few seconds later. So once the text shows, the shade is put away
- * and opened again after the banner has joined the list.
+ * until the home screen no longer shows it, when the banner has joined the
+ * list, and is then opened and read again.
  */
 export async function openNotificationsShowing(
   ctx: EdgeE2eContext,
@@ -62,24 +63,35 @@ export async function openNotificationsShowing(
 ): Promise<void> {
   const pattern = wholeText(text)
   const deadline = Date.now() + NOTIFICATION_WAIT_MS
-  for (;;) {
-    await openNotifications(ctx, role)
-    const texts = hierarchyTexts(await ctx.device(role).hierarchy())
-    if (texts.some(shown => pattern.test(shown))) {
-      await closeNotifications(ctx, role)
-      await new Promise(resolve => setTimeout(resolve, BANNER_MS))
-      await openNotifications(ctx, role)
-      return
-    }
-    if (Date.now() >= deadline) {
-      ctx.log(
-        `no "${text}" in the shade after ${NOTIFICATION_WAIT_MS / 1000} s`
-      )
-      return
-    }
-    await closeNotifications(ctx, role)
-    await new Promise(resolve => setTimeout(resolve, NOTIFICATION_RETRY_MS))
+  const isShown = async (): Promise<boolean> =>
+    hierarchyTexts(await ctx.device(role).hierarchy()).some(shown =>
+      pattern.test(shown)
+    )
+  const pause = async (ms: number): Promise<void> => {
+    await new Promise(resolve => setTimeout(resolve, ms))
   }
+
+  while (Date.now() < deadline) {
+    await openNotifications(ctx, role)
+    const found = await isShown()
+    await closeNotifications(ctx, role)
+    if (found) {
+      while (Date.now() < deadline && (await isShown())) {
+        await pause(BANNER_RETRY_MS)
+      }
+      if (Date.now() >= deadline) break
+      await openNotifications(ctx, role)
+      if (await isShown()) return
+      await closeNotifications(ctx, role)
+    }
+    await pause(
+      Math.max(0, Math.min(NOTIFICATION_RETRY_MS, deadline - Date.now()))
+    )
+  }
+  await openNotifications(ctx, role)
+  // The push can have landed in the last pause:
+  if (await isShown()) return
+  ctx.log(`no "${text}" in the shade after ${NOTIFICATION_WAIT_MS / 1000} s`)
 }
 
 /**

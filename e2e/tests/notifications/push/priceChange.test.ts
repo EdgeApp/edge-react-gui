@@ -1,4 +1,4 @@
-import { describe, expect, it, jest } from '@jest/globals'
+import { describe, expect, it } from '@jest/globals'
 
 import { DEVELOP_APP_ID } from '../../../core/appName'
 import type { CheckpointOptions, EdgeE2eContext } from '../../../core/context'
@@ -63,14 +63,10 @@ async function run(options: Options = {}): Promise<Run> {
     }
   } as unknown as EdgeE2eContext
 
-  // jestSetup fakes the timers, so the wait for the push's banner to leave
-  // is run here:
-  const done = spec.scenarios
+  const error = await spec.scenarios
     .tapOpensPriceModal(ctx)
     .then(() => undefined)
     .catch((error: unknown) => error)
-  await jest.advanceTimersByTimeAsync(8000)
-  const error = await done
   const all = device.steps()
   const open = platform === 'ios' ? 'assertVisible' : 'tapOn'
   return {
@@ -112,10 +108,12 @@ describe('the price push spec', () => {
     const all = device.steps()
     const tap = all.indexOf(`tapOn ${BITCOIN_UP}`)
     // The shade is open, its second look, when the push is tapped:
-    expect(all.slice(tap - 3, tap)).toEqual([
+    expect(all.slice(tap - 5, tap)).toEqual([
       HOME,
+      'hierarchy',
       'swipe',
-      'waitForAnimationToEnd'
+      'waitForAnimationToEnd',
+      'hierarchy'
     ])
     expect(steps).toEqual([
       `tapOn ${BITCOIN_UP}`,
