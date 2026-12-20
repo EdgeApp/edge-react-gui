@@ -200,6 +200,23 @@ export async function localPack(
   )
 }
 
+/**
+ * The environment a local pack's steps run in: the runner's, without any
+ * `MASON_*` variable, so a `--with` branch's install and build scripts, and
+ * the dependency scripts they run, never see the work or tester key (or
+ * the master and pin they go with), with the module's recipe's own over
+ * it, and no husky hooks.
+ */
+export function packEnvOf(
+  base: NodeJS.ProcessEnv,
+  recipeEnv: NodeJS.ProcessEnv = {}
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  for (const [name, value] of Object.entries({ ...base, ...recipeEnv }))
+    if (!name.startsWith('MASON_')) env[name] = value
+  return { ...env, HUSKY: '0', CI: 'true' }
+}
+
 /** Installs, builds, packs and uploads a module in its run's new worktree. */
 async function packIn(
   ctx: LocalPackContext,
@@ -215,12 +232,7 @@ async function packIn(
   }
 ): Promise<PackRecord> {
   const { dev, devS3, recipe, name, url, record } = input
-  const env: NodeJS.ProcessEnv = {
-    ...ctx.env,
-    ...recipe.env,
-    HUSKY: '0',
-    CI: 'true'
-  }
+  const env = packEnvOf(ctx.env, recipe.env)
   // The steps share LOCAL_PACK_TIMEOUT_MS:
   const ends = Date.now() + LOCAL_PACK_TIMEOUT_MS
   const step = async (title: string, command: string): Promise<string> => {

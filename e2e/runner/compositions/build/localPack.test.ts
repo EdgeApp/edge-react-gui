@@ -31,7 +31,8 @@ import {
   localPack,
   type LocalPackContext,
   PACK_CLAIM_WAIT_MS,
-  PACK_DIR
+  PACK_DIR,
+  packEnvOf
 } from './localPack'
 import { labelOf, type PlannedModule } from './packs'
 import { integrity, tarballName } from './tarball'
@@ -83,7 +84,14 @@ function harness(
     ctx: {
       cache,
       exec: exec.exec,
-      env: { ...process.env, ...RUNNER_ENV },
+      env: {
+        ...process.env,
+        ...RUNNER_ENV,
+        MASON_URL: 'https://mason.example.test',
+        MASON_API_KEY: 'test-work-key-0001',
+        MASON_SECRETS_KEY: 'test-tester-key-0001',
+        MASON_PIN: 'test-pin'
+      },
       platform: options.platform ?? 'darwin',
       devSpace,
       devKey: async () => {
@@ -176,6 +184,11 @@ describe('the local pack', () => {
       assert.equal(call.env?.ANDROID_HOME, RUNNER_ENV.ANDROID_HOME)
       assert.equal(call.env?.HUSKY, '0')
       assert.equal(call.env?.CI, 'true')
+      // No Mason key, master or pin reaches the branch's scripts:
+      assert.deepEqual(
+        Object.keys(call.env ?? {}).filter(name => name.startsWith('MASON_')),
+        []
+      )
       // The run's own worktree, labelled with its build branch's <run4>:
       assert.ok(
         call.cwd?.endsWith(`edge-core-js/${String(m.label)}_Run1`) === true
@@ -549,5 +562,36 @@ describe('the local pack', () => {
       checkLocalPack(ctx, { ...core(), spec: MODULES['edge-info-server'] }),
       /no pack recipe for edge-core-js/
     )
+  })
+})
+
+describe('packEnvOf', () => {
+  it("lays the recipe's variables over the runner's, drops every MASON_ one, and turns hooks off", () => {
+    assert.deepEqual(
+      packEnvOf(
+        {
+          PATH: '/bin',
+          MASON_API_KEY: 'work',
+          MASON_SECRETS_KEY: 'tester',
+          MASON_URL: 'https://mason.example.test',
+          MASON_PIN: 'pin',
+          MASON_TARGET: 't',
+          MY_MASON_NOTE: 'kept',
+          HUSKY: '1'
+        },
+        { ANDROID_HOME: '/sdk', MASON_FROM_RECIPE: 'dropped' }
+      ),
+      {
+        PATH: '/bin',
+        MY_MASON_NOTE: 'kept',
+        ANDROID_HOME: '/sdk',
+        HUSKY: '0',
+        CI: 'true'
+      }
+    )
+    assert.deepEqual(packEnvOf({ MASON_API_KEY: 'work' }), {
+      HUSKY: '0',
+      CI: 'true'
+    })
   })
 })
