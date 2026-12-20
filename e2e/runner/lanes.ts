@@ -51,7 +51,7 @@ import { type Lane, laneLabel, laneProblems, readLanes } from '../core/lanes'
 import { type LoadedSpec, validateSpec } from '../core/validate'
 import { isSecretWorld } from '../core/worlds'
 import type { WorldFiles } from '../stack/world'
-import { type AppsContext, putPhoneBack, stopApp } from './apps'
+import { type AppsContext, clearApp, putPhoneBack, stopApp } from './apps'
 import { describeNeed } from './capabilities'
 import { parseWiths } from './compositions/compositions'
 import { setLockRunId } from './compositions/dirLock'
@@ -759,6 +759,7 @@ export async function runLane(
   // re-run restores them, or into a world that is being checked:
   const { app, held } = phone
   let isAppStopped = app == null
+  let isAppCleared = true
   if (
     watch != null &&
     app != null &&
@@ -770,6 +771,18 @@ export async function runLane(
       await stopApp(ctx, app)
       return true
     })
+    // The phone goes back to Mason next, and the app on it holds a secret
+    // world's sign-in, whether or not it stopped. Not cleared, it fails the
+    // lane as a failed stop does:
+    if (toCheck.length > 0) {
+      isAppCleared = await letGo(
+        `clear the app on ${app.deviceId}`,
+        async () => {
+          await clearApp(ctx, app)
+          return true
+        }
+      )
+    }
     if (!isAppStopped && mayKeep())
       say('the stack is not kept: that app may still sync into its worlds')
   }
@@ -801,9 +814,11 @@ export async function runLane(
       ? 'what a stray error ended may still run'
       : state.lost
       ? "the lane's lease ended, so its app may still run"
-      : isAppStopped
-      ? undefined
-      : 'the app could not be stopped'
+      : !isAppStopped
+      ? 'the app could not be stopped'
+      : !isAppCleared
+      ? "the app could not be cleared of a secret world's sign-in"
+      : undefined
   const readWorld = async (
     world: string,
     files: WorldFiles
@@ -872,7 +887,7 @@ export async function runLane(
   const status = statusNow()
   if (against.length > 0 && status === 'harness-error')
     result.reason = result.reason ?? against.map(readingLine).join('; ')
-  const keep = mayKeep() && isAppStopped
+  const keep = mayKeep() && isAppStopped && isAppCleared
   if (result.stack != null) {
     const { id, expiresAt } = result.stack
     if (keep) {
