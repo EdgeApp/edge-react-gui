@@ -179,7 +179,7 @@
       "world": "fresh",
       "funds": false,
       "push": "capture",
-      "scenarios": []
+      "scenarios": ["accounts/security/otp#enableAndLogin"]
     },
     {
       "id": "LANE21",
