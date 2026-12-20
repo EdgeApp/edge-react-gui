@@ -123,6 +123,9 @@ describe('route', () => {
     expect(
       (await route(deps, 'POST', at('/login/captcha'), noBody)).body
     ).toEqual({ error: 'this stack has no CAPTCHA modes' })
+    expect(
+      (await route(deps, 'POST', at('/login/ipValidation'), noBody)).body
+    ).toEqual({ error: 'loginId must be base64 of 32 bytes' })
     expect((await route(deps, 'POST', at('/couch/docs'), noBody)).status).toBe(
       400
     )
