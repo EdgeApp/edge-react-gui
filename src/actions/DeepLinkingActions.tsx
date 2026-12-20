@@ -52,6 +52,7 @@ import type { Dispatch, RootState, ThunkAction } from '../types/reduxTypes'
 import type { NavigationBase } from '../types/routerTypes'
 import type { EdgeAsset, LinkPromoTab } from '../types/types'
 import { CryptoAmount } from '../util/CryptoAmount'
+import { getSurveyFields, withSurveyFields } from '../util/surveyLink'
 import { logEvent } from '../util/tracking'
 import { base58ToUuid, isEmail } from '../util/utils'
 import { activatePromotion } from './AccountReferralActions'
@@ -782,7 +783,10 @@ async function handleLink(
       // Optional navigation: delegate to the shared handler, mirroring the
       // affiliate link. Unsupported targets fall through its existing guards.
       if (link.link != null) {
-        return await handleLink(navigation, dispatch, state, link.link)
+        const innerLink = withSurveyFields(link.link, () =>
+          getSurveyFields(state, 'push')
+        )
+        return await handleLink(navigation, dispatch, state, innerLink)
       }
       break
     }
