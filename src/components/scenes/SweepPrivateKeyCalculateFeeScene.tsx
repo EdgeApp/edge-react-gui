@@ -105,7 +105,9 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
           </EdgeText>
         )
 
-        if (tx instanceof InsufficientFundsError) {
+        // Core errors lose their class crossing the bridge, so match by name:
+        const insufficientFundsError = asMaybeInsufficientFundsError(tx)
+        if (insufficientFundsError != null) {
           return (
             <CreateWalletSelectCryptoRow
               pluginId={pluginId}
@@ -113,7 +115,10 @@ const SweepPrivateKeyCalculateFeeComponent: React.FC<Props> = props => {
               walletName=""
               rightSide={rightSide}
               onPress={async () => {
-                await handleInsufficientFunds(receivingWallet, tx)
+                await handleInsufficientFunds(
+                  receivingWallet,
+                  insufficientFundsError
+                )
               }}
             />
           )

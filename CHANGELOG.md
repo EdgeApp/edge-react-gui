@@ -18,6 +18,7 @@
 - fixed: Exports give every fiat amount its transaction's sign, so a send whose fiat amount was edited no longer exports as positive beside computed negative amounts, and a transfer's network-fee row carries the fee's fiat value, where it carried 0 and the transfer row kept the fee's value as well.
 - fixed: ETH fee estimates for sells and wallet migration after the Glamsterdam upgrade
 - fixed: Gas limit for TCY claims from ETH wallets after the Glamsterdam upgrade
+- fixed: Tapping a wallet with insufficient funds during migration or key sweep opens the options to add funds
 
 ## 4.53.2 (staging)
 
