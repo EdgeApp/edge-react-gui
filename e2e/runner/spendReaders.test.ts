@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { describe, it } from 'node:test'
+import { beforeEach, describe, it } from 'node:test'
 
 import { defaultConfig } from './config'
 import {
+  BLOCK_WAIT_MS,
   isEvmAddress,
   type NonceClient,
   nonceClient,
@@ -16,7 +17,8 @@ const ONE = 'https://one.example.com'
 const TWO = 'https://two.example.com/rpc'
 const NOW = 1_800_000_000_000
 
-type Answer = unknown | (() => Response | Promise<Response>)
+/** A result, or how to answer the request's params. */
+type Answer = unknown | ((params: unknown[]) => unknown)
 
 interface FakeRpc {
   fetchFn: typeof fetch
@@ -27,6 +29,8 @@ interface FakeRpc {
 }
 
 const hex = (value: number): string => `0x${value.toString(16)}`
+/** A clock that each wait moves on. */
+let time = NOW
 
 /** Public servers: each URL's results by method, or how it answers instead. */
 function fakeRpc(servers: Record<string, Record<string, Answer>>): FakeRpc {
@@ -36,26 +40,32 @@ function fakeRpc(servers: Record<string, Record<string, Answer>>): FakeRpc {
     urls: [],
     fetchFn: (async (input: string, init: RequestInit) => {
       const body = init.body as string
-      const { method } = JSON.parse(body)
+      const { method, params } = JSON.parse(body)
       rpc.asked.push(`${new URL(input).host} ${String(method)}`)
       rpc.bodies.push(body)
       rpc.urls.push(input)
       assert.equal(init.redirect, 'manual')
       const answer = {
         eth_chainId: hex(1),
-        eth_getBlockByNumber: { timestamp: hex(NOW / 1000 - 5) },
+        // A block stamped 5 s ago, whenever it is asked:
+        eth_getBlockByNumber: () => ({
+          number: hex(100),
+          timestamp: hex(Math.floor(time / 1000) - 5)
+        }),
         eth_getTransactionCount: hex(7),
         ...servers[input]
       }[method as string]
       if (typeof answer === 'function') {
-        return await Promise.race([
-          (answer as () => Response)(),
+        const out = await Promise.race([
+          (answer as (params: unknown[]) => unknown)(params),
           new Promise<never>((resolve, reject) => {
             init.signal?.addEventListener('abort', () => {
               reject(new Error('aborted'))
             })
           })
         ])
+        if (out instanceof Response) return out
+        return new Response(JSON.stringify({ result: out }))
       }
       return new Response(JSON.stringify({ result: answer }))
     }) as typeof fetch
@@ -65,14 +75,19 @@ function fakeRpc(servers: Record<string, Record<string, Answer>>): FakeRpc {
 
 const clientOf = (
   rpc: FakeRpc,
-  provenChains = new Set<string>()
+  provenChains = new Set<string>(),
+  after?: number
 ): NonceClient =>
   nonceClient({
     servers: { ethereum: [ONE, TWO] },
     fetchFn: rpc.fetchFn,
-    now: () => NOW,
+    now: () => time,
+    sleep: async ms => {
+      time += ms
+    },
     answerMs: 20,
-    provenChains
+    provenChains,
+    after
   })
 
 /** Each way a server fails, and how it is reported. */
@@ -154,8 +169,13 @@ const FAILURES: Array<[string, Record<string, Answer>, RegExp]> = [
   ['another chain', { eth_chainId: hex(5) }, /chain id 5, not 1/],
   [
     'an old block',
-    { eth_getBlockByNumber: { timestamp: hex(NOW / 1000 - 61) } },
-    /a newest block 61 s old/
+    {
+      eth_getBlockByNumber: () => ({
+        number: hex(100),
+        timestamp: hex(NOW / 1000 - 61)
+      })
+    },
+    /a newest block 1\d\d s old/
   ],
   [
     'a count below the captured one',
@@ -165,6 +185,10 @@ const FAILURES: Array<[string, Record<string, Answer>, RegExp]> = [
 ]
 
 describe('nonceClient', () => {
+  beforeEach(() => {
+    time = NOW
+  })
+
   it('asks the first server alone, with the address in the body', async () => {
     const rpc = fakeRpc({})
     assert.equal(await clientOf(rpc).nonce('ethereum', ADDRESS), 7)
@@ -173,6 +197,8 @@ describe('nonceClient', () => {
       'one.example.com eth_getBlockByNumber',
       'one.example.com eth_getTransactionCount'
     ])
+    // At the block it proved itself by, never at a node's own newest:
+    assert.deepEqual(JSON.parse(rpc.bodies[2]).params, [ADDRESS, hex(100)])
     assert.ok(rpc.bodies[2].includes(ADDRESS))
     assert.ok(rpc.urls.every(url => !url.includes(ADDRESS)))
   })
@@ -221,6 +247,91 @@ describe('nonceClient', () => {
     assert.equal(count('two.example.com eth_chainId'), 1)
     assert.equal(count('one.example.com eth_getBlockByNumber'), 2)
     assert.equal(count('one.example.com eth_getTransactionCount'), 2)
+  })
+
+  /** A server 58 s behind, whose count rises in the block stamped at `sentAt`. */
+  const lagging = (sentAt: number): Record<string, Answer> => {
+    const head = (): number => Math.floor((time - 58_000) / 1000)
+    return {
+      eth_getBlockByNumber: () => ({
+        number: hex(head()),
+        timestamp: hex(head())
+      }),
+      eth_getTransactionCount: ([, block]: unknown[]) =>
+        hex(Number(block) * 1000 >= sentAt ? 8 : 7)
+    }
+  }
+
+  it('waits for a block stamped after the time asked for, and counts at it', async () => {
+    // Sent 30 s before the time asked for, which the newest block predates:
+    const rpc = fakeRpc({ [ONE]: lagging(NOW - 30_000) })
+    const client = clientOf(rpc, new Set(), NOW)
+    assert.equal(await client.nonce('ethereum', ADDRESS, 7), 8)
+    assert.equal(time - NOW, 60_000)
+    assert.ok(rpc.asked.every(asked => asked.startsWith('one.')))
+    const counted = JSON.parse(rpc.bodies.at(-1) ?? '').params[1]
+    assert.ok(Number(counted) * 1000 >= NOW, counted)
+    // With no time asked for, a block under a minute old will do:
+    time = NOW
+    assert.equal(
+      await clientOf(fakeRpc({ [ONE]: lagging(NOW) })).nonce(
+        'ethereum',
+        ADDRESS
+      ),
+      7
+    )
+    assert.equal(time, NOW)
+  })
+
+  it('could not check when both servers stay behind for a minute', async () => {
+    const rpc = fakeRpc({ [ONE]: lagging(0), [TWO]: lagging(0) })
+    await assert.rejects(
+      clientOf(rpc, new Set(), NOW + 3_600_000).nonce('ethereum', ADDRESS, 7),
+      (error: Error) => {
+        assert.equal(error.name, 'NonceUnread')
+        assert.match(
+          error.message,
+          /one\.example\.com: a newest block \d+ s old; two\.example\.com: a newest block \d+ s old/
+        )
+        return true
+      }
+    )
+    assert.ok(time - NOW <= 2 * (BLOCK_WAIT_MS + 3000), String(time - NOW))
+  })
+
+  it('asks again a node that has not the block yet', async () => {
+    let refusals = 0
+    const rpc = fakeRpc({
+      [ONE]: {
+        eth_getTransactionCount: () =>
+          ++refusals <= 2
+            ? new Response(
+                JSON.stringify({
+                  error: { code: -32001, message: 'block not found' }
+                })
+              )
+            : hex(9)
+      }
+    })
+    assert.equal(await clientOf(rpc).nonce('ethereum', ADDRESS, 7), 9)
+    assert.ok(rpc.asked.every(asked => asked.startsWith('one.')))
+    assert.equal(time - NOW, 6000)
+  })
+
+  it('passes over at once a server that failed in another way', async () => {
+    const rpc = fakeRpc({
+      [ONE]: {
+        eth_getTransactionCount: () => new Response('', { status: 503 })
+      }
+    })
+    assert.equal(await clientOf(rpc).nonce('ethereum', ADDRESS, 7), 7)
+    assert.equal(
+      rpc.asked.filter(
+        asked => asked === 'one.example.com eth_getTransactionCount'
+      ).length,
+      1
+    )
+    assert.equal(time, NOW)
   })
 
   it('refuses a chain that no server reads', async () => {

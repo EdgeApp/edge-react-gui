@@ -1,12 +1,12 @@
-// The checkout's own CLI for a scenario's `ctx.cli`, never one installed
-// elsewhere:
+// The checkout's own CLI for a scenario's `ctx.cli`, and for the check after a
+// lane on a secret world (secretWorlds.ts), never one installed elsewhere:
 //
 //   - `buildEdgeCli` runs the checkout's `npm run build:cli` once, before the
 //     run procures anything, holding the checkout's `lib/` lock so two runs
 //     from one checkout never build at once, and keeps a copy of the two
 //     bundles it wrote, so a later run's build cannot rewrite them under this
 //     run's calls;
-//   - `open` gives one scenario a session on its stack: the bundle's copy in
+//   - `open` gives one scenario, or one check, a session on its stack: the bundle's copy in
 //     a private directory under the checkout's `lib/`, so its bare requires
 //     resolve from the checkout's `node_modules` and never walk up through a
 //     shared directory such as `/tmp`, whose `node_modules` any local user
@@ -31,10 +31,11 @@
 //     bundle; one `ps` cannot describe is waited for, never signalled),
 //     keeps their logs in the run directory and, whatever failed before,
 //     removes the home and the bundle's copy;
-//   - `abort` does the least of that at once, for a process a signal is
-//     ending: it kills the session's engines and calls and removes both;
-//   - a run killed before its sessions close (Ctrl-C, SIGKILL) leaves them
-//     behind, engine and all: each home records the run that opened it, and
+//   - `abort` does the least of that at once: it kills the session's engines
+//     and calls and removes both. The check calls it when a signal ends its
+//     process, and the lane when a check it cut off does not end;
+//   - a run killed before its sessions close leaves them behind, engine and
+//     all: a scenario's after Ctrl-C, and either's after a SIGKILL: each home records the run that opened it, and
 //     the next `buildEdgeCli` reaps the sessions whose run is gone.
 
 import { execFileSync } from 'node:child_process'
@@ -113,12 +114,12 @@ const BUNDLE_FILES = ['edgeCli.js', 'edgeEngine.js']
 /** The plugin settings the CLI's `config.json` holds. */
 export type CliAppConfig = ReturnType<typeof asAppConfigFile>
 
-/** A scenario's CLI session: the harness's `CliRunner`, and its close. */
+/** A scenario's or a check's CLI session: the harness's `CliRunner`, and its close. */
 export interface CliSession extends CliRunner {
   close: () => Promise<void>
   /**
-   * Ends the session before it answers, for a process a signal is ending:
-   * kills each engine and call of its bundle's copy that `ps` shows, and
+   * Ends the session before it answers, for a process a signal is ending or
+   * a check that does not end: kills each engine and call of its bundle's copy that `ps` shows, and
    * removes the home and the copy. Nothing is logged out or kept. When one
    * may still run, the home stays for a later run to reap.
    */

@@ -783,7 +783,7 @@ export function runDepsOf(
         },
         world
       ),
-    nonces: () => nonceClient({ servers: config.evmRpcServers }),
+    nonces: terms => nonceClient({ servers: config.evmRpcServers, ...terms }),
     edgeCli: async checkout =>
       await buildEdgeCli(checkout, { exec: execFile, say: print }),
     containment: new Containment({ say: print }),

@@ -8,7 +8,6 @@ import {
   openSync,
   readdirSync,
   readFileSync,
-  statSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -53,7 +52,9 @@ import {
 import { fakeSpaces } from './test/fakes'
 import {
   privateTexts,
+  recordRestores,
   secretFiles,
+  textsUnder,
   writeSecretWorld
 } from './test/fakeSecretWorld'
 import { packWorld } from './worldArchive'
@@ -2198,26 +2199,34 @@ describe('a run on a secret world', () => {
         world
       )
     }
-    const sent: unknown[][] = []
-    const control = deps.control(STACK)
-    deps.control = () => ({
-      ...control,
-      restoreWorld: async (...args) => {
-        sent.push(args)
-        return await control.restoreWorld(...args)
-      }
-    })
+    const sent = recordRestores(deps, STACK)
     return { ...b, files, sent }
   }
-  /** Every file under a directory, as text. */
-  const textsUnder = (dir: string): string[] =>
-    (readdirSync(dir, { recursive: true }) as string[])
-      .map(name => join(dir, name))
-      .filter(path => statSync(path).isFile())
-      .map(path => `${path}\n${readFileSync(path, 'utf8')}`)
 
   afterEach(() => {
     forgetAll()
+  })
+
+  it("gives the harness the runner's hide, for what it writes itself", async () => {
+    const { deps, testFile, files } = await secretBench(
+      "async ctx => { ctx.account('user') }"
+    )
+    const { password } = files.accounts.accounts[0]
+    const loaded = deps.load(testFile)
+    let written: unknown
+    deps.load = () => ({
+      ...loaded,
+      harness: {
+        ...loaded.harness,
+        runScenario: async (...args) => {
+          written = args[3].hide?.({ reason: `saw ${password}` })
+          return await loaded.harness.runScenario(...args)
+        }
+      }
+    })
+    const answer = await runTest(deps, options(testFile))
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.deepEqual(written, { reason: 'saw <hidden>' })
   })
 
   it('fetches it before the build, and restores and signs in from memory', async () => {

@@ -9,13 +9,13 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 
+import type { WorldFiles } from '../stack/world'
 import { Containment } from './contain'
 import { Blocked, EXIT_CODES, type RunStatus } from './errors'
 import { execFile } from './exec'
@@ -34,15 +34,20 @@ import {
 } from './lanes'
 import { loadSpec } from './load'
 import { forgetAll, remember } from './redact'
+import { EVM_SETTLE_MS } from './secretWorlds'
 import { NonceUnread } from './spendReaders'
 import { envelope, fakeMason } from './test/fakeMason'
 import { BUILD, fixtureCheckout, runDeps, STACK } from './test/fakeRun'
 import {
   type FakeHistory,
   fakeHistoryCli,
+  NEVER_SYNCS,
   NONCE,
   privateTexts,
+  recordRestores,
   secretFiles,
+  SPENT,
+  textsUnder,
   writeSecretWorld
 } from './test/fakeSecretWorld'
 
@@ -1850,32 +1855,95 @@ describe('a lane on a secret world', () => {
     `async ctx => { ctx.account('${role}'); ${then} }`
   const FAIL = "throw new Error('no such wallet')"
   const DOWN = new NonceUnread('no RPC server of ethereum could be read')
+  const CAPTURED = '2026-12-01T10:00:00.000Z'
+
+  const OTHER = 'secret-other'
 
   interface SecretBench extends Bench {
     cli: ReturnType<typeof fakeHistoryCli>
     files: ReturnType<typeof secretFiles>
     /** Each world restored, with the files sent. */
     sent: unknown[][]
+    /** When each count was read, by the lane's clock. */
+    rpcAt: number[]
+  }
+  /** Another world's files, whose accounts are other accounts whatever their roles. */
+  const otherFiles = (
+    world: string,
+    roles: Record<string, string[]>
+  ): WorldFiles => {
+    const files = secretFiles(world, roles)
+    for (const account of files.accounts.accounts) {
+      account.username = `${account.username} of ${world}`
+      for (const wallet of account.wallets) {
+        wallet.id = `${wallet.id}-${world}`
+        const address = wallet.receiveAddress ?? ''
+        wallet.receiveAddress = address.startsWith('0x')
+          ? `0xab${address.slice(4)}`
+          : `${address}2`
+      }
+    }
+    return files
   }
   const secretBench = async (
     options: {
       scenarios?: Record<string, string>
       roles?: Record<string, string[]>
       histories?: Record<string, FakeHistory>
-      /** Role → how many its EVM wallet has sent, or why nobody can say. */
+      /**
+       * Role, or `<world>/<role>`, → how many its EVM wallet has sent, or why
+       * nobody can say.
+       */
       sent?: Record<string, number | Error>
       extra?: string
+      /** More worlds that every scenario has, by their roles. */
+      worlds?: Record<string, Record<string, string[]>>
+      /** Specs of their own, each `[id, scenarios, fixtures]`, in the lane's order. */
+      specs?: Array<[string, Record<string, string>, string[]]>
     } = {}
   ): Promise<SecretBench> => {
-    const b = await bench({
-      scenarios: options.scenarios ?? { one: as('user'), two: as('user') },
-      lane: { world: 'secret' },
-      extra: `world: 'secret', fixtures: ['${WORLD}'], cli: true, ${
+    const extraOf = (fixtures: string[]): string =>
+      `world: 'secret', fixtures: ${JSON.stringify(fixtures)}, cli: true, ${
         options.extra ?? ''
       }`
-    })
+    const fixtures = [WORLD, ...Object.keys(options.worlds ?? {})]
+    const b = await bench(
+      options.specs == null
+        ? {
+            scenarios: options.scenarios ?? {
+              one: as('user'),
+              two: as('user')
+            },
+            lane: { world: 'secret' },
+            extra: extraOf(fixtures)
+          }
+        : {
+            specs: Object.fromEntries(
+              options.specs.map(([id, scenarios, worlds]) => [
+                id,
+                specOf(id, scenarios, extraOf(worlds))
+              ])
+            ),
+            lane: {
+              world: 'secret',
+              scenarios: options.specs.flatMap(([id, scenarios]) =>
+                Object.keys(scenarios).map(name => `${id}#${name}`)
+              )
+            }
+          }
+    )
+    // Captured before the lane's clock starts:
     const files = secretFiles(WORLD, options.roles)
-    writeSecretWorld(b.checkout, files)
+    const all = [
+      files,
+      ...Object.entries(options.worlds ?? {}).map(([world, roles]) =>
+        otherFiles(world, roles)
+      )
+    ]
+    for (const one of all) {
+      one.accounts.capturedAt = CAPTURED
+      writeSecretWorld(b.checkout, one, { capturedAt: CAPTURED })
+    }
     const { deps, events } = b
     const cli = fakeHistoryCli(
       files,
@@ -1885,38 +1953,38 @@ describe('a lane on a secret world', () => {
         events.push(`cli ${command}`)
       }
     )
-    const sent: unknown[][] = []
-    const control = deps.control(STACK)
-    deps.control = () => ({
-      ...control,
-      restoreWorld: async (...args) => {
-        sent.push(args)
-        return await control.restoreWorld(...args)
-      }
-    })
+    const sent = recordRestores(deps, STACK)
     deps.edgeCli = async () => cli.cli
     deps.secretWorld = async (_checkout, world) => {
       events.push(`fetch ${world}`)
+      const found = all.find(one => one.accounts.world === world)!
       remember(
-        files.accounts.accounts.flatMap(({ username, password }) => [
+        found.accounts.accounts.flatMap(({ username, password }) => [
           username,
           password
         ])
       )
-      return files
+      return found
     }
+    const rpcAt: number[] = []
     deps.nonces = () => ({
       nonce: async (_pluginId, address) => {
         events.push('rpc')
-        const { role } = files.accounts.accounts.find(({ wallets }) =>
-          wallets.some(wallet => wallet.receiveAddress === address)
-        )!
-        const count = options.sent?.[role] ?? 0
+        rpcAt.push(deps.clock!())
+        const [world, role] = all.flatMap(({ accounts }) =>
+          accounts.accounts
+            .filter(({ wallets }) =>
+              wallets.some(wallet => wallet.receiveAddress === address)
+            )
+            .map(({ role }) => [accounts.world, role])
+        )[0]
+        const count =
+          options.sent?.[`${world}/${role}`] ?? options.sent?.[role] ?? 0
         if (count instanceof Error) throw count
         return NONCE + count
       }
     })
-    return { ...b, cli, files, sent }
+    return { ...b, cli, files, sent, rpcAt }
   }
   /** The check's own CLI session, which writes down no answer. */
   const checks = (b: SecretBench): number =>
@@ -1935,7 +2003,18 @@ describe('a lane on a secret world', () => {
 
   it('fetches it once, restores it from memory, and checks it with the app stopped, the phone gone and the stack up', async () => {
     const b = await secretBench()
+    let killedAt = 0
+    b.fake.devices.fail = ({ path }) => {
+      if (path.endsWith('/killApp')) killedAt = b.deps.clock!()
+      return undefined
+    }
     const answer = await b.lane()
+    // A minute after the app last stopped, so a send of its has been mined:
+    assert.equal(b.rpcAt.length, 1)
+    assert.ok(
+      b.rpcAt[0] - killedAt >= EVM_SETTLE_MS,
+      String(b.rpcAt[0] - killedAt)
+    )
     assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
     assert.equal(b.events[0], `fetch ${WORLD}`)
     assert.equal(count(b.events, `fetch ${WORLD}`), 1)
@@ -1973,10 +2052,7 @@ describe('a lane on a secret world', () => {
     const texts = [
       JSON.stringify(b.sent),
       b.deps.lines.join('\n'),
-      ...(readdirSync(answer.laneDir, { recursive: true }) as string[])
-        .map(name => join(answer.laneDir, name))
-        .filter(path => statSync(path).isFile())
-        .map(path => readFileSync(path, 'utf8'))
+      ...textsUnder(answer.laneDir)
     ]
     assert.ok(b.sent.every(([, files]) => files != null))
     for (const secret of privateTexts(b.files))
@@ -2001,7 +2077,7 @@ describe('a lane on a secret world', () => {
         none: "async () => 'passed'"
       },
       histories: {
-        coin: { transactions: [{ txid: 'a', isSend: true }] },
+        coin: SPENT,
         token: {
           enabledTokenIds: ['tok'],
           transactions: [{ txid: 'b', isSend: true, tokenId: 'tok' }]
@@ -2009,7 +2085,7 @@ describe('a lane on a secret world', () => {
         incoming: { transactions: [{ txid: 'c', isSend: false }] },
         before: {
           transactions: [
-            { txid: 'd', isSend: true, date: '2026-12-20T09:00:00.000Z' }
+            { txid: 'd', isSend: true, date: '2026-12-01T07:00:00.000Z' }
           ]
         }
       },
@@ -2052,8 +2128,6 @@ describe('a lane on a secret world', () => {
   })
 
   it('makes a harness error of a lane whose world was spent from or left unread by an account no scenario asked for', async () => {
-    const spend: FakeHistory = { transactions: [{ txid: 'a', isSend: true }] }
-    const never: FakeHistory = { ratio: () => 0.5 }
     const cases: Array<{
       name: string
       scenarios?: Record<string, string>
@@ -2076,7 +2150,7 @@ describe('a lane on a secret world', () => {
       {
         name: 'spent, by its history, and no scenario asked for any account',
         scenarios: { one: "async () => 'passed'" },
-        history: spend,
+        history: SPENT,
         answers: ['bitcoin spent 1', 'ethereum unspent'],
         statuses: ['passed'],
         lane: 'harness-error',
@@ -2084,7 +2158,7 @@ describe('a lane on a secret world', () => {
       },
       {
         name: 'unread',
-        history: never,
+        history: NEVER_SYNCS,
         answers: ['bitcoin unread', 'ethereum unspent'],
         statuses: ['passed', 'passed'],
         lane: 'harness-error',
@@ -2142,6 +2216,34 @@ describe('a lane on a secret world', () => {
     }
   })
 
+  it("holds a world's spend against its own scenarios, when another world has the same role", async () => {
+    const b = await secretBench({
+      roles: { user: ['ethereum'] },
+      worlds: { [OTHER]: { user: ['ethereum'] } },
+      specs: [
+        ['cat/mine', { one: as('user') }, [WORLD]],
+        ['cat/other', { two: as('user') }, [OTHER]]
+      ],
+      sent: { [`${OTHER}/user`]: 1 }
+    })
+    const answer = await b.lane()
+    const json = laneJson(answer)
+    assert.deepEqual(answersOf(json), [
+      'user ethereum unspent',
+      'user ethereum spent 1'
+    ])
+    assert.deepEqual(
+      json.scenarios.map(({ status }) => status),
+      ['passed', 'harness-error'],
+      b.deps.lines.join('\n')
+    )
+    assert.equal(answer.status, 'harness-error')
+    // Each fetched once, and checked once:
+    for (const world of [WORLD, OTHER])
+      assert.equal(count(b.events, `fetch ${world}`), 1, world)
+    assert.equal(count(b.events, 'rpc'), 2)
+  })
+
   it('keeps the stack of a lane that failed on accounts that spent nothing', async () => {
     const b = await secretBench({ scenarios: { one: as('user', FAIL) } })
     const answer = await b.lane()
@@ -2166,8 +2268,6 @@ describe('a lane on a secret world', () => {
   })
 
   it('holds an unread history wallet against its passed scenarios, and an EVM wallet that could not check against none', async () => {
-    const never: FakeHistory = { ratio: () => 0.5 }
-    const spend: FakeHistory = { transactions: [{ txid: 'a', isSend: true }] }
     const cases: Array<{
       name: string
       history?: FakeHistory
@@ -2178,7 +2278,7 @@ describe('a lane on a secret world', () => {
     }> = [
       {
         name: 'an unread history wallet',
-        history: never,
+        history: NEVER_SYNCS,
         answers: ['bitcoin unread', 'ethereum unspent'],
         statuses: ['harness-error', 'failed']
       },
@@ -2190,21 +2290,21 @@ describe('a lane on a secret world', () => {
       },
       {
         name: 'one of each',
-        history: never,
+        history: NEVER_SYNCS,
         sent: DOWN,
         answers: ['bitcoin unread', 'ethereum could not check'],
         statuses: ['harness-error', 'failed']
       },
       {
         name: 'a spend beside one that could not check',
-        history: spend,
+        history: SPENT,
         sent: DOWN,
         answers: ['bitcoin spent 1', 'ethereum could not check'],
         statuses: ['harness-error', 'harness-error']
       },
       {
         name: 'a spend beside an unread one',
-        history: never,
+        history: NEVER_SYNCS,
         sent: 1,
         answers: ['bitcoin unread', 'ethereum spent 1'],
         statuses: ['harness-error', 'harness-error']
@@ -2360,7 +2460,7 @@ describe('a lane on a secret world', () => {
     assert.equal(checks(b), 1)
   })
 
-  it('leaves every wallet unread when a stray error cuts the check off, its session closed before the stack goes', async () => {
+  it('keeps what a check had read when a stray error cuts it off, its session closed before the stack goes', async () => {
     const b = await secretBench({ scenarios: { one: as('user') } })
     standInProcess(b)
     const { sleep } = b.deps
@@ -2395,15 +2495,76 @@ describe('a lane on a secret world', () => {
     const answer = await b.lane()
     assert.equal(answer.status, 'harness-error', b.deps.lines.join('\n'))
     const json = laneJson(answer)
+    // The count was read before the history's first call:
     assert.deepEqual(answersOf(json), [
       'user bitcoin unread',
-      'user ethereum unread'
+      'user ethereum unspent'
     ])
     assert.match(
       String(json.unspent?.[0].reason),
       /^the check stopped: an unhandled rejection as the lane ended: stray$/
     )
     assert.ok(closedFirst)
+  })
+
+  it('ends a check that outlasts its cut before the stack goes, keeps its spend, and starts no other world', async () => {
+    const b = await secretBench({
+      scenarios: { one: as('user') },
+      worlds: { [OTHER]: { other: ['ethereum'] } },
+      histories: { user: NEVER_SYNCS },
+      sent: { user: 1 }
+    })
+    standInProcess(b)
+    b.deps.abandonedWaitMs = 20
+    const history = b.cli.cli.open
+    b.cli.cli.open = options => {
+      const session = history(options)
+      if (options.answers !== false) return session
+      return {
+        ...session,
+        // Once the count is in, a call that never answers, and a stray error:
+        run: async (args, env) => {
+          if (args[0] !== 'currency-wallets' || !b.events.includes('rpc'))
+            return await session.run(args, env)
+          setImmediate(() =>
+            (globalThis as any).edgeE2eLaneProcess.emit(
+              'unhandledRejection',
+              new Error('stray')
+            )
+          )
+          return await new Promise(() => {})
+        },
+        abort: () => {
+          b.events.push('cli abort')
+          session.abort()
+        }
+      }
+    }
+    const answer = await b.lane()
+    const said = b.deps.lines.join('\n')
+    const json = laneJson(answer)
+    assert.deepEqual(
+      answersOf(json),
+      ['user bitcoin unread', 'user ethereum spent 1', 'other ethereum unread'],
+      said
+    )
+    assert.match(String(json.unspent?.[0].reason), /^the check stopped: /)
+    assert.equal(
+      json.unspent?.[2].reason,
+      'what a stray error ended may still run'
+    )
+    assert.equal(json.scenarios[0].status, 'harness-error')
+    assert.equal(answer.status, 'harness-error')
+    assert.match(
+      said,
+      /the check still runs after .*, so its CLI session is ended/
+    )
+    // Aborted before the stack went, and the other world never restored for a check:
+    const aborted = b.events.indexOf('cli abort')
+    assert.ok(aborted >= 0, b.events.join('\n'))
+    assert.ok(aborted < b.events.indexOf(`stack down ${STACK_ID}`))
+    assert.equal(count(b.events, `restore ${OTHER}`), 1)
+    assert.equal(count(b.events, 'rpc'), 1)
   })
 
   it('makes no check when no scenario ran on one', async () => {
