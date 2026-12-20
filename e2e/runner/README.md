@@ -739,6 +739,12 @@ it; a test file of another checkout blocks. In order:
    engine re-created it, the bundle's copy when it is such a copy, and the
    home. A home that cannot be reaped is said and passed over, so the sweep
    never fails a run.
+   `ctx.freshAccount` (`freshAccount.ts`) makes its account with that session
+   and then calls the stack's `POST /login/ipValidation`. For an `enforce`
+   account it signs the new account out within 25 s, before core's first sync
+   of it, and in again by PIN, whose reply holds the token that keeps later
+   syncs out of the access log. A step that fails is a harness error naming
+   the step, never the credentials (`e2e/README.md`, Fresh accounts).
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).
@@ -812,6 +818,11 @@ installed once:
 
    The rest are then recorded as `not run`, with its status, or as a
    `harness-error` when the lease ended.
+
+   `ctx.freshAccount({ shared: true })` makes one account for the lane, at
+   its first call, and signs each later scenario's CLI in to it by password.
+   The lane holds it in memory only, never in `lane.json`, and drops it after
+   a scenario that does not pass, so the next call makes another.
 
 6. The phone is released, and the stack is taken down, unless a scenario
    `failed`. Then the stack stays up, and the app on the phone is stopped

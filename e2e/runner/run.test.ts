@@ -807,7 +807,8 @@ export default {
           registerKey: async () => ({}),
           restoreWorld: async () => {
             throw new Error('restore failed')
-          }
+          },
+          ipValidation: async () => ({})
         })
       },
       {}
@@ -1018,6 +1019,30 @@ export default {
     })
     assert.equal(installs, 0)
     assert.equal(b.fake.devices.leases.size, 0)
+  })
+
+  it('hands a scenario its account functions, on its own CLI session and stack', async () => {
+    const b = await bench(
+      spec(
+        `async ctx => {
+          const { username } = ctx.accounts.newCredentials()
+          if (!username.startsWith('e2e-20261204-120000-')) throw new Error(username)
+          await ctx.accounts.freshAccount()
+        }`,
+        'cli: true,'
+      )
+    )
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    // The fake CLI answers no session, so the account stops at its first step:
+    assert.equal(
+      answer.reason,
+      'Fresh account: create-account answered no sessionId'
+    )
+    assert.match(
+      b.deps.events.at(-2) ?? '',
+      /^cli create-account --username=e2e-/
+    )
+    assert.equal(b.deps.events.at(-1), 'cli close')
   })
 
   it('builds no CLI for a spec that does not declare cli', async () => {

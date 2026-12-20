@@ -48,7 +48,7 @@ export interface Reply {
 }
 
 const LOGIN_API_KEYS = 'login-api-keys'
-const LOGIN_SETTINGS = 'login-settings'
+export const LOGIN_SETTINGS = 'login-settings'
 const INFO_KEYS = 'info_keys'
 const PUSH_API_KEYS = 'db_api_keys'
 const DEFAULT_APP_ID = 'edge'
@@ -134,7 +134,7 @@ async function mapLimit<T, U>(
 }
 
 /** The login id part of an `ipValidationBypass` row, which may carry `# comment`. */
-function bypassId(row: string): string {
+export function bypassId(row: string): string {
   const hash = row.indexOf('#')
   return (hash < 0 ? row : row.slice(0, hash)).trim()
 }
@@ -349,7 +349,7 @@ const HEX = /^(?:[0-9a-f]{2}){1,32}$/
 const API_KEY = /^\S{1,128}$/
 
 /** Restarts the config's units of these names; a local run may have none. */
-async function restartUnits(
+export async function restartUnits(
   deps: ControlDeps,
   names: string[]
 ): Promise<string[]> {

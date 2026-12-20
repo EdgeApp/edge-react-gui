@@ -11,6 +11,7 @@ import {
   parseGoldenKey,
   readGoldenSuite
 } from './goldens'
+import { lintSteps } from './stepLint'
 
 /** One banned shape in one file. */
 export interface LintViolation {
@@ -168,6 +169,9 @@ export function lintText(file: string, text: string): LintViolation[] {
   return out.sort((a, b) => a.line - b.line)
 }
 
+/** A unit test's file, beside what it tests. */
+const UNIT_TEST = /\.test\.[cm]?[jt]sx?$/
+
 /** The bracket that closes each opening one. */
 const CLOSING: Record<string, string> = { '(': ')', '{': '}', '[': ']' }
 
@@ -253,7 +257,9 @@ export function lintCheckpoints(file: string, text: string): LintViolation[] {
 /**
  * Lints every `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts` and `.cts`
  * file under `e2e/tests` and `e2e/rigs` of an `e2e` directory, and holds
- * `e2e/core` to the one rule that it may not import the runner.
+ * `e2e/core` to two rules: it may not import the runner, and it may not
+ * export a wait, which a spec could call as a sleep. Unit tests drive no
+ * phone, so the step rules pass them over.
  */
 export function lintTree(e2eDir: string): LintViolation[] {
   const sources = (sub: string): string[] =>
@@ -263,13 +269,20 @@ export function lintTree(e2eDir: string): LintViolation[] {
   const specSide = ['tests', 'rigs'].flatMap(sources).flatMap(path => {
     const file = relative(e2eDir, path)
     const text = readFileSync(path, 'utf8')
-    return [...lintText(file, text), ...lintCheckpoints(file, text)]
+    return [
+      ...lintText(file, text),
+      ...lintCheckpoints(file, text),
+      ...(UNIT_TEST.test(file) ? [] : lintSteps(file, text))
+    ]
   })
-  const core = sources('core').flatMap(path =>
-    lintText(relative(e2eDir, path), readFileSync(path, 'utf8')).filter(
-      violation => violation.rule === RUNNER_IMPORT
-    )
-  )
+  const core = sources('core').flatMap(path => {
+    const file = relative(e2eDir, path)
+    const text = readFileSync(path, 'utf8')
+    return [
+      ...lintText(file, text).filter(({ rule }) => rule === RUNNER_IMPORT),
+      ...(UNIT_TEST.test(file) ? [] : lintSteps(file, text, true))
+    ]
+  })
   return [...specSide, ...core]
 }
 
