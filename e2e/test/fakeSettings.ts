@@ -28,8 +28,11 @@ const CHEVRON = { x: 10, y: 40, width: 20, height: 20 }
 const ROW_HEIGHT = 60
 /** Where the first row starts, under the header. */
 const ROWS_TOP = 100
-/** The space under the last row, so that it can be scrolled clear. */
-const FOOT_PADDING = 300
+/**
+ * The space under the last row, so that it can be scrolled clear, and the
+ * middle of Settings under the header.
+ */
+const FOOT_PADDING = 500
 /** How long one read of the hierarchy takes; the tests' clock is a fake. */
 const READ_MS = 200
 /**
@@ -154,6 +157,8 @@ export interface FakeSettings {
   events: CouchDoc[]
   /** The scene in front. */
   scene: () => string
+  /** Where the element a step would find by this text is drawn, with no read. */
+  placeOf: (text: string) => HierarchyNode['bounds']
 }
 
 /** Something on the screen, and what a tap on it does. */
@@ -199,7 +204,11 @@ export function makeFakeSettings(
 
   let scenes = ['Welcome']
   let modal: string | undefined
+  /** How many more reads show a modal that is closing. */
+  let closing = 0
   let offset = 0
+  /** How far each scene behind the one in front was scrolled, by depth. */
+  const offsets: number[] = []
   /** Reads of the scene in front since it opened. */
   let reads = 0
   let logins = 0
@@ -260,13 +269,15 @@ export function makeFakeSettings(
   // ---- moving between scenes ----
 
   const open = (next: string): void => {
+    offsets[scenes.length - 1] = offset
     scenes.push(next)
     offset = 0
     reads = 0
   }
+  // A phone keeps the scene it returns to where it was scrolled:
   const back = (): void => {
     scenes.pop()
-    offset = 0
+    offset = offsets[scenes.length - 1] ?? 0
     reads = 0
   }
   const signIn = (): void => {
@@ -521,6 +532,7 @@ export function makeFakeSettings(
 
   const closeModal = (): void => {
     modal = undefined
+    closing = 0
   }
   const modals: Record<string, () => Element[]> = {
     sheet: () => [
@@ -548,7 +560,8 @@ export function makeFakeSettings(
       ['Pick best price', 'Prefer Decentralized', 'Prefer Centralized'].map(
         (text, i) =>
           button(text, 300 + i * 50, () => {
-            closeModal()
+            // The list is still over the scene while it closes:
+            closing = 2
             set(synced, 'preferred', options.prefers ?? text)
           })
       ),
@@ -835,6 +848,7 @@ export function makeFakeSettings(
       ({ tap, under, ...node }): HierarchyNode => node
     )
     reads += 1
+    if (closing > 0 && --closing === 0) closeModal()
     return { children }
   }
 
@@ -935,6 +949,7 @@ export function makeFakeSettings(
     local,
     promotions,
     events,
-    scene
+    scene,
+    placeOf: text => find({ text })?.bounds
   }
 }

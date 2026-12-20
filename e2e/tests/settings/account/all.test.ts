@@ -9,6 +9,7 @@ import {
 
 import { DEVELOP_APP_ID } from '../../../core/appName'
 import type { CheckpointOptions, EdgeE2eContext } from '../../../core/context'
+import type { HierarchyNode } from '../../../core/device'
 import { CheckpointFailure, HarnessError } from '../../../core/result'
 import { commandFailure } from '../../../test/fakeDevice'
 import { FRESH_ACCOUNT } from '../../../test/fakePeer'
@@ -33,6 +34,8 @@ interface Run extends FakeSettings {
   logs: string[]
   /** What each checkpoint was asked to show. */
   checkpoints: Record<string, CheckpointOptions>
+  /** Where each checkpoint's texts were drawn when it was taken. */
+  places: Record<string, Array<HierarchyNode['bounds']>>
   /** The arguments of each call of the peer. */
   calls: string[][]
   /** What ended the scenario, if it failed. */
@@ -49,6 +52,7 @@ async function run(
   const { device } = fake
   const logs: string[] = []
   const checkpoints: Run['checkpoints'] = {}
+  const places: Run['places'] = {}
   const calls: string[][] = []
   const ctx = {
     device: () => device,
@@ -64,6 +68,9 @@ async function run(
     checkpoint: async (id: string, opts: CheckpointOptions) => {
       device.log.push({ command: 'checkpoint', params: { id } })
       checkpoints[id] = opts
+      places[id] = (opts.expect ?? []).flatMap(({ text, absent }) =>
+        text == null || absent === true ? [] : [fake.placeOf(text)]
+      )
       for (const selector of opts.expect ?? []) {
         await device.assertVisible(selector)
       }
@@ -75,7 +82,15 @@ async function run(
       .then(() => undefined)
       .catch((error: unknown) => error)
   )
-  return { ...fake, steps: device.steps(), logs, checkpoints, calls, error }
+  return {
+    ...fake,
+    steps: device.steps(),
+    logs,
+    checkpoints,
+    places,
+    calls,
+    error
+  }
 }
 
 /** Fails the test unless the scenario failed the app with this message. */
@@ -152,6 +167,58 @@ describe('the settings spec', () => {
       })
     }
   )
+
+  /** Whether each text a checkpoint showed was clear of the header and the phone's bar. */
+  const clearAt = (places: Run['places'], id: string): boolean[] => {
+    // The fake's header ends 2.5 chevrons below its chevron's top, and the
+    // phone's bar begins at 0.85 of its 800 points:
+    const top = 40 + 2.5 * 20
+    const foot = 0.85 * 800
+    return places[id].map(bounds => {
+      const middle = (bounds?.y ?? -1) + (bounds?.height ?? 0) / 2
+      return middle > top && middle < foot
+    })
+  }
+
+  it.each(['android', 'ios'] as const)(
+    "takes each settings checkpoint with its rows clear of the header and the phone's bar, on %s",
+    async platform => {
+      const { error, places } = await run({ platform })
+      expect(error).toBeUndefined()
+      const ids = Object.keys(places).filter(id => id.startsWith('settings-'))
+      expect(ids).toEqual([
+        'settings-kept',
+        'settings-synced',
+        'settings-device-only'
+      ])
+      for (const id of ids) {
+        expect(clearAt(places, id)).not.toEqual([])
+        expect(clearAt(places, id)).not.toContain(false)
+      }
+    }
+  )
+
+  it("scrolls the phone's own rows clear for their checkpoint, wherever Settings was left", async () => {
+    // A phone keeps Settings where it was when Notifications was tapped,
+    // which can leave "Contacts Access" under the header, still listed:
+    const { error, places } = await run({}, ({ device, scene }) => {
+      const back = device.back.bind(device)
+      device.back = async (...args) => {
+        const from = scene()
+        const result = await back(...args)
+        if (from === 'Notifications' && scene() === 'Settings') {
+          await device.swipe({
+            start: '200, 500',
+            end: '200, 348',
+            duration: 600
+          })
+        }
+        return result
+      }
+    })
+    expect(error).toBeUndefined()
+    expect(clearAt(places, 'settings-device-only')).toEqual([true, true])
+  })
 
   it('reads the currency by the Bitcoin wallet, and has the peer ask for no rates', async () => {
     const { calls } = await run()
@@ -453,12 +520,19 @@ describe('the settings spec', () => {
     )
   })
 
-  it('fails the harness when the account does not start at the defaults', async () => {
-    const { error, steps } = await run({ starts: { currency: 'GBP' } })
-    expect(error).toBeInstanceOf(HarnessError)
-    expect(String(error)).toContain('A fresh account starts with iso:GBP')
-    expect(steps.some(step => step.startsWith('launchApp'))).toBe(false)
-  })
+  it.each<[FakeSettingsOptions['starts'], string]>([
+    [{ currency: 'GBP' }, 'with iso:GBP and an auto-logout of 3600 s'],
+    // Part 1 takes a row other than "1 Hour(s)" as its change:
+    [{ autoLogoutSeconds: 7200 }, 'with iso:USD and an auto-logout of 7200 s']
+  ])(
+    'fails the harness when the account does not start at the defaults (%j)',
+    async (starts, message) => {
+      const { error, steps } = await run({ starts })
+      expect(error).toBeInstanceOf(HarnessError)
+      expect(String(error)).toContain(`A fresh account starts ${message}`)
+      expect(steps.some(step => step.startsWith('launchApp'))).toBe(false)
+    }
+  )
 
   it('throws an error that is not the screen’s answer as it came', async () => {
     const fault = new Error('the phone went away')
