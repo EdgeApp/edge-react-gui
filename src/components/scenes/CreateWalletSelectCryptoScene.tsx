@@ -28,6 +28,10 @@ import { EdgeButton } from '../buttons/EdgeButton'
 import { EdgeAnim } from '../common/EdgeAnim'
 import { SceneWrapper } from '../common/SceneWrapper'
 import { SearchIconAnimated } from '../icons/ThemedIcons'
+import {
+  GRADIENT_FADE_OUT_REM,
+  GradientFadeOut
+} from '../modals/GradientFadeout'
 import { ListModal } from '../modals/ListModal'
 import {
   WalletListModal,
@@ -485,6 +489,9 @@ const CreateWalletSelectCryptoComponent: React.FC<Props> = (props: Props) => {
             contentContainerStyle={{
               ...insetStyle,
               paddingTop: 0,
+              paddingBottom:
+                insetStyle.paddingBottom +
+                (newAccountFlow == null ? 0 : theme.rem(GRADIENT_FADE_OUT_REM)),
               marginHorizontal: theme.rem(0.5)
             }}
             data={filteredCreateWalletList}
@@ -495,6 +502,12 @@ const CreateWalletSelectCryptoComponent: React.FC<Props> = (props: Props) => {
             renderItem={renderRow}
             scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
           />
+          {newAccountFlow == null ? null : (
+            <GradientFadeOut
+              bottomInset={insetStyle.paddingBottom}
+              color={theme.backgroundGradientColors[1]}
+            />
+          )}
         </View>
       )}
     </SceneWrapper>

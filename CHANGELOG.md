@@ -2,6 +2,7 @@
 
 ## Unreleased (develop)
 
+- added: Bottom fade on the new-account wallet list
 - added: Deselect All button on the new-account wallet list
 - added: Hint on the new-account wallet list that more wallets are below the selected ones
 - added: Monero and Zcash listed first among the unselected wallets when creating an account

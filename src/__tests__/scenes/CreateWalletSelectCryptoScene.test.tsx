@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals'
 import { fireEvent, render } from '@testing-library/react-native'
 import * as React from 'react'
 
+import { GradientFadeOut } from '../../components/modals/GradientFadeout'
 import { CreateWalletSelectCryptoScene } from '../../components/scenes/CreateWalletSelectCryptoScene'
 import { avaxCurrencyInfo } from '../../util/fake/fakeAvaxInfo'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
@@ -162,6 +163,7 @@ describe('CreateWalletSelectCrypto', () => {
     expect(switchValues()).toEqual([true, true, false])
 
     expect(rendered.getByTestId('moreWalletsHint')).toBeTruthy()
+    expect(rendered.UNSAFE_queryByType(GradientFadeOut)).not.toBeNull()
     fireEvent.press(rendered.getByTestId('deselectAllButton'))
 
     expect(switchValues()).toEqual([false, false, false])
@@ -170,7 +172,7 @@ describe('CreateWalletSelectCrypto', () => {
     rendered.unmount()
   })
 
-  it('has no Deselect All or more-wallets hint outside the new-account flow', () => {
+  it('has no Deselect All, more-wallets hint or fade outside the new-account flow', () => {
     const state: FakeState = {
       core: {
         account: {
@@ -196,6 +198,7 @@ describe('CreateWalletSelectCrypto', () => {
 
     expect(rendered.queryByTestId('deselectAllButton')).toBeNull()
     expect(rendered.queryByTestId('moreWalletsHint')).toBeNull()
+    expect(rendered.UNSAFE_queryByType(GradientFadeOut)).toBeNull()
     rendered.unmount()
   })
 })
