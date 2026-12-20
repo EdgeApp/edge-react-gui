@@ -31,6 +31,7 @@ import {
   requireAsked
 } from '../../../core/serverChecks'
 import { stackLinkOf } from '../../../core/stackLink'
+import { cleanUp } from '../../../rigs/cleanUp'
 import {
   launchCleared,
   launchOffStack,
@@ -182,33 +183,6 @@ async function closeNotifications(ctx: EdgeE2eContext): Promise<void> {
 }
 
 /**
- * Runs a scenario's cleanup steps in order, each one whether or not an
- * earlier one failed, and logs each failure. After a body that threw, the
- * body's error says what the run found, so it is the one that ends the
- * run; after a body that passed, the first failure is thrown.
- */
-async function cleanUp(
-  ctx: EdgeE2eContext,
-  bodyPassed: boolean,
-  steps: Array<() => Promise<void>>
-): Promise<void> {
-  let failure: { error: unknown } | undefined
-  for (const step of steps) {
-    try {
-      await step()
-    } catch (error: unknown) {
-      ctx.log(
-        `cleanup failed: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      )
-      failure ??= { error }
-    }
-  }
-  if (bodyPassed && failure != null) throw failure.error
-}
-
-/**
  * From the welcome screen, opens the password sign-in scene's Help and
  * scrolls to the end of the modal, its footer: the version, the build and,
  * when the app runs on a saved stack, "Test stack: <name>" as its last
@@ -353,6 +327,7 @@ export default defineHarness({
     'e2e/core/stackLink.ts',
     'e2e/fixtures/stack/coinrank.json',
     'e2e/fixtures/stack/fixedRates.json',
+    'e2e/rigs/cleanUp.ts',
     'e2e/stack/routes.ts'
   ],
   surfaces: {
