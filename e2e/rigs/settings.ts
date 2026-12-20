@@ -96,6 +96,16 @@ const labelIn = (
 ): Bounds | undefined =>
   boundsOf(tree, node => node.text === label).find(({ x }) => x < width)
 
+/**
+ * The last read of the scene in front, which steps that follow each other on
+ * one scene share: each starts from it, where a read of its own would take an
+ * iPhone 7 s to 15 s more, and leaves its own last read there. A tap or a
+ * scroll empties it, since what it says is then no longer so.
+ */
+export interface SceneRead {
+  tree?: HierarchyNode
+}
+
 export interface RowOptions {
   /** Which way to scroll for a row the hierarchy does not list; down by default. */
   direction?: 'DOWN' | 'UP'
@@ -106,6 +116,8 @@ export interface RowOptions {
   fromBuild?: boolean
   /** Scroll the row clear of what can cover it before reading it, for a checkpoint of it. */
   clear?: boolean
+  /** The read this step shares with those before and after it on the scene. */
+  last?: SceneRead
 }
 
 /** A row's label, as one read of the hierarchy has it. */
@@ -130,17 +142,22 @@ interface FoundRow {
 async function findRow<T>(
   device: EdgeDevice,
   text: string,
-  { direction = 'DOWN', fromBuild = false, clear: mustClear }: RowOptions,
-  read: (row: FoundRow) => T | undefined,
-  seen?: HierarchyNode
+  {
+    direction = 'DOWN',
+    fromBuild = false,
+    clear: mustClear,
+    last = {}
+  }: RowOptions,
+  read: (row: FoundRow) => T | undefined
 ): Promise<T> {
   const { width, height } = await screenOf(device)
   const deadline = Date.now() + ROW_WAIT_MS
   for (
-    let tree = seen ?? (await device.hierarchy());
+    let tree = last.tree ?? (await device.hierarchy());
     Date.now() < deadline;
     tree = await device.hierarchy()
   ) {
+    last.tree = tree
     const back = findInHierarchy(tree, { id: 'chevronBack' })?.bounds
     // Every settings scene has one, so a scene without it is still opening:
     if (back == null) continue
@@ -166,6 +183,7 @@ async function findRow<T>(
         ? room
         : -room
     const x = Math.round(width / 2)
+    last.tree = undefined
     for (let left = Math.abs(away); left > 0; left -= room * SCROLL_COAST) {
       const half = (Math.sign(away) * Math.min(left / SCROLL_COAST, room)) / 2
       await device.swipe({
@@ -212,6 +230,7 @@ export async function tapSettingsRow(
       bounds.y + bounds.height / 2
     )}`
   })
+  if (options.last != null) options.last.tree = undefined
 }
 
 /**
@@ -283,24 +302,32 @@ export async function setSwitch(
         bounds.y + bounds.height / 2
       )}`
     })
-    await waitForSwitch(device, label, !was)
+    await waitForSwitch(device, label, !was, options.last)
   }
   return was
 }
 
-/** Waits for a tapped switch, on screen, to show its new state. */
+/**
+ * Waits for a tapped switch, on screen, to show its new state, and leaves the
+ * read that has it in `last`.
+ */
 export async function waitForSwitch(
   device: EdgeDevice,
   text: string,
-  on: boolean
+  on: boolean,
+  last: SceneRead = {}
 ): Promise<void> {
   const { width } = await screenOf(device)
+  last.tree = undefined
   const deadline = Date.now() + SWITCH_WAIT_MS
   while (Date.now() < deadline) {
     const tree = await device.hierarchy()
     const label = labelIn(tree, text, width)
     // An iPhone may leave the switch out while its row spins:
-    if (label != null && switchOn(text, label, tree) === on) return
+    if (label != null && switchOn(text, label, tree) === on) {
+      last.tree = tree
+      return
+    }
     await new Promise(resolve => setTimeout(resolve, SWITCH_RETRY_MS))
   }
   throw new CheckpointFailure(
@@ -359,24 +386,47 @@ export async function readRows(
   options: RowOptions = {}
 ): Promise<Array<boolean | string>> {
   const out: Array<boolean | string> = []
-  let seen: HierarchyNode | undefined
+  const shared = { ...options, last: options.last ?? {} }
   for (const { label, shows } of rows) {
     out.push(
-      await findRow(
-        device,
-        label,
-        options,
-        row => {
-          seen = row.tree
-          return shows === 'switch'
-            ? requireSwitch(label, row)
-            : requireValue(label, row)
-        },
-        seen
+      await findRow(device, label, shared, row =>
+        shows === 'switch'
+          ? requireSwitch(label, row)
+          : requireValue(label, row)
       )
     )
   }
   return out
+}
+
+/**
+ * Whether the scene comes to show this text on the screen, with `gone`
+ * nowhere: on a scene that a list was open over, `gone` is a text of the
+ * list, so that the answer is the scene's own. Leaves the read that has it
+ * in `last`.
+ */
+export async function showsText(
+  device: EdgeDevice,
+  text: string,
+  { gone, last = {} }: { gone?: string; last?: SceneRead } = {}
+): Promise<boolean> {
+  const { width, height } = await screenOf(device)
+  last.tree = undefined
+  const deadline = Date.now() + ELEMENT_WAIT_MS
+  while (Date.now() < deadline) {
+    const tree = await device.hierarchy()
+    const label = labelIn(tree, text, width)
+    if (
+      label != null &&
+      middle(label) > 0 &&
+      middle(label) < height &&
+      (gone == null || labelIn(tree, gone, width) == null)
+    ) {
+      last.tree = tree
+      return true
+    }
+  }
+  return false
 }
 
 /**

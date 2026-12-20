@@ -22,7 +22,9 @@ import {
   readRows,
   readWalletSymbols,
   type RowOptions,
+  type SceneRead,
   setSwitch,
+  showsText,
   tapSettingsRow,
   waitForSwitch
 } from '../../../rigs/settings'
@@ -125,6 +127,21 @@ async function requireText(
     if (!isCommandFailure(error)) throw error
     throw new CheckpointFailure(`${setting} does not show "${text}" ${when}`)
   }
+}
+
+/**
+ * Fails the app unless Exchange Settings shows the preferred exchange as
+ * part 1 chooses it. `gone` is a text of the list it was chosen from.
+ */
+async function requirePreferred(
+  ctx: EdgeE2eContext,
+  when: When,
+  options: { last: SceneRead; gone?: string }
+): Promise<void> {
+  if (await showsText(ctx.device('phone'), DECENTRALIZED, options)) return
+  throw new CheckpointFailure(
+    `The preferred exchange does not show "${DECENTRALIZED}" ${when}`
+  )
 }
 
 // ---------------------------------------------------------------------
@@ -299,7 +316,14 @@ async function requireRows(
   })
 }
 
-/** Reads each wallet's denomination on the wallet list. */
+/**
+ * Reads each wallet's denomination on the wallet list.
+ *
+ * A denomination that part 1 read as changed and that is gone after the
+ * sign-in may be EdgeApp/edge-core-js#758: core can drop a write to a synced
+ * file that lands while it syncs, and the app shows the new value until its
+ * next login. It can take any synced setting.
+ */
 async function requireDenominations(
   ctx: EdgeE2eContext,
   when: When
@@ -315,15 +339,18 @@ async function requireDenominations(
  * Turns "Contacts Access" on through the phone's own prompt, which the
  * launch left unasked: one question on Android, two steps on an iPhone.
  */
-async function allowContacts(ctx: EdgeE2eContext): Promise<void> {
+async function allowContacts(
+  ctx: EdgeE2eContext,
+  last: SceneRead
+): Promise<void> {
   const device = ctx.device('phone')
-  await tapSettingsRow(device, CONTACTS)
+  await tapSettingsRow(device, CONTACTS, { last })
   const steps =
     ctx.platform('phone') === 'ios' ? ['^Continue$', 'Share All'] : ['^Allow$']
   for (const text of steps) {
     await device.tapOn({ text, timeout: ELEMENT_TIMEOUT_MS })
   }
-  await waitForSwitch(device, CONTACTS, true)
+  await waitForSwitch(device, CONTACTS, true, last)
 }
 
 /** Part 1: changes every setting, and ends on the wallet list. */
@@ -344,12 +371,16 @@ async function changeSettings(
   await openSettingsRow(device, BEST_PRICE)
   await tapFirm(device, { text: DECENTRALIZED })
   // The list and the scene behind it both have the new choice's name, so the
-  // old one's going is what says the list closed on it:
-  await device.assertNotVisible({
-    text: BEST_PRICE,
-    timeout: ELEMENT_TIMEOUT_MS
+  // old one's going is what says the list closed and the row changed:
+  const exchanges: SceneRead = {}
+  await requirePreferred(ctx, 'after its change', {
+    gone: BEST_PRICE,
+    last: exchanges
   })
-  await changeSwitch(ctx, SWAP_PROVIDER, false, { fromBuild: true })
+  await changeSwitch(ctx, SWAP_PROVIDER, false, {
+    fromBuild: true,
+    last: exchanges
+  })
   await goBack(ctx, 'phone')
 
   // The peer has read its start, so the row must now show another time:
@@ -357,10 +388,15 @@ async function changeSettings(
   await dragWheel(device)
   await tapFirm(device, { text: '^Save$' })
   await device.waitForAnimationToEnd({})
-  const [autoLogout, contacts] = await readRows(device, [
-    { label: AUTO_LOGOUT, shows: 'value' },
-    { label: CONTACTS, shows: 'switch' }
-  ])
+  const settings: SceneRead = {}
+  const [autoLogout, contacts] = await readRows(
+    device,
+    [
+      { label: AUTO_LOGOUT, shows: 'value' },
+      { label: CONTACTS, shows: 'switch' }
+    ],
+    { last: settings }
+  )
   if (autoLogout === autoLogoutText(DEFAULT_AUTO_LOGOUT_S)) {
     throw new CheckpointFailure(
       `${AUTO_LOGOUT} still shows "${autoLogout}" after its wheel was turned and saved`
@@ -373,10 +409,10 @@ async function changeSettings(
       'The phone gave the app its contacts before the scenario allowed it'
     )
   }
-  await allowContacts(ctx)
-  await changeSwitch(ctx, SPAM, false)
+  await allowContacts(ctx, settings)
+  await changeSwitch(ctx, SPAM, false, { last: settings })
 
-  await openSettingsRow(device, ASSETS)
+  await openSettingsRow(device, ASSETS, { last: settings })
   for (const { asset, denomination } of WALLETS) {
     await chooseDenomination(ctx, asset, denomination, 'phone')
   }
@@ -394,7 +430,8 @@ async function changeSettings(
   // repository, so a peer that sees it has been sent the earlier ones too.
   await chooseDefaultFiat(ctx, 'EUR', 'Euro', 'phone')
   await requireRows(ctx, 'after its change', [[CURRENCY, 'EUR']], {
-    direction: 'UP'
+    direction: 'UP',
+    last: settings
   })
   // A new currency replaces each asset's price alert with one that has both
   // its changes on, some time after the row has changed, so an hourly change
@@ -406,9 +443,12 @@ async function changeSettings(
 
   // Each to the opposite of what it shows. "Enable Price Alerts" is the
   // last, since it disables the assets' rows when it is off:
-  await openSettingsRow(device, NOTIFICATIONS)
-  const marketing = !(await setSwitch(device, MARKETING_ALERTS))
-  await openSettingsRow(device, 'Bitcoin', { fromBuild: true })
+  await openSettingsRow(device, NOTIFICATIONS, { last: settings })
+  const last: SceneRead = {}
+  const marketing = !(await setSwitch(device, MARKETING_ALERTS, undefined, {
+    last
+  }))
+  await openSettingsRow(device, 'Bitcoin', { fromBuild: true, last })
   const hourly = !(await setSwitch(device, HOURLY))
   await goBack(ctx, 'phone')
   const prices = !(await setSwitch(device, PRICE_ALERTS))
@@ -437,6 +477,7 @@ async function requireSynced(
   await requireDenominations(ctx, when)
   await openSideMenu(ctx, 'phone')
   await openSettings(ctx, 'phone')
+  const settings: SceneRead = {}
   await requireRows(
     ctx,
     when,
@@ -444,14 +485,14 @@ async function requireSynced(
       [AUTO_LOGOUT, autoLogout],
       [CURRENCY, 'EUR']
     ],
-    { clear: true }
+    { clear: true, last: settings }
   )
   await ctx.checkpoint(checkpoint, {
     on: 'phone',
     expect: [{ text: whole(autoLogout) }, { text: whole('EUR') }]
   })
 
-  await openSettingsRow(device, PRIVACY, { direction: 'UP' })
+  await openSettingsRow(device, PRIVACY, { direction: 'UP', last: settings })
   await requireRows(
     ctx,
     when,
@@ -461,8 +502,12 @@ async function requireSynced(
   await goBack(ctx, 'phone')
 
   await openSettingsRow(device, EXCHANGE)
-  await requireText(ctx, when, 'The preferred exchange', DECENTRALIZED)
-  await requireRows(ctx, when, [[SWAP_PROVIDER, false]], { fromBuild: true })
+  const exchanges: SceneRead = {}
+  await requirePreferred(ctx, when, { last: exchanges })
+  await requireRows(ctx, when, [[SWAP_PROVIDER, false]], {
+    fromBuild: true,
+    last: exchanges
+  })
   await goBack(ctx, 'phone')
 
   await openSettingsRow(device, PROMOTIONS)
@@ -483,13 +528,19 @@ async function requireKept(
   await requireSynced(ctx, when, changed, 'settings-kept')
 
   await openSettingsRow(device, NOTIFICATIONS, up)
-  await requireRows(ctx, when, [
-    [MARKETING_ALERTS, changed.marketing],
-    [PRICE_ALERTS, changed.prices]
-  ])
+  const alerts: SceneRead = {}
+  await requireRows(
+    ctx,
+    when,
+    [
+      [MARKETING_ALERTS, changed.marketing],
+      [PRICE_ALERTS, changed.prices]
+    ],
+    { last: alerts }
+  )
   // The assets' rows open only while this is on:
-  await setSwitch(device, PRICE_ALERTS, true)
-  await openSettingsRow(device, 'Bitcoin', { fromBuild: true })
+  await setSwitch(device, PRICE_ALERTS, true, { last: alerts })
+  await openSettingsRow(device, 'Bitcoin', { fromBuild: true, last: alerts })
   await requireRows(ctx, when, [
     [HOURLY, changed.hourly, `Bitcoin's "${HOURLY}"`]
   ])
@@ -497,6 +548,7 @@ async function requireKept(
   await goBack(ctx, 'phone')
 
   // From the foot of the scene up:
+  const settings: SceneRead = {}
   await requireRows(
     ctx,
     when,
@@ -504,11 +556,11 @@ async function requireKept(
       [SPAM, false],
       [CONTACTS, true]
     ],
-    up
+    { ...up, last: settings }
   )
   // An app cannot give a permission back, so the switch, once on, opens the
   // app's page in the phone's settings. It leaves the app, so it goes last:
-  await tapSettingsRow(device, CONTACTS, up)
+  await tapSettingsRow(device, CONTACTS, { ...up, last: settings })
   // A checkpoint does not wait for the phone's own screen to be in front:
   const contactsPage =
     ctx.platform('phone') === 'ios' ? '^Contacts$' : '^App info$'
@@ -581,11 +633,17 @@ async function requireOnNewPhone(
   // Part 1 turned each of these over, so its opposite is what it was before:
   const up = { direction: 'UP' } as const
   await openSettingsRow(device, NOTIFICATIONS, up)
-  await requireRows(ctx, when, [
-    [MARKETING_ALERTS, !changed.marketing],
-    [PRICE_ALERTS, !changed.prices]
-  ])
-  await openSettingsRow(device, 'Bitcoin', { fromBuild: true })
+  const alerts: SceneRead = {}
+  await requireRows(
+    ctx,
+    when,
+    [
+      [MARKETING_ALERTS, !changed.marketing],
+      [PRICE_ALERTS, !changed.prices]
+    ],
+    { last: alerts }
+  )
+  await openSettingsRow(device, 'Bitcoin', { fromBuild: true, last: alerts })
   await requireRows(ctx, when, [
     [HOURLY, !changed.hourly, `Bitcoin's "${HOURLY}"`]
   ])
