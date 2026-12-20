@@ -69,6 +69,18 @@ describe('world names and files', () => {
     })
   })
 
+  it('takes an account with no PIN, and not one with an empty PIN', () => {
+    const { pin, ...noPin } = account
+    const files = (row: object): unknown => ({
+      accounts: { world: 'x', accounts: [row] },
+      couch: {}
+    })
+    expect(asWorldFiles(files(noPin), 'x').accounts.accounts).toEqual([noPin])
+    expect(() => asWorldFiles(files({ ...noPin, pin: '' }), 'x')).toThrow(
+      'World x accounts[0].pin must be a non-empty string'
+    )
+  })
+
   it('reads a world with no couch directory, and refuses bad ones', () => {
     mkdirSync(join(dir, 'bare'))
     writeFileSync(

@@ -230,15 +230,18 @@ usernames, passwords, PINs, login ids, sync repositories and wallets. All of
 it is fixture data. The accounts exist only on test stacks, and no one funds
 their wallets. A world never names a real person.
 
-- `world.ts` declares the accounts and their wallets.
+- `world.ts` declares the accounts and their wallets. An account's `pin` may be left out: it then has none, and signs in by its password alone.
 - `world build <world> --stack <handle>` creates them on a running stack with edge-core-js in Node, signing with the `harness` key of `fixtures/stack/apiKeys.json`. It then writes every document those accounts own, read back through the control server.
-- `world verify <world> --stack <handle>` restores the world on a stack and signs in to each account, with its password and then its PIN.
+- `world verify <world> --stack <handle>` restores the world on a stack and signs in to each account, with its password and then its PIN, when it has one.
 
 The handle is the runner's stack ledger. Restoring is exact: everything the
 world's accounts own is purged, including anything a scenario added, and the
 committed documents go back at their committed revisions. An account with
 `ipValidation: 'bypass'` skips IP validation. An `enforce` account meets the
 IP challenge from a new phone, as a real account would.
+
+`hello` has one account. `three-accounts` has three, `pin`, `second` and
+`third`, each with a Bitcoin wallet named for it, and only `pin` has a PIN.
 
 A world can also list databases that are not any account's. `couch/rates_data.jsonl`
 restores historical rates: the stack's rates server answers a historical
