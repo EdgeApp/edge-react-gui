@@ -10,7 +10,7 @@ import {
 import { join } from 'node:path'
 
 import baseX from 'base-x'
-import { asMaybe, asObject, asString } from 'cleaners'
+import { asJSON, asObject, asString, type Cleaner } from 'cleaners'
 import type {
   EdgeAccount,
   EdgeContext,
@@ -102,7 +102,14 @@ export const isUtcTime = (raw: unknown): raw is string =>
   /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(raw) &&
   !Number.isNaN(Date.parse(raw))
 
-const asExpected = asObject({ capturedAt: asString })
+/** `isUtcTime` as a cleaner. */
+const asUtcTime: Cleaner<string> = raw => {
+  const text = asString(raw)
+  if (!isUtcTime(text)) throw new TypeError('Expected an ISO UTC time')
+  return text
+}
+
+const asExpected = asJSON(asObject({ capturedAt: asUtcTime }))
 
 /** When a world's `expected.json` says it was captured, or what is wrong with the file. */
 export function readCapturedAt(
@@ -110,16 +117,14 @@ export function readCapturedAt(
 ): { capturedAt: string } | { problem: string } {
   const path = join(dir, 'expected.json')
   if (!existsSync(path)) return { problem: 'has no expected.json' }
-  let raw: unknown
   try {
-    raw = JSON.parse(readFileSync(path, 'utf8'))
-  } catch {
-    return { problem: 'has an expected.json that is not JSON' }
+    return { capturedAt: asExpected(readFileSync(path, 'utf8')).capturedAt }
+  } catch (error) {
+    // The parser alone throws a SyntaxError:
+    return error instanceof SyntaxError
+      ? { problem: 'has an expected.json that is not JSON' }
+      : { problem: 'has an expected.json without capturedAt, an ISO UTC time' }
   }
-  const capturedAt = asMaybe(asExpected)(raw)?.capturedAt
-  return isUtcTime(capturedAt)
-    ? { capturedAt }
-    : { problem: 'has an expected.json without capturedAt, an ISO UTC time' }
 }
 /**
  * What a secret world may not have in one account of its `world.ts`. The

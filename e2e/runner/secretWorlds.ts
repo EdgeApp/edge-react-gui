@@ -51,6 +51,7 @@ import { format, inspect } from 'node:util'
 import {
   asArray,
   asBoolean,
+  asJSON,
   asMaybe,
   asNumber,
   asObject,
@@ -352,15 +353,18 @@ const asAccountsFile = asObject({
 function readCredentials(path: string, spec: SecretWorldSpec): AccountSpec[] {
   const refuse = (why: string): Blocked => new Blocked(`--accounts: ${why}`)
   const text = readPrivateFile(path)
-  let raw: unknown
+  let rows: ReturnType<typeof asAccountsFile>['accounts']
   try {
-    raw = JSON.parse(text)
-  } catch {
-    // The parser's message quotes the text, and a cleaner's the value:
-    throw refuse('the file is not JSON')
+    rows = asJSON(asAccountsFile)(text).accounts
+  } catch (error) {
+    // Never the message: the parser's quotes the text, and a cleaner's the
+    // value. The parser alone throws a SyntaxError:
+    throw refuse(
+      error instanceof SyntaxError
+        ? 'the file is not JSON'
+        : 'the file has no accounts list'
+    )
   }
-  const rows = asMaybe(asAccountsFile)(raw)?.accounts
-  if (rows == null) throw refuse('the file has no accounts list')
   for (const row of rows) rememberCredentials(row.username, row.password)
   const byRole = new Map<string, (typeof rows)[number]>()
   for (const [i, row] of rows.entries()) {
