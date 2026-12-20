@@ -29,17 +29,17 @@ npm run -s e2e -- select --changed <file>… | --base <ref>
 npm run -s e2e -- world build|verify <world> --stack <handle file>
 ```
 
-| Path                            | Holds                                                                                                                                |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                 |
-| `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `swap`, `cleanUp`) and fixed `prices`      |
-| `core/`                         | the spec, the harness, its context, checkpoints, goldens, media, world tooling, `validate`, the lint, `manifest`, `select`, lanes    |
-| `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it  |
-| `fixtures/`                     | `stack/apiKeys.json`, `stack/fixedRates.json`, `stack/coinrank.json`, `stack/captcha.json`, and one folder per world under `worlds/` |
-| `goldens.json`, `goldens/edge/` | the goldens' folder and stage parents, and one pin per golden checkpoint                                                             |
-| `lanes.json`                    | the lanes, each with its scenarios in the order they run; see Lanes below                                                            |
-| `manifest.json`                 | every scenario's spec, surfaces, needs, world kind, funds mark, `covers` and its own minutes                                         |
-| `stack/`                        | the control server, copied onto every stack                                                                                          |
+| Path                            | Holds                                                                                                                                          |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                           |
+| `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `swap`, `permissions`, `cleanUp`) and fixed `prices` |
+| `core/`                         | the spec, the harness, its context, checkpoints, goldens, media, world tooling, `validate`, the lint, `manifest`, `select`, lanes              |
+| `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it            |
+| `fixtures/`                     | `stack/apiKeys.json`, `stack/fixedRates.json`, `stack/coinrank.json`, `stack/captcha.json`, and one folder per world under `worlds/`           |
+| `goldens.json`, `goldens/edge/` | the goldens' folder and stage parents, and one pin per golden checkpoint                                                                       |
+| `lanes.json`                    | the lanes, each with its scenarios in the order they run; see Lanes below                                                                      |
+| `manifest.json`                 | every scenario's spec, surfaces, needs, world kind, funds mark, `covers` and its own minutes                                                   |
+| `stack/`                        | the control server, copied onto every stack                                                                                                    |
 
 ## Writing a spec
 
@@ -76,6 +76,7 @@ writes.
 - Drive the app through the device's Mason commands. `ctx.device` has a method for every command the installed `@edge.app/mason-types` lists, with Mason's own fields, most often `tapOn`, `inputText`, `pressKey`, `swipe`, `scroll`, `scrollUntilVisible`, `assertVisible`, `assertNotVisible`, `waitForAnimationToEnd`, `openLink`, `launchApp` and `killApp`; `device.command(name, value)` sends one newer than those types. The reference is `engine/docs/daemon/commands.md` in the Mason repository (EdgeApp/mason). A command that takes no value is called with none: `device.hideKeyboard()`.
 - A command's local files go to the phone's node and back: an input (`addMedia`'s `files`, `assertScreenshot`'s `path`, a `runFlow`'s `file`) is uploaded, and an output (`takeScreenshot`'s `path`, `assertScreenshot`'s `captureOut`) is fetched. A relative path, of either kind, is under the run's directory, so name a file of the checkout by its full path (`join(__dirname, …)`). One file lands elsewhere: after a mismatch, `assertScreenshot` writes `<name>_diff.png` beside its reference `<name>.png`. `ctx.checkpoint` writes only in the run's directory, but a spec that calls `assertScreenshot` on a reference in the checkout finds that image in the checkout, and does not commit it.
 - Launch with `launchCleared` (`rigs/launch.ts`), never `clearState`. The runner has cleared the app and pointed it at the stack with `edge://e2e/stack?name=<pool name>`, and clearing again would erase the saved stack. The one exception is a scenario that checks the app off a stack, as its last step: `launchOffStack` (`rigs/launch.ts`) clears the app and launches it on no stack, trying the launch again while an iPhone's reinstall is still in progress.
+- A scenario that needs the phone's own camera prompt launches with `launchCameraUnasked` (`rigs/permissions.ts`) instead, which names the camera as unset on both platforms: `launchApp` with no `permissions` grants every permission on Android, and on a physical iPhone makes Mason accept system prompts by itself.
 - Select by visible text first. An id is safe only when it is the app's own `testID` and the device's hierarchy shows it: a library's testID (edge-login-ui-rn's, say) may not reach the native view on an iPhone, so `tapOneOf` (`rigs/tap.ts`) tries the text and then the id. A form field is the other way round: tap its input's id (`usernameFormField.textInput`) only, never its label, since on an iPhone a tap on the field's label does not move focus and the text would go into another field. When a screen has nothing that holds still, ask for a `testID` in the app.
 - A signed-in account lands on Home: open the wallet list with `openAssets`. Go back with `goBack` (`rigs/navigation.ts`), never `back` alone: an iPhone's driver has no back, so it taps the header's chevron there.
 
