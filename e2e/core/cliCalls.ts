@@ -69,7 +69,9 @@ const REFUSED_COMMAND_FLAGS = new Set(['out'])
  * Commands that print an account's or a wallet's keys, or the PIN: their
  * answers would reach cli.log. `get-wallet-info` answers the wallet's `keys`
  * object, and `admin-repo-get` a repo's decrypted text, which for a wallet
- * repo is its keys.
+ * repo is its keys. `enable-otp` is left out on purpose, though it prints the
+ * key `otp-key` does: a scenario needs the backup code it answers, and the
+ * runner hides that value in everything it writes.
  */
 const KEY_EXPORT_COMMANDS = new Set([
   'all-keys',

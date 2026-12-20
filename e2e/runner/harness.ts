@@ -113,7 +113,10 @@ export interface HarnessModule {
       cli?: unknown
       accounts?: unknown
     },
-    opts?: { log?: (line: string) => void }
+    opts?: {
+      log?: (line: string) => void
+      hide?: (result: unknown) => unknown
+    }
   ) => Promise<{ status?: string; [field: string]: unknown }>
 }
 

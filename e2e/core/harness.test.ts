@@ -43,7 +43,12 @@ import {
   pickSurface,
   runScenario
 } from './harness'
-import { BlockedError, exitCodeFor, HarnessError } from './result'
+import {
+  BlockedError,
+  CheckpointFailure,
+  exitCodeFor,
+  HarnessError
+} from './result'
 
 const LOGIN_HOST = 'login.p01.example.com'
 const WALLET_SCREEN = ['My Bitcoin', 'My Ethereum', 'Assets']
@@ -472,6 +477,28 @@ describe('runScenario checks the handoff first', () => {
     }
     // The runner's fault is found before any device is attached:
     expect(attaches).toEqual([])
+  })
+
+  it('writes the result only once the runner has hidden its secrets', async () => {
+    const spec = {
+      ...hello,
+      scenarios: {
+        typing: async () => {
+          throw new CheckpointFailure('typed NOT-A-REAL-CODE')
+        }
+      }
+    }
+    await runScenario(spec, 'typing', handoff(), live(), {
+      control,
+      hide: result =>
+        JSON.parse(
+          JSON.stringify(result).split('NOT-A-REAL-CODE').join('<hidden>')
+        )
+    })
+    expect(readResult()).toMatchObject({
+      status: 'failed',
+      reason: 'typed <hidden>'
+    })
   })
 
   it('passes blocked and harness errors from a scenario through', async () => {

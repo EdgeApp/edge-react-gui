@@ -1,5 +1,6 @@
 import {
   asArray,
+  asDate,
   asEither,
   asMaybe,
   asNull,
@@ -7,6 +8,7 @@ import {
   asString,
   type Cleaner
 } from 'cleaners'
+import { base16, base64 } from 'rfc4648'
 
 import { EXIT } from '../../src/cli/client/exitCodes'
 import { asErrorBody } from '../../src/cli/engine/errors'
@@ -26,7 +28,9 @@ export const PHONE_SYNC_MS = 120000
 
 /**
  * How long the CLI has to list what a phone changed, by the same two syncs;
- * at most one of them is the first since its account or wallet opened.
+ * at most one of them is the first since its account or wallet opened. A
+ * pending voucher takes only the CLI's login sync, which this covers: the
+ * login server makes it as it refuses the phone's login.
  */
 export const PEER_SYNC_MS = 90000
 
@@ -307,4 +311,95 @@ export function cliWalletChanges(ctx: EdgeE2eContext): CliWalletChanges {
       )
     }
   }
+}
+
+/**
+ * The Lock ID a phone's Approve Login screen shows for a voucher: the first
+ * 8 hex digits of its id, which the CLI lists in base64.
+ */
+export function lockIdOf(voucherId: string): string {
+  return base16.stringify(base64.parse(voucherId)).toLowerCase().slice(0, 8)
+}
+
+/** A voucher's id, checked to be the base64 `lockIdOf` reads. */
+const asVoucherId: Cleaner<string> = raw => {
+  const voucherId = asString(raw)
+  base64.parse(voucherId)
+  return voucherId
+}
+
+/**
+ * `pending-vouchers`: the logins waiting for approval. Each has the date it
+ * is approved by itself, which the phone shows too.
+ */
+const asVouchersAnswer = asObject({
+  pendingVouchers: asArray(
+    asObject({ voucherId: asVoucherId, activates: asDate })
+  )
+})
+
+/**
+ * Waits until the signed-in account's pending vouchers, as the CLI lists
+ * them, hold the one whose Lock ID a phone shows, and answers its id. Core
+ * refreshes that list on its login sync.
+ */
+export async function cliWaitForVoucher(
+  ctx: EdgeE2eContext,
+  lockId: string,
+  clock?: WaitClock
+): Promise<string> {
+  const voucher = await pollPeer(
+    `pending voucher with the Lock ID ${lockId}`,
+    async () => {
+      const answer = await cliOk(ctx, ['pending-vouchers'], asVouchersAnswer)
+      return answer.pendingVouchers.map(({ voucherId }) => ({
+        voucherId,
+        lockId: lockIdOf(voucherId)
+      }))
+    },
+    vouchers => vouchers.find(listed => listed.lockId === lockId),
+    clock
+  )
+  return voucher.voucherId
+}
+
+/** Approves the login a phone shows this Lock ID for. */
+export async function cliApproveVoucher(
+  ctx: EdgeE2eContext,
+  lockId: string,
+  clock?: WaitClock
+): Promise<void> {
+  const voucherId = await cliWaitForVoucher(ctx, lockId, clock)
+  await cliOk(
+    ctx,
+    ['approve-voucher', `--voucher-id=${voucherId}`],
+    asObject({})
+  )
+}
+
+/** Rejects the login a phone shows this Lock ID for. */
+export async function cliRejectVoucher(
+  ctx: EdgeE2eContext,
+  lockId: string,
+  clock?: WaitClock
+): Promise<void> {
+  const voucherId = await cliWaitForVoucher(ctx, lockId, clock)
+  await cliOk(
+    ctx,
+    ['reject-voucher', `--voucher-id=${voucherId}`],
+    asObject({})
+  )
+}
+
+/** `enable-otp`: the account's 2FA secret, null when 2FA is still off. */
+const asEnableOtpAnswer = asObject({ otpKey: asString })
+
+/**
+ * Turns on 2FA for the CLI's signed-in account and answers its backup code.
+ * The runner hides the code in everything it writes, but a screenshot would
+ * show it, so take none while it is on a screen.
+ */
+export async function cliEnable2fa(ctx: EdgeE2eContext): Promise<string> {
+  const { otpKey } = await cliOk(ctx, ['enable-otp'], asEnableOtpAnswer)
+  return otpKey
 }

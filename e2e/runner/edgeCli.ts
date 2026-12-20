@@ -24,7 +24,8 @@
 //     is written to `<runDir>/cli.log` (mode 0600) through `hide`, with each
 //     sessionId's token, each key field and each value of 8 or more
 //     characters the call passed hidden too (a PIN, shorter, only as a
-//     `pin` field);
+//     `pin` field). A key the CLI answers is hidden from then on in all the
+//     runner writes;
 //   - `close` stops the session's engines, waits for them to be gone (ending
 //     by pid any still there that `ps` shows running this session's engine
 //     bundle; one `ps` cannot describe is waited for, never signalled),
@@ -515,13 +516,24 @@ export function hideSessions(text: string): string {
  * Answer fields that hold a secret, as the CLI's JSON names them: every
  * field named `…Key` (an account's `loginKey`, `recoveryKey`, `otpKey`,
  * `pin2Key`, `dataKey` and `syncKey`, and a wallet's `bitcoinKey` and the
- * like), `otpResetToken`, and `pin`. A PIN is too short for `remember`.
+ * like), `otpResetToken`, and `pin`. A PIN is too short for `remember`. A
+ * value also ends with its line, for an answer cut off inside it.
  */
-const KEY_FIELD = /("(?:[A-Za-z0-9]*Key|otpResetToken|pin)"\s*:\s*)"[^"]*"/g
+const KEY_FIELD =
+  /("(?:[A-Za-z0-9]*Key|otpResetToken|pin)"\s*:\s*)"([^"\n]*)(?:"|$)/gm
 
 /** Hides the value of every key field in a JSON answer. */
 export function hideKeyFields(text: string): string {
   return text.replace(KEY_FIELD, '$1"<hidden>"')
+}
+
+/**
+ * Remembers the value of every key field in a JSON answer, so `hide` removes
+ * it wherever else it turns up: a scenario may type a key on a phone, and a
+ * failed step quotes what it typed.
+ */
+function rememberKeyFields(text: string): void {
+  for (const [, , value] of text.matchAll(KEY_FIELD)) remember(value)
 }
 
 /**
@@ -641,6 +653,8 @@ function openSession(
       ],
       { cwd: home, env: env(extra), timeoutMs: CLI_CALL_MS }
     )
+    rememberKeyFields(answer.stdout)
+    rememberKeyFields(answer.stderr)
     // The command, its answer and its exit, in one append:
     transcript(
       `$ edge-cli ${args.join(' ')}${

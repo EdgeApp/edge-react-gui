@@ -294,6 +294,8 @@ export interface HarnessOptions {
   e2eDir?: string
   log?: (line: string) => void
   now?: () => number
+  /** Hides the runner's secrets in the result before it is written; nothing by default. */
+  hide?: (result: unknown) => unknown
 }
 
 /**
@@ -458,7 +460,7 @@ export async function runScenario(
     result.reason = error instanceof Error ? error.message : String(error)
   } finally {
     result.durationMs = now() - started
-    writeResult(handoff.runDir, result)
+    writeResult(handoff.runDir, opts.hide?.(result) ?? result)
   }
   return result
 }
