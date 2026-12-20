@@ -22,6 +22,7 @@ import {
 
 import { captchaFixture } from '../test/captchaFixture'
 import { type FakeCouch, makeFakeCouch } from '../test/fakeCouch'
+import { settingsFixture, storedSettings } from '../test/settingsFixture'
 import { asCaptchaModes, CAPTCHA_MODES } from './captcha'
 import { COINRANK_KEY } from './coinrank'
 import type { StackConfig } from './config'
@@ -698,19 +699,10 @@ describe('API keys on a stack with a push server', () => {
 describe('setCaptcha', () => {
   const modes = asCaptchaModes(captchaFixture())
   const STORED = {
-    _id: 'settings',
-    syncApiKey: 'test-sync-key',
-    ipApiKey: 'test-ip-key',
-    ipValidationBypass: ['b3RoZXItbG9naW4= # e2e other/user'],
-    somethingNew: { kept: true }
+    ...settingsFixture(),
+    ipValidationBypass: ['b3RoZXItbG9naW4= # e2e other/user']
   }
-  /** The stored document, without its revision. */
-  const stored = (): Record<string, unknown> => {
-    const { _rev, ...doc } = couch.winner('login-settings', 'settings') ?? {
-      _id: 'none'
-    }
-    return doc
-  }
+  const stored = (): Record<string, unknown> => storedSettings(couch)
 
   beforeEach(() => {
     deps.config.captcha = modes
