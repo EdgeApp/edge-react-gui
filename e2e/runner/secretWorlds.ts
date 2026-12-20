@@ -484,13 +484,44 @@ function clearOnSignal(proc: SignalTarget, clear: () => void): () => void {
 }
 
 /**
+ * A private directory for edge-core-js's files, and where a step puts what
+ * it stopped waiting for (`WorldDeps.onAbandoned`).
+ */
+interface Scratch {
+  dir: string
+  abandon: (late: Promise<unknown>) => void
+}
+
+/**
+ * Waits, for at most `ms` in all, for what a step stopped waiting for: a
+ * sign-in that lands is logged out and a context that opens is closed, so
+ * that neither writes a stash, PIN key and all, after its directory goes.
+ */
+async function endAbandoned(
+  late: Array<Promise<unknown>>,
+  ms: number
+): Promise<void> {
+  if (late.length === 0) return
+  const ends = late.map(async promise => {
+    const value: unknown = await promise
+    const { logout, close } = (value ?? {}) as Record<string, unknown>
+    if (typeof logout === 'function') await logout.call(value)
+    else if (typeof close === 'function') await close.call(value)
+  })
+  await withTimeout(Promise.allSettled(ends), ms, 'What was abandoned').catch(
+    () => {}
+  )
+}
+
+/**
  * Runs a step with a private directory for edge-core-js's files, which hold
- * each login's PIN key. It goes when the step ends, and on a signal, which
+ * each login's PIN key. It goes when the step ends, once what the step
+ * abandoned has ended (for at most `walletTimeoutMs`), and on a signal, which
  * then ends the process as it would have.
  */
 async function withScratch<T>(
   deps: SecretWorldDeps,
-  step: (dir: string) => Promise<T>
+  step: (scratch: Scratch) => Promise<T>
 ): Promise<T> {
   const { process: proc = process, scratchRoot: root = tmpdir() } = deps
   sweepScratch(root)
@@ -500,11 +531,16 @@ async function withScratch<T>(
     rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
   }
   const off = clearOnSignal(proc, clear)
+  const late: Array<Promise<unknown>> = []
   try {
-    return await step(dir)
+    return await step({ dir, abandon: promise => late.push(promise) })
   } finally {
-    off()
-    clear()
+    try {
+      await endAbandoned(late, deps.walletTimeoutMs ?? 60_000)
+    } finally {
+      off()
+      clear()
+    }
   }
 }
 
@@ -549,7 +585,7 @@ export async function withHiddenConsole<T>(step: () => Promise<T>): Promise<T> {
  */
 async function quietly<T>(
   deps: SecretWorldDeps,
-  step: (scratchDir: string) => Promise<T>
+  step: (scratch: Scratch) => Promise<T>
 ): Promise<T> {
   const uninstall = new Containment({
     proc: deps.process as StrayTarget | undefined,
@@ -565,14 +601,15 @@ async function quietly<T>(
 /** What edge-core-js is given here: its disk, and nowhere to write its log. */
 const quietDeps = (
   deps: SecretWorldDeps,
-  scratchDir: string
+  scratch: Scratch
 ): Omit<WorldDeps, 'control'> => ({
   openContext: deps.openContext,
   log: deps.say,
-  scratchDir,
+  scratchDir: scratch.dir,
   walletTimeoutMs: deps.walletTimeoutMs,
   onLog: () => {},
-  onWallet: rememberWallet
+  onWallet: rememberWallet,
+  onAbandoned: scratch.abandon
 })
 
 /** Runs a step, and says which it was when something other than a need fails. */
@@ -595,13 +632,15 @@ async function inStep<T>(what: string, step: () => Promise<T>): Promise<T> {
 async function signIn(
   context: EdgeContext,
   { role, username, password }: AccountSpec,
-  timeoutMs = 60_000
+  timeoutMs = 60_000,
+  onAbandoned?: (late: Promise<unknown>) => void
 ): Promise<EdgeAccount> {
   try {
     return await withTimeout(
       context.loginWithPassword(username, password),
       timeoutMs,
-      `${role}'s sign-in`
+      `${role}'s sign-in`,
+      onAbandoned
     )
   } catch (error: unknown) {
     const { name } = (error ?? {}) as { name?: unknown }
@@ -651,7 +690,7 @@ async function readStackWorld(
   handle: StackHandle,
   world: string,
   specs: AccountSpec[],
-  scratchDir: string
+  scratch: Scratch
 ): Promise<WorldFiles> {
   const { walletTimeoutMs } = deps
   const capturedAt = deps.now().toISOString()
@@ -661,10 +700,11 @@ async function readStackWorld(
       const found = await describeAccounts(
         world,
         specs,
-        async (context, want) => await signIn(context, want, walletTimeoutMs),
+        async (context, want) =>
+          await signIn(context, want, walletTimeoutMs, scratch.abandon),
         deps.harnessKey(),
         handle.hosts,
-        { ...quietDeps(deps, scratchDir), disk: 'capture' }
+        { ...quietDeps(deps, scratch), disk: 'capture' }
       )
       found.forEach(rememberIds)
       for (const { role, wallets } of found) {
@@ -829,8 +869,8 @@ export async function captureSecretWorld(
     `world ${world}: finding the stack`,
     async () => await deps.readStack(options.stack)
   )
-  await quietly(deps, async scratchDir => {
-    const files = await readStackWorld(deps, handle, world, specs, scratchDir)
+  await quietly(deps, async scratch => {
+    const files = await readStackWorld(deps, handle, world, specs, scratch)
     const { capturedAt } = files.accounts
     const sizes = sizesOf(world, files)
     const { key, pin } = await inStep(
@@ -941,12 +981,12 @@ export async function verifySecretWorld(
     `world ${world}: finding the stack`,
     async () => await deps.readStack(options.stack)
   )
-  return await quietly(deps, async scratchDir => {
+  return await quietly(deps, async scratch => {
     const report = await inStep(
       `world ${world}: verifying it`,
       async () =>
         await verifyWorld(world, files, deps.harnessKey(), handle.hosts, {
-          ...quietDeps(deps, scratchDir),
+          ...quietDeps(deps, scratch),
           control: deps.control(handle)
         })
     )
