@@ -58,6 +58,7 @@ import type { GuiFiatType } from '../../types/types'
 import { getCurrencyCode } from '../../util/CurrencyInfoHelpers'
 import { getHistoricalFiatRate } from '../../util/exchangeRates'
 import { isAssetNativeToChain } from '../../util/isAbstractedAssetChain'
+import { getNewAccountAddress } from '../../util/newAccountAddress'
 import { logEvent } from '../../util/tracking'
 import {
   convertNativeToDenomination,
@@ -1380,6 +1381,10 @@ async function getMaxSpendExchangeAmount(
   denomination: EdgeDenomination
 ): Promise<string> {
   async function getDummyAddress(): Promise<string> {
+    // The provider's deposit address may have no account yet:
+    const newAccountAddress = await getNewAccountAddress(wallet)
+    if (newAccountAddress != null) return newAccountAddress
+
     const pluginId = wallet.currencyInfo.pluginId
     const { dummyPublicAddress, maxSellAddressType } =
       getSpecialCurrencyInfo(pluginId)

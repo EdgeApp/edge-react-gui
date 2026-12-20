@@ -19,6 +19,7 @@ import { getExchangeDenom } from '../../selectors/DenominationSelectors'
 import { useSelector } from '../../types/reactRedux'
 import type { EdgeAppSceneProps, NavigationBase } from '../../types/routerTypes'
 import { getWalletName } from '../../util/CurrencyWalletHelpers'
+import { getNewAccountAddress } from '../../util/newAccountAddress'
 import {
   convertTransactionFeeToDisplayFee,
   truncateDecimals
@@ -295,7 +296,9 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
           // asset in the bundle.
           assetSpendRoutines = bundle.map((asset, i) => {
             return async () => {
+              // The destination is a wallet that has never been used:
               const publicAddress =
+                (await getNewAccountAddress(wallet)) ??
                 SPECIAL_CURRENCY_INFO[pluginId].dummyPublicAddress ??
                 (await wallet.getReceiveAddress({ tokenId: null }))
                   .publicAddress
