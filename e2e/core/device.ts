@@ -78,7 +78,8 @@ export interface MediaClient {
  *
  * `clearState` erases the app's data, saved stack included. The runner calls
  * it before the stack link; a spec calls it only through `launchOffStack`
- * (`rigs/launch.ts`), to check the app off a stack.
+ * (`rigs/launch.ts`), to check the app off a stack, or `signInOnNewPhone`
+ * (`rigs/newPhone.ts`), which saves the stack again.
  */
 export type EdgeDevice = CommandMethods & {
   /** Any command by name, for one newer than this checkout's types. */
