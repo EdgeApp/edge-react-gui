@@ -81,6 +81,7 @@ import {
   readTwoFactorKey,
   unlockSettings
 } from '../rigs/twoFactor'
+import { type FakeCliAnswer, makeCliContext } from '../test/fakeCli'
 import {
   commandFailure,
   type FakeDevice,
@@ -108,7 +109,7 @@ import {
 } from '../test/fakeTwoFactor'
 import { settle } from '../test/settle'
 import { DEVELOP_APP_ID, PRODUCTION_APP_ID } from './appName'
-import { callCli, type CliOptions, type CliRunner } from './cliCalls'
+import type { CliOptions } from './cliCalls'
 import { componentLinkOf, componentTitleOf } from './componentLink'
 import type { EdgeE2eContext } from './context'
 import { type HierarchyNode, isCommandFailure } from './device'
@@ -1073,35 +1074,11 @@ describe('openNotification', () => {
 })
 
 describe('the CLI rigs', () => {
+  /** A CLI that gives each raw answer in turn, then an empty one. */
   const cliCtx = (
-    answers: Array<{
-      code: number
-      stdout?: string
-      stderr?: string
-      killed?: boolean
-    }>
-  ): { ctx: EdgeE2eContext; calls: string[][] } => {
-    const calls: string[][] = []
-    // The runner's side answers each raw result in turn; `callCli` shapes it
-    // as `ctx.cli` does:
-    const runner: CliRunner = {
-      run: async args => {
-        calls.push(args)
-        const {
-          code,
-          stdout = '',
-          stderr = '',
-          killed
-        } = answers.shift() ?? { code: 0, stdout: '{}' }
-        return { code, stdout, stderr, ...(killed == null ? {} : { killed }) }
-      }
-    }
-    const ctx = {
-      cli: async (args: string[], opts?: CliOptions) =>
-        await callCli(runner, args, opts ?? {}, () => {})
-    } as unknown as EdgeE2eContext
-    return { ctx, calls }
-  }
+    answers: FakeCliAnswer[]
+  ): ReturnType<typeof makeCliContext> =>
+    makeCliContext(() => answers.shift() ?? { code: 0, stdout: '{}' })
   const asOkAnswer = asObject({ ok: asBoolean })
 
   it('answers the cleaned JSON of a call that succeeds', async () => {

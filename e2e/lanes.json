@@ -22,7 +22,9 @@
       "world": "fresh",
       "funds": false,
       "push": "capture",
-      "scenarios": []
+      "scenarios": [
+        "sync/crossDevice/cli#walletsAndSettings"
+      ]
     },
     {
       "id": "LANE4",

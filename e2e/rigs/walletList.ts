@@ -5,6 +5,7 @@ import {
   findInHierarchy
 } from '../core/device'
 import { HarnessError } from '../core/result'
+import { tapFirm, tapOneOf } from './tap'
 
 /** A wallet's row id on the wallet list: `walletListRow.<name>.<currency code>`. */
 export function walletRowId(name: string, currencyCode: string): string {
@@ -49,6 +50,35 @@ export async function closeRow(
 ): Promise<void> {
   await swipeRow(ctx, name, currencyCode, 'RIGHT', role)
   await ctx.device(role).waitForAnimationToEnd({})
+}
+
+/**
+ * Renames a wallet from the wallet list: its row's "..." menu, Wallet
+ * Settings, the name cleared and typed anew, and Done, which closes the sheet
+ * once the wallet has the new name. Enter puts the keyboard away first, since
+ * a Samsung's covers Done; it only leaves the field. Done is tapped by its id
+ * only, since an iPhone's keyboard has a Done key of its own.
+ */
+export async function renameWallet(
+  ctx: EdgeE2eContext,
+  wallet: { from: string; to: string; currencyCode: string },
+  role?: string
+): Promise<void> {
+  const { from, to, currencyCode } = wallet
+  const device = ctx.device(role)
+  await openRowActions(ctx, from, currencyCode, role)
+  const [, menu] = sendActions(from, currencyCode)
+  await tapFirm(device, menu)
+  await tapOneOf(device, [
+    { text: 'Wallet Settings' },
+    { id: 'walletListMenu.walletSettings' }
+  ])
+  await tapFirm(device, { id: 'walletSettingsNameInput.clearIcon' })
+  await tapFirm(device, { id: 'walletSettingsNameInput.textInput' })
+  await device.inputText({ text: to })
+  await device.pressKey({ key: 'Enter' })
+  await tapFirm(device, { id: 'walletSettingsDoneButton' })
+  await device.waitForAnimationToEnd({})
 }
 
 /**
