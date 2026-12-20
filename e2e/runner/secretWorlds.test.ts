@@ -48,7 +48,7 @@ import {
   type WalletReading,
   withHiddenConsole
 } from './secretWorlds'
-import { type NonceClient, NonceUnread } from './spendReaders'
+import { type NonceClient, type NonceTerms, NonceUnread } from './spendReaders'
 import { controlClient } from './stacks/restore'
 import { fakeSpaces } from './test/fakes'
 import {
@@ -56,9 +56,11 @@ import {
   type FakeHistory,
   fakeHistoryCli,
   fakeTimeline,
+  NEVER_SYNCS,
   NONCE,
   privateTexts,
-  secretFiles
+  secretFiles,
+  SPENT
 } from './test/fakeSecretWorld'
 import { packWorld } from './worldArchive'
 
@@ -1488,6 +1490,7 @@ describe('checkUnspent', () => {
     restoreError?: Error
     openError?: Error
     closeError?: Error
+    signal?: AbortSignal
   }
   const run = async (
     options: Check = {}
@@ -1506,6 +1509,8 @@ describe('checkUnspent', () => {
     lines: string[]
     /** When each call was made, since the app stopped. */
     times: Array<[string, number]>
+    /** What each nonce reader was made with. */
+    terms: NonceTerms[]
   }> => {
     const files = secretFiles(WORLD, options.roles)
     const clock = fakeTimeline()
@@ -1523,7 +1528,9 @@ describe('checkUnspent', () => {
     const restored: WorldFiles[] = []
     const counted: number[] = []
     const lines: string[] = []
-    const readings = await checkUnspent(
+    const terms: NonceTerms[] = []
+    const stoppedAt = clock.now()
+    const check = checkUnspent(
       {
         say: line => lines.push(line),
         now: clock.now,
@@ -1550,18 +1557,28 @@ describe('checkUnspent', () => {
           }
         },
         key: { apiKey: 'cli-key', apiSecret: 'ab' },
-        nonces: () => ({
-          nonce: async (pluginId, address, atLeast) => {
-            counted.push(clock.elapsed())
-            assert.equal(pluginId, 'ethereum')
-            assert.match(address, /^0x[0-9a-f]{40}$/)
-            assert.equal(atLeast, NONCE)
-            return options.count?.(clock.elapsed()) ?? NONCE
+        nonces: given => {
+          terms.push(given)
+          return {
+            nonce: async (pluginId, address, atLeast) => {
+              counted.push(clock.elapsed())
+              assert.equal(pluginId, 'ethereum')
+              assert.match(address, /^0x[0-9a-f]{40}$/)
+              assert.equal(atLeast, NONCE)
+              return options.count?.(clock.elapsed()) ?? NONCE
+            }
           }
-        })
+        }
       },
-      { files, stoppedAt: clock.now(), dir: join(bench.home, 'unspent') }
+      {
+        files,
+        stoppedAt,
+        dir: join(bench.home, 'unspent'),
+        signal: options.signal
+      }
     )
+    await check.done
+    const readings = check.readings()
     const byRole: Record<string, Record<string, string>> = {}
     for (const { role, type, answer, sent } of readings) {
       byRole[role] = byRole[role] ?? {}
@@ -1583,7 +1600,8 @@ describe('checkUnspent', () => {
       restored,
       counted,
       lines,
-      times
+      times,
+      terms
     }
   }
   const DOWN = (): never => {
@@ -1671,7 +1689,10 @@ describe('checkUnspent', () => {
     assert.deepEqual(calls[4].args, [
       'get-transactions',
       '--wallet-id=wallet-id-one-bitcoin',
-      `--start-date=${CAPTURED_AT}`,
+      '--start-date=2026-12-20T08:00:00.000Z',
+      `--end-date=${new Date(
+        Date.parse('2026-12-20T12:00:00.000Z') + 24 * 60 * MINUTE
+      ).toISOString()}`,
       '--limit=0',
       '--spam-threshold=0'
     ])
@@ -1704,9 +1725,9 @@ describe('checkUnspent', () => {
 
   it('counts each outgoing transaction since the capture once, of the coin and of each token', async () => {
     const { byRole, calls } = await run({
-      roles: { ...THREE, four: ['bitcoin'] },
+      roles: { ...THREE, four: ['bitcoin'], five: ['bitcoin'] },
       histories: {
-        one: { transactions: [{ txid: 'a', isSend: true }] },
+        one: SPENT,
         two: {
           enabledTokenIds: ['tok1'],
           detectedTokenIds: ['tok1', 'tok2'],
@@ -1717,9 +1738,16 @@ describe('checkUnspent', () => {
           ]
         },
         three: { transactions: [{ txid: 'd', isSend: false }] },
+        // Dated by blocks whose stamps trail the real time, or lead it:
         four: {
           transactions: [
-            { txid: 'e', isSend: true, date: '2026-12-20T09:59:59.000Z' }
+            { txid: 'e', isSend: true, date: '2026-12-20T08:00:01.000Z' },
+            { txid: 'f', isSend: true, date: '2026-12-20T13:00:00.000Z' }
+          ]
+        },
+        five: {
+          transactions: [
+            { txid: 'g', isSend: true, date: '2026-12-20T07:59:59.000Z' }
           ]
         }
       }
@@ -1728,7 +1756,8 @@ describe('checkUnspent', () => {
       one: { bitcoin: 'spent 1' },
       two: { bitcoin: 'spent 2' },
       three: { bitcoin: 'unspent' },
-      four: { bitcoin: 'unspent' }
+      four: { bitcoin: 'spent 2' },
+      five: { bitcoin: 'unspent' }
     })
     assert.deepEqual(
       calls
@@ -1736,7 +1765,11 @@ describe('checkUnspent', () => {
           ({ args, role }) => args[0] === 'get-transactions' && role === 'two'
         )
         .map(({ args }) => args[2]),
-      [`--start-date=${CAPTURED_AT}`, '--token-id=tok1', '--token-id=tok2']
+      [
+        '--start-date=2026-12-20T08:00:00.000Z',
+        '--token-id=tok1',
+        '--token-id=tok2'
+      ]
     )
   })
 
@@ -1786,11 +1819,102 @@ describe('checkUnspent', () => {
     }
   })
 
+  it('waits for a wallet listed without a sync status, and then leaves it unread', async () => {
+    const { byRole, reasons, clock } = await run({
+      roles: { user: ['bitcoin'] },
+      histories: { user: { noSyncStatus: true } }
+    })
+    assert.deepEqual(byRole, { user: { bitcoin: 'unread' } })
+    assert.match(reasons, /wallet:bitcoin has synced to 0$/)
+    assert.equal(clock.elapsed(), UNSPENT_SYNC_MS)
+  })
+
+  it('gives each account five minutes from its own sign-in', async () => {
+    // Two sign-ins of 3 minutes; the second account syncs 4.5 minutes after
+    // its own, which is 7.5 after the first's:
+    const { byRole } = await run({
+      roles: { one: ['bitcoin'], two: ['bitcoin'] },
+      histories: { two: { ratio: ms => (ms < 4.5 * MINUTE ? 0.5 : 1) } },
+      during: clock => async command => {
+        if (command === 'login-with-password') await clock.sleep(3 * MINUTE)
+      }
+    })
+    assert.deepEqual(byRole, {
+      one: { bitcoin: 'unspent' },
+      two: { bitcoin: 'unspent' }
+    })
+  })
+
+  it('keeps the spend of a token it found when the next token cannot be read', async () => {
+    let reads = 0
+    const { byRole, lines } = await run({
+      roles: { user: ['bitcoin'] },
+      histories: {
+        user: {
+          enabledTokenIds: ['tok1', 'tok2'],
+          transactions: [{ txid: 'a', isSend: true, tokenId: 'tok1' }]
+        }
+      },
+      during: () => async command => {
+        if (command === 'get-transactions' && ++reads === 3)
+          throw new Error('gone')
+      }
+    })
+    assert.deepEqual(byRole, { user: { bitcoin: 'spent 1' } })
+    assert.deepEqual(lines, [
+      `world ${WORLD}: get-transactions did not run: gone`
+    ])
+  })
+
+  it('stops where its signal finds it, and keeps what it had read', async () => {
+    const cancel = new AbortController()
+    const { byRole, reasons, clock, calls, closed } = await run({
+      roles: { spender: ['bitcoin'], slow: ['bitcoin', 'ethereum'] },
+      histories: {
+        spender: SPENT,
+        slow: NEVER_SYNCS
+      },
+      count: () => NONCE + 1,
+      during: clock => async command => {
+        // Cut off while it waits to ask again:
+        if (command === 'currency-wallets' && clock.elapsed() >= 70_000)
+          setImmediate(() => {
+            cancel.abort(new Error('the check stopped: stray'))
+          })
+      },
+      signal: cancel.signal
+    })
+    assert.deepEqual(byRole, {
+      spender: { bitcoin: 'spent 1' },
+      slow: { bitcoin: 'unread', ethereum: 'spent 1' }
+    })
+    assert.match(reasons, /^the check stopped: stray$/m)
+    // It asked nothing more, and waited no more:
+    assert.equal(calls.at(-1)?.args[0], 'currency-wallets')
+    assert.ok(clock.elapsed() < 80_000, String(clock.elapsed()))
+    assert.equal(closed, 1)
+  })
+
+  it('opens no session and reads no count once it has been stopped', async () => {
+    const cancel = new AbortController()
+    cancel.abort(new Error('the check stopped: stray'))
+    const { readings, opened, counted } = await run({ signal: cancel.signal })
+    assert.deepEqual(
+      readings.map(({ answer, reason }) => [answer, reason]),
+      [
+        ['unread', 'the check stopped: stray'],
+        ['unread', 'the check stopped: stray']
+      ]
+    )
+    assert.equal(opened.length, 0)
+    assert.deepEqual(counted, [])
+  })
+
   it('keeps a spend it found when a later read of the account fails', async () => {
     let reads = 0
     const { byRole } = await run({
       roles: { user: ['bitcoin', 'litecoin'] },
-      histories: { user: { transactions: [{ txid: 'a', isSend: true }] } },
+      histories: { user: SPENT },
       during: () => async command => {
         if (command === 'get-transactions' && ++reads === 2)
           throw new Error('gone')
@@ -1871,6 +1995,11 @@ describe('checkUnspent', () => {
     const unspent = await run()
     assert.deepEqual(unspent.counted, [EVM_SETTLE_MS])
     assert.equal(EVM_SETTLE_MS, 60_000)
+    // From a block stamped that late, however far the server lags:
+    assert.deepEqual(
+      unspent.terms.map(({ after }) => after),
+      [unspent.clock.now() - unspent.clock.elapsed() + EVM_SETTLE_MS]
+    )
     const minedAt = (at: number) => (elapsed: number) =>
       elapsed >= at ? NONCE + 2 : NONCE
     const within = await run({ count: minedAt(59_000) })
@@ -1957,7 +2086,7 @@ describe('checkUnspent', () => {
             stoppedAt: Date.now(),
             dir: home + '/unspent'
           }
-        )
+        ).done
       }
       main().then(() => console.log('the check ended'), console.error)`
     const wait = async (what: string, done: () => boolean): Promise<void> => {

@@ -117,7 +117,7 @@ import {
   type Timers
 } from './mesh'
 import { hide } from './redact'
-import type { NonceClient } from './spendReaders'
+import type { NonceClient, NonceTerms } from './spendReaders'
 import type { ApiKeyPair } from './stacks/baseline'
 import { stackSuffix, stampOf } from './stacks/names'
 import { readApiKeys } from './stacks/pool'
@@ -234,7 +234,7 @@ export interface RunDeps {
   /** Fetches a secret world by the checkout's pin (secretWorlds.ts `fetchRunWorld`). */
   secretWorld: (checkout: string, world: string) => Promise<WorldFiles>
   /** Makes the nonce reader of a lane's check of its secret worlds. */
-  nonces: () => NonceClient
+  nonces: (terms?: NonceTerms) => NonceClient
   download: (buildId: number, path: string) => Promise<void>
   /** Builds the checkout's CLI (edgeCli.ts), for a spec that declares `cli: true`. */
   edgeCli: (checkout: string) => Promise<EdgeCli>

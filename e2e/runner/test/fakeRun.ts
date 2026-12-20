@@ -250,7 +250,8 @@ export function runDeps(
     store,
     say: (line: string) => lines.push(line),
     now: () => new Date(Date.UTC(2026, 11, 4, 12, 0, 0) + clock),
-    clock: () => clock,
+    // Milliseconds, as `Date.now` gives them:
+    clock: () => Date.UTC(2026, 11, 4, 12, 0, 0) + clock,
     sleep: async (ms: number) => {
       clock += ms
     },

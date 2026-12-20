@@ -54,6 +54,7 @@ import {
   asMaybe,
   asNumber,
   asObject,
+  asOptional,
   asString,
   asUnknown,
   type Cleaner
@@ -101,6 +102,7 @@ import type { SpacesClient } from './spaces'
 import {
   isEvmAddress,
   type NonceClient,
+  type NonceTerms,
   NonceUnread,
   spendReaderOf
 } from './spendReaders'
@@ -953,9 +955,10 @@ export async function verifySecretWorld(
 // ---- The check after a lane ----
 
 /**
- * How long after the app stopped an EVM wallet's count is read, since a
- * server counts only what was mined: five blocks of Ethereum's, and the
- * greatest age a server's newest block may have.
+ * How long after the app stopped the block that an EVM wallet's count is read
+ * at must be stamped, since a server counts only what was mined: five of
+ * Ethereum's blocks for what the app sent last, however far a server lags. A
+ * send that takes longer is found by the next check.
  */
 export const EVM_SETTLE_MS = 60_000
 /** How long the check waits before it asks again which wallets have synced. */
@@ -964,6 +967,17 @@ export const UNSPENT_POLL_MS = 10_000
 export const UNSPENT_SYNC_MS = 5 * 60_000
 /** How long the history part may take for all the accounts. */
 export const UNSPENT_TOTAL_MS = 20 * 60_000
+/**
+ * How long before the capture a history is read from. A transaction is dated
+ * by its block, whose stamp may trail the real time by an hour or so, and a
+ * send dated before the capture would be missed by every check.
+ */
+const HISTORY_BEFORE_MS = 2 * 60 * 60_000
+/**
+ * How long after now a history is read to: a block's stamp may be two hours
+ * ahead, and with no end given the plugins stop at now.
+ */
+const HISTORY_AFTER_MS = 24 * 60 * 60_000
 
 interface WalletAnswer {
   /**
@@ -998,7 +1012,7 @@ export interface UnspentDeps {
   /** The pair the CLI's session signs with. */
   key: ApiKeyPair
   /** Makes the nonce reader of one check. */
-  nonces: () => NonceClient
+  nonces: (terms: NonceTerms) => NonceClient
   /** This process: its signals, and what ends it. */
   process?: SignalTarget
 }
@@ -1009,6 +1023,21 @@ export interface UnspentOptions {
   stoppedAt: number
   /** Where the session's `cli.log` goes. */
   dir: string
+  /**
+   * Cuts the check off: it starts nothing more, its waits end, and its CLI
+   * session closes.
+   */
+  signal?: AbortSignal
+}
+
+/** A check under way. */
+export interface UnspentCheck {
+  /** Resolves once nothing of it runs any more, and never rejects. */
+  done: Promise<void>
+  /** The answers so far, each other wallet `unread`. */
+  readings: () => WalletReading[]
+  /** Ends its CLI session at once, for one that its signal has not ended. */
+  abort: () => void
 }
 
 const readingsOf = (
@@ -1035,27 +1064,49 @@ const sentAnswer = (sent: number): WalletAnswer =>
   sent > 0 ? { answer: 'spent', sent } : { answer: 'unspent' }
 
 type Answers = Map<WorldWallet, WalletAnswer>
+/** A wait that the check's signal ends, by throwing its reason. */
+type Pause = (ms: number) => Promise<void>
+
+const pauseOf =
+  ({ sleep }: UnspentDeps, signal?: AbortSignal): Pause =>
+  async ms => {
+    signal?.throwIfAborted()
+    let wake = (): void => {}
+    const cut = new Promise<void>(resolve => {
+      wake = resolve
+    })
+    signal?.addEventListener('abort', wake)
+    try {
+      await Promise.race([sleep(ms), cut])
+    } finally {
+      signal?.removeEventListener('abort', wake)
+    }
+    signal?.throwIfAborted()
+  }
 
 /** Compares each EVM wallet's count of sent transactions with the captured one. */
 async function compareNonces(
   deps: UnspentDeps,
-  { files, stoppedAt }: UnspentOptions,
+  { files, stoppedAt, signal }: UnspentOptions,
   answers: Answers
 ): Promise<void> {
   const wallets = files.accounts.accounts
     .flatMap(account => account.wallets)
     .filter(({ type }) => spendReaderOf(type)?.reader === 'evm-nonce')
   if (wallets.length === 0) return
-  const settled = stoppedAt + EVM_SETTLE_MS
-  while (deps.now() < settled) await deps.sleep(settled - deps.now())
-  const nonces = deps.nonces()
+  const after = stoppedAt + EVM_SETTLE_MS
+  const sleep = pauseOf(deps, signal)
+  while (deps.now() < after) await sleep(after - deps.now())
+  const nonces = deps.nonces({ after, sleep })
   for (const wallet of wallets) {
+    signal?.throwIfAborted()
     // `unpackWorld` refuses a blob whose EVM wallet lacks either:
     const { type, receiveAddress = '', nonce = 0 } = wallet
     try {
       const now = await nonces.nonce(pluginIdOf(type), receiveAddress, nonce)
       answers.set(wallet, sentAnswer(now - nonce))
     } catch (error: unknown) {
+      signal?.throwIfAborted()
       answers.set(wallet, {
         answer: error instanceof NonceUnread ? 'could not check' : 'unread',
         reason: errorMessage(error)
@@ -1069,7 +1120,7 @@ const asWalletsAnswer = asObject({
   currencyWallets: asArray(
     asObject({
       walletId: asString,
-      syncStatus: asMaybe(asObject({ totalRatio: asNumber })),
+      syncStatus: asOptional(asObject({ totalRatio: asNumber })),
       enabledTokenIds: asArray(asString),
       detectedTokenIds: asArray(asString)
     })
@@ -1087,8 +1138,9 @@ const asTransactionsAnswer = asObject({
  */
 async function readHistories(
   deps: UnspentDeps,
-  { files, dir }: UnspentOptions,
-  answers: Answers
+  { files, dir, signal }: UnspentOptions,
+  answers: Answers,
+  onSession: (session: CliSession) => void
 ): Promise<void> {
   const { now, say } = deps
   const { world, capturedAt, accounts } = files.accounts
@@ -1101,8 +1153,14 @@ async function readHistories(
     }))
     .filter(({ wallets }) => wallets.length > 0)
   if (rows.length === 0) return
+  const pause = pauseOf(deps, signal)
+  const startDate = new Date(
+    Date.parse(String(capturedAt)) - HISTORY_BEFORE_MS
+  ).toISOString()
 
   const unread = (wallets: WorldWallet[], reason: string): void => {
+    // What was cut off says so itself, and not by what that made fail:
+    if (signal?.aborted === true) return
     for (const wallet of wallets) {
       // A spend that was found stays one, whatever failed after it:
       if (answers.get(wallet)?.answer === 'spent') continue
@@ -1121,6 +1179,7 @@ async function readHistories(
     env: Record<string, string>,
     asAnswer: Cleaner<T>
   ): Promise<T> => {
+    signal?.throwIfAborted()
     const answer = await cliStep(session!, args, env)
     try {
       return asAnswer(answer)
@@ -1152,21 +1211,30 @@ async function readHistories(
       ...enabledTokenIds,
       ...detectedTokenIds
     ])
+    const endDate = new Date(now() + HISTORY_AFTER_MS).toISOString()
     for (const tokenId of tokenIds) {
-      const { transactions } = await ask(
-        [
-          'get-transactions',
-          `--wallet-id=${id}`,
-          ...(tokenId == null ? [] : [`--token-id=${tokenId}`]),
-          `--start-date=${String(capturedAt)}`,
-          // A page or the spam filter could each leave a small send out:
-          '--limit=0',
-          '--spam-threshold=0'
-        ],
-        env,
-        asTransactionsAnswer
-      )
-      for (const { isSend, txid } of transactions) if (isSend) sends.add(txid)
+      try {
+        const { transactions } = await ask(
+          [
+            'get-transactions',
+            `--wallet-id=${id}`,
+            ...(tokenId == null ? [] : [`--token-id=${tokenId}`]),
+            `--start-date=${startDate}`,
+            `--end-date=${endDate}`,
+            // A page or the spam filter could each leave a small send out:
+            '--limit=0',
+            '--spam-threshold=0'
+          ],
+          env,
+          asTransactionsAnswer
+        )
+        for (const { isSend, txid } of transactions) if (isSend) sends.add(txid)
+      } catch (error: unknown) {
+        // The spend that was found is the answer, whatever else there was:
+        if (sends.size === 0) throw error
+        say(`world ${world}: ${errorMessage(error)}`)
+        break
+      }
     }
     return sends.size
   }
@@ -1174,6 +1242,7 @@ async function readHistories(
   try {
     // Again, so a scenario's own changes cannot hide a wallet:
     await deps.control.restoreWorld(world, withoutCredentials(files))
+    signal?.throwIfAborted()
     doing = 'the CLI session'
     mkdirSync(dir, { recursive: true })
     session = deps.cli.open({
@@ -1182,6 +1251,7 @@ async function readHistories(
       key: deps.key,
       answers: false
     })
+    onSession(session)
     off = clearOnSignal(deps.process ?? process, session.abort)
 
     const syncing: Array<{
@@ -1242,6 +1312,7 @@ async function readHistories(
         return true
       }
       // It has been read. A session that stays is closed at the end:
+      if (signal?.aborted === true) return true
       await cliStep(session!, ['logout'], env).catch((error: unknown) => {
         say(`world ${world}: ${errorMessage(error)}`)
       })
@@ -1251,7 +1322,7 @@ async function readHistories(
       for (const row of [...syncing]) {
         if (await look(row)) syncing.splice(syncing.indexOf(row), 1)
       }
-      if (syncing.length > 0) await deps.sleep(UNSPENT_POLL_MS)
+      if (syncing.length > 0) await pause(UNSPENT_POLL_MS)
     }
   } catch (error: unknown) {
     unread(
@@ -1272,18 +1343,35 @@ async function readHistories(
  * transactions, which needs no sign-in, and any other by its history in the
  * CLI. The two go on at once, and neither changes the other's answers.
  */
-export async function checkUnspent(
+export function checkUnspent(
   deps: UnspentDeps,
   options: UnspentOptions
-): Promise<WalletReading[]> {
+): UnspentCheck {
+  const { files, signal } = options
   const answers: Answers = new Map()
-  await Promise.all([
+  let session: CliSession | undefined
+  let why = 'nothing reads it'
+  const parts = [
     compareNonces(deps, options, answers),
-    readHistories(deps, options, answers)
-  ])
-  return readingsOf(
-    options.files,
-    wallet =>
-      answers.get(wallet) ?? { answer: 'unread', reason: 'nothing reads it' }
-  )
+    readHistories(deps, options, answers, opened => {
+      session = opened
+    })
+  ]
+  return {
+    done: Promise.allSettled(parts).then(ends => {
+      for (const end of ends)
+        if (end.status === 'rejected') why = errorMessage(end.reason)
+    }),
+    readings: () => {
+      const reason =
+        signal?.aborted === true ? errorMessage(signal.reason) : why
+      return readingsOf(
+        files,
+        wallet => answers.get(wallet) ?? { answer: 'unread', reason }
+      )
+    },
+    abort: () => {
+      session?.abort()
+    }
+  }
 }

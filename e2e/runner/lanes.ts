@@ -83,7 +83,12 @@ import {
   runTest,
   writeHidden
 } from './run'
-import { checkUnspent, unreadWorld, type WalletReading } from './secretWorlds'
+import {
+  checkUnspent,
+  unreadWorld,
+  type UnspentCheck,
+  type WalletReading
+} from './secretWorlds'
 import { stackSuffix, stampOf } from './stacks/names'
 import { readApiKeys } from './stacks/pool'
 
@@ -788,8 +793,9 @@ export async function runLane(
     })
 
   // The check needs the stack and not the phone. While something may still
-  // change the stack, or send, its answers would mean nothing:
-  const cause =
+  // change the stack, or send, its answers would mean nothing. That may also
+  // be the check of the world before, so each world asks:
+  const causeNow = (): string | undefined =>
     phone.stuck === true || state.unsettled
       ? 'what a stray error ended may still run'
       : state.lost
@@ -801,13 +807,15 @@ export async function runLane(
     world: string,
     files: WorldFiles
   ): Promise<WalletReading[]> => {
+    const cause = causeNow()
     if (cause != null) return unreadWorld(files, cause)
     say(`world ${world}: checking that its accounts sent nothing`)
-    let work: Promise<unknown> = Promise.resolve()
+    const cancel = new AbortController()
+    let check = undefined as UnspentCheck | undefined
     try {
-      return await endCall(containment, runId, async () => {
+      await endCall(containment, runId, async () => {
         const { handle } = stack!
-        const check = checkUnspent(
+        check = checkUnspent(
           {
             say,
             now,
@@ -821,17 +829,33 @@ export async function runLane(
             ).cli,
             nonces: deps.nonces
           },
-          { files, stoppedAt, dir: join(laneDir, `unspent-${world}`) }
+          {
+            files,
+            stoppedAt,
+            dir: join(laneDir, `unspent-${world}`),
+            signal: cancel.signal
+          }
         )
-        work = check
-        return await check
+        await check.done
       })
     } catch (error) {
+      const reason = `the check stopped: ${errorMessage(error)}`
+      if (check == null) return unreadWorld(files, reason)
       // What a stray error cut off closes its CLI session before the stack
-      // goes:
-      await settles(work, deps.abandonedWaitMs ?? ABANDONED_WAIT_MS)
-      return unreadWorld(files, `the check stopped: ${errorMessage(error)}`)
+      // goes. What it had found by then stands, a spend above all:
+      cancel.abort(new Error(reason))
+      const waitMs = deps.abandonedWaitMs ?? ABANDONED_WAIT_MS
+      if (!(await settles(check.done, waitMs))) {
+        state.unsettled = true
+        say(
+          `world ${world}: the check still runs after ${spanOf(
+            waitMs
+          )}, so its CLI session is ended`
+        )
+        check.abort()
+      }
     }
+    return check?.readings() ?? []
   }
   if (toCheck.length > 0) {
     result.unspent = []
