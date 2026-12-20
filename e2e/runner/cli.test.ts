@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   statSync,
   symlinkSync,
@@ -114,6 +116,8 @@ interface Harness {
     env: Record<string, string>,
     homeDir?: string
   ) => Promise<unknown>
+  /** What a test gives the world commands in place of the real thing. */
+  world: NonNullable<CliDeps['world']>
   /** What the stack commands are wired to, on the first work key. */
   deps: () => CliDeps
 }
@@ -173,6 +177,7 @@ async function harness(): Promise<Harness> {
     lookup: lookupIn(mason),
     acmeFor: acme.acmeFor
   })
+  const world: Harness['world'] = {}
   const run = async (
     args: string[],
     env: Record<string, string> = MASON_ENV,
@@ -185,6 +190,7 @@ async function harness(): Promise<Harness> {
       openMaster: mason.open,
       s3For: () => s3,
       context: contextFor(env.MASON_API_KEY ?? ''),
+      world,
       masonBin: async () => FAKE_MASON_BIN,
       interactive: async (file, runArgs, runEnv) => {
         interactive.push({ file, args: runArgs, key: runEnv.MASON_API_KEY })
@@ -245,6 +251,7 @@ async function harness(): Promise<Harness> {
     s3,
     interactive,
     readStackAs,
+    world,
     deps: () => ({
       openMaster: mason.open,
       context: contextFor(TEST_WORK_KEY)
@@ -873,6 +880,151 @@ describe('the e2e CLI', () => {
     assert.match(lines[lines.length - 1], /--parallel takes a whole number/)
     assert.equal(await run(['stack', 'up', '--bogus', 'x']), 2)
     assert.match(lines[lines.length - 1], /unknown flag --bogus/)
+  })
+})
+
+describe('world capture and verify', () => {
+  const PASSWORD = 'a-captured-password'
+
+  it('refuses a command line that is not whole, before any request', async () => {
+    const { run, lines, mason } = await harness()
+    const cases: Array<[string[], RegExp]> = [
+      [['capture'], /world capture needs a world and --stack/],
+      [['capture', 'secret-x'], /world capture needs a world and --stack/],
+      [['capture', 'secret-x', '--stack', 's'], /needs --accounts/],
+      [
+        ['capture', 'secret-x', '--stack', 's', '--accounts', 'a.json'],
+        /needs --secret/
+      ],
+      [['verify', 'secret-x'], /world verify needs a world and --stack/],
+      [['verify', 'hello', '--stack', 's'], /hello is a public world: npm run/],
+      [['build', 'secret-x', '--stack', 's'], /^blocked: usage/],
+      [['verify', 'secret-x', 'y', '--stack', 's'], /^blocked: usage/],
+      [['capture', 'secret-x', '--bogus', 's'], /unknown flag --bogus/],
+      // A capture's flags on a verify, which would be of another world:
+      [
+        ['verify', 'secret-x', '--stack', 's', '--as', 'secret-y'],
+        /unknown flag --as/
+      ],
+      [
+        ['verify', 'secret-x', '--stack', 's', '--accounts', 'a.json'],
+        /unknown flag --accounts/
+      ],
+      [
+        ['verify', 'secret-x', '--stack', 's', '--secret'],
+        /unknown flag --secret/
+      ]
+    ]
+    for (const [args, pattern] of cases) {
+      assert.equal(await run(['world', ...args]), 2, args.join(' '))
+      assert.match(lines[lines.length - 1], pattern)
+    }
+    assert.deepEqual(mason.requests, [])
+  })
+
+  it('captures from a running stack and verifies what it pinned', async () => {
+    const h = await harness()
+    const { gui, home, lines, run, s3, world } = h
+    assert.equal(await run(['stack', 'up', '--api-keys', gui.apiKeysPath]), 0)
+    const name = 'secret-cli'
+    const dir = join(gui.path, 'e2e', 'fixtures', 'worlds', name)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, 'world.ts'),
+      `export const world = { accounts: [
+        { role: 'user', ipValidation: 'bypass', wallets: [] }
+      ] }`
+    )
+    const accounts = join(home, 'accounts.json')
+    const row = { role: 'user', username: 'a captured one', password: PASSWORD }
+    writeFileSync(accounts, JSON.stringify({ accounts: [row] }), {
+      mode: 0o600
+    })
+    const account = {
+      rootLoginId: '1',
+      allKeys: [],
+      currencyWallets: {},
+      currencyWalletErrors: {},
+      sync: async () => {},
+      waitForAllWallets: async () => {},
+      logout: async () => {}
+    }
+    const hosts: unknown[] = []
+    const login: { error?: Error } = {}
+    world.openContext = async options => {
+      hosts.push(options.hosts.login)
+      return {
+        loginWithPassword: async () => {
+          if (login.error != null) throw login.error
+          return account
+        },
+        close: async () => {}
+      } as any
+    }
+    const restored: string[] = []
+    world.control = () => ({
+      captureWorld: async () => ({
+        couch: {
+          'login-logins': [{ _id: 'AA==', _rev: '1-a' }],
+          'login-key-boxes': [],
+          sync_store: []
+        }
+      }),
+      restoreWorld: async restoredName => {
+        restored.push(restoredName)
+        return {} as any
+      }
+    })
+    const flags = ['--stack', UP_ID, '--api-keys', gui.apiKeysPath]
+    const capture = ['world', 'capture', name, '--secret', ...flags]
+    // A relative path starts where the command was typed:
+    const code = await run([...capture, '--accounts', 'accounts.json'], {
+      ...MASON_ENV,
+      INIT_CWD: home
+    })
+    assert.equal(code, 0, lines.join('\n'))
+    const blobs = s3.puts.filter(put => put.name.includes(`/worlds/${name}/`))
+    assert.equal(blobs.length, 1)
+    assert.equal(blobs[0].acl, 'private')
+    assert.ok(existsSync(join(dir, 'pin.sha256')))
+    assert.equal(await run(['world', 'verify', name, ...flags]), 0)
+    assert.deepEqual(restored, [name])
+    assert.equal(lines[lines.length - 1], `world ${name}: verified`)
+    assert.equal(new Set(hosts).size, 1)
+
+    // Each path starts there, and `--as` pins the other world alone:
+    const pin = readFileSync(join(dir, 'pin.sha256'), 'utf8')
+    const handle = join(
+      ...[home, '.cache', 'edge-e2e', 'stacks', `${UP_ID}.json`]
+    )
+    cpSync(handle, join(home, 'handle.json'))
+    cpSync(gui.apiKeysPath, join(home, 'keys.json'))
+    const typed = { ...MASON_ENV, INIT_CWD: home }
+    const files = ['--stack', './handle.json', '--api-keys', './keys.json']
+    assert.equal(
+      await run(
+        [
+          ...['world', 'capture', name, '--secret', '--as', 'secret-other'],
+          ...[...files, '--accounts', 'accounts.json']
+        ],
+        typed
+      ),
+      0,
+      lines.join('\n')
+    )
+    assert.equal(readFileSync(join(dir, 'pin.sha256'), 'utf8'), pin)
+    const other = join(dir, '..', 'secret-other', 'pin.sha256')
+    assert.notEqual(readFileSync(other, 'utf8'), pin)
+    assert.equal(
+      await run(['world', 'verify', 'secret-other', ...files], typed),
+      0
+    )
+
+    // A failed login is exit 1, and hides what core quotes:
+    login.error = new Error(`no login with ${PASSWORD}`)
+    assert.equal(await run(['world', 'verify', name, ...flags]), 1)
+    assert.ok(lines.some(line => /^problem: .*<hidden>/.test(line)))
+    assert.ok(lines.every(line => !line.includes(PASSWORD)))
   })
 })
 

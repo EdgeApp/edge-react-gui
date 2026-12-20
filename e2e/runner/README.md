@@ -968,6 +968,7 @@ default.
 | `leaseSeconds`        | 7200                                  | each device lease's window, renewed at two thirds of it                                                                               |
 | `runsDir`             | `~/.cache/edge-e2e/runs`              | each run's directory, when `--run-dir` names none                                                                                     |
 | `buildsDir`           | `~/.cache/edge-e2e/builds`            | builds downloaded from the builds server, one folder per build id                                                                     |
+| `evmRpcServers`       | two public hosts a chain              | plugin id → the two `https` servers that count an address's transactions ([Secret worlds](../README.md#secret-worlds))                |
 | `moduleRemotes`       | none                                  | module → a git URL or path its cache clone fetches instead of GitHub (a fake bench's local GUI repository; empty on a runner machine) |
 
 Stack handle copies and logs go to `~/.cache/edge-e2e/stacks/` and

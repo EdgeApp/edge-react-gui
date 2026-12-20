@@ -17,9 +17,11 @@ import {
 import baseX from 'base-x'
 import type { EdgeContext } from 'edge-core-js'
 
-import { readWorld } from '../stack/world'
+import { restoreWorld } from '../stack/routes'
+import { asWorldFiles, readWorld } from '../stack/world'
 import { makeFakeControl } from '../test/fakeControl'
 import { type FakeCouch, makeFakeCouch } from '../test/fakeCouch'
+import { settingsFixture } from '../test/settingsFixture'
 import type { ControlClient } from './control'
 import {
   buildWorld,
@@ -28,6 +30,7 @@ import {
   pluginIdsFor,
   readApiKeys,
   verifyWorld,
+  withoutCredentials,
   type WorldDeps,
   type WorldSpec,
   writeWorld
@@ -77,10 +80,14 @@ const spec: WorldSpec = {
 interface FakeOptions {
   /** Wallet types whose address read fails. */
   noAddress?: string[]
+  /** Wallet type → what its address read throws. */
+  addressError?: Record<string, Error>
   /** Wallet types that never finish creating. */
   hang?: string[]
   /** Wallet id → the name a login sees. */
   names?: Record<string, string>
+  /** Wallet id → what its key says of it. */
+  states?: Record<string, { archived?: boolean; deleted?: boolean }>
   badPassword?: boolean
   /** The world's username already exists on the stack. */
   taken?: boolean
@@ -92,6 +99,8 @@ interface FakeOptions {
   /** What each createAccount is asked for. */
   asked?: object[]
   otherLogin?: boolean
+  /** Logouts and the context's close never answer. */
+  hangEnd?: boolean
 }
 
 /** A context that behaves like edge-core-js for what worlds.ts touches. */
@@ -103,46 +112,71 @@ function makeFakeContext(
   couch: FakeCouch,
   opts: FakeOptions = {}
 ): EdgeContext {
+  const walletKeys = (): any[] =>
+    Object.entries(created).map(([id, { type }]) => ({
+      id,
+      type,
+      keys: {},
+      ...opts.states?.[id]
+    }))
+
+  function makeWallet(id: string): any {
+    const { name, type } = created[id]
+    return {
+      id,
+      name: opts.names?.[id] ?? name,
+      type,
+      async sync() {},
+      async getAddresses() {
+        const error = opts.addressError?.[type]
+        if (error != null) throw error
+        if (opts.noAddress?.includes(type) === true) return []
+        return [{ addressType: 'publicAddress', publicAddress: `${type}-addr` }]
+      }
+    }
+  }
+
   function makeAccount(loginId: Buffer): any {
     return {
       rootLoginId: base58.encode(loginId),
       // Like edge-core-js, allKeys hides keys; getRawPrivateKey shows them:
-      allKeys: [
-        { id: 'repo', type: 'account-repo:co.airbitz.wallet', keys: {} },
-        { id: 'w0', type: 'wallet:bitcoin', keys: {} },
-        { id: 'legacy', type: 'wallet:old', keys: {} },
-        ...(opts.lockedKey === true
-          ? [{ id: 'locked', type: 'wallet:locked', keys: {} }]
-          : [])
-      ],
+      get allKeys() {
+        return [
+          { id: 'repo', type: 'account-repo:co.airbitz.wallet', keys: {} },
+          { id: 'legacy', type: 'repo:old', keys: {} },
+          ...(opts.lockedKey === true
+            ? [{ id: 'locked', type: 'repo:locked', keys: {} }]
+            : []),
+          ...walletKeys()
+        ]
+      },
+      get currencyWallets() {
+        return Object.fromEntries(
+          walletKeys().map(({ id }) => [id, makeWallet(id)])
+        )
+      },
+      currencyWalletErrors: {},
+      async waitForAllWallets() {},
       async getRawPrivateKey(id: string) {
         if (id === 'locked') throw new Error('Not allowed')
         if (id === 'repo') return { syncKey: SYNC_KEY.toString('base64') }
-        if (id === 'w0') return { syncKey: Buffer.from([1]).toString('base64') }
-        return {}
+        if (id === 'legacy') return {}
+        return { syncKey: Buffer.from([1]).toString('base64') }
       },
       async createCurrencyWallet(type: string, { name }: { name: string }) {
         if (opts.hang?.includes(type) === true)
           return await new Promise(() => {})
         const id = `wallet${++walletCount}`
         created[id] = { name, type }
-        return {
-          id,
-          name,
-          async sync() {},
-          async getAddresses() {
-            if (opts.noAddress?.includes(type) === true) return []
-            return [
-              { addressType: 'publicAddress', publicAddress: `${type}-addr` }
-            ]
-          }
-        }
+        return makeWallet(id)
       },
       async sync() {},
       async waitForCurrencyWallet(id: string) {
         return { id, name: opts.names?.[id] ?? created[id]?.name }
       },
-      async logout() {}
+      async logout() {
+        if (opts.hangEnd === true) await new Promise(() => {})
+      }
     }
   }
 
@@ -181,7 +215,9 @@ function makeFakeContext(
       if (opts.badPin === true) throw new Error('bad pin')
       return makeAccount(ROOT)
     },
-    async close() {}
+    async close() {
+      if (opts.hangEnd === true) await new Promise(() => {})
+    }
   } as unknown as EdgeContext
 }
 
@@ -319,6 +355,23 @@ describe('buildWorld', () => {
     )
   })
 
+  it('says so and goes on when the logout or the close never answers', async () => {
+    const files = await buildWorld(
+      'tiny',
+      spec,
+      key,
+      hosts,
+      deps({ hangEnd: true })
+    )
+    expect(files.accounts.accounts).toHaveLength(1)
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        "world tiny: user's sign-out took longer than 0.05s",
+        'world tiny: closing edge-core-js took longer than 0.05s'
+      ])
+    )
+  })
+
   it('keeps a wallet whose address cannot be read, and says so', async () => {
     const files = await buildWorld(
       'tiny',
@@ -338,11 +391,51 @@ describe('buildWorld', () => {
     ).toBe(true)
   })
 
+  it("says why an address cannot be read by the error's kind and code, never its text", async () => {
+    const address = '0x00000000000000000000000000000000000000B2'
+    const cases: Array<[Error, string]> = [
+      [new Error(`no balance at ${address}`), 'Error'],
+      [
+        Object.assign(new Error(`getaddrinfo ENOTFOUND ${address}`), {
+          code: 'ENOTFOUND'
+        }),
+        'Error (ENOTFOUND)'
+      ],
+      [
+        Object.assign(new TypeError(`fetch failed for ${address}`), {
+          cause: { code: 'ECONNRESET' }
+        }),
+        'TypeError (ECONNRESET)'
+      ],
+      // A code that is not a code alone may quote anything:
+      [Object.assign(new Error('bad'), { code: address }), 'Error']
+    ]
+    for (const [error, kind] of cases) {
+      // A stack of its own for each:
+      couch = makeFakeCouch()
+      created = {}
+      walletCount = 0
+      lines = []
+      await buildWorld(
+        'tiny',
+        spec,
+        key,
+        hosts,
+        deps({ addressError: { 'wallet:ethereum': error } })
+      )
+      const said = lines.filter(line => line.includes('has no receive address'))
+      expect(said).toEqual([
+        `world tiny: My Ethereum has no receive address: ${kind}`
+      ])
+      expect(lines.join('\n')).not.toContain(address)
+    }
+  })
+
   it('fails the build when a key cannot be read', async () => {
     await expect(
       buildWorld('tiny', spec, key, hosts, deps({ lockedKey: true }))
     ).rejects.toThrow(
-      'Reading the keys of wallet:locked locked: Error: Not allowed'
+      'Reading the keys of repo:locked locked: Error: Not allowed'
     )
   })
 
@@ -352,6 +445,39 @@ describe('buildWorld', () => {
     ).rejects.toThrow(
       'world tiny: fixture-user already exists on this stack; build on a fresh stack'
     )
+  })
+
+  it('refuses a stack account with an archived wallet or one no world declares', async () => {
+    await expect(
+      buildWorld(
+        'tiny',
+        spec,
+        key,
+        hosts,
+        deps({ states: { wallet1: { archived: true } } })
+      )
+    ).rejects.toThrow(
+      'user has an archived wallet:bitcoin wallet, which the app can restore'
+    )
+    created = { old: { name: 'Private name', type: 'wallet:dogecoin' } }
+    const refused = buildWorld('tiny', spec, key, hosts, deps())
+    await expect(refused).rejects.toMatchObject({ name: 'WorldRefusal' })
+    await expect(refused).rejects.toThrow(/active wallet:dogecoin$/)
+    await expect(refused).rejects.not.toThrow(/Private name/)
+  })
+
+  it('tells its caller of each wallet, and hands core its log', async () => {
+    const seen: string[] = []
+    const onLog = (): void => {}
+    await buildWorld('tiny', spec, key, hosts, {
+      ...deps(),
+      onLog,
+      onWallet: wallet => {
+        seen.push(wallet.id)
+      }
+    })
+    expect(seen).toEqual(['wallet1', 'wallet2'])
+    expect(opened[0].onLog).toBe(onLog)
   })
 
   it('gives up on a wallet that never appears', async () => {
@@ -366,13 +492,78 @@ describe('verifyWorld', () => {
     return await buildWorld('tiny', spec, key, hosts, deps())
   }
 
+  it('says so and goes on when a logout or the close never answers', async () => {
+    const files = await built()
+    const report = await verifyWorld(
+      'tiny',
+      files,
+      key,
+      hosts,
+      deps({ hangEnd: true })
+    )
+    expect(report).toEqual({ world: 'tiny', ok: true, problems: [] })
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        "world tiny: user's sign-out took longer than 0.05s",
+        "world tiny: user's PIN sign-out took longer than 0.05s",
+        'world tiny: closing edge-core-js took longer than 0.05s'
+      ])
+    )
+  })
+
   it('restores inline and passes a world as built', async () => {
     const files = await built()
     const d = deps()
     const report = await verifyWorld('tiny', files, key, hosts, d)
     expect(report).toEqual({ world: 'tiny', ok: true, problems: [] })
     expect(d.control.restored).toEqual([{ world: 'tiny', files }])
+
+    // A secret world's credentials are not for the stack:
+    const secret = {
+      ...files,
+      accounts: { ...files.accounts, world: 'secret-tiny' }
+    }
+    const quiet = deps()
+    expect(
+      (await verifyWorld('secret-tiny', secret, key, hosts, quiet)).ok
+    ).toBe(true)
+    const sent = JSON.stringify(quiet.control.restored)
+    expect(sent).toContain(ROOT_B64)
+    expect(sent).not.toMatch(/fixture-user|fixture-pass|1111|-addr/)
     expect(opened[1].path).toBe(join(dir, 'verify-tiny'))
+  })
+
+  it('leaves the stack all it needs to restore the documents', async () => {
+    const files = await built()
+    const { accounts } = files.accounts
+    const held = { ...accounts[0].wallets[0], nonce: 123456 }
+    const secret = {
+      ...files,
+      accounts: {
+        world: 'secret-tiny',
+        capturedAt: '2026-12-20T10:00:00.000Z',
+        accounts: [{ ...accounts[0], wallets: [held] }]
+      }
+    }
+    const bare = withoutCredentials(secret)
+    expect(asWorldFiles(bare, 'secret-tiny')).toEqual(bare)
+    expect(bare.accounts.accounts[0].wallets).toEqual([])
+    expect(JSON.stringify(bare)).not.toMatch(
+      /fixture-user|fixture-pass|1111|-addr|123456/
+    )
+
+    const other = makeFakeCouch()
+    other.seed('login-settings', { ...settingsFixture(), _rev: '1-first' })
+    const body = { world: 'secret-tiny', files: bare }
+    const answer = await restoreWorld({ couch: other } as any, body)
+    expect(answer.status).toBe(200)
+    for (const [db, docs] of Object.entries(files.couch)) {
+      const revs = async (fake: FakeCouch): Promise<unknown> =>
+        (await fake.find(db, {})).map(({ _id, _rev }) => [_id, _rev])
+      const before = makeFakeCouch()
+      for (const doc of docs) before.seed(db, doc)
+      expect(await revs(other)).toEqual(await revs(before))
+    }
   })
 
   it('builds and verifies an account with no PIN by its password alone', async () => {

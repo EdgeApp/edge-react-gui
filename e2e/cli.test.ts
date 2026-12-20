@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync
@@ -48,18 +49,24 @@ const stack = {
   commits: {}
 }
 
+const fakeWallet = {
+  id: 'w1',
+  name: 'My Bitcoin',
+  type: 'wallet:bitcoin',
+  sync: async () => {},
+  getAddresses: async () => [{ publicAddress: 'addr' }]
+}
+
 function fakeAccount(): any {
   return {
     rootLoginId: base58.encode(ROOT),
-    allKeys: [],
+    allKeys: [{ id: 'w1', type: 'wallet:bitcoin', keys: {} }],
+    currencyWallets: { w1: fakeWallet },
+    currencyWalletErrors: {},
+    waitForAllWallets: async () => {},
     getRawPrivateKey: async () => ({}),
     sync: async () => {},
-    createCurrencyWallet: async (type: string, { name }: { name: string }) => ({
-      id: 'w1',
-      name,
-      sync: async () => {},
-      getAddresses: async () => [{ publicAddress: 'addr' }]
-    }),
+    createCurrencyWallet: async () => fakeWallet,
     waitForCurrencyWallet: async () => ({ name: 'My Bitcoin' }),
     logout: async () => {}
   }
@@ -387,6 +394,22 @@ describe('parseArgs', () => {
 })
 
 describe('main', () => {
+  it('hands a capture and a secret world to the runner as typed, and builds neither', async () => {
+    const capture = [
+      ...['world', 'capture', 'secret-x', '--stack', 'p01', '--secret'],
+      ...['--accounts', 'a.json', '--as', 'secret-y']
+    ]
+    const verify = ['world', 'verify', 'secret-x', '--stack', 'p01']
+    await main(capture, deps)
+    await main(verify, deps)
+    expect(forwarded).toEqual([capture, verify])
+    const build = ['world', 'build', 'secret-x', '--stack', 'p01']
+    expect(await main(build, deps)).toBe(2)
+    expect(lines.at(-1)).toMatch(/captured and never built/)
+    expect(forwarded).toHaveLength(2)
+    expect(readdirSync(join(dir, 'worlds'))).toEqual(['tiny'])
+  })
+
   it('builds a world into its directory, then verifies it', async () => {
     const stackFlag = ['--stack', join(dir, 'stack.json')]
     expect(await main(['world', 'build', 'tiny', ...stackFlag], deps)).toBe(0)

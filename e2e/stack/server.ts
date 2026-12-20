@@ -7,6 +7,7 @@ import {
   type ServerResponse
 } from 'node:http'
 
+import { captureWorld } from './capture.ts'
 import { loadStackConfig } from './config.ts'
 import { makeCouchClient } from './couch.ts'
 import { setIpValidation } from './ipValidation.ts'
@@ -31,7 +32,7 @@ import {
 } from './routes.ts'
 
 /** A restore may carry a whole world inline. */
-const MAX_BODY_BYTES = 16 * 1024 * 1024
+export const MAX_BODY_BYTES = 16 * 1024 * 1024
 
 class BodyError extends Error {}
 
@@ -74,6 +75,9 @@ export async function route(
   if (method === 'GET' && pathname === '/health') return await health(deps)
   if (method === 'POST' && pathname === '/world/restore') {
     return await restoreWorld(deps, await readBody())
+  }
+  if (method === 'POST' && pathname === '/world/capture') {
+    return await captureWorld(deps, await readBody())
   }
   if (method === 'POST' && pathname === '/couch/find') {
     return await couchFind(deps, await readBody())
