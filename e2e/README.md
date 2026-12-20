@@ -16,8 +16,9 @@ npm run -s e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
 Its flags, exit codes, keys and goldens commands are in
 [`runner/README.md`](runner/README.md). The runner runs the checkout it is in:
 `npm run -s e2e -- <command>` hands `run`, `lane`, `lanes`, `stack`,
-`build`, `builds`, `devices`, `goldens` and `secrets` to it, and so are `world capture`
-and the `world verify` of a [secret world](#secret-worlds). Nothing outside `runner/` leases,
+`build`, `builds`, `devices`, `goldens` and `secrets` to it, and also
+`world capture` and the `world verify` of a
+[secret world](#secret-worlds). Nothing outside `runner/` leases,
 installs or deploys anything, and the rest of the command line is the
 authoring commands:
 
@@ -28,7 +29,7 @@ npm run -s e2e -- validate [--strict]
 npm run -s e2e -- manifest                             # rewrites e2e/manifest.json
 npm run -s e2e -- select --changed <file>… | --base <ref>
 npm run -s e2e -- world build|verify <world> --stack <handle file>
-npm run -s e2e -- world capture <world> --stack <id | handle file> --secret --accounts <file> [--as <name>]
+npm run -s e2e -- world capture <world> --stack <id | handle file> --secret --accounts <file> [--as <name>] [--api-keys <file>]
 ```
 
 | Path                            | Holds                                                                                                                                                                                    |
@@ -290,9 +291,10 @@ fails nothing.
 ## Worlds
 
 A world is the CouchDB documents of its accounts plus `accounts.json`: their
-usernames, passwords, PINs, login ids, sync repositories and wallets. All of
-it is fixture data. The accounts exist only on test stacks, and no one funds
-their wallets. A world never names a real person.
+usernames, passwords, PINs, login ids, sync repositories and wallets. A public
+world's, all of it here, is fixture data: the accounts exist only on test
+stacks, and no one funds their wallets. A [secret world](#secret-worlds)'s
+credentials are real, and are not here. No world names a real person.
 
 - `world.ts` declares the accounts and their wallets. An account's `pin` may be left out: it then has none, and signs in by its password alone.
 - `world build <world> --stack <handle>` creates them on a running stack with edge-core-js in Node, signing with the `harness` key of `fixtures/stack/apiKeys.json`. It then writes every document those accounts own, read back through the control server.
