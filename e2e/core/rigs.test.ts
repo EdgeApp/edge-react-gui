@@ -1619,6 +1619,34 @@ describe('the settings rigs', () => {
     }
   })
 
+  it.each([undefined, 'PIN Re-login'])(
+    'looks once more when a read that started in time outlasts the wait (from the build: %s)',
+    async fromBuild => {
+      const spam = 'Hide spam transactions'
+      const device = stillPhone([
+        { text: 'PIN Re-login', bounds: at(150) },
+        { text: spam, bounds: at(200) },
+        { type: 'Switch', checked: true, bounds: at(200, 320) }
+      ])
+      const read = device.hierarchy.bind(device)
+      let reads = 0
+      device.hierarchy = async () => {
+        const tree = await read()
+        reads += 1
+        if (reads > 1) return tree
+        // The first read stalls past the wait, and shows the scene before
+        // the row was drawn:
+        jest.setSystemTime(Date.now() + 130000)
+        const children = tree.children?.filter(
+          ({ text, type }) => text !== spam && type !== 'Switch'
+        )
+        return { ...tree, children }
+      }
+      expect(await settle(readSwitch(device, spam, { fromBuild }))).toBe(true)
+      expect(reads).toBe(2)
+    }
+  )
+
   it('waits for a scene whose header is not there yet', async () => {
     const { device, scene } = await settingsScene(['Asset Settings'], {
       opensAfter: 2
