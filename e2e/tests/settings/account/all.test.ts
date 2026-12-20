@@ -217,6 +217,10 @@ describe('the settings spec', () => {
     ['autoLogoutSeconds', 'Auto Log Off After still shows "1 Hour(s)"'],
     ['contacts', '"Contacts Access" did not turn on'],
     ['bitcoin', 'Bitcoin\'s denomination is "₿" after its change'],
+    [
+      'preferred',
+      'The preferred exchange does not show "Prefer Decentralized" after its change'
+    ],
     ['promotion', 'The promotion does not show'],
     ['currency', 'Default Currency is "USD" after its change']
   ])(
@@ -225,6 +229,14 @@ describe('the settings spec', () => {
       await expectFailure({ ignores }, message)
     }
   )
+
+  it('blames the change, not the sign-out, when another exchange is chosen', async () => {
+    const { steps } = await expectFailure(
+      { prefers: 'Prefer Centralized' },
+      'The preferred exchange does not show "Prefer Decentralized" after its change'
+    )
+    expect(steps).not.toContain('tapOn Logout')
+  })
 
   it("fails the app when the phone's spam filter reaches the peer", async () => {
     await expectFailure(
