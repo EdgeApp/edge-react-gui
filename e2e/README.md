@@ -29,17 +29,17 @@ npm run -s e2e -- select --changed <file>… | --base <ref>
 npm run -s e2e -- world build|verify <world> --stack <handle file>
 ```
 
-| Path                            | Holds                                                                                                                                                                         |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                                                          |
-| `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `swap`, `permissions`, `notifications`, `priceAlert`, `cleanUp`) and fixed `prices` |
-| `core/`                         | the spec, the harness, its context, checkpoints, goldens, media, world tooling, `validate`, the lint, `manifest`, `select`, lanes                                             |
-| `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it                                           |
-| `fixtures/`                     | `stack/apiKeys.json` (the app's key pair), `stack/fixedRates.json`, `stack/coinrank.json`, `stack/captcha.json`, and one folder per world under `worlds/`                     |
-| `goldens.json`, `goldens/edge/` | the goldens' folder and stage parents, and one pin per golden checkpoint                                                                                                      |
-| `lanes.json`                    | the lanes, each with its scenarios in the order they run; see Lanes below                                                                                                     |
-| `manifest.json`                 | every scenario's spec, surfaces, needs, world kind, funds mark, `covers` and its own minutes                                                                                  |
-| `stack/`                        | the control server, copied onto every stack                                                                                                                                   |
+| Path                            | Holds                                                                                                                                                                                    |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                                                                     |
+| `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `swap`, `edgeCli`, `permissions`, `notifications`, `priceAlert`, `cleanUp`) and fixed `prices` |
+| `core/`                         | the spec, the harness, its context, checkpoints, goldens, media, world tooling, `validate`, the lint, `manifest`, `select`, lanes                                                        |
+| `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it                                                      |
+| `fixtures/`                     | `stack/apiKeys.json` (the app's key pair), `stack/fixedRates.json`, `stack/coinrank.json`, `stack/captcha.json`, and one folder per world under `worlds/`                                |
+| `goldens.json`, `goldens/edge/` | the goldens' folder and stage parents, and one pin per golden checkpoint                                                                                                                 |
+| `lanes.json`                    | the lanes, each with its scenarios in the order they run; see Lanes below                                                                                                                |
+| `manifest.json`                 | every scenario's spec, surfaces, needs, world kind, funds mark, `covers` and its own minutes                                                                                             |
+| `stack/`                        | the control server, copied onto every stack                                                                                                                                              |
 
 ## Writing a spec
 
@@ -63,7 +63,8 @@ Then add each scenario to its lane in `lanes.json` and run `manifest`.
 
 A scenario takes an `EdgeE2eContext`: `ctx.device(role)`, the Mason device the
 runner leased for the role; `ctx.platform(role)`; `ctx.app(kind or role)`;
-`ctx.account(role)`, from the world's `accounts.json`; `ctx.stack.control`, the
+`ctx.account(role)`, from the world's `accounts.json`; `ctx.freshAccount()` and
+`ctx.newCredentials()`, for an account nobody has used ([below](#fresh-accounts)); `ctx.stack.control`, the
 stack's control routes; `ctx.secret(name)`, declared names only;
 `ctx.composition`, the modules the app was built from (module → commit, or
 `npm:<version>`; a module the run did not name may be absent);
@@ -137,6 +138,58 @@ after its first checkpoint, and checks it lists the wallets the app shows.
 - Its key is the stack's own `cli` pair, which `stack up` makes for that stack alone and keeps in its handle, and which the runner writes where `--stack` reads a stack's pairs (`~/.edge-cli/stacks/<name>.json` in the session's home). A stack brought up before stacks made their own pairs has none, and a `cli: true` run on it blocks. Its plugins are the ones this checkout's `config.json` turns on (`corePlugins`, `swapPlugins`, `BETA_FEATURES`), not the build's, which come from Mason's secret file. A stack's info server serves every key an empty layer, so the CLI has only the plugins that need no keys beyond those, and core hides a wallet whose plugin is off: a `cli: true` run whose checkout has no `config.json`, or no `corePlugins` in it, stops in its `cli` phase as a harness error, and a scenario that needs particular plugins checks them with `cliRequirePlugins` (the tour asks for bitcoin and ethereum), a harness error when one is off.
 - The CLI's requests never count as the app reaching the stack: the first checkpoint's check that the app sent a request to the stack's login, info or sync host leaves out every request whose user agent is Node's (the CLI engine's, which keeps syncing a signed-in account in the background, and the harness's own). So a scenario may seed state with the CLI before it launches the app, or call it between launch and the first checkpoint.
 - Its engine runs under a short private home, and the runner stops it after the scenario, whatever the scenario's end, keeping its logs in `<runDir>/cli-engine-logs/`. Every call is written to `<runDir>/cli.log`, its variables named and not shown, with every secret the runner knows, each value of 8 or more characters the call passed, each sessionId, each `…Key` field, `otpResetToken` and `pin` hidden.
+
+## Fresh accounts
+
+`ctx.freshAccount()` makes an account nobody has used before, with random
+credentials, on the scenario's stack, and leaves the scenario's CLI signed in
+to it. The spec declares `cli: true`. It answers `{ username, password, pin,
+loginId, sessionId }`, `loginId` in base64 as the login server stores it. Its
+options are:
+
+- `ipValidation`: `bypass`, the default, lets the account's password in from any new device; `enforce` has its next password login from a new device challenged;
+- `shared: true`: in a lane, takes the account its scenarios share, or makes it. The lane drops it after a scenario that does not pass, and outside a lane each call makes one. Only a scenario that leaves the account as it found it may share it. A shared account is never `enforce`, since the next scenario's sign-in would be challenged.
+
+`ctx.newCredentials()` draws a username, password and PIN for an account the
+app itself creates. The call uses no CLI, but a spec whose accounts are made
+during the run is `world: 'fresh'`, which declares `cli: true` all the same.
+Passwords and PINs live in the runner's memory only. The password is hidden in
+every file and line the runner writes; a PIN is too short for that, so never
+log one. A fresh account's username is no secret, and `cli.log` shows it.
+
+A `bypass` account restarts the login server, as a CAPTCHA mode does, and an
+`enforce` one does not. So a scenario makes its accounts before it drives the
+app, in this order:
+
+1. its `bypass` accounts;
+2. its `enforce` account;
+3. any CAPTCHA mode, after every account: each mode but `off` challenges the sign-up that makes one, which then fails with `CHALLENGE_REQUIRED`. With an `enforce` account, call `cliLogout` before `captcha(mode)` and `cliSignIn` after it, as for any other restart (below).
+
+Calls made at once run one after the other, in the order they were made. Any
+failure to make an account is a harness error.
+
+**What `enforce` promises.** The next password login from a new device is
+challenged, from any IP, the runner's included, for as long as the peer (the
+scenario's CLI, signed in to the account) only stays signed in. One limit is
+the IP's and not the account's: each login refused this way stays in the
+access log as a failure, and after three such accounts with no success from
+that IP in six hours, the next is asked for a CAPTCHA first (the per-IP rules
+under `POST /login/captcha` in [The control server](#the-control-server)).
+
+The promise ends when the peer logs in fully again: that adds a success for
+the peer's IP, and a phone that shares the IP is then let in. Each of these
+does it:
+
+- **A pending voucher.** The first challenged login makes one, and the peer's next sync, within about 30 s, is a full login. So only the first attempt is certain to be challenged: check the challenge on that attempt, and do not expect a second one to be refused while it waits for approval.
+- **A change to the login or its keys**: a new wallet, or a new password, PIN, 2FA, recovery or username. The request that makes the change is itself logged as a success.
+- **An approval or rejection of a voucher**, which is logged the same way.
+- **Another online login of the peer**: `login-with-pin`, or any command that signs in from the server.
+- **The end of the peer's engine**, which holds the token that keeps its syncs from being logins: `engine-stop`, a crash, or five minutes with no account signed in, after which the engine stops itself. The next sign-in starts an engine with no token, and its first sync is a full login.
+- **A `/v2/sync` that gets no answer**, above all because the login server restarts: a CAPTCHA mode, an API key or a `bypass` account after this one. A scenario that must restart it calls `cliLogout` first and `cliSignIn` after, within five minutes: nothing syncs in between, and the same engine still holds the token. A lost connection does the same and cannot be ruled out.
+
+To see whether the peer logged in fully, read the `type` of the login's rows
+in the stack's access log (the `login-accesses-…` databases), with `fields`.
+The CLI's engine log cannot show it.
 
 ## The lint
 
@@ -307,7 +360,7 @@ Behind a bearer token it answers:
   }
   ```
 
-- `POST /login/ipValidation { loginId, mode }`: whether the login server challenges a login's (base64) next password login from a new device. `bypass` puts it on `ipValidationBypass` in the `settings` document. `enforce` takes it off and deletes its rows from the access log, since a success of the last 180 days from an IP lets that IP in. The login server restarts only when the list changed, or when it is not answering, as after a call whose restart failed. It answers `{ mode, removed, restarted }`, and a CAPTCHA mode and a world restore both keep the entry;
+- `POST /login/ipValidation { loginId, mode }`: whether the login server challenges a login's (base64) next password login from a new device. `bypass` puts it on `ipValidationBypass` in the `settings` document. `enforce` takes it off and deletes its rows from the access log, since a success of the last 180 days from an IP lets that IP in. The login server restarts only when the list changed, or when it is not answering, as after a call whose restart failed. It answers `{ mode, removed, restarted }`, and a CAPTCHA mode and a world restore both keep the entry. A scenario never calls it: `ctx.freshAccount` does, in the order that keeps an `enforce` account challenged ([Fresh accounts](#fresh-accounts));
 - `POST /couch/docs { db, docs }` and `POST /couch/remove { db, ids }`: write documents into a stack database (never a system one, nor `db_api_keys`, which holds a delivering stack's Firebase sender), replacing any with the same `_id`, and delete them by id, as a test seeds what a server reads and removes it after. Nothing restarts. The rates server answers every rate older than a minute from its `rates_data` rows, so a test that writes yesterday's prices there changes the wallet list's 24-hour change; `rateHistoryDocs()` in `core/rateHistory.ts` turns `{ from, to, crypto, fiat }` entries (USD prices for every five-minute slot from `from` to `to`) into those rows;
 - `POST /push/notify { loginId, title, body }`: sends a push to a login (base64, as worlds store it) through the stack's push server. By default the stack's push server is capture-only: each would-be send is written to the `push-captures` database, which `POST /couch/find` reads, and nothing reaches a phone. A scenario whose `stackOptions` ask for `push: 'deliver'` gets a stack that sends through Firebase instead. Its publish log (`GET /server-log?unit=push-publish`) shows each message the publish daemon takes: `Send to login: <loginId>` for this route, `Send to device: <id>` for a device's own event such as a price alert. After it, a capture-only stack logs `Captured push`, and a delivering one logs any send error, a token Firebase called unregistered (`Disabling device`), or a message the daemon failed to handle (`Failed to handle message`). A successful send and a dropped one (a key row with no `adminsdk`, a device with no token) both log nothing, so only the phone shows that a push was delivered. The Couch routes refuse the push server's `db_api_keys` database, which on such a stack holds the Firebase service account.
 
