@@ -333,11 +333,21 @@ async function endWithin(
 /**
  * An error's kind and never its text, which a currency plugin may fill with
  * an address not yet remembered to hide: our own time limit's message, or
- * the error's name.
+ * the error's name, with its `code` or its cause's when that is a code alone
+ * (`Error (ENOTFOUND)`), which tells a server that cannot be reached from a
+ * plugin's own fault.
  */
 function kindOf(error: unknown): string {
   if (error instanceof TimedOut) return error.message
-  return error instanceof Error ? error.name : typeof error
+  if (!(error instanceof Error)) return typeof error
+  const { code, cause } = error as { code?: unknown; cause?: unknown }
+  const codeOf = (value: unknown): string | undefined =>
+    typeof value === 'string' && /^[A-Z][A-Z0-9_]+$/.test(value)
+      ? value
+      : undefined
+  const found =
+    codeOf(code) ?? codeOf((cause as { code?: unknown } | undefined)?.code)
+  return found == null ? error.name : `${error.name} (${found})`
 }
 
 async function readAddress(wallet: EdgeCurrencyWallet): Promise<string> {

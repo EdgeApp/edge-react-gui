@@ -80,6 +80,8 @@ const spec: WorldSpec = {
 interface FakeOptions {
   /** Wallet types whose address read fails. */
   noAddress?: string[]
+  /** Wallet type → what its address read throws. */
+  addressError?: Record<string, Error>
   /** Wallet types that never finish creating. */
   hang?: string[]
   /** Wallet id → the name a login sees. */
@@ -126,6 +128,8 @@ function makeFakeContext(
       type,
       async sync() {},
       async getAddresses() {
+        const error = opts.addressError?.[type]
+        if (error != null) throw error
         if (opts.noAddress?.includes(type) === true) return []
         return [{ addressType: 'publicAddress', publicAddress: `${type}-addr` }]
       }
@@ -385,6 +389,46 @@ describe('buildWorld', () => {
     expect(
       lines.some(line => line.includes('My Ethereum has no receive address'))
     ).toBe(true)
+  })
+
+  it("says why an address cannot be read by the error's kind and code, never its text", async () => {
+    const address = '0x00000000000000000000000000000000000000B2'
+    const cases: Array<[Error, string]> = [
+      [new Error(`no balance at ${address}`), 'Error'],
+      [
+        Object.assign(new Error(`getaddrinfo ENOTFOUND ${address}`), {
+          code: 'ENOTFOUND'
+        }),
+        'Error (ENOTFOUND)'
+      ],
+      [
+        Object.assign(new TypeError(`fetch failed for ${address}`), {
+          cause: { code: 'ECONNRESET' }
+        }),
+        'TypeError (ECONNRESET)'
+      ],
+      // A code that is not a code alone may quote anything:
+      [Object.assign(new Error('bad'), { code: address }), 'Error']
+    ]
+    for (const [error, kind] of cases) {
+      // A stack of its own for each:
+      couch = makeFakeCouch()
+      created = {}
+      walletCount = 0
+      lines = []
+      await buildWorld(
+        'tiny',
+        spec,
+        key,
+        hosts,
+        deps({ addressError: { 'wallet:ethereum': error } })
+      )
+      const said = lines.filter(line => line.includes('has no receive address'))
+      expect(said).toEqual([
+        `world tiny: My Ethereum has no receive address: ${kind}`
+      ])
+      expect(lines.join('\n')).not.toContain(address)
+    }
   })
 
   it('fails the build when a key cannot be read', async () => {
