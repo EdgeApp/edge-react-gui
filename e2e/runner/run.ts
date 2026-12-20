@@ -898,7 +898,7 @@ export async function runTest(
               now: deps.clock
             })
           },
-          { log: say }
+          { log: say, hide: hideValues }
         )
         await containment.guard(running)
       })

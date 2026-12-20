@@ -103,7 +103,8 @@ export interface RunResult {
   media: MediaRecord[]
 }
 
-export function writeResult(runDir: string, result: RunResult): string {
+/** Writes `result.json`: a `RunResult`, or one with its secrets hidden. */
+export function writeResult(runDir: string, result: unknown): string {
   mkdirSync(runDir, { recursive: true })
   const path = join(runDir, 'result.json')
   writeFileSync(path, JSON.stringify(result, null, 2) + '\n')

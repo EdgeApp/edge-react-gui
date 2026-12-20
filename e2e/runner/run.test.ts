@@ -1646,8 +1646,18 @@ export default {
           "async () => { throw new Error('saw test-secret-in-a-reason-0001') }"
         )
       )
-      const answer = await runTest(deps, options(testFile, { stack: 'p07' }))
+      // Before the teardown too, where a killed runner would leave the file:
+      let atTeardown = ''
+      const { stackDown } = deps
+      deps.stackDown = async id => {
+        const { runsDir } = deps.config
+        const [run] = readdirSync(runsDir)
+        atTeardown = readFileSync(join(runsDir, run, 'result.json'), 'utf8')
+        await stackDown(id)
+      }
+      const answer = await runTest(deps, options(testFile))
       assert.equal(answer.status, 'failed')
+      assert.match(atTeardown, /"reason": "saw <hidden>"/)
       const text = readFileSync(join(answer.runDir, 'result.json'), 'utf8')
       assert.equal(text.includes('test-secret-in-a-reason-0001'), false)
       assert.match(text, /saw <hidden>/)

@@ -64,7 +64,7 @@ export function handoffProblem(spec, scenario, handoff) {
   return undefined
 }
 
-export async function runScenario(spec, scenario, handoff, live) {
+export async function runScenario(spec, scenario, handoff, live, opts) {
   const devices = {}
   for (const role of spec.surfaces[handoff.surface].devices) {
     const device = handoff.devices[role.role]
@@ -102,7 +102,7 @@ export async function runScenario(spec, scenario, handoff, live) {
     handoffDevices: handoff.devices,
     checkpoints: []
   }
-  writeFileSync(join(handoff.runDir, 'result.json'), JSON.stringify(result, null, 2))
+  writeFileSync(join(handoff.runDir, 'result.json'), JSON.stringify(opts?.hide?.(result) ?? result, null, 2))
   return result
 }
 `
