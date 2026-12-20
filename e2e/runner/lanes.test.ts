@@ -2382,6 +2382,61 @@ describe('a lane on a secret world', () => {
     assert.equal(checks(b), 1)
   })
 
+  it('uninstalls the app before the release when the attach for its clear fails', async () => {
+    const b = await secretBench()
+    let kills = 0
+    const after: string[] = []
+    // The stack links' kills and the two stops work; every attach after the
+    // last stop, the clear's, does not:
+    b.fake.devices.fail = ({ method, path }) => {
+      if (path.endsWith('/killApp')) ++kills
+      if (kills < 4) return
+      if (method === 'DELETE') after.push(path.replace(/\/.*$/, ''))
+      if (method === 'POST' && path.endsWith('/attach'))
+        return { status: 500, code: 'DEVICE_ERROR', message: 'no session' }
+    }
+    const answer = await b.lane()
+    const said = b.deps.lines.join('\n')
+    assert.equal(answer.status, 'passed', said)
+    const end = b.events.slice(b.events.lastIndexOf('link'))
+    assert.deepEqual(end.slice(0, 4), ['link', 'kill', 'kill', 'release'])
+    // The uninstall, then the release:
+    assert.deepEqual(after.slice(0, 2), ['devices', 'leases'], said)
+    assert.deepEqual(b.fake.devices.uninstalls.at(-1), {
+      device: IOS,
+      appId: 'co.edgesecure.app'
+    })
+    assert.match(
+      said,
+      /: clearState co\.edgesecure\.app failed \(.*no session.*\), so it is uninstalled\n/
+    )
+    assert.equal(checks(b), 1)
+  })
+
+  it('takes the stack down, not kept, when the scenarios fail and the app cannot be cleared', async () => {
+    const b = await secretBench({ scenarios: { one: as('user', FAIL) } })
+    let clears = 0
+    // The scenario's own clear works; the one before the release, and the
+    // uninstall after it, do not:
+    b.fake.devices.fail = ({ method, path }) =>
+      (path.endsWith('/clearState') && ++clears > 1) ||
+      (method === 'DELETE' && path.includes('/apps/') && clears > 1)
+        ? { status: 502, code: 'DEVICE_ERROR', message: 'gone' }
+        : undefined
+    const answer = await b.lane()
+    const said = b.deps.lines.join('\n')
+    const json = laneJson(answer)
+    assert.deepEqual(
+      json.scenarios.map(({ status }) => status),
+      ['failed'],
+      said
+    )
+    assert.equal(json.stack?.kept, false, said)
+    assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
+    assert.ok(!said.includes('is kept for a re-run'), said)
+    assert.equal(checks(b), 0)
+  })
+
   it('answers unread for every wallet, and asks nothing, while something may still change the stack', async () => {
     const tap = "await ctx.device('phone').tapOn({ text: 'x' })"
     const cases: Array<{
@@ -2389,10 +2444,14 @@ describe('a lane on a secret world', () => {
       second: string
       change: (b: SecretBench) => void
       statuses: RunStatus[]
+      /** The event just before the release, when it is asserted. */
+      beforeRelease?: string
     }> = [
       {
         why: 'the app could not be stopped',
         second: as('user'),
+        // Cleared all the same, before the phone goes back:
+        beforeRelease: 'clear',
         change: b => {
           let kills = 0
           // The stack link's kills work, and so does the stop between two:
@@ -2464,7 +2523,7 @@ describe('a lane on a secret world', () => {
         statuses: ['harness-error']
       }
     ]
-    for (const { why, second, change, statuses } of cases) {
+    for (const { why, second, change, statuses, beforeRelease } of cases) {
       const b = await secretBench({
         scenarios: { one: as('user'), two: second }
       })
@@ -2491,6 +2550,12 @@ describe('a lane on a secret world', () => {
       assert.equal(checks(b), 0)
       assert.equal(count(b.events, 'rpc'), 0)
       assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
+      if (beforeRelease != null)
+        assert.equal(
+          b.events[b.events.lastIndexOf('release') - 1],
+          beforeRelease,
+          said
+        )
     }
   })
 

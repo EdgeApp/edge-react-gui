@@ -502,18 +502,18 @@ export async function stopApp(
  * Clears the app on a phone a lane signed in to a secret world's account on,
  * before the phone goes back to Mason: else the next holder would open Edge
  * to that account's username, its login stash (the PIN key with it) still on
- * the phone. `clearState`, on a fresh attach; when that fails, an uninstall,
- * as installBuild does, and the next run installs the app again. Throws when
- * both fail.
+ * the phone. `clearState`, on a fresh attach; when either fails, an
+ * uninstall, which needs no attach (installBuild's), and the next run installs
+ * the app again. Throws when the uninstall fails too.
  */
 export async function clearApp(
   ctx: AppsContext,
   app: InstalledApp
 ): Promise<void> {
-  const { state } = await attachApp(ctx, app)
   const { deviceId, appId } = app
   ctx.say(`${deviceId}: clearState ${appId}, signed in to a secret world`)
   try {
+    const { state } = await attachApp(ctx, app)
     await state.device.clearState({ appId })
     return
   } catch (error) {
