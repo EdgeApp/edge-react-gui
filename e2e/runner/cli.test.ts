@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   statSync,
   symlinkSync,
@@ -898,7 +900,20 @@ describe('world capture and verify', () => {
       [['verify', 'hello', '--stack', 's'], /hello is a public world: npm run/],
       [['build', 'secret-x', '--stack', 's'], /^blocked: usage/],
       [['verify', 'secret-x', 'y', '--stack', 's'], /^blocked: usage/],
-      [['capture', 'secret-x', '--bogus', 's'], /unknown flag --bogus/]
+      [['capture', 'secret-x', '--bogus', 's'], /unknown flag --bogus/],
+      // A capture's flags on a verify, which would be of another world:
+      [
+        ['verify', 'secret-x', '--stack', 's', '--as', 'secret-y'],
+        /unknown flag --as/
+      ],
+      [
+        ['verify', 'secret-x', '--stack', 's', '--accounts', 'a.json'],
+        /unknown flag --accounts/
+      ],
+      [
+        ['verify', 'secret-x', '--stack', 's', '--secret'],
+        /unknown flag --secret/
+      ]
     ]
     for (const [args, pattern] of cases) {
       assert.equal(await run(['world', ...args]), 2, args.join(' '))
@@ -929,6 +944,7 @@ describe('world capture and verify', () => {
       rootLoginId: '1',
       allKeys: [],
       currencyWallets: {},
+      currencyWalletErrors: {},
       sync: async () => {},
       waitForAllWallets: async () => {},
       logout: async () => {}
@@ -948,7 +964,11 @@ describe('world capture and verify', () => {
     const restored: string[] = []
     world.control = () => ({
       captureWorld: async () => ({
-        couch: { 'login-logins': [{ _id: 'AA==', _rev: '1-a' }] }
+        couch: {
+          'login-logins': [{ _id: 'AA==', _rev: '1-a' }],
+          'login-key-boxes': [],
+          sync_store: []
+        }
       }),
       restoreWorld: async restoredName => {
         restored.push(restoredName)
@@ -971,6 +991,34 @@ describe('world capture and verify', () => {
     assert.deepEqual(restored, [name])
     assert.equal(lines[lines.length - 1], `world ${name}: verified`)
     assert.equal(new Set(hosts).size, 1)
+
+    // Each path starts there, and `--as` pins the other world alone:
+    const pin = readFileSync(join(dir, 'pin.sha256'), 'utf8')
+    const handle = join(
+      ...[home, '.cache', 'edge-e2e', 'stacks', `${UP_ID}.json`]
+    )
+    cpSync(handle, join(home, 'handle.json'))
+    cpSync(gui.apiKeysPath, join(home, 'keys.json'))
+    const typed = { ...MASON_ENV, INIT_CWD: home }
+    const files = ['--stack', './handle.json', '--api-keys', './keys.json']
+    assert.equal(
+      await run(
+        [
+          ...['world', 'capture', name, '--secret', '--as', 'secret-other'],
+          ...[...files, '--accounts', 'accounts.json']
+        ],
+        typed
+      ),
+      0,
+      lines.join('\n')
+    )
+    assert.equal(readFileSync(join(dir, 'pin.sha256'), 'utf8'), pin)
+    const other = join(dir, '..', 'secret-other', 'pin.sha256')
+    assert.notEqual(readFileSync(other, 'utf8'), pin)
+    assert.equal(
+      await run(['world', 'verify', 'secret-other', ...files], typed),
+      0
+    )
 
     // A failed login is exit 1, and hides what core quotes:
     login.error = new Error(`no login with ${PASSWORD}`)

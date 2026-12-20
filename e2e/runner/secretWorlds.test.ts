@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import {
+import fs, {
   chmodSync,
   cpSync,
   existsSync,
@@ -29,6 +29,7 @@ import {
 } from 'edge-core-js'
 
 import type { WorldFiles } from '../stack/world'
+import { sha256Of } from './goldens'
 import { CHECKOUT } from './load'
 import { forgetAll, isRemembered } from './redact'
 import {
@@ -75,6 +76,8 @@ interface FakeWallet {
   hidden?: boolean
   /** The context did not load its plugin, so only its key is seen. */
   unloaded?: boolean
+  /** Why it did not load. */
+  error?: Error
 }
 
 const BITCOIN: FakeWallet = {
@@ -162,8 +165,11 @@ function fakeContext(): EdgeContext {
     const loaded = bench.wallets
       .map((wallet, i) => ({ ...wallet, id: `wallet-id-${i}` }))
       .filter(
-        ({ archived, deleted, unloaded }) =>
-          archived !== true && deleted !== true && unloaded !== true
+        ({ archived, deleted, error, unloaded }) =>
+          archived !== true &&
+          deleted !== true &&
+          unloaded !== true &&
+          error == null
       )
     const currencyWallets = Object.fromEntries(
       loaded.map(({ id, name, type, address }) => [
@@ -192,6 +198,11 @@ function fakeContext(): EdgeContext {
         }))
       ],
       currencyWallets,
+      currencyWalletErrors: Object.fromEntries(
+        bench.wallets.flatMap(({ error }, i) =>
+          error == null ? [] : [[`wallet-id-${i}`, error]]
+        )
+      ),
       getRawPrivateKey: async () => ({ syncKey: 'AAEC' }),
       sync: async () => {},
       waitForAllWallets: async () => {},
@@ -396,6 +407,47 @@ describe('world capture', () => {
     assert.deepEqual(readdirSync(join(bench.home, 'scratch')), [])
   })
 
+  it('hides what it has read of the accounts from then on', async () => {
+    await capture(declare([declared()]))
+    const loginId = loginIdOf(NORMALIZED).toString('base64')
+    for (const text of [
+      EVM_ADDRESS,
+      EVM_ADDRESS.toLowerCase(),
+      BTC_ADDRESS,
+      'wallet-id-0',
+      'wallet-id-1',
+      loginId
+    ])
+      assert.ok(isRemembered(text), text)
+
+    // So the stack's text of a failed read is hidden too:
+    forgetAll()
+    bench.deps.control = () => ({
+      captureWorld: async () => {
+        throw new Error(`no ${loginId} of ${BTC_ADDRESS}`)
+      },
+      restoreWorld: async () => {}
+    })
+    await blocks(
+      capture(declare([declared()])),
+      /reading the documents: no <hidden> of <hidden>$/,
+      'HarnessFault'
+    )
+  })
+
+  it('takes capturedAt before it signs in, so a send during the capture is later', async () => {
+    const world = declare([declared()])
+    let time = NOW.getTime()
+    bench.deps.now = () => new Date(time)
+    bench.deps.openContext = async () => {
+      time += 60_000
+      return fakeContext()
+    }
+    await capture(world)
+    const files = await fetchSecretWorld(bench.deps, world)
+    assert.equal(files.accounts.capturedAt, NOW.toISOString())
+  })
+
   it('prints both totals beside their limits, and what to copy', async () => {
     const world = declare([declared()])
     await capture(world)
@@ -451,6 +503,9 @@ describe('world capture', () => {
     await blocks(capture(world, { accounts: 'link.json' }), /a symbolic link/)
     await blocks(capture(world, { accounts: 'scratch' }), /not a regular file/)
     await blocks(capture(world, { accounts: 'gone.json' }), /ENOENT/)
+    // Nobody writes to this pipe, so a read that waited would never end:
+    execFileSync('mkfifo', ['-m', '600', join(bench.home, 'pipe')])
+    await blocks(capture(world, { accounts: 'pipe' }), /not a regular file/)
 
     // In a repository, also through a folder that links into it:
     const repo = join(bench.home, 'repo')
@@ -507,6 +562,20 @@ describe('world capture', () => {
     }
   )
 
+  it('refuses an accounts file that is replaced while it is checked', async t => {
+    const world = declare([declared()])
+    const { realpathSync: real } = fs
+    t.mock.method(fs, 'realpathSync', (path: string, ...rest: object[]) => {
+      // Node's own loader asks too:
+      if (path !== bench.accountsFile) return real(path, ...rest)
+      writeFileSync(`${path}.new`, '{}', { mode: 0o600 })
+      fs.renameSync(`${path}.new`, path)
+      return real(path)
+    })
+    await blocks(capture(world), /was replaced while it was read/)
+    assert.deepEqual(bench.asked, [])
+  })
+
   it("refuses an accounts file of another user's", async t => {
     const world = declare([declared()])
     const uid = process.getuid?.() ?? 0
@@ -519,6 +588,8 @@ describe('world capture', () => {
     const cases: Array<[unknown, RegExp]> = [
       [`{"accounts": [{"password": "${PASSWORD}`, /the file is not JSON/],
       ['[]', /no accounts list/],
+      ['null', /no accounts list/],
+      ['{"accounts":{}}', /no accounts list/],
       [[], /no account has the role user/],
       [
         [credentials(), credentials({ role: NORMALIZED })],
@@ -548,16 +619,36 @@ describe('world capture', () => {
     const enforce = declared({ ipValidation: 'enforce' })
     await blocks(
       capture(declare([enforce])),
-      /gives user ipValidation enforce; .* are all bypass/
+      /accounts\[0\] \(user\) needs ipValidation: 'bypass'$/
     )
     const solana = declared({ wallets: [{ type: 'wallet:solana', name: 'S' }] })
     await blocks(capture(declare([solana])), /gives user a wallet on solana/)
     await blocks(capture(declare([])), /declares no accounts/)
-    await blocks(capture(declare([{}])), /a role and wallets/)
+    await blocks(
+      capture(declare([{}])),
+      /accounts\[0\] \(undefined\) needs a role/
+    )
+    for (const wallet of [null, {}, { type: 'wallet:bitcoin' }, { name: 'C' }])
+      await blocks(
+        capture(declare([declared(), declared({ wallets: [wallet] })])),
+        /accounts\[1\] \(user\) needs wallets, each with a type and a name$/
+      )
+    // A public world's file holds them, and a secret one's may not:
+    const open = declared({ username: USERNAME, password: PASSWORD, pin: PIN })
+    await blocks(
+      capture(declare([open])),
+      /accounts\[0\] \(user\) is secret, so it may not give a username$/
+    )
     const broken = declare([])
     writeFileSync(join(worldDir(broken), 'world.ts'), 'throw new Error("no")')
     await blocks(capture(broken), /world\.ts does not load: Error: no/)
     assert.deepEqual(bench.asked, [])
+  })
+
+  it('captures a public world whose declaration holds the credentials', async () => {
+    const open = declared({ username: USERNAME, password: PASSWORD, pin: PIN })
+    await capture(declare([open], 'public-open'), { as: 'secret-open' })
+    assert.notEqual(pinOf('secret-open'), undefined)
   })
 
   it("takes the public worlds' own usernames", async () => {
@@ -627,8 +718,49 @@ describe('world capture', () => {
     assert.notEqual(pinOf(world), undefined)
   })
 
-  it('blocks on an EVM wallet with no address or no nonce to compare with', async () => {
+  it('says why a wallet did not load, and not that the account lacks it', async () => {
     const world = declare([declared()])
+    const error = new Error(`the sync server is away, ${BTC_ADDRESS}`)
+    bench.wallets = [{ ...BITCOIN, error }, ETHEREUM]
+    await assert.rejects(capture(world), (failed: Error) => {
+      assert.equal(failed.name, 'HarnessFault')
+      assert.match(
+        failed.message,
+        /user's wallet:bitcoin wallet did not load: Error: the sync server is/
+      )
+      return true
+    })
+    nothingLeft(world)
+  })
+
+  it('gives up on a core that does not open or sign in, and clears up', async () => {
+    bench.deps.walletTimeoutMs = 20
+    const never = async (): Promise<never> => await new Promise(() => {})
+    bench.deps.openContext = never
+    const world = declare([declared()])
+    await blocks(
+      capture(world),
+      /reading the accounts: Opening edge-core-js took longer than 0\.02s/,
+      'HarnessFault'
+    )
+    nothingLeft(world)
+    bench.deps.openContext = async () => ({
+      ...fakeContext(),
+      loginWithPassword: never
+    })
+    await blocks(
+      capture(world),
+      /reading the accounts: user's sign-in took longer than 0\.02s/,
+      'HarnessFault'
+    )
+    nothingLeft(world)
+  })
+
+  it('blocks on a wallet with no address to hide, or no nonce to compare with', async () => {
+    const world = declare([declared()])
+    bench.wallets = [{ ...BITCOIN, address: undefined }, ETHEREUM]
+    await blocks(capture(world), /user's wallet:bitcoin wallet has no address/)
+    nothingLeft(world)
     bench.wallets = [BITCOIN, { ...ETHEREUM, address: undefined }]
     await blocks(capture(world), /user's wallet:ethereum wallet has no address/)
     nothingLeft(world)
@@ -673,6 +805,7 @@ describe('world capture', () => {
     const world = declare([declared()])
     const [login] = bench.docs['login-logins']
     bench.docs = {
+      ...bench.docs,
       'login-logins': [login],
       sync_store: Array.from({ length: 5000 }, (_, i) => ({
         _id: `repo:${i}`,
@@ -681,6 +814,11 @@ describe('world capture', () => {
     }
     await blocks(capture(world), /holds 5001 documents, over the limit of 5000/)
     nothingLeft(world)
+    bench.docs.sync_store.pop()
+    const full = declare([declared()])
+    await capture(full)
+    assert.notEqual(pinOf(full), undefined)
+    bench.s3.objects.clear()
 
     bench.docs.sync_store = [
       { _id: 'repo:1', _rev: '1-a', box: 'x'.repeat(16 * 1024 * 1024) }
@@ -689,10 +827,54 @@ describe('world capture', () => {
     nothingLeft(world)
   })
 
-  it('refuses a stack that answers databases no world may hold', async () => {
+  it("refuses a stack's answer that is no capture of the accounts", async () => {
+    const { 'login-logins': logins, ...rest } = bench.docs
+    const cases: Array<[unknown, RegExp]> = [
+      [undefined, /the stack answered no login-logins$/],
+      [null, /the stack answered no login-logins$/],
+      [{}, /the stack answered no login-logins$/],
+      [rest, /the stack answered no login-logins$/],
+      [{ ...bench.docs, 'login-logins': [null] }, /a list of documents/],
+      [{ ...bench.docs, 'login-settings': [] }, /writes login-settings/],
+      [
+        {
+          ...bench.docs,
+          'login-logins': logins.map(doc => ({ ...doc, _id: 'other' }))
+        },
+        /no login document of user's$/
+      ]
+    ]
+    for (const [docs, pattern] of cases) {
+      const world = declare([declared()])
+      bench.docs = docs as WorldFiles['couch']
+      await blocks(
+        capture(world),
+        new RegExp(`reading the documents: .*${pattern.source}`),
+        'HarnessFault'
+      )
+      nothingLeft(world)
+    }
+  })
+
+  it('says which step an unreachable Space or stack stopped', async () => {
     const world = declare([declared()])
-    bench.docs['login-settings'] = []
-    await assert.rejects(capture(world), /writes login-settings/)
+    const down = async (): Promise<never> => {
+      throw new Error('403')
+    }
+    const { readStack } = bench.deps
+    bench.deps.readStack = down
+    await blocks(
+      capture(world),
+      new RegExp(`world ${world}: finding the stack: 403`),
+      'HarnessFault'
+    )
+    bench.deps.readStack = readStack
+    bench.deps.store = down
+    await blocks(
+      capture(world),
+      new RegExp(`world ${world}: opening the testing Space: 403`),
+      'HarnessFault'
+    )
     nothingLeft(world)
   })
 })
@@ -755,6 +937,55 @@ describe('a capture that stops halfway', () => {
     assert.deepEqual([...bench.s3.objects.keys()], blobs)
   })
 
+  it('deletes the blob, and says what stopped it, when its directory cannot go', async t => {
+    const world = 'secret-crowded'
+    const source = declare([declared()], 'public-five')
+    const { renameSync } = fs
+    t.mock.method(fs, 'renameSync', (from: string, to: string) => {
+      if (!to.endsWith('pin.sha256')) {
+        renameSync(from, to)
+        return
+      }
+      writeFileSync(join(worldDir(world), 'world.ts'), 'written meanwhile')
+      throw new Error('the pin cannot be written')
+    })
+    await blocks(
+      capture(source, { as: world }),
+      /storing the blob: the pin cannot be written$/,
+      'HarnessFault'
+    )
+    assert.equal(bench.s3.objects.size, 0)
+    assert.deepEqual(readdirSync(worldDir(world)), ['world.ts'])
+    assert.match(
+      bench.lines.at(-1) ?? '',
+      new RegExp(`^world ${world}: left .*/${world} behind: ENOTEMPTY`)
+    )
+  })
+
+  it('leaves a directory it did not make', async t => {
+    const world = 'secret-mine'
+    const source = declare([declared()], 'public-six')
+    mkdirSync(worldDir(world))
+    t.mock.method(fs, 'renameSync', () => {
+      throw new Error('gone')
+    })
+    await blocks(capture(source, { as: world }), /gone/, 'HarnessFault')
+    assert.deepEqual(readdirSync(worldDir(world)), [])
+  })
+
+  it('names the blob before it uploads it, for a process killed after', async () => {
+    const world = declare([declared()])
+    const { putObject } = bench.s3
+    let said = ''
+    bench.s3.putObject = async (...args) => {
+      said = bench.lines.at(-1) ?? ''
+      await putObject(...args)
+    }
+    await capture(world)
+    const key = blobKey(world, (pinOf(world) ?? '').trim())
+    assert.equal(said, `world ${world}: uploading ${key}`)
+  })
+
   it('keeps a blob that was there before, and names one it cannot delete', async () => {
     const source = declare([declared()], 'public-four')
     const world = 'secret-again'
@@ -783,8 +1014,6 @@ describe('a capture that stops halfway', () => {
         `world ${world}: left behind in the testing Space: ${key} (Error: the deleteObject failed)`
       )
     )
-    // Its name was printed before the upload too, for a killed process:
-    assert.ok(bench.lines.includes(`world ${world}: uploading ${key}`))
     bench.s3.getObject = getObject
   })
 })
@@ -806,8 +1035,7 @@ describe('reading a secret world back', () => {
     const files = await fetchSecretWorld(bench.deps, world)
     edit(files)
     const blob = packWorld(files)
-    const { createHash } = require('node:crypto')
-    const sha: string = createHash('sha256').update(blob).digest('hex')
+    const sha = sha256Of(blob)
     bench.s3.objects.set(`${BUCKET}/${blobKey(world, sha)}`, blob)
     writeFileSync(join(worldDir(world), 'pin.sha256'), sha)
   }
@@ -849,7 +1077,9 @@ describe('reading a secret world back', () => {
       JSON.stringify(PASSWORD).slice(1, -1),
       EVM_ADDRESS,
       EVM_ADDRESS.toLowerCase(),
-      BTC_ADDRESS
+      BTC_ADDRESS,
+      ...files.accounts.accounts[0].loginIds,
+      ...files.accounts.accounts[0].repos
     ])
       assert.ok(isRemembered(text), text)
     assert.ok(!isRemembered(PIN))
@@ -872,12 +1102,60 @@ describe('reading a secret world back', () => {
       [
         files => (files.accounts.accounts[0].wallets[0].type = 'wallet:solana'),
         /no reader tells a spend on solana/
+      ],
+      [
+        files => delete files.accounts.accounts[0].wallets[0].receiveAddress,
+        /wallet:bitcoin has no address/
       ]
     ]
     for (const [edit, pattern] of cases) {
       const world = await captured()
       await pinBlob(world, edit)
       await blocks(fetchSecretWorld(bench.deps, world), pattern)
+    }
+  })
+
+  it('tells an unreachable Space or stack from a world that does not verify', async () => {
+    const world = await captured()
+    const verify = async (): Promise<unknown> =>
+      await verifySecretWorld(bench.deps, { world, stack: 'stack.json' })
+    bench.deps.readStack = async () => {
+      throw new Error('no relay')
+    }
+    await blocks(
+      verify(),
+      new RegExp(`^world ${world}: finding the stack: no relay`),
+      'HarnessFault'
+    )
+    bench.s3.getObject = async () => {
+      throw new Error('the Space answered 403')
+    }
+    await blocks(
+      verify(),
+      new RegExp(`^world ${world}: fetching its blob: the Space answered 403`),
+      'HarnessFault'
+    )
+    bench.s3.getObject = async () => undefined
+    await blocks(verify(), /fetching its blob: .* has no blob/)
+  })
+
+  it('fails verify when core does not sign in again', async () => {
+    const world = await captured()
+    bench.deps.walletTimeoutMs = 20
+    const never = async (): Promise<never> => await new Promise(() => {})
+    for (const method of ['loginWithPassword', 'loginWithPIN']) {
+      bench.deps.openContext = async () => ({
+        ...fakeContext(),
+        [method]: never
+      })
+      assert.equal(
+        await verifySecretWorld(bench.deps, { world, stack: 'stack.json' }),
+        false
+      )
+      assert.match(
+        bench.lines.at(-2) ?? '',
+        /login failed: Error: The sign-in took longer than 0\.02s$/
+      )
     }
   })
 
@@ -950,6 +1228,18 @@ describe('what edge-core-js leaves behind', () => {
     await capture(declare([declared()]))
     assert.deepEqual(scratch(), ['edge-e2e-other-999999999-c', alive].sort())
   })
+
+  it('may be swept by another command first', async t => {
+    const { readdirSync: list } = fs
+    const gone = 'edge-e2e-secret-999999999-cccccc'
+    t.mock.method(fs, 'readdirSync', (...args: [string]) => [
+      ...list(...args),
+      ...(args[0] === bench.deps.scratchRoot ? [gone] : [])
+    ])
+    const world = declare([declared()])
+    await capture(world)
+    assert.notEqual(pinOf(world), undefined)
+  })
 })
 
 describe('what is printed', () => {
@@ -1018,6 +1308,7 @@ const fakeBitcoin: any = () => ({
     killEngine: async () => {},
     changeUserSettings: async () => {},
     resyncBlockchain: async () => {},
+    addGapLimitAddresses: async () => {},
     getBlockHeight: () => 1,
     getBalance: () => '0',
     getAddresses: async () => [{ publicAddress: BTC_ADDRESS }],
@@ -1030,6 +1321,8 @@ const fakeBitcoin: any = () => ({
 
 describe('with the real edge-core-js', () => {
   let user: EdgeFakeUser
+  /** The same, before its wallet was deleted. */
+  let hiding: EdgeFakeUser
   /** Every line core wrote to `console.info`. */
   let logged: string[]
   /** Closed after each test, since an open one keeps this process going. */
@@ -1037,9 +1330,9 @@ describe('with the real edge-core-js', () => {
 
   /** A world that holds the user, its log where `onLog` says, or core's own place for it. */
   const openReal =
-    (onWorld: (context: EdgeContext) => void = () => {}) =>
+    (onWorld: (context: EdgeContext) => void = () => {}, who = user) =>
     async (opts: { onLog?: any }): Promise<EdgeContext> => {
-      const world = await makeFakeEdgeWorld([user], { onLog: opts.onLog })
+      const world = await makeFakeEdgeWorld([who], { onLog: opts.onLog })
       worlds.push(world)
       const context = await world.makeEdgeContext({
         apiKey: '',
@@ -1076,14 +1369,16 @@ describe('with the real edge-core-js', () => {
       Object.values(account.currencyWallets).find(w => w.name === name)?.id ??
       ''
     const [spare, old] = [idOf('Spare'), idOf('Old')]
-    await account.changeWalletStates({
-      [spare]: { hidden: true },
-      [old]: { deleted: true }
-    })
-    for (const wallet of Object.values(account.currencyWallets))
-      await wallet.sync()
-    await account.sync()
-    user = await world.dumpFakeUser(account)
+    const dump = async (): Promise<EdgeFakeUser> => {
+      for (const wallet of Object.values(account.currencyWallets))
+        await wallet.sync()
+      await account.sync()
+      return await world.dumpFakeUser(account)
+    }
+    await account.changeWalletStates({ [spare]: { hidden: true } })
+    hiding = await dump()
+    await account.changeWalletStates({ [old]: { deleted: true } })
+    user = await dump()
     await world.close()
   })
 
@@ -1127,6 +1422,12 @@ describe('with the real edge-core-js', () => {
   it('sees a hidden and a deleted wallet, and writes nothing to console', async () => {
     const coins = [{ type: 'wallet:bitcoin', name: 'Coins' }]
     bench.deps.walletTimeoutMs = 20000
+    const two = [...coins, { type: 'wallet:bitcoin', name: 'Old' }]
+    bench.deps.openContext = openReal(undefined, hiding)
+    await blocks(
+      capture(declare([declared({ wallets: two })])),
+      /does not declare: hidden wallet:bitcoin$/
+    )
     bench.deps.openContext = openReal()
     await blocks(
       capture(declare([declared({ wallets: coins })])),
