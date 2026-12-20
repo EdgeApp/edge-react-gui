@@ -1,6 +1,7 @@
 import type { EdgeE2eContext } from '../core/context'
 import { ELEMENT_TIMEOUT_MS } from '../core/device'
 import { scrollToEnd } from './navigation'
+import { answerForget, type ForgetAnswer } from './savedAccounts'
 import { tapFirm } from './tap'
 
 /**
@@ -61,4 +62,43 @@ export async function openSettings(
   })
   if (atFoot) await scrollToEnd(ctx, role)
   await tapFirm(device, { text: row })
+}
+
+/** From a scene with the menu button, logs out through the side menu. */
+export async function logout(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  await openSideMenu(ctx, role)
+  await tapFirm(ctx.device(role), { text: 'Logout' })
+}
+
+/**
+ * Opens the side menu and, in it, the list of the other saved accounts,
+ * the most recent login first.
+ */
+export async function openAccountList(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  await openSideMenu(ctx, role)
+  await tapFirm(device, { id: 'downArrow' })
+  await device.waitForAnimationToEnd({})
+}
+
+/**
+ * In the side menu's open account list, asks to forget `username` and
+ * answers `cancel` or `forget`. Every account's button has the same id, so
+ * the rig takes the first, the most recent other login's, and fails before
+ * any answer when the question names another account.
+ */
+export async function forgetFromMenu(
+  ctx: EdgeE2eContext,
+  username: string,
+  answer: ForgetAnswer,
+  role?: string
+): Promise<void> {
+  await tapFirm(ctx.device(role), { id: 'sideMenuClose', index: '0' })
+  await answerForget(ctx, username, answer, role)
 }

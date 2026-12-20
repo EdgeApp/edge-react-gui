@@ -11,6 +11,24 @@ export interface DismissOptions {
 }
 
 /**
+ * Dismisses the "How did you discover Edge?" survey if it shows. It shows
+ * once per install, and an iPhone's notifications sheet puts it off from the
+ * first login to the second, so a scenario that signs in to a second
+ * existing account calls this after that login.
+ */
+export async function dismissSurvey(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  await ctx.device(role).tapOn({
+    text: 'Dismiss',
+    below: { text: 'How Did You Discover Edge?' },
+    optional: true,
+    timeout: ELEMENT_TIMEOUT_MS
+  })
+}
+
+/**
  * Dismisses what a first login may put up: the notifications sheet, the
  * "How did you discover Edge?" survey and the web3 handle offer. Each is
  * optional, since which ones show depends on the account and the device.
@@ -43,12 +61,7 @@ export async function dismissModals(
       timeout: ELEMENT_TIMEOUT_MS
     })
   }
-  await device.tapOn({
-    text: 'Dismiss',
-    below: { text: 'How Did You Discover Edge?' },
-    optional: true,
-    timeout: ELEMENT_TIMEOUT_MS
-  })
+  await dismissSurvey(ctx, role)
   await device.tapOn({
     text: 'Not Now',
     below: { text: 'Claim Your Web3 Handle' },
