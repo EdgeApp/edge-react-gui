@@ -1008,6 +1008,62 @@
       "minutes": 23,
       "spec": "settings/account/all",
       "file": "e2e/tests/settings/account/all.e2e.ts"
+    },
+    {
+      "id": "sync/crossDevice/cli#walletsAndSettings",
+      "title": "Wallet changes cross between a signed-in phone and the CLI without a new login",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/WalletListMenuActions.tsx",
+        "src/cli/engine/routes/account.ts",
+        "src/cli/engine/routes/keys.ts",
+        "src/cli/engine/routes/wallets.ts",
+        "src/components/modals/WalletListMenuModal.tsx",
+        "src/components/modals/WalletSettingsModal.tsx",
+        "src/components/scenes/WalletListScene.tsx",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/components/themed/WalletListSwipeableCurrencyRow.tsx",
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/pollUntil.ts",
+        "e2e/rigs/walletList.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "spec": "sync/crossDevice/cli",
+      "file": "e2e/tests/sync/crossDevice/cli.e2e.ts"
     }
   ]
 }

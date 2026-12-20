@@ -1,4 +1,5 @@
-import type { CliRunner } from '../core/cliCalls'
+import { callCli, type CliOptions, type CliRunner } from '../core/cliCalls'
+import type { EdgeE2eContext } from '../core/context'
 
 /** The CLI's answers to the tour's calls on the hello world, by command. */
 export const HELLO_CLI_ANSWERS: Record<string, object> = {
@@ -33,4 +34,31 @@ export function makeFakeCli(
       }
     }
   }
+}
+
+/** What a fake CLI call answers; no output unless it says. */
+export interface FakeCliAnswer {
+  code: number
+  stdout?: string
+  stderr?: string
+  killed?: boolean
+}
+
+/** A context whose CLI gives `answer` for each call, through `ctx.cli`'s own checks. */
+export function makeCliContext(answer: (args: string[]) => FakeCliAnswer): {
+  ctx: EdgeE2eContext
+  calls: string[][]
+} {
+  const calls: string[][] = []
+  const runner: CliRunner = {
+    run: async args => {
+      calls.push(args)
+      return { stdout: '', stderr: '', ...answer(args) }
+    }
+  }
+  const ctx = {
+    cli: async (args: string[], opts: CliOptions = {}) =>
+      await callCli(runner, args, opts, () => {})
+  } as unknown as EdgeE2eContext
+  return { ctx, calls }
 }
