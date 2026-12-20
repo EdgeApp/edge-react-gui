@@ -28,7 +28,7 @@ import { emptyToUndefined } from '../envValue'
 import { renderFlagHelp } from '../flagTable'
 import { CLI_VERSION } from '../version'
 import { API_VERSION } from './apiVersion'
-import { defaultDirectory, loadConfigFrom } from './cliConfig'
+import { loadConfigFrom, resolveDirectory } from './cliConfig'
 import { secureDataDir } from './dataDir'
 import {
   claimRunFile,
@@ -46,7 +46,6 @@ import {
 import { EngineUsageError, parseEngineArgs } from './engineArgs'
 import { errorMessage } from './errors'
 import { EventHub } from './events'
-import { FAKE_SERVERS } from './fakeServers'
 import { IdleShutdown } from './idleShutdown'
 import { EngineLogger, type EngineReporter, sweepOldLogs } from './logger'
 import { makeCoreContext } from './makeCoreContext'
@@ -54,6 +53,7 @@ import { ObjectHandleStore } from './objectHandles'
 import { type EngineState, Router } from './router'
 import { registerRoutes } from './routes'
 import { createRequestHandler, listenTcp, listenUnix } from './server'
+import { resolveServerMode } from './serverMode'
 import { SessionStore } from './sessions'
 import {
   CORE_TEARDOWN_WAIT_MS,
@@ -62,7 +62,6 @@ import {
   SHUTDOWN_DRAIN_MS
 } from './shutdownTiming'
 import { makeSweepTicker } from './sweepTicker'
-import { TESTER_SERVERS } from './testerServers'
 import {
   allowedHostnamesFor,
   makeTcpToken,
@@ -112,12 +111,18 @@ async function main(): Promise<void> {
     args.configPath
   )
   const appId = args.appId ?? fileConfig.appId ?? ''
-  const directory =
-    args.directory ??
-    fileConfig.directory ??
-    fileConfig.workingDir ??
-    defaultDirectory()
-  const testMode = args.testMode || fileConfig.testMode === true
+  const directory = resolveDirectory({
+    explicit: args.directory,
+    file: fileConfig,
+    stack: args.stack
+  })
+  // The same function the client resolves it with, so both hash one profile.
+  const { testMode, stack, loginServer } = resolveServerMode({
+    test: args.testMode,
+    fileTestMode: fileConfig.testMode === true,
+    fake: args.fake,
+    stack: args.stack
+  })
   // Two distinct things, deliberately. An *explicit* key — `-k`, or
   // `EDGE_CLI_API_KEY` which is how the client forwards one without putting
   // a credential on a command line `ps` shows to every user — is an
@@ -130,18 +135,10 @@ async function main(): Promise<void> {
     args.apiKey ?? emptyToUndefined(process.env.EDGE_CLI_API_KEY)
   const configApiKey = fileConfig.apiKey
 
-  // The fake world is its own profile, so a fake engine never answers on the
-  // socket a real one is using, or vice versa.
-  const profile = profileHash({
-    appId,
-    directory,
-    testMode,
-    loginServer: args.fake
-      ? FAKE_SERVERS.loginServer
-      : testMode
-      ? TESTER_SERVERS.loginServer
-      : undefined
-  })
+  // The fake world and each stack are their own profiles, so a fake or a
+  // stack engine never answers on the socket a real one is using, or vice
+  // versa.
+  const profile = profileHash({ appId, directory, testMode, loginServer })
   const logger = new EngineLogger(profile)
   /**
    * Both sinks, for everything in this engine that reports a failure.
@@ -205,6 +202,7 @@ async function main(): Promise<void> {
     appId,
     directory,
     testMode,
+    stack,
     locale: args.locale
   })
 
@@ -283,6 +281,7 @@ async function main(): Promise<void> {
     directory,
     testMode,
     fake: args.fake,
+    stack,
     events,
     logger
   })
@@ -593,8 +592,8 @@ async function main(): Promise<void> {
     appId,
     // The core's effective value, not the argv-derived one, so the run file
     // agrees with what `engine-status` and `engine-config` report. `--fake`
-    // reports true: the fake world is not production, which is what a caller
-    // checking this field wants to know.
+    // and `--stack` report true: neither is production, which is what a
+    // caller checking this field wants to know.
     testMode: core.testMode,
     startedAt: claimedAt
   })

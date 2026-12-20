@@ -141,8 +141,8 @@ describe('parseEngineArgs', () => {
   })
 
   it('fills a field that exists, for every flag it is told to fill', () => {
-    const keys = new Set(
-      Object.keys(
+    const keys = new Set([
+      ...Object.keys(
         parseEngineArgs([
           '-t',
           '--fake',
@@ -153,8 +153,10 @@ describe('parseEngineArgs', () => {
           '--locale=en-US',
           '--config=/tmp/c'
         ])
-      )
-    )
+      ),
+      // A parse of its own, because `--stack` is refused beside `-t`.
+      ...Object.keys(parseEngineArgs(['--stack=p07']))
+    ])
     for (const flag of GLOBAL_FLAGS) {
       if (flag.who === 'client' || flag.custom === true) continue
       expect(flag.engineField).toBeDefined()
