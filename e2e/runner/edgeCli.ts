@@ -31,6 +31,8 @@
 //     bundle; one `ps` cannot describe is waited for, never signalled),
 //     keeps their logs in the run directory and, whatever failed before,
 //     removes the home and the bundle's copy;
+//   - `abort` does the least of that at once, for a process a signal is
+//     ending: it kills the session's engines and calls and removes both;
 //   - a run killed before its sessions close (Ctrl-C, SIGKILL) leaves them
 //     behind, engine and all: each home records the run that opened it, and
 //     the next `buildEdgeCli` reaps the sessions whose run is gone.
@@ -97,6 +99,8 @@ const REAP_STOP_MS = 30_000
 export const ENGINE_GONE_MS = SHUTDOWN_WAIT_MS + 10_000
 /** How often a stopped engine is looked for. */
 const ENGINE_POLL_MS = 250
+/** How long `abort` waits for the processes it killed to be gone. */
+const ABORT_MS = 3000
 
 /** The file in a session's home naming the run that opened it. */
 const OWNER_FILE = 'e2e-owner.json'
@@ -112,6 +116,13 @@ export type CliAppConfig = ReturnType<typeof asAppConfigFile>
 /** A scenario's CLI session: the harness's `CliRunner`, and its close. */
 export interface CliSession extends CliRunner {
   close: () => Promise<void>
+  /**
+   * Ends the session before it answers, for a process a signal is ending:
+   * kills each engine and call of its bundle's copy that `ps` shows, and
+   * removes the home and the copy. Nothing is logged out or kept. When one
+   * may still run, the home stays for a later run to reap.
+   */
+  abort: () => void
 }
 
 export interface SessionOptions {
@@ -170,6 +181,8 @@ export interface EdgeCliDeps {
    * `ps` by default.
    */
   commandOf?: (pid: number) => string | undefined
+  /** Every process's pid and command line, or undefined when `ps` cannot tell; `ps` by default. */
+  commands?: () => Map<number, string> | undefined
   /** Waits; a timer by default. */
   pause?: (ms: number) => Promise<void>
   /** Runs the build holding the checkout's `lib/` lock; `withDirLock` by default. */
@@ -581,6 +594,27 @@ export function psCommandOf(pid: number): string | undefined {
   }
 }
 
+/** Every process's command line by its pid, whole as `psCommandOf`'s are, or undefined when `ps` cannot tell. */
+export function psCommands(): Map<number, string> | undefined {
+  const { COLUMNS, ...env } = process.env
+  try {
+    const lines = execFileSync('ps', ['-axww', '-o', 'pid=,command='], {
+      encoding: 'utf8',
+      env,
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).split('\n')
+    const commands = new Map<number, string>()
+    for (const line of lines) {
+      const [, pid, command] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? []
+      if (pid != null) commands.set(Number(pid), command)
+    }
+    return commands
+  } catch {
+    return undefined
+  }
+}
+
 /** The pids of the engines a session's home recorded in their `engine.json`. */
 export function enginePids(home: string): number[] {
   const runs = join(home, '.edge-cli', 'run')
@@ -751,6 +785,31 @@ function openSession(
     }
   }
 
+  /**
+   * Kills what runs this copy of the bundle, and looks again until nothing
+   * does: a call that was starting an engine may have started it since, and
+   * no file names that engine yet. Answers whether nothing is left.
+   */
+  const killAll = (): boolean => {
+    const scripts = BUNDLE_FILES.map(name => join(binDir, name))
+    for (const ends = Date.now() + ABORT_MS; Date.now() < ends; ) {
+      const commands = (deps.commands ?? psCommands)()
+      if (commands == null) return false
+      const ours = [...commands].filter(([, command]) =>
+        scripts.some(script => command.includes(script))
+      )
+      if (ours.length === 0) return true
+      for (const [pid] of ours) {
+        try {
+          kill(pid, 'SIGKILL')
+        } catch {}
+      }
+      // This process is ending, and no other code of it may run meanwhile:
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+    }
+    return false
+  }
+
   let closed = false
   return {
     async run(args, extra) {
@@ -811,6 +870,17 @@ function openSession(
         }
         await removeHome()
       }
+    },
+    abort() {
+      closed = true
+      if (!killAll()) {
+        deps.say(
+          `a process of the CLI session ${home} may still run, so the next CLI build removes it`
+        )
+        return
+      }
+      rmSync(binDir, { recursive: true, force: true, maxRetries: 3 })
+      rmSync(home, { recursive: true, force: true, maxRetries: 3 })
     }
   }
 }

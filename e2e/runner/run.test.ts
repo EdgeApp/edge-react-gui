@@ -944,6 +944,7 @@ export default {
     b.deps.edgeCli = async () => ({
       open: () => ({
         run: async () => ({ code: 0, stdout: '', stderr: '' }),
+        abort: () => {},
         close: async () => {
           throw new Error('engine wedged')
         }
@@ -965,6 +966,7 @@ export default {
     b.deps.edgeCli = async () => ({
       open: () => ({
         run: async () => ({ code: 0, stdout: '', stderr: '' }),
+        abort: () => {},
         close: async () => {
           listening.push(events.listenerCount('unhandledRejection'))
         }
@@ -981,6 +983,7 @@ export default {
     b.deps.edgeCli = async () => ({
       open: () => ({
         run: async () => ({ code: 0, stdout: '', stderr: '' }),
+        abort: () => {},
         close: async () => {
           throw new Error('engine wedged')
         }
