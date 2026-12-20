@@ -1,4 +1,4 @@
-import type { EdgeDevice, ElementSelector } from '../core/device'
+import type { EdgeDevice, ElementSelector, HierarchyNode } from '../core/device'
 import {
   ELEMENT_TIMEOUT_MS,
   findInHierarchy,
@@ -37,11 +37,19 @@ export async function tapFirm(
     if (!plain) throw error
     const node = findInHierarchy(await device.hierarchy(), selector)
     if (node?.bounds == null) throw error
-    const { x, y, width, height } = node.bounds
-    await device.tapOn({
-      point: `${Math.round(x + width / 2)}, ${Math.round(y + height / 2)}`
-    })
+    await tapCenter(device, { bounds: node.bounds })
   }
+}
+
+/** Taps the middle of an element, by the bounds the hierarchy gave for it. */
+export async function tapCenter(
+  device: EdgeDevice,
+  { bounds }: { bounds: NonNullable<HierarchyNode['bounds']> }
+): Promise<void> {
+  const { x, y, width, height } = bounds
+  await device.tapOn({
+    point: `${Math.round(x + width / 2)}, ${Math.round(y + height / 2)}`
+  })
 }
 
 /**
