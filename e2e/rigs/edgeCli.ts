@@ -1,0 +1,206 @@
+import {
+  asArray,
+  asEither,
+  asMaybe,
+  asNull,
+  asObject,
+  asString,
+  type Cleaner
+} from 'cleaners'
+
+import { EXIT } from '../../src/cli/client/exitCodes'
+import { asErrorBody } from '../../src/cli/engine/errors'
+import { errorMessage } from '../../src/util/errorMessage'
+import { type CliOptions, type CliResult, parseCliJson } from '../core/cliCalls'
+import type { EdgeE2eContext, WorldAccount } from '../core/context'
+import { CheckpointFailure, HarnessError } from '../core/result'
+
+/**
+ * The CLI's exit codes that are not the product's failure: bad arguments
+ * (the spec's), and a request that got no answer from the network (exit 6:
+ * the stack did not answer, or a broadcast went unanswered). Not
+ * exit 7: an engine that dies or hangs at boot is this checkout's engine
+ * failing.
+ */
+const NOT_THE_PRODUCT: Record<number, string> = {
+  [EXIT.USAGE]: 'a usage error',
+  [EXIT.NETWORK]: 'a network error'
+}
+
+/**
+ * Exit 6 envelope codes that are this checkout's engine failing, though the
+ * CLI files them under network: the engine closed the connection mid-call,
+ * or never answered within the client's deadline.
+ */
+const ENGINE_FAILED_CODES = new Set(['CONNECTION_CLOSED', 'REQUEST_TIMEOUT'])
+
+/** The CLI's error envelope, by the engine's own declaration of it. */
+const asErrorEnvelope = asMaybe(asErrorBody)
+
+/**
+ * The JSON block in stderr: the CLI prints its error envelope as pretty
+ * JSON, from a `{` line through the next `}` line, after any warning the
+ * client printed first (a locale mismatch, say) and before, for a usage
+ * error, the command's usage. Without a `{` line, all of stderr; with one
+ * that never closes, nothing.
+ */
+function leadingJson(stderr: string): unknown {
+  const lines = stderr.split('\n').map(line => line.trimEnd())
+  const start = lines.indexOf('{')
+  if (start < 0) return parseCliJson(stderr)
+  const end = lines.indexOf('}', start)
+  return end < 0
+    ? undefined
+    : parseCliJson(lines.slice(start, end + 1).join('\n'))
+}
+
+/** The CLI's error envelope a failed call printed, if it printed one. */
+function envelopeOf(answer: CliResult): ReturnType<typeof asErrorEnvelope> {
+  return asErrorEnvelope(leadingJson(answer.stderr) ?? answer.json)
+}
+
+/**
+ * What a failed call said: the message of the CLI's error envelope, wherever
+ * it is in stderr; else, for a crash, Node's `…Error: …`
+ * line, which follows the frame and source lines it prints first; else the
+ * first line of its output.
+ */
+export function cliSaid(answer: CliResult): string {
+  const envelope = envelopeOf(answer)
+  if (envelope != null)
+    return `${envelope.error.code}: ${envelope.error.message}`
+  const lines = `${answer.stdout}\n${answer.stderr}`
+    .split('\n')
+    .map(line => line.trim())
+    .filter(line => line !== '')
+  return (
+    lines.find(line => /^[A-Za-z]*Error(?: \[[A-Z_]+\])?: /.test(line)) ??
+    lines[0] ??
+    ''
+  )
+}
+
+/**
+ * Runs a CLI call that must succeed and answer JSON of the given shape, and
+ * answers it cleaned. The CLI is this checkout's own, so a call that fails
+ * is the product's failure, as a checkpoint's is, and so is an engine that
+ * did not boot (exit 7), closed the connection mid-call or never answered
+ * within the runner's `--timeout=270`; but a call the runner killed at its
+ * time limit (which a call that first had to start its engine can reach
+ * before the CLI's own bound), a usage error (exit 2, the spec's arguments)
+ * and a request that got no answer (exit 6) are harness errors.
+ */
+export async function cliOk<T>(
+  ctx: EdgeE2eContext,
+  args: string[],
+  asAnswer: Cleaner<T>,
+  opts?: CliOptions
+): Promise<T> {
+  const answer = await ctx.cli(args, opts)
+  const command = `edge-cli ${args[0] ?? ''}`
+  if (answer.killed === true)
+    throw new HarnessError(`${command} was killed at its time limit`)
+  if (answer.code === 0) {
+    if (answer.json == null)
+      throw new CheckpointFailure(`${command} exited 0 without a JSON answer`)
+    try {
+      return asAnswer(answer.json)
+    } catch (error) {
+      throw new CheckpointFailure(
+        `${command} answered an unexpected shape: ${errorMessage(error)}`
+      )
+    }
+  }
+  const said = cliSaid(answer)
+  const detail = said === '' ? '' : `: ${said}`
+  const notOurs = ENGINE_FAILED_CODES.has(envelopeOf(answer)?.error.code ?? '')
+    ? undefined
+    : NOT_THE_PRODUCT[answer.code]
+  if (notOurs != null)
+    throw new HarnessError(
+      `${command} exited ${answer.code}, ${notOurs}${detail}`
+    )
+  throw new CheckpointFailure(`${command} exited ${answer.code}${detail}`)
+}
+
+/** Signs the CLI in as a world's account, by its password. */
+export async function cliSignIn(
+  ctx: EdgeE2eContext,
+  account: WorldAccount
+): Promise<void> {
+  await cliOk(
+    ctx,
+    ['login-with-password', `--username=${account.username}`],
+    asObject({}),
+    { env: { EDGE_CLI_PASSWORD: account.password } }
+  )
+}
+
+/** Signs the CLI out of its session. */
+export async function cliLogout(ctx: EdgeE2eContext): Promise<void> {
+  await cliOk(ctx, ['logout'], asObject({}))
+}
+
+const asStringOrNull = asEither(asString, asNull)
+
+/** A wallet `wait-for-all-wallets` says core built no API for. */
+const asUnloadedWallet = asObject({
+  pluginId: asStringOrNull,
+  // '' when core has no key for the wallet:
+  walletType: asString
+})
+
+/**
+ * `wait-for-all-wallets`: the active wallets that did not load. A wallet
+ * whose plugin is off is not among them (core leaves it out of the active
+ * wallets). The runner refuses only a checkout with no `corePlugins` at all;
+ * one that turns a plugin off (a fresh checkout's `corePlugins: {}`) passes
+ * it, so a scenario that reads wallets calls `cliRequirePlugins` first.
+ */
+const asWaitAnswer = asObject({ unloadedWallets: asArray(asUnloadedWallet) })
+
+/** `currency-wallets`: the loaded wallets. */
+const asWalletsAnswer = asObject({
+  currencyWallets: asArray(asObject({ name: asStringOrNull }))
+})
+
+/** `engine-config`: the plugins the engine turned on. */
+const asEngineConfigAnswer = asObject({ plugins: asArray(asString) })
+
+/**
+ * Checks the CLI turned on each plugin: core hides a wallet whose plugin is
+ * off, so a world wallet missing from the CLI's list would otherwise read as
+ * the app's failure. A plugin that is off is the setup's: most turn on from
+ * the checkout's `config.json` `corePlugins`, but the CLI never loads the
+ * privacy coins (`CLI_DISABLED_PLUGINS`), and the app's plugin table keeps
+ * some off whatever `config.json` says, so a scenario cannot ask for those.
+ */
+export async function cliRequirePlugins(
+  ctx: EdgeE2eContext,
+  pluginIds: string[]
+): Promise<void> {
+  const { plugins } = await cliOk(ctx, ['engine-config'], asEngineConfigAnswer)
+  const off = pluginIds.filter(pluginId => !plugins.includes(pluginId))
+  if (off.length > 0)
+    throw new HarnessError(
+      `edge-cli has no ${off.join(
+        ', '
+      )} plugin on: turn it on in this checkout's config.json corePlugins, unless the CLI never loads it (CLI_DISABLED_PLUGINS in src/cli/engine/makeCoreContext.ts) or src/util/corePluginsTable.ts keeps it off`
+    )
+}
+
+/** The names of the signed-in account's wallets, once every one has loaded. */
+export async function cliWalletNames(ctx: EdgeE2eContext): Promise<string[]> {
+  const loaded = await cliOk(ctx, ['wait-for-all-wallets'], asWaitAnswer)
+  const name = (wallet: ReturnType<typeof asUnloadedWallet>): string =>
+    wallet.pluginId ??
+    (wallet.walletType === '' ? 'unknown' : wallet.walletType)
+  if (loaded.unloadedWallets.length > 0)
+    throw new CheckpointFailure(
+      `edge-cli could not load ${loaded.unloadedWallets
+        .map(name)
+        .join(', ')} wallets`
+    )
+  const listed = await cliOk(ctx, ['currency-wallets'], asWalletsAnswer)
+  return listed.currencyWallets.map(wallet => wallet.name ?? '')
+}
