@@ -1,5 +1,5 @@
 import { MasonError } from '@edge.app/mason'
-import { describe, expect, it } from '@jest/globals'
+import { describe, expect, it, jest } from '@jest/globals'
 import { asBoolean, asObject } from 'cleaners'
 
 import { cleanUp } from '../rigs/cleanUp'
@@ -10,10 +10,13 @@ import {
   OFF_STACK_TRIES,
   WELCOME_TEXT
 } from '../rigs/launch'
-import { openPasswordSignIn } from '../rigs/login'
+import { openPasswordSignIn, SIGN_IN_TEXT } from '../rigs/login'
 import { dismissModals } from '../rigs/modals'
 import { SCROLLS_TO_END } from '../rigs/navigation'
+import { openNotificationsShowing } from '../rigs/notifications'
 import { appName, launchCameraUnasked } from '../rigs/permissions'
+import { type SentAlert, withBitcoinAlert } from '../rigs/priceAlert'
+import { WALLET_PRICES } from '../rigs/prices'
 import { openSettings, SETTINGS_SCROLL_MS } from '../rigs/sideMenu'
 import {
   endQuoteSearch,
@@ -22,9 +25,16 @@ import {
   QUOTE_SEARCH_TITLE
 } from '../rigs/swap'
 import { type FakeDevice, makeFakeDevice, stepResult } from '../test/fakeDevice'
+import {
+  type FakePushStack,
+  type FakePushStackOptions,
+  makeFakePushStack,
+  PUSH_ACCOUNT
+} from '../test/fakePushStack'
 import { DEVELOP_APP_ID, PRODUCTION_APP_ID } from './appName'
 import { callCli, type CliOptions, type CliRunner } from './cliCalls'
 import type { EdgeE2eContext } from './context'
+import { RATES_DATA } from './rateHistory'
 import { CheckpointFailure, HarnessError } from './result'
 
 const APP = DEVELOP_APP_ID
@@ -324,6 +334,181 @@ describe('dismissModals', () => {
         below: { text: 'Claim Your Web3 Handle' },
         optional: true
       }
+    ])
+  })
+})
+
+describe('withBitcoinAlert', () => {
+  /**
+   * A phone on a reused stack. `roles` has every role the rig asked the
+   * context for.
+   */
+  function alertContext(opts?: FakePushStackOptions): {
+    ctx: EdgeE2eContext
+    device: FakeDevice
+    stack: FakePushStack
+    roles: Set<string | undefined>
+    logs: string[]
+  } {
+    const device = makeFakeDevice({
+      screen: [
+        WELCOME_TEXT,
+        SIGN_IN_TEXT,
+        'usernameFormField.textInput',
+        'passwordFormField.textInput'
+      ]
+    })
+    const stack = makeFakePushStack(device, opts)
+    const roles = new Set<string | undefined>()
+    const logs: string[] = []
+    const asked =
+      <T>(answer: T) =>
+      (role?: string): T => {
+        roles.add(role)
+        return answer
+      }
+    const ctx = {
+      device: asked(device),
+      platform: asked('android'),
+      app: asked(APP),
+      account: () => PUSH_ACCOUNT,
+      stack: { control: stack.control },
+      log: (line: string) => logs.push(line)
+    } as unknown as EdgeE2eContext
+    return { ctx, device, stack, roles, logs }
+  }
+
+  /** What the stack is told when Bitcoin moves by twice its 3% threshold. */
+  const MOVED = {
+    rates: {
+      ...WALLET_PRICES,
+      overrides: [
+        { rate: 10600, pluginId: 'bitcoin', tokenId: null },
+        ...WALLET_PRICES.overrides
+      ]
+    }
+  }
+
+  it("hands over this launch's device, never an earlier run's, with Edge in the background", async () => {
+    const { ctx, device, stack, roles, logs } = alertContext()
+    const { calls, stepsAtMove } = stack
+    const sent: SentAlert[] = []
+    let callsAtSend: unknown[] = []
+    await withBitcoinAlert(ctx, 'receiver', WALLET_PRICES, async alert => {
+      sent.push(alert)
+      callsAtSend = [...calls]
+      expect(device.steps().slice(-1)).toEqual(['pressKey Home'])
+      expect(await alert.readPublish()).toBe('Send to device: mine\n')
+    })
+    expect(sent.map(({ deviceId }) => deviceId)).toEqual(['mine'])
+    expect(logs[0]).toContain('price alert mine-bitcoin on device mine')
+    expect(logs).toContain('push-publish log:\nSend to device: mine\n')
+    // This run's part of the log, not the earlier run's before it:
+    expect(logs).toContain('push-price-change log:\nSending price change\n')
+    // The login's sheet and the phone's prompt were both answered yes:
+    const signedIn = stepsAtMove.slice(0, stepsAtMove.indexOf('pressKey Home'))
+    expect(signedIn.filter(step => /\b(Enable|Allow)\b/.test(step))).toEqual([
+      'tapOn ^Enable$',
+      'tapOn ^Allow$'
+    ])
+    // Edge was in the background before the price moved:
+    expect(stepsAtMove.slice(-1)).toEqual(['pressKey Home'])
+    // Every step is on the role's own phone:
+    expect([...roles]).toEqual(['receiver'])
+
+    // The earlier prices are stored before the price moves, and both are
+    // undone only after `onSent`:
+    const ids = expect.any(Array)
+    expect(callsAtSend).toEqual([
+      { rates: WALLET_PRICES },
+      { put: RATES_DATA, ids },
+      MOVED
+    ])
+    const { ids: stored } = calls[1] as { ids: string[] }
+    expect(stored.length).toBeGreaterThan(0)
+    expect(calls.slice(3)).toEqual([
+      { remove: RATES_DATA, ids: stored },
+      { rates: null }
+    ])
+  })
+
+  it('cleans up, and keeps the error, when onSent throws', async () => {
+    const { ctx, device, stack } = alertContext()
+    const { calls } = stack
+    let stepsAtSend = 0
+    await expect(
+      withBitcoinAlert(ctx, 'receiver', WALLET_PRICES, async () => {
+        stepsAtSend = device.steps().length
+        throw new Error('no modal')
+      })
+    ).rejects.toThrow('no modal')
+    // The notifications are put away, then the stack is as it was:
+    expect(device.steps().slice(stepsAtSend)).toEqual(['pressKey Home'])
+    const { ids } = calls[1] as { ids: string[] }
+    expect(calls.slice(3)).toEqual([
+      { remove: RATES_DATA, ids },
+      { rates: null }
+    ])
+  })
+
+  it('refuses a threshold that is not a number, and moves no price', async () => {
+    const { ctx, stack } = alertContext({ hourlyChange: '3' })
+    await expect(
+      withBitcoinAlert(ctx, 'receiver', WALLET_PRICES, async () => {})
+    ).rejects.toThrow('Expected a number, got "3" at .hourlyChange')
+    expect(stack.calls).toEqual([{ rates: WALLET_PRICES }, { rates: null }])
+  })
+
+  it('fails, and cleans up, for a push the price-change daemon did not decide on', async () => {
+    const { ctx, stack } = alertContext({
+      logs: { 'push-price-change': 'started\n' }
+    })
+    const { calls } = stack
+    let sent = false
+    const error = await withBitcoinAlert(
+      ctx,
+      'receiver',
+      WALLET_PRICES,
+      async () => {
+        sent = true
+      }
+    ).catch((error: unknown) => error)
+    expect(error).toBeInstanceOf(HarnessError)
+    expect((error as Error).message).toBe(
+      'The price-change daemon logged no "Sending price change":\nstarted\n'
+    )
+    expect(sent).toBe(false)
+    const { ids } = calls[1] as { ids: string[] }
+    expect(calls.slice(3)).toEqual([
+      { remove: RATES_DATA, ids },
+      { rates: null }
+    ])
+  })
+})
+
+describe('openNotificationsShowing', () => {
+  it('opens the shade again only once the banner has left', async () => {
+    const text = 'is up'
+    const device = makeFakeDevice({ screen: [text] })
+    const ctx: EdgeE2eContext = {
+      ...contextOf(device),
+      platform: () => 'android'
+    }
+    const firstLook = [
+      'swipe',
+      'waitForAnimationToEnd',
+      'hierarchy',
+      'pressKey Home'
+    ]
+    const done = openNotificationsShowing(ctx, text)
+    await jest.advanceTimersByTimeAsync(7999)
+    expect(device.steps()).toEqual(firstLook)
+    await jest.advanceTimersByTimeAsync(1)
+    await done
+    expect(device.steps()).toEqual([
+      ...firstLook,
+      'swipe',
+      'waitForAnimationToEnd'
     ])
   })
 })

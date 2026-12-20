@@ -27,6 +27,9 @@ function matchValue(value: unknown, condition: unknown): boolean {
       if (op === '$gt') return typeof value === 'string' && value > String(arg)
       if (op === '$lt') return typeof value === 'string' && value < String(arg)
       if (op === '$eq') return value === arg
+      if (op === '$elemMatch') {
+        return Array.isArray(value) && value.some(item => matchValue(item, arg))
+      }
       throw new Error(`fake couch: no ${op}`)
     })
   }
