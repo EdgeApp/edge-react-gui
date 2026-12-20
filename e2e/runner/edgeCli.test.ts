@@ -42,7 +42,7 @@ import {
 } from './edgeCli'
 import { HarnessFault } from './errors'
 import { type Exec, execFile, type ExecOptions } from './exec'
-import { forgetAll, remember } from './redact'
+import { forgetAll, hide, isRemembered, remember } from './redact'
 
 const KEY = { apiKey: 'cli-key', apiSecret: 'ab'.repeat(32) }
 
@@ -894,6 +894,56 @@ describe('a CLI session', () => {
         '',
         ''
       ].join('\n')
+    )
+    await session.close()
+  })
+
+  it('hides a key the CLI answered in any text from then on, but not from the caller', async () => {
+    const runDir = tempDir('edge-cli-run-')
+    const stdout = '{\n  "otpKey": "NOT-A-REAL-CODE",\n  "pin": "4821"\n}\n'
+    const b = bench(() => ({
+      code: 0,
+      stdout,
+      // Again outside its field, where only its being remembered before the
+      // log is written hides it:
+      stderr: '{"syncKey":"not-a-real-sync-key"}\nrecorded NOT-A-REAL-CODE'
+    }))
+    const cli = await buildEdgeCli(checkout(), b.deps)
+    const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+    const answer = await session.run(['enable-otp'], {})
+    assert.equal(answer.stdout, stdout)
+    // As a step that failed while typing it would quote it:
+    assert.equal(
+      hide('inputText "NOT-A-REAL-CODE" failed; not-a-real-sync-key'),
+      'inputText "<hidden>" failed; <hidden>'
+    )
+    // Too short to hide everywhere: its field alone is hidden.
+    assert.equal(isRemembered('4821'), false)
+    const log = readFileSync(join(runDir, 'cli.log'), 'utf8')
+    assert.match(log, /"otpKey": "<hidden>",\n {2}"pin": "<hidden>"/)
+    assert.match(log, /^recorded <hidden>$/m)
+    assert.doesNotMatch(log, /NOT-A-REAL-CODE|4821|not-a-real-sync-key/)
+    await session.close()
+  })
+
+  it('hides a key an answer was cut off in, and keeps the lines after it', async () => {
+    const runDir = tempDir('edge-cli-run-')
+    const b = bench(call =>
+      call.args.includes('enable-otp')
+        ? {
+            code: 1,
+            killed: 'gone',
+            stdout: '{\n  "otpKey": "CUT-OFF-CODE'
+          }
+        : { code: 0 }
+    )
+    const cli = await buildEdgeCli(checkout(), b.deps)
+    const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+    await session.run(['enable-otp'], {})
+    assert.equal(hide('typed CUT-OFF-CODE'), 'typed <hidden>')
+    assert.equal(
+      readFileSync(join(runDir, 'cli.log'), 'utf8'),
+      '$ edge-cli enable-otp\n{\n  "otpKey": "<hidden>"\n[exit 1, killed at its time limit]\n\n'
     )
     await session.close()
   })
