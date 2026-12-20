@@ -20,6 +20,12 @@ import { closeNotifications } from './notifications'
 /** The notification the hourly Bitcoin alert sends, as the app words it. */
 export const BITCOIN_UP = '.*Bitcoin \\(BTC\\) is up.*'
 
+/**
+ * A document of the stack's databases, as `find` answers it: a rig may not
+ * import the stack's own type.
+ */
+type CouchDoc = Awaited<ReturnType<ControlClient['find']>>[number]
+
 /** What a scenario reads of a price alert's trigger, as the push server stores it. */
 export const asPriceTrigger = asObject({
   currencyPair: asOptional(asString),
@@ -33,7 +39,7 @@ export const asPriceTrigger = asObject({
 export async function findBitcoinAlert(
   ctx: EdgeE2eContext,
   deviceId: string
-): Promise<Awaited<ReturnType<ControlClient['find']>>[number] | undefined> {
+): Promise<CouchDoc | undefined> {
   const [alert] = await ctx.stack.control.find('push-events', {
     deviceId,
     state: 'waiting',
