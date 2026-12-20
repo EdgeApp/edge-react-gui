@@ -318,8 +318,9 @@ async function changeSwitch(
 type Expected = [label: string, value: boolean | string, setting?: string]
 
 /**
- * Reads rows of the scene in front, in the scene's order, and fails the app
- * unless each shows what is expected: a switch on or off, or a text.
+ * Reads rows of the scene in front, in the order the scroll meets them: the
+ * scene's order, or the reverse with `direction: 'UP'`. Fails the app unless
+ * each shows what is expected: a switch on or off, or a text.
  */
 async function requireRows(
   ctx: EdgeE2eContext,
@@ -746,8 +747,8 @@ async function requireOnNewPhone(
  * - The phone's own must stay on it: the contacts, the spam filter and the
  *   notifications.
  *
- * Not read at all: PIN re-login, spending limits, animations, logging,
- * developer mode and the theme.
+ * Not read at all: PIN re-login, biometric login, spending limits,
+ * animations, logging, developer mode and the theme.
  */
 export default defineHarness({
   id: 'settings/account/all',
