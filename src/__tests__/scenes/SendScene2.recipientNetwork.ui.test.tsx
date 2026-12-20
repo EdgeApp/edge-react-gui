@@ -30,6 +30,7 @@ import {
 import * as React from 'react'
 import { sprintf } from 'sprintf-js'
 
+import { AlertCardUi4 } from '../../components/cards/AlertCard'
 import { ErrorCard } from '../../components/cards/ErrorCard'
 import type { RecipientAssetRow } from '../../components/modals/RecipientAssetListModal'
 import { EdgeRow } from '../../components/rows/EdgeRow'
@@ -486,6 +487,8 @@ describe('SendScene2 recipient network', () => {
     count: (text: string) => number
     /** How many error cards the scene shows. */
     errorCards: () => number
+    /** The props of every warning or error card on the scene. */
+    alertCards: () => Array<React.ComponentProps<typeof AlertCardUi4>>
     /** Where a text first appears on the scene, top to bottom, or -1. */
     position: (text: string) => number
     /** Whether some text node on the scene reads exactly this. */
@@ -779,6 +782,10 @@ describe('SendScene2 recipient network', () => {
         })
       },
       errorCards: () => rendered.UNSAFE_queryAllByType(ErrorCard).length,
+      alertCards: () =>
+        rendered
+          .UNSAFE_queryAllByType(AlertCardUi4)
+          .map(card => card.props as React.ComponentProps<typeof AlertCardUi4>),
       unmount: () => {
         rendered.unmount()
       }
@@ -1313,6 +1320,24 @@ describe('SendScene2 recipient network', () => {
     it('shows no warning for a u1 send with Stealth off', async () => {
       const scene = await renderQuotedPaste(ZCASH_UNIFIED_ADDRESS, false)
       expect(scene.shows(ZCASH_TRANSPARENT_WARNING)).toBe(false)
+      scene.unmount()
+    })
+
+    it('says the status is unknown when the approval fails', async () => {
+      const scene = await renderQuotedPaste(ZCASH_TRANSPARENT_ADDRESS, false)
+      await scene.slide()
+
+      expect(scene.alertCards()).toMatchObject([
+        {
+          type: 'error',
+          title: lstrings.send_broadcast_failure_title,
+          body: lstrings.send_broadcast_failure_message,
+          details: 'The fake provider sends nothing'
+        }
+      ])
+      expect(scene.shows(lstrings.error_details_title)).toBe(true)
+      expect(scene.shows('The fake provider sends nothing')).toBe(false)
+      expect(scene.shows(lstrings.send_confirmation_slider_locked)).toBe(true)
       scene.unmount()
     })
 
