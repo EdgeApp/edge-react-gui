@@ -87,6 +87,8 @@ export interface FakeSettingsOptions {
   forgets?: SettingName
   /** A change of this setting never takes at all. */
   ignores?: SettingName
+  /** The list of preferred exchanges takes this one, whichever is tapped. */
+  prefers?: string
   /** This synced setting does not reach another device. */
   keepsBack?: keyof Synced
   /** This setting of the phone's own is there on a new phone too. */
@@ -489,7 +491,7 @@ export function makeFakeSettings(
         (text, i) =>
           button(text, 300 + i * 50, () => {
             closeModal()
-            set(synced, 'preferred', text)
+            set(synced, 'preferred', options.prefers ?? text)
           })
       ),
     promotion: () => [

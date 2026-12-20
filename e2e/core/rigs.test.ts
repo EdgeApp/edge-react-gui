@@ -52,7 +52,9 @@ import {
   readRows,
   readWalletSymbols,
   type RowOptions,
+  type SceneRead,
   setSwitch,
+  showsText,
   tapSettingsRow
 } from '../rigs/settings'
 import {
@@ -1602,6 +1604,77 @@ describe('the settings rigs', () => {
       expect(reads() - before).toBeLessThanOrEqual(most)
     }
   )
+
+  it('shares one read between steps on a scene, and drops it at a tap or a scroll', async () => {
+    const { device, scene, settle } = await settingsScene([], {
+      platform: 'ios'
+    })
+    const last: SceneRead = {}
+    const reads = async (step: () => Promise<unknown>): Promise<number> => {
+      const start = device.steps().length
+      await settle(step())
+      const steps = device.steps().slice(start)
+      return steps.filter(step => step === 'hierarchy').length
+    }
+    const spam = 'Hide spam transactions'
+    expect(
+      await reads(async () => await setSwitch(device, spam, false, { last }))
+    ).toBeGreaterThan(1)
+    // The read that showed the switch off is not one from before its tap:
+    expect(
+      await reads(async () => {
+        const [off] = await readRows(
+          device,
+          [{ label: spam, shows: 'switch' }],
+          { last }
+        )
+        expect(off).toBe(false)
+      })
+    ).toBe(0)
+    // A row to scroll to is read again where it then is:
+    const foot = { clear: true, last }
+    expect(
+      await reads(
+        async () => await readSwitch(device, 'Disable Animations', foot)
+      )
+    ).toBe(1)
+    expect(
+      await reads(async () => {
+        await openSettingsRow(device, 'Asset Settings', { last })
+      })
+    ).toBe(0)
+    expect(scene()).toBe('Asset Settings')
+    expect(last.tree).toBeUndefined()
+  })
+
+  it('says whether a scene shows a text, once the list over it has closed', async () => {
+    const list = [
+      { text: 'Pick best price', bounds: at(300) },
+      { text: 'Prefer Decentralized', bounds: at(360) }
+    ]
+    const shows = async (
+      children: HierarchyNode[],
+      gone?: string
+    ): Promise<[boolean, boolean]> => {
+      const last: SceneRead = {}
+      const device = stillPhone(children)
+      const read = device.hierarchy.bind(device)
+      device.hierarchy = async () => {
+        jest.setSystemTime(Date.now() + 10000)
+        return await read()
+      }
+      const options = { gone, last }
+      const shown = await showsText(device, 'Prefer Decentralized', options)
+      return [shown, last.tree != null]
+    }
+    expect(await shows(list.slice(1), 'Pick best price')).toEqual([true, true])
+    expect(await shows(list)).toEqual([true, true])
+    // While the list is open, when it took another, and for a row off screen:
+    expect(await shows(list, 'Pick best price')).toEqual([false, false])
+    expect(await shows([], 'Pick best price')).toEqual([false, false])
+    const off = [{ text: 'Prefer Decentralized', bounds: at(900) }]
+    expect(await shows(off)).toEqual([false, false])
+  })
 
   it('scrolls a row clear before it reads it, when a checkpoint is to show it', async () => {
     const { device, settle } = await settingsScene([], { platform: 'ios' })
