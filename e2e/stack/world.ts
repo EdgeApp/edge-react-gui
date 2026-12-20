@@ -11,6 +11,8 @@ export interface WorldWallet {
   type: string
   id: string
   receiveAddress?: string
+  /** In a secret world's blob alone: how many transactions an EVM wallet had sent when it was captured. */
+  nonce?: number
 }
 
 /**
@@ -36,6 +38,8 @@ export interface WorldAccount {
 
 export interface WorldAccounts {
   world: string
+  /** In a secret world's blob alone: when it was captured, as an ISO UTC time. */
+  capturedAt?: string
   accounts: WorldAccount[]
 }
 
