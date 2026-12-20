@@ -203,6 +203,12 @@ export interface WorldDeps {
   onLog?: EdgeOnLog
   /** Told of each wallet as soon as it is read, so its address can be hidden. */
   onWallet?: (wallet: WorldWallet) => void
+  /**
+   * Told of a context's open or a sign-in that took too long, which goes on
+   * writing under `scratchDir` when it lands: the caller waits for it, and
+   * ends what it answers, before that directory goes.
+   */
+  onAbandoned?: (late: Promise<unknown>) => void
 }
 
 const API_KEY_ROLES: ApiKeyRole[] = ['app', 'harness', 'cli']
@@ -277,16 +283,24 @@ export async function repoIdsOf(account: EdgeAccount): Promise<string[]> {
   return [...repos].sort()
 }
 
-/** `promise`, or an error that names it once `ms` have passed. */
+/** What `withTimeout` throws: its text is ours alone. */
+class TimedOut extends Error {}
+
+/**
+ * `promise`, or an error that names it once `ms` have passed. Then
+ * `onAbandoned`, when given, is told of the promise, which goes on.
+ */
 export async function withTimeout<T>(
   promise: Promise<T>,
   ms: number,
-  what: string
+  what: string,
+  onAbandoned?: (late: Promise<T>) => void
 ): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((resolve, reject) => {
     timer = setTimeout(() => {
-      reject(new Error(`${what} took longer than ${ms / 1000}s`))
+      onAbandoned?.(promise)
+      reject(new TimedOut(`${what} took longer than ${ms / 1000}s`))
     }, ms)
   })
   try {
@@ -294,6 +308,36 @@ export async function withTimeout<T>(
   } finally {
     clearTimeout(timer)
   }
+}
+
+/**
+ * Awaits a step that ends something (a logout, a context's close) for at
+ * most `ms`, saying so through `log` when it takes longer, so that what
+ * follows (the context's close, the scratch directory's removal) still runs.
+ * Any other failure is thrown, as before.
+ */
+async function endWithin(
+  promise: Promise<unknown>,
+  ms: number,
+  what: string,
+  log: (line: string) => void
+): Promise<void> {
+  try {
+    await withTimeout(promise, ms, what)
+  } catch (error: unknown) {
+    if (!(error instanceof TimedOut)) throw error
+    log(error.message)
+  }
+}
+
+/**
+ * An error's kind and never its text, which a currency plugin may fill with
+ * an address not yet remembered to hide: our own time limit's message, or
+ * the error's name.
+ */
+function kindOf(error: unknown): string {
+  if (error instanceof TimedOut) return error.message
+  return error instanceof Error ? error.name : typeof error
 }
 
 async function readAddress(wallet: EdgeCurrencyWallet): Promise<string> {
@@ -319,7 +363,7 @@ function matchWallets(
     // It has no name to match, so it would read as one the account lacks:
     const error = account.currencyWalletErrors[id]
     if (error == null) continue
-    throw new Error(`${where}'s ${type} wallet did not load: ${String(error)}`)
+    throw new Error(`${where}'s ${type} wallet did not load: ${kindOf(error)}`)
   }
   const stateOf = ({
     archived,
@@ -382,7 +426,7 @@ export async function describeAccounts(
     disk: string
   }
 ): Promise<WorldAccount[]> {
-  const { log, onLog, onWallet, walletTimeoutMs = 60000 } = deps
+  const { log, onAbandoned, onLog, onWallet, walletTimeoutMs = 60000 } = deps
   const context = await withTimeout(
     deps.openContext({
       hosts,
@@ -393,7 +437,8 @@ export async function describeAccounts(
       ...(onLog == null ? {} : { onLog })
     }),
     walletTimeoutMs,
-    'Opening edge-core-js'
+    'Opening edge-core-js',
+    onAbandoned
   )
   const accounts: WorldAccount[] = []
   try {
@@ -427,7 +472,7 @@ export async function describeAccounts(
           )
         } catch (error: unknown) {
           log(
-            `world ${world}: ${name} has no receive address: ${String(error)}`
+            `world ${world}: ${name} has no receive address: ${kindOf(error)}`
           )
         }
         onWallet?.(row)
@@ -445,10 +490,20 @@ export async function describeAccounts(
         repos: await repoIdsOf(account),
         wallets
       })
-      await account.logout()
+      await endWithin(
+        account.logout(),
+        walletTimeoutMs,
+        `${where}'s sign-out`,
+        log
+      )
     }
   } finally {
-    await context.close()
+    await endWithin(
+      context.close(),
+      walletTimeoutMs,
+      `world ${world}: closing edge-core-js`,
+      log
+    )
   }
   return accounts
 }
@@ -612,7 +667,7 @@ export async function verifyWorld(
     }
   }
 ): Promise<VerifyReport> {
-  const { control, log, onLog, walletTimeoutMs = 60000 } = deps
+  const { control, log, onAbandoned, onLog, walletTimeoutMs = 60000 } = deps
   const problems: string[] = []
   await control.restoreWorld(
     world,
@@ -630,7 +685,8 @@ export async function verifyWorld(
       ...(onLog == null ? {} : { onLog })
     }),
     walletTimeoutMs,
-    'Opening edge-core-js'
+    'Opening edge-core-js',
+    onAbandoned
   )
   try {
     for (const want of files.accounts.accounts) {
@@ -640,7 +696,8 @@ export async function verifyWorld(
         account = await withTimeout(
           context.loginWithPassword(want.username, want.password),
           walletTimeoutMs,
-          'The sign-in'
+          'The sign-in',
+          onAbandoned
         )
       } catch (error: unknown) {
         // An `enforce` account meets the IP challenge from any machine it
@@ -673,15 +730,26 @@ export async function verifyWorld(
           problems.push(`${where}: ${String(error)}`)
         }
       }
-      await account.logout()
+      await endWithin(
+        account.logout(),
+        walletTimeoutMs,
+        `world ${world}: ${want.role}'s sign-out`,
+        log
+      )
       if (want.pin != null) {
         try {
           const again = await withTimeout(
             context.loginWithPIN(want.username, want.pin),
             walletTimeoutMs,
-            'The sign-in'
+            'The sign-in',
+            onAbandoned
           )
-          await again.logout()
+          await endWithin(
+            again.logout(),
+            walletTimeoutMs,
+            `world ${world}: ${want.role}'s PIN sign-out`,
+            log
+          )
         } catch (error: unknown) {
           problems.push(`${where}: PIN login failed: ${String(error)}`)
         }
@@ -689,7 +757,12 @@ export async function verifyWorld(
       log(`world ${world}: checked ${want.role}`)
     }
   } finally {
-    await context.close()
+    await endWithin(
+      context.close(),
+      walletTimeoutMs,
+      `world ${world}: closing edge-core-js`,
+      log
+    )
   }
   return { world, ok: problems.length === 0, problems }
 }

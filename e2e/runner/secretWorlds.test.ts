@@ -726,8 +726,9 @@ describe('world capture', () => {
       assert.equal(failed.name, 'HarnessFault')
       assert.match(
         failed.message,
-        /user's wallet:bitcoin wallet did not load: Error: the sync server is/
+        /user's wallet:bitcoin wallet did not load: Error$/
       )
+      assert.doesNotMatch(failed.message, /sync server|away/)
       return true
     })
     nothingLeft(world)
@@ -753,6 +754,38 @@ describe('world capture', () => {
       /reading the accounts: user's sign-in took longer than 0\.02s/,
       'HarnessFault'
     )
+    nothingLeft(world)
+  })
+
+  it('logs out a sign-in that lands after its time, before its directory goes', async () => {
+    bench.deps.walletTimeoutMs = 20
+    const world = declare([declared()])
+    const scratch = join(bench.home, 'scratch')
+    const seen: string[][] = []
+    bench.deps.openContext = async () => {
+      const context = fakeContext()
+      return {
+        ...context,
+        loginWithPassword: async (username: string, password: string) => {
+          await new Promise(resolve => setTimeout(resolve, 30))
+          const account = await context.loginWithPassword(username, password)
+          return {
+            ...account,
+            logout: async () => {
+              // What is under the scratch root when the late one ends:
+              seen.push(readdirSync(scratch))
+            }
+          }
+        }
+      }
+    }
+    await blocks(
+      capture(world),
+      /reading the accounts: user's sign-in took longer than 0\.02s/,
+      'HarnessFault'
+    )
+    assert.equal(seen.length, 1)
+    assert.equal(seen[0].length, 1)
     nothingLeft(world)
   })
 
