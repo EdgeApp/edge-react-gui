@@ -114,6 +114,20 @@ describe('network with a saved test stack', () => {
     ])
   })
 
+  it('sets the stack resolver only in a build with stacks', () => {
+    for (const flag of [true, false]) {
+      jest.isolateModules(() => {
+        const { CONFIG } = require('../../config')
+        setFakeServerConfig(CONFIG, { ENABLE_E2E_STACKS: flag })
+        const options = require('../../util/appNetwork').appNetworkOptions()
+        expect(options.resolveServers).toBe(
+          flag ? require('../../util/e2eStack').stackOr : undefined
+        )
+        expect('resolveServers' in options).toBe(flag)
+      })
+    }
+  })
+
   it('ignores a saved stack in a build without stacks', async () => {
     const network = freshNetwork(await makeStackDisklet('{"name":"p07"}'))
     const urls = await pingAll(network)

@@ -9,10 +9,12 @@ import type { configureNetwork } from './network'
  * here so the tests run the app's own wiring rather than a copy of it.
  *
  * `CONFIG.INFO_SERVER` overrides the production info servers, e.g. to point
- * a debug build at a local info server. Absent in production builds. A
- * saved end-to-end test stack, once read, answers info, rates, push and
- * referral requests in place of these lists, and holds them until it is
- * read (`stackOr`).
+ * a debug build at a local info server. Absent in production builds. In a
+ * build with `ENABLE_E2E_STACKS`, a saved end-to-end test stack, once read,
+ * answers info, rates, push and referral requests in place of these lists,
+ * and holds them until it is read (`stackOr`). Any other build sets no
+ * resolver, so its requests take their lists with no extra turn of the
+ * event loop.
  */
 export function appNetworkOptions(): Parameters<typeof configureNetwork>[0] {
   return {
@@ -24,6 +26,6 @@ export function appNetworkOptions(): Parameters<typeof configureNetwork>[0] {
         : undefined,
     referralServers: config.referralServers ?? [],
     notificationServers: config.notificationServers,
-    resolveServers: stackOr
+    ...(CONFIG.ENABLE_E2E_STACKS ? { resolveServers: stackOr } : {})
   }
 }
