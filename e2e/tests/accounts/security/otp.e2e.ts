@@ -5,8 +5,7 @@ import { cliSignIn } from '../../../rigs/edgeCli'
 import {
   peerAccount,
   peerForget,
-  peerLoginRefused,
-  peerSignInWithKey
+  peerLoginRefused
 } from '../../../rigs/edgePeer'
 import { launchCleared } from '../../../rigs/launch'
 import { signInWithPassword } from '../../../rigs/login'
@@ -52,6 +51,7 @@ export default defineHarness({
     'src/cli/engine/routes/login.ts',
     'src/cli/secretFlags.ts',
     'e2e/rigs/edgePeer.ts',
+    'e2e/rigs/readUntil.ts',
     'e2e/rigs/twoFactor.ts'
   ],
   surfaces: {
@@ -115,7 +115,7 @@ export default defineHarness({
         timeout: ELEMENT_TIMEOUT_MS
       })
 
-      await peerSignInWithKey(ctx, account, key)
+      await cliSignIn(ctx, account, key)
       const withKey = await peerAccount(ctx)
       if (!withKey.loggedIn || !withKey.otpEnabled) {
         throw new CheckpointFailure(

@@ -1,7 +1,14 @@
+import { errorMessage } from '../../src/util/errorMessage'
 import type { EdgeE2eContext } from '../core/context'
-import { ELEMENT_TIMEOUT_MS, hierarchyTexts } from '../core/device'
+import {
+  type EdgeDevice,
+  ELEMENT_TIMEOUT_MS,
+  findInHierarchy,
+  hierarchyTexts
+} from '../core/device'
 import { CheckpointFailure, HarnessError } from '../core/result'
-import { tapFirm, tapOneOf } from './tap'
+import { readUntil } from './readUntil'
+import { tapCenter, tapFirm, tapOneOf } from './tap'
 
 /** The account rows of Settings, before and after they are unlocked. */
 const UNLOCK_TEXT = 'Tap to Unlock Account Settings'
@@ -15,6 +22,9 @@ export const HIDE_KEY_TEXT = 'Hide 2FA code'
 
 /** A 2FA key as the scene writes it: ten random bytes in base32. */
 const KEY_PATTERN = /^[A-Z2-7]{16}$/
+/** How long the key may take to show or to go, and the pause between looks. */
+const KEY_WAIT_MS = 2 * ELEMENT_TIMEOUT_MS
+const KEY_PAUSE_MS = 1000
 
 /** The alert a login from a new device raises over the owner's scene. */
 export const ALERT_TEXT = 'A new device would like to log in to your account.'
@@ -45,14 +55,30 @@ export async function unlockSettings(
   await device.waitForAnimationToEnd({})
 }
 
-/** Puts the key away, and proves it gone by the row that shows it being back. */
-async function hideKey(ctx: EdgeE2eContext, role?: string): Promise<void> {
-  const device = ctx.device(role)
-  await tapFirm(device, { text: HIDE_KEY_TEXT })
-  await device.assertVisible({
-    text: SHOW_KEY_TEXT,
-    timeout: ELEMENT_TIMEOUT_MS
-  })
+/**
+ * Puts the key away, and proves it gone by the row that shows it being back.
+ * The scene can swallow a tap, so each read that still has the key's row
+ * taps it again.
+ */
+async function hideKey(device: EdgeDevice): Promise<void> {
+  const hidden = await readUntil(
+    device,
+    KEY_WAIT_MS,
+    async tree => {
+      const row = findInHierarchy(tree, { text: HIDE_KEY_TEXT })
+      if (row?.bounds != null) await tapCenter(device, { bounds: row.bounds })
+      if (row != null) return undefined
+      return findInHierarchy(tree, { text: SHOW_KEY_TEXT }) == null
+        ? undefined
+        : true
+    },
+    KEY_PAUSE_MS
+  )
+  if (hidden == null) {
+    throw new CheckpointFailure(
+      `The 2FA scene did not hide its key within ${KEY_WAIT_MS / 1000} s`
+    )
+  }
 }
 
 /**
@@ -62,31 +88,65 @@ async function hideKey(ctx: EdgeE2eContext, role?: string): Promise<void> {
  * screen when this returns or throws. When it cannot be hidden the app is
  * ended, since a later screenshot would hold it. It is never tapped, which
  * would copy it to the phone's clipboard.
+ *
+ * Mason saves a screenshot and the hierarchy for each step that fails. So
+ * while the key may show, this takes no step that looks for an element: it
+ * reads the hierarchy, which saves nothing, and taps points.
  */
 export async function readTwoFactorKey(
   ctx: EdgeE2eContext,
   role?: string
 ): Promise<string> {
   const device = ctx.device(role)
+  await device.assertVisible({
+    text: SHOW_KEY_TEXT,
+    timeout: ELEMENT_TIMEOUT_MS
+  })
+  await device.waitForAnimationToEnd({})
+  const row = findInHierarchy(await device.hierarchy(), { text: SHOW_KEY_TEXT })
+  if (row?.bounds == null) {
+    throw new HarnessError(
+      `The hierarchy gives no bounds for the row "${SHOW_KEY_TEXT}"`
+    )
+  }
+
   let keys: string[] = []
   let failure: { error: unknown } | undefined
   try {
-    await tapFirm(device, { text: SHOW_KEY_TEXT })
-    await device.assertVisible({
-      text: HIDE_KEY_TEXT,
-      timeout: ELEMENT_TIMEOUT_MS
-    })
-    const texts = hierarchyTexts(await device.hierarchy())
+    await tapCenter(device, { bounds: row.bounds })
+    const texts = await readUntil(
+      device,
+      KEY_WAIT_MS,
+      tree =>
+        findInHierarchy(tree, { text: HIDE_KEY_TEXT }) == null
+          ? undefined
+          : hierarchyTexts(tree),
+      KEY_PAUSE_MS
+    )
+    if (texts == null) {
+      throw new CheckpointFailure(
+        `The 2FA scene did not show its key within ${KEY_WAIT_MS / 1000} s`
+      )
+    }
     // The row that holds the key carries its text too, on both platforms:
     keys = [...new Set(texts.filter(text => KEY_PATTERN.test(text)))]
   } catch (error: unknown) {
     failure = { error }
   }
   try {
-    await hideKey(ctx, role)
+    await hideKey(device)
   } catch (error: unknown) {
     failure ??= { error }
-    await device.killApp({ appId: ctx.app(role) })
+    ctx.log(
+      `the 2FA key could not be hidden (${errorMessage(
+        error
+      )}), so the app is ended on purpose`
+    )
+    try {
+      await device.killApp({ appId: ctx.app(role) })
+    } catch (error: unknown) {
+      ctx.log(`the app could not be ended: ${errorMessage(error)}`)
+    }
   }
   if (failure != null) throw failure.error
 

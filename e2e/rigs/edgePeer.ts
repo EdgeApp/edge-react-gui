@@ -3,9 +3,7 @@ import { asBoolean, asObject, asString } from 'cleaners'
 import { EXIT } from '../../src/cli/client/exitCodes'
 import type { EdgeE2eContext, WorldAccount } from '../core/context'
 import { CheckpointFailure } from '../core/result'
-import { cliErrorCode, cliLogout, cliOk } from './edgeCli'
-
-type SignIn = Pick<WorldAccount, 'username' | 'password'>
+import { cliErrorCode, cliJudge, cliLogout, cliOk } from './edgeCli'
 
 /** `account-info`: what a scenario reads of the account the peer is signed in to. */
 const asPeerAccount = asObject({
@@ -39,11 +37,11 @@ export async function peerForget(ctx: EdgeE2eContext): Promise<void> {
 /**
  * Checks that the login server refuses the peer's password login for want of
  * the account's 2FA key. Only that refusal passes: a login that succeeds is
- * the app's failure, and any other failed call is what `cliOk` makes of it.
+ * the app's failure, and any other failed call is what `cliJudge` makes of it.
  */
 export async function peerLoginRefused(
   ctx: EdgeE2eContext,
-  account: SignIn
+  account: Pick<WorldAccount, 'username' | 'password'>
 ): Promise<void> {
   const args = ['login-with-password', `--username=${account.username}`]
   const answer = await ctx.cli(args, {
@@ -59,24 +57,5 @@ export async function peerLoginRefused(
       return
     }
   }
-  // `cliOk` judges the answer already given; nothing runs a second time:
-  await cliOk({ ...ctx, cli: async () => answer }, args, asObject({}))
-}
-
-/**
- * Signs the CLI peer in with the account's password and its 2FA key. The key
- * is a run secret, so it goes in the call's environment, as the password
- * does, where the runner hides it from cli.log.
- */
-export async function peerSignInWithKey(
-  ctx: EdgeE2eContext,
-  account: SignIn,
-  key: string
-): Promise<void> {
-  await cliOk(
-    ctx,
-    ['login-with-password', `--username=${account.username}`],
-    asObject({}),
-    { env: { EDGE_CLI_PASSWORD: account.password, EDGE_CLI_OTP_KEY: key } }
-  )
+  cliJudge(args, answer, asObject({}))
 }

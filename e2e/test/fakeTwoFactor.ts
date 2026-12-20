@@ -5,17 +5,15 @@ import {
   type CliRunner
 } from '../core/cliCalls'
 import { type FakeDevice, makeFakeDevice } from './fakeDevice'
+import { cliAnswer } from './fakePeer'
 
 /** A key of the shape the 2FA scene shows; no account has it. */
 export const FAKE_KEY = 'ABCDEFGHIJKLMN23'
 
-export const FAKE_ACCOUNT = {
-  username: 'e2e fresh',
-  password: 'a-fresh-password',
-  pin: '0000',
-  loginId: 'bG9naW4=',
-  sessionId: 'sess_1'
-}
+/** Where the row that shows and hides the key is, and a tap on its middle. */
+const KEY_ROW = { x: 20, y: 400, width: 300, height: 40 }
+export const KEY_ROW_POINT = '170, 420'
+
 const ROOT_LOGIN_ID = 'rootLoginIdBase58'
 
 const SETTINGS_LOCKED = ['Settings', 'Tap to Unlock Account Settings']
@@ -37,7 +35,9 @@ export interface FakeTwoFactorOptions {
   start?: 'on' | 'settings'
   /** The texts the scene shows as the key. */
   keys?: string[]
-  /** Taps on "Hide 2FA code" that fail before one works. */
+  /** Taps on "Show 2FA code" that the scene swallows before one works. */
+  showFailures?: number
+  /** The same, of "Hide 2FA code". */
   hideFailures?: number
   /** The phone never hears of a refused login. */
   noAlert?: boolean
@@ -66,10 +66,11 @@ export function makeFakeTwoFactor(
   options: FakeTwoFactorOptions = {},
   extraScreen: string[] = []
 ): FakeTwoFactor {
-  const { start = 'on', keys = [FAKE_KEY], hideFailures = 0 } = options
+  const { start = 'on', keys = [FAKE_KEY] } = options
+  let { showFailures = 0, hideFailures = 0 } = options
   const device = makeFakeDevice({
     screen: [...extraScreen, ...(start === 'on' ? ON : SETTINGS_LOCKED)],
-    tapFailures: { 'Hide 2FA code': hideFailures }
+    boundsOf: { 'Show 2FA code': KEY_ROW, 'Hide 2FA code': KEY_ROW }
   })
   const show = (texts: string[]): void => {
     device.screen.splice(0, device.screen.length, ...texts)
@@ -87,7 +88,11 @@ export function makeFakeTwoFactor(
   }
   device.tapOn = async (...args) => {
     const result = await tapOn(...args)
-    const { text } = args[0] as { text?: string }
+    const { point, ...params } = args[0] as { text?: string; point?: string }
+    const text =
+      point === KEY_ROW_POINT
+        ? device.screen.find(row => /^(Show|Hide) 2FA code$/.test(row))
+        : params.text
     switch (text) {
       case 'Tap to Unlock Account Settings':
         show(PASSWORD_MODAL)
@@ -100,6 +105,7 @@ export function makeFakeTwoFactor(
         show(ON)
         break
       case 'Show 2FA code':
+        if (showFailures-- > 0) break
         // The row a key is in has the key as its own text too, as on a phone:
         show([
           '2FA is enabled',
@@ -109,6 +115,7 @@ export function makeFakeTwoFactor(
         ])
         break
       case 'Hide 2FA code':
+        if (hideFailures-- > 0) break
         show(ON)
         break
       case '^Deny$':
@@ -144,18 +151,13 @@ export function makeFakeTwoFactor(
   }
 
   const calls: FakeTwoFactor['calls'] = []
-  const ok = (answer: object): Omit<CliResult, 'json'> => ({
-    code: 0,
-    stdout: JSON.stringify(answer),
-    stderr: ''
-  })
   const runner: CliRunner = {
     run: async (args, env) => {
       calls.push({ args, env })
       device.log.push({ command: `cli ${args[0]}` })
       switch (args[0]) {
         case 'account-info':
-          return ok({
+          return cliAnswer({
             loggedIn: peerSignedIn,
             otpEnabled:
               calls.filter(call => call.args[0] === 'account-info').length ===
@@ -166,10 +168,10 @@ export function makeFakeTwoFactor(
           })
         case 'logout':
           peerSignedIn = false
-          return ok({ ok: true })
+          return cliAnswer({ ok: true })
         case 'forget-account':
           peerSaved = false
-          return ok({ ok: true })
+          return cliAnswer({ ok: true })
         default: {
           const allowed =
             peerSaved ||
@@ -179,7 +181,7 @@ export function makeFakeTwoFactor(
           if (allowed) {
             peerSaved = true
             peerSignedIn = true
-            return ok({ sessionId: 'sess_2' })
+            return cliAnswer({ sessionId: 'sess_2' })
           }
           alertPending = options.noAlert !== true
           return {
