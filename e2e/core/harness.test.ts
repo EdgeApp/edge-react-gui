@@ -25,8 +25,11 @@ import {
 import { launchCleared } from '../rigs/launch'
 import { fakeServerLog, makeFakeControl } from '../test/fakeControl'
 import { type FakeDevice, makeFakeDevice, stepResult } from '../test/fakeDevice'
-import { makeHandoff, makeLive } from '../test/handoff'
+import { makeFakePushPhone } from '../test/fakePushPhone'
+import { makeFakePushStack, PUSH_ACCOUNT } from '../test/fakePushStack'
+import { INFO_HOST, makeHandoff, makeLive } from '../test/handoff'
 import hello from '../tests/accounts/login/wallets.e2e'
+import priceChange from '../tests/notifications/push/priceChange.e2e'
 import largePhone from '../tests/platform/devices/largePhone.e2e'
 import type { EdgeE2eContext } from './context'
 import { type ControlClient, ControlError } from './control'
@@ -1154,5 +1157,51 @@ describe('pickSurface', () => {
         }
       })
     ).toBe('android-app')
+  })
+})
+
+describe('the price push spec', () => {
+  it('ends failed, not harness-error, when the modal lacks a button', async () => {
+    const phone = makeFakePushPhone({
+      buttons: ['Buy', 'Exchange'],
+      foreground: 'test.edge.ios'
+    })
+    const stack = makeFakePushStack(phone)
+    const accounts = join(dir, 'hello', 'accounts.json')
+    writeFileSync(
+      accounts,
+      readFileSync(accounts, 'utf8').replace(/eA==/g, PUSH_ACCOUNT.loginId)
+    )
+    accessLog += `{"request":{"host":"${INFO_HOST}"}}\n`
+    const access = control.serverLog
+    jest.useFakeTimers()
+    const done = runScenario(
+      priceChange,
+      'tapOpensPriceModal',
+      handoff(),
+      makeLive(phone),
+      {
+        control: {
+          ...control,
+          ...stack.control,
+          // The harness reads where the access log ends before the launch, so
+          // the app's request is past an offset of 0:
+          serverLog: async (unit, since) =>
+            unit !== 'caddy'
+              ? await stack.control.serverLog(unit, since)
+              : since === 'end'
+              ? { unit, from: 0, to: 0, text: '' }
+              : await access(unit, since)
+        }
+      }
+    )
+    // The wait for the push's banner to leave:
+    await jest.advanceTimersByTimeAsync(8000)
+    expect(await done).toMatchObject({
+      status: 'failed',
+      reason:
+        'The Price Notification modal has no Sell button under its message',
+      checkpoints: [{ id: 'price-modal', status: 'passed' }]
+    })
   })
 })
