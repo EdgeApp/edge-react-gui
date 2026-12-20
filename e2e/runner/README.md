@@ -758,7 +758,10 @@ it; a test file of another checkout blocks. In order:
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).
 10. Every lease is released, in reverse order, and a stack the run brought
-    up is taken down, whatever happened.
+    up is taken down, whatever happened. After a scenario on a secret world,
+    the app is cleared first (`clearState`, or an uninstall when that fails),
+    so the phone's next holder finds no sign-in; when both fail, the run is
+    a harness error.
 
 The runner merges its own `runner` object into `result.json`: `devices`
 (role → device id, lease id, class), `apps` (app kind → the app id it

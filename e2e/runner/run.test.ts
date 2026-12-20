@@ -2296,11 +2296,86 @@ describe('a run on a secret world', () => {
     }
   })
 
-  it('says nothing of a check on a public world', async () => {
-    const { deps, testFile } = await bench()
+  /** The run's clears, uninstalls and releases, in order. */
+  const ends = (fake: ReturnType<typeof fakeMason>): string[] =>
+    fake.devices.seen.flatMap(({ method, path }) =>
+      method === 'POST' && path.endsWith('/commands/clearState')
+        ? ['clear']
+        : method === 'DELETE' && /\/apps\/[^/]+$/.test(path)
+        ? ['uninstall']
+        : method === 'DELETE' && /^leases\/[^/]+$/.test(path)
+        ? ['release']
+        : []
+    )
+
+  it('clears the app it signed in, before the release', async () => {
+    const { deps, testFile, fake } = await secretBench(
+      "async ctx => { ctx.account('user') }"
+    )
+    const answer = await runTest(deps, options(testFile))
+    assert.equal(answer.status, 'passed', answer.reason)
+    // The install's two uninstalls and the stack link's clear, then the
+    // clear after the scenario:
+    assert.deepEqual(ends(fake), [
+      'uninstall',
+      'uninstall',
+      'clear',
+      'clear',
+      'release'
+    ])
+    assert.ok(
+      deps.lines.includes(
+        `${IOS}: clearState co.edgesecure.app, signed in to a secret world`
+      ),
+      deps.lines.join('\n')
+    )
+  })
+
+  it('uninstalls the app when its clear fails, and is a harness error when that fails too', async () => {
+    for (const uninstallFails of [false, true]) {
+      const { deps, testFile, fake } = await secretBench(
+        "async ctx => { ctx.account('user') }"
+      )
+      let clears = 0
+      // The stack link's clear works; the one after the scenario does not:
+      fake.devices.fail = ({ method, path }) =>
+        (path.endsWith('/clearState') && ++clears > 1) ||
+        (uninstallFails &&
+          method === 'DELETE' &&
+          path.includes('/apps/') &&
+          clears > 1)
+          ? { status: 502, code: 'DEVICE_ERROR', message: 'gone' }
+          : undefined
+      const answer = await runTest(deps, options(testFile))
+      const said = deps.lines.join('\n')
+      assert.deepEqual(
+        ends(fake).slice(-3),
+        ['clear', 'uninstall', 'release'],
+        said
+      )
+      if (!uninstallFails) {
+        assert.equal(answer.status, 'passed', said)
+        continue
+      }
+      assert.equal(answer.status, 'harness-error', said)
+      assert.equal(answer.exitCode, 3)
+      assert.match(
+        answer.reason ?? '',
+        new RegExp(
+          `^could not clear the app on ${IOS} of a secret world's sign-in: `
+        )
+      )
+      assert.equal(result(answer.runDir).status, 'harness-error')
+    }
+  })
+
+  it('says nothing of a check on a public world, and clears nothing after it', async () => {
+    const { deps, testFile, fake } = await bench()
     const answer = await runTest(deps, options(testFile))
     assert.equal(answer.status, 'passed', answer.reason)
     assert.deepEqual(answer.secretWorlds, [])
     assert.ok(!deps.lines.some(line => line.includes('nothing checked')))
+    assert.deepEqual(ends(fake).slice(-2), ['clear', 'release'])
+    assert.ok(!deps.lines.some(line => line.includes('signed in to a secret')))
   })
 })

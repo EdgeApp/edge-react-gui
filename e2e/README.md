@@ -358,7 +358,7 @@ What signs in to an account keeps files of its own, under the temporary
 directory, in a directory only you can read (mode 0700):
 
 - `world capture` and `world verify` give edge-core-js one for its files, which hold each login's PIN key. It is removed when the command ends, and on Ctrl-C, SIGTERM and SIGHUP.
-- The app on the phone holds a login, PIN key and all, after a scenario signs it in to a secret world's account. Before the lane gives the phone back to Mason it clears the app's data, or uninstalls the app when the clear fails; when both fail, the lane is a harness error and says so.
+- The app on the phone holds a login, PIN key and all, after a scenario signs it in to a secret world's account. Before a lane, or a `run` by itself, gives the phone back to Mason it clears the app's data, or uninstalls the app when the clear fails; when both fail, the lane or run is a harness error and says so. A lane or run whose lease ended cannot: Mason has the phone already, and its next holder may find the app signed in.
 - A CLI session, of a scenario's `ctx.cli` or of the check after a lane, has a home, `/tmp/e2e-cli-*`. It holds the username and the wallets' addresses in clear, with core's login files, and no password. It is removed, once its engine has stopped, when the scenario or the check ends. On the same signals the check ends its session and removes the home too. A scenario's session stays after one, signed in, until the next build of the CLI [removes it](runner/README.md#the-run), as either does after a SIGKILL.
 
 Four things are not hidden:
