@@ -51,7 +51,7 @@ const USAGE = `Usage:
   npm run -s e2e -- select --changed <file>… | --base <ref>
   npm run -s e2e -- world build <world> --stack <handle file> [--api-keys <file>]
   npm run -s e2e -- world verify <world> --stack <handle file> [--api-keys <file>]
-  npm run -s e2e -- world capture <world> --stack <id|handle file> --secret --accounts <file> [--as <name>]
+  npm run -s e2e -- world capture <world> --stack <id|handle file> --secret --accounts <file> [--as <name>] [--api-keys <file>]
   npm run -s e2e -- ${RUNNER_COMMANDS.join(
     '|'
   )} …   (the runner: e2e/runner/README.md)`

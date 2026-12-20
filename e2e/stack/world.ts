@@ -16,8 +16,10 @@ export interface WorldWallet {
 }
 
 /**
- * One fixture account. Its secrets are fixture data: the account exists
- * only on stacks, which live for one run.
+ * One account of a world. A public world's secrets are fixture data: the
+ * account exists only on stacks, which live for one run. A secret world's are
+ * real, and open wallets that hold money: they stay in memory, and every line
+ * and file goes through the runner's `hide` (runner/redact.ts).
  */
 export interface WorldAccount {
   role: string

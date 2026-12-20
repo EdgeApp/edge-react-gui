@@ -22,9 +22,11 @@ const defaultPackages: PluginPackages = [
 /**
  * edge-currency-accountbased's Node build ships without its Ethereum ABI JSON
  * (`lib/ethereum/abi/*.json`), so requiring its Ethereum plugin throws before
- * a wallet can be made. Its app build inlines them. A world build only makes
- * keys and reads an address, which use no ABI, so a missing one resolves to
- * an empty ABI. Nothing else is redirected.
+ * a wallet can be made. Its app build inlines them. A missing one resolves to
+ * an empty ABI here, which does for what a world's build, capture and verify
+ * do: make keys, sign in, sync and read an address. Nothing that needs an ABI,
+ * such as a token's balance, may be read through this context. Nothing else
+ * is redirected.
  */
 export function missingAbiStandIn(
   request: string,
