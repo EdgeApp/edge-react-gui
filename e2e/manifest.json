@@ -1,6 +1,112 @@
 {
   "scenarios": [
     {
+      "id": "accounts/login/approval#cliApproves",
+      "title": "The CLI approves or rejects a phone's challenged password login",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/LoginActions.tsx",
+        "src/cli/engine/routes/otp.ts",
+        "src/cli/engine/routes/vouchers.ts",
+        "src/components/scenes/LoginScene.tsx",
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/login.ts",
+        "e2e/rigs/pollUntil.ts",
+        "e2e/runner/freshAccount.ts",
+        "e2e/stack/ipValidation.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "spec": "accounts/login/approval",
+      "file": "e2e/tests/accounts/login/approval.e2e.ts"
+    },
+    {
+      "id": "accounts/login/approval#cliRejects",
+      "title": "The CLI approves or rejects a phone's challenged password login",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/LoginActions.tsx",
+        "src/cli/engine/routes/otp.ts",
+        "src/cli/engine/routes/vouchers.ts",
+        "src/components/scenes/LoginScene.tsx",
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/login.ts",
+        "e2e/rigs/pollUntil.ts",
+        "e2e/runner/freshAccount.ts",
+        "e2e/stack/ipValidation.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "spec": "accounts/login/approval",
+      "file": "e2e/tests/accounts/login/approval.e2e.ts"
+    },
+    {
       "id": "accounts/login/wallets#hello",
       "title": "A fixture account signs in on a stack and sees its wallets",
       "kind": "e2e",

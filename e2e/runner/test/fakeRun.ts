@@ -108,7 +108,7 @@ export async function runScenario(spec, scenario, handoff, live) {
     handoffDevices: handoff.devices,
     checkpoints: []
   }
-  writeFileSync(join(handoff.runDir, 'result.json'), JSON.stringify(result, null, 2))
+  writeFileSync(join(handoff.runDir, 'result.json'), JSON.stringify(live.hide?.(result) ?? result, null, 2))
   return result
 }
 `
