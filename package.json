@@ -267,6 +267,7 @@
     "@types/url-parse": "^1.4.8",
     "@types/uuid": "^7.0.0",
     "@welldone-software/why-did-you-render": "^8.0.1",
+    "acme-client": "^5.4.0",
     "add": "^2.0.6",
     "babel-eslint": "^10.1.0",
     "babel-jest": "^29.6.3",
