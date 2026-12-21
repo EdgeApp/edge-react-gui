@@ -90,7 +90,7 @@ import { basename, join } from 'node:path'
 // CLI_RELEASE_GITHUB_TOKEN, and it has no checkout, so nothing an npm install
 // brought in runs beside the token.
 //
-// Five boolean request params change the run. `testServers` points the
+// Six boolean request params change the run. `testServers` points the
 // builds at the tester servers (ENABLE_TEST_SERVERS), and `publishCli` adds
 // the CLI's release stage, as above. `maestro` adds the Maestro chains on any
 // branch, as the Maestro branches always build them. `e2e` replaces the
@@ -119,6 +119,18 @@ import { basename, join } from 'node:path'
 // coinhub refuses it too: its project builds CoinHub's wallet, which no
 // develop deploy patch applies to, and its version has no suffix either
 // (refuseE2eOn).
+//
+// `debug` replaces the whole run with the debug variant alone, as `e2e`
+// does: a Debug-configuration iOS device build signed ad hoc and the debug
+// APK, both of the develop app on the develop profile and keystore, with no
+// embedded JS bundle, so the app loads its JS from the Metro server a launch
+// names. Each is published as variant debug-<fp>, where <fp> is the first
+// 24 hex of scripts/nativeFingerprint.ts's hash of the checkout (taken
+// before the deploy patches), with the whole hash as the build's
+// nativeFingerprint metadata, so an agent finds the debug build its JS tree
+// runs on by the fingerprint of its own worktree. A store branch and coinhub
+// refuse `debug` as they refuse `e2e`, and `debug` is refused with `e2e` and
+// with `testServers`, which only a JS bundle reads (refuseDebugOn).
 //
 // This needs a Mason master with stage configs, ctx.writeSecretFile,
 // build-number blocks, published variants, request params (workflow params
@@ -268,6 +280,11 @@ const UNSIGNED_MAESTRO_APK = 'android-maestro-apk'
 /** The stashes the e2e variant's builds leave their archive and APK in. */
 const UNSIGNED_IOS_E2E = 'ios-e2e-build'
 const UNSIGNED_E2E_APK = 'android-e2e-apk'
+/** The stashes the debug variant's builds leave their archive and APK in. */
+const UNSIGNED_IOS_DEBUG = 'ios-debug-build'
+const UNSIGNED_DEBUG_APK = 'android-debug-apk'
+/** Where Gradle leaves the debug APK. */
+const DEBUG_APK_DIR = 'android/app/build/outputs/apk/debug'
 /** Where the iOS Maestro build's iPhone Simulator app lands, and the zip it publishes. */
 const SIMULATOR_PRODUCTS =
   'build/derivedData/Build/Products/Release-iphonesimulator'
@@ -285,59 +302,96 @@ const CONFIG_BRANCHES = ['develop', 'beta', 'coinhub', 'airbitz', 'yolo']
  */
 export const PRODUCTION_PROFILE = 'e2e-production'
 
-/** The branches whose builds reach the stores, which never build the e2e variant. */
+/** The branches whose builds reach the stores, which build no e2e or debug variant. */
 export const STORE_BRANCHES = ['master', 'beta', 'staging']
 
 /**
- * Every branch that refuses the e2e variant: the store branches, and
- * coinhub, whose project builds CoinHub's wallet (app.coinhubatm.wallet), so
- * the develop app's deploy patches do not apply to it, and whose version,
- * as on master and beta, has no suffix. The e2e runner blocks a build of
- * any of these branches before it asks Mason, and a build branch made from
- * coinhub, which keeps its project; a build branch made from a store branch
- * builds, as this refuses a store branch by its name
+ * Every branch that refuses the e2e and debug variants: the store branches,
+ * and coinhub, whose project builds CoinHub's wallet (app.coinhubatm.wallet),
+ * so the develop app's deploy patches do not apply to it, and whose version,
+ * as on master and beta, has no suffix. The e2e runner blocks an e2e build
+ * of any of these branches before it asks Mason, and a build branch made
+ * from coinhub, which keeps its project; a build branch made from a store
+ * branch builds, as this refuses a store branch by its name
  * (e2e/runner/compositions/build/mason.ts).
  */
-export const E2E_REFUSED_BRANCHES = [...STORE_BRANCHES, 'coinhub']
+export const VARIANT_REFUSED_BRANCHES = [...STORE_BRANCHES, 'coinhub']
+
+/** Throws when a run asks for a variant on a branch that refuses it. */
+function refuseVariantOn(variant: 'e2e' | 'debug', branch: string): void {
+  if (STORE_BRANCHES.includes(branch))
+    throw new Error(
+      `The ${variant} variant is refused on ${branch}: ${
+        variant === 'e2e' ? 'an' : 'a'
+      } ${variant} build must never pass for a store build, and a store branch's run would stamp its store version on one. Build ${variant} from another branch.`
+    )
+  if (VARIANT_REFUSED_BRANCHES.includes(branch))
+    throw new Error(
+      `The ${variant} variant is refused on ${branch}: its project builds another app than Edge, and its version has no suffix. Build ${variant} from another branch.`
+    )
+}
 
 /** Throws when a run asks for the e2e variant on a branch that refuses it. */
 export function refuseE2eOn(branch: string): void {
-  if (STORE_BRANCHES.includes(branch))
+  refuseVariantOn('e2e', branch)
+}
+
+/**
+ * Throws when a run asks for the debug variant on a branch that refuses it;
+ * together with the e2e variant, which a debug-only run would never build;
+ * or with `testServers`, which only the JS bundle reads, and a debug build
+ * has none: the worktree that serves Metro decides its servers.
+ */
+export function refuseDebugOn(
+  branch: string,
+  params: Readonly<Record<string, unknown>> = {}
+): void {
+  if (params.e2e === true)
     throw new Error(
-      `The e2e variant is refused on ${branch}: an e2e build must never pass for a store build, and a store branch's run would stamp its store version on one. Build e2e from another branch.`
+      'The debug variant is refused with e2e: a run builds one of them alone. Request them as two runs.'
     )
-  if (E2E_REFUSED_BRANCHES.includes(branch))
+  if (params.testServers === true)
     throw new Error(
-      `The e2e variant is refused on ${branch}: its project builds another app than Edge, and its version has no suffix. Build e2e from another branch.`
+      'The debug variant is refused with testServers: a debug build has no JS bundle to point at them. Set ENABLE_TEST_SERVERS in the config.json of the worktree that serves Metro.'
     )
+  refuseVariantOn('debug', branch)
 }
 
 /**
  * The deploy profile a run builds, which names its app (appFor), configs
- * (configsFor) and deploy patches: the run's branch, or for an e2e run the
- * develop app's, unless the run asks for production. Its Android keystore
- * is keystoreProfileOf's, develop for every e2e run.
+ * (configsFor) and deploy patches: the run's branch, for a debug run the
+ * develop app's, or for an e2e run the develop app's, unless the run asks
+ * for production. Its Android keystore is keystoreProfileOf's, develop for
+ * every e2e and debug run.
  */
 export function profileOf(run: {
   branch: string
   params?: Readonly<Record<string, unknown>>
 }): string {
   const params = run.params ?? {}
+  if (params.debug === true) return 'develop'
   if (params.e2e !== true) return run.branch
   return params.production === true ? PRODUCTION_PROFILE : 'develop'
 }
 
 /**
  * The deploy profile whose keystore signs a run's APKs: the run's own profile,
- * except that every e2e build, develop or production, is signed with the
- * develop keystore. A store install of Edge is signed with the release
- * keystore, so an e2e APK can never upgrade it.
+ * except that every e2e build, develop or production, and every debug build
+ * is signed with the develop keystore. A store install of Edge is signed with
+ * the release keystore, so neither can ever upgrade it.
  */
 export function keystoreProfileOf(run: {
   branch: string
   params?: Readonly<Record<string, unknown>>
 }): string {
-  return run.params?.e2e === true ? 'develop' : profileOf(run)
+  return isDevelopSigned(run) ? 'develop' : profileOf(run)
+}
+
+/** An e2e or debug run, whose APKs never carry the release keystore. */
+function isDevelopSigned(run: {
+  params?: Readonly<Record<string, unknown>>
+}): boolean {
+  return run.params?.e2e === true || run.params?.debug === true
 }
 
 /**
@@ -402,6 +456,7 @@ export const PUBLISH_CLI_PARAM = { type: 'boolean', default: false } as const
 export function setup(m: Setup) {
   m.apiVersion(1)
   if (m.params.e2e === true) refuseE2eOn(m.branch)
+  if (m.params.debug === true) refuseDebugOn(m.branch, m.params)
   // Date and a counter (26102901); iOS and Android of one run share the
   // number. A master run takes three (26102901 to 26102903), leaving room
   // for the per-ABI APKs' version codes; other branches take one. The
@@ -422,6 +477,7 @@ export function setup(m: Setup) {
 
   // Run options, from a request's params:
   const e2e = m.params.e2e === true
+  const debug = m.params.debug === true
   const maestro =
     m.params.maestro === true || MAESTRO_BRANCHES.includes(m.branch)
 
@@ -494,7 +550,8 @@ export function setup(m: Setup) {
         e2e: { type: 'boolean', default: false },
         maestro: { type: 'boolean', default: false },
         // Read by an e2e run only: build co.edgesecure.app, not app.edge.develop.
-        production: { type: 'boolean', default: false }
+        production: { type: 'boolean', default: false },
+        debug: { type: 'boolean', default: false }
       }
     },
     w => {
@@ -525,6 +582,35 @@ export function setup(m: Setup) {
                 ...androidMaestroSign,
                 configs: configsFor(keystoreProfileOf(m)),
                 run: signAndroidE2e
+              }
+            ]
+          },
+          { failFast: false }
+        )
+        return
+      }
+
+      // The debug variant alone, as the e2e variant above: the develop app
+      // with no embedded bundle, for an agent's Metro. iOS is a Debug device
+      // build signed ad hoc; Android the debug APK, signed with the develop
+      // keystore.
+      if (debug) {
+        w.parallel(
+          'build',
+          {
+            'ios-debug': [
+              { ...iosBuild, run: buildIosDebug },
+              { ...iosSign, run: signIosDebug }
+            ],
+            'android-debug': [
+              {
+                ...androidMaestroBuild,
+                run: buildAndroidDebug
+              },
+              {
+                ...androidMaestroSign,
+                configs: configsFor(keystoreProfileOf(m)),
+                run: signAndroidDebug
               }
             ]
           },
@@ -669,20 +755,31 @@ export async function runTests(ctx: Stage) {
   await ctx.log.section('Jest', async () => await ctx.sh('npm test -- --ci'))
 }
 
+/** scripts/nativeFingerprint.ts's output: the hash and the debug variant. */
+export interface NativeFingerprint {
+  hash: string
+  variant: string
+}
+
 /**
  * Prepares the checkout as the Jenkinsfile does: the secret files, packages,
- * the run's profile's deploy patches (profileOf: the branch's, or for an e2e
- * run the develop app's or, with `production`, none) and Sentry keys, then
- * npm's `prepare` (config, patched packages, generated signer and contract
- * code). Each platform stamps its own version.
+ * the run's profile's deploy patches (profileOf: the branch's, for a debug
+ * run the develop app's, or for an e2e run the develop app's or, with
+ * `production`, none) and Sentry keys, then npm's `prepare` (config, patched
+ * packages, generated signer and contract code). Each platform stamps its
+ * own version. A debug build also takes the checkout's native fingerprint,
+ * after the packages are installed and before the deploy patches rewrite
+ * native files, so it is the fingerprint an agent's worktree of the same
+ * tree has.
  */
 async function prepare(
   ctx: Stage,
   secrets: string[],
-  options: { maestro?: boolean; e2e?: boolean } = {}
-): Promise<void> {
+  options: { maestro?: boolean; e2e?: boolean; debug?: boolean } = {}
+): Promise<NativeFingerprint | undefined> {
   // Checked again before any file is written, whatever the run's graph said:
   if (options.e2e === true) refuseE2eOn(ctx.run.branch)
+  if (options.debug === true) refuseDebugOn(ctx.run.branch, ctx.run.params)
   await ctx.log.section(
     'Secret files',
     async () => await writeSecrets(ctx, secrets)
@@ -718,6 +815,13 @@ async function prepare(
   }
   // The repository's .npmrc turns install scripts off, so `prepare` runs below.
   await ctx.log.section('Install packages', async () => await ctx.sh('npm ci'))
+  const fingerprint =
+    options.debug === true
+      ? await ctx.log.section(
+          'Native fingerprint',
+          async () => await nativeFingerprintOf(ctx)
+        )
+      : undefined
   await ctx.log.section('Prepare', async () => {
     await ctx.exec('node', [
       '-r',
@@ -728,6 +832,39 @@ async function prepare(
     ])
     await ctx.sh('npm run prepare')
   })
+  return fingerprint
+}
+
+/** The variant a fingerprint's debug builds carry, as the script prints it. */
+function debugVariantOf(hash: string): string {
+  return `debug-${hash.slice(0, 24)}`
+}
+
+/** Runs scripts/nativeFingerprint.ts in the checkout and checks its answer. */
+export async function nativeFingerprintOf(
+  ctx: Stage
+): Promise<NativeFingerprint> {
+  const { stdout } = await ctx.exec('node', [
+    '-r',
+    'sucrase/register',
+    './scripts/nativeFingerprint.ts'
+  ])
+  const lines = stdout.trim().split('\n')
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(lines[lines.length - 1])
+  } catch {}
+  const { hash, variant } = (parsed ?? {}) as Partial<NativeFingerprint>
+  if (
+    typeof hash !== 'string' ||
+    !/^[0-9a-f]{40}$/.test(hash) ||
+    variant !== debugVariantOf(hash)
+  )
+    throw new Error(
+      'scripts/nativeFingerprint.ts printed no { hash, variant } line'
+    )
+  ctx.log.info(`Native fingerprint ${hash} (variant ${variant})`)
+  return { hash, variant }
 }
 
 /** Stamps the run's version and build number, under a section that names them. */
@@ -816,11 +953,63 @@ export async function buildIosE2e(ctx: Stage) {
 }
 
 /**
- * Stamps the version, installs the pods and archives the app for iOS
- * devices without code signing, then keeps the archive and stashes it with
- * the entitlements for signing.
+ * Builds the iOS debug variant: the develop app's device archive in the
+ * Debug configuration, without the JS bundle (SKIP_BUNDLING) or the build
+ * Mac's address in ip.txt (SKIP_BUNDLING_METRO_IP), so the app loads its JS
+ * from the Metro a launch names, and shows React Native's no-script-URL
+ * screen when it reaches none. Returns the fingerprint signIosDebug
+ * publishes it under.
  */
-async function archiveIos(ctx: Stage, stash: string): Promise<string> {
+export async function buildIosDebug(ctx: Stage) {
+  const fingerprint = await prepareDebug(ctx, IOS_SECRETS)
+  const version = await archiveIos(ctx, UNSIGNED_IOS_DEBUG, {
+    configuration: 'Debug',
+    settings: ['SKIP_BUNDLING=1', 'SKIP_BUNDLING_METRO_IP=1']
+  })
+  return debugOutput(version, fingerprint)
+}
+
+/** prepare for a debug build, which always yields the fingerprint. */
+async function prepareDebug(
+  ctx: Stage,
+  secrets: string[]
+): Promise<NativeFingerprint> {
+  const fingerprint = await prepare(ctx, secrets, { debug: true })
+  if (fingerprint == null) throw new Error('No native fingerprint')
+  return fingerprint
+}
+
+/** A debug build stage's output, read by its sign stage. */
+// A type, not an interface, so it is assignable to a stage's Json output:
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions
+type DebugOutput = {
+  version: string
+  variant: string
+  nativeFingerprint: string
+}
+
+function debugOutput(
+  version: string,
+  fingerprint: NativeFingerprint
+): DebugOutput {
+  return {
+    version,
+    variant: fingerprint.variant,
+    nativeFingerprint: fingerprint.hash
+  }
+}
+
+/**
+ * Stamps the version, installs the pods and archives the app for iOS
+ * devices without code signing (in the Release configuration unless asked
+ * otherwise, with any extra build settings), then keeps the archive and
+ * stashes it with the entitlements for signing.
+ */
+async function archiveIos(
+  ctx: Stage,
+  stash: string,
+  options: { configuration?: string; settings?: string[] } = {}
+): Promise<string> {
   const version = await stampVersion(
     ctx,
     async (version, build) => await setIosVersion(ctx, version, build)
@@ -839,10 +1028,11 @@ async function archiveIos(ctx: Stage, stash: string): Promise<string> {
           'xcodebuild archive',
           '-workspace ios/edge.xcworkspace',
           '-scheme edge',
-          '-configuration Release',
+          `-configuration ${options.configuration ?? 'Release'}`,
           "-destination 'generic/platform=iOS'",
           '-archivePath build/edge.xcarchive',
-          'CODE_SIGNING_ALLOWED=NO'
+          'CODE_SIGNING_ALLOWED=NO',
+          ...(options.settings ?? [])
         ].join(' ')
       )
   )
@@ -879,20 +1069,35 @@ export async function signIosE2e(ctx: Stage) {
 }
 
 /**
+ * Signs the iOS debug build ad hoc and publishes it as its debug-<fp>
+ * variant, with the whole fingerprint as metadata.
+ */
+export async function signIosDebug(ctx: Stage) {
+  return await resignAndPublish(ctx, {
+    stash: UNSIGNED_IOS_DEBUG,
+    built: 'build/ios-debug/build',
+    debug: true
+  })
+}
+
+/**
  * Resigns a stashed archive ad hoc under the run's app and publishes it.
  * The unsigned archive carries no entitlements, so the project's are given;
- * the profile decides aps-environment.
+ * the profile decides aps-environment. A debug build is published under the
+ * variant and fingerprint its build stage returned.
  */
 async function resignAndPublish(
   ctx: Stage,
-  options: { stash: string; built: string; variant?: string }
+  options: { stash: string; built: string; variant?: string; debug?: boolean }
 ): Promise<{ version: string }> {
   const app = appFor(profileOf(ctx.run))
   await ctx.log.section(
     'Unstash the archive',
     async () => await ctx.unstash(options.stash)
   )
-  const { version } = await ctx.output<{ version: string }>(options.built)
+  const output = await ctx.output<{ version: string }>(options.built)
+  const { version } = output
+  const published = publishedVariant(output, options)
   const { ipa } = await ctx.apple.resign({
     path: IOS_ARCHIVE,
     output: 'build/edge-adhoc.ipa',
@@ -904,12 +1109,31 @@ async function resignAndPublish(
       await ctx.publish({
         app,
         platform: 'ios',
-        ...(options.variant == null ? {} : { variant: options.variant }),
+        ...published,
         path: ipa,
         changelog: `${ctx.run.branch} ${version}`
       })
   )
   return { version }
+}
+
+/**
+ * The variant and metadata a build is published with: a debug build's from
+ * its build stage's output (DebugOutput), checked, else the given variant.
+ */
+function publishedVariant(
+  output: unknown,
+  options: { variant?: string; debug?: boolean }
+): { variant?: string; metadata?: { nativeFingerprint: string } } {
+  if (options.debug !== true)
+    return options.variant == null ? {} : { variant: options.variant }
+  const { variant, nativeFingerprint } = output as Partial<DebugOutput>
+  if (
+    typeof nativeFingerprint !== 'string' ||
+    variant !== debugVariantOf(nativeFingerprint)
+  )
+    throw new Error('The debug build stage returned no native fingerprint')
+  return { variant, metadata: { nativeFingerprint } }
 }
 
 /**
@@ -1178,6 +1402,30 @@ export async function buildAndroidE2e(ctx: Stage) {
   return await buildReleaseApk(ctx, UNSIGNED_E2E_APK)
 }
 
+/**
+ * Builds the Android debug variant: the develop app's debug APK, which
+ * React Native builds without a JS bundle, stamped with the run's version
+ * and number. Returns the fingerprint signAndroidDebug publishes it under.
+ */
+export async function buildAndroidDebug(ctx: Stage) {
+  const fingerprint = await prepareDebug(ctx, ANDROID_SECRETS)
+  const version = await stampVersion(
+    ctx,
+    async (version, build) =>
+      await setAndroidVersion(ctx.workspace, version, build)
+  )
+  await ctx.log.section(
+    'Build the APK',
+    async () => await ctx.sh('./gradlew assembleDebug', { cwd: 'android' })
+  )
+  await ctx.log.section(
+    'Stash the APK for signing',
+    async () =>
+      await ctx.stash(UNSIGNED_DEBUG_APK, [`${DEBUG_APK_DIR}/app-debug.apk`])
+  )
+  return debugOutput(version, fingerprint)
+}
+
 /** Stamps the version, builds the plain release APK and stashes it for signing. */
 async function buildReleaseApk(
   ctx: Stage,
@@ -1280,28 +1528,56 @@ export async function signAndroidE2e(ctx: Stage) {
   })
 }
 
-/** Signs a stash's APKs with the run's keystore from deploy-config.json and publishes them. */
+/**
+ * Signs the Android debug APK with the develop keystore and publishes it
+ * under the develop app as its debug-<fp> variant, with the whole
+ * fingerprint as metadata.
+ */
+export async function signAndroidDebug(ctx: Stage) {
+  await signApks(ctx, {
+    stash: UNSIGNED_DEBUG_APK,
+    built: 'build/android-debug/build',
+    apkDir: DEBUG_APK_DIR,
+    apks: [{ file: 'app-debug.apk' }],
+    debug: true
+  })
+}
+
+/**
+ * Signs a stash's APKs (from the release APK folder unless given another)
+ * with the run's keystore from deploy-config.json and publishes them. A
+ * debug APK is published under the variant and fingerprint its build stage
+ * returned.
+ */
 async function signApks(
   ctx: Stage,
   options: {
     stash: string
     built: string
+    apkDir?: string
     apks: Array<{ file: string; variant?: string }>
+    debug?: boolean
   }
 ): Promise<void> {
   await ctx.log.section(
     'Unstash the APKs',
     async () => await ctx.unstash(options.stash)
   )
-  const { version } = await ctx.output<{ version: string }>(options.built)
+  const output = await ctx.output<{ version: string }>(options.built)
+  const { version } = output
   const signing = androidSigning(
     JSON.parse(await readFile(ctx.secretFile('deploy-config.json'), 'utf8')),
     keystoreProfileOf(ctx.run)
   )
-  if (ctx.run.params?.e2e === true && signing.keystore === RELEASE_KEYSTORE)
+  if (isDevelopSigned(ctx.run) && signing.keystore === RELEASE_KEYSTORE) {
+    const kind = ctx.run.params?.debug === true ? 'debug' : 'e2e'
     throw new Error(
-      `deploy-config.json gives the e2e build ${RELEASE_KEYSTORE}; an e2e APK is never signed with the release keystore`
+      `deploy-config.json gives the ${kind} build ${RELEASE_KEYSTORE}; ${
+        kind === 'e2e' ? 'an' : 'a'
+      } ${kind} APK is never signed with the release keystore`
     )
+  }
+  const apkDir = options.apkDir ?? APK_DIR
   const keystore = ctx.secretFile(signing.keystore)
   const apksigner = `"$ANDROID_HOME/build-tools/${BUILD_TOOLS}/apksigner"`
   const { apks } = options
@@ -1309,7 +1585,7 @@ async function signApks(
     await ctx.sh('mkdir -p signed')
     for (const apk of apks) {
       await ctx.sh(
-        `${apksigner} sign --ks "${keystore}" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEY_PASSWORD --key-pass env:KEY_PASSWORD --out signed/${apk.file} ${APK_DIR}/${apk.file}`,
+        `${apksigner} sign --ks "${keystore}" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEY_PASSWORD --key-pass env:KEY_PASSWORD --out signed/${apk.file} ${apkDir}/${apk.file}`,
         { env: { KEY_ALIAS: signing.alias, KEY_PASSWORD: signing.password } }
       )
       await ctx.sh(`${apksigner} verify signed/${apk.file}`)
@@ -1321,7 +1597,10 @@ async function signApks(
       await ctx.publish({
         app: appFor(profileOf(ctx.run)),
         platform: 'android',
-        ...(apk.variant == null ? {} : { variant: apk.variant }),
+        ...publishedVariant(output, {
+          variant: apk.variant,
+          debug: options.debug
+        }),
         path: `signed/${apk.file}`,
         changelog
       })
