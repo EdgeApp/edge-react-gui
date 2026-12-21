@@ -40,6 +40,12 @@ import {
   signIosE2e,
   buildAndroidE2e,
   signAndroidE2e,
+  buildIosDebug,
+  signIosDebug,
+  buildAndroidDebug,
+  signAndroidDebug,
+  nativeFingerprintOf,
+  refuseDebugOn,
   e2eKeyDigest,
   readE2eKey,
   setConfigFlags,
@@ -305,7 +311,8 @@ describe('Masonfile', () => {
             publishCli: PUBLISH_CLI_PARAM,
             e2e: { type: 'boolean', default: false },
             maestro: { type: 'boolean', default: false },
-            production: { type: 'boolean', default: false }
+            production: { type: 'boolean', default: false },
+            debug: { type: 'boolean', default: false }
           }
         }
       ])
@@ -2261,6 +2268,481 @@ describe('Masonfile', () => {
             sha256(JSON.stringify(fixtureApp()))
       ).toBe(false)
     }
+  })
+})
+
+const FINGERPRINT = '0123456789abcdef0123456789abcdef01234567'
+const DEBUG_VARIANT = 'debug-0123456789abcdef01234567'
+const FINGERPRINT_SCRIPT = [
+  '-r',
+  'sucrase/register',
+  './scripts/nativeFingerprint.ts'
+]
+
+/** A recording `Stage` whose checkout prints FINGERPRINT as its fingerprint. */
+function recordDebugStage(
+  branch: string,
+  params: Record<string, unknown> = { debug: true },
+  stdout = `{"hash":"${FINGERPRINT}","variant":"${DEBUG_VARIANT}"}\n`
+): ReturnType<typeof recordStage> {
+  const stage = recordStage(branch, params)
+  const { calls, ctx, root } = stage
+  writeFileSync(join(root, 'config.json'), '{"A":1}')
+  ctx.exec = async (...args: unknown[]) => {
+    calls.push(['exec', ...args])
+    return { code: 0, stdout, stderr: '' }
+  }
+  ctx.log.info = (message: string) => calls.push(['info', message])
+  return stage
+}
+
+/** The debug build stages' output, as the sign stages read it. */
+const DEBUG_OUTPUT = {
+  version: '4.53.0-feature-x',
+  variant: DEBUG_VARIANT,
+  nativeFingerprint: FINGERPRINT
+}
+
+describe('Masonfile debug variant', () => {
+  it('declares debug as an optional boolean, off by default', () => {
+    const { calls, m } = recordSetup('feature/x')
+    setup(m)
+    expect((calls[3][2] as any).params.debug).toEqual({
+      type: 'boolean',
+      default: false
+    })
+  })
+
+  it('declares only the debug chains with the debug param, build then sign', () => {
+    for (const branch of ['develop', 'feature/x', 'testMaestro']) {
+      const { calls, m } = recordSetup(branch, {
+        debug: true,
+        maestro: true,
+        publishCli: true
+      })
+      setup(m)
+      // No test stage, no CLI group, no default, Maestro or TestFlight build:
+      expect(calls.map(call => call[0])).toEqual([
+        'apiVersion',
+        'buildNumber',
+        'buildNumber',
+        'workflow',
+        'parallel'
+      ])
+      expect(calls[4][1]).toBe('build')
+      expect(calls[4][3]).toEqual({ failFast: false })
+      const stages = calls[4][2] as any
+      expect(Object.keys(stages)).toEqual(['ios-debug', 'android-debug'])
+      const [iosBuild, iosSign] = stages['ios-debug']
+      const [apkBuild, apkSign] = stages['android-debug']
+      expect(stages['ios-debug'].map((stage: any) => stage.name)).toEqual([
+        'build',
+        'sign'
+      ])
+      expect(stages['android-debug'].map((stage: any) => stage.name)).toEqual([
+        'build',
+        'sign'
+      ])
+      expect(iosBuild.run).toBe(buildIosDebug)
+      expect(iosSign.run).toBe(signIosDebug)
+      expect(apkBuild.run).toBe(buildAndroidDebug)
+      expect(apkSign.run).toBe(signAndroidDebug)
+      expect(iosBuild.on).toEqual(APPLE)
+      expect(apkBuild.on).toEqual(ANDROID)
+      expect(apkSign.on).toEqual(SIGN)
+      // Debug builds carry the project's own secrets, as a develop build does:
+      expect(iosBuild.secrets).toContain('edgeKey.json')
+      expect(apkBuild.secrets).toContain('edgeKey.json')
+    }
+  })
+
+  it('builds and signs app.edge.develop with the develop profile and keystore', () => {
+    for (const branch of ['develop', 'feature/x']) {
+      const params = { debug: true }
+      expect(profileOf({ branch, params })).toBe('develop')
+      expect(keystoreProfileOf({ branch, params })).toBe('develop')
+      // The production param is the e2e variant's only:
+      expect(
+        profileOf({ branch, params: { debug: true, production: true } })
+      ).toBe('develop')
+      const { calls, m } = recordSetup(branch, params)
+      setup(m)
+      expect(calls[1][1]).toBe('app.edge.develop')
+      expect(calls[1][2]).toEqual({
+        format: 'YYMMDDCC',
+        timeZone: 'America/Los_Angeles',
+        block: 1
+      })
+      const stages = calls[4][2] as any
+      const [iosBuild, iosSign] = stages['ios-debug']
+      const [apkBuild, apkSign] = stages['android-debug']
+      expect(iosBuild.configs).toEqual(['develop'])
+      expect(iosBuild.buildNumbers).toEqual(['app.edge.develop'])
+      expect(iosSign.apple).toEqual({
+        distribution: 'adHoc',
+        app: 'app.edge.develop'
+      })
+      expect(iosSign.publishes).toEqual(['app.edge.develop'])
+      expect(apkBuild.configs).toEqual(['develop'])
+      expect(apkBuild.buildNumbers).toEqual(['app.edge.develop'])
+      expect(apkSign.configs).toEqual(['develop'])
+      expect(apkSign.publishes).toEqual(['app.edge.develop'])
+      expect(apkSign.secrets).toContain('edge-develop-keystore.jks')
+    }
+    const config = {
+      edge: {
+        androidKeyStore: RELEASE_KEYSTORE,
+        androidKeyStoreAlias: 'edge',
+        androidKeyStorePassword: 'release-pass',
+        android: { develop: { androidKeyStore: 'edge-develop-keystore.jks' } }
+      }
+    }
+    expect(
+      androidSigning(
+        config,
+        keystoreProfileOf({ branch: 'feature/x', params: { debug: true } })
+      ).keystore
+    ).toBe('edge-develop-keystore.jks')
+  })
+
+  it('refuses debug on a store branch and coinhub, and with e2e, before declaring anything', () => {
+    for (const branch of E2E_REFUSED_BRANCHES) {
+      const { calls, m } = recordSetup(branch, { debug: true })
+      expect(() => setup(m)).toThrow(
+        `The debug variant is refused on ${branch}`
+      )
+      expect(calls.map(call => call[0])).toEqual(['apiVersion'])
+    }
+    expect(() => refuseDebugOn('master')).toThrow(
+      'would stamp its store version on one'
+    )
+    expect(() => refuseDebugOn('coinhub')).toThrow(
+      'its project builds another app than Edge'
+    )
+    expect(() => refuseDebugOn('feature/x')).not.toThrow()
+    for (const branch of ['develop', 'feature/x']) {
+      const { calls, m } = recordSetup(branch, { debug: true, e2e: true })
+      expect(() => setup(m)).toThrow(
+        'The debug variant is refused with e2e: a run builds one of them alone'
+      )
+      expect(calls.map(call => call[0])).toEqual(['apiVersion'])
+    }
+  })
+
+  it('refuses a debug stage on a store branch or coinhub, or with e2e, before it writes a file', async () => {
+    for (const [branch, params, why] of [
+      ['master', { debug: true }, 'The debug variant is refused on master'],
+      ['beta', { debug: true }, 'The debug variant is refused on beta'],
+      ['staging', { debug: true }, 'The debug variant is refused on staging'],
+      ['coinhub', { debug: true }, 'The debug variant is refused on coinhub'],
+      [
+        'feature/x',
+        { debug: true, e2e: true },
+        'The debug variant is refused with e2e'
+      ]
+    ] as const) {
+      for (const stage of [buildIosDebug, buildAndroidDebug]) {
+        const { calls, ctx, root } = recordDebugStage(branch, params)
+        await expect(stage(ctx)).rejects.toThrow(why)
+        expect(calls).toEqual([])
+        expect(existsSync(join(root, 'edgeKey.json'))).toBe(false)
+      }
+    }
+  })
+
+  it('archives the iOS debug build in Debug without a bundle, fingerprinted before the deploy patches', async () => {
+    const { calls, ctx } = recordDebugStage('feature/x')
+    expect(await buildIosDebug(ctx)).toEqual(DEBUG_OUTPUT)
+    expect(calls.filter(([kind]) => kind === 'getBuildNumber')).toEqual([
+      ['getBuildNumber', 'app.edge.develop']
+    ])
+    expect(
+      calls.filter(([kind]) => kind === 'writeSecretFile').map(call => call[1])
+    ).toEqual([
+      'config.json',
+      'edgeKey.json',
+      'keys.json',
+      'GoogleService-Info.plist'
+    ])
+    // The fingerprint first, then the develop profile's deploy patches:
+    expect(calls.filter(([kind]) => kind === 'exec').slice(0, 2)).toEqual([
+      ['exec', 'node', FINGERPRINT_SCRIPT],
+      [
+        'exec',
+        'node',
+        ['-r', 'sucrase/register', './scripts/patchFiles.ts', 'edge', 'develop']
+      ]
+    ])
+    expect(calls).toContainEqual([
+      'info',
+      `Native fingerprint ${FINGERPRINT} (variant ${DEBUG_VARIANT})`
+    ])
+    expect(commands(calls).map(String).at(-1)).toBe(
+      "xcodebuild archive -workspace ios/edge.xcworkspace -scheme edge -configuration Debug -destination 'generic/platform=iOS' -archivePath build/edge.xcarchive CODE_SIGNING_ALLOWED=NO SKIP_BUNDLING=1 SKIP_BUNDLING_METRO_IP=1"
+    )
+    expect(calls.filter(([kind]) => kind === 'stash')).toEqual([
+      [
+        'stash',
+        'ios-debug-build',
+        ['build/edge.xcarchive/**', 'ios/edge/edge.entitlements']
+      ]
+    ])
+    expect(calls.filter(([kind]) => kind === 'publish')).toEqual([])
+    expect(
+      calls.filter(([kind]) => kind === 'section').map(call => call[1])
+    ).toEqual([
+      'Secret files',
+      'Install packages',
+      'Native fingerprint',
+      'Prepare',
+      'Version 4.53.0-feature-x (26103001)',
+      'CocoaPods',
+      'Archive',
+      'Save the archive',
+      'Stash the archive for signing'
+    ])
+    // No Maestro or e2e flag:
+    expect(
+      JSON.parse(
+        readFileSync(join(ctx.workspace as string, 'config.json'), 'utf8')
+      )
+    ).toEqual({ A: 1 })
+  })
+
+  it('signs the iOS debug archive ad hoc and publishes it as debug-<fp> with the fingerprint', async () => {
+    const { calls, ctx } = recordDebugStage('feature/x')
+    ctx.output = async (stage: string) => {
+      calls.push(['output', stage])
+      return DEBUG_OUTPUT
+    }
+    ctx.apple = {
+      resign: async (...args: unknown[]) => {
+        calls.push(['resign', ...args])
+        return { ipa: 'build/edge-adhoc.ipa', bundles: [] }
+      }
+    }
+    expect(await signIosDebug(ctx)).toEqual({ version: '4.53.0-feature-x' })
+    expect(calls.filter(([kind]) => kind !== 'section')).toEqual([
+      ['unstash', 'ios-debug-build'],
+      ['output', 'build/ios-debug/build'],
+      [
+        'resign',
+        {
+          path: 'build/edge.xcarchive',
+          output: 'build/edge-adhoc.ipa',
+          entitlements: { 'app.edge.develop': 'ios/edge/edge.entitlements' }
+        }
+      ],
+      [
+        'publish',
+        {
+          app: 'app.edge.develop',
+          platform: 'ios',
+          variant: DEBUG_VARIANT,
+          metadata: { nativeFingerprint: FINGERPRINT },
+          path: 'build/edge-adhoc.ipa',
+          changelog: 'feature/x 4.53.0-feature-x'
+        }
+      ]
+    ])
+  })
+
+  it('refuses to publish a debug build whose build stage returned no fingerprint', async () => {
+    const { calls, ctx } = recordDebugStage('feature/x')
+    ctx.apple = {
+      resign: async () => ({ ipa: 'build/edge-adhoc.ipa', bundles: [] })
+    }
+    // recordStage's output has a version only:
+    await expect(signIosDebug(ctx)).rejects.toThrow(
+      'The debug build stage returned no native fingerprint'
+    )
+    expect(calls.filter(([kind]) => kind === 'publish')).toEqual([])
+  })
+
+  it('stamps the version and builds the debug APK, fingerprinted before the deploy patches', async () => {
+    const { calls, ctx, root } = recordDebugStage('feature/x')
+    expect(await buildAndroidDebug(ctx)).toEqual(DEBUG_OUTPUT)
+    const gradle = readFileSync(join(root, 'android/app/build.gradle'), 'utf8')
+    expect(gradle).toContain('versionCode 26103001')
+    expect(gradle).toContain('versionName "4.53.0-feature-x"')
+    expect(
+      calls.filter(([kind]) => kind === 'writeSecretFile').map(call => call[1])
+    ).toEqual([
+      'config.json',
+      'edgeKey.json',
+      'keys.json',
+      'google-services.json'
+    ])
+    expect(calls.filter(([kind]) => kind === 'exec').slice(0, 2)).toEqual([
+      ['exec', 'node', FINGERPRINT_SCRIPT],
+      [
+        'exec',
+        'node',
+        ['-r', 'sucrase/register', './scripts/patchFiles.ts', 'edge', 'develop']
+      ]
+    ])
+    expect(calls.filter(([kind]) => kind === 'sh')).toEqual([
+      ['sh', 'npm ci'],
+      ['sh', 'npm run prepare'],
+      ['sh', './gradlew assembleDebug', { cwd: 'android' }]
+    ])
+    expect(calls.filter(([kind]) => kind === 'stash')).toEqual([
+      [
+        'stash',
+        'android-debug-apk',
+        ['android/app/build/outputs/apk/debug/app-debug.apk']
+      ]
+    ])
+    expect(calls.filter(([kind]) => kind === 'getBuildNumber')).toEqual([
+      ['getBuildNumber', 'app.edge.develop']
+    ])
+    expect(calls.filter(([kind]) => kind === 'publish')).toEqual([])
+  })
+
+  it('signs the debug APK from the debug folder with the develop keystore and publishes it as debug-<fp>', async () => {
+    const { calls, ctx, root } = recordDebugStage('feature/x')
+    ctx.output = async (stage: string) => {
+      calls.push(['output', stage])
+      return DEBUG_OUTPUT
+    }
+    mkdirSync(join(root, 'secrets'))
+    writeFileSync(
+      join(root, 'secrets', 'deploy-config.json'),
+      JSON.stringify({
+        edge: {
+          androidKeyStore: RELEASE_KEYSTORE,
+          androidKeyStoreAlias: 'edge',
+          androidKeyStorePassword: 'release-pass',
+          android: { develop: { androidKeyStore: 'edge-develop-keystore.jks' } }
+        }
+      })
+    )
+    await signAndroidDebug(ctx)
+    expect(calls[1]).toEqual(['unstash', 'android-debug-apk'])
+    expect(calls.filter(([kind]) => kind === 'output')).toEqual([
+      ['output', 'build/android-debug/build']
+    ])
+    expect(calls.filter(([kind]) => kind === 'secretFile')).toContainEqual([
+      'secretFile',
+      'edge-develop-keystore.jks'
+    ])
+    const sign = commands(calls).map(String)
+    expect(sign[1]).toContain(
+      '--out signed/app-debug.apk android/app/build/outputs/apk/debug/app-debug.apk'
+    )
+    expect(sign[2]).toContain('verify signed/app-debug.apk')
+    expect(calls.filter(([kind]) => kind === 'publish')).toEqual([
+      [
+        'publish',
+        {
+          app: 'app.edge.develop',
+          platform: 'android',
+          variant: DEBUG_VARIANT,
+          metadata: { nativeFingerprint: FINGERPRINT },
+          path: 'signed/app-debug.apk',
+          changelog: 'feature/x 4.53.0-feature-x'
+        }
+      ]
+    ])
+  })
+
+  it('refuses to sign a debug APK that deploy-config.json would give the release keystore', async () => {
+    const { calls, ctx, root } = recordDebugStage('feature/x')
+    mkdirSync(join(root, 'secrets'))
+    writeFileSync(
+      join(root, 'secrets', 'deploy-config.json'),
+      JSON.stringify({
+        edge: {
+          androidKeyStore: RELEASE_KEYSTORE,
+          androidKeyStoreAlias: 'edge',
+          androidKeyStorePassword: 'release-pass'
+        }
+      })
+    )
+    await expect(signAndroidDebug(ctx)).rejects.toThrow(
+      `deploy-config.json gives the debug build ${RELEASE_KEYSTORE}; a debug APK is never signed with the release keystore`
+    )
+    expect(calls.filter(([kind]) => kind === 'publish')).toEqual([])
+    expect(calls.filter(([kind]) => kind === 'sh')).toEqual([])
+  })
+
+  it('refuses a fingerprint script that printed no fingerprint', async () => {
+    for (const stdout of [
+      '',
+      'not json\n',
+      '{"hash":"abc","variant":"debug-abc"}\n',
+      `{"hash":"${FINGERPRINT}","variant":"debug-0123"}\n`
+    ]) {
+      const { ctx } = recordDebugStage('feature/x', { debug: true }, stdout)
+      await expect(nativeFingerprintOf(ctx)).rejects.toThrow(
+        'scripts/nativeFingerprint.ts printed no { hash, variant } line'
+      )
+    }
+    // npm's or a warning's lines before the answer are skipped:
+    const { ctx } = recordDebugStage(
+      'feature/x',
+      { debug: true },
+      `warning\n{"hash":"${FINGERPRINT}","variant":"${DEBUG_VARIANT}"}\n`
+    )
+    expect(await nativeFingerprintOf(ctx)).toEqual({
+      hash: FINGERPRINT,
+      variant: DEBUG_VARIANT
+    })
+  })
+
+  it('builds exactly today’s graphs when debug is off', () => {
+    for (const branch of ['develop', 'master', 'testMaestro', 'feature/x']) {
+      for (const params of [
+        {},
+        { maestro: true },
+        { publishCli: true },
+        { e2e: true },
+        { e2e: true, production: true }
+      ]) {
+        if (params.e2e === true && STORE_BRANCHES.includes(branch)) continue
+        const without = recordSetup(branch, params)
+        setup(without.m)
+        const off = recordSetup(branch, { ...params, debug: false })
+        setup(off.m)
+        expect(off.calls).toEqual(without.calls)
+        const stages = JSON.stringify(without.calls)
+        expect(stages).not.toContain('debug-')
+        expect(stages).not.toContain('ios-debug')
+      }
+      // Only an e2e run's keystore and profile are develop's:
+      expect(keystoreProfileOf({ branch, params: { debug: false } })).toBe(
+        branch
+      )
+      expect(profileOf({ branch, params: { debug: false } })).toBe(branch)
+    }
+  })
+
+  it('publishes the debug variant from no other stage', async () => {
+    const { calls, ctx, root } = recordDebugStage('feature/x', {})
+    ctx.output = async () => DEBUG_OUTPUT
+    mkdirSync(join(root, 'secrets'))
+    writeFileSync(
+      join(root, 'secrets', 'deploy-config.json'),
+      JSON.stringify({
+        edge: {
+          androidKeyStore: 'edge-feature-keystore.jks',
+          androidKeyStoreAlias: 'edge',
+          androidKeyStorePassword: 'pass'
+        }
+      })
+    )
+    ctx.apple = {
+      resign: async () => ({ ipa: 'build/edge-adhoc.ipa', bundles: [] })
+    }
+    await signAndroid(ctx)
+    await signIos(ctx)
+    for (const [, options] of calls.filter(([kind]) => kind === 'publish'))
+      expect(options).not.toHaveProperty('metadata')
+    expect(
+      calls
+        .filter(([kind]) => kind === 'publish')
+        .map(([, options]) => (options as any).variant)
+    ).toEqual([undefined, undefined])
   })
 })
 
