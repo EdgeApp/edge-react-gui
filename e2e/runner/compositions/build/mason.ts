@@ -299,7 +299,7 @@ export const noE2e = (ref: string): Blocked =>
 
 /**
  * The branches whose Masonfile refuses the e2e variant (Masonfile.ts's
- * E2E_REFUSED_BRANCHES, refuseE2eOn): the store branches, and coinhub.
+ * VARIANT_REFUSED_BRANCHES, refuseE2eOn): the store branches, and coinhub.
  */
 export const E2E_REFUSED_BRANCHES = ['master', 'beta', 'staging', 'coinhub']
 
