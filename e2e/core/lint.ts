@@ -387,7 +387,8 @@ export const SPEND_COMMANDS = new Set([
  * set `ctx.cli` refuses every scenario at run time (`KEY_EXPORT_COMMANDS`),
  * and `approve-login-request`, which hands the account's keys to the app
  * that asked. On a secret world either gives away a real account's money,
- * so the lint refuses them before a run, as it does a spend.
+ * so the lint refuses them, as it does a spend: in `validate --strict`,
+ * and in each `run` or lane scenario before it starts (run.ts).
  */
 export const KEY_COMMANDS = new Set([
   ...KEY_EXPORT_COMMANDS,

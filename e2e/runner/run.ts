@@ -2,6 +2,8 @@
 // stack, in eleven steps:
 //
 //   1. load the test file and the harness, and check the harness version;
+//      a spec on a secret world that spends or reaches keys (lint.ts's
+//      `lintSecretSpends`) blocks;
 //   2. read the needs and pick the surface (`--surface`, else the first
 //      whose classes the devices target lists);
 //   3. check the work target and fetch the testing secrets the run needs
@@ -51,6 +53,8 @@ import { join } from 'node:path'
 
 import { errorMessage } from '../../src/util/errorMessage'
 import { NPM_PIN } from '../core/composition'
+import type { EdgeE2eSpec } from '../core/e2eSpec'
+import { lintSecretSpends } from '../core/lint'
 import { isSecretWorld } from '../core/worlds'
 import type { WorldFiles } from '../stack/world'
 import {
@@ -579,6 +583,16 @@ export async function runTest(
     mkdirSync(runDir, { recursive: true })
     Object.assign(partial, { spec: spec.id, scenario })
     say(`run ${spec.id}#${scenario} in ${runDir}`)
+    // A spec on a secret world gets `validate --strict`'s no-spend lint here,
+    // before anything is procured, so a spec tried before any commit or CI
+    // is refused too. A lane runs each scenario through here:
+    const spends = lintSecretSpends(join(checkout, 'e2e'), [
+      { file: options.file, spec: spec as unknown as EdgeE2eSpec }
+    ])
+    if (spends.length > 0)
+      throw new Blocked(
+        spends.map(v => `${v.file}:${v.line}: ${v.rule}: ${v.text}`).join('; ')
+      )
 
     // 2–3. The needs, the keys, the surface and the secrets:
     const needs = readNeeds(harness, spec)

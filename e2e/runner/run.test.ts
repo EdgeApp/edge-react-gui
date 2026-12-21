@@ -2296,6 +2296,31 @@ describe('a run on a secret world', () => {
     }
   })
 
+  it('blocks a spec that imports a rig that sends, with no build, stack or lease', async () => {
+    const { deps, testFile, fake, checkout } = await secretBench(
+      "async () => 'passed'"
+    )
+    const rig = join(checkout, 'e2e', 'rigs', 'sendCrypto.ts')
+    mkdirSync(dirname(rig), { recursive: true })
+    writeFileSync(rig, 'export const sendCrypto = 1\n')
+    writeFileSync(
+      testFile,
+      `import { sendCrypto } from '../../../rigs/sendCrypto'\n${readFileSync(
+        testFile,
+        'utf8'
+      )}`
+    )
+    const answer = await runTest(deps, options(testFile))
+    assert.equal(answer.status, 'blocked')
+    assert.equal(answer.exitCode, 2)
+    assert.equal(
+      answer.reason,
+      'tests/accounts/login/wallets.e2e.ts:1: secret-spend: imports sendCrypto, a rig that sends'
+    )
+    assert.deepEqual(deps.events, [])
+    assert.deepEqual(fake.devices.seen, [])
+  })
+
   /** The run's clears, uninstalls and releases, in order. */
   const ends = (fake: ReturnType<typeof fakeMason>): string[] =>
     fake.devices.seen.flatMap(({ method, path }) =>
