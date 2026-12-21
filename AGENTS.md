@@ -14,6 +14,9 @@
 - `npm test` - Run Jest tests (single run)
 - `npm run watch` - Run Jest tests in watch mode
 - `npm test -- --testNamePattern="test name"` - Run specific test by name
+- `npm run test:kotlin` - Run the Android app's Kotlin unit tests and their
+  coverage gate, and check that the gate had its class to measure (needs the
+  Android SDK; no other check runs them)
 - `npm run verify` - Full verification: lint, typechain, tsc, the five
   documentation gates, the published CLI manifest check, the plugin-package
   check, the Node-safety smoke test, Jest, and the CLI's offline suites
