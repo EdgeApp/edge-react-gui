@@ -343,10 +343,10 @@ describe('build requests', () => {
     // Masonfile.ts is outside this project (tsconfig.masonfile.json checks
     // it), so it is loaded by path, untyped:
     const masonfile: {
-      E2E_REFUSED_BRANCHES: string[]
+      VARIANT_REFUSED_BRANCHES: string[]
       refuseE2eOn: (branch: string) => void
     } = await import(join(__dirname, '..', '..', '..', '..', 'Masonfile.ts'))
-    assert.deepEqual(E2E_REFUSED_BRANCHES, masonfile.E2E_REFUSED_BRANCHES)
+    assert.deepEqual(E2E_REFUSED_BRANCHES, masonfile.VARIANT_REFUSED_BRANCHES)
     for (const branch of E2E_REFUSED_BRANCHES)
       assert.throws(() => {
         masonfile.refuseE2eOn(branch)
