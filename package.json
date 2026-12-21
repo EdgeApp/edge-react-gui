@@ -59,6 +59,7 @@
     "start": "react-native start",
     "test": "NODE_ENV=test TZ=America/Los_Angeles jest",
     "test:all": "npm test && npm run test:cli:offline && npm run test:cli:offline:built",
+    "test:kotlin": "cd android && ./gradlew :app:testDebugUnitTest :app:jacocoDebugServerHostCoverage -x :app:generateEdgeApiSigner -x :app:generateEdgeApiKeyHeaders",
     "test:runner": "tsc -p e2e/runner && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_NAMESPACE -u GIT_PREFIX c8 --all --check-coverage --lines 90 --include 'e2e/runner/**/*.ts' --exclude 'e2e/runner/**/*.test.ts' --exclude 'e2e/runner/test/**' node -r sucrase/register --test 'e2e/runner/**/*.test.ts'",
     "typechain": "rm -rf './src/plugins/contracts/' && typechain --target ethers-v5 --out-dir ./src/plugins/contracts/ './src/plugins/abis/*.json'",
     "theme": "node -r sucrase/register ./scripts/themeServer.ts",
