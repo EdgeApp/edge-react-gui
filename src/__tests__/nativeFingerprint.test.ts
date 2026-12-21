@@ -309,6 +309,14 @@ describe('nativeFingerprint on a fixture project', () => {
     expect(await hashOf()).not.toBe(before)
   })
 
+  test('a new version of the debug recipe changes the hash', async () => {
+    const { hash } = await nativeFingerprint(root, 1)
+    expect((await nativeFingerprint(root, 2)).hash).not.toBe(hash)
+    expect((await nativeFingerprint(root, 3)).hash).not.toBe(
+      (await nativeFingerprint(root, 2)).hash
+    )
+  })
+
   test('the variant is debug- and the first 24 hex of the hash', async () => {
     const { hash, variant } = await nativeFingerprint(root)
     expect(hash).toMatch(/^[0-9a-f]{40}$/)

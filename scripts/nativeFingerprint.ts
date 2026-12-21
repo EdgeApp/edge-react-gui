@@ -6,8 +6,9 @@
  * The hash covers what a debug build's native binary depends on: `ios/`,
  * `android/`, the autolinked native dependency set, the Expo config and
  * `patches/`, which `@expo/fingerprint` hashes itself, the files in
- * EXTRA_SOURCES, and the package.json settings native builds read. A debug build published as `debug-<fp>` can therefore run
- * any JS tree with the same fingerprint through Metro. Edits to the app's
+ * EXTRA_SOURCES, the package.json settings native builds read, and
+ * DEBUG_RECIPE_VERSION. A debug build published as `debug-<fp>` can therefore
+ * run any JS tree with the same fingerprint through Metro. Edits to the app's
  * JS, npm scripts, ignore rules and native unit tests leave the hash as it
  * is. `package-lock.json` is hashed whole, so any dependency change gives a
  * new hash, a JS-only one included, as does a release's version bump.
@@ -43,6 +44,15 @@ export const VARIANT_PREFIX = 'debug-'
 
 /** Hex digits of the hash a variant carries (a variant is at most 32 chars). */
 export const VARIANT_HASH_LENGTH = 24
+
+/**
+ * The version of the debug builds' recipe: what the Masonfile's buildIosDebug
+ * and buildAndroidDebug do with the native code (their configuration, build
+ * settings, tasks and tool versions). Raise it with a change there that
+ * should not reuse the builds made before it. Version 1 adds nothing to the
+ * hash.
+ */
+export const DEBUG_RECIPE_VERSION = 1
 
 export const IGNORE_PATHS: string[] = [
   // The native dependency set is hashed from package-lock.json and patches/:
@@ -163,6 +173,18 @@ function packageJsonSource(projectRoot: string): HashSource {
   }
 }
 
+function recipeSources(version: number): HashSource[] {
+  if (version === 1) return []
+  return [
+    {
+      type: 'contents',
+      id: 'debugRecipe',
+      contents: String(version),
+      reasons: ['debugRecipe']
+    }
+  ]
+}
+
 const FINGERPRINT_OPTIONS: Options = {
   ignorePaths: IGNORE_PATHS,
   // Hashed by default, though no debug build's native code depends on them:
@@ -218,11 +240,16 @@ export function variantOf(hash: string): string {
 }
 
 export async function nativeFingerprint(
-  projectRoot: string
+  projectRoot: string,
+  recipeVersion: number = DEBUG_RECIPE_VERSION
 ): Promise<NativeFingerprint> {
   const fingerprint = await createFingerprintAsync(projectRoot, {
     ...FINGERPRINT_OPTIONS,
-    extraSources: [...EXTRA_SOURCES, packageJsonSource(projectRoot)]
+    extraSources: [
+      ...EXTRA_SOURCES,
+      packageJsonSource(projectRoot),
+      ...recipeSources(recipeVersion)
+    ]
   })
   checkSources(fingerprint)
   return { hash: fingerprint.hash, variant: variantOf(fingerprint.hash) }
