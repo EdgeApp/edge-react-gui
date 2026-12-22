@@ -452,6 +452,59 @@ describe('the e2e CLI', () => {
     }
   })
 
+  it('destroys the builder stack image made on a signal, then exits with its code', async () => {
+    for (const [signal, code] of [
+      ['SIGINT', 130],
+      ['SIGTERM', 143]
+    ] as const) {
+      const { run, lines, mason } = await harness()
+      // No image yet, so one is built:
+      mason.snapshots.length = 0
+      const signals = fakeSignals()
+      const original = mason.answer
+      mason.answer = async request => {
+        const answer = await original(request)
+        if (
+          request.method === 'POST' &&
+          request.url.pathname === '/api/v2/test-machines'
+        ) {
+          signals.send(signal)
+          await new Promise(resolve => setTimeout(resolve, 50))
+          assert.deepEqual(signals.exits, [])
+        }
+        return answer
+      }
+      const atExit = signals.exited.then(() =>
+        mason.machines.map(machine => machine.state)
+      )
+      await run(['stack', 'image'], undefined, { signals })
+      assert.deepEqual(signals.exits, [code])
+      assert.deepEqual(await atExit, ['destroyed'])
+      assert.equal(mason.snapshots.length, 0)
+      assert.ok(
+        lines.includes(
+          `${signal}: destroying the image builder this stack image made, then exiting`
+        )
+      )
+      assert.equal(signals.handlers.get('SIGINT')?.size, 0)
+    }
+  })
+
+  it('makes no image builder after a signal', async () => {
+    const { run, mason } = await harness()
+    mason.snapshots.length = 0
+    const signals = fakeSignals()
+    const original = mason.answer
+    mason.answer = async request => {
+      if (request.url.pathname.startsWith('/api/v2/snapshots'))
+        signals.send('SIGINT')
+      return await original(request)
+    }
+    await run(['stack', 'image'], undefined, { signals })
+    assert.deepEqual(signals.exits, [130])
+    assert.equal(mason.machines.length, 0)
+  })
+
   it('stops listening for signals once stack up is done', async () => {
     const { gui, run } = await harness()
     const signals = fakeSignals()

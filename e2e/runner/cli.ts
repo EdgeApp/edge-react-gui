@@ -95,24 +95,19 @@ import { hide } from './redact'
 import { type RunDeps, runTest } from './run'
 import { onInterrupt, type RunSignals } from './signals'
 import { type SpacesClient, spacesClient } from './spaces'
-import {
-  identifierOf,
-  parseStackId,
-  stackId,
-  stackSuffix
-} from './stacks/names'
+import { identifierOf, parseStackId, stackSuffix } from './stacks/names'
 import {
   down,
   handleOf,
   leftoverMsOf,
   lookupV4,
+  makeImage,
   readApiKeys,
   readHandle,
   reap,
   type StackApiKeys,
   stackApiKeysOf,
   type StackContext,
-  stackImage,
   stackMachine,
   type StackRecord,
   status,
@@ -161,7 +156,7 @@ export interface CliDeps {
   openMaster?: typeof openMaster
   /** Makes the S3 client for a Space (tests answer a fake). */
   s3For?: (space: Space) => SpacesClient
-  /** Where `stack up` listens for SIGINT and SIGTERM (`process`, by default). */
+  /** Where `stack up` and `stack image` listen for SIGINT and SIGTERM (`process`, by default). */
   signals?: RunSignals
   /** Overrides parts of `run`'s dependencies. */
   run?: Partial<RunDeps>
@@ -978,41 +973,31 @@ export async function main(
         }
         const ttlMinutes = ttlOf(parsed.flags.ttl)
         const push = pushOf(parsed.flags.push)
-        // A signal ends the bring-up, which takes down what it made; the
-        // exit waits for that. Before the stack has an id there is nothing
-        // to wait for, and nothing to come:
-        let bringUp: Promise<StackRecord> | undefined
+        // Before the stack has an id there is nothing to wait for, and
+        // nothing to come:
         let chosen = false
-        const interrupt = onInterrupt({
-          signals: deps.signals,
-          now: deps.context?.now ?? (() => new Date()),
-          say: print,
-          doing: 'taking down what this stack up made',
-          cleanUp: async () => {
-            if (chosen) await bringUp?.catch(() => undefined)
-          }
-        })
-        try {
-          bringUp = stackUpFor(config, wiring, deps, print, env, {
-            checkout,
-            withs: parsed.withs,
-            name: parsed.flags.name,
-            ttlMinutes,
-            apiKeys: parsed.flags['api-keys'],
-            fixedRates: parsed.flags['fixed-rates'],
-            push,
-            onId: () => {
-              chosen = true
-            },
-            signal: interrupt.signal
-          })
-          const record = await bringUp
-          print(`stack: ${record.id} ${record.name}`)
-          return 0
-        } finally {
-          await interrupt.exited()
-          interrupt.off()
-        }
+        const record = await interruptible(
+          deps,
+          print,
+          'taking down what this stack up made',
+          async signal =>
+            await stackUpFor(config, wiring, deps, print, env, {
+              checkout,
+              withs: parsed.withs,
+              name: parsed.flags.name,
+              ttlMinutes,
+              apiKeys: parsed.flags['api-keys'],
+              fixedRates: parsed.flags['fixed-rates'],
+              push,
+              onId: () => {
+                chosen = true
+              },
+              signal
+            }),
+          () => chosen
+        )
+        print(`stack: ${record.id} ${record.name}`)
+        return 0
       }
       case 'down': {
         const id = onlyId(rest, 'down')
@@ -1085,9 +1070,11 @@ export async function main(
       case 'image': {
         if (parseArgs(rest, []).positional.length > 0) throw new Blocked(USAGE)
         const ctx = contextOf(config, wiring, {}, deps, print, env)
-        const name = await stackImage(
-          ctx,
-          stackId('image', ctx.now(), ctx.suffix())
+        const name = await interruptible(
+          deps,
+          print,
+          'destroying the image builder this stack image made',
+          async signal => await makeImage(ctx, signal)
         )
         print(`image: ${name}`)
         return 0
@@ -1102,6 +1089,40 @@ export async function main(
     return EXIT_CODES[statusOf(error)]
   } finally {
     wiring.close()
+  }
+}
+
+/**
+ * Runs a command's work so that a SIGINT or SIGTERM ends it cleanly
+ * (signals.ts): `signal` is aborted, the work takes back what it made, and
+ * the process exits with the signal's code once it has. Every command that
+ * makes a machine goes through here, and `run`, which leases phones too, has
+ * its own (run.ts). `worthWaiting` says whether there is anything to take
+ * back; without it the exit waits for the work.
+ */
+async function interruptible<T>(
+  deps: CliDeps,
+  print: (line: string) => void,
+  doing: string,
+  work: (signal: AbortSignal) => Promise<T>,
+  worthWaiting: () => boolean = () => true
+): Promise<T> {
+  let working: Promise<T> | undefined
+  const interrupt = onInterrupt({
+    signals: deps.signals,
+    now: deps.context?.now ?? (() => new Date()),
+    say: print,
+    doing,
+    cleanUp: async () => {
+      if (worthWaiting()) await working?.catch(() => undefined)
+    }
+  })
+  try {
+    working = work(interrupt.signal)
+    return await working
+  } finally {
+    await interrupt.exited()
+    interrupt.off()
   }
 }
 

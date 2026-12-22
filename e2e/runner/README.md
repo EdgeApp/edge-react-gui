@@ -54,7 +54,8 @@ npm run test:runner                          # the runner's unit tests, 90% line
 
 Exit codes: 0 done (passed), 1 failed, 2 blocked (a missing key, setting,
 free name or free phone), 3 harness error, 4 unbaselined or needs-review,
-130 a `run` or `stack up` ended by SIGINT (Ctrl-C), 143 one ended by SIGTERM.
+130 a `run`, `stack up` or `stack image` ended by SIGINT (Ctrl-C), 143 one
+ended by SIGTERM.
 Every key is redacted from every line printed.
 
 ## Your Mason keys
@@ -433,7 +434,7 @@ ssh <id> --forward 15984:5984 sleep 600`, then
 - **Ctrl-C** (or a SIGTERM) during `stack up` takes down what it made, waiting
   for a machine Mason is making at that moment, then exits 130 (143). A
   second one exits at once and can leave the machine to `stack down <id>` or
-  reap.
+  reap. `stack image` destroys its builder the same way.
 - **The bucket** is `TESTING_SPACE`'s. The runner never makes or deletes a
   bucket.
 
