@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import baseX from 'base-x'
 import type { EdgeAccount, EdgeContext, EdgeCurrencyWallet } from 'edge-core-js'
 
+import { type ApiKeyPair, isApiKeyPair } from '../../src/util/apiKeyPair'
 import {
   findOwnedDocs,
   stringifyJsonl,
@@ -12,7 +13,6 @@ import {
   type WorldFiles,
   type WorldWallet
 } from '../stack/world'
-import { type ApiKeyPair, isApiKeyPair } from './apiKeys'
 import { type ControlClient, type StackHandle, unwrapStack } from './control'
 
 const base58 = baseX(
