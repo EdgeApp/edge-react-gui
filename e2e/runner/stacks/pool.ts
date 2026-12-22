@@ -603,6 +603,36 @@ async function buildUnlessAborted<T>(
   }
 }
 
+/**
+ * `stack image`: the stack image, built when it is missing. When `signal` is
+ * aborted no builder is made after it, one being made is waited for, and the
+ * builder is destroyed before the signal's reason is thrown.
+ */
+export async function makeImage(
+  ctx: StackContext,
+  signal?: AbortSignal
+): Promise<string> {
+  const id = stackId('image', ctx.now(), ctx.suffix())
+  try {
+    return await buildUnlessAborted(
+      ctx,
+      signal,
+      async own => await stackImage(own, id)
+    )
+  } catch (error) {
+    // Any other failure ends in `ensureImage`, which destroys the builder:
+    if (signal?.aborted === true)
+      await down(ctx, id, { quiet: true }).catch((downError: unknown) => {
+        ctx.say(
+          `an image builder of ${id} may still be up, until your next stack reap more than two hours after it was made, or its TTL: ${
+            (downError as Error).message
+          }`
+        )
+      })
+    throw error
+  }
+}
+
 const secret = (bytes = 24): string => {
   const value = randomBytes(bytes).toString('hex')
   remember(value)
