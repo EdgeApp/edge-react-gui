@@ -79,11 +79,11 @@ export async function setPassword(
 }
 
 /**
- * Chooses a username on the username scene, which may hold the account's
- * current one: empties the field, types, and goes on once the login server
- * says the name is free.
+ * Types a username on the username scene, which may hold another: empties
+ * the field first. The scene then asks the login server whether the name is
+ * free, which this does not wait for: a CAPTCHA may come first.
  */
-export async function pickUsername(
+export async function typeUsername(
   ctx: EdgeE2eContext,
   username: string,
   role?: string
@@ -92,6 +92,19 @@ export async function pickUsername(
   await tapFirm(device, { id: UNNAMED_CLEAR })
   await tapFirm(device, { id: UNNAMED_INPUT })
   await device.inputText({ text: username })
+}
+
+/**
+ * Chooses a username on the username scene: types it, and goes on once the
+ * login server says the name is free.
+ */
+export async function pickUsername(
+  ctx: EdgeE2eContext,
+  username: string,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  await typeUsername(ctx, username, role)
   await device.assertVisible({
     text: 'Username available',
     timeout: ELEMENT_TIMEOUT_MS
