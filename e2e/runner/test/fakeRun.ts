@@ -80,8 +80,13 @@ export async function runScenario(spec, scenario, handoff, live) {
   }
   let status = 'passed'
   let reason
+  const accountRoles = []
   try {
-    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli, accounts: live.accounts })
+    const account = role => {
+      accountRoles.push(role)
+      return Object.values(live.worlds ?? {}).flat().find(row => row.role === role)
+    }
+    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli, accounts: live.accounts, account })
     if (typeof answer === 'string') status = answer
   } catch (error) {
     status = error.status ?? 'failed'
@@ -97,6 +102,7 @@ export async function runScenario(spec, scenario, handoff, live) {
     composition: handoff.composition,
     build: handoff.build,
     stack: { name: handoff.stack.name, commits: handoff.stack.commits },
+    ...(spec.keepsNoRoles === true ? {} : { accountRoles }),
     handoffStackKeys: Object.keys(handoff.stack).sort(),
     goldens: handoff.goldens,
     handoffDevices: handoff.devices,
@@ -249,7 +255,8 @@ export function runDeps(
     store,
     say: (line: string) => lines.push(line),
     now: () => new Date(Date.UTC(2026, 11, 4, 12, 0, 0) + clock),
-    clock: () => clock,
+    // Milliseconds, as `Date.now` gives them:
+    clock: () => Date.UTC(2026, 11, 4, 12, 0, 0) + clock,
     sleep: async (ms: number) => {
       clock += ms
     },
@@ -297,6 +304,12 @@ export function runDeps(
         }
       }),
     goldens: async () => store,
+    secretWorld: async (_checkout: string, world: string) => {
+      throw new Error(`no secret world ${world}`)
+    },
+    nonces: () => {
+      throw new Error('no RPC servers')
+    },
     download: async (buildId: number, path: string) => {
       events.push(`download ${buildId}`)
       writeFileSync(path, fake.buildBytes(buildId))
@@ -320,6 +333,9 @@ export function runDeps(
             },
             close: async () => {
               events.push('cli close')
+            },
+            abort: () => {
+              events.push('cli abort')
             }
           }
         }

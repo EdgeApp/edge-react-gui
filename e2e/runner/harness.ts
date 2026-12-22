@@ -5,6 +5,7 @@
 
 import type { DeviceAttachOptions } from '@edge.app/mason'
 
+import type { WorldAccount } from '../stack/world'
 import { Blocked, HarnessFault } from './errors'
 
 export type DeviceClass = string
@@ -84,7 +85,10 @@ export interface Handoff {
   apps: Partial<Record<AppKind, string>>
   stack: StackHandle
   composition: Record<string, string>
-  /** World → the directory the runner restored it from. */
+  /**
+   * World → its directory in the checkout. A secret world's holds only its
+   * declaration, expected.json and pin; its accounts come in `Live.worlds`.
+   */
   fixtures: Record<string, string>
   build?: { masonRunId: string; buildId: string; branch: string }
   surface?: SurfaceName
@@ -112,6 +116,9 @@ export interface HarnessModule {
       edgeDevice: unknown
       cli?: unknown
       accounts?: unknown
+      /** Secret world → its accounts. */
+      worlds?: Record<string, WorldAccount[]>
+      hide?: (value: unknown) => unknown
     },
     opts?: { log?: (line: string) => void }
   ) => Promise<{ status?: string; [field: string]: unknown }>
