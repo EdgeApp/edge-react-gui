@@ -49,7 +49,7 @@ export default defineHarness({
         await signInWithPassword(ctx, ctx.account('user'), 'phone')
         await dismissModals(ctx, 'phone')
         await openAssets(ctx, 'phone')
-        // Its own golden, keyed by the class (…-ios-phone-plus-ios<major>),
+        // Its own golden, keyed by the class, model, size and OS major,
         // so it is never compared with an iPhone 15's. The notification
         // cards stacked above the tabs, and the count on the side menu's
         // badge, change with the account's age (the 2FA reminder appears 7

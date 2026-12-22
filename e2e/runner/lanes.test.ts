@@ -898,15 +898,18 @@ describe('lane run', () => {
       return asked.pop()
     }
     const needs = { stack: 'up', specSecrets: ['ipApi'], push: 'capture' }
-    assert.deepEqual(await goldensWith('ios-phone-ios26'), {
+    assert.deepEqual(await goldensWith('ios-phone-iPhone15-1178x2556-ios26'), {
       goldens: true,
       ...needs
     })
-    // A pin for another phone needs no goldens' key:
-    assert.deepEqual(await goldensWith('android-phone-android16'), {
-      goldens: false,
-      ...needs
-    })
+    // So does another phone's pin, a reference for this one's golden:
+    assert.deepEqual(
+      await goldensWith('android-phone-Pixel6Pro-1440x3120-android16'),
+      {
+        goldens: true,
+        ...needs
+      }
+    )
     assert.deepEqual(b.events, [])
   })
 

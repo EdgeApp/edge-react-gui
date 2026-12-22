@@ -22,9 +22,9 @@
 //      `--stack` handle again (the build can take until its timeout, and
 //      the stack can go meanwhile) and check its push mode once more;
 //   6. restore the declared fixtures through the control server;
-//   7. lease each role's device, noting its OS (`os`, `osMajor`) for the
+//   7. lease each role's device, noting its `model`, `os` and `osMajor` for the
 //      handoff and its goldens;
-//   8. fetch the pins for each leased device's class and OS major into
+//   8. fetch the pins for each leased device's model and OS major into
 //      `<runDir>/goldens-in/`, then install and point (apps.ts);
 //   9. build the Handoff and call `runScenario(spec, scenario, handoff,
 //      { mason, edgeDevice })` inside its own containment scope;
@@ -99,6 +99,7 @@ import {
   type GoldenOs,
   type GoldenStore,
   goldenVariant,
+  modelNameOf,
   osMajorOf,
   pinsFor,
   readSuite,
@@ -897,18 +898,13 @@ export async function runTest(
     }
     const surface = pickSurface(needs, listed, options.surface)
     // The keys and the testing secrets, the spec's declared ones included
-    // (the testing bucket's matters when the chosen surface's classes have
-    // pinned goldens or the run accepts some):
+    // (the testing bucket's matters when the scenario has goldens pinned, for
+    // any device, or the run accepts some):
     stopIfInterrupted()
     const declared = await deps.checkKeys({
       goldens:
         options.acceptGoldens.length > 0 ||
-        pinsFor(
-          checkout,
-          suite,
-          prefix,
-          surface.roles.map(role => role.class)
-        ).length > 0,
+        pinsFor(checkout, suite, prefix).length > 0,
       stack: options.stack != null ? 'reuse' : 'up',
       specSecrets: needs.secrets,
       push
@@ -1046,13 +1042,12 @@ export async function runTest(
       fixtures[world] = join(checkout, 'e2e', 'fixtures', 'worlds', world)
 
     // 7. The goldens' store; the pinned images come once the devices are
-    // leased, since a golden is per class and OS major:
-    const classes = surface.roles.map(role => role.class)
+    // leased, since a golden is per device model and OS major:
     const goldensIn = join(runDir, 'goldens-in')
     mkdirSync(goldensIn, { recursive: true })
     const needStore =
       options.acceptGoldens.length > 0 ||
-      pinsFor(checkout, suite, prefix, classes).length > 0
+      pinsFor(checkout, suite, prefix).length > 0
     const store = needStore ? await deps.goldens() : undefined
 
     // 8. Lease, install and point:
@@ -1103,25 +1098,35 @@ export async function runTest(
         lease: device.handle.lease.id,
         class: role.class
       }
-      // The OS the device runs (Mason's platform and the major of its
-      // osVersion): the harness takes it on every role, and forms golden
-      // keys from it, so a device that reports none blocks.
+      // The device's model and the OS it runs (Mason's platform and the major
+      // of its osVersion): the harness takes them on every role, and forms
+      // golden keys from them, so a device without one blocks.
       const os = (device.device.platform ?? platform) as GoldenOs
       const osMajor = osMajorOf(device.device.osVersion)
       if (osMajor == null)
         throw new Blocked(
-          `${device.device.id} reports no OS version; the harness needs each role's OS (and its goldens' keys, <class>-<os><major>, need it too)`
+          `${device.device.id} reports no OS version; the harness needs each role's OS (and its goldens' keys, <class>-<Model>-<width>x<height>-<os><major>, need it too)`
+        )
+      const model = modelNameOf(device.device.model)
+      if (model == null)
+        throw new Blocked(
+          `${device.device.id} reports ${
+            device.device.model == null
+              ? 'no model'
+              : `the model ${device.device.model}, which e2e/runner/models.json does not name`
+          }; its goldens' keys, <class>-<Model>-<width>x<height>-<os><major>, need its marketing name`
         )
       handoffDevices[role.role] = {
         id: device.device.id,
         deviceClass: role.class,
         lease: device.handle.lease.id,
+        model,
         os,
         osMajor,
         attach: {}
       }
       runner.devices[role.role].os = `${os}${osMajor}`
-      variants.push(goldenVariant(role.class, os, osMajor))
+      variants.push(goldenVariant(role.class, model, os, osMajor))
       say(
         `${role.role}: ${taking ? 'leased' : 'still on'} ${
           device.device.id
@@ -1130,7 +1135,7 @@ export async function runTest(
       leased.push({ role: role.role, device })
     }
 
-    // The leased devices' pinned goldens, now their OS is known:
+    // The leased devices' pinned goldens, now their model and OS are known:
     stopIfInterrupted()
     phase = undefined
     if (store != null)
@@ -1418,6 +1423,25 @@ export function compositionOf(build: BuildAnswer): Record<string, string> {
   return out
 }
 
+/**
+ * What the agent judging the run compares for a golden this device has none
+ * of: the candidate, and the other devices' images (e2e/README.md).
+ */
+function unbaselinedLines(golden: any): string[] {
+  const references: any[] = golden.references ?? []
+  return [
+    `  candidate ${String(golden.candidate)}`,
+    ...references.map(({ key, image }) =>
+      image == null
+        ? `  reference ${String(key)}: no stage holds its image`
+        : `  reference ${String(image)}`
+    ),
+    ...(references.length === 0
+      ? ['  no golden on any device: a new checkpoint, for Paul to look at']
+      : [])
+  ]
+}
+
 /** One line per checkpoint (its layers) and per media file of a harness's result.json. */
 export function resultLines(result: any): string[] {
   const lines: string[] = []
@@ -1450,6 +1474,8 @@ export function resultLines(result: any): string[] {
         checkpoint.status
       )} — ${parts.join(', ')}`
     )
+    if (layers.golden?.verdict === 'unbaselined')
+      lines.push(...unbaselinedLines(layers.golden))
   }
   for (const media of Array.isArray(result?.media) ? result.media : [])
     lines.push(

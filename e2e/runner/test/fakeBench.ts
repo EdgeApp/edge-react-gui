@@ -70,7 +70,7 @@ const HOST = (service: string): string =>
 
 /** The golden key of the one pinned image: the tour's Settings on an iPhone. */
 export const PINNED = [
-  'platform/devices/tour#tour/settings-scrolled-ios-phone-ios26'
+  'platform/devices/tour#tour/settings-scrolled-ios-phone-iPhone15-10x40-ios26'
 ]
 
 const readBody = async (req: IncomingMessage): Promise<Buffer> => {
