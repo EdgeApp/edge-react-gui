@@ -66,6 +66,13 @@ export interface Live {
   cli?: CliRunner
   /** What makes the scenario's fresh accounts and credentials. */
   accounts?: AccountMaker
+  /**
+   * World → its accounts, for each secret world. They are in memory only, so
+   * no `accounts.json` holds them.
+   */
+  worlds?: Record<string, WorldAccount[]>
+  /** Hides each secret the runner knows in a value that is about to be written. */
+  hide?: (value: unknown) => unknown
 }
 
 /**
@@ -92,7 +99,10 @@ export interface Handoff {
   stack: StackHandle
   /** Module → commit, for result.json. */
   composition: Record<string, string>
-  /** World → the directory the runner restored it from. */
+  /**
+   * World → its directory in the checkout. A secret world's holds only its
+   * declaration, expected.json and pin; its accounts come in `Live.worlds`.
+   */
   fixtures: Record<string, string>
   build?: { masonRunId: string; buildId: string; branch: string }
   /** The surface the runner chose; without it, the first one the devices meet. */
@@ -314,6 +324,7 @@ export async function runScenario(
   const started = now()
   const checkpoints: CheckpointRecord[] = []
   const media: MediaRecord[] = []
+  const accountRoles: string[] = []
   const result: RunResult = {
     spec: spec.id,
     scenario,
@@ -321,6 +332,7 @@ export async function runScenario(
     startedAt: new Date(started).toISOString(),
     durationMs: 0,
     devices: {},
+    accountRoles,
     composition: handoff.composition ?? {},
     build: handoff.build,
     stack: { name: handoff.stack?.name, commits: handoff.stack?.commits ?? {} },
@@ -344,7 +356,10 @@ export async function runScenario(
     const platform = SURFACE_PLATFORM[surface]
     const accounts: WorldAccount[] = []
     for (const world of spec.fixtures ?? []) {
-      accounts.push(...readAccounts(handoff.fixtures[world], world))
+      accounts.push(
+        ...(live.worlds?.[world] ??
+          readAccounts(handoff.fixtures[world], world))
+      )
     }
 
     if (spec.cli === true && live.cli == null) {
@@ -438,6 +453,13 @@ export async function runScenario(
       })
     })
 
+    const { account } = ctx
+    ctx.account = role => {
+      const found = account(role)
+      if (!accountRoles.includes(role)) accountRoles.push(role)
+      return found
+    }
+
     log(`${spec.id}#${scenario} on ${surface}`)
     try {
       await run(ctx)
@@ -458,7 +480,7 @@ export async function runScenario(
     result.reason = error instanceof Error ? error.message : String(error)
   } finally {
     result.durationMs = now() - started
-    writeResult(handoff.runDir, result)
+    writeResult(handoff.runDir, result, live.hide)
   }
   return result
 }
