@@ -25,7 +25,7 @@ export type Expectation = ElementSelector & { absent?: boolean }
 
 /**
  * A golden's comparison leaves the status bar out on every phone, and keeps
- * what `regions` and `mask` say of the rest; the pinned image and the capture
+ * what `regions`, `pointRegions` and `mask` say of the rest; the pinned image and the capture
  * are masked alike.
  */
 export interface GoldenOptions {
@@ -35,6 +35,12 @@ export interface GoldenOptions {
    * out, whatever order they are listed in.
    */
   regions?: Region[]
+  /**
+   * More such boxes, in the points of the hierarchy's `bounds`, for a part of
+   * the screen worked out from an element's: they are scaled to the image's
+   * pixels, then count as `regions` do.
+   */
+  pointRegions?: Region[]
   /**
    * Elements left out of the comparison, by their box in the hierarchy:
    * balances and other values the app draws. An element not on screen fails
