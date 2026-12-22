@@ -3,6 +3,7 @@
 // naming the need and the devices target.
 
 import { Blocked } from './errors'
+import { unlessAborted } from './signals'
 
 export interface WaitOptions {
   minutes: number
@@ -10,6 +11,8 @@ export interface WaitOptions {
   clock?: () => number
   sleep?: (ms: number) => Promise<void>
   say?: (line: string) => void
+  /** Ends the wait when aborted, throwing its reason. */
+  signal?: AbortSignal
 }
 
 /**
@@ -29,7 +32,8 @@ export async function waitForDevice<T>(
     sleep = async ms => {
       await new Promise(resolve => setTimeout(resolve, ms))
     },
-    say = () => undefined
+    say = () => undefined,
+    signal
   } = options
   const until = clock() + minutes * 60_000
   let said = false
@@ -39,6 +43,8 @@ export async function waitForDevice<T>(
     if (clock() >= until) throw new Blocked(`no free ${what}`)
     if (!said) say(`no free ${what} yet; waiting up to ${minutes} min`)
     said = true
-    await sleep(pollMs)
+    await unlessAborted(signal, async () => {
+      await sleep(pollMs)
+    })
   }
 }

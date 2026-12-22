@@ -17,6 +17,7 @@ import { describeNeed, matches, type Need } from './capabilities'
 import type { ListedDevice } from './devices'
 import { Blocked } from './errors'
 import type { LeaseHandle, MasonView } from './masonOutage'
+import { unlessAborted } from './signals'
 import { waitForDevice, type WaitOptions } from './wait'
 
 /** A device a person holds in their hand: never a simulator, an emulator or a cloud phone. */
@@ -227,6 +228,11 @@ export interface LeaseOptions {
   say?: (line: string) => void
   role?: string
   excluded?: Set<string>
+  /**
+   * Once aborted, no lease is asked for: the call ends with its reason. A
+   * request already sent is waited for, and answers what it got.
+   */
+  signal?: AbortSignal
 }
 
 /** Takes a lease on the device (no attach) and keeps it renewed. */
@@ -273,6 +279,7 @@ export async function leaseFirstFree(
   const say = options.say ?? (() => undefined)
   for (const device of devices) {
     if (isExcluded(device, options.excluded)) continue
+    options.signal?.throwIfAborted()
     try {
       return await leaseDevice(mason, device, {
         ...options,
@@ -306,7 +313,10 @@ export async function procureDevice(
   }
 ): Promise<Held> {
   const find = async (): Promise<Held | undefined> => {
-    const devices = await mason.devices()
+    const devices = await unlessAborted(
+      options.signal,
+      async () => await mason.devices()
+    )
     const excludedMatches = allMatchesExcluded(devices, need, options.excluded)
     if (excludedMatches != null) {
       throw new Blocked(
@@ -329,7 +339,8 @@ export async function procureDevice(
     `${describeNeed(need)} on ${options.target}`,
     {
       ...options.wait,
-      say: options.say
+      say: options.say,
+      signal: options.signal
     }
   )
 }

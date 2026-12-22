@@ -33,6 +33,7 @@ import type {
   ListedDevice
 } from './devices'
 import { wireStatusOf } from './errors'
+import { unlessAborted } from './signals'
 
 export const OUTAGE_MS = 5 * 60 * 1000
 
@@ -160,6 +161,8 @@ export interface RideOptions {
   clock?: () => number
   limitMs?: number
   delays?: number[]
+  /** Ends the ride when aborted: nothing is sent again, and its reason is thrown. */
+  signal?: AbortSignal
 }
 
 /**
@@ -178,7 +181,8 @@ export async function rideOut<T>(
     sleep,
     clock = Date.now,
     limitMs = OUTAGE_MS,
-    delays = BACKOFF_MS
+    delays = BACKOFF_MS,
+    signal
   } = options
   let started: number | undefined
   let waited = 0
@@ -200,7 +204,9 @@ export async function rideOut<T>(
         delays[Math.min(attempt, delays.length - 1)],
         limitMs - waited
       )
-      await sleep(wait)
+      await unlessAborted(signal, async () => {
+        await sleep(wait)
+      })
       waited += wait
     }
   }
@@ -498,7 +504,13 @@ export class MasonWatch {
         : this.options.limitMs
     try {
       return resent
-        ? await rideOut(send, { ...this.options, limitMs, what: label })
+        ? await rideOut(send, {
+            ...this.options,
+            limitMs,
+            what: label,
+            // The run's cleanup still rides, to let its leases go:
+            signal: release ? undefined : this.options.signal
+          })
         : await send()
     } catch (error) {
       if ((error as Error | undefined)?.name === 'Blocked' && !release)

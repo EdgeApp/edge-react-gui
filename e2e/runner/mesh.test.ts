@@ -669,6 +669,30 @@ describe('procuring a role', () => {
     assert.equal(polls, 3)
   })
 
+  it('ends a wait at once when its signal is aborted, asking no more', async () => {
+    const stop = new AbortController()
+    let asked = 0
+    await assert.rejects(
+      waitForDevice(
+        async () => {
+          asked++
+          return undefined
+        },
+        'ios-phone on x',
+        {
+          minutes: 5,
+          signal: stop.signal,
+          sleep: async () => {
+            stop.abort(new Error('stopped'))
+            await new Promise<void>(() => {})
+          }
+        }
+      ),
+      /^Error: stopped$/
+    )
+    assert.equal(asked, 1)
+  })
+
   it('waits with the real clock and sleep when none is given', async () => {
     const found = await waitForDevice(async () => 'yes', 'ios-phone on x', {
       minutes: 0

@@ -234,6 +234,36 @@ describe('masonOutage', () => {
     assert.deepEqual(fake.devices.seen, [])
   })
 
+  it('sends a lease no more once its signal is aborted, but still lets leases go', async () => {
+    const { fake, client } = await setup()
+    const stop = new AbortController()
+    awayFor(fake, 100, ({ path }) => path === 'leases')
+    let sleeps = 0
+    const watch = new MasonWatch(client, {
+      sleep: async () => {
+        if (++sleeps > 1) {
+          // The cleanup's listing, once the engine is back:
+          fake.devices.fail = undefined
+          return
+        }
+        stop.abort(new Error('stopped'))
+        await new Promise<void>(() => {})
+      },
+      signal: stop.signal
+    })
+    await assert.rejects(
+      watch.mason.lease({ device: IOS, ttlSec: 60, holder: 'h' }),
+      /^Error: stopped$/
+    )
+    const asked = fake.devices.seen.filter(
+      row => row.method === 'POST' && row.path === 'leases'
+    )
+    assert.equal(asked.length, 1)
+    // The signal's reason is no outage of Mason's:
+    assert.equal(watch.outage(), undefined)
+    assert.deepEqual(await watch.client.leases(), [])
+  })
+
   it('sends no renewal once the lease is let go, even one riding an outage', async () => {
     const { fake, client } = await setup()
     const time = clockAndSleep()
