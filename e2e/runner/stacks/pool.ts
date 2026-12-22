@@ -201,6 +201,14 @@ export interface UpOptions {
   push?: PushMode
   /** PUSH_FIREBASE_ADMIN, parsed: a `deliver` stack's sender. */
   firebaseAdmin?: object
+  /** Told the stack's id as soon as it is chosen, before any machine is made. */
+  onId?: (id: string) => void
+  /**
+   * Ends the bring-up when aborted: `up` makes no machine after that, takes
+   * down what it made (a machine whose creation was in flight included), and
+   * throws the signal's reason.
+   */
+  signal?: AbortSignal
 }
 
 // ---- Preflight ----
@@ -552,6 +560,61 @@ export async function stackImage(
 
 // ---- up ----
 
+/**
+ * Runs a bring-up until it ends or `signal` is aborted, whichever is first,
+ * and then throws the signal's reason. The work gets a context that makes no
+ * machine once the signal is aborted, and a creation request already sent is
+ * waited for: its machine is Mason's from its answer on, so the caller's
+ * `down` finds it by its label.
+ */
+async function untilAborted<T>(
+  ctx: StackContext,
+  signal: AbortSignal | undefined,
+  work: (ctx: StackContext) => Promise<T>
+): Promise<T> {
+  if (signal == null) return await work(ctx)
+  signal.throwIfAborted()
+  const { machines } = ctx
+  const creating: Array<Promise<void>> = []
+  const make: Machines['make'] = async (request, options = {}) => {
+    signal.throwIfAborted()
+    let answered = (): void => {}
+    creating.push(
+      new Promise(resolve => {
+        answered = resolve
+      })
+    )
+    try {
+      return await machines.make(request, {
+        ...options,
+        onCreated: made => {
+          answered()
+          options.onCreated?.(made)
+        }
+      })
+    } finally {
+      answered()
+    }
+  }
+  // The context's own getters (cli.ts `contextOf`) stay unread until used:
+  const own: StackContext = Object.create(ctx, {
+    machines: { value: { ...machines, make } }
+  })
+  let onAbort = (): void => {}
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => {
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', onAbort)
+  })
+  try {
+    return await Promise.race([work(own), aborted])
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+    await Promise.all(creating)
+  }
+}
+
 const secret = (bytes = 24): string => {
   const value = randomBytes(bytes).toString('hex')
   remember(value)
@@ -609,6 +672,7 @@ export async function up(
       throw heldRefusal(options.name, pair, await ctx.machines.list())
   }
   const id = stackId(options.identifier, ctx.now(), ctx.suffix())
+  options.onId?.(id)
   const createdAt = ctx.now().toISOString()
   ctx.say(`Bringing up ${id}.`)
   ctx.say(`Fixed rates: ${fixed.source}.`)
@@ -619,16 +683,21 @@ export async function up(
       : 'Push: capture-only.'
   )
   try {
-    return await build(
+    return await untilAborted(
       ctx,
-      id,
-      createdAt,
-      servers,
-      ttlMinutes,
-      options,
-      delivery,
-      fixed.fixedRates,
-      ranked.coinrank
+      options.signal,
+      async own =>
+        await build(
+          own,
+          id,
+          createdAt,
+          servers,
+          ttlMinutes,
+          options,
+          delivery,
+          fixed.fixedRates,
+          ranked.coinrank
+        )
     )
   } catch (error) {
     ctx.say(`up failed: ${(error as Error).message}`)

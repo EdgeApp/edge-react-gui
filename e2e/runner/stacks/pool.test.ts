@@ -409,6 +409,92 @@ describe('stack up', () => {
     )
   })
 
+  /** The machines asked for, by the requests Mason met. */
+  const asked = (w: World): number =>
+    w.mason.requests.filter(
+      request =>
+        request.method === 'POST' && request.path === '/api/v2/test-machines'
+    ).length
+
+  it('tells its id before it makes a machine', async () => {
+    const w = world()
+    const ids: Array<[string, number]> = []
+    const record = await up(w.ctx, {
+      ...w.options,
+      onId: id => {
+        ids.push([id, asked(w)])
+      }
+    })
+    assert.deepEqual(ids, [[record.id, 0]])
+  })
+
+  it('makes no machine once its signal is aborted', async () => {
+    const w = world()
+    const stop = new AbortController()
+    await assert.rejects(
+      up(w.ctx, {
+        ...w.options,
+        onId: () => {
+          stop.abort(new Error('stopped'))
+        },
+        signal: stop.signal
+      }),
+      /^Error: stopped$/
+    )
+    assert.equal(asked(w), 0)
+  })
+
+  it('takes down a machine whose creation was in flight when its signal is aborted', async () => {
+    const w = world()
+    const stop = new AbortController()
+    const original = w.mason.answer
+    w.mason.answer = async request => {
+      const answer = await original(request)
+      if (
+        request.method === 'POST' &&
+        request.url.pathname === '/api/v2/test-machines'
+      ) {
+        // The machine is made; its answer has yet to arrive:
+        stop.abort(new Error('stopped'))
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      return answer
+    }
+    await assert.rejects(
+      up(w.ctx, { ...w.options, signal: stop.signal }),
+      /^Error: stopped$/
+    )
+    assert.equal(asked(w), 1)
+    assert.deepEqual(
+      w.mason.machines.map(machine => machine.state),
+      ['destroyed']
+    )
+    assert.equal(
+      w.mason.pairs.find(pair => pair.name === '*.p01.edgetest.co')?.state,
+      'free'
+    )
+  })
+
+  it('ends a bring-up that is waiting when its signal is aborted, and takes its machine down', async () => {
+    const stop = new AbortController()
+    const w = world({
+      lookup: async () => {
+        stop.abort(new Error('stopped'))
+        await new Promise<void>(() => {})
+        return undefined
+      }
+    })
+    await assert.rejects(
+      up(w.ctx, { ...w.options, signal: stop.signal }),
+      /^Error: stopped$/
+    )
+    assert.deepEqual(
+      w.mason.machines.map(machine => machine.state),
+      ['destroyed']
+    )
+    assert.ok(!commands(w).some(command => command.includes(HANDLE_FILE)))
+  })
+
   it('reaps first, among the caller own machines only', async () => {
     const w = world()
     const leftover = machineOf(w, KEY_A, {
