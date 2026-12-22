@@ -239,7 +239,7 @@ describe('the real harness', () => {
         join(
           runDir,
           'goldens',
-          'platform/devices/tour#tour/settings-scrolled-ios-phone-ios26.png'
+          'platform/devices/tour#tour/settings-scrolled-ios-phone-iPhone15-10x40-ios26.png'
         )
       )
     )
@@ -283,7 +283,8 @@ describe('the real harness', () => {
 
   it('compares the pinned golden in the harness when the bucket holds it', async () => {
     const { fake, deps } = await bench()
-    const key = 'platform/devices/tour#tour/settings-scrolled-ios-phone-ios26'
+    const key =
+      'platform/devices/tour#tour/settings-scrolled-ios-phone-iPhone15-10x40-ios26'
     // The harness compares only a pinned golden, and pins live in the GUI
     // checkout, which this test never writes. Run it on a checkout holding
     // the fake's image's pin (fakeBench --pin-into, on a scratch checkout)
