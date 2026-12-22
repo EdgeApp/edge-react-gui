@@ -140,16 +140,25 @@ export async function cliOk<T>(
       )
     }
   }
+  throw callFailed(command, answer)
+}
+
+/**
+ * What a call that exited non-zero is: a harness error for a usage error
+ * and a request that got no answer (unless the engine itself failed), else
+ * the product's failure, each naming what the CLI said.
+ */
+function callFailed(command: string, answer: CliResult): Error {
   const said = cliSaid(answer)
   const detail = said === '' ? '' : `: ${said}`
   const notOurs = ENGINE_FAILED_CODES.has(cliErrorCode(answer) ?? '')
     ? undefined
     : NOT_THE_PRODUCT[answer.code]
   if (notOurs != null)
-    throw new HarnessError(
+    return new HarnessError(
       `${command} exited ${answer.code}, ${notOurs}${detail}`
     )
-  throw new CheckpointFailure(`${command} exited ${answer.code}${detail}`)
+  return new CheckpointFailure(`${command} exited ${answer.code}${detail}`)
 }
 
 /** Signs the CLI in to a world's account or a fresh one, by its password. */
@@ -163,6 +172,35 @@ export async function cliSignIn(
     asObject({}),
     { env: { EDGE_CLI_PASSWORD: account.password } }
   )
+}
+
+/**
+ * A password sign-in that must be refused with the error `code`, such as
+ * `PASSWORD_ERROR` for a password the account no longer has. A sign-in that
+ * goes through, and a refusal with another code, are the product's failure;
+ * a call the runner killed, a usage error and a request that got no answer
+ * are the harness's, as in `cliOk`.
+ */
+export async function cliSignInRefused(
+  ctx: EdgeE2eContext,
+  account: Pick<WorldAccount, 'username' | 'password'>,
+  code: string
+): Promise<void> {
+  const command = 'edge-cli login-with-password'
+  const answer = await ctx.cli(
+    ['login-with-password', `--username=${account.username}`],
+    { env: { EDGE_CLI_PASSWORD: account.password } }
+  )
+  if (answer.killed === true)
+    throw new HarnessError(`${command} was killed at its time limit`)
+  if (answer.code === 0)
+    throw new CheckpointFailure(
+      `${command} signed in, where it must be refused with ${code}`
+    )
+  if (cliErrorCode(answer) === code) return
+  const failed = callFailed(command, answer)
+  if (failed instanceof HarnessError) throw failed
+  throw new CheckpointFailure(`${failed.message}, not ${code}`)
 }
 
 /** Signs the CLI out of its session. */
@@ -589,4 +627,29 @@ export async function cliCancelEdgeLogin(
   pendingId: string
 ): Promise<void> {
   await cliOk(ctx, ['cancel-request', pendingId], asObject({}))
+}
+
+/**
+ * The recovery key of the CLI's account, once its `account-info` has one:
+ * a phone that sets recovery questions changes the login, which reaches the
+ * CLI on its login sync, every 30 s. The runner hides the key in everything
+ * it writes, as any key field, and no failure here quotes it.
+ */
+export async function cliRecoveryKey(
+  ctx: EdgeE2eContext,
+  clock?: WaitClock
+): Promise<string> {
+  return await pollUntil(
+    async () => await cliAccountInfo(ctx),
+    info => info.recoveryKey ?? undefined,
+    {
+      timeoutMs: PEER_SYNC_MS,
+      intervalMs: PEER_POLL_MS,
+      failure: () =>
+        `edge-cli's account-info has no recovery key within ${
+          PEER_SYNC_MS / 1000
+        } s`,
+      clock
+    }
+  )
 }
