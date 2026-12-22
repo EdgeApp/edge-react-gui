@@ -66,9 +66,9 @@ export interface StackHandle {
 
 export interface Handoff {
   /**
-   * Role → the Mason device id, the lease id, its class, and the OS its
-   * goldens are drawn on (`os` and `osMajor`, from Mason's listing; absent
-   * when the device reports no OS version and the scenario has no goldens).
+   * Role → the Mason device id, the lease id, its class, and what its
+   * goldens' keys name: its `model` (goldens.ts `modelNameOf`), `os` and
+   * `osMajor`, from Mason's listing.
    */
   devices: Record<
     string,
@@ -76,8 +76,9 @@ export interface Handoff {
       id: string
       deviceClass: DeviceClass
       lease: string
-      os?: 'ios' | 'android'
-      osMajor?: number
+      model: string
+      os: 'ios' | 'android'
+      osMajor: number
       /** What the harness's attach adds (devices.ts `attachOptionsOf`). */
       attach: Pick<DeviceAttachOptions, 'appFile' | 'typingFrequency'>
     }

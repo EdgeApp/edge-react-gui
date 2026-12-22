@@ -46,7 +46,7 @@ import { ASKED_AGAIN } from './assertGone'
 import type { CheckpointOptions, EdgeE2eContext } from './context'
 import type { ControlClient } from './control'
 import type { EdgeE2eSpec } from './e2eSpec'
-import { goldenKey } from './goldens'
+import { type GoldenDevice, goldenKey } from './goldens'
 import { type Handoff, runScenario } from './harness'
 import { type Box, decodePng, encodePng, type Image } from './imageMask'
 import { BlockedError, exitCodeFor, type RunResult } from './result'
@@ -141,14 +141,17 @@ function pixel(image: Image, x: number, y: number): number[] {
   return [...image.data.subarray(at, at + 4)]
 }
 
-const KEY = goldenKey(
-  'platform/devices/probe',
-  'go',
-  'here',
-  'ios-phone',
-  'ios',
-  26
-)
+/** The handoff's phone, at the size `screenImage` draws. */
+const IPHONE: GoldenDevice = {
+  deviceClass: 'ios-phone',
+  model: 'iPhone15',
+  width: 100,
+  height: 200,
+  os: 'ios',
+  osMajor: 26
+}
+
+const KEY = goldenKey('platform/devices/probe', 'go', 'here', IPHONE)
 
 beforeEach(() => {
   jest.useRealTimers()
@@ -315,14 +318,7 @@ describe('the golden layer', () => {
   it('fails above it, at the end of the run, after the next checkpoint ran', async () => {
     pin(KEY, screenImage())
     pin(
-      goldenKey(
-        'platform/devices/probe',
-        'go',
-        'there',
-        'ios-phone',
-        'ios',
-        26
-      ),
+      goldenKey('platform/devices/probe', 'go', 'there', IPHONE),
       screenImage()
     )
     fake({
@@ -593,15 +589,138 @@ describe('the golden layer', () => {
     expect(noDir.status).toBe('unbaselined')
   })
 
-  it("keys the golden by the role's OS major, each major its own pin", async () => {
-    const ios27 = goldenKey(
-      'platform/devices/probe',
+  it("names the other devices' goldens beside an unbaselined candidate, those of its OS first", async () => {
+    const probe = (over: Partial<GoldenDevice>): string =>
+      goldenKey('platform/devices/probe', 'go', 'here', {
+        ...IPHONE,
+        ...over
+      })
+    const golden = async (): Promise<unknown> => {
+      const result = await checkpoint({ golden: {} })
+      expect(result).toMatchObject({
+        status: 'unbaselined',
+        reason: 'unbaselined: here'
+      })
+      return result.checkpoints[0].layers.golden
+    }
+    const none = { key: KEY, verdict: 'unbaselined', references: [] }
+    // Another checkpoint's golden is no reference:
+    pin(goldenKey('platform/devices/probe', 'go', 'there', IPHONE))
+    expect(await golden()).toMatchObject(none)
+
+    // Only the other OS has one, and no stage held its image:
+    const pixel6 = probe({
+      deviceClass: 'android-phone',
+      model: 'Pixel6Pro',
+      os: 'android',
+      osMajor: 17
+    })
+    writePin(e2eDir, pixel6, PNG)
+    expect(await golden()).toMatchObject({
+      ...none,
+      references: [{ key: pixel6 }]
+    })
+
+    // One class, two sizes: each its own key, the one the other's reference.
+    const larger = probe({ width: 120, height: 260 })
+    expect(larger).not.toBe(KEY)
+    pin(larger)
+    const unhanded = probe({ model: 'iPhone16' })
+    writePin(e2eDir, unhanded, PNG)
+    expect(await golden()).toMatchObject({
+      ...none,
+      references: [{ key: larger, image: `../pinned/${larger}.png` }]
+    })
+  })
+
+  it("is unbaselined on a Galaxy S23 beside a Pixel 6 Pro's golden, never a mismatch", async () => {
+    // Both screens at a tenth of their size, which PNGs draw quickly:
+    const pixel: GoldenDevice = {
+      deviceClass: 'android-phone',
+      model: 'Pixel6Pro',
+      width: 144,
+      height: 312,
+      os: 'android',
+      osMajor: 17
+    }
+    const s23 = { ...pixel, model: 'GalaxyS23', width: 108, height: 234 }
+    const keyOn = (id: string, on: GoldenDevice): string =>
+      goldenKey('platform/devices/probe', 'go', id, on)
+    // As the tour compares a whole screen, and a CAPTCHA spec one box of it:
+    const goldens = {
+      whole: {},
+      widget: {
+        pointRegions: [{ include: { x: 10, y: 20, width: 20, height: 6 } }]
+      }
+    }
+    const ids = ['whole', 'widget'] as const
+    for (const id of ids) pin(keyOn(id, pixel))
+    fake({
+      foreground: 'test.edge.android',
+      screenshot: screenImage([], s23.width, s23.height)
+    })
+    const probe = spec(async ctx => {
+      accessLog += `{"request":{"host":"${INFO_HOST}"}}\n`
+      for (const id of ids) await ctx.checkpoint(id, { golden: goldens[id] })
+    })
+    const result = await runScenario(
+      {
+        ...probe,
+        surfaces: {
+          'android-app': {
+            devices: [
+              {
+                role: 'phone',
+                needs: { class: 'android-phone' },
+                simulator: 'never'
+              }
+            ]
+          }
+        },
+        apps: ['edge-android']
+      },
       'go',
-      'here',
-      'ios-phone',
-      'ios',
-      27
+      handoff({
+        devices: {
+          phone: {
+            id: 'device-2',
+            deviceClass: 'android-phone',
+            lease: 'lease-2',
+            model: 'GalaxyS23',
+            os: 'android',
+            osMajor: 17,
+            attach: {}
+          }
+        }
+      }),
+      makeLive(device),
+      { control, e2eDir }
     )
+    expect(result).toMatchObject({
+      status: 'unbaselined',
+      reason: 'unbaselined: whole, widget'
+    })
+    expect(result.checkpoints.map(row => row.layers.golden)).toEqual(
+      ids.map(id => ({
+        key: keyOn(id, s23),
+        verdict: 'unbaselined',
+        maxDifferingPercent: 0.1,
+        candidate: `goldens/${keyOn(id, s23)}.png`,
+        references: [
+          {
+            key: keyOn(id, pixel),
+            image: `../pinned/${keyOn(id, pixel)}.png`
+          }
+        ]
+      }))
+    )
+  })
+
+  it("keys the golden by the role's OS major, each major its own pin", async () => {
+    const ios27 = goldenKey('platform/devices/probe', 'go', 'here', {
+      ...IPHONE,
+      osMajor: 27
+    })
     const ios26Image = screenImage()
     const ios27Image = screenImage([
       { box: { x: 0, y: 60, width: 100, height: 40 }, rgb: [0, 0, 255] }
@@ -648,7 +767,7 @@ describe('the golden layer', () => {
     }
   })
 
-  it('is a harness error when the pinned image or the screenshot is no PNG', async () => {
+  it('is a harness error when the pinned image is no PNG, and blocked when the screenshot is not', async () => {
     pin(KEY, Buffer.from('not a png'))
     fake({ screenshots: [screenImage()] })
     const badPin = await checkpoint({ golden: {} })
@@ -656,17 +775,17 @@ describe('the golden layer', () => {
     expect(badPin.reason).toContain(`golden ${KEY}: decoding the pinned image:`)
 
     pin(KEY, screenImage())
-    fake()
+    fake({ screenshot: Buffer.from('not a png') })
     const badCapture = await checkpoint({ golden: {} })
-    expect(badCapture.status).toBe('harness-error')
+    expect(badCapture.status).toBe('blocked')
     expect(badCapture.reason).toContain(
-      `golden ${KEY}: decoding the screenshot:`
+      'Checkpoint here: golden: decoding the screenshot, whose size its key names:'
     )
     // result.json names the checkpoint that stopped, and why:
     expect(badCapture.checkpoints[0]).toMatchObject({
       id: 'here',
       status: 'failed',
-      layers: { golden: { key: KEY, verdict: 'failed' } }
+      problems: [expect.stringContaining('decoding the screenshot')]
     })
   })
 
@@ -705,15 +824,16 @@ describe('the golden layer', () => {
     })
   })
 
-  it('fails a size change or a mask element off screen, naming why', async () => {
-    pin(KEY, screenImage())
-    fake({ screenshots: [screenImage([], 100, 100)] })
+  it('fails a pin whose image is not of the size its key names, or a mask element off screen, naming why', async () => {
+    pin(KEY, screenImage([], 100, 100))
+    fake({ screenshots: [screenImage()] })
     const resized = await checkpoint({ golden: {} })
     expect(resized.checkpoints[0].layers.golden).toMatchObject({
       verdict: 'failed',
-      reason: 'the screenshot is 100x100, the golden 100x200'
+      reason: 'the screenshot is 100x200, the golden 100x100'
     })
 
+    pin(KEY, screenImage())
     fake({ screenshots: [screenImage()] })
     const masked = await checkpoint({ golden: { mask: [{ id: 'balance' }] } })
     expect(masked.status).toBe('failed')
@@ -1265,15 +1385,20 @@ describe('the tour', () => {
       const pinned = mode === 'pinned'
       it(`uses every device tool, in order, on a recording ${platform} fake, ${mode}`, async () => {
         const appId = platform === 'ios' ? APP : 'test.edge.android'
-        const deviceClass = platform === 'ios' ? 'ios-phone' : 'android-phone'
         const keys = TOUR_GOLDENS.map(id =>
           goldenKey(
             'platform/devices/tour',
             'tour',
             id,
-            deviceClass,
-            platform,
-            platform === 'ios' ? 26 : 16
+            platform === 'ios'
+              ? IPHONE
+              : {
+                  ...IPHONE,
+                  deviceClass: 'android-phone',
+                  model: 'Pixel6Pro',
+                  os: 'android',
+                  osMajor: 16
+                }
           )
         )
         if (pinned) for (const key of keys) pin(key, screenImage())
@@ -1339,6 +1464,7 @@ describe('the tour', () => {
                     id: 'device-2',
                     deviceClass: 'android-phone',
                     lease: 'lease-2',
+                    model: 'Pixel6Pro',
                     os: 'android',
                     osMajor: 16,
                     attach: {}
@@ -1376,8 +1502,10 @@ describe('the tour', () => {
           expect(keys).toEqual(
             TOUR_GOLDENS.map(
               id =>
-                `platform/devices/tour#tour/${id}-${deviceClass}-${
-                  platform === 'ios' ? 'ios26' : 'android16'
+                `platform/devices/tour#tour/${id}-${
+                  platform === 'ios'
+                    ? 'ios-phone-iPhone15-100x200-ios26'
+                    : 'android-phone-Pixel6Pro-100x200-android16'
                 }`
             )
           )
