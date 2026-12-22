@@ -151,7 +151,7 @@ export default defineHarness({
   world: 'fresh',
   cli: true,
   apps: ['edge-ios', 'edge-android'],
-  minutes: 18,
+  minutes: 15,
   scenarios: {
     async perRunSeedKeys(ctx) {
       let lapped = Date.now()
