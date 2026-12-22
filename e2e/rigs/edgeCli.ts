@@ -719,3 +719,26 @@ export async function cliSignInWithPin(
     { env: { EDGE_CLI_PIN: pin } }
   )
 }
+
+/** `get-addresses`: the wallet's receive addresses, of which only the text is read. */
+const asAddressesAnswer = asObject({
+  addresses: asArray(asObject({ publicAddress: asString }))
+})
+
+/** The first receive address of a wallet of the CLI's signed-in account. */
+export async function cliReceiveAddress(
+  ctx: EdgeE2eContext,
+  walletId: string
+): Promise<string> {
+  const { addresses } = await cliOk(
+    ctx,
+    ['get-addresses', `--wallet-id=${walletId}`],
+    asAddressesAnswer
+  )
+  const [first] = addresses
+  if (first == null)
+    throw new CheckpointFailure(
+      `edge-cli get-addresses answered no address for wallet ${walletId}`
+    )
+  return first.publicAddress
+}

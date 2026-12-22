@@ -10,6 +10,7 @@ import {
   cliCancelEdgeLogin,
   cliEdgeLoginHeld,
   cliEnable2fa,
+  cliReceiveAddress,
   cliRecoveryKey,
   cliRejectVoucher,
   cliRequestEdgeLogin,
@@ -631,5 +632,29 @@ describe('cliWaitForDuressLogin', () => {
       )
     )
     expect(sleeps).toHaveLength(PEER_SYNC_MS / PEER_POLL_MS)
+  })
+})
+
+describe('cliReceiveAddress', () => {
+  it("answers the wallet's first address", async () => {
+    const { ctx, calls } = makeCliContext(() =>
+      json({
+        addresses: [
+          { addressType: 'segwitAddress', publicAddress: 'bc1first' },
+          { addressType: 'publicAddress', publicAddress: '1second' }
+        ]
+      })
+    )
+    expect(await cliReceiveAddress(ctx, 'wallet1')).toBe('bc1first')
+    expect(calls).toEqual([['get-addresses', '--wallet-id=wallet1']])
+  })
+
+  it('fails on an empty list', async () => {
+    const { ctx } = makeCliContext(() => json({ addresses: [] }))
+    await expect(cliReceiveAddress(ctx, 'wallet1')).rejects.toThrow(
+      new CheckpointFailure(
+        'edge-cli get-addresses answered no address for wallet wallet1'
+      )
+    )
   })
 })
