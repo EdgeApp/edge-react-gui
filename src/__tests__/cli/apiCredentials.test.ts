@@ -222,25 +222,4 @@ describe('resolveApiCredentials under --stack', () => {
       "--stack has no cli test key to sign with: copy the stack's handle (npm run -s e2e -- stack handle <id>) to /home/.edge-cli/stacks/p07.json"
     )
   })
-
-  it('names where the stack pair came from, not keys.json, for a secret that is not hex', () => {
-    expect(() =>
-      resolveApiCredentials(
-        {},
-        keys,
-        env,
-        { cli: { apiKey: 'stack-cli', apiSecret: 'zz' } },
-        '/home/.edge-cli/stacks/p07.json'
-      )
-    ).toThrow(
-      'the stack test key in /home/.edge-cli/stacks/p07.json is not hexadecimal'
-    )
-    expect(() =>
-      resolveApiCredentials({ apiKey: 'stack-app' }, keys, env, {
-        app: { apiKey: 'stack-app', apiSecret: 'zz' }
-      })
-    ).toThrow(
-      'the stack test key in e2e/fixtures/stack/apiKeys.json is not hexadecimal'
-    )
-  })
 })

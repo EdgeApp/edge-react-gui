@@ -472,7 +472,12 @@ describe('loadStackKeys', () => {
     expect(() => loadStackKeys('p07')).toThrow(
       `${stackKeysPath('p07')} holds the keys of stack p08, not p07`
     )
-    for (const cli of [{ apiKey: 'k' }, { apiKey: 'k', apiSecret: 'zz' }]) {
+    // The secret by the harness's own rule, which takes no uppercase hex:
+    for (const cli of [
+      { apiKey: 'k' },
+      { apiKey: 'k', apiSecret: 'zz' },
+      { apiKey: 'k', apiSecret: 'AB' }
+    ]) {
       write('p07', { apiKeys: { cli } })
       expect(() => loadStackKeys('p07')).toThrow(
         `Invalid stack key file at ${stackKeysPath('p07')}`

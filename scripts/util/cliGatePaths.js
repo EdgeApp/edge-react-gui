@@ -105,7 +105,9 @@ const GATE_PATHS = [
   'src/types/TweakTypes.ts',
   // The app test key every e2e stack registers, one `--stack` may sign
   // with (`stackKeys.ts`).
-  'e2e/fixtures/stack/apiKeys.json'
+  'e2e/fixtures/stack/apiKeys.json',
+  // The check every key pair of a stack passes.
+  'e2e/core/apiKeys.ts'
 ]
 
 /** Whether a repo-relative path is one the gates watch. */
