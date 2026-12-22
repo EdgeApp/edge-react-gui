@@ -665,7 +665,7 @@ export function serverRepo(): ServerRepo {
   }
 }
 
-/** A GUI checkout with the control server, a world and the API-key fixture. */
+/** A GUI checkout with the control server, a world and the API-key fixture's app pair, `fixture-key-1`. */
 export function guiCheckout(): { path: string; apiKeysPath: string } {
   const path = mkdtempSync(join(tmpdir(), 'edge-e2e-gui-'))
   mkdirSync(join(path, 'e2e', 'stack'), { recursive: true })
@@ -680,19 +680,11 @@ export function guiCheckout(): { path: string; apiKeysPath: string } {
     join(path, 'e2e', 'fixtures', 'worlds', 'hello', 'accounts.json'),
     '[]\n'
   )
-  return { path, apiKeysPath: writeFixtureApiKeys(path) }
-}
-
-/**
- * Writes a checkout's `e2e/fixtures/stack/apiKeys.json`, with its app pair
- * `fixture-key-1`, and answers its path.
- */
-export function writeFixtureApiKeys(checkout: string): string {
-  mkdirSync(join(checkout, 'e2e', 'fixtures', 'stack'), { recursive: true })
-  const apiKeysPath = join(checkout, 'e2e', 'fixtures', 'stack', 'apiKeys.json')
+  mkdirSync(join(path, 'e2e', 'fixtures', 'stack'), { recursive: true })
+  const apiKeysPath = join(path, 'e2e', 'fixtures', 'stack', 'apiKeys.json')
   const app = { apiKey: 'fixture-key-1', apiSecret: '1'.repeat(64) }
   writeFileSync(apiKeysPath, JSON.stringify({ app }))
-  return apiKeysPath
+  return { path, apiKeysPath }
 }
 
 /** A runner config rooted in a temp HOME. */

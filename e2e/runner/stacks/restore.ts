@@ -1,6 +1,6 @@
 // The runner's client of a stack's control server (edge-react-gui
 // e2e/stack/, behind `control.<name>.edgetest.co` and a per-stack bearer
-// token): health, fixture-key registration, and world restore.
+// token): health, key registration, and world restore.
 
 export interface ControlTarget {
   url: string

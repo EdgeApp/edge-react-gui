@@ -64,6 +64,7 @@ import { type Exec, type Remote, writePrivate } from '../exec'
 import type { PushMode, StackHandle } from '../harness'
 import type { AddressPair, Machine, Machines } from '../machines'
 import { remember } from '../redact'
+import { unlessAborted } from '../signals'
 import type { SpaceKey, SpacesClient } from '../spaces'
 import { baselineCheck } from './baseline'
 import { type AcmeClient, ensureCertificate } from './certs'
@@ -562,7 +563,7 @@ export async function stackImage(
  * waited for: its machine is Mason's from its answer on, so the caller's
  * `down` finds it by its label.
  */
-async function untilAborted<T>(
+async function buildUnlessAborted<T>(
   ctx: StackContext,
   signal: AbortSignal | undefined,
   work: (ctx: StackContext) => Promise<T>
@@ -595,17 +596,9 @@ async function untilAborted<T>(
   const own: StackContext = Object.create(ctx, {
     machines: { value: { ...machines, make } }
   })
-  let onAbort = (): void => {}
-  const aborted = new Promise<never>((_resolve, reject) => {
-    onAbort = () => {
-      reject(signal.reason)
-    }
-    signal.addEventListener('abort', onAbort)
-  })
   try {
-    return await Promise.race([work(own), aborted])
+    return await unlessAborted(signal, async () => await work(own))
   } finally {
-    signal.removeEventListener('abort', onAbort)
     await Promise.all(creating)
   }
 }
@@ -678,7 +671,7 @@ export async function up(
       : 'Push: capture-only.'
   )
   try {
-    return await untilAborted(
+    return await buildUnlessAborted(
       ctx,
       options.signal,
       async own =>
@@ -700,7 +693,7 @@ export async function up(
       await down(ctx, id, { quiet: true })
     } catch (downError) {
       ctx.say(
-        `down after the failed up also failed, so what is left of ${id} stays up until its TTL: ${
+        `down after the failed up also failed, so a machine of ${id} may still be up. stack down ${id} ends it now; else it goes with your next stack up or stack reap more than two hours after it was made, or at its TTL: ${
           (downError as Error).message
         }`
       )
