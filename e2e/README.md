@@ -219,6 +219,8 @@ rig and helper it reaches by imports, it refuses:
 
 Under the rule `secret-keys`, it refuses the same way the name of a CLI command that gives away a key: `get-display-private-key`, `get-raw-private-key`, `all-keys`, `get-wallet-info`, `get-login-key`, `otp-key`, `get-pin` and `admin-repo-get`, which answer keys or the PIN (and which `ctx.cli` refuses every scenario at run time, as `KEY_EXPORT_COMMANDS` in `core/cliCalls.ts`), and `approve-login-request`, which hands the account's keys to the app that asked. A new one joins `KEY_COMMANDS` in `core/lint.ts`, or `KEY_EXPORT_COMMANDS` when every scenario must be refused it.
 
+These two rules also run on their own when `run`, or a lane, loads such a spec for a scenario: a violation blocks the scenario before it starts (in a `run`, before anything is built, brought up or leased), naming the rule, the file and the line. So a spec tried before any commit or CI is refused too.
+
 It cannot see a send made of taps alone.
 
 It also reads the steps of every spec and rig, but not of a `*.test.ts` file,
@@ -330,12 +332,13 @@ credentials and documents are one private blob in the testing Space,
 - `pin.sha256`: the blob's hash. `world capture` writes it, and a fetch refuses a blob with another.
 
 A spec on one has `world: 'secret'`, with only secret worlds in `fixtures`. It
-may read an account and never [spend from it](#the-lint).
+may read an account and never [spend from it](#the-lint), and after a lane the
+runner [looks whether anything did](runner/README.md#after-a-lane-on-a-secret-world).
 
 To capture one:
 
 1. Make the accounts for the scenario, with no wallet `world.ts` does not declare. A hidden wallet counts. An archived or deleted one is refused even when it is declared: the app can restore it, and nothing here could read it.
-2. Let every transaction confirm, and sign the accounts out of every other device. One still pending raises an EVM wallet's count of sent transactions later, which then reads as a spend, and another device may sync a change halfway through.
+2. Let every transaction confirm, and sign the accounts out of every other device. One still pending raises an EVM wallet's count of sent transactions later, which then reads as a spend, and another device may sync a change halfway through. An account's last send must be over two hours old: [the check](runner/README.md#after-a-lane-on-a-secret-world) reads histories from two hours before the capture, since a block's stamp may trail the real time, and finds any send in that time.
 3. Write the usernames and passwords, and the PINs of the accounts that have one, to a file outside every git repository, in the shape of `accounts.json` (`{ "accounts": [{ "role", "username", "password", "pin" }] }`), and `chmod 600` it. A macOS access control list that lets anyone else at the file is refused too; `chmod -N` removes it. A username and a password have at least 8 characters each, since a shorter one could not be hidden.
 4. Run `world capture <world> --stack <stack> --secret --accounts <file>` with the accounts on that stack. It signs in to each by password, and stores what they own. It refuses a wallet whose address it could not read, since nothing could hide that address later: run it again.
 5. Copy the `capturedAt` it prints into `expected.json`, commit the three files, and delete the accounts file.
@@ -357,12 +360,15 @@ What signs in to an account keeps files of its own, under the temporary
 directory, in a directory only you can read (mode 0700):
 
 - `world capture` and `world verify` give edge-core-js one for its files, which hold each login's PIN key. It is removed when the command ends, and on Ctrl-C, SIGTERM and SIGHUP.
+- The app on the phone holds a login, PIN key and all, after a scenario signs it in to a secret world's account. Before a lane, or a `run` by itself, gives the phone back to Mason it clears the app's data, or uninstalls the app when the clear fails; when both fail, the lane or run is a harness error and says so. A lane or run whose lease ended cannot: Mason has the phone already, and its next holder may find the app signed in. Neither can a lane or `run` that is interrupted (Ctrl-C, SIGTERM, SIGHUP) or crashes: it stops before its clear, and the phone goes back to Mason with the app still signed in to the secret account.
+- A CLI session, of a scenario's `ctx.cli` or of the check after a lane, has a home, `/tmp/e2e-cli-*`. It holds the username and the wallets' addresses in clear, with core's login files, and no password. It is removed, once its engine has stopped, when the scenario or the check ends. On the same signals the check ends its session and removes the home too. A scenario's session stays after one, signed in, until the next build of the CLI [removes it](runner/README.md#the-run), as either does after a SIGKILL.
 
-Three things are not hidden:
+Four things are not hidden:
 
 - A public RPC server of an EVM chain is asked how many transactions an address has sent, so it sees the address. The servers are `evmRpcServers` in the [runner's settings](runner/README.md#settings). The chains' own history servers see the rest, as they do for the app.
 - A scenario that asks the CLI for addresses or transactions has the answer in its run directory, with only the captured addresses hidden.
 - A run's screenshots and recordings show what the phone showed.
+- The check after a lane signs in with `login-with-password --username=<username>`, so while that call runs, `ps` shows the username to anyone on the machine. The password goes in the call's environment.
 
 ## The control server
 

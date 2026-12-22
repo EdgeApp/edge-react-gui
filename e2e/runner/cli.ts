@@ -118,6 +118,7 @@ import { hide } from './redact'
 import { type RunDeps, runTest } from './run'
 import {
   captureSecretWorld,
+  fetchRunWorld,
   type SecretWorldDeps,
   verifySecretWorld,
   type WorldStore
@@ -774,6 +775,15 @@ export function runDepsOf(
         timeoutMs: BUILD_DOWNLOAD_MS
       })
     },
+    secretWorld: async (checkout, world) =>
+      await fetchRunWorld(
+        {
+          checkout,
+          store: async () => await worldStoreOf(wiring, deps)
+        },
+        world
+      ),
+    nonces: terms => nonceClient({ servers: config.evmRpcServers, ...terms }),
     edgeCli: async checkout =>
       await buildEdgeCli(checkout, { exec: execFile, say: print }),
     containment: new Containment({ say: print }),

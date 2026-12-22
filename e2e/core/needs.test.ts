@@ -443,6 +443,12 @@ describe('goldens', () => {
           'develop',
           'master'
         ],
+        paul_addE2eTests4: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
         '*': ['develop', 'master']
       }
     })

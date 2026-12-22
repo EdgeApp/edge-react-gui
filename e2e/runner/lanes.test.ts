@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync
@@ -14,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 
+import type { WorldFiles } from '../stack/world'
 import { Containment } from './contain'
 import { Blocked, EXIT_CODES, type RunStatus } from './errors'
 import { execFile } from './exec'
@@ -32,8 +34,22 @@ import {
 } from './lanes'
 import { loadSpec } from './load'
 import { forgetAll, remember } from './redact'
+import { EVM_SETTLE_MS } from './secretWorlds'
+import { NonceUnread } from './spendReaders'
 import { envelope, fakeMason } from './test/fakeMason'
 import { BUILD, fixtureCheckout, runDeps, STACK } from './test/fakeRun'
+import {
+  type FakeHistory,
+  fakeHistoryCli,
+  NEVER_SYNCS,
+  NONCE,
+  privateTexts,
+  recordRestores,
+  secretFiles,
+  SPENT,
+  textsUnder,
+  writeSecretWorld
+} from './test/fakeSecretWorld'
 
 const IOS = 'phone-1@lab'
 const ANDROID = 'phone-2@lab'
@@ -431,7 +447,8 @@ describe('lane run', () => {
             stderr: ''
           }
         },
-        close: async () => {}
+        close: async () => {},
+        abort: () => {}
       })
     })
     const answer = await b.lane()
@@ -1830,6 +1847,920 @@ async function lanesBench(
 
 const starts = (b: LanesBench): string[] =>
   b.events.filter(event => event.startsWith('start')).map(e => e.slice(6))
+
+describe('a lane on a secret world', () => {
+  const WORLD = 'secret-lane'
+  /** A scenario that signs in to an account, and then does `then`. */
+  const as = (role: string, then = ''): string =>
+    `async ctx => { ctx.account('${role}'); ${then} }`
+  const FAIL = "throw new Error('no such wallet')"
+  const DOWN = new NonceUnread('no RPC server of ethereum could be read')
+  const CAPTURED = '2026-12-01T10:00:00.000Z'
+
+  const OTHER = 'secret-other'
+
+  interface SecretBench extends Bench {
+    cli: ReturnType<typeof fakeHistoryCli>
+    files: ReturnType<typeof secretFiles>
+    /** Each world restored, with the files sent. */
+    sent: unknown[][]
+    /** When each count was read, by the lane's clock. */
+    rpcAt: number[]
+  }
+  /** Another world's files, whose accounts are other accounts whatever their roles. */
+  const otherFiles = (
+    world: string,
+    roles: Record<string, string[]>
+  ): WorldFiles => {
+    const files = secretFiles(world, roles)
+    for (const account of files.accounts.accounts) {
+      account.username = `${account.username} of ${world}`
+      for (const wallet of account.wallets) {
+        wallet.id = `${wallet.id}-${world}`
+        const address = wallet.receiveAddress ?? ''
+        wallet.receiveAddress = address.startsWith('0x')
+          ? `0xab${address.slice(4)}`
+          : `${address}2`
+      }
+    }
+    return files
+  }
+  const secretBench = async (
+    options: {
+      scenarios?: Record<string, string>
+      roles?: Record<string, string[]>
+      histories?: Record<string, FakeHistory>
+      /**
+       * Role, or `<world>/<role>`, → how many its EVM wallet has sent, or why
+       * nobody can say.
+       */
+      sent?: Record<string, number | Error>
+      extra?: string
+      /** More worlds that every scenario has, by their roles. */
+      worlds?: Record<string, Record<string, string[]>>
+      /** Specs of their own, each `[id, scenarios, fixtures]`, in the lane's order. */
+      specs?: Array<[string, Record<string, string>, string[]]>
+    } = {}
+  ): Promise<SecretBench> => {
+    const extraOf = (fixtures: string[]): string =>
+      `world: 'secret', fixtures: ${JSON.stringify(fixtures)}, cli: true, ${
+        options.extra ?? ''
+      }`
+    const fixtures = [WORLD, ...Object.keys(options.worlds ?? {})]
+    const b = await bench(
+      options.specs == null
+        ? {
+            scenarios: options.scenarios ?? {
+              one: as('user'),
+              two: as('user')
+            },
+            lane: { world: 'secret' },
+            extra: extraOf(fixtures)
+          }
+        : {
+            specs: Object.fromEntries(
+              options.specs.map(([id, scenarios, worlds]) => [
+                id,
+                specOf(id, scenarios, extraOf(worlds))
+              ])
+            ),
+            lane: {
+              world: 'secret',
+              scenarios: options.specs.flatMap(([id, scenarios]) =>
+                Object.keys(scenarios).map(name => `${id}#${name}`)
+              )
+            }
+          }
+    )
+    // Captured before the lane's clock starts:
+    const files = secretFiles(WORLD, options.roles)
+    const all = [
+      files,
+      ...Object.entries(options.worlds ?? {}).map(([world, roles]) =>
+        otherFiles(world, roles)
+      )
+    ]
+    for (const one of all) {
+      one.accounts.capturedAt = CAPTURED
+      writeSecretWorld(b.checkout, one, { capturedAt: CAPTURED })
+    }
+    const { deps, events } = b
+    const cli = fakeHistoryCli(
+      files,
+      options.histories ?? {},
+      deps.clock!,
+      async command => {
+        events.push(`cli ${command}`)
+      }
+    )
+    const sent = recordRestores(deps, STACK)
+    deps.edgeCli = async () => cli.cli
+    deps.secretWorld = async (_checkout, world) => {
+      events.push(`fetch ${world}`)
+      const found = all.find(one => one.accounts.world === world)!
+      remember(
+        found.accounts.accounts.flatMap(({ username, password }) => [
+          username,
+          password
+        ])
+      )
+      return found
+    }
+    const rpcAt: number[] = []
+    deps.nonces = () => ({
+      nonce: async (_pluginId, address) => {
+        events.push('rpc')
+        rpcAt.push(deps.clock!())
+        const [world, role] = all.flatMap(({ accounts }) =>
+          accounts.accounts
+            .filter(({ wallets }) =>
+              wallets.some(wallet => wallet.receiveAddress === address)
+            )
+            .map(({ role }) => [accounts.world, role])
+        )[0]
+        const count =
+          options.sent?.[`${world}/${role}`] ?? options.sent?.[role] ?? 0
+        if (count instanceof Error) throw count
+        return NONCE + count
+      }
+    })
+    return { ...b, cli, files, sent, rpcAt }
+  }
+  /** The check's own CLI session, which writes down no answer. */
+  const checks = (b: SecretBench): number =>
+    b.cli.opened.filter(({ answers }) => answers === false).length
+  const answersOf = (json: LaneResult): string[] =>
+    (json.unspent ?? []).map(
+      ({ role, type, answer, sent }) =>
+        `${role} ${type.replace('wallet:', '')} ${answer}${
+          sent == null ? '' : ` ${sent}`
+        }`
+    )
+  const resultOf = (json: LaneResult, index: number): any =>
+    JSON.parse(
+      readFileSync(join(json.scenarios[index].runDir!, 'result.json'), 'utf8')
+    )
+
+  it('fetches it once, restores it from memory, and checks it with the app stopped, the phone gone and the stack up', async () => {
+    const b = await secretBench()
+    let killedAt = 0
+    b.fake.devices.fail = ({ path }) => {
+      if (path.endsWith('/killApp')) killedAt = b.deps.clock!()
+      return undefined
+    }
+    const answer = await b.lane()
+    // A minute after the app last stopped, so a send of its has been mined:
+    assert.equal(b.rpcAt.length, 1)
+    assert.ok(
+      b.rpcAt[0] - killedAt >= EVM_SETTLE_MS,
+      String(b.rpcAt[0] - killedAt)
+    )
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    assert.equal(b.events[0], `fetch ${WORLD}`)
+    assert.equal(count(b.events, `fetch ${WORLD}`), 1)
+    // Once for each scenario, and once more for the check:
+    assert.equal(count(b.events, `restore ${WORLD}`), 3)
+    const end = b.events.slice(b.events.lastIndexOf('link'))
+    assert.deepEqual(
+      end.filter(event => event !== 'rpc'),
+      [
+        'link',
+        'kill',
+        'kill',
+        'clear',
+        'release',
+        `restore ${WORLD}`,
+        'cli login-with-password',
+        'cli currency-wallets',
+        'cli get-transactions',
+        'cli logout',
+        `stack down ${STACK_ID}`
+      ]
+    )
+    assert.equal(count(end, 'rpc'), 1)
+    assert.ok(end.indexOf('rpc') > end.indexOf('release'))
+    assert.equal(checks(b), 1)
+    const json = laneJson(answer)
+    assert.deepEqual(answersOf(json), [
+      'user bitcoin unspent',
+      'user ethereum unspent'
+    ])
+    assert.equal(
+      b.cli.opened.at(-1)?.runDir,
+      join(answer.laneDir, `unspent-${WORLD}`)
+    )
+    // No credential, address or count is in a file of the lane or a request:
+    const texts = [
+      JSON.stringify(b.sent),
+      b.deps.lines.join('\n'),
+      ...textsUnder(answer.laneDir)
+    ]
+    assert.ok(b.sent.every(([, files]) => files != null))
+    for (const secret of privateTexts(b.files))
+      for (const text of texts) assert.ok(!text.includes(secret), text)
+  })
+
+  it('makes a harness error of each scenario of an account that spent, whatever it was, and of no other', async () => {
+    const b = await secretBench({
+      roles: {
+        coin: ['bitcoin'],
+        token: ['bitcoin'],
+        evm: ['ethereum'],
+        incoming: ['bitcoin'],
+        before: ['bitcoin', 'ethereum']
+      },
+      scenarios: {
+        coin: as('coin', FAIL),
+        token: as('token'),
+        evm: as('evm'),
+        incoming: as('incoming'),
+        before: as('before'),
+        none: "async () => 'passed'"
+      },
+      histories: {
+        coin: SPENT,
+        token: {
+          enabledTokenIds: ['tok'],
+          transactions: [{ txid: 'b', isSend: true, tokenId: 'tok' }]
+        },
+        incoming: { transactions: [{ txid: 'c', isSend: false }] },
+        before: {
+          transactions: [
+            { txid: 'd', isSend: true, date: '2026-12-01T07:00:00.000Z' }
+          ]
+        }
+      },
+      sent: { evm: 3 }
+    })
+    const answer = await b.lane()
+    assert.equal(answer.status, 'harness-error')
+    assert.equal(answer.exitCode, 3)
+    const json = laneJson(answer)
+    assert.equal(json.status, 'harness-error')
+    assert.match(String(json.reason), /^world .*spent, 1 .*; .*spent, 3 /)
+    const line = (role: string, type: string, sent: number): string =>
+      `world ${WORLD}: ${role}'s ${role} ${type} (wallet:${type}): spent, ${sent} transaction(s) sent since the capture`
+    const spends = [
+      line('coin', 'bitcoin', 1),
+      line('token', 'bitcoin', 1),
+      line('evm', 'ethereum', 3)
+    ]
+    assert.deepEqual(
+      json.scenarios.map(row => [row.status, row.reason]),
+      [
+        ['harness-error', `${spends[0]} (was failed: no such wallet)`],
+        ['harness-error', `${spends[1]} (was passed)`],
+        ['harness-error', `${spends[2]} (was passed)`],
+        ['passed', undefined],
+        ['passed', undefined],
+        ['passed', undefined]
+      ]
+    )
+    // Each scenario's own record says the same, and keeps the rest:
+    for (const [index, row] of json.scenarios.entries()) {
+      const own = resultOf(json, index)
+      assert.deepEqual([own.status, own.reason], [row.status, row.reason])
+      assert.equal(own.runner.devices.phone.id, IOS)
+    }
+    for (const spend of spends) assert.ok(b.deps.lines.includes(spend), spend)
+    // The one that had failed keeps no stack: it is no longer the app's failure.
+    assert.equal(json.stack?.kept, false)
+    assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
+  })
+
+  it('makes a harness error of a lane whose world was spent from or left unread by an account no scenario asked for', async () => {
+    const cases: Array<{
+      name: string
+      scenarios?: Record<string, string>
+      history?: FakeHistory
+      sent?: number | Error
+      /** The other account's answers. */
+      answers: string[]
+      statuses: RunStatus[]
+      lane: RunStatus
+      exitCode: number
+    }> = [
+      {
+        name: 'spent, by its count',
+        sent: 1,
+        answers: ['bitcoin unspent', 'ethereum spent 1'],
+        statuses: ['passed', 'passed'],
+        lane: 'harness-error',
+        exitCode: 3
+      },
+      {
+        name: 'spent, by its history, and no scenario asked for any account',
+        scenarios: { one: "async () => 'passed'" },
+        history: SPENT,
+        answers: ['bitcoin spent 1', 'ethereum unspent'],
+        statuses: ['passed'],
+        lane: 'harness-error',
+        exitCode: 3
+      },
+      {
+        name: 'unread',
+        history: NEVER_SYNCS,
+        answers: ['bitcoin unread', 'ethereum unspent'],
+        statuses: ['passed', 'passed'],
+        lane: 'harness-error',
+        exitCode: 3
+      },
+      {
+        name: 'could not check',
+        sent: DOWN,
+        answers: ['bitcoin unspent', 'ethereum could not check'],
+        statuses: ['passed', 'passed'],
+        lane: 'passed',
+        exitCode: 0
+      },
+      {
+        name: 'spent, beside a scenario that failed',
+        scenarios: { one: as('quiet', FAIL), none: "async () => 'passed'" },
+        sent: 1,
+        answers: ['bitcoin unspent', 'ethereum spent 1'],
+        statuses: ['failed', 'passed'],
+        lane: 'failed',
+        exitCode: 1
+      }
+    ]
+    for (const c of cases) {
+      const b = await secretBench({
+        roles: { quiet: ['bitcoin'], other: ['bitcoin', 'ethereum'] },
+        scenarios: c.scenarios ?? {
+          one: as('quiet'),
+          none: "async () => 'passed'"
+        },
+        histories: c.history == null ? {} : { other: c.history },
+        sent: c.sent == null ? {} : { other: c.sent }
+      })
+      const answer = await b.lane()
+      const json = laneJson(answer)
+      assert.deepEqual(
+        answersOf(json),
+        ['quiet bitcoin unspent', ...c.answers.map(text => `other ${text}`)],
+        c.name
+      )
+      assert.deepEqual(
+        json.scenarios.map(({ status }) => status),
+        c.statuses,
+        c.name
+      )
+      assert.deepEqual(
+        [answer.status, answer.exitCode, json.status, json.exitCode],
+        [c.lane, c.exitCode, c.lane, c.exitCode],
+        c.name
+      )
+      // The lane says which wallet, unless a scenario's failure outranks it:
+      const why = c.lane === 'harness-error' ? /^world .*: other's / : /^$/
+      assert.match(json.reason ?? '', why, c.name)
+      assert.equal(json.stack?.kept, c.lane === 'failed', c.name)
+    }
+  })
+
+  it("holds a world's spend against its own scenarios, when another world has the same role", async () => {
+    const b = await secretBench({
+      roles: { user: ['ethereum'] },
+      worlds: { [OTHER]: { user: ['ethereum'] } },
+      specs: [
+        ['cat/mine', { one: as('user') }, [WORLD]],
+        ['cat/other', { two: as('user') }, [OTHER]]
+      ],
+      sent: { [`${OTHER}/user`]: 1 }
+    })
+    const answer = await b.lane()
+    const json = laneJson(answer)
+    assert.deepEqual(answersOf(json), [
+      'user ethereum unspent',
+      'user ethereum spent 1'
+    ])
+    assert.deepEqual(
+      json.scenarios.map(({ status }) => status),
+      ['passed', 'harness-error'],
+      b.deps.lines.join('\n')
+    )
+    assert.equal(answer.status, 'harness-error')
+    // Each fetched once, and checked once:
+    for (const world of [WORLD, OTHER])
+      assert.equal(count(b.events, `fetch ${world}`), 1, world)
+    assert.equal(count(b.events, 'rpc'), 2)
+  })
+
+  it('keeps the stack of a lane that failed on accounts that spent nothing', async () => {
+    const b = await secretBench({ scenarios: { one: as('user', FAIL) } })
+    const answer = await b.lane()
+    assert.equal(answer.status, 'failed')
+    assert.equal(laneJson(answer).stack?.kept, true)
+    assert.equal(checks(b), 1)
+  })
+
+  it('counts a scenario with no record of its accounts as having used them all', async () => {
+    const b = await secretBench({
+      roles: { quiet: ['bitcoin'], evm: ['ethereum'] },
+      scenarios: { one: as('quiet') },
+      sent: { evm: 1 },
+      extra: 'keepsNoRoles: true,'
+    })
+    const answer = await b.lane()
+    assert.deepEqual(answersOf(laneJson(answer)), [
+      'quiet bitcoin unspent',
+      'evm ethereum spent 1'
+    ])
+    assert.equal(answer.status, 'harness-error')
+  })
+
+  it('holds an unread history wallet against its passed scenarios, and an EVM wallet that could not check against none', async () => {
+    const cases: Array<{
+      name: string
+      history?: FakeHistory
+      sent?: number | Error
+      answers: string[]
+      /** The statuses after a scenario that passed and one that failed. */
+      statuses: RunStatus[]
+    }> = [
+      {
+        name: 'an unread history wallet',
+        history: NEVER_SYNCS,
+        answers: ['bitcoin unread', 'ethereum unspent'],
+        statuses: ['harness-error', 'failed']
+      },
+      {
+        name: 'an EVM wallet that could not check',
+        sent: DOWN,
+        answers: ['bitcoin unspent', 'ethereum could not check'],
+        statuses: ['passed', 'failed']
+      },
+      {
+        name: 'one of each',
+        history: NEVER_SYNCS,
+        sent: DOWN,
+        answers: ['bitcoin unread', 'ethereum could not check'],
+        statuses: ['harness-error', 'failed']
+      },
+      {
+        name: 'a spend beside one that could not check',
+        history: SPENT,
+        sent: DOWN,
+        answers: ['bitcoin spent 1', 'ethereum could not check'],
+        statuses: ['harness-error', 'harness-error']
+      },
+      {
+        name: 'a spend beside an unread one',
+        history: NEVER_SYNCS,
+        sent: 1,
+        answers: ['bitcoin unread', 'ethereum spent 1'],
+        statuses: ['harness-error', 'harness-error']
+      }
+    ]
+    for (const { name, history, sent, answers, statuses } of cases) {
+      const b = await secretBench({
+        roles: { mine: ['bitcoin', 'ethereum'], other: ['bitcoin'] },
+        scenarios: {
+          passes: as('mine'),
+          fails: as('mine', FAIL),
+          other: as('other')
+        },
+        histories: history == null ? {} : { mine: history },
+        sent: sent == null ? {} : { mine: sent }
+      })
+      const answer = await b.lane()
+      const json = laneJson(answer)
+      assert.deepEqual(
+        answersOf(json),
+        [...answers.map(text => `mine ${text}`), 'other bitcoin unspent'],
+        name
+      )
+      assert.deepEqual(
+        json.scenarios.map(row => row.status),
+        [...statuses, 'passed'],
+        name
+      )
+      for (const text of answers.filter(text => !text.endsWith('unspent'))) {
+        const [type, ...said] = text.split(' ')
+        assert.ok(
+          b.deps.lines.some(line =>
+            line.startsWith(
+              `world ${WORLD}: mine's mine ${type} (wallet:${type}): ${said
+                .join(' ')
+                .replace(/ \d+$/, '')}, `
+            )
+          ),
+          `${name}\n${b.deps.lines.join('\n')}`
+        )
+      }
+    }
+  })
+
+  it('uninstalls the app before the release when its clear fails, and checks', async () => {
+    const b = await secretBench()
+    let clears = 0
+    b.fake.devices.fail = ({ path }) =>
+      path.endsWith('/clearState') && ++clears > 2
+        ? { status: 502, code: 'DEVICE_ERROR', message: 'gone' }
+        : undefined
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    const end = b.events.slice(b.events.lastIndexOf('link'))
+    assert.deepEqual(end.slice(0, 5), [
+      'link',
+      'kill',
+      'kill',
+      'clear',
+      'release'
+    ])
+    assert.equal(b.fake.devices.uninstalls.at(-1)?.appId, 'co.edgesecure.app')
+    assert.ok(
+      b.deps.lines.some(line =>
+        /: clearState co\.edgesecure\.app failed \(.*\), so it is uninstalled$/.test(
+          line
+        )
+      ),
+      b.deps.lines.join('\n')
+    )
+    assert.ok(
+      b.deps.lines.some(line => line.endsWith(' uninstalled co.edgesecure.app'))
+    )
+    assert.equal(checks(b), 1)
+  })
+
+  it('uninstalls the app before the release when the attach for its clear fails', async () => {
+    const b = await secretBench()
+    let kills = 0
+    const after: string[] = []
+    // The stack links' kills and the two stops work; every attach after the
+    // last stop, the clear's, does not:
+    b.fake.devices.fail = ({ method, path }) => {
+      if (path.endsWith('/killApp')) ++kills
+      if (kills < 4) return
+      if (method === 'DELETE') after.push(path.replace(/\/.*$/, ''))
+      if (method === 'POST' && path.endsWith('/attach'))
+        return { status: 500, code: 'DEVICE_ERROR', message: 'no session' }
+    }
+    const answer = await b.lane()
+    const said = b.deps.lines.join('\n')
+    assert.equal(answer.status, 'passed', said)
+    const end = b.events.slice(b.events.lastIndexOf('link'))
+    assert.deepEqual(end.slice(0, 4), ['link', 'kill', 'kill', 'release'])
+    // The uninstall, then the release:
+    assert.deepEqual(after.slice(0, 2), ['devices', 'leases'], said)
+    assert.deepEqual(b.fake.devices.uninstalls.at(-1), {
+      device: IOS,
+      appId: 'co.edgesecure.app'
+    })
+    assert.match(
+      said,
+      /: clearState co\.edgesecure\.app failed \(.*no session.*\), so it is uninstalled\n/
+    )
+    assert.equal(checks(b), 1)
+  })
+
+  it('takes the stack down, not kept, when the scenarios fail and the app cannot be cleared', async () => {
+    const b = await secretBench({ scenarios: { one: as('user', FAIL) } })
+    let clears = 0
+    // The scenario's own clear works; the one before the release, and the
+    // uninstall after it, do not:
+    b.fake.devices.fail = ({ method, path }) =>
+      (path.endsWith('/clearState') && ++clears > 1) ||
+      (method === 'DELETE' && path.includes('/apps/') && clears > 1)
+        ? { status: 502, code: 'DEVICE_ERROR', message: 'gone' }
+        : undefined
+    const answer = await b.lane()
+    const said = b.deps.lines.join('\n')
+    const json = laneJson(answer)
+    assert.deepEqual(
+      json.scenarios.map(({ status }) => status),
+      ['failed'],
+      said
+    )
+    assert.equal(json.stack?.kept, false, said)
+    assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
+    assert.ok(!said.includes('is kept for a re-run'), said)
+    assert.equal(checks(b), 0)
+  })
+
+  it('answers unread for every wallet, and asks nothing, while something may still change the stack', async () => {
+    const tap = "await ctx.device('phone').tapOn({ text: 'x' })"
+    const cases: Array<{
+      why: string
+      second: string
+      change: (b: SecretBench) => void
+      statuses: RunStatus[]
+      /** The event just before the release, when it is asserted. */
+      beforeRelease?: string
+    }> = [
+      {
+        why: 'the app could not be stopped',
+        second: as('user'),
+        // Cleared all the same, before the phone goes back:
+        beforeRelease: 'clear',
+        change: b => {
+          let kills = 0
+          // The stack link's kills work, and so does the stop between two:
+          b.fake.devices.fail = ({ path }) =>
+            path.endsWith('/killApp') && ++kills > 3
+              ? { status: 502, code: 'DEVICE_ERROR', message: 'gone' }
+              : undefined
+        },
+        statuses: ['harness-error', 'harness-error']
+      },
+      {
+        why: "the app could not be cleared of a secret world's sign-in",
+        second: as('user'),
+        change: b => {
+          let clears = 0
+          // Each scenario's own clear works; the one before the release,
+          // and the uninstall after it, do not:
+          b.fake.devices.fail = ({ method, path }) =>
+            (path.endsWith('/clearState') && ++clears > 2) ||
+            (method === 'DELETE' && path.includes('/apps/') && clears > 2)
+              ? { status: 502, code: 'DEVICE_ERROR', message: 'gone' }
+              : undefined
+        },
+        statuses: ['harness-error', 'harness-error']
+      },
+      {
+        why: "the lane's lease ended, so its app may still run",
+        second: as('user', `globalThis.loseLaneLease(); ${tap}`),
+        change: b => {
+          ;(globalThis as any).loseLaneLease = () => {
+            b.fake.devices.leases.clear()
+            occupy(b)
+          }
+        },
+        statuses: ['harness-error', 'failed']
+      },
+      {
+        why: 'what a stray error ended may still run',
+        second: as('user', `${STRAY}; await new Promise(() => {})`),
+        change: b => {
+          standInProcess(b)
+          b.deps.abandonedWaitMs = 20
+        },
+        statuses: ['harness-error', 'harness-error']
+      },
+      {
+        why: 'what a stray error ended may still run',
+        second: as('user'),
+        change: b => {
+          standInProcess(b)
+          b.deps.abandonedWaitMs = 20
+          const { control } = b.deps
+          b.deps.control = handle => ({
+            ...control(handle),
+            restoreWorld: async (...args) => {
+              if (b.sent.length === 0)
+                return await control(handle).restoreWorld(...args)
+              b.sent.push(args)
+              setImmediate(() =>
+                (globalThis as any).edgeE2eLaneProcess.emit(
+                  'unhandledRejection',
+                  new Error('stray')
+                )
+              )
+              return await new Promise(() => {})
+            }
+          })
+        },
+        statuses: ['harness-error']
+      }
+    ]
+    for (const { why, second, change, statuses, beforeRelease } of cases) {
+      const b = await secretBench({
+        scenarios: { one: as('user'), two: second }
+      })
+      change(b)
+      const answer = await b.lane()
+      const said = b.deps.lines.join('\n')
+      const json = laneJson(answer)
+      assert.deepEqual(
+        json.unspent?.map(({ answer, reason }) => [answer, reason]),
+        [
+          ['unread', why],
+          ['unread', why]
+        ],
+        said
+      )
+      assert.deepEqual(
+        json.scenarios.flatMap(row => row.status ?? []),
+        statuses,
+        said
+      )
+      assert.match(String(json.scenarios[0].reason), /\(was passed\)$/)
+      assert.equal(json.status, worstStatus(statuses))
+      assert.equal(b.sent.length, 2, said)
+      assert.equal(checks(b), 0)
+      assert.equal(count(b.events, 'rpc'), 0)
+      assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
+      if (beforeRelease != null)
+        assert.equal(
+          b.events[b.events.lastIndexOf('release') - 1],
+          beforeRelease,
+          said
+        )
+    }
+  })
+
+  it('checks all the same when the release fails after the app has stopped', async () => {
+    const b = await secretBench()
+    b.fake.devices.fail = ({ method, path }) =>
+      method === 'DELETE' && path.startsWith('leases/')
+        ? { status: 500, code: 'DEVICE_ERROR', message: 'gone' }
+        : undefined
+    const answer = await b.lane()
+    assert.ok(
+      b.deps.lines.some(line => line.startsWith(`could not release ${IOS}`))
+    )
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    assert.equal(checks(b), 1)
+  })
+
+  it('keeps what a check had read when a stray error cuts it off, its session closed before the stack goes', async () => {
+    const b = await secretBench({ scenarios: { one: as('user') } })
+    standInProcess(b)
+    const { sleep } = b.deps
+    b.deps.sleep = async ms => {
+      if (checks(b) > 0)
+        (globalThis as any).edgeE2eLaneProcess.emit(
+          'unhandledRejection',
+          new Error('stray')
+        )
+      await sleep(ms)
+    }
+    // Opened before the wait for the count, so the error comes in the check:
+    const { stackDown } = b.deps
+    let closedFirst = false
+    b.deps.stackDown = async id => {
+      closedFirst = b.cli.closed() === b.cli.opened.length
+      await stackDown(id)
+    }
+    const history = b.cli.cli.open
+    b.cli.cli.open = options => {
+      const session = history(options)
+      return options.answers === false
+        ? {
+            ...session,
+            run: async (args, env) => {
+              await b.deps.sleep(1)
+              return await session.run(args, env)
+            }
+          }
+        : session
+    }
+    const answer = await b.lane()
+    assert.equal(answer.status, 'harness-error', b.deps.lines.join('\n'))
+    const json = laneJson(answer)
+    // The count was read before the history's first call:
+    assert.deepEqual(answersOf(json), [
+      'user bitcoin unread',
+      'user ethereum unspent'
+    ])
+    assert.match(
+      String(json.unspent?.[0].reason),
+      /^the check stopped: an unhandled rejection as the lane ended: stray$/
+    )
+    assert.ok(closedFirst)
+  })
+
+  it('answers unread when the check fails before it starts, and takes the stack down', async () => {
+    const b = await secretBench()
+    const keys = join(b.checkout, 'e2e', 'fixtures', 'stack', 'apiKeys.json')
+    // Gone as the phone is released, just before the check reads it:
+    b.fake.devices.fail = ({ method, path }) => {
+      if (
+        method === 'DELETE' &&
+        path.replace(/^.*\/test-devices\//, '').startsWith('leases/')
+      )
+        rmSync(keys, { force: true })
+      return undefined
+    }
+    const answer = await b.lane()
+    const said = b.deps.lines.join('\n')
+    const json = laneJson(answer)
+    assert.deepEqual(
+      answersOf(json),
+      ['user bitcoin unread', 'user ethereum unread'],
+      said
+    )
+    for (const { reason } of json.unspent ?? [])
+      assert.match(String(reason), /^the check stopped: /, said)
+    assert.equal(answer.status, 'harness-error', said)
+    assert.equal(checks(b), 0)
+    assert.equal(b.events.at(-1), `stack down ${STACK_ID}`, said)
+  })
+
+  it('ends a check that outlasts its cut before the stack goes, keeps its spend, and starts no other world', async () => {
+    const b = await secretBench({
+      scenarios: { one: as('user') },
+      worlds: { [OTHER]: { other: ['ethereum'] } },
+      histories: { user: NEVER_SYNCS },
+      sent: { user: 1 }
+    })
+    standInProcess(b)
+    b.deps.abandonedWaitMs = 20
+    const history = b.cli.cli.open
+    b.cli.cli.open = options => {
+      const session = history(options)
+      if (options.answers !== false) return session
+      return {
+        ...session,
+        // Once the count is in, a call that never answers, and a stray error:
+        run: async (args, env) => {
+          if (args[0] !== 'currency-wallets' || !b.events.includes('rpc'))
+            return await session.run(args, env)
+          setImmediate(() =>
+            (globalThis as any).edgeE2eLaneProcess.emit(
+              'unhandledRejection',
+              new Error('stray')
+            )
+          )
+          return await new Promise(() => {})
+        },
+        abort: () => {
+          b.events.push('cli abort')
+          session.abort()
+        }
+      }
+    }
+    const answer = await b.lane()
+    const said = b.deps.lines.join('\n')
+    const json = laneJson(answer)
+    assert.deepEqual(
+      answersOf(json),
+      ['user bitcoin unread', 'user ethereum spent 1', 'other ethereum unread'],
+      said
+    )
+    assert.match(String(json.unspent?.[0].reason), /^the check stopped: /)
+    assert.equal(
+      json.unspent?.[2].reason,
+      'what a stray error ended may still run'
+    )
+    assert.equal(json.scenarios[0].status, 'harness-error')
+    assert.equal(answer.status, 'harness-error')
+    assert.match(
+      said,
+      /the check still runs after .*, so its CLI session is ended/
+    )
+    // Aborted before the stack went, and the other world never restored for a check:
+    const aborted = b.events.indexOf('cli abort')
+    assert.ok(aborted >= 0, b.events.join('\n'))
+    assert.ok(aborted < b.events.indexOf(`stack down ${STACK_ID}`))
+    assert.equal(count(b.events, `restore ${OTHER}`), 1)
+    assert.equal(count(b.events, 'rpc'), 1)
+  })
+
+  it('makes no check when no scenario ran on one', async () => {
+    // Stopped before its first scenario, and before it had a phone:
+    const early = await secretBench()
+    early.deps.build = async () => {
+      throw new Blocked('no build')
+    }
+    const noPhone = await secretBench()
+    occupy(noPhone)
+    noPhone.deps.config.deviceWaitMinutes = 1
+    for (const b of [early, noPhone]) {
+      const answer = await b.lane()
+      assert.equal(answer.status, 'blocked')
+      assert.equal(laneJson(answer).unspent, undefined)
+      assert.equal(checks(b), 0)
+      assert.equal(count(b.events, 'rpc'), 0)
+    }
+    const open = await bench()
+    const answer = await open.lane()
+    assert.equal(laneJson(answer).unspent, undefined)
+  })
+
+  it('blocks before it builds on a world it cannot fetch', async () => {
+    const b = await secretBench()
+    b.deps.secretWorld = async () => {
+      throw new Blocked(`the testing Space has no blob of world ${WORLD}`)
+    }
+    const answer = await b.lane()
+    assert.equal(answer.status, 'blocked')
+    assert.match(answer.reason ?? '', /has no blob/)
+    assert.deepEqual(b.events, [])
+  })
+
+  it('says a result.json it cannot rewrite, and still answers', async () => {
+    const b = await secretBench({
+      scenarios: { one: as('user') },
+      sent: { user: 1 }
+    })
+    const { nonces } = b.deps
+    b.deps.nonces = () => {
+      const [runDir] = readdirSync(b.deps.config.runsDir)
+        .filter(name => name.startsWith('lane-things'))
+        .map(name => join(b.deps.config.runsDir, name, 'cat_thing-one'))
+      rmSync(runDir, { recursive: true })
+      writeFileSync(runDir, 'not a directory')
+      return nonces()
+    }
+    const answer = await b.lane()
+    assert.equal(answer.status, 'harness-error')
+    assert.ok(
+      b.deps.lines.some(line => /^could not write .*result\.json: /.test(line)),
+      b.deps.lines.join('\n')
+    )
+  })
+})
 
 describe('lanes run', () => {
   it('runs lanes as lane run commands, in order, after one image build, and ends with a line each', async () => {
