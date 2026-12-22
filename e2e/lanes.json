@@ -93,7 +93,8 @@
       "funds": false,
       "push": "capture",
       "scenarios": [
-        "wallets/import/seed#perRunSeedKeys"
+        "wallets/import/seed#perRunSeedKeys",
+        "wallets/manage/lifecycle#createRenameArchiveRestore"
       ]
     },
     {
@@ -198,6 +199,14 @@
       "funds": false,
       "push": "capture",
       "scenarios": ["accounts/security/otp#enableAndLogin"]
+    },
+    {
+      "id": "LANE23",
+      "name": "wallets-create",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["wallets/create/allTypes#dataDriven"]
     }
   ]
 }
