@@ -101,6 +101,12 @@ export interface AccountMaker {
   newCredentials: () => Credentials
 }
 
+/**
+ * The runner's side of `ctx.oneRunSeed`: makes a wallet of the type and
+ * answers its seed, which the runner hides in everything it writes.
+ */
+export type OneRunSeed = (walletType: string) => Promise<string>
+
 /** What a scenario sees: its devices, apps, accounts and stack, checkpoints and media. */
 export interface EdgeE2eContext {
   device: (role?: string) => EdgeDevice
@@ -119,6 +125,15 @@ export interface EdgeE2eContext {
   freshAccount: (options?: FreshAccountOptions) => Promise<FreshAccount>
   /** Random credentials for an account the app itself creates. */
   newCredentials: () => Credentials
+  /**
+   * A seed nobody has used before, from a new wallet of the type (such as
+   * `wallet:bitcoin`) that the scenario's CLI makes in the account it is
+   * signed in to. The spec declares `cli: true`; call it after
+   * `ctx.freshAccount`. A type whose key text is more than a seed is refused.
+   * Never send money to the seed, and never take a checkpoint that shows it:
+   * the runner hides it in text, not in a picture.
+   */
+  oneRunSeed: OneRunSeed
   stack: {
     name: string
     hosts: StackHandle['hosts']
@@ -174,6 +189,8 @@ export interface ContextParts {
   cli?: CliRunner
   /** The runner's account functions. */
   accountMaker?: AccountMaker
+  /** The runner's maker of one-run seeds. */
+  oneRunSeed?: OneRunSeed
   checkpoint: EdgeE2eContext['checkpoint']
   recordScreen: EdgeE2eContext['recordScreen']
   streamScreen: EdgeE2eContext['streamScreen']
@@ -234,6 +251,15 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
       return await accountMaker().freshAccount(options)
     },
     newCredentials: () => accountMaker().newCredentials(),
+    async oneRunSeed(walletType) {
+      if (parts.cli == null) {
+        throw new HarnessError("ctx.oneRunSeed needs the spec's cli: true")
+      }
+      if (parts.oneRunSeed == null) {
+        throw new HarnessError('The runner gave no one-run seeds')
+      }
+      return await parts.oneRunSeed(walletType)
+    },
     stack: parts.stack,
     composition: parts.composition ?? {},
     secret(name) {

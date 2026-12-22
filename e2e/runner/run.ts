@@ -123,6 +123,7 @@ import {
   procureDevice,
   type Timers
 } from './mesh'
+import { makeOneRunSeed } from './oneRun'
 import { hide } from './redact'
 import type { NonceClient, NonceTerms } from './spendReaders'
 import { stackSuffix, stampOf } from './stacks/names'
@@ -1073,7 +1074,12 @@ export async function runTest(
           {
             mason,
             edgeDevice,
-            ...(cliSession == null ? {} : { cli: cliSession }),
+            ...(cliSession == null
+              ? {}
+              : {
+                  cli: cliSession,
+                  oneRunSeed: makeOneRunSeed({ cli: cliSession })
+                }),
             accounts: makeFreshAccounts({
               cli: cliSession,
               control: deps.control(stack),
