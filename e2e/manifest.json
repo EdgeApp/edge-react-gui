@@ -1,6 +1,56 @@
 {
   "scenarios": [
     {
+      "id": "accounts/delete/account#deleted",
+      "title": "Deleting an account",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/SettingsScene.tsx",
+        "src/components/scenes/LoginScene.tsx",
+        "src/components/modals/ConfirmContinueModal.tsx",
+        "src/components/modals/TextInputModal.tsx",
+        "src/actions/AccountActions.tsx",
+        "src/actions/LoginActions.tsx"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "spec": "accounts/delete/account",
+      "file": "e2e/tests/accounts/delete/account.e2e.ts"
+    },
+    {
       "id": "accounts/duress/mode#decoyOnly",
       "title": "A duress PIN opens only the decoy account",
       "kind": "e2e",
@@ -55,6 +105,60 @@
       "minutes": 7.3,
       "spec": "accounts/duress/mode",
       "file": "e2e/tests/accounts/duress/mode.e2e.ts"
+    },
+    {
+      "id": "accounts/light/backup#upgradeToFull",
+      "title": "A guest account and its backup",
+      "kind": "e2e",
+      "covers": [
+        "src/components/modals/BackupModal.tsx",
+        "src/actions/BackupModalActions.tsx",
+        "src/actions/LoginActions.tsx",
+        "src/components/scenes/UpgradeUsernameScreen.tsx",
+        "src/components/scenes/SettingsScene.tsx",
+        "src/components/scenes/LoginScene.tsx",
+        "src/components/scenes/CreateWalletSelectCryptoScene.tsx",
+        "src/components/themed/TransactionListTop.tsx",
+        "src/components/notification/NotificationView.tsx",
+        "src/components/services/NotificationService.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 9,
+      "spec": "accounts/light/backup",
+      "file": "e2e/tests/accounts/light/backup.e2e.ts"
     },
     {
       "id": "accounts/login/approval#cliApproves",
@@ -379,6 +483,58 @@
       "file": "e2e/tests/accounts/recovery/questions.e2e.ts"
     },
     {
+      "id": "accounts/security/credentials#changePasswordPinUsername",
+      "title": "Changing the password, PIN and username",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/ChangePasswordScene.tsx",
+        "src/components/scenes/ChangePinScene.tsx",
+        "src/components/scenes/ChangeUsernameScene.tsx",
+        "src/components/scenes/SettingsScene.tsx",
+        "src/components/scenes/LoginScene.tsx",
+        "src/actions/AccountActions.tsx",
+        "src/actions/LoginActions.tsx",
+        "src/components/modals/TextInputModal.tsx"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "spec": "accounts/security/credentials",
+      "file": "e2e/tests/accounts/security/credentials.e2e.ts"
+    },
+    {
       "id": "accounts/security/otp#enableAndLogin",
       "title": "2FA turned on from the phone keeps a second device out until it has the key, or until 2FA is off",
       "kind": "e2e",
@@ -496,6 +652,60 @@
       "minutes": 6.5,
       "spec": "deeplinks/routing/all",
       "file": "e2e/tests/deeplinks/routing/all.e2e.ts"
+    },
+    {
+      "id": "navigation/home/shortcuts#everyTile",
+      "title": "Every Home tile",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/HomeScene.tsx",
+        "src/components/scenes/RampCreateScene.tsx",
+        "src/components/scenes/SwapCreateScene.tsx",
+        "src/components/scenes/CoinRankingScene.tsx",
+        "src/components/scenes/GiftCardMarketScene.tsx",
+        "src/components/scenes/Staking/EarnScene.tsx",
+        "src/components/cards/HomeTileCard.tsx",
+        "src/components/cards/BalanceCard.tsx",
+        "src/actions/GiftCardActions.tsx",
+        "src/actions/CountryListActions.tsx"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "spec": "navigation/home/shortcuts",
+      "file": "e2e/tests/navigation/home/shortcuts.e2e.ts"
     },
     {
       "id": "notifications/push/priceChange#tapOpensPriceModal",
