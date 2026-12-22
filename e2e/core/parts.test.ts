@@ -330,6 +330,34 @@ describe('tapFirm', () => {
     ])
   })
 
+  it('finds a whole-label text in the hierarchy by its inner text', async () => {
+    const bounds = { x: 10, y: 20, width: 100, height: 41 }
+    const key = (text: string): { text: string; bounds: typeof bounds } => ({
+      text,
+      bounds
+    })
+    const stuck = makeFakeDevice({
+      elements: [key('3')],
+      tapFailures: { '^3$': 2 }
+    })
+    await tapFirm(stuck, { text: '^3$' })
+    expect(stuck.steps()).toEqual([
+      'tapOn ^3$',
+      'tapOn ^3$',
+      'hierarchy',
+      'tapOn 60, 41'
+    ])
+
+    // Any other regular expression is no text the hierarchy can hold:
+    const pattern = makeFakeDevice({
+      elements: [key('3'), key('3.')],
+      tapFailures: { '^3.$': 2 }
+    })
+    await expect(tapFirm(pattern, { text: '^3.$' })).rejects.toThrow(
+      'tap on ^3.$ changed nothing'
+    )
+  })
+
   it('gives no fallback to a relational selector', async () => {
     const sheet = makeFakeDevice({
       elements: [
