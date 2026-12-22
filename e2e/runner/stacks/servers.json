@@ -38,7 +38,7 @@
   },
   "rates": {
     "module": "edge-rates-server",
-    "commit": "dd032c06efe5e61f0c684be3fbe83947a75e19ef",
+    "commit": "d5af31409e1df91228c12f597f2c007ca570f082",
     "port": 8050,
     "install": "npx --yes yarn@1 install --frozen-lockfile --ignore-scripts",
     "build": "npx --yes yarn@1 build.lib && cp ./src/utils/currencyCodeMaps.json ./lib/utils/currencyCodeMaps.json",
@@ -48,7 +48,7 @@
   },
   "push": {
     "module": "edge-push-server",
-    "commit": "70c814831bed6a983fe1f9e194a7f693125bc457",
+    "commit": "5f88a4266e13b1777b14c362e16e752c9b7a93e0",
     "port": 8060,
     "install": "npx --yes yarn@1 install --frozen-lockfile --ignore-scripts",
     "build": "npx --yes yarn@1 build",
