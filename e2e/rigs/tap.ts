@@ -30,7 +30,8 @@ function labelOf(text: string = ''): string | undefined {
 
 /**
  * Taps an element, once more if the first tap fails as a step, then, for a
- * bare text or id, at the centre the hierarchy gives for it. Edge's animated
+ * bare text or id, at the centre the hierarchy gives for it. A whole-label
+ * text, `^3$`, is looked up there as its inner text. Edge's animated
  * scenes can swallow a tap that lands while they move. Only a step failure
  * (Mason's COMMAND_FAILED) is tapped again; any other error is thrown at
  * once, since that tap may have landed and is never sent again.
