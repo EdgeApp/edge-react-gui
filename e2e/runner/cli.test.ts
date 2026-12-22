@@ -26,10 +26,11 @@ import {
 } from './cli'
 import type { BuildAnswer } from './compositions/build/compose'
 import { defaultConfig, loadConfig } from './config'
-import type { PushMode, StackHandle } from './harness'
+import type { PushMode } from './harness'
 import { machinesClient } from './machines'
 import { NO_TARGET } from './mason'
 import { forgetAll } from './redact'
+import type { RunDeps } from './run'
 import { imageNameOf, imageScriptOf } from './stacks/image'
 import type { StackContext } from './stacks/pool'
 import {
@@ -89,7 +90,7 @@ interface Harness {
     checkout: string,
     fixedRates?: string,
     push?: PushMode
-  ) => Promise<{ id: string; handle: StackHandle }>
+  ) => ReturnType<RunDeps['stackUp']>
   run: (
     args: string[],
     env?: Record<string, string>,
@@ -206,7 +207,7 @@ async function harness(): Promise<Harness> {
     checkout: string,
     fixedRates?: string,
     push?: PushMode
-  ): Promise<{ id: string; handle: StackHandle }> => {
+  ): Promise<Awaited<ReturnType<RunDeps['stackUp']>>> => {
     const runEnv = { HOME: home, EDGE_E2E_CONFIG: configFile, ...MASON_ENV }
     const deps = {
       openMaster: mason.open,
@@ -390,8 +391,13 @@ describe('the e2e CLI', () => {
     assert.ok(deploy.includes('"adminsdk": {'))
     assert.equal(up.handle.push, 'deliver')
     // run --stack reads the record on the machine, and keeps its push:
-    const read = (await readStackAs(MASON_ENV)) as StackHandle
+    const read = (await readStackAs(MASON_ENV)) as Awaited<
+      ReturnType<RunDeps['readStack']>
+    >
     assert.equal(read.push, 'deliver')
+    // The stack's own key pairs reach the run, beside its handle:
+    assert.ok(up.apiKeys != null)
+    assert.deepEqual(up.apiKeys, read.apiKeys)
     assert.equal(await run(['stack', 'down', UP_ID]), 0)
   })
 

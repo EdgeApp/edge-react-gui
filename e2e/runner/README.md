@@ -406,9 +406,12 @@ machine list --all --target <admin target>`.
   `harness`, which creates and deletes accounts (the baseline check, `world
 build` and `world verify`), and `cli`, which every `ctx.cli` session
   signs with. It then checks that the harness key creates and deletes an
-  account. A login server is reachable from anywhere, so no pair that can
-  create or delete accounts is in the repository. A stack brought up
-  before stacks made their own pairs (a version 2 handle) has none: a
+  account. The `harness` and `cli` pairs are not in the repository, but the
+  `app` pair is public, since the build embeds it before any stack exists.
+  It is registered with the same rights as the other two, and a login server
+  is reachable from anywhere, so anyone who knows a running stack's name can
+  create accounts on it, and delete those they can sign in to, until it is
+  taken down. A stack brought up before stacks made their own pairs (a version 2 handle) has none: a
   `cli: true` run, `world build` and `world verify` refuse it, naming it.
 - **The firewall** admits 80 and 443 from anywhere, and SSH only from
   Mason's relay. CouchDB listens on the machine alone: reach it with `stack

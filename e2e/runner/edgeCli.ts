@@ -57,6 +57,7 @@ import { readRunFileAt, RUN_FILE_NAME } from '../../src/cli/engine/runFile'
 import { SHUTDOWN_WAIT_MS } from '../../src/cli/engine/shutdownTiming'
 import { isStackName } from '../../src/cli/engine/stackName'
 import { errorMessage } from '../../src/util/errorMessage'
+import type { ApiKeyPair } from '../core/apiKeys'
 import type { CliRunner } from '../core/cliCalls'
 import {
   type LockProcess,
@@ -68,7 +69,6 @@ import {
 import { HarnessFault } from './errors'
 import type { Exec, ExecResult } from './exec'
 import { hide, remember } from './redact'
-import type { ApiKeyPair } from './stacks/baseline'
 
 /** How long the CLI's build may take. */
 export const CLI_BUILD_MS = 5 * 60_000
@@ -594,10 +594,10 @@ function openSession(
     // The stack's own `cli` pair, in the file `--stack` reads a stack's
     // pairs from (src/cli/engine/stackKeys.ts), and as `keys.json`, so the
     // key the session signs with is named here, not left to a default:
-    const stackKeys = join(home, '.edge-cli', 'stacks')
-    mkdirSync(stackKeys, { recursive: true, mode: 0o700 })
+    const stackKeysDir = join(home, '.edge-cli', 'stacks')
+    mkdirSync(stackKeysDir, { recursive: true, mode: 0o700 })
     writeFileSync(
-      join(stackKeys, `${options.stackName}.json`),
+      join(stackKeysDir, `${options.stackName}.json`),
       JSON.stringify({
         name: options.stackName,
         apiKeys: { cli: options.key }

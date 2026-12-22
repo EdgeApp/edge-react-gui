@@ -1027,7 +1027,7 @@ export default {
     assert.equal(answer.status, 'blocked', answer.reason)
     assert.match(
       answer.reason ?? '',
-      /^stack p07's handle holds no key pairs of its own/
+      /^the handle given for stack p07 holds no key pairs of its own/
     )
     assert.deepEqual(b.deps.events, [])
   })
