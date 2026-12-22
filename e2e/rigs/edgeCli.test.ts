@@ -1,8 +1,6 @@
 import { describe, expect, it } from '@jest/globals'
 
 import { edgeLoginLinkOf } from '../core/appLinks'
-import { callCli } from '../core/cliCalls'
-import type { EdgeE2eContext } from '../core/context'
 import { CheckpointFailure, HarnessError } from '../core/result'
 import { type FakeCliAnswer, makeCliContext } from '../test/fakeCli'
 import { inTurn, makeFakeClock } from '../test/fakeClock'
@@ -16,6 +14,7 @@ import {
   cliRejectVoucher,
   cliRequestEdgeLogin,
   cliSessionCount,
+  cliSignIn,
   cliSignInRefused,
   cliWaitForEdgeLogin,
   cliWaitForVoucher,
@@ -453,14 +452,8 @@ describe('Edge login', () => {
 })
 
 describe('cliRecoveryKey', () => {
-  const info = (recoveryKey: string | null): Record<string, unknown> => ({
-    username: 'e2e-user',
-    loginMethod: 'password',
-    edgeLogin: false,
-    isDuressAccount: false,
-    canDuressLogin: false,
-    recoveryKey
-  })
+  const info = (recoveryKey: string | null): Record<string, unknown> =>
+    accountInfo({ recoveryKey })
 
   it('looks again while the key is null, and answers it', async () => {
     const looks = inTurn([info(null), info(null), info('NOT-A-REAL-KEY')])
@@ -489,28 +482,9 @@ describe('cliRecoveryKey', () => {
 describe('cliSignInRefused', () => {
   const ACCOUNT = { username: 'e2e-user', password: 'OldPassword1234' }
 
-  /** A context whose CLI answers `answer`, recording each call's arguments and variables. */
-  function refusedCtx(answer: FakeCliAnswer): {
-    ctx: EdgeE2eContext
-    calls: Array<{ args: string[]; env: Record<string, string> }>
-  } {
-    const calls: Array<{ args: string[]; env: Record<string, string> }> = []
-    const ctx = {
-      cli: async (args: string[], opts = {}) =>
-        await callCli(
-          {
-            run: async (args, env) => {
-              calls.push({ args, env })
-              return { stdout: '', stderr: '', ...answer }
-            }
-          },
-          args,
-          opts,
-          () => {}
-        )
-    } as unknown as EdgeE2eContext
-    return { ctx, calls }
-  }
+  const refusedCtx = (
+    answer: FakeCliAnswer
+  ): ReturnType<typeof makeCliContext> => makeCliContext(() => answer)
 
   /** The CLI's error envelope in stderr, as it prints it. */
   const refusal = (exit: number, code: string): FakeCliAnswer => ({
@@ -523,15 +497,19 @@ describe('cliSignInRefused', () => {
   })
 
   it('returns on the code asked, with the password only in its variable', async () => {
-    const { ctx, calls } = refusedCtx(refusal(3, 'PASSWORD_ERROR'))
+    const { ctx, calls, envs } = refusedCtx(refusal(3, 'PASSWORD_ERROR'))
     await cliSignInRefused(ctx, ACCOUNT, 'PASSWORD_ERROR')
-    expect(calls).toEqual([
-      {
-        args: ['login-with-password', '--username=e2e-user'],
-        env: { EDGE_CLI_PASSWORD: 'OldPassword1234' }
-      }
-    ])
-    expect(JSON.stringify(calls[0].args)).not.toContain(ACCOUNT.password)
+    expect(calls).toEqual([['login-with-password', '--username=e2e-user']])
+    expect(envs).toEqual([{ EDGE_CLI_PASSWORD: 'OldPassword1234' }])
+  })
+
+  it('makes the call cliSignIn makes', async () => {
+    const refused = refusedCtx(refusal(3, 'PASSWORD_ERROR'))
+    await cliSignInRefused(refused.ctx, ACCOUNT, 'PASSWORD_ERROR')
+    const signedIn = refusedCtx(json({ sessionId: 'sess_1' }))
+    await cliSignIn(signedIn.ctx, ACCOUNT)
+    expect(signedIn.calls).toEqual(refused.calls)
+    expect(signedIn.envs).toEqual(refused.envs)
   })
 
   it('fails when the sign-in goes through', async () => {

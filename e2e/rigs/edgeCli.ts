@@ -167,17 +167,28 @@ function callFailed(command: string, answer: CliResult): Error {
   return new CheckpointFailure(`${command} exited ${answer.code}${detail}`)
 }
 
+/**
+ * The password sign-in's arguments and options: `cliSignIn` and
+ * `cliSignInRefused` make the same call, so a refusal proves something of
+ * the sign-in scenarios make.
+ */
+function passwordLogin(account: Pick<WorldAccount, 'username' | 'password'>): {
+  args: string[]
+  opts: CliOptions
+} {
+  return {
+    args: ['login-with-password', `--username=${account.username}`],
+    opts: { env: { EDGE_CLI_PASSWORD: account.password } }
+  }
+}
+
 /** Signs the CLI in to a world's account or a fresh one, by its password. */
 export async function cliSignIn(
   ctx: EdgeE2eContext,
   account: Pick<WorldAccount, 'username' | 'password'>
 ): Promise<void> {
-  await cliOk(
-    ctx,
-    ['login-with-password', `--username=${account.username}`],
-    asObject({}),
-    { env: { EDGE_CLI_PASSWORD: account.password } }
-  )
+  const { args, opts } = passwordLogin(account)
+  await cliOk(ctx, args, asObject({}), opts)
 }
 
 /**
@@ -193,10 +204,8 @@ export async function cliSignInRefused(
   code: string
 ): Promise<void> {
   const command = 'edge-cli login-with-password'
-  const answer = await ctx.cli(
-    ['login-with-password', `--username=${account.username}`],
-    { env: { EDGE_CLI_PASSWORD: account.password } }
-  )
+  const { args, opts } = passwordLogin(account)
+  const answer = await ctx.cli(args, opts)
   if (answer.killed === true)
     throw new HarnessError(`${command} was killed at its time limit`)
   if (answer.code === 0)

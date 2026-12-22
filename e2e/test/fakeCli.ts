@@ -44,15 +44,22 @@ export interface FakeCliAnswer {
   killed?: boolean
 }
 
-/** A context whose CLI gives `answer` for each call, through `ctx.cli`'s own checks. */
+/**
+ * A context whose CLI gives `answer` for each call, through `ctx.cli`'s own
+ * checks. `calls` holds each call's arguments, and `envs` the variables it
+ * passed.
+ */
 export function makeCliContext(answer: (args: string[]) => FakeCliAnswer): {
   ctx: EdgeE2eContext
   calls: string[][]
+  envs: Array<Record<string, string>>
 } {
   const calls: string[][] = []
+  const envs: Array<Record<string, string>> = []
   const runner: CliRunner = {
-    run: async args => {
+    run: async (args, env) => {
       calls.push(args)
+      envs.push(env)
       return { stdout: '', stderr: '', ...answer(args) }
     }
   }
@@ -60,5 +67,5 @@ export function makeCliContext(answer: (args: string[]) => FakeCliAnswer): {
     cli: async (args: string[], opts: CliOptions = {}) =>
       await callCli(runner, args, opts, () => {})
   } as unknown as EdgeE2eContext
-  return { ctx, calls }
+  return { ctx, calls, envs }
 }
