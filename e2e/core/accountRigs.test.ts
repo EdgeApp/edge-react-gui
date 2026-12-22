@@ -674,9 +674,12 @@ describe('pickUsername', () => {
     await pickUsername(contextOf(device), 'bob', 'phone')
     expect(device.steps()).toEqual([
       'tapOn undefined.clearIcon',
+      'hierarchy',
       'tapOn undefined.textInput',
       'inputText bob',
+      'hierarchy',
       'assertVisible Username available',
+      'hierarchy',
       'tapOn ^Next$'
     ])
     expect(device.inputs).toEqual([
