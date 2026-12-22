@@ -17,6 +17,7 @@ import {
   cliRequestEdgeLogin,
   cliSessionCount,
   cliSignInRefused,
+  cliSignInWithPin,
   cliWaitForEdgeLogin,
   cliWaitForVoucher,
   cliWaitForWalletName,
@@ -576,5 +577,60 @@ describe('cliSignInRefused', () => {
         `edge-cli login-with-password ${said}`
       )
     }
+  })
+})
+
+describe('cliSignInWithPin', () => {
+  /** A context whose CLI answers `answer`, recording each call's arguments and variables. */
+  function pinCtx(answer: FakeCliAnswer): {
+    ctx: EdgeE2eContext
+    calls: Array<{ args: string[]; env: Record<string, string> }>
+  } {
+    const calls: Array<{ args: string[]; env: Record<string, string> }> = []
+    const ctx = {
+      cli: async (args: string[], opts = {}) =>
+        await callCli(
+          {
+            run: async (args, env) => {
+              calls.push({ args, env })
+              return { stdout: '', stderr: '', ...answer }
+            }
+          },
+          args,
+          opts,
+          () => {}
+        )
+    } as unknown as EdgeE2eContext
+    return { ctx, calls }
+  }
+
+  it('passes the PIN only in EDGE_CLI_PIN, never in the arguments', async () => {
+    const { ctx, calls } = pinCtx(json({ sessionId: 'sess_1' }))
+    await cliSignInWithPin(ctx, 'e2e-user', '7391')
+    expect(calls).toEqual([
+      {
+        args: ['login-with-pin', '--username-or-login-id=e2e-user'],
+        env: { EDGE_CLI_PIN: '7391' }
+      }
+    ])
+    expect(JSON.stringify(calls[0].args)).not.toContain('7391')
+  })
+
+  it('fails as any failed call does', async () => {
+    const { ctx } = pinCtx({
+      code: 3,
+      stderr: JSON.stringify(
+        {
+          error: { code: 'PASSWORD_ERROR', message: 'Invalid PIN', status: 401 }
+        },
+        null,
+        2
+      )
+    })
+    await expect(cliSignInWithPin(ctx, 'e2e-user', '7391')).rejects.toThrow(
+      new CheckpointFailure(
+        'edge-cli login-with-pin exited 3: PASSWORD_ERROR: Invalid PIN'
+      )
+    )
   })
 })

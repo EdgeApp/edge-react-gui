@@ -653,3 +653,22 @@ export async function cliRecoveryKey(
     }
   )
 }
+
+/**
+ * Signs the CLI in by a PIN, which works only for an account whose login the
+ * CLI's data directory holds, with a PIN login on. The PIN goes in
+ * `EDGE_CLI_PIN`, never in the arguments. Core tries the account's PIN login
+ * first, then its duress login, so a duress PIN opens the duress account.
+ */
+export async function cliSignInWithPin(
+  ctx: EdgeE2eContext,
+  username: string,
+  pin: string
+): Promise<void> {
+  await cliOk(
+    ctx,
+    ['login-with-pin', `--username-or-login-id=${username}`],
+    asObject({}),
+    { env: { EDGE_CLI_PIN: pin } }
+  )
+}
