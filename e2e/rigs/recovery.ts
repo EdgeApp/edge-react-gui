@@ -234,18 +234,21 @@ export async function setRecoveryQuestions(
  * raises on a signed-out phone, types the username into its input (it has
  * focus) and submits it. `refused` asserts `RECOVERY_LINK_REFUSED` right
  * after, while the modal stays up: the message hides itself, so no
- * checkpoint can hold it.
+ * checkpoint can hold it. The modal must show within `showsWithinMs`: a
+ * link opened on a signed-in phone signs it out first, and a caller gives
+ * that the logout's own time.
  */
 export async function typeRecoveryUsername(
   ctx: EdgeE2eContext,
   username: string,
   outcome: 'accepted' | 'refused',
-  role?: string
+  role?: string,
+  showsWithinMs: number = ELEMENT_TIMEOUT_MS
 ): Promise<void> {
   const device = ctx.device(role)
   await device.assertVisible({
     text: RECOVER_BY_USERNAME,
-    timeout: ELEMENT_TIMEOUT_MS
+    timeout: showsWithinMs
   })
   await device.inputText({ text: username })
   await device.pressKey({ key: 'Enter' })
