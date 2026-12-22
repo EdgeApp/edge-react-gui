@@ -20,7 +20,9 @@ export const CHALLENGE_TITLE_SELECTOR = CHALLENGE_TITLE.replace('?', '')
 /**
  * The challenge's title in a hierarchy read while a challenge must be open.
  * Both phones list the title whatever the challenge's page shows, so a screen
- * without it is the app's failure: it crashed, or dropped the challenge.
+ * without it is the app's failure: it crashed, or dropped the challenge. A
+ * held challenge may also have been solved early, which is not: `whileHeld`
+ * tells the two apart by the login server's log.
  */
 export function requireChallenge(root: HierarchyNode): HierarchyNode {
   const title = findInHierarchy(root, { text: CHALLENGE_TITLE })
