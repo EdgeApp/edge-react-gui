@@ -37,7 +37,8 @@
       "scenarios": [
         "accounts/login/edgeLogin#cliLobby",
         "accounts/recovery/questions#recoverWithLink",
-        "accounts/duress/mode#decoyOnly"
+        "accounts/duress/mode#decoyOnly",
+        "deeplinks/routing/all#links"
       ]
     },
     {

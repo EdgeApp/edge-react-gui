@@ -2,10 +2,20 @@ import { describe, expect, it } from '@jest/globals'
 
 import { edgeLoginLinkOf } from '../core/appLinks'
 import type { HierarchyNode } from '../core/device'
+import { CheckpointFailure } from '../core/result'
 import { makeDeviceContext } from '../test/deviceContext'
 import { inTurn, makeFakeClock } from '../test/fakeClock'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
-import { CHOOSER_WAIT_MS, LINK_POLL_MS, openAppLink } from './links'
+import { PHONE_SYNC_MS } from './edgeCli'
+import {
+  acceptScamWarning,
+  CHOOSER_WAIT_MS,
+  LINK_POLL_MS,
+  openAppLink,
+  SCAM_WARNING,
+  settleWalletConnect,
+  WC_SETTLE_MS
+} from './links'
 
 const LINK = edgeLoginLinkOf('lobby1')
 const LANDING = 'Warning!'
@@ -30,7 +40,16 @@ describe('openAppLink on Android', () => {
   it('stops at the landing on the first look, tapping nothing', async () => {
     const device = deviceShowing([[LANDING]])
     const { clock, sleeps } = makeFakeClock()
-    await openAppLink(makeDeviceContext(device), LINK, LANDING, 'phone', clock)
+    const opened = clock.now()
+    expect(
+      await openAppLink(
+        makeDeviceContext(device),
+        LINK,
+        LANDING,
+        'phone',
+        clock
+      )
+    ).toBe(opened)
     expect(device.steps()).toEqual([`openLink ${LINK}`, 'hierarchy'])
     expect(sleeps).toEqual([])
   })
@@ -170,5 +189,201 @@ describe('openAppLink on an iPhone', () => {
     )
     expect(sleeps).toEqual([CHOOSER_WAIT_MS, 1])
     expect(count(device, 'hierarchy')).toBe(2)
+  })
+})
+
+describe('settleWalletConnect', () => {
+  const CLOSE = 'alertDropdownClose'
+  const BOUNDS = { x: 300, y: 40, width: 20, height: 20 }
+
+  /**
+   * A phone whose error dropdown, if any, shows from `showsAt` on the fake
+   * clock, and goes when its close icon is tapped.
+   */
+  function dropdownDevice(
+    clock: { now: () => number },
+    showsAt?: number
+  ): FakeDevice {
+    const device = makeFakeDevice({ boundsOf: { [CLOSE]: BOUNDS } })
+    const { hierarchy, tapOn, assertNotVisible } = device
+    let closed = false
+    const sync = (): void => {
+      device.screen.length = 0
+      if (showsAt != null && !closed && clock.now() >= showsAt)
+        device.screen.push(CLOSE, 'Report Error')
+    }
+    device.hierarchy = async () => {
+      sync()
+      return await hierarchy()
+    }
+    device.tapOn = async (params, opts) => {
+      sync()
+      const result = await tapOn(params, opts)
+      if (typeof params === 'object' && params.id === CLOSE) closed = true
+      sync()
+      return result
+    }
+    device.assertNotVisible = async (params, opts) => {
+      sync()
+      return await assertNotVisible(params, opts)
+    }
+    return device
+  }
+
+  it('sleeps to its deadline, looks once and taps nothing without a dropdown', async () => {
+    const { clock, sleeps } = makeFakeClock()
+    const device = dropdownDevice(clock)
+    const openedAt = clock.now() - 3000
+    await settleWalletConnect(
+      makeDeviceContext(device),
+      openedAt,
+      'phone',
+      clock
+    )
+    expect(sleeps).toEqual([WC_SETTLE_MS - 3000])
+    expect(device.steps()).toEqual([
+      'hierarchy',
+      'assertNotVisible Report Error'
+    ])
+  })
+
+  it('does not sleep once its deadline has passed', async () => {
+    const { clock, sleeps } = makeFakeClock()
+    const device = dropdownDevice(clock)
+    await settleWalletConnect(
+      makeDeviceContext(device),
+      clock.now() - WC_SETTLE_MS - 1,
+      'phone',
+      clock
+    )
+    expect(sleeps).toEqual([])
+    expect(count(device, 'hierarchy')).toBe(1)
+  })
+
+  it('closes a dropdown that showed early', async () => {
+    const { clock, sleeps } = makeFakeClock()
+    const device = dropdownDevice(clock, 0)
+    await settleWalletConnect(
+      makeDeviceContext(device),
+      clock.now(),
+      'phone',
+      clock
+    )
+    expect(sleeps).toEqual([WC_SETTLE_MS])
+    expect(device.steps()).toEqual([
+      'hierarchy',
+      `tapOn ${CLOSE}`,
+      'assertNotVisible Report Error'
+    ])
+  })
+
+  it('closes a dropdown that showed late, after the sleep', async () => {
+    const { clock } = makeFakeClock()
+    const openedAt = clock.now()
+    const device = dropdownDevice(clock, openedAt + WC_SETTLE_MS - 1)
+    await settleWalletConnect(
+      makeDeviceContext(device),
+      openedAt,
+      'phone',
+      clock
+    )
+    expect(count(device, 'hierarchy')).toBe(1)
+    expect(count(device, 'tapOn')).toBe(1)
+  })
+
+  it('looks again while its clock is short of the deadline', async () => {
+    const device = makeFakeDevice()
+    const sleeps: number[] = []
+    let time = 0
+    // A first sleep that wakes 1 ms early:
+    const clock = {
+      now: () => time,
+      sleep: async (ms: number) => {
+        time += sleeps.length === 0 ? ms - 1 : ms
+        sleeps.push(ms)
+      }
+    }
+    await settleWalletConnect(makeDeviceContext(device), 0, 'phone', clock)
+    expect(sleeps).toEqual([WC_SETTLE_MS, 1])
+    expect(count(device, 'hierarchy')).toBe(2)
+  })
+
+  it('fails when an error is still up at the end', async () => {
+    const { clock } = makeFakeClock()
+    // An error with no close icon to tap:
+    const device = makeFakeDevice({ screen: ['Report Error'] })
+    await expect(
+      settleWalletConnect(
+        makeDeviceContext(device),
+        clock.now(),
+        'phone',
+        clock
+      )
+    ).rejects.toThrow('Report Error is visible')
+    expect(count(device, 'tapOn')).toBe(0)
+  })
+})
+
+describe('acceptScamWarning', () => {
+  const AGREE = '^I understand and agree to the terms$'
+  const CONFIRM = 'Confirm & Finish'
+
+  it('agrees, then confirms, and checks the warning has gone', async () => {
+    const device = makeFakeDevice({ screen: [SCAM_WARNING, AGREE] })
+    const tapOn = device.tapOn
+    device.tapOn = async (params, opts) => {
+      const result = await tapOn(params, opts)
+      if (typeof params !== 'object') return result
+      // The agreement brings Confirm & Finish, which closes the warning:
+      if (params.text === AGREE) device.screen.push(CONFIRM)
+      if (params.text === CONFIRM) device.screen.length = 0
+      return result
+    }
+    await acceptScamWarning(makeDeviceContext(device), 'phone')
+    expect(device.steps()).toEqual([
+      `assertVisible ${SCAM_WARNING}`,
+      `scrollUntilVisible ${AGREE}`,
+      'hierarchy',
+      `tapOn ${AGREE}`,
+      `scrollUntilVisible ${CONFIRM}`,
+      `tapOn ${CONFIRM}`,
+      `assertNotVisible ${SCAM_WARNING}`
+    ])
+    expect(device.log[0].params).toMatchObject({ timeout: PHONE_SYNC_MS })
+  })
+
+  it('does not untick an agreement already given', async () => {
+    const device = makeFakeDevice({ screen: [SCAM_WARNING, AGREE, CONFIRM] })
+    const tapOn = device.tapOn
+    device.tapOn = async (params, opts) => {
+      const result = await tapOn(params, opts)
+      if (typeof params === 'object' && params.text === CONFIRM)
+        device.screen.length = 0
+      return result
+    }
+    await acceptScamWarning(makeDeviceContext(device), 'phone')
+    expect(device.steps()).not.toContain(`tapOn ${AGREE}`)
+    expect(device.steps()).toContain(`tapOn ${CONFIRM}`)
+  })
+
+  it('fails when the warning never shows', async () => {
+    const device = makeFakeDevice({ screen: ['Send'] })
+    await expect(
+      acceptScamWarning(makeDeviceContext(device), 'phone')
+    ).rejects.toThrow(
+      new CheckpointFailure(
+        `The Send scene's ${SCAM_WARNING} never showed within ${
+          PHONE_SYNC_MS / 1000
+        } s`
+      )
+    )
+    expect(count(device, 'tapOn')).toBe(0)
+  })
+
+  it('fails when the warning stays up', async () => {
+    const device = makeFakeDevice({ screen: [SCAM_WARNING, AGREE, CONFIRM] })
+    await expect(
+      acceptScamWarning(makeDeviceContext(device), 'phone')
+    ).rejects.toThrow(`${SCAM_WARNING} is visible`)
   })
 })

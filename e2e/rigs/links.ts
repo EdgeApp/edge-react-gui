@@ -1,5 +1,12 @@
 import type { EdgeE2eContext } from '../core/context'
-import { hierarchyTexts } from '../core/device'
+import {
+  ELEMENT_TIMEOUT_MS,
+  findInHierarchy,
+  hierarchyTexts,
+  isCommandFailure
+} from '../core/device'
+import { CheckpointFailure } from '../core/result'
+import { PHONE_SYNC_MS } from './edgeCli'
 import { appName } from './permissions'
 import type { WaitClock } from './pollUntil'
 import { tapFirm } from './tap'
@@ -43,7 +50,8 @@ const shows = (texts: string[], landing: string): boolean =>
  * one look at its end.
  *
  * The runner's `pickChooserApp` does the same for the stack link; specs may
- * not import the runner.
+ * not import the runner. Answers the time the link was opened, by the
+ * clock's `now`.
  */
 export async function openAppLink(
   ctx: EdgeE2eContext,
@@ -51,7 +59,7 @@ export async function openAppLink(
   landing: string | undefined,
   role?: string,
   clock: WaitClock = {}
-): Promise<void> {
+): Promise<number> {
   const {
     now = Date.now,
     sleep = async (ms: number) => {
@@ -60,25 +68,26 @@ export async function openAppLink(
   } = clock
   const device = ctx.device(role)
   await device.openLink({ link })
-  const deadline = now() + CHOOSER_WAIT_MS
+  const opened = now()
+  const deadline = opened + CHOOSER_WAIT_MS
   if (ctx.platform(role) !== 'android') {
-    if (landing != null) return
+    if (landing != null) return opened
     // Each round sleeps what is left before the deadline, then looks:
     for (;;) {
       const left = deadline - now()
       if (left > 0) await sleep(left)
       await device.hierarchy()
-      if (now() >= deadline) return
+      if (now() >= deadline) return opened
     }
   }
   for (;;) {
     const texts = hierarchyTexts(await device.hierarchy())
     if (chooserTitleIn(texts) != null) {
       await pickApp(ctx, texts, role)
-      return
+      return opened
     }
-    if (landing != null && shows(texts, landing)) return
-    if (now() >= deadline) return
+    if (landing != null && shows(texts, landing)) return opened
+    if (now() >= deadline) return opened
     await sleep(LINK_POLL_MS)
   }
 }
@@ -102,4 +111,105 @@ async function pickApp(
   // of "Edge Develop", so the row takes the whole name:
   await tapFirm(device, { text: `^${name}$` })
   await device.tapOn({ text: CHOOSER_ONCE, optional: true })
+}
+
+/**
+ * How long after its link a WalletConnect scene's pairing has given up: the
+ * app waits 20 s for a dapp's proposal (`initSession`), plus 5 s.
+ */
+export const WC_SETTLE_MS = 25000
+
+/** The close icon of the app's alert dropdown (`AlertDropdown.tsx`). */
+const DROPDOWN_CLOSE = 'alertDropdownClose'
+
+/** The button an error's dropdown carries, which the error invariant fails. */
+const REPORT_ERROR = 'Report Error'
+
+/**
+ * Lets a WalletConnect link's pairing end before the next step. No dapp
+ * answers the scenario's pairing, so the app gives up 20 s after the link
+ * and raises a persistent error dropdown, after the scene has gone, at most
+ * once per link. Waits until `openedAt + WC_SETTLE_MS`, looks once, closes
+ * the dropdown if it shows, and asserts that no error is left.
+ */
+export async function settleWalletConnect(
+  ctx: EdgeE2eContext,
+  openedAt: number,
+  role?: string,
+  clock: WaitClock = {}
+): Promise<void> {
+  const {
+    now = Date.now,
+    sleep = async (ms: number) => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    }
+  } = clock
+  const device = ctx.device(role)
+  const deadline = openedAt + WC_SETTLE_MS
+  // Each round sleeps what is left before the deadline, then looks:
+  for (;;) {
+    const left = deadline - now()
+    if (left > 0) await sleep(left)
+    const tree = await device.hierarchy()
+    if (now() < deadline) continue
+    if (findInHierarchy(tree, { id: DROPDOWN_CLOSE }) != null)
+      await tapFirm(device, { id: DROPDOWN_CLOSE })
+    await device.assertNotVisible({
+      text: REPORT_ERROR,
+      timeout: ELEMENT_TIMEOUT_MS
+    })
+    return
+  }
+}
+
+/** The title of the first-send warning (`warning_scam_title`). */
+export const SCAM_WARNING = 'Scam Warning'
+
+/** The warning's agreement, and the button it brings (`confirm_finish`). */
+const SCAM_AGREE = '^I understand and agree to the terms$'
+const SCAM_CONFIRM = 'Confirm & Finish'
+
+/**
+ * Accepts the warning an account's first Send scene raises, once its
+ * wallets load: scrolls to the agreement and taps it unless the
+ * "Confirm & Finish" it fades in already shows, then scrolls to that button
+ * and taps it, which records the warning as seen. The warning has no cancel, and
+ * `dismissModals` does not answer it.
+ */
+export async function acceptScamWarning(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  try {
+    await device.assertVisible({ text: SCAM_WARNING, timeout: PHONE_SYNC_MS })
+  } catch (error: unknown) {
+    if (!isCommandFailure(error)) throw error
+    throw new CheckpointFailure(
+      `The Send scene's ${SCAM_WARNING} never showed within ${
+        PHONE_SYNC_MS / 1000
+      } s`
+    )
+  }
+  // The warning is long: on a short phone the agreement, and the button it
+  // brings below it, lie past the end of the modal's first screen:
+  await device.scrollUntilVisible({
+    element: { text: SCAM_AGREE },
+    direction: 'DOWN'
+  })
+  // The agreement is a toggle, and a tap meant for a modal under the warning
+  // (the survey's Dismiss on an Android phone) can already have set it:
+  const agreed = hierarchyTexts(await device.hierarchy()).some(text =>
+    text.includes(SCAM_CONFIRM)
+  )
+  if (!agreed) await tapFirm(device, { text: SCAM_AGREE })
+  await device.scrollUntilVisible({
+    element: { text: SCAM_CONFIRM },
+    direction: 'DOWN'
+  })
+  await tapFirm(device, { text: SCAM_CONFIRM })
+  await device.assertNotVisible({
+    text: SCAM_WARNING,
+    timeout: ELEMENT_TIMEOUT_MS
+  })
 }

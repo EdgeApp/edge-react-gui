@@ -147,9 +147,10 @@ pending with no session for `EDGE_LOGIN_HOLD_MS`), `cliCancelEdgeLogin`,
 CLI, for the link `recoveryLinkOf` spells, which `rigs/recovery.ts` answers on
 a phone signed out by `logOutToPin` of `rigs/securitySettings.ts`),
 `cliSignInRefused` (a password sign-in that must fail with a given code),
-`cliWaitForDuressLogin` (until a duress PIN set on a phone reaches the CLI)
-and `cliSignInWithPin` (a PIN sign-in, which opens the duress account for
-its duress PIN).
+`cliWaitForDuressLogin` (until a duress PIN set on a phone reaches the CLI),
+`cliSignInWithPin` (a PIN sign-in, which opens the duress account for
+its duress PIN) and `cliReceiveAddress` (a wallet's first address, for the
+payment links `core/appLinks.ts` spells).
 `tests/platform/devices/tour.e2e.ts` signs the CLI in to the world's account,
 after its first checkpoint, and checks it lists the wallets the app shows.
 
