@@ -1,8 +1,7 @@
 import { describe, expect, it } from '@jest/globals'
 
-import { DEVELOP_APP_ID } from '../core/appName'
-import type { EdgeE2eContext } from '../core/context'
 import { CheckpointFailure } from '../core/result'
+import { makeDeviceContext } from '../test/deviceContext'
 import { makeFakeClock } from '../test/fakeClock'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
 import {
@@ -12,21 +11,12 @@ import {
   logOutToPin,
   MENU_BACK_LIMIT,
   openLockedSettingsRow,
+  otherPin,
   SETTINGS_LOCKED,
   SETTINGS_UNLOCKED,
   typeHiddenPin,
   typeLoginPin
 } from './securitySettings'
-
-const contextOf = (
-  device: FakeDevice,
-  platform: 'android' | 'ios' = 'android'
-): EdgeE2eContext =>
-  ({
-    device: () => device,
-    platform: () => platform,
-    app: () => DEVELOP_APP_ID
-  } as unknown as EdgeE2eContext)
 
 const ROW = 'Set Up Password Recovery'
 const PASSWORD = 'NotARealPassword123'
@@ -56,7 +46,12 @@ describe('openLockedSettingsRow', () => {
     const device = drawerToSettings(SETTINGS_LOCKED, [
       'textInputModal.textInput'
     ])
-    await openLockedSettingsRow(contextOf(device), ROW, PASSWORD, 'phone')
+    await openLockedSettingsRow(
+      makeDeviceContext(device),
+      ROW,
+      PASSWORD,
+      'phone'
+    )
     expect(device.steps()).toEqual([
       'hierarchy',
       'tapOn sideMenuButton',
@@ -79,7 +74,12 @@ describe('openLockedSettingsRow', () => {
 
   it('skips the modal when Settings is unlocked', async () => {
     const device = drawerToSettings(SETTINGS_UNLOCKED)
-    await openLockedSettingsRow(contextOf(device), ROW, PASSWORD, 'phone')
+    await openLockedSettingsRow(
+      makeDeviceContext(device),
+      ROW,
+      PASSWORD,
+      'phone'
+    )
     const steps = device.steps()
     expect(steps[steps.length - 1]).toBe(`tapOn ${ROW}`)
     expect(device.inputs).toEqual([])
@@ -87,13 +87,26 @@ describe('openLockedSettingsRow', () => {
 
   it('stays on Settings when it is already up, without the drawer', async () => {
     const device = makeFakeDevice({ screen: [SETTINGS_UNLOCKED, ROW] })
-    await openLockedSettingsRow(contextOf(device), ROW, PASSWORD, 'phone')
+    await openLockedSettingsRow(
+      makeDeviceContext(device),
+      ROW,
+      PASSWORD,
+      'phone'
+    )
     expect(device.steps()).toEqual([
       'hierarchy',
       'hierarchy',
       `scrollUntilVisible ${ROW}`,
       `tapOn ${ROW}`
     ])
+  })
+
+  it('spells a lock row pattern that matches either lock row, not its neighbours', () => {
+    const lockRow = new RegExp(LOCK_ROW_PATTERN)
+    expect(lockRow.test(SETTINGS_LOCKED)).toBe(true)
+    expect(lockRow.test(SETTINGS_UNLOCKED)).toBe(true)
+    expect(lockRow.test(ROW)).toBe(false)
+    expect(lockRow.test('Change Password')).toBe(false)
   })
 
   it('scrolls a Settings left scrolled down up to its lock row', async () => {
@@ -107,7 +120,12 @@ describe('openLockedSettingsRow', () => {
         device.screen.push(LOCK_ROW_PATTERN, SETTINGS_LOCKED)
       return await scrollUntilVisible(...args)
     }
-    await openLockedSettingsRow(contextOf(device), ROW, PASSWORD, 'phone')
+    await openLockedSettingsRow(
+      makeDeviceContext(device),
+      ROW,
+      PASSWORD,
+      'phone'
+    )
     const steps = device.steps()
     expect(steps.slice(0, 4)).toEqual([
       'hierarchy',
@@ -128,7 +146,13 @@ describe('openLockedSettingsRow', () => {
     })
     const { clock, sleeps } = makeFakeClock()
     await expect(
-      openLockedSettingsRow(contextOf(device), ROW, PASSWORD, 'phone', clock)
+      openLockedSettingsRow(
+        makeDeviceContext(device),
+        ROW,
+        PASSWORD,
+        'phone',
+        clock
+      )
     ).rejects.toThrow(
       new CheckpointFailure(
         'Settings shows no lock row within 15 s, showing: Close drawer | ^Settings$'
@@ -158,7 +182,7 @@ describe('logOutToPin', () => {
         : screen
     }
     device.screen.push('sideMenuButton')
-    await logOutToPin(contextOf(device, 'ios'), 'e2e-user', 'phone')
+    await logOutToPin(makeDeviceContext(device, 'ios'), 'e2e-user', 'phone')
     expect(device.steps()).toEqual([
       'hierarchy',
       'tapOn chevronBack',
@@ -181,14 +205,14 @@ describe('logOutToPin', () => {
       screen: ['Close drawer', '^Logout$', EXIT_PIN, 'e2e-user'],
       elements: [{ id: 'sideMenuButton' }]
     })
-    await logOutToPin(contextOf(device), 'e2e-user', 'phone')
+    await logOutToPin(makeDeviceContext(device), 'e2e-user', 'phone')
     expect(device.steps().filter(step => step === 'back')).toEqual([])
   })
 
   it(`fails after ${MENU_BACK_LIMIT} backs, naming the screen`, async () => {
     const device = makeFakeDevice({ screen: ['Duress Mode'] })
     await expect(
-      logOutToPin(contextOf(device), 'e2e-user', 'phone')
+      logOutToPin(makeDeviceContext(device), 'e2e-user', 'phone')
     ).rejects.toThrow(
       new CheckpointFailure(
         `no menu button after going back ${MENU_BACK_LIMIT} times, showing: Duress Mode`
@@ -205,7 +229,7 @@ describe('logOutToPin', () => {
       elements: [{ id: 'sideMenuButton' }]
     })
     await expect(
-      logOutToPin(contextOf(device), 'e2e-user', 'phone')
+      logOutToPin(makeDeviceContext(device), 'e2e-user', 'phone')
     ).rejects.toThrow(`${EXIT_PIN} is not visible`)
   })
 })
@@ -215,7 +239,7 @@ describe('typeLoginPin', () => {
     const device = makeFakeDevice({
       screen: ['^0$', '^1$', '^3$', '^7$']
     })
-    await typeLoginPin(contextOf(device), '7031', 'phone')
+    await typeLoginPin(makeDeviceContext(device), '7031', 'phone')
     expect(device.steps()).toEqual([
       'tapOn ^7$',
       'tapOn ^0$',
@@ -228,7 +252,7 @@ describe('typeLoginPin', () => {
 describe('typeHiddenPin', () => {
   it('types one digit per call, taps nothing first, then taps the button', async () => {
     const device = makeFakeDevice({ screen: ['^Done$'] })
-    await typeHiddenPin(contextOf(device), '4096', 'Done', 'phone')
+    await typeHiddenPin(makeDeviceContext(device), '4096', 'Done', 'phone')
     expect(device.steps()).toEqual([
       'inputText 4',
       'inputText 0',
@@ -236,5 +260,17 @@ describe('typeHiddenPin', () => {
       'inputText 6',
       'tapOn ^Done$'
     ])
+  })
+})
+
+describe('otherPin', () => {
+  it('answers a PIN of the same length that differs in every digit', () => {
+    expect(otherPin('0189')).toBe('1290')
+    for (const pin of ['0000', '1234', '9999', '5050']) {
+      const other = otherPin(pin)
+      expect(other).toMatch(/^\d{4}$/)
+      for (let index = 0; index < pin.length; ++index)
+        expect(other[index]).not.toBe(pin[index])
+    }
   })
 })

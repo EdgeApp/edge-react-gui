@@ -2,8 +2,8 @@ import { describe, expect, it } from '@jest/globals'
 import loginUiStrings from 'edge-login-ui-rn/lib/common/locales/strings/enUS.json'
 
 import { DEVELOP_APP_ID } from '../core/appName'
-import type { EdgeE2eContext } from '../core/context'
 import { CheckpointFailure } from '../core/result'
+import { makeDeviceContext } from '../test/deviceContext'
 import { makeFakeClock } from '../test/fakeClock'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
 import {
@@ -20,16 +20,6 @@ import {
   SHARE_SHEET_MS,
   typeRecoveryUsername
 } from './recovery'
-
-const contextOf = (
-  device: FakeDevice,
-  platform: 'android' | 'ios' = 'android'
-): EdgeE2eContext =>
-  ({
-    device: () => device,
-    platform: () => platform,
-    app: () => DEVELOP_APP_ID
-  } as unknown as EdgeE2eContext)
 
 const ANSWERS = ['first-answer-1234', 'second-answer-5678'] as const
 
@@ -119,7 +109,12 @@ describe('setRecoveryQuestions', () => {
   it('picks the two questions by their whole text and answers each in its modal', async () => {
     const device = sharingDevice()
     const { clock } = makeFakeClock()
-    await setRecoveryQuestions(contextOf(device), ANSWERS, 'phone', clock)
+    await setRecoveryQuestions(
+      makeDeviceContext(device),
+      ANSWERS,
+      'phone',
+      clock
+    )
     expect(device.steps()).toEqual([
       'tapOn Recovery question 1',
       'waitForAnimationToEnd',
@@ -164,8 +159,11 @@ describe('setRecoveryQuestions', () => {
     const tapped = device.log
       .filter(entry => entry.command === 'tapOn')
       .map(entry => String((entry.params as { text?: string }).text))
+    // A phone is sent a question as `questionText` spells it:
     expect(
-      tapped.filter(text => dates.some(date => text.includes(date)))
+      tapped.filter(text =>
+        dates.some(date => text.includes(questionText(date)))
+      )
     ).toEqual([])
     // Each OK is the one under its own modal:
     expect(
@@ -182,7 +180,12 @@ describe('setRecoveryQuestions', () => {
   it('waits on Android for the share sheet to settle before it goes back', async () => {
     const device = sharingDevice(3)
     const { clock, sleeps } = makeFakeClock()
-    await setRecoveryQuestions(contextOf(device), ANSWERS, 'phone', clock)
+    await setRecoveryQuestions(
+      makeDeviceContext(device),
+      ANSWERS,
+      'phone',
+      clock
+    )
     expect(sleeps).toEqual([SHARE_POLL_MS, SHARE_POLL_MS])
     const steps = device.steps()
     const back = steps.indexOf('back')
@@ -198,7 +201,7 @@ describe('setRecoveryQuestions', () => {
     const device = sharingDevice(1, false)
     const { clock, sleeps } = makeFakeClock()
     await expect(
-      setRecoveryQuestions(contextOf(device), ANSWERS, 'phone', clock)
+      setRecoveryQuestions(makeDeviceContext(device), ANSWERS, 'phone', clock)
     ).rejects.toThrow(
       new CheckpointFailure(
         'the share sheet did not close on Back within 30 s: share-sheet is in front'
@@ -214,7 +217,7 @@ describe('setRecoveryQuestions', () => {
     const device = sharingDevice(Infinity)
     const { clock, sleeps } = makeFakeClock()
     await expect(
-      setRecoveryQuestions(contextOf(device), ANSWERS, 'phone', clock)
+      setRecoveryQuestions(makeDeviceContext(device), ANSWERS, 'phone', clock)
     ).rejects.toThrow(
       new CheckpointFailure(
         `no share sheet came over the app within 30 s of saving recovery: ${DEVELOP_APP_ID} is in front`
@@ -228,13 +231,21 @@ describe('setRecoveryQuestions', () => {
     const dimmed = makeFakeDevice({
       screen: [...SET_UP_SCREEN, '^dismiss popup$']
     })
-    await setRecoveryQuestions(contextOf(dimmed, 'ios'), ANSWERS, 'phone')
+    await setRecoveryQuestions(
+      makeDeviceContext(dimmed, 'ios'),
+      ANSWERS,
+      'phone'
+    )
     expect(dimmed.steps()).toContain('tapOn ^dismiss popup$')
     expect(dimmed.steps()).not.toContain('foregroundApp')
     expect(dimmed.steps()).not.toContain('back')
 
     const closed = makeFakeDevice({ screen: [...SET_UP_SCREEN, '^Close$'] })
-    await setRecoveryQuestions(contextOf(closed, 'ios'), ANSWERS, 'phone')
+    await setRecoveryQuestions(
+      makeDeviceContext(closed, 'ios'),
+      ANSWERS,
+      'phone'
+    )
     const steps = closed.steps()
     expect(steps.indexOf('tapOn ^Close$')).toBeGreaterThan(
       steps.lastIndexOf('tapOn ^dismiss popup$')
@@ -245,7 +256,11 @@ describe('setRecoveryQuestions', () => {
 describe('typeRecoveryUsername', () => {
   it('types the username into the modal and submits it', async () => {
     const device = makeFakeDevice({ screen: [RECOVER_BY_USERNAME] })
-    await typeRecoveryUsername(contextOf(device), 'e2e-user', 'accepted')
+    await typeRecoveryUsername(
+      makeDeviceContext(device),
+      'e2e-user',
+      'accepted'
+    )
     expect(device.steps()).toEqual([
       `assertVisible ${RECOVER_BY_USERNAME}`,
       'inputText e2e-user',
@@ -257,7 +272,7 @@ describe('typeRecoveryUsername', () => {
     const device = makeFakeDevice({
       screen: [RECOVER_BY_USERNAME, RECOVERY_LINK_REFUSED]
     })
-    await typeRecoveryUsername(contextOf(device), 'e2e-user', 'refused')
+    await typeRecoveryUsername(makeDeviceContext(device), 'e2e-user', 'refused')
     expect(device.steps().slice(-2)).toEqual([
       'pressKey Enter',
       `assertVisible ${RECOVERY_LINK_REFUSED}`
@@ -267,7 +282,7 @@ describe('typeRecoveryUsername', () => {
   it('fails when the refusal never shows', async () => {
     const device = makeFakeDevice({ screen: [RECOVER_BY_USERNAME] })
     await expect(
-      typeRecoveryUsername(contextOf(device), 'e2e-user', 'refused')
+      typeRecoveryUsername(makeDeviceContext(device), 'e2e-user', 'refused')
     ).rejects.toThrow(`${RECOVERY_LINK_REFUSED} is not visible`)
   })
 })
@@ -291,7 +306,7 @@ describe('answerRecovery', () => {
     const device = makeFakeDevice({
       screen: ['Answer 1', 'Answer 2', '^Submit$', RECOVERY_SUCCESSFUL]
     })
-    await answerRecovery(contextOf(device), ANSWERS, 'accepted')
+    await answerRecovery(makeDeviceContext(device), ANSWERS, 'accepted')
     expect(device.steps()).toEqual([
       ...answerSteps,
       `assertVisible ${RECOVERY_SUCCESSFUL}`
@@ -318,7 +333,7 @@ describe('answerRecovery', () => {
       device.screen.splice(device.screen.indexOf(RECOVERY_WRONG_ANSWERS), 1)
       return await assertNotVisible(...args)
     }
-    await answerRecovery(contextOf(device), ANSWERS, 'refused')
+    await answerRecovery(makeDeviceContext(device), ANSWERS, 'refused')
     expect(device.steps()).toEqual([
       ...answerSteps,
       `assertVisible ${RECOVERY_WRONG_ANSWERS}`,
@@ -335,7 +350,7 @@ describe('answerRecovery', () => {
       screen: ['Answer 1', 'Answer 2', '^Submit$', RECOVERY_SUCCESSFUL]
     })
     await expect(
-      answerRecovery(contextOf(device), ANSWERS, 'refused')
+      answerRecovery(makeDeviceContext(device), ANSWERS, 'refused')
     ).rejects.toThrow(`${RECOVERY_WRONG_ANSWERS} is not visible`)
   })
 })
@@ -352,7 +367,7 @@ describe('resecure', () => {
       ],
       elements: [{ id: 'undefined.textInput' }]
     })
-    await resecure(contextOf(device), 'NewPassword123', '2468', 'phone')
+    await resecure(makeDeviceContext(device), 'NewPassword123', '2468', 'phone')
     expect(device.steps()).toEqual([
       `assertVisible ${RECOVERY_SUCCESSFUL}`,
       'tapOn ^OK$',
