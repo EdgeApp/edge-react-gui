@@ -19,7 +19,7 @@
       "world": "fresh",
       "funds": false,
       "push": "capture",
-      "scenarios": []
+      "scenarios": ["accounts/captcha/altcha#solved"]
     },
     {
       "id": "LANE3",
