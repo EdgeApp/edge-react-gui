@@ -25,6 +25,7 @@ import { signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
 import { goBack, openAssets } from '../../../rigs/navigation'
 import {
+  PASSWORD_RECOVERY,
   RECOVER_BY_USERNAME,
   typeRecoveryUsername
 } from '../../../rigs/recovery'
@@ -35,11 +36,23 @@ const BITCOIN = 'wallet:bitcoin'
 /** The peer's wallet, whose address the payment links carry. */
 const WALLET = 'Link Wallet'
 
-/** The title of the modal a recovery link raises on a signed-out phone. */
-const PASSWORD_RECOVERY = 'Password Recovery'
-
 /** The Send scene's source tile (`send_scene_send_from_wallet`). */
 const SEND_FROM = 'Send from Wallet'
+
+/** The wallet picker the send link opens first (`select_wallet_to_send_from`). */
+const SELECT_SEND_WALLET = 'Select Wallet to Send From'
+
+/** The swap scene's source tile before a wallet is picked (`select_src_wallet`). */
+const SELECT_SOURCE_WALLET = 'Select Source Wallet'
+
+/** The Buy scene's title (`buy_crypto`). */
+const BUY_CRYPTO = 'Buy Crypto'
+
+/** The swap settings scene's header (`swap_preferred_header`). */
+const PREFERRED_EXCHANGE = 'Preferred Exchange'
+
+/** The WalletConnect scene's title (`wc_walletconnect_title`). */
+const WALLETCONNECT = 'WalletConnect'
 
 /**
  * The wallet's row in the wallet picker: by the id the picker gives it, else
@@ -91,10 +104,6 @@ async function followLink(
 ): Promise<void> {
   const { kind } = row
   const link = routingLinkOf(kind, { address })
-  // The text of the row's own scene, for the kinds that open one:
-  const shows = row.shows ?? ''
-  if (shows === '' && !['pay', 'promotion', 'recovery'].includes(kind))
-    throw new HarnessError(`ROUTING_LINKS has no scene text for ${kind}`)
   switch (kind) {
     case 'pay':
       await openAppLink(ctx, link, address, 'phone')
@@ -106,37 +115,49 @@ async function followLink(
       return
 
     case 'send':
-      await openAppLink(ctx, link, shows, 'phone')
-      await ctx.checkpoint(kind, { on: 'phone', expect: [{ text: shows }] })
+      await openAppLink(ctx, link, SELECT_SEND_WALLET, 'phone')
+      await ctx.checkpoint(kind, {
+        on: 'phone',
+        expect: [{ text: SELECT_SEND_WALLET }]
+      })
       await tapOneOf(ctx.device('phone'), PICKER_WALLET)
       await ctx.checkpoint('send-scene', {
         on: 'phone',
-        expect: [{ text: SEND_FROM }, { text: shows, absent: true }]
+        expect: [
+          { text: SEND_FROM },
+          { text: SELECT_SEND_WALLET, absent: true }
+        ]
       })
       await goBack(ctx, 'phone')
       return
 
     case 'swap':
-      await openAppLink(ctx, link, shows, 'phone')
-      await ctx.checkpoint(kind, { on: 'phone', expect: [{ text: shows }] })
+      await openAppLink(ctx, link, SELECT_SOURCE_WALLET, 'phone')
+      await ctx.checkpoint(kind, {
+        on: 'phone',
+        expect: [{ text: SELECT_SOURCE_WALLET }]
+      })
       await openAssets(ctx, 'phone')
       return
 
     case 'buy':
       // An account with no region lands on Buy's region steps, which open
       // the region picker over themselves:
-      await openAppLink(ctx, link, shows, 'phone')
+      await openAppLink(ctx, link, BUY_CRYPTO, 'phone')
       await tapFirm(ctx.device('phone'), { id: MODAL_CLOSE })
       await ctx.checkpoint(kind, {
         on: 'phone',
-        expect: [{ text: shows }, { text: REGION_STEPS }]
+        expect: [{ text: BUY_CRYPTO }, { text: REGION_STEPS }]
       })
       await openAssets(ctx, 'phone')
       return
 
     case 'scene':
-      await openAppLink(ctx, link, shows, 'phone')
-      await ctx.checkpoint(kind, { on: 'phone', expect: [{ text: shows }] })
+      await openAppLink(ctx, link, PREFERRED_EXCHANGE, 'phone')
+      await ctx.checkpoint(kind, {
+        on: 'phone',
+        expect: [{ text: PREFERRED_EXCHANGE }]
+      })
       await goBack(ctx, 'phone')
       return
 
@@ -144,8 +165,11 @@ async function followLink(
     case 'wc': {
       // No dapp answers the pairing: the app gives up on it 20 s after the
       // link, with an error that `settleWalletConnect` clears:
-      const openedAt = await openAppLink(ctx, link, shows, 'phone')
-      await ctx.checkpoint(kind, { on: 'phone', expect: [{ text: shows }] })
+      const openedAt = await openAppLink(ctx, link, WALLETCONNECT, 'phone')
+      await ctx.checkpoint(kind, {
+        on: 'phone',
+        expect: [{ text: WALLETCONNECT }]
+      })
       await goBack(ctx, 'phone')
       await settleWalletConnect(ctx, openedAt, 'phone')
       return
@@ -170,6 +194,12 @@ async function followLink(
         on: 'phone',
         expect: [{ text: RECOVER_BY_USERNAME }]
       })
+      return
+
+    default: {
+      const unhandled: never = kind
+      throw new HarnessError(`followLink has no case for ${String(unhandled)}`)
+    }
   }
 }
 

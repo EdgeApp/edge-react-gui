@@ -69,28 +69,23 @@ export interface RoutingLink {
   kind: RoutingKind
   /** The phones that claim the link's scheme: an iPhone does not claim `wc:`. */
   platforms: ReadonlyArray<'android' | 'ios'>
-  /**
-   * The text the link's scene shows, which no scene before it shows. Absent
-   * where the link opens no scene of its own: `pay` shows the address it
-   * carries, `promotion` nothing, `recovery` login-ui's username modal.
-   */
-  shows?: string
 }
 
 const BOTH = ['android', 'ios'] as const
 
 /**
- * Every kind of link the app routes once signed in, in the order the
- * routing scenario opens them. `recovery` is last: it signs the phone out.
+ * The kinds of link the routing scenario opens once signed in, in its
+ * order, with the phones each opens on; the spec checks the scene each
+ * reaches. `recovery` is last: it signs the phone out.
  */
 export const ROUTING_LINKS: readonly RoutingLink[] = [
   { kind: 'pay', platforms: BOTH },
-  { kind: 'send', platforms: BOTH, shows: 'Select Wallet to Send From' },
-  { kind: 'swap', platforms: BOTH, shows: 'Select Source Wallet' },
-  { kind: 'buy', platforms: BOTH, shows: 'Buy Crypto' },
-  { kind: 'scene', platforms: BOTH, shows: 'Preferred Exchange' },
-  { kind: 'edgeWc', platforms: BOTH, shows: 'WalletConnect' },
-  { kind: 'wc', platforms: ['android'], shows: 'WalletConnect' },
+  { kind: 'send', platforms: BOTH },
+  { kind: 'swap', platforms: BOTH },
+  { kind: 'buy', platforms: BOTH },
+  { kind: 'scene', platforms: BOTH },
+  { kind: 'edgeWc', platforms: BOTH },
+  { kind: 'wc', platforms: ['android'] },
   { kind: 'promotion', platforms: BOTH },
   { kind: 'recovery', platforms: BOTH }
 ]

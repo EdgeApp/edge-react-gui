@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@jest/globals'
 
+import { parseDeepLink } from '../../src/util/DeepLinkParser'
 import { base58 } from '../../src/util/encoding'
 import {
   bitcoinLinkOf,
@@ -13,7 +14,12 @@ import {
 describe('edgeLoginLinkOf', () => {
   it('puts the lobby id in the Edge login link', () => {
     expect(edgeLoginLinkOf('7pVvZ3Ksd2Nq')).toBe('edge://edge/7pVvZ3Ksd2Nq')
-    // As the app reads it back, one path part:
+    // As the app's parser reads it back:
+    expect(parseDeepLink(edgeLoginLinkOf('7pVvZ3Ksd2Nq'))).toEqual({
+      type: 'edgeLogin',
+      lobbyId: '7pVvZ3Ksd2Nq'
+    })
+    // One path part:
     expect(new URL(edgeLoginLinkOf('a/b')).pathname).toBe('/a%2Fb')
   })
 })
@@ -23,10 +29,14 @@ describe('recoveryLinkOf', () => {
     expect(recoveryLinkOf('2vQhHyL8fX')).toBe(
       'edge://recovery?token=2vQhHyL8fX'
     )
-    // As the app reads it back, the whole key:
-    const link = new URL(recoveryLinkOf('a&b=c d'))
-    expect(link.search).toBe('?token=a%26b%3Dc%20d')
-    expect(link.searchParams.get('token')).toBe('a&b=c d')
+    // As the app's parser reads it back, the whole key:
+    expect(parseDeepLink(recoveryLinkOf('2vQhHyL8fX'))).toEqual({
+      type: 'passwordRecovery',
+      passwordRecoveryKey: '2vQhHyL8fX'
+    })
+    expect(new URL(recoveryLinkOf('a&b=c d')).search).toBe(
+      '?token=a%26b%3Dc%20d'
+    )
   })
 })
 
@@ -47,6 +57,43 @@ describe('routing links', () => {
     expect(bitcoinLinkOf(address)).toBe(`bitcoin:${address}`)
   })
 
+  it('spells each link as the app routes it', () => {
+    const payment = {
+      type: 'other',
+      protocol: 'bitcoin',
+      uri: `bitcoin:${address}`
+    }
+    expect(parseDeepLink(linkOf('pay'))).toEqual(payment)
+    expect(parseDeepLink(bitcoinLinkOf(address))).toEqual(payment)
+    expect(parseDeepLink(linkOf('send'))).toEqual({
+      type: 'send',
+      stealth: false
+    })
+    expect(parseDeepLink(linkOf('swap'))).toEqual({ type: 'swap' })
+    expect(parseDeepLink(linkOf('buy'))).toEqual({
+      type: 'rampCreate',
+      direction: 'buy'
+    })
+    expect(parseDeepLink(linkOf('scene'))).toEqual({
+      type: 'scene',
+      sceneName: 'swapSettings',
+      query: {}
+    })
+    for (const kind of ['edgeWc', 'wc'] as const)
+      expect(parseDeepLink(linkOf(kind))).toEqual({
+        type: 'walletConnect',
+        uri: pairingOf(linkOf(kind)).href
+      })
+    expect(parseDeepLink(linkOf('promotion'))).toEqual({
+      type: 'promotion',
+      installerId: 'e2etest'
+    })
+    expect(parseDeepLink(linkOf('recovery'))).toEqual({
+      type: 'passwordRecovery',
+      passwordRecoveryKey: RECOVERY_UNKNOWN_KEY
+    })
+  })
+
   it('links each signed-in kind to its own scene', () => {
     expect(linkOf('send')).toBe('edge://send')
     expect(linkOf('swap')).toBe('edge://swap')
@@ -58,9 +105,7 @@ describe('routing links', () => {
   it('encodes the pairing uri in the edge://wc link', () => {
     const link = linkOf('edgeWc')
     expect(link.startsWith('edge://wc?uri=wc%3A')).toBe(true)
-    // As the app reads it back (`DeepLinkParser.ts`, `wc`):
-    const uri = decodeURIComponent(link.replace(/.*uri=/, ''))
-    expect(uri).toMatch(
+    expect(pairingOf(link).href).toMatch(
       /^wc:[0-9a-f]{64}@2\?relay-protocol=irn&symKey=[0-9a-f]{64}$/
     )
   })
