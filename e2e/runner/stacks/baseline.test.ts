@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import { describe, it } from 'node:test'
 
-import type { ApiKeyPair } from '../../core/apiKeys'
+import type { ApiKeyPair } from '../../../src/util/apiKeyPair'
 import { baselineCheck, hmacHeader } from './baseline'
 
 const KEY: ApiKeyPair = {

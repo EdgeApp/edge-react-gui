@@ -56,7 +56,7 @@ import { lookup as dnsLookup } from 'node:dns/promises'
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { type ApiKeyPair, isApiKeyPair } from '../../core/apiKeys'
+import { type ApiKeyPair, isApiKeyPair } from '../../../src/util/apiKeyPair'
 import { archive, type CacheContext, resolveRef } from '../compositions/cache'
 import type { RunnerConfig } from '../config'
 import { Blocked, HarnessFault, sentenceOf, wireStatusOf } from '../errors'

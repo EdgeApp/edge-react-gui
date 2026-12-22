@@ -4,7 +4,7 @@
 
 import { createHmac, randomBytes } from 'node:crypto'
 
-import type { ApiKeyPair } from '../../core/apiKeys'
+import type { ApiKeyPair } from '../../../src/util/apiKeyPair'
 
 /** The login server's HMAC header for one request. */
 export function hmacHeader(
