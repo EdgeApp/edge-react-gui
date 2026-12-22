@@ -1,6 +1,62 @@
 {
   "scenarios": [
     {
+      "id": "accounts/duress/mode#decoyOnly",
+      "title": "A duress PIN opens only the decoy account",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/SettingsScene.tsx",
+        "src/components/scenes/DuressModeSettingScene.tsx",
+        "src/components/scenes/DuressPinScene.tsx",
+        "src/components/scenes/LoginScene.tsx",
+        "src/components/themed/SideMenu.tsx",
+        "src/actions/LoginActions.tsx",
+        "src/cli/engine/routes/login.ts",
+        "src/cli/engine/routes/account.ts",
+        "src/cli/engine/routes/wallets.ts",
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/duress.ts",
+        "e2e/rigs/securitySettings.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 7.3,
+      "spec": "accounts/duress/mode",
+      "file": "e2e/tests/accounts/duress/mode.e2e.ts"
+    },
+    {
       "id": "accounts/login/approval#cliApproves",
       "title": "The CLI approves or rejects a phone's challenged password login",
       "kind": "e2e",

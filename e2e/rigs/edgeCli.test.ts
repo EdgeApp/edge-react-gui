@@ -16,6 +16,8 @@ import {
   cliSessionCount,
   cliSignIn,
   cliSignInRefused,
+  cliSignInWithPin,
+  cliWaitForDuressLogin,
   cliWaitForEdgeLogin,
   cliWaitForVoucher,
   cliWaitForWalletName,
@@ -573,5 +575,61 @@ describe('cliSignInRefused', () => {
         `edge-cli login-with-password ${said}`
       )
     }
+  })
+})
+
+describe('cliSignInWithPin', () => {
+  it('passes the PIN only in EDGE_CLI_PIN, never in the arguments', async () => {
+    const { ctx, calls, envs } = makeCliContext(() =>
+      json({ sessionId: 'sess_1' })
+    )
+    await cliSignInWithPin(ctx, 'e2e-user', '7391')
+    expect(calls).toEqual([
+      ['login-with-pin', '--username-or-login-id=e2e-user']
+    ])
+    expect(envs).toEqual([{ EDGE_CLI_PIN: '7391' }])
+  })
+
+  it('fails as any failed call does', async () => {
+    const { ctx } = makeCliContext(() => ({
+      code: 3,
+      stderr: JSON.stringify(
+        {
+          error: { code: 'PASSWORD_ERROR', message: 'Invalid PIN', status: 401 }
+        },
+        null,
+        2
+      )
+    }))
+    await expect(cliSignInWithPin(ctx, 'e2e-user', '7391')).rejects.toThrow(
+      new CheckpointFailure(
+        'edge-cli login-with-pin exited 3: PASSWORD_ERROR: Invalid PIN'
+      )
+    )
+  })
+})
+
+describe('cliWaitForDuressLogin', () => {
+  const info = (canDuressLogin: boolean): Record<string, unknown> =>
+    accountInfo({ canDuressLogin })
+
+  it('looks again until the account can open its duress login', async () => {
+    const looks = inTurn([info(false), info(false), info(true)])
+    const { ctx, calls } = makeCliContext(() => json(looks()))
+    const { clock, sleeps } = makeFakeClock()
+    await cliWaitForDuressLogin(ctx, clock)
+    expect(sleeps).toEqual([PEER_POLL_MS, PEER_POLL_MS])
+    expect(calls).toEqual(Array(3).fill(['account-info']))
+  })
+
+  it('fails at its deadline', async () => {
+    const { ctx } = makeCliContext(() => json(info(false)))
+    const { clock, sleeps } = makeFakeClock()
+    await expect(cliWaitForDuressLogin(ctx, clock)).rejects.toThrow(
+      new CheckpointFailure(
+        "edge-cli's account-info has no duress login within 90 s"
+      )
+    )
+    expect(sleeps).toHaveLength(PEER_SYNC_MS / PEER_POLL_MS)
   })
 })
