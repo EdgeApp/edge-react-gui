@@ -29,8 +29,11 @@ export interface RunSignals {
   on: (signal: RunSignal, handler: () => void) => void
   off: (signal: RunSignal, handler: () => void) => void
   exit: (code: number) => void
-  /** Lets the cleanup write to a terminal that is gone: a failed write ends nothing. */
-  ignoreOutputErrors: () => void
+  /**
+   * Lets the command write to a terminal that is gone: a failed write ends
+   * nothing, until the answer is called.
+   */
+  ignoreOutputErrors: () => () => void
 }
 
 const PROCESS_SIGNALS: RunSignals = {
@@ -45,8 +48,12 @@ const PROCESS_SIGNALS: RunSignals = {
   },
   ignoreOutputErrors: () => {
     // Without a listener, Node ends the process on a stream's error:
-    for (const stream of [process.stdout, process.stderr])
-      stream.on('error', () => {})
+    const ignore = (): void => {}
+    const streams = [process.stdout, process.stderr]
+    for (const stream of streams) stream.on('error', ignore)
+    return () => {
+      for (const stream of streams) stream.off('error', ignore)
+    }
   }
 }
 
@@ -73,16 +80,22 @@ export interface Interrupt {
 }
 
 /**
- * Listens for every signal in SIGNAL_EXIT_CODES. The first aborts `signal`, runs the cleanup and
- * exits with the shell's code for it; a second exits at once. The same signal
- * within SIGNAL_ECHO_MS of the first is that one delivered twice (by the
- * terminal and by npm), and is ignored.
+ * Listens for every signal in SIGNAL_EXIT_CODES. The first aborts `signal`,
+ * runs the cleanup and exits with the shell's code for it; a second exits at
+ * once. The same signal within SIGNAL_ECHO_MS of the first is that one
+ * delivered twice (by the terminal and by npm), and is ignored. So is a
+ * SIGHUP during the cleanup: closing the window is no request to hurry.
  */
 export function onInterrupt(options: SignalOptions): Interrupt {
   const { signals = PROCESS_SIGNALS, now, say, doing, cleanUp } = options
   const abort = new AbortController()
   let first: { signal: RunSignal; at: number } | undefined
   let exiting: Promise<void> | undefined
+
+  // From the start, not from the signal: a terminal that closes can fail a
+  // write before its SIGHUP arrives, and Node opens a stream on its first
+  // use, which throws or hangs once the terminal is gone.
+  const heedOutputErrors = signals.ignoreOutputErrors()
 
   const beforeExit = (): void => {
     try {
@@ -95,6 +108,7 @@ export function onInterrupt(options: SignalOptions): Interrupt {
     const code = SIGNAL_EXIT_CODES[signal]
     const at = now().getTime()
     if (first != null) {
+      if (signal === 'SIGHUP') return
       if (signal === first.signal && at - first.at < SIGNAL_ECHO_MS) return
       say(`${signal} again: exiting without waiting for the cleanup`)
       beforeExit()
@@ -102,7 +116,6 @@ export function onInterrupt(options: SignalOptions): Interrupt {
       return
     }
     first = { signal, at }
-    signals.ignoreOutputErrors()
     abort.abort(new HarnessFault(`interrupted by ${signal}`))
     say(`${signal}: ${doing}, then exiting`)
     exiting = cleanUp()
@@ -130,6 +143,7 @@ export function onInterrupt(options: SignalOptions): Interrupt {
     },
     off: () => {
       for (const { signal, handler } of handlers) signals.off(signal, handler)
+      heedOutputErrors()
     }
   }
 }
