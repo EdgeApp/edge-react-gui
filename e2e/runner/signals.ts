@@ -1,16 +1,17 @@
-// What the runner does on Ctrl-C (SIGINT) or a job's time limit (SIGTERM):
-// `run` (run.ts) and `stack up` (cli.ts) both make things that cost money or
-// hold a phone, so each cleans up first and then exits with the shell's code
-// for the signal.
+// What the runner does on Ctrl-C (SIGINT), a job's time limit (SIGTERM) or a
+// closed terminal or SSH session (SIGHUP): `run` (run.ts), `stack up` and
+// `stack image` (cli.ts) make things that cost money or hold a phone, so each
+// cleans up first and then exits with the shell's code for the signal.
 
 import { errorMessage } from '../../src/util/errorMessage'
 import { HarnessFault } from './errors'
 
-/** The signals a command cleans up after: Ctrl-C, and a job's time limit. */
-export type RunSignal = 'SIGINT' | 'SIGTERM'
+/** The signals a command cleans up after: a closed terminal, Ctrl-C, and a job's time limit. */
+export type RunSignal = 'SIGHUP' | 'SIGINT' | 'SIGTERM'
 
 /** The shell's exit code for a process a signal ended: 128 plus its number. */
 export const SIGNAL_EXIT_CODES: Record<RunSignal, number> = {
+  SIGHUP: 129,
   SIGINT: 130,
   SIGTERM: 143
 }
@@ -28,6 +29,8 @@ export interface RunSignals {
   on: (signal: RunSignal, handler: () => void) => void
   off: (signal: RunSignal, handler: () => void) => void
   exit: (code: number) => void
+  /** Lets the cleanup write to a terminal that is gone: a failed write ends nothing. */
+  ignoreOutputErrors: () => void
 }
 
 const PROCESS_SIGNALS: RunSignals = {
@@ -39,6 +42,11 @@ const PROCESS_SIGNALS: RunSignals = {
   },
   exit: code => {
     process.exit(code)
+  },
+  ignoreOutputErrors: () => {
+    // Without a listener, Node ends the process on a stream's error:
+    for (const stream of [process.stdout, process.stderr])
+      stream.on('error', () => {})
   }
 }
 
@@ -54,7 +62,7 @@ export interface SignalOptions {
   beforeExit?: () => void
 }
 
-/** A command's hold on the two signals, until `off`. */
+/** A command's hold on the signals, until `off`. */
 export interface Interrupt {
   /** Aborted by the first signal, with the fault the command ends with. */
   signal: AbortSignal
@@ -65,7 +73,7 @@ export interface Interrupt {
 }
 
 /**
- * Listens for both signals. The first aborts `signal`, runs the cleanup and
+ * Listens for every signal in SIGNAL_EXIT_CODES. The first aborts `signal`, runs the cleanup and
  * exits with the shell's code for it; a second exits at once. The same signal
  * within SIGNAL_ECHO_MS of the first is that one delivered twice (by the
  * terminal and by npm), and is ignored.
@@ -94,6 +102,7 @@ export function onInterrupt(options: SignalOptions): Interrupt {
       return
     }
     first = { signal, at }
+    signals.ignoreOutputErrors()
     abort.abort(new HarnessFault(`interrupted by ${signal}`))
     say(`${signal}: ${doing}, then exiting`)
     exiting = cleanUp()
@@ -105,22 +114,22 @@ export function onInterrupt(options: SignalOptions): Interrupt {
         signals.exit(code)
       })
   }
-  const onSigint = (): void => {
-    onSignal('SIGINT')
-  }
-  const onSigterm = (): void => {
-    onSignal('SIGTERM')
-  }
-  signals.on('SIGINT', onSigint)
-  signals.on('SIGTERM', onSigterm)
+  const handlers = (Object.keys(SIGNAL_EXIT_CODES) as RunSignal[]).map(
+    signal => ({
+      signal,
+      handler: () => {
+        onSignal(signal)
+      }
+    })
+  )
+  for (const { signal, handler } of handlers) signals.on(signal, handler)
   return {
     signal: abort.signal,
     exited: async () => {
       await exiting
     },
     off: () => {
-      signals.off('SIGINT', onSigint)
-      signals.off('SIGTERM', onSigterm)
+      for (const { signal, handler } of handlers) signals.off(signal, handler)
     }
   }
 }
