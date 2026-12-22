@@ -56,8 +56,8 @@ import { asAppConfigFile } from '../../src/cli/engine/appConfig'
 import { readRunFileAt, RUN_FILE_NAME } from '../../src/cli/engine/runFile'
 import { SHUTDOWN_WAIT_MS } from '../../src/cli/engine/shutdownTiming'
 import { isStackName } from '../../src/cli/engine/stackName'
+import type { ApiKeyPair } from '../../src/util/apiKeyPair'
 import { errorMessage } from '../../src/util/errorMessage'
-import type { ApiKeyPair } from '../core/apiKeys'
 import type { CliRunner } from '../core/cliCalls'
 import {
   type LockProcess,
