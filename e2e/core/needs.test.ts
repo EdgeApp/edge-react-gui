@@ -19,6 +19,7 @@ import {
 } from './e2eSpec'
 import {
   CLASS_OS,
+  type GoldenDevice,
   goldenKey,
   goldenPinPath,
   listPinKeys,
@@ -36,6 +37,30 @@ import { checkpointCalls, lintCheckpoints, lintGoldens } from './lint'
 import { manifestProblem, renderManifest, writeManifest } from './manifest'
 import { globToRegExp, selectScenarios } from './select'
 import { validateTree } from './validate'
+
+const IPHONE_15: GoldenDevice = {
+  deviceClass: 'ios-phone',
+  model: 'iPhone15',
+  width: 1178,
+  height: 2556,
+  os: 'ios',
+  osMajor: 26
+}
+const IPHONE_15_PLUS: GoldenDevice = {
+  ...IPHONE_15,
+  deviceClass: 'ios-phone-plus',
+  model: 'iPhone15Plus',
+  width: 1290,
+  height: 2796
+}
+const PIXEL_6_PRO: GoldenDevice = {
+  deviceClass: 'android-phone',
+  model: 'Pixel6Pro',
+  width: 1440,
+  height: 3120,
+  os: 'android',
+  osMajor: 16
+}
 
 let dir: string
 beforeEach(() => {
@@ -89,6 +114,7 @@ function handoff(over: Partial<Handoff> = {}): Handoff {
         id: 'd1',
         deviceClass: 'ios-phone',
         lease: 'l1',
+        model: 'iPhone15',
         os: 'ios',
         osMajor: 26,
         attach: {}
@@ -97,6 +123,7 @@ function handoff(over: Partial<Handoff> = {}): Handoff {
         id: 'd2',
         deviceClass: 'ios-phone',
         lease: 'l2',
+        model: 'iPhone15',
         os: 'ios',
         osMajor: 26,
         attach: {}
@@ -203,6 +230,7 @@ describe('handoffProblem', () => {
               id: 'd1',
               deviceClass: 'ios-phone',
               lease: 'l',
+              model: 'iPhone15',
               os: 'ios',
               osMajor: 26,
               attach: {}
@@ -237,6 +265,7 @@ describe('handoffProblem', () => {
               id: 'd1',
               deviceClass: 'ios-phone',
               lease: 'l',
+              model: 'iPhone15',
               os: 'ios',
               osMajor: 26,
               attach: {}
@@ -260,6 +289,7 @@ describe('handoffProblem', () => {
               id: 'd1',
               deviceClass: 'android-phone',
               lease: 'l',
+              model: 'Pixel6Pro',
               os: 'android',
               osMajor: 16,
               attach: {}
@@ -285,6 +315,7 @@ describe('handoffProblem', () => {
           id: 'd1',
           deviceClass: 'android-phone',
           lease: 'l',
+          model: 'Pixel6Pro',
           os: 'android',
           osMajor: 16,
           attach: {}
@@ -300,39 +331,31 @@ describe('goldens', () => {
       'platform/devices/tour',
       'tour',
       'wallets-listed',
-      'ios-phone',
-      'ios',
-      26
+      IPHONE_15
     )
     expect(ios).toBe(
-      'platform/devices/tour#tour/wallets-listed-ios-phone-ios26'
+      'platform/devices/tour#tour/wallets-listed-ios-phone-iPhone15-1178x2556-ios26'
     )
     expect(parseGoldenKey(ios)).toEqual({
       specId: 'platform/devices/tour',
       scenario: 'tour',
       checkpoint: 'wallets-listed',
-      deviceClass: 'ios-phone',
-      os: 'ios',
-      osMajor: 26
+      ...IPHONE_15
     })
     const android = goldenKey(
       'platform/devices/tour',
       'tour',
       'settings-scrolled',
-      'android-phone',
-      'android',
-      16
+      PIXEL_6_PRO
     )
     expect(android).toBe(
-      'platform/devices/tour#tour/settings-scrolled-android-phone-android16'
+      'platform/devices/tour#tour/settings-scrolled-android-phone-Pixel6Pro-1440x3120-android16'
     )
     expect(parseGoldenKey(android)).toEqual({
       specId: 'platform/devices/tour',
       scenario: 'tour',
       checkpoint: 'settings-scrolled',
-      deviceClass: 'android-phone',
-      os: 'android',
-      osMajor: 16
+      ...PIXEL_6_PRO
     })
     expect(goldenPinPath('edge', ios)).toBe(
       join('goldens', 'edge', `${ios}.sha256`)
@@ -344,26 +367,57 @@ describe('goldens', () => {
       'platform/devices/largePhone',
       'walletList',
       'wallet-list',
-      'ios-phone-plus',
-      'ios',
-      26
+      IPHONE_15_PLUS
     )
     expect(key).toBe(
-      'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-ios26'
+      'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-iPhone15Plus-1290x2796-ios26'
     )
     expect(parseGoldenKey(key)).toEqual({
       specId: 'platform/devices/largePhone',
       scenario: 'walletList',
       checkpoint: 'wallet-list',
-      deviceClass: 'ios-phone-plus',
-      os: 'ios',
-      osMajor: 26
+      ...IPHONE_15_PLUS
     })
     expect(
       parseGoldenKey(
-        'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-android16'
+        'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-iPhone15Plus-1290x2796-android16'
       )
     ).toBeUndefined()
+  })
+
+  it('gives two phones of one class, or one phone at two sizes, their own keys', () => {
+    const keys = [
+      PIXEL_6_PRO,
+      { ...PIXEL_6_PRO, model: 'GalaxyS23', width: 1080, height: 2340 },
+      { ...PIXEL_6_PRO, width: 1080, height: 2340 }
+    ].map(device => goldenKey('a/b', 's', 'home', device))
+    expect(keys).toEqual([
+      'a/b#s/home-android-phone-Pixel6Pro-1440x3120-android16',
+      'a/b#s/home-android-phone-GalaxyS23-1080x2340-android16',
+      'a/b#s/home-android-phone-Pixel6Pro-1080x2340-android16'
+    ])
+  })
+
+  it('refuses a pin under an old key, saying how to rename it', () => {
+    writeFileSync(
+      join(dir, 'goldens.json'),
+      '{"directory":"edge","parents":{}}'
+    )
+    const old =
+      'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus' +
+      '-ios26'
+    const path = join(dir, goldenPinPath('edge', old))
+    mkdirSync(join(path, '..'), { recursive: true })
+    writeFileSync(path, 'a'.repeat(64))
+    expect(parseGoldenKey(old)).toBeUndefined()
+    expect(lintGoldens(dir, SPECS)).toEqual([
+      {
+        file: goldenPinPath('edge', old),
+        line: 1,
+        rule: 'old-golden-key',
+        text: `${old} is an old golden key, with no model or screen size: rename its pin, the content unchanged, to platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-<Model>-<width>x<height>-ios26.sha256 for the device that drew the image (as in ios-phone-iPhone15-1178x2556-ios27); the runner still finds the stored image`
+      }
+    ])
   })
 
   it('sends both iPhone classes to the iOS surface', () => {
@@ -382,12 +436,12 @@ describe('goldens', () => {
 
   it('rejects a key with an unknown class, no OS major, or an OS its class does not run', () => {
     for (const key of [
-      'platform/devices/tour#tour/x-tablet-ios26',
+      'platform/devices/tour#tour/x-tablet-iPhone15-1178x2556-ios26',
       'platform/devices/tour#tour/x-ios-phone',
-      'platform/devices/tour#tour/x-ios-phone-ios',
-      'platform/devices/tour#tour/x-ios-phone-ios0',
-      'platform/devices/tour#tour/x-ios-phone-android16',
-      'platform/devices/tour#tour/x-android-phone-ios26'
+      'platform/devices/tour#tour/x-ios-phone-iPhone15-1178x2556-ios',
+      'platform/devices/tour#tour/x-ios-phone-iPhone15-1178x2556-ios0',
+      'platform/devices/tour#tour/x-ios-phone-iPhone15-1178x2556-android16',
+      'platform/devices/tour#tour/x-android-phone-Pixel6Pro-1440x3120-ios26'
     ]) {
       expect(parseGoldenKey(key)).toBeUndefined()
     }
@@ -521,12 +575,15 @@ describe('goldens', () => {
   })
 
   it('reads and lists pins', () => {
-    const key = 'platform/devices/tour#tour/wallets-listed-ios-phone-ios26'
+    const key =
+      'platform/devices/tour#tour/wallets-listed-ios-phone-iPhone15-1178x2556-ios26'
     const path = join(dir, goldenPinPath('edge', key))
     mkdirSync(join(path, '..'), { recursive: true })
     writeFileSync(path, 'a'.repeat(64) + '\n')
     expect(readPin(dir, 'edge', key)).toBe('a'.repeat(64))
-    expect(readPin(dir, 'edge', 'none#x/y-ios-phone-ios26')).toBeUndefined()
+    expect(
+      readPin(dir, 'edge', 'none#x/y-ios-phone-iPhone15-1178x2556-ios26')
+    ).toBeUndefined()
     expect(listPinKeys(dir, 'edge')).toEqual([key])
     expect(listPinKeys(dir, 'other')).toEqual([])
     writeFileSync(path, 'not a hash')
@@ -582,22 +639,22 @@ describe('the golden and AI lint', () => {
     )
     const pins = [
       // A checkpoint with no golden any more (it is before sign-in):
-      'platform/devices/tour#tour/welcome-ios-phone-ios27',
-      'platform/devices/tour#tour/welcome-android-phone-android17',
-      'platform/devices/tour#tour/settings-scrolled-android-phone-android16',
+      'platform/devices/tour#tour/welcome-ios-phone-iPhone15-1178x2556-ios27',
+      'platform/devices/tour#tour/welcome-android-phone-Pixel6Pro-1440x3120-android17',
+      'platform/devices/tour#tour/settings-scrolled-android-phone-Pixel6Pro-1440x3120-android16',
       // The larger iPhone's golden is a golden checkpoint of its own:
-      'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-ios26',
+      'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-iPhone15Plus-1290x2796-ios26',
       // A class none of the spec's roles needs, though its surface runs it:
-      'platform/devices/tour#tour/settings-scrolled-ios-phone-plus-ios26',
-      'platform/devices/largePhone#walletList/wallet-list-ios-phone-ios26',
+      'platform/devices/tour#tour/settings-scrolled-ios-phone-plus-iPhone15Plus-1290x2796-ios26',
+      'platform/devices/largePhone#walletList/wallet-list-ios-phone-iPhone15-1178x2556-ios26',
       // A checkpoint with no golden any more (its screen shows prices):
-      'platform/devices/tour#tour/wallets-listed-android-phone-android17',
+      'platform/devices/tour#tour/wallets-listed-android-phone-Pixel6Pro-1440x3120-android17',
       'platform/devices/tour#tour/wallets-listed-ios-phone',
-      'platform/devices/tour#tour/wallets-listed-ios-phone-android16',
-      'platform/devices/tour#tour/back-home-ios-phone-ios26',
-      'platform/devices/tour#nope/wallets-listed-ios-phone-ios26',
-      'platform/devices/none#tour/wallets-listed-ios-phone-ios26',
-      'platform/devices/tour#tour/wallets-listed-ipad-ios26'
+      'platform/devices/tour#tour/wallets-listed-ios-phone-iPhone15-1178x2556-android16',
+      'platform/devices/tour#tour/back-home-ios-phone-iPhone15-1178x2556-ios26',
+      'platform/devices/tour#nope/wallets-listed-ios-phone-iPhone15-1178x2556-ios26',
+      'platform/devices/none#tour/wallets-listed-ios-phone-iPhone15-1178x2556-ios26',
+      'platform/devices/tour#tour/wallets-listed-ipad-iPadA16-1640x2360-ios26'
     ]
     for (const key of pins) {
       const path = join(dir, goldenPinPath('edge', key))
@@ -612,17 +669,17 @@ describe('the golden and AI lint', () => {
         .sort()
     ).toEqual(
       [
-        'platform/devices/largePhone#walletList/wallet-list-ios-phone-ios26',
-        'platform/devices/none#tour/wallets-listed-ios-phone-ios26',
-        'platform/devices/tour#nope/wallets-listed-ios-phone-ios26',
-        'platform/devices/tour#tour/back-home-ios-phone-ios26',
-        'platform/devices/tour#tour/settings-scrolled-ios-phone-plus-ios26',
-        'platform/devices/tour#tour/wallets-listed-android-phone-android17',
+        'platform/devices/largePhone#walletList/wallet-list-ios-phone-iPhone15-1178x2556-ios26',
+        'platform/devices/none#tour/wallets-listed-ios-phone-iPhone15-1178x2556-ios26',
+        'platform/devices/tour#nope/wallets-listed-ios-phone-iPhone15-1178x2556-ios26',
+        'platform/devices/tour#tour/back-home-ios-phone-iPhone15-1178x2556-ios26',
+        'platform/devices/tour#tour/settings-scrolled-ios-phone-plus-iPhone15Plus-1290x2796-ios26',
+        'platform/devices/tour#tour/wallets-listed-android-phone-Pixel6Pro-1440x3120-android17',
         'platform/devices/tour#tour/wallets-listed-ios-phone',
-        'platform/devices/tour#tour/wallets-listed-ios-phone-android16',
-        'platform/devices/tour#tour/wallets-listed-ipad-ios26',
-        'platform/devices/tour#tour/welcome-android-phone-android17',
-        'platform/devices/tour#tour/welcome-ios-phone-ios27'
+        'platform/devices/tour#tour/wallets-listed-ios-phone-iPhone15-1178x2556-android16',
+        'platform/devices/tour#tour/wallets-listed-ipad-iPadA16-1640x2360-ios26',
+        'platform/devices/tour#tour/welcome-android-phone-Pixel6Pro-1440x3120-android17',
+        'platform/devices/tour#tour/welcome-ios-phone-iPhone15-1178x2556-ios27'
       ].map(key => `${key} names no golden checkpoint`)
     )
     expect(lintGoldens(join(dir, 'none'), SPECS)).toEqual([])

@@ -11,6 +11,7 @@ import {
   goldenPinPath,
   listPinKeys,
   MAX_DIFFERING_PERCENT_LIMIT,
+  oldKeyProblem,
   parseGoldenKey,
   readGoldenSuite
 } from './goldens'
@@ -312,9 +313,11 @@ export function lintTree(e2eDir: string): LintViolation[] {
 
 /**
  * Every golden pin names a golden checkpoint of a loaded spec: a key that
- * parses (its OS major given, its OS the one its class runs), its scenario,
+ * parses (its model, screen size and OS major given, its OS the one its class
+ * runs), its scenario,
  * a device class one of the spec's roles needs, and a checkpoint call with
- * that id and a golden in the spec's file.
+ * that id and a golden in the spec's file. A key in the old form is told how
+ * to be renamed.
  */
 export function lintGoldens(
   e2eDir: string,
@@ -337,6 +340,11 @@ export function lintGoldens(
   const out: LintViolation[] = []
   for (const key of listPinKeys(e2eDir, directory)) {
     const file = goldenPinPath(directory, key)
+    const old = oldKeyProblem(key)
+    if (old != null) {
+      out.push({ file, line: 1, rule: 'old-golden-key', text: old })
+      continue
+    }
     const parts = parseGoldenKey(key)
     const found = specs.find(({ spec }) => spec.id === parts?.specId)
     const classes = Object.values(found?.spec.surfaces ?? {}).flatMap(
