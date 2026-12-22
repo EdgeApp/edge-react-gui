@@ -464,10 +464,10 @@ describe('cache', () => {
     }
   })
 
-  it('keeps a locked fetch whose pack is still arriving, writing all the while', async () => {
+  it('keeps a locked fetch whose pack is still arriving, writing all the while, and kills a silent one', async () => {
     // A source whose new commit is 300 objects of random bytes (1.5 MB,
     // which no compression shrinks), sent by an upload-pack that passes on
-    // 2 KB every 4 ms, so its pack takes about 3 s to arrive:
+    // 2 KB every 12 ms, so its pack takes 9 s or more to arrive:
     const slow = join(base, 'slow')
     mkdirSync(slow)
     const slowGit = async (...args: string[]): Promise<string> =>
@@ -487,7 +487,7 @@ process.stdin.on('data', chunk => {
   queue = queue.then(async () => {
     for (let at = 0; at < chunk.length; at += 2048) {
       process.stdout.write(chunk.subarray(at, at + 2048))
-      await new Promise(resolve => setTimeout(resolve, 4))
+      await new Promise(resolve => setTimeout(resolve, 12))
     }
   })
 })
@@ -499,14 +499,16 @@ process.stdin.on('data', chunk => {
       `#!/bin/sh\ngit upload-pack "$@" | "${process.execPath}" "${throttle}"\n`
     )
     chmodSync(uploadPack, 0o755)
-    // The run's fetches may go 1 s with nothing written:
+    // How long the run's fetches may go with nothing written: under the
+    // pack's 9 s, and far over the pauses of a git on a loaded machine.
+    let idleMs = 7000
     const ctx = {
       ...contextOf(
         async (file, args, options) =>
           await execFile(
             file,
             args,
-            options?.idleMs == null ? options : { ...options, idleMs: 1000 }
+            options?.idleMs == null ? options : { ...options, idleMs }
           )
       ),
       remoteFor: () => slow
@@ -529,8 +531,16 @@ process.stdin.on('data', chunk => {
     await fetchOrigin(ctx, MODULE)
     // Well past the idle time, so a fetch silent while its pack arrives
     // would have been killed:
-    assert.ok(Date.now() - started > 2000, `took ${Date.now() - started} ms`)
+    assert.ok(Date.now() - started > idleMs, `took ${Date.now() - started} ms`)
     assert.equal(await branchTip(ctx, MODULE, 'main'), tip)
+
+    // A source that never answers writes nothing, and is killed:
+    writeFileSync(uploadPack, '#!/bin/sh\nexec sleep 20\n')
+    idleMs = 500
+    await assert.rejects(
+      fetchOrigin(ctx, MODULE),
+      /git wrote nothing for 500 ms/
+    )
   })
 
   it('says a maintenance that fails, and keeps the fetch before it', async () => {
