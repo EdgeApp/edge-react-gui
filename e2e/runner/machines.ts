@@ -281,14 +281,14 @@ export function machinesClient(options: MachinesOptions): Machines {
       }
       const log = logTail(await machines.logs(made.id).catch(() => undefined))
       // A machine whose init failed is destroyed here; when that fails too,
-      // the fault says so, naming the machine, which stays up (and paid
-      // for) until its TTL unless someone destroys it:
+      // the fault says so, naming the machine, which may still be up (and
+      // paid for). The caller may yet destroy it: `up` runs `down` next.
       let undestroyed = ''
       if (ended.state === 'init-failed')
         await machines.destroy(made.id).catch((error: unknown) => {
           undestroyed = `\n${
             made.id
-          } could not be destroyed, so it stays up until its TTL (mason machine destroy ${
+          } could not be destroyed here and may still be up (mason machine destroy ${
             made.id
           }): ${errorMessage(error)}`
         })

@@ -257,7 +257,7 @@ describe('machinesClient', () => {
         assert.match(
           error.message,
           new RegExp(
-            `^${id} is init-failed\\n${id} could not be destroyed, so it stays up until its TTL \\(mason machine destroy ${id}\\): .+`
+            `^${id} is init-failed\\n${id} could not be destroyed here and may still be up \\(mason machine destroy ${id}\\): .+`
           )
         )
         return true
