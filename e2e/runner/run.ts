@@ -56,6 +56,7 @@ import type { CliSession, EdgeCli } from './edgeCli'
 import {
   Blocked,
   EXIT_CODES,
+  HarnessFault,
   isRunStatus,
   type RunStatus,
   statusOf
@@ -95,7 +96,7 @@ import {
   type Timers
 } from './mesh'
 import { hide } from './redact'
-import { noStackKeys, type StackApiKeys } from './stacks/pool'
+import { noStackKeys, type StackApiKeys, type UpOptions } from './stacks/pool'
 import { type ControlClient, restoreWorlds } from './stacks/restore'
 
 export type SetupPhase =
@@ -159,6 +160,9 @@ const PROCESS_SIGNALS: RunSignals = {
   }
 }
 
+/** What a run hands its stack's bring-up, so a signal can end it (pool.ts `UpOptions`). */
+export type StackUpOptions = Pick<UpOptions, 'onId' | 'signal'>
+
 export interface RunDeps {
   config: RunnerConfig
   say: (line: string) => void
@@ -192,8 +196,10 @@ export interface RunDeps {
   stackUp: (
     checkout: string,
     withs: string[],
-    push?: PushMode
+    push?: PushMode,
+    options?: StackUpOptions
   ) => Promise<{ id: string; handle: StackHandle; apiKeys?: StackApiKeys }>
+  /** Takes a stack down; one with nothing left (or made yet) is down already. */
   stackDown: (id: string) => Promise<void>
   /**
    * The harness's handle of a stack id or handle file: its four fields,
@@ -398,7 +404,10 @@ export async function runTest(
   const started = deps.now()
   const runner: RunnerRecord = { devices: {}, runDir: '' }
   const held: Held[] = []
+  // The stack the run brings up: its id, known before its machine is made,
+  // and its bring-up, which a signal can find still in flight.
   let stackId: string | undefined
+  let bringUp: Promise<unknown> | undefined
   let phase: SetupPhase | undefined
   let phaseRole: string | undefined
   let phaseDevice: string | undefined
@@ -406,7 +415,14 @@ export async function runTest(
   let watch: MasonWatch | undefined
   let label: string | undefined
   const partial: Record<string, unknown> = {}
+  // Aborted by a signal, with the reason the run ends with. Every phase
+  // starts through `stopIfInterrupted`, so none starts after one:
+  const interrupt = new AbortController()
+  const stopIfInterrupted = (): void => {
+    if (interrupt.signal.aborted) throw interrupt.signal.reason
+  }
   const setPhase = (next: SetupPhase, role?: string, device?: string): void => {
+    stopIfInterrupted()
     phase = next
     phaseRole = role
     phaseDevice = device
@@ -416,7 +432,10 @@ export async function runTest(
   // Step 11, the releases and the stack, which the run's `finally` runs,
   // and which a SIGINT (Ctrl-C) or SIGTERM (a job's time limit) runs too:
   // without it the phones would stay leased for leaseSeconds, and a stack
-  // the run brought up would stay up until its TTL. It runs once either way.
+  // the run brought up would stay up until its TTL. A stack still coming up
+  // when a signal arrives goes too: the signal ends the bring-up (`up` then
+  // makes no machine and takes down what it made), and the stack is taken
+  // down by its id once that has settled. It runs once either way.
   const cleanUp = async (): Promise<void> => {
     for (const device of [...held].reverse()) {
       const lease = device.handle.lease.id
@@ -480,7 +499,10 @@ export async function runTest(
     await client?.close().catch((error: unknown) => {
       say(`the Mason client did not close: ${errorMessage(error)}`)
     })
+    // No id yet means no machine, and none to come: a bring-up a signal
+    // ended makes nothing.
     if (stackId != null) {
+      await bringUp?.catch(() => undefined)
       try {
         await deps.stackDown(stackId)
         say(`stack ${stackId} is down`)
@@ -494,27 +516,84 @@ export async function runTest(
     cleaning ??= cleanUp()
     await cleaning
   }
-  // A signal runs the cleanup, waiting for one already running, and then
-  // exits with the shell's code for it; a second signal exits at once. The
-  // same signal within SIGNAL_ECHO_MS of the first is that one delivered
+  let runDir = options.runDir ?? ''
+  let status: RunStatus = 'harness-error'
+  let reason: string | undefined
+  let result: any
+  let answer: RunAnswer | undefined
+  // Settles the run's status and reason and writes its result.json. A signal
+  // writes it before it exits, and the run's own end may then write it again.
+  const finish = (): RunAnswer => {
+    const outage = watch?.outage()
+    if (outage != null) {
+      runner.masonOutage = outage
+      status = 'harness-error'
+      reason = watch?.reason(reason)
+    }
+    // A devices call met a block mid-run (a refused key, say):
+    if (watch?.refused != null && status !== 'blocked') {
+      status = 'blocked'
+      reason = watch.refused
+    }
+    // A signal ended the run. Whatever broke after it (a released lease, the
+    // closed client) is its doing, not a fault of the bench's or a phase's:
+    if (interrupt.signal.aborted) {
+      status = 'harness-error'
+      reason = errorMessage(interrupt.signal.reason)
+      delete runner.setupFailed
+    }
+    if (reason != null) reason = hide(reason)
+    if (runDir !== '') {
+      const merged = {
+        ...(result ?? {
+          ...partial,
+          startedAt: started.toISOString(),
+          durationMs: deps.now().getTime() - started.getTime()
+        }),
+        status,
+        ...(reason == null ? {} : { reason }),
+        runner
+      }
+      writeResult(runDir, merged)
+    }
+    if (answer == null) say(`${status}${reason == null ? '' : `: ${reason}`}`)
+    answer = { status, exitCode: EXIT_CODES[status], runDir, reason }
+    return answer
+  }
+
+  // A signal runs the cleanup, waiting for one already running, writes the
+  // result, and then exits with the shell's code for it; a second signal
+  // writes the result and exits at once. The same signal within SIGNAL_ECHO_MS of the first is that one delivered
   // twice (by the terminal and by npm), and is ignored. The handlers come off
   // when the run ends by itself.
   const signals = deps.signals ?? PROCESS_SIGNALS
   let first: { signal: RunSignal; at: number } | undefined
+  let exiting: Promise<void> | undefined
   const onSignal = (signal: RunSignal): void => {
     const code = SIGNAL_EXIT_CODES[signal]
     const at = deps.now().getTime()
     if (first != null) {
       if (signal === first.signal && at - first.at < SIGNAL_ECHO_MS) return
       say(`${signal} again: exiting without waiting for the cleanup`)
-      signals.exit(code)
+      try {
+        finish()
+      } finally {
+        signals.exit(code)
+      }
       return
     }
     first = { signal, at }
+    interrupt.abort(new HarnessFault(`interrupted by ${signal}`))
     say(`${signal}: releasing this run's leases and its stack, then exiting`)
-    cleanUpOnce()
+    exiting = cleanUpOnce()
       .catch((error: unknown) => {
         say(`the cleanup after ${signal} failed: ${errorMessage(error)}`)
+      })
+      .then(() => {
+        finish()
+      })
+      .catch((error: unknown) => {
+        say(`could not write the run's result: ${errorMessage(error)}`)
       })
       .finally(() => {
         signals.exit(code)
@@ -529,10 +608,6 @@ export async function runTest(
   signals.on('SIGINT', onSigint)
   signals.on('SIGTERM', onSigterm)
 
-  let runDir = options.runDir ?? ''
-  let status: RunStatus = 'harness-error'
-  let reason: string | undefined
-  let result: any
   try {
     // 1. The test and its harness:
     const loaded = deps.load(options.file)
@@ -568,6 +643,7 @@ export async function runTest(
     const { client: devices, mason, edgeDevice } = watch
     // One listing (a safe call: it rides an outage) serves the surface
     // choice and the device pre-check below:
+    stopIfInterrupted()
     const listing = await devices.list()
     const listed = new Set<string>()
     for (const device of listing) {
@@ -578,6 +654,7 @@ export async function runTest(
     // The keys and the testing secrets, the spec's declared ones included
     // (the testing bucket's matters when the chosen surface's classes have
     // pinned goldens or the run accepts some):
+    stopIfInterrupted()
     const declared = await deps.checkKeys({
       goldens:
         options.acceptGoldens.length > 0 ||
@@ -697,7 +774,14 @@ export async function runTest(
       stack = await takeStack(options.stack)
       say(`stack: ${stack.name} (taken, not brought up)`)
     } else {
-      const up = await deps.stackUp(checkout, options.withs, push)
+      const coming = deps.stackUp(checkout, options.withs, push, {
+        onId: id => {
+          stackId = id
+        },
+        signal: interrupt.signal
+      })
+      bringUp = coming
+      const up = await coming
       stackId = up.id
       stack = up.handle
       stackKeys = up.apiKeys
@@ -788,6 +872,7 @@ export async function runTest(
     }
 
     // The leased devices' pinned goldens, now their OS is known:
+    stopIfInterrupted()
     phase = undefined
     if (store != null)
       await fetchGoldens(store, {
@@ -856,6 +941,7 @@ export async function runTest(
       })
       phase = undefined
     }
+    stopIfInterrupted()
     watch.startScenario()
     let containment: Containment
     let uninstall: () => void
@@ -891,6 +977,7 @@ export async function runTest(
       reason = (error as Error)?.message ?? String(error)
       say(`the scenario stopped: ${reason}`)
     } finally {
+      result = readResult(runDir)
       // Before the containment goes: closing waits for the scenario's call
       // in flight, which resumes the scenario, so a stray error it throws
       // then is still contained.
@@ -899,13 +986,13 @@ export async function runTest(
       })
       uninstall()
     }
-    result = readResult(runDir)
     status =
       reason == null && isRunStatus(result?.status)
         ? result.status
         : 'harness-error'
     reason = reason ?? result?.reason
     for (const line of resultLines(result)) say(line)
+    stopIfInterrupted()
 
     // 10. Accepting goldens:
     // Not after a Mason outage in the scenario or a refused key: the
@@ -946,39 +1033,15 @@ export async function runTest(
     say(`${status}: ${reason}`)
   } finally {
     // 11. Releases in reverse order, then the stack, once, whether the run
-    // ends here or a signal ended it first:
+    // ends here or a signal ended it first. After a signal the process exits
+    // with the signal's code, so the run does not end before it:
     await cleanUpOnce()
+    await exiting
     signals.off('SIGINT', onSigint)
     signals.off('SIGTERM', onSigterm)
   }
 
-  const outage = watch?.outage()
-  if (outage != null) {
-    runner.masonOutage = outage
-    status = 'harness-error'
-    reason = watch?.reason(reason)
-  }
-  // A devices call met a block mid-run (a refused key, say):
-  if (watch?.refused != null && status !== 'blocked') {
-    status = 'blocked'
-    reason = watch.refused
-  }
-  if (reason != null) reason = hide(reason)
-  if (runDir !== '') {
-    const merged = {
-      ...(result ?? {
-        ...partial,
-        startedAt: started.toISOString(),
-        durationMs: deps.now().getTime() - started.getTime()
-      }),
-      status,
-      ...(reason == null ? {} : { reason }),
-      runner
-    }
-    writeResult(runDir, merged)
-  }
-  say(`${status}${reason == null ? '' : `: ${reason}`}`)
-  return { status, exitCode: EXIT_CODES[status], runDir, reason }
+  return finish()
 }
 
 /** The composition as result.json records it: module → commit or version. */

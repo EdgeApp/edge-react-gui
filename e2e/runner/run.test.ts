@@ -1657,11 +1657,17 @@ export default {
         leasedAtExit = b.fake.devices.leases.size
         downsAtExit = b.deps.events.filter(event => event === STACK_DOWN).length
       })
-      await runTest(b.deps, options(b.testFile))
+      const answer = await runTest(b.deps, options(b.testFile))
       await atExit
       assert.deepEqual(signals.exits, [code])
       assert.equal(leasedAtExit, 0)
       assert.equal(downsAtExit, 1)
+      // The result names the signal, not what the released leases broke:
+      assert.equal(answer.status, 'harness-error')
+      assert.equal(answer.reason, `interrupted by ${signal}`)
+      const written = result(answer.runDir)
+      assert.equal(written.reason, `interrupted by ${signal}`)
+      assert.equal(written.runner.setupFailed, undefined)
       // The run's own end did not clean up again:
       assert.equal(
         b.deps.events.filter(event => event === STACK_DOWN).length,
@@ -1677,6 +1683,113 @@ export default {
       assert.equal(signals.handlers.get('SIGTERM')?.size, 0)
     })
   }
+
+  /** What result.json held as the process exited, or undefined. */
+  const resultAtExit = async (
+    signals: { exited: Promise<number> },
+    runDir: string
+  ): Promise<any> => {
+    await signals.exited
+    const file = join(runDir, 'result.json')
+    return existsSync(file) ? result(runDir) : undefined
+  }
+
+  it('brings no stack up after a signal during the build, and says why the run ended', async () => {
+    for (const settles of [true, false]) {
+      const b = await bench()
+      const signals = fakeSignals()
+      b.deps.signals = signals
+      let release = (): void => {}
+      b.deps.build = async () => {
+        signals.send('SIGINT')
+        // A build still going when the process exits, or one that ends:
+        if (!settles)
+          await new Promise<void>(resolve => {
+            release = resolve
+          })
+        return BUILD
+      }
+      const runDir = join(b.checkout, `run-${String(settles)}`)
+      const atExit = resultAtExit(signals, runDir)
+      const running = runTest(b.deps, options(b.testFile, { runDir }))
+      const written = await atExit
+      release()
+      const answer = await running
+      assert.deepEqual(signals.exits, [130])
+      assert.equal(written.status, 'harness-error')
+      assert.equal(written.reason, 'interrupted by SIGINT')
+      assert.equal(written.runner.setupFailed, undefined)
+      assert.equal(answer.reason, 'interrupted by SIGINT')
+      assert.deepEqual(
+        b.deps.events.filter(event => /^(stack|restore)/.test(event)),
+        []
+      )
+      assert.equal(b.fake.devices.leases.size, 0)
+      assert.ok(b.deps.lines.includes('harness-error: interrupted by SIGINT'))
+    }
+  })
+
+  it('takes down a stack still coming up at a signal, once its bring-up has settled', async () => {
+    for (const outcome of ['stopped', 'up'] as const) {
+      const b = await bench()
+      const signals = fakeSignals()
+      b.deps.signals = signals
+      const up = b.deps.stackUp
+      b.deps.stackUp = async (checkout, withs, push, given) => {
+        const answer = await up(checkout, withs, push, given)
+        signals.send('SIGTERM')
+        assert.equal(given?.signal?.aborted, true)
+        // Its machine's creation is still in flight for a while:
+        await new Promise(resolve => setTimeout(resolve, 50))
+        assert.ok(!b.deps.events.includes(STACK_DOWN))
+        b.deps.events.push('bring-up settled')
+        if (outcome === 'stopped') throw given?.signal?.reason
+        return answer
+      }
+      const runDir = join(b.checkout, `run-${outcome}`)
+      const atExit = resultAtExit(signals, runDir)
+      await runTest(b.deps, options(b.testFile, { runDir }))
+      assert.equal((await atExit).reason, 'interrupted by SIGTERM')
+      assert.deepEqual(signals.exits, [143])
+      assert.deepEqual(
+        b.deps.events.filter(event => event !== 'build'),
+        ['stack up', 'bring-up settled', STACK_DOWN]
+      )
+    }
+  })
+
+  it('waits for no bring-up that has chosen no id yet, since it makes no machine', async () => {
+    const b = await bench()
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    b.deps.stackUp = async (_checkout, _withs, _push, given) => {
+      signals.send('SIGINT')
+      await signals.exited
+      throw given?.signal?.reason
+    }
+    const answer = await runTest(b.deps, options(b.testFile))
+    assert.deepEqual(signals.exits, [130])
+    assert.equal(answer.reason, 'interrupted by SIGINT')
+    assert.ok(!b.deps.events.includes(STACK_DOWN))
+  })
+
+  it('exits at once on a second signal during a bring-up, with the result written', async () => {
+    const b = await bench()
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    b.deps.stackUp = async (_checkout, _withs, _push, given) => {
+      given?.onId?.('e2e-paul_e2eHarness-20261204-120000')
+      signals.send('SIGINT')
+      b.deps.sleep(SIGNAL_ECHO_MS).catch(() => undefined)
+      signals.send('SIGINT')
+      assert.deepEqual(signals.exits, [130])
+      throw given?.signal?.reason
+    }
+    const runDir = join(b.checkout, 'run')
+    const atExit = resultAtExit(signals, runDir)
+    await runTest(b.deps, options(b.testFile, { runDir }))
+    assert.equal((await atExit).reason, 'interrupted by SIGINT')
+  })
 
   it('exits at once on a second signal, still cleaning up only once', async () => {
     const b = await bench(spec('async () => undefined', 'cli: true,'))

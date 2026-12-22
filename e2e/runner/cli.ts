@@ -115,7 +115,8 @@ import {
   stackMachine,
   type StackRecord,
   status,
-  up
+  up,
+  type UpOptions
 } from './stacks/pool'
 import { controlClient } from './stacks/restore'
 import {
@@ -549,7 +550,7 @@ async function stackUpFor(
     fixedRates?: string
     /** `--push deliver`, or a run's scenario that needs it. */
     push?: PushMode
-  }
+  } & Pick<UpOptions, 'onId' | 'signal'>
 ): Promise<StackRecord> {
   const { checkout } = options
   const refs = serverRefs(options.withs)
@@ -574,7 +575,9 @@ async function stackUpFor(
     ipApiKey: secrets.ipApi!,
     apiKeys,
     push: options.push,
-    firebaseAdmin: secrets.firebaseAdmin
+    firebaseAdmin: secrets.firebaseAdmin,
+    onId: options.onId,
+    signal: options.signal
   })
 }
 
@@ -670,7 +673,7 @@ export function runDepsOf(
       )
       return answer
     },
-    stackUp: async (checkout, withs, push) => {
+    stackUp: async (checkout, withs, push, options = {}) => {
       const servers = parseWiths(withs)
         .filter(item => MODULES[item.module].kind === 'server')
         .map(item => `${item.module}=${item.ref}`)
@@ -678,7 +681,8 @@ export function runDepsOf(
         checkout,
         withs: servers,
         fixedRates,
-        push
+        push,
+        ...options
       })
       return {
         id: record.id,
@@ -687,7 +691,11 @@ export function runDepsOf(
       }
     },
     stackDown: async id => {
-      await down(contextOf(config, wiring, {}, deps, print, env), id)
+      // Quiet, since an interrupted or failed bring-up has taken its own
+      // machine down already:
+      await down(contextOf(config, wiring, {}, deps, print, env), id, {
+        quiet: true
+      })
     },
     readStack: async ref =>
       await readStackRef(contextOf(config, wiring, {}, deps, print, env), ref),

@@ -12,8 +12,8 @@ import type { BuildAnswer } from '../compositions/build/compose'
 import type { MasonBuild } from '../compositions/build/mason'
 import { devicesClient } from '../devices'
 import type { GoldenStore } from '../goldens'
-import type { HarnessModule, StackHandle } from '../harness'
-import type { RunDeps } from '../run'
+import type { HarnessModule, PushMode, StackHandle } from '../harness'
+import type { RunDeps, StackUpOptions } from '../run'
 import type { FakeMason } from './fakeMason'
 import { testConfig, writeFixtureApiKeys } from './fakes'
 
@@ -253,8 +253,14 @@ export function runDeps(
       events.push('build')
       return BUILD
     },
-    stackUp: async () => {
+    stackUp: async (
+      _checkout: string,
+      _withs: string[],
+      _push?: PushMode,
+      options: StackUpOptions = {}
+    ) => {
       events.push('stack up')
+      options.onId?.('e2e-paul_e2eHarness-20261204-120000')
       return {
         id: 'e2e-paul_e2eHarness-20261204-120000',
         handle: STACK,

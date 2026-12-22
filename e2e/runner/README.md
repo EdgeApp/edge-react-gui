@@ -53,7 +53,8 @@ npm run test:runner                          # the runner's unit tests, 90% line
 ```
 
 Exit codes: 0 done (passed), 1 failed, 2 blocked (a missing key, setting,
-free name or free phone), 3 harness error, 4 unbaselined or needs-review.
+free name or free phone), 3 harness error, 4 unbaselined or needs-review,
+130 a `run` ended by SIGINT (Ctrl-C), 143 one ended by SIGTERM.
 Every key is redacted from every line printed.
 
 ## Your Mason keys
@@ -737,18 +738,25 @@ it; a test file of another checkout blocks. In order:
 10. Every lease is released, in reverse order, and a stack the run brought
     up is taken down, whatever happened. A SIGINT (Ctrl-C) or SIGTERM (a
     job's time limit) mid-run does the same at once, says so, and exits 130
-    or 143; a second signal exits without waiting. The same signal again
+    or 143, with `result.json` written first: a `harness-error` whose reason
+    is `interrupted by SIGINT` (or `SIGTERM`). No later step of the run
+    starts. A stack still coming up is taken down too: the bring-up stops,
+    makes no machine after the signal, and a machine Mason is making at that
+    moment is waited for and destroyed. A second signal exits without
+    waiting, which can leave the leases and the stack behind. The same signal again
     within a second is the first one delivered twice (the terminal sends
     Ctrl-C to npm and the runner, and npm forwards it), and is ignored. The
     cleanup runs once,
     so the run's own end never repeats it, and the handlers come off when
     the run ends by itself. A SIGKILL skips it: the leases lapse after
-    their lease time, and the stack stays up until its TTL.
+    their lease time, and the stack stays up until its TTL, or, when it had
+    no handle yet, until your next `stack up` or `stack reap` more than two
+    hours after its machine was made.
 
 The runner merges its own `runner` object into `result.json`: `devices`
 (role → device id, lease id, class), `apps` (app kind → the app id it
 used), `setupFailed` (`{ phase, role, device }`
-when setup broke: `cli`, `build`, `stack`, `restore`, `lease`, `installApp`,
+when setup broke, and not when a signal ended it: `cli`, `build`, `stack`, `restore`, `lease`, `installApp`,
 `clearState`, `stackLink`, `launch` or `handoff`), and `masonOutage`. When
 setup fails before the harness runs, the runner writes `result.json` itself.
 
