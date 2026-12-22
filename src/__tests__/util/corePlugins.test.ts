@@ -84,9 +84,11 @@ describe('swap plugins on a test stack', () => {
     let maps: typeof PluginMapsModule | undefined
     jest.isolateModules(() => {
       mockCaseDisklet = disklet
-      setFakeServerConfig(require('../../config').CONFIG, {
-        ENABLE_E2E_STACKS: true
-      })
+      const { CONFIG } = require('../../config')
+      setFakeServerConfig(CONFIG, { ENABLE_E2E_STACKS: true })
+      // A stack takes its currency plugins from CONFIG alone, so the plugin
+      // these cases look for is on whatever config.json says:
+      CONFIG.corePlugins = { ...CONFIG.corePlugins, ethereum: true }
       stack = require('../../util/e2eStack')
       core = require('../../util/corePlugins')
       keys = require('../../keys')
