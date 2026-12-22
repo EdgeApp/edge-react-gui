@@ -1,6 +1,11 @@
 import { defineHarness } from '../../../core/e2eSpec'
 import { CheckpointFailure } from '../../../core/result'
-import { submitDuressPin } from '../../../rigs/duress'
+import {
+  openSetDuressPin,
+  reopenSetDuressPin,
+  SET_DURESS_PIN,
+  submitDuressPin
+} from '../../../rigs/duress'
 import {
   cliAccountInfo,
   cliLogout,
@@ -20,20 +25,15 @@ import {
   openSettingsFromDrawer,
   typeLoginPin
 } from '../../../rigs/securitySettings'
-import { tapFirm } from '../../../rigs/tap'
 
 const BITCOIN = 'wallet:bitcoin'
 
 /** Settings' row that opens Duress Mode, and that scene's title (`title_duress_mode`). */
 const DURESS_MODE = 'Duress Mode'
 
-/** Duress Mode's buttons before and after a duress PIN is set. */
-const ENABLE_DURESS = 'Enable Duress Mode'
+/** Duress Mode's buttons once a duress PIN is set. */
 const CHANGE_DURESS_PIN = 'Change Duress PIN'
 const DISABLE_DURESS = 'Disable Duress Mode'
-
-/** The title of the scene that takes the duress PIN (`title_set_duress_pin`). */
-const SET_DURESS_PIN = 'Set Duress PIN'
 
 /** A PIN that never equals `pin`: each of its digits plus one, mod 10. */
 const otherPin = (pin: string): string =>
@@ -95,7 +95,7 @@ export default defineHarness({
 
       // The account's own PIN is refused as its duress PIN:
       await openLockedSettingsRow(ctx, DURESS_MODE, account.password, 'phone')
-      await tapFirm(ctx.device('phone'), { text: ENABLE_DURESS })
+      await openSetDuressPin(ctx, 'phone')
       await submitDuressPin(ctx, account.pin, 'refused', 'phone')
       await ctx.checkpoint('same-pin-refused', {
         on: 'phone',
@@ -103,6 +103,7 @@ export default defineHarness({
       })
 
       const duressPin = otherPin(account.pin)
+      await reopenSetDuressPin(ctx, 'phone')
       await submitDuressPin(ctx, duressPin, 'set', 'phone')
       await ctx.checkpoint('duress-set', {
         on: 'phone',
@@ -152,11 +153,14 @@ export default defineHarness({
       await typeLoginPin(ctx, account.pin, 'phone')
       await dismissModals(ctx, 'phone')
       await openAssets(ctx, 'phone')
+      // Only the account itself lists Real Wallet. It lists its duress
+      // login's wallets too, as core lists every child login's, so the
+      // decoy can be funded from here:
       await ctx.checkpoint('real-again', {
         on: 'phone',
         expect: [
           { text: 'Real Wallet', timeout: PHONE_SYNC_MS },
-          { text: 'Decoy Wallet', absent: true }
+          { text: 'Decoy Wallet' }
         ]
       })
     }

@@ -7,14 +7,20 @@ import {
   DURESS_PIN_RULE,
   DURESS_PIN_SET,
   type DuressPinOutcome,
-  PIN_INPUT_ID,
+  ENABLE_DURESS,
+  openSetDuressPin,
+  reopenSetDuressPin,
+  SET_DURESS_PIN,
   submitDuressPin
 } from './duress'
 
-const contextOf = (device: FakeDevice): EdgeE2eContext =>
+const contextOf = (
+  device: FakeDevice,
+  platform: 'android' | 'ios' = 'ios'
+): EdgeE2eContext =>
   ({
     device: () => device,
-    platform: () => 'ios',
+    platform: () => platform,
     app: () => DEVELOP_APP_ID
   } as unknown as EdgeE2eContext)
 
@@ -28,10 +34,7 @@ const TOAST: Record<DuressPinOutcome, string> = {
  * once `Done` is tapped, as the app's is.
  */
 function setDuressPinScene(toast: string): FakeDevice {
-  const device = makeFakeDevice({
-    screen: ['^Done$'],
-    elements: [{ id: PIN_INPUT_ID }]
-  })
+  const device = makeFakeDevice({ screen: ['^Done$'] })
   const tapOn = device.tapOn
   device.tapOn = async (...args) => {
     const done = await tapOn(...args)
@@ -42,14 +45,28 @@ function setDuressPinScene(toast: string): FakeDevice {
   return device
 }
 
+/** Duress Mode, whose button opens Set Duress PIN. */
+function duressModeScene(): FakeDevice {
+  const device = makeFakeDevice({
+    screen: [`^${ENABLE_DURESS}$`],
+    elements: [{ id: 'chevronBack' }]
+  })
+  const tapOn = device.tapOn
+  device.tapOn = async (...args) => {
+    const done = await tapOn(...args)
+    if ((args[0] as { text?: string }).text === `^${ENABLE_DURESS}$`)
+      device.screen.push(SET_DURESS_PIN)
+    return done
+  }
+  return device
+}
+
 describe('submitDuressPin', () => {
   for (const outcome of ['refused', 'set'] as const) {
-    it(`refocuses and clears the input, types the PIN, taps Done, then asserts the ${outcome} toast at once`, async () => {
+    it(`types into the focused input, taps Done, then asserts the ${outcome} toast at once`, async () => {
       const device = setDuressPinScene(TOAST[outcome])
       await submitDuressPin(contextOf(device), '2048', outcome, 'phone')
       expect(device.steps()).toEqual([
-        `tapOn ${PIN_INPUT_ID}`,
-        'eraseText',
         'inputText 2',
         'inputText 0',
         'inputText 4',
@@ -57,7 +74,6 @@ describe('submitDuressPin', () => {
         'tapOn ^Done$',
         `assertVisible ${TOAST[outcome]}`
       ])
-      expect(device.log[1].params).toMatchObject({ characters: 4 })
     })
   }
 
@@ -66,5 +82,37 @@ describe('submitDuressPin', () => {
     await expect(
       submitDuressPin(contextOf(device), '2048', 'set', 'phone')
     ).rejects.toThrow(`${DURESS_PIN_SET} is not visible`)
+  })
+})
+
+describe('openSetDuressPin', () => {
+  it('taps Enable Duress Mode by its whole label and waits for Set Duress PIN', async () => {
+    const device = duressModeScene()
+    await openSetDuressPin(contextOf(device), 'phone')
+    expect(device.steps()).toEqual([
+      `tapOn ^${ENABLE_DURESS}$`,
+      `assertVisible ${SET_DURESS_PIN}`
+    ])
+  })
+})
+
+describe('reopenSetDuressPin', () => {
+  it('goes back to Duress Mode the platform way, then opens a fresh Set Duress PIN', async () => {
+    const ios = duressModeScene()
+    await reopenSetDuressPin(contextOf(ios, 'ios'), 'phone')
+    expect(ios.steps()).toEqual([
+      'tapOn chevronBack',
+      'waitForAnimationToEnd',
+      `tapOn ^${ENABLE_DURESS}$`,
+      `assertVisible ${SET_DURESS_PIN}`
+    ])
+    const android = duressModeScene()
+    await reopenSetDuressPin(contextOf(android, 'android'), 'phone')
+    expect(android.steps()).toEqual([
+      'back',
+      'waitForAnimationToEnd',
+      `tapOn ^${ENABLE_DURESS}$`,
+      `assertVisible ${SET_DURESS_PIN}`
+    ])
   })
 })

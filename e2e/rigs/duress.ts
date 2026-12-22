@@ -1,5 +1,6 @@
 import type { EdgeE2eContext } from '../core/context'
 import { ELEMENT_TIMEOUT_MS } from '../core/device'
+import { goBack } from './navigation'
 import { typeHiddenPin } from './securitySettings'
 import { tapFirm } from './tap'
 
@@ -12,11 +13,11 @@ export const DURESS_PIN_RULE = "PIN must be different from your account's PIN."
 /** The toast once the duress PIN is set (`duress_mode_set_pin_success`). */
 export const DURESS_PIN_SET = 'Duress PIN set successfully.'
 
-/**
- * `DigitInput`'s touchable on Set Duress PIN, whose tap refocuses the hidden
- * input (`handleRefocus`).
- */
-export const PIN_INPUT_ID = 'pinInput'
+/** Duress Mode's button that opens Set Duress PIN before a PIN is set. */
+export const ENABLE_DURESS = 'Enable Duress Mode'
+
+/** The title of the scene that takes the duress PIN (`title_set_duress_pin`). */
+export const SET_DURESS_PIN = 'Set Duress PIN'
 
 /** Set Duress PIN's button (`string_done_cap`). */
 const DONE = 'Done'
@@ -25,12 +26,39 @@ const DONE = 'Done'
 export type DuressPinOutcome = 'refused' | 'set'
 
 /**
- * On Set Duress PIN, enters `pin` and taps `Done`, then asserts the toast of
- * `outcome` right after the tap: a toast hides itself within 3 s, so a
- * checkpoint's look could miss it. A full entry blurs the hidden input
- * (`DuressPinScene.handleChangePin` dismisses the keyboard at four digits),
- * and a refused PIN stays in it, so the rig first taps the input's touchable,
- * which refocuses it, and clears what it holds.
+ * From Duress Mode, opens Set Duress PIN, whose hidden input takes focus
+ * as the scene opens (`DigitInput`'s `autoFocus`).
+ */
+export async function openSetDuressPin(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  await tapFirm(device, { text: `^${ENABLE_DURESS}$` })
+  await device.assertVisible({
+    text: SET_DURESS_PIN,
+    timeout: ELEMENT_TIMEOUT_MS
+  })
+}
+
+/**
+ * From a Set Duress PIN that refused a PIN, opens a fresh one: the refused
+ * PIN stays in the old scene's hidden input, which a full entry blurred
+ * (`DuressPinScene.handleChangePin` dismisses the keyboard at four
+ * digits), and an Android phone does not reliably clear it there.
+ */
+export async function reopenSetDuressPin(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  await goBack(ctx, role)
+  await openSetDuressPin(ctx, role)
+}
+
+/**
+ * On a freshly opened Set Duress PIN, enters `pin` and taps `Done`, then
+ * asserts the toast of `outcome` right after the tap: a toast hides itself
+ * within 3 s, so a checkpoint's look could miss it.
  */
 export async function submitDuressPin(
   ctx: EdgeE2eContext,
@@ -39,8 +67,6 @@ export async function submitDuressPin(
   role?: string
 ): Promise<void> {
   const device = ctx.device(role)
-  await tapFirm(device, { id: PIN_INPUT_ID })
-  await device.eraseText({ characters: pin.length })
   await typeHiddenPin(ctx, pin, DONE, role)
   await device.assertVisible({
     text: outcome === 'refused' ? DURESS_PIN_RULE : DURESS_PIN_SET,
