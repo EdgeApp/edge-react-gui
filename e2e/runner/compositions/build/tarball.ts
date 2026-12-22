@@ -1,6 +1,5 @@
-// The pack definitions the Masonfiles use, copied verbatim from edge-core-js
-// paul/masonPack's Masonfile.ts (and the native Masonfiles' `withPath`), so a
-// local pack and a Mason pack name, pin and hash a module alike. Only the
+// The pack definitions the Masonfiles share, copied from edge-core-js
+// paul/masonPack's Masonfile.ts, so a local pack and a Mason pack name, pin and hash a module alike. Only the
 // recipe the Masonfile reads from its own `PACK` is a parameter here.
 
 import { createHash } from 'node:crypto'
@@ -92,16 +91,34 @@ export function integrity(data: Uint8Array): string {
   return `sha512-${createHash('sha512').update(data).digest('base64')}`
 }
 
+/**
+ * Fails when a yarn library is given pins. Yarn 1 locks a tarball URL with
+ * its sha1 and no integrity line, so a pin's sha512 has nothing to be checked
+ * against.
+ */
+export function refuseYarnPins(
+  installer: 'npm' | 'yarn',
+  pins: Record<string, string>
+): void {
+  if (installer === 'yarn' && Object.keys(pins).length > 0) {
+    throw new Error(
+      `it installs with yarn 1, whose lockfile records no sha512 for a tarball URL to check a pin against, so its pack takes no pins (${Object.keys(
+        pins
+      ).join(', ')})`
+    )
+  }
+}
+
 /** The install that fits the lockfile, refreshed first when pins changed package.json. */
 export function installCommands(
   installer: 'npm' | 'yarn',
   pinned: boolean
 ): string[] {
   if (installer === 'yarn') {
-    const yarn = 'npx --yes yarn@1.22.22'
-    return pinned
-      ? [`${yarn} install --ignore-scripts --non-interactive`]
-      : [`${yarn} install --frozen-lockfile --ignore-scripts --non-interactive`]
+    // refuseYarnPins keeps pins away from a yarn install.
+    return [
+      'npx --yes yarn@1.22.22 install --frozen-lockfile --ignore-scripts --non-interactive'
+    ]
   }
   return pinned
     ? [
@@ -111,7 +128,15 @@ export function installCommands(
     : ['npm ci --ignore-scripts --no-audit --no-fund']
 }
 
-/** A command with the config's directories first on PATH, as the shell expands them. */
-export function withPath(cmd: string, dirs: string[] = []): string {
-  return dirs.length > 0 ? `export PATH="${dirs.join(':')}:$PATH"; ${cmd}` : cmd
+/**
+ * A command after the recipe's prelude, with its directories first on PATH,
+ * as the shell expands them.
+ */
+export function withPath(
+  cmd: string,
+  dirs: string[] = [],
+  prelude: string[] = []
+): string {
+  const path = dirs.length > 0 ? [`export PATH="${dirs.join(':')}:$PATH"`] : []
+  return [...prelude, ...path, cmd].join('; ')
 }

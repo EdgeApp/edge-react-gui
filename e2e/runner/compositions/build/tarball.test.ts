@@ -9,6 +9,7 @@ import {
   integrity,
   PINNED_SECTIONS,
   pinsHash,
+  refuseYarnPins,
   sortedPins,
   tarballName,
   withPath
@@ -98,16 +99,27 @@ describe('the Masonfiles pack definitions', () => {
       'npm install --package-lock-only --ignore-scripts --no-audit --no-fund',
       'npm ci --ignore-scripts --no-audit --no-fund'
     ])
-    assert.deepEqual(installCommands('yarn', false), [
-      'npx --yes yarn@1.22.22 install --frozen-lockfile --ignore-scripts --non-interactive'
-    ])
-    assert.deepEqual(installCommands('yarn', true), [
-      'npx --yes yarn@1.22.22 install --ignore-scripts --non-interactive'
-    ])
+    for (const pinned of [false, true])
+      assert.deepEqual(installCommands('yarn', pinned), [
+        'npx --yes yarn@1.22.22 install --frozen-lockfile --ignore-scripts --non-interactive'
+      ])
     assert.equal(withPath('make'), 'make')
     assert.equal(
       withPath('make', ['$PWD/.mason-bin', '$ANDROID_HOME/cmake/3.22.1/bin']),
       'export PATH="$PWD/.mason-bin:$ANDROID_HOME/cmake/3.22.1/bin:$PATH"; make'
     )
+    assert.equal(
+      withPath('make', ['$PWD/bin'], ['export SDKROOT="$(xcrun)"']),
+      'export SDKROOT="$(xcrun)"; export PATH="$PWD/bin:$PATH"; make'
+    )
+  })
+
+  it('refuses pins into a yarn library, as the Masonfiles do', () => {
+    const pins = { 'edge-core-js': 'https://balls.edge.app/x.tgz' }
+    assert.throws(() => {
+      refuseYarnPins('yarn', pins)
+    }, /installs with yarn 1, .* takes no pins \(edge-core-js\)$/)
+    refuseYarnPins('yarn', {})
+    refuseYarnPins('npm', pins)
   })
 })
