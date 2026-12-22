@@ -4,7 +4,8 @@ import {
   type EdgeDevice,
   ELEMENT_TIMEOUT_MS,
   type HierarchyNode,
-  hierarchyTexts
+  hierarchyTexts,
+  isCommandFailure
 } from '../core/device'
 import { CheckpointFailure, HarnessError } from '../core/result'
 import { tapCenter, tapFirm, tapOneOf } from './tap'
@@ -41,6 +42,11 @@ const NEW_PIN_TEXT = 'Your PIN is a 4 digit code'
 /**
  * On the settings scene, unlocks the account's rows with its password. The
  * field is tapped by its input's id, as on the sign-in scene.
+ *
+ * The modal's keyboard can leave the scene scrolled past its first row once
+ * the modal goes, on a short Android screen, and Android lists no row that
+ * is off the screen. So a row that does not show is scrolled up to before it
+ * counts as missing.
  */
 export async function unlockSettings(
   ctx: EdgeE2eContext,
@@ -52,10 +58,19 @@ export async function unlockSettings(
   await tapFirm(device, { id: 'textInputModal.textInput' })
   await device.inputText({ text: password })
   await device.pressKey({ key: 'Enter' })
-  await device.assertVisible({
-    text: UNLOCKED_TEXT,
-    timeout: ELEMENT_TIMEOUT_MS
-  })
+  try {
+    await device.assertVisible({
+      text: UNLOCKED_TEXT,
+      timeout: ELEMENT_TIMEOUT_MS
+    })
+  } catch (error: unknown) {
+    if (!isCommandFailure(error)) throw error
+    await device.scrollUntilVisible({
+      element: { text: UNLOCKED_TEXT },
+      direction: 'UP',
+      timeout: ELEMENT_TIMEOUT_MS
+    })
+  }
   await device.waitForAnimationToEnd({})
 }
 

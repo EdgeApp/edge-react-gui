@@ -52,6 +52,13 @@ export interface FakeTwoFactorOptions {
    * iPhone gives while it redraws the scene.
    */
   redrawReads?: number
+  /**
+   * What the password modal leaves: the rows unlocked at the scene's top by
+   * default; `scrolled`, the scene scrolled past its first row until a
+   * scroll up, as a short Android screen leaves it; `locked`, the rows still
+   * locked, as a wrong password does.
+   */
+  unlock?: 'top' | 'scrolled' | 'locked'
   /** The phone never hears of a refused login. */
   noAlert?: boolean
   /** The login server lets the peer in without the key. */
@@ -136,11 +143,13 @@ export function makeFakeTwoFactor(
   let peerSaved = true
   let peerSignedIn = true
 
-  const { tapOn, pressKey, assertVisible } = {
+  const { tapOn, pressKey, assertVisible, scrollUntilVisible } = {
     tapOn: device.tapOn.bind(device),
     pressKey: device.pressKey.bind(device),
-    assertVisible: device.assertVisible.bind(device)
+    assertVisible: device.assertVisible.bind(device),
+    scrollUntilVisible: device.scrollUntilVisible.bind(device)
   }
+  let scrolledPastTop = false
   device.tapOn = async (...args) => {
     const result = await tapOn(...args)
     const { point, ...params } = args[0] as { text?: string; point?: string }
@@ -194,8 +203,26 @@ export function makeFakeTwoFactor(
   }
   device.pressKey = async (...args) => {
     const result = await pressKey(...args)
-    if (device.screen.includes('textInputModal.textInput')) show(SETTINGS_OPEN)
+    if (device.screen.includes('textInputModal.textInput')) {
+      const { unlock = 'top' } = options
+      scrolledPastTop = unlock === 'scrolled'
+      show(
+        unlock === 'locked'
+          ? SETTINGS_LOCKED
+          : SETTINGS_OPEN.filter(
+              text => !scrolledPastTop || text !== SETTINGS_OPEN[1]
+            )
+      )
+    }
     return result
+  }
+  device.scrollUntilVisible = async (...args) => {
+    const { direction } = args[0] as { direction?: string }
+    if (scrolledPastTop && direction === 'UP') {
+      scrolledPastTop = false
+      show(SETTINGS_OPEN)
+    }
+    return await scrollUntilVisible(...args)
   }
   device.assertVisible = async (...args) => {
     // The alert shows when the phone next asks the server:

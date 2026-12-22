@@ -103,7 +103,7 @@ import { settle } from '../test/settle'
 import { DEVELOP_APP_ID, PRODUCTION_APP_ID } from './appName'
 import { callCli, type CliOptions, type CliRunner } from './cliCalls'
 import type { EdgeE2eContext } from './context'
-import type { HierarchyNode } from './device'
+import { type HierarchyNode, isCommandFailure } from './device'
 import { RATES_DATA } from './rateHistory'
 import { CheckpointFailure, HarnessError } from './result'
 
@@ -1220,6 +1220,61 @@ describe('the 2FA rigs', () => {
       'assertVisible Tap to Lock Account Settings',
       'waitForAnimationToEnd'
     ])
+  })
+
+  it('scrolls up to the unlocked row when the modal leaves the scene scrolled past it', async () => {
+    const { device } = makeFakeTwoFactor({
+      start: 'settings',
+      unlock: 'scrolled'
+    })
+    await unlockSettings(contextOf(device), 'a-long-password')
+    expect(device.steps()).toEqual([
+      'tapOn Tap to Unlock Account Settings',
+      'tapOn textInputModal.textInput',
+      'inputText a-long-password',
+      'pressKey Enter',
+      'assertVisible Tap to Lock Account Settings',
+      'scrollUntilVisible Tap to Lock Account Settings',
+      'waitForAnimationToEnd'
+    ])
+    const scroll = device.log.find(
+      ({ command }) => command === 'scrollUntilVisible'
+    )
+    expect(scroll?.params).toMatchObject({ direction: 'UP' })
+    expect(device.screen).toContain('Tap to Lock Account Settings')
+  })
+
+  it('fails the app when the rows stay locked, after looking above them too', async () => {
+    const { device } = makeFakeTwoFactor({
+      start: 'settings',
+      unlock: 'locked'
+    })
+    const error = await unlockSettings(
+      contextOf(device),
+      'a-long-password'
+    ).catch((error: unknown) => error)
+    expect(isCommandFailure(error)).toBe(true)
+    expect(device.steps().slice(-2)).toEqual([
+      'assertVisible Tap to Lock Account Settings',
+      'scrollUntilVisible Tap to Lock Account Settings'
+    ])
+  })
+
+  it('scrolls nowhere after an error that is not a step failure', async () => {
+    const { device } = makeFakeTwoFactor({
+      start: 'settings',
+      unlock: 'scrolled'
+    })
+    const fault = new Error('the phone went away')
+    device.assertVisible = async () => {
+      throw fault
+    }
+    await expect(
+      unlockSettings(contextOf(device), 'a-long-password')
+    ).rejects.toBe(fault)
+    expect(device.steps()).not.toContain(
+      'scrollUntilVisible Tap to Lock Account Settings'
+    )
   })
 
   const KEY_TAP = `tapOn ${KEY_ROW_POINT}`
