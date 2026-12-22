@@ -413,6 +413,7 @@ describe('the e2e CLI', () => {
 
   it('takes down what stack up made on a signal, then exits with its code', async () => {
     for (const [signal, code] of [
+      ['SIGHUP', 129],
       ['SIGINT', 130],
       ['SIGTERM', 143]
     ] as const) {
@@ -420,19 +421,19 @@ describe('the e2e CLI', () => {
       const signals = fakeSignals()
       const original = mason.answer
       mason.answer = async request => {
-        const answer = await original(request)
         if (
           request.method === 'POST' &&
           request.url.pathname === '/api/v2/test-machines'
         ) {
-          // Its machine is made, and the answer is still on its way. The
+          // Mason has the request, and makes the machine only after the
+          // signal, so a takedown that did not wait would find none. The
           // terminal and npm deliver one keypress twice:
           signals.send(signal)
           signals.send(signal)
-          await new Promise(resolve => setTimeout(resolve, 50))
+          await new Promise(resolve => setTimeout(resolve, 100))
           assert.deepEqual(signals.exits, [])
         }
-        return answer
+        return await original(request)
       }
       const atExit = signals.exited.then(() =>
         mason.machines.map(machine => machine.state)
@@ -454,6 +455,7 @@ describe('the e2e CLI', () => {
 
   it('destroys the builder stack image made on a signal, then exits with its code', async () => {
     for (const [signal, code] of [
+      ['SIGHUP', 129],
       ['SIGINT', 130],
       ['SIGTERM', 143]
     ] as const) {
@@ -463,16 +465,16 @@ describe('the e2e CLI', () => {
       const signals = fakeSignals()
       const original = mason.answer
       mason.answer = async request => {
-        const answer = await original(request)
         if (
           request.method === 'POST' &&
           request.url.pathname === '/api/v2/test-machines'
         ) {
+          // Before Mason makes the machine, as for stack up:
           signals.send(signal)
-          await new Promise(resolve => setTimeout(resolve, 50))
+          await new Promise(resolve => setTimeout(resolve, 100))
           assert.deepEqual(signals.exits, [])
         }
-        return answer
+        return await original(request)
       }
       const atExit = signals.exited.then(() =>
         mason.machines.map(machine => machine.state)
@@ -487,6 +489,43 @@ describe('the e2e CLI', () => {
         )
       )
       assert.equal(signals.handlers.get('SIGINT')?.size, 0)
+    }
+  })
+
+  it('waits only for a machine to be made, not to be ready, on a signal', async () => {
+    for (const command of ['up', 'image']) {
+      const { gui, run, mason } = await harness()
+      if (command === 'image') mason.snapshots.length = 0
+      // It never gets past its init script:
+      mason.machineSteps = ['initializing']
+      const signals = fakeSignals()
+      const original = mason.answer
+      let looks = 0
+      mason.answer = async request => {
+        if (
+          request.method === 'GET' &&
+          request.url.pathname.startsWith('/api/v2/test-machines/')
+        ) {
+          signals.send('SIGINT')
+          // Ends a wait for it to be ready, so that shows as a failure:
+          if (++looks === 1000)
+            for (const machine of mason.machines) machine.state = 'destroyed'
+        }
+        return await original(request)
+      }
+      await run(
+        command === 'up'
+          ? ['stack', 'up', '--api-keys', gui.apiKeysPath]
+          : ['stack', 'image'],
+        undefined,
+        { signals }
+      )
+      assert.deepEqual(signals.exits, [130])
+      assert.deepEqual(
+        mason.machines.map(machine => machine.state),
+        ['destroyed']
+      )
+      assert.ok(looks < 1000, `looked ${looks} times`)
     }
   })
 

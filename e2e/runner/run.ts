@@ -26,8 +26,8 @@
 //  10. with `--accept-goldens`, accept the named checkpoints' candidates
 //      into the run's stage and rewrite their pins in the GUI checkout;
 //  11. in `finally`, release every lease in reverse order and take down a
-//      stack the run brought up; a SIGINT or SIGTERM does the same first,
-//      once, and then exits 130 or 143.
+//      stack the run brought up; a SIGHUP, SIGINT or SIGTERM does the same
+//      first, once, and then exits 129, 130 or 143.
 //
 // `runScenario` writes `result.json`; the run then merges its own `runner`
 // object into it (`devices`, `apps`, `setupFailed`, `masonOutage`). When
@@ -177,7 +177,7 @@ export interface RunDeps {
   /** Builds the checkout's CLI (edgeCli.ts), for a spec that declares `cli: true`. */
   edgeCli: (checkout: string) => Promise<EdgeCli>
   containment?: Containment
-  /** Where the run listens for SIGINT and SIGTERM (`process`, by default). */
+  /** Where the run listens for signals (`process`, by default). */
   signals?: RunSignals
 }
 
@@ -407,7 +407,7 @@ export async function runTest(
   }
 
   // Step 11, the releases and the stack, which the run's `finally` runs,
-  // and which a SIGINT (Ctrl-C) or SIGTERM (a job's time limit) runs too:
+  // and which a signal (signals.ts) runs too:
   // without it the phones would stay leased for leaseSeconds, and a stack
   // the run brought up would stay up until its TTL. A stack still coming up
   // when a signal arrives goes too: the signal ends the bring-up (`up` then

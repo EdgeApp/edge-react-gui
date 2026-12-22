@@ -32,6 +32,7 @@ export function fakeSignals(): FakeSignals {
     exit: code => {
       exits.push(code)
       resolveExit(code)
-    }
+    },
+    ignoreOutputErrors: () => {}
   }
 }

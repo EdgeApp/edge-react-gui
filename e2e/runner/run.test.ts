@@ -1596,6 +1596,7 @@ export default {
   const STACK_DOWN = 'stack down e2e-paul_e2eHarness-20261204-120000'
 
   for (const [signal, code] of [
+    ['SIGHUP', 129],
     ['SIGINT', 130],
     ['SIGTERM', 143]
   ] as const) {
@@ -2018,6 +2019,7 @@ export default {
   it('listens on the process itself by default, only while it runs', async () => {
     const b = await bench()
     const counts = (): number[] => [
+      process.listenerCount('SIGHUP'),
       process.listenerCount('SIGINT'),
       process.listenerCount('SIGTERM')
     ]

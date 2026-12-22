@@ -32,7 +32,9 @@
 // (testingSecrets.ts). There is no secrets file and no key file.
 //
 // Exit codes: 0 done (passed), 1 failed, 2 blocked, 3 harness-error, 4
-// unbaselined or needs-review. Every printed line goes through the redactor.
+// unbaselined or needs-review; and 129, 130 or 143 for a run, stack up or
+// stack image that SIGHUP, SIGINT or SIGTERM ended (signals.ts). Every
+// printed line goes through the redactor.
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
@@ -156,7 +158,7 @@ export interface CliDeps {
   openMaster?: typeof openMaster
   /** Makes the S3 client for a Space (tests answer a fake). */
   s3For?: (space: Space) => SpacesClient
-  /** Where `stack up` and `stack image` listen for SIGINT and SIGTERM (`process`, by default). */
+  /** Where `stack up` and `stack image` listen for signals (`process`, by default). */
   signals?: RunSignals
   /** Overrides parts of `run`'s dependencies. */
   run?: Partial<RunDeps>
@@ -1093,8 +1095,8 @@ export async function main(
 }
 
 /**
- * Runs a command's work so that a SIGINT or SIGTERM ends it cleanly
- * (signals.ts): `signal` is aborted, the work takes back what it made, and
+ * Runs a command's work so that a SIGHUP, SIGINT or SIGTERM ends it
+ * cleanly (signals.ts): `signal` is aborted, the work takes back what it made, and
  * the process exits with the signal's code once it has. Every command that
  * makes a machine goes through here, and `run`, which leases phones too, has
  * its own (run.ts). `worthWaiting` says whether there is anything to take

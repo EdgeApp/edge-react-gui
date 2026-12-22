@@ -54,8 +54,8 @@ npm run test:runner                          # the runner's unit tests, 90% line
 
 Exit codes: 0 done (passed), 1 failed, 2 blocked (a missing key, setting,
 free name or free phone), 3 harness error, 4 unbaselined or needs-review,
-130 a `run`, `stack up` or `stack image` ended by SIGINT (Ctrl-C), 143 one
-ended by SIGTERM.
+129 a `run`, `stack up` or `stack image` ended by SIGHUP (a closed terminal or
+SSH session), 130 one ended by SIGINT (Ctrl-C), 143 one ended by SIGTERM.
 Every key is redacted from every line printed.
 
 ## Your Mason keys
@@ -431,8 +431,9 @@ ssh <id> --forward 15984:5984 sleep 600`, then
   handle older than 2 hours (`EDGE_E2E_LEFTOVER_MS` overrides it, in
   milliseconds) and an image builder older than 2 hours. An up stack is
   left to its TTL or its `down`. `stack up` reaps first.
-- **Ctrl-C** (or a SIGTERM) during `stack up` takes down what it made, waiting
-  for a machine Mason is making at that moment, then exits 130 (143). A
+- **Ctrl-C** (or a SIGTERM, or closing the terminal) during `stack up` takes
+  down what it made, waiting for a machine Mason is making at that moment,
+  then exits 130 (143, 129). A
   second one exits at once and can leave the machine to `stack down <id>` or
   reap. `stack image` destroys its builder the same way.
 - **The bucket** is `TESTING_SPACE`'s. The runner never makes or deletes a
@@ -751,10 +752,11 @@ it; a test file of another checkout blocks. In order:
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).
 10. Every lease is released, in reverse order, and a stack the run brought
-    up is taken down, whatever happened. A SIGINT (Ctrl-C) or SIGTERM (a
-    job's time limit) mid-run does the same at once, says so, and exits 130
-    or 143, with `result.json` written first: a `harness-error` whose reason
-    is `interrupted by SIGINT` (or `SIGTERM`). An outcome the run had
+    up is taken down, whatever happened. A SIGINT (Ctrl-C), a SIGTERM (a
+    job's time limit) or a SIGHUP (a closed terminal or SSH session) mid-run
+    does the same at once, says so, and exits 130, 143 or 129, with
+    `result.json` written first: a `harness-error` whose reason is
+    `interrupted by SIGINT` (or the other signal). An outcome the run had
     reached before the signal (the scenario ended, or a setup step broke)
     keeps its own status and reason. A signal while goldens are accepted
     lets the checkpoint in hand finish and starts no other: `result.json`
