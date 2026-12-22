@@ -916,6 +916,7 @@ export function moduleWorld(): ModuleWorld {
       'package.json': {
         name: 'edge-core-js',
         version: '2.56.0',
+        main: './lib/index.js',
         dependencies: { 'edge-sync-client': '^0.2.9' }
       }
     },
@@ -1170,8 +1171,8 @@ export function scriptedExec(): ScriptedExec {
       const shell = file === 'sh' && args[0] === '-c'
       const command = shell
         ? args[1].replace(PATH_PREFIX, '')
-        : file === 'npm'
-        ? `npm ${args.join(' ')}`
+        : file === 'npm' || file === 'tar'
+        ? `${file} ${args.join(' ')}`
         : undefined
       fake.calls.push({
         file,
@@ -1214,7 +1215,10 @@ export function scriptedExec(): ScriptedExec {
         mkdirSync(join(cwd, 'node_modules'), { recursive: true })
         return ok()
       }
-      const pack = /^npm pack --pack-destination (\S+)$/.exec(command)
+      const pack =
+        /^npm pack --ignore-scripts=false --pack-destination (\S+)$/.exec(
+          command
+        )
       if (pack != null) {
         const pkg = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'))
         writeFileSync(

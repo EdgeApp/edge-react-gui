@@ -2,14 +2,17 @@ import assert from 'node:assert/strict'
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   writeFileSync
 } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { before, describe, it } from 'node:test'
 
 import { defaultConfig } from '../../config'
+import { execFile } from '../../exec'
 import { forgetAll } from '../../redact'
 import { fakeClock } from '../../test/fakeClock'
 import {
@@ -27,6 +30,7 @@ import { MODULES } from '../compositions'
 import { LOCK_FILE, type LockHolder, readHolder } from '../dirLock'
 import {
   checkLocalPack,
+  checkPackedMain,
   LOCAL_PACK_TIMEOUT_MS,
   localPack,
   type LocalPackContext,
@@ -175,7 +179,7 @@ describe('the local pack', () => {
       [
         'npm install --package-lock-only --ignore-scripts --no-audit --no-fund',
         'npm ci --ignore-scripts --no-audit --no-fund',
-        'npm pack --pack-destination .e2e-pack'
+        'npm pack --ignore-scripts=false --pack-destination .e2e-pack'
       ]
     )
     for (const call of shells) {
@@ -268,7 +272,7 @@ describe('the local pack', () => {
       exec.calls.filter(call => call.file === 'sh').map(call => call.command),
       [
         'npm ci --ignore-scripts --no-audit --no-fund',
-        'npm pack --pack-destination .e2e-pack'
+        'npm pack --ignore-scripts=false --pack-destination .e2e-pack'
       ]
     )
   })
@@ -281,6 +285,44 @@ describe('the local pack', () => {
     const dir = exec.calls.find(call => call.file === 'sh')!.cwd!
     assert.match(dir, /_[1-9A-HJ-NP-Za-km-z]{4}$/)
     assert.equal(existsSync(dir), false)
+  })
+
+  it('refuses a tarball without package.json’s main, uploading and recording nothing', async () => {
+    const { ctx, dev } = harness()
+    const inner = ctx.exec
+    const looked: string[][] = []
+    ctx.exec = async (file, args, options) => {
+      if (file === 'tar') {
+        looked.push(args)
+        return { code: 1, stdout: '', stderr: 'Not found in archive' }
+      }
+      return await inner(file, args, options)
+    }
+    await assert.rejects(
+      localPack(ctx, core()),
+      /has no lib\/index\.js, package\.json's main \(tar: Not found in archive\)$/
+    )
+    assert.equal(looked.length, 1)
+    assert.equal(looked[0][2], 'package/lib/index.js')
+    assert.deepEqual(dev.puts, [])
+  })
+
+  it('reads package.json’s main from a real tarball', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-main-'))
+    mkdirSync(join(dir, 'package', 'lib'), { recursive: true })
+    writeFileSync(join(dir, 'package', 'package.json'), '{}')
+    writeFileSync(join(dir, 'package', 'lib', 'index.js'), '')
+    const tarball = join(dir, 'fixture.tgz')
+    const made = await execFile('tar', ['-czf', tarball, 'package'], {
+      cwd: dir
+    })
+    assert.equal(made.code, 0, made.stderr)
+    await checkPackedMain(execFile, { main: './lib/index.js' }, tarball)
+    await checkPackedMain(execFile, {}, tarball)
+    await assert.rejects(
+      checkPackedMain(execFile, { main: 'lib/node/index.js' }, tarball),
+      /has no lib\/node\/index\.js, package\.json's main/
+    )
   })
 
   it('records an existing name without building or uploading', async () => {
@@ -508,7 +550,7 @@ describe('the local pack', () => {
         'npm ci --ignore-scripts --no-audit --no-fund',
         ...(recipe?.build ?? []),
         ...(recipe?.commands ?? []).map(command => `command -v ${command}`),
-        'npm pack --pack-destination .e2e-pack'
+        'npm pack --ignore-scripts=false --pack-destination .e2e-pack'
       ]
     )
     for (const call of packing) {
@@ -518,6 +560,24 @@ describe('the local pack', () => {
       )
       assert.equal(call.env?.ANDROID_HOME, RUNNER_ENV.ANDROID_HOME)
     }
+  })
+
+  it('sets git-lfs’s filters for a zano pack, as its Masonfile does', () => {
+    // Without them `git lfs pull` exits 0 and leaves pointer files:
+    const env = MODULES['react-native-zano'].pack?.env ?? {}
+    const count = Number(env.GIT_CONFIG_COUNT)
+    const config = new Map(
+      Array.from({ length: count }, (_, i) => [
+        env[`GIT_CONFIG_KEY_${i}`],
+        env[`GIT_CONFIG_VALUE_${i}`]
+      ])
+    )
+    assert.deepEqual(Object.fromEntries(config), {
+      'url.https://github.com/.insteadOf': 'git@github.com:',
+      'filter.lfs.clean': 'git-lfs clean -- %f',
+      'filter.lfs.smudge': 'git-lfs smudge -- %f',
+      'filter.lfs.required': 'true'
+    })
   })
 
   it('blocks a native off a Mac, or on a Mac missing a tool, before any npm', async () => {

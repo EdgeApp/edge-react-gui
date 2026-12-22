@@ -217,6 +217,30 @@ export function packEnvOf(
   return { ...env, HUSKY: '0', CI: 'true' }
 }
 
+/**
+ * Fails unless the tarball holds package.json's `main`, as the Masonfiles'
+ * own `checkPackedMain` does, so a pack whose build never ran (its prepare
+ * skipped, say) is never uploaded or recorded: a name on the dev Space is
+ * reused for good, never replaced.
+ */
+export async function checkPackedMain(
+  exec: Exec,
+  pkg: { main?: unknown },
+  tarball: string
+): Promise<void> {
+  if (typeof pkg.main !== 'string' || pkg.main === '') return
+  const main = pkg.main.replace(/^\.\//, '')
+  const listed = await exec('tar', ['-tzf', tarball, `package/${main}`])
+  if (listed.code !== 0) {
+    const said = listed.stderr.trim()
+    throw new HarnessFault(
+      `the tarball ${tarball} has no ${main}, package.json's main${
+        said === '' ? '' : ` (tar: ${said})`
+      }`
+    )
+  }
+}
+
 /** Installs, builds, packs and uploads a module in its run's new worktree. */
 async function packIn(
   ctx: LocalPackContext,
@@ -258,9 +282,9 @@ async function packIn(
   }
 
   const pinned = Object.keys(m.pins).length > 0
+  const pkgPath = join(dir, 'package.json')
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
   if (pinned) {
-    const pkgPath = join(dir, 'package.json')
-    const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
     writeFileSync(
       pkgPath,
       `${JSON.stringify(applyPins(pkg, m.pins), null, 2)}\n`
@@ -274,7 +298,13 @@ async function packIn(
   for (const command of recipe.commands ?? [])
     await step(`check ${command}`, `command -v ${command}`)
   mkdirSync(join(dir, PACK_DIR), { recursive: true })
-  await step('npm pack', `npm pack --pack-destination ${PACK_DIR}`)
+  // The runner starts under `npm run`, which exports this repository's
+  // `ignore-scripts=true` (.npmrc) to its children; without the flag, npm
+  // would skip the prepare that builds the package and pack it unbuilt:
+  await step(
+    'npm pack',
+    `npm pack --ignore-scripts=false --pack-destination ${PACK_DIR}`
+  )
   const packed = readdirSync(join(dir, PACK_DIR)).filter(file =>
     file.endsWith('.tgz')
   )
@@ -283,6 +313,7 @@ async function packIn(
       `npm pack left ${packed.length} tarballs in ${PACK_DIR} for ${m.module}`
     )
   }
+  await checkPackedMain(ctx.exec, pkg, join(dir, PACK_DIR, packed[0]))
   renameSync(join(dir, PACK_DIR, packed[0]), join(dir, PACK_DIR, name))
   const bytes = readFileSync(join(dir, PACK_DIR, name))
   const sha512 = integrity(bytes)
