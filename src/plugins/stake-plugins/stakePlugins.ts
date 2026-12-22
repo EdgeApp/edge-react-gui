@@ -1,6 +1,7 @@
 import type { JsonObject } from 'edge-core-js'
 
 import { pluginMaps } from '../../pluginMaps'
+import { stackSwapPlugins } from '../../util/e2eStack'
 import { makeTronStakePlugin } from './currency/tronStakePlugin'
 import { makeGenericStakePlugin } from './generic/GenericStakePlugin'
 import { genericPlugins } from './generic/pluginInfo'
@@ -18,7 +19,9 @@ export const getStakePlugins = async (
   let loadedPlugins = loadedPluginsMap.get(pluginId)
   if (loadedPlugins != null) return loadedPlugins
 
-  const thorchainInit = pluginMaps.swapPlugins.thorchain
+  // The savers plugins take THORChain's hosts from the info server, so on a
+  // test stack they get its init without the client ID:
+  const thorchainInit = stackSwapPlugins(pluginMaps.swapPlugins).thorchain
   const tcInitOptions: JsonObject =
     typeof thorchainInit === 'object' && thorchainInit != null
       ? (thorchainInit as JsonObject)

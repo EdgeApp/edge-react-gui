@@ -11,6 +11,7 @@ import {
   shouldUseTestServers,
   SYNC_TEST_SERVER
 } from './maestro'
+import { isPlainObject } from './predicates'
 import { raceTimeout, TIMED_OUT } from './raceTimeout'
 
 /**
@@ -24,6 +25,12 @@ import { raceTimeout, TIMED_OUT } from './raceTimeout'
  * only by an edge-exchange-plugins that reads them: see `stackSwapInit`).
  * Every other request stays where it was: the CDN, and the currency
  * plugins', swap providers' and ramp providers' own hosts.
+ *
+ * A stack launch also runs with fewer keys, since the stack's info server
+ * can name hosts for some plugins: the currency plugins run without any key
+ * from `keys.json` or an overlay (`tableInputs` in `corePlugins.ts`), Rango
+ * is off, and THORChain and Maya run without their client ID
+ * (`stackSwapPlugins`).
  *
  * The file is read once, before the keys warm-up and the core context, and
  * cached, so the running app keeps the servers it started with until it is
@@ -334,6 +341,39 @@ export function stackSwapInit(
     ratesServers: [stack.ratesServer],
     ratesServersV3: [stack.ratesServer]
   }
+}
+
+/**
+ * The swap plugins' resolved inits (`pluginMaps.swapPlugins`) for this
+ * launch. With a saved stack, a plugin that takes its provider's hosts from
+ * the info server's `exchangeInfo` gets no credential, since the stack's
+ * info server could name any host to send it to:
+ *
+ * - `rango` puts its API key in every request and does not start without
+ *   one, so it is off: a plugin that throws as it starts shows a warning
+ *   over the app.
+ * - `thorchain` and `mayaprotocol` run without `ninerealmsClientId`, which
+ *   they do not need. The THORChain Savers stake plugins, which send the
+ *   same ID to the same hosts, take their init from here too.
+ * - `lifi` takes its hosts from there as well, and sends no credential.
+ *
+ * Every other swap plugin sends its key only to hosts written in its own
+ * code, and keeps it. An edge-exchange-plugins that adds a host list to
+ * `exchangeInfo` needs its plugin here. Without a stack the map is returned
+ * unchanged. Needs `loadE2eStack()` first, as `stackSwapInit` does.
+ */
+export function stackSwapPlugins(
+  swapPlugins: Record<string, unknown>
+): Record<string, unknown> {
+  if (e2eStackName() == null) return swapPlugins
+  const out: Record<string, unknown> = { ...swapPlugins, rango: false }
+  for (const id of ['thorchain', 'mayaprotocol']) {
+    const init = out[id]
+    if (!isPlainObject(init)) continue
+    const { ninerealmsClientId: _dropped, ...rest } = init
+    out[id] = rest
+  }
+  return out
 }
 
 /** The Help footer's stack line, or null without a stack. */

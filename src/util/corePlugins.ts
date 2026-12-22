@@ -9,7 +9,7 @@ import {
   buildUtxoPlugins,
   type CorePluginMaps
 } from './corePluginsTable'
-import { e2eStackName, stackSwapInit } from './e2eStack'
+import { e2eStackName, stackSwapInit, stackSwapPlugins } from './e2eStack'
 
 /**
  * The table's inputs: the resolved plugin maps, and whether this is a beta
@@ -21,9 +21,9 @@ import { e2eStackName, stackSwapInit } from './e2eStack'
  * can name any RPC host for a currency plugin, with a key templated into its
  * URL, so a real key would reach whoever runs that host. `config.json` still
  * turns on the plugins that need keys, which then run with none. The swap
- * plugins keep their keys: each sends its key only to its provider's own
- * address, never to a host the info server names, and most refuse to start
- * without one. Without a stack the plugins are built as they always were.
+ * plugins keep their keys, which most refuse to start without, except those
+ * whose provider's hosts the info server can name (`stackSwapPlugins`).
+ * Without a stack the plugins are built as they always were.
  */
 function tableInputs(): CorePluginMaps {
   const corePlugins =
@@ -32,7 +32,7 @@ function tableInputs(): CorePluginMaps {
       : resolvePluginMaps(CONFIG, {}).corePlugins
   return {
     corePlugins,
-    swapPlugins: pluginMaps.swapPlugins,
+    swapPlugins: stackSwapPlugins(pluginMaps.swapPlugins),
     betaFeatures: CONFIG.BETA_FEATURES
   }
 }
