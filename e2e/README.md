@@ -32,7 +32,7 @@ npm run -s e2e -- world build|verify <world> --stack <handle file>
 | Path                            | Holds                                                                                                                                                                                    |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                                                                     |
-| `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `swap`, `edgeCli`, `permissions`, `notifications`, `priceAlert`, `cleanUp`, `pollUntil`) and fixed `prices` |
+| `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `swap`, `edgeCli`, `permissions`, `notifications`, `priceAlert`, `cleanUp`, `pollUntil`, `links`, `edgeLogin`) and fixed `prices` |
 | `core/`                         | the spec, the harness, its context, checkpoints, goldens, media, world tooling, `validate`, the lint, `manifest`, `select`, lanes                                                        |
 | `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it                                                      |
 | `fixtures/`                     | `stack/apiKeys.json`, `stack/fixedRates.json`, `stack/coinrank.json`, `stack/captcha.json`, and one folder per world under `worlds/`                                                     |
@@ -135,8 +135,14 @@ wallets the CLI creates, renames and archives, which a signed-in phone shows
 within `PHONE_SYNC_MS`), `cliEnable2fa` (answers the backup code),
 `cliWaitForVoucher`, `cliApproveVoucher` and `cliRejectVoucher` (the login a
 phone's Approve Login screen shows a Lock ID for, which `readLockId` of
-`rigs/login.ts` reads, and after a rejection `waitForNewLockId`) and
-`cliLogout`.
+`rigs/login.ts` reads, and after a rejection `waitForNewLockId`),
+`cliLogout`, `cliAccountInfo` (who the session is, and whether an Edge login
+reached it), `cliSessionCount` (the sessions the engine holds),
+`cliRequestEdgeLogin` (a pending Edge login and the link a phone opens with
+`openAppLink` of `rigs/links.ts`, which `grantEdgeLogin` and `denyEdgeLogin`
+of `rigs/edgeLogin.ts` answer), `cliWaitForEdgeLogin` (until a grant signs
+the CLI in to the phone's account), `cliEdgeLoginHeld` (a denied login stays
+pending with no session for `EDGE_LOGIN_HOLD_MS`) and `cliCancelEdgeLogin`.
 `tests/platform/devices/tour.e2e.ts` signs the CLI in to the world's account,
 after its first checkpoint, and checks it lists the wallets the app shows.
 
