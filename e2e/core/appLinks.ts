@@ -13,3 +13,14 @@
 export function edgeLoginLinkOf(lobbyId: string): string {
   return `edge://edge/${encodeURIComponent(lobbyId)}`
 }
+
+/**
+ * The password recovery link for a recovery key,
+ * `edge://recovery?token=<key>`, the form the app parses on both platforms
+ * (`DeepLinkParser.ts`, `recovery`). The app signs out and asks for the
+ * account's username. The key is a secret: the runner hides it, as any key
+ * field the CLI answers.
+ */
+export function recoveryLinkOf(recoveryKey: string): string {
+  return `edge://recovery?token=${encodeURIComponent(recoveryKey)}`
+}
