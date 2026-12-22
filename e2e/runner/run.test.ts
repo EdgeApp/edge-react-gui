@@ -1781,6 +1781,122 @@ export default {
     assert.ok(!b.fake.devices.seen.some(row => row.path.includes('install')))
   })
 
+  it('sends a lease request riding an outage no more after a signal', async () => {
+    const b = await bench()
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    b.fake.devices.fail = ({ method, path }) =>
+      method === 'POST' && path === 'leases'
+        ? { status: 503, code: 'DAEMON_UNAVAILABLE', message: 'restarting' }
+        : undefined
+    const { sleep } = b.deps
+    b.deps.sleep = async ms => {
+      signals.send('SIGINT')
+      await sleep(ms)
+    }
+    const answer = await runTest(b.deps, options(b.testFile))
+    assert.deepEqual(signals.exits, [130])
+    assert.equal(answer.reason, 'interrupted by SIGINT')
+    assert.equal(
+      b.fake.devices.seen.filter(
+        row => row.method === 'POST' && row.path === 'leases'
+      ).length,
+      1
+    )
+  })
+
+  it('keeps a pass when the CLI session closes at a signal before the cleanup has ended', async () => {
+    const b = await bench(spec('async () => undefined', 'cli: true,'))
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    b.deps.edgeCli = async () => ({
+      open: () => ({
+        run: async () => ({ code: 0, stdout: '', stderr: '' }),
+        close: async () => {
+          signals.send('SIGINT')
+        }
+      })
+    })
+    b.deps.stackDown = async () => {
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    const runDir = join(b.checkout, 'closed')
+    const atExit = resultAtExit(signals, runDir)
+    const answer = await runTest(b.deps, options(b.testFile, { runDir }))
+    const written = await atExit
+    assert.deepEqual(signals.exits, [130])
+    for (const row of [written, answer]) {
+      assert.equal(row.status, 'passed')
+      assert.equal(row.reason, undefined)
+    }
+  })
+
+  it('records an accept a signal cut short, and starts no further checkpoint', async () => {
+    for (const fails of [false, true]) {
+      // A second checkpoint's candidate, beside the first's:
+      const b = await bench(
+        capturing(
+          `writeFileSync(file.replace('wallets-listed', 'wallets-again'), 'another')`
+        )
+      )
+      const signals = fakeSignals()
+      b.deps.signals = signals
+      const { devices, store } = b.deps
+      let onClosed = (): void => {}
+      const closed = new Promise<void>(resolve => {
+        onClosed = resolve
+      })
+      b.deps.devices = runDir => {
+        const client = devices(runDir)
+        return {
+          ...client,
+          close: async () => {
+            await client.close()
+            onClosed()
+          }
+        }
+      }
+      const { put } = store
+      store.put = async (key, bytes) => {
+        signals.send('SIGINT')
+        // The upload outlasts the rest of the cleanup, whose last call is
+        // the client's close:
+        await closed
+        await new Promise(resolve => setTimeout(resolve, 50))
+        if (fails) throw new Error('the bucket fell over')
+        await put(key, bytes)
+      }
+      const runDir = join(b.checkout, 'accepting')
+      const atExit = resultAtExit(signals, runDir)
+      await runTest(
+        b.deps,
+        options(b.testFile, {
+          stack: 'p07',
+          acceptGoldens: ['wallets-listed', 'wallets-again'],
+          runDir
+        })
+      )
+      const written = await atExit
+      assert.deepEqual(signals.exits, [130])
+      assert.equal(written.status, 'passed')
+      assert.equal(written.reason, undefined)
+      assert.equal(written.runner.acceptInterrupted, 'interrupted by SIGINT')
+      assert.equal(store.objects.size, fails ? 0 : 1)
+      const accepted: string[] = written.runner.accepted
+      assert.equal(accepted.length, fails ? 0 : 1)
+      if (!fails) assert.match(accepted[0], /wallets-listed/)
+      assert.equal(
+        b.deps.lines.includes('after the signal: the bucket fell over'),
+        fails
+      )
+      assert.ok(
+        b.deps.lines.some(line =>
+          line.startsWith('accepting goldens was interrupted by SIGINT;')
+        )
+      )
+    }
+  })
+
   it('keeps an outcome settled before a signal, which still sets the exit code', async () => {
     const failing = await bench(
       spec(`async () => { throw new Error('the wallet list is empty') }`)

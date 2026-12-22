@@ -755,7 +755,11 @@ it; a test file of another checkout blocks. In order:
     or 143, with `result.json` written first: a `harness-error` whose reason
     is `interrupted by SIGINT` (or `SIGTERM`). An outcome the run had
     reached before the signal (the scenario ended, or a setup step broke)
-    keeps its own status and reason. No later step of the run starts, and no
+    keeps its own status and reason. A signal while goldens are accepted
+    lets the checkpoint in hand finish and starts no other: `result.json`
+    has the reason in `runner.acceptInterrupted`, and `runner.accepted`
+    lists each golden whose pin file was rewritten. No later step of the
+    run starts, and no
     lease is asked for; one asked for already is waited for and released. A
     stack still coming up is taken down too: the bring-up stops, makes no
     machine after the signal, and a machine Mason is making at that moment
@@ -773,7 +777,8 @@ The runner merges its own `runner` object into `result.json`: `devices`
 (role → device id, lease id, class), `apps` (app kind → the app id it
 used), `setupFailed` (`{ phase, role, device }`
 when setup broke, and not when a signal ended it: `cli`, `build`, `stack`, `restore`, `lease`, `installApp`,
-`clearState`, `stackLink`, `launch` or `handoff`), and `masonOutage`. When
+`clearState`, `stackLink`, `launch` or `handoff`), `accepted` and
+`acceptInterrupted` (step 10), and `masonOutage`. When
 setup fails before the harness runs, the runner writes `result.json` itself.
 
 **Mason outages.** A call that is safe to send again (a listing, a lease, a

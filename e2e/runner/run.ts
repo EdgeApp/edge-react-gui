@@ -189,7 +189,10 @@ export interface RunnerRecord {
   >
   setupFailed?: { phase: SetupPhase; role?: string; device?: string }
   masonOutage?: { code: string; call: string; during: string }
+  /** The goldens accepted, each listed as its pin file is written. */
   accepted?: string[]
+  /** Why accepting goldens stopped early: the signal that ended the run. */
+  acceptInterrupted?: string
   /** App kind → the app id the run used (appIdsOf: --app, the settings' apps, else the build's bundle id). */
   apps?: Partial<Record<AppKind, string>>
   runDir: string
@@ -374,6 +377,10 @@ export async function runTest(
   let bringUp: Promise<unknown> | undefined
   // The lease being taken, which a signal can find still in flight too:
   let procuring: Promise<unknown> | undefined
+  // Accepting goldens, which rewrites pin files in the checkout, and whether
+  // it has yet to end:
+  let accept: Promise<unknown> | undefined
+  let acceptOpen = false
   let phase: SetupPhase | undefined
   let phaseRole: string | undefined
   let phaseDevice: string | undefined
@@ -483,6 +490,9 @@ export async function runTest(
         say(`could not take down ${stackId}: ${(error as Error).message}`)
       }
     }
+    // The checkpoint being accepted at a signal is finished, so the result
+    // lists every pin file that was rewritten:
+    await accept?.catch(() => undefined)
   }
   let cleaning: Promise<void> | undefined
   const cleanUpOnce = async (): Promise<void> => {
@@ -515,6 +525,16 @@ export async function runTest(
       status = 'harness-error'
       reason = errorMessage(interrupt.signal.reason)
       delete runner.setupFailed
+    }
+    if (interrupt.signal.aborted && acceptOpen) {
+      runner.acceptInterrupted = errorMessage(interrupt.signal.reason)
+      const accepted = runner.accepted ?? []
+      if (answer == null)
+        say(
+          `accepting goldens was ${runner.acceptInterrupted}; accepted: ${
+            accepted.length === 0 ? 'none' : accepted.join(', ')
+          }`
+        )
     }
     if (reason != null) reason = hide(reason)
     if (runDir !== '') {
@@ -955,7 +975,10 @@ export async function runTest(
       )
     if (options.acceptGoldens.length > 0 && store != null && accepting) {
       watch.during = 'accept'
-      const accepted = await acceptGoldens(store, {
+      const accepted: string[] = []
+      runner.accepted = accepted
+      acceptOpen = true
+      accept = acceptGoldens(store, {
         checkout,
         suite,
         stage,
@@ -963,9 +986,12 @@ export async function runTest(
         variants,
         runDir,
         accept: options.acceptGoldens,
-        say
+        say,
+        signal: interrupt.signal,
+        onAccepted: goldenKey => accepted.push(goldenKey)
       })
-      runner.accepted = accepted.map(row => row.goldenKey)
+      await accept
+      acceptOpen = false
     }
   } catch (error) {
     // What a signal broke after the outcome was settled does not change it:
@@ -980,8 +1006,11 @@ export async function runTest(
           ...(phaseRole == null ? {} : { role: phaseRole }),
           ...(phaseDevice == null ? {} : { device: phaseDevice })
         }
+      acceptOpen = false
       settle()
       say(`${status}: ${reason}`)
+    } else if (error !== interrupt.signal.reason) {
+      say(`after the signal: ${errorMessage(error)}`)
     }
   } finally {
     // 11. Releases in reverse order, then the stack, once, whether the run
