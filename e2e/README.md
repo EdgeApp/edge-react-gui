@@ -145,8 +145,9 @@ the CLI in to the phone's account), `cliEdgeLoginHeld` (a denied login stays
 pending with no session for `EDGE_LOGIN_HOLD_MS`), `cliCancelEdgeLogin`,
 `cliRecoveryKey` (the recovery key once questions set on a phone reach the
 CLI, for the link `recoveryLinkOf` spells, which `rigs/recovery.ts` answers on
-a phone signed out by `logOutToPin` of `rigs/securitySettings.ts`) and
-`cliSignInRefused` (a password sign-in that must fail with a given code)
+a phone signed out by `logOutToPin` of `rigs/securitySettings.ts`),
+`cliSignInRefused` (a password sign-in that must fail with a given code),
+`cliWaitForDuressLogin` (until a duress PIN set on a phone reaches the CLI)
 and `cliSignInWithPin` (a PIN sign-in, which opens the duress account for
 its duress PIN).
 `tests/platform/devices/tour.e2e.ts` signs the CLI in to the world's account,

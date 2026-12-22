@@ -18,6 +18,7 @@ import {
   cliSessionCount,
   cliSignInRefused,
   cliSignInWithPin,
+  cliWaitForDuressLogin,
   cliWaitForEdgeLogin,
   cliWaitForVoucher,
   cliWaitForWalletName,
@@ -632,5 +633,36 @@ describe('cliSignInWithPin', () => {
         'edge-cli login-with-pin exited 3: PASSWORD_ERROR: Invalid PIN'
       )
     )
+  })
+})
+
+describe('cliWaitForDuressLogin', () => {
+  const info = (canDuressLogin: boolean): Record<string, unknown> => ({
+    username: 'e2e-user',
+    loginMethod: 'password',
+    edgeLogin: false,
+    isDuressAccount: false,
+    canDuressLogin,
+    recoveryKey: null
+  })
+
+  it('looks again until the account can open its duress login', async () => {
+    const looks = inTurn([info(false), info(false), info(true)])
+    const { ctx, calls } = makeCliContext(() => json(looks()))
+    const { clock, sleeps } = makeFakeClock()
+    await cliWaitForDuressLogin(ctx, clock)
+    expect(sleeps).toEqual([PEER_POLL_MS, PEER_POLL_MS])
+    expect(calls).toEqual(Array(3).fill(['account-info']))
+  })
+
+  it('fails at its deadline', async () => {
+    const { ctx } = makeCliContext(() => json(info(false)))
+    const { clock, sleeps } = makeFakeClock()
+    await expect(cliWaitForDuressLogin(ctx, clock)).rejects.toThrow(
+      new CheckpointFailure(
+        "edge-cli's account-info has no duress login within 90 s"
+      )
+    )
+    expect(sleeps).toHaveLength(PEER_SYNC_MS / PEER_POLL_MS)
   })
 })

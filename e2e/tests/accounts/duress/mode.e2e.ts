@@ -12,6 +12,7 @@ import {
   cliRequirePlugins,
   cliSignIn,
   cliSignInWithPin,
+  cliWaitForDuressLogin,
   cliWalletChanges,
   PHONE_SYNC_MS
 } from '../../../rigs/edgeCli'
@@ -110,10 +111,12 @@ export default defineHarness({
         expect: [{ text: CHANGE_DURESS_PIN }, { text: DISABLE_DURESS }]
       })
 
-      // The peer learns the duress login from a password login's reply, then
-      // the duress PIN opens it there:
+      // The peer learns the duress login from a password login's reply,
+      // which core applies after the login itself answers, then the duress
+      // PIN opens it there:
       await cliLogout(ctx)
       await cliSignIn(ctx, account)
+      await cliWaitForDuressLogin(ctx)
       await cliLogout(ctx)
       await cliSignInWithPin(ctx, account.username, duressPin)
       const info = await cliAccountInfo(ctx)
