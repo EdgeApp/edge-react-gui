@@ -563,9 +563,10 @@ export async function runTest(
 
   // A signal runs the cleanup, waiting for one already running, writes the
   // result, and then exits with the shell's code for it; a second signal
-  // writes the result and exits at once. The same signal within SIGNAL_ECHO_MS of the first is that one delivered
-  // twice (by the terminal and by npm), and is ignored. The handlers come off
-  // when the run ends by itself.
+  // writes the result and exits at once. The same signal within
+  // SIGNAL_ECHO_MS of the first is that one delivered twice (by the terminal
+  // and by npm), and is ignored. The handlers come off when the run ends by
+  // itself.
   const signals = deps.signals ?? PROCESS_SIGNALS
   let first: { signal: RunSignal; at: number } | undefined
   let exiting: Promise<void> | undefined
