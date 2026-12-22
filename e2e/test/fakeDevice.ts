@@ -71,7 +71,30 @@ export interface FakeDeviceOptions {
   mergedLabels?: boolean
   /** Error codes thrown by name: `command` → `code`. */
   faults?: Record<string, string>
+  /**
+   * How the screen changes once a tap lands, by the tap's text, id or point:
+   * `show` and `hide` build such a change.
+   */
+  tapMoves?: Record<string, ScreenMove>
 }
+
+/** A change to the fake's screen of texts. */
+export type ScreenMove = (screen: string[]) => void
+
+/** Puts texts on the screen. */
+export const show =
+  (...texts: string[]): ScreenMove =>
+  screen => {
+    screen.push(...texts)
+  }
+
+/** Takes texts off the screen. */
+export const hide =
+  (...texts: string[]): ScreenMove =>
+  screen => {
+    const left = screen.filter(text => !texts.includes(text))
+    screen.splice(0, screen.length, ...left)
+  }
 
 /** What a scripted command answers of its step result. */
 type Outcome = Pick<StepResult, 'data' | 'outputs'>
@@ -271,6 +294,7 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
       else if (params.text != null && opts.labelsDoNotFocus !== true) {
         focused = params.text
       }
+      opts.tapMoves?.[name]?.(screen)
       return undefined
     },
     inputText(params) {
