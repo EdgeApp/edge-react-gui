@@ -1,5 +1,6 @@
 import {
   asArray,
+  asBoolean,
   asDate,
   asEither,
   asMaybe,
@@ -13,6 +14,7 @@ import { base16, base64 } from 'rfc4648'
 import { EXIT } from '../../src/cli/client/exitCodes'
 import { asErrorBody } from '../../src/cli/engine/errors'
 import { errorMessage } from '../../src/util/errorMessage'
+import { edgeLoginLinkOf } from '../core/appLinks'
 import { type CliOptions, type CliResult, parseCliJson } from '../core/cliCalls'
 import type { EdgeE2eContext, WorldAccount } from '../core/context'
 import { CheckpointFailure, HarnessError } from '../core/result'
@@ -402,4 +404,189 @@ const asEnableOtpAnswer = asObject({ otpKey: asString })
 export async function cliEnable2fa(ctx: EdgeE2eContext): Promise<string> {
   const { otpKey } = await cliOk(ctx, ['enable-otp'], asEnableOtpAnswer)
   return otpKey
+}
+
+/**
+ * `account-info`: who the CLI's session is, and how it was reached.
+ * `loginMethod` is the engine's record of the login that made the session
+ * (`edge` for an Edge login). `edgeLogin` is core's flag for a login that
+ * holds no root login key, which an Edge login of the app's own app id, as
+ * the CLI's is, does hold: it stays false there.
+ */
+const asAccountInfo = asObject({
+  username: asString,
+  loginMethod: asString,
+  edgeLogin: asBoolean,
+  isDuressAccount: asBoolean,
+  canDuressLogin: asBoolean,
+  recoveryKey: asStringOrNull
+})
+
+export type CliAccountInfo = ReturnType<typeof asAccountInfo>
+
+/**
+ * `account-info` for the CLI's session, cleaned to what scenarios read. The
+ * runner hides `recoveryKey` in everything it writes, as any key field.
+ */
+export async function cliAccountInfo(
+  ctx: EdgeE2eContext
+): Promise<CliAccountInfo> {
+  return await cliOk(ctx, ['account-info'], asAccountInfo)
+}
+
+/** `engine-sessions`: a bare array, one entry per session the engine holds. */
+const asSessionsAnswer = asArray(asObject({}))
+
+/** How many sessions the CLI's engine holds, of any account. */
+export async function cliSessionCount(ctx: EdgeE2eContext): Promise<number> {
+  const sessions = await cliOk(ctx, ['engine-sessions'], asSessionsAnswer)
+  return sessions.length
+}
+
+/**
+ * A pending Edge login, as `request-edge-login` and `poll-edge-login`
+ * answer it. Its `session` is read only for its username: the session id is
+ * the runner's to hide.
+ */
+const asPendingEdgeLogin = asObject({
+  pendingId: asString,
+  lobbyId: asString,
+  uri: asString,
+  state: asString,
+  session: asEither(asObject({ username: asString }), asNull),
+  error: asStringOrNull
+})
+
+type PendingEdgeLogin = ReturnType<typeof asPendingEdgeLogin>
+
+/** What a scenario needs of a pending Edge login: its handle and its link. */
+export interface CliEdgeLoginRequest {
+  pendingId: string
+  uri: string
+}
+
+/**
+ * Opens an Edge login request from the CLI, signed in or not, and answers
+ * its handle and the link a phone opens to answer it. `--no-wait` returns
+ * at once; `poll-edge-login` follows it from there. The request must be
+ * pending, and its link the lobby's.
+ */
+export async function cliRequestEdgeLogin(
+  ctx: EdgeE2eContext
+): Promise<CliEdgeLoginRequest> {
+  const pending = await cliOk(
+    ctx,
+    ['request-edge-login', '--no-wait'],
+    asPendingEdgeLogin
+  )
+  if (pending.state !== 'pending')
+    throw new CheckpointFailure(
+      `edge-cli request-edge-login answered state ${pending.state}, not pending`
+    )
+  const link = edgeLoginLinkOf(pending.lobbyId)
+  if (pending.uri !== link)
+    throw new CheckpointFailure(
+      `edge-cli request-edge-login answered the link ${pending.uri}, not the lobby's ${link}`
+    )
+  return { pendingId: pending.pendingId, uri: pending.uri }
+}
+
+/** One look at a pending Edge login. */
+async function pollEdgeLogin(
+  ctx: EdgeE2eContext,
+  pendingId: string
+): Promise<PendingEdgeLogin> {
+  return await cliOk(ctx, ['poll-edge-login', pendingId], asPendingEdgeLogin)
+}
+
+/** A pending Edge login as a failure names it: its state and any error. */
+const edgeLoginSaid = (pending: PendingEdgeLogin): string =>
+  pending.error == null
+    ? `state ${pending.state}`
+    : `state ${pending.state} (${pending.error})`
+
+/**
+ * Waits until the phone has granted the CLI's Edge login, which then holds
+ * a session of the account the phone is signed in to. A login that errors
+ * or closes fails at once, and so does a session of another account.
+ */
+export async function cliWaitForEdgeLogin(
+  ctx: EdgeE2eContext,
+  pendingId: string,
+  username: string,
+  clock?: WaitClock
+): Promise<void> {
+  await pollUntil(
+    async () => await pollEdgeLogin(ctx, pendingId),
+    pending => {
+      if (
+        pending.state === 'error' ||
+        pending.state === 'closed' ||
+        (pending.state === 'done' && pending.error != null)
+      )
+        throw new CheckpointFailure(
+          `edge-cli's Edge login ended in ${edgeLoginSaid(pending)}`
+        )
+      if (pending.state !== 'done' || pending.session == null) return
+      if (pending.session.username !== username)
+        throw new CheckpointFailure(
+          `edge-cli's Edge login signed in to ${pending.session.username}, not ${username}`
+        )
+      return pending
+    },
+    {
+      timeoutMs: PEER_SYNC_MS,
+      intervalMs: PEER_POLL_MS,
+      failure: last =>
+        `edge-cli's Edge login is not done within ${
+          PEER_SYNC_MS / 1000
+        } s: it is last in ${edgeLoginSaid(last)}`,
+      clock
+    }
+  )
+}
+
+/**
+ * How long a denied Edge login is watched for a session that must not come.
+ * A grant reaches the CLI's poll within seconds, as the phone's reply lands
+ * in the lobby the CLI's core is already watching.
+ */
+export const EDGE_LOGIN_HOLD_MS = 20000
+
+/**
+ * Checks that the CLI's Edge login stays pending, with no session, for
+ * `EDGE_LOGIN_HOLD_MS`: after a phone denies it, nothing may sign the CLI
+ * in. Fails at the first look where it has moved on.
+ */
+export async function cliEdgeLoginHeld(
+  ctx: EdgeE2eContext,
+  pendingId: string,
+  clock: WaitClock = {}
+): Promise<void> {
+  const {
+    now = Date.now,
+    sleep = async (ms: number) => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    }
+  } = clock
+  const deadline = now() + EDGE_LOGIN_HOLD_MS
+  for (;;) {
+    const pending = await pollEdgeLogin(ctx, pendingId)
+    if (pending.state !== 'pending' || pending.session != null)
+      throw new CheckpointFailure(
+        `edge-cli's denied Edge login left pending: it is in ${edgeLoginSaid(
+          pending
+        )}${pending.session == null ? '' : ', with a session'}`
+      )
+    if (now() >= deadline) return
+    await sleep(PEER_POLL_MS)
+  }
+}
+
+/** Cancels the CLI's pending Edge login, and any session it made. */
+export async function cliCancelEdgeLogin(
+  ctx: EdgeE2eContext,
+  pendingId: string
+): Promise<void> {
+  await cliOk(ctx, ['cancel-request', pendingId], asObject({}))
 }
