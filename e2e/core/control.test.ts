@@ -1,18 +1,9 @@
 /**
  * @jest-environment node
  */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { describe, expect, it } from '@jest/globals'
 
-import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
-
-import {
-  asStackHandle,
-  ControlError,
-  makeControlClient,
-  readStackHandle
-} from './control'
+import { asStackHandle, ControlError, makeControlClient } from './control'
 
 const stack = {
   name: 'p01',
@@ -26,19 +17,9 @@ const stack = {
   commits: { login: 'abc' }
 }
 
-let dir: string
-beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'control-test-'))
-})
-afterEach(() => {
-  rmSync(dir, { recursive: true, force: true })
-})
-
 describe('stack handles', () => {
   it('reads the stack object, or a ledger holding it', () => {
-    const path = join(dir, 'handle.json')
-    writeFileSync(path, JSON.stringify({ id: 'e2e-x', stack }))
-    expect(readStackHandle(path)).toEqual(stack)
+    expect(asStackHandle({ id: 'e2e-x', stack })).toEqual(stack)
     expect(asStackHandle({ ...stack, commits: undefined }).commits).toEqual({})
   })
 

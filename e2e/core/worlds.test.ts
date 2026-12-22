@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -25,7 +25,7 @@ import {
   loginIdToBase64,
   type OpenContextOptions,
   pluginIdsFor,
-  readStackHarnessKey,
+  stackHarnessKey,
   verifyWorld,
   type WorldDeps,
   type WorldSpec,
@@ -245,34 +245,28 @@ describe('helpers', () => {
     expect(loginIdToBase64(base58.encode(ROOT))).toBe(ROOT_B64)
   })
 
-  it("reads the harness pair from a stack's handle and checks its shape", () => {
-    const path = join(dir, 'stack.json')
+  it("takes the harness pair from a stack's handle and checks its shape", () => {
+    const path = '/stacks/p01.json'
     const pair = { apiKey: 'k', apiSecret: 'ab01' }
     const cli = { apiKey: 'c', apiSecret: 'cd' }
-    writeFileSync(
-      path,
-      JSON.stringify({ version: 3, apiKeys: { harness: pair, cli } })
-    )
-    expect(readStackHarnessKey(path)).toEqual(pair)
+    const record = { version: 3, apiKeys: { harness: pair, cli } }
+    expect(stackHarnessKey(record, path)).toEqual(pair)
+    // A ledger holding the handle under `stack`, as asStackHandle takes it:
+    expect(stackHarnessKey({ stack: record }, path)).toEqual(pair)
     // A handle from before stacks made their own pairs:
-    writeFileSync(path, JSON.stringify({ version: 2, name: 'p01' }))
-    expect(() => readStackHarnessKey(path)).toThrow(
+    expect(() => stackHarnessKey({ version: 2, name: 'p01' }, path)).toThrow(
       `${path} holds no harness key`
     )
-    writeFileSync(
-      path,
-      JSON.stringify({ apiKeys: { harness: { apiSecret: 'ab' } } })
-    )
-    expect(() => readStackHarnessKey(path)).toThrow(
-      'apiKeys.harness.apiKey is missing'
-    )
-    writeFileSync(
-      path,
-      JSON.stringify({ apiKeys: { harness: { apiKey: 'k', apiSecret: 'AB' } } })
-    )
-    expect(() => readStackHarnessKey(path)).toThrow(
-      'apiKeys.harness.apiSecret must be lowercase hex'
-    )
+    for (const bad of [
+      { apiSecret: 'ab' },
+      { apiKey: 'a b', apiSecret: 'ab' },
+      { apiKey: 'k', apiSecret: 'AB' },
+      { apiKey: 'k', apiSecret: 'ab'.repeat(33) }
+    ]) {
+      expect(() =>
+        stackHarnessKey({ apiKeys: { harness: bad } }, path)
+      ).toThrow(`${path}: apiKeys.harness must hold an apiKey and an apiSecret`)
+    }
   })
 })
 

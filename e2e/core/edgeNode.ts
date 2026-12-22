@@ -83,7 +83,8 @@ let registered: Set<string> | undefined
 
 /**
  * edge-core-js's Node build, pointed at a stack's login, info and sync servers
- * and signing with a fixture key. Plugins register once per process, since
+ * and signing with `key`, the stack's own harness pair. Plugins register once
+ * per process, since
  * edge-core-js locks its plugin list.
  */
 export async function openNodeContext(

@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-
 import type { CoinrankInput } from '../stack/coinrank'
 import type { CouchDoc } from '../stack/couch'
 import type { FixedRates } from '../stack/fixedRates'
@@ -119,9 +117,14 @@ function optionalHost(
   return raw == null ? {} : { [service]: asUrl(raw, `stack.hosts.${service}`) }
 }
 
-export function asStackHandle(raw: unknown): StackHandle {
+/** The handle in a parsed file: the file itself, or a ledger's `stack`. */
+export function unwrapStack(raw: unknown): Record<string, unknown> {
   const outer = asRecord(raw, 'stack handle')
-  const stack = asRecord(outer.stack ?? outer, 'stack handle')
+  return asRecord(outer.stack ?? outer, 'stack handle')
+}
+
+export function asStackHandle(raw: unknown): StackHandle {
+  const stack = unwrapStack(raw)
   const hosts = asRecord(stack.hosts, 'stack.hosts')
   const control = asRecord(stack.control, 'stack.control')
   return {
@@ -142,10 +145,6 @@ export function asStackHandle(raw: unknown): StackHandle {
     },
     commits: (stack.commits ?? {}) as Record<string, string>
   }
-}
-
-export function readStackHandle(path: string): StackHandle {
-  return asStackHandle(JSON.parse(readFileSync(path, 'utf8')))
 }
 
 export function makeControlClient(

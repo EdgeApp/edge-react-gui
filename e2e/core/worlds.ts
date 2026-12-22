@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import baseX from 'base-x'
@@ -12,7 +12,8 @@ import {
   type WorldFiles,
   type WorldWallet
 } from '../stack/world'
-import type { ControlClient, StackHandle } from './control'
+import { type ApiKeyPair, isApiKeyPair } from './apiKeys'
+import { type ControlClient, type StackHandle, unwrapStack } from './control'
 
 const base58 = baseX(
   '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
@@ -28,13 +29,6 @@ export interface WorldSpec {
     ipValidation: 'bypass' | 'enforce'
     wallets: Array<{ type: string; name: string }>
   }>
-}
-
-/** An API key pair, as a stack's handle holds it. */
-export interface ApiKeyPair {
-  apiKey: string
-  /** Lowercase hex, 1 to 32 bytes. */
-  apiSecret: string
 }
 
 export interface OpenContextOptions {
@@ -59,32 +53,29 @@ export interface WorldDeps {
   walletTimeoutMs?: number
 }
 
-const API_SECRET = /^(?:[0-9a-f]{2}){1,32}$/
-
 /**
- * The `harness` pair of a stack's handle file, the record `stack up` and
- * `stack handle` write to `~/.cache/edge-e2e/stacks/<id>.json`, checking its
- * shape. Each stack makes the pair for itself and registers it on its own
- * login server; the repository holds no key that can create accounts. A
- * handle from before stacks made their own pairs, or the harness's
- * four-field handle, has none.
+ * The `harness` pair of a stack's handle, already parsed from the file at
+ * `path`: the record `stack up` and `stack handle` write to
+ * `~/.cache/edge-e2e/stacks/<id>.json`, or a ledger holding it under `stack`
+ * (`unwrapStack`). Each stack makes the pair for itself and registers it on
+ * its own login server, so the repository does not hold it. The fixture's
+ * public `app` pair can create accounts on a stack too, but the world tooling
+ * never signs with it. A handle from before stacks made their own pairs, or
+ * the harness's four-field handle, has none.
  */
-export function readStackHarnessKey(path: string): ApiKeyPair {
-  const raw = JSON.parse(readFileSync(path, 'utf8')) as {
-    apiKeys?: { harness?: Partial<ApiKeyPair> }
+export function stackHarnessKey(raw: unknown, path: string): ApiKeyPair {
+  const { apiKeys } = unwrapStack(raw) as {
+    apiKeys?: { harness?: unknown } | null
   }
-  const pair = raw?.apiKeys?.harness
+  const pair = apiKeys?.harness
   if (pair == null) {
     throw new TypeError(
       `${path} holds no harness key: pass the stack's own handle (stack up and stack handle write it to ~/.cache/edge-e2e/stacks/<id>.json). A stack brought up before stacks made their own keys has none; bring up a new one`
     )
   }
-  if (typeof pair.apiKey !== 'string' || !/^\S+$/.test(pair.apiKey)) {
-    throw new TypeError(`${path}: apiKeys.harness.apiKey is missing`)
-  }
-  if (typeof pair.apiSecret !== 'string' || !API_SECRET.test(pair.apiSecret)) {
+  if (!isApiKeyPair(pair)) {
     throw new TypeError(
-      `${path}: apiKeys.harness.apiSecret must be lowercase hex`
+      `${path}: apiKeys.harness must hold an apiKey and an apiSecret in lowercase hex, 1 to 32 bytes`
     )
   }
   return { apiKey: pair.apiKey, apiSecret: pair.apiSecret }
