@@ -9,8 +9,15 @@ import {
 const NOT_FINDING = ['timeout', 'label']
 
 /**
+ * A text a phone matches as a whole label, `^…$`, with no other regular
+ * expression character inside: the hierarchy holds it as the inner text.
+ */
+const WHOLE_LABEL = /^\^([^\\^$.*+?()[\]{}|]*)\$$/
+
+/**
  * Taps an element, once more if the first tap fails as a step, then, for a
- * bare text or id, at the centre the hierarchy gives for it. Edge's animated
+ * bare text or id, at the centre the hierarchy gives for it. A whole-label
+ * text, `^3$`, is looked up there as its inner text. Edge's animated
  * scenes can swallow a tap that lands while they move. Only a step failure
  * (Mason's COMMAND_FAILED) is tapped again; any other error is thrown at
  * once, since that tap may have landed and is never sent again.
@@ -35,7 +42,12 @@ export async function tapFirm(
     const keys = Object.keys(selector).filter(key => !NOT_FINDING.includes(key))
     const plain = keys.length === 1 && (keys[0] === 'text' || keys[0] === 'id')
     if (!plain) throw error
-    const node = findInHierarchy(await device.hierarchy(), selector)
+    const whole =
+      selector.text == null ? undefined : WHOLE_LABEL.exec(selector.text)?.[1]
+    const node = findInHierarchy(
+      await device.hierarchy(),
+      whole == null ? selector : { ...selector, text: whole }
+    )
     if (node?.bounds == null) throw error
     await tapCenter(device, { bounds: node.bounds })
   }
