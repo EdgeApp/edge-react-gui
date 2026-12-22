@@ -83,10 +83,8 @@ export interface DirectionSupportData {
  * and crypto amounts are set to 0 and the user is taken to the provider's
  * website to view the quote.
  *
- * Edge's ramp constraints, including the info server's `rampQuoteFilter`,
- * apply to each payment type as they do for the other ramp plugins: a
- * request they turn off for every payment type is not supported, and a
- * quote request gets no quote for a payment type they turn off.
+ * The shared ramp constraints apply on top of the plugin's support data, so
+ * the info server's `rampQuoteFilter` can turn a provider off remotely.
  *
  * @param pluginId - The plugin ID
  * @param externalConfig - The external ramp plugin config
@@ -170,10 +168,11 @@ export function createExternalRampPlugin(
         return []
       }
 
-      const paymentTypes = support.paymentTypes.filter(paymentType =>
+      const allowedTypes = support.paymentTypes.filter(paymentType =>
         validateRampQuoteRequest(pluginId, request, paymentType)
       )
-      return paymentTypes.map(
+
+      return allowedTypes.map(
         (paymentType): RampQuote => ({
           pluginId,
           partnerIcon: externalConfig.partnerIcon,

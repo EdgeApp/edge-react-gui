@@ -1,13 +1,16 @@
-import type { Setup, Stage, Tools } from '@mason/types'
-import { readdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import type { NodeSelector, Setup, Stage, Tools } from '@mason/types'
+import { createHash } from 'node:crypto'
+import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { basename, join } from 'node:path'
 
 // Runs the Jest suite, then builds Edge for iOS on a macOS arm64 machine and
-// for Android on a Linux x86_64 machine, or on a Mac when no Linux machine is
-// free. All come from the master's temporary cloud pools: a stage's node type
-// is what starts a pool machine, and its os and arch keep it on the right
-// kind of machine. The tests take whichever of the two is free, Linux first,
-// and a failure stops the builds.
+// for Android on a Linux machine, or on a Mac when no Linux machine is free.
+// Every stage asks for an on-prem machine before a cloud one: a free on-prem
+// node, then an on-prem pool machine, then a cloud pool machine. A node's
+// type (on-prem or cloud) says where it runs, the builder label marks one
+// that builds, and its os and arch keep a stage on the right kind of
+// machine. The tests take whichever is free, Linux first, and a failure
+// stops the builds.
 //
 // Every tool the builds use is in the stages' tools. Node, Java, the Android
 // SDK (its licences accepted here) and CocoaPods install on demand, so a
@@ -25,11 +28,11 @@ import { join } from 'node:path'
 // per-ABI APKs android/app/build.gradle gives N+1 and N+2 are published as
 // variants of the same build. The AAB is kept as the run's artifact.
 //
-// Android is built on a pool machine and signed on the local network: the
+// Android is built on a builder machine and signed on the local network: the
 // build stage stashes its APKs, which go over its link to the master, and
-// the sign stage, on the node labelled android-signing (Jack3's own worker),
-// takes them without a checkout, signs each with the branch's release
-// keystore and publishes the signed APKs to Mason's install page. Only that
+// the sign stage, on an on-prem Mac labelled android-signing, takes them
+// without a checkout, signs each with the branch's release keystore and
+// publishes the signed APKs to Mason's install page. Only that
 // stage declares the keystores and deploy-config.json, which holds their
 // aliases and passwords, so they reach no other node. The AAB, kept as the
 // run's artifact, still carries the repository's test keystore
@@ -60,10 +63,34 @@ import { join } from 'node:path'
 // share with a shipped Jenkins build would otherwise symbolicate its crashes
 // against these files.
 //
+// Every run also builds the CLI, as app.edge.cli, in a group of its own
+// beside the app's builds, after the tests: on a Mac for macOS (arm64) and on
+// a Linux machine for Linux (x64), so each compiles its own platform's Node
+// signer. Each builds a release (scripts/buildCliRelease.ts): a tarball
+// holding a Node.js runtime and the CLI's package, whose dependencies
+// install.sh then installs with that runtime's npm, so a machine needs no
+// Node.js of its own; and install.sh and SHA256SUMS. Each installs its
+// tarball as `curl … | bash` would and runs the offline suites against it,
+// then keeps the release as the run's app.edge.cli.<platform> artifact.
+// app.edge.cli is an app of this project, and both stages publish it, so
+// Mason lists the runs under it as well as under the app's ID, and reserves
+// its build numbers.
+// Master's version is package.json's; any other branch's is a development
+// version, package.json's plus -dev-<branch> (4.53.1-dev-paul-cli). Nothing
+// is published by default: a run requested with publishCli adds a release
+// stage, which publishes both platforms on GitHub as cli-v<version>, never
+// marked latest, since the repository's latest release is the app's; a
+// development version goes up as a prerelease. That stage alone declares
+// CLI_RELEASE_GITHUB_TOKEN, and it has no checkout, so nothing an npm install
+// brought in runs beside the token.
+//
 // This needs a Mason master with stage configs, ctx.writeSecretFile,
 // build-number blocks, published variants, node selector lists, the
 // cocoapods and androidLicenses tools, and the setup label (so the signing
-// node, which lacks it, never runs a branch's setup).
+// node, which lacks it, never runs a branch's setup). The CLI's Linux stage
+// asks for build-essential, which a Linux node's privileged helper installs
+// (a pool machine runs `mason worker --install` as root): node-gyp needs make
+// and a C compiler to build the CLI's signer there.
 
 const APP = 'co.edgesecure.app'
 
@@ -89,6 +116,7 @@ const SHIPPED = ['GoogleService-Info.plist', 'google-services.json']
 const SECRET_DIRECTORIES: Record<string, string> = {
   'config.json': '.',
   'edgeKey.json': '.',
+  'edgeCliKey.json': '.',
   'keys.json': '.',
   'deploy-config.json': '.',
   'GoogleService-Info.plist': 'ios/edge',
@@ -106,6 +134,31 @@ export function secretDirectory(name: string): string | undefined {
 const SHARED_SECRETS = ['config.json', 'edgeKey.json', 'keys.json']
 const IOS_SECRETS = [...SHARED_SECRETS, 'GoogleService-Info.plist']
 const ANDROID_SECRETS = [...SHARED_SECRETS, 'google-services.json']
+/** What the CLI's package reads: the key pair its Node signer is built from. */
+const CLI_SECRETS = ['edgeCliKey.json']
+/**
+ * The CLI's app ID, an app of this project: the cli stages publish it, which
+ * lists their runs under it and reserves its build numbers. Nothing calls
+ * ctx.publish for it, since its tarballs are no installable package; they are
+ * run artifacts named after it.
+ */
+const CLI_APP = 'app.edge.cli'
+/** The cli group's stages, one per platform, which a requested release gathers. */
+const CLI_STAGES = ['cli/mac', 'cli/linux']
+/**
+ * The repository whose releases carry the CLI, and the value secret holding
+ * a token that publishes them there (contents: write). Only the release
+ * stage, added on request, declares it.
+ */
+const CLI_REPOSITORY = 'EdgeApp/edge-react-gui'
+const CLI_RELEASE_TOKEN = 'CLI_RELEASE_GITHUB_TOKEN'
+/** Where publish:cli stages the package, the release built from it, and a test install of it. */
+const CLI_STAGE = 'build/cli-package'
+const CLI_RELEASE = 'build/cli-release'
+const CLI_INSTALL = 'build/cli-install'
+/** Each platform's release, from its stage to the release stage, which unpacks them here. */
+const CLI_RELEASE_STASH = 'cli-release'
+const CLI_PARTS = 'build/cli-parts'
 /**
  * What signing an Android build reads, on the signing node only: each
  * branch's keystore, alias and password are in deploy-config.json, and the
@@ -170,14 +223,56 @@ export function configsFor(branch: string): string[] {
   return CONFIG_BRANCHES.includes(branch) ? [branch] : []
 }
 
-/** The machines the pools make: Macs for Xcode, Linux for the rest. */
-const MAC = { type: 'macos-arm64', os: 'macos', arch: 'arm64' } as const
-const LINUX = { type: 'linux-x86', os: 'linux', arch: 'x64' } as const
-/** The node that signs Android builds, on the local network. */
-const ANDROID_SIGNER = { labels: ['android-signing'] }
+// Node selectors. A node's type says where it runs (on-prem or cloud), and
+// the builder label marks a machine that builds. Mason tries a list's entries in order, so every on-prem entry
+// comes before any cloud one: a stage takes a free on-prem node, then starts
+// an on-prem pool machine, and only then a cloud one.
+/** Xcode work: the iOS builds, their signing and uploads, and the macOS CLI. */
+const APPLE: NodeSelector[] = [
+  { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+  { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+]
+/** Anything a Linux machine or a Mac can do: the tests and the Android builds. */
+const ANDROID: NodeSelector[] = [
+  { type: 'on-prem', os: 'linux', arch: 'x64', labels: ['builder'] },
+  { type: 'on-prem', os: 'linux', arch: 'arm64', labels: ['builder'] },
+  { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+  { type: 'cloud', os: 'linux', arch: 'x64', labels: ['builder'] },
+  { type: 'cloud', os: 'linux', arch: 'arm64', labels: ['builder'] },
+  { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+]
+/**
+ * The Linux CLI: x64 only. Its stage builds for its own machine's
+ * architecture, and the release promises a linux-x64 tarball.
+ */
+const LINUX: NodeSelector[] = [
+  { type: 'on-prem', os: 'linux', arch: 'x64', labels: ['builder'] },
+  { type: 'cloud', os: 'linux', arch: 'x64', labels: ['builder'] }
+]
+/** The on-prem Mac that signs Android builds, on the local network. */
+const SIGN: NodeSelector = {
+  type: 'on-prem',
+  os: 'macos',
+  arch: 'arm64',
+  labels: ['android-signing']
+}
 
 /** The per-ABI APKs a master build publishes; build.gradle numbers them N+1 and N+2. */
 const ABI_SPLITS = ['armeabi-v7a', 'arm64-v8a']
+
+/**
+ * Points a build at the tester login, info and sync servers, where the test
+ * accounts live. Asked for per run (`"params": {"testServers": true}`), on
+ * any branch; left off, a build talks to production.
+ */
+export const TEST_SERVERS_PARAM = { type: 'boolean', default: false } as const
+
+/**
+ * Publishes the run's CLI tarballs on GitHub, where anyone can download
+ * them. Asked for per run (`"params": {"publishCli": true}`), on any branch,
+ * master included; left off, the tarballs are only the run's artifacts.
+ */
+export const PUBLISH_CLI_PARAM = { type: 'boolean', default: false } as const
 
 export function setup(m: Setup) {
   m.apiVersion(1)
@@ -190,6 +285,11 @@ export function setup(m: Setup) {
     timeZone: 'America/Los_Angeles',
     block: m.branch === 'master' ? 3 : 1
   })
+  // The CLI's builds count on their own, as app.edge.cli.
+  m.buildNumber(CLI_APP, {
+    format: 'YYMMDDCC',
+    timeZone: 'America/Los_Angeles'
+  })
 
   // As the Jenkinsfile's branches did: these build on every push, and any
   // other branch on request. The master's rule (`*` automatic) is the ceiling.
@@ -199,13 +299,17 @@ export function setup(m: Setup) {
       triggers: [
         { push: true, branches: ['master', 'develop', 'staging', 'beta'] },
         { request: true }
-      ]
+      ],
+      params: {
+        testServers: TEST_SERVERS_PARAM,
+        publishCli: PUBLISH_CLI_PARAM
+      }
     },
     w => {
       // `npm run prepare` makes the config and API signer it needs without
       // secrets, so the tests run on any free machine.
-      w.stage('test', {
-        on: [LINUX, MAC],
+      const test = w.stage('test', {
+        on: ANDROID,
         tools: { node: '22' },
         timeout: '1h',
         activityTimeout: '30m',
@@ -226,7 +330,7 @@ export function setup(m: Setup) {
           ios: [
             {
               name: 'build',
-              on: MAC,
+              on: APPLE,
               tools: { node: '22', xcode: '>=26', cocoapods: '1.16.2' },
               configs,
               secrets: IOS_SECRETS,
@@ -237,7 +341,7 @@ export function setup(m: Setup) {
             },
             {
               name: 'sign',
-              on: MAC,
+              on: APPLE,
               // Only the stashed archive: no repository on the signing Mac.
               checkout: false,
               apple: { distribution: 'adHoc', app },
@@ -250,7 +354,7 @@ export function setup(m: Setup) {
               ? [
                   {
                     name: 'testflight',
-                    on: MAC,
+                    on: APPLE,
                     checkout: false,
                     apple: { distribution: 'appStore', app },
                     timeout: '2h',
@@ -260,12 +364,12 @@ export function setup(m: Setup) {
                 ]
               : [])
           ],
-          // Built on a pool machine, then signed on the local network.
+          // Built on a builder machine, then signed on the local network.
           android: [
             {
               name: 'build',
               // Gradle and the Android SDK run on either; Linux is cheaper.
-              on: [LINUX, MAC],
+              on: ANDROID,
               tools: ANDROID_TOOLS,
               configs,
               secrets: ANDROID_SECRETS,
@@ -276,7 +380,7 @@ export function setup(m: Setup) {
             },
             {
               name: 'sign',
-              on: ANDROID_SIGNER,
+              on: SIGN,
               // Only the stashed APKs: no repository on the signing node.
               checkout: false,
               tools: SIGNING_TOOLS,
@@ -293,7 +397,7 @@ export function setup(m: Setup) {
           ...(MAESTRO_BRANCHES.includes(m.branch)
             ? {
                 'ios-maestro': {
-                  on: MAC,
+                  on: APPLE,
                   tools: { node: '22', xcode: '>=26', cocoapods: '1.16.2' },
                   configs,
                   secrets: IOS_SECRETS,
@@ -306,7 +410,7 @@ export function setup(m: Setup) {
                 'android-maestro': [
                   {
                     name: 'build',
-                    on: [LINUX, MAC],
+                    on: ANDROID,
                     tools: ANDROID_TOOLS,
                     configs,
                     secrets: ANDROID_SECRETS,
@@ -317,7 +421,7 @@ export function setup(m: Setup) {
                   },
                   {
                     name: 'sign',
-                    on: ANDROID_SIGNER,
+                    on: SIGN,
                     checkout: false,
                     tools: SIGNING_TOOLS,
                     configs,
@@ -333,6 +437,47 @@ export function setup(m: Setup) {
         },
         { failFast: false }
       )
+
+      // The CLI, as app.edge.cli: its own group beside the app's builds,
+      // after the tests. Each platform builds on its own OS, which compiles
+      // that platform's Node signer.
+      const cliLimits = { timeout: '1h', activityTimeout: '30m' } as const
+      const cli = w.parallel(
+        'cli',
+        {
+          mac: {
+            on: APPLE,
+            tools: { node: '22', xcode: '>=26' },
+            secrets: CLI_SECRETS,
+            publishes: [CLI_APP],
+            ...cliLimits,
+            run: buildCli
+          },
+          linux: {
+            on: LINUX,
+            // node-gyp's make and C compiler, which the Linux image lacks.
+            tools: { node: '22', apt: ['build-essential'] },
+            secrets: CLI_SECRETS,
+            publishes: [CLI_APP],
+            ...cliLimits,
+            run: buildCli
+          }
+        },
+        { needs: [test], failFast: false }
+      )
+      // The release, on request only, from both platforms' stashes. It has
+      // no checkout, so nothing an npm install brought in runs where the
+      // token is.
+      if (m.params?.publishCli === true)
+        w.stage('cli-release', {
+          on: ANDROID,
+          needs: [cli],
+          checkout: false,
+          secrets: [CLI_RELEASE_TOKEN],
+          timeout: '30m',
+          activityTimeout: '10m',
+          run: releaseCli
+        })
     }
   )
 }
@@ -360,6 +505,11 @@ async function prepare(
     'Secret files',
     async () => await writeSecrets(ctx, secrets)
   )
+  if (ctx.run.params?.testServers === true)
+    await ctx.log.section(
+      'Tester servers',
+      async () => await setTestServersFlag(ctx.workspace)
+    )
   if (options.maestro === true)
     await ctx.log.section(
       'Maestro',
@@ -609,6 +759,19 @@ export async function buildAndroid(ctx: Stage) {
   return { version }
 }
 
+/**
+ * Points this test build at the tester servers, where the test accounts
+ * live, by setting ENABLE_TEST_SERVERS in config.json.
+ */
+export async function setTestServersFlag(root: string): Promise<void> {
+  const file = join(root, 'config.json')
+  const config = JSON.parse(await readFile(file, 'utf8'))
+  await writeFile(
+    file,
+    JSON.stringify({ ...config, ENABLE_TEST_SERVERS: true }, null, 2)
+  )
+}
+
 /** Sets the Maestro flag in config.json, as scripts/deploy.ts does for a Maestro build. */
 export async function setMaestroFlag(root: string): Promise<void> {
   const file = join(root, 'config.json')
@@ -854,4 +1017,321 @@ export function versionSuffix(branch: string): string {
   if (Object.prototype.hasOwnProperty.call(special, branch))
     return special[branch]!
   return '-' + branch.replace(/[^0-9a-zA-Z]+/g, '-')
+}
+
+/**
+ * The version a branch's CLI is released as: package.json's on master, and
+ * on any other branch a development version of it, -dev-<branch> with each
+ * run of other characters as one hyphen (paul/cliWip: 4.53.1-dev-paul-cliWip),
+ * so a branch's release never takes the cli-v<version> tag master's needs.
+ */
+export function cliReleaseVersion(version: string, branch: string): string {
+  if (branch === 'master') return version
+  const name = branch.replace(/[^0-9A-Za-z-]+/g, '-').replace(/^-+|-+$/g, '')
+  return `${version}-dev-${name}`
+}
+
+/**
+ * The CLI's version for this run: package.json's, through cliReleaseVersion.
+ * buildCli stamps it into package.json, so `edge-cli --version` reports it.
+ */
+export async function cliVersion(ctx: Stage): Promise<string> {
+  const { version } = JSON.parse(await ctx.fs.read('package.json'))
+  return cliReleaseVersion(version, ctx.run.branch)
+}
+
+/** The platform a node is, as Node.js and the CLI's tarballs name it: darwin-arm64, linux-x64. */
+export function cliPlatform(node: { os: string; arch: string }): string {
+  return `${node.os === 'macos' ? 'darwin' : node.os}-${node.arch}`
+}
+
+/**
+ * Builds the CLI's release for the platform this stage runs on, and keeps it
+ * as the run's app.edge.cli.<platform> artifact: the platform's tarball,
+ * install.sh and SHA256SUMS.
+ *
+ * The package is staged as `npm run publish:cli` stages one, once the
+ * offline suites pass against the rollup bundle, with the Node signer
+ * compiled here from edgeCliKey.json, the key pair issued for the CLI;
+ * publish:cli checks that the staged addon signs with that key.
+ * scripts/buildCliRelease.ts then puts this platform's Node.js runtime beside
+ * the package. Before anything is kept, install.sh installs the tarball from
+ * the release, as `curl … | bash` would from GitHub, and the offline suites
+ * run again against the installed CLI. A run requested with publishCli also
+ * stashes the release for the release stage.
+ *
+ * Off master the development version is stamped into package.json, and the
+ * CLI manifest regenerated from it, before anything is built, so the
+ * tarballs, the staged package and `edge-cli --version` all carry it.
+ */
+export async function buildCli(ctx: Stage) {
+  await ctx.log.section(
+    'Secret files',
+    async () => await writeSecrets(ctx, CLI_SECRETS)
+  )
+  const platform = cliPlatform(ctx.node)
+  const version = await cliVersion(ctx)
+  const build = ctx.getBuildNumber(CLI_APP)
+  await ctx.log.section('Install packages', async () => await ctx.sh('npm ci'))
+  await ctx.log.section('Prepare', async () => await ctx.sh('npm run prepare'))
+  if (ctx.run.branch !== 'master')
+    await ctx.log.section(`Version ${version}`, async () => {
+      await ctx.sh(`npm pkg set version=${version}`)
+      await ctx.sh('npm run cli:manifest')
+    })
+  await ctx.log.section(
+    'Offline suites',
+    async () => await ctx.sh('npm run test:cli:offline:built')
+  )
+  await ctx.log.section(
+    `Release ${version} (${build}) for ${platform}`,
+    async () => {
+      await ctx.sh(
+        `npm run publish:cli -- --out ${CLI_STAGE} --with-signer --allow-dirty --allow-unpushed --allow-broken-plugins`
+      )
+      await ctx.sh(
+        `node -r sucrase/register scripts/buildCliRelease.ts --package ${CLI_STAGE} --out ${CLI_RELEASE} --platform ${platform}`
+      )
+    }
+  )
+  await ctx.log.section('Install and test', async () => {
+    await ctx.sh(
+      `rm -rf ${CLI_INSTALL} && EDGE_CLI_RELEASE_DIR="$PWD/${CLI_RELEASE}" EDGE_CLI_PREFIX="$PWD/${CLI_INSTALL}/app" EDGE_CLI_BINDIR="$PWD/${CLI_INSTALL}/bin" bash ${CLI_RELEASE}/install.sh --user`
+    )
+    await ctx.sh(
+      `PATH="$PWD/${CLI_INSTALL}/app/current/node/bin:$PATH" EDGE_CLI_BIN="$PWD/${CLI_INSTALL}/app/current/package/edgeCli.js" npm run test:cli:offline`
+    )
+  })
+  await ctx.log.section('Save', async () => {
+    await ctx.artifacts.save(`${CLI_APP}.${platform}`, `${CLI_RELEASE}/*`)
+    if (ctx.run.params?.publishCli === true)
+      await ctx.stash(`${CLI_RELEASE_STASH}-${platform}`, `${CLI_RELEASE}/*`)
+  })
+  return { version, build, platform }
+}
+
+/**
+ * Publishes the run's CLI release to GitHub as cli-v<version>: each
+ * platform's tarball from its stage's stash, install.sh, and one SHA256SUMS
+ * over them all. Off master it is a prerelease of the branch's development
+ * version, which replaces the branch's earlier one.
+ */
+export async function releaseCli(ctx: Stage) {
+  const builds = await Promise.all(
+    CLI_STAGES.map(
+      async stage =>
+        await ctx.output<{ version: string; build: string; platform: string }>(
+          stage
+        )
+    )
+  )
+  const { version, build } = builds[0]
+  if (builds.some(b => b.version !== version || b.build !== build))
+    throw new Error(
+      `The platforms built different releases: ${builds
+        .map(b => `${b.platform} ${b.version} (${b.build})`)
+        .join(', ')}`
+    )
+
+  const dir = join(ctx.workspace, CLI_RELEASE)
+  await mkdir(dir, { recursive: true })
+  let installer: Buffer | undefined
+  const names: string[] = []
+  for (const { platform } of builds) {
+    const into = `${CLI_PARTS}/${platform}`
+    await ctx.log.section(
+      `Unstash ${platform}`,
+      async () =>
+        await ctx.unstash(`${CLI_RELEASE_STASH}-${platform}`, { into })
+    )
+    const part = join(ctx.workspace, into, CLI_RELEASE)
+    const tarball = `edge-cli-${version}-${platform}.tar.gz`
+    await copyFile(join(part, tarball), join(dir, tarball))
+    names.push(tarball)
+    // Every platform ships the same installer, from the same commit.
+    const script = await readFile(join(part, 'install.sh'))
+    if (installer != null && !installer.equals(script))
+      throw new Error('The platforms built different install.sh files')
+    installer = script
+  }
+  if (installer == null) throw new Error('No platform built the CLI')
+  await writeFile(join(dir, 'install.sh'), installer, { mode: 0o755 })
+  names.push('install.sh')
+  const sums: string[] = []
+  for (const name of names) {
+    const digest = createHash('sha256')
+      .update(await readFile(join(dir, name)))
+      .digest('hex')
+    sums.push(`${digest}  ${name}`)
+  }
+  await writeFile(join(dir, 'SHA256SUMS'), sums.join('\n') + '\n')
+  const files = [...names, 'SHA256SUMS'].sort().map(name => join(dir, name))
+
+  const { url, published } = await ctx.log.section(
+    `GitHub release cli-v${version}`,
+    async () =>
+      await publishCliRelease({
+        repository: CLI_REPOSITORY,
+        token: ctx.secret(CLI_RELEASE_TOKEN),
+        version,
+        build,
+        commit: ctx.run.commit,
+        files,
+        prerelease: ctx.run.branch !== 'master'
+      })
+  )
+  ctx.log.info(
+    published ? `Published ${url}` : `${url} was already published; kept it`
+  )
+  return { url, published }
+}
+
+/**
+ * Publishes the release files as cli-v<version>, which is never marked
+ * latest: the repository's latest release is the app's, and install.sh
+ * finds the newest cli-v release itself. The files go up to a draft, which
+ * is published only once all of them are there, so a release is never seen
+ * without its files, and a draft an earlier attempt left behind is replaced.
+ *
+ * A release already published for the version is kept as it is, unless this
+ * is a prerelease: a branch's development version names the branch, not a
+ * build, so its newest release replaces the last one, tag and all, and the
+ * tag then points at the new build's commit.
+ */
+export async function publishCliRelease(options: {
+  repository: string
+  token: string
+  version: string
+  build: string
+  commit: string
+  files: string[]
+  prerelease?: boolean
+  fetch?: typeof fetch
+}): Promise<{ url: string; published: boolean }> {
+  const prerelease = options.prerelease === true
+  const call = options.fetch ?? fetch
+  const tag = `cli-v${options.version}`
+  const api = `https://api.github.com/repos/${options.repository}`
+  const send = async (
+    method: string,
+    url: string,
+    body?: string | Uint8Array,
+    type = 'application/json'
+  ): Promise<Response> => {
+    const response = await call(url, {
+      method,
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${options.token}`,
+        'X-GitHub-Api-Version': '2022-11-28',
+        ...(body != null ? { 'Content-Type': type } : {})
+      },
+      ...(body != null ? { body } : {})
+    })
+    if (!response.ok)
+      throw new Error(
+        `GitHub answered ${method} ${url} with ${
+          response.status
+        }: ${await response.text()}`
+      )
+    return response
+  }
+  const request = async (
+    method: string,
+    url: string,
+    body?: string | Uint8Array,
+    type = 'application/json'
+  ): Promise<any> => {
+    const response = await send(method, url, body, type)
+    return response.status === 204 ? undefined : await response.json()
+  }
+
+  // Every page of the list: the app's releases share the repository, so the
+  // tag can be past the first hundred.
+  const releases: Array<{
+    id: number
+    tag_name: string
+    draft: boolean
+    html_url: string
+  }> = []
+  for (
+    let url: string | undefined = `${api}/releases?per_page=100`;
+    url != null;
+
+  ) {
+    const response = await send('GET', url)
+    releases.push(...(await response.json()))
+    url = nextPage(response.headers.get('link'))
+  }
+  let replacesTag = false
+  for (const release of releases.filter(r => r.tag_name === tag)) {
+    if (!release.draft && !prerelease)
+      return { url: release.html_url, published: false }
+    await request('DELETE', `${api}/releases/${release.id}`)
+    replacesTag ||= !release.draft
+  }
+  // Deleting a release leaves its tag, which would keep the old commit.
+  if (replacesTag)
+    await request('DELETE', `${api}/git/refs/tags/${encodeURIComponent(tag)}`)
+
+  const draft = await request(
+    'POST',
+    `${api}/releases`,
+    JSON.stringify({
+      tag_name: tag,
+      target_commitish: options.commit,
+      name: `Edge CLI ${options.version}`,
+      body: cliReleaseNotes(options.version, options.build, options.commit),
+      draft: true,
+      prerelease,
+      make_latest: 'false'
+    })
+  )
+  for (const file of options.files)
+    await request(
+      'POST',
+      `https://uploads.github.com/repos/${options.repository}/releases/${
+        draft.id
+      }/assets?name=${encodeURIComponent(basename(file))}`,
+      await readFile(file),
+      'application/octet-stream'
+    )
+  const release = await request(
+    'PATCH',
+    `${api}/releases/${draft.id}`,
+    JSON.stringify({ draft: false, make_latest: 'false' })
+  )
+  return { url: release.html_url, published: true }
+}
+
+/** The rel="next" address in a GitHub API answer's Link header, if any. */
+export function nextPage(link: string | null): string | undefined {
+  for (const part of (link ?? '').split(',')) {
+    const match = /^\s*<([^>]+)>\s*;\s*rel="next"\s*$/.exec(part)
+    if (match != null) return match[1]
+  }
+}
+
+/** The release's notes: what it is, and how to install it. */
+export function cliReleaseNotes(
+  version: string,
+  build: string,
+  commit: string
+): string {
+  return [
+    `The Edge CLI ${version}, Mason build ${build}, from ${commit.slice(
+      0,
+      9
+    )}.`,
+    '',
+    'Install it on macOS or Linux, arm64 or x64; it brings its own Node.js. Check `install.sh` against `SHA256SUMS` before it runs:',
+    '',
+    '```sh',
+    `base=https://github.com/${CLI_REPOSITORY}/releases/download/cli-v${version}`,
+    'curl -fsSLO "$base/install.sh" -O "$base/SHA256SUMS"',
+    `grep ' install.sh$' SHA256SUMS | shasum -a 256 -c - && bash install.sh --version ${version}`,
+    '```',
+    '',
+    'Add `--user` to install under ~/.edge-cli/app and ~/.local/bin without sudo, or `uninstall` to remove it. See docs/EDGE_CLI.md for the rest.'
+  ].join('\n')
 }

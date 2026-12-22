@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from '@jest/globals'
+import { createHash } from 'crypto'
 import {
   copyFileSync,
   mkdirSync,
@@ -28,26 +29,72 @@ import {
   buildAndroidMaestro,
   signAndroidMaestro,
   setMaestroFlag,
+  setTestServersFlag,
   simulatorApp,
   appStoreVersion,
   uploadIos,
   uploadsToTestflight,
   versionSuffix,
-  writeSecrets
+  writeSecrets,
+  buildCli,
+  cliPlatform,
+  cliReleaseNotes,
+  cliReleaseVersion,
+  cliVersion,
+  nextPage,
+  publishCliRelease,
+  releaseCli,
+  PUBLISH_CLI_PARAM,
+  TEST_SERVERS_PARAM
 } from './Masonfile'
 import { stampGradle } from './scripts/updateVersion'
 
 type Call = [string, ...unknown[]]
 
-/** A recording `Setup` for one branch. */
-function recordSetup(branch: string): { calls: Call[]; m: any } {
+// The node selectors the stages use: on-prem before cloud, builders only.
+const APPLE = [
+  { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+  { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+]
+const ANDROID = [
+  { type: 'on-prem', os: 'linux', arch: 'x64', labels: ['builder'] },
+  { type: 'on-prem', os: 'linux', arch: 'arm64', labels: ['builder'] },
+  { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+  { type: 'cloud', os: 'linux', arch: 'x64', labels: ['builder'] },
+  { type: 'cloud', os: 'linux', arch: 'arm64', labels: ['builder'] },
+  { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+]
+const LINUX = [
+  { type: 'on-prem', os: 'linux', arch: 'x64', labels: ['builder'] },
+  { type: 'cloud', os: 'linux', arch: 'x64', labels: ['builder'] }
+]
+const SIGN = {
+  type: 'on-prem',
+  os: 'macos',
+  arch: 'arm64',
+  labels: ['android-signing']
+}
+
+/** A recording `Setup` for one branch, and the run's parameters. */
+function recordSetup(
+  branch: string,
+  params: Record<string, unknown> = {}
+): { calls: Call[]; m: any } {
   const calls: Call[] = []
   const m = {
     branch,
+    params,
     apiVersion: (...args: unknown[]) => calls.push(['apiVersion', ...args]),
     buildNumber: (...args: unknown[]) => calls.push(['buildNumber', ...args]),
-    stage: (...args: unknown[]) => calls.push(['stage', ...args]),
-    parallel: (...args: unknown[]) => calls.push(['parallel', ...args]),
+    // Each returns a reference, as Mason's builder does, for `needs`.
+    stage: (name: string, ...args: unknown[]) => {
+      calls.push(['stage', name, ...args])
+      return { name, kind: 'stage' }
+    },
+    parallel: (name: string, ...args: unknown[]) => {
+      calls.push(['parallel', name, ...args])
+      return { name, kind: 'group' }
+    },
     // The workflow's stages are recorded as if declared on `m`.
     workflow: (name: string, options: unknown, declare: (w: any) => void) => {
       calls.push(['workflow', name, options])
@@ -65,7 +112,10 @@ afterEach(() => {
 })
 
 /** A checkout with package.json and build.gradle, and a recording `Stage` on it. */
-function recordStage(branch: string): {
+function recordStage(
+  branch: string,
+  params?: Record<string, unknown>
+): {
   calls: Call[]
   ctx: any
   root: string
@@ -82,7 +132,7 @@ function recordStage(branch: string): {
   const calls: Call[] = []
   const ctx = {
     workspace: root,
-    run: { branch },
+    run: { branch, params },
     sh: async (...args: unknown[]) => calls.push(['sh', ...args]),
     exec: async (...args: unknown[]) => calls.push(['exec', ...args]),
     publish: async (...args: unknown[]) => calls.push(['publish', ...args]),
@@ -126,6 +176,80 @@ const SIMULATOR_PRODUCTS =
 const commands = (calls: Call[]): unknown[] =>
   calls.filter(([kind]) => kind === 'sh').map(call => call[1])
 
+/** One request the fake GitHub saw. */
+interface GitHubRequest {
+  method: string
+  host: string
+  path: string
+  headers: Record<string, string>
+  body: any
+}
+
+/**
+ * A fake GitHub API for the CLI's releases: `releases` lists what is there
+ * already, a new draft is release 7, and `status` makes every call fail.
+ */
+function fakeGitHub(
+  releases: Array<{ id: number; tag_name: string; draft: boolean }>,
+  status = 200,
+  pageSize = 100
+): {
+  fetch: (url: string, init: any) => Promise<any>
+  requests: GitHubRequest[]
+  uploads: Array<{ name: string; body: string }>
+} {
+  const requests: GitHubRequest[] = []
+  const uploads: Array<{ name: string; body: string }> = []
+  const url = (tag: string): string =>
+    `https://github.com/EdgeApp/edge-react-gui/releases/tag/${tag}`
+  const respond = (code: number, json?: unknown, link?: string) => ({
+    ok: code < 300,
+    status: code,
+    headers: new Headers(link != null ? { link } : {}),
+    json: async () => json,
+    text: async () => JSON.stringify(json ?? { message: 'Bad credentials' })
+  })
+  const fetch = async (address: string, init: any) => {
+    const parsed = new URL(address)
+    const body =
+      init.body instanceof Uint8Array
+        ? Buffer.from(init.body).toString('utf8')
+        : init.body
+    requests.push({
+      method: init.method,
+      host: parsed.host,
+      path: parsed.pathname + parsed.search,
+      headers: init.headers,
+      body
+    })
+    if (status >= 300) return respond(status)
+    if (init.method === 'GET') {
+      // Pages as GitHub gives them, each naming the next in a Link header.
+      const page = Number(parsed.searchParams.get('page') ?? '1')
+      const start = (page - 1) * pageSize
+      const next = new URL(address)
+      next.searchParams.set('page', String(page + 1))
+      return respond(
+        200,
+        releases
+          .slice(start, start + pageSize)
+          .map(r => ({ ...r, html_url: url(r.tag_name) })),
+        start + pageSize < releases.length
+          ? `<${next.toString()}>; rel="next", <${address}>; rel="first"`
+          : undefined
+      )
+    }
+    if (init.method === 'DELETE') return respond(204)
+    if (parsed.host === 'uploads.github.com') {
+      uploads.push({ name: parsed.searchParams.get('name') ?? '', body })
+      return respond(201, {})
+    }
+    if (init.method === 'POST') return respond(201, { id: 7 })
+    return respond(200, { id: 7, html_url: url('cli-v4.53.0') })
+  }
+  return { fetch, requests, uploads }
+}
+
 describe('Masonfile', () => {
   it('tests first, then builds each platform with its tools', () => {
     for (const branch of [
@@ -142,12 +266,15 @@ describe('Masonfile', () => {
       expect(calls.map(call => call[0])).toEqual([
         'apiVersion',
         'buildNumber',
+        'buildNumber',
         'workflow',
         'stage',
+        'parallel',
+        // The CLI's group; its release only on request.
         'parallel'
       ])
       // Pushes to these branches build; any other branch on request.
-      expect(calls[2]).toEqual([
+      expect(calls[3]).toEqual([
         'workflow',
         'build',
         {
@@ -157,7 +284,11 @@ describe('Masonfile', () => {
               branches: ['master', 'develop', 'staging', 'beta']
             },
             { request: true }
-          ]
+          ],
+          params: {
+            testServers: TEST_SERVERS_PARAM,
+            publishCli: PUBLISH_CLI_PARAM
+          }
         }
       ])
       // Each branch numbers its own app ID's builds.
@@ -168,23 +299,21 @@ describe('Masonfile', () => {
         block: branch === 'master' ? 3 : 1
       })
 
-      // The node type is what starts a pool machine; Linux is asked first.
-      const linux = { type: 'linux-x86', os: 'linux', arch: 'x64' }
-      const mac = { type: 'macos-arm64', os: 'macos', arch: 'arm64' }
-      const [, name, test] = calls[3] as [string, string, any]
+      // On-prem before cloud, and Linux before a Mac.
+      const [, name, test] = calls[4] as [string, string, any]
       expect(name).toBe('test')
-      expect(test.on).toEqual([linux, mac])
+      expect(test.on).toEqual(ANDROID)
       expect(test.tools).toEqual({ node: '22' })
       expect(test.timeout).toBe('1h')
       expect(test.activityTimeout).toBe('30m')
       expect(test.secrets).toBeUndefined()
       expect(test.run).toBe(runTests)
 
-      const [, group, stages, options] = calls[4] as [string, string, any, any]
+      const [, group, stages, options] = calls[5] as [string, string, any, any]
       expect(group).toBe('build')
       expect(options).toEqual({ failFast: false })
       const configs = configsFor(branch)
-      // iOS archives unsigned on a pool Mac, then signs for the App Store.
+      // iOS archives unsigned on a builder Mac, then signs for the App Store.
       const app = appFor(branch)
       const [ios, iosSign, iosUpload] = stages.ios
       expect(ios.name).toBe('build')
@@ -193,11 +322,11 @@ describe('Masonfile', () => {
         xcode: '>=26',
         cocoapods: '1.16.2'
       })
-      expect(ios.on).toEqual(mac)
+      expect(ios.on).toEqual(APPLE)
       expect(ios.run).toBe(buildIos)
       expect(iosSign).toEqual({
         name: 'sign',
-        on: mac,
+        on: APPLE,
         checkout: false,
         apple: { distribution: 'adHoc', app },
         timeout: '2h',
@@ -210,17 +339,17 @@ describe('Masonfile', () => {
       if (uploadsToTestflight(branch))
         expect(iosUpload).toEqual({
           name: 'testflight',
-          on: mac,
+          on: APPLE,
           checkout: false,
           apple: { distribution: 'appStore', app },
           timeout: '2h',
           activityTimeout: '30m',
           run: uploadIos
         })
-      // Android builds on a pool machine, then signs on the signing node.
+      // Android builds on a builder machine, then signs on the signing Mac.
       const [build, sign] = stages.android
       expect(build.name).toBe('build')
-      expect(build.on).toEqual([linux, mac])
+      expect(build.on).toEqual(ANDROID)
       // Until these builds ship, they upload nothing to Sentry.
       for (const stage of [ios, build]) {
         expect(stage.env).toEqual({ SENTRY_DISABLE_AUTO_UPLOAD: 'true' })
@@ -243,7 +372,7 @@ describe('Masonfile', () => {
       // the keystores and deploy-config.json; no other stage declares them.
       expect(sign).toMatchObject({
         name: 'sign',
-        on: { labels: ['android-signing'] },
+        on: SIGN,
         checkout: false,
         configs,
         publishes: [app],
@@ -654,8 +783,6 @@ describe('Masonfile', () => {
   })
 
   it('builds Maestro variants only on the Jenkinsfile’s Maestro branches', () => {
-    const mac = { type: 'macos-arm64', os: 'macos', arch: 'arm64' }
-    const linux = { type: 'linux-x86', os: 'linux', arch: 'x64' }
     for (const branch of [
       'develop',
       'staging',
@@ -667,7 +794,7 @@ describe('Masonfile', () => {
     ]) {
       const { calls, m } = recordSetup(branch)
       setup(m)
-      const stages = calls[4][2] as any
+      const stages = calls[5][2] as any
       const maestro = MAESTRO_BRANCHES.includes(branch)
       expect(Object.keys(stages)).toEqual(
         maestro
@@ -677,7 +804,7 @@ describe('Masonfile', () => {
       if (!maestro) continue
       const app = appFor(branch)
       expect(stages['ios-maestro']).toMatchObject({
-        on: mac,
+        on: APPLE,
         secrets: expect.arrayContaining(['config.json']),
         buildNumbers: [app],
         publishes: [app],
@@ -686,13 +813,13 @@ describe('Masonfile', () => {
       const [build, sign] = stages['android-maestro']
       expect(build).toMatchObject({
         name: 'build',
-        on: [linux, mac],
+        on: ANDROID,
         buildNumbers: [app],
         run: buildAndroidMaestro
       })
       expect(sign).toMatchObject({
         name: 'sign',
-        on: { labels: ['android-signing'] },
+        on: SIGN,
         checkout: false,
         publishes: [app],
         run: signAndroidMaestro
@@ -713,6 +840,45 @@ describe('Masonfile', () => {
         ENABLE_MAESTRO_BUILD: true
       }
     )
+  })
+
+  it('declares testServers as an optional boolean, off by default', () => {
+    expect(TEST_SERVERS_PARAM).toEqual({ type: 'boolean', default: false })
+  })
+
+  it('sets the tester servers flag in config.json and keeps the rest', async () => {
+    const { root } = recordStage('develop')
+    writeFileSync(
+      join(root, 'config.json'),
+      '{"A":1,"ENABLE_TEST_SERVERS":false}'
+    )
+    await setTestServersFlag(root)
+    expect(JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'))).toEqual(
+      {
+        A: 1,
+        ENABLE_TEST_SERVERS: true
+      }
+    )
+  })
+
+  it('points a build at the tester servers only when testServers is true', async () => {
+    for (const [params, expected] of [
+      [{ testServers: true }, true],
+      [{ testServers: false }, undefined],
+      [undefined, undefined]
+    ] as Array<[Record<string, unknown> | undefined, boolean | undefined]>) {
+      const { calls, ctx, root } = recordStage('feature/x', params)
+      writeFileSync(join(root, 'config.json'), '{"A":1}')
+      await buildAndroid(ctx)
+      const config = JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'))
+      expect(config.ENABLE_TEST_SERVERS).toBe(expected)
+      expect(config.A).toBe(1)
+      expect(
+        calls.some(
+          call => call[0] === 'section' && call[1] === 'Tester servers'
+        )
+      ).toBe(expected === true)
+    }
   })
 
   it('builds the iOS Maestro variant for the iPhone Simulator and publishes the zipped app', async () => {
@@ -925,5 +1091,512 @@ describe('Masonfile', () => {
       expect([branch, versionSuffix(branch!)]).toEqual([branch, suffix])
     expect(configsFor('beta')).toEqual(['beta'])
     expect(configsFor('master')).toEqual([])
+  })
+
+  it('builds the CLI in every run, on a Mac and on Linux, and releases it only on request', () => {
+    for (const [branch, publishCli] of [
+      ['master', false],
+      ['master', true],
+      ['develop', false],
+      ['paul/cli', true]
+    ] as const) {
+      const { calls, m } = recordSetup(branch, { publishCli })
+      setup(m)
+      // Its own build-number sequence.
+      expect(calls[2]).toEqual([
+        'buildNumber',
+        'app.edge.cli',
+        { format: 'YYMMDDCC', timeZone: 'America/Los_Angeles' }
+      ])
+      // Its own group, beside the app's builds, after the tests.
+      const [, group, members, options] = calls[6] as [string, string, any, any]
+      expect(group).toBe('cli')
+      expect(options).toEqual({
+        needs: [{ name: 'test', kind: 'stage' }],
+        failFast: false
+      })
+      const common = {
+        secrets: ['edgeCliKey.json'],
+        // Listed under its own app ID, which reserves its build numbers.
+        publishes: ['app.edge.cli'],
+        timeout: '1h',
+        activityTimeout: '30m',
+        run: buildCli
+      }
+      // Each platform on its own OS, which compiles its signer.
+      expect(members).toEqual({
+        mac: { on: APPLE, tools: { node: '22', xcode: '>=26' }, ...common },
+        linux: {
+          on: LINUX,
+          tools: { node: '22', apt: ['build-essential'] },
+          ...common
+        }
+      })
+      if (publishCli)
+        expect(calls[7]).toEqual([
+          'stage',
+          'cli-release',
+          {
+            on: ANDROID,
+            needs: [{ name: 'cli', kind: 'group' }],
+            checkout: false,
+            secrets: ['CLI_RELEASE_GITHUB_TOKEN'],
+            timeout: '30m',
+            activityTimeout: '10m',
+            run: releaseCli
+          }
+        ])
+      else expect(calls).toHaveLength(7)
+      // The token reaches a requested release stage and nothing else.
+      const declares = (name: string): unknown[] =>
+        calls.filter(call => JSON.stringify(call).includes(name))
+      expect(declares('CLI_RELEASE_GITHUB_TOKEN')).toHaveLength(
+        publishCli ? 1 : 0
+      )
+    }
+    expect(secretDirectory('edgeCliKey.json')).toBe('.')
+  })
+
+  it('names each node’s platform as Node.js does', () => {
+    expect(cliPlatform({ os: 'macos', arch: 'arm64' })).toBe('darwin-arm64')
+    expect(cliPlatform({ os: 'linux', arch: 'x64' })).toBe('linux-x64')
+    expect(cliPlatform({ os: 'linux', arch: 'arm64' })).toBe('linux-arm64')
+  })
+
+  it('versions the CLI with package.json on master, and as a development version elsewhere', async () => {
+    for (const [branch, version] of [
+      ['master', '4.53.0'],
+      ['develop', '4.53.0-dev-develop'],
+      ['paul/cli', '4.53.0-dev-paul-cli'],
+      ['paul/cliWip', '4.53.0-dev-paul-cliWip']
+    ]) {
+      const { ctx } = recordStage(branch)
+      expect(await cliVersion(ctx)).toBe(version)
+    }
+    // Every run of characters semver refuses is one hyphen, none at the ends.
+    expect(cliReleaseVersion('4.53.1', 'feature/x.y__z')).toBe(
+      '4.53.1-dev-feature-x-y-z'
+    )
+    expect(cliReleaseVersion('4.53.1', '/odd/')).toBe('4.53.1-dev-odd')
+  })
+
+  it('builds, installs and tests the CLI release for its own platform', async () => {
+    for (const [branch, node, platform, publishCli, version] of [
+      [
+        'paul/cli',
+        { os: 'macos', arch: 'arm64' },
+        'darwin-arm64',
+        true,
+        '4.53.0-dev-paul-cli'
+      ],
+      ['master', { os: 'linux', arch: 'x64' }, 'linux-x64', false, '4.53.0'],
+      [
+        'master',
+        { os: 'macos', arch: 'arm64' },
+        'darwin-arm64',
+        true,
+        '4.53.0'
+      ],
+      [
+        'develop',
+        { os: 'linux', arch: 'x64' },
+        'linux-x64',
+        false,
+        '4.53.0-dev-develop'
+      ]
+    ] as const) {
+      const { calls, ctx } = recordStage(branch, { publishCli })
+      ctx.node = node
+      expect(await buildCli(ctx)).toEqual({
+        version,
+        build: '26103001',
+        platform
+      })
+      // Off master the development version goes into package.json first.
+      const stamp =
+        branch === 'master'
+          ? []
+          : [`npm pkg set version=${version}`, 'npm run cli:manifest']
+      expect(calls).toContainEqual(['getBuildNumber', 'app.edge.cli'])
+      expect(calls).toContainEqual([
+        'writeSecretFile',
+        'edgeCliKey.json',
+        '.',
+        {}
+      ])
+      expect(commands(calls)).toEqual([
+        'npm ci',
+        'npm run prepare',
+        ...stamp,
+        'npm run test:cli:offline:built',
+        'npm run publish:cli -- --out build/cli-package --with-signer --allow-dirty --allow-unpushed --allow-broken-plugins',
+        `node -r sucrase/register scripts/buildCliRelease.ts --package build/cli-package --out build/cli-release --platform ${platform}`,
+        'rm -rf build/cli-install && EDGE_CLI_RELEASE_DIR="$PWD/build/cli-release" EDGE_CLI_PREFIX="$PWD/build/cli-install/app" EDGE_CLI_BINDIR="$PWD/build/cli-install/bin" bash build/cli-release/install.sh --user',
+        'PATH="$PWD/build/cli-install/app/current/node/bin:$PATH" EDGE_CLI_BIN="$PWD/build/cli-install/app/current/package/edgeCli.js" npm run test:cli:offline'
+      ])
+      expect(
+        calls.filter(([kind]) => kind === 'section').map(c => c[1])
+      ).toEqual([
+        'Secret files',
+        'Install packages',
+        'Prepare',
+        ...(branch === 'master' ? [] : [`Version ${version}`]),
+        'Offline suites',
+        `Release ${version} (26103001) for ${platform}`,
+        'Install and test',
+        'Save'
+      ])
+      expect(calls).toContainEqual([
+        'save',
+        `app.edge.cli.${platform}`,
+        'build/cli-release/*'
+      ])
+      // Only a run that asked to publish feeds the release stage.
+      expect(calls.filter(([kind]) => kind === 'stash')).toEqual(
+        publishCli
+          ? [['stash', `cli-release-${platform}`, 'build/cli-release/*']]
+          : []
+      )
+    }
+  })
+
+  /** A requested release stage, with each platform's stash unpacked as Mason would. */
+  function releaseStage(
+    options: {
+      branch?: string
+      version?: string
+      builds?: Record<string, { version: string; build: string }>
+      installers?: Record<string, string>
+    } = {}
+  ): { calls: Call[]; ctx: any; root: string } {
+    const version = options.version ?? '4.53.0'
+    const { calls, ctx, root } = recordStage(options.branch ?? 'master', {
+      publishCli: true
+    })
+    const platforms: Record<string, string> = {
+      'cli/mac': 'darwin-arm64',
+      'cli/linux': 'linux-x64'
+    }
+    ctx.run.commit = '0123456789abcdef'
+    ctx.output = async (stage: string) => {
+      calls.push(['output', stage])
+      return {
+        version,
+        build: '26112301',
+        ...options.builds?.[stage],
+        platform: platforms[stage]
+      }
+    }
+    ctx.unstash = async (name: string, unstash: { into: string }) => {
+      calls.push(['unstash', name, unstash])
+      const platform = name.replace('cli-release-', '')
+      const dir = join(root, unstash.into, 'build/cli-release')
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(
+        join(dir, `edge-cli-${version}-${platform}.tar.gz`),
+        platform
+      )
+      writeFileSync(
+        join(dir, 'install.sh'),
+        options.installers?.[platform] ?? '#!/bin/bash\n'
+      )
+      writeFileSync(join(dir, 'SHA256SUMS'), 'this platform alone')
+    }
+    ctx.secret = (name: string) => {
+      calls.push(['secret', name])
+      return 'the-token'
+    }
+    return { calls, ctx, root }
+  }
+
+  it('releases both platforms on GitHub, with one SHA256SUMS over them', async () => {
+    const { calls, ctx, root } = releaseStage()
+    const logged: string[] = []
+    ctx.log.info = (text: string) => logged.push(text)
+    const github = fakeGitHub([])
+    const saved = globalThis.fetch
+    globalThis.fetch = github.fetch as typeof fetch
+    try {
+      expect(await releaseCli(ctx)).toEqual({
+        url: 'https://github.com/EdgeApp/edge-react-gui/releases/tag/cli-v4.53.0',
+        published: true
+      })
+    } finally {
+      globalThis.fetch = saved
+    }
+    expect(calls).toContainEqual(['output', 'cli/mac'])
+    expect(calls).toContainEqual(['output', 'cli/linux'])
+    expect(calls).toContainEqual([
+      'unstash',
+      'cli-release-darwin-arm64',
+      { into: 'build/cli-parts/darwin-arm64' }
+    ])
+    expect(calls).toContainEqual([
+      'unstash',
+      'cli-release-linux-x64',
+      { into: 'build/cli-parts/linux-x64' }
+    ])
+    expect(calls).toContainEqual(['secret', 'CLI_RELEASE_GITHUB_TOKEN'])
+    // Every file, in name order, under its own name.
+    expect(github.uploads.map(upload => upload.name)).toEqual([
+      'SHA256SUMS',
+      'edge-cli-4.53.0-darwin-arm64.tar.gz',
+      'edge-cli-4.53.0-linux-x64.tar.gz',
+      'install.sh'
+    ])
+    // One SHA256SUMS, over both tarballs and the installer.
+    const sums = github.uploads[0].body.trim().split('\n')
+    expect(sums.map((line: string) => line.split('  ')[1])).toEqual([
+      'edge-cli-4.53.0-darwin-arm64.tar.gz',
+      'edge-cli-4.53.0-linux-x64.tar.gz',
+      'install.sh'
+    ])
+    for (const line of sums) {
+      const [digest, name] = line.split('  ')
+      expect(
+        createHash('sha256')
+          .update(readFileSync(join(root, 'build/cli-release', name)))
+          .digest('hex')
+      ).toBe(digest)
+    }
+    expect(logged).toEqual([
+      'Published https://github.com/EdgeApp/edge-react-gui/releases/tag/cli-v4.53.0'
+    ])
+  })
+
+  it('releases a development version from another branch as a prerelease', async () => {
+    const version = '4.53.0-dev-paul-cli'
+    const { ctx } = releaseStage({ branch: 'paul/cli', version })
+    ctx.log.info = () => {}
+    const github = fakeGitHub([])
+    const saved = globalThis.fetch
+    globalThis.fetch = github.fetch as typeof fetch
+    try {
+      expect((await releaseCli(ctx)).published).toBe(true)
+    } finally {
+      globalThis.fetch = saved
+    }
+    const draft = JSON.parse(
+      github.requests.find(r => r.method === 'POST')?.body
+    )
+    expect(draft.tag_name).toBe(`cli-v${version}`)
+    expect(draft.prerelease).toBe(true)
+    expect(github.uploads.map(upload => upload.name)).toEqual([
+      'SHA256SUMS',
+      `edge-cli-${version}-darwin-arm64.tar.gz`,
+      `edge-cli-${version}-linux-x64.tar.gz`,
+      'install.sh'
+    ])
+  })
+
+  it('refuses to release platforms that built different releases', async () => {
+    const versions = releaseStage({
+      builds: { 'cli/linux': { version: '4.53.0', build: '26112302' } }
+    })
+    await expect(releaseCli(versions.ctx)).rejects.toThrow(
+      'The platforms built different releases: darwin-arm64 4.53.0 (26112301), linux-x64 4.53.0 (26112302)'
+    )
+    const installers = releaseStage({
+      installers: { 'linux-x64': '#!/bin/bash\n# another\n' }
+    })
+    await expect(releaseCli(installers.ctx)).rejects.toThrow(
+      'The platforms built different install.sh files'
+    )
+  })
+
+  it('publishes a CLI release as a draft first, and never as the latest release', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'masonfile-'))
+    roots.push(root)
+    const file = join(root, 'SHA256SUMS')
+    writeFileSync(file, 'sums')
+    const github = fakeGitHub([])
+    const result = await publishCliRelease({
+      repository: 'EdgeApp/edge-react-gui',
+      token: 'the-token',
+      version: '4.53.0',
+      build: '26112301',
+      commit: '0123456789abcdef',
+      files: [file],
+      fetch: github.fetch as typeof fetch
+    })
+    expect(result.published).toBe(true)
+    expect(github.requests.map(r => `${r.method} ${r.path}`)).toEqual([
+      'GET /repos/EdgeApp/edge-react-gui/releases?per_page=100',
+      'POST /repos/EdgeApp/edge-react-gui/releases',
+      'POST /repos/EdgeApp/edge-react-gui/releases/7/assets?name=SHA256SUMS',
+      'PATCH /repos/EdgeApp/edge-react-gui/releases/7'
+    ])
+    for (const r of github.requests)
+      expect(r.headers.Authorization).toBe('Bearer the-token')
+    expect(JSON.parse(github.requests[1].body)).toEqual({
+      tag_name: 'cli-v4.53.0',
+      target_commitish: '0123456789abcdef',
+      name: 'Edge CLI 4.53.0',
+      body: cliReleaseNotes('4.53.0', '26112301', '0123456789abcdef'),
+      draft: true,
+      prerelease: false,
+      make_latest: 'false'
+    })
+    expect(github.requests[2].headers['Content-Type']).toBe(
+      'application/octet-stream'
+    )
+    expect(github.requests[2].host).toBe('uploads.github.com')
+    expect(JSON.parse(github.requests[3].body)).toEqual({
+      draft: false,
+      make_latest: 'false'
+    })
+    // The release's own install.sh, checked before it runs.
+    const notes = cliReleaseNotes('4.53.0', '26112301', '0123456789abcdef')
+    expect(notes).toContain(
+      'base=https://github.com/EdgeApp/edge-react-gui/releases/download/cli-v4.53.0'
+    )
+    expect(notes).toContain(
+      "grep ' install.sh$' SHA256SUMS | shasum -a 256 -c - && bash install.sh --version 4.53.0"
+    )
+    expect(notes).not.toMatch(/\| *bash/)
+  })
+
+  it('keeps a CLI release already published, and replaces a draft left behind', async () => {
+    const options = {
+      repository: 'EdgeApp/edge-react-gui',
+      token: 'the-token',
+      version: '4.53.0',
+      build: '26112301',
+      commit: '0123456789abcdef',
+      files: []
+    }
+    const published = fakeGitHub([
+      { id: 3, tag_name: 'v4.53.0', draft: false },
+      { id: 5, tag_name: 'cli-v4.53.0', draft: false }
+    ])
+    expect(
+      await publishCliRelease({
+        ...options,
+        fetch: published.fetch as typeof fetch
+      })
+    ).toEqual({
+      url: 'https://github.com/EdgeApp/edge-react-gui/releases/tag/cli-v4.53.0',
+      published: false
+    })
+    expect(published.requests.map(r => r.method)).toEqual(['GET'])
+
+    const drafted = fakeGitHub([
+      { id: 5, tag_name: 'cli-v4.53.0', draft: true }
+    ])
+    expect(
+      (
+        await publishCliRelease({
+          ...options,
+          fetch: drafted.fetch as typeof fetch
+        })
+      ).published
+    ).toBe(true)
+    expect(drafted.requests.map(r => `${r.method} ${r.path}`)).toEqual([
+      'GET /repos/EdgeApp/edge-react-gui/releases?per_page=100',
+      'DELETE /repos/EdgeApp/edge-react-gui/releases/5',
+      'POST /repos/EdgeApp/edge-react-gui/releases',
+      'PATCH /repos/EdgeApp/edge-react-gui/releases/7'
+    ])
+
+    const refusing = fakeGitHub([], 401)
+    await expect(
+      publishCliRelease({ ...options, fetch: refusing.fetch as typeof fetch })
+    ).rejects.toThrow(
+      /GET https:\/\/api\.github\.com\/repos\/EdgeApp\/edge-react-gui\/releases\?per_page=100 with 401/
+    )
+  })
+
+  it("replaces a branch's published prerelease, tag and all", async () => {
+    const tag = 'cli-v4.53.0-dev-paul-cli'
+    const github = fakeGitHub([{ id: 5, tag_name: tag, draft: false }])
+    const result = await publishCliRelease({
+      repository: 'EdgeApp/edge-react-gui',
+      token: 'the-token',
+      version: '4.53.0-dev-paul-cli',
+      build: '26112301',
+      commit: '0123456789abcdef',
+      files: [],
+      prerelease: true,
+      fetch: github.fetch as typeof fetch
+    })
+    expect(result.published).toBe(true)
+    expect(github.requests.map(r => `${r.method} ${r.path}`)).toEqual([
+      'GET /repos/EdgeApp/edge-react-gui/releases?per_page=100',
+      'DELETE /repos/EdgeApp/edge-react-gui/releases/5',
+      `DELETE /repos/EdgeApp/edge-react-gui/git/refs/tags/${tag}`,
+      'POST /repos/EdgeApp/edge-react-gui/releases',
+      'PATCH /repos/EdgeApp/edge-react-gui/releases/7'
+    ])
+    expect(JSON.parse(github.requests[3].body)).toMatchObject({
+      tag_name: tag,
+      prerelease: true,
+      make_latest: 'false'
+    })
+  })
+
+  it('finds a release past the first page of the list', async () => {
+    const options = {
+      repository: 'EdgeApp/edge-react-gui',
+      token: 'the-token',
+      version: '4.53.0',
+      build: '26112301',
+      commit: '0123456789abcdef',
+      files: []
+    }
+    const app = [
+      { id: 1, tag_name: 'v4.55.0', draft: false },
+      { id: 2, tag_name: 'v4.54.0', draft: false }
+    ]
+    const published = fakeGitHub(
+      [...app, { id: 5, tag_name: 'cli-v4.53.0', draft: false }],
+      200,
+      2
+    )
+    expect(
+      await publishCliRelease({
+        ...options,
+        fetch: published.fetch as typeof fetch
+      })
+    ).toEqual({
+      url: 'https://github.com/EdgeApp/edge-react-gui/releases/tag/cli-v4.53.0',
+      published: false
+    })
+    expect(published.requests.map(r => `${r.method} ${r.path}`)).toEqual([
+      'GET /repos/EdgeApp/edge-react-gui/releases?per_page=100',
+      'GET /repos/EdgeApp/edge-react-gui/releases?per_page=100&page=2'
+    ])
+
+    // A branch's prerelease on the second page is replaced, tag and all.
+    const tag = 'cli-v4.53.0-dev-paul-cli'
+    const replaced = fakeGitHub(
+      [...app, { id: 5, tag_name: tag, draft: false }],
+      200,
+      2
+    )
+    await publishCliRelease({
+      ...options,
+      version: '4.53.0-dev-paul-cli',
+      prerelease: true,
+      fetch: replaced.fetch as typeof fetch
+    })
+    expect(replaced.requests.map(r => `${r.method} ${r.path}`)).toEqual([
+      'GET /repos/EdgeApp/edge-react-gui/releases?per_page=100',
+      'GET /repos/EdgeApp/edge-react-gui/releases?per_page=100&page=2',
+      'DELETE /repos/EdgeApp/edge-react-gui/releases/5',
+      `DELETE /repos/EdgeApp/edge-react-gui/git/refs/tags/${tag}`,
+      'POST /repos/EdgeApp/edge-react-gui/releases',
+      'PATCH /repos/EdgeApp/edge-react-gui/releases/7'
+    ])
+  })
+
+  it('reads the next page from a Link header', () => {
+    const api = 'https://api.github.com/repositories/1/releases'
+    expect(
+      nextPage(
+        `<${api}?per_page=100&page=1>; rel="prev", <${api}?per_page=100&page=3>; rel="next", <${api}?per_page=100&page=9>; rel="last"`
+      )
+    ).toBe(`${api}?per_page=100&page=3`)
+    expect(nextPage(`<${api}?page=1>; rel="first"`)).toBeUndefined()
+    expect(nextPage(null)).toBeUndefined()
   })
 })

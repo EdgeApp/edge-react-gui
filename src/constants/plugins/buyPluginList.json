@@ -124,7 +124,7 @@
     "pluginId": "paypal",
     "paymentType": "paypal",
     "paymentTypes": ["paypal"],
-    "title": "Paypal",
+    "title": "PayPal",
     "description": "Fee: ~5%\nSettlement: 5 min - 24 hours",
     "forCountries": [
       "AE", "AR", "AT", "AU", "BE", "BR", "CA", "CH", "CL", "CO",

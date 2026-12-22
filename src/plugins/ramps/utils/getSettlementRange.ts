@@ -56,7 +56,17 @@ export function getBuySettlementRange(
       return RANGE(10, 'minutes', 30, 'minutes')
     case 'iach':
       return POINT(5, 'minutes')
+    case 'bancomatpay':
+    case 'bancontact':
+    case 'belfius':
+    case 'blik':
+    case 'eps':
     case 'ideal':
+    case 'mbway':
+    case 'multibanco':
+    case 'neteller':
+    case 'skrill':
+    case 'swish':
       return RANGE(0, 'minutes', 24, 'hours')
     case 'interac':
       return RANGE(1, 'days', 2, 'days')
@@ -117,7 +127,17 @@ export function getSellSettlementRange(
       return RANGE(10, 'minutes', 30, 'minutes')
     case 'iach':
       return POINT(5, 'minutes')
+    case 'bancomatpay':
+    case 'bancontact':
+    case 'belfius':
+    case 'blik':
+    case 'eps':
     case 'ideal':
+    case 'mbway':
+    case 'multibanco':
+    case 'neteller':
+    case 'skrill':
+    case 'swish':
       return RANGE(0, 'minutes', 24, 'hours')
     case 'interac':
       return INSTANT

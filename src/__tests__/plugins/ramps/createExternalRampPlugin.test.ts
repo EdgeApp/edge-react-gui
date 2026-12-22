@@ -1,11 +1,8 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import type { EdgeCurrencyWallet } from 'edge-core-js'
-import type { InfoRollup } from 'edge-info-server'
 
 import type { PluginViewParams } from '../../../components/scenes/GuiPluginViewScene'
-import type { FiatPaymentType } from '../../../plugins/gui/fiatPluginTypes'
 import type {
-  RampPlugin,
   RampPluginConfig,
   RampQuoteRequest
 } from '../../../plugins/ramps/rampPluginTypes'
@@ -93,83 +90,105 @@ describe('createExternalRampPlugin approveQuote', () => {
   })
 })
 
-describe('createExternalRampPlugin rampQuoteFilter', () => {
+describe('createExternalRampPlugin constraints', () => {
+  const originalRollup = infoServerData.rollup
+
   afterEach(() => {
-    delete infoServerData.rollup
+    infoServerData.rollup = originalRollup
   })
 
-  /** Serves an info rollup whose rampQuoteFilter turns off `blocked`. */
-  const blockQuotes = (blocked: object[]): void => {
+  const setFilter = (rampQuoteFilter: object): void => {
     infoServerData.rollup = {
-      rampQuoteFilter: { $nor: blocked }
-    } as unknown as InfoRollup
+      rampQuoteFilter
+    } as unknown as typeof infoServerData.rollup
   }
 
-  const makePlugin = (paymentTypes: FiatPaymentType[]): RampPlugin =>
-    createExternalRampPlugin(
-      'test-ramp',
-      {
-        partnerIcon: 'icon.png',
-        guiPlugin: GUI_PLUGIN,
-        buy: {
-          paymentTypes,
-          countries: ['DE'],
-          cryptoAssets: [{ pluginId: 'bitcoin', tokenId: null }],
-          settlementRange: {
-            min: { value: 1, unit: 'days' },
-            max: { value: 3, unit: 'days' }
-          },
-          deepPath: '/buy'
-        }
-      },
-      { navigation: { navigate: jest.fn() } } as unknown as RampPluginConfig
-    )
+  const support: DirectionSupportData = {
+    paymentTypes: ['sepa', 'venmo'],
+    countries: ['DE', 'US'],
+    cryptoAssets: [{ pluginId: 'bitcoin', tokenId: null }],
+    settlementRange: {
+      min: { value: 1, unit: 'days' },
+      max: { value: 3, unit: 'days' }
+    },
+    deepPath: '/'
+  }
+  const plugin = createExternalRampPlugin(
+    'test-ramp',
+    {
+      partnerIcon: 'icon.png',
+      guiPlugin: GUI_PLUGIN,
+      buy: support,
+      sell: support
+    },
+    {} as unknown as RampPluginConfig
+  )
 
-  /** Whether the plugin supports a buy of BTC for EUR in Germany. */
-  const isSupported = async (plugin: RampPlugin): Promise<boolean> => {
+  const offered = async (
+    countryCode: string,
+    direction: 'buy' | 'sell' = 'buy'
+  ): Promise<{ supported: boolean; paymentTypes: string[] }> => {
+    const regionCode = { countryCode }
     const { supported } = await plugin.checkSupport({
-      direction: 'buy',
-      regionCode: { countryCode: 'DE' },
-      fiatAsset: { currencyCode: 'EUR' },
+      direction,
+      regionCode,
+      fiatAsset: { currencyCode: 'iso:EUR' },
       cryptoAsset: { pluginId: 'bitcoin', tokenId: null }
     })
-    return supported
+    const quotes = await plugin.fetchQuotes({
+      ...REQUEST,
+      direction,
+      regionCode
+    })
+    return { supported, paymentTypes: quotes.map(quote => quote.paymentType) }
   }
 
-  /** The payment types of the plugin's quotes for REQUEST. */
-  const quotedPaymentTypes = async (
-    plugin: RampPlugin
-  ): Promise<FiatPaymentType[]> => {
-    const quotes = await plugin.fetchQuotes(REQUEST)
-    return quotes.map(quote => quote.paymentType)
-  }
-
-  it('turns the plugin off for the assets the filter blocks', async () => {
-    blockQuotes([
-      { rampPluginId: 'test-ramp', 'cryptoAsset.pluginId': 'bitcoin' }
-    ])
-    const plugin = makePlugin(['sepa'])
-
-    expect(await isSupported(plugin)).toBe(false)
-    expect(await quotedPaymentTypes(plugin)).toEqual([])
+  it('quotes only the payment types the built-in constraints allow', async () => {
+    infoServerData.rollup = undefined
+    expect(await offered('DE')).toEqual({
+      supported: true,
+      paymentTypes: ['sepa']
+    })
+    expect(await offered('US')).toEqual({
+      supported: true,
+      paymentTypes: ['sepa', 'venmo']
+    })
   })
 
-  it('drops only the payment types the filter blocks', async () => {
-    blockQuotes([{ rampPluginId: 'test-ramp', paymentType: 'sepa' }])
-    const plugin = makePlugin(['sepa', 'credit'])
-
-    expect(await isSupported(plugin)).toBe(true)
-    expect(await quotedPaymentTypes(plugin)).toEqual(['credit'])
+  it('turns off when the info server filters out the provider', async () => {
+    setFilter({ rampPluginId: { $ne: 'test-ramp' } })
+    expect(await offered('DE')).toEqual({ supported: false, paymentTypes: [] })
   })
 
-  it('keeps the quotes the filter does not block', async () => {
-    blockQuotes([
-      { rampPluginId: 'test-ramp', direction: 'sell' },
-      { rampPluginId: 'other-ramp' }
-    ])
-    const plugin = makePlugin(['sepa'])
+  it('stays on when the info server filters out another provider', async () => {
+    setFilter({ rampPluginId: { $ne: 'other-ramp' } })
+    expect(await offered('DE')).toEqual({
+      supported: true,
+      paymentTypes: ['sepa']
+    })
+  })
 
-    expect(await isSupported(plugin)).toBe(true)
-    expect(await quotedPaymentTypes(plugin)).toEqual(['sepa'])
+  it('turns off only the direction the info server filters out', async () => {
+    setFilter({ direction: { $ne: 'sell' } })
+    expect((await offered('DE', 'buy')).supported).toBe(true)
+    expect(await offered('DE', 'sell')).toEqual({
+      supported: false,
+      paymentTypes: []
+    })
+  })
+
+  it('turns off for the assets the info server filters out', async () => {
+    setFilter({
+      $nor: [{ rampPluginId: 'test-ramp', 'cryptoAsset.pluginId': 'bitcoin' }]
+    })
+    expect(await offered('DE')).toEqual({ supported: false, paymentTypes: [] })
+  })
+
+  it('drops only the payment types the info server filters out', async () => {
+    setFilter({ $nor: [{ rampPluginId: 'test-ramp', paymentType: 'sepa' }] })
+    expect(await offered('US')).toEqual({
+      supported: true,
+      paymentTypes: ['venmo']
+    })
   })
 })
