@@ -2,6 +2,8 @@
 // stack, in eleven steps:
 //
 //   1. load the test file and the harness, and check the harness version;
+//      a spec on a secret world that spends or reaches keys (lint.ts's
+//      `lintSecretSpends`) blocks;
 //   2. read the needs and pick the surface (`--surface`, else the first
 //      whose classes the devices target lists);
 //   3. check the work target and fetch the testing secrets the run needs
@@ -9,7 +11,9 @@
 //      procured; a missing one blocks, naming it, and so does a malformed
 //      PUSH_FIREBASE_ADMIN for a delivering stack the run brings up. A
 //      `--stack` handle is read here too, and refused when its push mode is
-//      not the one the scenario's `stackOptions` ask for;
+//      not the one the scenario's `stackOptions` ask for. A secret world
+//      (secretWorlds.ts) is fetched here, into memory only, and a wrong hash
+//      blocks;
 //   4. resolve and build the composition (the builds server), and take each
 //      app's id (appIdsOf); a missing one, or an override naming another app
 //      than the build's, blocks;
@@ -51,8 +55,13 @@ import { join } from 'node:path'
 
 import { errorMessage } from '../../src/util/errorMessage'
 import { NPM_PIN } from '../core/composition'
+import type { EdgeE2eSpec } from '../core/e2eSpec'
+import { lintSecretSpends } from '../core/lint'
+import { isSecretWorld } from '../core/worlds'
+import type { WorldFiles } from '../stack/world'
 import {
   type AppPhase,
+  clearApp,
   installBuild,
   type InstalledApp,
   localBuild,
@@ -115,6 +124,7 @@ import {
   type Timers
 } from './mesh'
 import { hide } from './redact'
+import type { NonceClient, NonceTerms } from './spendReaders'
 import { stackSuffix, stampOf } from './stacks/names'
 import { noStackKeys, type StackApiKeys } from './stacks/pool'
 import { type ControlClient, restoreWorlds } from './stacks/restore'
@@ -269,6 +279,10 @@ export interface RunDeps {
   readStack: (ref: string) => Promise<StackHandle & { apiKeys?: StackApiKeys }>
   control: (handle: StackHandle) => ControlClient
   goldens: () => Promise<GoldenStore>
+  /** Fetches a secret world by the checkout's pin (secretWorlds.ts `fetchRunWorld`). */
+  secretWorld: (checkout: string, world: string) => Promise<WorldFiles>
+  /** Makes the nonce reader of a lane's check of its secret worlds. */
+  nonces: (terms?: NonceTerms) => NonceClient
   download: (buildId: number, path: string) => Promise<void>
   /** Builds the checkout's CLI (edgeCli.ts), for a spec that declares `cli: true`. */
   edgeCli: (checkout: string) => Promise<EdgeCli>
@@ -298,6 +312,10 @@ export interface RunAnswer {
   exitCode: number
   runDir: string
   reason?: string
+  /** The secret worlds its own code ran on; absent when that code never ran. */
+  secretWorlds?: string[]
+  /** The role of each account it asked for; absent when the harness left no record. */
+  accountRoles?: string[]
 }
 
 const SURFACE_PLATFORM: Record<string, Platform> = {
@@ -393,7 +411,7 @@ export function pickSurface(
 }
 
 /** Reads a run's result.json, or undefined. */
-function readResult(runDir: string): any {
+export function readResult(runDir: string): any {
   const file = join(runDir, 'result.json')
   if (!existsSync(file)) return undefined
   try {
@@ -583,6 +601,12 @@ export async function runTest(
     if (watch != null) watch.during = next
   }
 
+  let status: RunStatus = 'harness-error'
+  let reason: string | undefined
+  let ranOn: string[] | undefined
+  // The app as this run installed it on each phone it holds itself:
+  const installed: InstalledApp[] = []
+
   // Step 11, the releases and the stack, which the run's `finally` runs,
   // and which a SIGINT (Ctrl-C) or SIGTERM (a job's time limit) runs too:
   // without it the phones would stay leased for leaseSeconds, and a stack
@@ -592,6 +616,29 @@ export async function runTest(
   const cleanUp = async (): Promise<void> => {
     const devices = watch?.client
     if (phone == null && devices != null) {
+      // The app holds a secret world's sign-in, its login stash and PIN key
+      // with it, which the phone's next holder would find. A lane clears its
+      // own phone; not cleared, the run is a harness error, as a lane is:
+      if ((ranOn ?? []).length > 0)
+        for (const app of installed)
+          try {
+            await clearApp(
+              {
+                devices,
+                buildsDir: config.buildsDir,
+                download: deps.download,
+                say
+              },
+              app
+            )
+          } catch (error) {
+            const why = `could not clear the app on ${
+              app.deviceId
+            } of a secret world's sign-in: ${errorMessage(error)}`
+            say(why)
+            status = 'harness-error'
+            reason = reason == null ? why : `${why}; ${reason}`
+          }
       for (const device of [...held].reverse())
         await releaseHeld(devices, device, say)
       // A lease granted under an outage whose answer never came back is
@@ -656,8 +703,6 @@ export async function runTest(
   }
 
   let runDir = options.runDir ?? ''
-  let status: RunStatus = 'harness-error'
-  let reason: string | undefined
   let result: any
   try {
     // 1. The test and its harness:
@@ -679,6 +724,16 @@ export async function runTest(
     mkdirSync(runDir, { recursive: true })
     Object.assign(partial, { spec: spec.id, scenario })
     say(`run ${spec.id}#${scenario} in ${runDir}`)
+    // A spec on a secret world gets `validate --strict`'s no-spend lint here,
+    // before anything is procured, so a spec tried before any commit or CI
+    // is refused too. A lane runs each scenario through here:
+    const spends = lintSecretSpends(join(checkout, 'e2e'), [
+      { file: options.file, spec: spec as unknown as EdgeE2eSpec }
+    ])
+    if (spends.length > 0)
+      throw new Blocked(
+        spends.map(v => `${v.file}:${v.line}: ${v.rule}: ${v.text}`).join('; ')
+      )
 
     // 2–3. The needs, the keys, the surface and the secrets:
     const needs = readNeeds(harness, spec)
@@ -717,6 +772,9 @@ export async function runTest(
       specSecrets: needs.secrets,
       push
     })
+    const secretWorlds: Record<string, WorldFiles> = {}
+    for (const world of needs.fixtures.filter(isSecretWorld))
+      secretWorlds[world] = await deps.secretWorld(checkout, world)
     const platform = SURFACE_PLATFORM[surface.surface]
     partial.surface = surface.surface
     const secrets: Record<string, string> = {}
@@ -832,7 +890,7 @@ export async function runTest(
     }
     setPhase('restore')
     const fixtures: Record<string, string> = {}
-    await restoreWorlds(deps.control(stack), needs.fixtures, say)
+    await restoreWorlds(deps.control(stack), needs.fixtures, say, secretWorlds)
     for (const world of needs.fixtures)
       fixtures[world] = join(checkout, 'e2e', 'fixtures', 'worlds', world)
 
@@ -937,7 +995,9 @@ export async function runTest(
       }
       if (file != null) {
         await installBuild(ctx, device.device.id, file, { appId })
-        if (phone != null) {
+        if (phone == null)
+          installed.push({ deviceId: device.device.id, platform, appId })
+        else {
           phone.app = { deviceId: device.device.id, platform, appId }
           phone.reinstall = false
         }
@@ -1005,6 +1065,7 @@ export async function runTest(
     let running: Promise<unknown> = Promise.resolve()
     try {
       await containment.within(runId, async () => {
+        ranOn = Object.keys(secretWorlds)
         running = harness.runScenario(
           spec,
           scenario,
@@ -1019,7 +1080,14 @@ export async function runTest(
               runId,
               laneAccount: options.laneAccount,
               now: deps.clock
-            })
+            }),
+            worlds: Object.fromEntries(
+              Object.entries(secretWorlds).map(([world, files]) => [
+                world,
+                files.accounts.accounts
+              ])
+            ),
+            hide: hideValues
           },
           { log: say }
         )
@@ -1123,8 +1191,22 @@ export async function runTest(
     }
     writeHidden(runDir, 'result.json', merged)
   }
+  if (phone == null)
+    for (const world of ranOn ?? [])
+      say(
+        `world ${world}: nothing checked whether its accounts sent anything; only a lane does`
+      )
   say(`${status}${reason == null ? '' : `: ${reason}`}`)
-  return { status, exitCode: EXIT_CODES[status], runDir, reason }
+  return {
+    status,
+    exitCode: EXIT_CODES[status],
+    runDir,
+    reason,
+    secretWorlds: ranOn,
+    accountRoles: Array.isArray(result?.accountRoles)
+      ? result.accountRoles
+      : undefined
+  }
 }
 
 /** The composition as result.json records it: module → commit or version. */

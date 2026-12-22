@@ -14,11 +14,12 @@ import { readLanes } from '../core/lanes'
 import { objectKey } from './goldens'
 import { readNeeds } from './harness'
 import { planLane } from './lanes'
-import { CHECKOUT, loadSpec } from './load'
+import { CHECKOUT, HARNESS, loadSpec } from './load'
 import { runTest } from './run'
 import { controlServer } from './test/fakeBench'
 import { fakeMason, PNG } from './test/fakeMason'
-import { runDeps, STACK, STACK_KEYS } from './test/fakeRun'
+import { fixtureCheckout, runDeps, STACK, STACK_KEYS } from './test/fakeRun'
+import { secretFiles } from './test/fakeSecretWorld'
 
 const HELLO = join(
   CHECKOUT,
@@ -161,6 +162,30 @@ describe('the real harness', () => {
     assert.equal(sent('DELETE', /^leases\//), 1)
     assert.equal(sent('POST', /\/renew$/), 0)
     assert.equal(fake.devices.leases.size, 0)
+  })
+
+  it('signs in to a secret world from memory, and records the account it used', async () => {
+    const { fake, deps } = await bench()
+    const files = secretFiles('secret-real')
+    deps.load = () => ({
+      checkout: fixtureCheckout().checkout,
+      harness: HARNESS,
+      spec: {
+        ...loadSpec(HELLO).spec,
+        world: 'secret',
+        fixtures: ['secret-real'],
+        cli: true
+      }
+    })
+    deps.secretWorld = async () => files
+    const answer = await runTest(deps, options(HELLO))
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.deepEqual(answer.accountRoles, ['user'])
+    const [{ username, password }] = files.accounts.accounts
+    const typed = fake.devices.commands
+      .filter(row => row.name === 'inputText')
+      .map(row => row.body?.text)
+    assert.deepEqual(typed, [username, password])
   })
 
   it('runs the tour to unbaselined: its golden new, the AI checks and both videos', async () => {
