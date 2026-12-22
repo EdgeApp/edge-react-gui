@@ -39,7 +39,7 @@ export default defineHarness({
   world: 'fresh',
   cli: true,
   apps: ['edge-ios', 'edge-android'],
-  minutes: 5,
+  minutes: 3,
   scenarios: {
     async solved(ctx) {
       const device = ctx.device('phone')
