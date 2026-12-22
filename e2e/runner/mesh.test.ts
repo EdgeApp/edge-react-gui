@@ -18,20 +18,27 @@ import { type LeaseHandle, type MasonView, MasonWatch } from './masonOutage'
 import {
   allMatchesExcluded,
   candidates,
+  clip,
   excludedSet,
   isExcluded,
+  isFree,
   leaseDevice,
   leaseFirstFree,
   leasesByNode,
   nodeOf,
   procureDevice,
   renewEvery,
-  type Timers
+  type Timers,
+  whyNoneFree,
+  whyNotFree
 } from './mesh'
 import { fakeMason, TEST_MASON_HOST } from './test/fakeMason'
 import { waitForDevice } from './wait'
 
 const IOS = { class: 'ios-phone', features: [] }
+
+/** A device as Mason lists it, with `prep` as newer masters (or a garbled one) send it. */
+type Listed = Omit<ListedDevice, 'prep'> & { prep?: unknown }
 
 /** A lease's handle that renews and releases. */
 const handleOf = (device: string): LeaseHandle => {
@@ -44,11 +51,23 @@ const handleOf = (device: string): LeaseHandle => {
   }
 }
 
+/** A physical phone Mason lists as available, unless `extra` says otherwise. */
 const phone = (
   id: string,
-  extra: Partial<ListedDevice> = {},
+  extra: Partial<Listed> = {},
   capabilities: unknown = { class: 'ios-phone', features: [] }
-): ListedDevice => ({ id, kind: 'device', ready: true, capabilities, ...extra })
+): ListedDevice => {
+  const device: Listed = {
+    id,
+    kind: 'device',
+    ready: true,
+    available: true,
+    capabilities,
+    ...extra
+  }
+  // A garbled `prep` is a ListedDevice as far as the runner reads it:
+  return device as unknown as ListedDevice
+}
 
 describe('capabilities', () => {
   it('reads class and features, and matches both', () => {
@@ -157,6 +176,7 @@ describe('matching', () => {
       phone('attached@quiet', { attached: true }),
       phone('busy@quiet', { busy: true }),
       phone('gone@quiet', { available: false }),
+      phone('unsaid@quiet', { available: undefined }),
       phone('droid@quiet', {}, { class: 'android-phone' }),
       phone('bare@quiet', { capabilities: undefined })
     ]
@@ -578,6 +598,122 @@ describe('matching', () => {
   })
 })
 
+describe('free devices', () => {
+  it('is free only when Mason lists it available', () => {
+    assert.equal(isFree(phone('a@lab', { available: undefined })), false)
+    assert.equal(isFree(phone('a@lab', { available: false })), false)
+    assert.equal(isFree(phone('a@lab', { available: true })), true)
+    assert.equal(isFree({ id: 'a@lab' }), false)
+    assert.equal(isFree(phone('a@lab', { ready: false })), false)
+    assert.equal(isFree(phone('a@lab', { attached: true })), false)
+    assert.equal(isFree(phone('a@lab', { busy: true })), false)
+    assert.equal(isFree(phone('a@lab', { lease: { holder: 'x' } })), false)
+  })
+
+  it('says why a device is not free', () => {
+    const off = { available: undefined }
+    const why = (extra: Partial<Listed>): string | undefined =>
+      whyNotFree(phone('a@lab', { ...off, ...extra }))
+    assert.equal(whyNotFree(phone('a@lab')), undefined)
+    assert.equal(why({}), 'unavailable')
+    assert.equal(why({ available: false }), 'unavailable')
+    assert.equal(
+      why({ lease: { holder: 'key:9', label: 'edge-e2e r1' } }),
+      'leased by key:9 (edge-e2e r1)'
+    )
+    assert.equal(
+      why({ lease: { label: 'edge-e2e r1' } }),
+      'leased (edge-e2e r1)'
+    )
+    assert.equal(why({ lease: { holder: ' ' } }), 'leased')
+    assert.equal(why({ attached: true }), 'attached')
+    assert.equal(why({ busy: true }), 'busy')
+    assert.equal(why({ attached: true, busy: true }), 'attached, busy')
+    assert.equal(
+      why({ prep: { state: 'preparing', step: 'address' } }),
+      'preparing (address)'
+    )
+    assert.equal(why({ prep: { state: 'preparing' } }), 'preparing')
+    assert.equal(
+      why({
+        prep: {
+          state: 'failed',
+          since: '2026-12-21T10:00:00Z',
+          reason: 'WebDriverAgent did not start'
+        }
+      }),
+      'not ready since 2026-12-21T10:00:00Z: WebDriverAgent did not start'
+    )
+    assert.equal(
+      why({ prep: { state: 'failed', reason: 'no WDA' } }),
+      'not ready: no WDA'
+    )
+    assert.equal(why({ ready: false }), 'not ready')
+    assert.equal(why({ ready: false, prep: 'odd' }), 'not ready')
+    assert.equal(
+      why({ prep: { state: 'failed', recovery: { usbAttempts: 1 } } }),
+      'not ready, 1 USB recovery attempt'
+    )
+    assert.equal(
+      why({ prep: { state: 'ready', recovery: { usbAttempts: 0 } } }),
+      'unavailable'
+    )
+    assert.equal(
+      why({
+        prep: {
+          state: 'failed',
+          recovery: {
+            usbAttempts: 3,
+            coreDeviceReset: { state: 'draining', devices: ['a', 'b'] }
+          }
+        }
+      }),
+      'not ready, 3 USB recovery attempts, CoreDevice reset draining'
+    )
+    assert.equal(
+      why({ prep: { recovery: { coreDeviceReset: { state: 'wanted' } } } }),
+      'CoreDevice reset wanted'
+    )
+    assert.equal(
+      why({ prep: { recovery: { usbAttempts: '2', coreDeviceReset: [] } } }),
+      'unavailable'
+    )
+    // A long reason is cut short:
+    const long = why({ prep: { state: 'failed', reason: 'x'.repeat(200) } })
+    assert.equal(long, `not ready: ${'x'.repeat(59)}…`)
+    assert.equal(clip('abcdef', 4), 'abc…')
+    assert.equal(clip('abcd', 4), 'abcd')
+  })
+
+  it('says why each match is not free, by id, and no more than eight', () => {
+    const off = { available: undefined }
+    assert.equal(whyNoneFree([phone('a@lab')], IOS), undefined)
+    assert.equal(whyNoneFree([], IOS), undefined)
+    assert.equal(
+      whyNoneFree(
+        [
+          phone('b@lab', { lease: { holder: 'x' } }),
+          phone('a@lab', off),
+          phone('free@lab'),
+          phone('sim@lab', { ...off, kind: 'simulator' }),
+          phone('droid@lab', off, { class: 'android-phone' }),
+          phone('skip@lab', off)
+        ],
+        IOS,
+        excludedSet(['skip@lab'])
+      ),
+      'a@lab: unavailable; b@lab: leased by x'
+    )
+    const many = Array.from({ length: 10 }, (_, n) => phone(`p${n}@lab`, off))
+    assert.equal(
+      whyNoneFree(many, IOS),
+      `${Array.from({ length: 8 }, (_, n) => `p${n}@lab: unavailable`).join(
+        '; '
+      )}; and 2 more`
+    )
+  })
+})
+
 describe('procuring a role', () => {
   const listing = (
     devices: ListedDevice[]
@@ -641,7 +777,10 @@ describe('procuring a role', () => {
       ),
       (error: Error) => {
         assert.equal(error.name, 'Blocked')
-        assert.equal(error.message, 'no free ios-phone on mason.example.test')
+        assert.equal(
+          error.message,
+          'no free ios-phone on mason.example.test (a@lab: leased by key:other (busy))'
+        )
         return true
       }
     )
@@ -649,6 +788,67 @@ describe('procuring a role', () => {
     assert.deepEqual(lines, [
       'no free ios-phone on mason.example.test yet; waiting up to 1 min'
     ])
+  })
+
+  it('blocks saying why each match of the last listing was not free', async () => {
+    let polls = 0
+    const first = [phone('a@lab', { lease: { holder: 'x' } })]
+    const last = [
+      phone('b@lab', {
+        available: undefined,
+        prep: { state: 'preparing', step: 'webdriveragent' }
+      }),
+      phone('a@lab', {
+        available: undefined,
+        ready: false,
+        prep: {
+          state: 'failed',
+          since: '2026-12-21T10:00:00Z',
+          reason: 'WebDriverAgent did not start',
+          recovery: { usbAttempts: 2 }
+        }
+      }),
+      phone('c@lab', { available: undefined }),
+      phone('gone@lab', { available: undefined }),
+      phone('droid@lab', { available: undefined }, { class: 'android-phone' })
+    ]
+    let clock = 0
+    await assert.rejects(
+      procureDevice(
+        {
+          ...listing([]),
+          devices: async () => (++polls < 2 ? first : last)
+        },
+        IOS,
+        {
+          ttlSec: 60,
+          holder: 'l',
+          target: TEST_MASON_HOST,
+          timers,
+          excluded: excludedSet(['gone@lab']),
+          wait: {
+            minutes: 1,
+            pollMs: 60_000,
+            clock: () => clock,
+            sleep: async ms => {
+              clock += ms
+            }
+          }
+        }
+      ),
+      (error: Error) => {
+        assert.equal(error.name, 'Blocked')
+        assert.equal(
+          error.message,
+          'no free ios-phone on mason.example.test (' +
+            'a@lab: not ready since 2026-12-21T10:00:00Z: WebDriverAgent did not start, 2 USB recovery attempts; ' +
+            'b@lab: preparing (webdriveragent); ' +
+            'c@lab: unavailable)'
+        )
+        return true
+      }
+    )
+    assert.equal(polls, 2)
   })
 
   it('leases a device that frees up while it waits', async () => {
@@ -676,7 +876,21 @@ describe('procuring a role', () => {
     assert.equal(found, 'yes')
     await assert.rejects(
       waitForDevice(async () => undefined, 'ios-phone on x', { minutes: 0 }),
-      /no free ios-phone on x/
+      /^Blocked: no free ios-phone on x$/
+    )
+    await assert.rejects(
+      waitForDevice(async () => undefined, 'ios-phone on x', {
+        minutes: 0,
+        why: () => 'a@lab: busy'
+      }),
+      /^Blocked: no free ios-phone on x \(a@lab: busy\)$/
+    )
+    await assert.rejects(
+      waitForDevice(async () => undefined, 'ios-phone on x', {
+        minutes: 0,
+        why: () => undefined
+      }),
+      /^Blocked: no free ios-phone on x$/
     )
     let n = 0
     assert.equal(

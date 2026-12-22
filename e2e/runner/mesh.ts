@@ -3,7 +3,8 @@
 // matched against each role by Edge's capabilities (capabilities.ts),
 // physical phones only (`kind: device`; never a simulator, an emulator or a
 // cloud phone). `excludeDevices` (the settings' list plus
-// `--exclude-devices`) are never candidates. Among the free matches, the
+// `--exclude-devices`) are never candidates. A device is free only when
+// Mason lists it `available`. Among the free matches, the
 // device on the node with fewer active leases wins, then the lower id. A
 // device another holder leases between the listing and this lease (Mason's
 // `DEVICE_IN_USE`) is passed over for the next. A lease is renewed at two
@@ -70,13 +71,132 @@ export function allMatchesExcluded(
   return [...new Set(matching.map(device => String(device.id)))].sort()
 }
 
-/** Whether a lease could take the device now. */
+const byCodeUnit = (a: string, b: string): number =>
+  a < b ? -1 : a > b ? 1 : 0
+
+/**
+ * Whether a lease could take the device now. Mason omits `available` when it
+ * is false, so only a device it calls available is free.
+ */
 export const isFree = (device: ListedDevice): boolean =>
   device.ready !== false &&
   device.lease == null &&
   device.attached !== true &&
   device.busy !== true &&
-  device.available !== false
+  device.available === true
+
+/**
+ * A prepared phone's state as Mason lists it, read structurally: masters
+ * newer than the pinned types add `since` and `recovery`.
+ */
+interface ListedPrep {
+  state?: unknown
+  step?: unknown
+  reason?: unknown
+  since?: unknown
+  recovery?: {
+    usbAttempts?: unknown
+    coreDeviceReset?: { state?: unknown }
+  }
+}
+
+/** The longest text one part of a reason quotes from Mason. */
+const QUOTE_MAX = 60
+
+/** Shortens text to `max` characters, ending a cut one with an ellipsis. */
+export const clip = (text: string, max: number = QUOTE_MAX): string =>
+  text.length > max ? `${text.slice(0, max - 1)}…` : text
+
+/** The value as text when it is a string with something in it. */
+const textOf = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim() !== ''
+    ? clip(value.trim())
+    : undefined
+
+const objectOf = (value: unknown): Record<string, unknown> | undefined =>
+  value != null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined
+
+/**
+ * Why a lease could not take the device now, in a few words: undefined when
+ * it is free. Each part Mason gives is said: its lease (holder and label),
+ * attached, busy, its preparation (`preparing (<step>)`, or `not ready since
+ * <since>: <reason>`), its USB recovery attempts and a CoreDevice reset; one
+ * with none of those is `unavailable`.
+ */
+export function whyNotFree(device: ListedDevice): string | undefined {
+  if (isFree(device)) return undefined
+  const parts: string[] = []
+  const { lease } = device
+  if (lease != null) {
+    const holder = textOf(lease.holder)
+    const label = textOf(lease.label)
+    parts.push(
+      `leased${holder == null ? '' : ` by ${holder}`}${
+        label == null ? '' : ` (${label})`
+      }`
+    )
+  }
+  if (device.attached === true) parts.push('attached')
+  if (device.busy === true) parts.push('busy')
+  const prep: ListedPrep | undefined = objectOf(
+    (device as { prep?: unknown }).prep
+  )
+  const state = textOf(prep?.state)
+  if (state === 'preparing') {
+    const step = textOf(prep?.step)
+    parts.push(step == null ? 'preparing' : `preparing (${step})`)
+  } else if (state === 'failed' || device.ready === false) {
+    const since = textOf(prep?.since)
+    const reason = textOf(prep?.reason)
+    parts.push(
+      `not ready${since == null ? '' : ` since ${since}`}${
+        reason == null ? '' : `: ${reason}`
+      }`
+    )
+  }
+  const recovery = objectOf(prep?.recovery)
+  const usbAttempts = recovery?.usbAttempts
+  if (typeof usbAttempts === 'number' && usbAttempts > 0)
+    parts.push(
+      `${usbAttempts} USB recovery attempt${usbAttempts === 1 ? '' : 's'}`
+    )
+  const reset = textOf(objectOf(recovery?.coreDeviceReset)?.state)
+  if (reset != null) parts.push(`CoreDevice reset ${reset}`)
+  return parts.length === 0 ? 'unavailable' : parts.join(', ')
+}
+
+/** The most devices a blocked role's message names. */
+const WHY_MAX = 8
+
+/**
+ * Why each physical match of the need that is not excluded was not free in
+ * the listing: `<id>: <why>`, by id, joined with `; `. Undefined when every
+ * match was free, or none was listed.
+ */
+export function whyNoneFree(
+  devices: ListedDevice[],
+  need: Need,
+  excluded?: Set<string>
+): string | undefined {
+  const lines = devices
+    .filter(
+      device =>
+        isPhysical(device) &&
+        matches(device, need) &&
+        !isExcluded(device, excluded)
+    )
+    .map(device => ({ id: String(device.id), why: whyNotFree(device) }))
+    .filter(({ why }) => why != null)
+    .sort((a, b) => byCodeUnit(a.id, b.id))
+    .map(({ id, why }) => `${id}: ${String(why)}`)
+  if (lines.length === 0) return undefined
+  const more = lines.length - WHY_MAX
+  return more > 0
+    ? `${lines.slice(0, WHY_MAX).join('; ')}; and ${more} more`
+    : lines.join('; ')
+}
 
 /** How many devices each node has leased right now. */
 export function leasesByNode(devices: ListedDevice[]): Map<string, number> {
@@ -87,9 +207,6 @@ export function leasesByNode(devices: ListedDevice[]): Map<string, number> {
   }
   return counts
 }
-
-const byCodeUnit = (a: string, b: string): number =>
-  a < b ? -1 : a > b ? 1 : 0
 
 /**
  * The free physical devices that meet the need, best first: on the node
@@ -293,7 +410,8 @@ export async function leaseFirstFree(
 /**
  * A role's device: lists the target, blocks at once when every match is
  * excluded (naming them), else leases the best free match, waiting up to
- * `wait.minutes` for one; then blocks with `no free <class> on <target>`.
+ * `wait.minutes` for one; then blocks with `no free <class> on <target>`,
+ * and why each match in the last listing was not free.
  */
 export async function procureDevice(
   mason: Pick<MasonView, 'devices' | 'lease'>,
@@ -305,8 +423,10 @@ export async function procureDevice(
     wait: WaitOptions
   }
 ): Promise<Held> {
+  let listed: ListedDevice[] = []
   const find = async (): Promise<Held | undefined> => {
     const devices = await mason.devices()
+    listed = devices
     const excludedMatches = allMatchesExcluded(devices, need, options.excluded)
     if (excludedMatches != null) {
       throw new Blocked(
@@ -329,7 +449,8 @@ export async function procureDevice(
     `${describeNeed(need)} on ${options.target}`,
     {
       ...options.wait,
-      say: options.say
+      say: options.say,
+      why: () => whyNoneFree(listed, need, options.excluded)
     }
   )
 }

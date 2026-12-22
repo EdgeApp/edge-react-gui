@@ -850,7 +850,8 @@ function answerDevices(
       ...(phone.osVersion == null ? {} : { osVersion: phone.osVersion }),
       ready: phone.ready,
       attached: phone.attached != null,
-      available: phone.ready && held == null,
+      // Mason's engine omits `available` when it is false:
+      ...(phone.ready && held == null ? { available: true } : {}),
       ...(phone.capabilities === undefined
         ? {}
         : { capabilities: phone.capabilities }),

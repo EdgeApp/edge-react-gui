@@ -706,7 +706,10 @@ export default {
       options(busy.testFile, { surface: 'ios-app', stack: 'p07' })
     )
     assert.equal(busy.deps.events[0], 'build')
-    assert.equal(waited.reason, 'no free ios-phone-plus on 127.0.0.1')
+    assert.equal(
+      waited.reason,
+      'no free ios-phone-plus on 127.0.0.1 (plus-3@lab: leased by key:other (someone))'
+    )
     assert.ok(
       busy.deps.lines.includes(
         'no free ios-phone-plus on 127.0.0.1 yet; waiting up to 1 min'
@@ -769,7 +772,10 @@ export default {
       'restore hello'
     ])
     assert.equal(answer.status, 'blocked')
-    assert.equal(answer.reason, 'no free ios-phone on 127.0.0.1')
+    assert.equal(
+      answer.reason,
+      'no free ios-phone on 127.0.0.1 (phone-1@lab: leased by key:other (someone))'
+    )
     assert.ok(
       deps.lines.includes(
         'no free ios-phone on 127.0.0.1 yet; waiting up to 1 min'
