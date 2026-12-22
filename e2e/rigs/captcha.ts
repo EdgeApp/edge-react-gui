@@ -1,20 +1,28 @@
 import { asMaybe, asNumber, asObject } from 'cleaners'
 
-import type { EdgeE2eContext } from '../core/context'
+import type { Credentials, EdgeE2eContext } from '../core/context'
 import type { CaptchaMode, ControlClient } from '../core/control'
-import { ELEMENT_TIMEOUT_MS, findInHierarchy } from '../core/device'
+import {
+  ELEMENT_TIMEOUT_MS,
+  type ElementSelector,
+  findInHierarchy,
+  type HierarchyNode
+} from '../core/device'
+import type { Box, Region } from '../core/imageMask'
 import { BlockedError, CheckpointFailure, HarnessError } from '../core/result'
 import { poll } from '../core/serverChecks'
 import { cleanUp } from './cleanUp'
-import { CHALLENGE_TITLE } from './credentials'
-import { noBounds, notInHierarchy, tapCenter } from './tap'
+import { CHALLENGE_TITLE, typeUsername } from './credentials'
+import { launchCleared } from './launch'
+import { finishSignUp, landOnHome, openSignUp } from './signUp'
+import { noBounds, notInHierarchy, tapCenter, tapFirm } from './tap'
 import { waitGone } from './waitGone'
 
 /**
  * A challenge's title as a step finds it: a phone may read the whole title as a
  * regular expression, whose `?` would then stand for no character.
  */
-const TITLE_TEXT = 'Are you a human'
+export const TITLE_TEXT = 'Are you a human'
 
 /**
  * The sign-up rates of the CAPTCHA mode `off`, as
@@ -36,6 +44,75 @@ type Maximums = ReturnType<typeof asMaximums>
 
 /** The login server's kinds of challenge. */
 export type ChallengeType = keyof Maximums
+
+/** The kinds whose challenge shows a provider's widget to tap. */
+export type CaptchaProvider = Exclude<ChallengeType, 'altcha'>
+
+/** What a provider's widget looks like, as the phones showed it. */
+interface Widget {
+  /** A text both phones list once the widget is drawn. */
+  shows: string
+  /** Its checkbox while unchecked, by phone. */
+  checkbox: ElementSelector[]
+  /**
+   * The widget's size, and from its top left corner the middle of its
+   * checkbox, in the page's CSS pixels.
+   */
+  size: { width: number; height: number }
+  checkboxAt: { x: number; y: number }
+  /** Where its test notice is, when no element has the notice's box. */
+  notice?: Box
+}
+
+/** The notices of the providers' test keys that the hierarchy has a box for. */
+export const RECAPTCHA_NOTICE =
+  'This reCAPTCHA is for testing purposes only. Please report to the site admin if you are seeing this.'
+export const PROCAPTCHA_NOTICE =
+  '⚠ Test mode: this site key ALWAYS PASSES. Do not use in production.'
+
+/** What Prosopo's own widget says once it has refused the user. */
+export const PROCAPTCHA_REFUSAL =
+  'You answered one or more captchas incorrectly'
+
+const WIDGETS: Record<CaptchaProvider, Widget> = {
+  hcaptcha: {
+    shows: 'I am human',
+    checkbox: [{ text: 'I am human' }],
+    size: { width: 303, height: 77 },
+    checkboxAt: { x: 32, y: 39 },
+    // An iPhone gives the checkbox the notice's text, and an Android phone
+    // does not list the notice at all:
+    notice: { x: 3, y: 47, width: 220, height: 28 }
+  },
+  recaptcha: {
+    shows: 'This reCAPTCHA is for testing purposes only',
+    checkbox: [
+      { id: 'recaptcha-anchor' },
+      { text: "Recaptcha requires verification. I'm not a robot" }
+    ],
+    size: { width: 303, height: 77 },
+    checkboxAt: { x: 28, y: 38 }
+  },
+  procaptcha: {
+    shows: 'I am human',
+    checkbox: [{ text: 'I am human' }],
+    size: { width: 303, height: 81 },
+    checkboxAt: { x: 165, y: 36 }
+  }
+}
+
+/** A text on a provider's widget, for a checkpoint to expect. */
+export const widgetText = (provider: CaptchaProvider): string =>
+  WIDGETS[provider].shows
+
+/** The challenge page's padding around the widget, in its CSS pixels. */
+const PAGE_PADDING = 20
+
+/** The modal's margin left of the page, in the same unit. */
+const MODAL_MARGIN = 18
+
+/** What the page says of its Altcha while that is still being solved. */
+const ALTCHA_WORKING = 'Verifying...'
 
 /** Below which number each kind's Altcha is hidden, by the server's default. */
 const DEFAULT_MAXIMUMS: Maximums = {
@@ -211,6 +288,178 @@ export async function waitForChallenge(
 }
 
 /**
+ * Launches the app anew and goes to the username scene, where a challenge
+ * opens by itself.
+ */
+export async function openChallenge(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  await launchCleared(ctx, role)
+  await openSignUp(ctx, role)
+  await waitForChallenge(ctx, role)
+}
+
+/** The hierarchy once a provider's widget is drawn, or has had time to be. */
+async function readWidget(
+  ctx: EdgeE2eContext,
+  provider: CaptchaProvider,
+  role?: string
+): Promise<HierarchyNode> {
+  const device = ctx.device(role)
+  // A phone may show a web page as one empty view, so what needs the
+  // widget's elements says so itself:
+  await device.assertVisible({
+    text: WIDGETS[provider].shows,
+    timeout: ELEMENT_TIMEOUT_MS,
+    optional: true
+  })
+  return await device.hierarchy()
+}
+
+function findWebView(node: HierarchyNode): HierarchyNode | undefined {
+  if (node.type === 'WebView') return node
+  for (const child of node.children ?? []) {
+    const found = findWebView(child)
+    if (found != null) return found
+  }
+}
+
+/**
+ * Where the challenge page draws a box that is given from its widget's top
+ * left corner in CSS pixels, in the hierarchy's points. The widget is centred
+ * under the page's padding, and that padding, or without the page's elements
+ * the modal's margin, tells how many points a CSS pixel is.
+ */
+function widgetBox(root: HierarchyNode, { size }: Widget, box: Box): Box {
+  const web = findWebView(root)
+  if (web?.bounds == null) throw noBounds("the challenge's web view")
+  const form =
+    findInHierarchy(web, { id: 'container' }) ??
+    findInHierarchy(web, { text: 'form' })
+  const { x, y, width } = web.bounds
+  const scale =
+    form?.bounds == null ? x / MODAL_MARGIN : (form.bounds.x - x) / PAGE_PADDING
+  return {
+    x: x + width / 2 + (box.x - size.width / 2) * scale,
+    y: y + (PAGE_PADDING + box.y) * scale,
+    width: box.width * scale,
+    height: box.height * scale
+  }
+}
+
+/**
+ * Taps the checkbox of a provider's widget: by its element, or where the
+ * page draws it on a phone that lists no such element.
+ */
+export async function tapWidget(
+  ctx: EdgeE2eContext,
+  provider: CaptchaProvider,
+  role?: string
+): Promise<void> {
+  const widget = WIDGETS[provider]
+  const root = await readWidget(ctx, provider, role)
+  const [bounds] = widget.checkbox.flatMap(
+    selector => findInHierarchy(root, selector)?.bounds ?? []
+  )
+  await tapCenter(ctx.device(role), {
+    bounds:
+      bounds ??
+      widgetBox(root, widget, { ...widget.checkboxAt, width: 0, height: 0 })
+  })
+}
+
+/**
+ * The boxes a golden of a provider's widget compares, for its
+ * `pointRegions`: the widget, less its test notice when no element could
+ * mask that.
+ */
+export async function widgetRegions(
+  ctx: EdgeE2eContext,
+  provider: CaptchaProvider,
+  role?: string
+): Promise<Region[]> {
+  const widget = WIDGETS[provider]
+  const root = await readWidget(ctx, provider, role)
+  const include = widgetBox(root, widget, { x: 0, y: 0, ...widget.size })
+  return widget.notice == null
+    ? [{ include }]
+    : [{ include }, { exclude: widgetBox(root, widget, widget.notice) }]
+}
+
+/**
+ * Taps a held challenge's widget and leaves it on screen, checked. A held
+ * Altcha may still be solved early, which closes the challenge; the app then
+ * raises no other until it is launched again, so this does that once.
+ */
+export async function checkWidget(
+  ctx: EdgeE2eContext,
+  provider: CaptchaProvider,
+  role?: string
+): Promise<void> {
+  if (await staysChecked(ctx, provider, role)) return
+  ctx.log(`the held ${provider} challenge was solved early; opening another`)
+  await openChallenge(ctx, role)
+  if (await staysChecked(ctx, provider, role)) return
+  throw new HarnessError(
+    `The held ${provider} challenge was solved early twice`
+  )
+}
+
+/** Taps the widget; false when the challenge was solved and has closed. */
+async function staysChecked(
+  ctx: EdgeE2eContext,
+  provider: CaptchaProvider,
+  role?: string
+): Promise<boolean> {
+  const device = ctx.device(role)
+  const { to: since } = await ctx.stack.control.serverLog('login', 'end')
+  await tapWidget(ctx, provider, role)
+  // The page shows its Altcha once the provider has passed the user:
+  await device.assertVisible({
+    text: 'Verifying',
+    timeout: ELEMENT_TIMEOUT_MS,
+    optional: true
+  })
+  const root = await device.hierarchy()
+  if (findInHierarchy(root, { text: CHALLENGE_TITLE }) == null) {
+    await requireVerified(ctx, provider, since)
+    return false
+  }
+  if (findInHierarchy(root, { text: ALTCHA_WORKING }) == null) {
+    throw new CheckpointFailure(
+      `The ${provider} widget did not pass the user after a tap`
+    )
+  }
+  return true
+}
+
+/**
+ * Signs up from the username scene, through the widget of the challenge that
+ * the typed username raises, to Home.
+ */
+export async function signUpPastWidget(
+  ctx: EdgeE2eContext,
+  provider: CaptchaProvider,
+  { username, password, pin }: Credentials,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  const { to: since } = await ctx.stack.control.serverLog('login', 'end')
+  await typeUsername(ctx, username, role)
+  await waitForChallenge(ctx, role)
+  await tapWidget(ctx, provider, role)
+  await waitForSolved(ctx, provider, since, role)
+  await device.assertVisible({
+    text: 'Username available',
+    timeout: ELEMENT_TIMEOUT_MS
+  })
+  await tapFirm(device, { text: '^Next$' })
+  await finishSignUp(ctx, { password, pin }, role)
+  await landOnHome(ctx, role)
+}
+
+/**
  * Closes a challenge without solving it. The modal's X has no label or id,
  * so this taps the gap above the modal, which dismisses it too: halfway from
  * the top of the screen to the title.
@@ -291,6 +540,27 @@ function describeRefusals(challenges: ChallengeLog[]): string {
   return refusals.length === 0
     ? ''
     : `; the login server refused a page with ${refusals.join()}`
+}
+
+/**
+ * Requires that nothing answered the newest challenge since an offset of the
+ * login server's log.
+ */
+export async function requireUnanswered(
+  ctx: EdgeE2eContext,
+  since: number
+): Promise<void> {
+  const challenges = await challengeLog(ctx, since)
+  ctx.log(`challenges: ${JSON.stringify(challenges)}`)
+  const newest = challenges[challenges.length - 1]
+  if (newest == null || newest.loads === 0) {
+    throw new CheckpointFailure('The app loaded no challenge page')
+  }
+  if (newest.answers.length > 0) {
+    throw new CheckpointFailure(
+      `The login server got an answer to the open challenge: ${newest.answers.join()}`
+    )
+  }
 }
 
 /**
