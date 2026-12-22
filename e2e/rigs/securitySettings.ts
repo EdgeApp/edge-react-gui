@@ -43,6 +43,28 @@ export const LOGOUT_MS = 30000
 /** Either text of the lock row, as a phone pattern. */
 export const LOCK_ROW_PATTERN = 'Tap to (Un)?[Ll]ock Account Settings'
 
+/**
+ * From a scene with the menu button, opens Settings through the side menu.
+ * Never from Settings itself: the drawer over Settings can take a tap meant
+ * for its Settings row on another row.
+ */
+export async function openSettingsFromDrawer(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  await openSideMenu(ctx, role)
+  // The drawer's row by its whole label, scrolled into view first: on a
+  // tall Android phone it can lie below the drawer's fold:
+  await device.scrollUntilVisible({
+    element: { text: '^Settings$' },
+    direction: 'DOWN',
+    timeout: ELEMENT_TIMEOUT_MS
+  })
+  await tapFirm(device, { text: '^Settings$' })
+  await device.waitForAnimationToEnd({})
+}
+
 /** Whether a screen's texts show Settings locked, unlocked, or neither. */
 function lockStateIn(texts: string[]): boolean | undefined {
   if (texts.some(text => text.includes(SETTINGS_LOCKED))) return true
@@ -72,16 +94,7 @@ export async function openLockedSettingsRow(
   const onSettings =
     lockStateIn(shown) != null || shown.some(text => text.includes(row))
   if (!onSettings) {
-    await openSideMenu(ctx, role)
-    // The drawer's row by its whole label, scrolled into view first: on a
-    // tall Android phone it can lie below the drawer's fold:
-    await device.scrollUntilVisible({
-      element: { text: '^Settings$' },
-      direction: 'DOWN',
-      timeout: ELEMENT_TIMEOUT_MS
-    })
-    await tapFirm(device, { text: '^Settings$' })
-    await device.waitForAnimationToEnd({})
+    await openSettingsFromDrawer(ctx, role)
   } else if (lockStateIn(shown) == null) {
     await device.scrollUntilVisible({
       element: { text: LOCK_ROW_PATTERN },
