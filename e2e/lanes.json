@@ -6,7 +6,12 @@
       "world": "fresh",
       "funds": false,
       "push": "capture",
-      "scenarios": []
+      "scenarios": [
+        "accounts/security/credentials#changePasswordPinUsername",
+        "accounts/delete/account#deleted",
+        "accounts/light/backup#upgradeToFull",
+        "navigation/home/shortcuts#everyTile"
+      ]
     },
     {
       "id": "LANE2",
@@ -148,6 +153,7 @@
       "push": "capture",
       "scenarios": [
         "accounts/login/wallets#hello",
+        "accounts/login/pin#pinAndSwitch",
         "platform/devices/tour#tour"
       ]
     },
