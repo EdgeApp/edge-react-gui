@@ -1,7 +1,9 @@
 import { describe, expect, it } from '@jest/globals'
 
 import { edgeLoginLinkOf } from '../core/appLinks'
-import { CheckpointFailure } from '../core/result'
+import { callCli } from '../core/cliCalls'
+import type { EdgeE2eContext } from '../core/context'
+import { CheckpointFailure, HarnessError } from '../core/result'
 import { type FakeCliAnswer, makeCliContext } from '../test/fakeCli'
 import { inTurn, makeFakeClock } from '../test/fakeClock'
 import {
@@ -10,9 +12,11 @@ import {
   cliCancelEdgeLogin,
   cliEdgeLoginHeld,
   cliEnable2fa,
+  cliRecoveryKey,
   cliRejectVoucher,
   cliRequestEdgeLogin,
   cliSessionCount,
+  cliSignInRefused,
   cliWaitForEdgeLogin,
   cliWaitForVoucher,
   cliWaitForWalletName,
@@ -426,5 +430,151 @@ describe('Edge login', () => {
     const { ctx, calls } = makeCliContext(() => json({ ok: true }))
     await cliCancelEdgeLogin(ctx, 'pending_1')
     expect(calls).toEqual([['cancel-request', 'pending_1']])
+  })
+})
+
+describe('cliRecoveryKey', () => {
+  const info = (recoveryKey: string | null): Record<string, unknown> => ({
+    username: 'e2e-user',
+    loginMethod: 'password',
+    edgeLogin: false,
+    isDuressAccount: false,
+    canDuressLogin: false,
+    recoveryKey
+  })
+
+  it('looks again while the key is null, and answers it', async () => {
+    const looks = inTurn([info(null), info(null), info('NOT-A-REAL-KEY')])
+    const { ctx, calls } = makeCliContext(() => json(looks()))
+    const { clock, sleeps } = makeFakeClock()
+    expect(await cliRecoveryKey(ctx, clock)).toBe('NOT-A-REAL-KEY')
+    expect(sleeps).toEqual([PEER_POLL_MS, PEER_POLL_MS])
+    expect(calls).toEqual(Array(3).fill(['account-info']))
+  })
+
+  it('fails at its deadline without quoting any key', async () => {
+    const { ctx } = makeCliContext(() => json(info(null)))
+    const { clock, sleeps } = makeFakeClock()
+    const error = await cliRecoveryKey(ctx, clock).catch(
+      (error: unknown) => error
+    )
+    expect(error).toEqual(
+      new CheckpointFailure(
+        "edge-cli's account-info has no recovery key within 90 s"
+      )
+    )
+    expect(sleeps).toHaveLength(PEER_SYNC_MS / PEER_POLL_MS)
+  })
+})
+
+describe('cliSignInRefused', () => {
+  const ACCOUNT = { username: 'e2e-user', password: 'OldPassword1234' }
+
+  /** A context whose CLI answers `answer`, recording each call's arguments and variables. */
+  function refusedCtx(answer: FakeCliAnswer): {
+    ctx: EdgeE2eContext
+    calls: Array<{ args: string[]; env: Record<string, string> }>
+  } {
+    const calls: Array<{ args: string[]; env: Record<string, string> }> = []
+    const ctx = {
+      cli: async (args: string[], opts = {}) =>
+        await callCli(
+          {
+            run: async (args, env) => {
+              calls.push({ args, env })
+              return { stdout: '', stderr: '', ...answer }
+            }
+          },
+          args,
+          opts,
+          () => {}
+        )
+    } as unknown as EdgeE2eContext
+    return { ctx, calls }
+  }
+
+  /** The CLI's error envelope in stderr, as it prints it. */
+  const refusal = (exit: number, code: string): FakeCliAnswer => ({
+    code: exit,
+    stderr: JSON.stringify(
+      { error: { code, message: `${code} message`, status: 401 } },
+      null,
+      2
+    )
+  })
+
+  it('returns on the code asked, with the password only in its variable', async () => {
+    const { ctx, calls } = refusedCtx(refusal(3, 'PASSWORD_ERROR'))
+    await cliSignInRefused(ctx, ACCOUNT, 'PASSWORD_ERROR')
+    expect(calls).toEqual([
+      {
+        args: ['login-with-password', '--username=e2e-user'],
+        env: { EDGE_CLI_PASSWORD: 'OldPassword1234' }
+      }
+    ])
+    expect(JSON.stringify(calls[0].args)).not.toContain(ACCOUNT.password)
+  })
+
+  it('fails when the sign-in goes through', async () => {
+    const { ctx } = refusedCtx(json({ sessionId: 'sess_1' }))
+    await expect(
+      cliSignInRefused(ctx, ACCOUNT, 'PASSWORD_ERROR')
+    ).rejects.toThrow(
+      new CheckpointFailure(
+        'edge-cli login-with-password signed in, where it must be refused with PASSWORD_ERROR'
+      )
+    )
+  })
+
+  it('fails on another code, naming it', async () => {
+    for (const [answer, said] of [
+      [
+        refusal(3, 'OTP_REQUIRED'),
+        'exited 3: OTP_REQUIRED: OTP_REQUIRED message'
+      ],
+      [
+        refusal(5, 'USERNAME_ERROR'),
+        'exited 5: USERNAME_ERROR: USERNAME_ERROR message'
+      ],
+      // An engine that failed mid-call is this checkout's failure:
+      [
+        refusal(6, 'CONNECTION_CLOSED'),
+        'exited 6: CONNECTION_CLOSED: CONNECTION_CLOSED message'
+      ]
+    ] as const) {
+      const { ctx } = refusedCtx(answer)
+      await expect(
+        cliSignInRefused(ctx, ACCOUNT, 'PASSWORD_ERROR')
+      ).rejects.toThrow(
+        new CheckpointFailure(
+          `edge-cli login-with-password ${said}, not PASSWORD_ERROR`
+        )
+      )
+    }
+  })
+
+  it("throws the harness's error for a killed call, a usage error and no answer", async () => {
+    for (const [answer, said] of [
+      [{ code: 1, killed: true }, 'was killed at its time limit'],
+      [
+        refusal(2, 'BAD_ARGS'),
+        'exited 2, a usage error: BAD_ARGS: BAD_ARGS message'
+      ],
+      [
+        refusal(6, 'NETWORK_ERROR'),
+        'exited 6, a network error: NETWORK_ERROR: NETWORK_ERROR message'
+      ]
+    ] as const) {
+      const { ctx } = refusedCtx(answer)
+      const error = await cliSignInRefused(
+        ctx,
+        ACCOUNT,
+        'PASSWORD_ERROR'
+      ).catch((error: unknown) => error)
+      expect(error).toBeInstanceOf(HarnessError)
+      expect((error as Error).message).toBe(
+        `edge-cli login-with-password ${said}`
+      )
+    }
   })
 })

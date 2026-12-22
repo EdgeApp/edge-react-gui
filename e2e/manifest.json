@@ -212,6 +212,65 @@
       "file": "e2e/tests/accounts/login/wallets.e2e.ts"
     },
     {
+      "id": "accounts/recovery/questions#recoverWithLink",
+      "title": "A recovery link resets a signed-out phone's password and PIN",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/SettingsScene.tsx",
+        "src/components/scenes/PasswordRecoveryScene.tsx",
+        "src/components/scenes/LoginScene.tsx",
+        "src/components/themed/SideMenu.tsx",
+        "src/actions/LoginActions.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/components/services/DeepLinkingManager.tsx",
+        "src/cli/engine/routes/account.ts",
+        "src/cli/engine/routes/login.ts",
+        "e2e/core/appLinks.ts",
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/recovery.ts",
+        "e2e/rigs/securitySettings.ts",
+        "e2e/rigs/links.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "spec": "accounts/recovery/questions",
+      "file": "e2e/tests/accounts/recovery/questions.e2e.ts"
+    },
+    {
       "id": "notifications/push/priceChange#tapOpensPriceModal",
       "title": "Opening a price push shows the Price Notification modal for its asset, and Exchange opens the swap scene",
       "kind": "e2e",
