@@ -25,7 +25,11 @@ export const LOCK_POLL_MS = 1000
 /** The input of the app's password modal (`TextInputModal`'s `testID`). */
 const PASSWORD_INPUT_ID = 'textInputModal.textInput'
 
-/** The header's menu button, which a scene without one (`headerRight: () => null`) lacks. */
+/**
+ * The header's menu button, which the scenes that set
+ * `headerRight: () => null` in `Main.tsx` (Password Recovery, Duress Mode
+ * and Set Duress PIN among them) do not show.
+ */
 const MENU_BUTTON_ID = 'sideMenuButton'
 
 /** How many scenes `logOutToPin` goes back to reach one with the menu button. */
@@ -165,6 +169,10 @@ export async function typeLoginPin(
     await tapFirm(device, { text: `^${digit}$` })
   }
 }
+
+/** A PIN that never equals `pin`: each of its digits plus one, mod 10. */
+export const otherPin = (pin: string): string =>
+  pin.replace(/\d/g, digit => String((Number(digit) + 1) % 10))
 
 /**
  * On a scene that takes a PIN in a hidden input (login-ui's change-PIN

@@ -15,6 +15,7 @@ import { goBack, openAssets } from '../../../rigs/navigation'
 import {
   answerRecovery,
   CHANGE_QUESTIONS,
+  PASSWORD_RECOVERY,
   questionText,
   RECOVERY_QUESTIONS,
   resecure,
@@ -24,6 +25,7 @@ import {
 import {
   logOutToPin,
   openLockedSettingsRow,
+  otherPin,
   typeLoginPin
 } from '../../../rigs/securitySettings'
 
@@ -32,9 +34,6 @@ const ASSETS_TAB: ElementSelector = { text: '^Assets$' }
 
 /** Settings' row that opens Password Recovery (`settings_button_password_recovery`). */
 const PASSWORD_RECOVERY_ROW = 'Set Up Password Recovery'
-
-/** The title of the modal a recovery link raises, and of the scene that sets questions. */
-const PASSWORD_RECOVERY = 'Password Recovery'
 
 export default defineHarness({
   id: 'accounts/recovery/questions',
@@ -92,8 +91,7 @@ export default defineHarness({
         ctx.newCredentials().password
       ] as const
       const fresh = ctx.newCredentials()
-      let newPin = fresh.pin
-      while (newPin === account.pin) newPin = ctx.newCredentials().pin
+      const newPin = otherPin(account.pin)
 
       // The share sheet shows the recovery key: no checkpoint while it is up.
       await openLockedSettingsRow(
@@ -141,13 +139,18 @@ export default defineHarness({
       await openAssets(ctx, 'phone')
       await ctx.checkpoint('recovered', { on: 'phone', expect: [ASSETS_TAB] })
 
-      // The old password is gone from the account, and the new one opens it:
+      // The new password opens the account. Core tries a password against
+      // the login it keeps on disk before the server, and the peer's copy
+      // can still hold the old password until its next login sync, so the
+      // new one goes first: it cannot open that copy, goes to the server,
+      // and saves the server's login over it. Then the old one is refused:
       await cliLogout(ctx)
-      await cliSignInRefused(ctx, account, 'PASSWORD_ERROR')
       await cliSignIn(ctx, {
         username: account.username,
         password: fresh.password
       })
+      await cliLogout(ctx)
+      await cliSignInRefused(ctx, account, 'PASSWORD_ERROR')
 
       await logOutToPin(ctx, account.username, 'phone')
       await typeLoginPin(ctx, newPin, 'phone')
