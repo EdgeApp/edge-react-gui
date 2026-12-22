@@ -324,9 +324,19 @@ function switchOn(
   return state
 }
 
-/** The same, for a row that must have one: a switch that cannot be read is never taken as off. */
-function requireSwitch(text: string, { label, tree }: FoundRow): boolean {
+/**
+ * The same, for a row that must have one: a switch that cannot be read is
+ * never taken as off. A row that is not clear may be cut by the screen's
+ * foot, where Android lists the row, whose label is its text, and not its
+ * switch, so it answers undefined there, for `findRow` to scroll the row
+ * clear and read it again. A clear row without a switch fails.
+ */
+function requireSwitch(
+  text: string,
+  { label, clear, tree }: FoundRow
+): boolean | undefined {
   const on = switchOn(text, label, tree)
+  if (on == null && !clear) return undefined
   if (on == null) {
     throw new HarnessError(`The row "${text}" has no switch to read`)
   }
@@ -347,6 +357,7 @@ export async function setSwitch(
 ): Promise<boolean> {
   const { was, bounds } = await findRow(device, label, options, row => {
     const was = requireSwitch(label, row)
+    if (was == null) return undefined
     if (was === on) return { was, bounds: undefined }
     return row.clear ? { was, bounds: row.label } : undefined
   })

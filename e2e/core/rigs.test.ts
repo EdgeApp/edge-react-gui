@@ -1683,6 +1683,42 @@ describe('the settings rigs', () => {
     }
   })
 
+  /**
+   * A short Android screen: the row lies across the screen's foot, where the
+   * phone lists the row, whose label is its text, and not its switch, until
+   * a scroll brings it clear.
+   */
+  function cutRowPhone(): { device: FakeDevice; swipes: () => number } {
+    const device = stillPhone([{ text: 'Contacts Access', bounds: at(760) }])
+    const clear = stillPhone([
+      { text: 'Contacts Access', bounds: at(400) },
+      { type: 'Switch', checked: true, bounds: at(400, 320) }
+    ])
+    let swipes = 0
+    const swipe = device.swipe.bind(device)
+    device.swipe = async (...args) => {
+      swipes += 1
+      return await swipe(...args)
+    }
+    const read = device.hierarchy.bind(device)
+    device.hierarchy = async () =>
+      swipes > 0 ? await clear.hierarchy() : await read()
+    return { device, swipes: () => swipes }
+  }
+
+  it('scrolls a row cut by the foot clear before it reads its switch', async () => {
+    const { device, swipes } = cutRowPhone()
+    expect(await settle(readSwitch(device, 'Contacts Access'))).toBe(true)
+    expect(swipes()).toBeGreaterThan(0)
+  })
+
+  it('scrolls a row cut by the foot clear before it sets its switch', async () => {
+    const { device, swipes } = cutRowPhone()
+    expect(await settle(setSwitch(device, 'Contacts Access', true))).toBe(true)
+    expect(swipes()).toBeGreaterThan(0)
+    expect(device.steps().filter(step => step.startsWith('tapOn'))).toEqual([])
+  })
+
   it('does not tap a switch that is right, and waits out one that spins', async () => {
     const { device, local } = await settingsScene()
     const taps = (): number =>
