@@ -580,9 +580,12 @@ pinsIntegrity: "<sorted JSON>" }` on the module's branch (a tag or commit
     `DEV_SPACE`. A native pack run takes 10–15 minutes.
   - **Locally**, for a commit without the workflow: the runner runs the
     Masonfile's steps itself and uploads to the dev Space with
-    `DEV_SPACE`; a native module packs this way only on a Mac with Xcode, the
-    Android SDK and its `requires` tools, and anywhere else the build is
-    blocked, naming the fix. `npm pack` runs the package's own scripts
+    `DEV_SPACE`; a native module packs this way only on a Mac with the
+    Xcode, the Android SDK packages and the tools its recipe in
+    `compositions/modules.json` names (`xcode`, `android`, `requires`), and
+    anywhere else the build is blocked, naming what is missing. A recipe is a
+    copy of the module's Masonfile `PACK`, and changes with it. A yarn
+    library takes no pins, since yarn 1 locks no sha512 to check one with. `npm pack` runs the package's own scripts
     (`--ignore-scripts=false`, over this repository's `.npmrc`), and a
     tarball without package.json's `main` fails the pack before its upload.
 
