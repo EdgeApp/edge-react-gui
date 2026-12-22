@@ -36,7 +36,8 @@
       "push": "capture",
       "scenarios": [
         "accounts/login/edgeLogin#cliLobby",
-        "accounts/recovery/questions#recoverWithLink"
+        "accounts/recovery/questions#recoverWithLink",
+        "accounts/duress/mode#decoyOnly"
       ]
     },
     {
