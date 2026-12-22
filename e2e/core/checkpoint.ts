@@ -21,6 +21,7 @@ import {
   readPin
 } from './goldens'
 import {
+  type Box,
   compareImages,
   decodePng,
   encodePng,
@@ -82,7 +83,8 @@ function checkOptions(id: string, opts: CheckpointOptions): void {
   if ((opts.expect ?? []).some(entry => entry.optional === true)) {
     throw new HarnessError(`Checkpoint ${id}: an expect entry is optional`)
   }
-  for (const region of opts.golden?.regions ?? []) {
+  const { regions = [], pointRegions = [] } = opts.golden ?? {}
+  for (const region of [...regions, ...pointRegions]) {
     const box = 'include' in region ? region.include : region.exclude
     if (box == null || !hasArea(box)) {
       throw new HarnessError(
@@ -151,10 +153,28 @@ function pinnedImage(key: string, deps: CheckpointDeps): string | undefined {
   return image
 }
 
+/** Turns a box in the hierarchy's points into one in an image's pixels. */
+function pointScale(
+  root: HierarchyNode,
+  width: number,
+  height: number
+): (box: Box) => Box {
+  const screen = root.bounds ?? hierarchyExtent(root)
+  const scaleX = screen.width > 0 ? width / screen.width : 1
+  const scaleY = screen.height > 0 ? height / screen.height : 1
+  return box => ({
+    x: (box.x - screen.x) * scaleX,
+    y: (box.y - screen.y) * scaleY,
+    width: box.width * scaleX,
+    height: box.height * scaleY
+  })
+}
+
 /**
  * The pixels a golden compares on an image of this size: its regions, less
- * the status bar, less each `mask` element's box from the hierarchy (in the
- * screen's points, scaled to the image's pixels).
+ * the status bar, less each `mask` element's box from the hierarchy. The
+ * `pointRegions` and the mask's boxes are in the screen's points, scaled to
+ * the image's pixels.
  */
 async function goldenRegions(
   device: EdgeDevice,
@@ -167,12 +187,17 @@ async function goldenRegions(
     ...(golden.regions ?? []),
     { exclude: statusBarBox(os, width, height) }
   ]
-  const mask = golden.mask ?? []
-  if (mask.length === 0) return regions
+  const { mask = [], pointRegions = [] } = golden
+  if (mask.length === 0 && pointRegions.length === 0) return regions
   const root = await device.hierarchy()
-  const screen = root.bounds ?? hierarchyExtent(root)
-  const scaleX = screen.width > 0 ? width / screen.width : 1
-  const scaleY = screen.height > 0 ? height / screen.height : 1
+  const toPixels = pointScale(root, width, height)
+  for (const region of pointRegions) {
+    regions.push(
+      'include' in region
+        ? { include: toPixels(region.include) }
+        : { exclude: toPixels(region.exclude) }
+    )
+  }
   for (const selector of mask) {
     const bounds = findInHierarchy(root, selector)?.bounds
     // As Mason refuses it: a mask element that is not on screen fails the
@@ -180,25 +205,13 @@ async function goldenRegions(
     if (bounds == null) {
       return `mask element ${JSON.stringify(selector)} not found`
     }
-    regions.push({
-      exclude: {
-        x: (bounds.x - screen.x) * scaleX,
-        y: (bounds.y - screen.y) * scaleY,
-        width: bounds.width * scaleX,
-        height: bounds.height * scaleY
-      }
-    })
+    regions.push({ exclude: toPixels(bounds) })
   }
   return regions
 }
 
 /** The box every node of a hierarchy with no root bounds fits in. */
-function hierarchyExtent(root: HierarchyNode): {
-  x: number
-  y: number
-  width: number
-  height: number
-} {
+function hierarchyExtent(root: HierarchyNode): Box {
   let width = 0
   let height = 0
   const walk = (node: HierarchyNode): void => {

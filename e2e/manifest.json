@@ -45,9 +45,205 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 5,
+      "minutes": 3,
       "spec": "accounts/captcha/altcha",
       "file": "e2e/tests/accounts/captcha/altcha.e2e.ts"
+    },
+    {
+      "id": "accounts/captcha/hcaptcha#shown-and-passes",
+      "title": "Signing up through hCaptcha",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/LoginScene.tsx",
+        "src/actions/LoginActions.tsx",
+        "src/components/scenes/CreateWalletSelectCryptoScene.tsx",
+        "package.json",
+        "e2e/fixtures/stack/captcha.json"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "spec": "accounts/captcha/hcaptcha",
+      "file": "e2e/tests/accounts/captcha/hcaptcha.e2e.ts"
+    },
+    {
+      "id": "accounts/captcha/procaptcha#fails",
+      "title": "Signing up through Procaptcha, and being refused by it",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/LoginScene.tsx",
+        "src/actions/LoginActions.tsx",
+        "src/components/scenes/CreateWalletSelectCryptoScene.tsx",
+        "package.json",
+        "e2e/fixtures/stack/captcha.json"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 2,
+      "spec": "accounts/captcha/procaptcha",
+      "file": "e2e/tests/accounts/captcha/procaptcha.e2e.ts"
+    },
+    {
+      "id": "accounts/captcha/procaptcha#passes",
+      "title": "Signing up through Procaptcha, and being refused by it",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/LoginScene.tsx",
+        "src/actions/LoginActions.tsx",
+        "src/components/scenes/CreateWalletSelectCryptoScene.tsx",
+        "package.json",
+        "e2e/fixtures/stack/captcha.json"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "spec": "accounts/captcha/procaptcha",
+      "file": "e2e/tests/accounts/captcha/procaptcha.e2e.ts"
+    },
+    {
+      "id": "accounts/captcha/recaptcha#shown-and-passes",
+      "title": "Signing up through reCAPTCHA",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/LoginScene.tsx",
+        "src/actions/LoginActions.tsx",
+        "src/components/scenes/CreateWalletSelectCryptoScene.tsx",
+        "package.json",
+        "e2e/fixtures/stack/captcha.json"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "spec": "accounts/captcha/recaptcha",
+      "file": "e2e/tests/accounts/captcha/recaptcha.e2e.ts"
     },
     {
       "id": "accounts/delete/account#deleted",
