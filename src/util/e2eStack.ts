@@ -30,7 +30,9 @@ import { raceTimeout, TIMED_OUT } from './raceTimeout'
  * can name hosts for some plugins: the currency plugins run without any key
  * from `keys.json` or an overlay (`tableInputs` in `corePlugins.ts`), Rango
  * is off, and THORChain and Maya run without their client ID
- * (`stackSwapPlugins`).
+ * (`stackSwapPlugins`). A plugin entry in the keys the stack serves replaces
+ * the baked-in one whole, ramp and gift card providers' included, so a host it
+ * names never gets a baked-in key (`dropOverlaidPlugins`).
  *
  * The file is read once, before the keys warm-up and the core context, and
  * cached, so the running app keeps the servers it started with until it is

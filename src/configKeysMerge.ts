@@ -135,6 +135,39 @@ export function mergeKeysOverlay(baked: unknown, overlay: unknown): unknown {
   return overlay
 }
 
+/** The keys.json maps that hold one init per plugin ID. */
+const PLUGIN_MAP_NAMES = [
+  'corePlugins',
+  'swapPlugins',
+  'guiApiKeys',
+  'rampPlugins'
+] as const
+
+/**
+ * The baked-in keys without any plugin entry the overlay also has, so that
+ * merging the overlay replaces such an entry whole. Merged field by field, an
+ * overlay holding only a host (`rampPlugins.banxa.apiUrl`) would keep the
+ * baked-in key beside it and send that key to its host.
+ */
+export function dropOverlaidPlugins(
+  baked: Record<string, unknown>,
+  overlay: Record<string, unknown>
+): Record<string, unknown> {
+  const out = { ...baked }
+  for (const name of PLUGIN_MAP_NAMES) {
+    const bakedMap = baked[name]
+    const overlayMap = overlay[name]
+    if (!isPlainObject(bakedMap) || !isPlainObject(overlayMap)) continue
+    out[name] = Object.fromEntries(
+      Object.entries(bakedMap).filter(([id]) => {
+        const value = overlayMap[id]
+        return !isPlainObject(value) || isEmptyObject(value)
+      })
+    )
+  }
+  return out
+}
+
 /**
  * Combine the config-side enablement flag with the keys-side value for one
  * plugin ID across corePlugins, swapPlugins, guiApiKeys, and rampPlugins.
