@@ -380,6 +380,72 @@
       "file": "e2e/tests/accounts/security/otp.e2e.ts"
     },
     {
+      "id": "deeplinks/routing/all#links",
+      "title": "Each link kind opens its scene, before and after login",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/components/services/DeepLinkingManager.tsx",
+        "src/actions/ScanActions.tsx",
+        "src/actions/LoginActions.tsx",
+        "src/actions/AccountReferralActions.ts",
+        "src/actions/ScamWarningActions.tsx",
+        "src/components/modals/ConfirmContinueModal.tsx",
+        "src/components/scenes/SendScene2.tsx",
+        "src/components/scenes/SwapCreateScene.tsx",
+        "src/components/scenes/RampCreateScene.tsx",
+        "src/components/scenes/RampCreateScene/RampRegionSelect.tsx",
+        "src/components/scenes/SwapSettingsScene.tsx",
+        "src/components/scenes/WcConnectionsScene.tsx",
+        "src/hooks/useWalletConnect.tsx",
+        "src/components/navigation/AlertDropdown.tsx",
+        "src/components/modals/WalletListModal.tsx",
+        "src/cli/engine/routes/wallets.ts",
+        "e2e/core/appLinks.ts",
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/links.ts",
+        "e2e/rigs/recovery.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6.5,
+      "spec": "deeplinks/routing/all",
+      "file": "e2e/tests/deeplinks/routing/all.e2e.ts"
+    },
+    {
       "id": "notifications/push/priceChange#tapOpensPriceModal",
       "title": "Opening a price push shows the Price Notification modal for its asset, and Exchange opens the swap scene",
       "kind": "e2e",
