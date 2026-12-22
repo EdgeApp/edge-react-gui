@@ -458,6 +458,91 @@ describe('the golden layer', () => {
     })
   })
 
+  it('compares the boxes given in points at their scaled pixels', async () => {
+    pin(KEY, screenImage())
+    // A 50x100-point screen, so the image has 2 pixels a point: the box is
+    // 40,100 to 80,160 in pixels.
+    const golden = {
+      pointRegions: [{ include: { x: 20, y: 50, width: 20, height: 30 } }]
+    }
+    const bounds = { x: 0, y: 0, width: 50, height: 100 }
+    const red = (box: Box): Uint8Array =>
+      screenImage([{ box, rgb: [255, 0, 0] }])
+
+    fake({
+      bounds,
+      screenshots: [red({ x: 70, y: 150, width: 5, height: 5 })]
+    })
+    const inside = await checkpoint({ golden })
+    expect(inside.checkpoints[0].layers.golden).toMatchObject({
+      verdict: 'failed',
+      differingPixels: 25,
+      keptPixels: 40 * 60
+    })
+
+    // Inside the box's own numbers, 20,50 to 40,80, but outside its pixels:
+    fake({ bounds, screenshots: [red({ x: 22, y: 60, width: 5, height: 5 })] })
+    const outside = await checkpoint({ golden })
+    expect(outside.checkpoints[0].layers.golden).toMatchObject({
+      verdict: 'passed',
+      differingPixels: 0,
+      keptPixels: 40 * 60
+    })
+  })
+
+  it('leaves out a box in points beside pixel regions and a mask', async () => {
+    pin(KEY, screenImage())
+    fake({
+      screen: ['Home', 'balance'],
+      bounds: { x: 0, y: 0, width: 50, height: 100 },
+      boundsOf: { balance: { x: 25, y: 75, width: 15, height: 5 } },
+      screenshots: [
+        screenImage([
+          // Under the point exclude, 0,120 to 20,140 in pixels:
+          { box: { x: 0, y: 120, width: 20, height: 20 }, rgb: [255, 0, 0] },
+          // Under the mask, 50,150 to 80,160:
+          { box: { x: 50, y: 150, width: 30, height: 10 }, rgb: [255, 0, 0] }
+        ])
+      ]
+    })
+    const result = await checkpoint({
+      golden: {
+        regions: [{ include: { x: 0, y: 100, width: 100, height: 100 } }],
+        pointRegions: [{ exclude: { x: 0, y: 60, width: 10, height: 10 } }],
+        mask: [{ id: 'balance' }]
+      }
+    })
+    expect(result.checkpoints[0].layers.golden).toMatchObject({
+      verdict: 'passed',
+      differingPixels: 0,
+      keptPixels: 100 * 100 - 20 * 20 - 30 * 10
+    })
+  })
+
+  it('scales a box in points by the extent of a hierarchy with no screen bounds', async () => {
+    pin(KEY, screenImage())
+    // The elements reach 20x80 points: 5 by 2.5 pixels a point.
+    fake({
+      screen: ['Home', 'balance'],
+      boundsOf: { balance: { x: 0, y: 40, width: 20, height: 40 } },
+      screenshots: [
+        screenImage([
+          { box: { x: 0, y: 100, width: 100, height: 100 }, rgb: [255, 0, 0] }
+        ])
+      ]
+    })
+    const result = await checkpoint({
+      golden: {
+        pointRegions: [{ include: { x: 0, y: 20, width: 20, height: 20 } }]
+      }
+    })
+    expect(result.checkpoints[0].layers.golden).toMatchObject({
+      verdict: 'passed',
+      differingPixels: 0,
+      keptPixels: 100 * 50
+    })
+  })
+
   it("is a harness error, naming the checkpoint, when the device fails a mask's hierarchy", async () => {
     pin(KEY, screenImage())
     fake({ screen: ['Home', 'balance'], screenshots: [screenImage()] })
@@ -704,16 +789,19 @@ describe('the golden layer', () => {
     })
   })
 
-  it('refuses a region with no area', async () => {
-    const result = await checkpoint({
-      golden: { regions: [{ exclude: { x: 0, y: 0, width: 0, height: 10 } }] }
-    })
-    expect(result).toMatchObject({
-      status: 'harness-error',
-      reason:
-        'Checkpoint here: a golden region {"exclude":{"x":0,"y":0,"width":0,"height":10}} has no area'
-    })
-  })
+  it.each(['regions', 'pointRegions'])(
+    'refuses a box of %s with no area',
+    async field => {
+      const result = await checkpoint({
+        golden: { [field]: [{ exclude: { x: 0, y: 0, width: 0, height: 10 } }] }
+      })
+      expect(result).toMatchObject({
+        status: 'harness-error',
+        reason:
+          'Checkpoint here: a golden region {"exclude":{"x":0,"y":0,"width":0,"height":10}} has no area'
+      })
+    }
+  )
 
   it('refuses a tolerance it could never judge', async () => {
     const loose = await checkpoint({ golden: { maxDifferingPercent: 0.5 } })
