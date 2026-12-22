@@ -213,9 +213,10 @@ export function requireAsked(
  * provider then answers (the stack's exchange info names stale thornodes,
  * so a thorchain quote fails after it). On `swapQuote`'s BTC-to-ETH quote,
  * a request for the receiving amount ("to"), thorchain, mayaprotocol and
- * swapkit ask. lifi and rango ask only on a "from" request, such as the
- * swap scene's second search after a "to" request no plugin could route,
- * and xrpdex only on an XRP pair. The GUI's THORChain Savers stake plugins
+ * swapkit ask. lifi asks only on a "from" request, such as the swap scene's
+ * second search after a "to" request no plugin could route, and xrpdex only
+ * on an XRP pair. rango, which would ask too, is off on a stack
+ * (`stackSwapPlugins` in src/util/e2eStack.ts). The GUI's THORChain Savers stake plugins
  * ask for the same path (`v1/exchangeInfo/edge`) when a wallet's staking
  * state loads, but nothing on the swap path after Next loads it, so after
  * Next only a swap plugin asks for it.
