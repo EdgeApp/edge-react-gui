@@ -13,6 +13,12 @@ import { base16, base64 } from 'rfc4648'
 
 import { EXIT } from '../../src/cli/client/exitCodes'
 import { asErrorBody } from '../../src/cli/engine/errors'
+import {
+  asAccountUsername,
+  asLoginMethod,
+  asPendingEdgeLogin,
+  type PendingEdgeLogin
+} from '../../src/cli/engine/schemas'
 import { errorMessage } from '../../src/util/errorMessage'
 import { edgeLoginLinkOf } from '../core/appLinks'
 import { type CliOptions, type CliResult, parseCliJson } from '../core/cliCalls'
@@ -407,16 +413,15 @@ export async function cliEnable2fa(ctx: EdgeE2eContext): Promise<string> {
 }
 
 /**
- * `account-info`: who the CLI's session is, and how it was reached.
- * `loginMethod` is the engine's record of the login that made the session
- * (`edge` for an Edge login). `edgeLogin` is core's flag for a login that
- * holds no root login key, which an Edge login of the app's own app id, as
- * the CLI's is, does hold: it stays false there.
+ * `account-info`: who the CLI's session is, and how it was reached, by the
+ * engine's own declarations of those fields. `loginMethod` is the engine's
+ * record of the login that made the session (`edge` for an Edge login), not
+ * core's `edgeLogin`, which an Edge login of the CLI's own app id leaves
+ * false.
  */
 const asAccountInfo = asObject({
-  username: asString,
-  loginMethod: asString,
-  edgeLogin: asBoolean,
+  username: asAccountUsername,
+  loginMethod: asLoginMethod,
   isDuressAccount: asBoolean,
   canDuressLogin: asBoolean,
   recoveryKey: asStringOrNull
@@ -444,26 +449,11 @@ export async function cliSessionCount(ctx: EdgeE2eContext): Promise<number> {
 }
 
 /**
- * A pending Edge login, as `request-edge-login` and `poll-edge-login`
- * answer it. Its `session` is read only for its username: the session id is
- * the runner's to hide.
+ * What a scenario needs of a pending Edge login (`asPendingEdgeLogin`, the
+ * engine's answer to `request-edge-login` and `poll-edge-login`): its handle
+ * and its link. A pending login's `session` is read only for its username.
  */
-const asPendingEdgeLogin = asObject({
-  pendingId: asString,
-  lobbyId: asString,
-  uri: asString,
-  state: asString,
-  session: asEither(asObject({ username: asString }), asNull),
-  error: asStringOrNull
-})
-
-type PendingEdgeLogin = ReturnType<typeof asPendingEdgeLogin>
-
-/** What a scenario needs of a pending Edge login: its handle and its link. */
-export interface CliEdgeLoginRequest {
-  pendingId: string
-  uri: string
-}
+export type CliEdgeLoginRequest = Pick<PendingEdgeLogin, 'pendingId' | 'uri'>
 
 /**
  * Opens an Edge login request from the CLI, signed in or not, and answers
@@ -530,7 +520,9 @@ export async function cliWaitForEdgeLogin(
       if (pending.state !== 'done' || pending.session == null) return
       if (pending.session.username !== username)
         throw new CheckpointFailure(
-          `edge-cli's Edge login signed in to ${pending.session.username}, not ${username}`
+          `edge-cli's Edge login signed in to ${
+            pending.session.username ?? 'an account with no username'
+          }, not ${username}`
         )
       return pending
     },

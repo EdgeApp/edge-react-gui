@@ -222,25 +222,30 @@ describe('cliEnable2fa', () => {
   })
 })
 
+/** An `account-info` answer, as the engine gives it, with `fields` over it. */
+const accountInfo = (
+  fields: Record<string, unknown> = {}
+): Record<string, unknown> => ({
+  username: 'e2e-user',
+  sessionId: 'sess_1',
+  rootLoginId: 'root',
+  loginMethod: 'password',
+  edgeLogin: false,
+  isDuressAccount: false,
+  canDuressLogin: false,
+  recoveryKey: null,
+  otpEnabled: false,
+  ...fields
+})
+
 describe('cliAccountInfo', () => {
   it('answers who the session is, cleaned of the rest', async () => {
     const { ctx, calls } = makeCliContext(() =>
-      json({
-        username: 'e2e-user',
-        sessionId: 'sess_1',
-        rootLoginId: 'root',
-        loginMethod: 'edge',
-        edgeLogin: false,
-        isDuressAccount: false,
-        canDuressLogin: false,
-        recoveryKey: null,
-        otpEnabled: false
-      })
+      json(accountInfo({ loginMethod: 'edge' }))
     )
     expect(await cliAccountInfo(ctx)).toEqual({
       username: 'e2e-user',
       loginMethod: 'edge',
-      edgeLogin: false,
       isDuressAccount: false,
       canDuressLogin: false,
       recoveryKey: null
@@ -248,19 +253,25 @@ describe('cliAccountInfo', () => {
     expect(calls).toEqual([['account-info']])
   })
 
-  it('fails on a missing field', async () => {
+  it('takes a light account, which has no username', async () => {
     const { ctx } = makeCliContext(() =>
-      json({
-        username: 'e2e-user',
-        loginMethod: 'password',
-        isDuressAccount: false,
-        canDuressLogin: false,
-        recoveryKey: null
-      })
+      json(accountInfo({ username: undefined }))
     )
-    await expect(cliAccountInfo(ctx)).rejects.toThrow(
-      /^edge-cli account-info answered an unexpected shape: .*edgeLogin/
-    )
+    expect((await cliAccountInfo(ctx)).username).toBeUndefined()
+  })
+
+  it('fails on a missing field, or a login method the engine has none of', async () => {
+    for (const [fields, field] of [
+      [{ canDuressLogin: undefined }, 'canDuressLogin'],
+      [{ loginMethod: 'qr' }, 'loginMethod']
+    ] as const) {
+      const { ctx } = makeCliContext(() => json(accountInfo(fields)))
+      await expect(cliAccountInfo(ctx)).rejects.toThrow(
+        new RegExp(
+          `^edge-cli account-info answered an unexpected shape: .*${field}`
+        )
+      )
+    }
   })
 })
 
@@ -291,12 +302,20 @@ describe('Edge login', () => {
     error: null,
     ...fields
   })
+  /** A session of `username`, as the engine's `asSession` declares one. */
+  const session = (username: string): Record<string, unknown> => ({
+    sessionId: 'sess_1',
+    username,
+    rootLoginId: 'root',
+    loginMethod: 'edge',
+    autoLogoutSeconds: 3600,
+    autoLogoutRead: true,
+    expiresAt: null,
+    lastActivityAt: '2026-12-22T00:00:00.000Z',
+    createdAt: '2026-12-22T00:00:00.000Z'
+  })
   const done = (username: string): Record<string, unknown> =>
-    pendingLogin({
-      state: 'done',
-      username,
-      session: { sessionId: 'sess_1', username, loginMethod: 'edge' }
-    })
+    pendingLogin({ state: 'done', username, session: session(username) })
   const pollCtx = (
     looks: Array<Record<string, unknown>>
   ): ReturnType<typeof makeCliContext> => {
@@ -407,7 +426,7 @@ describe('Edge login', () => {
       [done('e2e-user'), 'state done, with a session'],
       [pendingLogin({ state: 'started' }), 'state started'],
       [
-        pendingLogin({ session: { username: 'e2e-user' } }),
+        pendingLogin({ session: session('e2e-user') }),
         'state pending, with a session'
       ]
     ] as const) {
