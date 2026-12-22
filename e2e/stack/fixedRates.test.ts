@@ -103,6 +103,16 @@ describe('asFixedRates', () => {
         {
           default: 1,
           overrides: [
+            { rate: 1, pluginId: 'b', tokenId: 't' },
+            { rate: 2, pluginId: 'b', tokenId: 't' }
+          ]
+        },
+        'overrides[1] overrides b t twice'
+      ],
+      [
+        {
+          default: 1,
+          overrides: [
             { rate: 1, fiatCurrency: 'iso:EUR' },
             { rate: 2, fiatCurrency: 'iso:EUR' }
           ]
