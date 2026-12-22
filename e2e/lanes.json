@@ -34,7 +34,9 @@
       "world": "fresh",
       "funds": false,
       "push": "capture",
-      "scenarios": []
+      "scenarios": [
+        "accounts/login/edgeLogin#cliLobby"
+      ]
     },
     {
       "id": "LANE5",
