@@ -583,9 +583,7 @@ export async function runLane(
     await deps.checkKeys({
       goldens: scenarios.some(
         ({ specId, scenario }) =>
-          pinsFor(checkout, suite, scenarioPrefix(specId, scenario), [
-            role.class
-          ]).length > 0
+          pinsFor(checkout, suite, scenarioPrefix(specId, scenario)).length > 0
       ),
       stack: 'up',
       specSecrets: [

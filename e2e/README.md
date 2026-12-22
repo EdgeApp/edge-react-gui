@@ -52,7 +52,7 @@ npm run -s e2e -- world capture <world> --stack <id | handle file> --secret --ac
 - `id` (the file's path under `tests/`), `title`, `kind` (`e2e` or `integration`), and `covers`, the globs of the code it proves, which `select` reads.
 - `surfaces`: for `ios-app` and `android-app`, the device roles. A role is `{ role, needs: { class, features? }, simulator: 'never' }`. `class` is one of `DEVICE_CLASSES`, never a device's name; a new class goes in `runner/classes.json` too, which the runner leases by. No feature exists yet. Every role is a physical phone: the runner never makes a simulator.
   - A surface's roles may need any class that runs it (`CLASS_SURFACE`): `ios-app` runs `ios-phone` (the iPhone 15) and `ios-phone-plus` (the larger iPhone 15 Plus); `android-app` runs `android-phone`. The runner leases a phone only of the exact class a role needs, so an `ios-phone` role never gets the Plus.
-  - To ask for the larger phone, give the iOS surface's role `{ role: 'phone', needs: { class: 'ios-phone-plus' }, simulator: 'never' }`, as `tests/platform/devices/largePhone.e2e.ts` does. Its goldens are keyed by that class (`…-ios-phone-plus-ios26`), so they are never compared with an iPhone 15's, and the first run accepts them with `--accept-goldens`.
+  - To ask for the larger phone, give the iOS surface's role `{ role: 'phone', needs: { class: 'ios-phone-plus' }, simulator: 'never' }`, as `tests/platform/devices/largePhone.e2e.ts` does. Its goldens are keyed by that class and the phone's model and size (`…-ios-phone-plus-iPhone15Plus-1290x2796-ios26`), so they are never compared with an iPhone 15's.
 - `stack: 'isolated'`, a pool stack of the test's own.
 - `stackOptions` (optional): what a scenario's stack needs beyond the default, `{ <scenario>: { push: 'deliver' } }`. That scenario's stack sends pushes through Firebase to the phone; every other scenario's stack captures them. Validation refuses an entry that names no scenario, or an unknown option or push mode. See the runner README's Delivering push.
 - `world`: where the accounts come from. `fixture` is the worlds in `fixtures`, `fresh` is accounts made during the run, and `secret` is a world kept outside the repository. `fresh` and `secret` need `cli: true`.
@@ -356,7 +356,7 @@ rejects:
 - any read of `process.env`, through optional chaining, an alias or the global object;
 - a hostname or IP outside a selector's visible text, a port, a device id or serial shape, an app id or a home path;
 - a `compare: 'ai'` without a `prompt`, and a golden `maxDifferingPercent` above 0.1 without a `reason` or above 1;
-- a golden pin that names no golden checkpoint of any spec: a key without its OS major (the old `…-<device class>` form) or with an OS its class does not run, an unknown spec, scenario or checkpoint, a class none of the spec's roles need, or a checkpoint with no `golden`.
+- a golden pin that names no golden checkpoint of any spec: a key in an old form (`…-<device class>-<os><major>`, whose message says how to rename the pin, or `…-<device class>`) or with an OS its class does not run, an unknown spec, scenario or checkpoint, a class none of the spec's roles need, or a checkpoint with no `golden`.
 
 It also keeps a spec whose fixtures are [secret worlds](#secret-worlds) from
 spending their money, under the rule `secret-spend`. In the spec, and in every
@@ -411,14 +411,15 @@ Its layers run in order, and `result.json` records each one's verdict:
 
 1. **Invariants**: no error banner or Error modal, the app in front by Mason's `foregroundApp`, and on the first checkpoint that the stack's access log shows a request from the app (any client but Node, which is the harness's and the CLI's) to its login, info or sync host since the scenario began. A build that ignored the stack link fails there. Their one opt-out is `systemScreen: true`, for a checkpoint of the phone's own screen, such as the notification shade, with the app behind it: it neither asks that the app be in front nor looks for an error banner or Error modal, since the shade lists other apps' notifications, whose texts are not Edge's. Its `expect` is what pins the screen.
 2. **`expect`**: selectors that must be on screen (`assertVisible`), or not with `absent: true` (`assertNotVisible`, asked once more when it runs out, since an Android phone can keep seeing an element that has gone).
-3. **`golden`** (`{ regions, pointRegions, mask, maxDifferingPercent, reason }`): the checkpoint's screenshot against the image the runner fetched for the checkpoint's pin, `goldens/edge/<goldenKey>.sha256`, where the key is `<spec id>#<scenario>/<checkpoint>-<device class>-<os><major>`, e.g. `platform/devices/tour#tour/settings-scrolled-ios-phone-ios27` or `…-android-phone-android17`.
-   - **Per OS major.** One phone model draws differently on another major (iOS 27's toggles moved the Settings golden 0.66%), so a phone on a major with no pin yet is `unbaselined` for its key and a new OS is accepted once, alongside the others. The OS comes from the handoff.
+3. **`golden`** (`{ regions, pointRegions, mask, maxDifferingPercent, reason }`): the checkpoint's screenshot against the image the runner fetched for the checkpoint's pin, `goldens/edge/<goldenKey>.sha256`, where the key is `<spec id>#<scenario>/<checkpoint>-<device class>-<Model>-<width>x<height>-<os><major>`, e.g. `platform/devices/tour#tour/settings-scrolled-ios-phone-iPhone15-1178x2556-ios27` or `…-android-phone-Pixel6Pro-1440x3120-android17`.
+   - **Per device.** Another model, screen size or OS major draws the same screen another way (iOS 27's toggles moved the Settings golden 0.66%), so each has its own golden, and a phone with no pin yet is `unbaselined` for its key. The model is the phone's marketing name, letters and digits only, which `runner/models.json` gives for the hardware model Mason lists (`iPhone15,4`, `SM-S911U`); a phone it does not name is `blocked` until a line is added. The width and height are the screenshot's own pixels, since Mason's listing has no size and some phones let their owner change it.
+   - **A new device.** A checkpoint with no pin for this phone never passes by itself. When another device has one, the runner also fetches that image (its own OS's, or the other OS's when there is none), and `result.json` (`references`) and the run's output name it beside the candidate. The agent judging the run looks at both images. They are similar enough when they show the same elements, text, state and layout, and differ only as another screen size or OS style explains; then `--accept-goldens` saves the new phone's golden without asking. Anything else goes to Paul, and so does a checkpoint with no golden on any device, before it is accepted.
    - **Masks.** Both images are masked alike before they are compared:
      - the status bar (its clock, signal and battery) is always left out: the top 6% of an iPhone's image, 4.8% of an Android phone's;
      - `regions` are boxes in the full image's pixels: `{ include: { x, y, width, height } }` keeps a part (the whole image when there is no include), and `{ exclude: … }` then leaves one out, whatever order they are listed in;
      - `pointRegions` are the same boxes in the points of the hierarchy's `bounds`, for a part worked out from an element's box, such as a widget inside a web view; the harness scales them to the image's pixels, as it does `mask`'s;
      - `mask` leaves out elements, by their box in the hierarchy; an element not on screen fails the golden.
-   - **The compare.** The harness compares the images itself, pixel by pixel with Mason's colour tolerance, until Mason's `assertScreenshot` takes region masks (EdgeApp/mason#45). It passes when at most `maxDifferingPercent` of the compared pixels differ, 0.1 by default; above that it needs a `reason`, and nothing above 1 is allowed. A screenshot of another size fails, and so does a golden whose masks leave no pixel to compare.
+   - **The compare.** The harness compares the images itself, pixel by pixel with Mason's colour tolerance, until Mason's `assertScreenshot` takes region masks (EdgeApp/mason#45). It passes when at most `maxDifferingPercent` of the compared pixels differ, 0.1 by default; above that it needs a `reason`, and nothing above 1 is allowed. A pinned image of another size than its key names fails, and so does a golden whose masks leave no pixel to compare.
    - **Pins.** A checkpoint with no pin is `unbaselined`; a pinned one whose image the runner did not hand is `blocked`, and an image that is not the pinned one is a harness error.
    - **Files.** Every capture is saved as `<runDir>/goldens/<goldenKey>.png`, the candidate the runner's accept takes, with `<goldenKey>-diff.png` beside it: the capture as compared, masked pixels black and differing ones magenta. Review a golden change as the pin diff.
 4. **`compare: 'ai'`** with a `prompt`: Mason's `assertWithAI`, judged on the device's node within `budgetUsd` (0.25 by default). `pass` passes, `unsure` is `needs-review`, and `fail` fails the run. `result.json` records the verdict, confidence, model, observation and cost. It sees the live screen, unmasked: a masked one, and a comparison with a reference image, wait on EdgeApp/mason#45.
@@ -438,9 +439,10 @@ device, the stack or the harness broke), or `unbaselined` and `needs-review`
 (4, waiting for a person).
 
 The runner's `Handoff` (`core/harness.ts`) gives each
-role's device as `{ id, deviceClass, lease, os, osMajor }`. `os` is `ios` or
-`android`, and `osMajor` is a positive integer (26 for iOS 26.4) from Mason's
-device listing; the golden key names both. A device on the chosen surface
+role's device as `{ id, deviceClass, lease, model, os, osMajor }`. `model` is the
+marketing name in letters and digits (`iPhone15`), `os` is `ios` or `android`,
+and `osMajor` is a positive integer (26 for iOS 26.4), all from Mason's
+device listing; the golden key names them. A device on the chosen surface
 without them, with a major that is not a positive integer, or with an OS its
 class does not run is a `harness-error` naming the role, before any device is
 attached.

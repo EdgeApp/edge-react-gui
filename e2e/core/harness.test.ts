@@ -232,6 +232,7 @@ describe('the hello spec', () => {
             id: 'device-2',
             deviceClass: 'android-phone',
             lease: 'lease-2',
+            model: 'Pixel6Pro',
             os: 'android',
             osMajor: 16,
             attach: { appFile: '/builds/edge.apk' }
@@ -451,6 +452,14 @@ describe('runScenario checks the handoff first', () => {
   it("is a harness error naming the role when its device's OS is missing or wrong", async () => {
     const phone = makeHandoff(dir).devices.phone
     const cases: Array<[Record<string, unknown>, string]> = [
+      [
+        { model: undefined },
+        "Role phone: the handoff's device has no model of letters and digits"
+      ],
+      [
+        { model: 'iPhone 15' },
+        "Role phone: the handoff's device has no model of letters and digits"
+      ],
       [{ os: undefined }, "Role phone: the handoff's device has no os"],
       [
         { osMajor: undefined },
@@ -1323,6 +1332,7 @@ describe('a single-surface run', () => {
             id: 'device-2',
             deviceClass: 'android-phone',
             lease: 'lease-2',
+            model: 'Pixel6Pro',
             os: 'android',
             osMajor: 16,
             attach: {}
@@ -1358,6 +1368,7 @@ describe('the larger iPhone', () => {
       id: 'device-3',
       deviceClass: 'ios-phone-plus',
       lease: 'lease-3',
+      model: 'iPhone15',
       os: 'ios',
       osMajor: 26,
       attach: {},
@@ -1649,6 +1660,7 @@ describe('what is not the app', () => {
             id: 'device-1',
             deviceClass: 'ios-phone',
             lease: 'lease-1',
+            model: 'iPhone15',
             os: 'ios',
             osMajor: 26,
             attach: {}
@@ -1657,6 +1669,7 @@ describe('what is not the app', () => {
             id: 'device-3',
             deviceClass: 'ios-phone',
             lease: 'lease-1',
+            model: 'iPhone15',
             os: 'ios',
             osMajor: 26,
             attach: {}
@@ -1799,6 +1812,7 @@ describe('pickSurface', () => {
           id: 'x',
           deviceClass: 'android-phone',
           lease: 'lease-2',
+          model: 'Pixel6Pro',
           os: 'android',
           osMajor: 16,
           attach: {}
