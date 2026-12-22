@@ -139,9 +139,52 @@ function bypassId(row: string): string {
 }
 
 /**
+ * The API keys this stack's login server knows, and the one a world's logins
+ * are given when theirs is not among them: the first registered that asks for
+ * IP validation, which on a stack is the app's.
+ */
+async function registeredKeys(
+  couch: CouchClient
+): Promise<{ known: Set<string>; fallback?: string }> {
+  const users = (await couch.find(LOGIN_API_KEYS, {})).sort((a, b) =>
+    String(a.created).localeCompare(String(b.created))
+  )
+  const keysOf = (user: CouchDoc): string[] =>
+    Object.keys(asObject(user.apiKeys))
+  return {
+    known: new Set(users.flatMap(keysOf)),
+    fallback: users
+      .filter(user => user.hasIpValidation === true)
+      .flatMap(keysOf)[0]
+  }
+}
+
+/**
+ * Logins as this stack's own app would have created them. The login server
+ * decides on the IP challenge by the key in `createdByApiKey`, and skips the
+ * challenge when it does not know the key. A world is built with a key of the
+ * stack that built it, which no other stack registers.
+ */
+async function withKnownKeys(
+  couch: CouchClient,
+  logins: CouchDoc[]
+): Promise<CouchDoc[]> {
+  if (logins.every(doc => doc.createdByApiKey == null)) return logins
+  const { known, fallback } = await registeredKeys(couch)
+  return logins.map(doc =>
+    fallback == null ||
+    typeof doc.createdByApiKey !== 'string' ||
+    known.has(doc.createdByApiKey)
+      ? doc
+      : { ...doc, createdByApiKey: fallback }
+  )
+}
+
+/**
  * Purges every document id the world lists, every revision of it,
  * then inserts the world's documents with their committed revisions,
- * so the world is exactly as committed whatever happened to it since.
+ * so the world is as committed whatever happened to it since. Only a login's
+ * `createdByApiKey` may differ (`withKnownKeys`).
  */
 export async function restoreWorld(
   deps: ControlDeps,
@@ -185,7 +228,10 @@ export async function restoreWorld(
   const restored: Record<string, number> = {}
   const dbs = new Set([...Object.keys(files.couch), ...Object.keys(owned)])
   for (const db of dbs) {
-    const docs = files.couch[db] ?? []
+    const docs =
+      db === 'login-logins'
+        ? await withKnownKeys(couch, files.couch[db] ?? [])
+        : files.couch[db] ?? []
     const ids = [
       ...new Set([...docs, ...(owned[db] ?? [])].map(doc => doc._id))
     ]

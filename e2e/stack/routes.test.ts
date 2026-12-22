@@ -283,6 +283,57 @@ describe('restoreWorld', () => {
     expect(couch.purged).toContain(`login-logins/${LOGIN_ID}@2-conflict`)
   })
 
+  it('gives a login a key this stack registered when its own is another stack’s', async () => {
+    const createdBy = async (
+      createdByApiKey?: string
+    ): Promise<CouchDoc | undefined> => {
+      const login = { ...committed['login-logins'][0], createdByApiKey }
+      if (createdByApiKey == null) delete login.createdByApiKey
+      await restoreWorld(deps, {
+        world: 'keys',
+        files: { accounts, couch: { 'login-logins': [login] } }
+      })
+      return couch.winner('login-logins', LOGIN_ID)
+    }
+    // With no key registered there is none to give:
+    expect((await createdBy('other-stack'))?.createdByApiKey).toBe(
+      'other-stack'
+    )
+    // A key with no IP validation would skip the challenge as well, and the
+    // app's is registered before the stack's own:
+    couch.seed('login-api-keys', {
+      _id: 'e2e-harness',
+      _rev: '1-h',
+      created: '2026-12-01T10:00:02.000Z',
+      hasIpValidation: true,
+      apiKeys: { harness: {} }
+    })
+    couch.seed('login-api-keys', {
+      _id: 'e2e-app',
+      _rev: '1-a',
+      created: '2026-12-01T10:00:01.000Z',
+      hasIpValidation: true,
+      apiKeys: { app: {} }
+    })
+    couch.seed('login-api-keys', {
+      _id: 'e2e-lax',
+      _rev: '1-l',
+      created: '2026-12-01T10:00:00.000Z',
+      hasIpValidation: false,
+      apiKeys: { lax: {} }
+    })
+    const given = await createdBy('other-stack')
+    expect(given?.createdByApiKey).toBe('app')
+    // Nothing else of the login changes, its revision included:
+    expect(given).toEqual({
+      ...committed['login-logins'][0],
+      createdByApiKey: 'app'
+    })
+    // A key the stack knows stays, and a login without one keeps none:
+    expect((await createdBy('harness'))?.createdByApiKey).toBe('harness')
+    expect(await createdBy()).not.toHaveProperty('createdByApiKey')
+  })
+
   it('merges bypass ids into the live settings, once', async () => {
     writeWorldDir('tiny')
     couch.seed('login-settings', {
