@@ -58,6 +58,22 @@ describe('asFixedRates', () => {
         'overrides[0].rate'
       ],
       [{ default: 1, overrides: [{ rate: 1 }] }, 'exactly one of'],
+      // A misspelled key, which would change what the rates mean:
+      [
+        { default: 1, override: [] },
+        'fixedRates has an unknown key "override"'
+      ],
+      [
+        { default: 1, overrides: [{ rate: 1, pluginId: 'b', tokenID: 'a0' }] },
+        'fixedRates.overrides[0] has an unknown key "tokenID"'
+      ],
+      ...['a0', null].map((tokenId): [unknown, string] => [
+        {
+          default: 1,
+          overrides: [{ rate: 1, fiatCurrency: 'iso:EUR', tokenId }]
+        },
+        'fixedRates.overrides[0].tokenId belongs on a crypto override only'
+      ]),
       [
         {
           default: 1,
