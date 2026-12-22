@@ -107,6 +107,62 @@
       "file": "e2e/tests/accounts/login/approval.e2e.ts"
     },
     {
+      "id": "accounts/login/edgeLogin#cliLobby",
+      "title": "The phone denies, then grants, the CLI's Edge login",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/EdgeLoginScene.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/components/services/DeepLinkingManager.tsx",
+        "src/cli/engine/routes/login.ts",
+        "src/cli/engine/routes/account.ts",
+        "src/cli/commands/edge.ts",
+        "e2e/core/appLinks.ts",
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/edgeLogin.ts",
+        "e2e/rigs/links.ts",
+        "e2e/rigs/pollUntil.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4.4,
+      "spec": "accounts/login/edgeLogin",
+      "file": "e2e/tests/accounts/login/edgeLogin.e2e.ts"
+    },
+    {
       "id": "accounts/login/wallets#hello",
       "title": "A fixture account signs in on a stack and sees its wallets",
       "kind": "e2e",
