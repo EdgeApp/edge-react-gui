@@ -30,7 +30,8 @@ import type { PushMode } from './harness'
 import { machinesClient } from './machines'
 import { NO_TARGET } from './mason'
 import { forgetAll } from './redact'
-import type { RunDeps } from './run'
+import type { RunDeps, StackUpOptions } from './run'
+import type { RunSignals } from './signals'
 import { imageNameOf, imageScriptOf } from './stacks/image'
 import type { StackContext } from './stacks/pool'
 import {
@@ -65,6 +66,7 @@ import {
   serverRepo,
   testConfig
 } from './test/fakes'
+import { fakeSignals } from './test/fakeSignals'
 import { oneProject } from './testingSecrets'
 
 afterEach(() => {
@@ -89,12 +91,14 @@ interface Harness {
   stackUpAs: (
     checkout: string,
     fixedRates?: string,
-    push?: PushMode
+    push?: PushMode,
+    options?: StackUpOptions
   ) => ReturnType<RunDeps['stackUp']>
+  stackDownAs: RunDeps['stackDown']
   run: (
     args: string[],
     env?: Record<string, string>,
-    homeDir?: string
+    more?: { homeDir?: string; signals?: RunSignals }
   ) => Promise<number>
   lines: string[]
   relay: FakeRelay
@@ -168,9 +172,10 @@ async function harness(): Promise<Harness> {
   const run = async (
     args: string[],
     env: Record<string, string> = MASON_ENV,
-    homeDir = home
+    { homeDir = home, signals }: { homeDir?: string; signals?: RunSignals } = {}
   ): Promise<number> =>
     await main(args, {
+      signals,
       env: { HOME: homeDir, EDGE_E2E_CONFIG: configFile, ...env },
       print: line => lines.push(line),
       checkout: gui.path,
@@ -201,31 +206,37 @@ async function harness(): Promise<Harness> {
       runEnv
     ).readStack(UP_ID)
   }
-  // run's stackUp, wired as `e2e run [--fixed-rates <file>]` wires it, for
-  // a scenario of the given push mode:
-  const stackUpAs = async (
-    checkout: string,
-    fixedRates?: string,
-    push?: PushMode
-  ): Promise<Awaited<ReturnType<RunDeps['stackUp']>>> => {
+  // run's own dependencies, wired as `e2e run [--fixed-rates <file>]` wires
+  // them:
+  const runDepsAs = (fixedRates?: string): RunDeps => {
     const runEnv = { HOME: home, EDGE_E2E_CONFIG: configFile, ...MASON_ENV }
     const deps = {
       openMaster: mason.open,
       s3For: () => s3,
       context: contextFor(TEST_WORK_KEY)
     }
-    return await runDepsOf(
+    return runDepsOf(
       testConfig(),
       wiringOf(runEnv, deps),
       deps,
       line => lines.push(line),
       runEnv,
       fixedRates
-    ).stackUp(checkout, [], push)
+    )
+  }
+  const stackUpAs: Harness['stackUpAs'] = async (
+    checkout,
+    fixedRates,
+    push,
+    options
+  ) => await runDepsAs(fixedRates).stackUp(checkout, [], push, options)
+  const stackDownAs: Harness['stackDownAs'] = async id => {
+    await runDepsAs().stackDown(id)
   }
   return {
     gui,
     stackUpAs,
+    stackDownAs,
     run,
     lines,
     relay,
@@ -378,6 +389,80 @@ describe('the e2e CLI', () => {
       lines[lines.length - 1],
       'blocked: --push takes capture or deliver, not loud'
     )
+  })
+
+  it("passes a run's onId and signal on to the bring-up, and takes down what is gone already", async () => {
+    const { gui, mason, stackUpAs, stackDownAs } = await harness()
+    const stop = new AbortController()
+    const ids: string[] = []
+    await assert.rejects(
+      stackUpAs(gui.path, undefined, undefined, {
+        onId: id => {
+          ids.push(id)
+          stop.abort(new Error('stopped'))
+        },
+        signal: stop.signal
+      }),
+      /^Error: stopped$/
+    )
+    assert.deepEqual(ids, [UP_ID])
+    assert.equal(mason.machines.length, 0)
+    // The run's cleanup asks again for a stack that is gone:
+    await stackDownAs(UP_ID)
+  })
+
+  it('takes down what stack up made on a signal, then exits with its code', async () => {
+    for (const [signal, code] of [
+      ['SIGINT', 130],
+      ['SIGTERM', 143]
+    ] as const) {
+      const { gui, run, lines, mason } = await harness()
+      const signals = fakeSignals()
+      const original = mason.answer
+      mason.answer = async request => {
+        const answer = await original(request)
+        if (
+          request.method === 'POST' &&
+          request.url.pathname === '/api/v2/test-machines'
+        ) {
+          // Its machine is made, and the answer is still on its way. The
+          // terminal and npm deliver one keypress twice:
+          signals.send(signal)
+          signals.send(signal)
+          await new Promise(resolve => setTimeout(resolve, 50))
+          assert.deepEqual(signals.exits, [])
+        }
+        return answer
+      }
+      const atExit = signals.exited.then(() =>
+        mason.machines.map(machine => machine.state)
+      )
+      await run(['stack', 'up', '--api-keys', gui.apiKeysPath], undefined, {
+        signals
+      })
+      assert.deepEqual(signals.exits, [code])
+      assert.deepEqual(await atExit, ['destroyed'])
+      assert.ok(
+        lines.includes(
+          `${signal}: taking down what this stack up made, then exiting`
+        )
+      )
+      assert.equal(signals.handlers.get('SIGINT')?.size, 0)
+      assert.equal(signals.handlers.get('SIGTERM')?.size, 0)
+    }
+  })
+
+  it('stops listening for signals once stack up is done', async () => {
+    const { gui, run } = await harness()
+    const signals = fakeSignals()
+    assert.equal(
+      await run(['stack', 'up', '--api-keys', gui.apiKeysPath], undefined, {
+        signals
+      }),
+      0
+    )
+    assert.equal(signals.handlers.get('SIGINT')?.size, 0)
+    assert.deepEqual(signals.exits, [])
   })
 
   it("brings up a deliver run's stack delivering, and reads its handle back with push", async () => {
@@ -694,11 +779,17 @@ describe('the e2e CLI', () => {
     ])
     assert.deepEqual(Object.keys(read.apiKeys).sort(), ['cli', 'harness'])
     lines.length = 0
-    assert.equal(await run(['stack', 'handle', UP_ID], MASON_ENV, a2), 0)
+    assert.equal(
+      await run(['stack', 'handle', UP_ID], MASON_ENV, { homeDir: a2 }),
+      0
+    )
     const copy = join(a2, '.cache', 'edge-e2e', 'stacks', `${UP_ID}.json`)
     assert.deepEqual(lines, [copy])
     assert.equal(statSync(copy).mode & 0o777, 0o600)
-    assert.equal(await run(['stack', 'down', UP_ID], MASON_ENV, a2), 0)
+    assert.equal(
+      await run(['stack', 'down', UP_ID], MASON_ENV, { homeDir: a2 }),
+      0
+    )
     assert.equal(machine.state, 'destroyed')
     assert.ok(
       existsSync(join(home, '.cache', 'edge-e2e', 'stacks', `${UP_ID}.json`))

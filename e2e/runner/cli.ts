@@ -93,6 +93,7 @@ import { downloadBuild, type Master, openMaster } from './masonClient'
 import { excludedSet, isExcluded } from './mesh'
 import { hide } from './redact'
 import { type RunDeps, runTest } from './run'
+import { onInterrupt, type RunSignals } from './signals'
 import { type SpacesClient, spacesClient } from './spaces'
 import {
   identifierOf,
@@ -160,6 +161,8 @@ export interface CliDeps {
   openMaster?: typeof openMaster
   /** Makes the S3 client for a Space (tests answer a fake). */
   s3For?: (space: Space) => SpacesClient
+  /** Where `stack up` listens for SIGINT and SIGTERM (`process`, by default). */
+  signals?: RunSignals
   /** Overrides parts of `run`'s dependencies. */
   run?: Partial<RunDeps>
   /** The checkout the runner runs: its own, unless a test names a fixture's. */
@@ -973,17 +976,43 @@ export async function main(
             `stack up takes no ${parsed.positional[0]}\n${USAGE}`
           )
         }
-        const record = await stackUpFor(config, wiring, deps, print, env, {
-          checkout,
-          withs: parsed.withs,
-          name: parsed.flags.name,
-          ttlMinutes: ttlOf(parsed.flags.ttl),
-          apiKeys: parsed.flags['api-keys'],
-          fixedRates: parsed.flags['fixed-rates'],
-          push: pushOf(parsed.flags.push)
+        const ttlMinutes = ttlOf(parsed.flags.ttl)
+        const push = pushOf(parsed.flags.push)
+        // A signal ends the bring-up, which takes down what it made; the
+        // exit waits for that. Before the stack has an id there is nothing
+        // to wait for, and nothing to come:
+        let bringUp: Promise<StackRecord> | undefined
+        let chosen = false
+        const interrupt = onInterrupt({
+          signals: deps.signals,
+          now: deps.context?.now ?? (() => new Date()),
+          say: print,
+          doing: 'taking down what this stack up made',
+          cleanUp: async () => {
+            if (chosen) await bringUp?.catch(() => undefined)
+          }
         })
-        print(`stack: ${record.id} ${record.name}`)
-        return 0
+        try {
+          bringUp = stackUpFor(config, wiring, deps, print, env, {
+            checkout,
+            withs: parsed.withs,
+            name: parsed.flags.name,
+            ttlMinutes,
+            apiKeys: parsed.flags['api-keys'],
+            fixedRates: parsed.flags['fixed-rates'],
+            push,
+            onId: () => {
+              chosen = true
+            },
+            signal: interrupt.signal
+          })
+          const record = await bringUp
+          print(`stack: ${record.id} ${record.name}`)
+          return 0
+        } finally {
+          await interrupt.exited()
+          interrupt.off()
+        }
       }
       case 'down': {
         const id = onlyId(rest, 'down')
