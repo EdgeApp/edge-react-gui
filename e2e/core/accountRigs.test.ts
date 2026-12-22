@@ -1,9 +1,23 @@
 import type { TapOnParams } from '@edge.app/mason-types/testing'
 import { describe, expect, it } from '@jest/globals'
 
+import { CARD_SWIPE, dismissCard } from '../rigs/cards'
+import {
+  confirmPassword,
+  pickUsername,
+  PIN_SCENE_TEXT,
+  setPassword,
+  typeNewPin
+} from '../rigs/credentials'
+import {
+  MAX_SCROLLS,
+  scrollClearOfTabs,
+  TAB_BAR_ABOVE_LABEL
+} from '../rigs/home'
 import {
   PASSWORD_CLEAR,
   PASSWORD_INPUT,
+  reachPasswordSignIn,
   SIGN_IN_TEXT,
   signInWithPassword,
   typeSignIn,
@@ -24,12 +38,17 @@ import {
   signInAs,
   typePin
 } from '../rigs/savedAccounts'
-import { forgetFromMenu, logout, openAccountList } from '../rigs/sideMenu'
+import {
+  closeSideMenu,
+  forgetFromMenu,
+  logout,
+  openAccountList
+} from '../rigs/sideMenu'
 import { contextOf } from '../test/fakeContext'
 import { type FakeDevice, hide, makeFakeDevice, show } from '../test/fakeDevice'
 import { DEVELOP_APP_ID } from './appName'
 import type { HierarchyNode } from './device'
-import { BlockedError, HarnessError } from './result'
+import { BlockedError, CheckpointFailure, HarnessError } from './result'
 
 const APP = DEVELOP_APP_ID
 
@@ -491,6 +510,35 @@ describe('the side menu', () => {
     ])
   })
 
+  it('closes by the strip of the scene the menu leaves uncovered', async () => {
+    const device = makeFakeDevice({
+      screen: ['Close drawer'],
+      boundsOf: { 'Close drawer': box(0, 0, 390, 850) },
+      tapMoves: { '39, 425': hide('Close drawer') }
+    })
+    await closeSideMenu(contextOf(device), 'phone')
+    expect(device.steps()).toEqual([
+      'hierarchy',
+      'tapOn 39, 425',
+      'assertNotVisible Close drawer',
+      'waitForAnimationToEnd'
+    ])
+  })
+
+  it('never guesses where to tap to close it', async () => {
+    const device = makeFakeDevice({ screen: ['Close drawer'] })
+    await expect(closeSideMenu(contextOf(device))).rejects.toThrow(HarnessError)
+    expect(taps(device)).toEqual([])
+  })
+
+  it('never guesses when "Close drawer" is not there', async () => {
+    const device = makeFakeDevice({ screen: ['Logout'] })
+    const closing = closeSideMenu(contextOf(device))
+    await expect(closing).rejects.toBeInstanceOf(HarnessError)
+    await expect(closing).rejects.toThrow('The hierarchy has no "Close drawer"')
+    expect(taps(device)).toEqual([])
+  })
+
   it.each(['cancel', 'forget'] as const)(
     "asks about the first account's button and answers %s",
     async answer => {
@@ -540,5 +588,304 @@ describe('dismissSurvey', () => {
         })
       }
     ])
+  })
+})
+
+describe('confirmPassword', () => {
+  it("types into the modal's field and submits with Enter", async () => {
+    const device = makeFakeDevice({
+      screen: ['Confirm Password', 'textInputModal.textInput']
+    })
+    await confirmPassword(contextOf(device), 'ann-password', 'phone')
+    expect(device.steps()).toEqual([
+      'assertVisible Confirm Password',
+      'tapOn textInputModal.textInput',
+      'inputText ann-password',
+      'pressKey Enter'
+    ])
+    expect(device.inputs).toEqual([
+      { field: 'textInputModal.textInput', text: 'ann-password' }
+    ])
+  })
+})
+
+describe('typeNewPin', () => {
+  it.each(['Done', 'Next'] as const)(
+    'sends the PIN as text, a digit at a time, then taps %s',
+    async button => {
+      const device = makeFakeDevice({ screen: [PIN_SCENE_TEXT, `^${button}$`] })
+      await typeNewPin(contextOf(device), '3690', button, 'phone')
+      expect(device.steps()).toEqual([
+        `assertVisible ${PIN_SCENE_TEXT}`,
+        'waitForAnimationToEnd',
+        'inputText 3',
+        'inputText 6',
+        'inputText 9',
+        'inputText 0',
+        // The keyboard is gone, and no longer covers the button:
+        'assertNotVisible ^1$',
+        'waitForAnimationToEnd',
+        `tapOn ^${button}$`
+      ])
+    }
+  )
+
+  it('taps no button while the keyboard still covers it', async () => {
+    const device = makeFakeDevice({ screen: [PIN_SCENE_TEXT, '^Done$', '^1$'] })
+    await expect(
+      typeNewPin(contextOf(device), '3690', 'Done')
+    ).rejects.toMatchObject({ code: 'COMMAND_FAILED' })
+    expect(taps(device)).toEqual([])
+  })
+})
+
+describe('setPassword', () => {
+  it('fills the first field, moves to the second with Enter, and submits', async () => {
+    const device = makeFakeDevice({ screen: ['undefined.textInput'] })
+    await setPassword(contextOf(device), 'new-password', 'phone')
+    expect(device.log[0].params).toMatchObject({
+      id: 'undefined.textInput',
+      index: '0'
+    })
+    expect(device.steps()).toEqual([
+      'tapOn undefined.textInput',
+      'inputText new-password',
+      'pressKey Enter',
+      'waitForAnimationToEnd',
+      'inputText new-password',
+      'pressKey Enter'
+    ])
+  })
+})
+
+describe('pickUsername', () => {
+  const FIELD = ['undefined.clearIcon', 'undefined.textInput', '^Next$']
+
+  it('empties the field, types, and goes on once the name is free', async () => {
+    const device = makeFakeDevice({ screen: [...FIELD, 'Username available'] })
+    await pickUsername(contextOf(device), 'bob', 'phone')
+    expect(device.steps()).toEqual([
+      'tapOn undefined.clearIcon',
+      'tapOn undefined.textInput',
+      'inputText bob',
+      'assertVisible Username available',
+      'tapOn ^Next$'
+    ])
+    expect(device.inputs).toEqual([
+      { field: 'undefined.textInput', text: 'bob' }
+    ])
+  })
+
+  it('never goes on with a name that is taken', async () => {
+    const device = makeFakeDevice({
+      screen: [...FIELD, 'Username already exists']
+    })
+    await expect(pickUsername(contextOf(device), 'bob')).rejects.toMatchObject({
+      code: 'COMMAND_FAILED'
+    })
+    expect(taps(device)).not.toContain('tapOn ^Next$')
+  })
+})
+
+describe('dismissCard', () => {
+  it("swipes left inside the card's own bounds, past where it goes", async () => {
+    const card = box(10, 700, 360, 80)
+    const device = makeFakeDevice({
+      screen: ['notifIp2Fa'],
+      boundsOf: { notifIp2Fa: card }
+    })
+    const swipe = device.swipe.bind(device) as (
+      params: unknown
+    ) => ReturnType<FakeDevice['swipe']>
+    device.swipe = async (params: unknown) => {
+      hide('notifIp2Fa')(device.screen)
+      return await swipe(params)
+    }
+    await dismissCard(contextOf(device), 'notifIp2Fa', 'phone')
+    expect(device.log.map(({ command }) => command)).toEqual([
+      'hierarchy',
+      'swipe',
+      'assertNotVisible'
+    ])
+    // 85% and 15% of the card's width, along its middle:
+    expect(device.log[1].params).toMatchObject({
+      startX: 316,
+      startY: 740,
+      endX: 64,
+      endY: 740
+    })
+    expect(CARD_SWIPE[0] - CARD_SWIPE[1]).toBeGreaterThan(25)
+  })
+
+  it('does nothing with no card', async () => {
+    const device = makeFakeDevice({ screen: ['Buy Crypto'] })
+    await dismissCard(contextOf(device), 'notifIp2Fa')
+    expect(device.steps()).toEqual(['hierarchy'])
+  })
+
+  it('never guesses where the card is', async () => {
+    const device = makeFakeDevice({ elements: [{ id: 'notifIp2Fa' }] })
+    await expect(dismissCard(contextOf(device), 'notifIp2Fa')).rejects.toThrow(
+      HarnessError
+    )
+    expect(device.steps()).toEqual(['hierarchy'])
+  })
+})
+
+describe('scrollClearOfTabs', () => {
+  /** The Home tab's label, 20 high, so the bar begins 60 above it at 740. */
+  const TAB = box(20, 800, 60, 20)
+
+  /** A Home whose list moves up by `step` with each scroll. */
+  function makeHome(
+    texts: Record<string, NonNullable<HierarchyNode['bounds']>>,
+    step = 100
+  ): FakeDevice {
+    const boundsOf: typeof texts = { Home: TAB, ...texts }
+    const device = makeFakeDevice({ screen: Object.keys(boundsOf), boundsOf })
+    const scroll = device.scroll.bind(device) as (
+      params: unknown
+    ) => ReturnType<FakeDevice['scroll']>
+    device.scroll = async (params: unknown) => {
+      for (const text of Object.keys(texts)) {
+        const { y, ...rest } = boundsOf[text]
+        boundsOf[text] = { ...rest, y: y - step }
+      }
+      return await scroll(params)
+    }
+    return device
+  }
+
+  const scrolls = (device: FakeDevice): number =>
+    device.steps().filter(step => step.startsWith('scroll')).length
+
+  it('scrolls none when the text is already clear of the bar', async () => {
+    const device = makeHome({ 'Spend Crypto': box(20, 600, 100, 20) })
+    await scrollClearOfTabs(device, 'Spend Crypto')
+    expect(device.steps()).toEqual(['hierarchy'])
+  })
+
+  it('scrolls while the bar covers the text, though the label lies lower', async () => {
+    // Ends at 750: above the label at 800, but under the bar from 740:
+    expect(TAB_BAR_ABOVE_LABEL * TAB.height).toBe(60)
+    const device = makeHome({ 'Spend Crypto': box(20, 730, 100, 20) })
+    await scrollClearOfTabs(device, 'Spend Crypto')
+    expect(scrolls(device)).toBe(1)
+  })
+
+  it('scrolls a text far below the bar up until it is clear', async () => {
+    const device = makeHome({ 'See All': box(20, 1100, 100, 20) })
+    await scrollClearOfTabs(device, 'See All')
+    expect(scrolls(device)).toBe(4)
+  })
+
+  it('scrolls a text that is not in the hierarchy yet into view', async () => {
+    // An Android dump leaves an off-screen node out, so "See All" joins the
+    // hierarchy after the first scroll, at 800, still under the bar:
+    const device = makeHome({ 'See All': box(20, 900, 100, 20) })
+    hide('See All')(device.screen)
+    const scroll = device.scroll.bind(device) as (
+      params: unknown
+    ) => ReturnType<FakeDevice['scroll']>
+    device.scroll = async (params: unknown) => {
+      const result = await scroll(params)
+      if (!device.screen.includes('See All')) show('See All')(device.screen)
+      return result
+    }
+    await scrollClearOfTabs(device, 'See All')
+    expect(scrolls(device)).toBe(2)
+  })
+
+  it('fails as the app when the text never shows', async () => {
+    const device = makeFakeDevice({ screen: ['Home'], boundsOf: { Home: TAB } })
+    const scrolling = scrollClearOfTabs(device, 'See All')
+    await expect(scrolling).rejects.toBeInstanceOf(CheckpointFailure)
+    await expect(scrolling).rejects.toThrow(
+      `Home shows no "See All" after ${MAX_SCROLLS} scrolls`
+    )
+    expect(scrolls(device)).toBe(MAX_SCROLLS)
+  })
+
+  it('fails as the app when the text stays under the bar', async () => {
+    const device = makeHome({ 'See All': box(20, 790, 100, 20) }, 0)
+    const scrolling = scrollClearOfTabs(device, 'See All')
+    await expect(scrolling).rejects.toBeInstanceOf(CheckpointFailure)
+    await expect(scrolling).rejects.toThrow(
+      `Home's "See All" stays under the tab bar after ${MAX_SCROLLS} scrolls`
+    )
+  })
+
+  it('fails as the harness when the text shows with no bounds', async () => {
+    const device = makeFakeDevice({
+      elements: [{ text: 'Home', bounds: TAB }, { text: 'See All' }]
+    })
+    const scrolling = scrollClearOfTabs(device, 'See All')
+    await expect(scrolling).rejects.toBeInstanceOf(HarnessError)
+    await expect(scrolling).rejects.toThrow(
+      'The hierarchy gives no bounds for Home\'s "See All"'
+    )
+    expect(scrolls(device)).toBe(0)
+  })
+
+  it('fails as the harness when the Home tab is not in the hierarchy', async () => {
+    const device = makeFakeDevice({
+      screen: ['See All'],
+      boundsOf: { 'See All': box(20, 100, 100, 20) }
+    })
+    const scrolling = scrollClearOfTabs(device, 'See All')
+    await expect(scrolling).rejects.toBeInstanceOf(HarnessError)
+    await expect(scrolling).rejects.toThrow('Home tab')
+    expect(scrolls(device)).toBe(0)
+  })
+})
+
+describe('reachPasswordSignIn', () => {
+  /** A clock that moves 10 s with each look. */
+  const ticking = (): (() => number) => {
+    let at = 0
+    return () => (at += 10000)
+  }
+
+  /** The username field, as the hierarchy gives it, by its id. */
+  const field = { [USERNAME_INPUT]: box(20, 300, 350, 40) }
+
+  it('stops on the password sign-in scene', async () => {
+    const device = makeFakeDevice({ screen: [USERNAME_INPUT], boundsOf: field })
+    await reachPasswordSignIn(contextOf(device), 60000, 'phone', ticking())
+    expect(device.steps()).toEqual(['hierarchy'])
+  })
+
+  it('opens the password sign-in from the landing', async () => {
+    const device = makeFakeDevice({ screen: [SIGN_IN_TEXT] })
+    await reachPasswordSignIn(contextOf(device), 60000, 'phone', ticking())
+    expect(device.steps()).toEqual(['hierarchy', `tapOn ${SIGN_IN_TEXT}`])
+  })
+
+  it('looks again until a login screen comes', async () => {
+    const device = makeFakeDevice({ screen: ['Deleting'], boundsOf: field })
+    let looks = 0
+    const hierarchy = device.hierarchy.bind(device)
+    device.hierarchy = async () => {
+      if (++looks === 3) device.screen.push(USERNAME_INPUT)
+      return await hierarchy()
+    }
+    await reachPasswordSignIn(contextOf(device), 60000, 'phone', ticking())
+    expect(looks).toBe(3)
+  })
+
+  it('fails as the app once its time is out', async () => {
+    const device = makeFakeDevice({ screen: ['Deleting'] })
+    const reaching = reachPasswordSignIn(
+      contextOf(device),
+      60000,
+      'phone',
+      ticking()
+    )
+    await expect(reaching).rejects.toBeInstanceOf(CheckpointFailure)
+    await expect(reaching).rejects.toThrow(
+      'The app did not go back to its login screens within 60 s; it shows "Deleting"'
+    )
+    // The clock reads 20 to 80 s after the seven looks, past 70 s at the last:
+    expect(device.steps()).toHaveLength(7)
   })
 })
