@@ -69,6 +69,13 @@ export interface FakeDeviceOptions {
    * ", " ("BTC, ₿ 0, …, My Bitcoin"), in which Mason finds each text.
    */
   mergedLabels?: boolean
+  /**
+   * What each `inputText` in turn leaves of its text, for a phone that loses
+   * some; all of it once these run out.
+   */
+  landed?: Array<(text: string) => string>
+  /** How many taps on a `.clearIcon` land and clear nothing. */
+  lostClears?: number
   /** Error codes thrown by name: `command` → `code`. */
   faults?: Record<string, string>
   /**
@@ -269,6 +276,10 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
   const screenshots = [...(opts.screenshots ?? [])]
   const inputs: FakeDevice['inputs'] = []
   let focused: string | undefined
+  /** What each `.textInput` holds, by its id. */
+  const values = new Map<string, string>()
+  const landed = [...(opts.landed ?? [])]
+  let lostClears = opts.lostClears ?? 0
   let releaseStream = (): void => {}
   const released = new Promise<void>(resolve => {
     releaseStream = resolve
@@ -315,11 +326,19 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
       else if (params.text != null && opts.labelsDoNotFocus !== true) {
         focused = params.text
       }
+      if (params.id?.endsWith('.clearIcon') === true && lostClears-- <= 0) {
+        values.delete(params.id.replace(/clearIcon$/, 'textInput'))
+      }
       opts.tapMoves?.[name]?.(screen)
       return undefined
     },
     inputText(params) {
-      inputs.push({ field: focused, text: String(params.text) })
+      const text = String(params.text)
+      inputs.push({ field: focused, text })
+      if (focused?.endsWith('.textInput') === true) {
+        const held = values.get(focused) ?? ''
+        values.set(focused, held + (landed.shift()?.(text) ?? text))
+      }
       return undefined
     },
     scrollUntilVisible(params) {
@@ -457,6 +476,10 @@ export function makeFakeDevice(opts: FakeDeviceOptions = {}): FakeDevice {
         children: [
           ...screen.map(text => {
             const bounds = opts.boundsOf?.[text]
+            // A field's text is what it holds, and an empty one has none:
+            if (text.endsWith('.textInput')) {
+              return { id: text, text: values.get(text), bounds }
+            }
             return bounds == null ? { text } : { text, id: text, bounds }
           }),
           ...(opts.elements ?? [])

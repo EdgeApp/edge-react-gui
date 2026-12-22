@@ -30,6 +30,23 @@ export async function dismissSurvey(
 }
 
 /**
+ * Declines the "Security is Our Priority" sheet, which asks to allow
+ * notifications, if it shows. It covers the scene that follows a login or a
+ * sign-up, until the install has allowed or declined them.
+ */
+export async function declineNotifications(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  await ctx.device(role).tapOn({
+    text: 'Cancel',
+    below: { text: 'Security is Our Priority' },
+    optional: true,
+    timeout: ELEMENT_TIMEOUT_MS
+  })
+}
+
+/**
  * Dismisses what a first login may put up: the notifications sheet, the
  * "How did you discover Edge?" survey and the web3 handle offer. Each is
  * optional, since which ones show depends on the account and the device.
@@ -41,17 +58,18 @@ export async function dismissModals(
 ): Promise<void> {
   const device = ctx.device(role)
   const enable = options.notifications === 'enable'
-  // A phone matches `text` against part of a label. Behind the sheet an
-  // iPhone also lists the wallet list's 2FA card, "Secure Your Account,
-  // Enable Two-Factor Authentication …", which lies below the title too, so
-  // Enable takes the button's whole label:
-  await device.tapOn({
-    text: enable ? '^Enable$' : 'Cancel',
-    below: { text: 'Security is Our Priority' },
-    optional: true,
-    timeout: ELEMENT_TIMEOUT_MS
-  })
-  if (enable) {
+  if (!enable) await declineNotifications(ctx, role)
+  else {
+    // A phone matches `text` against part of a label. Behind the sheet an
+    // iPhone also lists the wallet list's 2FA card, "Secure Your Account,
+    // Enable Two-Factor Authentication …", which lies below the title too, so
+    // Enable takes the button's whole label:
+    await device.tapOn({
+      text: '^Enable$',
+      below: { text: 'Security is Our Priority' },
+      optional: true,
+      timeout: ELEMENT_TIMEOUT_MS
+    })
     // The phone's prompt (iOS, and Android 13 or later). On a phone Mason
     // matches `text` as a regular expression when it looks like one, and
     // ignores the web-only `textRegex`. The anchors take the whole label, so
