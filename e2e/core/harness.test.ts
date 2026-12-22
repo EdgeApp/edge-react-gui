@@ -495,6 +495,67 @@ describe('runScenario checks the handoff first', () => {
     ).toBe('harness-error')
   })
 
+  it('takes the accounts of a secret world from the runner, and of any other from its file', async () => {
+    const seen: string[] = []
+    const spec = {
+      ...hello,
+      fixtures: ['secret-x', 'hello'],
+      scenarios: {
+        both: async (ctx: EdgeE2eContext) => {
+          seen.push(ctx.account('keeper').username)
+          seen.push(ctx.account('user').username)
+          seen.push(ctx.account('keeper').password)
+          expect(() => ctx.account('nobody')).toThrow(/role nobody/)
+        }
+      }
+    }
+    const { accounts } = JSON.parse(
+      readFileSync(join(dir, 'hello', 'accounts.json'), 'utf8')
+    )
+    const keeper = {
+      ...accounts[0],
+      role: 'keeper',
+      username: 'from memory',
+      password: 'a "quoted" one'
+    }
+    // No such directory, so a read of it would block the run:
+    const given = handoff({
+      fixtures: { 'secret-x': join(dir, 'none'), hello: join(dir, 'hello') }
+    })
+    const withWorlds = { ...live(), worlds: { 'secret-x': [keeper] } }
+    const result = await runScenario(spec, 'both', given, withWorlds, {
+      control
+    })
+    expect(result.reason).toBeUndefined()
+    expect(seen).toEqual(['from memory', 'fixture-user', 'a "quoted" one'])
+    // Each role it got, once, and no credential:
+    expect(readResult().accountRoles).toEqual(['keeper', 'user'])
+  })
+
+  it('hides what it is told to before it writes result.json', async () => {
+    const spec = {
+      ...hello,
+      scenarios: {
+        leaks: async (ctx: EdgeE2eContext) => {
+          throw new Error(`typed ${ctx.account('user').password}`)
+        }
+      }
+    }
+    const hide = jest.fn((value: unknown) => {
+      expect(existsSync(join(dir, 'run', 'result.json'))).toBe(false)
+      return { hidden: (value as { reason: string }).reason.length }
+    })
+    await runScenario(
+      spec,
+      'leaks',
+      handoff(),
+      { ...live(), hide },
+      { control }
+    )
+    expect(hide).toHaveBeenCalledTimes(1)
+    expect(readResult()).toEqual({ hidden: 'typed fixture-pass'.length })
+  })
+
   it("runs ctx.cli through the runner's CLI when the spec declares cli", async () => {
     const calls: string[][] = []
     const answers: unknown[] = []
