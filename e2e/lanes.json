@@ -35,7 +35,8 @@
       "funds": false,
       "push": "capture",
       "scenarios": [
-        "accounts/login/edgeLogin#cliLobby"
+        "accounts/login/edgeLogin#cliLobby",
+        "accounts/recovery/questions#recoverWithLink"
       ]
     },
     {
