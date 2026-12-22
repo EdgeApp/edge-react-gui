@@ -38,18 +38,28 @@ const EARLIER_LOGS: Record<PushUnit, string> = {
   'push-publish': 'Send to device: earlier\n'
 }
 
-const pushDevice = (_id: string, loginId: string): CouchDoc => ({
+/** The login another account's push device holds. */
+export const OTHER_LOGIN_ID = 'b3RoZXI='
+
+/** A push device that holds one login, with any more of its fields. */
+export const pushDevice = (
+  _id: string,
+  loginId: string,
+  fields: Partial<CouchDoc> = {}
+): CouchDoc => ({
   _id,
   loginIds: [loginId],
-  deviceToken: `${_id}-token`
+  deviceToken: `${_id}-token`,
+  ...fields
 })
 
 const isBitcoin = (override: FixedRates['overrides'][number]): boolean =>
   'pluginId' in override && override.pluginId === 'bitcoin'
 
-/** A device's alerts: the hourly Bitcoin one is last, behind its near misses. */
-const alertsOf = (deviceId: string, bitcoinChange: unknown): CouchDoc[] => {
-  const alert = (
+/** One of a device's price alerts; `trigger` adds to every trigger. */
+const alertOf =
+  (deviceId: string, trigger: object) =>
+  (
     name: string,
     type: string,
     pluginId: string,
@@ -59,15 +69,41 @@ const alertsOf = (deviceId: string, bitcoinChange: unknown): CouchDoc[] => {
     _id: `${deviceId}-${name}`,
     deviceId,
     state,
-    trigger: { type, pluginId, hourlyChange }
+    trigger: { type, pluginId, hourlyChange, ...trigger }
   })
+
+/**
+ * The alerts of a device that are nearly its waiting hourly Bitcoin one, each
+ * wrong in one way and with a threshold of its own: one sent, one of a price
+ * level, one of Ethereum. `trigger` adds to every trigger, such as its
+ * `currencyPair`.
+ */
+export const nearMissesOf = (
+  deviceId: string,
+  trigger: object = {}
+): CouchDoc[] => {
+  const alert = alertOf(deviceId, trigger)
   return [
     alert('sent', 'price-change', 'bitcoin', 7, 'complete'),
     alert('level', 'price-level', 'bitcoin', 8),
-    alert('ethereum', 'price-change', 'ethereum', 5),
-    alert('bitcoin', 'price-change', 'bitcoin', bitcoinChange)
+    alert('ethereum', 'price-change', 'ethereum', 5)
   ]
 }
+
+/** A device's alerts: the hourly Bitcoin one is last, behind its near misses. */
+export const alertsOf = (
+  deviceId: string,
+  bitcoinChange: unknown,
+  trigger: object = {}
+): CouchDoc[] => [
+  ...nearMissesOf(deviceId, trigger),
+  alertOf(deviceId, trigger)(
+    'bitcoin',
+    'price-change',
+    'bitcoin',
+    bitcoinChange
+  )
+]
 
 /**
  * A delivering stack that an earlier run used: its device `earlier` still
@@ -99,7 +135,7 @@ export function makeFakePushStack(
       pushDevice('earlier', PUSH_ACCOUNT.loginId),
       ...(launched
         ? [
-            pushDevice('other', 'b3RoZXI='),
+            pushDevice('other', OTHER_LOGIN_ID),
             pushDevice('mine', PUSH_ACCOUNT.loginId)
           ]
         : [])
