@@ -473,7 +473,16 @@ does for `ctx.cli`:
 
 The file belongs to one stack, not to its name: a stack lasts a day by
 default, and the next one on the same name makes pairs of its own. Copy the
-handle again after each `stack up`. A handle whose stack has expired is
+handle again after each `stack up`, then stop any engine left from the last
+stack on that name, which goes on signing with the pair it started with:
+
+```bash
+npm run cli -- --stack p07 -d /tmp/e2e-data engine-stop
+```
+
+Give it the same `--stack` and `-d` as your other commands (no `-d` when they
+have none), since those name the engine. With no engine running it does
+nothing. A handle whose stack has expired is
 refused, naming the file, but one whose stack was taken down early is not:
 the login server then refuses its key, and the engine's log names the file
 the key came from. Without the file there is no `cli` pair, and the engine

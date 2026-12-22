@@ -72,7 +72,9 @@ export function loadStackKeys(stack: string, now = new Date()): StackApiKeys {
   const app = STACK_FIXTURE_KEYS.app
   const file = readJsonConfig(path, asStackKeysFile, 'stack key file')
   if (file == null) return { app }
-  const copy = `copy ${stack}'s own handle there (npm run -s e2e -- stack handle <id> prints its path)`
+  // A running engine keeps the pair it started with, so the copy alone does
+  // not reach it:
+  const copy = `copy ${stack}'s own handle there (npm run -s e2e -- stack handle <id> prints its path) and run engine-stop with the same --stack and -d`
   if (file.name != null && file.name !== stack) {
     throw new Error(
       `${path} holds the keys of stack ${file.name}, not ${stack}: ${copy}`

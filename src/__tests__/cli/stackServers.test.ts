@@ -472,6 +472,10 @@ describe('loadStackKeys', () => {
     expect(() => loadStackKeys('p07')).toThrow(
       `${stackKeysPath('p07')} holds the keys of stack p08, not p07`
     )
+    // A running engine keeps its old pair until it is stopped:
+    expect(() => loadStackKeys('p07')).toThrow(
+      'and run engine-stop with the same --stack and -d'
+    )
     // The secret by the harness's own rule, which takes no uppercase hex:
     for (const cli of [
       { apiKey: 'k' },
