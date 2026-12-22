@@ -3,6 +3,7 @@
 // token): health, key registration, world restore and capture, and a
 // login's IP validation.
 
+import { withoutCredentials } from '../../core/worlds'
 import type { WorldAccount, WorldFiles } from '../../stack/world'
 
 export interface ControlTarget {
@@ -144,14 +145,22 @@ export async function waitHealthy(
   )
 }
 
-/** Restores each world a scenario declares, in order. */
+/**
+ * Restores each world a scenario declares, in order: a secret one from
+ * `secret`, sent without its credentials, and any other from the stack's copy.
+ */
 export async function restoreWorlds(
   client: ControlClient,
   worlds: string[],
-  say: (line: string) => void
+  say: (line: string) => void,
+  secret: Record<string, WorldFiles> = {}
 ): Promise<void> {
   for (const world of worlds) {
-    await client.restoreWorld(world)
+    const files = secret[world]
+    await client.restoreWorld(
+      world,
+      files == null ? undefined : withoutCredentials(files)
+    )
     say(`Restored the world ${world}.`)
   }
 }

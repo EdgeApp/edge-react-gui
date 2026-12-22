@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { withoutCredentials } from '../../core/worlds'
 import { makeFakeControl } from '../test/fakeControl'
+import { privateTexts, secretFiles } from '../test/fakeSecretWorld'
 import {
   type ControlClient,
   controlClient,
@@ -302,6 +304,24 @@ describe('restoreWorlds', () => {
       'Restored the world funded.',
       'Restored the world swaps.'
     ])
+  })
+
+  it('sends a secret world inline, without its credentials', async () => {
+    const files = secretFiles('secret-x')
+    const sent: unknown[][] = []
+    const client = {
+      ...scripted([healthy]),
+      restoreWorld: async (...args: unknown[]) => sent.push(args)
+    }
+    await restoreWorlds(client, ['hello', 'secret-x'], () => {}, {
+      'secret-x': files
+    })
+    assert.deepEqual(sent, [
+      ['hello', undefined],
+      ['secret-x', withoutCredentials(files)]
+    ])
+    for (const secret of privateTexts(files))
+      assert.ok(!JSON.stringify(sent).includes(secret), secret)
   })
 
   it('stops at the first failure', async () => {
