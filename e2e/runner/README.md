@@ -433,9 +433,10 @@ ssh <id> --forward 15984:5984 sleep 600`, then
   left to its TTL or its `down`. `stack up` reaps first.
 - **Ctrl-C** (or a SIGTERM, or closing the terminal) during `stack up` takes
   down what it made, waiting for a machine Mason is making at that moment,
-  then exits 130 (143, 129). A
-  second one exits at once and can leave the machine to `stack down <id>` or
-  reap. `stack image` destroys its builder the same way.
+  then exits 130 (143, 129). A second Ctrl-C or SIGTERM exits at once and can
+  leave the machine to `stack down <id>` or reap; closing the terminal during
+  the cleanup does not cut it short. `stack image` destroys its builder the
+  same way.
 - **The bucket** is `TESTING_SPACE`'s. The runner never makes or deletes a
   bucket.
 
