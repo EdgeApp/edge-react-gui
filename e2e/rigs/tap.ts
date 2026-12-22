@@ -4,6 +4,7 @@ import {
   findInHierarchy,
   isCommandFailure
 } from '../core/device'
+import { HarnessError } from '../core/result'
 
 /** Fields that say how to wait or what to call an element, not which one it is. */
 const NOT_FINDING = ['timeout', 'label']
@@ -27,6 +28,14 @@ function labelOf(text: string = ''): string | undefined {
   const label = text.slice(1, -1).replace(/\\(.)/g, '$1')
   return label !== '' && whole(label) === text ? label : undefined
 }
+
+/** Thrown where a tap would have to guess where an element it found lies. */
+export const noBounds = (what: string): HarnessError =>
+  new HarnessError(`The hierarchy gives no bounds for ${what}`)
+
+/** Thrown where a tap is worked out from an element the hierarchy lacks. */
+export const notInHierarchy = (what: string): HarnessError =>
+  new HarnessError(`The hierarchy has no ${what}`)
 
 /**
  * Taps an element, once more if the first tap fails as a step, then, for a
