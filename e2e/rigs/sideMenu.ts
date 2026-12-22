@@ -1,8 +1,11 @@
 import type { EdgeE2eContext } from '../core/context'
-import { ELEMENT_TIMEOUT_MS } from '../core/device'
+import { ELEMENT_TIMEOUT_MS, findInHierarchy } from '../core/device'
 import { scrollToEnd } from './navigation'
 import { answerForget, type ForgetAnswer } from './savedAccounts'
-import { tapFirm } from './tap'
+import { noBounds, notInHierarchy, tapFirm } from './tap'
+
+/** What only the open menu shows: the part of the screen that closes it. */
+const CLOSE_DRAWER = 'Close drawer'
 
 /**
  * Opens the side menu from a scene with the menu button in its header, and
@@ -17,9 +20,36 @@ export async function openSideMenu(
   const device = ctx.device(role)
   await tapFirm(device, { id: 'sideMenuButton' })
   await device.assertVisible({
-    text: 'Close drawer',
+    text: CLOSE_DRAWER,
     timeout: ELEMENT_TIMEOUT_MS
   })
+}
+
+/**
+ * Closes the open side menu by the strip of the scene it leaves uncovered.
+ * "Close drawer" spans the whole screen and its centre lies under the menu,
+ * where a tap presses one of the menu's items, so the tap goes near its left
+ * edge.
+ */
+export async function closeSideMenu(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  const strip = findInHierarchy(await device.hierarchy(), {
+    text: CLOSE_DRAWER
+  })
+  if (strip == null) throw notInHierarchy(`"${CLOSE_DRAWER}"`)
+  if (strip.bounds == null) throw noBounds(`"${CLOSE_DRAWER}"`)
+  const { x, y, width, height } = strip.bounds
+  await device.tapOn({
+    point: `${Math.round(x + width / 10)}, ${Math.round(y + height / 2)}`
+  })
+  await device.assertNotVisible({
+    text: CLOSE_DRAWER,
+    timeout: ELEMENT_TIMEOUT_MS
+  })
+  await device.waitForAnimationToEnd({})
 }
 
 /**
