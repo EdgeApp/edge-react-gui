@@ -32,7 +32,7 @@ npm run -s e2e -- world build|verify <world> --stack <handle file>
 | Path                            | Holds                                                                                                                                                                                    |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                                                                     |
-| `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `swap`, `edgeCli`, `permissions`, `notifications`, `priceAlert`, `cleanUp`, `pollUntil`, `links`, `edgeLogin`, `securitySettings`, `recovery`) and fixed `prices` |
+| `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `swap`, `edgeCli`, `permissions`, `notifications`, `priceAlert`, `cleanUp`, `pollUntil`, `links`, `edgeLogin`, `securitySettings`, `recovery`, `duress`) and fixed `prices` |
 | `core/`                         | the spec, the harness, its context, checkpoints, goldens, media, world tooling, `validate`, the lint, `manifest`, `select`, lanes                                                        |
 | `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it                                                      |
 | `fixtures/`                     | `stack/apiKeys.json`, `stack/fixedRates.json`, `stack/coinrank.json`, `stack/captcha.json`, and one folder per world under `worlds/`                                                     |
@@ -145,8 +145,11 @@ the CLI in to the phone's account), `cliEdgeLoginHeld` (a denied login stays
 pending with no session for `EDGE_LOGIN_HOLD_MS`), `cliCancelEdgeLogin`,
 `cliRecoveryKey` (the recovery key once questions set on a phone reach the
 CLI, for the link `recoveryLinkOf` spells, which `rigs/recovery.ts` answers on
-a phone signed out by `logOutToPin` of `rigs/securitySettings.ts`) and
-`cliSignInRefused` (a password sign-in that must fail with a given code).
+a phone signed out by `logOutToPin` of `rigs/securitySettings.ts`),
+`cliSignInRefused` (a password sign-in that must fail with a given code),
+`cliWaitForDuressLogin` (until a duress PIN set on a phone reaches the CLI)
+and `cliSignInWithPin` (a PIN sign-in, which opens the duress account for
+its duress PIN).
 `tests/platform/devices/tour.e2e.ts` signs the CLI in to the world's account,
 after its first checkpoint, and checks it lists the wallets the app shows.
 

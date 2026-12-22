@@ -654,3 +654,49 @@ export async function cliRecoveryKey(
     }
   )
 }
+
+/**
+ * Waits until the CLI's account can open its duress login by PIN: core's
+ * `canDuressLogin`, which turns true once the duress login and its PIN key
+ * reach the CLI's copy of the login. A phone that sets a duress PIN changes
+ * the login on the server, and the CLI hears of it from a login's reply: a
+ * password login answers from its cached copy first and applies the
+ * server's reply after, or the login sync does, every 30 s.
+ */
+export async function cliWaitForDuressLogin(
+  ctx: EdgeE2eContext,
+  clock?: WaitClock
+): Promise<void> {
+  await pollUntil(
+    async () => await cliAccountInfo(ctx),
+    info => (info.canDuressLogin ? info : undefined),
+    {
+      timeoutMs: PEER_SYNC_MS,
+      intervalMs: PEER_POLL_MS,
+      failure: () =>
+        `edge-cli's account-info has no duress login within ${
+          PEER_SYNC_MS / 1000
+        } s`,
+      clock
+    }
+  )
+}
+
+/**
+ * Signs the CLI in by a PIN, which works only for an account whose login the
+ * CLI's data directory holds, with a PIN login on. The PIN goes in
+ * `EDGE_CLI_PIN`, never in the arguments. Core tries the account's PIN login
+ * first, then its duress login, so a duress PIN opens the duress account.
+ */
+export async function cliSignInWithPin(
+  ctx: EdgeE2eContext,
+  username: string,
+  pin: string
+): Promise<void> {
+  await cliOk(
+    ctx,
+    ['login-with-pin', `--username-or-login-id=${username}`],
+    asObject({}),
+    { env: { EDGE_CLI_PIN: pin } }
+  )
+}
