@@ -25,6 +25,22 @@ function isRate(raw: unknown): raw is number {
 }
 
 /**
+ * Refuses a key the shape does not declare, as the rates server does: a
+ * misspelled one would otherwise change what the rates mean without a word.
+ */
+function refuseUnknownKeys(
+  row: Record<string, unknown>,
+  known: string[],
+  at: string
+): void {
+  for (const key of Object.keys(row)) {
+    if (!known.includes(key)) {
+      throw new TypeError(`${at} has an unknown key ${JSON.stringify(key)}`)
+    }
+  }
+}
+
+/**
  * Checks fixed rates by the rates server's own rules, and answers them
  * cleaned, or throws a TypeError naming the first field that is wrong.
  */
@@ -33,6 +49,7 @@ export function asFixedRates(raw: unknown, name = 'fixedRates'): FixedRates {
     throw new TypeError(`${name} must be an object`)
   }
   const obj = raw as Record<string, unknown>
+  refuseUnknownKeys(obj, ['default', 'overrides'], name)
   if (!isRate(obj.default)) {
     throw new TypeError(`${name}.default must be a finite positive number`)
   }
@@ -48,6 +65,7 @@ export function asFixedRates(raw: unknown, name = 'fixedRates'): FixedRates {
       throw new TypeError(`${at} must be an object`)
     }
     const row = item as Record<string, unknown>
+    refuseUnknownKeys(row, ['rate', 'pluginId', 'tokenId', 'fiatCurrency'], at)
     if (!isRate(row.rate)) {
       throw new TypeError(`${at}.rate must be a finite positive number`)
     }
@@ -61,6 +79,9 @@ export function asFixedRates(raw: unknown, name = 'fixedRates'): FixedRates {
 
     if (hasFiat) {
       const { fiatCurrency } = row
+      if ('tokenId' in row) {
+        throw new TypeError(`${at}.tokenId belongs on a crypto override only`)
+      }
       if (typeof fiatCurrency !== 'string' || !FIAT.test(fiatCurrency)) {
         throw new TypeError(
           `${at}.fiatCurrency must be iso: and three capital letters`
