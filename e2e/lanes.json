@@ -179,7 +179,7 @@
       "world": "fresh",
       "funds": false,
       "push": "capture",
-      "scenarios": []
+      "scenarios": ["settings/account/all#each"]
     },
     {
       "id": "LANE21",
