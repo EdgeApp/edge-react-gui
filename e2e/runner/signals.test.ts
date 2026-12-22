@@ -71,10 +71,11 @@ process.stdout.write('ready\\n')
     child.stdout.destroy()
     child.stderr.destroy()
     child.stdin.write('go\n')
-    const written = async (): Promise<void> => {
-      while (!existsSync(wrote)) await sleep(10)
+    // Until it has written, or a failed write has ended it:
+    for (;;) {
+      if (ended != null || existsSync(wrote)) break
+      await sleep(10)
     }
-    await Promise.race([written(), exited])
     assert.equal(ended, undefined, 'a failed write ended the command')
     child.kill('SIGHUP')
     await exited
