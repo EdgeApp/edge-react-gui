@@ -105,10 +105,16 @@ const GATE_PATHS = [
   'src/types/TweakTypes.ts',
   // The app test key every e2e stack registers, one `--stack` may sign
   // with (`stackKeys.ts`).
-  'e2e/fixtures/stack/apiKeys.json',
-  // The check every key pair of a stack passes.
-  'e2e/core/apiKeys.ts'
+  'e2e/fixtures/stack/apiKeys.json'
 ]
+
+/**
+ * The TypeScript `rollup.config.cli.mjs` compiles into the CLI's bundles.
+ *
+ * Rollup is handed any other `.ts` file raw and fails on its first type. The
+ * CLI's own suites run its sources, so only the bundle's build would say so.
+ */
+const BUNDLE_INCLUDE = ['src/**/*']
 
 /** Whether a repo-relative path is one the gates watch. */
 function isGatedPath(file) {
@@ -175,10 +181,28 @@ function ungatedCliModules() {
   return walkGraph(CLI_ENTRIES).modules.filter(mod => !isGatedPath(mod))
 }
 
+/**
+ * TypeScript the CLI imports that its bundler would not compile.
+ *
+ * Empty, or `npm run build:cli` fails. Asked with the filter Babel's plugin
+ * itself uses, which costs a walk of the graph rather than a build.
+ */
+function unbundledCliModules() {
+  const { createFilter } = require('@rollup/pluginutils')
+  const path = require('path')
+  const { CLI_ENTRIES, ROOT, walkGraph } = require('./moduleGraph')
+  const compiled = createFilter(BUNDLE_INCLUDE, undefined, { resolve: ROOT })
+  return walkGraph(CLI_ENTRIES)
+    .modules.filter(mod => /\.tsx?$/.test(mod))
+    .filter(mod => !compiled(path.join(ROOT, mod)))
+}
+
 module.exports = {
+  BUNDLE_INCLUDE,
   GATE_PATHS,
   SHARED_MODULES,
   isGatedPath,
+  unbundledCliModules,
   uncoveredModules,
   ungatedCliModules,
   unwatchedCliModules

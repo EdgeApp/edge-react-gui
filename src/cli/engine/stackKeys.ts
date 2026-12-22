@@ -18,8 +18,8 @@
 import { asDate, asObject, asOptional, asString, type Cleaner } from 'cleaners'
 import { join } from 'path'
 
-import { type ApiKeyPair, isApiKeyPair } from '../../../e2e/core/apiKeys'
 import STACK_FIXTURE_KEYS from '../../../e2e/fixtures/stack/apiKeys.json'
+import { type ApiKeyPair, isApiKeyPair } from '../../util/apiKeyPair'
 import { cliHomeFile } from './cliHome'
 import { readJsonConfig } from './readJsonConfig'
 
