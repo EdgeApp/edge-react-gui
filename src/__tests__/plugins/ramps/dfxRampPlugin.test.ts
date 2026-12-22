@@ -13,7 +13,8 @@ import {
 import { fetchDfxSessionQuery } from '../../../plugins/ramps/dfx/dfxSession'
 import type {
   RampPluginConfig,
-  RampQuoteRequest
+  RampQuoteRequest,
+  SettlementRange
 } from '../../../plugins/ramps/rampPluginTypes'
 import { RampIpCountryError } from '../../../types/RampIpCountryError'
 import { RampLoginError } from '../../../types/RampLoginError'
@@ -221,6 +222,48 @@ describe('dfxRampPlugin checkSupport', () => {
   it('does not offer DFX where Edge does not log the wallet in', async () => {
     expect(await checkSupport('solana')).toBe(false)
   })
+})
+
+describe('dfxRampPlugin settlementRange', () => {
+  const instant: SettlementRange = {
+    min: { value: 10, unit: 'minutes' },
+    max: { value: 30, unit: 'minutes' }
+  }
+  const standard: SettlementRange = {
+    min: { value: 1, unit: 'days' },
+    max: { value: 3, unit: 'days' }
+  }
+
+  const cases: Array<
+    [string, 'buy' | 'sell', string, string, SettlementRange]
+  > = [
+    ['a EUR buy in Germany', 'buy', 'iso:EUR', 'DE', instant],
+    ['a EUR buy without the iso prefix', 'buy', 'EUR', 'DE', instant],
+    ['a lower-case EUR buy', 'buy', 'iso:eur', 'DE', instant],
+    ['a EUR sell in Germany', 'sell', 'iso:EUR', 'DE', standard],
+    ['a CHF buy in Germany', 'buy', 'iso:CHF', 'DE', standard],
+    ['a EUR buy in Switzerland', 'buy', 'iso:EUR', 'CH', standard],
+    ['a EUR buy in Sweden', 'buy', 'iso:EUR', 'SE', standard]
+  ]
+  it.each(cases)(
+    'sets the range for %s',
+    async (name, direction, fiatCurrencyCode, countryCode, expected) => {
+      const plugin = dfxRampPlugin({
+        initOptions: {},
+        navigation: { navigate: jest.fn() }
+      } as unknown as RampPluginConfig)
+
+      const quotes = await plugin.fetchQuotes(
+        makeRequest('bitcoin', {
+          direction,
+          fiatCurrencyCode,
+          regionCode: { countryCode }
+        })
+      )
+
+      expect(quotes.map(quote => quote.settlementRange)).toEqual([expected])
+    }
+  )
 })
 
 describe('dfxRampPlugin approveQuote', () => {

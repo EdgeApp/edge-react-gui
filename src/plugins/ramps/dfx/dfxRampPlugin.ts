@@ -18,11 +18,46 @@ import { asInitOptions } from './dfxRampTypes'
 import { openDfxSell } from './dfxSell'
 import { DFX_SESSION_CHAINS, fetchDfxSessionQuery } from './dfxSession'
 
-// DFX settles SEPA bank transfers within a few business days.
+// Ordinary bank transfers take up to a few business days. This covers sells,
+// CHF, and buys from outside the euro area.
 const SETTLEMENT_ONE_TO_THREE_DAYS: SettlementRange = {
   min: { value: 1, unit: 'days' },
   max: { value: 3, unit: 'days' }
 }
+
+// A SEPA Instant transfer arrives in seconds, and DFX's FAQ gives about 10
+// minutes to process it.
+const SETTLEMENT_TEN_TO_THIRTY_MINUTES: SettlementRange = {
+  min: { value: 10, unit: 'minutes' },
+  max: { value: 30, unit: 'minutes' }
+}
+
+// The euro area, where Regulation (EU) 2024/886 requires banks to offer
+// sending instant euro transfers. The rest of the EU has until July 2027.
+// Bulgaria is listed as a euro member, though `DFX_COUNTRIES` leaves it out.
+const SEPA_INSTANT_COUNTRIES = [
+  'AT',
+  'BE',
+  'BG',
+  'CY',
+  'DE',
+  'EE',
+  'ES',
+  'FI',
+  'FR',
+  'GR',
+  'HR',
+  'IE',
+  'IT',
+  'LT',
+  'LU',
+  'LV',
+  'MT',
+  'NL',
+  'PT',
+  'SI',
+  'SK'
+]
 
 // EEA countries plus Switzerland where DFX accepts bank transfers. Bulgaria
 // is left out: DFX's country list (api.dfx.swiss/v1/country) disallows IBAN,
@@ -93,9 +128,7 @@ export function makeDfxRequestQuery(
   const query: Record<string, string> = {
     wallet: walletName,
     lang: DFX_LANGUAGES.includes(language) ? language : 'en',
-    [isBuy ? 'asset-in' : 'asset-out']: request.fiatCurrencyCode
-      .replace(/^iso:/i, '')
-      .toUpperCase()
+    [isBuy ? 'asset-in' : 'asset-out']: getFiatCode(request)
   }
 
   const chain = DFX_SESSION_CHAINS[request.wallet.currencyInfo.pluginId]
@@ -157,6 +190,25 @@ async function fetchFiatSellCryptoAmount(
     fiat,
     fiatAmount
   })
+}
+
+/** The request's fiat as DFX names it, such as `EUR`. */
+function getFiatCode(request: RampQuoteRequest): string {
+  return request.fiatCurrencyCode.replace(/^iso:/i, '').toUpperCase()
+}
+
+/**
+ * DFX takes SEPA Instant only for the EUR it receives, which is a buy. Its
+ * currency list (api.dfx.swiss/v1/fiat) offers no instant payout for a sell.
+ */
+function getDfxSettlementRange(request: RampQuoteRequest): SettlementRange {
+  const isInstant =
+    request.direction === 'buy' &&
+    getFiatCode(request) === 'EUR' &&
+    SEPA_INSTANT_COUNTRIES.includes(request.regionCode.countryCode)
+  return isInstant
+    ? SETTLEMENT_TEN_TO_THIRTY_MINUTES
+    : SETTLEMENT_ONE_TO_THREE_DAYS
 }
 
 export const dfxRampPlugin: RampPluginFactory = config => {
@@ -242,7 +294,11 @@ export const dfxRampPlugin: RampPluginFactory = config => {
   return {
     ...plugin,
     fetchQuotes: async (request, opts) => {
-      const quotes = await plugin.fetchQuotes(request, opts)
+      const settlementRange = getDfxSettlementRange(request)
+      const quotes = (await plugin.fetchQuotes(request, opts)).map(quote => ({
+        ...quote,
+        settlementRange
+      }))
       if (request.direction !== 'sell') return quotes
       return quotes.map(quote => ({
         ...quote,
