@@ -292,7 +292,9 @@ in the bucket.
   ratio of those values. `stack up` (and a `run` that brings its own stack)
   takes them from `--fixed-rates <file>`, else the checkout's
   `e2e/fixtures/stack/fixedRates.json`, else `{ "default": 10000,
-"overrides": [] }`, and blocks on a bad shape, naming the field. A spec
+"overrides": [] }`, and blocks on a bad shape, naming the field: a key the
+  shape does not declare is refused too, and a `tokenId` on a fiat override,
+  as the rates server itself refuses them. A spec
   changes a running stack's with the control server's `POST /rates/fixed`
   (`null` puts the stack's own back), which rewrites the rates server's
   config and restarts it. Historical rates come from the stack's
