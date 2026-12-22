@@ -26,10 +26,11 @@ interface DfxChain {
    * Signs the message bytes with `signBytes`, as EVM, Monero, Solana, Tron
    * and Zano wallets do.
    * Every wallet has a `signBytes` method, but it rejects unless the
-   * chain's engine implements it. Bitcoin's engine only implements the
-   * deprecated `signMessage`, which core's `signBytes` falls back to with
-   * the bytes as base64 text, a signature DFX would not verify. So Bitcoin
-   * signs the literal message with `signMessage` instead.
+   * chain's engine implements it. The Bitcoin and Firo engines only
+   * implement the deprecated `signMessage`. Core's `signBytes` falls back
+   * to it for Bitcoin alone, with the bytes as base64 text, a signature DFX
+   * would not verify, and throws for Firo. So Bitcoin and Firo sign the
+   * literal message with `signMessage` instead.
    */
   readonly signsBytes: boolean
 }
@@ -53,7 +54,8 @@ export const DFX_SESSION_CHAINS: Readonly<Record<string, DfxChain>> = {
   monero: { blockchain: 'Monero', asset: 'XMR', signsBytes: true },
   solana: { blockchain: 'Solana', asset: 'SOL', signsBytes: true },
   tron: { blockchain: 'Tron', asset: 'TRX', signsBytes: true },
-  zano: { blockchain: 'Zano', asset: 'ZANO', signsBytes: true }
+  zano: { blockchain: 'Zano', asset: 'ZANO', signsBytes: true },
+  zcoin: { blockchain: 'Firo', asset: 'FIRO', signsBytes: false }
 }
 
 export interface DfxSessionParams {
@@ -111,8 +113,7 @@ async function loginToDfx(
     throw new Error('unexpected signMessage text')
   }
 
-  // UTXO wallets sign the literal message: `signBytes` would base64 it
-  // first and DFX would verify a signature over the wrong data.
+  // See `signsBytes` for why some chains use `signMessage`.
   const signature = chain.signsBytes
     ? await wallet.signBytes(utf8.parse(message))
     : // eslint-disable-next-line @typescript-eslint/no-deprecated
