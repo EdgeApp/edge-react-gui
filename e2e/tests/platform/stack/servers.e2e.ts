@@ -674,8 +674,8 @@ export default defineHarness({
         const errorCard = await endQuoteSearch(ctx, 'phone')
 
         // The rates half is the scene's price above. A plugin's rates lookup
-        // (rango's v3, exolix's v2) needs a quote the empty wallets cannot
-        // reach, and the log cannot tell it from the app's own v3 call, so
+        // (exolix's v2; rango, which asks v3, is off on a stack) needs a
+        // quote the empty wallets cannot reach, and the log cannot tell it from the app's own v3 call, so
         // the rates requests after Next are only recorded. The log is read
         // once the search has ended, so the record holds all of it:
         const lines = accessLines(
