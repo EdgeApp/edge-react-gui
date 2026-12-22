@@ -17,10 +17,10 @@ import {
   DEFAULT_SUITE,
   dropStage,
   fetchGoldens,
-  goldenKey,
   goldenStore,
   goldenVariant,
   mergeStages,
+  modelNameOf,
   objectKey,
   osMajorOf,
   parseGoldenKey,
@@ -35,7 +35,7 @@ import {
 import { memoryStore } from './test/fakeRun'
 
 const PREFIX = scenarioPrefix('platform/devices/tour', 'tour')
-const KEY = `${PREFIX}wallets-listed-ios-phone-ios26`
+const KEY = `${PREFIX}wallets-listed-ios-phone-iPhone15-1178x2556-ios26`
 const IMAGE = Buffer.from('a golden png')
 
 function checkout(goldensJson?: unknown): string {
@@ -127,26 +127,23 @@ describe('goldens', () => {
     )
   })
 
-  it('forms and reads golden keys per class and OS major', () => {
-    assert.equal(goldenVariant('ios-phone', 'ios', 26), 'ios-phone-ios26')
+  it('forms and reads golden keys per device and OS major', () => {
     assert.equal(
-      goldenKey(
-        'platform/devices/tour',
-        'tour',
-        'settings-scrolled',
-        goldenVariant('android-phone', 'android', 16)
-      ),
-      'platform/devices/tour#tour/settings-scrolled-android-phone-android16'
+      goldenVariant('ios-phone', 'iPhone15', 'ios', 26),
+      'ios-phone-iPhone15-ios26'
     )
     assert.deepEqual(
       parseGoldenKey(
-        'platform/devices/tour#tour/settings-scrolled-ios-phone-ios27'
+        'platform/devices/tour#tour/settings-scrolled-ios-phone-iPhone15-1178x2556-ios27'
       ),
       {
         specId: 'platform/devices/tour',
         scenario: 'tour',
         checkpoint: 'settings-scrolled',
         deviceClass: 'ios-phone',
+        model: 'iPhone15',
+        width: 1178,
+        height: 2556,
         os: 'ios',
         osMajor: 27
       }
@@ -160,19 +157,24 @@ describe('goldens', () => {
     // The larger iPhone's class is its own, never read as ios-phone:
     assert.deepEqual(
       parseGoldenKey(
-        'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-ios26'
+        'platform/devices/largePhone#walletList/wallet-list-ios-phone-plus-iPhone15Plus-1290x2796-ios26'
       ),
       {
         specId: 'platform/devices/largePhone',
         scenario: 'walletList',
         checkpoint: 'wallet-list',
         deviceClass: 'ios-phone-plus',
+        model: 'iPhone15Plus',
+        width: 1290,
+        height: 2796,
         os: 'ios',
         osMajor: 26
       }
     )
     assert.equal(
-      parseGoldenKey('platform/devices/tour#tour/x-ipad-ios26'),
+      parseGoldenKey(
+        'platform/devices/tour#tour/x-ipad-iPadA16-1640x2360-ios26'
+      ),
       undefined
     )
     assert.equal(osMajorOf('26.6'), 26)
@@ -181,46 +183,106 @@ describe('goldens', () => {
     assert.equal(osMajorOf('beta'), undefined)
   })
 
-  it('matches pins by class and OS major, or by bare class for any OS', () => {
+  it("names a phone's model from its hardware model, never one it does not know", () => {
+    assert.equal(modelNameOf('iPhone15,4'), 'iPhone15')
+    assert.equal(modelNameOf('iPhone15,5'), 'iPhone15Plus')
+    assert.equal(modelNameOf('Pixel 6 Pro'), 'Pixel6Pro')
+    assert.equal(modelNameOf('SM-S911U'), 'GalaxyS23')
+    for (const unknown of ['iPhone99,9', 'toString', '', undefined])
+      assert.equal(modelNameOf(unknown), undefined)
+  })
+
+  it("fetches the other devices' goldens for a checkpoint the leased one has none of", async () => {
     const gui = checkout()
-    const sha = sha256Of(IMAGE)
-    for (const variant of [
-      'ios-phone-ios26',
-      'ios-phone-ios27',
-      'android-phone-android16',
-      'ios-phone-plus-ios26'
+    const store = memoryStore()
+    /** Pins a golden, and stores its image unless told not to. */
+    const add = (name: string, stored = true): string => {
+      const bytes = Buffer.from(name)
+      const sha = sha256Of(bytes)
+      writePin(gui, DEFAULT_SUITE, `${PREFIX}${name}`, sha)
+      if (stored)
+        store.objects.set(
+          objectKey('develop', 'edge', `${PREFIX}${name}`, sha),
+          bytes
+        )
+      return name
+    }
+    const pixel = add('home-android-phone-Pixel6Pro-1440x3120-android17')
+    const iphone = add('home-ios-phone-iPhone15-1178x2556-ios27')
+    const only = add('menu-ios-phone-iPhone15-1178x2556-ios27')
+    const s23 = add('list-android-phone-GalaxyS23-1080x2340-android17')
+    add('list-android-phone-Pixel6Pro-1440x3120-android17')
+    const lines: string[] = []
+    const fetch = async (variant: string): Promise<string[]> =>
+      (
+        await fetchGoldens(store, {
+          checkout: gui,
+          suite: DEFAULT_SUITE,
+          stage: 'paul_x',
+          prefix: PREFIX,
+          variants: [variant],
+          dir: join(gui, 'in'),
+          say: line => lines.push(line)
+        })
+      ).map(row => row.goldenKey.slice(PREFIX.length))
+    // Its own pin alone where it has one; else its OS's, else the other's:
+    assert.deepEqual(await fetch('android-phone-GalaxyS23-android17'), [
+      s23,
+      pixel,
+      only
     ])
-      writePin(gui, DEFAULT_SUITE, `${PREFIX}wallets-listed-${variant}`, sha)
-    writePin(gui, DEFAULT_SUITE, `${PREFIX}wallets-listed-ios-phone`, sha)
-    const keys = (variants: string[]): string[] =>
-      pinsFor(gui, DEFAULT_SUITE, PREFIX, variants).map(pin =>
-        pin.goldenKey.slice(PREFIX.length)
+    assert.ok(existsSync(join(gui, 'in', `${PREFIX}${pixel}.png`)))
+    // Another device's image that no stage holds is said, and blocks nothing:
+    const lost = add('lost-ios-phone-iPhone15-1178x2556-ios27', false)
+    assert.deepEqual(await fetch('ios-phone-iPhone16-ios27'), [
+      iphone,
+      'list-android-phone-GalaxyS23-1080x2340-android17',
+      'list-android-phone-Pixel6Pro-1440x3120-android17',
+      only
+    ])
+    assert.ok(
+      lines.some(
+        line =>
+          line.startsWith(`golden ${PREFIX}${lost} is pinned at `) &&
+          line.endsWith('no image of that device to compare with')
       )
-    assert.deepEqual(keys(['ios-phone-ios26']), [
-      'wallets-listed-ios-phone-ios26'
+    )
+  })
+
+  it('finds an image stored under its old key, writing nothing, and blocks on an old pin', async () => {
+    const gui = checkout()
+    const store = memoryStore()
+    const sha = sha256Of(IMAGE)
+    const old = `${PREFIX}wallets-listed-ios-phone-ios26`
+    writePin(gui, DEFAULT_SUITE, KEY, sha)
+    store.objects.set(objectKey('develop', 'edge', old, sha), IMAGE)
+    const options = {
+      checkout: gui,
+      suite: DEFAULT_SUITE,
+      stage: 'paul_x',
+      prefix: PREFIX,
+      variants: ['ios-phone-iPhone15-ios26'],
+      dir: join(gui, 'in')
+    }
+    assert.deepEqual(await fetchGoldens(store, options), [
+      { goldenKey: KEY, sha, from: 'develop' }
     ])
-    assert.deepEqual(keys(['ios-phone-ios27', 'android-phone-android16']), [
-      'wallets-listed-android-phone-android16',
-      'wallets-listed-ios-phone-ios27'
-    ])
-    assert.deepEqual(keys(['ios-phone']), [
-      'wallets-listed-ios-phone-ios26',
-      'wallets-listed-ios-phone-ios27'
-    ])
-    assert.deepEqual(keys(['ios-phone-ios25']), [])
-    // The larger iPhone's pin is its own: the iPhone 15 runs above skip it.
-    assert.deepEqual(keys(['ios-phone-plus-ios26']), [
-      'wallets-listed-ios-phone-plus-ios26'
-    ])
-    assert.deepEqual(keys(['ios-phone-plus']), [
-      'wallets-listed-ios-phone-plus-ios26'
-    ])
+    assert.ok(readFileSync(join(gui, 'in', `${KEY}.png`)).equals(IMAGE))
+    assert.deepEqual(
+      [...store.objects.keys()],
+      [objectKey('develop', 'edge', old, sha)]
+    )
+    writePin(gui, DEFAULT_SUITE, old, sha)
+    await assert.rejects(fetchGoldens(store, options), {
+      name: 'Blocked',
+      message: /is an old golden key.*rename its pin/
+    })
   })
 
   it("accepts into the new pin path, per the leased device's OS", async () => {
     const gui = checkout()
     const runDir = join(gui, 'run')
-    const key = `${PREFIX}settings-scrolled-android-phone-android16`
+    const key = `${PREFIX}settings-scrolled-android-phone-Pixel6Pro-1440x3120-android16`
     const candidate = join(runDir, 'goldens', `${key}.png`)
     mkdirSync(dirname(candidate), { recursive: true })
     writeFileSync(candidate, IMAGE)
@@ -230,7 +292,7 @@ describe('goldens', () => {
       suite: DEFAULT_SUITE,
       stage: 'paul_x',
       prefix: PREFIX,
-      variants: ['android-phone-android16'],
+      variants: ['android-phone-Pixel6Pro-android16'],
       runDir,
       accept: ['settings-scrolled']
     })
@@ -244,7 +306,7 @@ describe('goldens', () => {
         'platform',
         'devices',
         'tour#tour',
-        'settings-scrolled-android-phone-android16.sha256'
+        'settings-scrolled-android-phone-Pixel6Pro-1440x3120-android16.sha256'
       )
     )
     assert.ok(
@@ -272,18 +334,23 @@ describe('goldens', () => {
     writePin(
       gui,
       DEFAULT_SUITE,
-      `${PREFIX}wallets-listed-android-phone-android16`,
+      `${PREFIX}wallets-listed-android-phone-Pixel6Pro-1440x3120-android16`,
       sha256Of(Buffer.from('android'))
     )
     writePin(
       gui,
       DEFAULT_SUITE,
-      'accounts/login/wallets#hello/wallets-listed-ios-phone-ios26',
+      'accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-1178x2556-ios26',
       sha256Of(Buffer.from('other spec'))
     )
-    assert.deepEqual(pinsFor(gui, DEFAULT_SUITE, PREFIX, ['ios-phone-ios26']), [
-      { goldenKey: KEY, sha }
-    ])
+    // Every device's pins of the scenario, none of another spec's:
+    assert.deepEqual(
+      pinsFor(gui, DEFAULT_SUITE, PREFIX).map(pin => pin.goldenKey),
+      [
+        `${PREFIX}wallets-listed-android-phone-Pixel6Pro-1440x3120-android16`,
+        KEY
+      ]
+    )
     const store = memoryStore()
     store.objects.set(objectKey('develop', 'edge', KEY, sha), IMAGE)
     const dir = join(gui, 'run', 'goldens-in')
@@ -293,7 +360,7 @@ describe('goldens', () => {
       suite: DEFAULT_SUITE,
       stage: 'paul_x',
       prefix: PREFIX,
-      variants: ['ios-phone-ios26'],
+      variants: ['ios-phone-iPhone15-ios26'],
       dir,
       say: line => lines.push(line)
     })
@@ -309,7 +376,7 @@ describe('goldens', () => {
           suite: DEFAULT_SUITE,
           stage: 'paul_x',
           prefix: PREFIX,
-          variants: ['ios-phone-ios26'],
+          variants: ['ios-phone-iPhone15-ios26'],
           dir
         })
       )[0].from,
@@ -323,7 +390,7 @@ describe('goldens', () => {
         suite: DEFAULT_SUITE,
         stage: 'paul_x',
         prefix: 'x#y/',
-        variants: ['ios-phone-ios26'],
+        variants: ['ios-phone-iPhone15-ios26'],
         dir,
         say: line => none.push(line)
       }),
@@ -343,7 +410,7 @@ describe('goldens', () => {
         suite: DEFAULT_SUITE,
         stage: 'paul_x',
         prefix: PREFIX,
-        variants: ['ios-phone-ios26'],
+        variants: ['ios-phone-iPhone15-ios26'],
         dir: join(gui, 'in')
       }),
       (error: Error) => {
@@ -365,17 +432,14 @@ describe('goldens', () => {
         suite: DEFAULT_SUITE,
         stage: 'paul_x',
         prefix: PREFIX,
-        variants: ['ios-phone-ios26'],
+        variants: ['ios-phone-iPhone15-ios26'],
         dir: join(gui, 'in')
       }),
       /do not match its pin/
     )
     const bad = pinFile(gui, DEFAULT_SUITE, KEY)
     writeFileSync(bad, 'not a hash\n')
-    assert.throws(
-      () => pinsFor(gui, DEFAULT_SUITE, PREFIX, ['ios-phone-ios26']),
-      /holds no SHA-256/
-    )
+    assert.throws(() => pinsFor(gui, DEFAULT_SUITE, PREFIX), /holds no SHA-256/)
   })
 
   it('accepts into the run stage only, rewrites the pin, and refuses develop and master', async () => {
@@ -391,7 +455,7 @@ describe('goldens', () => {
       suite: DEFAULT_SUITE,
       stage: 'paul_e2eHarness',
       prefix: PREFIX,
-      variants: ['ios-phone-ios26'],
+      variants: ['ios-phone-iPhone15-ios26'],
       runDir,
       accept: ['wallets-listed', 'settings-scrolled'],
       say: line => lines.push(line)
@@ -422,7 +486,7 @@ describe('goldens', () => {
       suite: DEFAULT_SUITE,
       stage: 'paul_e2eHarness',
       prefix: PREFIX,
-      variants: ['ios-phone-ios26'],
+      variants: ['ios-phone-iPhone15-ios26'],
       runDir,
       accept: ['wallets-listed']
     })
@@ -437,7 +501,7 @@ describe('goldens', () => {
           suite: DEFAULT_SUITE,
           stage,
           prefix: PREFIX,
-          variants: ['ios-phone-ios26'],
+          variants: ['ios-phone-iPhone15-ios26'],
           runDir,
           accept: ['wallets-listed']
         }),
@@ -453,7 +517,7 @@ describe('goldens', () => {
         suite: DEFAULT_SUITE,
         stage: 'paul_x',
         prefix: PREFIX,
-        variants: ['ios-phone-ios26'],
+        variants: ['ios-phone-iPhone15-ios26'],
         runDir,
         accept: ['wallets-listed']
       }),
