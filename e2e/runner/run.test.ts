@@ -27,11 +27,9 @@ import {
   failedOnlyOnGoldens,
   hideValues,
   pickSurface,
-  type RunSignal,
-  type RunSignals,
-  runTest,
-  SIGNAL_ECHO_MS
+  runTest
 } from './run'
+import { SIGNAL_ECHO_MS } from './signals'
 import {
   envelope,
   fakeMason,
@@ -46,6 +44,7 @@ import {
   runDeps,
   STACK
 } from './test/fakeRun'
+import { fakeSignals } from './test/fakeSignals'
 
 const IOS = 'phone-1@lab'
 const ANDROID = 'phone-2@lab'
@@ -1594,40 +1593,6 @@ export default {
     assert.ok(!b.deps.lines.some(line => line.startsWith('released')))
   })
 
-  /** Signals a test sends by hand, and the exits a run asks for. */
-  function fakeSignals(): RunSignals & {
-    handlers: Map<string, Set<() => void>>
-    send: (signal: RunSignal) => void
-    exits: number[]
-    exited: Promise<number>
-  } {
-    const handlers = new Map<string, Set<() => void>>()
-    const exits: number[] = []
-    let resolveExit = (_code: number): void => {}
-    const exited = new Promise<number>(resolve => {
-      resolveExit = resolve
-    })
-    return {
-      handlers,
-      exits,
-      exited,
-      on: (signal, handler) => {
-        handlers.set(signal, handlers.get(signal) ?? new Set())
-        handlers.get(signal)?.add(handler)
-      },
-      off: (signal, handler) => {
-        handlers.get(signal)?.delete(handler)
-      },
-      send: signal => {
-        for (const handler of handlers.get(signal) ?? []) handler()
-      },
-      exit: code => {
-        exits.push(code)
-        resolveExit(code)
-      }
-    }
-  }
-
   const STACK_DOWN = 'stack down e2e-paul_e2eHarness-20261204-120000'
 
   for (const [signal, code] of [
@@ -1756,6 +1721,204 @@ export default {
         ['stack up', 'bring-up settled', STACK_DOWN]
       )
     }
+  })
+
+  it('asks for no lease after a signal that lands during the device listing', async () => {
+    const b = await bench()
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    // The lease step's listing, after the download; the first was the check's:
+    b.fake.devices.fail = ({ method, path }) => {
+      if (
+        method === 'GET' &&
+        path === 'devices' &&
+        b.deps.events.some(event => event.startsWith('download'))
+      )
+        signals.send('SIGINT')
+      return undefined
+    }
+    const answer = await runTest(b.deps, options(b.testFile))
+    assert.deepEqual(signals.exits, [130])
+    assert.equal(answer.reason, 'interrupted by SIGINT')
+    assert.ok(
+      !b.fake.devices.seen.some(
+        row => row.method === 'POST' && row.path === 'leases'
+      )
+    )
+    assert.equal(b.fake.devices.leases.size, 0)
+    assert.equal(b.deps.events.filter(event => event === STACK_DOWN).length, 1)
+  })
+
+  it('waits for a lease request in flight at a signal, and releases it before the client closes', async () => {
+    const b = await bench()
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    const { devices } = b.deps
+    let leasedAtClose = -1
+    b.deps.devices = runDir => {
+      const client = devices(runDir)
+      return {
+        ...client,
+        lease: async (id, given) => {
+          signals.send('SIGTERM')
+          // On its way to Mason, which grants it after the signal:
+          await new Promise(resolve => setTimeout(resolve, 50))
+          return await client.lease(id, given)
+        },
+        close: async () => {
+          leasedAtClose = b.fake.devices.leases.size
+          await client.close()
+        }
+      }
+    }
+    const answer = await runTest(b.deps, options(b.testFile))
+    assert.deepEqual(signals.exits, [143])
+    assert.equal(answer.reason, 'interrupted by SIGTERM')
+    assert.equal(leasedAtClose, 0)
+    assert.equal(b.fake.devices.leases.size, 0)
+    assert.ok(b.deps.lines.some(line => line.startsWith(`released ${IOS} `)))
+    // Nothing was installed on it:
+    assert.ok(!b.fake.devices.seen.some(row => row.path.includes('install')))
+  })
+
+  it('keeps an outcome settled before a signal, which still sets the exit code', async () => {
+    const failing = await bench(
+      spec(`async () => { throw new Error('the wallet list is empty') }`)
+    )
+    const broken = await bench()
+    broken.deps.build = async () => {
+      throw new Error('the compiler fell over')
+    }
+    broken.deps.checkKeys = async () => ({})
+    for (const [b, expected] of [
+      [failing, { reason: /the wallet list is empty/, setupFailed: undefined }],
+      [
+        broken,
+        { reason: /the compiler fell over/, setupFailed: { phase: 'build' } }
+      ]
+    ] as const) {
+      const alone = await runTest(b.deps, options(b.testFile))
+      assert.match(String(alone.reason), expected.reason)
+      const signals = fakeSignals()
+      b.deps.signals = signals
+      // A signal during the run's own cleanup, as the client closes:
+      const { devices } = b.deps
+      b.deps.devices = runDir => {
+        const client = devices(runDir)
+        return {
+          ...client,
+          close: async () => {
+            signals.send('SIGTERM')
+            await client.close()
+          }
+        }
+      }
+      const runDir = join(b.checkout, 'interrupted')
+      const atExit = resultAtExit(signals, runDir)
+      const answer = await runTest(b.deps, options(b.testFile, { runDir }))
+      assert.deepEqual(signals.exits, [143])
+      assert.equal(answer.status, alone.status)
+      const written = await atExit
+      assert.equal(written.status, alone.status)
+      assert.equal(written.reason, alone.reason)
+      assert.deepEqual(written.runner.setupFailed, expected.setupFailed)
+    }
+  })
+
+  it('keeps the harness’s checkpoints when a signal lands as the CLI session closes', async () => {
+    const b = await bench(spec('async () => undefined', 'cli: true,'))
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    b.deps.edgeCli = async () => ({
+      open: () => ({
+        run: async () => ({ code: 0, stdout: '', stderr: '' }),
+        close: async () => {
+          signals.send('SIGINT')
+          await signals.exited
+        }
+      })
+    })
+    const runDir = join(b.checkout, 'closing')
+    const atExit = resultAtExit(signals, runDir)
+    await runTest(b.deps, options(b.testFile, { runDir }))
+    const written = await atExit
+    assert.deepEqual(signals.exits, [130])
+    assert.ok(Array.isArray(written.checkpoints), JSON.stringify(written))
+    assert.equal(written.status, 'passed')
+  })
+
+  it('never runs the scenario after a signal sent as its CLI session opens', async () => {
+    const b = await bench(spec('async () => undefined', 'cli: true,'))
+    const { load } = b.deps
+    let ran = false
+    b.deps.load = file => {
+      const loaded = load(file)
+      return {
+        ...loaded,
+        harness: {
+          ...loaded.harness,
+          runScenario: async (...args) => {
+            ran = true
+            return await loaded.harness.runScenario(...args)
+          }
+        }
+      }
+    }
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    b.deps.edgeCli = async () => ({
+      open: () => {
+        signals.send('SIGINT')
+        return {
+          run: async () => ({ code: 0, stdout: '', stderr: '' }),
+          close: async () => {}
+        }
+      }
+    })
+    await runTest(b.deps, options(b.testFile))
+    assert.deepEqual(signals.exits, [130])
+    assert.equal(ran, false)
+  })
+
+  it('accepts no golden after a signal during the scenario', async () => {
+    const mark = '__edgeE2eSignal'
+    const b = await bench(capturing(`globalThis.${mark}()`))
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    ;(globalThis as any)[mark] = () => {
+      signals.send('SIGINT')
+    }
+    try {
+      const answer = await runTest(b.deps, options(b.testFile, accepting))
+      assert.deepEqual(signals.exits, [130])
+      assert.equal(answer.reason, 'interrupted by SIGINT')
+      assert.equal(b.deps.store.objects.size, 0)
+      assert.equal(result(answer.runDir).runner.accepted, undefined)
+    } finally {
+      Reflect.deleteProperty(globalThis, mark)
+    }
+  })
+
+  it('listens on the process itself by default, only while it runs', async () => {
+    const b = await bench()
+    const counts = (): number[] => [
+      process.listenerCount('SIGINT'),
+      process.listenerCount('SIGTERM')
+    ]
+    const before = counts()
+    let during: number[] = []
+    const { control } = b.deps
+    b.deps.control = handle => {
+      during = counts()
+      return control(handle)
+    }
+    const answer = await runTest(b.deps, options(b.testFile))
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.deepEqual(
+      during,
+      before.map(count => count + 1)
+    )
+    assert.deepEqual(counts(), before)
   })
 
   it('waits for no bring-up that has chosen no id yet, since it makes no machine', async () => {
