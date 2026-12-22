@@ -14,6 +14,7 @@ import type {
   ScreenshotCompareData,
   StepResult
 } from '../core/device'
+import { encodePng } from '../core/imageMask'
 
 /** One command or read as the fake device received it. */
 export interface Recorded {
@@ -120,7 +121,11 @@ export interface FakeDevice extends EdgeDevice {
   foreground: string | undefined
 }
 
-export const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47])
+export const PNG = encodePng({
+  width: 100,
+  height: 200,
+  data: Buffer.alloc(100 * 200 * 4, 128)
+})
 export const MP4 = Uint8Array.from([0x00, 0x00, 0x00, 0x18])
 
 /**
