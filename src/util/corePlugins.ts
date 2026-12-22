@@ -1,7 +1,7 @@
 import type { EdgeCorePluginsInit } from 'edge-core-js'
 
 import { CONFIG } from '../config'
-import { resolvePluginMaps } from '../configKeysMerge'
+import { type PluginMaps, resolvePluginMaps } from '../configKeysMerge'
 import { pluginMaps } from '../pluginMaps'
 import {
   buildCurrencyPlugins,
@@ -12,8 +12,11 @@ import {
 import { e2eStackName, stackSwapInit, stackSwapPlugins } from './e2eStack'
 
 /**
- * The table's inputs: the resolved plugin maps, and whether this is a beta
- * build.
+ * The resolved inits this launch's core plugins are built from. Code outside
+ * the table that needs one (a token the FIO screens look for, the client ID
+ * the THORChain stake plugins send) reads it here and not in `pluginMaps`,
+ * which on a stack still holds keys the running plugins do not have. Read it
+ * when it is needed: a keys payload rebuilds the maps after this module loads.
  *
  * With a saved test stack, the currency plugins take `config.json`'s settings
  * alone, none of the keys from `keys.json` or an overlay, as the CLI drops its
@@ -23,18 +26,25 @@ import { e2eStackName, stackSwapInit, stackSwapPlugins } from './e2eStack'
  * turns on the plugins that need keys, which then run with none. The swap
  * plugins keep their keys, which most refuse to start without, except those
  * whose provider's hosts the info server can name (`stackSwapPlugins`).
- * Without a stack the plugins are built as they always were.
+ * Without a stack these are `pluginMaps`'s own.
  */
-function tableInputs(): CorePluginMaps {
+export function activePluginMaps(): Pick<
+  PluginMaps,
+  'corePlugins' | 'swapPlugins'
+> {
   const corePlugins =
     e2eStackName() == null
       ? pluginMaps.corePlugins
       : resolvePluginMaps(CONFIG, {}).corePlugins
   return {
     corePlugins,
-    swapPlugins: stackSwapPlugins(pluginMaps.swapPlugins),
-    betaFeatures: CONFIG.BETA_FEATURES
+    swapPlugins: stackSwapPlugins(pluginMaps.swapPlugins)
   }
+}
+
+/** The table's inputs: the inits in use, and whether this is a beta build. */
+function tableInputs(): CorePluginMaps {
+  return { ...activePluginMaps(), betaFeatures: CONFIG.BETA_FEATURES }
 }
 
 /**

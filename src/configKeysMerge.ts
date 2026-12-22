@@ -22,14 +22,16 @@ const asUnknownMap = asObject(asUnknown)
  */
 export { isPlainObject }
 
-/** Maps inside a keys payload that must stay objects to merge safely. */
-const KEYS_PAYLOAD_MAP_FIELDS = [
+/** The keys.json maps that hold one init per plugin ID. */
+const PLUGIN_MAP_NAMES = [
   'corePlugins',
   'swapPlugins',
   'guiApiKeys',
-  'rampPlugins',
-  'globalKeys'
-]
+  'rampPlugins'
+] as const
+
+/** Maps inside a keys payload that must stay objects to merge safely. */
+const KEYS_PAYLOAD_MAP_FIELDS = [...PLUGIN_MAP_NAMES, 'globalKeys']
 const FORBIDDEN_MERGE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 /**
@@ -135,19 +137,15 @@ export function mergeKeysOverlay(baked: unknown, overlay: unknown): unknown {
   return overlay
 }
 
-/** The keys.json maps that hold one init per plugin ID. */
-const PLUGIN_MAP_NAMES = [
-  'corePlugins',
-  'swapPlugins',
-  'guiApiKeys',
-  'rampPlugins'
-] as const
-
 /**
  * The baked-in keys without any plugin entry the overlay also has, so that
  * merging the overlay replaces such an entry whole. Merged field by field, an
  * overlay holding only a host (`rampPlugins.banxa.apiUrl`) would keep the
  * baked-in key beside it and send that key to its host.
+ *
+ * Only a non-empty object can name a host, so only that replaces an entry.
+ * Any other overlay value (`{}`, `false`, a string) is no opinion, as it is in
+ * `mergeKeysOverlay`, and the baked-in entry stays.
  */
 export function dropOverlaidPlugins(
   baked: Record<string, unknown>,

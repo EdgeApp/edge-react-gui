@@ -143,7 +143,7 @@ describe('swap plugins on a test stack', () => {
     maps.rebuildPluginMaps()
     await stack.loadE2eStack()
     core.rebuildAllPlugins()
-    const savers = stack.stackSwapPlugins(maps.pluginMaps.swapPlugins).thorchain
+    const savers = core.activePluginMaps().swapPlugins.thorchain
     return { core, savers }
   }
 
@@ -179,6 +179,14 @@ describe('swap plugins on a test stack', () => {
     for (const table of [core.allPlugins, core.swapPlugins]) {
       expect(JSON.stringify(table)).not.toMatch(/test-plugin-key-000[345]/)
     }
+  })
+
+  it('answers the app’s own plugin maps without a stack', async () => {
+    const { core, stack, maps } = await load()
+    await stack.loadE2eStack()
+    const { corePlugins, swapPlugins } = core.activePluginMaps()
+    expect(corePlugins).toBe(maps.pluginMaps.corePlugins)
+    expect(swapPlugins).toBe(maps.pluginMaps.swapPlugins)
   })
 
   it('keeps the plugin keys without a stack', async () => {
