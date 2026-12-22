@@ -56,6 +56,7 @@ import { lookup as dnsLookup } from 'node:dns/promises'
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { type ApiKeyPair, isApiKeyPair } from '../../core/apiKeys'
 import { archive, type CacheContext, resolveRef } from '../compositions/cache'
 import type { RunnerConfig } from '../config'
 import { Blocked, HarnessFault, sentenceOf, wireStatusOf } from '../errors'
@@ -64,7 +65,7 @@ import type { PushMode, StackHandle } from '../harness'
 import type { AddressPair, Machine, Machines } from '../machines'
 import { remember } from '../redact'
 import type { SpaceKey, SpacesClient } from '../spaces'
-import { type ApiKeyPair, baselineCheck } from './baseline'
+import { baselineCheck } from './baseline'
 import { type AcmeClient, ensureCertificate } from './certs'
 import { type Coinrank, readCoinrank } from './coinrank'
 import { type FixedRates, readFixedRates } from './fixedRates'
@@ -213,13 +214,6 @@ export interface UpOptions {
 
 // ---- Preflight ----
 
-/** A key pair's shape: a key with no spaces and a 1–32 byte lowercase hex secret. */
-const isKeyPair = (pair: any): pair is ApiKeyPair =>
-  typeof pair?.apiKey === 'string' &&
-  /^\S+$/.test(pair.apiKey) &&
-  typeof pair?.apiSecret === 'string' &&
-  /^([0-9a-f]{2}){1,32}$/.test(pair.apiSecret)
-
 /**
  * Reads the GUI checkout's API-key fixture, its `app` pair (the app's e2e
  * build carries it), blocking on a bad shape. The harness and cli pairs are
@@ -235,7 +229,7 @@ export function readApiKeys(path: string): { app: ApiKeyPair } {
     throw new Blocked(`the API-key fixture ${path} is not valid JSON`)
   }
   const pair = json?.app
-  if (!isKeyPair(pair))
+  if (!isApiKeyPair(pair))
     throw new Blocked(`the API-key fixture ${path} has no valid "app" key pair`)
   remember(pair.apiSecret)
   return { app: { apiKey: pair.apiKey, apiSecret: pair.apiSecret } }
@@ -248,7 +242,7 @@ export function readApiKeys(path: string): { app: ApiKeyPair } {
  */
 export function stackApiKeysOf(record: unknown): StackApiKeys | undefined {
   const keys = (record as { apiKeys?: any } | undefined)?.apiKeys
-  if (!isKeyPair(keys?.harness) || !isKeyPair(keys?.cli)) return undefined
+  if (!isApiKeyPair(keys?.harness) || !isApiKeyPair(keys?.cli)) return undefined
   const out: StackApiKeys = {
     harness: { apiKey: keys.harness.apiKey, apiSecret: keys.harness.apiSecret },
     cli: { apiKey: keys.cli.apiKey, apiSecret: keys.cli.apiSecret }
@@ -258,9 +252,9 @@ export function stackApiKeysOf(record: unknown): StackApiKeys | undefined {
   return out
 }
 
-/** Why a stack has no key pairs of its own, for the refusals that need them. */
+/** What to do about a stack whose handle came with no key pairs, for the refusals that need them. */
 export const noStackKeys = (stack: string): string =>
-  `stack ${stack}'s handle holds no key pairs of its own: it was brought up before stacks made their own harness and cli keys. Take it down and bring up a new one`
+  `the handle given for stack ${stack} holds no key pairs of its own: pass the stack's id, or its own handle file (stack up and stack handle write it to ~/.cache/edge-e2e/stacks/<id>.json). A stack brought up before stacks made their own keys has none; bring up a new one`
 
 /** Blocks when the GUI checkout lacks the control server. */
 export function checkCheckout(checkout: string): void {
@@ -339,7 +333,8 @@ export const handlePath = (
 function rememberRecord(record: StackRecord): void {
   remember(record.control?.token)
   remember(record.couch?.password)
-  stackApiKeysOf(record)
+  remember(record.apiKeys?.harness?.apiSecret)
+  remember(record.apiKeys?.cli?.apiSecret)
 }
 
 /**
@@ -705,7 +700,9 @@ export async function up(
       await down(ctx, id, { quiet: true })
     } catch (downError) {
       ctx.say(
-        `down after the failed up also failed: ${(downError as Error).message}`
+        `down after the failed up also failed, so what is left of ${id} stays up until its TTL: ${
+          (downError as Error).message
+        }`
       )
     }
     throw error

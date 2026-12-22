@@ -333,6 +333,27 @@ describe('stack up', () => {
       'POST login/api/v2/login/delete'
     ])
 
+    // The keys registered are the fixture's app pair and the stack's own
+    // two, and the baseline check signs with the harness one:
+    assert.deepEqual(
+      w.stack.requests
+        .filter(item => item.url.endsWith('/login/api-keys'))
+        .map(({ body }) => ({
+          apiKey: body.apiKey,
+          apiSecret: body.apiSecret
+        })),
+      [w.options.apiKeys.app, record.apiKeys.harness, record.apiKeys.cli]
+    )
+    const baseline = w.stack.requests.filter(item =>
+      item.url.includes('/api/v2/login/')
+    )
+    assert.equal(baseline.length, 2)
+    for (const { authorization } of baseline)
+      assert.equal(
+        authorization?.split(' ').slice(0, 2).join(' '),
+        `HMAC ${record.apiKeys.harness.apiKey}`
+      )
+
     // The handle is written on the machine last, 0600, then copied here 0600:
     const all = commands(w)
     const handleWrite = all.findIndex(command =>
@@ -356,6 +377,8 @@ describe('stack up', () => {
     for (const secret of [
       record.couch.password,
       record.control.token,
+      record.apiKeys.harness.apiSecret,
+      record.apiKeys.cli.apiSecret,
       'test-ip-api-key-0001'
     ]) {
       for (const line of w.lines)
@@ -993,7 +1016,10 @@ describe('the handle', () => {
       }),
       undefined
     )
-    assert.match(noStackKeys('p07'), /^stack p07's handle holds no key pairs/)
+    assert.match(
+      noStackKeys('p07'),
+      /^the handle given for stack p07 holds no key pairs of its own: pass the stack's id/
+    )
   })
 })
 

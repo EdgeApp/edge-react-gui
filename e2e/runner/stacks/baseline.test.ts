@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import { describe, it } from 'node:test'
 
-import { type ApiKeyPair, baselineCheck, hmacHeader } from './baseline'
+import type { ApiKeyPair } from '../../core/apiKeys'
+import { baselineCheck, hmacHeader } from './baseline'
 
 const KEY: ApiKeyPair = {
   apiKey: 'test-harness-key',

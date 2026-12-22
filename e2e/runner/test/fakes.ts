@@ -690,11 +690,8 @@ export function guiCheckout(): { path: string; apiKeysPath: string } {
 export function writeFixtureApiKeys(checkout: string): string {
   mkdirSync(join(checkout, 'e2e', 'fixtures', 'stack'), { recursive: true })
   const apiKeysPath = join(checkout, 'e2e', 'fixtures', 'stack', 'apiKeys.json')
-  const pair = (n: number): object => ({
-    apiKey: `fixture-key-${n}`,
-    apiSecret: `${n}`.repeat(64)
-  })
-  writeFileSync(apiKeysPath, JSON.stringify({ app: pair(1) }))
+  const app = { apiKey: 'fixture-key-1', apiSecret: '1'.repeat(64) }
+  writeFileSync(apiKeysPath, JSON.stringify({ app }))
   return apiKeysPath
 }
 

@@ -189,8 +189,9 @@ export function pushServicesOf(servers: Servers): object {
 }
 
 /**
- * The app id every fixture key is registered under, and the app key's push
- * row names: the two must name the same app.
+ * The app id every key a stack registers is under (the fixture's app pair and
+ * the stack's own two), and the app key's push row names: the two must name
+ * the same app.
  */
 export const APP_KEY_APP_ID = 'edge'
 
