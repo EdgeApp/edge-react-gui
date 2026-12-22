@@ -12,6 +12,8 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 
+import { coerce, satisfies } from 'semver'
+
 import type { RunnerConfig } from '../../config'
 import { Blocked, HarnessFault } from '../../errors'
 import type { Exec } from '../../exec'
@@ -30,6 +32,7 @@ import {
   applyPins,
   installCommands,
   integrity,
+  refuseYarnPins,
   tarballName,
   withPath
 } from './tarball'
@@ -86,7 +89,9 @@ const recipeOf = (
 
 /**
  * The checks before any work, for a local pack the pack cache misses: the
- * dev Space's key (DEV_SPACE), and for a native module a provisioned Mac.
+ * dev Space's key (DEV_SPACE), no pins into a yarn library, and for a native
+ * module a Mac with the tools, the Xcode and the Android SDK packages its
+ * Masonfile names, which a builder gets from Mason.
  */
 export async function checkLocalPack(
   ctx: LocalPackContext,
@@ -94,6 +99,13 @@ export async function checkLocalPack(
 ): Promise<void> {
   await ctx.devKey()
   const recipe = recipeOf(m)
+  try {
+    refuseYarnPins(recipe.installer, m.pins)
+  } catch (error) {
+    throw new Blocked(
+      `${m.module}@${m.ref} cannot be packed: ${(error as Error).message}`
+    )
+  }
   if (!recipe.native) return
   const message = `${m.module}@${
     m.ref
@@ -108,6 +120,24 @@ export async function checkLocalPack(
       env: ctx.env
     })
     if (found.code !== 0) missing.push(command)
+  }
+  if (missing.length === 0) {
+    if (recipe.xcode != null) {
+      const answer = await ctx.exec('xcodebuild', ['-version'], {
+        env: ctx.env
+      })
+      const version = /^Xcode (\S+)/m.exec(answer.stdout)?.[1]
+      const found = version == null ? null : coerce(version)
+      if (found == null || !satisfies(found, recipe.xcode))
+        missing.push(`Xcode ${recipe.xcode} (it has ${version ?? 'none'})`)
+    }
+    for (const name of recipe.android ?? []) {
+      const dir = join(ctx.env.ANDROID_HOME ?? '', ...name.split(';'))
+      const found = await ctx.exec('sh', ['-c', `test -d "${dir}"`], {
+        env: ctx.env
+      })
+      if (found.code !== 0) missing.push(`the Android SDK's ${name}`)
+    }
   }
   if (missing.length > 0)
     throw new Blocked(`${message} (this Mac lacks ${missing.join(', ')})`)
@@ -263,7 +293,7 @@ async function packIn(
     ctx.say(`  ${m.module}: ${title}`)
     const result = await ctx.exec(
       'sh',
-      ['-c', withPath(command, recipe.path)],
+      ['-c', withPath(command, recipe.path, recipe.prelude)],
       {
         cwd: dir,
         env,
@@ -301,10 +331,28 @@ async function packIn(
   // The runner starts under `npm run`, which exports this repository's
   // `ignore-scripts=true` (.npmrc) to its children; without the flag, npm
   // would skip the prepare that builds the package and pack it unbuilt:
-  await step(
-    'npm pack',
-    `npm pack --ignore-scripts=false --pack-destination ${PACK_DIR}`
-  )
+  try {
+    await step(
+      'npm pack',
+      `npm pack --ignore-scripts=false --pack-destination ${PACK_DIR}`
+    )
+  } catch (error) {
+    // A native build leaves the real error in its own files, which go with
+    // the worktree:
+    for (const glob of recipe.failureLogs ?? []) {
+      const logs = await ctx.exec(
+        'sh',
+        [
+          '-c',
+          `for f in ${glob}; do [ -f "$f" ] && { echo "== $f"; tail -n 80 "$f"; }; done; true`
+        ],
+        { cwd: dir, env }
+      )
+      for (const line of logs.stdout.split('\n'))
+        if (line !== '') ctx.say(`  ${m.module}: ${line}`)
+    }
+    throw error
+  }
   const packed = readdirSync(join(dir, PACK_DIR)).filter(file =>
     file.endsWith('.tgz')
   )

@@ -541,7 +541,13 @@ describe('the local pack', () => {
     await checkLocalPack(ctx, m)
     await localPack(ctx, m)
     const recipe = MODULES['react-native-monero'].pack
-    const prefix = `export PATH="${(recipe?.path ?? []).join(':')}:$PATH"; `
+    // The host tools compile against the selected Xcode's SDK:
+    assert.deepEqual(recipe?.prelude, [
+      'export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"'
+    ])
+    const prefix = `${(recipe?.prelude ?? []).join('; ')}; export PATH="${(
+      recipe?.path ?? []
+    ).join(':')}:$PATH"; `
     const shells = exec.calls.filter(call => call.file === 'sh')
     const packing = shells.filter(call => call.args[1].startsWith(prefix))
     assert.deepEqual(
@@ -607,6 +613,44 @@ describe('the local pack', () => {
     )
     // A library needs no Mac:
     await checkLocalPack(linux.ctx, core())
+    // An Xcode the module does not build with, and an NDK that is not there:
+    const other = harness()
+    other.exec.xcode = '27.0'
+    other.exec.fail = { match: 'ndk/29.', code: 1, output: '' }
+    await assert.rejects(
+      checkLocalPack(other.ctx, monero()),
+      /\(this Mac lacks Xcode >=26 <27 \(it has 27\.0\), the Android SDK's ndk;29\.0\.14206865\)$/
+    )
+  })
+
+  it('blocks pins into a yarn library before any work', async () => {
+    const { ctx, exec } = harness()
+    const m = {
+      ...core({ 'edge-core-js': 'https://balls.edge.app/x.tgz' }),
+      module: 'edge-sync-client',
+      spec: MODULES['edge-sync-client']
+    }
+    await assert.rejects(checkLocalPack(ctx, m), (error: Error) => {
+      assert.equal(error.name, 'Blocked')
+      assert.match(
+        error.message,
+        /^edge-sync-client@master cannot be packed: it installs with yarn 1/
+      )
+      return true
+    })
+    assert.deepEqual(exec.calls, [])
+  })
+
+  it('shows the logs a failed native build left', async () => {
+    const { ctx, exec, lines } = harness()
+    exec.fail = { match: 'npm pack', code: 1, output: 'see tmp/logs' }
+    const inner = ctx.exec
+    ctx.exec = async (file, args, options) =>
+      file === 'sh' && args[1].startsWith('for f in tmp/logs/*.log;')
+        ? { code: 0, stdout: '== tmp/logs/x.log\nld: broken\n', stderr: '' }
+        : await inner(file, args, options)
+    await assert.rejects(localPack(ctx, monero()), /failed at npm pack/)
+    assert.ok(lines.includes('  react-native-monero: ld: broken'))
   })
 
   it('blocks a missing DEV_SPACE before any work', async () => {

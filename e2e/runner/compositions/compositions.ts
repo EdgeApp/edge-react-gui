@@ -32,11 +32,19 @@ export interface PackRecipe {
   installer: 'npm' | 'yarn'
   native: boolean
   build: string[]
+  /** Shell lines run before every build command and `npm pack`. */
+  prelude?: string[]
   path?: string[]
   commands?: string[]
+  /** Globs of the logs a failed native build leaves, whose ends are shown. */
+  failureLogs?: string[]
   env?: Record<string, string>
   /** Commands that must be on PATH before any work (natives). */
   requires?: string[]
+  /** The Xcode the module builds with, as a semver range (its `tools.xcode`). */
+  xcode?: string
+  /** The Android SDK packages it builds with, `ndk;<version>` (its `tools.android`). */
+  android?: string[]
 }
 
 export interface ModuleSpec {

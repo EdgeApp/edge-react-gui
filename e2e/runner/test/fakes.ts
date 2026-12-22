@@ -1140,13 +1140,15 @@ export interface ScriptedExec {
   calls: ScriptedCall[]
   /** Commands `command -v` does not find. */
   missing: Set<string>
+  /** The version `xcodebuild -version` answers. */
+  xcode: string
   /** A command (by substring) that fails, with its output. */
   fail?: { match: string; code: number; output: string }
   /** Answers for git calls, by a substring of the joined args, before real git runs. */
   gitAnswers: Array<{ match: string; result: ExecResult }>
 }
 
-const PATH_PREFIX = /^export PATH="[^"]*:\$PATH"; /
+const PATH_PREFIX = /^(?:export SDKROOT=.*?; )?export PATH="[^"]*:\$PATH"; /
 
 /**
  * Real git; npm, npx and shell steps scripted: `npm install
@@ -1158,6 +1160,7 @@ export function scriptedExec(): ScriptedExec {
   const fake: ScriptedExec = {
     calls: [],
     missing: new Set(),
+    xcode: '26.1',
     gitAnswers: [],
     exec: async (file, args, options = {}) => {
       const shell = file === 'sh' && args[0] === '-c'
@@ -1180,6 +1183,8 @@ export function scriptedExec(): ScriptedExec {
         if (answer != null) return answer.result
         return await execFile(file, args, options)
       }
+      if (file === 'xcodebuild')
+        return ok(`Xcode ${fake.xcode}\nBuild version 1A1\n`)
       if (command == null)
         return { code: 127, stdout: '', stderr: `no ${file}` }
       if (fake.fail != null && command.includes(fake.fail.match))
