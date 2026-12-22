@@ -12,20 +12,14 @@
  */
 import { base16 } from 'rfc4648'
 
+import type { StackApiKeys } from './stackKeys'
+
 interface ApiCredentialsInput {
   /** `-k`, or `EDGE_CLI_API_KEY` by way of it. An override. */
   apiKey?: string
   /** `apiKey` from the config file. Where the key came from, not an override. */
   configApiKey?: string
 }
-
-/**
- * The key pairs an end-to-end test stack registers that the CLI knows, by
- * name (`stackKeys.ts`): the e2e fixture's `app` pair, and the stack's own
- * `cli` pair (and any other) from its key file. The only ones a stack's
- * servers accept.
- */
-export type StackApiKeys = Record<string, { apiKey: string; apiSecret: string }>
 
 interface ApiCredentialsEnv {
   /** Whether the N-API HMAC signer addon is present. */

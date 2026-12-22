@@ -464,9 +464,21 @@ every stack registers for the app's e2e build, and the `harness` and `cli`
 pairs that `stack up` generates for that stack alone and keeps in its
 handle. The CLI reads those from `~/.edge-cli/stacks/<name>.json`: copy the
 stack's handle there, mode 0600 (`npm run -s e2e -- stack handle <id>`
-prints its path), or a file of its `apiKeys` alone, as the e2e runner
-writes for `ctx.cli`. Without that file there is no
-`cli` pair, and the engine refuses to start, naming the file. The key that
+prints its path), or write a file of its `cli` pair alone, as the e2e runner
+does for `ctx.cli`:
+
+```json
+{ "apiKeys": { "cli": { "apiKey": "…", "apiSecret": "…" } } }
+```
+
+The file belongs to one stack, not to its name: a stack lasts a day by
+default, and the next one on the same name makes pairs of its own. Copy the
+handle again after each `stack up`. A handle whose stack has expired is
+refused, naming the file, but one whose stack was taken down early is not:
+the login server then refuses its key, and the engine's log names the file
+the key came from. Without the file there is no `cli` pair, and the engine
+refuses to start, naming the file, unless the key it would use is the
+fixture's `app` key. A file with no `cli` pair is refused. The key that
 would be used without `--stack` (`-k`, else the config file's, else
 `keys.json`'s) is kept when it is one of the stack's, with its stack
 secret; otherwise the stack's `cli` pair is used, and a `-k` that is not a

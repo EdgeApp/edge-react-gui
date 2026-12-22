@@ -7,25 +7,44 @@
  * accounts, and `cli`. Those two are known only to whoever holds the handle,
  * so the CLI reads them from `~/.edge-cli/stacks/<name>.json`: a copy of the
  * stack's handle (`npm run -s e2e -- stack handle <id>` prints where it is),
- * or any JSON whose `apiKeys` maps a name to `{ apiKey, apiSecret }`. The e2e
- * runner writes that file into each `ctx.cli` session's home, holding the
+ * or any JSON whose `apiKeys` maps a name to `{ apiKey, apiSecret }`. The file
+ * belongs to one stack, not to its pool name, which the next stack reuses with
+ * pairs of its own: it is copied again after each `stack up`. The e2e runner writes that file into each `ctx.cli` session's home, holding the
  * stack's `cli` pair only.
  *
  * Node-safe: no react-native, no core.
  */
-import { asObject, asOptional, asString } from 'cleaners'
+import { asDate, asObject, asOptional, asString, type Cleaner } from 'cleaners'
 import { join } from 'path'
 
 import STACK_FIXTURE_KEYS from '../../../e2e/fixtures/stack/apiKeys.json'
-import type { StackApiKeys } from './apiCredentials'
 import { cliHomeFile } from './cliHome'
 import { readJsonConfig } from './readJsonConfig'
 
+/** An API secret as a stack makes it: 1 to 32 bytes, as hex. */
+const asHexSecret: Cleaner<string> = raw => {
+  const text = asString(raw)
+  if (!/^(?:[0-9a-f]{2}){1,32}$/i.test(text)) {
+    throw new TypeError('Expected 1 to 32 bytes of hexadecimal')
+  }
+  return text
+}
+
+const asStackApiKeys = asObject(
+  asObject({ apiKey: asString, apiSecret: asHexSecret })
+)
+
+/**
+ * The key pairs an end-to-end test stack registers that the CLI knows, by
+ * name: the e2e fixture's `app` pair, and the stack's own `cli` pair (and any
+ * other) from its key file. The only ones a stack's servers accept.
+ */
+export type StackApiKeys = ReturnType<typeof asStackApiKeys>
+
 const asStackKeysFile = asObject({
   name: asOptional(asString),
-  apiKeys: asOptional(
-    asObject(asObject({ apiKey: asString, apiSecret: asString }))
-  )
+  expiresAt: asOptional(asDate),
+  apiKeys: asOptional(asStackApiKeys, {})
 })
 
 /** Where the CLI looks for a stack's own key pairs: `~/.edge-cli/stacks/<name>.json`. */
@@ -34,23 +53,35 @@ export function stackKeysPath(stack: string): string {
 }
 
 /**
- * The pairs a stack accepts that the CLI knows: the fixture's `app` pair,
- * and the stack's own from `stackKeysPath`, which win on a name both hold.
+ * The pairs a stack accepts that the CLI knows: the stack's own from
+ * `stackKeysPath`, and the fixture's `app` pair, whatever the file says.
  * A missing file adds none, and `resolveApiCredentials` then says where the
- * `cli` pair belongs. A file that names another stack is refused: its keys
- * would only be rejected, by a stack that never registered them.
+ * `cli` pair belongs. A file is refused when its keys would only be rejected
+ * by the stack, with nothing pointing at the file: one that names another
+ * stack, one whose stack has expired (its pool name may be another stack's by
+ * now), and one with no `cli` pair. A file from a stack taken down early, on a
+ * name in use again, still passes; the engine's log names the file.
  */
-export function loadStackKeys(stack: string): StackApiKeys {
+export function loadStackKeys(stack: string, now = new Date()): StackApiKeys {
   const path = stackKeysPath(stack)
+  const app = STACK_FIXTURE_KEYS.app
   const file = readJsonConfig(path, asStackKeysFile, 'stack key file')
-  if (file?.name != null && file.name !== stack) {
+  if (file == null) return { app }
+  const copy = `copy ${stack}'s own handle there (npm run -s e2e -- stack handle <id> prints its path)`
+  if (file.name != null && file.name !== stack) {
     throw new Error(
-      `${path} holds the keys of stack ${file.name}, not ${stack}: copy ${stack}'s handle there`
+      `${path} holds the keys of stack ${file.name}, not ${stack}: ${copy}`
     )
   }
-  const out: StackApiKeys = { app: STACK_FIXTURE_KEYS.app }
-  for (const [name, pair] of Object.entries(file?.apiKeys ?? {})) {
-    out[name] = { apiKey: pair.apiKey, apiSecret: pair.apiSecret }
+  if (file.expiresAt != null && file.expiresAt <= now) {
+    throw new Error(
+      `${path} is from a stack that ended at ${file.expiresAt.toISOString()}, and each stack has keys of its own: ${copy}`
+    )
   }
-  return out
+  if (file.apiKeys.cli == null) {
+    throw new Error(
+      `${path} holds no cli key pair under "apiKeys": ${copy}, or remove the file. A stack brought up before stacks made their own keys has none; bring up a new one`
+    )
+  }
+  return { ...file.apiKeys, app }
 }

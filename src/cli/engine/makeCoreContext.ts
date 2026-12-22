@@ -24,7 +24,7 @@ import {
 } from '../../util/network'
 import { isPlainObject } from '../../util/predicates'
 import { withDeadline } from '../../util/withDeadline'
-import { resolveApiCredentials, type StackApiKeys } from './apiCredentials'
+import { resolveApiCredentials } from './apiCredentials'
 import { loadAppConfigFrom } from './appConfig'
 import {
   defaultDirectory,
@@ -41,7 +41,7 @@ import { keysSearchPaths, loadKeysFrom, mergePluginApiKeys } from './keysConfig'
 import type { EngineLogger } from './logger'
 import { hasNodeApiSigner, makeNodeApiSigner } from './nodeApiSigner'
 import { asPluginKeysEntry, withoutUndefined } from './schemas'
-import { loadStackKeys, stackKeysPath } from './stackKeys'
+import { loadStackKeys, type StackApiKeys, stackKeysPath } from './stackKeys'
 import {
   stackServerResolver,
   type StackServers,
@@ -561,7 +561,11 @@ export async function makeCoreContext(
     // the signer.
     opts.logger?.info(
       plan.stackKeys != null
-        ? 'Signing with a stack test key pair: --stack never uses the native signer'
+        ? `Signing with a stack test key pair (${
+            effectiveApiKey === plan.stackKeys.app?.apiKey
+              ? "the e2e fixture's app pair"
+              : `from ${plan.stackKeysFile}`
+          }): --stack never uses the native signer`
         : forceKeysJson
         ? 'Signing with the keys.json pair: asked for by -k or EDGE_CLI_FORCE_KEYS_JSON'
         : 'Signing with the keys.json pair: no Edge API signer addon could be loaded'

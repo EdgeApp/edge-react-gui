@@ -421,7 +421,7 @@ describe('loadStackKeys', () => {
     expect(loadStackKeys('p07')).toStrictEqual({ app: STACK_FIXTURE_KEYS.app })
   })
 
-  it("takes a stack handle's pairs, over the fixture's app pair", () => {
+  it("takes a stack handle's pairs beside the fixture's app pair", () => {
     const cli = { apiKey: 'stack-cli', apiSecret: 'bb' }
     const harness = { apiKey: 'stack-harness', apiSecret: 'cc' }
     write('p07', {
@@ -435,9 +435,36 @@ describe('loadStackKeys', () => {
       harness,
       cli
     })
+    // The app pair is always the fixture's:
     const app = { apiKey: 'other-app', apiSecret: 'dd' }
-    write('p08', { apiKeys: { app } })
-    expect(loadStackKeys('p08')).toStrictEqual({ app })
+    write('p08', { apiKeys: { app, cli } })
+    expect(loadStackKeys('p08')).toStrictEqual({
+      app: STACK_FIXTURE_KEYS.app,
+      cli
+    })
+  })
+
+  it('refuses the handle of a stack that has ended, naming the file', () => {
+    const cli = { apiKey: 'stack-cli', apiSecret: 'bb' }
+    const expiresAt = '2026-12-02T10:00:00.000Z'
+    write('p07', { name: 'p07', expiresAt, apiKeys: { cli } })
+    expect(
+      loadStackKeys('p07', new Date('2026-12-02T09:59:59Z')).cli
+    ).toStrictEqual(cli)
+    expect(() => loadStackKeys('p07', new Date(expiresAt))).toThrow(
+      `${stackKeysPath('p07')} is from a stack that ended at ${expiresAt}`
+    )
+  })
+
+  it('refuses a file with no cli pair, rather than asking for the file', () => {
+    const cli = { apiKey: 'stack-cli', apiSecret: 'bb' }
+    // A version 2 handle, and the pairs without their `apiKeys`:
+    for (const file of [{ version: 2, name: 'p07' }, { cli }]) {
+      write('p07', file)
+      expect(() => loadStackKeys('p07')).toThrow(
+        `${stackKeysPath('p07')} holds no cli key pair under "apiKeys"`
+      )
+    }
   })
 
   it("refuses another stack's handle, and a file of the wrong shape", () => {
@@ -445,10 +472,12 @@ describe('loadStackKeys', () => {
     expect(() => loadStackKeys('p07')).toThrow(
       `${stackKeysPath('p07')} holds the keys of stack p08, not p07`
     )
-    write('p07', { apiKeys: { cli: { apiKey: 'k' } } })
-    expect(() => loadStackKeys('p07')).toThrow(
-      `Invalid stack key file at ${stackKeysPath('p07')}`
-    )
+    for (const cli of [{ apiKey: 'k' }, { apiKey: 'k', apiSecret: 'zz' }]) {
+      write('p07', { apiKeys: { cli } })
+      expect(() => loadStackKeys('p07')).toThrow(
+        `Invalid stack key file at ${stackKeysPath('p07')}`
+      )
+    }
   })
 })
 
