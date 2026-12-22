@@ -24,6 +24,7 @@ import {
   logOutToPin,
   openLockedSettingsRow,
   openSettingsFromDrawer,
+  otherPin,
   typeLoginPin
 } from '../../../rigs/securitySettings'
 
@@ -35,10 +36,6 @@ const DURESS_MODE = 'Duress Mode'
 /** Duress Mode's buttons once a duress PIN is set. */
 const CHANGE_DURESS_PIN = 'Change Duress PIN'
 const DISABLE_DURESS = 'Disable Duress Mode'
-
-/** A PIN that never equals `pin`: each of its digits plus one, mod 10. */
-const otherPin = (pin: string): string =>
-  pin.replace(/\d/g, digit => String((Number(digit) + 1) % 10))
 
 export default defineHarness({
   id: 'accounts/duress/mode',

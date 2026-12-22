@@ -579,43 +579,19 @@ describe('cliSignInRefused', () => {
 })
 
 describe('cliSignInWithPin', () => {
-  /** A context whose CLI answers `answer`, recording each call's arguments and variables. */
-  function pinCtx(answer: FakeCliAnswer): {
-    ctx: EdgeE2eContext
-    calls: Array<{ args: string[]; env: Record<string, string> }>
-  } {
-    const calls: Array<{ args: string[]; env: Record<string, string> }> = []
-    const ctx = {
-      cli: async (args: string[], opts = {}) =>
-        await callCli(
-          {
-            run: async (args, env) => {
-              calls.push({ args, env })
-              return { stdout: '', stderr: '', ...answer }
-            }
-          },
-          args,
-          opts,
-          () => {}
-        )
-    } as unknown as EdgeE2eContext
-    return { ctx, calls }
-  }
-
   it('passes the PIN only in EDGE_CLI_PIN, never in the arguments', async () => {
-    const { ctx, calls } = pinCtx(json({ sessionId: 'sess_1' }))
+    const { ctx, calls, envs } = makeCliContext(() =>
+      json({ sessionId: 'sess_1' })
+    )
     await cliSignInWithPin(ctx, 'e2e-user', '7391')
     expect(calls).toEqual([
-      {
-        args: ['login-with-pin', '--username-or-login-id=e2e-user'],
-        env: { EDGE_CLI_PIN: '7391' }
-      }
+      ['login-with-pin', '--username-or-login-id=e2e-user']
     ])
-    expect(JSON.stringify(calls[0].args)).not.toContain('7391')
+    expect(envs).toEqual([{ EDGE_CLI_PIN: '7391' }])
   })
 
   it('fails as any failed call does', async () => {
-    const { ctx } = pinCtx({
+    const { ctx } = makeCliContext(() => ({
       code: 3,
       stderr: JSON.stringify(
         {
@@ -624,7 +600,7 @@ describe('cliSignInWithPin', () => {
         null,
         2
       )
-    })
+    }))
     await expect(cliSignInWithPin(ctx, 'e2e-user', '7391')).rejects.toThrow(
       new CheckpointFailure(
         'edge-cli login-with-pin exited 3: PASSWORD_ERROR: Invalid PIN'
@@ -634,14 +610,8 @@ describe('cliSignInWithPin', () => {
 })
 
 describe('cliWaitForDuressLogin', () => {
-  const info = (canDuressLogin: boolean): Record<string, unknown> => ({
-    username: 'e2e-user',
-    loginMethod: 'password',
-    edgeLogin: false,
-    isDuressAccount: false,
-    canDuressLogin,
-    recoveryKey: null
-  })
+  const info = (canDuressLogin: boolean): Record<string, unknown> =>
+    accountInfo({ canDuressLogin })
 
   it('looks again until the account can open its duress login', async () => {
     const looks = inTurn([info(false), info(false), info(true)])
