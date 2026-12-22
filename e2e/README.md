@@ -177,9 +177,12 @@ their wallets. A world never names a real person.
 
 The handle is the runner's stack ledger. Restoring is exact: everything the
 world's accounts own is purged, including anything a scenario added, and the
-committed documents go back at their committed revisions. An account with
-`ipValidation: 'bypass'` skips IP validation. An `enforce` account meets the
-IP challenge from a new phone, as a real account would.
+committed documents go back at their committed revisions. One field can differ:
+a login whose `createdByApiKey` is not a key this stack registered gets the
+stack's app key there. A world carries the key of the stack that built it, and
+the login server skips the IP challenge for a login whose key it does not know.
+An account with `ipValidation: 'bypass'` skips IP validation. An `enforce`
+account meets the IP challenge from a new phone, as a real account would.
 
 A world can also list databases that are not any account's. `couch/rates_data.jsonl`
 restores historical rates: the stack's rates server answers a historical
