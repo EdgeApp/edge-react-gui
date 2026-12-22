@@ -1,5 +1,10 @@
 import type { EdgeE2eContext } from '../core/context'
-import { ELEMENT_TIMEOUT_MS, isCommandFailure } from '../core/device'
+import {
+  ELEMENT_TIMEOUT_MS,
+  hierarchyTexts,
+  isCommandFailure
+} from '../core/device'
+import { CheckpointFailure } from '../core/result'
 import { goBack } from './navigation'
 import { typeHiddenPin } from './securitySettings'
 import { tapFirm } from './tap'
@@ -29,27 +34,46 @@ export type DuressPinOutcome = 'refused' | 'set'
  * From Duress Mode, opens Set Duress PIN, whose hidden input takes focus
  * as the scene opens (`DigitInput`'s `autoFocus`). A tap that lands while
  * Duress Mode is still settling after a Back can be lost (a Samsung phone
- * loses it), so when Set Duress PIN does not come the button is tapped once
- * more: it navigates, and a second navigate to the open scene does nothing.
+ * loses it), so when Set Duress PIN does not come the rig looks once: a
+ * title that came late is enough, and only while Duress Mode's button still
+ * shows is it tapped once more (it navigates, and a second navigate to the
+ * open scene does nothing). Fails naming what the phone shows.
  */
 export async function openSetDuressPin(
   ctx: EdgeE2eContext,
   role?: string
 ): Promise<void> {
   const device = ctx.device(role)
-  const open = async (): Promise<void> => {
-    await tapFirm(device, { text: `^${ENABLE_DURESS}$` })
-    await device.assertVisible({
-      text: SET_DURESS_PIN,
-      timeout: ELEMENT_TIMEOUT_MS
-    })
+  const button = { text: `^${ENABLE_DURESS}$` }
+  const titleShows = async (): Promise<boolean> => {
+    try {
+      await device.assertVisible({
+        text: SET_DURESS_PIN,
+        timeout: ELEMENT_TIMEOUT_MS
+      })
+      return true
+    } catch (error: unknown) {
+      if (!isCommandFailure(error)) throw error
+      return false
+    }
   }
-  try {
-    await open()
-  } catch (error: unknown) {
-    if (!isCommandFailure(error)) throw error
-    await open()
+  await tapFirm(device, button)
+  if (await titleShows()) return
+  const texts = hierarchyTexts(await device.hierarchy())
+  if (texts.some(text => text.includes(SET_DURESS_PIN))) return
+  const tappedAgain = texts.some(text => text.includes(ENABLE_DURESS))
+  if (tappedAgain) {
+    await tapFirm(device, button)
+    if (await titleShows()) return
   }
+  const shown = tappedAgain ? hierarchyTexts(await device.hierarchy()) : texts
+  throw new CheckpointFailure(
+    `${SET_DURESS_PIN} did not open on ${
+      tappedAgain ? 'a second' : 'the'
+    } tap of ${ENABLE_DURESS}${
+      tappedAgain ? '' : `, whose button has gone`
+    }, showing: ${shown.join(' | ')}`
+  )
 }
 
 /**
