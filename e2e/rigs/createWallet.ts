@@ -50,6 +50,14 @@ const isPlaced = (element: ReadElement | undefined): element is Placed =>
 const middle = (element: Placed): number =>
   element.bounds.y + element.bounds.height / 2
 
+/**
+ * Whether Next, which floats over the list, takes a tap on the middle of a
+ * row. The app has it take touches across the whole screen, and from a sixth
+ * of its height above it.
+ */
+const isCovered = (row: Placed, next: ReadElement | undefined): boolean =>
+  isPlaced(next) && middle(row) >= next.bounds.y - next.bounds.height / 6
+
 /** From Assets, opens the list of wallets to create. */
 export async function openCreateList(
   ctx: EdgeE2eContext,
@@ -79,6 +87,9 @@ function listedRows(elements: ReadElement[]): Placed[] {
  * finding an element takes an iPhone a read of its own. A read counts only
  * when the field holds the search and the group's rows are on top, so no tap
  * lands on a row of the list as it was before. A choice outlasts its search.
+ *
+ * With the keyboard up, a short phone has Next over the third row, so a row
+ * that is covered is tapped once the keyboard is away and Next is lower.
  */
 export async function selectAssets(
   ctx: EdgeE2eContext,
@@ -106,7 +117,11 @@ export async function selectAssets(
         // The field has the keyboard start each word with a capital:
         const typed = held.toLowerCase() === search.toLowerCase()
         return typed && onTop && isPlaced(clear)
-          ? { rows: listed.slice(0, ids.length), clear }
+          ? {
+              rows: listed.slice(0, ids.length),
+              clear,
+              next: elements.find(({ id }) => id === 'nextButton')
+            }
           : undefined
       },
       { ...timing, limitMs: ELEMENT_TIMEOUT_MS }
@@ -119,9 +134,35 @@ export async function selectAssets(
         } on top of the create list; the field held "${held}"`
       )
     }
-    for (const row of found.rows) await tapCenter(device, row)
-    // It empties the field and leaves it the focus:
+    const covered = found.rows.filter(row => isCovered(row, found.next))
+    for (const row of found.rows) {
+      if (!covered.includes(row)) await tapCenter(device, row)
+    }
+    if (covered.length > 0) {
+      await device.hideKeyboard()
+      const wanted = covered.map(({ id }) => id)
+      const uncovered = await readScreen(
+        device,
+        screen => {
+          const elements = elementsIn(screen)
+          const next = elements.find(({ id }) => id === 'nextButton')
+          const rows = listedRows(elements).filter(
+            row => wanted.includes(row.id) && !isCovered(row, next)
+          )
+          return rows.length === wanted.length ? rows : undefined
+        },
+        { ...timing, limitMs: ELEMENT_TIMEOUT_MS }
+      )
+      if (uncovered == null) {
+        throw new CheckpointFailure(
+          `The Next button stayed over ${wanted.join(', ')}`
+        )
+      }
+      for (const row of uncovered) await tapCenter(device, row)
+    }
+    // It empties the field and leaves it the focus, if it has it:
     await tapCenter(device, found.clear)
+    if (covered.length > 0) await tapFirm(device, { id: FIELD_INPUT })
   }
   const count = groups.reduce((sum, { rows }) => sum + rows.length, 0)
   ctx.log(
