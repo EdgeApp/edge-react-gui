@@ -1,0 +1,500 @@
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest
+} from '@jest/globals'
+
+import {
+  CHALLENGE_TITLE,
+  challengeLog,
+  closeChallenge,
+  HELD_MAXIMUM,
+  holdChallenge,
+  OFF_SIGN_UP_RATES,
+  releaseChallenge,
+  requireVerified,
+  waitForChallenge,
+  waitForSolved,
+  withCaptcha
+} from '../rigs/captcha'
+import { typeUsername } from '../rigs/credentials'
+import { SIGN_IN_TEXT } from '../rigs/login'
+import { finishSignUp, landOnHome, openSignUp } from '../rigs/signUp'
+import type { CouchDoc } from '../stack/couch'
+import { captchaFixture } from '../test/captchaFixture'
+import { contextOf } from '../test/fakeContext'
+import { fakeServerLog, makeFakeControl } from '../test/fakeControl'
+import { type FakeDevice, hide, makeFakeDevice, show } from '../test/fakeDevice'
+import { settingsFixture } from '../test/settingsFixture'
+import { settle } from '../test/settle'
+import type { EdgeE2eContext } from './context'
+import type { ControlClient } from './control'
+import { BlockedError, CheckpointFailure, HarnessError } from './result'
+
+/** What a step finds the title by, which holds no regular expression. */
+const TITLE = 'Are you a human'
+
+const MAXIMUMS = { altcha: 1, hcaptcha: 2, procaptcha: 3, recaptcha: 4 }
+
+/** A phone on a stack whose login server has settings and a log. */
+interface FakeStack {
+  ctx: EdgeE2eContext
+  /** The `settings` document as it stands. */
+  settings: CouchDoc
+  /** The control calls that write, in order. */
+  calls: string[]
+  logs: string[]
+  log: string
+}
+
+function makeStack(
+  settings: Record<string, unknown> = {},
+  over: Partial<ControlClient> = {},
+  device: FakeDevice = makeFakeDevice()
+): FakeStack {
+  const modes = captchaFixture()
+  const logs: string[] = []
+  const stack: FakeStack = {
+    ctx: contextOf(device, logs),
+    settings: { ...settingsFixture(), ...modes.off, ...settings },
+    calls: [],
+    logs,
+    log: ''
+  }
+  const control = makeFakeControl({
+    find: async db => (db === 'login-settings' ? [{ ...stack.settings }] : []),
+    putDocs: async (db, [doc]) => {
+      stack.calls.push(`put ${db}`)
+      stack.settings = doc
+    },
+    captcha: async mode => {
+      stack.calls.push(`captcha ${mode}`)
+      stack.settings = { ...stack.settings, ...modes[mode] }
+    },
+    serverLog: fakeServerLog(() => stack.log),
+    ...over
+  })
+  stack.ctx = {
+    ...stack.ctx,
+    stack: { name: 'e2e-stack', hosts: {}, control }
+  } as unknown as EdgeE2eContext
+  return stack
+}
+
+/** A log line as the login server writes it, from an address no test may see. */
+const ADDRESS = '203.0.113.7'
+const line = (method: string, path: string, status: number): string =>
+  `2026-12-22T14:00:00.000Z ${ADDRESS} ${method} ${path} ${status} 12ms\n`
+
+describe('withCaptcha', () => {
+  it("knows the sign-up rates of the fixture's mode off", () => {
+    expect(OFF_SIGN_UP_RATES).toEqual(
+      captchaFixture().off.challengeCreationsPerSecond
+    )
+  })
+
+  it('runs the body in the mode, then puts everything back', async () => {
+    const stack = makeStack({ altchaMaximums: MAXIMUMS })
+    const before = { ...stack.settings }
+    const during: unknown[] = []
+    // The context has no `cli`: a CLI call would throw.
+    await withCaptcha(stack.ctx, 'altcha', async () => {
+      during.push(stack.settings.challengeCreationsPerSecond)
+      stack.settings = { ...stack.settings, altchaMaximums: { altcha: 9 } }
+    })
+    expect(during).toEqual([{ altcha: 0 }])
+    expect(stack.settings).toEqual(before)
+    expect(stack.calls).toEqual([
+      'captcha altcha',
+      'put login-settings',
+      'captcha off'
+    ])
+    expect(stack.logs).toEqual(['login-settings: mode off'])
+  })
+
+  it('leaves a document that had no maximums without them', async () => {
+    const stack = makeStack()
+    await withCaptcha(stack.ctx, 'hcaptcha', async () => {
+      await holdChallenge(stack.ctx, 'hcaptcha', 'hcaptcha')
+    })
+    expect(stack.settings).not.toHaveProperty('altchaMaximums')
+    expect(stack.settings).toMatchObject(settingsFixture())
+  })
+
+  it('puts everything back after a body that throws, and throws its error', async () => {
+    const stack = makeStack({ altchaMaximums: MAXIMUMS })
+    const failure = new CheckpointFailure('the body failed')
+    await expect(
+      withCaptcha(stack.ctx, 'recaptcha', async () => {
+        throw failure
+      })
+    ).rejects.toBe(failure)
+    expect(stack.settings).toMatchObject({
+      altchaMaximums: MAXIMUMS,
+      challengeCreationsPerSecond: OFF_SIGN_UP_RATES
+    })
+    expect(stack.logs).toEqual(['login-settings: mode off'])
+  })
+
+  it('sets off after a mode call that throws, which may have set the mode', async () => {
+    const modes: string[] = []
+    const stack = makeStack(
+      {},
+      {
+        captcha: async mode => {
+          modes.push(mode)
+          if (mode === 'altcha') throw new Error('no restart')
+        }
+      }
+    )
+    const body = jest.fn(async () => {})
+    await expect(withCaptcha(stack.ctx, 'altcha', body)).rejects.toThrow(
+      'no restart'
+    )
+    expect(body).not.toHaveBeenCalled()
+    expect(modes).toEqual(['altcha', 'off'])
+  })
+
+  it.each([{ altcha: 0 }, { hcaptcha: 0, altcha: 1000000000 }, undefined])(
+    'is a harness error when the server is left with rates %j',
+    async challengeCreationsPerSecond => {
+      const stack = makeStack(
+        { challengeCreationsPerSecond },
+        { captcha: async () => {} }
+      )
+      const left = withCaptcha(stack.ctx, 'altcha', async () => {})
+      await expect(left).rejects.toBeInstanceOf(HarnessError)
+      expect(stack.logs).toEqual([
+        'cleanup failed: login-settings: the sign-up rates are not those of mode off'
+      ])
+    }
+  )
+
+  it("reports the body's error over the cleanup's, and tries every step", async () => {
+    const stack = makeStack(
+      {},
+      {
+        putDocs: async () => {
+          throw new Error('no write')
+        }
+      }
+    )
+    await expect(
+      withCaptcha(stack.ctx, 'altcha', async () => {
+        throw new Error('the body failed')
+      })
+    ).rejects.toThrow('the body failed')
+    expect(stack.logs).toEqual([
+      'cleanup failed: no write',
+      'login-settings: mode off'
+    ])
+  })
+
+  it('logs no value of the document', async () => {
+    const stack = makeStack(
+      { altchaMaximums: MAXIMUMS },
+      { captcha: async () => {} }
+    )
+    stack.settings.challengeCreationsPerSecond = { altcha: 0 }
+    await expect(
+      withCaptcha(stack.ctx, 'altcha', async () => {})
+    ).rejects.toThrow(HarnessError)
+    for (const { syncApiKey, ipApiKey } of [settingsFixture()]) {
+      expect(stack.logs.join('\n')).not.toContain(syncApiKey)
+      expect(stack.logs.join('\n')).not.toContain(ipApiKey)
+    }
+  })
+
+  it('is a harness error on a stack with no settings document', async () => {
+    const stack = makeStack({}, { find: async () => [] })
+    await expect(
+      withCaptcha(stack.ctx, 'altcha', async () => {})
+    ).rejects.toThrow(
+      new HarnessError('login-settings has no settings document')
+    )
+    expect(stack.calls).toEqual([])
+  })
+})
+
+describe('holdChallenge and releaseChallenge', () => {
+  it("raises one kind's maximum and puts back exactly what was there", async () => {
+    const stack = makeStack({ altchaMaximums: MAXIMUMS })
+    const before = { ...stack.settings }
+    const held = await holdChallenge(stack.ctx, 'hcaptcha', 'hcaptcha')
+    // Under 2^31, where the login server's arithmetic wraps:
+    expect(HELD_MAXIMUM).toBeLessThan(2 ** 31)
+    expect(stack.settings).toEqual({
+      ...before,
+      ...captchaFixture().hcaptcha,
+      altchaMaximums: { ...MAXIMUMS, hcaptcha: HELD_MAXIMUM }
+    })
+    expect(stack.calls).toEqual(['put login-settings', 'captcha hcaptcha'])
+
+    await releaseChallenge(stack.ctx, 'hcaptcha', held)
+    expect(stack.settings).toEqual({
+      ...before,
+      ...captchaFixture().hcaptcha
+    })
+    expect(stack.calls.slice(2)).toEqual([
+      'put login-settings',
+      'captcha hcaptcha'
+    ])
+  })
+
+  it('writes all four kinds into a document with none', async () => {
+    const stack = makeStack()
+    const held = await holdChallenge(stack.ctx, 'procaptcha-pass', 'procaptcha')
+    expect(stack.settings.altchaMaximums).toEqual({
+      altcha: 1000000,
+      hcaptcha: 1000000,
+      procaptcha: HELD_MAXIMUM,
+      recaptcha: 1000000
+    })
+    await releaseChallenge(stack.ctx, 'procaptcha-pass', held)
+    expect(stack.settings).not.toHaveProperty('altchaMaximums')
+  })
+})
+
+describe('waitForChallenge', () => {
+  it('waits for the title', async () => {
+    const device = makeFakeDevice({ screen: [TITLE] })
+    await waitForChallenge(contextOf(device), 'phone')
+    expect(device.steps()).toEqual([`assertVisible ${TITLE}`])
+  })
+})
+
+describe('closeChallenge', () => {
+  const bounds = { x: 20, y: 160, width: 200, height: 30 }
+
+  it('taps halfway above the title and waits for it to go', async () => {
+    const device = makeFakeDevice({
+      screen: [CHALLENGE_TITLE],
+      boundsOf: { [CHALLENGE_TITLE]: bounds },
+      tapMoves: { '120, 80': hide(CHALLENGE_TITLE) }
+    })
+    await closeChallenge(contextOf(device), 'phone')
+    expect(device.steps()).toEqual([
+      'hierarchy',
+      'tapOn 120, 80',
+      `assertNotVisible ${TITLE}`
+    ])
+  })
+
+  it.each([
+    ['has no bounds', [CHALLENGE_TITLE], 'no bounds for the challenge title'],
+    ['is not there', [], 'The hierarchy has no challenge title']
+  ])('never guesses when the title %s', async (_, screen, message) => {
+    const device = makeFakeDevice({ screen })
+    const closing = closeChallenge(contextOf(device))
+    await expect(closing).rejects.toBeInstanceOf(HarnessError)
+    await expect(closing).rejects.toThrow(message)
+    expect(device.steps()).toEqual(['hierarchy'])
+  })
+})
+
+describe('challengeLog', () => {
+  it('groups by challenge, and passes over everything else', async () => {
+    const stack = makeStack()
+    stack.log = line('GET', '/captcha/OLD', 200)
+    const since = stack.log.length
+    stack.log +=
+      line('POST', '/api/v2/captcha/create', 201) +
+      line('GET', '/captcha/AAA', 200) +
+      line('GET', '/captcha/BBB', 200) +
+      '  + 3ms: Creating challenge CCC\n' +
+      line('POST', '/captcha/AAA', 200) +
+      line('GET', '/captcha/AAA/success', 200) +
+      line('GET', '/captcha/BBB', 403) +
+      line('POST', '/captcha/BBB', 400)
+    const challenges = await challengeLog(stack.ctx, since)
+    expect(challenges).toEqual([
+      { loads: 1, answers: [200] },
+      { loads: 2, answers: [400] }
+    ])
+    expect(JSON.stringify(challenges)).not.toContain(ADDRESS)
+  })
+})
+
+describe('requireVerified and waitForSolved', () => {
+  beforeEach(() => {
+    jest.useFakeTimers()
+  })
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  it('waits for a 200', async () => {
+    const stack = makeStack()
+    stack.log = line('GET', '/captcha/AAA', 200)
+    setTimeout(() => {
+      stack.log += line('POST', '/captcha/AAA', 200)
+    }, 5000)
+    const started = Date.now()
+    await settle(requireVerified(stack.ctx, 'hcaptcha', 0))
+    expect(Date.now() - started).toBeGreaterThanOrEqual(5000)
+  })
+
+  it('blocks on a provider that did not answer the stack', async () => {
+    const stack = makeStack()
+    stack.log = line('POST', '/captcha/AAA', 503)
+    const blocked = settle(requireVerified(stack.ctx, 'recaptcha', 0))
+    await expect(blocked).rejects.toBeInstanceOf(BlockedError)
+    await expect(blocked).rejects.toThrow(
+      'recaptcha did not verify for the stack: 503'
+    )
+  })
+
+  it.each([400, 404])('fails on %d', async status => {
+    const stack = makeStack()
+    stack.log = line('POST', '/captcha/AAA', status)
+    const failed = settle(requireVerified(stack.ctx, 'hcaptcha', 0))
+    await expect(failed).rejects.toBeInstanceOf(CheckpointFailure)
+    await expect(failed).rejects.toThrow(
+      `The login server answered the hcaptcha challenge with ${status}`
+    )
+  })
+
+  it('fails when no answer comes, without quoting the log', async () => {
+    const stack = makeStack()
+    stack.log = line('GET', '/captcha/AAA', 200)
+    const failed = settle(requireVerified(stack.ctx, 'altcha', 0))
+    await expect(failed).rejects.toBeInstanceOf(CheckpointFailure)
+    await expect(failed).rejects.toThrow(
+      /^No answer to the altcha challenge within 58 s: the app loaded 1 challenge pages$/
+    )
+  })
+
+  it('is solved once the title has gone too', async () => {
+    const device = makeFakeDevice()
+    const stack = makeStack({}, {}, device)
+    stack.log = line('POST', '/captcha/AAA', 200)
+    await settle(waitForSolved(stack.ctx, 'altcha', 0, 'phone'))
+    expect(device.steps()).toEqual([`assertNotVisible ${TITLE}`])
+  })
+
+  it('fails when the title stays', async () => {
+    const device = makeFakeDevice({ screen: [TITLE] })
+    const stack = makeStack({}, {}, device)
+    stack.log = line('POST', '/captcha/AAA', 200)
+    await expect(
+      settle(waitForSolved(stack.ctx, 'altcha', 0))
+    ).rejects.toMatchObject({ code: 'COMMAND_FAILED' })
+  })
+})
+
+describe('openSignUp', () => {
+  it('goes by the password sign-in, and waits for no scene text', async () => {
+    const device = makeFakeDevice({
+      screen: [SIGN_IN_TEXT],
+      tapMoves: { [SIGN_IN_TEXT]: show('Create account') }
+    })
+    await openSignUp(contextOf(device), 'phone')
+    expect(device.steps()).toEqual([
+      `tapOn ${SIGN_IN_TEXT}`,
+      'tapOn Create account'
+    ])
+  })
+})
+
+describe('finishSignUp', () => {
+  const INPUT = 'undefined.textInput'
+  const TERMS = [
+    'I understand that my funds are held securely',
+    'I understand that if I lose this device',
+    'I understand that if I lose my username and password',
+    'I understand that I am responsible for safekeeping'
+  ]
+  const PASSWORD_STEPS = [
+    `tapOn ${INPUT}`,
+    'inputText the-password',
+    'pressKey Enter',
+    'waitForAnimationToEnd',
+    'inputText the-password',
+    'pressKey Enter'
+  ]
+  const LAST_STEPS = [
+    ...TERMS.map(term => `tapOn ${term}`),
+    'tapOn ^Confirm$',
+    'assertVisible ^Create$',
+    'waitForAnimationToEnd',
+    'tapOn ^Create$',
+    'assertNotVisible ^Create$'
+  ]
+  const phone = (): FakeDevice =>
+    makeFakeDevice({
+      screen: [
+        INPUT,
+        ...TERMS,
+        '^Confirm$',
+        '^Create$',
+        '^Next$',
+        'Your PIN is a 4 digit code'
+      ],
+      tapMoves: { '^Create$': hide('^Create$') }
+    })
+
+  it('sets the password, agrees to the terms and creates', async () => {
+    const device = phone()
+    await finishSignUp(contextOf(device), { password: 'the-password' }, 'phone')
+    expect(device.steps()).toEqual([...PASSWORD_STEPS, ...LAST_STEPS])
+  })
+
+  it('sets a PIN between the two for a new account', async () => {
+    const device = phone()
+    await finishSignUp(contextOf(device), {
+      password: 'the-password',
+      pin: '3690'
+    })
+    expect(device.steps()).toEqual([
+      ...PASSWORD_STEPS,
+      'assertVisible Your PIN is a 4 digit code',
+      'waitForAnimationToEnd',
+      'inputText 3',
+      'inputText 6',
+      'inputText 9',
+      'inputText 0',
+      'assertNotVisible ^1$',
+      'waitForAnimationToEnd',
+      'tapOn ^Next$',
+      ...LAST_STEPS
+    ])
+  })
+})
+
+describe('landOnHome', () => {
+  it('puts away the sheet over the wallets, then what covers Home', async () => {
+    const device = makeFakeDevice({
+      screen: ['Choose Wallets to Add', 'Cancel'],
+      tapMoves: {
+        Cancel: show('nextButton'),
+        nextButton: show('Buy Crypto')
+      }
+    })
+    await landOnHome(contextOf(device), 'phone')
+    expect(device.steps()).toEqual([
+      'assertVisible Choose Wallets to Add',
+      'tapOn Cancel',
+      'waitForAnimationToEnd',
+      'tapOn nextButton',
+      'tapOn Not Now',
+      'assertVisible Buy Crypto'
+    ])
+  })
+})
+
+describe('typeUsername', () => {
+  it('stops before the wait for the name', async () => {
+    const device = makeFakeDevice({
+      screen: ['undefined.clearIcon', 'undefined.textInput']
+    })
+    await typeUsername(contextOf(device), 'bob', 'phone')
+    expect(device.steps()).toEqual([
+      'tapOn undefined.clearIcon',
+      'tapOn undefined.textInput',
+      'inputText bob'
+    ])
+  })
+})
