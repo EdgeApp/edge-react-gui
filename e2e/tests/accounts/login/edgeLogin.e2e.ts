@@ -30,12 +30,11 @@ import { openAssets } from '../../../rigs/navigation'
 const ASSETS_TAB: ElementSelector = { text: '^Assets$' }
 
 /** The peer's sessions must number `expected`, or it signed in or out wrongly. */
-async function expectPeerSessions(
-  count: Promise<number>,
+function expectPeerSessions(
+  held: number,
   expected: number,
   when: string
-): Promise<void> {
-  const held = await count
+): void {
   if (held !== expected)
     throw new CheckpointFailure(
       `edge-cli holds ${held} sessions ${when}, not ${expected}`
@@ -93,7 +92,7 @@ export default defineHarness({
       // The peer becomes a device with no session, so that it staying
       // signed out is a fact about the whole peer, not one request:
       await cliLogout(ctx)
-      await expectPeerSessions(cliSessionCount(ctx), 0, 'once signed out')
+      expectPeerSessions(await cliSessionCount(ctx), 0, 'once signed out')
 
       const denied = await cliRequestEdgeLogin(ctx)
       await openAppLink(ctx, denied.uri, EDGE_LOGIN_WARNING, 'phone')
@@ -110,8 +109,10 @@ export default defineHarness({
         expect: [ASSETS_TAB, { text: EDGE_LOGIN_WARNING, absent: true }]
       })
       await cliEdgeLoginHeld(ctx, denied.pendingId)
+      // Counted before the cancel, which would log out any session the
+      // denied request made:
+      expectPeerSessions(await cliSessionCount(ctx), 0, 'after the denial')
       await cliCancelEdgeLogin(ctx, denied.pendingId)
-      await expectPeerSessions(cliSessionCount(ctx), 0, 'after the denial')
 
       const granted = await cliRequestEdgeLogin(ctx)
       await openAppLink(ctx, granted.uri, EDGE_LOGIN_WARNING, 'phone')
@@ -127,7 +128,11 @@ export default defineHarness({
       const info = await cliAccountInfo(ctx)
       if (info.username !== account.username || info.loginMethod !== 'edge')
         throw new CheckpointFailure(
-          `edge-cli's session after the grant is ${info.username}'s by ${info.loginMethod} login, not ${account.username}'s by Edge login`
+          `edge-cli's session after the grant is ${
+            info.username ?? 'an account with no username'
+          }'s by ${info.loginMethod} login, not ${
+            account.username
+          }'s by Edge login`
         )
     }
   }
