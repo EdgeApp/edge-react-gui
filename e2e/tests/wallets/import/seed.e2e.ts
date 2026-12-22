@@ -30,6 +30,11 @@ import {
 
 /** The wallet `ctx.oneRunSeed` makes, as the app lists it. */
 const ONE_RUN_ROW = namedRow('One-run seed', 'BTC')
+/**
+ * Over twice the 22.9 s its name took at most to reach a new phone, whose row
+ * shows the default name until then.
+ */
+const NAME_WAIT_MS = 60000
 
 /** The chains a 24-word phrase imports into, each found by its own search. */
 const IMPORTS: AssetGroup[] = [
@@ -151,7 +156,7 @@ export default defineHarness({
   world: 'fresh',
   cli: true,
   apps: ['edge-ios', 'edge-android'],
-  minutes: 18,
+  minutes: 15,
   scenarios: {
     async perRunSeedKeys(ctx) {
       let lapped = Date.now()
@@ -177,7 +182,7 @@ export default defineHarness({
       await openAssets(ctx, 'phone')
       await ctx.checkpoint('one-run-wallet-listed', {
         on: 'phone',
-        expect: [ONE_RUN_ROW]
+        expect: [{ ...ONE_RUN_ROW, timeout: NAME_WAIT_MS }]
       })
       lap('sign-in')
 
