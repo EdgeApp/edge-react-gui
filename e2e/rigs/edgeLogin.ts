@@ -29,6 +29,14 @@ export const GRANT_POLL_MS = 1000
 /** How long the grant may take to reach the login server and come back. */
 export const GRANT_DONE_MS = 30000
 
+/**
+ * The grant button as a phone pattern, which a phone matches against part of
+ * a label: the button's own text, alone or in a label that joins it to
+ * others with ", " (as an iPhone's can), never the countdown's
+ * "Grant Full Access (n)".
+ */
+export const GRANT_PATTERN = `(^|, )${GRANT_FULL_ACCESS}(, |$)`
+
 /** The grant button's label while it counts down: "Grant Full Access (n)". */
 const COUNTDOWN = /^Grant Full Access \(\d+\)$/
 
@@ -77,9 +85,7 @@ export async function grantEdgeLogin(
       clock
     }
   )
-  // A phone matches a bare text against part of a label, which the
-  // countdown's is too:
-  await tapFirm(device, { text: `^${GRANT_FULL_ACCESS}$` })
+  await tapFirm(device, { text: GRANT_PATTERN })
   await device.assertVisible({
     text: EDGE_LOGIN_SUCCESS,
     timeout: GRANT_DONE_MS

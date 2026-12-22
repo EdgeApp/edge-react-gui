@@ -1,33 +1,22 @@
 import { describe, expect, it } from '@jest/globals'
 
 import { edgeLoginLinkOf } from '../core/appLinks'
-import { DEVELOP_APP_ID } from '../core/appName'
-import type { EdgeE2eContext } from '../core/context'
 import type { HierarchyNode } from '../core/device'
-import { makeFakeClock } from '../test/fakeClock'
+import { makeDeviceContext } from '../test/deviceContext'
+import { inTurn, makeFakeClock } from '../test/fakeClock'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
 import { CHOOSER_WAIT_MS, LINK_POLL_MS, openAppLink } from './links'
 
 const LINK = edgeLoginLinkOf('lobby1')
 const LANDING = 'Warning!'
 
-const contextOf = (
-  device: FakeDevice,
-  platform: 'android' | 'ios' = 'android'
-): EdgeE2eContext =>
-  ({
-    device: () => device,
-    platform: () => platform,
-    app: () => DEVELOP_APP_ID
-  } as unknown as EdgeE2eContext)
-
 /** A device whose hierarchy answers each of `screens` in turn, then the last. */
 function deviceShowing(screens: string[][], extra: string[] = []): FakeDevice {
   const device = makeFakeDevice({ screen: extra })
-  let look = 0
+  const next = inTurn(screens)
   device.hierarchy = async () => {
     device.log.push({ command: 'hierarchy' })
-    const texts = screens[Math.min(look++, screens.length - 1)]
+    const texts = next()
     const tree: HierarchyNode = { children: texts.map(text => ({ text })) }
     return tree
   }
@@ -41,7 +30,7 @@ describe('openAppLink on Android', () => {
   it('stops at the landing on the first look, tapping nothing', async () => {
     const device = deviceShowing([[LANDING]])
     const { clock, sleeps } = makeFakeClock()
-    await openAppLink(contextOf(device), LINK, LANDING, 'phone', clock)
+    await openAppLink(makeDeviceContext(device), LINK, LANDING, 'phone', clock)
     expect(device.steps()).toEqual([`openLink ${LINK}`, 'hierarchy'])
     expect(sleeps).toEqual([])
   })
@@ -49,7 +38,7 @@ describe('openAppLink on Android', () => {
   it('stops at the landing on the second look', async () => {
     const device = deviceShowing([[], [`${LANDING} more`]])
     const { clock, sleeps } = makeFakeClock()
-    await openAppLink(contextOf(device), LINK, LANDING, 'phone', clock)
+    await openAppLink(makeDeviceContext(device), LINK, LANDING, 'phone', clock)
     expect(count(device, 'hierarchy')).toBe(2)
     expect(sleeps).toEqual([LINK_POLL_MS])
     expect(count(device, 'tapOn')).toBe(0)
@@ -58,7 +47,7 @@ describe('openAppLink on Android', () => {
   it('returns without failing at its deadline when neither shows', async () => {
     const device = deviceShowing([['Assets']])
     const { clock, sleeps } = makeFakeClock()
-    await openAppLink(contextOf(device), LINK, LANDING, 'phone', clock)
+    await openAppLink(makeDeviceContext(device), LINK, LANDING, 'phone', clock)
     expect(count(device, 'hierarchy')).toBe(CHOOSER_WAIT_MS / LINK_POLL_MS + 1)
     expect(sleeps.reduce((sum, ms) => sum + ms, 0)).toBe(CHOOSER_WAIT_MS)
     expect(count(device, 'tapOn')).toBe(0)
@@ -67,7 +56,13 @@ describe('openAppLink on Android', () => {
   it('runs to its deadline with no landing, whatever shows', async () => {
     const device = deviceShowing([['Assets', 'Link Wallet']])
     const { clock, sleeps } = makeFakeClock()
-    await openAppLink(contextOf(device), LINK, undefined, 'phone', clock)
+    await openAppLink(
+      makeDeviceContext(device),
+      LINK,
+      undefined,
+      'phone',
+      clock
+    )
     expect(count(device, 'hierarchy')).toBe(CHOOSER_WAIT_MS / LINK_POLL_MS + 1)
     expect(sleeps.reduce((sum, ms) => sum + ms, 0)).toBe(CHOOSER_WAIT_MS)
   })
@@ -78,7 +73,7 @@ describe('openAppLink on Android', () => {
       ['Just once']
     )
     const { clock } = makeFakeClock()
-    await openAppLink(contextOf(device), LINK, LANDING, 'phone', clock)
+    await openAppLink(makeDeviceContext(device), LINK, LANDING, 'phone', clock)
     expect(device.steps()).toEqual([
       `openLink ${LINK}`,
       'hierarchy',
@@ -92,7 +87,7 @@ describe('openAppLink on Android', () => {
       ['^Edge Develop$']
     )
     const { clock } = makeFakeClock()
-    await openAppLink(contextOf(device), LINK, LANDING, 'phone', clock)
+    await openAppLink(makeDeviceContext(device), LINK, LANDING, 'phone', clock)
     expect(device.steps()).toEqual([
       `openLink ${LINK}`,
       'hierarchy',
@@ -109,7 +104,7 @@ describe('openAppLink on Android', () => {
       ['^Edge Develop$']
     )
     const { clock } = makeFakeClock()
-    await openAppLink(contextOf(device), LINK, LANDING, 'phone', clock)
+    await openAppLink(makeDeviceContext(device), LINK, LANDING, 'phone', clock)
     expect(device.steps()).toContain('tapOn ^Edge Develop$')
   })
 
@@ -119,7 +114,7 @@ describe('openAppLink on Android', () => {
       ['Just once']
     )
     const { clock, sleeps } = makeFakeClock()
-    await openAppLink(contextOf(device), LINK, LANDING, 'phone', clock)
+    await openAppLink(makeDeviceContext(device), LINK, LANDING, 'phone', clock)
     expect(sleeps).toEqual([LINK_POLL_MS, LINK_POLL_MS, LINK_POLL_MS])
     expect(device.steps().slice(-1)).toEqual(['tapOn Just once'])
   })
@@ -129,7 +124,13 @@ describe('openAppLink on an iPhone', () => {
   it('never looks for a chooser when the link has a landing', async () => {
     const device = deviceShowing([['Open with', 'Edge Develop']])
     const { clock, sleeps } = makeFakeClock()
-    await openAppLink(contextOf(device, 'ios'), LINK, LANDING, 'phone', clock)
+    await openAppLink(
+      makeDeviceContext(device, 'ios'),
+      LINK,
+      LANDING,
+      'phone',
+      clock
+    )
     expect(device.steps()).toEqual([`openLink ${LINK}`])
     expect(sleeps).toEqual([])
   })
@@ -137,7 +138,13 @@ describe('openAppLink on an iPhone', () => {
   it('waits to its deadline with no landing, then looks once', async () => {
     const device = deviceShowing([['Link Wallet']])
     const { clock, sleeps } = makeFakeClock()
-    await openAppLink(contextOf(device, 'ios'), LINK, undefined, 'phone', clock)
+    await openAppLink(
+      makeDeviceContext(device, 'ios'),
+      LINK,
+      undefined,
+      'phone',
+      clock
+    )
     expect(sleeps).toEqual([CHOOSER_WAIT_MS])
     expect(device.steps()).toEqual([`openLink ${LINK}`, 'hierarchy'])
   })
@@ -154,7 +161,13 @@ describe('openAppLink on an iPhone', () => {
         sleeps.push(ms)
       }
     }
-    await openAppLink(contextOf(device, 'ios'), LINK, undefined, 'phone', clock)
+    await openAppLink(
+      makeDeviceContext(device, 'ios'),
+      LINK,
+      undefined,
+      'phone',
+      clock
+    )
     expect(sleeps).toEqual([CHOOSER_WAIT_MS, 1])
     expect(count(device, 'hierarchy')).toBe(2)
   })
