@@ -485,6 +485,8 @@ export interface FakePhone {
   platform: 'ios' | 'android'
   kind: string
   name: string
+  /** The hardware model Mason lists; none when undefined. */
+  model?: string
   /** The OS version Mason lists (`26.1`, `16`); none when undefined. */
   osVersion?: string
   capabilities?: unknown
@@ -755,6 +757,7 @@ export function fakeDevices(): FakeDevices {
         // iOS 26 and Android 16, as the gate's phones run:
         osVersion: phone.platform === 'ios' ? '26.1' : '16',
         name: phone.id.split('@')[0],
+        model: phone.platform === 'ios' ? 'iPhone15,4' : 'Pixel 6 Pro',
         ready: true,
         stackSet: false,
         signedIn: false,
@@ -847,6 +850,7 @@ function answerDevices(
       platform: phone.platform,
       kind: phone.kind,
       name: phone.name,
+      ...(phone.model == null ? {} : { model: phone.model }),
       ...(phone.osVersion == null ? {} : { osVersion: phone.osVersion }),
       ready: phone.ready,
       attached: phone.attached != null,

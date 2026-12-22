@@ -257,12 +257,16 @@ device tool.
   matches nothing.
 - **Matching.** Physical phones only (`kind: device`), of the role's class
   with every feature it needs, never one `excludeDevices` or
-  `--exclude-devices` names. The node with fewer active leases goes first,
-  then the lower id. A phone another holder leased since the listing
-  (`DEVICE_IN_USE`) passes to the next.
+  `--exclude-devices` names. A phone whose model `models.json` does not name
+  is never leased, since it could only block: it is passed over, and the run
+  says so once. A line in `models.json` makes it usable. The node with fewer
+  active leases goes first, then the lower id. A phone another
+  holder leased since the listing (`DEVICE_IN_USE`) passes to the next.
 - **Waiting.** With no free match the run waits up to `deviceWaitMinutes`,
-  then blocks: `no free <class> on <host>`, the work target's host name. A role whose every
-  match is excluded blocks at once, naming them.
+  then blocks: `no free <class> on <host>`, the work target's host name, and
+  any phones passed over, with their models. A role whose every
+  match is excluded blocks at once, naming them, and so does one none of
+  whose other matches has a model that `models.json` names.
 - **Leases** are taken without an attach, labelled `edge-e2e <run id>`, or
   `edge-e2e lane-<name>-<surface>-<start>-<hex>` for a lane (the
   lease's holder is the key), renewed at two thirds of `leaseSeconds`, and
@@ -673,8 +677,10 @@ imports this checkout's `e2e/core/harness.ts` and loads the test file beside
 it; a test file of another checkout blocks. In order:
 
 1. The needs: the spec's surfaces, roles, apps, fixtures and secrets. The
-   surface is `--surface`, else the first whose device classes the devices
-   target lists. `--scenario` may be left out when the spec has one.
+   surface is `--surface`, else the first with a phone listed for each role
+   whose model `models.json` names, held, free or excluded, else the first
+   whose device classes the devices target lists. `--scenario` may be left
+   out when the spec has one.
 2. The checks, before anything is procured: the work target, and the
    testing secrets the run needs with each secret the spec declares, read
    with the tester key (Your Mason keys) from the one Mason project it sees.
@@ -682,7 +688,8 @@ it; a test file of another checkout blocks. In order:
    `PUSH_FIREBASE_ADMIN` for a delivering stack the run brings up. Then the
    device pre-check, on the same listing of the devices server: a role with
    no physical phone of its class blocks at once (`no <class> on <target>`),
-   and so does one whose every match is excluded, naming them. A phone that
+   and so does one whose every match is excluded, naming them, and one none
+   of whose other matches has a model that `models.json` names. A phone that
    is only busy does not block here; the lease step waits for it. A
    `--stack` handle is read here too, and refused when its push mode is not
    the one the scenario's `stackOptions` ask for. A
@@ -709,13 +716,15 @@ it; a test file of another checkout blocks. In order:
    the end.
 5. The fixtures the spec declares, restored through the control server. A
    secret world is sent with the request, without its credentials.
-6. For each role, a lease (Devices). Each leased phone's OS, from Mason's
-   listing (`platform`, and the major of `osVersion`), goes into the
-   handoff as `os` and `osMajor`. A phone that reports no OS version blocks
-   when the scenario has goldens (pins, or `--accept-goldens`), since its
-   golden keys cannot be formed.
-7. The scenario's pinned goldens for each leased phone's class and OS
-   major, fetched into `<run dir>/goldens-in/` (Goldens). Then, for each
+6. For each role, a lease (Devices). Each leased phone's model and OS, from
+   Mason's listing (`model`, named by `models.json`; `platform`, and the
+   major of `osVersion`), go into the handoff as `model`, `os` and
+   `osMajor`. A phone that reports no OS version blocks, since its golden
+   keys cannot be formed. One whose model `models.json` does not name is
+   never leased (Devices, **Matching**).
+7. The scenario's pinned goldens for each leased phone's class, model and OS
+   major, and one other device's image for each checkpoint it has none for,
+   fetched into `<run dir>/goldens-in/` (Goldens). Then, for each
    phone, the build: downloaded from the builds server
    once per build id into `buildsDir`, within an hour (holding
    `<buildsDir>/<id>/edge-e2e.lock`, which another run waits for until
@@ -1093,9 +1102,9 @@ its own stack and phone:
 2. The stack image is made if it is missing (`stack image`), once, before
    the first lane. If that fails, no lane starts.
 3. The phones are listed. At most as many lanes of a phone class run at
-   once as it has free phones, not counting excluded ones, and at least one,
-   which waits for a phone as a run does. `--parallel` caps them all. When a
-   lane has waited in vain and no other of its class is running, the phones
+   once as it has free phones, not counting excluded ones or ones whose
+   model `models.json` does not name, and at least one, which waits for a
+   phone as a run does. `--parallel` caps them all. When a lane has waited in vain and no other of its class is running, the phones
    are listed again. With none free, the class's other lanes are `blocked`,
    `not run: no free <class> on <target>`, with no stack and no `lane.json`,
    so one command waits for a class once. The other classes' lanes go on.
@@ -1130,21 +1139,27 @@ coming up: `stack status` lists it.
 
 Golden images live in the private testing bucket (`TESTING_SPACE`) as
 `goldens/<stage>/edge/<goldenKey>.<sha256>.png`, where a golden key is
-`<spec id>#<scenario>/<checkpoint>-<device class>-<os><major>`: one per
-class and OS major version, since a new iOS or Android draws the same screen
-another way (`platform/devices/tour#tour/settings-scrolled-ios-phone-ios26`,
-`…-ios-phone-ios27`, `…-android-phone-android16`). A GUI commit pins each
+`<spec id>#<scenario>/<checkpoint>-<device class>-<Model>-<width>x<height>-<os><major>`:
+one per model, screen size and OS major version, since each draws the same
+screen another way
+(`platform/devices/tour#tour/settings-scrolled-ios-phone-iPhone15-1178x2556-ios27`,
+`…-android-phone-Pixel6Pro-1440x3120-android17`). An image stored under the
+old key, `…-<device class>-<os><major>`, is still found by its pin's hash; a
+pin under one blocks, saying how to rename it. A GUI commit pins each
 one in `e2e/goldens/edge/<goldenKey>.sha256`, and `e2e/goldens.json` names
 the directory and each stage's parents. A branch's stage is its name with
 `/` turned into `_`; `develop` and `master` are the shared stages.
 
 - **Before the scenario**, once the phones are leased, the scenario's pins
-  for each phone's class and OS major are fetched from the run's stage, then
-  its parents in order, into `<run dir>/goldens-in/`. A pin no stage holds
-  blocks, naming it. A phone on an OS major with no pin yet has no golden:
-  its checkpoints are `unbaselined` until one is accepted.
+  for each phone's class, model and OS major are fetched from the run's
+  stage, then its parents in order, into `<run dir>/goldens-in/`. A pin no
+  stage holds blocks, naming it. A phone with no pin yet has no golden: its
+  checkpoints are `unbaselined` until one is accepted, and for each of them
+  one other device's image is fetched for the agent judging the run to
+  compare with (`e2e/README.md`, A new device).
 - **`run … --accept-goldens <checkpoint>…`** uploads those checkpoints'
-  candidates (`<run dir>/goldens/<goldenKey>.png`) into the run's own stage
+  candidates (`<run dir>/goldens/<goldenKey>.png`, those its `result.json`
+  records, whatever an earlier run left there) into the run's own stage
   and rewrites their pins in the checkout. It never accepts into `develop`
   or `master`, and never commits: commit the pin yourself.
 - **`goldens merge --from <stage> --to <stage> [--dry-run]`**
