@@ -578,7 +578,9 @@ pinsIntegrity: "<sorted JSON>" }` on the module's branch (a tag or commit
     Masonfile's steps itself and uploads to the dev Space with
     `DEV_SPACE`; a native module packs this way only on a Mac with Xcode, the
     Android SDK and its `requires` tools, and anywhere else the build is
-    blocked, naming the fix.
+    blocked, naming the fix. `npm pack` runs the package's own scripts
+    (`--ignore-scripts=false`, over this repository's `.npmrc`), and a
+    tarball without package.json's `main` fails the pack before its upload.
 
   Within a level, every pack on the builds server is requested at once and waited for
   together, beside the local packs; the next level starts once all of them
