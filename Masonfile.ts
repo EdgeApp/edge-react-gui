@@ -205,7 +205,7 @@ const E2E_IOS_SECRETS = IOS_SECRETS.filter(name => name !== 'edgeKey.json')
 const E2E_ANDROID_SECRETS = ANDROID_SECRETS.filter(
   name => name !== 'edgeKey.json'
 )
-/** The API keys the end-to-end tests use; the e2e variant embeds `app`. */
+/** The app's API key pair (`app`) on end-to-end test stacks, which the e2e variant embeds. */
 const E2E_FIXTURE = 'e2e/fixtures/stack/apiKeys.json'
 /**
  * The largest API secret scripts/makeApiSigner.ts embeds, in bytes: a copy of
