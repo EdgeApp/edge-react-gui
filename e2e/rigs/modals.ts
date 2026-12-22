@@ -63,7 +63,18 @@ export async function dismissModals(
     })
   }
   await dismissSurvey(ctx, role)
-  await device.tapOn({
+  await dismissWeb3Offer(ctx, role)
+}
+
+/**
+ * Declines the "Claim Your Web3 Handle" offer if it shows, as a new account's
+ * first visit to Home may put it up.
+ */
+export async function dismissWeb3Offer(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  await ctx.device(role).tapOn({
     text: 'Not Now',
     below: { text: 'Claim Your Web3 Handle' },
     optional: true,
