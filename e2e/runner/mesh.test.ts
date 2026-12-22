@@ -669,6 +669,40 @@ describe('procuring a role', () => {
     assert.equal(polls, 3)
   })
 
+  it('ends a wait for a busy phone when its signal is aborted', async () => {
+    const stop = new AbortController()
+    let sleeps = 0
+    await assert.rejects(
+      procureDevice(
+        {
+          devices: async () => [],
+          lease: async () => {
+            throw new Error('nothing to lease')
+          }
+        },
+        IOS,
+        {
+          target: 'x',
+          ttlSec: 60,
+          holder: 'h',
+          signal: stop.signal,
+          wait: {
+            minutes: 1,
+            clock: () => 0,
+            sleep: async () => {
+              // Never answers, as a 15 s wait looks to a signal:
+              if (++sleeps > 1) throw new Error('waited again')
+              stop.abort(new Error('stopped'))
+              await new Promise(resolve => setTimeout(resolve, 200))
+              throw new Error('waited it out')
+            }
+          }
+        }
+      ),
+      /^Error: stopped$/
+    )
+  })
+
   it('ends a wait at once when its signal is aborted, asking no more', async () => {
     const stop = new AbortController()
     let asked = 0
