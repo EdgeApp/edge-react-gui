@@ -1,4 +1,11 @@
 import type { EdgeE2eContext, WorldAccount } from '../core/context'
+import {
+  findInHierarchy,
+  type HierarchyNode,
+  hierarchyTexts
+} from '../core/device'
+import { CheckpointFailure } from '../core/result'
+import { readUntil } from './readUntil'
 import { tapFirm, tapOneOf } from './tap'
 
 /** The landing screen's sign-in link, as the phone shows it. */
@@ -26,6 +33,55 @@ export async function openPasswordSignIn(
     { text: SIGN_IN_TEXT },
     { id: 'alreadyHaveAccountButton' }
   ])
+}
+
+/** How many of a screen's texts a failure names. */
+const TEXTS_NAMED = 5
+
+/** Names the first few texts a screen shows, for a failure's reason. */
+function describeScreen(screen: HierarchyNode): string {
+  const texts = hierarchyTexts(screen).slice(0, TEXTS_NAMED)
+  return texts.length === 0
+    ? 'it shows no text'
+    : `it shows ${texts.map(text => `"${text}"`).join(', ')}`
+}
+
+/**
+ * Waits until the app rests on its login screens, the landing or the
+ * password sign-in scene, and opens the password sign-in from the landing.
+ * Either may come: the app forgets a deleted account only once it is back
+ * there, say. The screen is read with `readUntil`. Past `timeoutMs` the
+ * app's failure is a checkpoint's, whose reason names the first texts of the
+ * last screen read.
+ */
+export async function reachPasswordSignIn(
+  ctx: EdgeE2eContext,
+  timeoutMs: number,
+  role?: string
+): Promise<void> {
+  const last: { screen: HierarchyNode } = { screen: {} }
+  const reached = await readUntil(
+    ctx.device(role),
+    timeoutMs,
+    (screen): 'landing' | 'password' | undefined => {
+      last.screen = screen
+      if (findInHierarchy(screen, { id: USERNAME_INPUT }) != null) {
+        return 'password'
+      }
+      if (findInHierarchy(screen, { text: SIGN_IN_TEXT }) != null) {
+        return 'landing'
+      }
+      return undefined
+    }
+  )
+  if (reached == null) {
+    throw new CheckpointFailure(
+      `The app did not go back to its login screens within ${
+        timeoutMs / 1000
+      } s; ${describeScreen(last.screen)}`
+    )
+  }
+  if (reached === 'landing') await openPasswordSignIn(ctx, role)
 }
 
 /**
