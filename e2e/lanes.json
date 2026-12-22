@@ -157,6 +157,7 @@
       "push": "capture",
       "scenarios": [
         "accounts/login/wallets#hello",
+        "accounts/login/pin#pinAndSwitch",
         "platform/devices/tour#tour"
       ]
     },
