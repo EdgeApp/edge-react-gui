@@ -5,7 +5,11 @@
 
 import { PNG } from 'pngjs'
 
-/** A box in the full image's pixels, as captured. */
+/**
+ * A box, in the unit its user states: the full image's pixels, as captured,
+ * in this module and in a golden's `regions`, and the points of the
+ * hierarchy's `bounds` in its `pointRegions`.
+ */
 export interface Box {
   x: number
   y: number

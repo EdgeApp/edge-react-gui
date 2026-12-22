@@ -19,7 +19,13 @@
       "world": "fresh",
       "funds": false,
       "push": "capture",
-      "scenarios": ["accounts/captcha/altcha#solved"]
+      "scenarios": [
+        "accounts/captcha/altcha#solved",
+        "accounts/captcha/hcaptcha#shown-and-passes",
+        "accounts/captcha/recaptcha#shown-and-passes",
+        "accounts/captcha/procaptcha#passes",
+        "accounts/captcha/procaptcha#fails"
+      ]
     },
     {
       "id": "LANE3",
