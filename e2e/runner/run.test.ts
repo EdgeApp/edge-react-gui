@@ -30,6 +30,7 @@ import {
   hideValues,
   type LanePhone,
   pickSurface,
+  resultLines,
   type RunSignal,
   type RunSignals,
   runTest,
@@ -181,6 +182,7 @@ describe('run', () => {
         id: IOS,
         deviceClass: 'ios-phone',
         lease: 'lease-1@lab',
+        model: 'iPhone15',
         os: 'ios',
         osMajor: 26,
         // What the harness's attach adds: the build the run installed.
@@ -537,7 +539,7 @@ export default {
     spec(`async ctx => {
       const { mkdirSync, writeFileSync } = require('node:fs')
       const { dirname, join } = require('node:path')
-      const file = join(ctx.handoff.runDir, 'goldens', 'accounts/login/wallets#hello/wallets-listed-ios-phone-ios26.png')
+      const file = join(ctx.handoff.runDir, 'goldens', 'accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-10x40-ios26.png')
       mkdirSync(dirname(file), { recursive: true })
       writeFileSync(file, 'a capture')
       ${then}
@@ -1353,13 +1355,14 @@ export default {
     const accepting = `async ctx => {
       const { mkdirSync, writeFileSync } = require('node:fs')
       const { dirname, join } = require('node:path')
-      const file = join(ctx.handoff.runDir, 'goldens', 'accounts/login/wallets#hello/wallets-listed-ios-phone-ios26.png')
+      const file = join(ctx.handoff.runDir, 'goldens', 'accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-10x40-ios26.png')
       mkdirSync(dirname(file), { recursive: true })
       writeFileSync(file, 'a new capture')
       return 'unbaselined'
     }`
     const b = await bench(spec(accepting))
-    const pinned = 'accounts/login/wallets#hello/wallets-listed-ios-phone-ios26'
+    const pinned =
+      'accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-10x40-ios26'
     const pin = join(b.checkout, 'e2e', 'goldens', 'edge', `${pinned}.sha256`)
     mkdirSync(dirname(pin), { recursive: true })
     const old = Buffer.from('the old golden')
@@ -1923,7 +1926,7 @@ export default {
       'e2e',
       'goldens',
       'edge',
-      'accounts/login/wallets#hello/wallets-listed-android-phone-android16.sha256'
+      'accounts/login/wallets#hello/wallets-listed-android-phone-Pixel6Pro-10x40-android16.sha256'
     )
     mkdirSync(dirname(pin), { recursive: true })
     writeFileSync(pin, `${'a'.repeat(64)}\n`)
@@ -1936,7 +1939,7 @@ export default {
         { name: 'Blocked' }
       )
     }
-    // An Android pin counts for the Android surface only:
+    // An Android pin counts for both surfaces, as an iPhone's reference:
     pinned.deps.config.apps = { 'edge-android': 'co.edgesecure.app' }
     const blocked = await runTest(
       pinned.deps,
@@ -1950,14 +1953,14 @@ export default {
       pinned.deps,
       options(pinned.testFile, { stack: 'p07', surface: 'ios-app' })
     )
-    assert.deepEqual(asked, [false, true, true, false])
+    assert.deepEqual(asked, [false, true, true, true])
   })
 
   it('accepts no goldens after a Mason outage or a refused key', async () => {
     const writing = `async ctx => {
       const { mkdirSync, writeFileSync } = require('node:fs')
       const { dirname, join } = require('node:path')
-      const file = join(ctx.handoff.runDir, 'goldens', 'accounts/login/wallets#hello/wallets-listed-ios-phone-ios26.png')
+      const file = join(ctx.handoff.runDir, 'goldens', 'accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-10x40-ios26.png')
       mkdirSync(dirname(file), { recursive: true })
       writeFileSync(file, 'a capture')
       for (const text of ['x', 'y'])
@@ -2031,7 +2034,7 @@ export default {
     const writing = (outcome: string): string => `async ctx => {
       const { mkdirSync, writeFileSync } = require('node:fs')
       const { dirname, join } = require('node:path')
-      const file = join(ctx.handoff.runDir, 'goldens', 'accounts/login/wallets#hello/wallets-listed-ios-phone-ios26.png')
+      const file = join(ctx.handoff.runDir, 'goldens', 'accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-10x40-ios26.png')
       mkdirSync(dirname(file), { recursive: true })
       writeFileSync(file, 'a capture')
       ${outcome}
@@ -2081,15 +2084,15 @@ export default {
       )
     }
     write(
-      'accounts/login/wallets#hello/wallets-listed-ios-phone-ios26',
+      'accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-10x40-ios26',
       Buffer.from('on 26')
     )
     write(
-      'accounts/login/wallets#hello/wallets-listed-ios-phone-ios27',
+      'accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-10x40-ios27',
       Buffer.from('on 27')
     )
     write(
-      'accounts/login/wallets#hello/wallets-listed-android-phone-android16',
+      'accounts/login/wallets#hello/wallets-listed-android-phone-Pixel6Pro-10x40-android16',
       Buffer.from('android')
     )
     const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
@@ -2101,11 +2104,13 @@ export default {
       'login',
       'wallets#hello'
     )
-    assert.deepEqual(readdirSync(dir), ['wallets-listed-ios-phone-ios26.png'])
+    assert.deepEqual(readdirSync(dir), [
+      'wallets-listed-ios-phone-iPhone15-10x40-ios26.png'
+    ])
     assert.ok(
-      readFileSync(join(dir, 'wallets-listed-ios-phone-ios26.png')).equals(
-        Buffer.from('on 26')
-      )
+      readFileSync(
+        join(dir, 'wallets-listed-ios-phone-iPhone15-10x40-ios26.png')
+      ).equals(Buffer.from('on 26'))
     )
     // On iOS 27 the other pin is the one:
     const c = await bench()
@@ -2115,7 +2120,7 @@ export default {
       'e2e',
       'goldens',
       'edge',
-      'accounts/login/wallets#hello/wallets-listed-ios-phone-ios27.sha256'
+      'accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-10x40-ios27.sha256'
     )
     mkdirSync(dirname(pin), { recursive: true })
     writeFileSync(pin, `${sha256Of(Buffer.from('on 27'))}\n`)
@@ -2123,7 +2128,7 @@ export default {
       objectKey(
         'master',
         'edge',
-        'accounts/login/wallets#hello/wallets-listed-ios-phone-ios27',
+        'accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-10x40-ios27',
         sha256Of(Buffer.from('on 27'))
       ),
       Buffer.from('on 27')
@@ -2138,7 +2143,7 @@ export default {
           'accounts',
           'login',
           'wallets#hello',
-          'wallets-listed-ios-phone-ios27.png'
+          'wallets-listed-ios-phone-iPhone15-10x40-ios27.png'
         )
       )
     )
@@ -2149,7 +2154,7 @@ export default {
       'e2e',
       'goldens',
       'edge',
-      'accounts/login/wallets#hello/wallets-listed-ios-phone-ios26.sha256'
+      'accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-10x40-ios26.sha256'
     )
     mkdirSync(dirname(missing), { recursive: true })
     writeFileSync(missing, `${'b'.repeat(64)}\n`)
@@ -2157,7 +2162,7 @@ export default {
     assert.equal(blocked.status, 'blocked')
     assert.match(
       blocked.reason ?? '',
-      /golden accounts\/login\/wallets#hello\/wallets-listed-ios-phone-ios26 is pinned at b{64}/
+      /golden accounts\/login\/wallets#hello\/wallets-listed-ios-phone-iPhone15-10x40-ios26 is pinned at b{64}/
     )
     assert.equal(d.fake.devices.leases.size, 0)
   })
@@ -2172,13 +2177,91 @@ export default {
     assert.equal(blocked.status, 'blocked')
     assert.equal(
       blocked.reason,
-      `${IOS} reports no OS version; the harness needs each role's OS (and its goldens' keys, <class>-<os><major>, need it too)`
+      `${IOS} reports no OS version; the harness needs each role's OS (and its goldens' keys, <class>-<Model>-<width>x<height>-<os><major>, need it too)`
     )
     assert.deepEqual(result(blocked.runDir).runner.setupFailed, {
       phase: 'lease',
       role: 'phone'
     })
     assert.equal(plain.fake.devices.leases.size, 0)
+  })
+
+  it('takes the model from the hardware, never from the name an owner gave the phone', async () => {
+    const b = await bench()
+    b.fake.devices.phones[0].name = "Someone's iPhone 16"
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'passed', answer.reason)
+    const { phone } = result(answer.runDir).handoffDevices
+    assert.equal(phone.model, 'iPhone15')
+    assert.ok(!JSON.stringify(phone).includes('Someone'))
+    // Without a hardware model, the name does not stand in for it:
+    const c = await bench()
+    c.fake.devices.phones[0].name = 'iPhone 15'
+    c.fake.devices.phones[0].model = undefined
+    const blocked = await runTest(c.deps, options(c.testFile, { stack: 'p07' }))
+    assert.equal(blocked.status, 'blocked')
+    assert.match(blocked.reason ?? '', /reports no model/)
+  })
+
+  it('blocks a device whose model is missing or unknown', async () => {
+    for (const [model, said] of [
+      [undefined, 'reports no model'],
+      [
+        'iPhone99,9',
+        'reports the model iPhone99,9, which e2e/runner/models.json does not name'
+      ]
+    ] as const) {
+      const b = await bench()
+      b.fake.devices.phones[0].model = model
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.equal(answer.status, 'blocked')
+      assert.equal(
+        answer.reason,
+        `${IOS} ${said}; its goldens' keys, <class>-<Model>-<width>x<height>-<os><major>, need its marketing name`
+      )
+      assert.equal(b.fake.devices.leases.size, 0)
+    }
+  })
+
+  it("prints an unbaselined golden's candidate, and what to compare it with", () => {
+    const linesOf = (references?: unknown): string[] =>
+      resultLines({
+        checkpoints: [
+          {
+            id: 'home',
+            status: 'unbaselined',
+            layers: {
+              invariants: 'passed',
+              expect: 'passed',
+              golden: {
+                verdict: 'unbaselined',
+                candidate: 'goldens/new.png',
+                references
+              }
+            }
+          }
+        ]
+      })
+    const head = [
+      'checkpoint home: unbaselined — invariants passed, expect passed, golden unbaselined',
+      '  candidate goldens/new.png'
+    ]
+    assert.deepEqual(
+      linesOf([{ key: 'a', image: 'goldens-in/a.png' }, { key: 'b' }]),
+      [
+        ...head,
+        '  reference goldens-in/a.png',
+        '  reference b: no stage holds its image'
+      ]
+    )
+    for (const none of [[], undefined])
+      assert.deepEqual(linesOf(none), [
+        ...head,
+        '  no golden on any device: a new checkpoint, for Paul to look at'
+      ])
   })
 
   it('tells a failure from golden layers alone', () => {

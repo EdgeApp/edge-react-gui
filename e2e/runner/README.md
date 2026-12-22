@@ -687,13 +687,13 @@ it; a test file of another checkout blocks. In order:
    the end.
 5. The fixtures the spec declares, restored through the control server. A
    secret world is sent with the request, without its credentials.
-6. For each role, a lease (Devices). Each leased phone's OS, from Mason's
-   listing (`platform`, and the major of `osVersion`), goes into the
-   handoff as `os` and `osMajor`. A phone that reports no OS version blocks
-   when the scenario has goldens (pins, or `--accept-goldens`), since its
-   golden keys cannot be formed.
-7. The scenario's pinned goldens for each leased phone's class and OS
-   major, fetched into `<run dir>/goldens-in/` (Goldens). Then, for each
+6. For each role, a lease (Devices). Each leased phone's model and OS, from
+   Mason's listing (`model`, named by `models.json`; `platform`, and the
+   major of `osVersion`), go into the handoff as `model`, `os` and
+   `osMajor`. A phone that reports no OS version, or a model `models.json`
+   does not name, blocks, since its golden keys cannot be formed.
+7. The scenario's pinned goldens for each leased phone's class, model and OS
+   major, and other devices' where it has none, fetched into `<run dir>/goldens-in/` (Goldens). Then, for each
    phone, the build: downloaded from the builds server
    once per build id into `buildsDir`, within an hour (holding
    `<buildsDir>/<id>/edge-e2e.lock`, which another run waits for until
@@ -1027,19 +1027,24 @@ coming up: `stack status` lists it.
 
 Golden images live in the private testing bucket (`TESTING_SPACE`) as
 `goldens/<stage>/edge/<goldenKey>.<sha256>.png`, where a golden key is
-`<spec id>#<scenario>/<checkpoint>-<device class>-<os><major>`: one per
-class and OS major version, since a new iOS or Android draws the same screen
-another way (`platform/devices/tour#tour/settings-scrolled-ios-phone-ios26`,
-`…-ios-phone-ios27`, `…-android-phone-android16`). A GUI commit pins each
+`<spec id>#<scenario>/<checkpoint>-<device class>-<Model>-<width>x<height>-<os><major>`:
+one per model, screen size and OS major version, since each draws the same
+screen another way
+(`platform/devices/tour#tour/settings-scrolled-ios-phone-iPhone15-1178x2556-ios27`,
+`…-android-phone-Pixel6Pro-1440x3120-android17`). An image stored under the
+old key, `…-<device class>-<os><major>`, is still found by its pin's hash; a
+pin under one blocks, saying how to rename it. A GUI commit pins each
 one in `e2e/goldens/edge/<goldenKey>.sha256`, and `e2e/goldens.json` names
 the directory and each stage's parents. A branch's stage is its name with
 `/` turned into `_`; `develop` and `master` are the shared stages.
 
 - **Before the scenario**, once the phones are leased, the scenario's pins
-  for each phone's class and OS major are fetched from the run's stage, then
-  its parents in order, into `<run dir>/goldens-in/`. A pin no stage holds
-  blocks, naming it. A phone on an OS major with no pin yet has no golden:
-  its checkpoints are `unbaselined` until one is accepted.
+  for each phone's class, model and OS major are fetched from the run's
+  stage, then its parents in order, into `<run dir>/goldens-in/`. A pin no
+  stage holds blocks, naming it. A phone with no pin yet has no golden: its
+  checkpoints are `unbaselined` until one is accepted, and the other devices'
+  images are fetched for the agent judging the run to compare with
+  (`e2e/README.md`, A new device).
 - **`run … --accept-goldens <checkpoint>…`** uploads those checkpoints'
   candidates (`<run dir>/goldens/<goldenKey>.png`) into the run's own stage
   and rewrites their pins in the checkout. It never accepts into `develop`
