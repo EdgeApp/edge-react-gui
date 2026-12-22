@@ -1,10 +1,5 @@
-import { ELEMENT_TIMEOUT_MS } from '../../../core/device'
 import { defineHarness } from '../../../core/e2eSpec'
-import {
-  pickUsername,
-  setPassword,
-  typeNewPin
-} from '../../../rigs/credentials'
+import { pickUsername, typeNewPin } from '../../../rigs/credentials'
 import { cliLogout } from '../../../rigs/edgeCli'
 import { launchCleared } from '../../../rigs/launch'
 import { signInWithPassword } from '../../../rigs/login'
@@ -21,21 +16,11 @@ import {
   openSettings,
   openSideMenu
 } from '../../../rigs/sideMenu'
+import { finishSignUp } from '../../../rigs/signUp'
 import { tapFirm } from '../../../rigs/tap'
 
 /** How long the login server and the app may take to make the guest account. */
 const CREATE_MS = 60000
-
-/** How long the upgrade's review scene may take to show Create after Confirm. */
-const REVIEW_MS = 60000
-
-/** How each of the four terms of a backup begins. */
-const TERMS = [
-  'I understand that my funds are held securely',
-  'I understand that if I lose this device',
-  'I understand that if I lose my username and password',
-  'I understand that I am responsible for safekeeping'
-]
 
 export default defineHarness({
   id: 'accounts/light/backup',
@@ -132,17 +117,7 @@ export default defineHarness({
       })
       await tapFirm(device, { text: '^Get Started$' })
       await pickUsername(ctx, guest.username, 'phone')
-      await setPassword(ctx, guest.password, 'phone')
-      for (const term of TERMS) await tapFirm(device, { text: term })
-      await tapFirm(device, { text: '^Confirm$' })
-      // The review scene slides its button in, which can swallow a tap:
-      await device.assertVisible({ text: '^Create$', timeout: REVIEW_MS })
-      await device.waitForAnimationToEnd({})
-      await tapFirm(device, { text: '^Create$' })
-      await device.assertNotVisible({
-        text: '^Create$',
-        timeout: ELEMENT_TIMEOUT_MS
-      })
+      await finishSignUp(ctx, { password: guest.password }, 'phone')
 
       await tapFirm(device, { text: '^Receive$' })
       await ctx.checkpoint('receive', {
