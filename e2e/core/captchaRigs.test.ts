@@ -9,13 +9,20 @@ import {
 
 import {
   challengeLog,
+  checkWidget,
   HELD_MAXIMUM,
   holdChallenge,
   OFF_SIGN_UP_RATES,
+  openChallenge,
   releaseChallenge,
+  requireUnanswered,
   requireVerified,
+  signUpPastWidget,
+  tapWidget,
   waitForChallenge,
   waitForSolved,
+  widgetRegions,
+  widgetText,
   withCaptcha
 } from '../rigs/captcha'
 import {
@@ -28,6 +35,7 @@ import {
   typeUsername,
   USERNAME_TRIES
 } from '../rigs/credentials'
+import { WELCOME_TEXT } from '../rigs/launch'
 import { SIGN_IN_TEXT } from '../rigs/login'
 import { finishSignUp, landOnHome, openSignUp } from '../rigs/signUp'
 import { waitGone } from '../rigs/waitGone'
@@ -398,6 +406,308 @@ describe('waitForChallenge', () => {
 })
 
 /**
+ * The challenge page as an iPhone lists it: one point is one CSS pixel. The
+ * web view and its form are where a phone had them.
+ */
+const iosPage = (children: HierarchyNode[] = []): HierarchyNode => ({
+  type: 'WebView',
+  bounds: { x: 18, y: 214, width: 357, height: 319 },
+  children: [
+    { text: 'form', bounds: { x: 38, y: 234, width: 317, height: 162 } },
+    ...children
+  ]
+})
+
+/** The same page on an Android phone, at 3.5 pixels to a CSS pixel. */
+const androidPage = (children: HierarchyNode[] = []): HierarchyNode => ({
+  type: 'WebView',
+  bounds: { x: 64, y: 552, width: 1314, height: 1568 },
+  children: [
+    { id: 'container', bounds: { x: 134, y: 622, width: 1176, height: 556 } },
+    ...children
+  ]
+})
+
+describe('tapWidget', () => {
+  it.each([
+    [
+      'hcaptcha' as const,
+      iosPage([
+        {
+          text: 'I am human',
+          bounds: { x: 106, y: 263, width: 76, height: 19 }
+        }
+      ]),
+      '144, 273'
+    ],
+    [
+      'recaptcha' as const,
+      iosPage([
+        {
+          text: "Recaptcha requires verification. I'm not a robot",
+          bounds: { x: 57, y: 256, width: 29, height: 30 }
+        }
+      ]),
+      '72, 271'
+    ],
+    [
+      'recaptcha' as const,
+      androidPage([
+        {
+          id: 'recaptcha-anchor',
+          bounds: { x: 232, y: 699, width: 101, height: 101 }
+        }
+      ]),
+      '283, 750'
+    ]
+  ])("taps %s's checkbox by its element", async (provider, page, point) => {
+    const device = makeFakeDevice({ elements: [page] })
+    await tapWidget(contextOf(device), provider, 'phone')
+    expect(device.steps()).toEqual([
+      `assertVisible ${widgetText(provider)}`,
+      'hierarchy',
+      `tapOn ${point}`
+    ])
+  })
+
+  it.each([
+    ['hcaptcha' as const, '77, 273'],
+    ['recaptcha' as const, '73, 272'],
+    ['procaptcha' as const, '210, 270']
+  ])(
+    'works out where the page draws the checkbox of %s',
+    async (provider, point) => {
+      const device = makeFakeDevice({ elements: [iosPage()] })
+      await tapWidget(contextOf(device), provider)
+      expect(device.steps()).toContain(`tapOn ${point}`)
+    }
+  )
+
+  it('scales by the margin of a web view that lists nothing', async () => {
+    const empty = { ...androidPage(), children: undefined }
+    const device = makeFakeDevice({ elements: [{ children: [empty] }] })
+    await tapWidget(contextOf(device), 'recaptcha')
+    // The phone drew it at 283, 750, in a box of 101:
+    expect(device.steps()).toContain('tapOn 282, 758')
+  })
+
+  it.each([[[]], [[{ type: 'WebView' }]]])(
+    'never guesses without the bounds of a web view (%j)',
+    async elements => {
+      const device = makeFakeDevice({ elements })
+      const tapping = tapWidget(contextOf(device), 'hcaptcha')
+      await expect(tapping).rejects.toBeInstanceOf(HarnessError)
+      await expect(tapping).rejects.toThrow(
+        "no bounds for the challenge's web view"
+      )
+      expect(device.steps()).not.toContainEqual(expect.stringMatching(/^tapOn/))
+    }
+  )
+})
+
+describe('widgetRegions', () => {
+  it.each(['recaptcha' as const, 'procaptcha' as const])(
+    "is %s's box alone, whose notice is an element",
+    async provider => {
+      const height = provider === 'recaptcha' ? 77 : 81
+      const ios = makeFakeDevice({ elements: [iosPage()] })
+      expect(await widgetRegions(contextOf(ios), provider, 'phone')).toEqual([
+        { include: { x: 45, y: 234, width: 303, height } }
+      ])
+      const android = makeFakeDevice({ elements: [androidPage()] })
+      expect(await widgetRegions(contextOf(android), provider)).toEqual([
+        {
+          include: {
+            x: 190.75,
+            y: 622,
+            width: 303 * 3.5,
+            height: height * 3.5
+          }
+        }
+      ])
+    }
+  )
+
+  it("leaves out hcaptcha's notice, which no element has the box of", async () => {
+    const device = makeFakeDevice({ elements: [iosPage()] })
+    expect(await widgetRegions(contextOf(device), 'hcaptcha')).toEqual([
+      { include: { x: 45, y: 234, width: 303, height: 77 } },
+      { exclude: { x: 48, y: 281, width: 220, height: 28 } }
+    ])
+  })
+
+  it('is a harness error without a web view', async () => {
+    const device = makeFakeDevice()
+    await expect(
+      widgetRegions(contextOf(device), 'recaptcha')
+    ).rejects.toBeInstanceOf(HarnessError)
+  })
+})
+
+describe('checkWidget', () => {
+  beforeEach(() => {
+    jest.useFakeTimers()
+  })
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  const POINT = '77, 273'
+  const VERIFYING = ['Verifying', 'Verifying...']
+
+  /**
+   * A phone with a held hCaptcha on screen, whose taps on its checkbox do
+   * each of `taps` in turn. A challenge that closes comes back when the app
+   * is launched again.
+   */
+  function phone(taps: Array<'holds' | 'solves' | 'closes' | 'nothing'>): {
+    device: FakeDevice
+    stack: FakeStack
+  } {
+    const titles = [TITLE, CHALLENGE_TITLE]
+    const left = [...taps]
+    const device = makeFakeDevice({
+      screen: [...titles, WELCOME_TEXT, SIGN_IN_TEXT, 'Create account'],
+      elements: [iosPage()],
+      tapMoves: {
+        'Create account': show(...titles),
+        [POINT]: screen => {
+          const tap = left.shift()
+          if (tap === 'holds') show(...VERIFYING)(screen)
+          if (tap === 'solves' || tap === 'closes') hide(...titles)(screen)
+          if (tap === 'solves') stack.log += line('POST', '/captcha/AAA', 200)
+        }
+      }
+    })
+    const stack = makeStack({}, {}, device)
+    return { device, stack }
+  }
+  const count = (device: FakeDevice, step: RegExp): number =>
+    device.steps().filter(text => step.test(text)).length
+
+  it('leaves a held challenge up after one tap', async () => {
+    const { device, stack } = phone(['holds'])
+    await settle(checkWidget(stack.ctx, 'hcaptcha', 'phone'))
+    expect(count(device, /^tapOn 77, 273$/)).toBe(1)
+    expect(count(device, /^launchApp/)).toBe(0)
+  })
+
+  it('launches once more after an early finish', async () => {
+    const { device, stack } = phone(['solves', 'holds'])
+    await settle(checkWidget(stack.ctx, 'hcaptcha', 'phone'))
+    expect(count(device, /^tapOn 77, 273$/)).toBe(2)
+    expect(count(device, /^launchApp/)).toBe(1)
+    expect(stack.logs).toEqual([
+      'the held hcaptcha challenge was solved early; opening another'
+    ])
+  })
+
+  it('is a harness error after a second early finish', async () => {
+    const { device, stack } = phone(['solves', 'solves'])
+    const checking = settle(checkWidget(stack.ctx, 'hcaptcha'))
+    await expect(checking).rejects.toEqual(
+      new HarnessError('The held hcaptcha challenge was solved early twice')
+    )
+    expect(count(device, /^launchApp/)).toBe(1)
+  })
+
+  it('fails when the challenge closes with no answer', async () => {
+    const { stack } = phone(['closes'])
+    await expect(
+      settle(checkWidget(stack.ctx, 'hcaptcha'))
+    ).rejects.toBeInstanceOf(CheckpointFailure)
+  })
+
+  it('fails when the widget does not pass the tap', async () => {
+    const { stack } = phone(['nothing'])
+    const checking = settle(checkWidget(stack.ctx, 'hcaptcha'))
+    await expect(checking).rejects.toBeInstanceOf(CheckpointFailure)
+    await expect(checking).rejects.toThrow(
+      'The hcaptcha widget did not pass the user after a tap'
+    )
+  })
+})
+
+describe('openChallenge', () => {
+  it('launches, goes to the username scene and waits for the title', async () => {
+    const device = makeFakeDevice({
+      screen: [WELCOME_TEXT, SIGN_IN_TEXT, 'Create account'],
+      tapMoves: { 'Create account': show(TITLE) }
+    })
+    await openChallenge(contextOf(device), 'phone')
+    expect(device.steps().slice(-3)).toEqual([
+      `tapOn ${SIGN_IN_TEXT}`,
+      'tapOn Create account',
+      `assertVisible ${TITLE}`
+    ])
+  })
+})
+
+describe('signUpPastWidget', () => {
+  it('solves the challenge the username raises, then makes the account', async () => {
+    const taps = {
+      '^Create$': hide('^Create$'),
+      'undefined.textInput': show(TITLE),
+      '72, 271': (screen: string[]) => {
+        hide(TITLE)(screen)
+        show('Username available')(screen)
+        stack.log += line('POST', '/captcha/AAA', 200)
+      }
+    }
+    const device = makeFakeDevice({
+      screen: [
+        'undefined.clearIcon',
+        'undefined.textInput',
+        'I understand that my funds are held securely',
+        'I understand that if I lose this device',
+        'I understand that if I lose my username and password',
+        'I understand that I am responsible for safekeeping',
+        '^Next$',
+        '^Confirm$',
+        '^Create$',
+        'Your PIN is a 4 digit code',
+        'Choose Wallets to Add',
+        'nextButton',
+        'Buy Crypto'
+      ],
+      elements: [
+        iosPage([
+          {
+            id: 'recaptcha-anchor',
+            bounds: { x: 57, y: 256, width: 29, height: 30 }
+          }
+        ])
+      ],
+      tapMoves: taps
+    })
+    const stack = makeStack({}, {}, device)
+    await signUpPastWidget(
+      stack.ctx,
+      'recaptcha',
+      { username: 'bob', password: 'the-password', pin: '3690' },
+      'phone'
+    )
+    const steps = device.steps()
+    expect(steps.slice(0, 12)).toEqual([
+      'tapOn undefined.clearIcon',
+      'hierarchy',
+      'tapOn undefined.textInput',
+      'inputText bob',
+      'hierarchy',
+      `assertVisible ${TITLE}`,
+      `assertVisible ${widgetText('recaptcha')}`,
+      'hierarchy',
+      'tapOn 72, 271',
+      `assertNotVisible ${TITLE}`,
+      'assertVisible Username available',
+      'tapOn ^Next$'
+    ])
+    expect(steps).toContain('tapOn ^Create$')
+    expect(steps[steps.length - 1]).toBe('assertVisible Buy Crypto')
+  })
+})
+
+/**
  * Makes a phone's first `assertNotVisible` answer that the element is there,
  * whatever the screen shows by then, as an Android phone's sometimes does.
  */
@@ -553,6 +863,35 @@ describe('challengeLog', () => {
     expect(await challengeLog(stack.ctx, 0)).toEqual([
       { loads: 1, refusals: [403], answers: [200] }
     ])
+  })
+})
+
+describe('requireUnanswered', () => {
+  it('passes when nothing answered the newest challenge', async () => {
+    const stack = makeStack()
+    stack.log =
+      line('GET', '/captcha/AAA', 200) +
+      line('POST', '/captcha/AAA', 200) +
+      line('GET', '/captcha/BBB', 200)
+    await requireUnanswered(stack.ctx, 0)
+    expect(stack.logs).toEqual([
+      'challenges: [{"loads":1,"answers":[200]},{"loads":1,"answers":[]}]'
+    ])
+  })
+
+  it.each([
+    ['no page', '', 'The app loaded no challenge page'],
+    [
+      'an answer',
+      line('GET', '/captcha/AAA', 200) + line('POST', '/captcha/AAA', 400),
+      'The login server got an answer to the open challenge: 400'
+    ]
+  ])('fails on %s', async (_, log, message) => {
+    const stack = makeStack()
+    stack.log = log
+    await expect(requireUnanswered(stack.ctx, 0)).rejects.toEqual(
+      new CheckpointFailure(message)
+    )
   })
 })
 
