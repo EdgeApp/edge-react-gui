@@ -1,6 +1,55 @@
 {
   "scenarios": [
     {
+      "id": "accounts/captcha/altcha#solved",
+      "title": "Signing up through an Altcha challenge",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/LoginScene.tsx",
+        "src/actions/LoginActions.tsx",
+        "src/components/scenes/CreateWalletSelectCryptoScene.tsx",
+        "package.json",
+        "e2e/fixtures/stack/captcha.json"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "spec": "accounts/captcha/altcha",
+      "file": "e2e/tests/accounts/captcha/altcha.e2e.ts"
+    },
+    {
       "id": "accounts/delete/account#deleted",
       "title": "Deleting an account",
       "kind": "e2e",
