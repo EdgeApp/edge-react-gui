@@ -731,7 +731,7 @@ it; a test file of another checkout blocks. In order:
    ever signalled, and one `ps` cannot describe is waited for and left),
    its logs are kept, redacted, in `<run dir>/cli-engine-logs/`, and its
    home and the bundle's copy are removed, whatever failed before. A run
-   ended before that (Ctrl-C, SIGTERM, SIGKILL) leaves its session, and its
+   ended before that (by any signal) leaves its session, and its
    detached engine, which keeps a signed-in account syncing with the stack:
    each home names the run that opened it (`e2e-owner.json`: pid, start,
    bundle copy, stack). Every CLI build reaps first, before it reads the
@@ -766,8 +766,9 @@ it; a test file of another checkout blocks. In order:
     lease is asked for; one asked for already is waited for and released. A
     stack still coming up is taken down too: the bring-up stops, makes no
     machine after the signal, and a machine Mason is making at that moment
-    is waited for and destroyed. A second signal exits without waiting,
-    which can leave the leases and the stack behind. The same signal again
+    is waited for and destroyed. A second Ctrl-C or SIGTERM exits without
+    waiting, which can leave the leases and the stack behind; closing the
+    terminal during the cleanup does not cut it short. The same signal again
     within a second is the first one delivered twice (the terminal sends
     Ctrl-C to npm and the runner, and npm forwards it), and is ignored. The
     cleanup runs once, so the run's own end never repeats it, and the
