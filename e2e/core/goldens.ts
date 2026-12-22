@@ -46,46 +46,69 @@ export function osFitsClass(deviceClass: DeviceClass, os: string): boolean {
   return CLASS_OS[deviceClass] === os
 }
 
+/** The device a golden is drawn on, as its key names it. */
+export interface GoldenDevice {
+  deviceClass: DeviceClass
+  /** The marketing name, letters and digits only: `iPhone15`, `Pixel6Pro`. */
+  model: string
+  /** The screenshot's size, in pixels. */
+  width: number
+  height: number
+  os: Platform
+  osMajor: number
+}
+
 /**
- * `<spec id>#<scenario>/<checkpoint>-<device class>-<os><major>`, e.g.
- * `platform/devices/tour#tour/wallets-listed-ios-phone-ios26`. One model
- * draws differently on another OS major, so each major has its own golden.
+ * `<spec id>#<scenario>/<checkpoint>-<device class>-<Model>-<width>x<height>-<os><major>`,
+ * e.g. `platform/devices/tour#tour/settings-scrolled-ios-phone-iPhone15-1178x2556-ios27`.
+ * Another model, screen size or OS major draws the same screen another way,
+ * so each has its own golden.
  */
 export function goldenKey(
   specId: string,
   scenario: string,
   checkpoint: string,
-  deviceClass: DeviceClass,
-  os: Platform,
-  osMajor: number
+  device: GoldenDevice
 ): string {
-  return `${specId}#${scenario}/${checkpoint}-${deviceClass}-${os}${osMajor}`
+  const { deviceClass, model, width, height, os, osMajor } = device
+  return `${specId}#${scenario}/${checkpoint}-${deviceClass}-${model}-${width}x${height}-${os}${osMajor}`
 }
 
-/** A golden key, its class one of `DEVICE_CLASSES` and its OS major a positive integer. */
+const CLASS_PATTERN = DEVICE_CLASSES.join('|')
+
+/** A golden key, its class one of `DEVICE_CLASSES` and its numbers positive integers. */
 const KEY_PATTERN = new RegExp(
-  `^([\\w-]+(?:/[\\w-]+)*)#([\\w-]+)/([\\w-]+)-(${DEVICE_CLASSES.join(
-    '|'
-  )})-(ios|android)([1-9][0-9]*)$`
+  `^([\\w-]+(?:/[\\w-]+)*)#([\\w-]+)/([\\w-]+)-(${CLASS_PATTERN})-([A-Za-z0-9]+)-([1-9][0-9]*)x([1-9][0-9]*)-(ios|android)([1-9][0-9]*)$`
 )
 
+/** The old form of a key, which named the class and OS major alone. */
+const OLD_KEY_PATTERN = new RegExp(
+  `^(.+-(?:${CLASS_PATTERN}))-((?:ios|android)[1-9][0-9]*)$`
+)
+
+/** For a key in the old form, how to rename its pin; undefined for any other. */
+export function oldKeyProblem(key: string): string | undefined {
+  const match = OLD_KEY_PATTERN.exec(key)
+  if (match == null) return
+  const [, start, os] = match
+  return `${key} is an old golden key, with no model or screen size: rename its pin, the content unchanged, to ${start}-<Model>-<width>x<height>-${os}.sha256 for the device that drew the image (as in ios-phone-iPhone15-1178x2556-ios27); the runner still finds the stored image`
+}
+
 /**
- * A golden key's parts, or undefined for a string that is not one: no OS
- * major, or an OS its device class does not run.
+ * A golden key's parts, or undefined for a string that is not one: no model,
+ * size or OS major, or an OS its device class does not run.
  */
 export function parseGoldenKey(key: string):
-  | {
+  | (GoldenDevice & {
       specId: string
       scenario: string
       checkpoint: string
-      deviceClass: DeviceClass
-      os: Platform
-      osMajor: number
-    }
+    })
   | undefined {
   const match = KEY_PATTERN.exec(key)
   if (match == null) return
-  const [, specId, scenario, checkpoint, cls, osName, major] = match
+  const [, specId, scenario, checkpoint, cls, model, w, h, osName, major] =
+    match
   const deviceClass = DEVICE_CLASSES.find(known => known === cls)
   if (deviceClass == null || !osFitsClass(deviceClass, osName)) return
   const os = CLASS_OS[deviceClass]
@@ -94,6 +117,9 @@ export function parseGoldenKey(key: string):
     scenario,
     checkpoint,
     deviceClass,
+    model,
+    width: Number(w),
+    height: Number(h),
     os,
     osMajor: Number(major)
   }
@@ -169,4 +195,29 @@ export function listPinKeys(e2eDir: string, suiteDir: string): string[] {
       .split(sep)
       .join('/')
   )
+}
+
+/**
+ * The other devices' pins for `key`'s checkpoint: those of its OS, or of the
+ * other OS when it has none.
+ */
+export function otherDevicePins(
+  e2eDir: string,
+  suiteDir: string,
+  key: string
+): string[] {
+  const own = parseGoldenKey(key)
+  const others = listPinKeys(e2eDir, suiteDir)
+    .sort()
+    .flatMap(pin => {
+      const parts = parseGoldenKey(pin)
+      return pin !== key &&
+        parts?.specId === own?.specId &&
+        parts?.scenario === own?.scenario &&
+        parts?.checkpoint === own?.checkpoint
+        ? [{ pin, os: parts?.os }]
+        : []
+    })
+  const sameOs = others.filter(({ os }) => os === own?.os)
+  return (sameOs.length > 0 ? sameOs : others).map(({ pin }) => pin)
 }
