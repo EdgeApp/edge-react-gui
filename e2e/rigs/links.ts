@@ -5,7 +5,7 @@ import {
   hierarchyTexts,
   isCommandFailure
 } from '../core/device'
-import { CheckpointFailure } from '../core/result'
+import { CheckpointFailure, HarnessError } from '../core/result'
 import { PHONE_SYNC_MS } from './edgeCli'
 import { appName } from './permissions'
 import type { WaitClock } from './pollUntil'
@@ -23,6 +23,12 @@ export const CHOOSER_WAIT_MS = 5000
 /** Android's chooser for a link more than one app takes. */
 const CHOOSER_TITLE = 'Open with'
 const CHOOSER_ONCE = 'Just once'
+
+/**
+ * How many times `pickApp` swipes the chooser's list up to bring the app's
+ * row into view, as the runner's `pickChooserApp` does.
+ */
+export const CHOOSER_SWIPES = 3
 
 /**
  * The chooser's title, if one shows: "Open with", or "Open with <app>" when
@@ -44,14 +50,16 @@ const shows = (texts: string[], landing: string): boolean =>
  * role's app, just once. It looks until the chooser or `landing` (the text
  * the link lands on) shows, or `CHOOSER_WAIT_MS` has passed, and fails at
  * none of them: the checkpoint after it judges the screen. With no
- * `landing` it gives the app the whole `CHOOSER_WAIT_MS`, so pass none for
- * a link whose only landing shows before it opens. An iPhone has no chooser:
- * with a `landing` it returns at once, without one it waits as long, with
- * one look at its end.
+ * `landing` it gives the app the whole `CHOOSER_WAIT_MS` from the time the
+ * app was handed the link, after a chooser too, so pass none for a link
+ * whose only landing shows before it opens. An iPhone has no chooser: with
+ * a `landing` it returns at once, without one it waits as long, with one
+ * look at its end.
  *
  * The runner's `pickChooserApp` does the same for the stack link; specs may
- * not import the runner. Answers the time the link was opened, by the
- * clock's `now`.
+ * not import the runner. Answers the time the app was handed the link, by
+ * the clock's `now`: when `openLink` returned, or once a chooser has been
+ * answered.
  */
 export async function openAppLink(
   ctx: EdgeE2eContext,
@@ -67,24 +75,33 @@ export async function openAppLink(
     }
   } = clock
   const device = ctx.device(role)
+  // A deliberate fixed wait, to `until`, for a link that changes nothing on
+  // screen. Each round sleeps what is left, then looks: the look's answer
+  // goes unread, and is there only so that the wait is a loop that looks,
+  // as the step lint's `fixed-sleep` rule asks (`e2e/README.md`):
+  const waitOut = async (until: number): Promise<void> => {
+    for (;;) {
+      const left = until - now()
+      if (left > 0) await sleep(left)
+      await device.hierarchy()
+      if (now() >= until) return
+    }
+  }
   await device.openLink({ link })
   const opened = now()
   const deadline = opened + CHOOSER_WAIT_MS
   if (ctx.platform(role) !== 'android') {
-    if (landing != null) return opened
-    // Each round sleeps what is left before the deadline, then looks:
-    for (;;) {
-      const left = deadline - now()
-      if (left > 0) await sleep(left)
-      await device.hierarchy()
-      if (now() >= deadline) return opened
-    }
+    if (landing == null) await waitOut(deadline)
+    return opened
   }
   for (;;) {
     const texts = hierarchyTexts(await device.hierarchy())
     if (chooserTitleIn(texts) != null) {
       await pickApp(ctx, texts, role)
-      return opened
+      // The app gets the link only now, so its wait starts here:
+      const handed = now()
+      if (landing == null) await waitOut(handed + CHOOSER_WAIT_MS)
+      return handed
     }
     if (landing != null && shows(texts, landing)) return opened
     if (now() >= deadline) return opened
@@ -95,6 +112,10 @@ export async function openAppLink(
 /**
  * Answers Android's chooser with the role's app: "Just once" when the title
  * names it, else its row by the whole name, then "Just once" if asked.
+ * Android may lay the list out with the row below the fold, so the list is
+ * swiped up until the row shows, at most `CHOOSER_SWIPES` times. A row that
+ * never shows, or cannot be tapped, is the harness's failure, naming what
+ * the chooser showed: the app has not been handed the link.
  */
 async function pickApp(
   ctx: EdgeE2eContext,
@@ -103,13 +124,34 @@ async function pickApp(
 ): Promise<void> {
   const device = ctx.device(role)
   const name = appName(ctx, role)
-  if (chooserTitleIn(texts) === `${CHOOSER_TITLE} ${name}`) {
+  const title = chooserTitleIn(texts) ?? CHOOSER_TITLE
+  if (title === `${CHOOSER_TITLE} ${name}`) {
     await tapFirm(device, { text: CHOOSER_ONCE })
     return
   }
+  let seen = texts
+  for (let swipes = 0; !seen.includes(name); ++swipes) {
+    if (swipes >= CHOOSER_SWIPES)
+      throw new HarnessError(
+        `Android's "${title}" chooser shows no "${name}" row after ${CHOOSER_SWIPES} swipes, showing: ${seen.join(
+          ' | '
+        )}`
+      )
+    await device.swipe({ start: '50%, 85%', end: '50%, 45%' })
+    seen = hierarchyTexts(await device.hierarchy())
+  }
   // A phone matches a bare text against part of a label, and "Edge" is part
   // of "Edge Develop", so the row takes the whole name:
-  await tapFirm(device, { text: `^${name}$` })
+  try {
+    await tapFirm(device, { text: `^${name}$` })
+  } catch (error: unknown) {
+    if (!isCommandFailure(error)) throw error
+    throw new HarnessError(
+      `Android's "${title}" chooser lists "${name}", but its row could not be tapped, showing: ${seen.join(
+        ' | '
+      )}`
+    )
+  }
   await device.tapOn({ text: CHOOSER_ONCE, optional: true })
 }
 
@@ -126,11 +168,18 @@ const DROPDOWN_CLOSE = 'alertDropdownClose'
 const REPORT_ERROR = 'Report Error'
 
 /**
+ * How a dropdown's message starts (`alert_dropdown_alert`,
+ * `alert_dropdown_warning`), which picks its texts out of the screen's.
+ */
+const DROPDOWN_PREFIXES = ['Alert! ', 'Warning! ']
+
+/**
  * Lets a WalletConnect link's pairing end before the next step. No dapp
  * answers the scenario's pairing, so the app gives up 20 s after the link
  * and raises a persistent error dropdown, after the scene has gone, at most
  * once per link. Waits until `openedAt + WC_SETTLE_MS`, looks once, closes
- * the dropdown if it shows, and asserts that no error is left.
+ * the dropdown if it shows, logging what it said, since the same tap would
+ * clear any other WalletConnect error, and asserts that no error is left.
  */
 export async function settleWalletConnect(
   ctx: EdgeE2eContext,
@@ -152,8 +201,17 @@ export async function settleWalletConnect(
     if (left > 0) await sleep(left)
     const tree = await device.hierarchy()
     if (now() < deadline) continue
-    if (findInHierarchy(tree, { id: DROPDOWN_CLOSE }) != null)
+    if (findInHierarchy(tree, { id: DROPDOWN_CLOSE }) != null) {
+      const said = hierarchyTexts(tree).filter(text =>
+        DROPDOWN_PREFIXES.some(prefix => text.startsWith(prefix))
+      )
+      ctx.log(
+        `closing the error dropdown WalletConnect left: ${
+          said.length === 0 ? 'no message found' : said.join(' | ')
+        }`
+      )
       await tapFirm(device, { id: DROPDOWN_CLOSE })
+    }
     await device.assertNotVisible({
       text: REPORT_ERROR,
       timeout: ELEMENT_TIMEOUT_MS

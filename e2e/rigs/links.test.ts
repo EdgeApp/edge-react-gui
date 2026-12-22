@@ -2,13 +2,14 @@ import { describe, expect, it } from '@jest/globals'
 
 import { edgeLoginLinkOf } from '../core/appLinks'
 import type { HierarchyNode } from '../core/device'
-import { CheckpointFailure } from '../core/result'
+import { CheckpointFailure, HarnessError } from '../core/result'
 import { makeDeviceContext } from '../test/deviceContext'
 import { inTurn, makeFakeClock } from '../test/fakeClock'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
 import { PHONE_SYNC_MS } from './edgeCli'
 import {
   acceptScamWarning,
+  CHOOSER_SWIPES,
   CHOOSER_WAIT_MS,
   LINK_POLL_MS,
   openAppLink,
@@ -133,9 +134,102 @@ describe('openAppLink on Android', () => {
       ['Just once']
     )
     const { clock, sleeps } = makeFakeClock()
-    await openAppLink(makeDeviceContext(device), LINK, LANDING, 'phone', clock)
+    const opened = clock.now()
+    // The time the app was handed the link, once the chooser was answered:
+    expect(
+      await openAppLink(
+        makeDeviceContext(device),
+        LINK,
+        LANDING,
+        'phone',
+        clock
+      )
+    ).toBe(opened + 3 * LINK_POLL_MS)
     expect(sleeps).toEqual([LINK_POLL_MS, LINK_POLL_MS, LINK_POLL_MS])
     expect(device.steps().slice(-1)).toEqual(['tapOn Just once'])
+  })
+
+  it('gives the app its whole wait after a chooser when there is no landing', async () => {
+    // The chooser's screen can still show at the next look:
+    const device = deviceShowing(
+      [[], ['Open with Edge Develop', 'Just once'], ['Assets']],
+      ['Just once']
+    )
+    const { clock, sleeps } = makeFakeClock()
+    const opened = clock.now()
+    expect(
+      await openAppLink(
+        makeDeviceContext(device),
+        LINK,
+        undefined,
+        'phone',
+        clock
+      )
+    ).toBe(opened + LINK_POLL_MS)
+    expect(count(device, 'tapOn')).toBe(1)
+    expect(sleeps.reduce((sum, ms) => sum + ms, 0)).toBe(
+      LINK_POLL_MS + CHOOSER_WAIT_MS
+    )
+  })
+
+  it("swipes the chooser up until the app's row shows", async () => {
+    const device = deviceShowing(
+      [
+        ['Open with', 'Edge', 'Bitcoin Wallet'],
+        ['Open with', 'Bitcoin Wallet', 'Mail'],
+        ['Open with', 'Mail', 'Edge Develop']
+      ],
+      ['^Edge Develop$']
+    )
+    const { clock } = makeFakeClock()
+    await openAppLink(makeDeviceContext(device), LINK, LANDING, 'phone', clock)
+    expect(device.steps()).toEqual([
+      `openLink ${LINK}`,
+      'hierarchy',
+      'swipe',
+      'hierarchy',
+      'swipe',
+      'hierarchy',
+      'tapOn ^Edge Develop$',
+      'tapOn Just once'
+    ])
+  })
+
+  it("fails as the harness, naming the chooser, when the app's row never shows", async () => {
+    const device = deviceShowing([['Open with', 'Edge', 'Bitcoin Wallet']])
+    const { clock } = makeFakeClock()
+    const error = await openAppLink(
+      makeDeviceContext(device),
+      LINK,
+      LANDING,
+      'phone',
+      clock
+    ).catch((error: unknown) => error)
+    expect(error).toEqual(
+      new HarnessError(
+        `Android's "Open with" chooser shows no "Edge Develop" row after ${CHOOSER_SWIPES} swipes, showing: Open with | Edge | Bitcoin Wallet`
+      )
+    )
+    expect(count(device, 'swipe')).toBe(CHOOSER_SWIPES)
+    expect(count(device, 'tapOn')).toBe(0)
+  })
+
+  it("fails as the harness when the app's row cannot be tapped", async () => {
+    // Listed in the hierarchy, but no tap finds it:
+    const device = deviceShowing([['Open with', 'Edge Develop']])
+    const { clock } = makeFakeClock()
+    const error = await openAppLink(
+      makeDeviceContext(device),
+      LINK,
+      LANDING,
+      'phone',
+      clock
+    ).catch((error: unknown) => error)
+    expect(error).toEqual(
+      new HarnessError(
+        `Android's "Open with" chooser lists "Edge Develop", but its row could not be tapped, showing: Open with | Edge Develop`
+      )
+    )
   })
 })
 
@@ -194,6 +288,7 @@ describe('openAppLink on an iPhone', () => {
 
 describe('settleWalletConnect', () => {
   const CLOSE = 'alertDropdownClose'
+  const MESSAGE = 'Alert! Connection timed out'
   const BOUNDS = { x: 300, y: 40, width: 20, height: 20 }
 
   /**
@@ -210,7 +305,7 @@ describe('settleWalletConnect', () => {
     const sync = (): void => {
       device.screen.length = 0
       if (showsAt != null && !closed && clock.now() >= showsAt)
-        device.screen.push(CLOSE, 'Report Error')
+        device.screen.push(CLOSE, MESSAGE, 'Report Error')
     }
     device.hierarchy = async () => {
       sync()
@@ -263,12 +358,16 @@ describe('settleWalletConnect', () => {
   it('closes a dropdown that showed early', async () => {
     const { clock, sleeps } = makeFakeClock()
     const device = dropdownDevice(clock, 0)
+    const logs: string[] = []
     await settleWalletConnect(
-      makeDeviceContext(device),
+      makeDeviceContext(device, 'android', logs),
       clock.now(),
       'phone',
       clock
     )
+    expect(logs).toEqual([
+      `closing the error dropdown WalletConnect left: ${MESSAGE}`
+    ])
     expect(sleeps).toEqual([WC_SETTLE_MS])
     expect(device.steps()).toEqual([
       'hierarchy',
