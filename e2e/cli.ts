@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 
-import { makeControlClient, readStackHandle } from './core/control'
+import { asStackHandle, makeControlClient } from './core/control'
 import { openNodeContext } from './core/edgeNode'
 import { normalizedNeeds } from './core/harness'
 import { writeManifest } from './core/manifest'
@@ -18,7 +18,7 @@ import {
 import {
   buildWorld,
   type OpenContext,
-  readStackHarnessKey,
+  stackHarnessKey,
   verifyWorld,
   type WorldSpec,
   writeWorld
@@ -137,9 +137,10 @@ async function worldCommand(
   }
   if (flags.stack == null) throw new UsageError(`--stack is required\n${USAGE}`)
 
-  const handle = readStackHandle(flags.stack)
+  const stackFile: unknown = JSON.parse(readFileSync(flags.stack, 'utf8'))
+  const handle = asStackHandle(stackFile)
   // The stack's own harness pair, which only its handle holds:
-  const harness = readStackHarnessKey(flags.stack)
+  const harness = stackHarnessKey(stackFile, flags.stack)
   const scratchDir = mkdtempSync(join(tmpdir(), 'edge-e2e-world-'))
   const worldDeps = {
     control: makeControlClient(handle.control, deps.fetch),
