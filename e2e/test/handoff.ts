@@ -22,6 +22,7 @@ export function makeHandoff(dir: string, over: Partial<Handoff> = {}): Handoff {
         id: 'device-1',
         deviceClass: 'ios-phone',
         lease: 'lease-1',
+        model: 'iPhone15',
         os: 'ios',
         osMajor: 26,
         attach: { appFile: '/builds/edge.ipa', typingFrequency: 10 }

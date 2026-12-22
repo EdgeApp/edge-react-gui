@@ -98,13 +98,15 @@ export interface Live {
 
 /**
  * One role's device as the runner hands it: the Mason device id, the lease it
- * holds, and the OS and its major from Mason's device listing, which the
- * golden key names.
+ * holds, and the model, the OS and its major from Mason's device listing,
+ * which the golden key names.
  */
 export interface HandoffDevice {
   id: string
   deviceClass: DeviceClass
   lease: string
+  /** The marketing name, letters and digits only: `iPhone15`. */
+  model: string
   os: Platform
   /** A positive integer, e.g. 26 for iOS 26.4. */
   osMajor: number
@@ -259,11 +261,12 @@ export function handoffProblem(
 }
 
 /**
- * What is wrong with a role's device OS on the chosen surface: no os or
- * osMajor, a major that is not a positive integer, or an OS its class does
- * not run. The runner fills these, so a fault here is the runner's.
+ * What is wrong with a role's device on the chosen surface: no model, os or
+ * osMajor, a model that is not letters and digits, a major that is not a
+ * positive integer, or an OS its class does not run. The runner fills these,
+ * so a fault here is the runner's.
  */
-export function deviceOsProblem(
+export function deviceSpecProblem(
   spec: EdgeE2eSpec,
   surface: Surface,
   devices: Handoff['devices']
@@ -272,6 +275,10 @@ export function deviceOsProblem(
     const device: Partial<HandoffDevice> = devices[role.role] ?? {}
     const os: unknown = device.os
     const osMajor: unknown = device.osMajor
+    const model: unknown = device.model
+    if (typeof model !== 'string' || !/^[A-Za-z0-9]+$/.test(model)) {
+      return `Role ${role.role}: the handoff's device has no model of letters and digits`
+    }
     if (os == null) return `Role ${role.role}: the handoff's device has no os`
     if (osMajor == null) {
       return `Role ${role.role}: the handoff's device has no osMajor`
@@ -386,8 +393,8 @@ export async function runScenario(
 
     const surface = pickSurface(spec, handoff.devices, handoff.surface)!
     result.surface = surface
-    const osProblem = deviceOsProblem(spec, surface, handoff.devices)
-    if (osProblem != null) throw new HarnessError(osProblem)
+    const deviceProblem = deviceSpecProblem(spec, surface, handoff.devices)
+    if (deviceProblem != null) throw new HarnessError(deviceProblem)
     const appId = handoff.apps[SURFACE_APP[surface]]!
     const platform = SURFACE_PLATFORM[surface]
     const accounts: WorldAccount[] = []
@@ -410,12 +417,13 @@ export async function runScenario(
       {
         device: EdgeDevice
         deviceClass: DeviceClass
+        model: string
         os: Platform
         osMajor: number
       }
     > = {}
     for (const role of roles) {
-      const { id, os, osMajor, attach } = handoff.devices[role.role]
+      const { id, model, os, osMajor, attach } = handoff.devices[role.role]
       result.devices[role.role] = { id, deviceClass: role.needs.class }
       const device = await live.mason
         .attach({ device: id, platform, appId, noAppInstall: true, ...attach })
@@ -431,6 +439,7 @@ export async function runScenario(
       devices[role.role] = {
         device,
         deviceClass: role.needs.class,
+        model,
         os,
         osMajor
       }
@@ -474,7 +483,8 @@ export async function runScenario(
         log,
         device: deviceOf,
         deviceClass: role => devices[role].deviceClass,
-        deviceOs: role => ({
+        deviceSpec: role => ({
+          model: devices[role].model,
           os: devices[role].os,
           osMajor: devices[role].osMajor
         }),
