@@ -1,15 +1,23 @@
 import { describe, expect, it } from '@jest/globals'
 
+import { edgeLoginLinkOf } from '../core/appLinks'
 import { CheckpointFailure } from '../core/result'
 import { type FakeCliAnswer, makeCliContext } from '../test/fakeCli'
 import { inTurn, makeFakeClock } from '../test/fakeClock'
 import {
+  cliAccountInfo,
   cliApproveVoucher,
+  cliCancelEdgeLogin,
+  cliEdgeLoginHeld,
   cliEnable2fa,
   cliRejectVoucher,
+  cliRequestEdgeLogin,
+  cliSessionCount,
+  cliWaitForEdgeLogin,
   cliWaitForVoucher,
   cliWaitForWalletName,
   cliWalletChanges,
+  EDGE_LOGIN_HOLD_MS,
   lockIdOf,
   PEER_POLL_MS,
   PEER_SYNC_MS
@@ -211,5 +219,209 @@ describe('cliEnable2fa', () => {
     await expect(cliEnable2fa(ctx)).rejects.toThrow(
       /^edge-cli enable-otp answered an unexpected shape: .*otpKey/
     )
+  })
+})
+
+describe('cliAccountInfo', () => {
+  it('answers who the session is, cleaned of the rest', async () => {
+    const { ctx, calls } = makeCliContext(() =>
+      json({
+        username: 'e2e-user',
+        sessionId: 'sess_1',
+        rootLoginId: 'root',
+        edgeLogin: true,
+        isDuressAccount: false,
+        canDuressLogin: false,
+        recoveryKey: null,
+        otpEnabled: false
+      })
+    )
+    expect(await cliAccountInfo(ctx)).toEqual({
+      username: 'e2e-user',
+      edgeLogin: true,
+      isDuressAccount: false,
+      canDuressLogin: false,
+      recoveryKey: null
+    })
+    expect(calls).toEqual([['account-info']])
+  })
+
+  it('fails on a missing field', async () => {
+    const { ctx } = makeCliContext(() =>
+      json({
+        username: 'e2e-user',
+        isDuressAccount: false,
+        canDuressLogin: false,
+        recoveryKey: null
+      })
+    )
+    await expect(cliAccountInfo(ctx)).rejects.toThrow(
+      /^edge-cli account-info answered an unexpected shape: .*edgeLogin/
+    )
+  })
+})
+
+describe('cliSessionCount', () => {
+  it('counts the sessions the engine lists', async () => {
+    const sessions = inTurn([[], [{ sessionId: 'sess_1…' }]])
+    const { ctx, calls } = makeCliContext(() => json(sessions()))
+    expect(await cliSessionCount(ctx)).toBe(0)
+    expect(await cliSessionCount(ctx)).toBe(1)
+    expect(calls).toEqual([['engine-sessions'], ['engine-sessions']])
+  })
+})
+
+describe('Edge login', () => {
+  const LOBBY = '7pVvZ3Ksd2Nq'
+  const pendingLogin = (
+    fields: Record<string, unknown> = {}
+  ): Record<string, unknown> => ({
+    objectId: 'pending_1',
+    pendingId: 'pending_1',
+    kind: 'pendingLogin',
+    expiresAt: null,
+    lobbyId: LOBBY,
+    uri: edgeLoginLinkOf(LOBBY),
+    state: 'pending',
+    username: null,
+    session: null,
+    error: null,
+    ...fields
+  })
+  const done = (username: string): Record<string, unknown> =>
+    pendingLogin({
+      state: 'done',
+      username,
+      session: { sessionId: 'sess_1', username, loginMethod: 'edge' }
+    })
+  const pollCtx = (
+    looks: Array<Record<string, unknown>>
+  ): ReturnType<typeof makeCliContext> => {
+    const next = inTurn(looks)
+    return makeCliContext(() => json(next()))
+  }
+
+  it('requests a login without waiting, and answers its id and link', async () => {
+    const { ctx, calls } = pollCtx([pendingLogin()])
+    expect(await cliRequestEdgeLogin(ctx)).toEqual({
+      pendingId: 'pending_1',
+      uri: edgeLoginLinkOf(LOBBY)
+    })
+    expect(calls).toEqual([['request-edge-login', '--no-wait']])
+  })
+
+  it("refuses a request that is not pending, or not the lobby's link", async () => {
+    for (const [fields, said] of [
+      [{ state: 'closed' }, 'answered state closed, not pending'],
+      [
+        { uri: edgeLoginLinkOf('other') },
+        `answered the link ${edgeLoginLinkOf(
+          'other'
+        )}, not the lobby's ${edgeLoginLinkOf(LOBBY)}`
+      ]
+    ] as const) {
+      const { ctx } = pollCtx([pendingLogin(fields)])
+      await expect(cliRequestEdgeLogin(ctx)).rejects.toThrow(
+        new CheckpointFailure(`edge-cli request-edge-login ${said}`)
+      )
+    }
+  })
+
+  it("waits for a later done, with the account's session", async () => {
+    const { ctx, calls } = pollCtx([
+      pendingLogin(),
+      pendingLogin({ state: 'started' }),
+      done('e2e-user')
+    ])
+    const { clock, sleeps } = makeFakeClock()
+    await cliWaitForEdgeLogin(ctx, 'pending_1', 'e2e-user', clock)
+    expect(sleeps).toEqual([PEER_POLL_MS, PEER_POLL_MS])
+    expect(calls).toEqual(Array(3).fill(['poll-edge-login', 'pending_1']))
+  })
+
+  it('waits while done has no session yet', async () => {
+    const { ctx } = pollCtx([pendingLogin({ state: 'done' }), done('e2e-user')])
+    const { clock, sleeps } = makeFakeClock()
+    await cliWaitForEdgeLogin(ctx, 'pending_1', 'e2e-user', clock)
+    expect(sleeps).toEqual([PEER_POLL_MS])
+  })
+
+  it('fails at once on error, closed, or a failed session', async () => {
+    for (const [fields, said] of [
+      [
+        { state: 'error', error: 'Lobby expired' },
+        'state error (Lobby expired)'
+      ],
+      [{ state: 'closed' }, 'state closed'],
+      [{ state: 'done', error: 'No session' }, 'state done (No session)']
+    ] as const) {
+      const { ctx, calls } = pollCtx([pendingLogin(fields), done('e2e-user')])
+      const { clock, sleeps } = makeFakeClock()
+      await expect(
+        cliWaitForEdgeLogin(ctx, 'pending_1', 'e2e-user', clock)
+      ).rejects.toThrow(
+        new CheckpointFailure(`edge-cli's Edge login ended in ${said}`)
+      )
+      expect(sleeps).toEqual([])
+      expect(calls).toHaveLength(1)
+    }
+  })
+
+  it('fails on a session of another account', async () => {
+    const { ctx } = pollCtx([done('someone-else')])
+    await expect(
+      cliWaitForEdgeLogin(ctx, 'pending_1', 'e2e-user', makeFakeClock().clock)
+    ).rejects.toThrow(
+      new CheckpointFailure(
+        "edge-cli's Edge login signed in to someone-else, not e2e-user"
+      )
+    )
+  })
+
+  it('fails at its deadline naming the last state', async () => {
+    const { ctx } = pollCtx([pendingLogin({ state: 'started' })])
+    const { clock, sleeps } = makeFakeClock()
+    await expect(
+      cliWaitForEdgeLogin(ctx, 'pending_1', 'e2e-user', clock)
+    ).rejects.toThrow(
+      new CheckpointFailure(
+        "edge-cli's Edge login is not done within 90 s: it is last in state started"
+      )
+    )
+    expect(sleeps).toHaveLength(PEER_SYNC_MS / PEER_POLL_MS)
+  })
+
+  it('holds a pending login with no session for the whole hold', async () => {
+    const { ctx, calls } = pollCtx([pendingLogin()])
+    const { clock, sleeps } = makeFakeClock()
+    await cliEdgeLoginHeld(ctx, 'pending_1', clock)
+    expect(sleeps).toHaveLength(EDGE_LOGIN_HOLD_MS / PEER_POLL_MS)
+    expect(calls).toHaveLength(EDGE_LOGIN_HOLD_MS / PEER_POLL_MS + 1)
+  })
+
+  it('fails the hold at the look where the login moves on', async () => {
+    for (const [moved, said] of [
+      [done('e2e-user'), 'state done, with a session'],
+      [pendingLogin({ state: 'started' }), 'state started'],
+      [
+        pendingLogin({ session: { username: 'e2e-user' } }),
+        'state pending, with a session'
+      ]
+    ] as const) {
+      const { ctx, calls } = pollCtx([pendingLogin(), pendingLogin(), moved])
+      const { clock } = makeFakeClock()
+      await expect(cliEdgeLoginHeld(ctx, 'pending_1', clock)).rejects.toThrow(
+        new CheckpointFailure(
+          `edge-cli's denied Edge login left pending: it is in ${said}`
+        )
+      )
+      expect(calls).toHaveLength(3)
+    }
+  })
+
+  it('cancels by the pending id', async () => {
+    const { ctx, calls } = makeCliContext(() => json({ ok: true }))
+    await cliCancelEdgeLogin(ctx, 'pending_1')
+    expect(calls).toEqual([['cancel-request', 'pending_1']])
   })
 })
