@@ -575,6 +575,18 @@ describe('the golden and AI lint', () => {
     ])
   })
 
+  it('rejects a golden or an AI check on a checkpoint that takes no screenshot', () => {
+    const text = [
+      "await ctx.checkpoint('a', { screenshot: false, golden: {} })",
+      "await ctx.checkpoint('b', { screenshot: false, compare: 'ai', prompt: 'p' })",
+      "await ctx.checkpoint('c', { screenshot: false, expect: [{ text: 'x' }] })"
+    ].join('\n')
+    expect(lintCheckpoints('t.ts', text).map(v => [v.line, v.rule])).toEqual([
+      [1, 'judged-without-screenshot'],
+      [2, 'judged-without-screenshot']
+    ])
+  })
+
   it('rejects a pin that names no golden checkpoint of any spec', () => {
     writeFileSync(
       join(dir, 'goldens.json'),

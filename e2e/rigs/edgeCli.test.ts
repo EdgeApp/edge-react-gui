@@ -10,22 +10,29 @@ import {
   cliCancelEdgeLogin,
   cliEdgeLoginHeld,
   cliEnable2fa,
+  cliNewestTxid,
   cliReceiveAddress,
   cliRecoveryKey,
   cliRejectVoucher,
   cliRequestEdgeLogin,
+  cliSaveTxMetadata,
   cliSessionCount,
   cliSignIn,
   cliSignInRefused,
   cliSignInWithPin,
+  cliTxNotesByNewLogins,
   cliWaitForDuressLogin,
   cliWaitForEdgeLogin,
+  cliWaitForTransactions,
   cliWaitForVoucher,
   cliWaitForWalletName,
   cliWalletChanges,
+  cliWalletSync,
   EDGE_LOGIN_HOLD_MS,
   lockIdOf,
   PEER_POLL_MS,
+  PEER_RELOGIN_MS,
+  PEER_RELOGIN_PAUSE_MS,
   PEER_SYNC_MS
 } from './edgeCli'
 
@@ -656,5 +663,368 @@ describe('cliReceiveAddress', () => {
         'edge-cli get-addresses answered no address for wallet wallet1'
       )
     )
+  })
+})
+
+const TXID = 'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16'
+/** A transaction as `get-transactions` lists it, address and all. */
+const listed = (txid: string, notes?: string): object => ({
+  txid,
+  nativeAmount: '-1000',
+  ourReceiveAddresses: ['bc1qouraddress'],
+  metadata: notes == null ? undefined : { name: 'Payee', notes }
+})
+
+describe('cliWaitForTransactions', () => {
+  it('stops at the first count that reaches the stored one', async () => {
+    const counts = inTurn([0, 3, 7, 9])
+    const { ctx, calls } = makeCliContext(() =>
+      json({ numTransactions: counts() })
+    )
+    const { clock, sleeps } = makeFakeClock()
+    expect(await cliWaitForTransactions(ctx, 'wallet1', 7, clock)).toBe(7)
+    expect(calls).toEqual(
+      Array(3).fill(['get-num-transactions', '--wallet-id=wallet1'])
+    )
+    expect(sleeps).toEqual([PEER_POLL_MS, PEER_POLL_MS])
+  })
+
+  it('fails at its deadline naming the count it saw last', async () => {
+    const { ctx } = makeCliContext(() => json({ numTransactions: 4 }))
+    const { clock } = makeFakeClock()
+    await expect(
+      cliWaitForTransactions(ctx, 'wallet1', 7, clock)
+    ).rejects.toThrow(
+      new CheckpointFailure(
+        `edge-cli's wallet knows of 4 transactions within ${
+          PEER_SYNC_MS / 1000
+        } s, not the 7 it held`
+      )
+    )
+  })
+})
+
+describe('cliNewestTxid', () => {
+  it('reads the txid of the newest with --limit=1', async () => {
+    const { ctx, calls } = makeCliContext(() =>
+      json({ transactions: [listed(TXID)], total: 7 })
+    )
+    expect(await cliNewestTxid(ctx, 'wallet1')).toBe(TXID)
+    expect(calls).toEqual([
+      ['get-transactions', '--wallet-id=wallet1', '--limit=1']
+    ])
+  })
+
+  it('fails on an empty list', async () => {
+    const { ctx } = makeCliContext(() => json({ transactions: [], total: 0 }))
+    await expect(cliNewestTxid(ctx, 'wallet1')).rejects.toThrow(
+      new CheckpointFailure(
+        'edge-cli get-transactions listed no transaction for the wallet'
+      )
+    )
+  })
+})
+
+describe('cliSaveTxMetadata', () => {
+  it('sends the metadata as one JSON field', async () => {
+    const { ctx, calls } = makeCliContext(() => json({ ok: true }))
+    const metadata = {
+      name: 'E2E Peer Payee',
+      category: 'Expense:E2E Peer',
+      notes: 'Peer note'
+    }
+    await cliSaveTxMetadata(ctx, 'wallet1', TXID, metadata)
+    expect(calls).toEqual([
+      [
+        'save-tx-metadata',
+        '--wallet-id=wallet1',
+        `--txid=${TXID}`,
+        `--metadata=${JSON.stringify(metadata)}`
+      ]
+    ])
+  })
+})
+
+/** How a rig reads one transaction: by its txid, never by being the newest. */
+const BY_TXID = [
+  'get-transactions',
+  '--wallet-id=wallet1',
+  `--search-string=${TXID}`,
+  '--spam-threshold=0'
+]
+
+describe('a call on a standing wallet', () => {
+  it('fails naming only the command, its exit and error code, never what the CLI said', async () => {
+    const { ctx } = makeCliContext(() => ({
+      code: 1,
+      stderr: JSON.stringify({
+        error: {
+          code: 'UNKNOWN_ERROR',
+          message: `Setting metatdata for missing tx ${TXID}`,
+          status: 500
+        }
+      })
+    }))
+    const error = await cliSaveTxMetadata(ctx, 'wallet1', TXID, {
+      notes: 'Peer note'
+    }).catch((error: unknown) => error)
+    expect(error).toEqual(
+      new CheckpointFailure('edge-cli save-tx-metadata exited 1: UNKNOWN_ERROR')
+    )
+    expect((error as Error).message).not.toContain(TXID.slice(0, 12))
+  })
+
+  it('fails at once on notes of another shape', async () => {
+    const { ctx } = makeCliContext(() =>
+      json({ transactions: [{ txid: TXID, metadata: { notes: 7 } }] })
+    )
+    await expect(cliNewestTxid(ctx, 'wallet1')).rejects.toThrow(
+      /^edge-cli get-transactions answered an unexpected shape: /
+    )
+  })
+})
+
+describe('cliWalletSync', () => {
+  it('syncs the one wallet by its id', async () => {
+    const { ctx, calls } = makeCliContext(() => json({}))
+    await cliWalletSync(ctx, 'wallet1')
+    expect(calls).toEqual([['wallet-sync', '--wallet-id=wallet1']])
+  })
+})
+
+describe('cliTxNotesByNewLogins', () => {
+  const ACCOUNT = { username: 'peer-user', password: 'peer-pass' }
+  const WALLET = { walletId: 'wallet1', txid: TXID, transactions: 2 }
+
+  /**
+   * A peer whose transaction gets the note at the given login, and, with
+   * `incoming`, a newer one ahead of it in the list from the first. Its
+   * session is signed in at the start, and, as the CLI's is, signed out by
+   * `logout` and by nothing else; `logout` without one is a usage error.
+   * `refused` answers a login in place of signing in.
+   */
+  function peer(
+    notesAt: number,
+    incoming = false,
+    countAt: (login: number) => number = () => 2,
+    refused: (login: number) => FakeCliAnswer | undefined = () => undefined
+  ): {
+    ctx: ReturnType<typeof makeCliContext>['ctx']
+    calls: string[][]
+  } {
+    let logins = 0
+    let signedIn = true
+    return makeCliContext(([command]) => {
+      if (command === 'logout') {
+        if (!signedIn) return { code: 2, stderr: 'Please log in first' }
+        signedIn = false
+      }
+      if (command === 'login-with-password') {
+        const refusal = refused(++logins)
+        if (refusal != null) return refusal
+        signedIn = true
+      }
+      if (command === 'wait-for-all-wallets')
+        return json({ unloadedWallets: [] })
+      if (command === 'currency-wallets')
+        return json({ currencyWallets: [{ name: 'Standing' }] })
+      if (command === 'get-num-transactions')
+        return json({ numTransactions: countAt(logins) })
+      if (command === 'get-transactions')
+        return json({
+          transactions: [
+            ...(incoming ? [listed('b'.repeat(64), 'Their note')] : []),
+            listed(TXID, logins >= notesAt ? 'Phone note' : 'Peer note')
+          ]
+        })
+      return json({})
+    })
+  }
+
+  it('logs in anew, loads, syncs and reads, until a login has the note', async () => {
+    const { ctx, calls } = peer(2)
+    const { clock, sleeps } = makeFakeClock()
+    await cliTxNotesByNewLogins(ctx, ACCOUNT, WALLET, 'Phone note', { clock })
+    const commands = calls.map(([command]) => command)
+    const one = [
+      'logout',
+      'login-with-password',
+      'wait-for-all-wallets',
+      'currency-wallets',
+      'get-num-transactions',
+      'wallet-sync',
+      'get-transactions'
+    ]
+    expect(commands).toEqual([...one, ...one])
+    expect(sleeps).toEqual([PEER_RELOGIN_PAUSE_MS])
+    expect(calls.filter(([command]) => command === 'get-transactions')).toEqual(
+      [BY_TXID, BY_TXID]
+    )
+  })
+
+  it('finds the note behind a newer incoming transaction', async () => {
+    const { ctx } = peer(1, true)
+    const { clock } = makeFakeClock()
+    await cliTxNotesByNewLogins(ctx, ACCOUNT, WALLET, 'Phone note', { clock })
+  })
+
+  it("fails at its limit with what the last login read, quoting only a scenario's note", async () => {
+    const { ctx, calls } = peer(Infinity)
+    const { clock } = makeFakeClock()
+    const error = await cliTxNotesByNewLogins(
+      ctx,
+      ACCOUNT,
+      WALLET,
+      'Phone note',
+      {
+        clock,
+        quotable: ['Peer note']
+      }
+    ).catch((error: unknown) => error)
+    const logins = calls.filter(
+      ([command]) => command === 'login-with-password'
+    )
+    expect(logins.length).toBeGreaterThan(2)
+    expect(error).toEqual(
+      new CheckpointFailure(
+        `edge-cli's transaction does not have the notes "Phone note" after ${
+          logins.length
+        } new logins in ${
+          PEER_RELOGIN_MS / 1000
+        } s: it has the notes "Peer note"`
+      )
+    )
+    expect((error as Error).message).not.toContain(TXID)
+  })
+
+  it('counts a login whose history never loads as one more try, and goes on', async () => {
+    const { ctx, calls } = peer(2, false, login => (login === 1 ? 1 : 2))
+    const { clock } = makeFakeClock()
+    await cliTxNotesByNewLogins(ctx, ACCOUNT, WALLET, 'Phone note', { clock })
+    expect(
+      calls.filter(([command]) => command === 'login-with-password')
+    ).toHaveLength(2)
+  })
+
+  it('gives each try only the time left, and fails with the time that passed and how the last try failed', async () => {
+    const { ctx, calls } = peer(Infinity, false, () => 1)
+    const { clock } = makeFakeClock()
+    const started = clock.now()
+    const error = await cliTxNotesByNewLogins(
+      ctx,
+      ACCOUNT,
+      WALLET,
+      'Phone note',
+      { clock }
+    ).catch((error: unknown) => error)
+    // The first try's history wait takes its whole 90 s, the second only
+    // the 80 s left after the pause:
+    expect(
+      calls.filter(([command]) => command === 'login-with-password')
+    ).toHaveLength(2)
+    expect(clock.now() - started).toBe(PEER_RELOGIN_MS)
+    expect(error).toEqual(
+      new CheckpointFailure(
+        `edge-cli's transaction does not have the notes "Phone note" after 2 new logins in ${
+          PEER_RELOGIN_MS / 1000
+        } s: new login 2 failed: edge-cli's wallet knows of 1 transactions within 80 s, not the 2 it held`
+      )
+    )
+  })
+
+  it('signs in again after a refused sign-in, with no logout the CLI would refuse', async () => {
+    const { ctx, calls } = peer(2, false, undefined, login =>
+      login === 1
+        ? {
+            code: 3,
+            stderr: JSON.stringify({
+              error: {
+                code: 'PASSWORD_ERROR',
+                message: 'Invalid password',
+                status: 401
+              }
+            })
+          }
+        : undefined
+    )
+    const { clock, sleeps } = makeFakeClock()
+    await cliTxNotesByNewLogins(ctx, ACCOUNT, WALLET, 'Phone note', { clock })
+    const commands = calls.map(([command]) => command)
+    expect(commands.slice(0, 3)).toEqual([
+      'logout',
+      'login-with-password',
+      'login-with-password'
+    ])
+    expect(commands.filter(command => command === 'logout')).toHaveLength(1)
+    expect(sleeps).toEqual([PEER_RELOGIN_PAUSE_MS])
+  })
+
+  it('reports a sign-in refused to the last as how the last try failed', async () => {
+    const { ctx, calls } = peer(1, false, undefined, () => ({
+      code: 3,
+      stderr: JSON.stringify({
+        error: {
+          code: 'PASSWORD_ERROR',
+          message: 'Invalid password',
+          status: 401
+        }
+      })
+    }))
+    const { clock } = makeFakeClock()
+    const error = await cliTxNotesByNewLogins(
+      ctx,
+      ACCOUNT,
+      WALLET,
+      'Phone note',
+      { clock }
+    ).catch((error: unknown) => error)
+    const logins = calls.filter(
+      ([command]) => command === 'login-with-password'
+    ).length
+    expect(error).toBeInstanceOf(CheckpointFailure)
+    expect((error as Error).message).toBe(
+      `edge-cli's transaction does not have the notes "Phone note" after ${logins} new logins in ${
+        PEER_RELOGIN_MS / 1000
+      } s: new login ${logins} failed: edge-cli login-with-password exited 3: PASSWORD_ERROR: Invalid password`
+    )
+    expect(calls.filter(([command]) => command === 'logout')).toHaveLength(1)
+  })
+
+  it("throws the harness's failure at once, with no pause and no second login", async () => {
+    const { ctx, calls } = peer(2, false, undefined, () => ({
+      code: 2,
+      stderr: 'Unknown option --username'
+    }))
+    const { clock, sleeps } = makeFakeClock()
+    const error = await cliTxNotesByNewLogins(
+      ctx,
+      ACCOUNT,
+      WALLET,
+      'Phone note',
+      { clock }
+    ).catch((error: unknown) => error)
+    expect(error).toEqual(
+      new HarnessError(
+        'edge-cli login-with-password exited 2, a usage error: Unknown option --username'
+      )
+    )
+    expect(
+      calls.filter(([command]) => command === 'login-with-password')
+    ).toHaveLength(1)
+    expect(sleeps).toEqual([])
+  })
+
+  it('says only "other notes" for a note it was not told it may quote', async () => {
+    const { ctx } = peer(Infinity)
+    const { clock } = makeFakeClock()
+    const error = await cliTxNotesByNewLogins(
+      ctx,
+      ACCOUNT,
+      WALLET,
+      'Phone note',
+      { clock }
+    ).catch((error: unknown) => error)
+    expect((error as Error).message).toMatch(/it has other notes$/)
+    expect((error as Error).message).not.toContain('Peer note')
   })
 })
