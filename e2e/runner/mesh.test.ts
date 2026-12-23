@@ -181,6 +181,37 @@ describe('matching', () => {
     assert.equal(nodeOf({ id: 'plain' }), 'local')
   })
 
+  it('offers a phone of an unknown model only when no known one matches', () => {
+    const NEW = { model: 'iPhone99,9' }
+    const known = phone('z@lab', { model: 'iPhone15,4' })
+    const idsOf = (
+      devices: ListedDevice[],
+      options?: Parameters<typeof candidates>[2]
+    ): string[] => candidates(devices, IOS, options).map(({ id }) => id)
+    const unknown = [phone('a@lab', NEW), phone('b@lab')]
+    assert.deepEqual(idsOf([...unknown, known]), ['z@lab'])
+    // A known one that is held is worth the wait; an unknown one only blocks:
+    const held = { ...known, lease: { holder: 'x' } }
+    assert.deepEqual(idsOf([...unknown, held]), [])
+    // None the run could have:
+    const without = ['a@lab', 'b@lab']
+    assert.deepEqual(idsOf(unknown), without)
+    assert.deepEqual(
+      idsOf([...unknown, known], { taken: new Set(['z@lab']) }),
+      without
+    )
+    assert.deepEqual(
+      idsOf([...unknown, known], { excluded: excludedSet(['z@lab']) }),
+      without
+    )
+    const plus = phone(
+      'plus@lab',
+      { model: 'iPhone15,5' },
+      { class: 'ios-phone-plus' }
+    )
+    assert.deepEqual(idsOf([...unknown, plus]), without)
+  })
+
   it('never offers an excluded device, by mesh id or by local id', () => {
     const devices = [
       phone('a@lab'),
@@ -649,6 +680,42 @@ describe('procuring a role', () => {
     assert.deepEqual(lines, [
       'no free ios-phone on mason.example.test yet; waiting up to 1 min'
     ])
+  })
+
+  it('waits for a phone of a known model, saying once which it passes over', async () => {
+    let polls = 0
+    const lines: string[] = []
+    const held = await procureDevice(
+      {
+        ...listing([]),
+        devices: async () => [
+          phone('a@lab', { model: 'iPhone99,9' }),
+          phone('b@lab'),
+          phone('z@lab', {
+            model: 'iPhone15,4',
+            ...(++polls < 3 ? { lease: { holder: 'x' } } : {})
+          })
+        ]
+      },
+      IOS,
+      {
+        ttlSec: 60,
+        holder: 'l',
+        role: 'phone',
+        target: TEST_MASON_HOST,
+        timers,
+        say: line => lines.push(line),
+        wait: { minutes: 20, clock: () => 0, sleep: async () => undefined }
+      }
+    )
+    assert.equal(held.device.id, 'z@lab')
+    assert.deepEqual(
+      lines.filter(line => line.includes('passing over')),
+      [
+        'phone: passing over a@lab, whose model iPhone99,9 e2e/runner/models.json does not name',
+        'phone: passing over b@lab, which reports no model'
+      ]
+    )
   })
 
   it('leases a device that frees up while it waits', async () => {
