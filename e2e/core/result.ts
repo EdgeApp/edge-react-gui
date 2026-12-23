@@ -44,8 +44,9 @@ export interface GoldenRecord {
    */
   diff?: string
   /**
-   * Unbaselined only: the other devices' goldens for the checkpoint, each
-   * image relative to the run directory, absent when no stage held it.
+   * Unbaselined only: the other device's golden to compare the candidate
+   * with, its image relative to the run directory. When the runner handed no
+   * image, every other device's golden for the checkpoint, each without one.
    */
   references?: Array<{ key: string; image?: string }>
   /** Why the capture could not be kept; the verdict stands without it. */
