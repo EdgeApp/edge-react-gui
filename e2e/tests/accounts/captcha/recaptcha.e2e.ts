@@ -1,18 +1,20 @@
 import { defineHarness } from '../../../core/e2eSpec'
 import {
   checkWidget,
-  closeChallenge,
   holdChallenge,
   openChallenge,
   RECAPTCHA_NOTICE,
   releaseChallenge,
   requireUnanswered,
   signUpPastWidget,
-  TITLE_TEXT,
   widgetRegions,
   widgetText,
   withCaptcha
 } from '../../../rigs/captcha'
+import {
+  CHALLENGE_TITLE_SELECTOR,
+  closeChallenge
+} from '../../../rigs/challengeModal'
 
 export default defineHarness({
   id: 'accounts/captcha/recaptcha',
@@ -59,7 +61,10 @@ export default defineHarness({
         await openChallenge(ctx, 'phone')
         await ctx.checkpoint('widget', {
           on: 'phone',
-          expect: [{ text: TITLE_TEXT }, { text: widgetText('recaptcha') }],
+          expect: [
+            { text: CHALLENGE_TITLE_SELECTOR },
+            { text: widgetText('recaptcha') }
+          ],
           golden: {
             pointRegions: await widgetRegions(ctx, 'recaptcha', 'phone'),
             mask: [{ text: RECAPTCHA_NOTICE }]
@@ -68,7 +73,10 @@ export default defineHarness({
         await checkWidget(ctx, 'recaptcha', 'phone')
         await ctx.checkpoint('checked', {
           on: 'phone',
-          expect: [{ text: TITLE_TEXT }, { text: widgetText('recaptcha') }],
+          expect: [
+            { text: CHALLENGE_TITLE_SELECTOR },
+            { text: widgetText('recaptcha') }
+          ],
           golden: {
             pointRegions: await widgetRegions(ctx, 'recaptcha', 'phone'),
             mask: [{ text: RECAPTCHA_NOTICE }]

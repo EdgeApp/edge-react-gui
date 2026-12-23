@@ -6,7 +6,6 @@ import { CheckpointFailure } from '../../../core/result'
 import {
   challengeLog,
   checkWidget,
-  closeChallenge,
   holdChallenge,
   openChallenge,
   PROCAPTCHA_NOTICE,
@@ -16,12 +15,15 @@ import {
   signUpPastWidget,
   tapRefusedWidget,
   tapWidget,
-  TITLE_TEXT,
   waitForChallenge,
   widgetRegions,
   widgetText,
   withCaptcha
 } from '../../../rigs/captcha'
+import {
+  CHALLENGE_TITLE_SELECTOR,
+  closeChallenge
+} from '../../../rigs/challengeModal'
 import { typeUsername } from '../../../rigs/credentials'
 import { cliOk } from '../../../rigs/edgeCli'
 
@@ -70,7 +72,10 @@ export default defineHarness({
         await openChallenge(ctx, 'phone')
         await ctx.checkpoint('widget', {
           on: 'phone',
-          expect: [{ text: TITLE_TEXT }, { text: widgetText('procaptcha') }],
+          expect: [
+            { text: CHALLENGE_TITLE_SELECTOR },
+            { text: widgetText('procaptcha') }
+          ],
           golden: {
             pointRegions: await widgetRegions(ctx, 'procaptcha', 'phone'),
             mask: [{ text: PROCAPTCHA_NOTICE }]
@@ -79,7 +84,10 @@ export default defineHarness({
         await checkWidget(ctx, 'procaptcha', 'phone')
         await ctx.checkpoint('checked', {
           on: 'phone',
-          expect: [{ text: TITLE_TEXT }, { text: widgetText('procaptcha') }],
+          expect: [
+            { text: CHALLENGE_TITLE_SELECTOR },
+            { text: widgetText('procaptcha') }
+          ],
           golden: {
             pointRegions: await widgetRegions(ctx, 'procaptcha', 'phone'),
             mask: [{ text: PROCAPTCHA_NOTICE }]
@@ -115,12 +123,18 @@ export default defineHarness({
         await openChallenge(ctx, 'phone')
         await ctx.checkpoint('widget', {
           on: 'phone',
-          expect: [{ text: TITLE_TEXT }, { text: widgetText('procaptcha') }]
+          expect: [
+            { text: CHALLENGE_TITLE_SELECTOR },
+            { text: widgetText('procaptcha') }
+          ]
         })
         await tapWidget(ctx, 'procaptcha', 'phone')
         await ctx.checkpoint('failed', {
           on: 'phone',
-          expect: [{ text: PROCAPTCHA_REFUSAL }, { text: TITLE_TEXT }]
+          expect: [
+            { text: PROCAPTCHA_REFUSAL },
+            { text: CHALLENGE_TITLE_SELECTOR }
+          ]
         })
         await requireUnanswered(ctx, since)
 
@@ -129,7 +143,10 @@ export default defineHarness({
         await tapRefusedWidget(ctx, 'phone')
         await ctx.checkpoint('failed-again', {
           on: 'phone',
-          expect: [{ text: PROCAPTCHA_REFUSAL }, { text: TITLE_TEXT }]
+          expect: [
+            { text: PROCAPTCHA_REFUSAL },
+            { text: CHALLENGE_TITLE_SELECTOR }
+          ]
         })
         await requireUnanswered(ctx, since)
 
@@ -140,7 +157,10 @@ export default defineHarness({
         await tapWidget(ctx, 'procaptcha', 'phone')
         await ctx.checkpoint('second-challenge', {
           on: 'phone',
-          expect: [{ text: PROCAPTCHA_REFUSAL }, { text: TITLE_TEXT }]
+          expect: [
+            { text: PROCAPTCHA_REFUSAL },
+            { text: CHALLENGE_TITLE_SELECTOR }
+          ]
         })
         await closeChallenge(ctx, 'phone')
         await ctx.checkpoint('refused', {

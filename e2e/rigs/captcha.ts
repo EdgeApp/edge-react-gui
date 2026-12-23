@@ -6,24 +6,23 @@ import {
   ELEMENT_TIMEOUT_MS,
   type ElementSelector,
   findInHierarchy,
+  findNode,
   type HierarchyNode
 } from '../core/device'
 import type { Box, Region } from '../core/imageMask'
 import { BlockedError, CheckpointFailure, HarnessError } from '../core/result'
 import { poll } from '../core/serverChecks'
+import {
+  CHALLENGE_TITLE,
+  CHALLENGE_TITLE_SELECTOR,
+  challengeGone
+} from './challengeModal'
 import { cleanUp } from './cleanUp'
-import { acceptUsername, CHALLENGE_TITLE, typeUsername } from './credentials'
+import { acceptUsername, typeUsername } from './credentials'
 import { launchCleared } from './launch'
 import { readUntil } from './readUntil'
 import { finishSignUp, landOnHome, openSignUp } from './signUp'
-import { noBounds, notInHierarchy, tapCenter } from './tap'
-import { waitGone } from './waitGone'
-
-/**
- * A challenge's title as a step finds it: a phone may read the whole title as a
- * regular expression, whose `?` would then stand for no character.
- */
-export const TITLE_TEXT = 'Are you a human'
+import { noBounds, tapCenter } from './tap'
 
 /**
  * The sign-up rates of the CAPTCHA mode `off`, as
@@ -114,6 +113,9 @@ const MODAL_MARGIN = 18
 
 /** What the page says of its Altcha while that is still being solved. */
 const ALTCHA_WORKING = 'Verifying...'
+
+/** The same for a step, which may read it as a regular expression. */
+const ALTCHA_WORKING_SELECTOR = ALTCHA_WORKING.replace('...', '')
 
 /** Below which number each kind's Altcha is hidden, by the server's default. */
 const DEFAULT_MAXIMUMS: Maximums = {
@@ -283,7 +285,7 @@ export async function waitForChallenge(
   role?: string
 ): Promise<void> {
   await ctx.device(role).assertVisible({
-    text: TITLE_TEXT,
+    text: CHALLENGE_TITLE_SELECTOR,
     timeout: ELEMENT_TIMEOUT_MS
   })
 }
@@ -318,14 +320,6 @@ async function readWidget(
   return await device.hierarchy()
 }
 
-function findWebView(node: HierarchyNode): HierarchyNode | undefined {
-  if (node.type === 'WebView') return node
-  for (const child of node.children ?? []) {
-    const found = findWebView(child)
-    if (found != null) return found
-  }
-}
-
 /**
  * Where the challenge page draws a box that is given from its widget's top
  * left corner in CSS pixels, in the hierarchy's points. The widget is centred
@@ -333,7 +327,7 @@ function findWebView(node: HierarchyNode): HierarchyNode | undefined {
  * the modal's margin, tells how many points a CSS pixel is.
  */
 function widgetBox(root: HierarchyNode, { size }: Widget, box: Box): Box {
-  const web = findWebView(root)
+  const web = findNode(root, ({ type }) => type === 'WebView')
   if (web?.bounds == null) throw noBounds("the challenge's web view")
   const form =
     findInHierarchy(web, { id: 'container' }) ??
@@ -379,18 +373,14 @@ export const MOST_TAPS = 10
 /** How long the reads after such a tap look for the widget at work. */
 const REACTION_MS = 2000
 
-function findCheckbox(
-  node: HierarchyNode,
-  text: string
-): HierarchyNode | undefined {
-  if (node.text === text && CHECKBOX_TYPES.includes(node.type ?? '')) {
-    return node
-  }
-  for (const child of node.children ?? []) {
-    const found = findCheckbox(child, text)
-    if (found != null) return found
-  }
-}
+const findCheckbox = (
+  root: HierarchyNode,
+  label: string
+): HierarchyNode | undefined =>
+  findNode(
+    root,
+    ({ text, type }) => text === label && CHECKBOX_TYPES.includes(type ?? '')
+  )
 
 /**
  * Taps Procaptcha's widget after it has refused the user, and requires that
@@ -492,7 +482,7 @@ async function staysChecked(
   await tapWidget(ctx, provider, role)
   // The page shows its Altcha once the provider has passed the user:
   await device.assertVisible({
-    text: 'Verifying',
+    text: ALTCHA_WORKING_SELECTOR,
     timeout: ELEMENT_TIMEOUT_MS,
     optional: true
   })
@@ -527,33 +517,6 @@ export async function signUpPastWidget(
   await acceptUsername(ctx, username, role)
   await finishSignUp(ctx, { password, pin }, role)
   await landOnHome(ctx, role)
-}
-
-/**
- * Closes a challenge without solving it. The modal's X has no label or id,
- * so this taps the gap above the modal, which dismisses it too: halfway from
- * the top of the screen to the title.
- */
-export async function closeChallenge(
-  ctx: EdgeE2eContext,
-  role?: string
-): Promise<void> {
-  const device = ctx.device(role)
-  const title = findInHierarchy(await device.hierarchy(), {
-    text: CHALLENGE_TITLE
-  })
-  if (title == null) throw notInHierarchy('challenge title')
-  if (title.bounds == null) throw noBounds('the challenge title')
-  const { x, y, width } = title.bounds
-  await tapCenter(device, { bounds: { x, y: 0, width, height: y } })
-  await challengeGone(ctx, role)
-}
-
-async function challengeGone(
-  ctx: EdgeE2eContext,
-  role?: string
-): Promise<void> {
-  await waitGone(ctx, { text: TITLE_TEXT }, role)
 }
 
 /** What the login server's log says of one challenge. */

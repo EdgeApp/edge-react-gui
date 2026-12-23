@@ -10,7 +10,6 @@ import {
 import {
   challengeLog,
   checkWidget,
-  closeChallenge,
   HELD_MAXIMUM,
   holdChallenge,
   MOST_TAPS,
@@ -22,7 +21,6 @@ import {
   signUpPastWidget,
   tapRefusedWidget,
   tapWidget,
-  TITLE_TEXT,
   waitForChallenge,
   waitForSolved,
   widgetRegions,
@@ -30,8 +28,12 @@ import {
   withCaptcha
 } from '../rigs/captcha'
 import {
-  acceptUsername,
   CHALLENGE_TITLE,
+  CHALLENGE_TITLE_SELECTOR,
+  closeChallenge
+} from '../rigs/challengeModal'
+import {
+  acceptUsername,
   typeUsername,
   USERNAME_TRIES
 } from '../rigs/credentials'
@@ -58,9 +60,17 @@ import type { ControlClient } from './control'
 import { ELEMENT_TIMEOUT_MS, type HierarchyNode } from './device'
 import { BlockedError, CheckpointFailure, HarnessError } from './result'
 
-const TITLE = TITLE_TEXT
+const TITLE = CHALLENGE_TITLE_SELECTOR
 
 const MAXIMUMS = { altcha: 1, hcaptcha: 2, procaptcha: 3, recaptcha: 4 }
+
+/** How each of a new account's terms begins, as the rig agrees to them. */
+const TERMS = [
+  'I understand that my funds are held securely',
+  'I understand that if I lose this device',
+  'I understand that if I lose my username and password',
+  'I understand that I am responsible for safekeeping'
+]
 
 /** The login server's own. */
 const DEFAULTS = {
@@ -770,10 +780,7 @@ describe('signUpPastWidget', () => {
       screen: [
         'undefined.clearIcon',
         'undefined.textInput',
-        'I understand that my funds are held securely',
-        'I understand that if I lose this device',
-        'I understand that if I lose my username and password',
-        'I understand that I am responsible for safekeeping',
+        ...TERMS,
         '^Next$',
         '^Confirm$',
         '^Create$',
@@ -1116,12 +1123,6 @@ describe('openSignUp', () => {
 
 describe('finishSignUp', () => {
   const INPUT = 'undefined.textInput'
-  const TERMS = [
-    'I understand that my funds are held securely',
-    'I understand that if I lose this device',
-    'I understand that if I lose my username and password',
-    'I understand that I am responsible for safekeeping'
-  ]
   const PASSWORD_STEPS = [
     `tapOn ${INPUT}`,
     'inputText the-password',
