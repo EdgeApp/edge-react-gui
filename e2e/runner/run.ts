@@ -2,8 +2,9 @@
 // stack, in eleven steps:
 //
 //   1. load the test file and the harness, and check the harness version;
-//      a spec on a secret world that spends or reaches keys (lint.ts's
-//      `lintSecretSpends`) blocks;
+//      a spec on a secret world, or one that takes a standing key, that
+//      spends or reaches keys (lint.ts's `lintSecretSpends` and
+//      `lintStandingSpends`) blocks;
 //   2. read the needs and pick the surface (`--surface`, else the first
 //      whose classes the devices target lists);
 //   3. check the work target and fetch the testing secrets the run needs
@@ -56,7 +57,7 @@ import { join } from 'node:path'
 import { errorMessage } from '../../src/util/errorMessage'
 import { NPM_PIN } from '../core/composition'
 import type { EdgeE2eSpec } from '../core/e2eSpec'
-import { lintSecretSpends } from '../core/lint'
+import { lintSecretSpends, lintStandingSpends } from '../core/lint'
 import { isSecretWorld } from '../core/worlds'
 import type { WorldFiles } from '../stack/world'
 import {
@@ -125,11 +126,13 @@ import {
 } from './mesh'
 import { makeOneRunSeed } from './oneRun'
 import { hide } from './redact'
+import type { WorldStore } from './secretWorlds'
 import { NEVER_INTERRUPTED, onInterrupt, type RunSignals } from './signals'
 import type { NonceClient, NonceTerms } from './spendReaders'
 import { stackSuffix, stampOf } from './stacks/names'
 import { noStackKeys, type StackApiKeys, type UpOptions } from './stacks/pool'
 import { type ControlClient, restoreWorlds } from './stacks/restore'
+import { makeStandingKeys } from './standingKeys'
 
 export type SetupPhase =
   | 'cli'
@@ -252,6 +255,11 @@ export interface RunDeps {
   readStack: (ref: string) => Promise<StackHandle & { apiKeys?: StackApiKeys }>
   control: (handle: StackHandle) => ControlClient
   goldens: () => Promise<GoldenStore>
+  /**
+   * The testing Space, where the secret worlds' blobs and the standing keys
+   * are; reached only when a scenario asks for a standing key.
+   */
+  testingStore: () => Promise<WorldStore>
   /** Fetches a secret world by the checkout's pin (secretWorlds.ts `fetchRunWorld`). */
   secretWorld: (checkout: string, world: string) => Promise<WorldFiles>
   /** Makes the nonce reader of a lane's check of its secret worlds. */
@@ -781,12 +789,17 @@ export async function runTest(
     mkdirSync(runDir, { recursive: true })
     Object.assign(partial, { spec: spec.id, scenario })
     say(`run ${spec.id}#${scenario} in ${runDir}`)
-    // A spec on a secret world gets `validate --strict`'s no-spend lint here,
-    // before anything is procured, so a spec tried before any commit or CI
-    // is refused too. A lane runs each scenario through here:
-    const spends = lintSecretSpends(join(checkout, 'e2e'), [
+    // A spec on a secret world, or one that takes a standing key, gets
+    // `validate --strict`'s no-spend lint here, before anything is procured,
+    // so a spec tried before any commit or CI is refused too. A lane runs
+    // each scenario through here:
+    const linted = [
       { file: options.file, spec: spec as unknown as EdgeE2eSpec }
-    ])
+    ]
+    const spends = [
+      ...lintSecretSpends(join(checkout, 'e2e'), linted),
+      ...lintStandingSpends(join(checkout, 'e2e'), linted)
+    ]
     if (spends.length > 0)
       throw new Blocked(
         spends.map(v => `${v.file}:${v.line}: ${v.rule}: ${v.text}`).join('; ')
@@ -1152,7 +1165,12 @@ export async function runTest(
               ? {}
               : {
                   cli: cliSession,
-                  oneRunSeed: makeOneRunSeed({ cli: cliSession })
+                  oneRunSeed: makeOneRunSeed({ cli: cliSession }),
+                  standingKeys: makeStandingKeys({
+                    cli: cliSession,
+                    store: deps.testingStore,
+                    laneAccount: options.laneAccount
+                  })
                 }),
             accounts: makeFreshAccounts({
               cli: cliSession,

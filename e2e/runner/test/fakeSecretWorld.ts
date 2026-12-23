@@ -264,6 +264,7 @@ export function fakeHistoryCli(
       open: options => {
         opened.push(options)
         return {
+          withholdAnswers: () => {},
           run: async (args, env) => {
             const account = accounts.find(
               ({ role, username, password }) =>

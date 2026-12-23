@@ -785,6 +785,7 @@ export function runDepsOf(
         timeoutMs: BUILD_DOWNLOAD_MS
       })
     },
+    testingStore: async () => await worldStoreOf(wiring, deps),
     secretWorld: async (checkout, world) =>
       await fetchRunWorld(
         {

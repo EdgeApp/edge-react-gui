@@ -789,6 +789,16 @@ it; a test file of another checkout blocks. In order:
    is remembered for redaction before anything else is done with it, and
    `cli.log` hides the answer's `key` field in any case. A failed command is a
    harness error naming it, never its answer (`e2e/README.md`, One-run seeds).
+   `ctx.standingKeys` (`standingKeys.ts`) reads a stored key of the type from
+   the testing Space's private `standing-keys/` objects, made once from the
+   Maestro suite's tester accounts (`testerConfig.json`), with the signed
+   `getObject` only. It remembers the key object for redaction, turns the
+   session's answers off (`withholdAnswers`: from then on `cli.log` holds
+   each command and exit code, with the value of each flag in
+   `WITHHELD_FLAGS` as `<withheld>`, and no engine log is kept), and imports the
+   key with `create-wallet --keys=@env`, the JSON in `EDGE_CLI_WALLET_KEYS`.
+   A missing or malformed key blocks; a failed command is a harness error
+   naming it, never its answer (`e2e/README.md`, Standing keys).
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).

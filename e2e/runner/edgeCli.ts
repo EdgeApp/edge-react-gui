@@ -25,8 +25,11 @@
 //     is written to `<runDir>/cli.log` (mode 0600) through `hide`, with each
 //     sessionId's token, each key field and each value of 8 or more
 //     characters the call passed hidden too (a PIN, shorter, only as a
-//     `pin` field). With `answers: false` it holds each command and exit code
-//     and nothing of what was answered, and no engine log is kept.
+//     `pin` field). With `answers: false`, or from `withholdAnswers()` on,
+//     it holds each command and exit code and nothing of what was answered,
+//     the value of each flag that names a transaction or an address
+//     (`WITHHELD_FLAGS`: `--txid`, `--search-string`, `--address`, …) is
+//     written as `<withheld>`, and no engine log is kept at close.
 //     A key the CLI answers is hidden from then on in all the runner writes;
 //   - `close` stops the session's engines, waits for them to be gone (ending
 //     by pid any still there that `ps` shows running this session's engine
@@ -128,6 +131,14 @@ export interface CliSession extends CliRunner {
    * run to reap. It blocks the whole process for at most `ABORT_MS`.
    */
   abort: () => void
+  /**
+   * From now on writes each call's command and exit code to `cli.log`, never
+   * its answer, with the value of each flag in `WITHHELD_FLAGS` (a txid, an
+   * address) as `<withheld>`, and keeps no engine log at close: what the
+   * session reads next holds what nothing remembers to hide. It cannot be
+   * turned back on.
+   */
+  withholdAnswers: () => void
 }
 
 export interface SessionOptions {
@@ -643,6 +654,39 @@ export function enginePids(home: string): number[] {
   return pids
 }
 
+/**
+ * The flags whose values name a wallet's transactions or addresses: a
+ * session that withholds answers logs each of their values as `<withheld>`,
+ * since a standing wallet's are real and nothing remembers to hide them.
+ */
+export const WITHHELD_FLAGS: readonly string[] = [
+  'txid',
+  'search-string',
+  'address',
+  'addresses',
+  'public-address',
+  'destination-address',
+  'uri'
+]
+
+/**
+ * The arguments as a withholding session logs them: each withheld flag's
+ * value hidden, whether it is spelled `--flag=value` or `--flag value`.
+ */
+export function withheldArgs(args: readonly string[]): string[] {
+  return args.map((arg, index) => {
+    const match = /^--([a-z-]+)=/.exec(arg)
+    if (match != null && WITHHELD_FLAGS.includes(match[1]))
+      return `--${match[1]}=<withheld>`
+    const flag = /^--([a-z-]+)$/.exec(args[index - 1] ?? '')
+    return flag != null &&
+      WITHHELD_FLAGS.includes(flag[1]) &&
+      !arg.startsWith('--')
+      ? '<withheld>'
+      : arg
+  })
+}
+
 /** Output and its trailing newline: nothing for nothing. */
 function lineEnded(text: string): string {
   return text === '' || text.endsWith('\n') ? text : `${text}\n`
@@ -655,7 +699,8 @@ function openSession(
   options: SessionOptions,
   deps: EdgeCliDeps
 ): CliSession {
-  const { answers = true } = options
+  // Turned off once, by the option or by `withholdAnswers`, never on again:
+  let answers = options.answers ?? true
   const home = mkdtempSync(join(sessionRoot(deps), SESSION_PREFIX))
   const data = join(home, 'data')
   const log = join(options.runDir, 'cli.log')
@@ -745,7 +790,7 @@ function openSession(
       : ''
     // The command, its answer and its exit, in one append:
     transcript(
-      `$ edge-cli ${args.join(' ')}${
+      `$ edge-cli ${(answers ? args : withheldArgs(args)).join(' ')}${
         Object.keys(extra).length > 0
           ? `   (with ${Object.keys(extra).sort().join(', ')})`
           : ''
@@ -901,6 +946,9 @@ function openSession(
         }
         await removeHome()
       }
+    },
+    withholdAnswers() {
+      answers = false
     },
     abort() {
       closed = true
