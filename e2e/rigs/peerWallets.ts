@@ -1,0 +1,117 @@
+import { asArray, asObject, asOptional, asString } from 'cleaners'
+
+import type { EdgeE2eContext } from '../core/context'
+import { CheckpointFailure } from '../core/result'
+import { poll } from '../core/serverChecks'
+import { cliOk } from './edgeCli'
+
+/** A wallet of the account the CLI is signed in to. */
+const asPeerWallet = asObject({
+  id: asString,
+  /** Empty until the wallet has one. */
+  name: asOptional(asString, ''),
+  /** Such as `wallet:bitcoin`. */
+  type: asString
+})
+export type PeerWallet = ReturnType<typeof asPeerWallet>
+
+/**
+ * `currency-wallets`: every active wallet, those core has loaded and the types
+ * of the others, which are still loading or failed to. A type is empty when
+ * core has no key for the wallet.
+ *
+ * A wallet of a plugin the CLI leaves off (`CLI_DISABLED_PLUGINS`: Monero,
+ * Pirate Chain, Zano and Zcash) is in neither list, active or not, so the
+ * peer says nothing about it.
+ */
+const asWalletsAnswer = asObject({
+  currencyWallets: asArray(asPeerWallet),
+  unloadedWallets: asArray(asObject({ walletType: asString }))
+})
+
+/** The peer's active wallets, as its last sync left them, but for those plugins'. */
+export interface PeerWallets {
+  loaded: PeerWallet[]
+  /** The types of the active wallets it has not loaded, or could not. */
+  unloaded: string[]
+}
+
+/** `get-addresses`: a wallet's receive addresses. */
+const asAddressesAnswer = asObject({
+  addresses: asArray(asObject({ publicAddress: asString }))
+})
+
+/** The pause between two looks at the peer's wallets. */
+const PEER_PAUSE_MS = 2000
+
+export async function peerWallets(ctx: EdgeE2eContext): Promise<PeerWallets> {
+  const { currencyWallets, unloadedWallets } = await cliOk(
+    ctx,
+    ['currency-wallets'],
+    asWalletsAnswer
+  )
+  return {
+    loaded: currencyWallets,
+    unloaded: unloadedWallets.map(({ walletType }) => walletType)
+  }
+}
+
+/** The first receive address of one of the peer's wallets. */
+export async function peerAddress(
+  ctx: EdgeE2eContext,
+  walletId: string
+): Promise<string> {
+  const { addresses } = await cliOk(
+    ctx,
+    ['get-addresses', `--wallet-id=${walletId}`],
+    asAddressesAnswer
+  )
+  if (addresses.length === 0)
+    throw new CheckpointFailure('edge-cli get-addresses answered no address')
+  return addresses[0].publicAddress
+}
+
+/**
+ * Looks at the peer's wallets until `wrongIn` finds nothing wrong with them,
+ * and answers them. A change the phone makes reaches the peer through the
+ * sync server, after a sync of each. Running out of `waitMs` is the app's
+ * failure, and names `what`, all that was wrong at the last look, and the
+ * wallets.
+ */
+export async function waitForPeer(
+  ctx: EdgeE2eContext,
+  what: string,
+  wrongIn: (peer: PeerWallets) => string[],
+  opts: { waitMs: number; sleep?: (ms: number) => Promise<void> }
+): Promise<PeerWallets> {
+  const { waitMs, sleep } = opts
+  let last: PeerWallets = { loaded: [], unloaded: [] }
+  let wrong: string[] = []
+  return await poll(
+    `${what} on the peer`,
+    async () => {
+      last = await peerWallets(ctx)
+      wrong = wrongIn(last)
+      return wrong.length === 0 ? last : undefined
+    },
+    {
+      tries: Math.ceil(waitMs / PEER_PAUSE_MS) + 1,
+      intervalMs: PEER_PAUSE_MS,
+      sleep,
+      why: () => {
+        const { loaded, unloaded } = last
+        const names = loaded.map(({ name, type }) => `${name} (${type})`)
+        return [
+          wrong.join(', '),
+          ...(unloaded.length === 0
+            ? []
+            : [`it has not loaded ${unloaded.map(typeName).join(', ')}`]),
+          `it lists ${loaded.length} wallets: ${names.join(', ')}`
+        ].join('; ')
+      }
+    }
+  )
+}
+
+const typeName = (type: string): string =>
+  type === '' ? 'a wallet with no key' : type

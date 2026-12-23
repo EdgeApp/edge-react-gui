@@ -32,7 +32,7 @@ import {
   waitForValue
 } from '../../../rigs/settings'
 import { openSettings, openSideMenu } from '../../../rigs/sideMenu'
-import { tapFirm } from '../../../rigs/tap'
+import { tapFirm, whole } from '../../../rigs/tap'
 
 /** The rows of Settings and of its scenes, by their labels. */
 const PRIVACY = 'Privacy Settings'
@@ -102,10 +102,6 @@ const isAutoLogout = (text: string): boolean =>
 
 /** How long the app may take to ask for a promotion and save it, with its modal open. */
 const PROMOTION_WAIT_MS = 30000
-
-/** A visible text as a pattern Mason takes for the whole of it. */
-const whole = (text: string): string =>
-  `^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`
 
 /** When a setting was read, as a failure names it. */
 type When = 'after its change' | 'after the sign-in' | 'on the new phone'
@@ -785,6 +781,7 @@ export default defineHarness({
     'e2e/rigs/newPhone.ts',
     'e2e/rigs/permissions.ts',
     'e2e/rigs/priceAlert.ts',
+    'e2e/rigs/readHierarchy.ts',
     'e2e/rigs/readUntil.ts',
     'e2e/rigs/relogin.ts',
     'e2e/rigs/settings.ts'

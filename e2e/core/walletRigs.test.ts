@@ -1,0 +1,1555 @@
+import { beforeAll, describe, expect, it, jest } from '@jest/globals'
+import accountbased from 'edge-currency-accountbased'
+import utxo from 'edge-currency-plugins'
+
+import { getUniqueWalletName } from '../../src/actions/CreateWalletActions'
+import { CLI_DISABLED_PLUGINS } from '../../src/cli/engine/makeCoreContext'
+import {
+  filterWalletCreateItemListBySearchText,
+  getCreateWalletList
+} from '../../src/selectors/getCreateWalletList'
+import { buildCurrencyPlugins } from '../../src/util/corePluginsTable'
+import {
+  createSelected,
+  importSelected,
+  openCreateList,
+  selectAssets
+} from '../rigs/createWallet'
+import { peerAddress, peerWallets, waitForPeer } from '../rigs/peerWallets'
+import {
+  type Bounds,
+  elementsIn,
+  READ_PAUSE_MS,
+  readScreen,
+  type ReadTiming
+} from '../rigs/readHierarchy'
+import {
+  SEED_WALLET_TYPES,
+  type SeedWallets,
+  seedWallets
+} from '../rigs/seedAddresses'
+import { tapCenter } from '../rigs/tap'
+import {
+  answerPassword,
+  chooseInMenu,
+  literal,
+  namedRow,
+  openWalletMenu,
+  readSecretModal
+} from '../rigs/walletMenu'
+import {
+  CLI_WALLET_PLUGINS,
+  SEED_IMPORTS,
+  WALLET_TYPE_ROWS,
+  WALLET_TYPES
+} from '../rigs/walletTypes'
+import { makeFakeCli } from '../test/fakeCli'
+import { contextOf } from '../test/fakeContext'
+import {
+  commandFailure,
+  type FakeDevice,
+  makeFakeDevice
+} from '../test/fakeDevice'
+import { BY_BIP_UTILS, TEST_SEED, XPUB_BY_BIP_UTILS } from '../test/seedPhrase'
+import type { EdgeE2eContext } from './context'
+import { ELEMENT_TIMEOUT_MS, type HierarchyNode } from './device'
+import { CheckpointFailure, HarnessError } from './result'
+
+const HEIGHT = '2500000'
+
+/** A clock that only the pauses move, and the reads when they take time. */
+function fakeClock(): Required<ReadTiming> & {
+  at: number
+  pauses: number[]
+} {
+  const clock = {
+    at: 0,
+    pauses: [] as number[],
+    now: () => clock.at,
+    sleep: async (ms: number) => {
+      clock.pauses.push(ms)
+      clock.at += ms
+    }
+  }
+  return clock
+}
+
+/**
+ * Answers each read from `screen`, given its number from 0. A check that an
+ * element is visible, or is not, looks three times before it fails.
+ */
+function showing(
+  device: FakeDevice,
+  screen: (read: number) => HierarchyNode[],
+  onRead: () => void = () => {}
+): void {
+  const read = device.hierarchy.bind(device)
+  let reads = 0
+  device.hierarchy = async () => {
+    await read()
+    onRead()
+    return { children: screen(reads++) }
+  }
+  const check =
+    (command: string, wanted: boolean) =>
+    async (selector: any): Promise<any> => {
+      device.log.push({ command, params: selector })
+      for (let look = 0; look < 3; ++look) {
+        const shown = elementsIn({ children: screen(reads++) }).some(
+          ({ id, text }) =>
+            (selector.id ?? selector.text) != null &&
+            (selector.id == null || id === selector.id) &&
+            (selector.text == null || text === selector.text)
+        )
+        if (shown === wanted) return
+      }
+      throw commandFailure(`${command} ${selector.id ?? selector.text} failed`)
+    }
+  device.assertVisible = check('assertVisible', true)
+  device.assertNotVisible = check('assertNotVisible', false)
+}
+
+const box = (y: number, height = 40, x = 0, width = 300): Bounds => ({
+  x,
+  y,
+  width,
+  height
+})
+const centre = ({ x, y, width, height }: Bounds): string =>
+  `${Math.round(x + width / 2)}, ${Math.round(y + height / 2)}`
+
+/** The steps a device was given, without its reads. */
+const stepsOf = (device: FakeDevice): string[] =>
+  device.steps().filter(step => step !== 'hierarchy')
+
+describe('readScreen', () => {
+  it('answers from a first read that passes, with no pause and no other read', async () => {
+    const device = makeFakeDevice({ screen: ['Assets'] })
+    const clock = fakeClock()
+    const found = await readScreen(
+      device,
+      screen => screen.children?.[0]?.text,
+      { ...clock, limitMs: 1000 }
+    )
+    expect(found).toBe('Assets')
+    expect(device.steps()).toEqual(['hierarchy'])
+    expect(clock.pauses).toEqual([])
+  })
+
+  it('makes three reads when each takes longer than the limit', async () => {
+    const device = makeFakeDevice()
+    const clock = fakeClock()
+    showing(
+      device,
+      () => [],
+      () => {
+        clock.at += 20000
+      }
+    )
+    const found = await readScreen<string>(device, () => undefined, {
+      ...clock,
+      limitMs: ELEMENT_TIMEOUT_MS
+    })
+    expect(found).toBeUndefined()
+    expect(device.steps()).toHaveLength(3)
+  })
+
+  it('goes on until the limit when the reads are fast', async () => {
+    const device = makeFakeDevice()
+    const clock = fakeClock()
+    await readScreen(device, () => undefined, { ...clock, limitMs: 5000 })
+    expect(clock.at).toBe(5000)
+    expect(clock.pauses).toEqual(Array(10).fill(READ_PAUSE_MS))
+    expect(device.steps()).toHaveLength(11)
+  })
+
+  it('waits on the real clock by default', async () => {
+    jest.useRealTimers()
+    const device = makeFakeDevice()
+    showing(device, read => (read === 0 ? [] : [{ text: 'Assets' }]))
+    const started = Date.now()
+    const found = await readScreen(device, ({ children }) => children?.[0], {
+      limitMs: 1000
+    })
+    expect(found).toEqual({ text: 'Assets' })
+    expect(Date.now() - started).toBeGreaterThanOrEqual(READ_PAUSE_MS - 10)
+  })
+})
+
+describe('elementsIn and tapCenter', () => {
+  it('lists every element, disabled with what it is in', () => {
+    const elements = elementsIn({
+      text: 'scene',
+      children: [
+        { id: 'button', enabled: false, children: [{ text: 'Next' }] },
+        { text: 'Migrate' }
+      ]
+    })
+    expect(
+      elements.map(({ id, text, enabled }) => [id ?? text, enabled])
+    ).toEqual([
+      ['scene', true],
+      ['button', false],
+      ['Next', false],
+      ['Migrate', true]
+    ])
+  })
+
+  it('taps the middle of the bounds', async () => {
+    const device = makeFakeDevice()
+    await tapCenter(device, { bounds: { x: 10, y: 20, width: 5, height: 40 } })
+    expect(device.steps()).toEqual(['tapOn 13, 40'])
+  })
+})
+
+const INPUT = 'undefined.textInput'
+const CLEAR = box(100, 20, 280, 20)
+
+/** The create list with a search in its field and rows from the top. */
+const createList = (search: string, keys: string[]): HierarchyNode[] => [
+  { id: INPUT, text: search, bounds: box(100) },
+  { id: 'undefined.clearIcon', bounds: CLEAR },
+  ...keys.map((key, i) => ({
+    id: `createWalletRow.${key}`,
+    bounds: box(200 + 60 * i)
+  }))
+]
+const rowPoint = (i: number): string => centre(box(200 + 60 * i))
+
+describe('openCreateList', () => {
+  it("opens the list and waits for its own search field, not Assets'", async () => {
+    const device = makeFakeDevice({ screen: ['addButton', INPUT] })
+    await openCreateList(contextOf(device), 'phone')
+    expect(device.steps()).toEqual([
+      'tapOn addButton',
+      `assertVisible ${INPUT}`
+    ])
+  })
+})
+
+describe('selectAssets', () => {
+  const GROUPS = [
+    { search: 'Bitcoin segwit', rows: ['btc49', 'btc44'] },
+    { search: 'Dash', rows: ['dash'] }
+  ]
+  const DASH_LIST = createList('Dash', ['dash', 'dash-token'])
+
+  it('types each search once, and taps its rows and the clear icon from one read', async () => {
+    const device = makeFakeDevice({ screen: [INPUT] })
+    showing(device, read =>
+      read === 0
+        ? createList('Bitcoin segwit', ['btc49', 'btc44', 'other'])
+        : DASH_LIST
+    )
+    const logs: string[] = []
+    const clock = fakeClock()
+    await selectAssets(contextOf(device, logs, 'ios'), GROUPS, 'phone', clock)
+    expect(device.steps()).toEqual([
+      `tapOn ${INPUT}`,
+      'inputText Bitcoin segwit',
+      'hierarchy',
+      `tapOn ${rowPoint(0)}`,
+      `tapOn ${rowPoint(1)}`,
+      `tapOn ${centre(CLEAR)}`,
+      'inputText Dash',
+      'hierarchy',
+      `tapOn ${rowPoint(0)}`,
+      `tapOn ${centre(CLEAR)}`
+    ])
+    expect(logs).toEqual(['create list: 3 rows tapped by 2 searches in 0 s'])
+  })
+
+  it('never taps from a read of the old list, or with another text in the field', async () => {
+    const device = makeFakeDevice({ screen: [INPUT] })
+    showing(
+      device,
+      read =>
+        [
+          // The keyboard starts a word with a capital, so case is no sign:
+          createList('DASH', ['btc49', 'dash']),
+          createList('Das', ['dash']),
+          DASH_LIST
+        ][read]
+    )
+    await selectAssets(
+      contextOf(device, [], 'ios'),
+      [GROUPS[1]],
+      'phone',
+      fakeClock()
+    )
+    expect(device.steps()).toEqual([
+      `tapOn ${INPUT}`,
+      'inputText Dash',
+      'hierarchy',
+      'hierarchy',
+      'hierarchy',
+      `tapOn ${rowPoint(0)}`,
+      `tapOn ${centre(CLEAR)}`
+    ])
+  })
+
+  it('reads again after a first read of the old list that used the whole limit', async () => {
+    const device = makeFakeDevice({ screen: [INPUT] })
+    const clock = fakeClock()
+    showing(
+      device,
+      read => (read === 0 ? createList('', ['btc49', 'dash']) : DASH_LIST),
+      () => {
+        clock.at += ELEMENT_TIMEOUT_MS
+      }
+    )
+    await selectAssets(
+      contextOf(device, [], 'ios'),
+      [GROUPS[1]],
+      'phone',
+      clock
+    )
+    expect(stepsOf(device).slice(2)).toEqual([
+      `tapOn ${rowPoint(0)}`,
+      `tapOn ${centre(CLEAR)}`
+    ])
+    expect(device.steps().filter(step => step === 'hierarchy')).toHaveLength(2)
+  })
+
+  it('names the search, the missing row and what the field held', async () => {
+    const device = makeFakeDevice({ screen: [INPUT] })
+    showing(device, () => createList('Bitcoin segwit', ['btc49', 'other']))
+    const failure = selectAssets(
+      contextOf(device, [], 'ios'),
+      GROUPS,
+      'phone',
+      fakeClock()
+    )
+    await expect(failure).rejects.toThrow(CheckpointFailure)
+    await expect(failure).rejects.toThrow(
+      'The search "Bitcoin segwit" did not put createWalletRow.btc44 on top of the create list; the field held "Bitcoin segwit"'
+    )
+    expect(stepsOf(device)).toEqual([
+      `tapOn ${INPUT}`,
+      'inputText Bitcoin segwit'
+    ])
+  })
+
+  it.each([
+    [
+      createList('Dsh', ['dash']),
+      'the field held "Dsh": the phone dropped typed text or the app wrote over it (EdgeApp/edge-react-gui#6396), which cannot be told apart here'
+    ],
+    [
+      createList('Dash', ['dash']).slice(1),
+      'the search field was not on the screen'
+    ]
+  ])('fails with what is known of the field: %#', async (screen, said) => {
+    const device = makeFakeDevice({ screen: [INPUT] })
+    showing(device, () => screen)
+    const failure = selectAssets(
+      contextOf(device),
+      [GROUPS[1]],
+      'phone',
+      fakeClock()
+    )
+    await expect(failure).rejects.toThrow(CheckpointFailure)
+    await expect(failure).rejects.toThrow(
+      `did not put its rows on top of the create list; ${said}`
+    )
+  })
+
+  it('takes the rows from the top, however the read lists them', async () => {
+    const device = makeFakeDevice({ screen: [INPUT] })
+    showing(device, () => {
+      const [field, clear, ...rows] = createList('Bitcoin segwit', [
+        'btc49',
+        'btc44'
+      ])
+      return [field, clear, ...rows.reverse()]
+    })
+    await selectAssets(
+      contextOf(device, [], 'ios'),
+      [GROUPS[0]],
+      'phone',
+      fakeClock()
+    )
+    expect(stepsOf(device).slice(2, 4)).toEqual([
+      `tapOn ${rowPoint(0)}`,
+      `tapOn ${rowPoint(1)}`
+    ])
+  })
+
+  describe('on Android, whose rows show their switches', () => {
+    const withSwitches = (on: boolean[]): HierarchyNode[] => [
+      ...createList('Bitcoin segwit', ['btc49', 'btc44']),
+      ...on.map((checked, i) => ({
+        type: 'Switch',
+        checked,
+        bounds: box(205 + 60 * i, 30, 250, 40)
+      }))
+    ]
+    const run = async (
+      after: (read: number) => HierarchyNode[]
+    ): Promise<FakeDevice> => {
+      const device = makeFakeDevice({ screen: [INPUT] })
+      showing(device, read =>
+        read === 0 ? withSwitches([false, false]) : after(read)
+      )
+      await selectAssets(contextOf(device), [GROUPS[0]], 'phone', fakeClock())
+      return device
+    }
+
+    it('goes on once every tapped row is switched on', async () => {
+      const device = await run(read => withSwitches([true, read > 1]))
+      expect(device.steps().slice(2)).toEqual([
+        'hierarchy',
+        `tapOn ${rowPoint(0)}`,
+        `tapOn ${rowPoint(1)}`,
+        'hierarchy',
+        'hierarchy',
+        `tapOn ${centre(CLEAR)}`
+      ])
+    })
+
+    it('names the row whose tap did nothing, and taps it no second time', async () => {
+      const failure = run(() => withSwitches([true, false]))
+      await expect(failure).rejects.toThrow(CheckpointFailure)
+      await expect(failure).rejects.toThrow(
+        /does not show createWalletRow\.btc44 switched on after a tap: .* cannot be told apart/
+      )
+    })
+  })
+})
+
+/** A button as Android lists it: the text inside what may be disabled. */
+const button = (text: string, enabled = true): HierarchyNode => ({
+  ...(enabled ? {} : { enabled: false }),
+  children: [{ text, bounds: box(700) }]
+})
+
+describe('createSelected', () => {
+  const screen = ['nextButton', 'Create Wallets']
+  const TAPS = ['tapOn nextButton', 'tapOn Create Wallets']
+
+  it('ends on the wallet list after one wallet', async () => {
+    const device = makeFakeDevice({ screen })
+    showing(device, read =>
+      read < 2 ? [button('Create Wallets')] : [{ id: 'addButton' }]
+    )
+    await createSelected(
+      contextOf(device),
+      { ...fakeClock(), names: ['My Dash'], waitMs: 9000 },
+      'phone'
+    )
+    expect(device.steps()).toEqual([...TAPS, ...Array(3).fill('hierarchy')])
+  })
+
+  it("ends on the completion scene once its Next is enabled, not on the create list's", async () => {
+    const device = makeFakeDevice({ screen })
+    showing(
+      device,
+      read =>
+        [
+          // On an iPhone, and on Android with the label inside:
+          [{ id: 'nextButton', text: 'Next' }],
+          [{ id: 'nextButton', children: [{ text: 'Next' }] }],
+          [button('Next', false)],
+          [button('Next')]
+        ][read]
+    )
+    await createSelected(
+      contextOf(device),
+      { ...fakeClock(), names: ['My Dash'], waitMs: 9000 },
+      'phone'
+    )
+    expect(device.steps()).toEqual([...TAPS, ...Array(4).fill('hierarchy')])
+  })
+
+  it('fails when Next stays disabled', async () => {
+    const device = makeFakeDevice({ screen })
+    showing(device, () => [button('Next', false)])
+    const failure = createSelected(
+      contextOf(device),
+      { ...fakeClock(), names: ['My Dash'], waitMs: 9000 },
+      'phone'
+    )
+    await expect(failure).rejects.toThrow(CheckpointFailure)
+    await expect(failure).rejects.toThrow(
+      'The app did not finish creating the wallets within 9 s'
+    )
+  })
+
+  it('says that no row was picked when the create list has no Next', async () => {
+    const device = makeFakeDevice({ screen: [] })
+    await expect(
+      createSelected(
+        contextOf(device),
+        { ...fakeClock(), names: ['My Dash'], waitMs: 9000 },
+        'phone'
+      )
+    ).rejects.toThrow('no row was picked')
+  })
+
+  it('takes no fault of the device for a row that was not picked', async () => {
+    const device = makeFakeDevice({ screen })
+    device.tapOn = async () => {
+      throw new Error('device lost')
+    }
+    const failure = createSelected(
+      contextOf(device),
+      { ...fakeClock(), names: ['My Dash'], waitMs: 9000 },
+      'phone'
+    )
+    await expect(failure).rejects.toThrow(/^device lost$/)
+  })
+
+  it('fails when the app went on as for one wallet of two', async () => {
+    const device = makeFakeDevice({ screen })
+    showing(device, () => [{ id: 'addButton' }])
+    await expect(
+      createSelected(
+        contextOf(device),
+        { ...fakeClock(), names: ['My Dash', 'My Doge'], waitMs: 9000 },
+        'phone'
+      )
+    ).rejects.toThrow('with 2 rows tapped (My Dash, My Doge)')
+  })
+
+  describe('on an iPhone, whose rows show no switch', () => {
+    /** A row whose texts are one label, which the text inside has too. */
+    const row = (name: string, i: number): HierarchyNode => ({
+      text: `BTC, ${name}, Done`,
+      bounds: box(200 + 60 * i, 50),
+      children: [{ text: name, bounds: box(210 + 60 * i, 20) }]
+    })
+    const names = ['My Bitcoin', 'My Bitcoin', 'My Dash']
+    const run = async (
+      lists: string[][]
+    ): Promise<{ steps: string[]; error?: Error }> => {
+      const device = makeFakeDevice({ screen })
+      showing(device, read => [
+        ...lists[Math.min(read, lists.length - 1)].map(row),
+        button('Next')
+      ])
+      const error = await createSelected(
+        contextOf(device, [], 'ios'),
+        { ...fakeClock(), names, waitMs: 9000 },
+        'phone'
+      ).then(
+        () => undefined,
+        (error: unknown) => error as Error
+      )
+      return { steps: device.steps().slice(TAPS.length), error }
+    }
+
+    it('finds every picked wallet in the read that ended the wait', async () => {
+      const { steps, error } = await run([names])
+      expect(error).toBeUndefined()
+      expect(steps).toEqual(['hierarchy'])
+    })
+
+    it('looks again further down for one that a read lacks', async () => {
+      const { steps, error } = await run([names.slice(0, 2), ['My Dash']])
+      expect(error).toBeUndefined()
+      expect(steps).toEqual(['hierarchy', 'scroll DOWN', 'hierarchy'])
+    })
+
+    it('makes four looks at most', async () => {
+      const looks = [
+        'hierarchy',
+        ...Array(3).fill(['scroll DOWN', 'hierarchy']).flat()
+      ]
+      const last = await run([[], [], [], names])
+      expect(last.error).toBeUndefined()
+      expect(last.steps).toEqual(looks)
+      const late = await run([[], [], [], [], names])
+      expect(late.error).toBeInstanceOf(CheckpointFailure)
+      expect(late.steps).toEqual(looks)
+    })
+
+    it('names the wallet no row was picked for, one of two with a name too', async () => {
+      const { error } = await run([['My Bitcoin', 'My Dash', 'My Doge']])
+      expect(error).toBeInstanceOf(CheckpointFailure)
+      expect(error?.message).toMatch(
+        /tapped, and My Bitcoin is not among the wallets to create: .* cannot be told apart/
+      )
+    })
+  })
+})
+
+describe('importSelected', () => {
+  const NEXT = '^Next$'
+  const NAMES = ['My Zcash']
+  const keyField = box(200, 200)
+  const heightField = box(500)
+  const sceneText = box(120)
+  const importScene = (key: string, height: string): HierarchyNode[] => [
+    {
+      text: 'Enter your private seed, private key, or active key',
+      bounds: sceneText
+    },
+    { id: INPUT, text: key, bounds: keyField },
+    { id: INPUT, text: height, bounds: heightField },
+    button('Next')
+  ]
+
+  /** Drives the import, whose reads after Next answer `after` in turn. */
+  const importWith = async (opts: {
+    typed?: [string, string]
+    /** The screen once the key was typed, where it is not the import scene. */
+    left?: HierarchyNode[]
+    after?: HierarchyNode[][]
+    waitMs?: number
+    platform?: 'android' | 'ios'
+  }): Promise<FakeDevice> => {
+    const {
+      typed = [TEST_SEED, HEIGHT],
+      left = importScene(...typed),
+      after = [],
+      waitMs = 60000,
+      platform
+    } = opts
+    const device = makeFakeDevice({
+      screen: ['nextButton', 'Import Wallets', NEXT]
+    })
+    let ended = 0
+    showing(device, () => {
+      const steps = device.steps()
+      if (steps.includes(`tapOn ${NEXT}`)) {
+        return after[Math.min(ended++, after.length - 1)]
+      }
+      return steps.includes(`tapOn ${centre(sceneText)}`)
+        ? left
+        : importScene('Private Key or Private Seed', '')
+    })
+    const run = importSelected(
+      contextOf(device, [], platform),
+      {
+        ...fakeClock(),
+        names: NAMES,
+        seed: TEST_SEED,
+        birthdayHeight: HEIGHT,
+        waitMs
+      },
+      'phone'
+    )
+    await run.catch((error: unknown) => {
+      throw Object.assign(error as Error, { device })
+    })
+    return device
+  }
+  const failureOf = async (
+    opts: Parameters<typeof importWith>[0]
+  ): Promise<Error & { device: FakeDevice }> =>
+    await importWith(opts).then(
+      () => {
+        throw new Error('it passed')
+      },
+      (error: unknown) => error as Error & { device: FakeDevice }
+    )
+
+  const TYPED = [
+    'tapOn nextButton',
+    'tapOn Import Wallets',
+    `tapOn ${centre(heightField)}`,
+    ...Array.from(HEIGHT).map(digit => `inputText ${digit}`),
+    `tapOn ${centre(keyField)}`,
+    `inputText ${TEST_SEED}`,
+    `tapOn ${centre(sceneText)}`
+  ]
+
+  it('types the height and the seed in their fields, and only reads after Next', async () => {
+    const device = await importWith({
+      after: [
+        importScene(TEST_SEED, HEIGHT),
+        [button('Migrate', false), button('Next', false)],
+        [button('Migrate'), button('Next')]
+      ]
+    })
+    expect(stepsOf(device)).toEqual([...TYPED, `tapOn ${NEXT}`])
+    // One read before the scene had gone, one that saw "Migrate", and one
+    // more for Next:
+    const steps = device.steps()
+    expect(steps.slice(steps.indexOf(`tapOn ${NEXT}`) + 1)).toEqual(
+      Array(3).fill('hierarchy')
+    )
+  })
+
+  it.each<[string, [string, string]]>([
+    ['key', [TEST_SEED.slice(1), HEIGHT]],
+    ['birthday height', [TEST_SEED, HEIGHT.slice(1)]]
+  ])(
+    'stops before Next when the %s field dropped a character',
+    async (field, typed) => {
+      const error = await failureOf({ typed })
+      expect(error).toBeInstanceOf(CheckpointFailure)
+      expect(error.message).toMatch(
+        `The import scene's ${field} field does not hold what was typed: the phone dropped typed text or the app wrote over it`
+      )
+      expect(error.message).not.toContain('abandon')
+      expect(stepsOf(error.device)).toEqual(TYPED)
+    }
+  )
+
+  it.each<[string, HierarchyNode[]]>([
+    ['the app crashed', []],
+    ['the wallet list came up', [{ id: 'addButton' }]],
+    ['one field alone is left', importScene(TEST_SEED, HEIGHT).slice(0, 2)]
+  ])('takes no lost scene for mistyping, when %s', async (_, left) => {
+    const error = await failureOf({ left })
+    expect(error).toBeInstanceOf(CheckpointFailure)
+    expect(error.message).toBe(
+      'The import scene no longer shows its two fields after the key was typed'
+    )
+    expect(stepsOf(error.device)).toEqual(TYPED)
+  })
+
+  it('names the wallet an iPhone does not list once it has imported', async () => {
+    const done = (...names: string[]): HierarchyNode[] => [
+      ...names.map((text, i) => ({ text, bounds: box(200 + 60 * i) })),
+      button('Migrate'),
+      button('Next')
+    ]
+    await importWith({ platform: 'ios', after: [done(...NAMES)] })
+    const error = await failureOf({ platform: 'ios', after: [done('My Dash')] })
+    expect(error).toBeInstanceOf(CheckpointFailure)
+    expect(error.message).toContain(
+      'tapped, and My Zcash is not among the wallets to create'
+    )
+  })
+
+  it('fails on "Import Key Failed" with its message, no step and no key', async () => {
+    const error = await failureOf({
+      after: [
+        [
+          ...importScene(TEST_SEED, HEIGHT),
+          { text: 'Import Key Failed' },
+          { text: TEST_SEED },
+          { text: `Private Key, ${TEST_SEED}` },
+          { text: 'These cannot be imported: Zcash.' }
+        ]
+      ]
+    })
+    expect(error).toBeInstanceOf(CheckpointFailure)
+    expect(error.message).toBe(
+      'Import Key Failed: These cannot be imported: Zcash.'
+    )
+    expect(stepsOf(error.device)).toEqual([...TYPED, `tapOn ${NEXT}`])
+  })
+
+  it('fails when the import scene never ends, with no step and no key', async () => {
+    const error = await failureOf({ after: [importScene(TEST_SEED, HEIGHT)] })
+    expect(error).toBeInstanceOf(CheckpointFailure)
+    expect(error.message).toBe('The import scene never ended within 60 s')
+    expect(stepsOf(error.device)).toEqual([...TYPED, `tapOn ${NEXT}`])
+  })
+
+  it('gives both waits one limit', async () => {
+    const error = await failureOf({
+      after: [
+        ...Array(100).fill(importScene(TEST_SEED, HEIGHT)),
+        [button('Migrate', false), button('Next', false)]
+      ]
+    })
+    expect(error.message).toBe(
+      'The app did not finish importing the wallets within 60 s'
+    )
+    const steps = error.device.steps()
+    const reads = steps.length - steps.indexOf(`tapOn ${NEXT}`) - 1
+    // 50 s of the import scene leave 10 s for the wallets:
+    expect(reads).toBe(101 + 21)
+  })
+
+  it('fails when the scene shows one field alone', async () => {
+    const device = makeFakeDevice({ screen: ['nextButton', 'Import Wallets'] })
+    showing(device, () => importScene('', '').slice(0, 2))
+    await expect(
+      importSelected(
+        contextOf(device),
+        {
+          ...fakeClock(),
+          names: NAMES,
+          seed: TEST_SEED,
+          birthdayHeight: HEIGHT,
+          waitMs: 1000
+        },
+        'phone'
+      )
+    ).rejects.toThrow('did not show a field for the key')
+    expect(device.inputs).toEqual([])
+  })
+
+  /** Runs the import against one screen that never changes. */
+  const against = async (
+    screen: HierarchyNode[]
+  ): Promise<{ device: FakeDevice; error: Error }> => {
+    const device = makeFakeDevice({
+      screen: ['nextButton', 'Import Wallets', NEXT]
+    })
+    showing(device, () => screen)
+    const error = await importSelected(
+      contextOf(device),
+      {
+        ...fakeClock(),
+        names: NAMES,
+        seed: TEST_SEED,
+        birthdayHeight: HEIGHT,
+        waitMs: 1000
+      },
+      'phone'
+    ).then(
+      () => new Error('it passed'),
+      (error: unknown) => error as Error
+    )
+    return { device, error }
+  }
+
+  it("fails with the app's own words when it refuses a chain before the scene", async () => {
+    const { device, error } = await against([
+      { text: 'Import Key Failed' },
+      { text: 'These cannot be imported: Osmosis.' }
+    ])
+    expect(error).toBeInstanceOf(CheckpointFailure)
+    expect(error.message).toBe(
+      'Import Key Failed: These cannot be imported: Osmosis.'
+    )
+    expect(device.inputs).toEqual([])
+  })
+
+  it('tells the two fields by their place, however the read lists them', async () => {
+    const [text, key, height, next] = importScene('', '')
+    const { device } = await against([text, height, key, next])
+    expect(stepsOf(device).slice(2, 3)).toEqual([
+      `tapOn ${centre(heightField)}`
+    ])
+  })
+
+  it('fails when the scene shows no text to put the keyboard away with', async () => {
+    const { error } = await against(importScene('', '').slice(1))
+    expect(error).toBeInstanceOf(CheckpointFailure)
+    expect(error.message).toBe(
+      'The import scene no longer shows its text after the key was typed'
+    )
+  })
+})
+
+describe('namedRow and literal', () => {
+  const POLYGON = 'walletListRow.My Polygon (Split from My Ether).POL'
+
+  it('finds a row whose name is no plain text, and nothing else', () => {
+    const { id } = namedRow('My Polygon (Split from My Ether)', 'POL')
+    const row = new RegExp(id)
+    expect(row.test(POLYGON)).toBe(true)
+    expect(row.test(`${POLYGON}.send`)).toBe(false)
+    expect(
+      row.test('walletListRow.My Arbitrum One (Split from My Ether).ETH')
+    ).toBe(false)
+    // As Mason would take the plain id:
+    expect(new RegExp(POLYGON).test(POLYGON)).toBe(false)
+  })
+
+  it('leaves a name with no regex character as it is', () => {
+    expect(namedRow('My Bitcoin', 'BTC')).toEqual({
+      id: 'walletListRow.My Bitcoin.BTC'
+    })
+    expect(literal('At least one wallet.')).toBe('At least one wallet.')
+    expect(literal('A (b).')).toBe('A \\(b\\)\\.')
+  })
+})
+
+describe('openWalletMenu', () => {
+  const SCREEN = { x: 0, y: 0, width: 400, height: 800 }
+  const FOOTER = { id: 'WalletListScene-SearchFooter', bounds: box(650, 60) }
+  const row = (code: string, y: number): HierarchyNode => ({
+    id: `walletListRow.My ${code}.${code}`,
+    bounds: box(y, 70)
+  })
+  const MENU = 'walletListMenu.walletSettings'
+  let strokes: string[] = []
+  let logs: string[] = []
+  const open = async (
+    screens: HierarchyNode[][],
+    code: string,
+    opensAt = 1
+  ): Promise<FakeDevice> => {
+    const device = makeFakeDevice({ bounds: SCREEN })
+    let looks = 0
+    showing(device, () => {
+      const presses = pressesOf(device)
+      const last = screens[Math.min(looks, screens.length - 1)]
+      if (presses === 0) looks++
+      return presses >= opensAt ? [...last, { id: MENU }] : last
+    })
+    strokes = []
+    logs = []
+    const foot = screens[0].includes(FOOTER) ? 650 : 800
+    device.swipe = async ({ startY, endY }: any) => {
+      strokes.push(startY > endY ? 'DOWN' : 'UP')
+      // Clear of the header, and of the card a stroke would not get past:
+      for (const y of [startY, endY]) {
+        expect(y).toBeGreaterThan(120)
+        expect(y).toBeLessThan(foot)
+      }
+      return undefined as any
+    }
+    await openWalletMenu(contextOf(device, logs), `My ${code}`, code, 'phone')
+    return device
+  }
+  const PRESS = 'longPressOn walletListRow.My ETH.ETH'
+  const OPENED = `assertVisible ${MENU}`
+  const pressesOf = (device: FakeDevice): number =>
+    device.steps().filter(step => step.startsWith('longPressOn')).length
+
+  it('presses a row that is in the clear', async () => {
+    const device = await open([[row('ETH', 300), FOOTER]], 'ETH')
+    expect(stepsOf(device).slice(1)).toEqual([PRESS, OPENED])
+    expect(logs).toEqual([])
+  })
+
+  it('scrolls a row out from under the footer, a card and the header', async () => {
+    const card = { id: 'notifIp2Fa', bounds: box(500, 100) }
+    const device = await open(
+      [
+        [row('ETH', 700), FOOTER],
+        [row('ETH', 450), FOOTER, card],
+        [row('ETH', 50), FOOTER, card],
+        [row('ETH', 300), FOOTER, card]
+      ],
+      'ETH'
+    )
+    expect(strokes).toEqual(['DOWN', 'DOWN', 'UP'])
+    expect(stepsOf(device).slice(1)).toEqual([PRESS, OPENED])
+  })
+
+  it('turns back at the end of a list that does not show the row', async () => {
+    const end = [row('BTC', 200), row('ZEC', 300), FOOTER]
+    const device = await open(
+      [[row('BTC', 400), FOOTER], end, end, [row('ETH', 200), FOOTER]],
+      'ETH'
+    )
+    expect(strokes).toEqual(['DOWN', 'DOWN', 'UP'])
+    expect(stepsOf(device).slice(1)).toEqual([PRESS, OPENED])
+  })
+
+  it('makes the strokes a row far off the screen needs after one read', async () => {
+    const far = [row('ETH', 2000), FOOTER]
+    const device = await open([far, [row('ETH', 300), FOOTER]], 'ETH')
+    // 1420 to go, by strokes of 318:
+    expect(strokes).toEqual(Array(5).fill('DOWN'))
+    expect(device.steps().filter(step => step === 'hierarchy')).toHaveLength(2)
+  })
+
+  it('presses again, and logs it, when a press opened no menu', async () => {
+    const device = await open([[row('ETH', 300), FOOTER]], 'ETH', 3)
+    expect(pressesOf(device)).toBe(3)
+    expect(logs).toEqual([
+      'walletListRow.My ETH.ETH: long press 1 opened no menu',
+      'walletListRow.My ETH.ETH: long press 2 opened no menu'
+    ])
+    // A nudge up and back before each press that is made again:
+    expect(strokes).toEqual(['DOWN', 'UP', 'DOWN', 'UP'])
+  })
+
+  it('does not press again when the menu was only slow', async () => {
+    const device = makeFakeDevice({ bounds: SCREEN })
+    // The first look, the check's three after the press, the next look:
+    showing(device, read =>
+      read < 4
+        ? [row('ETH', 300), FOOTER]
+        : [row('ETH', 300), FOOTER, { id: MENU }]
+    )
+    await openWalletMenu(contextOf(device), 'My ETH', 'ETH', 'phone')
+    expect(pressesOf(device)).toBe(1)
+  })
+
+  it.each([
+    ['before its parenthesis', 'My Base.ETH', 'My Polygon '],
+    [
+      'as a pattern when that would find another row too',
+      'My Polygon (Split from My BNB).POL',
+      'My Polygon \\(Split from My Ether\\)\\.POL$'
+    ]
+  ])('presses a row %s', async (_, other, pressed) => {
+    const device = makeFakeDevice({ bounds: SCREEN })
+    const name = 'My Polygon (Split from My Ether)'
+    const rows = [`${name}.POL`, `${name}.POL.send`, other].map(
+      (suffix, i) => ({
+        id: `walletListRow.${suffix}`,
+        bounds: box(200 + 80 * i)
+      })
+    )
+    showing(device, read => (read === 0 ? rows : [{ id: MENU }]))
+    await openWalletMenu(contextOf(device), name, 'POL', 'phone')
+    const prefix = pressed.endsWith('$') ? 'walletListRow\\.' : 'walletListRow.'
+    expect(stepsOf(device)).toContain(`longPressOn ${prefix}${pressed}`)
+  })
+
+  it('waits for a menu that is open before the first press to go', async () => {
+    const run = async (goesAt: number): Promise<FakeDevice> => {
+      const device = makeFakeDevice({ bounds: SCREEN })
+      showing(device, read => [
+        row('ETH', 300),
+        FOOTER,
+        ...(read < goesAt || pressesOf(device) > 0 ? [{ id: MENU }] : [])
+      ])
+      await openWalletMenu(
+        contextOf(device),
+        'My ETH',
+        'ETH',
+        'phone',
+        fakeClock()
+      )
+      return device
+    }
+    expect(pressesOf(await run(3))).toBe(1)
+    const failure = run(Infinity)
+    await expect(failure).rejects.toThrow(CheckpointFailure)
+    await expect(failure).rejects.toThrow(
+      "A wallet's menu stayed open before the one of walletListRow.My ETH.ETH was asked for"
+    )
+  })
+
+  it('swipes nowhere on a phone that does not say how large it is', async () => {
+    const device = makeFakeDevice()
+    showing(device, () => [row('ETH', 300), FOOTER])
+    let swipes = 0
+    device.screenSize = async () => undefined
+    device.swipe = async () => {
+      if (++swipes > 50) throw new Error('it swipes without end')
+      return undefined as any
+    }
+    const failure = openWalletMenu(contextOf(device), 'My ETH', 'ETH', 'phone')
+    await expect(failure).rejects.toThrow(HarnessError)
+    await expect(failure).rejects.toThrow('did not say how large its screen is')
+    expect(swipes).toBe(0)
+  })
+
+  it('makes 20 strokes at most after one read', async () => {
+    const far = [row('ETH', 90000), FOOTER]
+    await open([far, [row('ETH', 300), FOOTER]], 'ETH')
+    expect(strokes).toHaveLength(20)
+  })
+
+  it('takes no fault of the device for a missed press', async () => {
+    const device = makeFakeDevice({ bounds: SCREEN })
+    showing(device, () => [row('ETH', 300), FOOTER])
+    device.assertVisible = async () => {
+      throw new Error('device lost')
+    }
+    await expect(
+      openWalletMenu(contextOf(device), 'My ETH', 'ETH', 'phone')
+    ).rejects.toThrow('device lost')
+    expect(pressesOf(device)).toBe(1)
+  })
+
+  it('fails when three presses open no menu', async () => {
+    await expect(open([[row('ETH', 300), FOOTER]], 'ETH', 4)).rejects.toThrow(
+      'The menu of walletListRow.My ETH.ETH did not open after 3 long presses'
+    )
+  })
+
+  it('gives up on a row that never shows, and names it', async () => {
+    await expect(open([[row('BTC', 200)]], 'ETH')).rejects.toThrow(
+      'The wallet list never showed the row walletListRow.My ETH.ETH'
+    )
+  })
+})
+
+describe('chooseInMenu and answerPassword', () => {
+  it('taps the option by its id', async () => {
+    const device = makeFakeDevice({ screen: ['walletListMenu.getSeed'] })
+    await chooseInMenu(contextOf(device), 'getSeed', 'phone')
+    expect(device.steps()).toEqual(['tapOn walletListMenu.getSeed'])
+  })
+
+  it('submits exactly the right password after a refused one', async () => {
+    const FIELD = 'textInputModal.textInput'
+    const ICON = 'textInputModal.clearIcon'
+    const device = makeFakeDevice({ screen: [FIELD, ICON] })
+    // A field that keeps its text after a refusal:
+    let held = ''
+    const submitted: string[] = []
+    const { tapOn, inputText, pressKey } = device
+    device.tapOn = async (params: any) => {
+      if (params.id === ICON) held = ''
+      return await tapOn(params)
+    }
+    device.inputText = async (params: any) => {
+      held += params.text
+      return await inputText(params)
+    }
+    device.pressKey = async (params: any) => {
+      submitted.push(held)
+      return await pressKey(params)
+    }
+    await answerPassword(contextOf(device), 'wrong', undefined, 'phone')
+    await answerPassword(contextOf(device), 'right', { again: true }, 'phone')
+    expect(submitted).toEqual(['wrong', 'right'])
+    expect(device.steps()).toEqual([
+      `tapOn ${FIELD}`,
+      'inputText wrong',
+      'pressKey Enter',
+      `tapOn ${FIELD}`,
+      `tapOn ${ICON}`,
+      'inputText right',
+      'pressKey Enter'
+    ])
+    expect(device.inputs.map(({ field }) => field)).toEqual([FIELD, FIELD])
+  })
+})
+
+describe('walletTypes', () => {
+  /**
+   * The 44 TestRail cases for creating a wallet, as a count for each of 42
+   * plugins: Litecoin and DigiByte have two each.
+   */
+  const TESTRAIL_CASES: Record<string, number> = {
+    ...{ bitcoin: 1, bitcoincash: 1, litecoin: 2, dash: 1, qtum: 1, zcoin: 1 },
+    ...{ ufo: 1, digibyte: 2, dogecoin: 1, feathercoin: 1, groestlcoin: 1 },
+    ...{ pivx: 1, vertcoin: 1, ecash: 1 },
+    ...{ ethereum: 1, zksync: 1, optimism: 1, binancesmartchain: 1, rsk: 1 },
+    ...{ sonic: 1, polygon: 1, avalanche: 1, bobevm: 1, monad: 1, opbnb: 1 },
+    ...{ abstract: 1, arbitrum: 1, celo: 1, ethereumclassic: 1, holesky: 1 },
+    ...{ sepolia: 1, ethereumpow: 1, filecoinfevm: 1, hyperevm: 1, amoy: 1 },
+    ...{ liberland: 1, coreum: 1, osmosis: 1, thorchainrune: 1, mayachain: 1 },
+    ...{ nym: 1, axelar: 1 }
+  }
+  const rowsOf = (pluginId: string): typeof WALLET_TYPE_ROWS => {
+    const entry = WALLET_TYPES[pluginId]
+    return Array.isArray(entry) ? entry : []
+  }
+  const pluginIds = Object.keys(WALLET_TYPES)
+  const offered = pluginIds.filter(pluginId => rowsOf(pluginId).length > 0)
+
+  it("has one entry for each of the app's currency plugins", () => {
+    const table = buildCurrencyPlugins({ corePlugins: {}, swapPlugins: {} })
+    expect([...pluginIds].sort()).toEqual(Object.keys(table).sort())
+  })
+
+  it('has no create key twice', () => {
+    const keys = WALLET_TYPE_ROWS.map(({ key }) => key)
+    expect(new Set(keys).size).toBe(keys.length)
+  })
+
+  it('has a row for each of the 44 TestRail cases, over 42 plugins', () => {
+    const cases = Object.values(TESTRAIL_CASES)
+    expect(cases.reduce((sum, count) => sum + count, 0)).toBe(44)
+    expect(cases).toHaveLength(42)
+    for (const [pluginId, count] of Object.entries(TESTRAIL_CASES)) {
+      expect([pluginId, rowsOf(pluginId).length >= count]).toEqual([
+        pluginId,
+        true
+      ])
+    }
+  })
+
+  it('leaves to the phone just what the CLI cannot load', () => {
+    const phoneOnly = offered.filter(id => !CLI_WALLET_PLUGINS.includes(id))
+    // Filecoin's plugin breaks as the CLI loads it (docs/EDGE_CLI.md):
+    expect(phoneOnly.sort()).toEqual(
+      [...CLI_DISABLED_PLUGINS, 'filecoin'].sort()
+    )
+  })
+
+  it('marks each of them that only the build can turn on', () => {
+    const table = buildCurrencyPlugins({ corePlugins: {}, swapPlugins: {} })
+    const marked = WALLET_TYPE_ROWS.filter(row => row.fromBuild === true)
+    expect(marked.map(({ type }) => type).sort()).toEqual(
+      offered
+        .filter(id => !CLI_WALLET_PLUGINS.includes(id) && table[id] === false)
+        .map(id => `wallet:${id}`)
+        .sort()
+    )
+  })
+
+  /** What the app offers with every plugin on that a build can turn on. */
+  const offeredBy = (
+    betaFeatures: boolean
+  ): { account: any; list: ReturnType<typeof getCreateWalletList> } => {
+    const currencyConfig: Record<string, object> = {}
+    const plugins: Record<string, any> = { ...accountbased, ...utxo }
+    const on = buildCurrencyPlugins({
+      betaFeatures,
+      corePlugins: Object.fromEntries(pluginIds.map(id => [id, true])),
+      swapPlugins: {}
+    })
+    for (const [pluginId, init] of Object.entries(on)) {
+      if (init === false) continue
+      const plugin = plugins[pluginId]
+      const { currencyInfo } =
+        typeof plugin === 'function'
+          ? plugin({
+              initOptions: {},
+              infoPayload: {},
+              io: {},
+              log: Object.assign(() => {}, { warn() {}, error() {} }),
+              nativeIo: {},
+              pluginDisklet: {}
+            })
+          : plugin
+      currencyConfig[pluginId] = { currencyInfo, builtinTokens: {} }
+    }
+    const account: any = { currencyConfig, currencyWallets: {} }
+    return { account, list: getCreateWalletList(account) }
+  }
+
+  it("is what the app's own list offers", () => {
+    const { account, list } = offeredBy(false)
+    const byKey = (rows: Array<{ key: string }>): string[] =>
+      rows.map(({ key }) => key).sort()
+    expect(byKey(list)).toEqual(byKey(WALLET_TYPE_ROWS))
+    for (const { key, type, name, phoneCode } of WALLET_TYPE_ROWS) {
+      const item = list.find(item => item.key === key)
+      const { pluginId = '', currencyCode, walletType } = item ?? {}
+      expect([walletType, getUniqueWalletName(account, pluginId)]).toEqual([
+        type,
+        name
+      ])
+      if (phoneCode != null) expect(phoneCode).toBe(currencyCode)
+    }
+  })
+
+  it.each([
+    ['', false],
+    ['beta ', true]
+  ])('has searches that put its rows on top in a %sbuild', (_, beta) => {
+    const { list } = offeredBy(beta)
+    const searches = SEED_IMPORTS.map(({ search, key }) => ({
+      search,
+      rows: [key]
+    }))
+    for (const { search, rows } of searches) {
+      const found = filterWalletCreateItemListBySearchText(
+        list,
+        search.toLowerCase()
+      )
+      const top = found.slice(0, rows.length).map(({ key }) => key)
+      expect([search, top]).toEqual([search, rows])
+    }
+  })
+})
+
+describe('readSecretModal', () => {
+  const REM = 16
+  const TITLE = 'View XPub Address'
+  const SECRET = 'dgub8secret'
+  const CLOSE = 'modal-close-button'
+
+  /**
+   * A modal's title and close button as `EdgeModal` lays them out: the
+   * button's top 1 rem above its title's, and about 3 rem high, so that its
+   * middle is within 0.2 rem of the middle of a one-line title.
+   */
+  const modal = (
+    title: string,
+    topRem: number
+  ): { nodes: HierarchyNode[]; close: Bounds } => {
+    const close = box((topRem - 1) * REM, 3.15 * REM, 340, 3.75 * REM)
+    return {
+      close,
+      nodes: [
+        { text: title, bounds: box(topRem * REM, 1.5 * REM, 16) },
+        { id: CLOSE, bounds: close }
+      ]
+    }
+  }
+  /** The wallet menu, with a row that has the secret modal's title. */
+  const menuAt = (topRem: number): ReturnType<typeof modal> => {
+    const { nodes, close } = modal('My Doge', topRem)
+    const row = { text: TITLE, bounds: box((topRem + 6) * REM, 1.2 * REM, 40) }
+    return { close, nodes: [...nodes, row] }
+  }
+  const secretAt = (y: number): HierarchyNode => ({
+    text: SECRET,
+    bounds: box(y, 60, 16)
+  })
+  const holds = (text: string): boolean => text === SECRET
+  const inside = (point: string, bounds: Bounds): boolean => {
+    const [x, y] = point.split(', ').map(Number)
+    return (
+      x > bounds.x &&
+      x < bounds.x + bounds.width &&
+      y > bounds.y &&
+      y < bounds.y + bounds.height
+    )
+  }
+
+  const MENU_TOP = 20
+  it.each([6, 1.75, 0.25, -6])(
+    'closes the secret modal when it is %s rem taller than the menu',
+    async taller => {
+      const menu = menuAt(MENU_TOP)
+      const secret = modal(TITLE, MENU_TOP - taller)
+      const device = makeFakeDevice()
+      showing(device, () =>
+        device.steps().some(step => step.startsWith('tapOn'))
+          ? [{ text: 'Assets' }]
+          : [...menu.nodes, ...secret.nodes, secretAt(500)]
+      )
+      const read = readSecretModal(
+        contextOf(device),
+        TITLE,
+        holds,
+        'phone',
+        fakeClock()
+      )
+      expect(await read).toBe(SECRET)
+      const steps = stepsOf(device)
+      expect(steps).toHaveLength(1)
+      expect(inside(steps[0].replace('tapOn ', ''), secret.close)).toBe(true)
+      if (taller === 1.75) {
+        // So a rule that picked the menu's button would have failed:
+        expect(inside(centre(menu.close), secret.close)).toBe(false)
+      }
+    }
+  )
+
+  it('waits until the modal has stopped sliding, and until both have gone', async () => {
+    const { nodes } = modal(TITLE, 20)
+    const device = makeFakeDevice()
+    showing(
+      device,
+      read =>
+        [
+          [{ text: 'Assets' }],
+          [...nodes, secretAt(700)],
+          [...nodes, secretAt(520)],
+          [...nodes, secretAt(500)],
+          [...nodes, secretAt(500)],
+          nodes,
+          [{ text: 'Assets' }]
+        ][read]
+    )
+    await readSecretModal(contextOf(device), TITLE, holds, 'phone', fakeClock())
+    const steps = device.steps()
+    expect(steps.map(step => step.split(' ')[0])).toEqual([
+      ...Array(5).fill('hierarchy'),
+      'tapOn',
+      ...Array(2).fill('hierarchy')
+    ])
+  })
+
+  it('gives `holds` every text of the screen', async () => {
+    const { nodes } = modal(TITLE, 20)
+    const device = makeFakeDevice()
+    showing(device, () => [...nodes, secretAt(500)])
+    let seen: string[] = []
+    await readSecretModal(
+      contextOf(device),
+      TITLE,
+      (text, texts) => {
+        seen = texts
+        return false
+      },
+      'phone',
+      fakeClock()
+    )
+    expect(seen).toEqual([TITLE, SECRET])
+  })
+
+  it('throws without the secret when a modal stays', async () => {
+    const { nodes } = modal(TITLE, 20)
+    const device = makeFakeDevice()
+    showing(device, () => [...nodes, secretAt(500)])
+    const failure = readSecretModal(
+      contextOf(device),
+      TITLE,
+      holds,
+      'phone',
+      fakeClock()
+    )
+    await expect(failure).rejects.toThrow(CheckpointFailure)
+    await expect(failure).rejects.toThrow(
+      /^The "View XPub Address" modal did not close$/
+    )
+  })
+
+  it('answers undefined, with no step, when the secret never shows', async () => {
+    const device = makeFakeDevice()
+    showing(device, () => modal(TITLE, 20).nodes)
+    expect(
+      await readSecretModal(
+        contextOf(device),
+        TITLE,
+        holds,
+        'phone',
+        fakeClock()
+      )
+    ).toBeUndefined()
+    expect(stepsOf(device)).toEqual([])
+  })
+
+  it.each<[string, (read: number) => HierarchyNode[]]>([
+    ['never holds still', read => [...modal(TITLE, 20).nodes, secretAt(read)]],
+    [
+      'has no close button beside its title',
+      () => [...modal('Another title', 20).nodes, secretAt(500)]
+    ],
+    [
+      'went again',
+      read => [...modal(TITLE, 20).nodes, ...(read === 0 ? [secretAt(1)] : [])]
+    ]
+  ])('says that a secret came, with no step, when it %s', async (_, screen) => {
+    const device = makeFakeDevice()
+    showing(device, screen)
+    const failure = readSecretModal(
+      contextOf(device),
+      TITLE,
+      holds,
+      'phone',
+      fakeClock()
+    )
+    await expect(failure).rejects.toThrow(CheckpointFailure)
+    await expect(failure).rejects.toThrow(
+      /^The "View XPub Address" modal showed its text, but never held still with a close button beside its title, so it was not closed$/
+    )
+    expect(stepsOf(device)).toEqual([])
+  })
+
+  it("fails with the app's refusal of the password, and blames no one", async () => {
+    const device = makeFakeDevice()
+    showing(device, () => [{ text: 'Invalid Password' }])
+    const failure = readSecretModal(
+      contextOf(device),
+      TITLE,
+      holds,
+      'phone',
+      fakeClock()
+    )
+    await expect(failure).rejects.toThrow(CheckpointFailure)
+    await expect(failure).rejects.toThrow(
+      'the phone typed it wrong or the app refused the right one'
+    )
+  })
+})
+
+describe('the peer', () => {
+  const peerOf = (
+    answers: Record<string, object>
+  ): {
+    ctx: EdgeE2eContext
+    calls: ReturnType<typeof makeFakeCli>['calls']
+  } => {
+    const { cli, calls } = makeFakeCli(answers)
+    const ctx = {
+      cli: async (args: string[]) => {
+        const answer = await cli.run(args, {})
+        return { ...answer, json: JSON.parse(answer.stdout) }
+      }
+    } as unknown as EdgeE2eContext
+    return { ctx, calls }
+  }
+  const BTC = { id: 'a', name: 'My Bitcoin', type: 'wallet:bitcoin' }
+  const ETH = { id: 'b', name: null, type: 'wallet:ethereum' }
+
+  it('lists its loaded wallets, and the types of the others', async () => {
+    const { ctx } = peerOf({
+      'currency-wallets': {
+        currencyWallets: [BTC, ETH],
+        unloadedWallets: [{ walletId: 'c', walletType: 'wallet:arbitrum' }]
+      }
+    })
+    const peer = await peerWallets(ctx)
+    expect(peer).toEqual({
+      loaded: [BTC, { ...ETH, name: '' }],
+      unloaded: ['wallet:arbitrum']
+    })
+  })
+
+  it("answers a wallet's first address", async () => {
+    const { ctx, calls } = peerOf({
+      'get-addresses': {
+        addresses: [{ publicAddress: '1A' }, { publicAddress: '1B' }]
+      }
+    })
+    expect(await peerAddress(ctx, 'a')).toBe('1A')
+    expect(calls.map(({ args }) => args)).toEqual([
+      ['get-addresses', '--wallet-id=a']
+    ])
+    const none = peerOf({ 'get-addresses': { addresses: [] } })
+    await expect(peerAddress(none.ctx, 'a')).rejects.toThrow('no address')
+  })
+
+  it('stops at the first list that passes', async () => {
+    const lists = [[], [BTC], [BTC, ETH]]
+    let looks = 0
+    const ctx = {
+      cli: async () => ({
+        code: 0,
+        json: { currencyWallets: lists[looks++], unloadedWallets: [] }
+      })
+    } as unknown as EdgeE2eContext
+    const found = await waitForPeer(
+      ctx,
+      'Bitcoin wallet',
+      ({ loaded }) => (loaded.length === 1 ? [] : ['no Bitcoin']),
+      { waitMs: 90000, sleep: async () => {} }
+    )
+    expect(found).toEqual({ loaded: [BTC], unloaded: [] })
+    expect(looks).toBe(2)
+  })
+
+  it('looks 46 times in 90 s, then says what was missing', async () => {
+    const { ctx, calls } = peerOf({
+      'currency-wallets': {
+        currencyWallets: [BTC],
+        unloadedWallets: [{ walletType: 'wallet:zcash' }, { walletType: '' }]
+      }
+    })
+    const pauses: number[] = []
+    const failure = waitForPeer(ctx, 'Zcash wallet', () => ['no Zcash'], {
+      waitMs: 90000,
+      sleep: async ms => {
+        pauses.push(ms)
+      }
+    })
+    await expect(failure).rejects.toThrow(CheckpointFailure)
+    await expect(failure).rejects.toThrow(
+      'No Zcash wallet on the peer within 90 s: no Zcash; it has not loaded wallet:zcash, a wallet with no key; it lists 1 wallets: My Bitcoin (wallet:bitcoin)'
+    )
+    expect(calls).toHaveLength(46)
+    expect(pauses).toEqual(Array(45).fill(2000))
+  })
+})
+
+describe('the addresses a seed gives', () => {
+  let given: SeedWallets
+  beforeAll(() => {
+    given = seedWallets(TEST_SEED)
+  })
+
+  it('are the ones bip_utils gives on every chain, and no other chain has them', () => {
+    expect(Object.keys(BY_BIP_UTILS).sort()).toEqual(
+      [...SEED_WALLET_TYPES].sort()
+    )
+    for (const type of SEED_WALLET_TYPES) {
+      for (const [other, address] of Object.entries(BY_BIP_UTILS)) {
+        expect([type, other, given.isAddress(type, address)]).toEqual([
+          type,
+          other,
+          type === other
+        ])
+      }
+    }
+  })
+
+  it('take an address with or without its prefix, and refuse what is none', () => {
+    const bare = BY_BIP_UTILS['wallet:bitcoincash'].replace('bitcoincash:', '')
+    expect(given.isAddress('wallet:bitcoincash', bare)).toBe(true)
+    expect(given.isAddress('wallet:osmosis', 'not an address')).toBe(false)
+    expect(given.isAddress('wallet:bitcoincash', '')).toBe(false)
+    // Not in the alphabet of either:
+    for (const type of ['wallet:osmosis', 'wallet:bitcoincash']) {
+      const known = BY_BIP_UTILS[type]
+      expect(
+        given.isAddress(type, known.slice(0, 20) + 'b' + known.slice(21))
+      ).toBe(false)
+    }
+    // The Cosmos Hub's address of the same seed holds the same key hash:
+    const cosmos = BY_BIP_UTILS['wallet:osmosis'].replace('osmo1', 'cosmos1')
+    expect(given.isAddress('wallet:osmosis', cosmos)).toBe(false)
+    expect(() => given.isAddress('wallet:zcash', 'u1')).toThrow(
+      'No seed address known for wallet:zcash'
+    )
+  })
+
+  it("give Dogecoin's account the xpub bip_utils gives", () => {
+    expect(given.dogecoinXpub()).toBe(XPUB_BY_BIP_UTILS)
+  })
+})
