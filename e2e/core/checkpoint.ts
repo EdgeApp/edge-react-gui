@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
+import { ASKED_AGAIN, assertGone } from './assertGone'
 import type { CheckpointOptions, GoldenOptions } from './context'
 import type { ControlClient } from './control'
 import {
@@ -73,6 +74,7 @@ export interface CheckpointDeps {
   goldensDir?: string
   runDir: string
   records: CheckpointRecord[]
+  log: (line: string) => void
 }
 
 /** The checkpoint's options, refused when they could never be judged. */
@@ -443,8 +445,8 @@ export function makeCheckpoint(
       for (const { absent, ...given } of opts.expect ?? []) {
         const selector = { timeout: ELEMENT_TIMEOUT_MS, ...given }
         try {
-          if (absent === true) await device.assertNotVisible(selector)
-          else await device.assertVisible(selector)
+          if (absent !== true) await device.assertVisible(selector)
+          else if (await assertGone(device, selector)) deps.log(ASKED_AGAIN)
         } catch (error: unknown) {
           // Only a step that ran and failed says the app is wrong; any other
           // error is the device's, the runner's or the harness's:
