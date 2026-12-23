@@ -2661,7 +2661,7 @@ export default {
       [
         ...head,
         '  reference goldens-in/a.png',
-        '  reference b: no stage holds its image'
+        '  reference b: its image could not be fetched'
       ]
     )
     for (const none of [[], undefined])
