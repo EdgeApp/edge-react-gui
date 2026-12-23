@@ -536,10 +536,21 @@ describe('challengeLog', () => {
       line('POST', '/captcha/BBB', 400)
     const challenges = await challengeLog(stack.ctx, since)
     expect(challenges).toEqual([
-      { loads: 1, answers: [200] },
-      { loads: 2, answers: [400] }
+      { loads: 1, refusals: [], answers: [200] },
+      { loads: 1, refusals: [403], answers: [400] }
     ])
     expect(JSON.stringify(challenges)).not.toContain(ADDRESS)
+  })
+
+  it('counts one load of a solved page that an Android phone asks for again', async () => {
+    const stack = makeStack()
+    stack.log =
+      line('GET', '/captcha/AAA', 200) +
+      line('POST', '/captcha/AAA', 200) +
+      line('GET', '/captcha/AAA', 403)
+    expect(await challengeLog(stack.ctx, 0)).toEqual([
+      { loads: 1, refusals: [403], answers: [200] }
+    ])
   })
 })
 
@@ -589,6 +600,17 @@ describe('requireVerified and waitForSolved', () => {
     await expect(failed).rejects.toBeInstanceOf(CheckpointFailure)
     await expect(failed).rejects.toThrow(
       /^No answer to the altcha challenge within 58 s: the app loaded 1 challenge pages$/
+    )
+  })
+
+  it('names the pages the server refused when no answer comes', async () => {
+    const stack = makeStack()
+    stack.log =
+      line('GET', '/captcha/AAA', 404) + line('GET', '/captcha/BBB', 503)
+    await expect(
+      settle(requireVerified(stack.ctx, 'altcha', 0))
+    ).rejects.toThrow(
+      /: the app loaded 0 challenge pages; the login server refused a page with 404,503$/
     )
   })
 
