@@ -1,5 +1,6 @@
 import { asMaybe, asNumber, asObject } from 'cleaners'
 
+import { errorMessage } from '../../src/util/errorMessage'
 import type { Credentials, EdgeE2eContext } from '../core/context'
 import type { CaptchaMode, ControlClient } from '../core/control'
 import {
@@ -7,7 +8,8 @@ import {
   type ElementSelector,
   findInHierarchy,
   findNode,
-  type HierarchyNode
+  type HierarchyNode,
+  isCommandFailure
 } from '../core/device'
 import type { Box, Region } from '../core/imageMask'
 import { BlockedError, CheckpointFailure, HarnessError } from '../core/result'
@@ -15,7 +17,8 @@ import { poll } from '../core/serverChecks'
 import {
   CHALLENGE_TITLE,
   CHALLENGE_TITLE_SELECTOR,
-  challengeGone
+  challengeGone,
+  closeChallenge
 } from './challengeModal'
 import { cleanUp } from './cleanUp'
 import { acceptUsername, typeUsername } from './credentials'
@@ -473,35 +476,100 @@ export async function checkWidget(
 
 /**
  * Runs what a scenario does with a held challenge once `checkWidget` has left
- * its widget checked, up to closing it. The page now waits for its Altcha
- * alone, and a small enough solution can still come early. The page then
- * closes, and whatever `body` looks for next is gone. That is chance and no
- * fault of the app's, so a failure is the harness's when the login server has
- * taken the newest challenge's answer since the offset `since` of its log.
- * There is no second try: a checkpoint's id is good for one.
+ * its widget checked, then closes the challenge and requires that nothing had
+ * answered it since the offset `since` of the login server's log.
+ *
+ * The page now waits for its Altcha alone, and a small enough solution can
+ * still come early, at any moment until the page is gone. The challenge then
+ * closes by itself: whatever `body` looks for next is missing, or the closing
+ * tap lands behind it and the app keeps the solved challenge, so that no
+ * username raises another. Both are chance and no fault of the app's. So the
+ * log is read last, once nothing can answer any more, and `judgeHeld` weighs
+ * every failure by it. There is no second try: a checkpoint's id is good for
+ * one.
  */
 export async function whileHeld(
   ctx: EdgeE2eContext,
   provider: CaptchaProvider,
   since: number,
+  role: string | undefined,
   body: () => Promise<void>
 ): Promise<void> {
   try {
     await body()
+    await closeChallenge(ctx, role)
+    await requireUnanswered(ctx, since)
   } catch (error: unknown) {
-    // Without the log there is no telling, so the failure stands:
-    const challenges = await challengeLog(ctx, since).catch(() => [])
-    const newest = challenges[challenges.length - 1]
-    if (!newest?.answers.includes(200)) throw error
-    throw new HarnessError(
-      `The held ${provider} challenge was solved early, after its widget was checked: ${
-        error instanceof Error ? error.message : String(error)
-      }`
-    )
+    throw await judgeHeld(ctx, provider, since, error, role)
   }
 }
 
-/** Taps the widget; false when the challenge was solved and has closed. */
+/**
+ * Whose fault it is that something failed under a held challenge, by what the
+ * login server answered the newest one. A 200 is the early solve, a harness
+ * error, and a 503 is one that the provider did not verify for the stack,
+ * which blocks. Any other answer, or none, leaves the app's failure as it is.
+ * A challenge that went with no answer is the app's failure too, though the
+ * rig that looked for it calls that a harness error.
+ */
+async function judgeHeld(
+  ctx: EdgeE2eContext,
+  provider: CaptchaProvider,
+  since: number,
+  error: unknown,
+  role?: string
+): Promise<unknown> {
+  // A blocked run, or a device or server that broke, says nothing of the app:
+  if (
+    !(error instanceof CheckpointFailure) &&
+    !(error instanceof HarnessError) &&
+    !isCommandFailure(error)
+  ) {
+    return error
+  }
+  const reason = errorMessage(error)
+  let challenges: ChallengeLog[]
+  try {
+    challenges = await challengeLog(ctx, since)
+  } catch (unread: unknown) {
+    ctx.log(
+      `whether the held ${provider} challenge was solved early is not known: the login log could not be read: ${errorMessage(
+        unread
+      )}`
+    )
+    return error
+  }
+  const answers = challenges[challenges.length - 1]?.answers ?? []
+  if (answers.includes(200)) {
+    return new HarnessError(
+      `The held ${provider} challenge was solved early, after its widget was checked: ${reason}`
+    )
+  }
+  if (answers.includes(503)) return unverified(provider)
+  if (error instanceof HarnessError) {
+    const root = await ctx
+      .device(role)
+      .hierarchy()
+      .catch(() => undefined)
+    if (
+      root != null &&
+      findInHierarchy(root, { text: CHALLENGE_TITLE }) == null
+    ) {
+      return new CheckpointFailure(
+        `The held ${provider} challenge closed unsolved: ${reason}`
+      )
+    }
+  }
+  return error
+}
+
+/**
+ * Taps the widget; false when the challenge was solved, and has closed. The
+ * page can also be solved as this looks: it then no longer says that it is
+ * working, and stays up until the login server has had the provider verify
+ * its answer. A widget that did not pass the user looks the same but never
+ * answers, so the server's log tells the two apart.
+ */
 async function staysChecked(
   ctx: EdgeE2eContext,
   provider: CaptchaProvider,
@@ -517,16 +585,20 @@ async function staysChecked(
     optional: true
   })
   const root = await device.hierarchy()
-  if (findInHierarchy(root, { text: CHALLENGE_TITLE }) == null) {
-    await requireVerified(ctx, provider, since)
-    return false
+  const isOpen = findInHierarchy(root, { text: CHALLENGE_TITLE }) != null
+  if (isOpen && findInHierarchy(root, { text: ALTCHA_WORKING }) != null) {
+    return true
   }
-  if (findInHierarchy(root, { text: ALTCHA_WORKING }) == null) {
-    throw new CheckpointFailure(
-      `The ${provider} widget did not pass the user after a tap`
-    )
-  }
-  return true
+  await requireVerified(
+    ctx,
+    provider,
+    since,
+    isOpen
+      ? 'the widget did not pass the user after a tap'
+      : 'the challenge closed after a tap on its widget'
+  )
+  await challengeGone(ctx, role)
+  return false
 }
 
 /**
@@ -628,16 +700,22 @@ export async function requireUnanswered(
   }
 }
 
+/** A provider that did not answer the stack, which is no fault of the app's. */
+const unverified = (type: ChallengeType): BlockedError =>
+  new BlockedError(`${type} did not verify for the stack: 503`)
+
 /**
  * Waits for the first answer to a challenge since an offset of the login
  * server's log, and requires that the server took it, which it does only
  * once the challenge's provider has verified it. A provider that did not
- * answer the stack blocks the run.
+ * answer the stack blocks the run. When no answer comes, `why` is the reason
+ * given, or how many pages the app loaded, for an offset from before any.
  */
 export async function requireVerified(
   ctx: EdgeE2eContext,
   type: ChallengeType,
-  since: number
+  since: number,
+  why?: string
 ): Promise<void> {
   let challenges: ChallengeLog[] = []
   const status = await poll(
@@ -649,16 +727,14 @@ export async function requireVerified(
     {
       why: () => {
         const loads = challenges.reduce((sum, { loads }) => sum + loads, 0)
-        return `the app loaded ${loads} challenge pages${describeRefusals(
-          challenges
-        )}`
+        return `${
+          why ?? `the app loaded ${loads} challenge pages`
+        }${describeRefusals(challenges)}`
       }
     }
   )
   if (status === 200) return
-  if (status === 503) {
-    throw new BlockedError(`${type} did not verify for the stack: 503`)
-  }
+  if (status === 503) throw unverified(type)
   throw new CheckpointFailure(
     `The login server answered the ${type} challenge with ${status}`
   )

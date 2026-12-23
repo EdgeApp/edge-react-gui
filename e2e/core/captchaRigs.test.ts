@@ -678,12 +678,19 @@ describe('checkWidget', () => {
   const POINT = '77, 273'
   const VERIFYING = ['Verifying', 'Verifying...']
 
+  /** How long the provider takes to verify an answer that is on its way. */
+  const VERIFY_MS = 20000
+
   /**
    * A phone with a held hCaptcha on screen, whose taps on its checkbox do
-   * each of `taps` in turn. A challenge that closes comes back when the app
-   * is launched again.
+   * each of `taps` in turn. A number is an early solve seen while its answer
+   * is on its way: the page no longer says that it is working, and closes
+   * once the login server has answered with that status. A challenge that
+   * closes comes back when the app is launched again.
    */
-  function phone(taps: Array<'holds' | 'solves' | 'closes' | 'nothing'>): {
+  function phone(
+    taps: Array<'holds' | 'solves' | 'closes' | 'nothing' | number>
+  ): {
     device: FakeDevice
     stack: FakeStack
   } {
@@ -699,6 +706,12 @@ describe('checkWidget', () => {
           if (tap === 'holds') show(...VERIFYING)(screen)
           if (tap === 'solves' || tap === 'closes') hide(...titles)(screen)
           if (tap === 'solves') stack.log += line('POST', '/captcha/AAA', 200)
+          if (typeof tap === 'number') {
+            setTimeout(() => {
+              stack.log += line('POST', '/captcha/AAA', tap)
+              hide(...titles)(screen)
+            }, VERIFY_MS)
+          }
         }
       }
     })
@@ -734,72 +747,250 @@ describe('checkWidget', () => {
     expect(count(device, /^launchApp/)).toBe(1)
   })
 
-  it('fails when the challenge closes with no answer', async () => {
-    const { stack } = phone(['closes'])
-    await expect(
-      settle(checkWidget(stack.ctx, 'hcaptcha'))
-    ).rejects.toBeInstanceOf(CheckpointFailure)
-  })
-
-  it('fails when the widget does not pass the tap', async () => {
-    const { stack } = phone(['nothing'])
-    const checking = settle(checkWidget(stack.ctx, 'hcaptcha'))
-    await expect(checking).rejects.toBeInstanceOf(CheckpointFailure)
-    await expect(checking).rejects.toThrow(
-      'The hcaptcha widget did not pass the user after a tap'
+  it('launches once more when its answer was still on its way', async () => {
+    const { device, stack } = phone([200, 'holds'])
+    await settle(checkWidget(stack.ctx, 'hcaptcha', 'phone'))
+    expect(count(device, /^tapOn 77, 273$/)).toBe(2)
+    expect(count(device, /^launchApp/)).toBe(1)
+    // It lets the solved challenge close before the app is launched again:
+    const steps = device.steps()
+    expect(steps.indexOf(`assertNotVisible ${TITLE}`)).toBeLessThan(
+      steps.findIndex(step => step.startsWith('launchApp'))
     )
-  })
-})
-
-describe('whileHeld', () => {
-  const failure = new CheckpointFailure('Checkpoint checked: not visible')
-  const held = async (
-    log: string,
-    over: Partial<ControlClient> = {}
-  ): Promise<void> => {
-    const stack = makeStack({}, over)
-    stack.log = log
-    const since = 0
-    await whileHeld(stack.ctx, 'hcaptcha', since, async () => {
-      throw failure
-    })
-  }
-  const page = (id: string): string => line('GET', `/captcha/${id}`, 200)
-  const answer = (id: string, status: number): string =>
-    line('POST', `/captcha/${id}`, status)
-
-  it('lets a body that passes pass', async () => {
-    const stack = makeStack()
-    const body = jest.fn(async () => {})
-    await whileHeld(stack.ctx, 'hcaptcha', 0, body)
-    expect(body).toHaveBeenCalledTimes(1)
+    expect(stack.logs).toEqual([
+      'the held hcaptcha challenge was solved early; opening another'
+    ])
   })
 
-  it("is a harness error when the held Altcha's early end failed the body", async () => {
-    await expect(held(page('AAA') + answer('AAA', 200))).rejects.toEqual(
-      new HarnessError(
-        'The held hcaptcha challenge was solved early, after its widget was checked: Checkpoint checked: not visible'
-      )
+  it('blocks when the provider did not verify an answer on its way', async () => {
+    const { stack } = phone([503])
+    await expect(settle(checkWidget(stack.ctx, 'hcaptcha'))).rejects.toEqual(
+      new BlockedError('hcaptcha did not verify for the stack: 503')
     )
   })
 
   it.each([
-    ['nothing answered it', page('AAA')],
-    ['its answer was refused', page('AAA') + answer('AAA', 400)],
     [
-      'only an earlier challenge was solved',
-      page('AAA') + answer('AAA', 200) + page('BBB')
+      'the login server refuses the answer',
+      400,
+      'The login server answered the hcaptcha challenge with 400'
     ],
-    ['the app met no challenge', '']
-  ])("stays the app's failure when %s", async (_, log) => {
-    await expect(held(log)).rejects.toBe(failure)
+    [
+      'the challenge closes with no answer',
+      'closes' as const,
+      'No answer to the hcaptcha challenge within 58 s: the challenge closed after a tap on its widget'
+    ],
+    [
+      'the widget does not pass the tap',
+      'nothing' as const,
+      'No answer to the hcaptcha challenge within 58 s: the widget did not pass the user after a tap'
+    ]
+  ])("is the app's failure when %s", async (_, tap, message) => {
+    const { device, stack } = phone([tap])
+    await expect(settle(checkWidget(stack.ctx, 'hcaptcha'))).rejects.toEqual(
+      new CheckpointFailure(message)
+    )
+    expect(count(device, /^launchApp/)).toBe(0)
+  })
+})
+
+describe('whileHeld', () => {
+  const TITLES = [CHALLENGE_TITLE, TITLE]
+  const CLOSING_TAP = '120, 80'
+  const EARLY =
+    'The held hcaptcha challenge was solved early, after its widget was checked: '
+  const missing = new CheckpointFailure('Checkpoint checked: not visible')
+
+  /** A held hCaptcha on screen, its widget checked. */
+  function held(over: Partial<ControlClient> = {}): {
+    device: FakeDevice
+    stack: FakeStack
+    /** The challenge closes by itself, with this answer if it had one. */
+    end: (status?: number) => void
+    run: (body?: () => Promise<void>) => Promise<void>
+  } {
+    const device = makeFakeDevice({
+      screen: TITLES,
+      boundsOf: {
+        [CHALLENGE_TITLE]: { x: 20, y: 160, width: 200, height: 30 }
+      },
+      tapMoves: { [CLOSING_TAP]: hide(...TITLES) }
+    })
+    const stack = makeStack({}, over, device)
+    stack.log = line('GET', '/captcha/AAA', 200)
+    return {
+      device,
+      stack,
+      end: status => {
+        if (status != null) stack.log += line('POST', '/captcha/AAA', status)
+        hide(...TITLES)(device.screen)
+      },
+      run: async (body = async () => {}) => {
+        await whileHeld(stack.ctx, 'hcaptcha', 0, 'phone', body)
+      }
+    }
+  }
+
+  it('closes the challenge after the body, and reads the log last', async () => {
+    const { device, stack, run } = held()
+    await run(async () => {
+      expect(device.screen).toContain(CHALLENGE_TITLE)
+      stack.ctx.log('the body')
+    })
+    expect(device.steps()).toEqual([
+      'hierarchy',
+      `tapOn ${CLOSING_TAP}`,
+      `assertNotVisible ${TITLE}`
+    ])
+    expect(stack.logs).toEqual([
+      'the body',
+      'challenges: [{"loads":1,"refusals":[],"answers":[]}]'
+    ])
   })
 
-  it('stays the failure it was when the log cannot be read', async () => {
-    const down = async (): Promise<never> => {
-      throw new Error('fetch failed')
+  /** Each moment at which the challenge can end before the rig closes it. */
+  const MOMENTS: Array<
+    [
+      string,
+      string,
+      (phone: ReturnType<typeof held>, status?: number) => Promise<void>
+    ]
+  > = [
+    [
+      'while the body looks at it',
+      missing.message,
+      async ({ end, run }, status) => {
+        await run(async () => {
+          end(status)
+          throw missing
+        })
+      }
+    ],
+    [
+      'once the body has looked, before the rig finds the title',
+      'The hierarchy has no challenge title',
+      async ({ end, run }, status) => {
+        await run(async () => {
+          end(status)
+        })
+      }
+    ],
+    [
+      'after the rig found the title, before its tap',
+      `The login server got an answer to the open challenge: `,
+      async ({ device, end, run }, status) => {
+        const { tapOn } = device
+        device.tapOn = async (...args) => {
+          end(status)
+          return await tapOn(...args)
+        }
+        await run()
+      }
+    ]
+  ]
+
+  describe.each(MOMENTS)('when the challenge ends %s', (_, reason, play) => {
+    it('is a harness error for an early solve', async () => {
+      const error: unknown = await play(held(), 200).catch(
+        (error: unknown) => error
+      )
+      expect(error).toBeInstanceOf(HarnessError)
+      expect(String(error)).toContain(EARLY + reason)
+    })
+
+    it('blocks when the provider did not verify the solve', async () => {
+      await expect(play(held(), 503)).rejects.toEqual(
+        new BlockedError('hcaptcha did not verify for the stack: 503')
+      )
+    })
+
+    it("stays the app's failure when its answer was refused", async () => {
+      const error: unknown = await play(held(), 400).catch(
+        (error: unknown) => error
+      )
+      expect(error).toBeInstanceOf(CheckpointFailure)
+      expect(String(error)).toContain(reason)
+    })
+  })
+
+  it.each(MOMENTS.slice(0, 2))(
+    "is the app's failure when the challenge closes %s, unsolved",
+    async (_, reason, play) => {
+      const error: unknown = await play(held()).catch((error: unknown) => error)
+      expect(error).toBeInstanceOf(CheckpointFailure)
+      expect(String(error)).toContain(reason)
     }
-    await expect(held('', { serverLog: down })).rejects.toBe(failure)
+  )
+
+  it('passes when the answer comes after the tap has closed the challenge', async () => {
+    // The app was told of no solve, so it raises another challenge:
+    const { device, end, run } = held()
+    const { assertNotVisible } = device
+    device.assertNotVisible = async (...args) => {
+      setTimeout(() => {
+        end(200)
+      }, 0)
+      return await assertNotVisible(...args)
+    }
+    await run()
+  })
+
+  it("stays the app's failure when only an earlier challenge was solved", async () => {
+    const { stack, run } = held()
+    stack.log +=
+      line('POST', '/captcha/AAA', 200) + line('GET', '/captcha/BBB', 200)
+    await expect(
+      run(async () => {
+        throw missing
+      })
+    ).rejects.toBe(missing)
+  })
+
+  it("stays the app's failure when the challenge does not close", async () => {
+    const { device, run } = held()
+    device.tapOn = async () => await device.waitForAnimationToEnd({})
+    await expect(run()).rejects.toMatchObject({ code: 'COMMAND_FAILED' })
+  })
+
+  it('keeps an error that says nothing of the app, solved or not', async () => {
+    for (const error of [
+      new BlockedError('the screenshot has an unknown colour space'),
+      new Error('fetch failed')
+    ]) {
+      const { end, run } = held()
+      await expect(
+        run(async () => {
+          end(200)
+          throw error
+        })
+      ).rejects.toBe(error)
+    }
+  })
+
+  it("keeps the rig's own error while the challenge is open", async () => {
+    const { run } = held()
+    const error = new HarnessError('Saving checked.png: no space left')
+    await expect(
+      run(async () => {
+        throw error
+      })
+    ).rejects.toBe(error)
+  })
+
+  it('stays the failure it was, and says so, when the log cannot be read', async () => {
+    const { stack, run } = held({
+      serverLog: async () => {
+        throw new Error('fetch failed')
+      }
+    })
+    await expect(
+      run(async () => {
+        throw missing
+      })
+    ).rejects.toBe(missing)
+    expect(stack.logs).toEqual([
+      'whether the held hcaptcha challenge was solved early is not known: the login log could not be read: fetch failed'
+    ])
   })
 })
 
