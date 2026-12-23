@@ -6,14 +6,15 @@ import {
 } from '../core/device'
 import { HarnessError } from '../core/result'
 
+/** A wallet as its row on the wallet list names it. */
+export interface NamedWallet {
+  name: string
+  code: string
+}
+
 /** A wallet's row id on the wallet list: `walletListRow.<name>.<currency code>`. */
 export function walletRowId(name: string, currencyCode: string): string {
   return `walletListRow.${name}.${currencyCode}`
-}
-
-/** A wallet's row on the wallet list, by its id. */
-export function walletRow(name: string, currencyCode: string): ElementSelector {
-  return { id: walletRowId(name, currencyCode) }
 }
 
 /**
