@@ -784,6 +784,11 @@ it; a test file of another checkout blocks. In order:
    the step, never the password or PIN. Calls made at once run one after the
    other, since the steps share the CLI's one saved session
    (`e2e/README.md`, Fresh accounts).
+   `ctx.oneRunSeed` (`oneRun.ts`) makes a wallet with that session and reads
+   its seed with `get-display-private-key`, which `ctx.cli` refuses. The seed
+   is remembered for redaction before anything else is done with it, and
+   `cli.log` hides the answer's `key` field in any case. A failed command is a
+   harness error naming it, never its answer (`e2e/README.md`, One-run seeds).
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).
