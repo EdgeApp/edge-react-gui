@@ -432,6 +432,17 @@ export function readResult(runDir: string): any {
   }
 }
 
+/** The golden keys whose candidates the run kept, by its result.json. */
+function recordedCandidates(result: any): string[] {
+  const rows: any[] = Array.isArray(result?.checkpoints)
+    ? result.checkpoints
+    : []
+  return rows
+    .map(row => row?.layers?.golden)
+    .filter(golden => golden?.candidate != null)
+    .map(golden => String(golden.key))
+}
+
 /**
  * Every string in a value with each remembered secret hidden, before it is
  * written as JSON (whose escaping could otherwise hide a secret from a text
@@ -1392,6 +1403,7 @@ export async function runTest(
         prefix,
         variants,
         runDir,
+        recorded: recordedCandidates(result),
         accept: options.acceptGoldens,
         say,
         signal: interrupt.signal,
