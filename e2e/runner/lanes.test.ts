@@ -3411,6 +3411,13 @@ describe('lanes run', () => {
 
     const none = await lanesBench(names)
     none.fake.devices.phones.splice(0)
+    // Free, but no lane can lease them:
+    for (const n of [3, 4])
+      none.fake.devices.addPhone({
+        id: `phone-${n}@lab`,
+        platform: 'ios',
+        model: 'iPhone99,9'
+      })
     await none.lanes()
     assert.equal(none.most.all, 1)
     assert.deepEqual(starts(none), names)

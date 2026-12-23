@@ -3,10 +3,10 @@
 // matched against each role by Edge's capabilities (capabilities.ts),
 // physical phones only (`kind: device`; never a simulator, an emulator or a
 // cloud phone). `excludeDevices` (the settings' list plus
-// `--exclude-devices`) are never candidates. A phone whose model models.json
-// does not name can only block its run, so it is passed over while a named
-// one matches, held or free. Among the free matches, the
-// device on the node with fewer active leases wins, then the lower id. A
+// `--exclude-devices`) are never candidates, and nor is a phone whose model
+// models.json does not name, which could only block its run. Among the free
+// matches, the device on the node with fewer active leases wins, then the
+// lower id. A
 // device another holder leases between the listing and this lease (Mason's
 // `DEVICE_IN_USE`) is passed over for the next. A lease is renewed at two
 // thirds of its window until it is released. The view rides out an outage;
@@ -104,8 +104,8 @@ interface CandidateOptions {
 
 /**
  * The physical devices that meet the need, held or free, in two: those a run
- * may take, and those passed over because models.json does not name their
- * model while it names another match's.
+ * may take, and those it never does, because models.json does not name their
+ * model. Every choice of a phone goes by this one rule.
  */
 export function splitMatches(
   devices: ListedDevice[],
@@ -122,12 +122,10 @@ export function splitMatches(
   )
   const isNamed = (device: ListedDevice): boolean =>
     modelNameOf(device.model) != null
-  return matching.some(isNamed)
-    ? {
-        usable: matching.filter(isNamed),
-        unnamed: matching.filter(device => !isNamed(device))
-      }
-    : { usable: matching, unnamed: [] }
+  return {
+    usable: matching.filter(isNamed),
+    unnamed: matching.filter(device => !isNamed(device))
+  }
 }
 
 /**
@@ -330,7 +328,8 @@ export async function leaseFirstFree(
 /**
  * A role's device: lists the target, blocks at once when every match is
  * excluded (naming them), else leases the best free match, waiting up to
- * `wait.minutes` for one; then blocks with `no free <class> on <target>`.
+ * `wait.minutes` for one; then blocks with `no free <class> on <target>`,
+ * and the phones it passed over (splitMatches) with their models.
  */
 export async function procureDevice(
   mason: Pick<MasonView, 'devices' | 'lease'>,
@@ -343,8 +342,8 @@ export async function procureDevice(
   }
 ): Promise<Held> {
   const { taken, excluded, say = () => undefined } = options
-  /** The phones already said to be passed over: each listing has them again. */
-  const passedOver = new Set<string>()
+  /** Why each phone was passed over, by id: said once, though each listing has it again. */
+  const passedOver = new Map<string, string>()
   const find = async (): Promise<Held | undefined> => {
     const devices = await unlessAborted(
       options.signal,
@@ -363,14 +362,13 @@ export async function procureDevice(
       excluded
     }).unnamed) {
       if (passedOver.has(id)) continue
-      passedOver.add(id)
-      say(
-        `${options.role ?? 'device'}: passing over ${id}, ${
-          model == null
-            ? 'which reports no model'
-            : `whose model ${model} e2e/runner/models.json does not name`
-        }`
-      )
+      const why = `${id}, ${
+        model == null
+          ? 'which reports no model'
+          : `whose model ${model} e2e/runner/models.json does not name`
+      }`
+      passedOver.set(id, why)
+      say(`${options.role ?? 'device'}: passing over ${why}`)
     }
     return await leaseFirstFree(
       mason,
@@ -383,6 +381,10 @@ export async function procureDevice(
     `${describeNeed(need)} on ${options.target}`,
     {
       ...options.wait,
+      blockNote: () =>
+        passedOver.size === 0
+          ? ''
+          : `; passed over ${[...passedOver.values()].join('; ')}`,
       say: options.say,
       signal: options.signal
     }
