@@ -1,6 +1,7 @@
 import type { EdgeE2eContext } from '../core/context'
-import { ELEMENT_TIMEOUT_MS, findInHierarchy } from '../core/device'
+import { findInHierarchy } from '../core/device'
 import { noBounds } from './tap'
+import { waitGone } from './waitGone'
 
 /**
  * The drag that dismisses a notification card, as percentages of its own
@@ -31,5 +32,5 @@ export async function dismissCard(
     endY: middle,
     duration: 400
   })
-  await device.assertNotVisible({ id, timeout: ELEMENT_TIMEOUT_MS })
+  await waitGone(ctx, { id }, role)
 }
