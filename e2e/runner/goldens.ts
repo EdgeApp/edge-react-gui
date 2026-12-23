@@ -19,8 +19,8 @@
 //     each leased device's class, model and OS major are fetched,
 //     each from the first stage of the chain (the run's stage, then its
 //     parents in order) that holds it, into `<runDir>/goldens-in/`. A pin in
-//     none of them blocks, naming it. For a checkpoint with no such pin, the
-//     other devices' are fetched, to compare its candidate with.
+//     none of them blocks, naming it. For a checkpoint with no such pin, one
+//     other device's image is fetched, to compare its candidate with.
 //   - `--accept-goldens` uploads the named checkpoints' candidates
 //     (`<runDir>/goldens/<goldenKey>.png`, which the harness saves) into the
 //     run's own stage only, never develop or master, and rewrites their pin

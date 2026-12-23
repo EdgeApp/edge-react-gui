@@ -1426,7 +1426,7 @@ export function compositionOf(build: BuildAnswer): Record<string, string> {
 
 /**
  * What the agent judging the run compares for a golden this device has none
- * of: the candidate, and the other devices' images (e2e/README.md).
+ * of: the candidate, and another device's image (e2e/README.md).
  */
 function unbaselinedLines({
   candidate,

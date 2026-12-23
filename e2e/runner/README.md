@@ -257,9 +257,11 @@ device tool.
   matches nothing.
 - **Matching.** Physical phones only (`kind: device`), of the role's class
   with every feature it needs, never one `excludeDevices` or
-  `--exclude-devices` names. The node with fewer active leases goes first,
-  then the lower id. A phone another holder leased since the listing
-  (`DEVICE_IN_USE`) passes to the next.
+  `--exclude-devices` names. While a phone whose model `models.json` names is
+  listed, held or free, one it does not name is passed over, and the run says
+  so: it could only block. A line in `models.json` makes it usable. The node
+  with fewer active leases goes first, then the lower id. A phone another
+  holder leased since the listing (`DEVICE_IN_USE`) passes to the next.
 - **Waiting.** With no free match the run waits up to `deviceWaitMinutes`,
   then blocks: `no free <class> on <host>`, the work target's host name. A role whose every
   match is excluded blocks at once, naming them.
@@ -715,7 +717,8 @@ it; a test file of another checkout blocks. In order:
    `osMajor`. A phone that reports no OS version, or a model `models.json`
    does not name, blocks, since its golden keys cannot be formed.
 7. The scenario's pinned goldens for each leased phone's class, model and OS
-   major, and other devices' where it has none, fetched into `<run dir>/goldens-in/` (Goldens). Then, for each
+   major, and one other device's image for each checkpoint it has none for,
+   fetched into `<run dir>/goldens-in/` (Goldens). Then, for each
    phone, the build: downloaded from the builds server
    once per build id into `buildsDir`, within an hour (holding
    `<buildsDir>/<id>/edge-e2e.lock`, which another run waits for until
@@ -1145,9 +1148,9 @@ the directory and each stage's parents. A branch's stage is its name with
   for each phone's class, model and OS major are fetched from the run's
   stage, then its parents in order, into `<run dir>/goldens-in/`. A pin no
   stage holds blocks, naming it. A phone with no pin yet has no golden: its
-  checkpoints are `unbaselined` until one is accepted, and the other devices'
-  images are fetched for the agent judging the run to compare with
-  (`e2e/README.md`, A new device).
+  checkpoints are `unbaselined` until one is accepted, and for each of them
+  one other device's image is fetched for the agent judging the run to
+  compare with (`e2e/README.md`, A new device).
 - **`run … --accept-goldens <checkpoint>…`** uploads those checkpoints'
   candidates (`<run dir>/goldens/<goldenKey>.png`) into the run's own stage
   and rewrites their pins in the checkout. It never accepts into `develop`
