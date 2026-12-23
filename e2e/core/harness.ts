@@ -266,7 +266,7 @@ export function handoffProblem(
  * positive integer, or an OS its class does not run. The runner fills these,
  * so a fault here is the runner's.
  */
-export function deviceOsProblem(
+export function deviceSpecProblem(
   spec: EdgeE2eSpec,
   surface: Surface,
   devices: Handoff['devices']
@@ -393,8 +393,8 @@ export async function runScenario(
 
     const surface = pickSurface(spec, handoff.devices, handoff.surface)!
     result.surface = surface
-    const osProblem = deviceOsProblem(spec, surface, handoff.devices)
-    if (osProblem != null) throw new HarnessError(osProblem)
+    const deviceProblem = deviceSpecProblem(spec, surface, handoff.devices)
+    if (deviceProblem != null) throw new HarnessError(deviceProblem)
     const appId = handoff.apps[SURFACE_APP[surface]]!
     const platform = SURFACE_PLATFORM[surface]
     const accounts: WorldAccount[] = []
