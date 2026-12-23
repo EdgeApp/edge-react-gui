@@ -172,17 +172,24 @@ export function hierarchyTexts(node: HierarchyNode): string[] {
   return out
 }
 
-/** The first element showing exactly this text, or with this id. */
-export function findInHierarchy(
+/** The first element that passes a test, depth first. */
+export function findNode(
   node: HierarchyNode,
-  selector: ElementSelector
+  matches: (node: HierarchyNode) => boolean
 ): HierarchyNode | undefined {
-  const matches = (n: HierarchyNode): boolean =>
-    (selector.text != null && n.text === selector.text) ||
-    (selector.id != null && n.id === selector.id)
   if (matches(node)) return node
   for (const child of node.children ?? []) {
-    const found = findInHierarchy(child, selector)
+    const found = findNode(child, matches)
     if (found != null) return found
   }
 }
+
+/** The first element showing exactly this text, or with this id. */
+export const findInHierarchy = (
+  node: HierarchyNode,
+  { text, id }: ElementSelector
+): HierarchyNode | undefined =>
+  findNode(
+    node,
+    n => (text != null && n.text === text) || (id != null && n.id === id)
+  )
