@@ -57,6 +57,7 @@ import { errorMessage } from '../../src/util/errorMessage'
 import { NPM_PIN } from '../core/composition'
 import type { EdgeE2eSpec } from '../core/e2eSpec'
 import { lintSecretSpends } from '../core/lint'
+import type { GoldenRecord } from '../core/result'
 import { isSecretWorld } from '../core/worlds'
 import type { WorldFiles } from '../stack/world'
 import {
@@ -1287,14 +1288,16 @@ export function compositionOf(build: BuildAnswer): Record<string, string> {
  * What the agent judging the run compares for a golden this device has none
  * of: the candidate, and the other devices' images (e2e/README.md).
  */
-function unbaselinedLines(golden: any): string[] {
-  const references: any[] = golden.references ?? []
+function unbaselinedLines({
+  candidate,
+  references = []
+}: Pick<GoldenRecord, 'candidate' | 'references'>): string[] {
   return [
-    `  candidate ${String(golden.candidate)}`,
+    `  candidate ${String(candidate)}`,
     ...references.map(({ key, image }) =>
       image == null
-        ? `  reference ${String(key)}: no stage holds its image`
-        : `  reference ${String(image)}`
+        ? `  reference ${key}: its image could not be fetched`
+        : `  reference ${image}`
     ),
     ...(references.length === 0
       ? ['  no golden on any device: a new checkpoint, for Paul to look at']
