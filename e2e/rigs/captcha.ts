@@ -2,19 +2,11 @@ import { asMaybe, asNumber, asObject } from 'cleaners'
 
 import type { EdgeE2eContext } from '../core/context'
 import type { CaptchaMode, ControlClient } from '../core/control'
-import { ELEMENT_TIMEOUT_MS, findInHierarchy } from '../core/device'
+import { ELEMENT_TIMEOUT_MS } from '../core/device'
 import { BlockedError, CheckpointFailure, HarnessError } from '../core/result'
 import { poll } from '../core/serverChecks'
+import { CHALLENGE_TITLE_SELECTOR, challengeGone } from './challengeModal'
 import { cleanUp } from './cleanUp'
-import { CHALLENGE_TITLE } from './credentials'
-import { noBounds, notInHierarchy, tapCenter } from './tap'
-import { waitGone } from './waitGone'
-
-/**
- * A challenge's title as a step finds it: a phone may read the whole title as a
- * regular expression, whose `?` would then stand for no character.
- */
-const TITLE_TEXT = 'Are you a human'
 
 /**
  * The sign-up rates of the CAPTCHA mode `off`, as
@@ -205,36 +197,9 @@ export async function waitForChallenge(
   role?: string
 ): Promise<void> {
   await ctx.device(role).assertVisible({
-    text: TITLE_TEXT,
+    text: CHALLENGE_TITLE_SELECTOR,
     timeout: ELEMENT_TIMEOUT_MS
   })
-}
-
-/**
- * Closes a challenge without solving it. The modal's X has no label or id,
- * so this taps the gap above the modal, which dismisses it too: halfway from
- * the top of the screen to the title.
- */
-export async function closeChallenge(
-  ctx: EdgeE2eContext,
-  role?: string
-): Promise<void> {
-  const device = ctx.device(role)
-  const title = findInHierarchy(await device.hierarchy(), {
-    text: CHALLENGE_TITLE
-  })
-  if (title == null) throw notInHierarchy('challenge title')
-  if (title.bounds == null) throw noBounds('the challenge title')
-  const { x, y, width } = title.bounds
-  await tapCenter(device, { bounds: { x, y: 0, width, height: y } })
-  await challengeGone(ctx, role)
-}
-
-async function challengeGone(
-  ctx: EdgeE2eContext,
-  role?: string
-): Promise<void> {
-  await waitGone(ctx, { text: TITLE_TEXT }, role)
 }
 
 /** What the login server's log says of one challenge. */
