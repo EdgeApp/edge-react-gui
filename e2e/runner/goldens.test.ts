@@ -435,6 +435,7 @@ describe('goldens', () => {
       prefix: PREFIX,
       variants: ['android-phone-Pixel6Pro-android16'],
       runDir,
+      recorded: [key],
       accept: ['settings-scrolled']
     })
     assert.equal(
@@ -479,6 +480,7 @@ describe('goldens', () => {
       prefix: PREFIX,
       variants: ['ios-phone-iPhone15-ios26'],
       runDir,
+      recorded: [KEY, ...others],
       accept: ['wallets-listed']
     })
     const sha = sha256Of(IMAGE)
@@ -493,6 +495,42 @@ describe('goldens', () => {
     assert.deepEqual(pinsFor(gui, DEFAULT_SUITE, PREFIX), [
       { goldenKey: KEY, sha }
     ])
+  })
+
+  it("accepts no candidate the run's result does not record", async () => {
+    const gui = checkout()
+    const runDir = join(gui, 'run')
+    // An earlier run's in the same directory, at another screen size:
+    const earlier = `${PREFIX}wallets-listed-ios-phone-iPhone15-880x1912-ios26`
+    for (const name of [KEY, earlier]) {
+      const file = join(runDir, 'goldens', `${name}.png`)
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, name === KEY ? IMAGE : Buffer.from(name))
+    }
+    const lines: string[] = []
+    const accept = async (recorded: string[]): Promise<string[]> =>
+      (
+        await acceptGoldens(memoryStore(), {
+          checkout: gui,
+          suite: DEFAULT_SUITE,
+          stage: 'paul_x',
+          prefix: PREFIX,
+          variants: ['ios-phone-iPhone15-ios26'],
+          runDir,
+          recorded,
+          accept: ['wallets-listed'],
+          say: line => lines.push(line)
+        })
+      ).map(row => row.goldenKey)
+    assert.deepEqual(await accept([]), [])
+    assert.deepEqual(lines, [
+      'nothing to accept for wallets-listed: no candidate in this run'
+    ])
+    assert.deepEqual(await accept([KEY]), [KEY])
+    assert.deepEqual(
+      pinsFor(gui, DEFAULT_SUITE, PREFIX).map(pin => pin.goldenKey),
+      [KEY]
+    )
   })
 
   it('looks up a stage, then its parents in order', () => {
@@ -638,6 +676,7 @@ describe('goldens', () => {
       prefix: PREFIX,
       variants: ['ios-phone-iPhone15-ios26'],
       runDir,
+      recorded: [KEY],
       accept: ['wallets-listed', 'settings-scrolled'],
       say: line => lines.push(line)
     })
@@ -669,6 +708,7 @@ describe('goldens', () => {
       prefix: PREFIX,
       variants: ['ios-phone-iPhone15-ios26'],
       runDir,
+      recorded: [KEY],
       accept: ['wallets-listed']
     })
     assert.equal(again[0].before, sha)
@@ -684,6 +724,7 @@ describe('goldens', () => {
           prefix: PREFIX,
           variants: ['ios-phone-iPhone15-ios26'],
           runDir,
+          recorded: [KEY],
           accept: ['wallets-listed']
         }),
         /writes the run's own stage only/
@@ -700,6 +741,7 @@ describe('goldens', () => {
         prefix: PREFIX,
         variants: ['ios-phone-iPhone15-ios26'],
         runDir,
+        recorded: [KEY],
         accept: ['wallets-listed']
       }),
       /did not read back/
