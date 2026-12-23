@@ -1163,6 +1163,66 @@ describe('what is not the app', () => {
     })
   })
 
+  describe('a checkpoint that takes no screenshot', () => {
+    const blindSpec = (
+      opts: Parameters<EdgeE2eContext['checkpoint']>[1]
+    ): typeof hello => ({
+      ...hello,
+      scenarios: {
+        blind: async (ctx: EdgeE2eContext) => {
+          await launchCleared(ctx, 'phone')
+          device.screen.splice(0, device.screen.length, 'Phone note')
+          await ctx.checkpoint('blind', opts)
+        }
+      }
+    })
+
+    it('runs its other layers and saves no image', async () => {
+      const result = await runScenario(
+        blindSpec({ screenshot: false, expect: [{ text: 'Phone note' }] }),
+        'blind',
+        handoff(),
+        live(),
+        { control }
+      )
+      expect(result.status).toBe('passed')
+      expect(device.steps()).toContain('assertVisible Phone note')
+      expect(device.steps()).not.toContain('screenshot')
+      expect(existsSync(join(dir, 'run', 'blind-phone.png'))).toBe(false)
+      const [checkpoint] = readResult().checkpoints
+      expect(checkpoint).toMatchObject({ id: 'blind', status: 'passed' })
+      expect(checkpoint).not.toHaveProperty('screenshot')
+    })
+
+    it('still fails on what it expects, with no image', async () => {
+      const result = await runScenario(
+        blindSpec({ screenshot: false, expect: [{ text: 'Peer note' }] }),
+        'blind',
+        handoff(),
+        live(),
+        { control }
+      )
+      expect(result.reason).toBe(
+        'Checkpoint blind: not visible: {"text":"Peer note"}'
+      )
+      expect(existsSync(join(dir, 'run', 'blind-phone.png'))).toBe(false)
+    })
+
+    it('is a harness error with a golden, which needs one', async () => {
+      const result = await runScenario(
+        blindSpec({ screenshot: false, golden: {} }),
+        'blind',
+        handoff(),
+        live(),
+        { control }
+      )
+      expect([result.status, result.reason]).toEqual([
+        'harness-error',
+        'Checkpoint blind: a golden or an AI check needs a screenshot'
+      ])
+    })
+  })
+
   it("matches a MasonError by name and code, as from the runner's copy of the library", async () => {
     class OtherMasonError extends Error {
       name = 'MasonError'
