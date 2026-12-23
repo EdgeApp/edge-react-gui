@@ -253,13 +253,14 @@ device tool.
   matches nothing.
 - **Matching.** Physical phones only (`kind: device`), of the role's class
   with every feature it needs, never one `excludeDevices` or
-  `--exclude-devices` names. While a phone whose model `models.json` names is
-  listed, held or free, one it does not name is passed over, and the run says
-  so: it could only block. A line in `models.json` makes it usable. The node
-  with fewer active leases goes first, then the lower id. A phone another
+  `--exclude-devices` names. A phone whose model `models.json` does not name
+  is never leased, since it could only block: it is passed over, and the run
+  says so once. A line in `models.json` makes it usable. The node with fewer
+  active leases goes first, then the lower id. A phone another
   holder leased since the listing (`DEVICE_IN_USE`) passes to the next.
 - **Waiting.** With no free match the run waits up to `deviceWaitMinutes`,
-  then blocks: `no free <class> on <host>`, the work target's host name. A role whose every
+  then blocks: `no free <class> on <host>`, the work target's host name, and
+  any phones passed over, with their models. A role whose every
   match is excluded blocks at once, naming them, and so does one none of
   whose other matches has a model that `models.json` names.
 - **Leases** are taken without an attach, labelled `edge-e2e <run id>`, or
@@ -672,8 +673,10 @@ imports this checkout's `e2e/core/harness.ts` and loads the test file beside
 it; a test file of another checkout blocks. In order:
 
 1. The needs: the spec's surfaces, roles, apps, fixtures and secrets. The
-   surface is `--surface`, else the first whose device classes the devices
-   target lists. `--scenario` may be left out when the spec has one.
+   surface is `--surface`, else the first with a phone listed for each role
+   whose model `models.json` names, held, free or excluded, else the first
+   whose device classes the devices target lists. `--scenario` may be left
+   out when the spec has one.
 2. The checks, before anything is procured: the work target, and the
    testing secrets the run needs with each secret the spec declares, read
    with the tester key (Your Mason keys) from the one Mason project it sees.
@@ -1030,9 +1033,9 @@ its own stack and phone:
 2. The stack image is made if it is missing (`stack image`), once, before
    the first lane. If that fails, no lane starts.
 3. The phones are listed. At most as many lanes of a phone class run at
-   once as it has free phones, not counting excluded ones, and at least one,
-   which waits for a phone as a run does. `--parallel` caps them all. When a
-   lane has waited in vain and no other of its class is running, the phones
+   once as it has free phones, not counting excluded ones or ones whose
+   model `models.json` does not name, and at least one, which waits for a
+   phone as a run does. `--parallel` caps them all. When a lane has waited in vain and no other of its class is running, the phones
    are listed again. With none free, the class's other lanes are `blocked`,
    `not run: no free <class> on <target>`, with no stack and no `lane.json`,
    so one command waits for a class once. The other classes' lanes go on.

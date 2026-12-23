@@ -26,6 +26,7 @@ import {
   nodeOf,
   procureDevice,
   renewEvery,
+  splitMatches,
   type Timers
 } from './mesh'
 import { fakeMason, TEST_MASON_HOST } from './test/fakeMason'
@@ -48,7 +49,14 @@ const phone = (
   id: string,
   extra: Partial<ListedDevice> = {},
   capabilities: unknown = { class: 'ios-phone', features: [] }
-): ListedDevice => ({ id, kind: 'device', ready: true, capabilities, ...extra })
+): ListedDevice => ({
+  id,
+  kind: 'device',
+  ready: true,
+  model: 'iPhone15,4',
+  capabilities,
+  ...extra
+})
 
 describe('capabilities', () => {
   it('reads class and features, and matches both', () => {
@@ -181,35 +189,33 @@ describe('matching', () => {
     assert.equal(nodeOf({ id: 'plain' }), 'local')
   })
 
-  it('offers a phone of an unknown model only when no known one matches', () => {
-    const NEW = { model: 'iPhone99,9' }
-    const known = phone('z@lab', { model: 'iPhone15,4' })
+  it('never offers a phone of an unknown model, and tells it from the rest', () => {
+    const known = phone('z@lab')
     const idsOf = (
       devices: ListedDevice[],
       options?: Parameters<typeof candidates>[2]
     ): string[] => candidates(devices, IOS, options).map(({ id }) => id)
-    const unknown = [phone('a@lab', NEW), phone('b@lab')]
+    const unknown = [
+      phone('a@lab', { model: 'iPhone99,9' }),
+      phone('b@lab', { model: undefined })
+    ]
     assert.deepEqual(idsOf([...unknown, known]), ['z@lab'])
-    // A known one that is held is worth the wait; an unknown one only blocks:
     const held = { ...known, lease: { holder: 'x' } }
     assert.deepEqual(idsOf([...unknown, held]), [])
-    // None the run could have:
-    const without = ['a@lab', 'b@lab']
-    assert.deepEqual(idsOf(unknown), without)
+    assert.deepEqual(splitMatches([...unknown, held], IOS), {
+      usable: [held],
+      unnamed: unknown
+    })
+    // Nor when the run can have no other:
+    assert.deepEqual(idsOf(unknown), [])
     assert.deepEqual(
       idsOf([...unknown, known], { taken: new Set(['z@lab']) }),
-      without
+      []
     )
     assert.deepEqual(
       idsOf([...unknown, known], { excluded: excludedSet(['z@lab']) }),
-      without
+      []
     )
-    const plus = phone(
-      'plus@lab',
-      { model: 'iPhone15,5' },
-      { class: 'ios-phone-plus' }
-    )
-    assert.deepEqual(idsOf([...unknown, plus]), without)
   })
 
   it('never offers an excluded device, by mesh id or by local id', () => {
@@ -690,11 +696,8 @@ describe('procuring a role', () => {
         ...listing([]),
         devices: async () => [
           phone('a@lab', { model: 'iPhone99,9' }),
-          phone('b@lab'),
-          phone('z@lab', {
-            model: 'iPhone15,4',
-            ...(++polls < 3 ? { lease: { holder: 'x' } } : {})
-          })
+          phone('b@lab', { model: undefined }),
+          phone('z@lab', ++polls < 3 ? { lease: { holder: 'x' } } : {})
         ]
       },
       IOS,
@@ -716,6 +719,76 @@ describe('procuring a role', () => {
         'phone: passing over b@lab, which reports no model'
       ]
     )
+  })
+
+  it('waits for a phone of a known model that one listing left out', async () => {
+    const unknown = phone('a@lab', { model: 'iPhone99,9' })
+    const asked: string[] = []
+    let polls = 0
+    const held = await procureDevice(
+      {
+        devices: async () =>
+          ++polls < 2 ? [unknown] : [unknown, phone('z@lab')],
+        lease: async ({ device }) => {
+          asked.push(device)
+          return handleOf(device)
+        }
+      },
+      IOS,
+      {
+        ttlSec: 60,
+        holder: 'l',
+        target: TEST_MASON_HOST,
+        timers,
+        wait: { minutes: 20, clock: () => 0, sleep: async () => undefined }
+      }
+    )
+    assert.equal(held.device.id, 'z@lab')
+    assert.equal(polls, 2)
+    assert.deepEqual(asked, ['z@lab'])
+  })
+
+  it('names the phones it passed over, and their models, when the wait is up', async () => {
+    let clock = 0
+    await assert.rejects(
+      procureDevice(
+        {
+          devices: async () => [
+            phone('a@lab', { model: 'iPhone99,9' }),
+            phone('b@lab', { model: undefined }),
+            // The other role's own phone:
+            phone('z@lab')
+          ],
+          lease: async () => {
+            throw new Error('nothing to lease')
+          }
+        },
+        IOS,
+        {
+          ttlSec: 60,
+          holder: 'l',
+          target: TEST_MASON_HOST,
+          taken: new Set(['z@lab']),
+          timers,
+          wait: {
+            minutes: 1,
+            clock: () => clock,
+            sleep: async ms => {
+              clock += ms
+            }
+          }
+        }
+      ),
+      (error: Error) => {
+        assert.equal(error.name, 'Blocked')
+        assert.equal(
+          error.message,
+          'no free ios-phone on mason.example.test; passed over a@lab, whose model iPhone99,9 e2e/runner/models.json does not name; b@lab, which reports no model'
+        )
+        return true
+      }
+    )
+    assert.equal(clock, 60_000)
   })
 
   it('leases a device that frees up while it waits', async () => {

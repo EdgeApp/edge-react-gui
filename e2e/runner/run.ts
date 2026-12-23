@@ -488,9 +488,8 @@ export function checkListed(
           need
         )} that is not excluded (excluded: ${excludedMatches.join(', ')})`
       )
-    const { usable } = splitMatches(listing, need, { excluded })
-    if (usable.every(({ model }) => modelNameOf(model) == null))
-      throw noModelName(usable)
+    const { usable, unnamed } = splitMatches(listing, need, { excluded })
+    if (usable.length === 0) throw noModelName(unnamed)
   }
 }
 
@@ -851,7 +850,17 @@ export async function runTest(
       const own = capabilitiesOf(device)
       if (own != null) listed.add(own.class)
     }
-    const surface = pickSurface(needs, listed, options.surface)
+    // Unless one is named, a surface whose phones' models have a name comes
+    // first. With none, checkListed blocks the first one listed, and says why.
+    // An exclusion moves no run to another surface: it blocks there too.
+    const leasable = needs.surfaces.find(({ roles }) =>
+      roles.every(role => splitMatches(listing, role).usable.length > 0)
+    )
+    const surface = pickSurface(
+      needs,
+      listed,
+      options.surface ?? leasable?.surface
+    )
     // The keys and the testing secrets, the spec's declared ones included
     // (the testing bucket's matters when the scenario has goldens pinned, for
     // any device, or the run accepts some):
@@ -1059,6 +1068,7 @@ export async function runTest(
         throw new Blocked(
           `${device.device.id} reports no OS version; the harness needs each role's OS (and its goldens' keys, <class>-<Model>-<width>x<height>-<os><major>, need it too)`
         )
+      // Procurement leases no phone without a name, so this is only a guard:
       const model = modelNameOf(device.device.model)
       if (model == null) throw noModelName([device.device])
       handoffDevices[role.role] = {
