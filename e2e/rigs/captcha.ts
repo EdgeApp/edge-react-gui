@@ -595,7 +595,9 @@ export async function requireUnanswered(
   ctx.log(`challenges: ${JSON.stringify(challenges)}`)
   const newest = challenges[challenges.length - 1]
   if (newest == null || newest.loads === 0) {
-    throw new CheckpointFailure('The app loaded no challenge page')
+    throw new CheckpointFailure(
+      `The app loaded no challenge page${describeRefusals(challenges)}`
+    )
   }
   if (newest.answers.length > 0) {
     throw new CheckpointFailure(
