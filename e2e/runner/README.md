@@ -264,7 +264,8 @@ device tool.
   holder leased since the listing (`DEVICE_IN_USE`) passes to the next.
 - **Waiting.** With no free match the run waits up to `deviceWaitMinutes`,
   then blocks: `no free <class> on <host>`, the work target's host name. A role whose every
-  match is excluded blocks at once, naming them.
+  match is excluded blocks at once, naming them, and so does one none of
+  whose other matches has a model that `models.json` names.
 - **Leases** are taken without an attach, labelled `edge-e2e <run id>`, or
   `edge-e2e lane-<name>-<surface>-<start>-<hex>` for a lane (the
   lease's holder is the key), renewed at two thirds of `leaseSeconds`, and
