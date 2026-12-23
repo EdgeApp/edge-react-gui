@@ -508,7 +508,10 @@ const isImportText = ({ text }: ReadElement): boolean =>
  * the fields ends with what that modal says.
  *
  * Both fields are in a read while the scene still slides in, so the first tap
- * waits until two reads in a row have its field in one place. The seed's field
+ * waits until two reads in a row have its field in one place. When the limit
+ * passes with one read that had it, as after a read that stalled, one more
+ * read compares with that one: only two reads that had the field in different
+ * places mean it never came to rest. The seed's field
  * needs one read, as the scene has come to rest by the time the height's
  * digits are typed.
  */
@@ -524,25 +527,51 @@ async function typeKeys(
     texts: string[],
     mustRest: boolean
   ): Promise<void> => {
+    /** What a read says: the app's refusal, or the field when it has it. */
+    const readOf = (
+      screen: HierarchyNode
+    ): { refused?: string; field?: Placed } => {
+      const refused = refusalIn(elementsIn(screen), seed)
+      if (refused != null) return { refused }
+      const fields = fieldsIn(screen)
+      return { field: fields.length === 2 ? fields[at] : undefined }
+    }
     let last: Placed | undefined
-    const found = await readScreen<{ refused?: string; field?: Placed }>(
+    // The last read that had the field, and how many reads did:
+    let seen: Placed | undefined
+    let seenReads = 0
+    let found = await readScreen(
       device,
       screen => {
-        const refused = refusalIn(elementsIn(screen), seed)
-        if (refused != null) return { refused }
-        const fields = fieldsIn(screen)
+        const read = readOf(screen)
+        if (read.refused != null) return read
         const before = last
-        last = fields.length === 2 ? fields[at] : undefined
+        last = read.field
         if (last == null) return undefined
+        seen = last
+        ++seenReads
         const rests = before != null && samePlace(before.bounds, last.bounds)
-        return rests || !mustRest ? { field: last } : undefined
+        return rests || !mustRest ? read : undefined
       },
       limits
     )
+    if (found == null && seen != null && seenReads === 1) {
+      // A read that outlasts the limit can leave one read with the field,
+      // which shows no motion either way. One more read tells:
+      const read = readOf(await device.hierarchy())
+      if (read.refused == null && read.field == null) {
+        throw new CheckpointFailure(
+          "The import scene's birthday height field was seen once and then not again, so nothing was typed"
+        )
+      }
+      const rests =
+        read.field != null && samePlace(seen.bounds, read.field.bounds)
+      if (read.refused != null || rests) found = read
+    }
     if (found?.refused != null) throw new CheckpointFailure(found.refused)
     if (found?.field == null) {
       throw new CheckpointFailure(
-        last == null
+        seen == null
           ? 'The import scene did not show a field for the key and one for the birthday height'
           : "The import scene's birthday height field never came to rest: no two reads in a row had it in one place, so nothing was typed"
       )
