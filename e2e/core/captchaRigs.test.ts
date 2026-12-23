@@ -439,6 +439,12 @@ const androidPage = (children: HierarchyNode[] = []): HierarchyNode => ({
   ]
 })
 
+/** What the log says of a widget tapped by its element, or without one. */
+const byElement = (provider: string): string =>
+  `tapped the ${provider} widget by its element`
+const byPoint = (provider: string): string =>
+  `tapped the ${provider} widget at a fixed point: the phone listed no element to tap`
+
 /** What a phone lists of the open challenge's own modal. */
 const OPEN = [CHALLENGE_TITLE]
 
@@ -476,12 +482,14 @@ describe('tapWidget', () => {
     ]
   ])("taps %s's checkbox by its element", async (provider, page, point) => {
     const device = makeFakeDevice({ screen: OPEN, elements: [page] })
-    await tapWidget(contextOf(device), provider, 'phone')
+    const logs: string[] = []
+    await tapWidget(contextOf(device, logs), provider, 'phone')
     expect(device.steps()).toEqual([
       `assertVisible ${widgetText(provider)}`,
       'hierarchy',
       `tapOn ${point}`
     ])
+    expect(logs).toEqual([byElement(provider)])
   })
 
   it.each([
@@ -491,8 +499,10 @@ describe('tapWidget', () => {
     'works out where the page draws the checkbox of %s',
     async (provider, point) => {
       const device = makeFakeDevice({ screen: OPEN, elements: [iosPage()] })
-      await tapWidget(contextOf(device), provider)
+      const logs: string[] = []
+      await tapWidget(contextOf(device, logs), provider)
       expect(device.steps()).toContain(`tapOn ${point}`)
+      expect(logs).toEqual([byPoint(provider)])
     }
   )
 
@@ -511,8 +521,10 @@ describe('tapWidget', () => {
     const hidden = { x: 0, y: 0, width: 0, height: 0 }
     const page = iosPage([{ text: 'I am human', bounds: hidden }])
     const device = makeFakeDevice({ screen: OPEN, elements: [page] })
-    await tapWidget(contextOf(device), 'hcaptcha')
+    const logs: string[] = []
+    await tapWidget(contextOf(device, logs), 'hcaptcha')
     expect(device.steps()).toContain('tapOn 77, 273')
+    expect(logs).toEqual([byPoint('hcaptcha')])
   })
 })
 
@@ -883,7 +895,9 @@ describe('checkWidget', () => {
     expect(count(device, /^tapOn 77, 273$/)).toBe(2)
     expect(count(device, /^launchApp/)).toBe(1)
     expect(stack.logs).toEqual([
-      'the held hcaptcha challenge was solved early; opening another'
+      byPoint('hcaptcha'),
+      'the held hcaptcha challenge was solved early; opening another',
+      byPoint('hcaptcha')
     ])
   })
 
@@ -907,7 +921,9 @@ describe('checkWidget', () => {
       steps.findIndex(step => step.startsWith('launchApp'))
     )
     expect(stack.logs).toEqual([
-      'the held hcaptcha challenge was solved early; opening another'
+      byPoint('hcaptcha'),
+      'the held hcaptcha challenge was solved early; opening another',
+      byPoint('hcaptcha')
     ])
   })
 
