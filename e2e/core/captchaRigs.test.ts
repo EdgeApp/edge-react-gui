@@ -9,7 +9,6 @@ import {
 
 import {
   challengeLog,
-  closeChallenge,
   HELD_MAXIMUM,
   holdChallenge,
   OFF_SIGN_UP_RATES,
@@ -20,8 +19,12 @@ import {
   withCaptcha
 } from '../rigs/captcha'
 import {
-  acceptUsername,
   CHALLENGE_TITLE,
+  CHALLENGE_TITLE_SELECTOR,
+  closeChallenge
+} from '../rigs/challengeModal'
+import {
+  acceptUsername,
   typeUsername,
   USERNAME_TRIES
 } from '../rigs/credentials'
@@ -47,8 +50,7 @@ import type { ControlClient } from './control'
 import { ELEMENT_TIMEOUT_MS, type HierarchyNode } from './device'
 import { BlockedError, CheckpointFailure, HarnessError } from './result'
 
-/** What a step finds the title by, which holds no regular expression. */
-const TITLE = 'Are you a human'
+const TITLE = CHALLENGE_TITLE_SELECTOR
 
 const MAXIMUMS = { altcha: 1, hcaptcha: 2, procaptcha: 3, recaptcha: 4 }
 
