@@ -25,7 +25,13 @@ const TITLE_TEXT = 'Are you a human'
 export const OFF_SIGN_UP_RATES = { altcha: 1000000000 }
 
 /** The login server's kinds of challenge. */
-export type ChallengeType = 'altcha' | 'hcaptcha' | 'procaptcha' | 'recaptcha'
+const CHALLENGE_TYPES = [
+  'altcha',
+  'hcaptcha',
+  'procaptcha',
+  'recaptcha'
+] as const
+export type ChallengeType = (typeof CHALLENGE_TYPES)[number]
 
 /** Below which number each kind's Altcha is hidden, by the server's default. */
 const DEFAULT_MAXIMUMS: Record<ChallengeType, number> = {
@@ -75,6 +81,26 @@ async function readSettings(ctx: EdgeE2eContext): Promise<CouchDoc> {
   return settings
 }
 
+/**
+ * The Altcha maximums that are the stack's own, for a scenario to put back.
+ * A cleanup that failed can leave a held maximum on a kept stack. That is
+ * never the stack's own, so the server's default stands in for it, and a map
+ * that then says no more than the defaults is no map at all.
+ */
+function ownMaximums(altchaMaximums: unknown): unknown {
+  const clean = asMaximums(altchaMaximums)
+  if (clean == null || !Object.values(clean).includes(HELD_MAXIMUM)) {
+    return altchaMaximums
+  }
+  const own = { ...clean }
+  for (const type of CHALLENGE_TYPES) {
+    if (own[type] === HELD_MAXIMUM) own[type] = DEFAULT_MAXIMUMS[type]
+  }
+  return CHALLENGE_TYPES.every(type => own[type] === DEFAULT_MAXIMUMS[type])
+    ? undefined
+    : own
+}
+
 /** Writes the Altcha maximums, or takes the field away, and nothing else. */
 async function writeMaximums(
   ctx: EdgeE2eContext,
@@ -90,7 +116,7 @@ async function writeMaximums(
  * Runs `body` with the login server in a CAPTCHA mode, then puts the server
  * back to `off`, with the Altcha maximums it had, whether or not `body`
  * passed, and checks that it is. The mode restarts the server, so `body`
- * launches the app.
+ * launches the app. A maximum that an earlier run left held is let go first.
  */
 export async function withCaptcha(
   ctx: EdgeE2eContext,
@@ -98,9 +124,15 @@ export async function withCaptcha(
   body: () => Promise<void>
 ): Promise<void> {
   const { control } = ctx.stack
-  const { altchaMaximums } = await readSettings(ctx)
+  const { altchaMaximums: found } = await readSettings(ctx)
+  const altchaMaximums = ownMaximums(found)
   let passed = false
   try {
+    if (altchaMaximums !== found) {
+      ctx.log('login-settings: an earlier run left an Altcha maximum held')
+      await writeMaximums(ctx, altchaMaximums)
+    }
+    // The restart loads the maximums too:
     await control.captcha(mode)
     await body()
     passed = true
@@ -146,7 +178,8 @@ export async function holdChallenge(
   mode: CaptchaMode,
   type: ChallengeType
 ): Promise<HeldMaximums> {
-  const { altchaMaximums } = await readSettings(ctx)
+  const { altchaMaximums: found } = await readSettings(ctx)
+  const altchaMaximums = ownMaximums(found)
   await writeMaximums(ctx, {
     ...(asMaximums(altchaMaximums) ?? DEFAULT_MAXIMUMS),
     [type]: HELD_MAXIMUM
