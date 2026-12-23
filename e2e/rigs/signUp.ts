@@ -4,6 +4,7 @@ import { setPassword, typeNewPin } from './credentials'
 import { openPasswordSignIn } from './login'
 import { declineNotifications, dismissWeb3Offer } from './modals'
 import { tapFirm } from './tap'
+import { waitGone } from './waitGone'
 
 /**
  * How long the review scene may take to show Create after Confirm, while the
@@ -55,10 +56,7 @@ export async function finishSignUp(
   await device.assertVisible({ text: '^Create$', timeout: REVIEW_MS })
   await device.waitForAnimationToEnd({})
   await tapFirm(device, { text: '^Create$' })
-  await device.assertNotVisible({
-    text: '^Create$',
-    timeout: ELEMENT_TIMEOUT_MS
-  })
+  await waitGone(ctx, { text: '^Create$' }, role)
 }
 
 /**

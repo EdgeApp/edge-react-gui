@@ -1,6 +1,7 @@
 import type { EdgeE2eContext } from '../core/context'
 import { ELEMENT_TIMEOUT_MS } from '../core/device'
 import { tapFirm } from './tap'
+import { waitGone } from './waitGone'
 
 /**
  * The fields of edge-login-ui-rn's username and password scenes. It gives
@@ -54,7 +55,7 @@ export async function typeNewPin(
   for (const digit of pin) await device.inputText({ text: digit })
   // The last digit closes the keyboard, which covers the button until then.
   // An iPhone lists the keyboard's keys:
-  await device.assertNotVisible({ text: '^1$', timeout: ELEMENT_TIMEOUT_MS })
+  await waitGone(ctx, { text: '^1$' }, role)
   await device.waitForAnimationToEnd({})
   await tapFirm(device, { text: `^${button}$` })
 }
