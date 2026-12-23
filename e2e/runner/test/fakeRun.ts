@@ -34,8 +34,8 @@ const CLI_ANSWERS: Record<string, object> = {
 
 /** The fixture harness: the harness's exports, recording each attach. */
 export const FIXTURE_HARNESS = `
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 const APP = { 'ios-app': 'edge-ios', 'android-app': 'edge-android' }
 const PLATFORM = { 'ios-app': 'ios', 'android-app': 'android' }
@@ -89,12 +89,25 @@ export async function runScenario(spec, scenario, handoff, live, opts) {
   let status = 'passed'
   let reason
   const accountRoles = []
+  const checkpoints = []
+  // A golden checkpoint's candidate, saved and recorded:
+  const capture = (key, bytes) => {
+    const candidate = 'goldens/' + key + '.png'
+    const file = join(handoff.runDir, candidate)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, bytes)
+    checkpoints.push({
+      id: key,
+      status: 'passed',
+      layers: { invariants: 'passed', expect: 'passed', golden: { key, verdict: 'passed', candidate } }
+    })
+  }
   try {
     const account = role => {
       accountRoles.push(role)
       return Object.values(live.worlds ?? {}).flat().find(row => row.role === role)
     }
-    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli, accounts: live.accounts, oneRunSeed: live.oneRunSeed, oneRunPrivateKey: live.oneRunPrivateKey, standingKeys: live.standingKeys, photoLibrary: { addAll: async (texts, role = 'phone') => await live.photoLibrary.add(role, devices[role], texts) }, log: opts?.log, account })
+    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli, accounts: live.accounts, oneRunSeed: live.oneRunSeed, oneRunPrivateKey: live.oneRunPrivateKey, standingKeys: live.standingKeys, photoLibrary: { addAll: async (texts, role = 'phone') => await live.photoLibrary.add(role, devices[role], texts) }, log: opts?.log, account, capture })
     if (typeof answer === 'string') status = answer
   } catch (error) {
     status = error.status ?? 'failed'
@@ -114,7 +127,7 @@ export async function runScenario(spec, scenario, handoff, live, opts) {
     handoffStackKeys: Object.keys(handoff.stack).sort(),
     goldens: handoff.goldens,
     handoffDevices: handoff.devices,
-    checkpoints: []
+    checkpoints
   }
   writeFileSync(join(handoff.runDir, 'result.json'), JSON.stringify(live.hide?.(result) ?? result, null, 2))
   return result

@@ -22,9 +22,10 @@
 //     none of them blocks, naming it. For a checkpoint with no such pin, one
 //     other device's image is fetched, to compare its candidate with.
 //   - `--accept-goldens` uploads the named checkpoints' candidates
-//     (`<runDir>/goldens/<goldenKey>.png`, which the harness saves) into the
-//     run's own stage only, never develop or master, and rewrites their pin
-//     files in the GUI checkout. Nothing is committed.
+//     (`<runDir>/goldens/<goldenKey>.png`, which the harness saves and its
+//     result.json records) into the run's own stage only, never develop or
+//     master, and rewrites their pin files in the GUI checkout. Nothing is
+//     committed.
 //   - `goldens merge --from --to [--dry-run]` copies a stage onto its parent,
 //     empties it and records `promotions/<from>.json`.
 //   - `goldens drop --stage` deletes a stage only once a promotion recorded
@@ -475,6 +476,11 @@ export async function acceptGoldens(
   store: GoldenStore,
   options: RunGoldens & {
     runDir: string
+    /**
+     * The golden keys of the candidates this run's result.json records. The
+     * directory can hold an earlier run's too, of another screen size.
+     */
+    recorded: string[]
     accept: string[]
     signal?: AbortSignal
     onAccepted?: (goldenKey: string) => void
@@ -483,16 +489,13 @@ export async function acceptGoldens(
   const { suite, stage, say = () => undefined } = options
   checkAccept(stage, options.accept)
   const accepted: Array<Pin & { before?: string; file: string }> = []
-  // A candidate's name holds its screen size, which only the harness knows:
   const root = join(options.runDir, 'goldens')
-  const candidates = walk(join(root, options.prefix))
-    .map(file =>
-      relative(root, file)
-        .split(sep)
-        .join('/')
-        .replace(/\.png$/, '')
+  const candidates = options.recorded
+    .filter(
+      goldenKey =>
+        goldenKey.startsWith(options.prefix) &&
+        keyMatches(goldenKey, options.variants)
     )
-    .filter(goldenKey => keyMatches(goldenKey, options.variants))
     .sort()
   for (const checkpoint of options.accept) {
     options.signal?.throwIfAborted()

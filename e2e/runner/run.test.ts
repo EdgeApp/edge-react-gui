@@ -543,11 +543,7 @@ export default {
   /** A scenario that writes one golden's candidate, then runs `then`. */
   const capturing = (then = ''): string =>
     spec(`async ctx => {
-      const { mkdirSync, writeFileSync } = require('node:fs')
-      const { dirname, join } = require('node:path')
-      const file = join(ctx.handoff.runDir, 'goldens', 'accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-10x40-ios26.png')
-      mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, 'a capture')
+      ctx.capture('accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-10x40-ios26', 'a capture')
       ${then}
     }`)
 
@@ -1430,11 +1426,7 @@ export default {
 
   it('fetches the pinned goldens and accepts candidates into the run stage', async () => {
     const accepting = `async ctx => {
-      const { mkdirSync, writeFileSync } = require('node:fs')
-      const { dirname, join } = require('node:path')
-      const file = join(ctx.handoff.runDir, 'goldens', 'accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-10x40-ios26.png')
-      mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, 'a new capture')
+      ctx.capture('accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-10x40-ios26', 'a new capture')
       return 'unbaselined'
     }`
     const b = await bench(spec(accepting))
@@ -2349,7 +2341,7 @@ export default {
       // A second checkpoint's candidate, beside the first's:
       const b = await bench(
         capturing(
-          `writeFileSync(file.replace('wallets-listed', 'wallets-again'), 'another')`
+          `ctx.capture('accounts/login/wallets#hello/wallets-again-ios-phone-iPhone15-10x40-ios26', 'another')`
         )
       )
       const signals = fakeSignals()
@@ -2823,11 +2815,7 @@ export default {
 
   it('accepts no goldens after a Mason outage or a refused key', async () => {
     const writing = `async ctx => {
-      const { mkdirSync, writeFileSync } = require('node:fs')
-      const { dirname, join } = require('node:path')
-      const file = join(ctx.handoff.runDir, 'goldens', 'accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-10x40-ios26.png')
-      mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, 'a capture')
+      ctx.capture('accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-10x40-ios26', 'a capture')
       for (const text of ['x', 'y'])
         try { await ctx.device('phone').tapOn({ text }) } catch (error) {}
       return 'unbaselined'
@@ -2897,11 +2885,7 @@ export default {
 
   it('accepts goldens only from a run that passed, waits for review, or failed only on goldens', async () => {
     const writing = (outcome: string): string => `async ctx => {
-      const { mkdirSync, writeFileSync } = require('node:fs')
-      const { dirname, join } = require('node:path')
-      const file = join(ctx.handoff.runDir, 'goldens', 'accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-10x40-ios26.png')
-      mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, 'a capture')
+      ctx.capture('accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-10x40-ios26', 'a capture')
       ${outcome}
     }`
     const failed = await bench(
@@ -2935,6 +2919,28 @@ export default {
       })
     )
     assert.equal(passed.deps.store.objects.size, 1)
+  })
+
+  it("accepts none of an earlier run's candidates from a directory used again", async () => {
+    const b = await bench(capturing())
+    const runDir = join(b.checkout, 'again')
+    // The same phone, before its owner changed its resolution:
+    const old = join(
+      runDir,
+      'goldens',
+      'accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-20x80-ios26.png'
+    )
+    mkdirSync(dirname(old), { recursive: true })
+    writeFileSync(old, 'an earlier capture')
+    const answer = await runTest(
+      b.deps,
+      options(b.testFile, { ...accepting, runDir })
+    )
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.deepEqual(result(runDir).runner.accepted, [
+      'accounts/login/wallets#hello/wallets-listed-ios-phone-iPhone15-10x40-ios26'
+    ])
+    assert.equal(b.deps.store.objects.size, 1)
   })
 
   it("fetches only the leased device's own pin for a checkpoint it has one for", async () => {
