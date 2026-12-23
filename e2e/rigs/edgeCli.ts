@@ -5,6 +5,7 @@ import {
   asEither,
   asMaybe,
   asNull,
+  asNumber,
   asObject,
   asString,
   type Cleaner
@@ -741,4 +742,144 @@ export async function cliReceiveAddress(
       `edge-cli get-addresses answered no address for wallet ${walletId}`
     )
   return first.publicAddress
+}
+
+/** `get-num-transactions`: how many transactions the wallet knows of. */
+const asNumTransactions = asObject({ numTransactions: asNumber })
+
+/**
+ * Waits until a wallet of the CLI's signed-in account knows of at least
+ * `atLeast` transactions, as many as it held when its key was stored (its
+ * count only grows), for up to `PEER_SYNC_MS` after the CLI loaded it. A
+ * failure names the count it saw last, never a transaction.
+ */
+export async function cliWaitForTransactions(
+  ctx: EdgeE2eContext,
+  walletId: string,
+  atLeast: number,
+  clock?: WaitClock
+): Promise<number> {
+  return await pollUntil(
+    async () => {
+      const { numTransactions } = await cliOk(
+        ctx,
+        ['get-num-transactions', `--wallet-id=${walletId}`],
+        asNumTransactions
+      )
+      return numTransactions
+    },
+    count => (count >= atLeast ? count : undefined),
+    {
+      timeoutMs: PEER_SYNC_MS,
+      intervalMs: PEER_POLL_MS,
+      failure: count =>
+        `edge-cli's wallet knows of ${count} transactions within ${
+          PEER_SYNC_MS / 1000
+        } s, not the ${atLeast} it held`,
+      clock
+    }
+  )
+}
+
+/**
+ * `get-transactions --limit=1`: the newest transaction, of which only its id
+ * and its notes are read. The answer holds addresses, which no rig prints.
+ */
+const asNewestAnswer = asObject({
+  transactions: asArray(
+    asObject({
+      txid: asString,
+      metadata: asMaybe(asObject({ notes: asMaybe(asString) }))
+    })
+  )
+})
+
+/** The newest transaction of a wallet, as `get-transactions` lists it. */
+async function newestTx(
+  ctx: EdgeE2eContext,
+  walletId: string
+): Promise<ReturnType<typeof asNewestAnswer>['transactions'][number]> {
+  const { transactions } = await cliOk(
+    ctx,
+    ['get-transactions', `--wallet-id=${walletId}`, '--limit=1'],
+    asNewestAnswer
+  )
+  const [newest] = transactions
+  if (newest == null)
+    throw new CheckpointFailure(
+      'edge-cli get-transactions listed no transaction for the wallet'
+    )
+  return newest
+}
+
+/**
+ * The id of a wallet's newest transaction, the one a phone lists first.
+ * Never log it: it is a real transaction's.
+ */
+export async function cliNewestTxid(
+  ctx: EdgeE2eContext,
+  walletId: string
+): Promise<string> {
+  return (await newestTx(ctx, walletId)).txid
+}
+
+/** What `save-tx-metadata` writes; a field left out is left as it is. */
+export interface CliTxMetadata {
+  name?: string
+  category?: string
+  notes?: string
+}
+
+/** Saves metadata on a transaction of a wallet, as one JSON field. */
+export async function cliSaveTxMetadata(
+  ctx: EdgeE2eContext,
+  walletId: string,
+  txid: string,
+  metadata: CliTxMetadata
+): Promise<void> {
+  await cliOk(
+    ctx,
+    [
+      'save-tx-metadata',
+      `--wallet-id=${walletId}`,
+      `--txid=${txid}`,
+      `--metadata=${JSON.stringify(metadata)}`
+    ],
+    asObject({})
+  )
+}
+
+/**
+ * Waits until the wallet's newest transaction is `txid` and has these notes:
+ * notes written on a phone reach the CLI by the wallet's sync. A failure
+ * says what the newest transaction lacked, and quotes neither its id nor
+ * its notes.
+ */
+export async function cliWaitForTxNotes(
+  ctx: EdgeE2eContext,
+  walletId: string,
+  txid: string,
+  notes: string,
+  clock?: WaitClock
+): Promise<void> {
+  await pollUntil(
+    async () => await newestTx(ctx, walletId),
+    newest =>
+      newest.txid === txid && newest.metadata?.notes === notes
+        ? newest
+        : undefined,
+    {
+      timeoutMs: PEER_SYNC_MS,
+      intervalMs: PEER_POLL_MS,
+      failure: newest =>
+        `edge-cli's newest transaction does not have the notes "${notes}" within ${
+          PEER_SYNC_MS / 1000
+        } s: ${
+          newest.txid === txid
+            ? 'it has other notes'
+            : 'another transaction is the newest'
+        }`,
+      clock
+    }
+  )
 }

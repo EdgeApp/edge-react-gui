@@ -10,16 +10,20 @@ import {
   cliCancelEdgeLogin,
   cliEdgeLoginHeld,
   cliEnable2fa,
+  cliNewestTxid,
   cliReceiveAddress,
   cliRecoveryKey,
   cliRejectVoucher,
   cliRequestEdgeLogin,
+  cliSaveTxMetadata,
   cliSessionCount,
   cliSignIn,
   cliSignInRefused,
   cliSignInWithPin,
   cliWaitForDuressLogin,
   cliWaitForEdgeLogin,
+  cliWaitForTransactions,
+  cliWaitForTxNotes,
   cliWaitForVoucher,
   cliWaitForWalletName,
   cliWalletChanges,
@@ -656,5 +660,137 @@ describe('cliReceiveAddress', () => {
         'edge-cli get-addresses answered no address for wallet wallet1'
       )
     )
+  })
+})
+
+const TXID = 'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16'
+/** A transaction as `get-transactions` lists it, address and all. */
+const listed = (txid: string, notes?: string): object => ({
+  txid,
+  nativeAmount: '-1000',
+  ourReceiveAddresses: ['bc1qouraddress'],
+  metadata: notes == null ? undefined : { name: 'Payee', notes }
+})
+
+describe('cliWaitForTransactions', () => {
+  it('stops at the first count that reaches the stored one', async () => {
+    const counts = inTurn([0, 3, 7, 9])
+    const { ctx, calls } = makeCliContext(() =>
+      json({ numTransactions: counts() })
+    )
+    const { clock, sleeps } = makeFakeClock()
+    expect(await cliWaitForTransactions(ctx, 'wallet1', 7, clock)).toBe(7)
+    expect(calls).toEqual(
+      Array(3).fill(['get-num-transactions', '--wallet-id=wallet1'])
+    )
+    expect(sleeps).toEqual([PEER_POLL_MS, PEER_POLL_MS])
+  })
+
+  it('fails at its deadline naming the count it saw last', async () => {
+    const { ctx } = makeCliContext(() => json({ numTransactions: 4 }))
+    const { clock } = makeFakeClock()
+    await expect(
+      cliWaitForTransactions(ctx, 'wallet1', 7, clock)
+    ).rejects.toThrow(
+      new CheckpointFailure(
+        `edge-cli's wallet knows of 4 transactions within ${
+          PEER_SYNC_MS / 1000
+        } s, not the 7 it held`
+      )
+    )
+  })
+})
+
+describe('cliNewestTxid', () => {
+  it('reads the txid of the newest with --limit=1', async () => {
+    const { ctx, calls } = makeCliContext(() =>
+      json({ transactions: [listed(TXID)], total: 7 })
+    )
+    expect(await cliNewestTxid(ctx, 'wallet1')).toBe(TXID)
+    expect(calls).toEqual([
+      ['get-transactions', '--wallet-id=wallet1', '--limit=1']
+    ])
+  })
+
+  it('fails on an empty list', async () => {
+    const { ctx } = makeCliContext(() => json({ transactions: [], total: 0 }))
+    await expect(cliNewestTxid(ctx, 'wallet1')).rejects.toThrow(
+      new CheckpointFailure(
+        'edge-cli get-transactions listed no transaction for the wallet'
+      )
+    )
+  })
+})
+
+describe('cliSaveTxMetadata', () => {
+  it('sends the metadata as one JSON field', async () => {
+    const { ctx, calls } = makeCliContext(() => json({ ok: true }))
+    const metadata = {
+      name: 'E2E Peer Payee',
+      category: 'Expense:E2E Peer',
+      notes: 'Peer note'
+    }
+    await cliSaveTxMetadata(ctx, 'wallet1', TXID, metadata)
+    expect(calls).toEqual([
+      [
+        'save-tx-metadata',
+        '--wallet-id=wallet1',
+        `--txid=${TXID}`,
+        `--metadata=${JSON.stringify(metadata)}`
+      ]
+    ])
+  })
+})
+
+describe('cliWaitForTxNotes', () => {
+  it('reads with --limit=1 until the txid has the notes', async () => {
+    const looks = inTurn([
+      listed(TXID, 'Peer note'),
+      listed(TXID),
+      listed(TXID, 'Phone note')
+    ])
+    const { ctx, calls } = makeCliContext(() =>
+      json({ transactions: [looks()] })
+    )
+    const { clock } = makeFakeClock()
+    await cliWaitForTxNotes(ctx, 'wallet1', TXID, 'Phone note', clock)
+    expect(calls).toEqual(
+      Array(3).fill(['get-transactions', '--wallet-id=wallet1', '--limit=1'])
+    )
+  })
+
+  it('matches only the given txid, and quotes neither txid nor notes', async () => {
+    const other = 'a'.repeat(64)
+    const { ctx } = makeCliContext(() =>
+      json({ transactions: [listed(other, 'Phone note')] })
+    )
+    const { clock } = makeFakeClock()
+    const failed = cliWaitForTxNotes(ctx, 'wallet1', TXID, 'Phone note', clock)
+    await expect(failed).rejects.toThrow(
+      new CheckpointFailure(
+        `edge-cli's newest transaction does not have the notes "Phone note" within ${
+          PEER_SYNC_MS / 1000
+        } s: another transaction is the newest`
+      )
+    )
+  })
+
+  it('says the notes differ, without quoting them', async () => {
+    const { ctx } = makeCliContext(() =>
+      json({ transactions: [listed(TXID, 'Secret-ish note')] })
+    )
+    const { clock } = makeFakeClock()
+    const error = await cliWaitForTxNotes(
+      ctx,
+      'wallet1',
+      TXID,
+      'Phone note',
+      clock
+    ).catch((error: unknown) => error)
+    expect(error).toBeInstanceOf(CheckpointFailure)
+    const { message } = error as Error
+    expect(message).toMatch(/it has other notes$/)
+    expect(message).not.toContain('Secret-ish')
+    expect(message).not.toContain(TXID)
   })
 })

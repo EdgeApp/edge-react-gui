@@ -35,7 +35,7 @@ npm run -s e2e -- world capture <world> --stack <id | handle file> --secret --ac
 | Path                            | Holds                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                                                                                                                                                                                                                                                                                                                                |
-| `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `readHierarchy`, `lap`, `createWallet`, `walletMenu`, `walletTypes`, `peerWallets`, `seedAddresses`, `swap`, `edgeCli`, `permissions`, `notifications`, `priceAlert`, `cleanUp`, `edgePeer`, `twoFactor`, `readUntil`, `settings`, `relogin`, `newPhone`, `pollUntil`, `links`, `edgeLogin`, `securitySettings`, `recovery`, `duress`) and fixed `prices` |
+| `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `readHierarchy`, `lap`, `createWallet`, `walletMenu`, `walletTypes`, `peerWallets`, `seedAddresses`, `swap`, `edgeCli`, `permissions`, `notifications`, `priceAlert`, `cleanUp`, `edgePeer`, `twoFactor`, `readUntil`, `settings`, `relogin`, `newPhone`, `pollUntil`, `links`, `edgeLogin`, `securitySettings`, `recovery`, `duress`, `txDetails`) and fixed `prices` |
 | `core/`                         | the spec, the harness, its context, checkpoints, goldens, media, world tooling, `validate`, the lint, `manifest`, `select`, lanes                                                                                                                                                                                                                                                                                                                   |
 | `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it                                                                                                                                                                                                                                                                                                                 |
 | `fixtures/`                     | `stack/apiKeys.json` (the app's key pair), `stack/fixedRates.json`, `stack/coinrank.json`, `stack/captcha.json`, and one folder per world under `worlds/`                                                                                                                                                                                                                                                                                           |
@@ -155,8 +155,14 @@ a phone signed out by `logOutToPin` of `rigs/securitySettings.ts`),
 `cliSignInRefused` (a password sign-in that must fail with a given code),
 `cliWaitForDuressLogin` (until a duress PIN set on a phone reaches the CLI),
 `cliSignInWithPin` (a PIN sign-in, which opens the duress account for
-its duress PIN) and `cliReceiveAddress` (a wallet's first address, for the
-payment links `core/appLinks.ts` spells).
+its duress PIN), `cliReceiveAddress` (a wallet's first address, for the
+payment links `core/appLinks.ts` spells), and, for a wallet's transactions,
+`cliWaitForTransactions` (until the wallet knows of a count, for up to
+`PEER_SYNC_MS`), `cliNewestTxid`, `cliSaveTxMetadata` (payee, category and
+notes as one JSON field) and `cliWaitForTxNotes` (until the newest
+transaction has the notes a phone wrote), none of which prints an answer;
+`rigs/txDetails.ts` opens a wallet's transactions on the phone, waits for a
+row by its payee, and reads and edits the details scene's notes.
 `tests/platform/devices/tour.e2e.ts` signs the CLI in to the world's account,
 after its first checkpoint, and checks it lists the wallets the app shows.
 
