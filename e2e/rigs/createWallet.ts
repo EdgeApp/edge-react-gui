@@ -1,0 +1,517 @@
+import type { EdgeE2eContext } from '../core/context'
+import {
+  type EdgeDevice,
+  ELEMENT_TIMEOUT_MS,
+  type HierarchyNode,
+  isCommandFailure
+} from '../core/device'
+import { CheckpointFailure } from '../core/result'
+import {
+  type Bounds,
+  elementsIn,
+  fieldSaid,
+  isTyped,
+  middle,
+  MISTYPED,
+  type ReadElement,
+  readScreen,
+  type ReadTiming,
+  samePlace,
+  switchOn
+} from './readHierarchy'
+import { tapCenter, tapFirm } from './tap'
+
+/**
+ * The input and the clear icon of a field the app gives no `testID`: the
+ * create list's search, and both fields of the import scene.
+ */
+const FIELD_INPUT = 'undefined.textInput'
+const FIELD_CLEAR = 'undefined.clearIcon'
+
+/** What every row of the create list has its id start with. */
+const ROW_PREFIX = 'createWalletRow.'
+
+/** A button the completion scene shows after an import, and after nothing else. */
+const MIGRATE = 'Migrate'
+/** How the import scene's text starts; a tap on it only puts the keyboard away. */
+const IMPORT_TEXT = 'Enter your private seed'
+/** The title of the app's modals for a chain that cannot be, or was not, imported. */
+const IMPORT_FAILED = 'Import Key Failed'
+
+/** Exactly "Next": a phone finds a text inside a longer one, such as a seed. */
+export const NEXT_BUTTON = { text: '^Next$' }
+
+/** What one search of the create list is to pick. */
+export interface AssetGroup {
+  /** A name a user would type, which puts the group's rows on top. */
+  search: string
+  /** The rows' create keys, from the top; at most three stay clear of the keyboard. */
+  rows: string[]
+}
+
+type Placed = ReadElement & { bounds: Bounds }
+
+const isPlaced = (element: ReadElement | undefined): element is Placed =>
+  element?.bounds != null
+
+/** From Assets, opens the list of wallets to create. */
+export async function openCreateList(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  await tapFirm(device, { id: 'addButton' })
+  // Assets has a search with the same hint, so the field's id says which:
+  await device.assertVisible({ id: FIELD_INPUT, timeout: ELEMENT_TIMEOUT_MS })
+}
+
+/** The create list's rows in one read, from the top. */
+function listedRows(elements: ReadElement[]): Placed[] {
+  const byId = new Map<string, Placed>()
+  for (const element of elements) {
+    const { id = '' } = element
+    if (id.startsWith(ROW_PREFIX) && !byId.has(id) && isPlaced(element)) {
+      byId.set(id, element)
+    }
+  }
+  return [...byId.values()].sort((a, b) => middle(a.bounds) - middle(b.bounds))
+}
+
+/** Whose fault a row that was tapped and not picked is, which no read says. */
+const LOST_TAP =
+  "the phone lost the tap or the app's list did, which cannot be told apart here"
+
+/**
+ * Picks rows of the create list by searching for them. The field is found
+ * once. Each search after that is one read, whose bounds every tap uses, as
+ * finding an element takes an iPhone a read of its own. A read counts only
+ * when the field holds the search and the group's rows are on top, so no tap
+ * lands on a row of the list as it was before. A choice outlasts its search.
+ *
+ * Android then shows each row's switch, and one more read, of half a second,
+ * checks that every row was picked. An iPhone joins a row into one element
+ * without its switch, and a read takes it ten seconds: there `createSelected`
+ * and `importSelected` find the picked wallets in a read they make anyway, and
+ * a caller that goes on without them calls `requirePicked`.
+ */
+export async function selectAssets(
+  ctx: EdgeE2eContext,
+  groups: AssetGroup[],
+  role?: string,
+  timing: ReadTiming = {}
+): Promise<void> {
+  const { now = Date.now } = timing
+  const device = ctx.device(role)
+  const limits = { ...timing, limitMs: ELEMENT_TIMEOUT_MS }
+  const started = now()
+  await tapFirm(device, { id: FIELD_INPUT })
+  let tapped = 0
+  for (const { search, rows } of groups) {
+    const ids = rows.map(key => `${ROW_PREFIX}${key}`)
+    await device.inputText({ text: search })
+    let held: string | undefined
+    let listed: Placed[] = []
+    const found = await readScreen(
+      device,
+      screen => {
+        const elements = elementsIn(screen)
+        const field = elements.find(({ id }) => id === FIELD_INPUT)
+        held = field == null ? undefined : field.text ?? ''
+        listed = listedRows(elements)
+        const clear = elements.find(({ id }) => id === FIELD_CLEAR)
+        const onTop = ids.every((id, i) => listed[i]?.id === id)
+        return isTyped(held, search) && onTop && isPlaced(clear)
+          ? {
+              rows: listed.slice(0, ids.length),
+              clear
+            }
+          : undefined
+      },
+      limits
+    )
+    if (found == null) {
+      const missing = ids.filter((id, i) => listed[i]?.id !== id)
+      throw new CheckpointFailure(
+        `The search "${search}" did not put ${
+          missing.length === 0 ? 'its rows' : missing.join(', ')
+        } on top of the create list; ${fieldSaid(held, search)}`
+      )
+    }
+    tapped += rows.length
+    for (const row of found.rows) await tapCenter(device, row)
+    if (ctx.platform(role) === 'android') {
+      await requireSwitchedOn(device, ids, limits)
+    }
+    // It empties the field and leaves it the focus:
+    await tapCenter(device, found.clear)
+  }
+  ctx.log(
+    `create list: ${tapped} rows tapped by ${groups.length} searches in ${
+      (now() - started) / 1000
+    } s`
+  )
+}
+
+/** Waits until the switch of each of these rows is on, as one read shows them. */
+async function requireSwitchedOn(
+  device: EdgeDevice,
+  ids: string[],
+  limits: ReadTiming & { limitMs: number }
+): Promise<void> {
+  let gone: string[] = []
+  let off: string[] = []
+  const picked = await readScreen(
+    device,
+    screen => {
+      const rows = listedRows(elementsIn(screen))
+      gone = ids.filter(id => !rows.some(row => row.id === id))
+      off = ids.filter(id => {
+        const row = rows.find(row => row.id === id)
+        return row != null && switchOn(id, row.bounds, screen) !== true
+      })
+      return gone.length === 0 && off.length === 0 ? true : undefined
+    },
+    limits
+  )
+  if (picked == null) {
+    // A row that is gone says nothing about its tap: the app may have left the
+    // list, or crashed.
+    throw new CheckpointFailure(
+      [
+        ...(gone.length === 0
+          ? []
+          : [`The create list no longer shows ${gone.join(', ')} after a tap`]),
+        ...(off.length === 0
+          ? []
+          : [
+              `The create list does not show ${off.join(
+                ', '
+              )} switched on after a tap: ${LOST_TAP}`
+            ])
+      ].join('; ')
+    )
+  }
+}
+
+/** How often an iPhone's list of wallets to create is read for one it lacks. */
+const PICKED_LOOKS = 4
+
+/**
+ * How many rows of a list of wallets to create have a name. A row is an
+ * element with the name among the texts it joins, or the element inside that
+ * holds the name alone: both have the same place.
+ */
+function rowsNamed(elements: ReadElement[], name: string): number {
+  const places = elements
+    .filter(({ text }) => text?.split(', ').includes(name) === true)
+    .filter(isPlaced)
+    .map(({ bounds }) => bounds)
+    .sort((a, b) => (a.y === b.y ? b.height - a.height : a.y - b.y))
+  let rows = 0
+  let foot = -Infinity
+  for (const bounds of places) {
+    if (middle(bounds) < foot) continue
+    foot = bounds.y + bounds.height
+    ++rows
+  }
+  return rows
+}
+
+/**
+ * Checks, on an iPhone, that the app's list of wallets to create has every
+ * name, which it has only for a row that was picked. `read` is a read of that
+ * list that the caller has already made. An iPhone lists the rows off the
+ * screen too, so it is the only one, unless a name is missing: then the list
+ * is scrolled and read again before that is a failure. Android's
+ * `selectAssets` has checked it by then.
+ */
+export async function requirePicked(
+  ctx: EdgeE2eContext,
+  names: string[],
+  role?: string,
+  read?: ReadElement[]
+): Promise<void> {
+  if (ctx.platform(role) !== 'ios') return
+  const device = ctx.device(role)
+  // The most rows any one read had of each name, since two may share one:
+  const most = new Map<string, number>()
+  let missing = names
+  for (let look = 0; look < PICKED_LOOKS; ++look) {
+    if (look > 0) await device.scroll({ direction: 'DOWN' })
+    const elements =
+      look === 0 && read != null ? read : elementsIn(await device.hierarchy())
+    for (const name of new Set(names)) {
+      most.set(name, Math.max(most.get(name) ?? 0, rowsNamed(elements, name)))
+    }
+    missing = names.filter((name, i) => {
+      const before = names.slice(0, i).filter(other => other === name).length
+      return before >= (most.get(name) ?? 0)
+    })
+    if (missing.length === 0) return
+  }
+  throw new CheckpointFailure(
+    `Rows of the create list were tapped, and ${missing.join(
+      ', '
+    )} is not among the wallets to create: ${LOST_TAP}`
+  )
+}
+
+/** Goes on from the create list, whose Next shows only once a row is picked. */
+export async function leaveCreateList(device: EdgeDevice): Promise<void> {
+  try {
+    await tapFirm(device, { id: 'nextButton' })
+  } catch (error: unknown) {
+    if (!isCommandFailure(error)) throw error
+    throw new CheckpointFailure(
+      `The create list's Next could not be tapped. If it did not show, no row was picked: ${LOST_TAP}`
+    )
+  }
+}
+
+/**
+ * Whether the completion scene's Next is there and enabled. `nextButton` is
+ * the create list's own, whose label Android lists as an element inside it, so
+ * nothing in it counts.
+ */
+function nextEnabled({ children = [], ...node }: HierarchyNode): boolean {
+  if (node.id === 'nextButton' || node.enabled === false) return false
+  return node.text === 'Next' || children.some(nextEnabled)
+}
+
+export interface CreateOptions extends ReadTiming {
+  /** What the app calls each wallet that was picked. */
+  names: string[]
+  /** How long creating them all may take. */
+  waitMs: number
+}
+
+/**
+ * Creates what `selectAssets` picked, and waits for the end: the wallet list
+ * for one wallet, and for more the completion scene once every wallet has
+ * finished, which its Next shows.
+ *
+ * A wallet that failed has finished too, as an error on its row. So the
+ * wallets need not exist when this returns: the caller proves them, with its
+ * checkpoint and the peer.
+ */
+export async function createSelected(
+  ctx: EdgeE2eContext,
+  opts: CreateOptions,
+  role?: string
+): Promise<void> {
+  const { names, waitMs, ...timing } = opts
+  const { now = Date.now } = timing
+  const device = ctx.device(role)
+  await leaveCreateList(device)
+  await tapFirm(device, { text: 'Create Wallets' })
+  const started = now()
+  const done = await readScreen(
+    device,
+    screen => {
+      const elements = elementsIn(screen)
+      if (elements.some(({ id }) => id === 'addButton')) return { rows: [] }
+      return nextEnabled(screen) ? { rows: elements } : undefined
+    },
+    { ...timing, limitMs: waitMs }
+  )
+  if (done == null) {
+    throw new CheckpointFailure(
+      `The app did not finish creating the wallets within ${waitMs / 1000} s`
+    )
+  }
+  ctx.log(`creation ended after ${(now() - started) / 1000} s`)
+  if (done.rows.length > 0) await requirePicked(ctx, names, role, done.rows)
+  else if (names.length > 1) {
+    throw new CheckpointFailure(
+      `The app went back to the wallet list as after one wallet, with ${
+        names.length
+      } rows tapped (${names.join(', ')}): ${LOST_TAP}`
+    )
+  }
+}
+
+export interface ImportOptions extends CreateOptions {
+  /** Never fund it, and never quote it. */
+  seed: string
+  birthdayHeight: string
+}
+
+/**
+ * Imports a seed into what `selectAssets` picked, one of which asks for a
+ * birthday height, and waits on the completion scene until every wallet has
+ * finished. As in `createSelected`, one that failed has finished too, so the
+ * caller proves that the wallets exist.
+ *
+ * The seed is on the screen from the moment it is typed until the import
+ * scene goes. Mason keeps a screenshot of a step that fails, so between the
+ * two only the steps that cannot be avoided run, and every wait is a read.
+ */
+export async function importSelected(
+  ctx: EdgeE2eContext,
+  opts: ImportOptions,
+  role?: string
+): Promise<void> {
+  const { names, seed, birthdayHeight, waitMs, ...timing } = opts
+  const { now = Date.now } = timing
+  const device = ctx.device(role)
+  await leaveCreateList(device)
+  await tapFirm(device, { text: 'Import Wallets' })
+
+  await typeKeys(device, seed, birthdayHeight, timing)
+  await tapFirm(device, NEXT_BUTTON)
+
+  const started = now()
+  let onScene = true
+  const ended = await readScreen(
+    device,
+    screen => {
+      const elements = elementsIn(screen)
+      onScene = fieldsIn(screen).length === 2 || elements.some(isImportText)
+      if (elements.some(({ text }) => text === MIGRATE)) return { failed: '' }
+      const refused = refusalIn(elements, seed)
+      return refused == null ? undefined : { failed: refused }
+    },
+    { ...timing, limitMs: waitMs }
+  )
+  if (ended == null) {
+    throw new CheckpointFailure(
+      onScene
+        ? `The import scene never ended within ${waitMs / 1000} s`
+        : `The import scene went, and no completion scene with "${MIGRATE}" came within ${
+            waitMs / 1000
+          } s`
+    )
+  }
+  if (ended.failed !== '') throw new CheckpointFailure(ended.failed)
+
+  const done = await readScreen(
+    device,
+    screen => (nextEnabled(screen) ? elementsIn(screen) : undefined),
+    { ...timing, limitMs: Math.max(0, waitMs - (now() - started)) }
+  )
+  if (done == null) {
+    throw new CheckpointFailure(
+      `The app did not finish importing the wallets within ${waitMs / 1000} s`
+    )
+  }
+  ctx.log(`import ended after ${(now() - started) / 1000} s`)
+  await requirePicked(ctx, names, role, done)
+}
+
+/** The import scene's fields, from the top. */
+const fieldsIn = (screen: HierarchyNode): Placed[] =>
+  elementsIn(screen)
+    .filter(({ id }) => id === FIELD_INPUT)
+    .filter(isPlaced)
+    .sort((a, b) => middle(a.bounds) - middle(b.bounds))
+
+/** Whether an element is the import scene's own text. */
+const isImportText = ({ text }: ReadElement): boolean =>
+  text?.startsWith(IMPORT_TEXT) === true
+
+/**
+ * Types the birthday height and then the seed, and reads both back. The app
+ * refuses a chain it cannot import before it opens this scene, so the wait for
+ * the fields ends with what that modal says.
+ *
+ * Both fields are in a read while the scene still slides in, so the first tap
+ * waits until two reads in a row have its field in one place. The seed's field
+ * needs one read, as the scene has come to rest by the time the height's
+ * digits are typed.
+ */
+async function typeKeys(
+  device: EdgeDevice,
+  seed: string,
+  birthdayHeight: string,
+  timing: ReadTiming
+): Promise<void> {
+  const limits = { ...timing, limitMs: ELEMENT_TIMEOUT_MS }
+  const typeIn = async (
+    at: number,
+    texts: string[],
+    mustRest: boolean
+  ): Promise<void> => {
+    let last: Placed | undefined
+    const found = await readScreen<{ refused?: string; field?: Placed }>(
+      device,
+      screen => {
+        const refused = refusalIn(elementsIn(screen), seed)
+        if (refused != null) return { refused }
+        const fields = fieldsIn(screen)
+        const before = last
+        last = fields.length === 2 ? fields[at] : undefined
+        if (last == null) return undefined
+        const rests = before != null && samePlace(before.bounds, last.bounds)
+        return rests || !mustRest ? { field: last } : undefined
+      },
+      limits
+    )
+    if (found?.refused != null) throw new CheckpointFailure(found.refused)
+    if (found?.field == null) {
+      throw new CheckpointFailure(
+        last == null
+          ? 'The import scene did not show a field for the key and one for the birthday height'
+          : "The import scene's birthday height field never came to rest: no two reads in a row had it in one place, so nothing was typed"
+      )
+    }
+    await tapCenter(device, found.field)
+    for (const text of texts) await device.inputText({ text })
+  }
+  // The seed last, so that the fewest steps run while it shows. An iPhone
+  // drops digits from a number field when they come in one step:
+  await typeIn(1, Array.from(birthdayHeight), true)
+  await typeIn(0, [seed], false)
+
+  // The keyboard covers Next, and an iPhone's has no key that puts it away. A
+  // tap on the scene's text does:
+  const text = await readScreen(
+    device,
+    screen => elementsIn(screen).filter(isPlaced).find(isImportText),
+    limits
+  )
+  if (text == null) {
+    // It has just shown both fields, so the app left it or crashed:
+    throw new CheckpointFailure(
+      'The import scene no longer shows its text after the key was typed'
+    )
+  }
+  await tapCenter(device, text)
+
+  let wrong = ''
+  const typed = await readScreen(
+    device,
+    screen => {
+      const fields = fieldsIn(screen)
+      if (fields.length !== 2) {
+        wrong =
+          'The import scene no longer shows its two fields after the key was typed'
+        return undefined
+      }
+      const [key, height] = fields
+      const differs = [
+        ...(key.text === seed ? [] : ['key']),
+        ...(height.text === birthdayHeight ? [] : ['birthday height'])
+      ]
+      wrong = `The import scene's ${differs.join(
+        ' and '
+      )} field does not hold what was typed: ${MISTYPED}`
+      return differs.length === 0 ? true : undefined
+    },
+    limits
+  )
+  if (typed == null) throw new CheckpointFailure(wrong)
+}
+
+/**
+ * What an "Import Key Failed" modal says, or undefined when none shows. Its
+ * message names the chains, unless every one refused the key: then it asks for
+ * another key and names none. The scene behind it may still hold the seed,
+ * which is left out.
+ */
+function refusalIn(elements: ReadElement[], seed: string): string | undefined {
+  const texts = elements
+    .map(({ text }) => text ?? '')
+    .filter(text => text !== '' && !text.includes(seed))
+  const at = texts.indexOf(IMPORT_FAILED)
+  return at < 0 ? undefined : texts.slice(at, at + 2).join(': ')
+}
