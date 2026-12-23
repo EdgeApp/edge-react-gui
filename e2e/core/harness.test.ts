@@ -41,7 +41,7 @@ import { type ControlClient, ControlError } from './control'
 import { type EdgeDevice, type StepResult, WAIT_STEP_MS } from './device'
 import {
   ControlError as HarnessControlError,
-  deviceOsProblem,
+  deviceSpecProblem,
   type Handoff,
   handoffProblem,
   isProgrammingError,
@@ -1368,7 +1368,7 @@ describe('the larger iPhone', () => {
       id: 'device-3',
       deviceClass: 'ios-phone-plus',
       lease: 'lease-3',
-      model: 'iPhone15',
+      model: 'iPhone15Plus',
       os: 'ios',
       osMajor: 26,
       attach: {},
@@ -1381,7 +1381,7 @@ describe('the larger iPhone', () => {
     expect(
       handoffProblem(largePhone, 'walletList', handoff({ devices }))
     ).toBeUndefined()
-    expect(deviceOsProblem(largePhone, 'ios-app', devices)).toBeUndefined()
+    expect(deviceSpecProblem(largePhone, 'ios-app', devices)).toBeUndefined()
     // The context reads the platform and app from the Plus's class:
     let seen: string[] = []
     const probe = {
@@ -1416,7 +1416,7 @@ describe('the larger iPhone', () => {
     const reason = 'Role phone needs class ios-phone-plus, not ios-phone'
     expect(handoffProblem(largePhone, 'walletList', handoff())).toBe(reason)
     expect(
-      deviceOsProblem(largePhone, 'ios-app', plus({ os: 'android' }))
+      deviceSpecProblem(largePhone, 'ios-app', plus({ os: 'android' }))
     ).toBe('Role phone: os "android" does not fit class ios-phone-plus')
     const result = await runScenario(
       largePhone,
