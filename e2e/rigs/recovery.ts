@@ -113,11 +113,11 @@ async function typeAnswer(
  * Closes the system share sheet that saving recovery opens. On an iPhone,
  * by the dimmed area above it, whose label is "dismiss popup" (the sheet
  * on the test phones has no close button), else a `Close` button, for an
- * iOS whose sheet has one. On Android, by Back once the
- * sheet is in front of the app and has settled: Back while it still opens
- * is lost, and Back before it comes would leave Password Recovery. The app
- * must then be in front again. The sheet shows the recovery key, so no
- * checkpoint is taken while it is up.
+ * iOS whose sheet has one. On Android, by Back once the sheet is in front
+ * of the app and has settled: Back while it still opens is lost, and Back
+ * before it comes would leave Password Recovery. The app must then be in
+ * front again. The sheet shows the recovery key, so no checkpoint is taken
+ * while it is up.
  */
 async function closeShareSheet(
   ctx: EdgeE2eContext,
@@ -166,10 +166,11 @@ async function closeShareSheet(
 /**
  * On Password Recovery, sets the two `RECOVERY_QUESTIONS` with `answers`:
  * for each, "Recovery question n", the question in the list by its text
- * without the question mark (`questionText`), then "Answer n" and the answer typed into its modal. Then
- * `Confirm & Share`, `OK` on "Save Recovery Token", the share sheet closed,
- * and `OK` on "Recovery setup complete". Password Recovery then goes back:
- * the rig returns with the phone on Settings.
+ * without the question mark (`questionText`), then "Answer n" and the
+ * answer typed into its modal. Then `Confirm & Share`, `OK` on "Save
+ * Recovery Token", the share sheet closed, and `OK` on "Recovery setup
+ * complete". Password Recovery then goes back: the rig returns with the
+ * phone on Settings.
  */
 export async function setRecoveryQuestions(
   ctx: EdgeE2eContext,

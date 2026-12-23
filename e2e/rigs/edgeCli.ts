@@ -169,8 +169,9 @@ function callFailed(command: string, answer: CliResult): Error {
 
 /**
  * The password sign-in's arguments and options: `cliSignIn` and
- * `cliSignInRefused` make the same call, so a refusal proves something of
- * the sign-in scenarios make.
+ * `cliSignInRefused` make the same call, so a refused sign-in fails on
+ * exactly the call a scenario's own sign-in makes, and the two cannot drift
+ * apart.
  */
 function passwordLogin(account: Pick<WorldAccount, 'username' | 'password'>): {
   args: string[]
