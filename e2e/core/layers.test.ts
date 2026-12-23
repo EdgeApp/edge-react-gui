@@ -22,6 +22,7 @@ import {
   jest
 } from '@jest/globals'
 
+import { P3_PROFILE, withProfile } from '../test/colourPng'
 import { HELLO_CLI_ANSWERS, makeFakeCli } from '../test/fakeCli'
 import { fakeServerLog, makeFakeControl } from '../test/fakeControl'
 import {
@@ -286,6 +287,96 @@ describe('the golden layer', () => {
     expect(pixel(diff, 50, 5)).toEqual([0, 0, 0, 255])
     expect(pixel(diff, 10, 50)).toEqual([255, 0, 255, 255])
     expect(pixel(diff, 50, 100)).toEqual([128, 128, 128, 255])
+  })
+
+  describe('on a phone that saves Display P3', () => {
+    const box = { x: 10, y: 50, width: 40, height: 40 }
+    /** hCaptcha's teal in each space: the same colour in other numbers. */
+    const teal = screenImage([{ box, rgb: [0, 131, 143] }])
+    const tealP3 = screenImage([{ box, rgb: [57, 129, 141] }])
+
+    it.each([
+      ['a P3 capture and an sRGB pin', teal, withProfile(tealP3)],
+      ['an sRGB capture and a P3 pin', withProfile(tealP3), teal],
+      ['two P3 images', withProfile(tealP3), withProfile(tealP3)]
+    ])('passes %s of one colour', async (_, pinned, capture) => {
+      pin(KEY, pinned)
+      fake({ screenshots: [capture] })
+      const result = await checkpoint({ golden: {} })
+      expect(result.status).toBe('passed')
+      expect(result.checkpoints[0].layers.golden).toMatchObject({
+        differingPixels: 0
+      })
+      // An accept pins the phone's own bytes, profile and all:
+      expect(readFileSync(join(dir, 'run', 'goldens', `${KEY}.png`))).toEqual(
+        capture
+      )
+    })
+
+    it('fails a P3 capture of another colour, and draws the diff in sRGB', async () => {
+      pin(KEY, teal)
+      const other = { x: 60, y: 50, width: 10, height: 10 }
+      const capture = withProfile(
+        screenImage([
+          { box, rgb: [57, 129, 141] },
+          { box: other, rgb: [141, 57, 129] }
+        ])
+      )
+      fake({ screenshots: [capture] })
+      const result = await checkpoint({ golden: {} })
+      expect(result.status).toBe('failed')
+      expect(result.checkpoints[0].layers.golden).toMatchObject({
+        verdict: 'failed',
+        differingPixels: 100,
+        differingPercent: (100 / KEPT) * 100
+      })
+      const diff = decodePng(
+        readFileSync(join(dir, 'run', 'goldens', `${KEY}-diff.png`))
+      )
+      expect(pixel(diff, 60, 50)).toEqual([255, 0, 255, 255])
+      // The teal as sRGB numbers it, not as the phone saved it:
+      expect(pixel(diff, 10, 50)[0]).toBeLessThanOrEqual(2)
+    })
+
+    it('fails the same numbers in two spaces, which are two colours', async () => {
+      pin(KEY, tealP3)
+      fake({ screenshots: [withProfile(tealP3)] })
+      const result = await checkpoint({ golden: {} })
+      expect(result.checkpoints[0].layers.golden).toMatchObject({
+        verdict: 'failed',
+        differingPixels: 40 * 40
+      })
+    })
+
+    it('blocks on a capture in a profile it does not know, and keeps it', async () => {
+      const capture = withProfile(teal, P3_PROFILE.subarray(0, 140), 'Odd')
+      pin(KEY, teal)
+      fake({ screenshots: [capture] })
+      const result = await checkpoint({ golden: {} })
+      const reason = expect.stringMatching(
+        /comparing the screenshot: its colour profile "Odd" cannot be read/
+      )
+      expect(result).toMatchObject({ status: 'blocked', reason })
+      expect(result.checkpoints[0].layers.golden).toMatchObject({
+        key: KEY,
+        verdict: 'failed',
+        reason
+      })
+      expect(readFileSync(join(dir, 'run', 'goldens', `${KEY}.png`))).toEqual(
+        capture
+      )
+    })
+
+    it('is a harness error on a pinned image in such a profile', async () => {
+      pin(KEY, withProfile(teal, P3_PROFILE.subarray(0, 140), 'Odd'))
+      fake({ screenshots: [teal] })
+      expect(await checkpoint({ golden: {} })).toMatchObject({
+        status: 'harness-error',
+        reason: expect.stringMatching(
+          /decoding the pinned image: its colour profile "Odd" cannot be read/
+        )
+      })
+    })
   })
 
   it('fails above it, at the end of the run, after the next checkpoint ran', async () => {
