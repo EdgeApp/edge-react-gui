@@ -230,6 +230,15 @@ export function lintCheckpoints(file: string, text: string): LintViolation[] {
     ) {
       at('ai-without-prompt', "compare: 'ai' needs a prompt")
     }
+    if (
+      /\bscreenshot\s*:\s*false\b/.test(call.args) &&
+      /\b(golden|compare)\s*:/.test(call.args)
+    ) {
+      at(
+        'judged-without-screenshot',
+        'screenshot: false leaves a golden or an AI check nothing to judge'
+      )
+    }
     const expectList = /\bexpect\s*:\s*\[/.exec(call.args)
     if (expectList != null) {
       const list =

@@ -25,7 +25,8 @@
       "scenarios": [
         "sync/crossDevice/cli#walletsAndSettings",
         "accounts/login/approval#cliApproves",
-        "accounts/login/approval#cliRejects"
+        "accounts/login/approval#cliRejects",
+        "sync/crossDevice/standingKeys#txMetadata"
       ]
     },
     {

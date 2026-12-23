@@ -75,6 +75,14 @@ function checkOptions(id: string, opts: CheckpointOptions): void {
       `Checkpoint id ${JSON.stringify(id)} must be letters, digits, _ or -`
     )
   }
+  if (
+    opts.screenshot === false &&
+    (opts.golden != null || opts.compare != null)
+  ) {
+    throw new HarnessError(
+      `Checkpoint ${id}: a golden or an AI check needs a screenshot`
+    )
+  }
   if (opts.compare === 'ai' && (opts.prompt ?? '').trim() === '') {
     throw new HarnessError(`Checkpoint ${id}: compare 'ai' needs a prompt`)
   }
@@ -338,7 +346,7 @@ async function compareAi(
  * checkpoint is of a system screen, and on the first checkpoint that the app
  * talks to the stack), then `expect`, then the golden, then the AI check. The first two
  * stop the scenario; a golden or AI miss is recorded and fails the run at its
- * end. Each checkpoint saves a screenshot.
+ * end. Each checkpoint saves a screenshot, unless it says `screenshot: false`.
  */
 export function makeCheckpoint(
   deps: CheckpointDeps
@@ -407,9 +415,13 @@ export function makeCheckpoint(
       expectVerdict = problems.length === before ? 'passed' : 'failed'
     }
 
-    const screenshot = `${id}-${role}.png`
-    const png = await device.screenshot()
-    saveRunFile(deps.runDir, screenshot, png)
+    // None at all with `screenshot: false`, whose screen shows what no run
+    // file may hold:
+    const screenshot =
+      opts.screenshot === false ? undefined : `${id}-${role}.png`
+    const png = screenshot == null ? undefined : await device.screenshot()
+    if (screenshot != null && png != null)
+      saveRunFile(deps.runDir, screenshot, png)
 
     const record: CheckpointRecord = {
       id,
@@ -417,14 +429,14 @@ export function makeCheckpoint(
       status: problems.length === 0 ? 'passed' : 'failed',
       layers: { invariants, expect: expectVerdict },
       problems,
-      screenshot
+      ...(screenshot == null ? {} : { screenshot })
     }
     deps.records.push(record)
     if (problems.length > 0) {
       throw new CheckpointFailure(`Checkpoint ${id}: ${problems.join('; ')}`)
     }
 
-    if (opts.golden != null) {
+    if (opts.golden != null && png != null) {
       const { os, osMajor } = deps.deviceOs(role)
       const key = goldenKey(
         deps.specId,
