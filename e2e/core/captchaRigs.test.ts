@@ -255,7 +255,17 @@ describe('withCaptcha', () => {
   }
 
   it.each([
-    ['no maximums', undefined, undefined],
+    [
+      'no maximums',
+      undefined,
+      // Never a missing map, which the login server would write back itself:
+      {
+        altcha: 1000000,
+        hcaptcha: 1000000,
+        procaptcha: 1000000,
+        recaptcha: 1000000
+      }
+    ],
     [
       'maximums of its own',
       MAXIMUMS,
