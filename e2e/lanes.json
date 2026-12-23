@@ -92,7 +92,9 @@
       "world": "fresh",
       "funds": false,
       "push": "capture",
-      "scenarios": []
+      "scenarios": [
+        "wallets/import/seed#perRunSeedKeys"
+      ]
     },
     {
       "id": "LANE12",
