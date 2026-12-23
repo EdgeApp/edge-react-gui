@@ -1,5 +1,6 @@
 import type { EdgeE2eContext } from '../core/context'
 import {
+  type EdgeDevice,
   ELEMENT_TIMEOUT_MS,
   findInHierarchy,
   type HierarchyNode,
@@ -41,6 +42,32 @@ function chooserTitleIn(texts: string[]): string | undefined {
   )
 }
 
+/**
+ * A deliberate fixed wait, to `until`, for something that changes nothing
+ * on screen until then. Each round sleeps what is left, then looks, and the
+ * wait ends at the first look at or past `until`. It answers that look, so
+ * a caller can judge the screen the wait ended on; it is a loop that looks
+ * as the step lint's `fixed-sleep` rule asks (`e2e/README.md`).
+ */
+async function waitOut(
+  device: EdgeDevice,
+  until: number,
+  clock: WaitClock
+): Promise<HierarchyNode> {
+  const {
+    now = Date.now,
+    sleep = async (ms: number) => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    }
+  } = clock
+  for (;;) {
+    const left = until - now()
+    if (left > 0) await sleep(left)
+    const tree = await device.hierarchy()
+    if (now() >= until) return tree
+  }
+}
+
 /** Whether a screen shows the landing text, in a label of its own or not. */
 const shows = (texts: string[], landing: string): boolean =>
   texts.some(text => text.includes(landing))
@@ -76,23 +103,12 @@ export async function openAppLink(
     }
   } = clock
   const device = ctx.device(role)
-  // A deliberate fixed wait, to `until`, for a link that changes nothing on
-  // screen. Each round sleeps what is left, then looks: the look's answer
-  // goes unread, and is there only so that the wait is a loop that looks,
-  // as the step lint's `fixed-sleep` rule asks (`e2e/README.md`):
-  const waitOut = async (until: number): Promise<void> => {
-    for (;;) {
-      const left = until - now()
-      if (left > 0) await sleep(left)
-      await device.hierarchy()
-      if (now() >= until) return
-    }
-  }
   await device.openLink({ link })
   const opened = now()
   const deadline = opened + CHOOSER_WAIT_MS
   if (ctx.platform(role) !== 'android') {
-    if (landing == null) await waitOut(deadline)
+    // The look the wait ends on goes unread: the checkpoint after judges it.
+    if (landing == null) await waitOut(device, deadline, clock)
     return opened
   }
   for (;;) {
@@ -102,7 +118,8 @@ export async function openAppLink(
       await pickApp(ctx, tree, role)
       // The app gets the link only now, so its wait starts here:
       const handed = now()
-      if (landing == null) await waitOut(handed + CHOOSER_WAIT_MS)
+      if (landing == null)
+        await waitOut(device, handed + CHOOSER_WAIT_MS, clock)
       return handed
     }
     if (landing != null && shows(texts, landing)) return opened
@@ -216,17 +233,48 @@ const REPORT_ERROR = 'Report Error'
 
 /**
  * How a dropdown's message starts (`alert_dropdown_alert`,
- * `alert_dropdown_warning`), which picks its texts out of the screen's.
+ * `alert_dropdown_warning`): at the start of a label, or after the ", "
+ * with which an iPhone joins the labels of one element (the dropdown's
+ * icon, then its message).
  */
-const DROPDOWN_PREFIXES = ['Alert! ', 'Warning! ']
+const DROPDOWN_MESSAGE = /(?:^|, )((?:Alert|Warning)! .*)$/
+
+/**
+ * How many times `settleWalletConnect` taps a dropdown's close icon that
+ * stays up with the same message: once, and twice more for a tap the phone
+ * loses on the small icon.
+ */
+export const DROPDOWN_CLOSE_TAPS = 3
+
+/**
+ * What the dropdowns on a screen say: each label's text from its message
+ * prefix on. Empty when no label holds one.
+ */
+function dropdownMessages(tree: HierarchyNode): string[] {
+  return hierarchyTexts(tree).flatMap(text => {
+    const match = DROPDOWN_MESSAGE.exec(text)
+    return match == null ? [] : [match[1]]
+  })
+}
+
+/** What a failure or a log line names of a screen's dropdowns. */
+const dropdownsSaid = (tree: HierarchyNode): string => {
+  const said = dropdownMessages(tree)
+  return said.length === 0 ? 'no message found' : said.join(' | ')
+}
 
 /**
  * Lets a WalletConnect link's pairing end before the next step. No dapp
  * answers the scenario's pairing, so the app gives up 20 s after the link
- * and raises a persistent error dropdown, after the scene has gone, at most
- * once per link. Waits until `openedAt + WC_SETTLE_MS`, looks once, closes
- * the dropdown if it shows, logging what it said, since the same tap would
- * clear any other WalletConnect error, and asserts that no error is left.
+ * and raises a persistent error dropdown, after the scene has gone; it
+ * raises one per link (`onScanSuccess`). Waits until
+ * `openedAt + WC_SETTLE_MS`, then closes the dropdown if it shows, logging
+ * what it said, since the same tap would clear any other WalletConnect
+ * error. A close icon still up with the same message once the dropdown's
+ * animation has ended took a lost tap, and is tapped again,
+ * `DROPDOWN_CLOSE_TAPS` times in all. One up with another message is a
+ * second error, which fails the step, naming it, rather than be closed.
+ * Then asserts that no error is left, naming what still shows if one is.
  */
 export async function settleWalletConnect(
   ctx: EdgeE2eContext,
@@ -234,36 +282,51 @@ export async function settleWalletConnect(
   role?: string,
   clock: WaitClock = {}
 ): Promise<void> {
-  const {
-    now = Date.now,
-    sleep = async (ms: number) => {
-      await new Promise(resolve => setTimeout(resolve, ms))
-    }
-  } = clock
   const device = ctx.device(role)
-  const deadline = openedAt + WC_SETTLE_MS
-  // Each round sleeps what is left before the deadline, then looks:
-  for (;;) {
-    const left = deadline - now()
-    if (left > 0) await sleep(left)
-    const tree = await device.hierarchy()
-    if (now() < deadline) continue
-    if (findInHierarchy(tree, { id: DROPDOWN_CLOSE }) != null) {
-      const said = hierarchyTexts(tree).filter(text =>
-        DROPDOWN_PREFIXES.some(prefix => text.startsWith(prefix))
-      )
-      ctx.log(
-        `closing the error dropdown WalletConnect left: ${
-          said.length === 0 ? 'no message found' : said.join(' | ')
-        }`
-      )
-      await tapFirm(device, { id: DROPDOWN_CLOSE })
+  let tree = await waitOut(device, openedAt + WC_SETTLE_MS, clock)
+  const closeShows = (): boolean =>
+    findInHierarchy(tree, { id: DROPDOWN_CLOSE }) != null
+  if (closeShows()) {
+    const said = dropdownsSaid(tree)
+    ctx.log(`closing the error dropdown WalletConnect left: ${said}`)
+    for (let taps = 1; ; ++taps) {
+      try {
+        await tapFirm(device, { id: DROPDOWN_CLOSE })
+      } catch (error: unknown) {
+        // The icon can go before a tap finds it: the look below judges.
+        if (!isCommandFailure(error)) throw error
+      }
+      // The dropdown slides away, and its icon shows until it has gone:
+      await device.waitForAnimationToEnd({})
+      tree = await device.hierarchy()
+      if (!closeShows()) break
+      const left = dropdownsSaid(tree)
+      if (left !== said)
+        throw new CheckpointFailure(
+          `Another error dropdown is up once WalletConnect's has closed: ${left}`
+        )
+      if (taps >= DROPDOWN_CLOSE_TAPS)
+        throw new CheckpointFailure(
+          `The error dropdown WalletConnect left is still up after ${taps} taps on its close icon: ${left}`
+        )
+      ctx.log('the dropdown is still up after a tap on its close icon')
     }
+  }
+  try {
     await device.assertNotVisible({
       text: REPORT_ERROR,
       timeout: ELEMENT_TIMEOUT_MS
     })
-    return
+  } catch (error: unknown) {
+    if (!isCommandFailure(error)) throw error
+    const shown = await device.hierarchy()
+    const said = dropdownMessages(shown)
+    const named = said.length === 0 ? hierarchyTexts(shown) : said
+    throw new CheckpointFailure(
+      `${REPORT_ERROR} is still up after WalletConnect's pairing ended, showing: ${named.join(
+        ' | '
+      )}`
+    )
   }
 }
 

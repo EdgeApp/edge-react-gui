@@ -11,6 +11,7 @@ import {
   acceptScamWarning,
   CHOOSER_SWIPES,
   CHOOSER_WAIT_MS,
+  DROPDOWN_CLOSE_TAPS,
   LINK_POLL_MS,
   openAppLink,
   SCAM_WARNING,
@@ -371,21 +372,31 @@ describe('settleWalletConnect', () => {
   const MESSAGE = 'Alert! Connection timed out'
   const BOUNDS = { x: 300, y: 40, width: 20, height: 20 }
 
+  interface Dropdowns {
+    /** From when on the fake clock the dropdowns show. */
+    showsAt?: number
+    /** Their labels, all drawn at once; a close tap takes the first. */
+    labels?: string[]
+    /** How many close taps the phone loses before one closes a dropdown. */
+    lostTaps?: number
+  }
+
   /**
-   * A phone whose error dropdown, if any, shows from `showsAt` on the fake
-   * clock, and goes when its close icon is tapped.
+   * A phone whose error dropdowns, if any, show from `showsAt` on the fake
+   * clock, each going when its close icon is tapped.
    */
   function dropdownDevice(
     clock: { now: () => number },
-    showsAt?: number
+    { showsAt, labels = [MESSAGE], lostTaps = 0 }: Dropdowns = {}
   ): FakeDevice {
     const device = makeFakeDevice({ boundsOf: { [CLOSE]: BOUNDS } })
     const { hierarchy, tapOn, assertNotVisible } = device
-    let closed = false
+    const up = [...labels]
+    let lost = lostTaps
     const sync = (): void => {
       device.screen.length = 0
-      if (showsAt != null && !closed && clock.now() >= showsAt)
-        device.screen.push(CLOSE, MESSAGE, 'Report Error')
+      if (showsAt != null && up.length > 0 && clock.now() >= showsAt)
+        device.screen.push(CLOSE, ...up, 'Report Error')
     }
     device.hierarchy = async () => {
       sync()
@@ -394,7 +405,10 @@ describe('settleWalletConnect', () => {
     device.tapOn = async (params, opts) => {
       sync()
       const result = await tapOn(params, opts)
-      if (typeof params === 'object' && params.id === CLOSE) closed = true
+      if (typeof params === 'object' && params.id === CLOSE) {
+        if (lost > 0) --lost
+        else up.shift()
+      }
       sync()
       return result
     }
@@ -404,6 +418,9 @@ describe('settleWalletConnect', () => {
     }
     return device
   }
+
+  /** The steps of one close tap that the next look finds closed or not. */
+  const CLOSE_STEPS = [`tapOn ${CLOSE}`, 'waitForAnimationToEnd', 'hierarchy']
 
   it('sleeps to its deadline, looks once and taps nothing without a dropdown', async () => {
     const { clock, sleeps } = makeFakeClock()
@@ -437,7 +454,7 @@ describe('settleWalletConnect', () => {
 
   it('closes a dropdown that showed early', async () => {
     const { clock, sleeps } = makeFakeClock()
-    const device = dropdownDevice(clock, 0)
+    const device = dropdownDevice(clock, { showsAt: 0 })
     const logs: string[] = []
     await settleWalletConnect(
       makeDeviceContext(device, 'android', logs),
@@ -451,7 +468,7 @@ describe('settleWalletConnect', () => {
     expect(sleeps).toEqual([WC_SETTLE_MS])
     expect(device.steps()).toEqual([
       'hierarchy',
-      `tapOn ${CLOSE}`,
+      ...CLOSE_STEPS,
       'assertNotVisible Report Error'
     ])
   })
@@ -459,15 +476,116 @@ describe('settleWalletConnect', () => {
   it('closes a dropdown that showed late, after the sleep', async () => {
     const { clock } = makeFakeClock()
     const openedAt = clock.now()
-    const device = dropdownDevice(clock, openedAt + WC_SETTLE_MS - 1)
+    const device = dropdownDevice(clock, {
+      showsAt: openedAt + WC_SETTLE_MS - 1
+    })
     await settleWalletConnect(
       makeDeviceContext(device),
       openedAt,
       'phone',
       clock
     )
-    expect(count(device, 'hierarchy')).toBe(1)
+    expect(count(device, 'hierarchy')).toBe(2)
     expect(count(device, 'tapOn')).toBe(1)
+  })
+
+  it('logs that it found no message when no label starts with one', async () => {
+    const { clock } = makeFakeClock()
+    const device = dropdownDevice(clock, {
+      showsAt: 0,
+      labels: ['Connection timed out']
+    })
+    const logs: string[] = []
+    await settleWalletConnect(
+      makeDeviceContext(device, 'ios', logs),
+      clock.now(),
+      'phone',
+      clock
+    )
+    expect(logs).toEqual([
+      'closing the error dropdown WalletConnect left: no message found'
+    ])
+    expect(device.screen).toEqual([])
+  })
+
+  it("logs the message from an iPhone's joined label", async () => {
+    const { clock } = makeFakeClock()
+    const device = dropdownDevice(clock, {
+      showsAt: 0,
+      labels: ['warning, Alert! Timeout of 20000ms exceeded']
+    })
+    const logs: string[] = []
+    await settleWalletConnect(
+      makeDeviceContext(device, 'ios', logs),
+      clock.now(),
+      'phone',
+      clock
+    )
+    expect(logs).toEqual([
+      'closing the error dropdown WalletConnect left: Alert! Timeout of 20000ms exceeded'
+    ])
+  })
+
+  it('taps the close icon again when the phone lost the tap', async () => {
+    const { clock } = makeFakeClock()
+    const device = dropdownDevice(clock, { showsAt: 0, lostTaps: 1 })
+    const logs: string[] = []
+    await settleWalletConnect(
+      makeDeviceContext(device, 'android', logs),
+      clock.now(),
+      'phone',
+      clock
+    )
+    expect(device.steps()).toEqual([
+      'hierarchy',
+      ...CLOSE_STEPS,
+      ...CLOSE_STEPS,
+      'assertNotVisible Report Error'
+    ])
+    expect(logs).toContain(
+      'the dropdown is still up after a tap on its close icon'
+    )
+  })
+
+  it('fails, naming the message, when every close tap is lost', async () => {
+    const { clock } = makeFakeClock()
+    const device = dropdownDevice(clock, { showsAt: 0, lostTaps: 99 })
+    await expect(
+      settleWalletConnect(
+        makeDeviceContext(device),
+        clock.now(),
+        'phone',
+        clock
+      )
+    ).rejects.toThrow(
+      new CheckpointFailure(
+        `The error dropdown WalletConnect left is still up after ${DROPDOWN_CLOSE_TAPS} taps on its close icon: ${MESSAGE}`
+      )
+    )
+    expect(count(device, 'tapOn')).toBe(DROPDOWN_CLOSE_TAPS)
+  })
+
+  it('fails, naming it and leaving it up, when a second error is stacked', async () => {
+    const { clock } = makeFakeClock()
+    const second = 'Alert! Unable to connect'
+    const device = dropdownDevice(clock, {
+      showsAt: 0,
+      labels: [MESSAGE, second]
+    })
+    await expect(
+      settleWalletConnect(
+        makeDeviceContext(device),
+        clock.now(),
+        'phone',
+        clock
+      )
+    ).rejects.toThrow(
+      new CheckpointFailure(
+        `Another error dropdown is up once WalletConnect's has closed: ${second}`
+      )
+    )
+    expect(count(device, 'tapOn')).toBe(1)
+    expect(device.screen).toContain(second)
   })
 
   it('looks again while its clock is short of the deadline', async () => {
@@ -487,10 +605,10 @@ describe('settleWalletConnect', () => {
     expect(count(device, 'hierarchy')).toBe(2)
   })
 
-  it('fails when an error is still up at the end', async () => {
+  it('fails, naming the screen, when an error is still up at the end', async () => {
     const { clock } = makeFakeClock()
     // An error with no close icon to tap:
-    const device = makeFakeDevice({ screen: ['Report Error'] })
+    const device = makeFakeDevice({ screen: ['Report Error', 'Assets'] })
     await expect(
       settleWalletConnect(
         makeDeviceContext(device),
@@ -498,8 +616,31 @@ describe('settleWalletConnect', () => {
         'phone',
         clock
       )
-    ).rejects.toThrow('Report Error is visible')
+    ).rejects.toThrow(
+      new CheckpointFailure(
+        "Report Error is still up after WalletConnect's pairing ended, showing: Report Error | Assets"
+      )
+    )
     expect(count(device, 'tapOn')).toBe(0)
+  })
+
+  it('names only the dropdown messages when the error left has one', async () => {
+    const { clock } = makeFakeClock()
+    const device = makeFakeDevice({
+      screen: [MESSAGE, 'Report Error', 'Assets']
+    })
+    await expect(
+      settleWalletConnect(
+        makeDeviceContext(device),
+        clock.now(),
+        'phone',
+        clock
+      )
+    ).rejects.toThrow(
+      new CheckpointFailure(
+        `Report Error is still up after WalletConnect's pairing ended, showing: ${MESSAGE}`
+      )
+    )
   })
 })
 
