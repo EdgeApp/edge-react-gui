@@ -9,6 +9,7 @@ import {
 } from '../core/device'
 import { CheckpointFailure, HarnessError } from '../core/result'
 import { tapCenter, tapFirm, tapOneOf } from './tap'
+import { waitGone } from './waitGone'
 
 /** The account rows of Settings, before and after they are unlocked. */
 const UNLOCK_TEXT = 'Tap to Unlock Account Settings'
@@ -260,9 +261,6 @@ export async function denySecurityAlert(
     await device.assertVisible({ text, timeout: ELEMENT_TIMEOUT_MS })
     await tapOneOf(device, [{ text: '^SKIP$' }, { id: 'headerRightButton' }])
   }
-  await device.assertNotVisible({
-    text: NEW_PIN_TEXT,
-    timeout: ELEMENT_TIMEOUT_MS
-  })
+  await waitGone(ctx, { text: NEW_PIN_TEXT }, role)
   await device.waitForAnimationToEnd({})
 }

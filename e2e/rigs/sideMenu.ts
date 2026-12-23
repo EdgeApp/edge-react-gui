@@ -3,6 +3,7 @@ import { ELEMENT_TIMEOUT_MS, findInHierarchy } from '../core/device'
 import { scrollToEnd } from './navigation'
 import { answerForget, type ForgetAnswer } from './savedAccounts'
 import { noBounds, notInHierarchy, tapFirm } from './tap'
+import { waitGone } from './waitGone'
 
 /** What only the open menu shows: the part of the screen that closes it. */
 const CLOSE_DRAWER = 'Close drawer'
@@ -45,10 +46,7 @@ export async function closeSideMenu(
   await device.tapOn({
     point: `${Math.round(x + width / 10)}, ${Math.round(y + height / 2)}`
   })
-  await device.assertNotVisible({
-    text: CLOSE_DRAWER,
-    timeout: ELEMENT_TIMEOUT_MS
-  })
+  await waitGone(ctx, { text: CLOSE_DRAWER }, role)
   await device.waitForAnimationToEnd({})
 }
 

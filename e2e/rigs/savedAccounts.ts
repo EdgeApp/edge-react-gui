@@ -15,6 +15,7 @@ import {
   USERNAME_INPUT
 } from './login'
 import { noBounds, notInHierarchy, tapCenter, tapFirm } from './tap'
+import { waitGone } from './waitGone'
 
 /** What a "Forget Account" question is answered with. */
 export type ForgetAnswer = 'cancel' | 'forget'
@@ -227,7 +228,7 @@ export async function answerForget(
   await tapFirm(device, {
     text: answer === 'forget' ? '^Forget$' : '^Cancel$'
   })
-  await device.assertNotVisible({ ...question, timeout: ELEMENT_TIMEOUT_MS })
+  await waitGone(ctx, question, role)
   await device.waitForAnimationToEnd({})
 }
 

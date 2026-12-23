@@ -25,6 +25,7 @@ import {
 import { HELLO_CLI_ANSWERS, makeFakeCli } from '../test/fakeCli'
 import { fakeServerLog, makeFakeControl } from '../test/fakeControl'
 import {
+  commandFailure,
   type FakeDevice,
   type FakeDeviceOptions,
   makeFakeDevice,
@@ -41,6 +42,7 @@ import {
   writePin
 } from '../test/handoff'
 import tour from '../tests/platform/devices/tour.e2e'
+import { ASKED_AGAIN } from './assertGone'
 import type { CheckpointOptions, EdgeE2eContext } from './context'
 import type { ControlClient } from './control'
 import type { EdgeE2eSpec } from './e2eSpec'
@@ -198,6 +200,31 @@ describe('expect', () => {
       status: 'failed',
       reason: 'Checkpoint here: visible: {"id":"signIn"}'
     })
+  })
+
+  it('asks once more when an absent element was seen to the end of the wait', async () => {
+    const { assertNotVisible } = device
+    let asked = 0
+    device.assertNotVisible = async (...args) => {
+      if (++asked === 1) throw commandFailure('element is visible')
+      return await assertNotVisible(...args)
+    }
+    const logs: string[] = []
+    const result = await runScenario(
+      spec(async ctx => {
+        accessLog += `{"request":{"host":"${INFO_HOST}"}}\n`
+        await ctx.checkpoint('here', {
+          expect: [{ id: 'signIn', absent: true }]
+        })
+      }),
+      'go',
+      handoff(),
+      makeLive(device),
+      { control, e2eDir, log: line => logs.push(line) }
+    )
+    expect(result.status).toBe('passed')
+    expect(asked).toBe(2)
+    expect(logs).toContain(ASKED_AGAIN)
   })
 
   it('passes on any error that is not a step failure, unchanged', async () => {
