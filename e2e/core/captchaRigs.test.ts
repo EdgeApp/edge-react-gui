@@ -1000,12 +1000,17 @@ describe('requireUnanswered', () => {
       line('GET', '/captcha/BBB', 200)
     await requireUnanswered(stack.ctx, 0)
     expect(stack.logs).toEqual([
-      'challenges: [{"loads":1,"answers":[200]},{"loads":1,"answers":[]}]'
+      'challenges: [{"loads":1,"refusals":[],"answers":[200]},{"loads":1,"refusals":[],"answers":[]}]'
     ])
   })
 
   it.each([
     ['no page', '', 'The app loaded no challenge page'],
+    [
+      'a page the server refused',
+      line('GET', '/captcha/AAA', 404),
+      'The app loaded no challenge page; the login server refused a page with 404'
+    ],
     [
       'an answer',
       line('GET', '/captcha/AAA', 200) + line('POST', '/captcha/AAA', 400),
