@@ -471,6 +471,36 @@ export async function checkWidget(
   )
 }
 
+/**
+ * Runs what a scenario does with a held challenge once `checkWidget` has left
+ * its widget checked, up to closing it. The page now waits for its Altcha
+ * alone, and a small enough solution can still come early. The page then
+ * closes, and whatever `body` looks for next is gone. That is chance and no
+ * fault of the app's, so a failure is the harness's when the login server has
+ * taken the newest challenge's answer since the offset `since` of its log.
+ * There is no second try: a checkpoint's id is good for one.
+ */
+export async function whileHeld(
+  ctx: EdgeE2eContext,
+  provider: CaptchaProvider,
+  since: number,
+  body: () => Promise<void>
+): Promise<void> {
+  try {
+    await body()
+  } catch (error: unknown) {
+    // Without the log there is no telling, so the failure stands:
+    const challenges = await challengeLog(ctx, since).catch(() => [])
+    const newest = challenges[challenges.length - 1]
+    if (!newest?.answers.includes(200)) throw error
+    throw new HarnessError(
+      `The held ${provider} challenge was solved early, after its widget was checked: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    )
+  }
+}
+
 /** Taps the widget; false when the challenge was solved and has closed. */
 async function staysChecked(
   ctx: EdgeE2eContext,
