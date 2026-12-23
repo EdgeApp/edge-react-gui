@@ -192,7 +192,7 @@ describe('goldens', () => {
       assert.equal(modelNameOf(unknown), undefined)
   })
 
-  it("fetches the other devices' goldens for a checkpoint the leased one has none of", async () => {
+  it("fetches one other device's golden for a checkpoint the leased one has none of", async () => {
     const gui = checkout()
     const store = memoryStore()
     /** Pins a golden, and stores its image unless told not to. */
@@ -236,8 +236,7 @@ describe('goldens', () => {
     const lost = add('lost-ios-phone-iPhone15-1178x2556-ios27', false)
     assert.deepEqual(await fetch('ios-phone-iPhone16-ios27'), [
       iphone,
-      'list-android-phone-GalaxyS23-1080x2340-android17',
-      'list-android-phone-Pixel6Pro-1440x3120-android17',
+      s23,
       only
     ])
     assert.ok(
@@ -247,6 +246,140 @@ describe('goldens', () => {
           line.endsWith('no image of that device to compare with')
       )
     )
+  })
+
+  describe("another device's golden", () => {
+    const on = (rest: string): string => `${PREFIX}home-${rest}`
+    const plus26 = on('ios-phone-plus-iPhone15Plus-1290x2796-ios26')
+    const plus28 = on('ios-phone-plus-iPhone15Plus-1290x2796-ios28')
+    const same26 = on('ios-phone-iPhone15-1178x2556-ios26')
+    const other26 = on('ios-phone-iPhone14-1170x2532-ios26')
+    const other27 = on('ios-phone-iPhone14-1170x2532-ios27')
+    const pixel = on('android-phone-Pixel6Pro-1440x3120-android17')
+
+    /** Pins `keys`, stores the images of `stored`, and fetches for a phone. */
+    async function fetchFor(
+      keys: string[],
+      over: {
+        stored?: string[]
+        /** What the store answers for a key, in place of its image. */
+        answer?: (object: string) => Buffer | undefined
+        variants?: string[]
+        stage?: string
+      } = {}
+    ): Promise<{ got: string[]; gets: string[]; lines: string[] }> {
+      const gui = checkout()
+      const store = memoryStore()
+      const { stored = keys, answer, stage = 'paul_x' } = over
+      for (const key of keys) {
+        const sha = sha256Of(Buffer.from(key))
+        writePin(gui, DEFAULT_SUITE, key, sha)
+        if (stored.includes(key))
+          store.objects.set(
+            objectKey('develop', 'edge', key, sha),
+            Buffer.from(key)
+          )
+      }
+      const gets: string[] = []
+      const lines: string[] = []
+      const fetched = await fetchGoldens(
+        {
+          ...store,
+          get: async object => {
+            gets.push(object)
+            return answer?.(object) ?? (await store.get(object))
+          }
+        },
+        {
+          checkout: gui,
+          suite: DEFAULT_SUITE,
+          stage,
+          prefix: PREFIX,
+          variants: over.variants ?? ['ios-phone-iPhone15-ios27'],
+          dir: join(gui, 'in'),
+          say: line => lines.push(line)
+        }
+      )
+      return { got: fetched.map(row => row.goldenKey), gets, lines }
+    }
+
+    it('is one image, found in as many reads as stages, however many are pinned', async () => {
+      const all = [plus26, plus28, same26, other26, other27, pixel]
+      const { got, gets } = await fetchFor(all)
+      assert.deepEqual(got, [same26])
+      // paul_x, then develop:
+      assert.equal(gets.length, 2)
+    })
+
+    it('is of the same class first, then the same model, then the newest OS major', async () => {
+      const order = [same26, other27, other26, plus28, plus26]
+      for (let i = 0; i < order.length; ++i) {
+        const { got } = await fetchFor([...order.slice(i), pixel])
+        assert.deepEqual(got, [order[i]])
+      }
+      assert.deepEqual((await fetchFor([pixel])).got, [pixel])
+    })
+
+    it('is one for each OS of a run on both', async () => {
+      const { got } = await fetchFor([other26, other27, pixel], {
+        variants: [
+          'ios-phone-iPhone15-ios27',
+          'android-phone-GalaxyS23-android17'
+        ]
+      })
+      assert.deepEqual(got, [pixel, other27])
+    })
+
+    it('is the next one when no stage holds the first, or its bytes are wrong', async () => {
+      const lost = await fetchFor([same26, other27], { stored: [other27] })
+      assert.deepEqual(lost.got, [other27])
+      assert.match(lost.lines[0], /which no stage of .* holds: no image of/)
+
+      const wrong = await fetchFor([same26, other27], {
+        answer: object =>
+          object.includes(same26) ? Buffer.from('tampered') : undefined
+      })
+      assert.deepEqual(wrong.got, [other27])
+      assert.match(
+        wrong.lines[0],
+        /do not match its pin [0-9a-f]{64}: no image of that device/
+      )
+    })
+
+    it('is done without when the store cannot be read, after one failed read', async () => {
+      const menu = same26.replace('home-', 'menu-')
+      const { got, gets, lines } = await fetchFor([same26, other27, menu], {
+        answer: () => {
+          throw new Error('Spaces GET failed: 503')
+        }
+      })
+      assert.deepEqual(got, [])
+      assert.equal(gets.length, 1)
+      assert.deepEqual(lines, [
+        'Spaces GET failed: 503: no image of that device to compare with',
+        `goldens: none fetched under ${PREFIX}`
+      ])
+    })
+
+    it("never excuses the phone's own image", async () => {
+      const own = on('ios-phone-iPhone15-1178x2556-ios27')
+      await assert.rejects(
+        fetchFor([own, other27], { stored: [other27] }),
+        /which no stage of .* holds$/
+      )
+      await assert.rejects(
+        fetchFor([own, other27], { answer: () => Buffer.from('tampered') }),
+        { name: 'HarnessFault', message: /do not match its pin/ }
+      )
+      await assert.rejects(
+        fetchFor([own, other27], {
+          answer: () => {
+            throw new Error('Spaces GET failed: 503')
+          }
+        }),
+        /503/
+      )
+    })
   })
 
   it('finds an image stored under its old key, writing nothing, and blocks on an old pin', async () => {
