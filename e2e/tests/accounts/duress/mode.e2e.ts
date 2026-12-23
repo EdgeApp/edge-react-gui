@@ -30,6 +30,10 @@ import {
 
 const BITCOIN = 'wallet:bitcoin'
 
+/** The account's own wallet, and the one its duress session makes. */
+const REAL_WALLET = 'Real Wallet'
+const DECOY_WALLET = 'Decoy Wallet'
+
 /** Settings' row that opens Duress Mode, and that scene's title (`title_duress_mode`). */
 const DURESS_MODE = 'Duress Mode'
 
@@ -80,7 +84,7 @@ export default defineHarness({
     async decoyOnly(ctx) {
       const account = await ctx.freshAccount()
       await cliRequirePlugins(ctx, ['bitcoin'])
-      await cliWalletChanges(ctx).create(BITCOIN, 'Real Wallet')
+      await cliWalletChanges(ctx).create(BITCOIN, REAL_WALLET)
 
       await launchCleared(ctx, 'phone')
       await signInWithPassword(ctx, account, 'phone')
@@ -88,7 +92,7 @@ export default defineHarness({
       await openAssets(ctx, 'phone')
       await ctx.checkpoint('real-signed-in', {
         on: 'phone',
-        expect: [{ text: 'Real Wallet', timeout: PHONE_SYNC_MS }]
+        expect: [{ text: REAL_WALLET, timeout: PHONE_SYNC_MS }]
       })
 
       // The account's own PIN is refused as its duress PIN:
@@ -121,7 +125,7 @@ export default defineHarness({
         throw new CheckpointFailure(
           "edge-cli's duress PIN login opened the account itself, not its duress account"
         )
-      await cliWalletChanges(ctx).create(BITCOIN, 'Decoy Wallet')
+      await cliWalletChanges(ctx).create(BITCOIN, DECOY_WALLET)
 
       await logOutToPin(ctx, account.username, 'phone')
       await typeLoginPin(ctx, duressPin, 'phone')
@@ -130,8 +134,8 @@ export default defineHarness({
       await ctx.checkpoint('duress-session', {
         on: 'phone',
         expect: [
-          { text: 'Decoy Wallet', timeout: PHONE_SYNC_MS },
-          { text: 'Real Wallet', absent: true }
+          { text: DECOY_WALLET, timeout: PHONE_SYNC_MS },
+          { text: REAL_WALLET, absent: true }
         ]
       })
 
@@ -159,8 +163,8 @@ export default defineHarness({
       await ctx.checkpoint('real-again', {
         on: 'phone',
         expect: [
-          { text: 'Real Wallet', timeout: PHONE_SYNC_MS },
-          { text: 'Decoy Wallet' }
+          { text: REAL_WALLET, timeout: PHONE_SYNC_MS },
+          { text: DECOY_WALLET }
         ]
       })
     }
