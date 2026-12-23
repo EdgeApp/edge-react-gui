@@ -239,16 +239,25 @@ async function challengeGone(
 
 /** What the login server's log says of one challenge. */
 export interface ChallengeLog {
-  /** How many times its page was asked for. */
+  /** How many times the server gave its page. */
   loads: number
+  /** The status of each request for its page that the server refused, in order. */
+  refusals: number[]
   /** The status of each answer to it, in order. */
   answers: number[]
 }
 
 /**
  * A request for a challenge's page, or an answer to it, as the login server
- * logs it: `<time> <address> GET /captcha/<id> 200 12ms`. The pages it moves
- * on to, `/captcha/<id>/success` and `/failure`, are neither.
+ * logs it: `<time> <address> GET /captcha/<id> 200 12ms`. The path is without
+ * its query. The pages it moves on to, `/captcha/<id>/success` and
+ * `/failure`, are neither.
+ *
+ * An Android phone can ask for a solved page once more. The page moves on by
+ * adding `/success` to its whole address, query and all, so the path stays
+ * the challenge's own. The app refuses that move, but the web view makes it
+ * when the app takes over 250 ms to say so. The server then answers 403,
+ * since the challenge is no longer open.
  */
 const CHALLENGE_LINE = /\s(GET|POST) \/captcha\/([0-9A-Za-z]+)\/? (\d{3}) /
 
@@ -267,12 +276,21 @@ export async function challengeLog(
     const match = CHALLENGE_LINE.exec(line)
     if (match == null) continue
     const [, method, id, status] = match
-    const challenge = byId.get(id) ?? { loads: 0, answers: [] }
+    const challenge = byId.get(id) ?? { loads: 0, refusals: [], answers: [] }
     byId.set(id, challenge)
-    if (method === 'GET') ++challenge.loads
-    else challenge.answers.push(Number(status))
+    if (method === 'POST') challenge.answers.push(Number(status))
+    else if (status === '200') ++challenge.loads
+    else challenge.refusals.push(Number(status))
   }
   return [...byId.values()]
+}
+
+/** Names the pages the login server refused, for a failure's reason. */
+function describeRefusals(challenges: ChallengeLog[]): string {
+  const refusals = challenges.flatMap(({ refusals }) => refusals)
+  return refusals.length === 0
+    ? ''
+    : `; the login server refused a page with ${refusals.join()}`
 }
 
 /**
@@ -286,15 +304,21 @@ export async function requireVerified(
   type: ChallengeType,
   since: number
 ): Promise<void> {
-  let loads = 0
+  let challenges: ChallengeLog[] = []
   const status = await poll(
     `answer to the ${type} challenge`,
     async () => {
-      const challenges = await challengeLog(ctx, since)
-      loads = challenges.reduce((sum, challenge) => sum + challenge.loads, 0)
+      challenges = await challengeLog(ctx, since)
       return challenges.flatMap(({ answers }) => answers)[0]
     },
-    { why: () => `the app loaded ${loads} challenge pages` }
+    {
+      why: () => {
+        const loads = challenges.reduce((sum, { loads }) => sum + loads, 0)
+        return `the app loaded ${loads} challenge pages${describeRefusals(
+          challenges
+        )}`
+      }
+    }
   )
   if (status === 200) return
   if (status === 503) {

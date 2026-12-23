@@ -71,7 +71,9 @@ export default defineHarness({
           first.answers.join() !== '200'
         ) {
           throw new CheckpointFailure(
-            `The sign-up met ${challenges.length} challenges, not one page answered once`
+            `The sign-up did not meet one challenge, loaded once and answered once with 200: ${JSON.stringify(
+              challenges
+            )}`
           )
         }
 
