@@ -6,14 +6,12 @@ import { ELEMENT_TIMEOUT_MS, findInHierarchy } from '../core/device'
 import { BlockedError, CheckpointFailure, HarnessError } from '../core/result'
 import { poll } from '../core/serverChecks'
 import { cleanUp } from './cleanUp'
+import { CHALLENGE_TITLE } from './credentials'
 import { noBounds, notInHierarchy, tapCenter } from './tap'
 import { waitGone } from './waitGone'
 
-/** The title of the modal that holds a challenge. */
-export const CHALLENGE_TITLE = 'Are you a human?'
-
 /**
- * The title as a step finds it: a phone may read the whole title as a
+ * A challenge's title as a step finds it: a phone may read the whole title as a
  * regular expression, whose `?` would then stand for no character.
  */
 const TITLE_TEXT = 'Are you a human'
