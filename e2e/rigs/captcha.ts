@@ -163,8 +163,9 @@ async function readSettings(ctx: EdgeE2eContext): Promise<CouchDoc> {
 /**
  * The Altcha maximums that are the stack's own, for a scenario to put back.
  * A cleanup that failed can leave a held maximum on a kept stack. That is
- * never the stack's own, so the server's default stands in for it, and a map
- * that then says no more than the defaults is no map at all.
+ * never the stack's own, so the server's default stands in for it. The map
+ * stays even when it then holds the defaults alone: the login server writes a
+ * missing one back itself, which conflicts with a mode set just after.
  */
 function ownMaximums(altchaMaximums: unknown): unknown {
   const clean = asMaximums(altchaMaximums)
@@ -175,9 +176,7 @@ function ownMaximums(altchaMaximums: unknown): unknown {
   for (const type of CHALLENGE_TYPES) {
     if (own[type] === HELD_MAXIMUM) own[type] = DEFAULT_MAXIMUMS[type]
   }
-  return CHALLENGE_TYPES.every(type => own[type] === DEFAULT_MAXIMUMS[type])
-    ? undefined
-    : own
+  return own
 }
 
 /** Writes the Altcha maximums, or takes the field away, and nothing else. */
