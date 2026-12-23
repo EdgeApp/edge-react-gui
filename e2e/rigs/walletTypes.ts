@@ -1,3 +1,5 @@
+import type { AssetGroup } from './createWallet'
+
 /** A row of the app's create list, and the wallet it makes. */
 export interface WalletTypeRow {
   /** What finds the row; rows with one search are picked together. */
@@ -183,6 +185,21 @@ export const WALLET_TYPES: Record<string, WalletTypeEntry> = {
 export const WALLET_TYPE_ROWS: WalletTypeRow[] = Object.values(
   WALLET_TYPES
 ).flatMap(entry => (Array.isArray(entry) ? entry : []))
+
+/** The rows as `selectAssets` takes them, one group for each search. */
+export function walletTypeGroups(): AssetGroup[] {
+  const searches = new Set(WALLET_TYPE_ROWS.map(({ search }) => search))
+  return [...searches].map(search => {
+    const rows = WALLET_TYPE_ROWS.filter(row => row.search === search)
+    return {
+      search,
+      rows: rows.map(({ key }) => key),
+      fromBuild: rows
+        .filter(({ fromBuild }) => fromBuild === true)
+        .map(({ key }) => key)
+    }
+  })
+}
 
 /** The plugins whose wallets the CLI loads. */
 export const CLI_WALLET_PLUGINS: string[] = Object.entries(

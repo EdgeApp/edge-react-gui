@@ -209,6 +209,22 @@
       "scenarios": ["accounts/security/otp#enableAndLogin"]
     },
     {
+      "id": "LANE23",
+      "name": "wallets-create",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["wallets/create/allTypes#dataDriven"]
+    },
+    {
+      "id": "LANE24",
+      "name": "wallets-lifecycle",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["wallets/manage/lifecycle#createRenameArchiveRestore"]
+    },
+    {
       "id": "LANE34",
       "name": "components-textInputs",
       "world": "fixture",

@@ -59,6 +59,22 @@ export async function peerWallets(ctx: EdgeE2eContext): Promise<PeerWallets> {
   }
 }
 
+/**
+ * Whether the peer has an active wallet of a type, loaded or not. That none
+ * is among the loaded ones alone does not say that the account has none: each
+ * loads by itself, some seconds after it became active.
+ *
+ * False says that no such wallet is active only when the CLI has the type's
+ * plugin on, as a type whose plugin is off is in neither list. So the caller
+ * has passed the plugin to `cliRequirePlugins` before, which one of
+ * `CLI_DISABLED_PLUGINS`, such as Zcash's, never passes.
+ */
+export const peerHasType = (
+  { loaded, unloaded }: PeerWallets,
+  type: string
+): boolean =>
+  unloaded.includes(type) || loaded.some(wallet => wallet.type === type)
+
 /** The first receive address of one of the peer's wallets. */
 export async function peerAddress(
   ctx: EdgeE2eContext,
