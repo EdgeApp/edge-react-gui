@@ -1593,7 +1593,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 16,
+      "minutes": 18,
       "spec": "wallets/manage/lifecycle",
       "file": "e2e/tests/wallets/manage/lifecycle.e2e.ts"
     }
