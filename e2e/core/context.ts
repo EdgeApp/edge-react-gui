@@ -24,8 +24,8 @@ export type Expectation = ElementSelector & { absent?: boolean }
 
 /**
  * A golden's comparison leaves the status bar out on every phone, and keeps
- * what `regions`, `pointRegions` and `mask` say of the rest; the pinned image and the capture
- * are masked alike.
+ * what `regions`, `pointRegions` and `mask` say of the rest; the pinned image
+ * and the capture are masked alike.
  */
 export interface GoldenOptions {
   /**
