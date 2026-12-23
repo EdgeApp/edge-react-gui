@@ -23,15 +23,24 @@ import {
 import { typeUsername } from '../rigs/credentials'
 import { SIGN_IN_TEXT } from '../rigs/login'
 import { finishSignUp, landOnHome, openSignUp } from '../rigs/signUp'
+import { waitGone } from '../rigs/waitGone'
 import type { CouchDoc } from '../stack/couch'
 import { captchaFixture } from '../test/captchaFixture'
 import { contextOf } from '../test/fakeContext'
 import { fakeServerLog, makeFakeControl } from '../test/fakeControl'
-import { type FakeDevice, hide, makeFakeDevice, show } from '../test/fakeDevice'
+import {
+  commandFailure,
+  type FakeDevice,
+  hide,
+  makeFakeDevice,
+  show
+} from '../test/fakeDevice'
 import { settingsFixture } from '../test/settingsFixture'
 import { settle } from '../test/settle'
+import { ASK_AGAIN_MS } from './assertGone'
 import type { EdgeE2eContext } from './context'
 import type { ControlClient } from './control'
+import { ELEMENT_TIMEOUT_MS } from './device'
 import { BlockedError, CheckpointFailure, HarnessError } from './result'
 
 /** What a step finds the title by, which holds no regular expression. */
@@ -266,8 +275,104 @@ describe('waitForChallenge', () => {
   })
 })
 
+/**
+ * Makes a phone's first `assertNotVisible` answer that the element is there,
+ * whatever the screen shows by then, as an Android phone's sometimes does.
+ */
+function answerStaleOnce(device: FakeDevice): void {
+  const ask = device.assertNotVisible.bind(device)
+  let asked = 0
+  device.assertNotVisible = async (...args) => {
+    if (++asked > 1) return await ask(...args)
+    throw commandFailure('found by the first wait')
+  }
+}
+
+describe('waitGone', () => {
+  it('asks once for an element that is gone', async () => {
+    const device = makeFakeDevice()
+    const logs: string[] = []
+    await waitGone(contextOf(device, logs), { text: TITLE }, 'phone')
+    expect(device.log).toEqual([
+      {
+        command: 'assertNotVisible',
+        params: { text: TITLE, timeout: ELEMENT_TIMEOUT_MS }
+      }
+    ])
+    expect(logs).toEqual([])
+  })
+
+  it('gets past a stale answer, and says so', async () => {
+    const device = makeFakeDevice()
+    answerStaleOnce(device)
+    const logs: string[] = []
+    await waitGone(contextOf(device, logs), { text: TITLE })
+    expect(device.log).toEqual([
+      {
+        command: 'assertNotVisible',
+        params: { text: TITLE, timeout: ASK_AGAIN_MS }
+      }
+    ])
+    expect(logs).toEqual([
+      'an element had gone, though the wait for it ran out: asked again'
+    ])
+  })
+
+  it("fails with the wait's own error when the element stays", async () => {
+    const device = makeFakeDevice({ screen: [TITLE] })
+    answerStaleOnce(device)
+    const logs: string[] = []
+    const waiting = waitGone(contextOf(device, logs), { text: TITLE })
+    await expect(waiting).rejects.toThrow('found by the first wait')
+    expect(device.steps()).toEqual([`assertNotVisible ${TITLE}`])
+    expect(logs).toEqual([])
+  })
+
+  it('does not ask again after any other error', async () => {
+    const device = makeFakeDevice({ faults: { assertNotVisible: 'TIMEOUT' } })
+    await expect(
+      waitGone(contextOf(device), { text: TITLE })
+    ).rejects.toMatchObject({ code: 'TIMEOUT' })
+    expect(device.steps()).toEqual([`assertNotVisible ${TITLE}`])
+  })
+
+  it('throws the error of a second question that never ran', async () => {
+    const device = makeFakeDevice({ faults: { assertNotVisible: 'TIMEOUT' } })
+    answerStaleOnce(device)
+    await expect(
+      waitGone(contextOf(device), { text: TITLE })
+    ).rejects.toMatchObject({ code: 'TIMEOUT' })
+  })
+})
+
 describe('closeChallenge', () => {
   const bounds = { x: 20, y: 160, width: 200, height: 30 }
+
+  it('passes when the modal closed but the wait saw it to the end', async () => {
+    const device = makeFakeDevice({
+      screen: [CHALLENGE_TITLE],
+      boundsOf: { [CHALLENGE_TITLE]: bounds },
+      tapMoves: { '120, 80': hide(CHALLENGE_TITLE) }
+    })
+    answerStaleOnce(device)
+    await closeChallenge(contextOf(device), 'phone')
+    expect(device.steps()).toContain(`assertNotVisible ${TITLE}`)
+  })
+
+  it('fails when the modal really stays open', async () => {
+    // The fake matches whole texts, so the title is there as a step finds it:
+    const device = makeFakeDevice({
+      screen: [CHALLENGE_TITLE, TITLE],
+      boundsOf: { [CHALLENGE_TITLE]: bounds }
+    })
+    await expect(closeChallenge(contextOf(device))).rejects.toMatchObject({
+      code: 'COMMAND_FAILED'
+    })
+    expect(device.steps().slice(-2)).toEqual([
+      `assertNotVisible ${TITLE}`,
+      `assertNotVisible ${TITLE}`
+    ])
+  })
 
   it('taps halfway above the title and waits for it to go', async () => {
     const device = makeFakeDevice({
@@ -372,6 +477,15 @@ describe('requireVerified and waitForSolved', () => {
     const stack = makeStack({}, {}, device)
     stack.log = line('POST', '/captcha/AAA', 200)
     await settle(waitForSolved(stack.ctx, 'altcha', 0, 'phone'))
+    expect(device.steps()).toEqual([`assertNotVisible ${TITLE}`])
+  })
+
+  it('is solved when the wait saw a title that had gone', async () => {
+    const device = makeFakeDevice()
+    answerStaleOnce(device)
+    const stack = makeStack({}, {}, device)
+    stack.log = line('POST', '/captcha/AAA', 200)
+    await settle(waitForSolved(stack.ctx, 'altcha', 0))
     expect(device.steps()).toEqual([`assertNotVisible ${TITLE}`])
   })
 
