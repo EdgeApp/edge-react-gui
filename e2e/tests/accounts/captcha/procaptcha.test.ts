@@ -93,7 +93,8 @@ async function run(fault: Fault = {}): Promise<Run> {
     ],
     boundsOf: {
       [CHALLENGE_TITLE]: { x: 20, y: 160, width: 200, height: 30 },
-      [LABEL]: CHECKBOX
+      // The label beside the checkbox, listed first and with the same text:
+      [LABEL]: { x: 243, y: 247, width: 50, height: 42 }
     },
     tapMoves: {
       'Create account': screen => {
