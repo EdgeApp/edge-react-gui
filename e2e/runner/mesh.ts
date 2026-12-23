@@ -3,7 +3,9 @@
 // matched against each role by Edge's capabilities (capabilities.ts),
 // physical phones only (`kind: device`; never a simulator, an emulator or a
 // cloud phone). `excludeDevices` (the settings' list plus
-// `--exclude-devices`) are never candidates. Among the free matches, the
+// `--exclude-devices`) are never candidates. A phone whose model models.json
+// does not name can only block its run, so it is passed over while a named
+// one matches, held or free. Among the free matches, the
 // device on the node with fewer active leases wins, then the lower id. A
 // device another holder leases between the listing and this lease (Mason's
 // `DEVICE_IN_USE`) is passed over for the next. A lease is renewed at two
@@ -16,6 +18,7 @@ import { masonCodeOf } from '../core/device'
 import { describeNeed, matches, type Need } from './capabilities'
 import type { ListedDevice } from './devices'
 import { Blocked } from './errors'
+import { modelNameOf } from './goldens'
 import type { LeaseHandle, MasonView } from './masonOutage'
 import { unlessAborted } from './signals'
 import { waitForDevice, type WaitOptions } from './wait'
@@ -92,27 +95,54 @@ export function leasesByNode(devices: ListedDevice[]): Map<string, number> {
 const byCodeUnit = (a: string, b: string): number =>
   a < b ? -1 : a > b ? 1 : 0
 
+interface CandidateOptions {
+  /** The ids another role of this run holds. */
+  taken?: Set<string>
+  /** The devices that are never candidates. */
+  excluded?: Set<string>
+}
+
 /**
- * The free physical devices that meet the need, best first: on the node
- * with the fewest active leases, then by id. `taken` are ids another role
- * of this run holds; `excluded` are never candidates.
+ * The physical devices that meet the need, held or free, in two: those a run
+ * may take, and those passed over because models.json does not name their
+ * model while it names another match's.
+ */
+export function splitMatches(
+  devices: ListedDevice[],
+  need: Need,
+  options: CandidateOptions = {}
+): { usable: ListedDevice[]; unnamed: ListedDevice[] } {
+  const { taken = new Set<string>(), excluded } = options
+  const matching = devices.filter(
+    device =>
+      isPhysical(device) &&
+      !taken.has(device.id) &&
+      !isExcluded(device, excluded) &&
+      matches(device, need)
+  )
+  const isNamed = (device: ListedDevice): boolean =>
+    modelNameOf(device.model) != null
+  return matching.some(isNamed)
+    ? {
+        usable: matching.filter(isNamed),
+        unnamed: matching.filter(device => !isNamed(device))
+      }
+    : { usable: matching, unnamed: [] }
+}
+
+/**
+ * The free physical devices that meet the need and that a run may take
+ * (splitMatches), best first: on the node with the fewest active leases,
+ * then by id.
  */
 export function candidates(
   devices: ListedDevice[],
   need: Need,
-  options: { taken?: Set<string>; excluded?: Set<string> } = {}
+  options: CandidateOptions = {}
 ): ListedDevice[] {
-  const { taken = new Set<string>(), excluded } = options
   const counts = leasesByNode(devices)
-  return devices
-    .filter(
-      device =>
-        isPhysical(device) &&
-        isFree(device) &&
-        !taken.has(device.id) &&
-        !isExcluded(device, excluded) &&
-        matches(device, need)
-    )
+  return splitMatches(devices, need, options)
+    .usable.filter(isFree)
     .sort((a, b) => {
       const load = (counts.get(nodeOf(a)) ?? 0) - (counts.get(nodeOf(b)) ?? 0)
       return load !== 0 ? load : byCodeUnit(String(a.id), String(b.id))
@@ -312,6 +342,9 @@ export async function procureDevice(
     wait: WaitOptions
   }
 ): Promise<Held> {
+  const { taken, excluded, say = () => undefined } = options
+  /** The phones already said to be passed over: each listing has them again. */
+  const passedOver = new Set<string>()
   const find = async (): Promise<Held | undefined> => {
     const devices = await unlessAborted(
       options.signal,
@@ -325,12 +358,23 @@ export async function procureDevice(
         )} that is not excluded (excluded: ${excludedMatches.join(', ')})`
       )
     }
+    for (const { id, model } of splitMatches(devices, need, {
+      taken,
+      excluded
+    }).unnamed) {
+      if (passedOver.has(id)) continue
+      passedOver.add(id)
+      say(
+        `${options.role ?? 'device'}: passing over ${id}, ${
+          model == null
+            ? 'which reports no model'
+            : `whose model ${model} e2e/runner/models.json does not name`
+        }`
+      )
+    }
     return await leaseFirstFree(
       mason,
-      candidates(devices, need, {
-        taken: options.taken,
-        excluded: options.excluded
-      }),
+      candidates(devices, need, { taken, excluded }),
       options
     )
   }
