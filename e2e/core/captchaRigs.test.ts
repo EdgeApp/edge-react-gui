@@ -915,9 +915,23 @@ describe('typeUsername', () => {
   it('types nothing when the screen lists no username field', async () => {
     const device = makeFakeDevice({ screen: ['undefined.clearIcon'] })
     await expect(type(device)).rejects.toEqual(
-      new HarnessError('The hierarchy has no username field')
+      new CheckpointFailure('The username field is not on screen')
     )
     expect(device.inputs).toEqual([])
+  })
+
+  it("is the app's failure when the app is gone once the name is typed", async () => {
+    const device = makeFakeDevice({ screen: FIELD })
+    const inputText = device.inputText.bind(device)
+    device.inputText = async (...args) => {
+      const done = await inputText(...args)
+      hide(...FIELD)(device.screen)
+      return done
+    }
+    await expect(type(device)).rejects.toEqual(
+      new CheckpointFailure('The username field is not on screen')
+    )
+    expect(device.inputs).toHaveLength(1)
   })
 
   // The field as each phone listed it, under a challenge:
