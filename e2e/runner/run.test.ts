@@ -2629,8 +2629,41 @@ export default {
         answer.reason,
         `${IOS} ${said}; its goldens' keys, <class>-<Model>-<width>x<height>-<os><major>, need its marketing name`
       )
-      assert.equal(b.fake.devices.leases.size, 0)
+      // At once: no build, no stack, no lease:
+      assert.deepEqual(b.deps.events, [])
+      assert.equal(
+        b.fake.devices.seen.some(
+          row => row.method === 'POST' && row.path === 'leases'
+        ),
+        false
+      )
     }
+  })
+
+  it('names every phone it blocks on, but none that is excluded', async () => {
+    const b = await bench()
+    b.fake.devices.phones[0].model = 'iPhone99,9'
+    b.fake.devices.addPhone({ id: 'a@lab', platform: 'ios' })
+    b.fake.devices.addPhone({ id: 'b@lab', platform: 'ios' })
+    const added = b.fake.devices.phones.slice(-2)
+    added[0].model = undefined
+    // The only one with a named model is excluded:
+    const answer = await runTest(
+      b.deps,
+      options(b.testFile, { surface: 'ios-app', excludeDevices: ['b@lab'] })
+    )
+    assert.equal(answer.status, 'blocked')
+    assert.equal(
+      answer.reason,
+      `${IOS} reports the model iPhone99,9, which e2e/runner/models.json does not name; a@lab reports no model; their goldens' keys, <class>-<Model>-<width>x<height>-<os><major>, need their marketing names`
+    )
+    assert.deepEqual(b.deps.events, [])
+    // With it, the run goes ahead:
+    const again = await runTest(
+      b.deps,
+      options(b.testFile, { surface: 'ios-app', stack: 'p07' })
+    )
+    assert.equal(again.status, 'passed', again.reason)
   })
 
   it("prints an unbaselined golden's candidate, and what to compare it with", () => {
