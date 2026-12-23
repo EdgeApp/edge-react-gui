@@ -5,6 +5,8 @@
 
 import { inflateSync } from 'node:zlib'
 
+import { base16 } from 'rfc4648'
+
 import { decodePng, type Image } from './imageMask'
 
 /** The colour spaces a golden's image may be in. */
@@ -104,6 +106,10 @@ const CICP_SPACES: Record<string, ColourSpace | undefined> = {
   '0c0d0001': 'display-p3'
 }
 
+/** A chunk's bytes as the tables here, and a failure's message, give them. */
+const hexOf = (chunk: Buffer | undefined): string | undefined =>
+  chunk == null ? undefined : base16.stringify(chunk).toLowerCase()
+
 /** The `gAMA` and `cHRM` chunks that stand for sRGB. */
 const SRGB_GAMMA = '0000b18f'
 const SRGB_CHROMATICITIES =
@@ -122,7 +128,7 @@ const SRGB_CHROMATICITIES =
 export function colourSpaceOf(bytes: Uint8Array): ColourSpace {
   const chunks = headChunks(bytes)
 
-  const cicp = chunks.get('cICP')?.toString('hex')
+  const cicp = hexOf(chunks.get('cICP'))
   if (cicp != null) {
     const space = CICP_SPACES[cicp]
     if (space != null) return space
@@ -157,9 +163,8 @@ export function colourSpaceOf(bytes: Uint8Array): ColourSpace {
   }
 
   if (chunks.has('sRGB')) return 'srgb'
-  const gamma = chunks.get('gAMA')?.toString('hex') ?? SRGB_GAMMA
-  const chromaticities =
-    chunks.get('cHRM')?.toString('hex') ?? SRGB_CHROMATICITIES
+  const gamma = hexOf(chunks.get('gAMA')) ?? SRGB_GAMMA
+  const chromaticities = hexOf(chunks.get('cHRM')) ?? SRGB_CHROMATICITIES
   if (gamma !== SRGB_GAMMA || chromaticities !== SRGB_CHROMATICITIES) {
     throw new Error(
       `its colour space is not one the compare knows: gAMA ${gamma}, cHRM ${chromaticities}`
