@@ -224,6 +224,81 @@ describe('withCaptcha', () => {
     }
   })
 
+  /**
+   * A stack on which a run held an hCaptcha and could not clean up, with
+   * what the server's own maximums were before it.
+   */
+  async function leftHeld(own?: Record<string, number>): Promise<FakeStack> {
+    let down = false
+    const stack: FakeStack = makeStack(
+      own == null ? {} : { altchaMaximums: own }
+    )
+    const { control } = stack.ctx.stack
+    const { captcha, putDocs } = control
+    const refuse = (): void => {
+      if (down) throw new Error('fetch failed')
+    }
+    control.captcha = async mode => {
+      refuse()
+      await captcha(mode)
+    }
+    control.putDocs = async (...args) => {
+      refuse()
+      await putDocs(...args)
+    }
+    await expect(
+      withCaptcha(stack.ctx, 'hcaptcha', async () => {
+        await holdChallenge(stack.ctx, 'hcaptcha', 'hcaptcha')
+        down = true
+      })
+    ).rejects.toThrow('fetch failed')
+    down = false
+    expect(stack.settings.altchaMaximums).toMatchObject({
+      hcaptcha: HELD_MAXIMUM
+    })
+    stack.calls.length = 0
+    stack.logs.length = 0
+    return stack
+  }
+
+  it.each([
+    ['no maximums', undefined, undefined],
+    [
+      'maximums of its own',
+      MAXIMUMS,
+      // What the held one was is lost, so the server's default stands in:
+      { ...MAXIMUMS, hcaptcha: 1000000 }
+    ]
+  ])(
+    'lets go of a maximum a failed cleanup left held, on a server with %s',
+    async (_, own, after) => {
+      const stack = await leftHeld(own)
+      const seen: unknown[] = []
+      await withCaptcha(stack.ctx, 'hcaptcha', async () => {
+        seen.push(stack.settings.altchaMaximums)
+        const held = await holdChallenge(stack.ctx, 'hcaptcha', 'hcaptcha')
+        seen.push(stack.settings.altchaMaximums)
+        await releaseChallenge(stack.ctx, 'hcaptcha', held)
+        seen.push(stack.settings.altchaMaximums)
+      })
+      expect(seen).toEqual([
+        after,
+        expect.objectContaining({ hcaptcha: HELD_MAXIMUM }),
+        after
+      ])
+      expect(stack.settings.altchaMaximums).toEqual(after)
+      // The restart into the mode comes after the write, and loads it:
+      expect(stack.calls.slice(0, 2)).toEqual([
+        'put login-settings',
+        'captcha hcaptcha'
+      ])
+      expect(stack.logs).toEqual([
+        'login-settings: an earlier run left an Altcha maximum held',
+        'login-settings: mode off'
+      ])
+    }
+  )
+
   it('is a harness error on a stack with no settings document', async () => {
     const stack = makeStack({}, { find: async () => [] })
     await expect(
@@ -258,6 +333,21 @@ describe('holdChallenge and releaseChallenge', () => {
       'put login-settings',
       'captcha hcaptcha'
     ])
+  })
+
+  it('never hands over a held maximum as the original', async () => {
+    const stack = makeStack({
+      altchaMaximums: { ...MAXIMUMS, recaptcha: HELD_MAXIMUM }
+    })
+    const held = await holdChallenge(stack.ctx, 'hcaptcha', 'hcaptcha')
+    expect(stack.settings.altchaMaximums).toEqual({
+      ...MAXIMUMS,
+      hcaptcha: HELD_MAXIMUM,
+      recaptcha: 1000000
+    })
+    expect(held).toEqual({
+      altchaMaximums: { ...MAXIMUMS, recaptcha: 1000000 }
+    })
   })
 
   it('writes all four kinds into a document with none', async () => {
