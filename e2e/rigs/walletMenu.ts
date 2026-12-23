@@ -541,6 +541,17 @@ export async function renameWallet(
 /** What a paused wallet's row says. */
 const PAUSED_LABEL = 'Wallet Paused'
 
+/** The most of a row's texts that a failed pause check quotes. */
+const SAID_LENGTH = 200
+
+/**
+ * A row's texts as a failure quotes them. The row draws an "Engine Failed"
+ * overlay before it looks at the pause, so this tells a lost pause from a
+ * failed engine. The texts are a name, a code, a balance and an overlay.
+ */
+const saidBy = (texts: string[]): string =>
+  texts.length === 0 ? '(no text)' : texts.join(' | ').slice(0, SAID_LENGTH)
+
 /**
  * Waits until no wallet's menu is open and a wallet's own row says that it is
  * paused, or no longer says so. An iPhone joins the row's texts into one, and
@@ -607,10 +618,11 @@ export async function waitForPaused(
         wrong = `The wallet list has no ${id}`
         return undefined
       }
+      const texts = hierarchyTexts(row)
       wrong = `The row ${id} ${
         paused ? 'never said' : 'still says'
-      } "${PAUSED_LABEL}"`
-      const says = hierarchyTexts(row).some(text => text.includes(PAUSED_LABEL))
+      } "${PAUSED_LABEL}"; it said: ${saidBy(texts)}`
+      const says = texts.some(text => text.includes(PAUSED_LABEL))
       return says === paused ? true : undefined
     },
     { ...timing, limitMs: ELEMENT_TIMEOUT_MS }
