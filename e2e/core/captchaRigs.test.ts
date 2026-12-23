@@ -13,12 +13,14 @@ import {
   closeChallenge,
   HELD_MAXIMUM,
   holdChallenge,
+  MOST_TAPS,
   OFF_SIGN_UP_RATES,
   openChallenge,
   releaseChallenge,
   requireUnanswered,
   requireVerified,
   signUpPastWidget,
+  tapRefusedWidget,
   tapWidget,
   TITLE_TEXT,
   waitForChallenge,
@@ -501,6 +503,118 @@ describe('tapWidget', () => {
       expect(device.steps()).not.toContainEqual(expect.stringMatching(/^tapOn/))
     }
   )
+})
+
+describe('tapRefusedWidget', () => {
+  beforeEach(() => {
+    jest.useFakeTimers()
+  })
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  const LABEL = widgetText('procaptcha')
+  const SPIN_MS = 1000
+
+  /**
+   * A refused Procaptcha on a phone whose reads take `readMs`. A tap on its
+   * checkbox does each of `taps` in turn; one beside it does nothing.
+   */
+  function refused(
+    type: string,
+    readMs: number,
+    taps: Array<'spins' | 'hangs' | 'closes'>,
+    dy: number = 0
+  ): { device: FakeDevice; logs: string[]; ctx: EdgeE2eContext } {
+    const box = { x: 192, y: 253, width: 29, height: 30 }
+    const left = [...taps]
+    let spinsUntil = 0
+    let open = true
+    const device = makeFakeDevice({ screen: [LABEL] })
+    const { tapOn } = device
+    device.tapOn = async (...args) => {
+      const { point } = args[0] as { point: string }
+      const [x, y] = point.split(', ').map(Number)
+      const moved = { point: `${x}, ${y + dy}` }
+      const result = await tapOn(moved)
+      if (moved.point !== '207, 268' || Date.now() < spinsUntil) return result
+      const tap = left.shift()
+      if (tap === 'spins') spinsUntil = Date.now() + SPIN_MS
+      if (tap === 'hangs') spinsUntil = Infinity
+      if (tap === 'closes') open = false
+      return result
+    }
+    device.hierarchy = async () => {
+      await new Promise(resolve => setTimeout(resolve, readMs))
+      if (!open) return { children: [] }
+      const works = Date.now() < spinsUntil
+      return {
+        children: [
+          { type: 'StaticText', text: CHALLENGE_TITLE },
+          iosPage([
+            works
+              ? { type: 'Other', text: 'Checking that you are human' }
+              : { type, text: LABEL, bounds: box },
+            { type: 'StaticText', text: LABEL }
+          ])
+        ]
+      }
+    }
+    const logs: string[] = []
+    return { device, logs, ctx: contextOf(device, logs) }
+  }
+  const tapsOf = (device: FakeDevice): number =>
+    device.steps().filter(step => step.startsWith('tapOn')).length
+
+  it.each(['CheckBox', 'Switch'])(
+    'sees the %s give way, and waits for it to come back',
+    async type => {
+      const { ctx, device, logs } = refused(type, 100, ['spins'])
+      const started = Date.now()
+      await settle(tapRefusedWidget(ctx, 'phone'))
+      expect(tapsOf(device)).toBe(1)
+      expect(Date.now() - started).toBeGreaterThanOrEqual(SPIN_MS)
+      expect(logs).toEqual(['the refused widget took tap 1'])
+    }
+  )
+
+  it('taps again when no read met the spinner', async () => {
+    const { ctx, device, logs } = refused('CheckBox', 100, ['spins', 'spins'])
+    // The first read after the first tap stalls past the spinner:
+    const { hierarchy } = device
+    device.hierarchy = async () => {
+      if (tapsOf(device) === 1) {
+        await new Promise(resolve => setTimeout(resolve, SPIN_MS))
+      }
+      return await hierarchy()
+    }
+    await settle(tapRefusedWidget(ctx))
+    expect(tapsOf(device)).toBe(2)
+    expect(logs).toEqual(['the refused widget took tap 2'])
+  })
+
+  it('fails when every tap misses the checkbox', async () => {
+    const { ctx, device, logs } = refused('Switch', 100, ['spins'], 150)
+    const tapping = settle(tapRefusedWidget(ctx))
+    await expect(tapping).rejects.toEqual(
+      new CheckpointFailure(
+        `The refused procaptcha widget took none of ${MOST_TAPS} taps`
+      )
+    )
+    expect(tapsOf(device)).toBe(MOST_TAPS)
+    expect(logs).toEqual([])
+  })
+
+  it.each([
+    ['never comes back', 'hangs' as const],
+    ['is gone with its challenge', 'closes' as const]
+  ])('fails when the checkbox %s', async (_, tap) => {
+    const { ctx, device } = refused('CheckBox', 100, [tap])
+    await expect(settle(tapRefusedWidget(ctx))).rejects.toEqual(
+      new CheckpointFailure('The procaptcha widget shows no checkbox')
+    )
+    expect(tapsOf(device)).toBe(1)
+  })
 })
 
 describe('widgetRegions', () => {

@@ -14,6 +14,7 @@ import {
   releaseChallenge,
   requireUnanswered,
   signUpPastWidget,
+  tapRefusedWidget,
   tapWidget,
   TITLE_TEXT,
   waitForChallenge,
@@ -123,7 +124,9 @@ export default defineHarness({
         })
         await requireUnanswered(ctx, since)
 
-        await tapWidget(ctx, 'procaptcha', 'phone')
+        // The first refusal is still on screen, so the rig sees to it that
+        // the widget takes this tap:
+        await tapRefusedWidget(ctx, 'phone')
         await ctx.checkpoint('failed-again', {
           on: 'phone',
           expect: [{ text: PROCAPTCHA_REFUSAL }, { text: TITLE_TEXT }]
