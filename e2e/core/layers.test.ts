@@ -604,8 +604,11 @@ describe('the golden layer', () => {
       return result.checkpoints[0].layers.golden
     }
     const none = { key: KEY, verdict: 'unbaselined', references: [] }
-    // Another checkpoint's golden is no reference:
+    // Another checkpoint's golden is no reference, nor is another scenario's
+    // or another spec's for a checkpoint of the same name:
     pin(goldenKey('platform/devices/probe', 'go', 'there', IPHONE))
+    pin(goldenKey('platform/devices/probe', 'stop', 'here', IPHONE))
+    pin(goldenKey('platform/devices/other', 'go', 'here', IPHONE))
     expect(await golden()).toMatchObject(none)
 
     // Only the other OS has one, and no stage held its image:
