@@ -373,7 +373,9 @@ function widgetBox(root: HierarchyNode, { size }: Widget, box: Box): Box {
 /**
  * Taps the checkbox of a provider's widget: by its element, or where the
  * page draws it on a phone that lists no such element. Procaptcha's is only
- * ever tapped by its element, once that is there.
+ * ever tapped by its element, once that is there. For the others the log says
+ * which way it was, since a tap at a fixed point can miss a widget whose
+ * provider has changed it.
  */
 export async function tapWidget(
   ctx: EdgeE2eContext,
@@ -386,14 +388,18 @@ export async function tapWidget(
   }
   const { elements, checkboxAt } = TAP_TARGETS[provider]
   const root = await readWidget(ctx, provider, role)
-  const [bounds] = elements
+  const [listed] = elements
     .flatMap(selector => findInHierarchy(root, selector)?.bounds ?? [])
     .filter(hasArea)
-  await tapCenter(ctx.device(role), {
-    bounds:
-      bounds ??
-      widgetBox(root, WIDGETS[provider], { ...checkboxAt, width: 0, height: 0 })
-  })
+  const bounds =
+    listed ??
+    widgetBox(root, WIDGETS[provider], { ...checkboxAt, width: 0, height: 0 })
+  await tapCenter(ctx.device(role), { bounds })
+  ctx.log(
+    listed == null
+      ? `tapped the ${provider} widget at a fixed point: the phone listed no element to tap`
+      : `tapped the ${provider} widget by its element`
+  )
 }
 
 /** The types an Android phone and an iPhone give a page's checkbox. */
