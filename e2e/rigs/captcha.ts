@@ -17,11 +17,11 @@ import {
   challengeGone
 } from './challengeModal'
 import { cleanUp } from './cleanUp'
-import { typeUsername } from './credentials'
+import { acceptUsername, typeUsername } from './credentials'
 import { launchCleared } from './launch'
 import { readUntil } from './readUntil'
 import { finishSignUp, landOnHome, openSignUp } from './signUp'
-import { noBounds, tapCenter, tapFirm } from './tap'
+import { noBounds, tapCenter } from './tap'
 
 /**
  * The sign-up rates of the CAPTCHA mode `off`, as
@@ -517,17 +517,12 @@ export async function signUpPastWidget(
   { username, password, pin }: Credentials,
   role?: string
 ): Promise<void> {
-  const device = ctx.device(role)
   const { to: since } = await ctx.stack.control.serverLog('login', 'end')
   await typeUsername(ctx, username, role)
   await waitForChallenge(ctx, role)
   await tapWidget(ctx, provider, role)
   await waitForSolved(ctx, provider, since, role)
-  await device.assertVisible({
-    text: 'Username available',
-    timeout: ELEMENT_TIMEOUT_MS
-  })
-  await tapFirm(device, { text: '^Next$' })
+  await acceptUsername(ctx, username, role)
   await finishSignUp(ctx, { password, pin }, role)
   await landOnHome(ctx, role)
 }
