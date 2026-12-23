@@ -341,8 +341,8 @@ const SCAM_CONFIRM = 'Confirm & Finish'
  * Accepts the warning an account's first Send scene raises, once its
  * wallets load: scrolls to the agreement and taps it unless the
  * "Confirm & Finish" it fades in already shows, then scrolls to that button
- * and taps it, which records the warning as seen. The warning has no cancel, and
- * `dismissModals` does not answer it.
+ * and taps it, which records the warning as seen. The warning has no
+ * cancel, and `dismissModals` does not answer it.
  */
 export async function acceptScamWarning(
   ctx: EdgeE2eContext,
