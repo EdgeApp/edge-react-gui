@@ -511,13 +511,23 @@ describe('closeChallenge', () => {
   })
 
   it.each([
-    ['has no bounds', [CHALLENGE_TITLE], 'no bounds for the challenge title'],
-    ['is not there', [], 'The hierarchy has no challenge title']
-  ])('never guesses when the title %s', async (_, screen, message) => {
-    const device = makeFakeDevice({ screen })
-    const closing = closeChallenge(contextOf(device))
-    await expect(closing).rejects.toBeInstanceOf(HarnessError)
-    await expect(closing).rejects.toThrow(message)
+    ['no bounds', undefined],
+    ['an empty box', { x: 20, y: 160, width: 0, height: 0 }]
+  ])('is a harness error when the title has %s', async (_, box) => {
+    const device = makeFakeDevice({
+      elements: [{ text: CHALLENGE_TITLE, bounds: box }]
+    })
+    await expect(closeChallenge(contextOf(device))).rejects.toEqual(
+      new HarnessError('The hierarchy gives no bounds for the challenge title')
+    )
+    expect(device.steps()).toEqual(['hierarchy'])
+  })
+
+  it("is the app's failure when the title is not there", async () => {
+    const device = makeFakeDevice({ screen: ['Choose Username'] })
+    await expect(closeChallenge(contextOf(device))).rejects.toEqual(
+      new CheckpointFailure('The challenge is not on screen')
+    )
     expect(device.steps()).toEqual(['hierarchy'])
   })
 })
