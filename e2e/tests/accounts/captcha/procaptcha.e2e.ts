@@ -83,7 +83,7 @@ export default defineHarness({
           }
         })
         await checkWidget(ctx, 'procaptcha', 'phone')
-        await whileHeld(ctx, 'procaptcha', since, async () => {
+        await whileHeld(ctx, 'procaptcha', since, 'phone', async () => {
           await ctx.checkpoint('checked', {
             on: 'phone',
             expect: [
@@ -95,8 +95,6 @@ export default defineHarness({
               mask: [{ text: PROCAPTCHA_NOTICE }]
             }
           })
-          await requireUnanswered(ctx, since)
-          await closeChallenge(ctx, 'phone')
         })
         await releaseChallenge(ctx, 'procaptcha-pass', held)
 
