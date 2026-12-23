@@ -2,19 +2,26 @@ import type { EdgeE2eContext } from '../core/context'
 import {
   type EdgeDevice,
   ELEMENT_TIMEOUT_MS,
+  type ElementSelector,
+  findInHierarchy,
+  type HierarchyNode,
+  hierarchyTexts,
   isCommandFailure
 } from '../core/device'
 import { CheckpointFailure } from '../core/result'
 import {
   type Bounds,
   elementsIn,
+  fieldSaid,
+  isTyped,
   middle,
+  MISTYPED,
   type ReadElement,
   readScreen,
   type ReadTiming,
   screenOf
 } from './readHierarchy'
-import { escapePattern, PATTERN_CHARS, tapCenter, tapFirm } from './tap'
+import { escapePattern, PATTERN_CHARS, tapCenter, tapFirm, whole } from './tap'
 import { type NamedWallet, walletRowId } from './walletList'
 
 /**
@@ -26,6 +33,20 @@ import { type NamedWallet, walletRowId } from './walletList'
  */
 export const literal = (value: string): string =>
   PATTERN_CHARS.test(value) ? escapePattern(value) : value
+
+/**
+ * The button with this label and no more, on a screen that shows it. For a
+ * plain text, Mason takes a button with just that label first on an iPhone,
+ * where a pattern costs a read of the whole screen, and any text that holds it
+ * on Android.
+ */
+export function buttonNamed(
+  ctx: EdgeE2eContext,
+  label: string,
+  role?: string
+): ElementSelector {
+  return { text: ctx.platform(role) === 'ios' ? label : whole(label) }
+}
 
 /** A wallet's row by its name, whatever is in it, and not the row's buttons. */
 export function namedRow(name: string, currencyCode: string): { id: string } {
@@ -52,7 +73,10 @@ function rowToPress(elements: ReadElement[], wallet: NamedWallet): string {
   return alone ? plain : namedRow(wallet.name, wallet.code).id
 }
 
-/** How often the wallet list is read and scrolled for a row, before each press. */
+/**
+ * How often the wallet list is read and scrolled, before each press for a row
+ * that must be clear, and in `sweepList` each way, to the top and to the end.
+ */
 const ROW_LOOKS = 12
 /** The share of the screen above which the header may cover a row. */
 const HEADER_SHARE = 0.15
@@ -64,6 +88,8 @@ const MENU_ID = 'walletListMenu.walletSettings'
 const FOOTER_ID = 'WalletListScene-SearchFooter'
 const CARD_PREFIX = 'notif'
 const ROW_PREFIX = 'walletListRow.'
+/** The button under the last wallet, once there are archived ones. */
+const RESTORE_WALLETS = 'Restore Wallets'
 /** How far from each end of the clear part a stroke that scrolls it stays. */
 const STROKE_MARGIN = 0.2
 /** How long that stroke takes: slow, so that the list does not run on. */
@@ -124,20 +150,21 @@ async function strokeList(
 }
 
 /**
- * Scrolls the wallet list until nothing covers an element of it, and answers
- * the read that shows so, or undefined when a wallet's menu is open, which
- * covers the list.
+ * Scrolls the wallet list until nothing covers or cuts an element of it, and
+ * answers the read that shows so, or undefined when a wallet's menu is open,
+ * which covers the list.
  */
 async function scrollClear(
   device: EdgeDevice,
   what: string,
   find: (elements: ReadElement[]) => ReadElement | undefined
-): Promise<ReadElement[] | undefined> {
+): Promise<HierarchyNode | undefined> {
   const size = await screenOf(device)
   let direction: 'DOWN' | 'UP' = 'DOWN'
   let before = ''
   for (let look = 0; look < ROW_LOOKS; ++look) {
-    const elements = elementsIn(await device.hierarchy())
+    const screen = await device.hierarchy()
+    const elements = elementsIn(screen)
     if (menuIn(elements)) return undefined
     const { top, foot } = clearBand(elements, size.height)
     const row = find(elements)?.bounds
@@ -145,7 +172,7 @@ async function scrollClear(
     if (row == null) place = 'absent'
     else if (row.y < top) place = 'above'
     else if (row.y + row.height > foot) place = 'below'
-    if (place === 'clear') return elements
+    if (place === 'clear') return screen
     // Android lists only the rows on the screen. A list that no longer moves
     // is at its end, so the row is the other way:
     const now = rowsSeen(elements)
@@ -243,7 +270,7 @@ export async function openWalletMenu(
     }
     // By selector: Mason makes a plain tap of a long press at a point.
     await device.longPressOn({
-      id: rowToPress(clear, { name, code: currencyCode }),
+      id: rowToPress(elementsIn(clear), { name, code: currencyCode }),
       timeout: ELEMENT_TIMEOUT_MS
     })
     // One find, since an iPhone takes seconds to read a whole list:
@@ -257,6 +284,23 @@ export async function openWalletMenu(
   throw new CheckpointFailure(
     `The menu of ${id} did not open after ${ROW_PRESSES} long presses`
   )
+}
+
+/** Taps the button at the foot of the wallet list that opens the archived wallets. */
+export async function openRestoreWallets(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  const clear = await scrollClear(device, `"${RESTORE_WALLETS}"`, elements =>
+    elements.find(({ text }) => text === RESTORE_WALLETS)
+  )
+  if (clear == null) {
+    throw new CheckpointFailure(
+      `A wallet's menu is open over the list, and over its "${RESTORE_WALLETS}"`
+    )
+  }
+  await tapFirm(device, { text: RESTORE_WALLETS })
 }
 
 /** What a row's swipe buttons add to its id. */
@@ -303,9 +347,396 @@ export async function answerPassword(
   await device.pressKey({ key: 'Enter' })
 }
 
+/** The wallets whose rows the whole list must have, and must not. */
+export interface ListedRows {
+  listed?: NamedWallet[]
+  notListed?: NamedWallet[]
+}
+
 /** Whether one read shows a wallet's menu. */
 const menuIn = (elements: ReadElement[]): boolean =>
   elements.some(({ id }) => id === MENU_ID)
+
+/** The add button in the wallet list's header, which scrolls with the rows. */
+const LIST_HEAD_ID = 'addButton'
+/** How many strokes in a row must move nothing at the end of the list: one can be lost. */
+const END_STROKES = 2
+
+/**
+ * Shows `visit` every row of an Android phone's wallet list, which lists only
+ * those on the screen: from its header down to where it no longer moves, with
+ * a row in common between each two reads. It leaves the list at its header.
+ * Answers false when a menu opened or the list was not seen whole.
+ *
+ * Of its `ROW_LOOKS` strokes down, each by six tenths of the list's clear part,
+ * the last `END_STROKES` must move nothing. So it cannot see a list whole that
+ * takes more than ten to its end, such as one of all the app's wallet types.
+ */
+async function sweepList(
+  device: EdgeDevice,
+  first: HierarchyNode,
+  visit: (screen: HierarchyNode) => void
+): Promise<boolean> {
+  const size = await screenOf(device)
+  let screen = first
+  let elements = elementsIn(screen)
+  const stroke = async (direction: 'DOWN' | 'UP'): Promise<void> => {
+    await strokeList(device, size, elements, direction)
+    screen = await device.hierarchy()
+    elements = elementsIn(screen)
+  }
+  const toTop = async (): Promise<boolean> => {
+    for (let look = 0; look < ROW_LOOKS; ++look) {
+      if (menuIn(elements)) return false
+      if (elements.some(({ id }) => id === LIST_HEAD_ID)) return true
+      await stroke('UP')
+    }
+    return false
+  }
+  const toEnd = async (): Promise<boolean> => {
+    let still = 0
+    for (let look = 0; look < ROW_LOOKS; ++look) {
+      visit(screen)
+      const before = elements
+      await stroke('DOWN')
+      if (menuIn(elements)) return false
+      const known = new Set(listRows(before).map(({ id }) => id))
+      if (!listRows(elements).some(({ id }) => known.has(id))) return false
+      still = rowsSeen(elements) === rowsSeen(before) ? still + 1 : 0
+      if (still === END_STROKES) return true
+    }
+    return false
+  }
+  if (!(await toTop())) return false
+  const whole = await toEnd()
+  return (await toTop()) && whole
+}
+
+/**
+ * Waits until one look at the wallet list has no wallet menu, every row of
+ * `listed` and none of `notListed`. A checkpoint finds each row by itself,
+ * which takes an iPhone up to 15 s for a row that is gone or whose name has
+ * parentheses.
+ *
+ * An iPhone lists the rows off the screen too, so there a look is one read.
+ * Android lists only those on it. So a look scrolls through the whole list
+ * before it says that a row is missing, or that one is gone. A list longer than
+ * `sweepList` can see fails there as "not been seen whole", with nothing wrong
+ * in the app: `findOnWalletList` is for those.
+ *
+ * A wallet that is active and still loading has a row with no id, which no
+ * look can name. Only `waitForPeer` shows that a wallet is not active, and only
+ * for a type whose plugin has passed `cliRequirePlugins` (see `peerHasType`).
+ */
+export async function waitForRows(
+  ctx: EdgeE2eContext,
+  rows: ListedRows,
+  role?: string,
+  opts: ReadTiming & { waitMs?: number } = {}
+): Promise<void> {
+  const { waitMs = ELEMENT_TIMEOUT_MS, ...timing } = opts
+  const device = ctx.device(role)
+  const idsOf = (wallets: NamedWallet[] = []): string[] =>
+    wallets.map(({ name, code }) => walletRowId(name, code))
+  const listed = idsOf(rows.listed)
+  const notListed = idsOf(rows.notListed)
+  let wrong: string[] = []
+  const passed = await readScreen(
+    device,
+    async screen => {
+      const elements = elementsIn(screen)
+      const ids = new Set<string | undefined>()
+      const add = (screen: HierarchyNode): void => {
+        for (const { id } of listRows(elementsIn(screen))) ids.add(id)
+      }
+      add(screen)
+      const still = (): string[] => notListed.filter(id => ids.has(id))
+      const missing = (): string[] => listed.filter(id => !ids.has(id))
+      let whole = true
+      if (
+        ctx.platform(role) === 'android' &&
+        !menuIn(elements) &&
+        ids.size > 0 &&
+        still().length === 0 &&
+        (missing().length > 0 || notListed.length > 0)
+      ) {
+        whole = await sweepList(device, screen, add)
+      }
+      wrong = [
+        ...(menuIn(elements) ? ['a menu over it'] : []),
+        ...(ids.size === 0 ? ['no wallet at all'] : []),
+        ...missing().map(id => `no ${id}`),
+        ...still().map(id => `still ${id}`),
+        ...(whole ? [] : ['not been seen whole'])
+      ]
+      return wrong.length === 0 ? true : undefined
+    },
+    { ...timing, limitMs: waitMs }
+  )
+  if (passed == null) {
+    throw new CheckpointFailure(`The wallet list has ${wrong.join(', ')}`)
+  }
+}
+
+/** Gives a wallet another name in its Wallet Settings, until its row has it. */
+export async function renameWallet(
+  ctx: EdgeE2eContext,
+  wallet: NamedWallet,
+  newName: string,
+  role?: string,
+  timing: ReadTiming = {}
+): Promise<void> {
+  const device = ctx.device(role)
+  await openWalletMenu(ctx, wallet.name, wallet.code, role, timing)
+  await chooseInMenu(ctx, 'walletSettings', role)
+  const field = 'walletSettingsNameInput.textInput'
+  await tapFirm(device, { id: field })
+  await tapFirm(device, { id: 'walletSettingsNameInput.clearIcon' })
+  await device.inputText({ text: newName })
+  let shown = false
+  const typed = await readScreen(
+    device,
+    screen => {
+      const input = findInHierarchy(screen, { id: field })
+      shown = input != null
+      return input?.text === newName ? true : undefined
+    },
+    { ...timing, limitMs: ELEMENT_TIMEOUT_MS }
+  )
+  if (typed == null) {
+    throw new CheckpointFailure(
+      shown
+        ? `The wallet's name field does not hold "${newName}": ${MISTYPED}`
+        : `The wallet's name field was not on the screen once "${newName}" was typed`
+    )
+  }
+  // The keyboard can cover the button:
+  await device.pressKey({ key: 'Enter' })
+  await tapFirm(device, { id: 'walletSettingsDoneButton' })
+  await waitForRows(
+    ctx,
+    { listed: [{ name: newName, code: wallet.code }], notListed: [wallet] },
+    role,
+    timing
+  )
+}
+
+/** What a paused wallet's row says. */
+const PAUSED_LABEL = 'Wallet Paused'
+
+/**
+ * Waits until no wallet's menu is open and a wallet's own row says that it is
+ * paused, or no longer says so. An iPhone joins the row's texts into one, and
+ * lists the rows off the screen too.
+ *
+ * Android lists only what is on the screen, so a row cut by its edge can lack
+ * the text. There the whole list is looked through for a row that a read does
+ * not have, and the row is judged by a read that has it whole, once it is
+ * scrolled clear.
+ */
+export async function waitForPaused(
+  ctx: EdgeE2eContext,
+  wallet: NamedWallet,
+  paused: boolean,
+  role?: string,
+  timing: ReadTiming = {}
+): Promise<void> {
+  const device = ctx.device(role)
+  const id = walletRowId(wallet.name, wallet.code)
+  const rowIn = (screen: HierarchyNode): HierarchyNode | undefined =>
+    findInHierarchy(screen, { id })
+  const underMenu = `A wallet's menu stayed open over the row ${id}`
+  let wrong = ''
+  const passed = await readScreen(
+    device,
+    async screen => {
+      const elements = elementsIn(screen)
+      if (menuIn(elements)) {
+        wrong = underMenu
+        return undefined
+      }
+      if (listRows(elements).length === 0) {
+        wrong = 'The wallet list has no wallet at all'
+        return undefined
+      }
+      let row = rowIn(screen)
+      if (ctx.platform(role) === 'android') {
+        let seenWhole = true
+        if (row == null) {
+          seenWhole = await sweepList(device, screen, screen => {
+            row ??= rowIn(screen)
+          })
+        }
+        if (row == null && !seenWhole) {
+          wrong = `The wallet list has not been seen whole, and what was seen has no ${id}`
+          return undefined
+        }
+        if (row != null) {
+          const clear = await scrollClear(
+            device,
+            `the row ${id} with nothing over it`,
+            elements => elements.find(element => element.id === id)
+          )
+          if (clear == null) {
+            wrong = underMenu
+            return undefined
+          }
+          row = rowIn(clear)
+        }
+      }
+      if (row == null) {
+        wrong = `The wallet list has no ${id}`
+        return undefined
+      }
+      wrong = `The row ${id} ${
+        paused ? 'never said' : 'still says'
+      } "${PAUSED_LABEL}"`
+      const says = hierarchyTexts(row).some(text => text.includes(PAUSED_LABEL))
+      return says === paused ? true : undefined
+    },
+    { ...timing, limitMs: ELEMENT_TIMEOUT_MS }
+  )
+  if (passed == null) throw new CheckpointFailure(wrong)
+}
+
+/** Pauses a wallet, or starts it again, and waits until its row says so. */
+export async function togglePause(
+  ctx: EdgeE2eContext,
+  wallet: NamedWallet,
+  paused: boolean,
+  role?: string,
+  timing: ReadTiming = {}
+): Promise<void> {
+  await openWalletMenu(ctx, wallet.name, wallet.code, role, timing)
+  await chooseInMenu(ctx, 'togglePause', role)
+  await waitForPaused(ctx, wallet, paused, role, timing)
+}
+
+/** What the archive modal asks, up to the wallet's name and a question mark. */
+const ARCHIVE_QUESTION = 'Are you sure you want to archive '
+
+/**
+ * Archives a wallet, once the modal has asked about that wallet and no other,
+ * and waits until its row is gone from the whole list, which is as `rows` says.
+ */
+export async function archiveWallet(
+  ctx: EdgeE2eContext,
+  wallet: NamedWallet,
+  rows: ListedRows = {},
+  role?: string,
+  timing: ReadTiming = {}
+): Promise<void> {
+  const device = ctx.device(role)
+  await openWalletMenu(ctx, wallet.name, wallet.code, role, timing)
+  await chooseInMenu(ctx, 'delete', role)
+  const question = await readScreen(
+    device,
+    screen =>
+      hierarchyTexts(screen).find(text => text.startsWith(ARCHIVE_QUESTION)),
+    { ...timing, limitMs: ELEMENT_TIMEOUT_MS }
+  )
+  if (question?.trim() !== `${ARCHIVE_QUESTION}${wallet.name}?`) {
+    throw new CheckpointFailure(
+      question == null
+        ? `The app did not ask whether to archive ${wallet.name}`
+        : `The app asked "${question}", not about ${wallet.name}`
+    )
+  }
+  // The menu behind has an "Archive Wallet" of its own:
+  await tapFirm(device, buttonNamed(ctx, 'Archive', role))
+  const { listed, notListed = [] } = rows
+  await waitForRows(
+    ctx,
+    { listed, notListed: [wallet, ...notListed] },
+    role,
+    timing
+  )
+}
+
+const LIST_SEARCH = `${FOOTER_ID}.textInput`
+const LIST_CLEAR = `${FOOTER_ID}.clearIcon`
+
+/** The ids of the wallet rows of one read, from the top, each once. */
+const idsFromTop = (elements: ReadElement[]): string[] => [
+  ...new Set(
+    listRows(elements)
+      .sort((a, b) => (a.bounds?.y ?? 0) - (b.bounds?.y ?? 0))
+      .flatMap(({ id }) => (id == null ? [] : [id]))
+  )
+]
+
+/** How many of the whole list's first rows are looked for in a filtered one. */
+const HEAD_ROWS = 4
+
+/**
+ * Searches the wallet list for each wallet, and fails for the first one whose
+ * row the filtered list does not show. As in `selectAssets`, a
+ * search is one read, and the bounds it gave place the tap that clears it.
+ *
+ * The field holds the search before the app has filtered the list, and an
+ * iPhone's read has every row of the old one. So a read counts only once one
+ * of the first rows of the whole list has gone.
+ *
+ * It waits for the list first: on an iPhone, what was typed while the scene
+ * was still coming in after 76 wallets were created never reached the field.
+ */
+export async function findOnWalletList(
+  ctx: EdgeE2eContext,
+  wallets: Array<{ search: string; name: string; code: string }>,
+  role?: string,
+  timing: ReadTiming = {}
+): Promise<void> {
+  const device = ctx.device(role)
+  const arrived = await readScreen(
+    device,
+    screen => {
+      const elements = elementsIn(screen)
+      const field = elements.some(({ id }) => id === LIST_SEARCH)
+      const rows = idsFromTop(elements)
+      return field && rows.length > 0 ? rows : undefined
+    },
+    { ...timing, limitMs: ELEMENT_TIMEOUT_MS }
+  )
+  if (arrived == null) {
+    throw new CheckpointFailure('The wallet list did not come up')
+  }
+  await tapFirm(device, { id: LIST_SEARCH })
+  for (const { search, name, code } of wallets) {
+    await device.inputText({ text: search })
+    const id = walletRowId(name, code)
+    const head = arrived.slice(0, HEAD_ROWS).filter(other => other !== id)
+    let held: string | undefined
+    let rows: string[] = []
+    const isFiltered = (): boolean =>
+      head.length === 0 || head.some(other => !rows.includes(other))
+    const clear = await readScreen(
+      device,
+      screen => {
+        const elements = elementsIn(screen)
+        const field = elements.find(({ id }) => id === LIST_SEARCH)
+        held = field == null ? undefined : field.text ?? ''
+        rows = idsFromTop(elements)
+        const bounds = elements.find(({ id }) => id === LIST_CLEAR)?.bounds
+        return isTyped(held, search) &&
+          isFiltered() &&
+          rows.includes(id) &&
+          bounds != null
+          ? { bounds }
+          : undefined
+      },
+      { ...timing, limitMs: ELEMENT_TIMEOUT_MS }
+    )
+    if (clear == null) {
+      const state = isFiltered() ? '' : ', as before the search'
+      throw new CheckpointFailure(
+        `The wallet list, searched for "${search}", did not come to show ${id} among fewer wallets; it had ${
+          rows.length
+        } rows${state}; ${fieldSaid(held, search)}`
+      )
+    }
+    await tapCenter(device, clear)
+  }
+}
 
 const CLOSE_BUTTON = 'modal-close-button'
 /** What the password question says after a refusal, until something is typed. */
