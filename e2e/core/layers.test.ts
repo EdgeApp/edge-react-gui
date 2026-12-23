@@ -375,24 +375,30 @@ describe('the golden layer', () => {
       })
     })
 
-    it('blocks on a capture in a profile it does not know, and keeps it', async () => {
-      const capture = withProfile(teal, P3_PROFILE.subarray(0, 140), 'Odd')
-      pin(KEY, teal)
-      fake({ screenshots: [capture] })
-      const result = await checkpoint({ golden: {} })
-      const reason = expect.stringMatching(
-        /comparing the screenshot: its colour profile "Odd" cannot be read/
-      )
-      expect(result).toMatchObject({ status: 'blocked', reason })
-      expect(result.checkpoints[0].layers.golden).toMatchObject({
-        key: KEY,
-        verdict: 'failed',
-        reason
-      })
-      expect(readFileSync(join(dir, 'run', 'goldens', `${KEY}.png`))).toEqual(
-        capture
-      )
-    })
+    it.each([
+      ['with a golden', true],
+      ['with none, so that no accept pins it', false]
+    ])(
+      'blocks on a capture in a profile it does not know, %s',
+      async (_, pinned) => {
+        const capture = withProfile(teal, P3_PROFILE.subarray(0, 140), 'Odd')
+        if (pinned) pin(KEY, teal)
+        fake({ screenshots: [capture] })
+        const result = await checkpoint({ golden: {} })
+        const reason = expect.stringMatching(
+          /comparing the screenshot: its colour profile "Odd" cannot be read/
+        )
+        expect(result).toMatchObject({ status: 'blocked', reason })
+        expect(result.checkpoints[0].layers.golden).toMatchObject({
+          key: KEY,
+          verdict: 'failed',
+          reason
+        })
+        expect(readFileSync(join(dir, 'run', 'goldens', `${KEY}.png`))).toEqual(
+          capture
+        )
+      }
+    )
 
     it('is a harness error on a pinned image in such a profile', async () => {
       pin(KEY, withProfile(teal, P3_PROFILE.subarray(0, 140), 'Odd'))
