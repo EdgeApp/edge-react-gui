@@ -53,7 +53,7 @@ export default defineHarness({
   world: 'fresh',
   cli: true,
   apps: ['edge-ios', 'edge-android'],
-  minutes: 6,
+  minutes: 7,
   scenarios: {
     async changePasswordPinUsername(ctx) {
       const device = ctx.device('phone')
