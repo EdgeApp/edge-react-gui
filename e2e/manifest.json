@@ -720,7 +720,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 5,
+      "minutes": 7,
       "spec": "accounts/login/wallets",
       "file": "e2e/tests/accounts/login/wallets.e2e.ts"
     },
