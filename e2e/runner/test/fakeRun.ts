@@ -64,7 +64,7 @@ export function handoffProblem(spec, scenario, handoff) {
   return undefined
 }
 
-export async function runScenario(spec, scenario, handoff, live) {
+export async function runScenario(spec, scenario, handoff, live, opts) {
   const devices = {}
   for (const role of spec.surfaces[handoff.surface].devices) {
     const device = handoff.devices[role.role]
@@ -86,7 +86,7 @@ export async function runScenario(spec, scenario, handoff, live) {
       accountRoles.push(role)
       return Object.values(live.worlds ?? {}).flat().find(row => row.role === role)
     }
-    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli, accounts: live.accounts, account })
+    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli, accounts: live.accounts, oneRunSeed: live.oneRunSeed, log: opts?.log, account })
     if (typeof answer === 'string') status = answer
   } catch (error) {
     status = error.status ?? 'failed'
