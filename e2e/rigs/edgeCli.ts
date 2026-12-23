@@ -499,7 +499,7 @@ export async function cliSessionCount(ctx: EdgeE2eContext): Promise<number> {
 /**
  * What a scenario needs of a pending Edge login (`asPendingEdgeLogin`, the
  * engine's answer to `request-edge-login` and `poll-edge-login`): its handle
- * and its link. A pending login's `session` is read only for its username.
+ * and its link.
  */
 export type CliEdgeLoginRequest = Pick<PendingEdgeLogin, 'pendingId' | 'uri'>
 
