@@ -38,7 +38,8 @@ import {
   hideKeyFields,
   hideSessions,
   psCommandOf,
-  reapOrphanSessions
+  reapOrphanSessions,
+  withheldArgs
 } from './edgeCli'
 import { HarnessFault } from './errors'
 import { type Exec, execFile, type ExecOptions } from './exec'
@@ -1270,6 +1271,125 @@ describe('a CLI session', () => {
       '$ edge-cli get-transactions --limit=0   (with EDGE_CLI_SESSION)\n[exit 3]\n\n' +
         '$ edge-cli --no-spawn engine-stop\n[exit 0]\n\n'
     )
+    assert.deepEqual(readdirSync(runDir), ['cli.log'])
+    assert.equal(existsSync(home), false)
+  })
+
+  it('logs a txid before withholdAnswers as it is, since nothing withholds it then', async () => {
+    const b = bench()
+    const cli = await buildEdgeCli(checkout(), b.deps)
+    const runDir = tempDir('edge-cli-run-')
+    const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+    await session.run(['save-tx-metadata', '--txid=abc123'], {})
+    await session.close()
+    assert.match(
+      readFileSync(join(runDir, 'cli.log'), 'utf8'),
+      /save-tx-metadata --txid=abc123\n/
+    )
+  })
+
+  it('withholds only the named flags, and only their values, in either spelling', () => {
+    assert.deepEqual(
+      withheldArgs([
+        'get-transactions',
+        '--txid=abc',
+        '--address=bc1q',
+        '--wallet-id=w1',
+        '--txids=abc'
+      ]),
+      [
+        'get-transactions',
+        '--txid=<withheld>',
+        '--address=<withheld>',
+        '--wallet-id=w1',
+        '--txids=abc'
+      ]
+    )
+    assert.deepEqual(
+      withheldArgs([
+        'save-tx-metadata',
+        '--txid',
+        'abc',
+        '--search-string',
+        'def',
+        '--wallet-id',
+        'w1',
+        '--txids',
+        'ghi'
+      ]),
+      [
+        'save-tx-metadata',
+        '--txid',
+        '<withheld>',
+        '--search-string',
+        '<withheld>',
+        '--wallet-id',
+        'w1',
+        '--txids',
+        'ghi'
+      ]
+    )
+    // A bare flag with no value after it, or another flag after it:
+    assert.deepEqual(withheldArgs(['--txid']), ['--txid'])
+    assert.deepEqual(withheldArgs(['--txid', '--limit=1']), [
+      '--txid',
+      '--limit=1'
+    ])
+  })
+
+  it('writes down no answer from withholdAnswers on, keeps those before it, and keeps no engine log', async () => {
+    const theirs = 'bc1qtheothersideofatransaction'
+    const b = bench(call =>
+      call.args.includes('account-info')
+        ? { code: 0, stdout: '{"rootLoginId":"before"}' }
+        : { code: 0, stdout: `{"to":"${theirs}"}`, stderr: `saw ${theirs}` }
+    )
+    const cli = await buildEdgeCli(checkout(), b.deps)
+    const runDir = tempDir('edge-cli-run-')
+    const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+    const home = homeOf(b.tmp)
+    startEngine(home)
+    mkdirSync(join(home, '.edge-cli', 'logs'), { recursive: true })
+    writeFileSync(join(home, '.edge-cli', 'logs', 'engine-abc.log'), theirs)
+    await session.run(['account-info'], {})
+    session.withholdAnswers()
+    // Twice is harmless, and nothing turns it back on:
+    session.withholdAnswers()
+    const answer = await session.run(['get-transactions', '--limit=0'], {})
+    assert.match(answer.stdout, /theotherside/)
+    // A txid and an address the session is handed are withheld too, and
+    // what names neither is kept:
+    const txid =
+      'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16'
+    await session.run(
+      [
+        'save-tx-metadata',
+        '--wallet-id=wallet1',
+        `--txid=${txid}`,
+        '--metadata={"notes":"Phone note"}'
+      ],
+      {}
+    )
+    await session.run(
+      ['get-transactions', '--wallet-id=wallet1', `--search-string=${txid}`],
+      {}
+    )
+    await session.run(['parse-uri', `--uri=${theirs}`], {})
+    await session.run(['save-tx-metadata', '--txid', txid], {})
+    await session.close()
+    const logged = readFileSync(join(runDir, 'cli.log'), 'utf8')
+    assert.equal(
+      logged,
+      '$ edge-cli account-info\n{"rootLoginId":"before"}\n[exit 0]\n\n' +
+        '$ edge-cli get-transactions --limit=0\n[exit 0]\n\n' +
+        '$ edge-cli save-tx-metadata --wallet-id=wallet1 --txid=<withheld> --metadata={"notes":"Phone note"}\n[exit 0]\n\n' +
+        '$ edge-cli get-transactions --wallet-id=wallet1 --search-string=<withheld>\n[exit 0]\n\n' +
+        '$ edge-cli parse-uri --uri=<withheld>\n[exit 0]\n\n' +
+        '$ edge-cli save-tx-metadata --txid <withheld>\n[exit 0]\n\n' +
+        '$ edge-cli --no-spawn engine-stop\n[exit 0]\n\n'
+    )
+    assert.equal(logged.includes(txid.slice(0, 12)), false)
+    assert.equal(logged.includes('theotherside'), false)
     assert.deepEqual(readdirSync(runDir), ['cli.log'])
     assert.equal(existsSync(home), false)
   })

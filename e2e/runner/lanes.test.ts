@@ -455,7 +455,8 @@ describe('lane run', () => {
           }
         },
         close: async () => {},
-        abort: () => {}
+        abort: () => {},
+        withholdAnswers: () => {}
       })
     })
     const answer = await b.lane()

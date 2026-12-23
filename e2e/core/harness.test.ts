@@ -847,6 +847,70 @@ describe('runScenario checks the handoff first', () => {
         reason: expect.stringContaining('The runner gave no one-run seeds')
       })
     })
+
+    const standing = {
+      walletId: 'standing-1',
+      name: 'Standing keys',
+      transactions: 7
+    }
+    const takesStanding = async (ctx: EdgeE2eContext): Promise<void> => {
+      await ctx.standingKeys('wallet:bitcoin')
+    }
+
+    it("answer a standing wallet for the type asked for, as the runner's member gives it", async () => {
+      const standingKeys = jest.fn(async () => standing)
+      let seen: unknown
+      const result = await runWith(
+        async ctx => {
+          seen = await ctx.standingKeys('wallet:bitcoin')
+        },
+        { standingKeys }
+      )
+      expect(result.status).toBe('passed')
+      expect(seen).toBe(standing)
+      expect(standingKeys.mock.calls).toEqual([['wallet:bitcoin']])
+    })
+
+    it('need cli: true for a standing key', async () => {
+      const standingKeys = jest.fn(async () => standing)
+      const result = await runWith(takesStanding, { standingKeys }, false)
+      expect(result).toMatchObject({
+        status: 'harness-error',
+        reason: expect.stringContaining(
+          "ctx.standingKeys needs the spec's cli: true"
+        )
+      })
+      expect(standingKeys).not.toHaveBeenCalled()
+    })
+
+    it('are a harness error when the runner gave no standing keys', async () => {
+      expect(await runWith(takesStanding)).toMatchObject({
+        status: 'harness-error',
+        reason: expect.stringContaining('The runner gave no standing keys')
+      })
+    })
+
+    it('refuse a spend through ctx.cli once a standing key is taken, before the runner runs it', async () => {
+      const run = jest.fn(async () => ({ code: 0, stdout: '', stderr: '' }))
+      const result = await runWith(
+        async ctx => {
+          await ctx.cli(['spend', '--wallet-id=w'])
+          await ctx.standingKeys('wallet:bitcoin')
+          await ctx.cli(['save-tx-metadata', '--wallet-id=w'])
+          await ctx.cli(['spend', '--wallet-id=w'])
+        },
+        { cli: { run }, standingKeys: async () => standing }
+      )
+      expect(result).toMatchObject({
+        status: 'harness-error',
+        reason:
+          'ctx.cli: spend spends, and nothing is sent from a standing wallet'
+      })
+      expect(run.mock.calls.map(call => (call as any[])[0][0])).toEqual([
+        'spend',
+        'save-tx-metadata'
+      ])
+    })
   })
 
   it("gives a scenario the run's composition", async () => {
