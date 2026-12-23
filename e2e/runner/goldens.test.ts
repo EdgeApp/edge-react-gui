@@ -32,6 +32,7 @@ import {
   stageOf,
   writePin
 } from './goldens'
+import modelsJson from './models.json'
 import { memoryStore } from './test/fakeRun'
 
 const PREFIX = scenarioPrefix('platform/devices/tour', 'tour')
@@ -190,6 +191,13 @@ describe('goldens', () => {
     assert.equal(modelNameOf('SM-S911U'), 'GalaxyS23')
     for (const unknown of ['iPhone99,9', 'toString', '', undefined])
       assert.equal(modelNameOf(unknown), undefined)
+  })
+
+  it('has a name for every model that loses nothing in a golden key', () => {
+    // A key keeps letters and digits alone, so "Galaxy S23+" would share the
+    // Galaxy S23's goldens. It is spelled "Galaxy S23 Plus":
+    for (const [model, name] of Object.entries(modelsJson))
+      assert.match(name, /^[A-Za-z0-9]+( [A-Za-z0-9]+)*$/, model)
   })
 
   it("fetches one other device's golden for a checkpoint the leased one has none of", async () => {
@@ -445,6 +453,46 @@ describe('goldens', () => {
     assert.ok(
       store.objects.has(objectKey('paul_x', 'edge', key, sha256Of(IMAGE)))
     )
+  })
+
+  it("accepts the leased device's candidate alone, whatever lies beside it", async () => {
+    const gui = checkout()
+    const runDir = join(gui, 'run')
+    const others = [
+      `${PREFIX}wallets-listed-ios-phone-iPhone16-1179x2556-ios26`,
+      `${PREFIX}wallets-listed-ios-phone-iPhone15-1178x2556-ios27`,
+      `${PREFIX}wallets-listed-ios-phone-plus-iPhone15Plus-1290x2796-ios26`,
+      `${PREFIX}wallets-listed-android-phone-Pixel6Pro-1440x3120-android17`,
+      `${PREFIX}menu-ios-phone-iPhone15-1178x2556-ios26`,
+      `${KEY}-diff`
+    ]
+    for (const name of [KEY, ...others]) {
+      const file = join(runDir, 'goldens', `${name}.png`)
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, name === KEY ? IMAGE : Buffer.from(name))
+    }
+    const store = memoryStore()
+    const accepted = await acceptGoldens(store, {
+      checkout: gui,
+      suite: DEFAULT_SUITE,
+      stage: 'paul_x',
+      prefix: PREFIX,
+      variants: ['ios-phone-iPhone15-ios26'],
+      runDir,
+      accept: ['wallets-listed']
+    })
+    const sha = sha256Of(IMAGE)
+    assert.deepEqual(
+      accepted.map(row => row.goldenKey),
+      [KEY]
+    )
+    assert.deepEqual(
+      [...store.objects.keys()],
+      [objectKey('paul_x', 'edge', KEY, sha)]
+    )
+    assert.deepEqual(pinsFor(gui, DEFAULT_SUITE, PREFIX), [
+      { goldenKey: KEY, sha }
+    ])
   })
 
   it('looks up a stage, then its parents in order', () => {
