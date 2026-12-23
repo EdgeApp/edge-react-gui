@@ -67,7 +67,8 @@ Then add each scenario to its lane in `lanes.json` and run `manifest`.
 A scenario takes an `EdgeE2eContext`: `ctx.device(role)`, the Mason device the
 runner leased for the role; `ctx.platform(role)`; `ctx.app(kind or role)`;
 `ctx.account(role)`, from the world's `accounts.json`; `ctx.freshAccount()` and
-`ctx.newCredentials()`, for an account nobody has used ([below](#fresh-accounts)); `ctx.stack.control`, the
+`ctx.newCredentials()`, for an account nobody has used ([below](#fresh-accounts));
+`ctx.oneRunSeed(walletType)`, for a seed nobody has used ([below](#one-run-seeds)); `ctx.stack.control`, the
 stack's control routes; `ctx.secret(name)`, declared names only;
 `ctx.composition`, the modules the app was built from (module → commit, or
 `npm:<version>`; a module the run did not name may be absent);
@@ -214,6 +215,25 @@ does it:
 To see whether the peer logged in fully, read the `type` of the login's rows
 in the stack's access log (the `login-accesses-…` databases), with `fields`.
 The CLI's engine log cannot show it.
+
+## One-run seeds
+
+`ctx.oneRunSeed(walletType)` answers a seed nobody has used before, for a
+scenario that types one into the app: a Bitcoin wallet's (`wallet:bitcoin`) is
+a 24-word BIP39 phrase. The spec declares `cli: true`, and awaits every
+`ctx.freshAccount()` before it asks for a seed. Never run the two at once: both
+use the CLI's one saved session, and only accounts wait for each other. The
+runner has the scenario's CLI make a wallet named "One-run seed" in the account
+it is signed in to, and reads that wallet's seed outside `ctx.cli`, which
+refuses every command that prints a key. The wallet stays in the account, so
+the phone lists it too.
+
+- **Never fund it.** Nothing sweeps the wallet, and its keys go with the stack.
+- **Keep it out of pictures.** The runner hides the seed in every file and line it writes, but not in a screenshot, a hierarchy Mason saves or a recording. Take no checkpoint and record nothing while the seed is on the screen.
+- **One line only.** A wallet type whose key text holds more than the seed is refused, as Ethereum's (its private key) and Zcash's (its birthday height) are. Take the seed from a Bitcoin wallet and import it into those.
+
+Any failure is a harness error that starts `One-run seed:` and names the CLI
+command, never what it answered.
 
 ## The lint
 

@@ -6,7 +6,7 @@ import type { DeviceAttachOptions, Mason, MasonDevice } from '@edge.app/mason'
 import type { WorldAccount, WorldAccounts } from '../stack/world'
 import { checkpointStatus, makeCheckpoint } from './checkpoint'
 import type { CliRunner } from './cliCalls'
-import { type AccountMaker, makeContext } from './context'
+import { type AccountMaker, makeContext, type OneRunSeed } from './context'
 import {
   type ControlClient,
   ControlError,
@@ -66,6 +66,8 @@ export interface Live {
   cli?: CliRunner
   /** What makes the scenario's fresh accounts and credentials. */
   accounts?: AccountMaker
+  /** What makes the scenario's one-run seeds; given with `cli`. */
+  oneRunSeed?: OneRunSeed
   /**
    * World → its accounts, for each secret world. They are in memory only, so
    * no `accounts.json` holds them.
@@ -411,6 +413,7 @@ export async function runScenario(
       secrets: handoff.secrets ?? {},
       ...(spec.cli === true ? { cli: live.cli } : {}),
       accountMaker: live.accounts,
+      oneRunSeed: live.oneRunSeed,
       runDir: handoff.runDir,
       log,
       checkpoint: makeCheckpoint({
