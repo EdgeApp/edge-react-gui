@@ -21,7 +21,8 @@ import { tapFirm, tapOneOf, whole } from '../rigs/tap'
 import { closeRow, openRowActions } from '../rigs/walletList'
 import { readWorld } from '../stack/world'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
-import { type EdgeE2eContext, makeContext } from './context'
+import { SPEND_COMMANDS } from './cliCalls'
+import { type EdgeE2eContext, makeContext, STANDING_WALLET } from './context'
 import { findInHierarchy, hierarchyTexts } from './device'
 import { appInFront, errorTexts, pointedAt } from './invariants'
 import { lintText, lintTree } from './lint'
@@ -207,6 +208,104 @@ describe('makeContext', () => {
     expect(makeContext(parts).composition).toEqual({})
     const composition = { 'edge-exchange-plugins': 'abc123' }
     expect(makeContext({ ...parts, composition }).composition).toBe(composition)
+  })
+
+  describe('ctx.standingKeys', () => {
+    const standing = {
+      walletId: 'standing-1',
+      name: STANDING_WALLET,
+      transactions: 7
+    }
+    const withCli = (): {
+      ctx: EdgeE2eContext
+      ran: string[]
+      asked: string[]
+    } => {
+      const ran: string[] = []
+      const asked: string[] = []
+      const ctx = makeContext({
+        ...parts,
+        cli: {
+          run: async args => {
+            ran.push(args[0])
+            return { code: 0, stdout: '', stderr: '' }
+          }
+        },
+        standingKeys: async walletType => {
+          asked.push(walletType)
+          return standing
+        }
+      })
+      return { ctx, ran, asked }
+    }
+
+    it('passes the type on and answers what the runner answered', async () => {
+      const { ctx, asked } = withCli()
+      expect(await ctx.standingKeys('wallet:litecoin')).toBe(standing)
+      expect(asked).toEqual(['wallet:litecoin'])
+    })
+
+    it('needs cli: true, and a runner member', async () => {
+      await expect(
+        makeContext({
+          ...parts,
+          standingKeys: async () => standing
+        }).standingKeys('wallet:bitcoin')
+      ).rejects.toThrow(
+        new HarnessError("ctx.standingKeys needs the spec's cli: true")
+      )
+      await expect(
+        makeContext({
+          ...parts,
+          cli: { run: async () => ({ code: 0, stdout: '', stderr: '' }) }
+        }).standingKeys('wallet:bitcoin')
+      ).rejects.toThrow(new HarnessError('The runner gave no standing keys'))
+    })
+
+    it('leaves ctx.cli passing a spend on until it is called', async () => {
+      const { ctx, ran } = withCli()
+      await ctx.cli(['spend', '--wallet-id=w'])
+      expect(ran).toEqual(['spend'])
+    })
+
+    it('has ctx.cli refuse every spending command once it is called, and pass the rest', async () => {
+      const { ctx, ran } = withCli()
+      await ctx.standingKeys('wallet:bitcoin')
+      for (const command of SPEND_COMMANDS) {
+        await expect(ctx.cli([command, '--wallet-id=w'])).rejects.toThrow(
+          new HarnessError(
+            `ctx.cli: ${command} spends, and nothing is sent from a standing wallet`
+          )
+        )
+      }
+      await ctx.cli(['save-tx-metadata', '--wallet-id=w'])
+      expect(ran).toEqual(['save-tx-metadata'])
+    })
+
+    it('refuses spending from the moment it is called, before it answers', async () => {
+      let answer = (): void => {}
+      const ran: string[] = []
+      const ctx = makeContext({
+        ...parts,
+        cli: {
+          run: async args => {
+            ran.push(args[0])
+            return { code: 0, stdout: '', stderr: '' }
+          }
+        },
+        standingKeys: async () =>
+          await new Promise(resolve => {
+            answer = () => {
+              resolve(standing)
+            }
+          })
+      })
+      const taking = ctx.standingKeys('wallet:bitcoin')
+      await expect(ctx.cli(['spend-max'])).rejects.toThrow(HarnessError)
+      answer()
+      await taking
+      expect(ran).toEqual([])
+    })
   })
 })
 

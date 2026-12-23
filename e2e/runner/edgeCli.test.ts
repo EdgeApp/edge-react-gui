@@ -1274,6 +1274,37 @@ describe('a CLI session', () => {
     assert.equal(existsSync(home), false)
   })
 
+  it('writes down no answer from withholdAnswers on, keeps those before it, and keeps no engine log', async () => {
+    const theirs = 'bc1qtheothersideofatransaction'
+    const b = bench(call =>
+      call.args.includes('account-info')
+        ? { code: 0, stdout: '{"rootLoginId":"before"}' }
+        : { code: 0, stdout: `{"to":"${theirs}"}`, stderr: `saw ${theirs}` }
+    )
+    const cli = await buildEdgeCli(checkout(), b.deps)
+    const runDir = tempDir('edge-cli-run-')
+    const session = cli.open({ stackName: 'p07', runDir, key: KEY })
+    const home = homeOf(b.tmp)
+    startEngine(home)
+    mkdirSync(join(home, '.edge-cli', 'logs'), { recursive: true })
+    writeFileSync(join(home, '.edge-cli', 'logs', 'engine-abc.log'), theirs)
+    await session.run(['account-info'], {})
+    session.withholdAnswers()
+    // Twice is harmless, and nothing turns it back on:
+    session.withholdAnswers()
+    const answer = await session.run(['get-transactions', '--limit=0'], {})
+    assert.match(answer.stdout, /theotherside/)
+    await session.close()
+    assert.equal(
+      readFileSync(join(runDir, 'cli.log'), 'utf8'),
+      '$ edge-cli account-info\n{"rootLoginId":"before"}\n[exit 0]\n\n' +
+        '$ edge-cli get-transactions --limit=0\n[exit 0]\n\n' +
+        '$ edge-cli --no-spawn engine-stop\n[exit 0]\n\n'
+    )
+    assert.deepEqual(readdirSync(runDir), ['cli.log'])
+    assert.equal(existsSync(home), false)
+  })
+
   it('says a log it cannot keep, and keeps the rest', async () => {
     const b = bench()
     const cli = await buildEdgeCli(checkout(), b.deps)

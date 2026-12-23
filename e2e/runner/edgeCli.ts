@@ -25,8 +25,9 @@
 //     is written to `<runDir>/cli.log` (mode 0600) through `hide`, with each
 //     sessionId's token, each key field and each value of 8 or more
 //     characters the call passed hidden too (a PIN, shorter, only as a
-//     `pin` field). With `answers: false` it holds each command and exit code
-//     and nothing of what was answered, and no engine log is kept.
+//     `pin` field). With `answers: false`, or from `withholdAnswers()` on,
+//     it holds each command and exit code and nothing of what was answered,
+//     and no engine log is kept at close.
 //     A key the CLI answers is hidden from then on in all the runner writes;
 //   - `close` stops the session's engines, waits for them to be gone (ending
 //     by pid any still there that `ps` shows running this session's engine
@@ -128,6 +129,12 @@ export interface CliSession extends CliRunner {
    * run to reap. It blocks the whole process for at most `ABORT_MS`.
    */
   abort: () => void
+  /**
+   * From now on writes each call's command and exit code to `cli.log`, never
+   * its answer, and keeps no engine log at close: what the session reads next
+   * holds what nothing remembers to hide. It cannot be turned back on.
+   */
+  withholdAnswers: () => void
 }
 
 export interface SessionOptions {
@@ -655,7 +662,8 @@ function openSession(
   options: SessionOptions,
   deps: EdgeCliDeps
 ): CliSession {
-  const { answers = true } = options
+  // Turned off once, by the option or by `withholdAnswers`, never on again:
+  let answers = options.answers ?? true
   const home = mkdtempSync(join(sessionRoot(deps), SESSION_PREFIX))
   const data = join(home, 'data')
   const log = join(options.runDir, 'cli.log')
@@ -901,6 +909,9 @@ function openSession(
         }
         await removeHome()
       }
+    },
+    withholdAnswers() {
+      answers = false
     },
     abort() {
       closed = true
