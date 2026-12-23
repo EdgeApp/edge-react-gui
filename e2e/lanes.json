@@ -9,8 +9,7 @@
       "scenarios": [
         "accounts/security/credentials#changePasswordPinUsername",
         "accounts/delete/account#deleted",
-        "accounts/light/backup#upgradeToFull",
-        "navigation/home/shortcuts#everyTile"
+        "accounts/light/backup#upgradeToFull"
       ]
     },
     {
@@ -217,6 +216,14 @@
       "funds": false,
       "push": "capture",
       "scenarios": ["accounts/security/otp#enableAndLogin"]
+    },
+    {
+      "id": "LANE25",
+      "name": "navigation-home",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["navigation/home/shortcuts#everyTile"]
     }
   ]
 }
