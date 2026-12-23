@@ -21,14 +21,33 @@ import {
 const LINK = edgeLoginLinkOf('lobby1')
 const LANDING = 'Warning!'
 
-/** A device whose hierarchy answers each of `screens` in turn, then the last. */
-function deviceShowing(screens: string[][], extra: string[] = []): FakeDevice {
-  const device = makeFakeDevice({ screen: extra })
+/** The phone's screen, in the units of its hierarchy's bounds. */
+const SCREEN = { x: 0, y: 0, width: 1080, height: 2400 }
+
+/** A row of Android's chooser, its label's centre `y` down the screen. */
+const row = (text: string, y = 1200): HierarchyNode => ({
+  text,
+  id: 'android:id/text1',
+  bounds: { x: 200, y: y - 50, width: 600, height: 100 }
+})
+
+/**
+ * A device on `SCREEN` whose hierarchy answers each of `screens` in turn,
+ * then the last: a text, or a node such as a chooser `row`.
+ */
+function deviceShowing(
+  screens: Array<Array<string | HierarchyNode>>,
+  extra: string[] = []
+): FakeDevice {
+  const device = makeFakeDevice({ screen: extra, bounds: SCREEN })
   const next = inTurn(screens)
   device.hierarchy = async () => {
     device.log.push({ command: 'hierarchy' })
-    const texts = next()
-    const tree: HierarchyNode = { children: texts.map(text => ({ text })) }
+    const tree: HierarchyNode = {
+      children: next().map(item =>
+        typeof item === 'string' ? { text: item } : item
+      )
+    }
     return tree
   }
   return device
@@ -103,7 +122,14 @@ describe('openAppLink on Android', () => {
 
   it("taps the app's own row by its whole name, then Just once", async () => {
     const device = deviceShowing(
-      [['Open with', 'Edge', 'Edge Develop', 'Bitcoin Wallet']],
+      [
+        [
+          'Open with',
+          row('Edge', 900),
+          row('Edge Develop', 1000),
+          row('Bitcoin Wallet', 1100)
+        ]
+      ],
       ['^Edge Develop$']
     )
     const { clock } = makeFakeClock()
@@ -111,16 +137,17 @@ describe('openAppLink on Android', () => {
     expect(device.steps()).toEqual([
       `openLink ${LINK}`,
       'hierarchy',
+      'screenSize',
       'tapOn ^Edge Develop$',
       'tapOn Just once'
     ])
     // Just once is asked for only when Android shows it:
-    expect(device.log[3].params).toMatchObject({ optional: true })
+    expect(device.log[4].params).toMatchObject({ optional: true })
   })
 
   it('picks the app on a chooser that names another app', async () => {
     const device = deviceShowing(
-      [['Open with Bitcoin Wallet', 'Edge Develop']],
+      [['Open with Bitcoin Wallet', row('Edge Develop')]],
       ['^Edge Develop$']
     )
     const { clock } = makeFakeClock()
@@ -175,9 +202,9 @@ describe('openAppLink on Android', () => {
   it("swipes the chooser up until the app's row shows", async () => {
     const device = deviceShowing(
       [
-        ['Open with', 'Edge', 'Bitcoin Wallet'],
-        ['Open with', 'Bitcoin Wallet', 'Mail'],
-        ['Open with', 'Mail', 'Edge Develop']
+        ['Open with', row('Edge'), row('Bitcoin Wallet')],
+        ['Open with', row('Bitcoin Wallet'), row('Mail')],
+        ['Open with', row('Mail'), row('Edge Develop')]
       ],
       ['^Edge Develop$']
     )
@@ -186,6 +213,7 @@ describe('openAppLink on Android', () => {
     expect(device.steps()).toEqual([
       `openLink ${LINK}`,
       'hierarchy',
+      'screenSize',
       'swipe',
       'hierarchy',
       'swipe',
@@ -195,8 +223,43 @@ describe('openAppLink on Android', () => {
     ])
   })
 
+  it('swipes up a row the hierarchy lists below the screen', async () => {
+    const device = deviceShowing(
+      [
+        ['Open with', row('Edge', 2200), row('Edge Develop', 2500)],
+        ['Open with', row('Edge', 1100), row('Edge Develop', 1400)]
+      ],
+      ['^Edge Develop$']
+    )
+    const { clock } = makeFakeClock()
+    await openAppLink(makeDeviceContext(device), LINK, LANDING, 'phone', clock)
+    expect(count(device, 'swipe')).toBe(1)
+    expect(device.steps().slice(-2)).toEqual([
+      'tapOn ^Edge Develop$',
+      'tapOn Just once'
+    ])
+  })
+
+  it("does not take a text outside the chooser's rows for the row", async () => {
+    // A launcher label of the same name, not a row of the chooser's list:
+    const device = deviceShowing([
+      [
+        'Open with',
+        'Edge Develop',
+        { id: 'android:id/resolver_list', children: [row('Mail')] }
+      ]
+    ])
+    const { clock } = makeFakeClock()
+    await expect(
+      openAppLink(makeDeviceContext(device), LINK, LANDING, 'phone', clock)
+    ).rejects.toThrow(HarnessError)
+    expect(count(device, 'swipe')).toBe(CHOOSER_SWIPES)
+  })
+
   it("fails as the harness, naming the chooser, when the app's row never shows", async () => {
-    const device = deviceShowing([['Open with', 'Edge', 'Bitcoin Wallet']])
+    const device = deviceShowing([
+      ['Open with', row('Edge'), row('Bitcoin Wallet')]
+    ])
     const { clock } = makeFakeClock()
     const error = await openAppLink(
       makeDeviceContext(device),
@@ -207,7 +270,7 @@ describe('openAppLink on Android', () => {
     ).catch((error: unknown) => error)
     expect(error).toEqual(
       new HarnessError(
-        `Android's "Open with" chooser shows no "Edge Develop" row after ${CHOOSER_SWIPES} swipes, showing: Open with | Edge | Bitcoin Wallet`
+        `Android's "Open with" chooser shows no "Edge Develop" row on the screen after ${CHOOSER_SWIPES} swipes, showing: Open with | Edge | Bitcoin Wallet`
       )
     )
     expect(count(device, 'swipe')).toBe(CHOOSER_SWIPES)
@@ -216,7 +279,7 @@ describe('openAppLink on Android', () => {
 
   it("fails as the harness when the app's row cannot be tapped", async () => {
     // Listed in the hierarchy, but no tap finds it:
-    const device = deviceShowing([['Open with', 'Edge Develop']])
+    const device = deviceShowing([['Open with', row('Edge Develop')]])
     const { clock } = makeFakeClock()
     const error = await openAppLink(
       makeDeviceContext(device),
@@ -228,6 +291,23 @@ describe('openAppLink on Android', () => {
     expect(error).toEqual(
       new HarnessError(
         `Android's "Open with" chooser lists "Edge Develop", but its row could not be tapped, showing: Open with | Edge Develop`
+      )
+    )
+  })
+
+  it('fails as the harness when a chooser naming the app has no Just once', async () => {
+    const device = deviceShowing([['Open with Edge Develop', 'Always']])
+    const { clock } = makeFakeClock()
+    const error = await openAppLink(
+      makeDeviceContext(device),
+      LINK,
+      LANDING,
+      'phone',
+      clock
+    ).catch((error: unknown) => error)
+    expect(error).toEqual(
+      new HarnessError(
+        `Android's "Open with Edge Develop" chooser has no "Just once" to tap, showing: Open with Edge Develop | Always`
       )
     )
   })

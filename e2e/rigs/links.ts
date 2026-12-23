@@ -2,6 +2,7 @@ import type { EdgeE2eContext } from '../core/context'
 import {
   ELEMENT_TIMEOUT_MS,
   findInHierarchy,
+  type HierarchyNode,
   hierarchyTexts,
   isCommandFailure
 } from '../core/device'
@@ -95,9 +96,10 @@ export async function openAppLink(
     return opened
   }
   for (;;) {
-    const texts = hierarchyTexts(await device.hierarchy())
+    const tree = await device.hierarchy()
+    const texts = hierarchyTexts(tree)
     if (chooserTitleIn(texts) != null) {
-      await pickApp(ctx, texts, role)
+      await pickApp(ctx, tree, role)
       // The app gets the link only now, so its wait starts here:
       const handed = now()
       if (landing == null) await waitOut(handed + CHOOSER_WAIT_MS)
@@ -109,36 +111,85 @@ export async function openAppLink(
   }
 }
 
+/** Android's label view for each app row in the chooser, and its list. */
+const CHOOSER_ROW_ID = 'android:id/text1'
+const CHOOSER_LIST_ID = 'resolver_list'
+
+/** Every node of a tree, depth first. */
+const nodesOf = (node: HierarchyNode): HierarchyNode[] => [
+  node,
+  ...(node.children ?? []).flatMap(nodesOf)
+]
+
+/**
+ * Whether the chooser shows the app's row, as the runner's `chooserRow`
+ * asks: a row label whose text is the whole name, in the chooser's list
+ * when the tree has one, with its centre on the screen. Android can lay a
+ * row out past the fold or behind the navigation bar, where it is in the
+ * tree but a tap by its text lands off the screen.
+ */
+function rowShows(
+  tree: HierarchyNode,
+  screen: { width: number; height: number } | undefined,
+  name: string
+): boolean {
+  const list =
+    nodesOf(tree).find(node => node.id?.endsWith(CHOOSER_LIST_ID) === true) ??
+    tree
+  return nodesOf(list).some(({ id, text, bounds }) => {
+    if (id !== CHOOSER_ROW_ID || text !== name || bounds == null) return false
+    const x = bounds.x + bounds.width / 2
+    const y = bounds.y + bounds.height / 2
+    return (
+      x >= 0 &&
+      y >= 0 &&
+      (screen == null || (x < screen.width && y < screen.height))
+    )
+  })
+}
+
 /**
  * Answers Android's chooser with the role's app: "Just once" when the title
  * names it, else its row by the whole name, then "Just once" if asked.
  * Android may lay the list out with the row below the fold, so the list is
- * swiped up until the row shows, at most `CHOOSER_SWIPES` times. A row that
- * never shows, or cannot be tapped, is the harness's failure, naming what
- * the chooser showed: the app has not been handed the link.
+ * swiped up until the row shows on the screen, at most `CHOOSER_SWIPES`
+ * times. A row that never shows, or a button that cannot be tapped, is the
+ * harness's failure, naming what the chooser showed: the app has not been
+ * handed the link.
  */
 async function pickApp(
   ctx: EdgeE2eContext,
-  texts: string[],
+  tree: HierarchyNode,
   role?: string
 ): Promise<void> {
   const device = ctx.device(role)
   const name = appName(ctx, role)
-  const title = chooserTitleIn(texts) ?? CHOOSER_TITLE
+  const title = chooserTitleIn(hierarchyTexts(tree)) ?? CHOOSER_TITLE
+  const unhanded = (what: string, shown: HierarchyNode): HarnessError =>
+    new HarnessError(
+      `Android's "${title}" chooser ${what}, showing: ${hierarchyTexts(
+        shown
+      ).join(' | ')}`
+    )
   if (title === `${CHOOSER_TITLE} ${name}`) {
-    await tapFirm(device, { text: CHOOSER_ONCE })
+    try {
+      await tapFirm(device, { text: CHOOSER_ONCE })
+    } catch (error: unknown) {
+      if (!isCommandFailure(error)) throw error
+      throw unhanded(`has no "${CHOOSER_ONCE}" to tap`, tree)
+    }
     return
   }
-  let seen = texts
-  for (let swipes = 0; !seen.includes(name); ++swipes) {
+  const screen = await device.screenSize()
+  let seen = tree
+  for (let swipes = 0; !rowShows(seen, screen, name); ++swipes) {
     if (swipes >= CHOOSER_SWIPES)
-      throw new HarnessError(
-        `Android's "${title}" chooser shows no "${name}" row after ${CHOOSER_SWIPES} swipes, showing: ${seen.join(
-          ' | '
-        )}`
+      throw unhanded(
+        `shows no "${name}" row on the screen after ${CHOOSER_SWIPES} swipes`,
+        seen
       )
     await device.swipe({ start: '50%, 85%', end: '50%, 45%' })
-    seen = hierarchyTexts(await device.hierarchy())
+    seen = await device.hierarchy()
   }
   // A phone matches a bare text against part of a label, and "Edge" is part
   // of "Edge Develop", so the row takes the whole name:
@@ -146,11 +197,7 @@ async function pickApp(
     await tapFirm(device, { text: `^${name}$` })
   } catch (error: unknown) {
     if (!isCommandFailure(error)) throw error
-    throw new HarnessError(
-      `Android's "${title}" chooser lists "${name}", but its row could not be tapped, showing: ${seen.join(
-        ' | '
-      )}`
-    )
+    throw unhanded(`lists "${name}", but its row could not be tapped`, seen)
   }
   await device.tapOn({ text: CHOOSER_ONCE, optional: true })
 }
