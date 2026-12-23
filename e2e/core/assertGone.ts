@@ -6,10 +6,10 @@ import {
 } from './device'
 
 /**
- * How long the second question may take: a new look at the screen. It is the
- * one step's wait under ELEMENT_TIMEOUT_MS. The question comes only after a
- * whole wait, and when it runs out too, as an iPhone's slow snapshot could
- * make it, the first error stands.
+ * How long the second question may take: a new look at the screen. It may be
+ * under ELEMENT_TIMEOUT_MS, since the question comes only after a whole wait,
+ * and when it runs out too, as an iPhone's slow snapshot could make it, the
+ * first error stands.
  */
 export const ASK_AGAIN_MS = 3000
 
