@@ -1,6 +1,8 @@
 import type { EdgeE2eContext } from '../core/context'
-import { findInHierarchy } from '../core/device'
-import { noBounds, notInHierarchy, tapCenter } from './tap'
+import { findInHierarchy, type HierarchyNode } from '../core/device'
+import { hasArea } from '../core/imageMask'
+import { CheckpointFailure } from '../core/result'
+import { noBounds, tapCenter } from './tap'
 import { waitGone } from './waitGone'
 
 /**
@@ -16,6 +18,19 @@ export const CHALLENGE_TITLE = 'Are you a human?'
 export const CHALLENGE_TITLE_SELECTOR = CHALLENGE_TITLE.replace('?', '')
 
 /**
+ * The challenge's title in a hierarchy read while a challenge must be open.
+ * Both phones list the title whatever the challenge's page shows, so a screen
+ * without it is the app's failure: it crashed, or dropped the challenge.
+ */
+export function requireChallenge(root: HierarchyNode): HierarchyNode {
+  const title = findInHierarchy(root, { text: CHALLENGE_TITLE })
+  if (title == null) {
+    throw new CheckpointFailure('The challenge is not on screen')
+  }
+  return title
+}
+
+/**
  * Closes a challenge without solving it. The modal's X has no label or id,
  * so this taps the gap above the modal, which dismisses it too: halfway from
  * the top of the screen to the title.
@@ -25,12 +40,9 @@ export async function closeChallenge(
   role?: string
 ): Promise<void> {
   const device = ctx.device(role)
-  const title = findInHierarchy(await device.hierarchy(), {
-    text: CHALLENGE_TITLE
-  })
-  if (title == null) throw notInHierarchy('challenge title')
-  if (title.bounds == null) throw noBounds('the challenge title')
-  const { x, y, width } = title.bounds
+  const { bounds } = requireChallenge(await device.hierarchy())
+  if (bounds == null || !hasArea(bounds)) throw noBounds('the challenge title')
+  const { x, y, width } = bounds
   await tapCenter(device, { bounds: { x, y: 0, width, height: y } })
   await challengeGone(ctx, role)
 }
