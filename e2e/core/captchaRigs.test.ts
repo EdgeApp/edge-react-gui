@@ -784,16 +784,19 @@ describe('signUpPastWidget', () => {
       'phone'
     )
     const steps = device.steps()
-    expect(steps.slice(0, 10)).toEqual([
+    expect(steps.slice(0, 13)).toEqual([
       'tapOn undefined.clearIcon',
+      'hierarchy',
       'tapOn undefined.textInput',
       'inputText bob',
+      'hierarchy',
       `assertVisible ${TITLE}`,
       `assertVisible ${widgetText('recaptcha')}`,
       'hierarchy',
       'tapOn 72, 271',
       `assertNotVisible ${TITLE}`,
       'assertVisible Username available',
+      'hierarchy',
       'tapOn ^Next$'
     ])
     expect(steps).toContain('tapOn ^Create$')
