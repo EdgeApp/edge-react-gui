@@ -23,6 +23,7 @@ import {
   tapWidget,
   waitForChallenge,
   waitForSolved,
+  whileHeld,
   widgetRegions,
   widgetText,
   withCaptcha
@@ -747,6 +748,58 @@ describe('checkWidget', () => {
     await expect(checking).rejects.toThrow(
       'The hcaptcha widget did not pass the user after a tap'
     )
+  })
+})
+
+describe('whileHeld', () => {
+  const failure = new CheckpointFailure('Checkpoint checked: not visible')
+  const held = async (
+    log: string,
+    over: Partial<ControlClient> = {}
+  ): Promise<void> => {
+    const stack = makeStack({}, over)
+    stack.log = log
+    const since = 0
+    await whileHeld(stack.ctx, 'hcaptcha', since, async () => {
+      throw failure
+    })
+  }
+  const page = (id: string): string => line('GET', `/captcha/${id}`, 200)
+  const answer = (id: string, status: number): string =>
+    line('POST', `/captcha/${id}`, status)
+
+  it('lets a body that passes pass', async () => {
+    const stack = makeStack()
+    const body = jest.fn(async () => {})
+    await whileHeld(stack.ctx, 'hcaptcha', 0, body)
+    expect(body).toHaveBeenCalledTimes(1)
+  })
+
+  it("is a harness error when the held Altcha's early end failed the body", async () => {
+    await expect(held(page('AAA') + answer('AAA', 200))).rejects.toEqual(
+      new HarnessError(
+        'The held hcaptcha challenge was solved early, after its widget was checked: Checkpoint checked: not visible'
+      )
+    )
+  })
+
+  it.each([
+    ['nothing answered it', page('AAA')],
+    ['its answer was refused', page('AAA') + answer('AAA', 400)],
+    [
+      'only an earlier challenge was solved',
+      page('AAA') + answer('AAA', 200) + page('BBB')
+    ],
+    ['the app met no challenge', '']
+  ])("stays the app's failure when %s", async (_, log) => {
+    await expect(held(log)).rejects.toBe(failure)
+  })
+
+  it('stays the failure it was when the log cannot be read', async () => {
+    const down = async (): Promise<never> => {
+      throw new Error('fetch failed')
+    }
+    await expect(held('', { serverLog: down })).rejects.toBe(failure)
   })
 })
 
