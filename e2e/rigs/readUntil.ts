@@ -1,5 +1,14 @@
 import type { EdgeDevice, HierarchyNode } from '../core/device'
 
+/** What a caller may change in how `readUntil` waits. */
+export interface ReadUntilOptions {
+  /** The fewest reads before it gives up, however long each takes. */
+  leastReads?: number
+  /** The clock and the wait, for the unit tests. */
+  now?: () => number
+  sleep?: (ms: number) => Promise<void>
+}
+
 /**
  * Reads the hierarchy until `read` answers about one, and answers that, or
  * undefined once the time is up. The last read starts after the time is up:
@@ -13,14 +22,22 @@ export async function readUntil<T>(
   device: EdgeDevice,
   waitMs: number,
   read: (tree: HierarchyNode) => Promise<T | undefined> | T | undefined,
-  pauseMs: number = 0
+  pauseMs: number = 0,
+  opts: ReadUntilOptions = {}
 ): Promise<T | undefined> {
-  const deadline = Date.now() + waitMs
-  for (;;) {
-    const startedAt = Date.now()
+  const {
+    leastReads = 1,
+    now = Date.now,
+    sleep = async (ms: number) => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    }
+  } = opts
+  const deadline = now() + waitMs
+  for (let reads = 1; ; ++reads) {
+    const startedAt = now()
     const answer = await read(await device.hierarchy())
     if (answer != null) return answer
-    if (startedAt >= deadline) return undefined
-    await new Promise(resolve => setTimeout(resolve, pauseMs))
+    if (reads >= leastReads && startedAt >= deadline) return undefined
+    await sleep(pauseMs)
   }
 }

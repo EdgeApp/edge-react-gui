@@ -17,7 +17,7 @@ import type { TapOnParams } from '@edge.app/mason-types/testing'
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 
 import { signInWithPassword } from '../rigs/login'
-import { tapFirm, tapOneOf } from '../rigs/tap'
+import { tapFirm, tapOneOf, whole } from '../rigs/tap'
 import { closeRow, openRowActions } from '../rigs/walletList'
 import { readWorld } from '../stack/world'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
@@ -1067,5 +1067,41 @@ describe('validate', () => {
     expect(report.specs.map(({ spec }) => spec.id).sort()).toEqual(
       [...listed].sort()
     )
+  })
+})
+
+describe('tapFirm on a whole label', () => {
+  const bounds = { x: 10, y: 20, width: 100, height: 40 }
+
+  it('falls back to the bounds of the element with just that label', async () => {
+    const device = makeFakeDevice({
+      screen: ['^Next$', 'Next'],
+      boundsOf: { Next: bounds },
+      tapFailures: { '^Next$': 2 }
+    })
+    await tapFirm(device, { text: '^Next$' })
+    expect(device.steps().slice(-1)).toEqual(['tapOn 60, 40'])
+  })
+
+  it('knows a label with characters of a pattern in it', async () => {
+    const pattern = whole('OK? (1.5)')
+    expect(pattern).toBe('^OK\\? \\(1\\.5\\)$')
+    const device = makeFakeDevice({
+      screen: [pattern, 'OK? (1.5)'],
+      boundsOf: { 'OK? (1.5)': bounds },
+      tapFailures: { [pattern]: 2 }
+    })
+    await tapFirm(device, { text: pattern })
+    expect(device.steps().slice(-1)).toEqual(['tapOn 60, 40'])
+  })
+
+  it('leaves any other pattern without a fallback', async () => {
+    const device = makeFakeDevice({
+      screen: ['^Next.*$', 'Next'],
+      boundsOf: { Next: bounds },
+      tapFailures: { '^Next.*$': 2 }
+    })
+    await expect(tapFirm(device, { text: '^Next.*$' })).rejects.toThrow()
+    expect(device.steps()).not.toContain('tapOn 60, 40')
   })
 })
