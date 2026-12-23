@@ -21,6 +21,7 @@ import {
   readGoldenSuite,
   readPin
 } from './goldens'
+import { inSrgb } from './imageColour'
 import {
   type Box,
   compareImages,
@@ -258,7 +259,7 @@ function hierarchyExtent(root: HierarchyNode): Box {
 
 /**
  * The golden layer: the checkpoint's screenshot against the pinned image,
- * both masked alike, compared pixel by pixel here until Mason's
+ * both in sRGB and masked alike, compared pixel by pixel here until Mason's
  * `assertScreenshot` takes region masks (EdgeApp/mason#45). The screenshot
  * is kept as the candidate an accept takes; the masked capture with its
  * differing pixels marked is kept beside it. Only a key with no pin is
@@ -289,7 +290,7 @@ async function compareGolden(
 
   let pinned: Image
   try {
-    pinned = decodePng(readFileSync(reference))
+    pinned = inSrgb(readFileSync(reference))
   } catch (error: unknown) {
     throw new HarnessError(
       `golden ${key}: decoding the pinned image: ${errorMessage(error)}`
@@ -316,8 +317,16 @@ async function compareGolden(
   )
   if (typeof regions === 'string') return failed(regions)
 
+  let colours: Image
+  try {
+    colours = inSrgb(screenshot, capture)
+  } catch (error: unknown) {
+    throw new BlockedError(
+      `golden ${key}: comparing the screenshot: ${errorMessage(error)}`
+    )
+  }
   const kept = keptPixels(capture.width, capture.height, regions)
-  const compared = compareImages(pinned, capture, kept)
+  const compared = compareImages(pinned, colours, kept)
   // A golden that compares nothing would pass whatever the screen showed:
   if (compared.keptPixels === 0) {
     return failed('the masks leave no pixel to compare')
