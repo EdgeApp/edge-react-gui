@@ -311,12 +311,30 @@ export interface RunGoldens {
 
 /**
  * The other devices' pins for each checkpoint that none of `variants` has a
- * pin for: those of the run's OS, or of the other OS when it has none.
+ * pin for: those of the run's OS, or of the other OS when it has none. One
+ * list for each checkpoint and OS, the pin most like the run's phones first:
+ * the same class, then the same model, then the newest OS major.
  */
-function referencePins(pins: Pin[], variants: string[]): Pin[] {
+function referencePins(pins: Pin[], variants: string[]): Pin[][] {
+  const phones = variants.flatMap(variant => {
+    const match = /^(.+)-([A-Za-z0-9]+)-(ios|android)\d+$/.exec(variant)
+    return match == null
+      ? []
+      : [{ deviceClass: match[1], model: match[2], os: match[3] }]
+  })
   const rows = pins.flatMap(pin => {
     const parsed = parseGoldenKey(pin.goldenKey)
-    return parsed == null ? [] : [{ pin, ...parsed }]
+    if (parsed == null) return []
+    const sameClass = phones.filter(
+      ({ deviceClass }) => deviceClass === parsed.deviceClass
+    )
+    const likeness =
+      sameClass.length === 0
+        ? 0
+        : sameClass.some(({ model }) => model === parsed.model)
+        ? 2
+        : 1
+    return [{ pin, likeness, ...parsed }]
   })
   const own = new Set(
     rows
@@ -324,25 +342,47 @@ function referencePins(pins: Pin[], variants: string[]): Pin[] {
       .map(row => row.checkpoint)
   )
   const ofRunOs = (os: GoldenOs): boolean =>
-    variants.some(variant => new RegExp(`-${os}\\d+$`).test(variant))
-  return rows
-    .filter(
-      row =>
-        !own.has(row.checkpoint) &&
-        (ofRunOs(row.os) ||
-          !rows.some(
-            other => other.checkpoint === row.checkpoint && ofRunOs(other.os)
-          ))
+    phones.some(phone => phone.os === os)
+  const lists = new Map<string, typeof rows>()
+  for (const row of rows) {
+    if (own.has(row.checkpoint)) continue
+    if (
+      !ofRunOs(row.os) &&
+      rows.some(
+        other => other.checkpoint === row.checkpoint && ofRunOs(other.os)
+      )
     )
-    .map(({ pin }) => pin)
+      continue
+    const list = `${row.checkpoint} ${row.os}`
+    lists.set(list, [...(lists.get(list) ?? []), row])
+  }
+  // The sort is stable, so equals stay in the order of their keys:
+  return [...lists.values()].map(list =>
+    list
+      .sort((a, b) =>
+        a.likeness === b.likeness
+          ? b.osMajor - a.osMajor
+          : b.likeness - a.likeness
+      )
+      .map(({ pin }) => pin)
+  )
 }
+
+/** An image that is not the one its pin names. */
+class BadBytes extends HarnessFault {}
 
 /**
  * Fetches each of the scenario's pins for the leased devices from the first
- * stage of the chain that holds it into `<dir>/<goldenKey>.png`, and the
- * other devices' for a checkpoint with none (referencePins). A device's own
- * pin in no stage blocks, naming it; another's is said and passed over.
- * Bytes that do not match their pin are refused.
+ * stage of the chain that holds it into `<dir>/<goldenKey>.png`. A device's
+ * own pin in no stage blocks, naming it, and bytes that do not match their
+ * pin are refused.
+ *
+ * A checkpoint with no pin of the devices' own gets one image of another
+ * device to compare with, however many are pinned (referencePins): the phone
+ * is leased meanwhile. The run can do without that image, so one that no
+ * stage holds or that does not match its pin is said, and the next pin is
+ * tried. A store that cannot be read is said too, and ends the search, since
+ * each read is retried for long enough already.
  */
 export async function fetchGoldens(
   store: GoldenStore,
@@ -352,41 +392,62 @@ export async function fetchGoldens(
   const chain = chainOf(suite, stage)
   const all = pinsFor(options.checkout, suite, options.prefix)
   const own = all.filter(pin => keyMatches(pin.goldenKey, options.variants))
-  const pins = [...own, ...referencePins(all, options.variants)]
+  const references = referencePins(all, options.variants)
   const fetched: Array<Pin & { from: string }> = []
   mkdirSync(dir, { recursive: true })
-  for (const { goldenKey, sha } of pins) {
-    let bytes: Buffer | undefined
-    let from = ''
-    for (const link of chain) {
-      for (const name of [goldenKey, oldKeyOf(goldenKey)])
-        bytes ??= await store.get(objectKey(link, suite.directory, name, sha))
-      if (bytes != null) {
-        from = link
-        break
+
+  /** Fetches a pin's image and keeps it, or says why it cannot. */
+  const take = async ({ goldenKey, sha }: Pin): Promise<void> => {
+    // The new name in every stage first: few images still have the old one,
+    // and the hash in the name makes them the same image.
+    for (const name of [goldenKey, oldKeyOf(goldenKey)]) {
+      for (const from of chain) {
+        const bytes = await store.get(
+          objectKey(from, suite.directory, name, sha)
+        )
+        if (bytes == null) continue
+        if (sha256Of(bytes) !== sha)
+          throw new BadBytes(
+            `the bytes of ${goldenKey} in ${from} do not match its pin ${sha}`
+          )
+        const file = join(dir, `${goldenKey}.png`)
+        mkdirSync(dirname(file), { recursive: true })
+        writeFileSync(file, bytes)
+        fetched.push({ goldenKey, sha, from })
+        return
       }
     }
-    if (bytes == null) {
-      const missing = `golden ${goldenKey} is pinned at ${sha}, which no stage of ${chain.join(
+    throw new Blocked(
+      `golden ${goldenKey} is pinned at ${sha}, which no stage of ${chain.join(
         ' > '
       )} holds`
-      if (own.some(pin => pin.goldenKey === goldenKey))
-        throw new Blocked(missing)
-      say(`${missing}: no image of that device to compare with`)
-      continue
-    }
-    if (sha256Of(bytes) !== sha)
-      throw new HarnessFault(
-        `the bytes of ${goldenKey} in ${from} do not match its pin ${sha}`
-      )
-    const file = join(dir, `${goldenKey}.png`)
-    mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, bytes)
-    fetched.push({ goldenKey, sha, from })
+    )
   }
+
+  for (const pin of own) await take(pin)
+
+  let unread = false
+  /** The first of a checkpoint's references that can be had. */
+  const takeOne = async (pins: Pin[]): Promise<void> => {
+    for (const pin of pins) {
+      if (unread) return
+      try {
+        await take(pin)
+        return
+      } catch (error) {
+        unread = !(error instanceof Blocked) && !(error instanceof BadBytes)
+        say(
+          `${(error as Error).message}: no image of that device to compare with`
+        )
+      }
+    }
+  }
+  for (const pins of references) await takeOne(pins)
+
+  const pinned = own.length + references.length
   say(
     fetched.length === 0
-      ? `goldens: none ${pins.length === 0 ? 'pinned' : 'fetched'} under ${
+      ? `goldens: none ${pinned === 0 ? 'pinned' : 'fetched'} under ${
           options.prefix
         }`
       : `goldens: ${fetched.length} under ${options.prefix} from ${[
