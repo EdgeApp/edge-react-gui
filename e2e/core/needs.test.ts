@@ -497,6 +497,12 @@ describe('goldens', () => {
           'develop',
           'master'
         ],
+        paul_addE2eWallets2: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
         '*': ['develop', 'master']
       }
     })

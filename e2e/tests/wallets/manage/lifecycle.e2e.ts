@@ -127,7 +127,7 @@ export default defineHarness({
   world: 'fresh',
   cli: true,
   apps: ['edge-ios', 'edge-android'],
-  minutes: 16,
+  minutes: 18,
   scenarios: {
     async createRenameArchiveRestore(ctx) {
       const lap = makeLap(ctx)

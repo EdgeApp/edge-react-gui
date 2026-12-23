@@ -782,6 +782,10 @@ describe('importSelected', () => {
     left?: HierarchyNode[]
     /** How much lower the scene is in each read before the first tap. */
     slide?: (read: number) => number
+    /** What a read before the first tap shows instead of the scene. */
+    before?: (read: number) => HierarchyNode[] | undefined
+    /** How long each read takes. */
+    stall?: (read: number) => number
     after?: HierarchyNode[][]
     waitMs?: number
     platform?: 'android' | 'ios'
@@ -790,6 +794,8 @@ describe('importSelected', () => {
       typed = [TEST_SEED, HEIGHT],
       left = importScene(...typed),
       slide = () => 0,
+      before = () => undefined,
+      stall = () => 0,
       after = [],
       waitMs = 60000,
       platform
@@ -797,24 +803,34 @@ describe('importSelected', () => {
     const device = makeFakeDevice({
       screen: ['nextButton', 'Import Wallets', NEXT]
     })
+    const clock = fakeClock()
     let ended = 0
-    showing(device, read => {
-      const steps = device.steps()
-      if (steps.includes(`tapOn ${NEXT}`)) {
-        return after[Math.min(ended++, after.length - 1)]
+    let reads = 0
+    showing(
+      device,
+      read => {
+        const steps = device.steps()
+        if (steps.includes(`tapOn ${NEXT}`)) {
+          return after[Math.min(ended++, after.length - 1)]
+        }
+        const tapped = stepsOf(device).length > 2
+        return steps.includes(`tapOn ${centre(sceneText)}`)
+          ? left
+          : (tapped ? undefined : before(read)) ??
+              importScene(
+                'Private Key or Private Seed',
+                '',
+                tapped ? 0 : slide(read)
+              )
+      },
+      () => {
+        clock.at += stall(reads++)
       }
-      return steps.includes(`tapOn ${centre(sceneText)}`)
-        ? left
-        : importScene(
-            'Private Key or Private Seed',
-            '',
-            stepsOf(device).length > 2 ? 0 : slide(read)
-          )
-    })
+    )
     const run = importSelected(
       contextOf(device, [], platform),
       {
-        ...fakeClock(),
+        ...clock,
         names: NAMES,
         seed: TEST_SEED,
         birthdayHeight: HEIGHT,
@@ -884,13 +900,148 @@ describe('importSelected', () => {
     expect(await readsBefore()).toBe(2)
   })
 
+  it('taps the height when a read without it falls between two that have it in one place', async () => {
+    const device = await importWith({
+      before: read => (read === 1 ? [] : undefined),
+      after: [[button('Migrate'), button('Next')]]
+    })
+    expect(stepsOf(device)).toEqual([...TYPED, `tapOn ${NEXT}`])
+    const steps = device.steps()
+    expect(
+      steps
+        .slice(0, steps.indexOf(`tapOn ${centre(heightField)}`))
+        .filter(step => step === 'hierarchy')
+    ).toHaveLength(3)
+  })
+
+  it('reads once more when the limit passes on a read without the field', async () => {
+    // Two reads have it in different places, then one without it stalls
+    // past the limit and the wait's last read, which starts after it, lacks
+    // it too; the one more read has the field where the second did:
+    const device = await importWith({
+      slide: read => (read === 0 ? 90 : 0),
+      before: read => (read === 2 || read === 3 ? [] : undefined),
+      stall: read => (read === 2 ? ELEMENT_TIMEOUT_MS : 0),
+      after: [[button('Migrate'), button('Next')]]
+    })
+    expect(stepsOf(device)).toEqual([...TYPED, `tapOn ${NEXT}`])
+    const steps = device.steps()
+    expect(
+      steps
+        .slice(0, steps.indexOf(`tapOn ${centre(heightField)}`))
+        .filter(step => step === 'hierarchy')
+    ).toHaveLength(5)
+  })
+
+  it.each<[string, (read: number) => number, number, string]>([
+    [
+      'lacks it',
+      () => 0,
+      4,
+      "The import scene's birthday height field was seen and then not again, so nothing was typed"
+    ],
+    [
+      'has it in another place',
+      read => (read === 4 ? 45 : 0),
+      3,
+      "The import scene's birthday height field never came to rest: no read had it where the last read that had it did, so nothing was typed"
+    ]
+  ])(
+    'types nothing when, after two reads with the field and a stalled one without, one more read %s',
+    async (_, slide, lastEmpty, message) => {
+      // Reads 0 and 1 have it in different places, read 2 lacks it and
+      // ends past the limit, read 3, the wait's last, lacks it too, and
+      // read 4 is the one more read:
+      const error = await failureOf({
+        slide: read => (read === 0 ? 90 : slide(read)),
+        before: read => (read >= 2 && read <= lastEmpty ? [] : undefined),
+        stall: read => (read === 2 ? ELEMENT_TIMEOUT_MS : 0)
+      })
+      expect(error).toBeInstanceOf(CheckpointFailure)
+      expect(error.message).toBe(message)
+      expect(error.message).not.toContain(TEST_SEED)
+      expect(stepsOf(error.device)).toEqual(TYPED.slice(0, 2))
+      expect(error.device.inputs).toEqual([])
+      expect(
+        error.device.steps().filter(step => step === 'hierarchy')
+      ).toHaveLength(5)
+    }
+  )
+
   it('types nothing in a scene that never comes to rest', async () => {
     const error = await failureOf({ slide: read => 90 + read })
     expect(error).toBeInstanceOf(CheckpointFailure)
     expect(error.message).toBe(
-      "The import scene's birthday height field never came to rest: no two reads in a row had it in one place, so nothing was typed"
+      "The import scene's birthday height field never came to rest: no read had it where the last read that had it did, so nothing was typed"
     )
     expect(stepsOf(error.device)).toEqual(TYPED.slice(0, 2))
+  })
+
+  describe('typeKeys, after a read that outlasts the limit', () => {
+    /**
+     * The first read stalls past the limit and the third is the first with
+     * the fields, so the wait ends with one read that had them; `extra` is
+     * what the read after that shows.
+     */
+    const stalled = {
+      stall: (read: number) => (read === 0 ? ELEMENT_TIMEOUT_MS : 0),
+      before: (read: number) => (read < 2 ? [] : read === 3 ? extra : undefined)
+    }
+    let extra: HierarchyNode[] = []
+    const readsBeforeTyping = (device: FakeDevice): number => {
+      const steps = device.steps()
+      const typing = steps.findIndex(step => step.startsWith('inputText'))
+      return steps
+        .slice(0, typing < 0 ? steps.length : typing)
+        .filter(step => step === 'hierarchy').length
+    }
+
+    it('types the digits when one more read has the field in the same place', async () => {
+      extra = importScene('Private Key or Private Seed', '')
+      const device = await importWith({
+        ...stalled,
+        after: [[button('Migrate'), button('Next')]]
+      })
+      expect(stepsOf(device)).toEqual([...TYPED, `tapOn ${NEXT}`])
+      expect(readsBeforeTyping(device)).toBe(4)
+    })
+
+    it.each<[string, () => HierarchyNode[], string]>([
+      [
+        'in another place',
+        () => importScene('Private Key or Private Seed', '', 90),
+        "The import scene's birthday height field never came to rest: no read had it where the last read that had it did, so nothing was typed"
+      ],
+      [
+        'not at all',
+        () => [],
+        "The import scene's birthday height field was seen once and then not again, so nothing was typed"
+      ]
+    ])(
+      'types nothing when one more read has the field %s',
+      async (_, screen, message) => {
+        extra = screen()
+        const error = await failureOf(stalled)
+        expect(error).toBeInstanceOf(CheckpointFailure)
+        expect(error.message).toBe(message)
+        expect(error.message).not.toContain(TEST_SEED)
+        expect(stepsOf(error.device)).toEqual(TYPED.slice(0, 2))
+        expect(error.device.inputs).toEqual([])
+        expect(readsBeforeTyping(error.device)).toBe(4)
+      }
+    )
+
+    it("fails with the app's own words when one more read shows a refusal", async () => {
+      extra = [
+        { text: 'Import Key Failed' },
+        { text: 'These cannot be imported: Zcash.' }
+      ]
+      const error = await failureOf(stalled)
+      expect(error.message).toBe(
+        'Import Key Failed: These cannot be imported: Zcash.'
+      )
+      expect(error.device.inputs).toEqual([])
+    })
   })
 
   it.each<[string, [string, string]]>([
@@ -1645,6 +1796,72 @@ describe('what a wallet menu does', () => {
         'The wallet list has no walletListRow.My Bitcoin.BTC'
       )
     }
+  })
+
+  describe('waitForPaused, when the pause never shows', () => {
+    const ID = 'walletListRow.My Bitcoin.BTC'
+    /** The row's screens in turn, the last one again once they run out. */
+    const pauseWith = async (
+      ...screens: HierarchyNode[][]
+    ): Promise<FakeDevice> => {
+      let read = 0
+      const device = menuDevice(
+        'togglePause',
+        [],
+        () => screens[Math.min(read++, screens.length - 1)]
+      )
+      await togglePause(
+        contextOf(device, [], 'ios'),
+        WALLET,
+        true,
+        'phone',
+        fakeClock()
+      )
+      return device
+    }
+
+    it('names an "Engine Failed" overlay the row shows instead', async () => {
+      await expect(
+        pauseWith([
+          listed('My Bitcoin', 'Engine Failed: network unreachable', 'BTC')
+        ])
+      ).rejects.toThrow(
+        `The row ${ID} never said "Wallet Paused"; it said: My Bitcoin | Engine Failed: network unreachable | BTC`
+      )
+    })
+
+    it("names the row's name and code when it shows no overlay", async () => {
+      await expect(pauseWith([listed('My Bitcoin', 'BTC')])).rejects.toThrow(
+        new CheckpointFailure(
+          `The row ${ID} never said "Wallet Paused"; it said: My Bitcoin | BTC`
+        )
+      )
+    })
+
+    it('quotes 200 characters of the texts at most', async () => {
+      const long = 'x'.repeat(300)
+      const failure = await pauseWith([listed('My Bitcoin', long)]).then(
+        () => new Error('it passed'),
+        (error: unknown) => error as Error
+      )
+      const said = failure.message.split('; it said: ')[1]
+      expect(said).toBe(`My Bitcoin | ${long}`.slice(0, 200))
+      expect(said).toHaveLength(200)
+    })
+
+    it('says so when the row has no text at all', async () => {
+      await expect(pauseWith([listed()])).rejects.toThrow(
+        `The row ${ID} never said "Wallet Paused"; it said: (no text)`
+      )
+    })
+
+    it('passes once the row turns paused within the limit', async () => {
+      await pauseWith(
+        [listed('My Bitcoin', 'BTC')],
+        [listed('My Bitcoin', 'BTC')],
+        [listed('BTC, Wallet Paused, My Bitcoin')]
+      )
+    })
   })
 
   const ARCHIVE = 'Archive'
