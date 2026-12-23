@@ -819,6 +819,33 @@ describe('openChallenge', () => {
 })
 
 describe('signUpPastWidget', () => {
+  it("never takes an earlier challenge's answer for its own", async () => {
+    const device = makeFakeDevice({
+      screen: ['undefined.clearIcon', 'undefined.textInput'],
+      elements: [iosPage()],
+      tapMoves: {
+        'undefined.textInput': show(TITLE),
+        // Where the page draws reCAPTCHA's checkbox:
+        '73, 272': () => {
+          stack.log += line('POST', '/captcha/BBB', 503)
+        }
+      }
+    })
+    const stack = makeStack({}, {}, device)
+    // An earlier scenario's, on the lane's one stack:
+    stack.log =
+      line('GET', '/captcha/AAA', 200) + line('POST', '/captcha/AAA', 200)
+    await expect(
+      signUpPastWidget(stack.ctx, 'recaptcha', {
+        username: 'bob',
+        password: 'the-password',
+        pin: '3690'
+      })
+    ).rejects.toEqual(
+      new BlockedError('recaptcha did not verify for the stack: 503')
+    )
+  })
+
   it('solves the challenge the username raises, then makes the account', async () => {
     const taps = {
       '^Create$': hide('^Create$'),
