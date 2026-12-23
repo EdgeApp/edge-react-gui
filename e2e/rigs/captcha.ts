@@ -19,6 +19,7 @@ import {
 import { cleanUp } from './cleanUp'
 import { typeUsername } from './credentials'
 import { launchCleared } from './launch'
+import { readUntil } from './readUntil'
 import { finishSignUp, landOnHome, openSignUp } from './signUp'
 import { noBounds, tapCenter, tapFirm } from './tap'
 
@@ -365,6 +366,80 @@ export async function tapWidget(
       bounds ??
       widgetBox(root, widget, { ...widget.checkboxAt, width: 0, height: 0 })
   })
+}
+
+/** The types an Android phone and an iPhone give a page's checkbox. */
+const CHECKBOX_TYPES = ['CheckBox', 'Switch']
+
+/** How many taps a refused widget gets to show that it took one. */
+export const MOST_TAPS = 10
+
+/** How long the reads after such a tap look for the widget at work. */
+const REACTION_MS = 2000
+
+function findCheckbox(
+  node: HierarchyNode,
+  text: string
+): HierarchyNode | undefined {
+  if (node.text === text && CHECKBOX_TYPES.includes(node.type ?? '')) {
+    return node
+  }
+  for (const child of node.children ?? []) {
+    const found = findCheckbox(child, text)
+    if (found != null) return found
+  }
+}
+
+/**
+ * Taps Procaptcha's widget after it has refused the user, and requires that
+ * the widget took the tap and is done with it. Its refusal stays on screen
+ * all along, so that proves nothing. While the widget works, its checkbox
+ * gives way to a spinner on both phones, and the checkbox comes back with
+ * the next refusal; a tap beside it changes nothing.
+ *
+ * The spinner lasts a second at most, so a slow phone's read can miss it. The
+ * widget is then tapped again, as a user may, up to `MOST_TAPS` times. One
+ * spinner seen is proof, and a tap that never lands shows none.
+ */
+export async function tapRefusedWidget(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  const { shows } = WIDGETS.procaptcha
+  for (let tap = 1; tap <= MOST_TAPS; ++tap) {
+    // An earlier tap's spinner must not count for this one:
+    await waitForCheckbox(ctx, role)
+    await tapWidget(ctx, 'procaptcha', role)
+    const working = await readUntil(device, REACTION_MS, tree =>
+      findInHierarchy(tree, { text: CHALLENGE_TITLE }) != null &&
+      findInHierarchy(tree, { text: shows }) != null &&
+      findCheckbox(tree, shows) == null
+        ? true
+        : undefined
+    )
+    if (working === true) {
+      ctx.log(`the refused widget took tap ${tap}`)
+      await waitForCheckbox(ctx, role)
+      return
+    }
+  }
+  throw new CheckpointFailure(
+    `The refused procaptcha widget took none of ${MOST_TAPS} taps`
+  )
+}
+
+/** Waits until Procaptcha's checkbox is there to tap. */
+async function waitForCheckbox(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  const checkbox = await readUntil(ctx.device(role), ELEMENT_TIMEOUT_MS, tree =>
+    findCheckbox(tree, WIDGETS.procaptcha.shows)
+  )
+  if (checkbox == null) {
+    throw new CheckpointFailure('The procaptcha widget shows no checkbox')
+  }
 }
 
 /**
