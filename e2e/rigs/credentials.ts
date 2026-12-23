@@ -1,6 +1,12 @@
 import type { EdgeE2eContext } from '../core/context'
-import { ELEMENT_TIMEOUT_MS } from '../core/device'
-import { tapFirm } from './tap'
+import {
+  type EdgeDevice,
+  ELEMENT_TIMEOUT_MS,
+  findInHierarchy
+} from '../core/device'
+import { CheckpointFailure } from '../core/result'
+import { readUntil } from './readUntil'
+import { notInHierarchy, tapFirm } from './tap'
 import { waitGone } from './waitGone'
 
 /**
@@ -9,6 +15,15 @@ import { waitGone } from './waitGone'
  */
 const UNNAMED_INPUT = 'undefined.textInput'
 const UNNAMED_CLEAR = 'undefined.clearIcon'
+
+/** The title of the modal that holds a challenge over the username scene. */
+export const CHALLENGE_TITLE = 'Are you a human?'
+
+/** How many times a username is typed before the scene counts as not taking it. */
+export const USERNAME_TRIES = 3
+
+/** The pause between two reads of the username field. */
+const FIELD_PAUSE_MS = 500
 
 /** What every scene that sets a PIN says. */
 export const PIN_SCENE_TEXT = 'Your PIN is a 4 digit code'
@@ -78,10 +93,62 @@ export async function setPassword(
   await device.pressKey({ key: 'Enter' })
 }
 
+/** The username field as the last read found it. */
+interface UsernameField {
+  /** Its text, empty when it has none. */
+  text: string
+  /** A challenge lies over the scene, so a tap would land on that. */
+  covered: boolean
+}
+
 /**
- * Types a username on the username scene, which may hold another: empties
- * the field first. The scene then asks the login server whether the name is
- * free, which this does not wait for: a CAPTCHA may come first.
+ * Reads the username field until it holds `text`, or the time is up, and
+ * answers the last read. Both phones list the field by its id with its text
+ * as the node's own, under a challenge too, and an empty one with no text.
+ */
+async function readUsername(
+  device: EdgeDevice,
+  text: string
+): Promise<UsernameField> {
+  const last: { field?: UsernameField } = {}
+  await readUntil(
+    device,
+    ELEMENT_TIMEOUT_MS,
+    tree => {
+      const node = findInHierarchy(tree, { id: UNNAMED_INPUT })
+      last.field =
+        node == null
+          ? undefined
+          : {
+              text: node.text ?? '',
+              covered: findInHierarchy(tree, { text: CHALLENGE_TITLE }) != null
+            }
+      return last.field?.text === text ? true : undefined
+    },
+    FIELD_PAUSE_MS
+  )
+  if (last.field == null) throw notInHierarchy('username field')
+  return last.field
+}
+
+/**
+ * Says how the username field differs from the name typed. It gives lengths
+ * and not the text, since the password scene's field has the same id.
+ */
+const describeField = (held: string, username: string): string =>
+  held === ''
+    ? 'is empty'
+    : `holds ${held.length} characters that are not the ${username.length} of the name`
+
+/**
+ * Types a username on the username scene, which may hold another, and returns
+ * once the field holds exactly that name. A phone can lose typed text, or a
+ * tap on the clear button, so each try empties the field, sees it empty and
+ * only then types: a name is never typed after text already there. A
+ * challenge over a wrong name ends the tries, since a tap would land on it.
+ *
+ * The scene then asks the login server whether the name is free, which this
+ * does not wait for: a CAPTCHA may come first.
  */
 export async function typeUsername(
   ctx: EdgeE2eContext,
@@ -89,9 +156,62 @@ export async function typeUsername(
   role?: string
 ): Promise<void> {
   const device = ctx.device(role)
-  await tapFirm(device, { id: UNNAMED_CLEAR })
-  await tapFirm(device, { id: UNNAMED_INPUT })
-  await device.inputText({ text: username })
+  let problem = ''
+  for (let i = 1; i <= USERNAME_TRIES; ++i) {
+    await tapFirm(device, { id: UNNAMED_CLEAR })
+    let field = await readUsername(device, '')
+    if (field.text === '') {
+      await tapFirm(device, { id: UNNAMED_INPUT })
+      await device.inputText({ text: username })
+      field = await readUsername(device, username)
+      if (field.text === username) return
+      problem = `after the name was typed the field ${describeField(
+        field.text,
+        username
+      )}`
+    } else {
+      problem = `after a tap on its clear button the field ${describeField(
+        field.text,
+        username
+      )}`
+    }
+    ctx.log(`username, try ${i} of ${USERNAME_TRIES}: ${problem}`)
+    if (field.covered) {
+      throw new CheckpointFailure(
+        `The username field did not take the name, and a challenge covers it: ${problem}`
+      )
+    }
+  }
+  throw new CheckpointFailure(
+    `The username field did not take the name in ${USERNAME_TRIES} tries: ${problem}`
+  )
+}
+
+/**
+ * Goes on from the username scene once the login server says the name is
+ * free. It reads the field again first, since text a phone delivers late
+ * could have changed the name after `typeUsername` saw it.
+ */
+export async function acceptUsername(
+  ctx: EdgeE2eContext,
+  username: string,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  await device.assertVisible({
+    text: 'Username available',
+    timeout: ELEMENT_TIMEOUT_MS
+  })
+  const { text } = await readUsername(device, username)
+  if (text !== username) {
+    throw new CheckpointFailure(
+      `The username changed before Next: the field ${describeField(
+        text,
+        username
+      )}`
+    )
+  }
+  await tapFirm(device, { text: '^Next$' })
 }
 
 /**
@@ -103,11 +223,6 @@ export async function pickUsername(
   username: string,
   role?: string
 ): Promise<void> {
-  const device = ctx.device(role)
   await typeUsername(ctx, username, role)
-  await device.assertVisible({
-    text: 'Username available',
-    timeout: ELEMENT_TIMEOUT_MS
-  })
-  await tapFirm(device, { text: '^Next$' })
+  await acceptUsername(ctx, username, role)
 }
