@@ -4,17 +4,13 @@ import {
   holdChallenge,
   openChallenge,
   releaseChallenge,
-  requireUnanswered,
   signUpPastWidget,
   whileHeld,
   widgetRegions,
   widgetText,
   withCaptcha
 } from '../../../rigs/captcha'
-import {
-  CHALLENGE_TITLE_SELECTOR,
-  closeChallenge
-} from '../../../rigs/challengeModal'
+import { CHALLENGE_TITLE_SELECTOR } from '../../../rigs/challengeModal'
 
 export default defineHarness({
   id: 'accounts/captcha/hcaptcha',
@@ -70,7 +66,7 @@ export default defineHarness({
           }
         })
         await checkWidget(ctx, 'hcaptcha', 'phone')
-        await whileHeld(ctx, 'hcaptcha', since, async () => {
+        await whileHeld(ctx, 'hcaptcha', since, 'phone', async () => {
           await ctx.checkpoint('checked', {
             on: 'phone',
             expect: [
@@ -81,8 +77,6 @@ export default defineHarness({
               pointRegions: await widgetRegions(ctx, 'hcaptcha', 'phone')
             }
           })
-          await requireUnanswered(ctx, since)
-          await closeChallenge(ctx, 'phone')
         })
         await releaseChallenge(ctx, 'hcaptcha', held)
 

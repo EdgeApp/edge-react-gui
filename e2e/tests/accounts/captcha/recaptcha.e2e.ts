@@ -5,17 +5,13 @@ import {
   openChallenge,
   RECAPTCHA_NOTICE,
   releaseChallenge,
-  requireUnanswered,
   signUpPastWidget,
   whileHeld,
   widgetRegions,
   widgetText,
   withCaptcha
 } from '../../../rigs/captcha'
-import {
-  CHALLENGE_TITLE_SELECTOR,
-  closeChallenge
-} from '../../../rigs/challengeModal'
+import { CHALLENGE_TITLE_SELECTOR } from '../../../rigs/challengeModal'
 
 export default defineHarness({
   id: 'accounts/captcha/recaptcha',
@@ -72,7 +68,7 @@ export default defineHarness({
           }
         })
         await checkWidget(ctx, 'recaptcha', 'phone')
-        await whileHeld(ctx, 'recaptcha', since, async () => {
+        await whileHeld(ctx, 'recaptcha', since, 'phone', async () => {
           await ctx.checkpoint('checked', {
             on: 'phone',
             expect: [
@@ -84,8 +80,6 @@ export default defineHarness({
               mask: [{ text: RECAPTCHA_NOTICE }]
             }
           })
-          await requireUnanswered(ctx, since)
-          await closeChallenge(ctx, 'phone')
         })
         await releaseChallenge(ctx, 'recaptcha', held)
 
