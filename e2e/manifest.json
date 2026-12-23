@@ -45,7 +45,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 5,
+      "minutes": 4,
       "spec": "accounts/captcha/altcha",
       "file": "e2e/tests/accounts/captcha/altcha.e2e.ts"
     },

@@ -8,7 +8,6 @@ import {
 } from '@jest/globals'
 
 import {
-  CHALLENGE_TITLE,
   challengeLog,
   closeChallenge,
   HELD_MAXIMUM,
@@ -20,7 +19,12 @@ import {
   waitForSolved,
   withCaptcha
 } from '../rigs/captcha'
-import { typeUsername } from '../rigs/credentials'
+import {
+  acceptUsername,
+  CHALLENGE_TITLE,
+  typeUsername,
+  USERNAME_TRIES
+} from '../rigs/credentials'
 import { SIGN_IN_TEXT } from '../rigs/login'
 import { finishSignUp, landOnHome, openSignUp } from '../rigs/signUp'
 import { waitGone } from '../rigs/waitGone'
@@ -40,7 +44,7 @@ import { settle } from '../test/settle'
 import { ASK_AGAIN_MS } from './assertGone'
 import type { EdgeE2eContext } from './context'
 import type { ControlClient } from './control'
-import { ELEMENT_TIMEOUT_MS } from './device'
+import { ELEMENT_TIMEOUT_MS, type HierarchyNode } from './device'
 import { BlockedError, CheckpointFailure, HarnessError } from './result'
 
 /** What a step finds the title by, which holds no regular expression. */
@@ -700,15 +704,196 @@ describe('landOnHome', () => {
 })
 
 describe('typeUsername', () => {
-  it('stops before the wait for the name', async () => {
-    const device = makeFakeDevice({
-      screen: ['undefined.clearIcon', 'undefined.textInput']
-    })
-    await typeUsername(contextOf(device), 'bob', 'phone')
-    expect(device.steps()).toEqual([
-      'tapOn undefined.clearIcon',
-      'tapOn undefined.textInput',
-      'inputText bob'
+  const FIELD = ['undefined.clearIcon', 'undefined.textInput']
+  const TRY = [
+    'tapOn undefined.clearIcon',
+    'hierarchy',
+    'tapOn undefined.textInput',
+    'inputText bob'
+  ]
+
+  beforeEach(() => {
+    jest.useFakeTimers()
+  })
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  /** Its steps, without the reads: a wait's count of them says nothing. */
+  const acts = (device: FakeDevice): string[] =>
+    device.steps().filter(step => step !== 'hierarchy')
+
+  const type = async (
+    device: FakeDevice,
+    logs: string[] = []
+  ): Promise<void> => {
+    await settle(typeUsername(contextOf(device, logs), 'bob', 'phone'))
+  }
+
+  it('returns once the field holds the name, before any challenge', async () => {
+    const device = makeFakeDevice({ screen: FIELD })
+    const logs: string[] = []
+    await type(device, logs)
+    expect(device.steps()).toEqual([...TRY, 'hierarchy'])
+    expect(logs).toEqual([])
+  })
+
+  it.each([
+    ['lost whole', () => '', 'the field is empty'],
+    [
+      'cut short',
+      () => 'bo',
+      'the field holds 2 characters that are not the 3 of the name'
+    ]
+  ])('empties the field and types again a name %s', async (_, lose, says) => {
+    const device = makeFakeDevice({ screen: FIELD, landed: [lose] })
+    const logs: string[] = []
+    await type(device, logs)
+    expect(acts(device)).toEqual(
+      [...TRY, ...TRY].filter(step => step !== 'hierarchy')
+    )
+    expect(logs).toEqual([
+      `username, try 1 of ${USERNAME_TRIES}: after the name was typed ${says}`
     ])
+    const field = (await device.hierarchy()).children?.find(
+      ({ id }) => id === 'undefined.textInput'
+    )
+    expect(field?.text).toBe('bob')
+  })
+
+  it('waits for text that comes late, and does not type it twice', async () => {
+    const device = makeFakeDevice({ screen: FIELD })
+    const read = device.hierarchy.bind(device)
+    let stale = 0
+    device.hierarchy = async () => {
+      const tree = await read()
+      const field = tree.children?.find(({ id }) => id === FIELD[1])
+      if (field?.text === 'bob' && ++stale < 5) field.text = 'b'
+      return tree
+    }
+    await type(device)
+    expect(device.inputs).toHaveLength(1)
+  })
+
+  it('types nothing after text that a lost tap left', async () => {
+    const device = makeFakeDevice({
+      screen: FIELD,
+      // The first try loses part of the name, and the second its clear:
+      landed: [() => 'bo']
+    })
+    const tap = device.tapOn.bind(device) as (
+      params: unknown
+    ) => ReturnType<FakeDevice['tapOn']>
+    let clears = 0
+    device.tapOn = async (params: unknown) => {
+      const lost = (params as { id?: string }).id === FIELD[0] && ++clears === 2
+      return await tap(lost ? { point: '1, 1' } : params)
+    }
+    const logs: string[] = []
+    await type(device, logs)
+    expect(device.inputs).toHaveLength(2)
+    expect(clears).toBe(3)
+    expect(logs[1]).toBe(
+      `username, try 2 of ${USERNAME_TRIES}: after a tap on its clear button the field holds 2 characters that are not the 3 of the name`
+    )
+  })
+
+  it('gives up on a field that never empties, having typed nothing', async () => {
+    const device = makeFakeDevice({ screen: FIELD, lostClears: 9 })
+    await device.tapOn({ id: FIELD[1] })
+    await device.inputText({ text: 'ann' })
+    await expect(type(device)).rejects.toEqual(
+      new CheckpointFailure(
+        `The username field did not take the name in ${USERNAME_TRIES} tries: after a tap on its clear button the field holds 3 characters that are not the 3 of the name`
+      )
+    )
+    expect(device.inputs).toHaveLength(1)
+  })
+
+  it('gives up on a phone that loses the name every time', async () => {
+    const lose = (): string => ''
+    const device = makeFakeDevice({ screen: FIELD, landed: [lose, lose, lose] })
+    await expect(type(device)).rejects.toEqual(
+      new CheckpointFailure(
+        `The username field did not take the name in ${USERNAME_TRIES} tries: after the name was typed the field is empty`
+      )
+    )
+    expect(device.inputs).toHaveLength(USERNAME_TRIES)
+  })
+
+  it('never taps a challenge that covers a wrong name', async () => {
+    const device = makeFakeDevice({
+      screen: FIELD,
+      tapMoves: { 'undefined.textInput': show(CHALLENGE_TITLE) },
+      landed: [() => 'bo']
+    })
+    await expect(type(device)).rejects.toThrow('a challenge covers it')
+    expect(acts(device)).toEqual(TRY.filter(step => step !== 'hierarchy'))
+  })
+
+  it('types nothing when the screen lists no username field', async () => {
+    const device = makeFakeDevice({ screen: ['undefined.clearIcon'] })
+    await expect(type(device)).rejects.toEqual(
+      new HarnessError('The hierarchy has no username field')
+    )
+    expect(device.inputs).toEqual([])
+  })
+
+  // The field as each phone listed it, under a challenge:
+  it.each<[string, HierarchyNode]>([
+    [
+      'an iPhone',
+      {
+        type: 'TextField',
+        id: 'undefined.textInput',
+        bounds: { x: 33, y: 266, width: 307, height: 23 }
+      }
+    ],
+    [
+      'an Android phone',
+      {
+        type: 'EditText',
+        id: 'undefined.textInput',
+        focused: true,
+        bounds: { x: 125, y: 902, width: 1139, height: 85 }
+      }
+    ]
+  ])('reads the field of %s, empty and filled', async (_, node) => {
+    const device = makeFakeDevice({ screen: FIELD.slice(0, 1) })
+    device.hierarchy = async () => {
+      const text = device.inputs.map(input => input.text).join('')
+      return {
+        children: [
+          { children: [text === '' ? node : { ...node, text }] },
+          { text: CHALLENGE_TITLE }
+        ]
+      }
+    }
+    device.tapOn = async () => await device.waitForAnimationToEnd({})
+    await type(device)
+    expect(device.inputs).toHaveLength(1)
+  })
+})
+
+describe('acceptUsername', () => {
+  it('never taps Next on a name that changed after it was typed', async () => {
+    jest.useFakeTimers()
+    try {
+      const device = makeFakeDevice({
+        screen: ['undefined.textInput', 'Username available', '^Next$']
+      })
+      await device.tapOn({ id: 'undefined.textInput' })
+      await device.inputText({ text: 'bobbob' })
+      await expect(
+        settle(acceptUsername(contextOf(device), 'bob', 'phone'))
+      ).rejects.toEqual(
+        new CheckpointFailure(
+          'The username changed before Next: the field holds 6 characters that are not the 3 of the name'
+        )
+      )
+      expect(device.steps()).not.toContain('tapOn ^Next$')
+    } finally {
+      jest.useRealTimers()
+    }
   })
 })
