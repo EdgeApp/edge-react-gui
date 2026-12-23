@@ -9,6 +9,7 @@ import {
 
 import { callCli, type CliOptions } from '../../../core/cliCalls'
 import type { CheckpointOptions, EdgeE2eContext } from '../../../core/context'
+import type { ControlClient } from '../../../core/control'
 import type { HierarchyNode } from '../../../core/device'
 import { CheckpointFailure } from '../../../core/result'
 import { PROCAPTCHA_REFUSAL, widgetText } from '../../../rigs/captcha'
@@ -41,6 +42,10 @@ const ABOVE_TITLE = '120, 80'
 /** What the challenge's modal shows, and what a refusal adds. */
 const MODAL = [CHALLENGE_TITLE, CHALLENGE_TITLE_SELECTOR, LABEL]
 const SPIN_MS = 1000
+const READ_MS = 100
+
+/** A document, as the stack's control client answers one. */
+type CouchDoc = Awaited<ReturnType<ControlClient['find']>>[number]
 
 interface Fault {
   /** The second attempt meets the first challenge again. */
@@ -120,6 +125,8 @@ async function run(fault: Fault = {}): Promise<Run> {
   // The checkbox gives way to a spinner while the widget works:
   const { hierarchy } = device
   device.hierarchy = async () => {
+    // A read takes time, or each wait would step the clock by single ms:
+    await new Promise(resolve => setTimeout(resolve, READ_MS))
     const tree = await hierarchy()
     const checkbox: HierarchyNode[] =
       device.screen.includes(LABEL) && Date.now() >= spinsUntil
@@ -129,12 +136,15 @@ async function run(fault: Fault = {}): Promise<Run> {
   }
 
   const modes = captchaFixture()
-  let settings: any = { ...settingsFixture(), ...modes.off }
+  let settings: CouchDoc = { ...settingsFixture(), ...modes.off }
   let finds = 0
   const control = makeFakeControl({
     find: async db => {
       if (db === 'login-settings') return [settings]
-      return (++finds === 1 ? LOGINS : fault.loginsAfter ?? LOGINS) as any
+      // A reply may lack its documents' ids, on purpose:
+      return (
+        ++finds === 1 ? LOGINS : fault.loginsAfter ?? LOGINS
+      ) as CouchDoc[]
     },
     putDocs: async (_, [doc]) => {
       settings = doc
@@ -187,6 +197,8 @@ describe("the Procaptcha spec's refusal", () => {
     expect(logs).toContain(
       'challenges: [{"loads":1,"refusals":[],"answers":[]},{"loads":1,"refusals":[],"answers":[]}]'
     )
+    // The first refusal stays on screen, so only this shows the second tap:
+    expect(logs).toContain('the refused widget took tap 1')
     expect(logs).toContain('login-logins: the same 2 accounts')
   })
 
