@@ -2,10 +2,9 @@ import { ELEMENT_TIMEOUT_MS } from '../../../core/device'
 import { defineHarness } from '../../../core/e2eSpec'
 import { CheckpointFailure } from '../../../core/result'
 import { challengeLog, waitForSolved, withCaptcha } from '../../../rigs/captcha'
-import { typeUsername } from '../../../rigs/credentials'
+import { acceptUsername, typeUsername } from '../../../rigs/credentials'
 import { launchCleared } from '../../../rigs/launch'
 import { finishSignUp, landOnHome, openSignUp } from '../../../rigs/signUp'
-import { tapFirm } from '../../../rigs/tap'
 
 export default defineHarness({
   id: 'accounts/captcha/altcha',
@@ -76,7 +75,7 @@ export default defineHarness({
           )
         }
 
-        await tapFirm(device, { text: '^Next$' })
+        await acceptUsername(ctx, username, 'phone')
         await finishSignUp(ctx, { password, pin }, 'phone')
         await landOnHome(ctx, 'phone')
         await ctx.checkpoint('home', {
