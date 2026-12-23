@@ -948,6 +948,7 @@ export default {
       open: () => ({
         run: async () => ({ code: 0, stdout: '', stderr: '' }),
         abort: () => {},
+        withholdAnswers: () => {},
         close: async () => {
           throw new Error('engine wedged')
         }
@@ -970,6 +971,7 @@ export default {
       open: () => ({
         run: async () => ({ code: 0, stdout: '', stderr: '' }),
         abort: () => {},
+        withholdAnswers: () => {},
         close: async () => {
           listening.push(events.listenerCount('unhandledRejection'))
         }
@@ -987,6 +989,7 @@ export default {
       open: () => ({
         run: async () => ({ code: 0, stdout: '', stderr: '' }),
         abort: () => {},
+        withholdAnswers: () => {},
         close: async () => {
           throw new Error('engine wedged')
         }
@@ -997,6 +1000,74 @@ export default {
     assert.ok(
       b.deps.lines.includes('the CLI session did not close: engine wedged')
     )
+  })
+
+  it('blocks a spec that takes a standing key and names a spend, with no build, stack or lease', async () => {
+    const b = await bench(
+      spec(
+        "async ctx => { await ctx.standingKeys('wallet:bitcoin'); await ctx.cli.run(['spend'], {}) }",
+        'cli: true,'
+      )
+    )
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'blocked', answer.reason)
+    assert.match(
+      answer.reason ?? '',
+      /^tests\/accounts\/login\/wallets\.e2e\.ts:\d+: standing-spend: names the CLI command spend, which spends$/
+    )
+    assert.deepEqual(b.deps.events, [])
+    assert.deepEqual(b.fake.devices.seen, [])
+  })
+
+  it("hands a CLI spec its standing keys, over the run's testing Space, and a spec without cli none", async () => {
+    const withCli = await bench(
+      spec(
+        "async ctx => { if (typeof ctx.standingKeys !== 'function') throw new Error('no standing keys') }",
+        'cli: true,'
+      )
+    )
+    let stores = 0
+    const testingStore = withCli.deps.testingStore
+    withCli.deps.testingStore = async () => {
+      ++stores
+      return await testingStore()
+    }
+    const passed = await runTest(
+      withCli.deps,
+      options(withCli.testFile, { stack: 'p07' })
+    )
+    assert.equal(passed.status, 'passed', passed.reason)
+    // Reached only when a scenario asks for a key:
+    assert.equal(stores, 0)
+
+    const asks = await bench(
+      spec(
+        "async ctx => { await ctx.standingKeys('wallet:bitcoin') }",
+        'cli: true,'
+      )
+    )
+    const blocked = await runTest(
+      asks.deps,
+      options(asks.testFile, { stack: 'p07' })
+    )
+    // The Space is empty (the fixture harness reads only an error's own
+    // `status`, so a BlockedError fails here, where the real one blocks):
+    assert.equal(blocked.status, 'failed', blocked.reason)
+    assert.match(
+      blocked.reason ?? '',
+      /^Standing keys: the testing Space has no standing-keys\/index\.json/
+    )
+
+    const without = await bench(
+      spec(
+        "async ctx => { if (ctx.standingKeys !== undefined) throw new Error('standing keys without cli') }"
+      )
+    )
+    const alone = await runTest(
+      without.deps,
+      options(without.testFile, { stack: 'p07' })
+    )
+    assert.equal(alone.status, 'passed', alone.reason)
   })
 
   it('records setupFailed in the cli phase, before any build, when the CLI does not build', async () => {
@@ -1668,6 +1739,7 @@ export default {
           return {
             run: async () => ({ code: 0, stdout: '', stderr: '' }),
             abort: () => {},
+            withholdAnswers: () => {},
             close: async () => {
               await signals.exited
             }
@@ -1869,6 +1941,7 @@ export default {
       open: () => ({
         run: async () => ({ code: 0, stdout: '', stderr: '' }),
         abort: () => {},
+        withholdAnswers: () => {},
         close: async () => {
           signals.send('SIGINT')
         }
@@ -2006,6 +2079,7 @@ export default {
       open: () => ({
         run: async () => ({ code: 0, stdout: '', stderr: '' }),
         abort: () => {},
+        withholdAnswers: () => {},
         close: async () => {
           signals.send('SIGINT')
           await signals.exited
@@ -2046,6 +2120,7 @@ export default {
         return {
           run: async () => ({ code: 0, stdout: '', stderr: '' }),
           abort: () => {},
+          withholdAnswers: () => {},
           close: async () => {}
         }
       }
@@ -2143,6 +2218,7 @@ export default {
         return {
           run: async () => ({ code: 0, stdout: '', stderr: '' }),
           abort: () => {},
+          withholdAnswers: () => {},
           close: async () => {}
         }
       }
@@ -2173,6 +2249,7 @@ export default {
         return {
           run: async () => ({ code: 0, stdout: '', stderr: '' }),
           abort: () => {},
+          withholdAnswers: () => {},
           close: async () => {
             await signals.exited
           }
@@ -2225,6 +2302,7 @@ export default {
         return {
           run: async () => ({ code: 0, stdout: '', stderr: '' }),
           abort: () => {},
+          withholdAnswers: () => {},
           close: async () => {
             await signals.exited
           }

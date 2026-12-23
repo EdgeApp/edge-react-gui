@@ -17,7 +17,12 @@ import {
   WORLD_KINDS
 } from './e2eSpec'
 import { walkFiles } from './files'
-import { lintGoldens, lintSecretSpends, lintTree } from './lint'
+import {
+  lintGoldens,
+  lintSecretSpends,
+  lintStandingSpends,
+  lintTree
+} from './lint'
 import { manifestProblem } from './manifest'
 import {
   isSecretWorld,
@@ -442,7 +447,8 @@ export function validateTree(
     for (const v of [
       ...lintTree(e2eDir),
       ...lintGoldens(e2eDir, specs),
-      ...lintSecretSpends(e2eDir, specs)
+      ...lintSecretSpends(e2eDir, specs),
+      ...lintStandingSpends(e2eDir, specs)
     ]) {
       problems.push(`${v.file}:${v.line}: ${v.rule}: ${v.text}`)
     }
