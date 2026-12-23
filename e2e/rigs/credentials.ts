@@ -5,6 +5,7 @@ import {
   findInHierarchy
 } from '../core/device'
 import { CheckpointFailure } from '../core/result'
+import { CHALLENGE_TITLE } from './challengeModal'
 import { readUntil } from './readUntil'
 import { notInHierarchy, tapFirm } from './tap'
 import { waitGone } from './waitGone'
@@ -15,9 +16,6 @@ import { waitGone } from './waitGone'
  */
 const UNNAMED_INPUT = 'undefined.textInput'
 const UNNAMED_CLEAR = 'undefined.clearIcon'
-
-/** The title of the modal that holds a challenge over the username scene. */
-export const CHALLENGE_TITLE = 'Are you a human?'
 
 /** How many times a username is typed before the scene counts as not taking it. */
 export const USERNAME_TRIES = 3
