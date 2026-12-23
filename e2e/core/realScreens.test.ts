@@ -18,6 +18,7 @@ import { signInWithPassword } from '../rigs/login'
 import { dismissModals } from '../rigs/modals'
 import { goBack, openAssets } from '../rigs/navigation'
 import { openSettings, openSideMenu } from '../rigs/sideMenu'
+import { galaxyS23, iPhone15Plus, pixel6Pro } from '../test/barScreens'
 import { makeFakeCli } from '../test/fakeCli'
 import { fakeServerLog, makeFakeControl } from '../test/fakeControl'
 import {
@@ -35,13 +36,14 @@ import {
   writePin
 } from '../test/handoff'
 import hello from '../tests/accounts/login/wallets.e2e'
+import largePhone from '../tests/platform/devices/largePhone.e2e'
 import tour from '../tests/platform/devices/tour.e2e'
 import { type EdgeE2eContext, makeContext } from './context'
 import type { ControlClient } from './control'
 import type { EdgeE2eSpec } from './e2eSpec'
 import { goldenKey } from './goldens'
 import { type Handoff, runScenario } from './harness'
-import { encodePng } from './imageMask'
+import { type Box, encodePng } from './imageMask'
 import type { RunResult } from './result'
 
 /**
@@ -98,7 +100,9 @@ const PHONE: Record<'ios' | 'android', FakeDeviceOptions> = {
 
 function realPhone(
   platform: 'ios' | 'android',
-  opts: FakeDeviceOptions = {}
+  opts: FakeDeviceOptions = {},
+  /** Texts every captured screen shows too. */
+  also: string[] = []
 ): FakeDevice {
   const screens = platform === 'ios' ? iosScreens : androidScreens
   const device = makeFakeDevice({
@@ -112,7 +116,7 @@ function realPhone(
   const show = (name: string): void => {
     const next = screens[name]
     if (next == null) throw new Error(`no captured screen ${name}`)
-    device.screen.splice(0, device.screen.length, ...next)
+    device.screen.splice(0, device.screen.length, ...next, ...also)
   }
   const after =
     <A extends unknown[], R>(
@@ -426,5 +430,154 @@ describe("the tour's goldens on both phones' real screens", () => {
         true
       )
     }
+  })
+})
+
+describe('the masks of the goldens on real phones', () => {
+  type Size = Pick<Box, 'width' | 'height'>
+
+  /** A grey screen, white in the given boxes. */
+  const image = ({ width, height }: Size, boxes: Box[] = []): Buffer => {
+    const data = Buffer.alloc(width * height * 4, 128)
+    for (const box of boxes) {
+      for (let y = box.y; y < box.y + box.height; ++y) {
+        const row = (y * width + box.x) * 4
+        data.fill(255, row, row + box.width * 4)
+      }
+    }
+    return encodePng({ width, height, data })
+  }
+
+  interface Phone {
+    spec: EdgeE2eSpec
+    scenario: string
+    golden: string
+    platform: 'ios' | 'android'
+    device: Pick<
+      Handoff['devices'][string],
+      'deviceClass' | 'model' | 'osMajor'
+    >
+    /**
+     * The image's size: a whole number of screen units to a pixel each way,
+     * and as few pixels as that leaves, since a compare of many is slow.
+     */
+    size: Size
+    opts: FakeDeviceOptions
+    also?: string[]
+  }
+
+  /** A golden's verdict once `box` of its screen has changed. */
+  async function verdictOf(phone: Phone, box: Box): Promise<unknown> {
+    const { spec, scenario, golden, platform, device, size } = phone
+    const e2eDir = makeE2eDir(dir)
+    const goldensDir = join(dir, 'pinned')
+    const pinned = image(size)
+    const key = goldenKey(spec.id, scenario, golden, {
+      ...device,
+      ...size,
+      os: platform
+    })
+    writePin(e2eDir, key, pinned)
+    writeGolden(goldensDir, key, pinned)
+    const fake = realPhone(
+      platform,
+      { ...phone.opts, screenshot: image(size, [box]) },
+      phone.also
+    )
+    const base = handoff(platform)
+    const result = await runScenario(
+      spec,
+      scenario,
+      {
+        ...base,
+        devices: { phone: { ...base.devices.phone, ...device } },
+        goldens: { dir: goldensDir, stage: 'paul_e2eHarness' }
+      },
+      { ...makeLive(fake), cli: makeFakeCli().cli },
+      { control, e2eDir }
+    )
+    const checked = result.checkpoints.find(({ id }) => id === golden)
+    return checked?.layers.golden?.verdict ?? result.reason
+  }
+
+  const settings = {
+    spec: tour,
+    scenario: 'tour',
+    golden: 'settings-scrolled'
+  }
+
+  // 1080x2340 at 36 to a pixel: the bar's window is rows 61 to 64.
+  const samsung: Phone = {
+    ...settings,
+    platform: 'android',
+    device: { deviceClass: 'android-phone', model: 'GalaxyS23', osMajor: 17 },
+    size: { width: 30, height: 65 },
+    opts: { elements: galaxyS23 }
+  }
+
+  it.each([
+    ['passes a change all over the bar', 61, 4, 'passed'],
+    ['fails one in the row above it', 60, 1, 'failed']
+  ])(
+    "the tour on a Galaxy S23's three buttons %s",
+    async (_, y, height, verdict) => {
+      const changed = { x: 0, y, width: 30, height }
+      expect(await verdictOf(samsung, changed)).toBe(verdict)
+    }
+  )
+
+  // 1440x3120 at 60 to a pixel:
+  const pixel: Phone = {
+    ...settings,
+    platform: 'android',
+    device: { deviceClass: 'android-phone', model: 'Pixel6Pro', osMajor: 17 },
+    size: { width: 24, height: 52 },
+    opts: { elements: pixel6Pro }
+  }
+
+  it("compares a Pixel's screen to its foot, where its gesture bar is", async () => {
+    const foot = { x: 0, y: 51, width: 24, height: 1 }
+    expect(await verdictOf(pixel, foot)).toBe('failed')
+  })
+
+  it('masks no navigation bar on an iPhone, whatever its screen lists', async () => {
+    const iPhone: Phone = {
+      ...settings,
+      platform: 'ios',
+      device: { deviceClass: 'ios-phone', model: 'iPhone15', osMajor: 27 },
+      size: { width: 30, height: 65 },
+      opts: { elements: galaxyS23 }
+    }
+    const foot = { x: 0, y: 61, width: 30, height: 4 }
+    expect(await verdictOf(iPhone, foot)).toBe('failed')
+  })
+
+  // A row to a point: the header ends at 103, and the line below it at 106.
+  // The spec's limit is 0.5%, so it takes five rows to fail.
+  const plus: Phone = {
+    spec: largePhone,
+    scenario: 'walletList',
+    golden: 'wallet-list',
+    platform: 'ios',
+    device: {
+      deviceClass: 'ios-phone-plus',
+      model: 'iPhone15Plus',
+      osMajor: 26
+    },
+    size: { width: 10, height: 932 },
+    opts: {
+      elements: iPhone15Plus,
+      bounds: { x: 0, y: 0, width: 430, height: 932 }
+    },
+    also: ['$10,000', '$2,500']
+  }
+
+  it.each([
+    ['passes the sync line at its full width', 103, 3, 'passed'],
+    ['fails a change of the header above it', 97, 6, 'failed'],
+    ['fails a change of the scene below it', 106, 6, 'failed']
+  ])('the larger iPhone %s', async (_, y, height, verdict) => {
+    const changed = { x: 0, y, width: 10, height }
+    expect(await verdictOf(plus, changed)).toBe(verdict)
   })
 })

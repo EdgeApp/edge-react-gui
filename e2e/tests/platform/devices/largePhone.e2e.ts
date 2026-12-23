@@ -1,4 +1,5 @@
 import { defineHarness } from '../../../core/e2eSpec'
+import { syncLineRegions } from '../../../rigs/goldenMasks'
 import { launchCleared } from '../../../rigs/launch'
 import { SIGN_IN_TEXT, signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
@@ -56,7 +57,9 @@ export default defineHarness({
         // days after the world's account was created), so the golden
         // compares only the screen's top, which the card stack stays below:
         // the header, the balance card and the Bitcoin row, less the side
-        // menu button. The boxes are in the Plus's 1290×2796 pixels:
+        // menu button and the line under the header that shows how far the
+        // wallets have synced. The boxes in `regions` are in the Plus's
+        // 1290×2796 pixels:
         await ctx.checkpoint('wallet-list', {
           on: 'phone',
           expect: [
@@ -71,6 +74,7 @@ export default defineHarness({
               { include: { x: 0, y: 0, width: 1290, height: 1400 } },
               { exclude: { x: 1140, y: 150, width: 150, height: 180 } }
             ],
+            pointRegions: await syncLineRegions(ctx, 'phone'),
             maxDifferingPercent: 0.5,
             reason:
               'the Bitcoin row’s sync indicator can still be turning when the screen is taken'
