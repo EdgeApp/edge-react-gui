@@ -2,7 +2,7 @@ import { describe, expect, it } from '@jest/globals'
 
 import { CheckpointFailure } from '../core/result'
 import { makeDeviceContext } from '../test/deviceContext'
-import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
+import { afterTap, type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
 import {
   DURESS_PIN_RULE,
   DURESS_PIN_SET,
@@ -25,13 +25,9 @@ const TOAST: Record<DuressPinOutcome, string> = {
  */
 function setDuressPinScene(toast: string): FakeDevice {
   const device = makeFakeDevice({ screen: ['^Done$'] })
-  const tapOn = device.tapOn
-  device.tapOn = async (...args) => {
-    const done = await tapOn(...args)
-    if ((args[0] as { text?: string }).text === '^Done$')
-      device.screen.push(toast)
-    return done
-  }
+  afterTap(device, ({ text }, screen) => {
+    if (text === '^Done$') screen.push(toast)
+  })
   return device
 }
 
@@ -41,13 +37,9 @@ function duressModeScene(): FakeDevice {
     screen: [`^${ENABLE_DURESS}$`],
     elements: [{ id: 'chevronBack' }]
   })
-  const tapOn = device.tapOn
-  device.tapOn = async (...args) => {
-    const done = await tapOn(...args)
-    if ((args[0] as { text?: string }).text === `^${ENABLE_DURESS}$`)
-      device.screen.push(SET_DURESS_PIN)
-    return done
-  }
+  afterTap(device, ({ text }, screen) => {
+    if (text === `^${ENABLE_DURESS}$`) screen.push(SET_DURESS_PIN)
+  })
   return device
 }
 
@@ -89,14 +81,11 @@ describe('openSetDuressPin', () => {
 describe('openSetDuressPin, when Set Duress PIN does not come', () => {
   it('looks, and taps Enable Duress Mode once more while it shows', async () => {
     const device = makeFakeDevice({ screen: [`^${ENABLE_DURESS}$`] })
-    const tapOn = device.tapOn
     let taps = 0
-    device.tapOn = async (...args) => {
-      const done = await tapOn(...args)
+    afterTap(device, (_, screen) => {
       // The first tap lands while the scene settles, and opens nothing:
-      if (++taps === 2) device.screen.push(SET_DURESS_PIN)
-      return done
-    }
+      if (++taps === 2) screen.push(SET_DURESS_PIN)
+    })
     await openSetDuressPin(makeDeviceContext(device, 'android'), 'phone')
     expect(device.steps()).toEqual([
       `tapOn ^${ENABLE_DURESS}$`,
@@ -129,14 +118,10 @@ describe('openSetDuressPin, when Set Duress PIN does not come', () => {
 
   it('fails naming the screen when the button has gone, without tapping again', async () => {
     const device = makeFakeDevice({ screen: [`^${ENABLE_DURESS}$`] })
-    const tapOn = device.tapOn
-    device.tapOn = async (...args) => {
-      const done = await tapOn(...args)
+    afterTap(device, (_, screen) => {
       // The tap navigates somewhere else:
-      device.screen.length = 0
-      device.screen.push('Settings')
-      return done
-    }
+      screen.splice(0, screen.length, 'Settings')
+    })
     await expect(
       openSetDuressPin(makeDeviceContext(device, 'android'), 'phone')
     ).rejects.toThrow(
