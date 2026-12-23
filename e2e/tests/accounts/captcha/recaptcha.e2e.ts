@@ -7,6 +7,7 @@ import {
   releaseChallenge,
   requireUnanswered,
   signUpPastWidget,
+  whileHeld,
   widgetRegions,
   widgetText,
   withCaptcha
@@ -71,19 +72,21 @@ export default defineHarness({
           }
         })
         await checkWidget(ctx, 'recaptcha', 'phone')
-        await ctx.checkpoint('checked', {
-          on: 'phone',
-          expect: [
-            { text: CHALLENGE_TITLE_SELECTOR },
-            { text: widgetText('recaptcha') }
-          ],
-          golden: {
-            pointRegions: await widgetRegions(ctx, 'recaptcha', 'phone'),
-            mask: [{ text: RECAPTCHA_NOTICE }]
-          }
+        await whileHeld(ctx, 'recaptcha', since, async () => {
+          await ctx.checkpoint('checked', {
+            on: 'phone',
+            expect: [
+              { text: CHALLENGE_TITLE_SELECTOR },
+              { text: widgetText('recaptcha') }
+            ],
+            golden: {
+              pointRegions: await widgetRegions(ctx, 'recaptcha', 'phone'),
+              mask: [{ text: RECAPTCHA_NOTICE }]
+            }
+          })
+          await requireUnanswered(ctx, since)
+          await closeChallenge(ctx, 'phone')
         })
-        await requireUnanswered(ctx, since)
-        await closeChallenge(ctx, 'phone')
         await releaseChallenge(ctx, 'recaptcha', held)
 
         // The account is made through a challenge as hard as any other:
