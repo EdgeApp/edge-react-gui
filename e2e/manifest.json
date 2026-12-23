@@ -345,7 +345,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 9,
+      "minutes": 10,
       "spec": "accounts/light/backup",
       "file": "e2e/tests/accounts/light/backup.e2e.ts"
     },
@@ -498,7 +498,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 6,
+      "minutes": 7,
       "spec": "accounts/security/credentials",
       "file": "e2e/tests/accounts/security/credentials.e2e.ts"
     },
