@@ -775,7 +775,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 7,
+      "minutes": 8,
       "spec": "accounts/security/credentials",
       "file": "e2e/tests/accounts/security/credentials.e2e.ts"
     },
