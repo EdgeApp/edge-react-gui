@@ -1,4 +1,4 @@
-import { asBoolean, asObject } from 'cleaners'
+import { asArray, asBoolean, asObject, asString } from 'cleaners'
 
 import type { EdgeE2eContext } from '../../../core/context'
 import { defineHarness } from '../../../core/e2eSpec'
@@ -206,10 +206,15 @@ export default defineHarness({
   }
 })
 
+/** A reply's documents, of which only the ids are read. */
+const asIds = asArray(asObject({ _id: asString }))
+
 /** The ids of every account the login server holds, in order. */
 async function accountIds(ctx: EdgeE2eContext): Promise<string[]> {
   const logins = await ctx.stack.control.find('login-logins', {
     _id: { $gt: null }
   })
-  return logins.map(({ _id }) => _id).sort()
+  return asIds(logins)
+    .map(({ _id }) => _id)
+    .sort()
 }
