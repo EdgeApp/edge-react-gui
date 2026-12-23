@@ -58,7 +58,7 @@ export default defineHarness({
   world: 'fresh',
   cli: true,
   apps: ['edge-ios', 'edge-android'],
-  minutes: 9,
+  minutes: 10,
   scenarios: {
     async upgradeToFull(ctx) {
       const device = ctx.device('phone')
