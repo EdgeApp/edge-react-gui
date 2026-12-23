@@ -1319,14 +1319,55 @@ describe('typeUsername', () => {
     expect(device.inputs).toHaveLength(USERNAME_TRIES)
   })
 
-  it('never taps a challenge that covers a wrong name', async () => {
+  /**
+   * A phone on which every typed name raises a challenge, and whose first
+   * `lost` names lose their last letter. A tap above the title closes it.
+   */
+  const challenged = (lost: number): FakeDevice => {
+    const landed = Array.from({ length: lost }, () => () => 'bo')
     const device = makeFakeDevice({
       screen: FIELD,
-      tapMoves: { 'undefined.textInput': show(CHALLENGE_TITLE) },
-      landed: [() => 'bo']
+      boundsOf: {
+        [CHALLENGE_TITLE]: { x: 20, y: 160, width: 200, height: 30 }
+      },
+      tapMoves: { '120, 80': hide(CHALLENGE_TITLE) },
+      landed
     })
-    await expect(type(device)).rejects.toThrow('a challenge covers it')
-    expect(acts(device)).toEqual(TRY.filter(step => step !== 'hierarchy'))
+    const inputText = device.inputText.bind(device)
+    device.inputText = async (...args) => {
+      const done = await inputText(...args)
+      device.screen.push(CHALLENGE_TITLE)
+      return done
+    }
+    return device
+  }
+  const CLOSE = ['tapOn 120, 80', `assertNotVisible ${TITLE}`]
+
+  it('closes a challenge that covers a wrong name, and types again', async () => {
+    const device = challenged(1)
+    const logs: string[] = []
+    await type(device, logs)
+    const typed = TRY.filter(step => step !== 'hierarchy')
+    expect(acts(device)).toEqual([...typed, ...CLOSE, ...typed])
+    // The right name's own challenge is left for the scenario:
+    expect(device.screen).toContain(CHALLENGE_TITLE)
+    expect(logs).toEqual([
+      `username, try 1 of ${USERNAME_TRIES}: after the name was typed the field holds 2 characters that are not the 3 of the name`,
+      'closing the challenge that the wrong name raised'
+    ])
+  })
+
+  it('fails after its last try under a challenge, as it does without one', async () => {
+    const device = challenged(USERNAME_TRIES)
+    await expect(type(device)).rejects.toEqual(
+      new CheckpointFailure(
+        `The username field did not take the name in ${USERNAME_TRIES} tries: after the name was typed the field holds 2 characters that are not the 3 of the name`
+      )
+    )
+    expect(device.inputs).toHaveLength(USERNAME_TRIES)
+    expect(acts(device).filter(step => step === CLOSE[0])).toHaveLength(
+      USERNAME_TRIES - 1
+    )
   })
 
   it('types nothing when the screen lists no username field', async () => {
