@@ -414,6 +414,7 @@ export async function runScenario(
       runDir: handoff.runDir,
       log,
       checkpoint: makeCheckpoint({
+        log,
         device: deviceOf,
         deviceClass: role => devices[role].deviceClass,
         deviceOs: role => ({
