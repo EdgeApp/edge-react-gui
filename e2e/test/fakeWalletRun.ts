@@ -1,4 +1,9 @@
-import type { CheckpointOptions, EdgeE2eContext } from '../core/context'
+import {
+  type CheckpointOptions,
+  type EdgeE2eContext,
+  STANDING_WALLET,
+  type StandingWallet
+} from '../core/context'
 import { cliAnswer, FRESH_ACCOUNT } from './fakePeer'
 import { TEST_SEED } from './seedPhrase'
 import { settle } from './settle'
@@ -26,6 +31,15 @@ export interface WalletRunOptions {
   peer: () => FakePeerWallets
   /** A wallet's first address, by its id. */
   addressOf?: (walletId: string) => string
+  /** What `ctx.standingKeys` answers. */
+  standing?: StandingWallet
+}
+
+/** What `ctx.standingKeys` answers by default. */
+export const FAKE_STANDING: StandingWallet = {
+  walletId: 'standing-wallet-1',
+  name: STANDING_WALLET,
+  transactions: 7
 }
 
 /**
@@ -36,7 +50,13 @@ export async function runWalletSpec(
   scenario: (ctx: EdgeE2eContext) => Promise<void>,
   opts: WalletRunOptions
 ): Promise<WalletRun> {
-  const { steps, plugins, peer, addressOf = () => '' } = opts
+  const {
+    steps,
+    plugins,
+    peer,
+    addressOf = () => '',
+    standing = FAKE_STANDING
+  } = opts
   const logs: string[] = []
   const cli = async (args: string[]): Promise<object> => {
     const [command, option = ''] = args
@@ -67,6 +87,10 @@ export async function runWalletSpec(
     oneRunSeed: async () => {
       steps.push('oneRunSeed')
       return TEST_SEED
+    },
+    standingKeys: async (walletType: string) => {
+      steps.push(`standingKeys ${walletType}`)
+      return standing
     },
     log: (line: string) => logs.push(line),
     checkpoint: async (id: string, { expect = [] }: CheckpointOptions) => {

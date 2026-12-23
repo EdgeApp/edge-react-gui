@@ -32,17 +32,17 @@ npm run -s e2e -- world build|verify <world> --stack <handle file>
 npm run -s e2e -- world capture <world> --stack <id | handle file> --secret --accounts <file> [--as <name>]
 ```
 
-| Path                            | Holds                                                                                                                                                                                    |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                                                                     |
+| Path                            | Holds                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                                                                                                                                                                                                                                                                                                                                |
 | `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `readHierarchy`, `lap`, `createWallet`, `walletMenu`, `walletTypes`, `peerWallets`, `seedAddresses`, `swap`, `edgeCli`, `permissions`, `notifications`, `priceAlert`, `cleanUp`, `edgePeer`, `twoFactor`, `readUntil`, `settings`, `relogin`, `newPhone`, `pollUntil`, `links`, `edgeLogin`, `securitySettings`, `recovery`, `duress`) and fixed `prices` |
-| `core/`                         | the spec, the harness, its context, checkpoints, goldens, media, world tooling, `validate`, the lint, `manifest`, `select`, lanes                                                        |
-| `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it                                                      |
-| `fixtures/`                     | `stack/apiKeys.json` (the app's key pair), `stack/fixedRates.json`, `stack/coinrank.json`, `stack/captcha.json`, and one folder per world under `worlds/`                                |
-| `goldens.json`, `goldens/edge/` | the goldens' folder and stage parents, and one pin per golden checkpoint                                                                                                                 |
-| `lanes.json`                    | the lanes, each with its scenarios in the order they run; see Lanes below                                                                                                                |
-| `manifest.json`                 | every scenario's spec, surfaces, needs, world kind, funds mark, `covers` and its own minutes                                                                                             |
-| `stack/`                        | the control server, copied onto every stack                                                                                                                                              |
+| `core/`                         | the spec, the harness, its context, checkpoints, goldens, media, world tooling, `validate`, the lint, `manifest`, `select`, lanes                                                                                                                                                                                                                                                                                                                   |
+| `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it                                                                                                                                                                                                                                                                                                                 |
+| `fixtures/`                     | `stack/apiKeys.json` (the app's key pair), `stack/fixedRates.json`, `stack/coinrank.json`, `stack/captcha.json`, and one folder per world under `worlds/`                                                                                                                                                                                                                                                                                           |
+| `goldens.json`, `goldens/edge/` | the goldens' folder and stage parents, and one pin per golden checkpoint                                                                                                                                                                                                                                                                                                                                                                            |
+| `lanes.json`                    | the lanes, each with its scenarios in the order they run; see Lanes below                                                                                                                                                                                                                                                                                                                                                                           |
+| `manifest.json`                 | every scenario's spec, surfaces, needs, world kind, funds mark, `covers` and its own minutes                                                                                                                                                                                                                                                                                                                                                        |
+| `stack/`                        | the control server, copied onto every stack                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 ## Writing a spec
 
@@ -68,7 +68,9 @@ A scenario takes an `EdgeE2eContext`: `ctx.device(role)`, the Mason device the
 runner leased for the role; `ctx.platform(role)`; `ctx.app(kind or role)`;
 `ctx.account(role)`, from the world's `accounts.json`; `ctx.freshAccount()` and
 `ctx.newCredentials()`, for an account nobody has used ([below](#fresh-accounts));
-`ctx.oneRunSeed(walletType)`, for a seed nobody has used ([below](#one-run-seeds)); `ctx.stack.control`, the
+`ctx.oneRunSeed(walletType)`, for a seed nobody has used ([below](#one-run-seeds));
+`ctx.standingKeys(walletType)`, for a wallet that already holds transactions
+([below](#standing-keys)); `ctx.stack.control`, the
 stack's control routes; `ctx.secret(name)`, declared names only;
 `ctx.composition`, the modules the app was built from (module → commit, or
 `npm:<version>`; a module the run did not name may be absent);
@@ -235,6 +237,28 @@ the phone lists it too.
 Any failure is a harness error that starts `One-run seed:` and names the CLI
 command, never what it answered.
 
+## Standing keys
+
+`ctx.standingKeys(walletType)` puts a wallet that already holds real
+transactions into the scenario's account, for a scenario that needs history
+nobody has to make: a transaction list, metadata on a transaction. It answers
+`{ walletId, name, transactions }`: the wallet's id, its name ("Standing
+keys", as the app lists it) and how many transactions it held when its key was
+stored. It never answers the key.
+
+The keys are stored once, private, in the testing Space under
+`standing-keys/`, with an `index.json` that lists them by wallet type; they
+come from the Maestro suite's tester accounts. The runner reads the type's
+first key, has the scenario's CLI import it as it is (so the wallet keeps its
+own format and derivation), waits for the wallet to load and names it. A type
+with no stored key, or a key that is not right, is `blocked`; a CLI failure is
+a harness error that starts `Standing keys:` and names the command, never what
+it answered.
+
+- **After `ctx.freshAccount`.** The spec declares `cli: true`, and awaits `ctx.freshAccount()` first: the key goes into the account the CLI is signed in to.
+- **Nothing is sent from it.** Every run that asks for the type shares the wallet. From the call on, `ctx.cli` refuses every command that spends (`SPEND_COMMANDS` in `core/cliCalls.ts`), and the [lint](#the-lint) refuses the spec, under `standing-spend` and `standing-keys`, a rig that sends or a command that spends or gives away keys, as it does a spec on a secret world.
+- **No checkpoint frames an address.** From the call on, `cli.log` holds each command and exit code but no answer, and no CLI engine log is kept: the wallet's transactions hold its addresses and the other side's, which nothing hides. A screenshot or a hierarchy is not hidden either, so take none of a receive screen; the run directory stays private test output.
+
 ## The lint
 
 `validate` loads every spec and checks its shape and the [lanes](#lanes): a role without
@@ -256,11 +280,18 @@ spending their money, under the rule `secret-spend`. In the spec, and in every
 rig and helper it reaches by imports, it refuses:
 
 - an import of a rig whose file or folder name starts with `swap`, `send`, `stake` or `sweep`. So **name a rig that sends a transaction with one of these four**; that is how the lint knows it;
-- the name of a CLI command that spends, as a string anywhere: `spend`, `spend-max`, `approve-swap-quote`, `broadcast-tx` and `split`, which broadcast, and `sweep-private-keys` and `accelerate`, which build a transaction that has no use but to be sent. A new command of either kind joins `SPEND_COMMANDS` in `core/lint.ts`.
+- the name of a CLI command that spends, as a string anywhere: `spend`, `spend-max`, `approve-swap-quote`, `broadcast-tx` and `split`, which broadcast, and `sweep-private-keys` and `accelerate`, which build a transaction that has no use but to be sent. A new command of either kind joins `SPEND_COMMANDS` in `core/cliCalls.ts`, which `ctx.cli` also reads once a scenario takes a [standing key](#standing-keys).
 
 Under the rule `secret-keys`, it refuses the same way the name of a CLI command that gives away a key: `get-display-private-key`, `get-raw-private-key`, `all-keys`, `get-wallet-info`, `get-login-key`, `otp-key`, `get-pin` and `admin-repo-get`, which answer keys or the PIN (and which `ctx.cli` refuses every scenario at run time, as `KEY_EXPORT_COMMANDS` in `core/cliCalls.ts`), and `approve-login-request`, which hands the account's keys to the app that asked. A new one joins `KEY_COMMANDS` in `core/lint.ts`, or `KEY_EXPORT_COMMANDS` when every scenario must be refused it.
 
-These two rules also run on their own when `run`, or a lane, loads such a spec for a scenario: a violation blocks the scenario before it starts (in a `run`, before anything is built, brought up or leased), naming the rule, the file and the line. So a spec tried before any commit or CI is refused too.
+A spec that takes a [standing key](#standing-keys) is held to the same walk
+under the rules `standing-spend` and `standing-keys`, whatever its world. It
+takes one when it, or any rig or helper it reaches, names `standingKeys`: a
+property read (`ctx.standingKeys(…)`), a destructured binding, a parameter or
+any other name (`{ standingKeys }`), or an element read
+(`ctx['standingKeys']`).
+
+These rules also run on their own when `run`, or a lane, loads such a spec for a scenario: a violation blocks the scenario before it starts (in a `run`, before anything is built, brought up or leased), naming the rule, the file and the line. So a spec tried before any commit or CI is refused too.
 
 It cannot see a send made of taps alone.
 
