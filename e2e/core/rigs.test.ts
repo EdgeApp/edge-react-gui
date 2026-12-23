@@ -75,6 +75,7 @@ import {
   unlockSettings
 } from '../rigs/twoFactor'
 import { type FakeCliAnswer, makeCliContext } from '../test/fakeCli'
+import { contextOf } from '../test/fakeContext'
 import {
   commandFailure,
   type FakeDevice,
@@ -109,13 +110,6 @@ import { RATES_DATA } from './rateHistory'
 import { CheckpointFailure, HarnessError } from './result'
 
 const APP = DEVELOP_APP_ID
-
-const contextOf = (device: FakeDevice, logs: string[] = []): EdgeE2eContext =>
-  ({
-    device: () => device,
-    app: () => APP,
-    log: (line: string) => logs.push(line)
-  } as unknown as EdgeE2eContext)
 
 describe('the fake device', () => {
   it('refuses a selector field Mason ignores on a phone, nested or not', async () => {

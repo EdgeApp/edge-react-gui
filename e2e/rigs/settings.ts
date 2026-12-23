@@ -8,11 +8,17 @@ import {
 } from '../core/device'
 import { CheckpointFailure, HarnessError } from '../core/result'
 import { goBack } from './navigation'
+import {
+  type Bounds,
+  middle,
+  nodesWhere,
+  type PlacedNode,
+  screenOf,
+  switchOn
+} from './readHierarchy'
 import { readUntil } from './readUntil'
 import { tapCenter, tapFirm } from './tap'
-import { walletRowId } from './walletList'
-
-type Bounds = NonNullable<HierarchyNode['bounds']>
+import { type NamedWallet, walletRowId } from './walletList'
 
 /**
  * How long a scene is read and scrolled for a row. One read of a long scene
@@ -61,39 +67,12 @@ const WHEEL_TITLE = 'Set Auto Logoff time'
 /** Its button, under them. */
 const WHEEL_SAVE = 'Save'
 
-const middle = (bounds: Bounds): number => bounds.y + bounds.height / 2
-
-/** An element that has its place on the screen. */
-type PlacedNode = HierarchyNode & { bounds: Bounds }
-
-/** Every element with bounds that passes, depth first. */
-function nodesWhere(
-  node: HierarchyNode,
-  passes: (node: PlacedNode) => boolean
-): PlacedNode[] {
-  const placed = node.bounds != null ? (node as PlacedNode) : undefined
-  return [
-    ...(placed != null && passes(placed) ? [placed] : []),
-    ...(node.children ?? []).flatMap(child => nodesWhere(child, passes))
-  ]
-}
-
 /** The bounds of every element that passes, depth first. */
 function boundsOf(
   node: HierarchyNode,
   passes: (node: PlacedNode) => boolean
 ): Bounds[] {
   return nodesWhere(node, passes).map(({ bounds }) => bounds)
-}
-
-async function screenOf(
-  device: EdgeDevice
-): Promise<{ width: number; height: number }> {
-  const screen = await device.screenSize()
-  if (screen == null) {
-    throw new HarnessError('The phone did not say how large its screen is')
-  }
-  return screen
 }
 
 /**
@@ -296,36 +275,7 @@ export async function tapSettingsRow(
 }
 
 /**
- * Whether the switch on a row is on; undefined when the row shows none.
- * Android's has `checked`. An iPhone's has the text `1` or `0`, and no
- * `checked`.
- */
-function switchOn(
-  text: string,
-  label: Bounds,
-  tree: HierarchyNode
-): boolean | undefined {
-  const switches = nodesWhere(
-    tree,
-    ({ bounds, type }) =>
-      type === 'Switch' &&
-      bounds.y < label.y + label.height &&
-      label.y < bounds.y + bounds.height
-  )
-  if (switches.length === 0) return undefined
-  const [{ checked, text: shown }] = switches
-  const state =
-    checked ?? (shown === '1' ? true : shown === '0' ? false : undefined)
-  if (state == null) {
-    throw new HarnessError(
-      `The switch of "${text}" says neither that it is on nor that it is off`
-    )
-  }
-  return state
-}
-
-/**
- * The same, for a row that must have one: a switch that cannot be read is
+ * `switchOn` for a row that must have a switch: one that cannot be read is
  * never taken as off. A row that is not clear may be cut by the screen's
  * foot, where Android lists the row, whose label is its text, and not its
  * switch, so it answers undefined there, for `findRow` to scroll the row
@@ -559,12 +509,6 @@ export async function chooseDenomination(
   await tapFirm(device, { text: ` - ${denomination}` })
   await device.waitForAnimationToEnd({ timeout: SETTLE_MS })
   await goBack(ctx, role)
-}
-
-/** A wallet as the wallet list names it. */
-export interface NamedWallet {
-  name: string
-  code: string
 }
 
 /**
