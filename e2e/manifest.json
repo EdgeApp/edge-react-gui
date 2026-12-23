@@ -1410,6 +1410,64 @@
       "file": "e2e/tests/sync/crossDevice/cli.e2e.ts"
     },
     {
+      "id": "wallets/create/allTypes#dataDriven",
+      "title": "Every creatable wallet type is found by search and created",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/CreateWalletSelectCryptoScene.tsx",
+        "src/components/scenes/CreateWalletEditNameScene.tsx",
+        "src/components/scenes/CreateWalletCompletionScene.tsx",
+        "src/selectors/getCreateWalletList.ts",
+        "src/actions/CreateWalletActions.tsx",
+        "src/util/corePluginsTable.ts",
+        "src/constants/WalletAndCurrencyConstants.ts",
+        "e2e/rigs/createWallet.ts",
+        "e2e/rigs/lap.ts",
+        "e2e/rigs/peerWallets.ts",
+        "e2e/rigs/readHierarchy.ts",
+        "e2e/rigs/readUntil.ts",
+        "e2e/rigs/walletMenu.ts",
+        "e2e/rigs/walletTypes.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 18,
+      "spec": "wallets/create/allTypes",
+      "file": "e2e/tests/wallets/create/allTypes.e2e.ts"
+    },
+    {
       "id": "wallets/import/seed#perRunSeedKeys",
       "title": "A seed imports into many chains at once, and the app shows its keys",
       "kind": "e2e",
@@ -1472,6 +1530,72 @@
       "minutes": 18,
       "spec": "wallets/import/seed",
       "file": "e2e/tests/wallets/import/seed.e2e.ts"
+    },
+    {
+      "id": "wallets/manage/lifecycle#createRenameArchiveRestore",
+      "title": "A wallet is created, renamed, paused and split, its splits are archived, a new login keeps it so, and one is restored",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/CreateWalletSelectCryptoScene.tsx",
+        "src/components/scenes/CreateWalletEditNameScene.tsx",
+        "src/components/scenes/CreateWalletCompletionScene.tsx",
+        "src/selectors/getCreateWalletList.ts",
+        "src/actions/CreateWalletActions.tsx",
+        "src/actions/WalletListMenuActions.tsx",
+        "src/actions/DeleteWalletModalActions.tsx",
+        "src/components/modals/ButtonsModal.tsx",
+        "src/components/modals/WalletListMenuModal.tsx",
+        "src/components/modals/WalletSettingsModal.tsx",
+        "src/components/scenes/WalletRestoreScene.tsx",
+        "src/components/scenes/WalletListScene.tsx",
+        "src/components/cards/WalletRestoreCard.tsx",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "e2e/rigs/createWallet.ts",
+        "e2e/rigs/lap.ts",
+        "e2e/rigs/peerWallets.ts",
+        "e2e/rigs/readHierarchy.ts",
+        "e2e/rigs/readUntil.ts",
+        "e2e/rigs/relogin.ts",
+        "e2e/rigs/settings.ts",
+        "e2e/rigs/walletMenu.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 16,
+      "spec": "wallets/manage/lifecycle",
+      "file": "e2e/tests/wallets/manage/lifecycle.e2e.ts"
     }
   ]
 }
