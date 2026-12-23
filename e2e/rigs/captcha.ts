@@ -16,6 +16,7 @@ import { typeUsername } from './credentials'
 import { launchCleared } from './launch'
 import { finishSignUp, landOnHome, openSignUp } from './signUp'
 import { noBounds, notInHierarchy, tapCenter, tapFirm } from './tap'
+import { waitGone } from './waitGone'
 
 /** The title of the modal that holds a challenge. */
 export const CHALLENGE_TITLE = 'Are you a human?'
@@ -450,10 +451,7 @@ async function challengeGone(
   ctx: EdgeE2eContext,
   role?: string
 ): Promise<void> {
-  await ctx.device(role).assertNotVisible({
-    text: TITLE_TEXT,
-    timeout: ELEMENT_TIMEOUT_MS
-  })
+  await waitGone(ctx, { text: TITLE_TEXT }, role)
 }
 
 /** What the login server's log says of one challenge. */
