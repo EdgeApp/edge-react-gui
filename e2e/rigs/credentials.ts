@@ -5,7 +5,7 @@ import {
   findInHierarchy
 } from '../core/device'
 import { CheckpointFailure } from '../core/result'
-import { CHALLENGE_TITLE } from './challengeModal'
+import { CHALLENGE_TITLE, closeChallenge } from './challengeModal'
 import { readUntil } from './readUntil'
 import { notInHierarchy, tapFirm } from './tap'
 import { waitGone } from './waitGone'
@@ -142,8 +142,9 @@ const describeField = (held: string, username: string): string =>
  * Types a username on the username scene, which may hold another, and returns
  * once the field holds exactly that name. A phone can lose typed text, or a
  * tap on the clear button, so each try empties the field, sees it empty and
- * only then types: a name is never typed after text already there. A
- * challenge over a wrong name ends the tries, since a tap would land on it.
+ * only then types: a name is never typed after text already there. On a stack
+ * that asks for a CAPTCHA the scene raises one for the wrong name too, which
+ * covers the field, so that one is closed before the next try.
  *
  * The scene then asks the login server whether the name is free, which this
  * does not wait for: a CAPTCHA may come first.
@@ -174,10 +175,9 @@ export async function typeUsername(
       )}`
     }
     ctx.log(`username, try ${i} of ${USERNAME_TRIES}: ${problem}`)
-    if (field.covered) {
-      throw new CheckpointFailure(
-        `The username field did not take the name, and a challenge covers it: ${problem}`
-      )
+    if (field.covered && i < USERNAME_TRIES) {
+      ctx.log('closing the challenge that the wrong name raised')
+      await closeChallenge(ctx, role)
     }
   }
   throw new CheckpointFailure(
