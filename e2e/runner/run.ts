@@ -4,8 +4,9 @@
 //   1. load the test file and the harness, and check the harness version;
 //      a spec on a secret world that spends or reaches keys (lint.ts's
 //      `lintSecretSpends`) blocks;
-//   2. read the needs and pick the surface (`--surface`, else the first
-//      whose classes the devices target lists);
+//   2. read the needs and pick the surface (`--surface`, else the first with
+//      a phone listed for each role whose model models.json names, held, free
+//      or excluded, else the first whose classes the devices target lists);
 //   3. check the work target and fetch the testing secrets the run needs
 //      from Mason (the spec's declared ones included) before anything is
 //      procured; a missing one blocks, naming it, and so does a malformed
