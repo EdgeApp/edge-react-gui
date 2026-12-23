@@ -2611,7 +2611,10 @@ export default {
     const c = await bench()
     c.fake.devices.phones[0].name = 'iPhone 15'
     c.fake.devices.phones[0].model = undefined
-    const blocked = await runTest(c.deps, options(c.testFile, { stack: 'p07' }))
+    const blocked = await runTest(
+      c.deps,
+      options(c.testFile, { surface: 'ios-app', stack: 'p07' })
+    )
     assert.equal(blocked.status, 'blocked')
     assert.match(blocked.reason ?? '', /reports no model/)
   })
@@ -2628,7 +2631,7 @@ export default {
       b.fake.devices.phones[0].model = model
       const answer = await runTest(
         b.deps,
-        options(b.testFile, { stack: 'p07' })
+        options(b.testFile, { surface: 'ios-app', stack: 'p07' })
       )
       assert.equal(answer.status, 'blocked')
       assert.equal(
@@ -2644,6 +2647,58 @@ export default {
         false
       )
     }
+  })
+
+  it('picks a surface it can lease a phone for, else blocks on the first', async () => {
+    const b = await bench()
+    const [iPhone, pixel] = b.fake.devices.phones
+    iPhone.model = 'iPhone99,9'
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.equal(result(answer.runDir).surface, 'android-app')
+    // With no such surface, the block names the first one's phone:
+    pixel.model = undefined
+    const blocked = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(blocked.status, 'blocked')
+    assert.match(
+      blocked.reason ?? '',
+      /^phone-1@lab reports the model iPhone99/
+    )
+  })
+
+  it('blocks on a held phone whose model has no name, though none is leased', async () => {
+    const b = await bench()
+    const phone: LanePhone = {
+      label: 'edge-e2e lane-things',
+      held: {
+        device: {
+          id: IOS,
+          platform: 'ios',
+          osVersion: '26.1',
+          model: 'iPhone99,9'
+        },
+        handle: {
+          id: IOS,
+          lease: { id: 'lease-1@lab', device: IOS },
+          renew: async () => ({ id: 'lease-1@lab', device: IOS }),
+          release: async () => undefined
+        },
+        release: async () => undefined
+      }
+    }
+    const answer = await runTest(
+      b.deps,
+      options(b.testFile, { surface: 'ios-app', stack: 'p07', phone })
+    )
+    assert.equal(answer.status, 'blocked')
+    assert.match(
+      answer.reason ?? '',
+      /^phone-1@lab reports the model iPhone99,9, which e2e\/runner\/models\.json does not name/
+    )
+    assert.deepEqual(result(answer.runDir).runner.setupFailed, {
+      phase: 'lease',
+      role: 'phone'
+    })
   })
 
   it('names every phone it blocks on, but none that is excluded', async () => {
