@@ -105,6 +105,14 @@ describe('syncLineRegions', () => {
     }
   )
 
+  it('goes by the nearest box as wide as the screen, not one around it', async () => {
+    const screen = { x: 0, y: 0, width: 393, height: 852 }
+    const around = [{ bounds: screen, children: iPhone15 }]
+    expect(await regions(around, screen)).toEqual([
+      { exclude: { x: 0, y: 98, width: 393, height: 3 } }
+    ])
+  })
+
   it("is the app's failure on a screen without the header", async () => {
     const screen = { x: 0, y: 0, width: 430, height: 932 }
     await expect(regions([{ text: 'Welcome' }], screen)).rejects.toEqual(
