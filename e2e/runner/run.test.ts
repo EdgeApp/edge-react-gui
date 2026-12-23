@@ -2937,7 +2937,7 @@ export default {
     assert.equal(passed.deps.store.objects.size, 1)
   })
 
-  it("fetches only the pins for the leased device's class and OS major", async () => {
+  it("fetches only the leased device's own pin for a checkpoint it has one for", async () => {
     const b = await bench()
     const write = (key: string, bytes: Buffer): void => {
       const pin = join(b.checkout, 'e2e', 'goldens', 'edge', `${key}.sha256`)

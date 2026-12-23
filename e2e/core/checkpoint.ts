@@ -189,7 +189,8 @@ function referencesFor(
       ? { key: pin }
       : { key: pin, image: relative(runDir, image) }
   })
-  // The runner fetches no more than it takes to have one to compare with:
+  // The runner fetches one of them to compare with (its log says why when it
+  // got none), so the others' keys would only name images that are not there:
   const handed = references.filter(({ image }) => image != null)
   return handed.length > 0 ? handed : references
 }
