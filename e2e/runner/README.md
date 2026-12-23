@@ -688,7 +688,8 @@ it; a test file of another checkout blocks. In order:
    `PUSH_FIREBASE_ADMIN` for a delivering stack the run brings up. Then the
    device pre-check, on the same listing of the devices server: a role with
    no physical phone of its class blocks at once (`no <class> on <target>`),
-   and so does one whose every match is excluded, naming them. A phone that
+   and so does one whose every match is excluded, naming them, and one none
+   of whose other matches has a model that `models.json` names. A phone that
    is only busy does not block here; the lease step waits for it. A
    `--stack` handle is read here too, and refused when its push mode is not
    the one the scenario's `stackOptions` ask for. A
@@ -718,8 +719,9 @@ it; a test file of another checkout blocks. In order:
 6. For each role, a lease (Devices). Each leased phone's model and OS, from
    Mason's listing (`model`, named by `models.json`; `platform`, and the
    major of `osVersion`), go into the handoff as `model`, `os` and
-   `osMajor`. A phone that reports no OS version, or a model `models.json`
-   does not name, blocks, since its golden keys cannot be formed.
+   `osMajor`. A phone that reports no OS version blocks, since its golden
+   keys cannot be formed. One whose model `models.json` does not name is
+   never leased (Devices, **Matching**).
 7. The scenario's pinned goldens for each leased phone's class, model and OS
    major, and one other device's image for each checkpoint it has none for,
    fetched into `<run dir>/goldens-in/` (Goldens). Then, for each
