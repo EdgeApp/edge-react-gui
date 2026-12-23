@@ -5,7 +5,7 @@ import {
   type HierarchyNode,
   isCommandFailure
 } from '../core/device'
-import { CheckpointFailure } from '../core/result'
+import { CheckpointFailure, HarnessError } from '../core/result'
 import {
   type Bounds,
   elementsIn,
@@ -46,12 +46,25 @@ export interface AssetGroup {
   search: string
   /** The rows' create keys, from the top; at most three stay clear of the keyboard. */
   rows: string[]
+  /**
+   * Those of them the list has only when the build's configuration turns their
+   * plugin on, and nothing before this checked that it does.
+   */
+  fromBuild?: string[]
 }
 
 type Placed = ReadElement & { bounds: Bounds }
 
 const isPlaced = (element: ReadElement | undefined): element is Placed =>
   element?.bounds != null
+
+/**
+ * Whether Next, which floats over the list, takes a tap on the middle of a
+ * row. The app has it take touches across the whole screen, and from a sixth
+ * of its height above it.
+ */
+const isCovered = (row: Placed, next: ReadElement | undefined): boolean =>
+  isPlaced(next) && middle(row.bounds) >= next.bounds.y - next.bounds.height / 6
 
 /** From Assets, opens the list of wallets to create. */
 export async function openCreateList(
@@ -80,12 +93,21 @@ function listedRows(elements: ReadElement[]): Placed[] {
 const LOST_TAP =
   "the phone lost the tap or the app's list did, which cannot be told apart here"
 
+/** How many rows the first group may have, as the app shows no Next yet. */
+const ROWS_BEFORE_NEXT = 2
+
 /**
  * Picks rows of the create list by searching for them. The field is found
- * once. Each search after that is one read, whose bounds every tap uses, as
- * finding an element takes an iPhone a read of its own. A read counts only
- * when the field holds the search and the group's rows are on top, so no tap
- * lands on a row of the list as it was before. A choice outlasts its search.
+ * once. For a group with no covered row, each search after that is one read,
+ * whose bounds every tap uses, as finding an element takes an iPhone a read of
+ * its own. A read counts only when the field holds the search and the group's
+ * rows are on top, so no tap lands on a row of the list as it was before. A
+ * choice outlasts its search.
+ *
+ * With the keyboard up, a short phone has Next over the third row. A row that
+ * is covered is tapped once the keyboard is away and Next is lower, which
+ * takes one more read, and one more find of the field. The app shows Next only
+ * once something is picked, so the first group must not have a third row.
  *
  * Android then shows each row's switch, and one more read, of half a second,
  * checks that every row was picked. An iPhone joins a row into one element
@@ -105,7 +127,7 @@ export async function selectAssets(
   const started = now()
   await tapFirm(device, { id: FIELD_INPUT })
   let tapped = 0
-  for (const { search, rows } of groups) {
+  for (const { search, rows, fromBuild = [] } of groups) {
     const ids = rows.map(key => `${ROW_PREFIX}${key}`)
     await device.inputText({ text: search })
     let held: string | undefined
@@ -122,13 +144,28 @@ export async function selectAssets(
         return isTyped(held, search) && onTop && isPlaced(clear)
           ? {
               rows: listed.slice(0, ids.length),
-              clear
+              clear,
+              next: elements.find(({ id }) => id === 'nextButton')
             }
           : undefined
       },
       limits
     )
     if (found == null) {
+      const absent = rows.filter(
+        key => !listed.some(({ id }) => id === `${ROW_PREFIX}${key}`)
+      )
+      if (
+        isTyped(held, search) &&
+        absent.length > 0 &&
+        absent.every(key => fromBuild.includes(key))
+      ) {
+        throw new HarnessError(
+          `The search "${search}" shows no ${absent.join(
+            ', '
+          )}, whose plugin only the build's configuration turns on (corePlugins in config.json): turn it on there. If it is on, the app's list lost the row`
+        )
+      }
       const missing = ids.filter((id, i) => listed[i]?.id !== id)
       throw new CheckpointFailure(
         `The search "${search}" did not put ${
@@ -136,13 +173,55 @@ export async function selectAssets(
         } on top of the create list; ${fieldSaid(held, search)}`
       )
     }
+    if (tapped === 0 && rows.length > ROWS_BEFORE_NEXT) {
+      throw new HarnessError(
+        `The search "${search}" has ${rows.length} rows, and Next could come up over the last once the first is picked: pick a group of ${ROWS_BEFORE_NEXT} at most first`
+      )
+    }
     tapped += rows.length
-    for (const row of found.rows) await tapCenter(device, row)
+    let { clear } = found
+    const covered = found.rows.filter(row => isCovered(row, found.next))
+    for (const row of found.rows) {
+      if (!covered.includes(row)) await tapCenter(device, row)
+    }
+    if (covered.length > 0) {
+      await device.hideKeyboard()
+      const wanted = covered.map(({ id }) => id)
+      let under = wanted
+      const uncovered = await readScreen(
+        device,
+        screen => {
+          const elements = elementsIn(screen)
+          const next = elements.find(({ id }) => id === 'nextButton')
+          const rows = listedRows(elements).filter(
+            row => wanted.includes(row.id) && !isCovered(row, next)
+          )
+          under = wanted.filter(id => !rows.some(row => row.id === id))
+          const clear = elements.find(({ id }) => id === FIELD_CLEAR)
+          return under.length === 0 && isPlaced(clear)
+            ? { rows, clear }
+            : undefined
+        },
+        limits
+      )
+      if (uncovered == null) {
+        throw new CheckpointFailure(
+          under.length === 0
+            ? `The search "${search}" lost its clear icon with the keyboard`
+            : `The Next button stayed over ${under.join(', ')}`
+        )
+      }
+      for (const row of uncovered.rows) await tapCenter(device, row)
+      // An iPhone's field has a Cancel button beside it only while it has the
+      // focus, which went with the keyboard, so the icon has moved:
+      clear = uncovered.clear
+    }
     if (ctx.platform(role) === 'android') {
       await requireSwitchedOn(device, ids, limits)
     }
-    // It empties the field and leaves it the focus:
-    await tapCenter(device, found.clear)
+    // It empties the field and leaves it the focus, if it has it:
+    await tapCenter(device, clear)
+    if (covered.length > 0) await tapFirm(device, { id: FIELD_INPUT })
   }
   ctx.log(
     `create list: ${tapped} rows tapped by ${groups.length} searches in ${

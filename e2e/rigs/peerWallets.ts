@@ -56,6 +56,20 @@ export async function peerWallets(ctx: EdgeE2eContext): Promise<PeerWallets> {
   }
 }
 
+/**
+ * Whether the peer has an active wallet of a type, loaded or not. That none
+ * is among the loaded ones alone does not say that the account has none: each
+ * loads by itself, some seconds after it became active.
+ *
+ * Not for a type of `CLI_DISABLED_PLUGINS`, such as `wallet:zcash`: that one is
+ * in neither list, so false would not say that no such wallet is active.
+ */
+export const peerHasType = (
+  { loaded, unloaded }: PeerWallets,
+  type: string
+): boolean =>
+  unloaded.includes(type) || loaded.some(wallet => wallet.type === type)
+
 /** The first receive address of one of the peer's wallets. */
 export async function peerAddress(
   ctx: EdgeE2eContext,
