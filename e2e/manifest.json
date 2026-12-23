@@ -1410,6 +1410,62 @@
       "file": "e2e/tests/sync/crossDevice/cli.e2e.ts"
     },
     {
+      "id": "sync/crossDevice/standingKeys#txMetadata",
+      "title": "A standing wallet's transaction metadata crosses between a phone and the CLI across a new login",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/TransactionDetailsScene.tsx",
+        "src/components/scenes/TransactionListScene.tsx",
+        "src/components/themed/TransactionListRow.tsx",
+        "src/components/modals/TextInputModal.tsx",
+        "src/cli/engine/routes/transactions.ts",
+        "src/cli/engine/routes/keys.ts",
+        "src/cli/engine/routes/wallets.ts",
+        "e2e/runner/standingKeys.ts",
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/newPhone.ts",
+        "e2e/rigs/txDetails.ts",
+        "e2e/rigs/pollUntil.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 9,
+      "spec": "sync/crossDevice/standingKeys",
+      "file": "e2e/tests/sync/crossDevice/standingKeys.e2e.ts"
+    },
+    {
       "id": "wallets/create/allTypes#dataDriven",
       "title": "Every creatable wallet type is found by search and created",
       "kind": "e2e",

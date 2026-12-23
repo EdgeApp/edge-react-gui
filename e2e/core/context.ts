@@ -57,6 +57,13 @@ export interface CheckpointOptions {
    */
   systemScreen?: boolean
   expect?: Expectation[]
+  /**
+   * `false` takes no screenshot and saves none: every other layer still
+   * runs, from the hierarchy. For a screen that shows what no run file may
+   * hold, such as a standing wallet's real transaction id or address. Not
+   * with `golden` or `compare`, which judge the screenshot.
+   */
+  screenshot?: false
   /** Compare the screen with its pinned golden. */
   golden?: GoldenOptions
   /** Ask Mason's AI check whether `prompt` holds of the screen. */
@@ -165,8 +172,14 @@ export interface EdgeE2eContext {
    * and stored transaction count, never the key. The spec declares
    * `cli: true` and awaits `ctx.freshAccount` first. Nothing may be sent from
    * it: from the call on, `ctx.cli` refuses every command that spends, and
-   * the lint refuses the spec a rig or command that does. Take no checkpoint
-   * that frames an address.
+   * the lint refuses the spec a rig or command that does. From the call on,
+   * `cli.log` keeps no answer and writes a txid or an address the scenario
+   * passes as `<withheld>` (`WITHHELD_FLAGS`); a screenshot is not hidden,
+   * so a checkpoint on a screen that frames a transaction id or an address
+   * (the lower half of the details scene, a receive screen) takes
+   * `screenshot: false`. Nor is a hierarchy: a read of such a screen holds
+   * the real transaction id and addresses, and Mason keeps the hierarchy
+   * reads it saves.
    */
   standingKeys: StandingKeys
   stack: {

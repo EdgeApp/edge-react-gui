@@ -15,9 +15,28 @@ export interface FakePeerWallets {
   unloaded?: string[]
 }
 
+/** A transaction of the peer's wallet, as `get-transactions` lists it. */
+export interface FakePeerTx {
+  txid: string
+  metadata?: { name?: string; category?: string; notes?: string }
+}
+
+/** The peer's view of a wallet's transactions at one moment. */
+export interface FakePeerTransactions {
+  /** What `get-num-transactions` answers. */
+  count: number
+  /**
+   * What `get-transactions` lists, newest first: `--limit=1` answers the
+   * first, `--search-string` those whose txid holds it. None by default.
+   */
+  listed?: FakePeerTx[]
+}
+
 export interface WalletRun {
   /** Everything the scenario did, in order: rigs, checkpoints, CLI calls. */
   steps: string[]
+  /** Every CLI call's arguments, in order. */
+  calls: string[][]
   logs: string[]
   /** What ended the scenario, if it failed. */
   error: unknown
@@ -33,6 +52,12 @@ export interface WalletRunOptions {
   addressOf?: (walletId: string) => string
   /** What `ctx.standingKeys` answers. */
   standing?: StandingWallet
+  /** The peer's transactions, by wallet id, at each look. */
+  transactions?: (walletId: string) => FakePeerTransactions
+  /** Each `save-tx-metadata`'s wallet, txid and metadata. */
+  onSaveTxMetadata?: (walletId: string, txid: string, metadata: object) => void
+  /** Each `login-with-password`, a new login of the peer. */
+  onLogin?: () => void
 }
 
 /** What `ctx.standingKeys` answers by default. */
@@ -55,12 +80,21 @@ export async function runWalletSpec(
     plugins,
     peer,
     addressOf = () => '',
-    standing = FAKE_STANDING
+    standing = FAKE_STANDING,
+    transactions = (): FakePeerTransactions => ({ count: 0 }),
+    onSaveTxMetadata = () => {},
+    onLogin = () => {}
   } = opts
   const logs: string[] = []
+  const calls: string[][] = []
   const cli = async (args: string[]): Promise<object> => {
     const [command, option = ''] = args
+    calls.push(args)
     steps.push(`cli ${command}`)
+    /** The value of a `--name=value` argument. */
+    const flag = (name: string): string =>
+      args.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3) ??
+      ''
     let answer: object = {}
     if (command === 'engine-config') {
       answer = { plugins }
@@ -70,9 +104,36 @@ export async function runWalletSpec(
         currencyWallets: loaded,
         unloadedWallets: unloaded.map(walletType => ({ walletType }))
       }
+    } else if (command === 'wait-for-all-wallets') {
+      const { unloaded = [] } = peer()
+      answer = {
+        unloadedWallets: unloaded.map(walletType => ({
+          pluginId: null,
+          walletType
+        }))
+      }
+    } else if (command === 'login-with-password') {
+      onLogin()
     } else if (command === 'get-addresses') {
       const id = option.replace('--wallet-id=', '')
       answer = { addresses: [{ publicAddress: addressOf(id) }] }
+    } else if (command === 'get-num-transactions') {
+      answer = { numTransactions: transactions(flag('wallet-id')).count }
+    } else if (command === 'get-transactions') {
+      const { listed = [] } = transactions(flag('wallet-id'))
+      const search = flag('search-string')
+      const matched =
+        search === '' ? listed : listed.filter(tx => tx.txid.includes(search))
+      answer = {
+        transactions: args.includes('--limit=1') ? matched.slice(0, 1) : matched
+      }
+    } else if (command === 'save-tx-metadata') {
+      onSaveTxMetadata(
+        flag('wallet-id'),
+        flag('txid'),
+        JSON.parse(flag('metadata')) as object
+      )
+      answer = { ok: true }
     }
     return { ...cliAnswer(answer), json: answer }
   }
@@ -93,8 +154,15 @@ export async function runWalletSpec(
       return standing
     },
     log: (line: string) => logs.push(line),
-    checkpoint: async (id: string, { expect = [] }: CheckpointOptions) => {
-      steps.push(`checkpoint ${id} ${JSON.stringify(expect)}`)
+    checkpoint: async (
+      id: string,
+      { expect = [], screenshot }: CheckpointOptions
+    ) => {
+      steps.push(
+        `checkpoint ${id} ${JSON.stringify(expect)}${
+          screenshot === false ? ' (no screenshot)' : ''
+        }`
+      )
     }
   } as unknown as EdgeE2eContext
   const error = await settle(
@@ -103,5 +171,5 @@ export async function runWalletSpec(
       (error: unknown) => error
     )
   )
-  return { steps, logs, error }
+  return { steps, calls, logs, error }
 }
