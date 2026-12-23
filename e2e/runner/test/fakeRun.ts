@@ -16,7 +16,13 @@ import type { HarnessModule, PushMode, StackHandle } from '../harness'
 import type { RunDeps, StackUpOptions } from '../run'
 import { makeFakeControl } from './fakeControl'
 import type { FakeMason } from './fakeMason'
-import { testConfig } from './fakes'
+import { fakeSpaces, testConfig } from './fakes'
+
+/** The testing Space's key in a run's dependencies. */
+export const TESTING_KEY = {
+  accessKey: 'test-access',
+  secretKey: 'test-secret'
+}
 
 /** What the fake CLI answers, a fresh account's steps among them. */
 const CLI_ANSWERS: Record<string, object> = {
@@ -86,7 +92,7 @@ export async function runScenario(spec, scenario, handoff, live, opts) {
       accountRoles.push(role)
       return Object.values(live.worlds ?? {}).flat().find(row => row.role === role)
     }
-    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli, accounts: live.accounts, oneRunSeed: live.oneRunSeed, log: opts?.log, account })
+    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli, accounts: live.accounts, oneRunSeed: live.oneRunSeed, standingKeys: live.standingKeys, log: opts?.log, account })
     if (typeof answer === 'string') status = answer
   } catch (error) {
     status = error.status ?? 'failed'
@@ -242,17 +248,21 @@ export function runDeps(
   lines: string[]
   events: string[]
   store: ReturnType<typeof memoryStore>
+  /** The testing Space's objects, empty until a test puts some. */
+  spaces: ReturnType<typeof fakeSpaces>
 } {
   const config = { ...testConfig(), apps: { 'edge-ios': 'co.edgesecure.app' } }
   const lines: string[] = []
   const events: string[] = []
   const store = memoryStore()
+  const spaces = fakeSpaces()
   let clock = 0
   const deps = {
     config,
     lines,
     events,
     store,
+    spaces,
     say: (line: string) => lines.push(line),
     now: () => new Date(Date.UTC(2026, 11, 4, 12, 0, 0) + clock),
     // Milliseconds, as `Date.now` gives them:
@@ -304,6 +314,10 @@ export function runDeps(
         }
       }),
     goldens: async () => store,
+    testingStore: async () => ({
+      s3: spaces,
+      space: { key: TESTING_KEY, bucket: 'fixture-bucket' }
+    }),
     secretWorld: async (_checkout: string, world: string) => {
       throw new Error(`no secret world ${world}`)
     },
@@ -336,6 +350,9 @@ export function runDeps(
             },
             abort: () => {
               events.push('cli abort')
+            },
+            withholdAnswers: () => {
+              events.push('cli withhold')
             }
           }
         }

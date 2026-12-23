@@ -3,7 +3,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 
 import ts from 'typescript'
 
-import { KEY_EXPORT_COMMANDS } from './cliCalls'
+import { KEY_EXPORT_COMMANDS, SPEND_COMMANDS } from './cliCalls'
 import type { EdgeE2eSpec } from './e2eSpec'
 import { walkFiles } from './files'
 import {
@@ -366,21 +366,8 @@ export function lintGoldens(
  */
 const SPEND_RIG = /^(?:swap|send|stake|sweep)/i
 
-/**
- * The CLI's commands that broadcast a transaction, and the two that only
- * build one, `sweep-private-keys` and `accelerate`, since a spec has no use
- * for either but to send it. Those that build or sign any other,
- * `make-spend` and `sign-tx`, send nothing without `broadcast-tx`.
- */
-export const SPEND_COMMANDS = new Set([
-  'spend',
-  'spend-max',
-  'sweep-private-keys',
-  'approve-swap-quote',
-  'broadcast-tx',
-  'accelerate',
-  'split'
-])
+/** `core/cliCalls.ts` holds it, beside the commands `ctx.cli` refuses. */
+export { SPEND_COMMANDS }
 
 /**
  * The CLI's commands that answer an account's or a wallet's keys, the same
@@ -415,38 +402,73 @@ function moduleNameOf(node: ts.Node): ts.StringLiteralLike | undefined {
 }
 
 /**
- * No spec on a secret world spends from it, whose accounts hold real money:
- * neither the spec nor a rig it reaches may import a rig that sends, or name
- * a CLI command that spends (`secret-spend`), or one that reveals or hands
- * over keys (`secret-keys`). A command's name alone is refused, so one
- * held in a constant is caught. Taps that send are not seen here: the runner
- * looks for new outgoing transactions after the lane.
+ * The file an import of `target` reaches, when the walk follows it: a rig, or
+ * a helper beside the spec; core/ holds no step that sends.
  */
-export function lintSecretSpends(
+function followedFile(e2eDir: string, target: string): string | undefined {
+  const followed = [
+    resolve(e2eDir, 'rigs') + sep,
+    resolve(e2eDir, 'tests') + sep
+  ]
+  const found = MODULE_FILES.map(end => target + end).find(
+    at => existsSync(at) && statSync(at).isFile()
+  )
+  return found != null && followed.some(dir => found.startsWith(dir))
+    ? found
+    : undefined
+}
+
+/** A source file, parsed. */
+function parsed(path: string): ts.SourceFile {
+  return ts.createSourceFile(
+    path,
+    readFileSync(path, 'utf8'),
+    ts.ScriptTarget.Latest
+  )
+}
+
+/** A file and every rig or helper it reaches by its imports, as the walk follows them. */
+function reachedFrom(e2eDir: string, path: string): Set<string> {
+  const files = new Set([path])
+  for (const file of files) {
+    const visit = (node: ts.Node): void => {
+      const name = moduleNameOf(node)
+      if (name?.text.startsWith('.') === true) {
+        const found = followedFile(e2eDir, resolve(dirname(file), name.text))
+        if (found != null) files.add(found)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(parsed(file))
+  }
+  return files
+}
+
+/** The rule names one walk reports under. */
+interface SpendRules {
+  spend: string
+  keys: string
+}
+
+/**
+ * Walks each file, and every rig or helper beside a spec it reaches by its
+ * imports, refusing an import of a rig that sends, or a string naming a CLI
+ * command that spends (`rules.spend`) or that reveals or hands over keys
+ * (`rules.keys`).
+ */
+function lintSpendsFrom(
   e2eDir: string,
-  specs: Array<{ file: string; spec: EdgeE2eSpec }>
+  paths: string[],
+  rules: SpendRules
 ): LintViolation[] {
   const rigsDir = resolve(e2eDir, 'rigs') + sep
-  const followed = [rigsDir, resolve(e2eDir, 'tests') + sep]
   const out: LintViolation[] = []
   // Each file once, however many specs reach it. It grows as it is walked:
-  const files = new Set(
-    specs
-      .filter(({ spec }) => (spec.fixtures ?? []).some(isSecretWorld))
-      .map(({ file }) => resolve(file))
-  )
+  const files = new Set(paths)
   for (const path of files) {
     const file = relative(e2eDir, path)
-    const root = ts.createSourceFile(
-      path,
-      readFileSync(path, 'utf8'),
-      ts.ScriptTarget.Latest
-    )
-    const refuse = (
-      node: ts.Node,
-      text: string,
-      rule = 'secret-spend'
-    ): void => {
+    const root = parsed(path)
+    const refuse = (node: ts.Node, text: string, rule = rules.spend): void => {
       const { line } = root.getLineAndCharacterOfPosition(node.getStart(root))
       out.push({ file, line: line + 1, rule, text })
     }
@@ -462,13 +484,8 @@ export function lintSecretSpends(
         ) {
           refuse(name, `imports ${basename(target)}, a rig that sends`)
         }
-        const found = MODULE_FILES.map(end => target + end).find(
-          at => existsSync(at) && statSync(at).isFile()
-        )
-        // A rig, or a helper beside the spec; core/ holds no step that sends:
-        if (found != null && followed.some(dir => found.startsWith(dir))) {
-          files.add(found)
-        }
+        const found = followedFile(e2eDir, target)
+        if (found != null) files.add(found)
       } else if (
         name == null &&
         ts.isStringLiteralLike(node) &&
@@ -483,7 +500,7 @@ export function lintSecretSpends(
         refuse(
           node,
           `names the CLI command ${node.text}, which gives away keys`,
-          'secret-keys'
+          rules.keys
         )
       }
       ts.forEachChild(node, visit)
@@ -491,4 +508,71 @@ export function lintSecretSpends(
     visit(root)
   }
   return out
+}
+
+/**
+ * No spec on a secret world spends from it, whose accounts hold real money:
+ * neither the spec nor a rig it reaches may import a rig that sends, or name
+ * a CLI command that spends (`secret-spend`), or one that reveals or hands
+ * over keys (`secret-keys`). A command's name alone is refused, so one
+ * held in a constant is caught. Taps that send are not seen here: the runner
+ * looks for new outgoing transactions after the lane.
+ */
+export function lintSecretSpends(
+  e2eDir: string,
+  specs: Array<{ file: string; spec: EdgeE2eSpec }>
+): LintViolation[] {
+  return lintSpendsFrom(
+    e2eDir,
+    specs
+      .filter(({ spec }) => (spec.fixtures ?? []).some(isSecretWorld))
+      .map(({ file }) => resolve(file)),
+    { spend: 'secret-spend', keys: 'secret-keys' }
+  )
+}
+
+/**
+ * Whether a source file reaches for `standingKeys`: a property read
+ * (`ctx.standingKeys`), a destructured binding or any other name
+ * (`{ standingKeys }`), or an element read (`ctx['standingKeys']`). Any of
+ * them counts, so a spec cannot slip past the walk by how it spells the call.
+ */
+function usesStandingKeys(path: string): boolean {
+  const found = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) && node.text === 'standingKeys') ||
+    (ts.isElementAccessExpression(node) &&
+      ts.isStringLiteralLike(node.argumentExpression) &&
+      node.argumentExpression.text === 'standingKeys') ||
+    ts.forEachChild(node, found) === true
+  return found(parsed(path))
+}
+
+/**
+ * No spec that takes a standing key (`ctx.standingKeys`) spends from it or
+ * reads it back: the walk `lintSecretSpends` makes, under `standing-spend`
+ * and `standing-keys`. A spec takes one when it, or any rig or helper it
+ * reaches, names `standingKeys`. A standing wallet holds real transactions,
+ * and its key is shared by every run that asks for it.
+ */
+export function lintStandingSpends(
+  e2eDir: string,
+  specs: Array<{ file: string; spec: EdgeE2eSpec }>
+): LintViolation[] {
+  // Each file read once, however many specs reach it:
+  const named = new Map<string, boolean>()
+  return lintSpendsFrom(
+    e2eDir,
+    specs
+      .map(({ file }) => resolve(file))
+      .filter(
+        path =>
+          existsSync(path) &&
+          [...reachedFrom(e2eDir, path)].some(file => {
+            let uses = named.get(file)
+            if (uses == null) named.set(file, (uses = usesStandingKeys(file)))
+            return uses
+          })
+      ),
+    { spend: 'standing-spend', keys: 'standing-keys' }
+  )
 }

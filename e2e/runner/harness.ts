@@ -117,6 +117,7 @@ export interface HarnessModule {
       cli?: unknown
       accounts?: unknown
       oneRunSeed?: unknown
+      standingKeys?: unknown
       /** Secret world → its accounts. */
       worlds?: Record<string, WorldAccount[]>
       hide?: (value: unknown) => unknown

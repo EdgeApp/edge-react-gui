@@ -85,6 +85,22 @@ export const KEY_EXPORT_COMMANDS = new Set([
 ])
 
 /**
+ * The CLI's commands that broadcast a transaction, and the two that only
+ * build one, `sweep-private-keys` and `accelerate`, since a spec has no use
+ * for either but to send it. Those that build or sign any other,
+ * `make-spend` and `sign-tx`, send nothing without `broadcast-tx`.
+ */
+export const SPEND_COMMANDS = new Set([
+  'spend',
+  'spend-max',
+  'sweep-private-keys',
+  'approve-swap-quote',
+  'broadcast-tx',
+  'accelerate',
+  'split'
+])
+
+/**
  * Commands whose positional is a repo's sync key, which would reach `ps` and
  * cli.log's command line (`admin-repo-get` is refused above as well).
  */

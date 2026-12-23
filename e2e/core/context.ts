@@ -3,7 +3,8 @@ import {
   callCli,
   type CliOptions,
   type CliResult,
-  type CliRunner
+  type CliRunner,
+  SPEND_COMMANDS
 } from './cliCalls'
 import type { ControlClient, StackHandle } from './control'
 import type { EdgeDevice, ElementSelector } from './device'
@@ -110,6 +111,24 @@ export type OneRunSeed = (walletType: string) => Promise<string>
 /** The name of the wallet a one-run seed comes from, as the app lists it. */
 export const ONE_RUN_WALLET = 'One-run seed'
 
+/** A standing wallet in the scenario's account: never its key. */
+export interface StandingWallet {
+  walletId: string
+  /** `STANDING_WALLET`, the name the app lists it by. */
+  name: string
+  /** How many transactions it held when its key was stored. */
+  transactions: number
+}
+
+/**
+ * The runner's side of `ctx.standingKeys`: imports a stored key of the type
+ * into the account the scenario's CLI is signed in to.
+ */
+export type StandingKeys = (walletType: string) => Promise<StandingWallet>
+
+/** The name a standing wallet is given, as the app lists it. */
+export const STANDING_WALLET = 'Standing keys'
+
 /** What a scenario sees: its devices, apps, accounts and stack, checkpoints and media. */
 export interface EdgeE2eContext {
   device: (role?: string) => EdgeDevice
@@ -139,6 +158,17 @@ export interface EdgeE2eContext {
    * or in a hierarchy that Mason saves.
    */
   oneRunSeed: OneRunSeed
+  /**
+   * Imports a stored key of the type (such as `wallet:bitcoin`), of a wallet
+   * that already holds transactions, into the account the scenario's CLI is
+   * signed in to, names the wallet "Standing keys", and answers its id, name
+   * and stored transaction count, never the key. The spec declares
+   * `cli: true` and awaits `ctx.freshAccount` first. Nothing may be sent from
+   * it: from the call on, `ctx.cli` refuses every command that spends, and
+   * the lint refuses the spec a rig or command that does. Take no checkpoint
+   * that frames an address.
+   */
+  standingKeys: StandingKeys
   stack: {
     name: string
     hosts: StackHandle['hosts']
@@ -196,6 +226,8 @@ export interface ContextParts {
   accountMaker?: AccountMaker
   /** The runner's maker of one-run seeds. */
   oneRunSeed?: OneRunSeed
+  /** The runner's importer of standing keys. */
+  standingKeys?: StandingKeys
   checkpoint: EdgeE2eContext['checkpoint']
   recordScreen: EdgeE2eContext['recordScreen']
   streamScreen: EdgeE2eContext['streamScreen']
@@ -227,6 +259,9 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
     }
     return parts.accountMaker
   }
+
+  // Set by the first `ctx.standingKeys`; from then on nothing spends:
+  let standing = false
 
   const platform = (role?: string): Platform =>
     SURFACE_PLATFORM[classSurface(pick(role).deviceClass)]
@@ -265,6 +300,16 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
       }
       return await parts.oneRunSeed(walletType)
     },
+    async standingKeys(walletType) {
+      if (parts.cli == null) {
+        throw new HarnessError("ctx.standingKeys needs the spec's cli: true")
+      }
+      if (parts.standingKeys == null) {
+        throw new HarnessError('The runner gave no standing keys')
+      }
+      standing = true
+      return await parts.standingKeys(walletType)
+    },
     stack: parts.stack,
     composition: parts.composition ?? {},
     secret(name) {
@@ -278,6 +323,11 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
     async cli(args, opts = {}) {
       if (parts.cli == null) {
         throw new HarnessError("ctx.cli needs the spec's cli: true")
+      }
+      if (standing && SPEND_COMMANDS.has(args[0])) {
+        throw new HarnessError(
+          `ctx.cli: ${args[0]} spends, and nothing is sent from a standing wallet`
+        )
       }
       return await callCli(parts.cli, args, opts, parts.log)
     },
