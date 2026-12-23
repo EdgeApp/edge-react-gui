@@ -7,7 +7,7 @@ import {
 import { CheckpointFailure } from '../core/result'
 import { CHALLENGE_TITLE, closeChallenge } from './challengeModal'
 import { readUntil } from './readUntil'
-import { notInHierarchy, tapFirm } from './tap'
+import { tapFirm } from './tap'
 import { waitGone } from './waitGone'
 
 /**
@@ -103,6 +103,8 @@ interface UsernameField {
  * Reads the username field until it holds `text`, or the time is up, and
  * answers the last read. Both phones list the field by its id with its text
  * as the node's own, under a challenge too, and an empty one with no text.
+ * So a field that no read has by then is the app's failure: it crashed, or
+ * left the scene.
  */
 async function readUsername(
   device: EdgeDevice,
@@ -125,7 +127,9 @@ async function readUsername(
     },
     FIELD_PAUSE_MS
   )
-  if (last.field == null) throw notInHierarchy('username field')
+  if (last.field == null) {
+    throw new CheckpointFailure('The username field is not on screen')
+  }
   return last.field
 }
 
