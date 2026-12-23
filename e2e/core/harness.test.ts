@@ -810,6 +810,43 @@ describe('runScenario checks the handoff first', () => {
         reason: expect.stringContaining('The runner gave no account functions')
       })
     })
+
+    const importsSeed = async (ctx: EdgeE2eContext): Promise<void> => {
+      await ctx.oneRunSeed('wallet:bitcoin')
+    }
+
+    it('answer a one-run seed for the wallet type asked for', async () => {
+      const oneRunSeed = jest.fn(async () => 'a made seed')
+      let seed: string | undefined
+      const result = await runWith(
+        async ctx => {
+          seed = await ctx.oneRunSeed('wallet:bitcoin')
+        },
+        { oneRunSeed }
+      )
+      expect(result.status).toBe('passed')
+      expect(seed).toBe('a made seed')
+      expect(oneRunSeed.mock.calls).toEqual([['wallet:bitcoin']])
+    })
+
+    it('need cli: true for a one-run seed', async () => {
+      const oneRunSeed = jest.fn(async () => 'a made seed')
+      const result = await runWith(importsSeed, { oneRunSeed }, false)
+      expect(result).toMatchObject({
+        status: 'harness-error',
+        reason: expect.stringContaining(
+          "ctx.oneRunSeed needs the spec's cli: true"
+        )
+      })
+      expect(oneRunSeed).not.toHaveBeenCalled()
+    })
+
+    it('are a harness error when the runner gave no one-run seeds', async () => {
+      expect(await runWith(importsSeed)).toMatchObject({
+        status: 'harness-error',
+        reason: expect.stringContaining('The runner gave no one-run seeds')
+      })
+    })
   })
 
   it("gives a scenario the run's composition", async () => {

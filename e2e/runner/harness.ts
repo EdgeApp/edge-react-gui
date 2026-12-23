@@ -116,6 +116,7 @@ export interface HarnessModule {
       edgeDevice: unknown
       cli?: unknown
       accounts?: unknown
+      oneRunSeed?: unknown
       /** Secret world → its accounts. */
       worlds?: Record<string, WorldAccount[]>
       hide?: (value: unknown) => unknown
