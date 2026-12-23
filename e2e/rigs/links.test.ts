@@ -5,7 +5,7 @@ import type { HierarchyNode } from '../core/device'
 import { CheckpointFailure, HarnessError } from '../core/result'
 import { makeDeviceContext } from '../test/deviceContext'
 import { inTurn, makeFakeClock } from '../test/fakeClock'
-import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
+import { afterTap, type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
 import { PHONE_SYNC_MS } from './edgeCli'
 import {
   acceptScamWarning,
@@ -650,15 +650,11 @@ describe('acceptScamWarning', () => {
 
   it('agrees, then confirms, and checks the warning has gone', async () => {
     const device = makeFakeDevice({ screen: [SCAM_WARNING, AGREE] })
-    const tapOn = device.tapOn
-    device.tapOn = async (params, opts) => {
-      const result = await tapOn(params, opts)
-      if (typeof params !== 'object') return result
+    afterTap(device, ({ text }, screen) => {
       // The agreement brings Confirm & Finish, which closes the warning:
-      if (params.text === AGREE) device.screen.push(CONFIRM)
-      if (params.text === CONFIRM) device.screen.length = 0
-      return result
-    }
+      if (text === AGREE) screen.push(CONFIRM)
+      if (text === CONFIRM) screen.length = 0
+    })
     await acceptScamWarning(makeDeviceContext(device), 'phone')
     expect(device.steps()).toEqual([
       `assertVisible ${SCAM_WARNING}`,
@@ -674,13 +670,9 @@ describe('acceptScamWarning', () => {
 
   it('does not untick an agreement already given', async () => {
     const device = makeFakeDevice({ screen: [SCAM_WARNING, AGREE, CONFIRM] })
-    const tapOn = device.tapOn
-    device.tapOn = async (params, opts) => {
-      const result = await tapOn(params, opts)
-      if (typeof params === 'object' && params.text === CONFIRM)
-        device.screen.length = 0
-      return result
-    }
+    afterTap(device, ({ text }, screen) => {
+      if (text === CONFIRM) screen.length = 0
+    })
     await acceptScamWarning(makeDeviceContext(device), 'phone')
     expect(device.steps()).not.toContain(`tapOn ${AGREE}`)
     expect(device.steps()).toContain(`tapOn ${CONFIRM}`)
