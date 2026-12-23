@@ -2,6 +2,7 @@
  * @jest-environment node
  */
 import { describe, expect, it } from '@jest/globals'
+import { base16 } from 'rfc4648'
 
 import { P3_PROFILE, withChunk, withProfile } from '../test/colourPng'
 import { colourSpaceOf, inSrgb } from './imageColour'
@@ -14,7 +15,7 @@ const row = (...colours: number[][]): Buffer =>
     height: 1,
     data: Buffer.from(colours.flatMap(rgb => [...rgb, 255]))
   })
-const hex = (text: string): Buffer => Buffer.from(text, 'hex')
+const hex = (text: string): Buffer => Buffer.from(base16.parse(text))
 
 /** hCaptcha's teal, as one phone wrote it in sRGB and another in Display P3. */
 const TEAL = [0, 131, 143]
