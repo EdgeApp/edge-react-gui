@@ -186,7 +186,7 @@ describe('normalizedNeeds', () => {
       cli: false,
       stack: 'isolated',
       stackOptions: {},
-      minutes: { hello: 5 }
+      minutes: { hello: 7 }
     })
     expect(normalizedNeeds({ ...hello, fixtures: undefined }).fixtures).toEqual(
       []
@@ -712,7 +712,7 @@ describe('manifest', () => {
       apps: ['edge-ios', 'edge-android'],
       secrets: [],
       costUsd: 0,
-      minutes: 5,
+      minutes: 7,
       spec: 'accounts/login/wallets',
       file: 'e2e/tests/accounts/login/wallets.e2e.ts'
     })
