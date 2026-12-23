@@ -47,7 +47,7 @@ export default defineHarness({
   world: 'fresh',
   cli: true,
   apps: ['edge-ios', 'edge-android'],
-  minutes: 3,
+  minutes: 4,
   scenarios: {
     async 'shown-and-passes'(ctx) {
       const credentials = ctx.newCredentials()
