@@ -24,7 +24,8 @@ export type { AICheckResult, HierarchyNode, StepResult }
 /**
  * How long a step waits for its element unless it says otherwise: a rig's
  * tap or assert, and a checkpoint's `expect`. An iPhone's deep hierarchy
- * snapshot takes seconds, so nothing waits less than this.
+ * snapshot takes seconds, so nothing waits less than this but the second
+ * question of `assertGone`.
  */
 export const ELEMENT_TIMEOUT_MS = 15000
 
