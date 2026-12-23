@@ -52,6 +52,14 @@ const TITLE = 'Are you a human'
 
 const MAXIMUMS = { altcha: 1, hcaptcha: 2, procaptcha: 3, recaptcha: 4 }
 
+/** The login server's own. */
+const DEFAULTS = {
+  altcha: 1000000,
+  hcaptcha: 1000000,
+  procaptcha: 1000000,
+  recaptcha: 1000000
+}
+
 /** A phone on a stack whose login server has settings and a log. */
 interface FakeStack {
   ctx: EdgeE2eContext
@@ -128,14 +136,32 @@ describe('withCaptcha', () => {
     expect(stack.logs).toEqual(['login-settings: mode off'])
   })
 
-  it('leaves a document that had no maximums without them', async () => {
-    const stack = makeStack()
-    await withCaptcha(stack.ctx, 'hcaptcha', async () => {
-      await holdChallenge(stack.ctx, 'hcaptcha', 'hcaptcha')
-    })
-    expect(stack.settings).not.toHaveProperty('altchaMaximums')
-    expect(stack.settings).toMatchObject(settingsFixture())
-  })
+  it.each([undefined, null, { altcha: 1 }])(
+    "gives a document with the maximums %j the server's defaults",
+    async altchaMaximums => {
+      const stack = makeStack({ altchaMaximums })
+      const { putDocs } = stack.ctx.stack.control
+      const written: unknown[] = []
+      stack.ctx.stack.control.putDocs = async (db, docs) => {
+        written.push(docs[0].altchaMaximums)
+        await putDocs(db, docs)
+      }
+      await withCaptcha(stack.ctx, 'hcaptcha', async () => {
+        await holdChallenge(stack.ctx, 'hcaptcha', 'hcaptcha')
+      })
+      // Never a missing map, which the login server would write back itself:
+      expect(written).toEqual([
+        { ...DEFAULTS, hcaptcha: HELD_MAXIMUM },
+        DEFAULTS
+      ])
+      expect(stack.settings).toMatchObject({
+        ...settingsFixture(),
+        altchaMaximums: DEFAULTS
+      })
+      // It was never held, so nothing says that it was:
+      expect(stack.logs).toEqual(['login-settings: mode off'])
+    }
+  )
 
   it('puts everything back after a body that throws, and throws its error', async () => {
     const stack = makeStack({ altchaMaximums: MAXIMUMS })
@@ -259,17 +285,7 @@ describe('withCaptcha', () => {
   }
 
   it.each([
-    [
-      'no maximums',
-      undefined,
-      // Never a missing map, which the login server would write back itself:
-      {
-        altcha: 1000000,
-        hcaptcha: 1000000,
-        procaptcha: 1000000,
-        recaptcha: 1000000
-      }
-    ],
+    ['no maximums', undefined, DEFAULTS],
     [
       'maximums of its own',
       MAXIMUMS,
@@ -367,7 +383,7 @@ describe('holdChallenge and releaseChallenge', () => {
       recaptcha: 1000000
     })
     await releaseChallenge(stack.ctx, 'procaptcha-pass', held)
-    expect(stack.settings).not.toHaveProperty('altchaMaximums')
+    expect(stack.settings.altchaMaximums).toEqual(DEFAULTS)
   })
 })
 

@@ -22,17 +22,23 @@ const TITLE_TEXT = 'Are you a human'
  */
 export const OFF_SIGN_UP_RATES = { altcha: 1000000000 }
 
+/**
+ * The Altcha maximums as the login server cleans them: one for each kind of
+ * challenge, and it drops the whole map when one is missing.
+ */
+const asMaximums = asObject({
+  altcha: asNumber,
+  hcaptcha: asNumber,
+  procaptcha: asNumber,
+  recaptcha: asNumber
+})
+type Maximums = ReturnType<typeof asMaximums>
+
 /** The login server's kinds of challenge. */
-const CHALLENGE_TYPES = [
-  'altcha',
-  'hcaptcha',
-  'procaptcha',
-  'recaptcha'
-] as const
-export type ChallengeType = (typeof CHALLENGE_TYPES)[number]
+export type ChallengeType = keyof Maximums
 
 /** Below which number each kind's Altcha is hidden, by the server's default. */
-const DEFAULT_MAXIMUMS: Record<ChallengeType, number> = {
+const DEFAULT_MAXIMUMS: Maximums = {
   altcha: 1000000,
   hcaptcha: 1000000,
   procaptcha: 1000000,
@@ -48,22 +54,12 @@ export const HELD_MAXIMUM = 2000000000
 type CouchDoc = Awaited<ReturnType<ControlClient['find']>>[number]
 
 /**
- * The `altchaMaximums` a `settings` document held, as `holdChallenge` hands
- * them over for `releaseChallenge`; undefined for a document without any.
+ * The stack's own Altcha maximums, as `holdChallenge` hands them over for
+ * `releaseChallenge`.
  */
 export interface HeldMaximums {
-  altchaMaximums: unknown
+  altchaMaximums: Maximums
 }
-
-/** The server's own shape: it drops the whole map when one kind is missing. */
-const asMaximums = asMaybe(
-  asObject({
-    altcha: asNumber,
-    hcaptcha: asNumber,
-    procaptcha: asNumber,
-    recaptcha: asNumber
-  })
-)
 
 /**
  * The login server's `settings` document. It holds the stack's service keys,
@@ -80,32 +76,38 @@ async function readSettings(ctx: EdgeE2eContext): Promise<CouchDoc> {
 }
 
 /**
- * The Altcha maximums that are the stack's own, for a scenario to put back.
- * A cleanup that failed can leave a held maximum on a kept stack. That is
- * never the stack's own, so the server's default stands in for it. The map
- * stays even when it then holds the defaults alone: the login server writes a
- * missing one back itself, which conflicts with a mode set just after.
+ * The Altcha maximums that are the stack's own, for a scenario to put back,
+ * and whether one was still held. A cleanup that failed can leave a held
+ * maximum on a kept stack. That is never the stack's own, so the server's
+ * default stands in for it.
+ *
+ * The defaults also stand in for a missing map, so that no rig ever writes
+ * the document without one: the login server writes a missing map back by
+ * itself, which conflicts with a mode set just after. A server that has
+ * started has already done so, so a scenario should never meet one.
  */
-function ownMaximums(altchaMaximums: unknown): unknown {
-  const clean = asMaximums(altchaMaximums)
-  if (clean == null || !Object.values(clean).includes(HELD_MAXIMUM)) {
-    return altchaMaximums
+async function readMaximums(
+  ctx: EdgeE2eContext
+): Promise<{ own: Maximums; wasHeld: boolean }> {
+  const { altchaMaximums } = await readSettings(ctx)
+  const own = { ...(asMaybe(asMaximums)(altchaMaximums) ?? DEFAULT_MAXIMUMS) }
+  let wasHeld = false
+  for (const type of Object.keys(own) as ChallengeType[]) {
+    if (own[type] !== HELD_MAXIMUM) continue
+    own[type] = DEFAULT_MAXIMUMS[type]
+    wasHeld = true
   }
-  const own = { ...clean }
-  for (const type of CHALLENGE_TYPES) {
-    if (own[type] === HELD_MAXIMUM) own[type] = DEFAULT_MAXIMUMS[type]
-  }
-  return own
+  return { own, wasHeld }
 }
 
-/** Writes the Altcha maximums, or takes the field away, and nothing else. */
+/** Writes the Altcha maximums, and nothing else. */
 async function writeMaximums(
   ctx: EdgeE2eContext,
-  altchaMaximums: unknown
+  altchaMaximums: Maximums
 ): Promise<void> {
-  const { altchaMaximums: _, ...rest } = await readSettings(ctx)
+  const settings = await readSettings(ctx)
   await ctx.stack.control.putDocs('login-settings', [
-    altchaMaximums == null ? rest : { ...rest, altchaMaximums }
+    { ...settings, altchaMaximums }
   ])
 }
 
@@ -121,13 +123,12 @@ export async function withCaptcha(
   body: () => Promise<void>
 ): Promise<void> {
   const { control } = ctx.stack
-  const { altchaMaximums: found } = await readSettings(ctx)
-  const altchaMaximums = ownMaximums(found)
+  const { own, wasHeld } = await readMaximums(ctx)
   let passed = false
   try {
-    if (altchaMaximums !== found) {
+    if (wasHeld) {
       ctx.log('login-settings: an earlier run left an Altcha maximum held')
-      await writeMaximums(ctx, altchaMaximums)
+      await writeMaximums(ctx, own)
     }
     // The restart loads the maximums too:
     await control.captcha(mode)
@@ -136,7 +137,7 @@ export async function withCaptcha(
   } finally {
     await cleanUp(ctx, passed, [
       async () => {
-        await writeMaximums(ctx, altchaMaximums)
+        await writeMaximums(ctx, own)
       },
       async () => {
         await control.captcha('off')
@@ -175,18 +176,20 @@ export async function holdChallenge(
   mode: CaptchaMode,
   type: ChallengeType
 ): Promise<HeldMaximums> {
-  const { altchaMaximums: found } = await readSettings(ctx)
-  const altchaMaximums = ownMaximums(found)
-  await writeMaximums(ctx, {
-    ...(asMaximums(altchaMaximums) ?? DEFAULT_MAXIMUMS),
-    [type]: HELD_MAXIMUM
-  })
+  const { own } = await readMaximums(ctx)
+  await writeMaximums(ctx, { ...own, [type]: HELD_MAXIMUM })
   // The restart loads the maximums:
   await ctx.stack.control.captcha(mode)
-  return { altchaMaximums }
+  return { altchaMaximums: own }
 }
 
-/** Gives the next challenges their own difficulty back, after `holdChallenge`. */
+/**
+ * Gives the next challenges their own difficulty back, after `holdChallenge`.
+ * The login server restarts here too, with the app open on the username
+ * scene. That is safe once the held challenge is closed: the app asks the
+ * server nothing more until a username is typed, and this answers only when
+ * the server is back.
+ */
 export async function releaseChallenge(
   ctx: EdgeE2eContext,
   mode: CaptchaMode,
