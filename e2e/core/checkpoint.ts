@@ -50,7 +50,10 @@ export const DEFAULT_AI_BUDGET_USD = 0.25
 export interface CheckpointDeps {
   device: (role: string) => EdgeDevice
   deviceClass: (role: string) => DeviceClass
-  /** The role's model, OS and OS major, from the handoff; the golden key names them. */
+  /**
+   * The role's model, OS and OS major, from the handoff; the golden key names
+   * them.
+   */
   deviceSpec: (role: string) => {
     model: string
     os: Platform
