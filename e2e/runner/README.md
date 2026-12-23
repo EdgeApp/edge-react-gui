@@ -1085,7 +1085,8 @@ the directory and each stage's parents. A branch's stage is its name with
   one other device's image is fetched for the agent judging the run to
   compare with (`e2e/README.md`, A new device).
 - **`run … --accept-goldens <checkpoint>…`** uploads those checkpoints'
-  candidates (`<run dir>/goldens/<goldenKey>.png`) into the run's own stage
+  candidates (`<run dir>/goldens/<goldenKey>.png`, those its `result.json`
+  records, whatever an earlier run left there) into the run's own stage
   and rewrites their pins in the checkout. It never accepts into `develop`
   or `master`, and never commits: commit the pin yourself.
 - **`goldens merge --from <stage> --to <stage> [--dry-run]`**
