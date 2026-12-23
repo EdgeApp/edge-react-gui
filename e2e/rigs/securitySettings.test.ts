@@ -3,7 +3,7 @@ import { describe, expect, it } from '@jest/globals'
 import { CheckpointFailure } from '../core/result'
 import { makeDeviceContext } from '../test/deviceContext'
 import { makeFakeClock } from '../test/fakeClock'
-import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
+import { afterTap, type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
 import {
   EXIT_PIN,
   LOCK_POLL_MS,
@@ -31,13 +31,9 @@ function drawerToSettings(lockRow: string, more: string[] = []): FakeDevice {
     elements: [{ id: 'sideMenuButton' }, ...more.map(id => ({ id }))],
     labelsDoNotFocus: true
   })
-  const tapOn = device.tapOn
-  device.tapOn = async (...args) => {
-    const done = await tapOn(...args)
-    if ((args[0] as { text?: string }).text === '^Settings$')
-      device.screen.push(lockRow, ROW)
-    return done
-  }
+  afterTap(device, ({ text }, screen) => {
+    if (text === '^Settings$') screen.push(lockRow, ROW)
+  })
   return device
 }
 

@@ -210,6 +210,27 @@ function label(selector: ElementSelector & { point?: string }): string {
 }
 
 /**
+ * Has each tap change the fake's screen as the app would: once the recorded
+ * `tapOn` has passed, `change` gets the tap's selector (a bare value as its
+ * `text`) and the screen's texts, to edit in place. A tap that fails
+ * changes nothing.
+ */
+export function afterTap(
+  device: FakeDevice,
+  change: (selector: ElementSelector, screen: string[]) => void
+): void {
+  const tapOn = device.tapOn
+  device.tapOn = async (params, opts) => {
+    const done = await tapOn(params, opts)
+    change(
+      typeof params === 'object' ? params : { text: String(params) },
+      device.screen
+    )
+    return done
+  }
+}
+
+/**
  * A device that records every command and answers from a screen of texts. It
  * has every command of mason-types' `COMMANDS` and, as a real one, nothing of
  * a lease.
