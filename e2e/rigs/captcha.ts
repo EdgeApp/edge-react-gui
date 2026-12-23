@@ -12,18 +12,15 @@ import type { Box, Region } from '../core/imageMask'
 import { BlockedError, CheckpointFailure, HarnessError } from '../core/result'
 import { poll } from '../core/serverChecks'
 import { cleanUp } from './cleanUp'
-import { typeUsername } from './credentials'
+import { acceptUsername, CHALLENGE_TITLE, typeUsername } from './credentials'
 import { launchCleared } from './launch'
 import { readUntil } from './readUntil'
 import { finishSignUp, landOnHome, openSignUp } from './signUp'
-import { noBounds, notInHierarchy, tapCenter, tapFirm } from './tap'
+import { noBounds, notInHierarchy, tapCenter } from './tap'
 import { waitGone } from './waitGone'
 
-/** The title of the modal that holds a challenge. */
-export const CHALLENGE_TITLE = 'Are you a human?'
-
 /**
- * The title as a step finds it: a phone may read the whole title as a
+ * A challenge's title as a step finds it: a phone may read the whole title as a
  * regular expression, whose `?` would then stand for no character.
  */
 export const TITLE_TEXT = 'Are you a human'
@@ -519,17 +516,12 @@ export async function signUpPastWidget(
   { username, password, pin }: Credentials,
   role?: string
 ): Promise<void> {
-  const device = ctx.device(role)
   const { to: since } = await ctx.stack.control.serverLog('login', 'end')
   await typeUsername(ctx, username, role)
   await waitForChallenge(ctx, role)
   await tapWidget(ctx, provider, role)
   await waitForSolved(ctx, provider, since, role)
-  await device.assertVisible({
-    text: 'Username available',
-    timeout: ELEMENT_TIMEOUT_MS
-  })
-  await tapFirm(device, { text: '^Next$' })
+  await acceptUsername(ctx, username, role)
   await finishSignUp(ctx, { password, pin }, role)
   await landOnHome(ctx, role)
 }
