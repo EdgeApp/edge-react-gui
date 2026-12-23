@@ -22,7 +22,7 @@ import {
   readGoldenSuite,
   readPin
 } from './goldens'
-import { inSrgb } from './imageColour'
+import { colourSpaceOf, inSrgb } from './imageColour'
 import {
   type Box,
   compareImages,
@@ -291,8 +291,19 @@ async function compareGolden(
   const max = golden.maxDifferingPercent ?? DEFAULT_MAX_DIFFERING_PERCENT
   const candidate = join('goldens', `${key}.png`)
   saveRunFile(deps.runDir, candidate, screenshot)
+  const unknownColours = (error: unknown): BlockedError =>
+    new BlockedError(
+      `golden ${key}: comparing the screenshot: ${errorMessage(error)}`
+    )
   const reference = pinnedImage(key, deps)
   if (reference == null) {
+    // An accept would pin it, and every later run on this phone would then
+    // stop on the pin:
+    try {
+      colourSpaceOf(screenshot)
+    } catch (error: unknown) {
+      throw unknownColours(error)
+    }
     return {
       key,
       verdict: 'unbaselined',
@@ -335,9 +346,7 @@ async function compareGolden(
   try {
     colours = inSrgb(screenshot, capture)
   } catch (error: unknown) {
-    throw new BlockedError(
-      `golden ${key}: comparing the screenshot: ${errorMessage(error)}`
-    )
+    throw unknownColours(error)
   }
   const kept = keptPixels(capture.width, capture.height, regions)
   const compared = compareImages(pinned, colours, kept)
