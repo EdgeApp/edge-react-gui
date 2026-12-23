@@ -192,7 +192,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 3,
+      "minutes": 4,
       "spec": "accounts/captcha/procaptcha",
       "file": "e2e/tests/accounts/captcha/procaptcha.e2e.ts"
     },
@@ -241,7 +241,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 3,
+      "minutes": 4,
       "spec": "accounts/captcha/recaptcha",
       "file": "e2e/tests/accounts/captcha/recaptcha.e2e.ts"
     },
