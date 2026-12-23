@@ -29,6 +29,7 @@ import {
   RECOVER_BY_USERNAME,
   typeRecoveryUsername
 } from '../../../rigs/recovery'
+import { LOGOUT_MS } from '../../../rigs/securitySettings'
 import { tapFirm, tapOneOf } from '../../../rigs/tap'
 
 const BITCOIN = 'wallet:bitcoin'
@@ -186,10 +187,11 @@ async function followLink(
       return
 
     case 'recovery':
-      // The phone signs out and asks for the account to recover, which
-      // has no recovery key of this link's:
+      // The phone signs out, which takes up to a logout's time, and asks
+      // for the account to recover, which has no recovery key of this
+      // link's:
       await openAppLink(ctx, link, PASSWORD_RECOVERY, 'phone')
-      await typeRecoveryUsername(ctx, username, 'refused', 'phone')
+      await typeRecoveryUsername(ctx, username, 'refused', 'phone', LOGOUT_MS)
       await ctx.checkpoint(kind, {
         on: 'phone',
         expect: [{ text: RECOVER_BY_USERNAME }]

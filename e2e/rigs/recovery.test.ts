@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals'
 import loginUiStrings from 'edge-login-ui-rn/lib/common/locales/strings/enUS.json'
 
 import { DEVELOP_APP_ID } from '../core/appName'
+import { ELEMENT_TIMEOUT_MS } from '../core/device'
 import { CheckpointFailure } from '../core/result'
 import { makeDeviceContext } from '../test/deviceContext'
 import { makeFakeClock } from '../test/fakeClock'
@@ -266,6 +267,28 @@ describe('typeRecoveryUsername', () => {
       'inputText e2e-user',
       'pressKey Enter'
     ])
+  })
+
+  it('waits for the modal as long as it is told to', async () => {
+    const device = makeFakeDevice({ screen: [RECOVER_BY_USERNAME] })
+    await typeRecoveryUsername(
+      makeDeviceContext(device),
+      'e2e-user',
+      'accepted',
+      'phone',
+      30000
+    )
+    expect(device.log[0].params).toMatchObject({ timeout: 30000 })
+  })
+
+  it('waits for the modal an element timeout by default', async () => {
+    const device = makeFakeDevice({ screen: [RECOVER_BY_USERNAME] })
+    await typeRecoveryUsername(
+      makeDeviceContext(device),
+      'e2e-user',
+      'accepted'
+    )
+    expect(device.log[0].params).toMatchObject({ timeout: ELEMENT_TIMEOUT_MS })
   })
 
   it('asserts the refusal straight after the submit', async () => {
