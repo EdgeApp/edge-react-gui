@@ -6,6 +6,7 @@ import {
   ELEMENT_TIMEOUT_MS,
   type ElementSelector,
   findInHierarchy,
+  findNode,
   type HierarchyNode
 } from '../core/device'
 import type { Box, Region } from '../core/imageMask'
@@ -112,6 +113,9 @@ const MODAL_MARGIN = 18
 
 /** What the page says of its Altcha while that is still being solved. */
 const ALTCHA_WORKING = 'Verifying...'
+
+/** The same for a step, which may read it as a regular expression. */
+const ALTCHA_WORKING_SELECTOR = ALTCHA_WORKING.replace('...', '')
 
 /** Below which number each kind's Altcha is hidden, by the server's default. */
 const DEFAULT_MAXIMUMS: Maximums = {
@@ -316,14 +320,6 @@ async function readWidget(
   return await device.hierarchy()
 }
 
-function findWebView(node: HierarchyNode): HierarchyNode | undefined {
-  if (node.type === 'WebView') return node
-  for (const child of node.children ?? []) {
-    const found = findWebView(child)
-    if (found != null) return found
-  }
-}
-
 /**
  * Where the challenge page draws a box that is given from its widget's top
  * left corner in CSS pixels, in the hierarchy's points. The widget is centred
@@ -331,7 +327,7 @@ function findWebView(node: HierarchyNode): HierarchyNode | undefined {
  * the modal's margin, tells how many points a CSS pixel is.
  */
 function widgetBox(root: HierarchyNode, { size }: Widget, box: Box): Box {
-  const web = findWebView(root)
+  const web = findNode(root, ({ type }) => type === 'WebView')
   if (web?.bounds == null) throw noBounds("the challenge's web view")
   const form =
     findInHierarchy(web, { id: 'container' }) ??
@@ -377,18 +373,14 @@ export const MOST_TAPS = 10
 /** How long the reads after such a tap look for the widget at work. */
 const REACTION_MS = 2000
 
-function findCheckbox(
-  node: HierarchyNode,
-  text: string
-): HierarchyNode | undefined {
-  if (node.text === text && CHECKBOX_TYPES.includes(node.type ?? '')) {
-    return node
-  }
-  for (const child of node.children ?? []) {
-    const found = findCheckbox(child, text)
-    if (found != null) return found
-  }
-}
+const findCheckbox = (
+  root: HierarchyNode,
+  label: string
+): HierarchyNode | undefined =>
+  findNode(
+    root,
+    ({ text, type }) => text === label && CHECKBOX_TYPES.includes(type ?? '')
+  )
 
 /**
  * Taps Procaptcha's widget after it has refused the user, and requires that
@@ -490,7 +482,7 @@ async function staysChecked(
   await tapWidget(ctx, provider, role)
   // The page shows its Altcha once the provider has passed the user:
   await device.assertVisible({
-    text: 'Verifying',
+    text: ALTCHA_WORKING_SELECTOR,
     timeout: ELEMENT_TIMEOUT_MS,
     optional: true
   })
