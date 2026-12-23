@@ -123,6 +123,7 @@ import {
   type Held,
   isPhysical,
   procureDevice,
+  splitMatches,
   type Timers
 } from './mesh'
 import { hide } from './redact'
@@ -453,8 +454,9 @@ export function failedOnlyOnGoldens(result: any): boolean {
 
 /**
  * The device pre-check, before any build or stack: a role with no physical
- * match at all, or whose every match is excluded, blocks now. A match that is
- * only busy does not: procurement waits for it.
+ * match at all, whose every match is excluded, or none of whose others has a
+ * model that models.json names, blocks now. A match that is only busy does
+ * not: procurement waits for it.
  */
 export function checkListed(
   listing: ListedDevice[],
@@ -475,7 +477,30 @@ export function checkListed(
           need
         )} that is not excluded (excluded: ${excludedMatches.join(', ')})`
       )
+    const { usable } = splitMatches(listing, need, { excluded })
+    if (usable.every(({ model }) => modelNameOf(model) == null))
+      throw noModelName(usable)
   }
+}
+
+/** What blocks a run on phones whose goldens' keys cannot be formed. */
+function noModelName(
+  devices: Array<Pick<ListedDevice, 'id' | 'model'>>
+): Blocked {
+  const said = devices.map(({ id, model }) =>
+    model == null
+      ? `${id} reports no model`
+      : `${id} reports the model ${model}, which e2e/runner/models.json does not name`
+  )
+  const [whose, names] =
+    devices.length === 1
+      ? ['its', 'its marketing name']
+      : ['their', 'their marketing names']
+  return new Blocked(
+    `${said.join(
+      '; '
+    )}; ${whose} goldens' keys, <class>-<Model>-<width>x<height>-<os><major>, need ${names}`
+  )
 }
 
 /**
@@ -1024,14 +1049,7 @@ export async function runTest(
           `${device.device.id} reports no OS version; the harness needs each role's OS (and its goldens' keys, <class>-<Model>-<width>x<height>-<os><major>, need it too)`
         )
       const model = modelNameOf(device.device.model)
-      if (model == null)
-        throw new Blocked(
-          `${device.device.id} reports ${
-            device.device.model == null
-              ? 'no model'
-              : `the model ${device.device.model}, which e2e/runner/models.json does not name`
-          }; its goldens' keys, <class>-<Model>-<width>x<height>-<os><major>, need its marketing name`
-        )
+      if (model == null) throw noModelName([device.device])
       handoffDevices[role.role] = {
         id: device.device.id,
         deviceClass: role.class,
