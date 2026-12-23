@@ -1,17 +1,21 @@
 import { defineHarness } from '../../../core/e2eSpec'
 import { CheckpointFailure } from '../../../core/result'
 import {
+  cliLogout,
   cliNewestTxid,
   cliRequirePlugins,
   cliSaveTxMetadata,
+  cliSignIn,
   cliWaitForTransactions,
   cliWaitForTxNotes,
+  cliWalletNames,
   PHONE_SYNC_MS
 } from '../../../rigs/edgeCli'
 import { launchCleared } from '../../../rigs/launch'
 import { signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
 import { openAssets } from '../../../rigs/navigation'
+import { logoutAndBack } from '../../../rigs/relogin'
 import {
   editTxNotes,
   openTxRow,
@@ -42,10 +46,17 @@ const PHONE_NOTE = 'Phone note'
  */
 const PHONE_HISTORY_MS = 2 * PHONE_SYNC_MS
 
+/**
+ * S21 proves that transaction metadata syncs across a new login, both ways.
+ * Live updates within a session do not work: edge-core-js never reads a
+ * changed transaction file again in a signed-in session
+ * (EdgeApp/edge-core-js#759), so each side signs in
+ * again before it looks for the other's edit.
+ */
 export default defineHarness({
   id: 'sync/crossDevice/standingKeys',
   title:
-    "A standing wallet's transaction metadata crosses between a signed-in phone and the CLI",
+    "A standing wallet's transaction metadata crosses between a phone and the CLI across a new login",
   kind: 'e2e',
   covers: [
     'src/components/scenes/TransactionDetailsScene.tsx',
@@ -56,6 +67,7 @@ export default defineHarness({
     'src/cli/engine/routes/keys.ts',
     'e2e/runner/standingKeys.ts',
     'e2e/rigs/edgeCli.ts',
+    'e2e/rigs/relogin.ts',
     'e2e/rigs/txDetails.ts',
     'e2e/rigs/pollUntil.ts'
   ],
@@ -79,7 +91,7 @@ export default defineHarness({
   world: 'fresh',
   cli: true,
   apps: ['edge-ios', 'edge-android'],
-  minutes: 8,
+  minutes: 9,
   scenarios: {
     async txMetadata(ctx) {
       const account = await ctx.freshAccount()
@@ -92,7 +104,7 @@ export default defineHarness({
       await cliWaitForTransactions(ctx, walletId, standing.transactions)
       const txid = await cliNewestTxid(ctx, walletId)
 
-      // The phone's only sign-in:
+      // The phone's first sign-in:
       await launchCleared(ctx, 'phone')
       await signInWithPassword(ctx, account, 'phone')
       await dismissModals(ctx, 'phone')
@@ -113,6 +125,11 @@ export default defineHarness({
         category: PEER_CATEGORY,
         notes: PEER_NOTE
       })
+      // A new login on the phone, since a signed-in session never shows the
+      // peer's edit (EdgeApp/edge-core-js#759):
+      await logoutAndBack(ctx, account, 'phone')
+      await openAssets(ctx, 'phone')
+      await openWalletTransactions(ctx, wallet, 'phone')
       await waitForTxRow(ctx, PEER_PAYEE, 'phone', PHONE_SYNC_MS)
       await ctx.checkpoint('peer-edit', {
         on: 'phone',
@@ -138,6 +155,13 @@ export default defineHarness({
       })
 
       await editTxNotes(ctx, PHONE_NOTE, 'phone')
+      // A new login on the peer, since its signed-in session never reads the
+      // phone's note (EdgeApp/edge-core-js#759). It
+      // waits for the wallet to load and list its history again first:
+      await cliLogout(ctx)
+      await cliSignIn(ctx, account)
+      await cliWalletNames(ctx)
+      await cliWaitForTransactions(ctx, walletId, standing.transactions)
       await cliWaitForTxNotes(ctx, walletId, txid, PHONE_NOTE)
       await ctx.checkpoint('phone-edit', {
         on: 'phone',

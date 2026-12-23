@@ -53,6 +53,8 @@ export interface WalletRunOptions {
   transactions?: (walletId: string) => FakePeerTransactions
   /** Each `save-tx-metadata`'s wallet, txid and metadata. */
   onSaveTxMetadata?: (walletId: string, txid: string, metadata: object) => void
+  /** Each `login-with-password`, a new login of the peer. */
+  onLogin?: () => void
 }
 
 /** What `ctx.standingKeys` answers by default. */
@@ -77,7 +79,8 @@ export async function runWalletSpec(
     addressOf = () => '',
     standing = FAKE_STANDING,
     transactions = (): FakePeerTransactions => ({ count: 0 }),
-    onSaveTxMetadata = () => {}
+    onSaveTxMetadata = () => {},
+    onLogin = () => {}
   } = opts
   const logs: string[] = []
   const calls: string[][] = []
@@ -98,6 +101,16 @@ export async function runWalletSpec(
         currencyWallets: loaded,
         unloadedWallets: unloaded.map(walletType => ({ walletType }))
       }
+    } else if (command === 'wait-for-all-wallets') {
+      const { unloaded = [] } = peer()
+      answer = {
+        unloadedWallets: unloaded.map(walletType => ({
+          pluginId: null,
+          walletType
+        }))
+      }
+    } else if (command === 'login-with-password') {
+      onLogin()
     } else if (command === 'get-addresses') {
       const id = option.replace('--wallet-id=', '')
       answer = { addresses: [{ publicAddress: addressOf(id) }] }

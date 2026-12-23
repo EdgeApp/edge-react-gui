@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals'
 import { SPEND_COMMANDS } from '../../../core/cliCalls'
 import { CheckpointFailure } from '../../../core/result'
 import { PEER_SYNC_MS } from '../../../rigs/edgeCli'
+import { FRESH_ACCOUNT } from '../../../test/fakePeer'
 import {
   FAKE_STANDING,
   type FakePeerTx,
@@ -16,16 +17,29 @@ import {
 } from '../../../test/walletSpecMocks'
 import spec from './standingKeys.e2e'
 
-/** What the phone shows of the newest transaction, once it has synced. */
+type MockMetadata = NonNullable<FakePeerTx['metadata']>
+
+/**
+ * What the phone shows of the newest transaction, once it has synced. Like
+ * edge-core-js (EdgeApp/edge-core-js#759), a
+ * session reads the synced metadata only when it logs in, never live.
+ */
 interface MockPhone {
   synced: boolean
-  metadata: NonNullable<FakePeerTx['metadata']>
+  metadata: MockMetadata
 }
 const mockPhone: MockPhone = { synced: false, metadata: {} }
 /** Whether what the peer writes reaches the phone, and the other way. */
 const mockReach = { toPhone: true, toPeer: true }
-/** The peer's newest transaction, which the phone shares by sync. */
+/** The newest transaction's metadata as the sync server holds it. */
+let mockSynced: MockMetadata = {}
+/**
+ * The peer's newest transaction, as its session lists it: its own edits at
+ * once, the phone's only after a new login.
+ */
 let mockPeerTx: FakePeerTx = { txid: '' }
+/** The active wallets the peer does not load, as it answers after a login. */
+let mockUnloaded: string[] = []
 /** What the details scene shows instead of the phone's metadata, if set. */
 let mockDetails: { category?: string; notes?: string } | undefined
 
@@ -41,6 +55,13 @@ jest.mock('../../../rigs/modals', () =>
 jest.mock('../../../rigs/navigation', () =>
   jest.requireActual<typeof Mocks>('../../../test/walletSpecMocks').navigation()
 )
+jest.mock('../../../rigs/relogin', () => ({
+  ...jest.requireActual<object>('../../../rigs/relogin'),
+  logoutAndBack: jest.fn(async () => {
+    mockSteps.push('new login phone')
+    if (mockReach.toPhone) mockPhone.metadata = { ...mockSynced }
+  })
+}))
 jest.mock('../../../rigs/txDetails', () => {
   const actual = jest.requireActual<object>('../../../rigs/txDetails')
   const { CheckpointFailure: Failure } = jest.requireActual<{
@@ -71,11 +92,7 @@ jest.mock('../../../rigs/txDetails', () => {
     editTxNotes: jest.fn(async (_ctx: unknown, notes: string) => {
       mockSteps.push(`edit notes ${notes}`)
       mockPhone.metadata = { ...mockPhone.metadata, notes }
-      if (mockReach.toPeer)
-        mockPeerTx = {
-          ...mockPeerTx,
-          metadata: { ...mockPeerTx.metadata, notes }
-        }
+      mockSynced = { ...mockSynced, notes }
     })
   }
 })
@@ -83,6 +100,7 @@ jest.mock('../../../rigs/txDetails', () => {
 startEachAfresh()
 beforeEach(() => {
   mockDetails = undefined
+  mockUnloaded = []
 })
 
 /** A real transaction's id, as the peer lists it. */
@@ -108,11 +126,12 @@ async function run(opts: Options = {}): Promise<WalletRun> {
   mockPhone.metadata = {}
   mockReach.toPhone = toPhone
   mockReach.toPeer = toPeer
-  mockPeerTx = { txid: TXID, metadata: { notes: '' } }
+  mockSynced = { notes: '' }
+  mockPeerTx = { txid: TXID, metadata: { ...mockSynced } }
   return await runWalletSpec(spec.scenarios.txMetadata, {
     steps: mockSteps,
     plugins: ['bitcoin'],
-    peer: () => ({ loaded: [] }),
+    peer: () => ({ loaded: [], unloaded: mockUnloaded }),
     transactions: walletId =>
       walletId === FAKE_STANDING.walletId
         ? { count: peerCount, newest: mockPeerTx }
@@ -124,7 +143,10 @@ async function run(opts: Options = {}): Promise<WalletRun> {
         ...mockPeerTx,
         metadata: { ...mockPeerTx.metadata, ...metadata }
       }
-      if (mockReach.toPhone) mockPhone.metadata = { ...mockPeerTx.metadata }
+      mockSynced = { ...mockSynced, ...metadata }
+    },
+    onLogin: () => {
+      if (mockReach.toPeer) mockPeerTx = { ...mockPeerTx, metadata: mockSynced }
     }
   })
 }
@@ -181,6 +203,45 @@ describe('sync/crossDevice/standingKeys#txMetadata', () => {
         category: 'Expense:E2E Peer',
         notes: 'Peer note'
       })}`
+    ])
+  })
+
+  it("signs the phone in again after the peer's edit, and the peer after the phone's", async () => {
+    const result = await run()
+    const at = (step: string): number => {
+      const index = result.steps.indexOf(step)
+      expect(index).toBeGreaterThanOrEqual(0)
+      return index
+    }
+    expect(
+      result.steps.filter(step => step === 'new login phone')
+    ).toHaveLength(1)
+    expect(at('cli save-tx-metadata')).toBeLessThan(at('new login phone'))
+    expect(
+      result.steps.slice(
+        at('new login phone'),
+        at('wait for row E2E Peer Payee') + 1
+      )
+    ).toEqual([
+      'new login phone',
+      'open Standing keys',
+      'wait for row E2E Peer Payee'
+    ])
+    const login = at('cli login-with-password')
+    expect(at('edit notes Phone note')).toBeLessThan(at('cli logout'))
+    expect(result.steps.slice(at('cli logout'), login + 4)).toEqual([
+      'cli logout',
+      'cli login-with-password',
+      'cli wait-for-all-wallets',
+      'cli currency-wallets',
+      'cli get-num-transactions'
+    ])
+    const signIn = result.calls.find(
+      ([command]) => command === 'login-with-password'
+    )
+    expect(signIn).toEqual([
+      'login-with-password',
+      `--username=${FRESH_ACCOUNT.username}`
     ])
   })
 
@@ -248,6 +309,17 @@ describe('sync/crossDevice/standingKeys#txMetadata', () => {
           PEER_SYNC_MS / 1000
         } s: it has other notes`
       )
+    )
+    expect(
+      result.steps.some(step => step.startsWith('checkpoint phone-edit'))
+    ).toBe(false)
+  })
+
+  it('fails when the peer cannot load the wallet after its new login', async () => {
+    mockUnloaded = ['wallet:bitcoin']
+    const result = await run()
+    expect(result.error).toEqual(
+      new CheckpointFailure('edge-cli could not load wallet:bitcoin wallets')
     )
     expect(
       result.steps.some(step => step.startsWith('checkpoint phone-edit'))

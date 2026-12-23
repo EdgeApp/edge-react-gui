@@ -163,6 +163,10 @@ notes as one JSON field) and `cliWaitForTxNotes` (until the newest
 transaction has the notes a phone wrote), none of which prints an answer;
 `rigs/txDetails.ts` opens a wallet's transactions on the phone, waits for a
 row by its payee, and reads and edits the details scene's notes.
+`tests/sync/crossDevice/standingKeys.e2e.ts` uses both to prove that
+transaction metadata syncs across a new login: each side signs in again
+before it looks for the other's edit, since live updates within a session do
+not work (https://github.com/EdgeApp/edge-core-js/issues/759).
 `tests/platform/devices/tour.e2e.ts` signs the CLI in to the world's account,
 after its first checkpoint, and checks it lists the wallets the app shows.
 

@@ -1411,7 +1411,7 @@
     },
     {
       "id": "sync/crossDevice/standingKeys#txMetadata",
-      "title": "A standing wallet's transaction metadata crosses between a signed-in phone and the CLI",
+      "title": "A standing wallet's transaction metadata crosses between a phone and the CLI across a new login",
       "kind": "e2e",
       "covers": [
         "src/components/scenes/TransactionDetailsScene.tsx",
@@ -1422,6 +1422,7 @@
         "src/cli/engine/routes/keys.ts",
         "e2e/runner/standingKeys.ts",
         "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/relogin.ts",
         "e2e/rigs/txDetails.ts",
         "e2e/rigs/pollUntil.ts"
       ],
@@ -1459,7 +1460,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 8,
+      "minutes": 9,
       "spec": "sync/crossDevice/standingKeys",
       "file": "e2e/tests/sync/crossDevice/standingKeys.e2e.ts"
     },
