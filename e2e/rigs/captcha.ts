@@ -11,14 +11,15 @@ import {
   type HierarchyNode,
   isCommandFailure
 } from '../core/device'
-import type { Box, Region } from '../core/imageMask'
+import { type Box, hasArea, type Region } from '../core/imageMask'
 import { BlockedError, CheckpointFailure, HarnessError } from '../core/result'
 import { poll } from '../core/serverChecks'
 import {
   CHALLENGE_TITLE,
   CHALLENGE_TITLE_SELECTOR,
   challengeGone,
-  closeChallenge
+  closeChallenge,
+  requireChallenge
 } from './challengeModal'
 import { cleanUp } from './cleanUp'
 import { acceptUsername, typeUsername } from './credentials'
@@ -306,7 +307,10 @@ export async function openChallenge(
   await waitForChallenge(ctx, role)
 }
 
-/** The hierarchy once a provider's widget is drawn, or has had time to be. */
+/**
+ * The hierarchy once a provider's widget is drawn, or has had time to be. The
+ * challenge must still be open then.
+ */
 async function readWidget(
   ctx: EdgeE2eContext,
   provider: CaptchaProvider,
@@ -320,7 +324,9 @@ async function readWidget(
     timeout: ELEMENT_TIMEOUT_MS,
     optional: true
   })
-  return await device.hierarchy()
+  const root = await device.hierarchy()
+  requireChallenge(root)
+  return root
 }
 
 /**
@@ -331,7 +337,9 @@ async function readWidget(
  */
 function widgetBox(root: HierarchyNode, { size }: Widget, box: Box): Box {
   const web = findNode(root, ({ type }) => type === 'WebView')
-  if (web?.bounds == null) throw noBounds("the challenge's web view")
+  if (web?.bounds == null || !hasArea(web.bounds)) {
+    throw noBounds("the challenge's web view")
+  }
   const form =
     findInHierarchy(web, { id: 'container' }) ??
     findInHierarchy(web, { text: 'form' })
@@ -357,9 +365,9 @@ export async function tapWidget(
 ): Promise<void> {
   const widget = WIDGETS[provider]
   const root = await readWidget(ctx, provider, role)
-  const [bounds] = widget.checkbox.flatMap(
-    selector => findInHierarchy(root, selector)?.bounds ?? []
-  )
+  const [bounds] = widget.checkbox
+    .flatMap(selector => findInHierarchy(root, selector)?.bounds ?? [])
+    .filter(hasArea)
   await tapCenter(ctx.device(role), {
     bounds:
       bounds ??
@@ -477,7 +485,8 @@ export async function checkWidget(
 /**
  * Runs what a scenario does with a held challenge once `checkWidget` has left
  * its widget checked, then closes the challenge and requires that nothing had
- * answered it since the offset `since` of the login server's log.
+ * answered it since the offset `since` of the login server's log, taken before
+ * the challenge opened.
  *
  * The page now waits for its Altcha alone, and a small enough solution can
  * still come early, at any moment until the page is gone. The challenge then
@@ -509,8 +518,8 @@ export async function whileHeld(
  * login server answered the newest one. A 200 is the early solve, a harness
  * error, and a 503 is one that the provider did not verify for the stack,
  * which blocks. Any other answer, or none, leaves the app's failure as it is.
- * A challenge that went with no answer is the app's failure too, though the
- * rig that looked for it calls that a harness error.
+ * A challenge that went with no answer is the app's failure too, whatever a
+ * rig that was reading it by then made of that.
  */
 async function judgeHeld(
   ctx: EdgeE2eContext,
@@ -550,7 +559,13 @@ async function judgeHeld(
     const root = await ctx
       .device(role)
       .hierarchy()
-      .catch(() => undefined)
+      .catch((unread: unknown) => {
+        ctx.log(
+          `whether the held ${provider} challenge closed unsolved is not known: the screen could not be read: ${errorMessage(
+            unread
+          )}`
+        )
+      })
     if (
       root != null &&
       findInHierarchy(root, { text: CHALLENGE_TITLE }) == null
@@ -646,9 +661,10 @@ export interface ChallengeLog {
 const CHALLENGE_LINE = /\s(GET|POST) \/captcha\/([0-9A-Za-z]+)\/? (\d{3}) /
 
 /**
- * The challenges the login server's log holds from the offset `since` on,
- * each a new one, in the order they came. A log line also holds the phone's
- * address, so none is in what this answers.
+ * The challenges with a line in the login server's log from the offset
+ * `since` on, one entry each, in the order they came. The page of one that was
+ * open by then loaded before it, so its entry has no loads. A log line also
+ * holds the phone's address, so none is in what this answers.
  */
 export async function challengeLog(
   ctx: EdgeE2eContext,
@@ -679,7 +695,8 @@ function describeRefusals(challenges: ChallengeLog[]): string {
 
 /**
  * Requires that nothing answered the newest challenge since an offset of the
- * login server's log.
+ * login server's log, taken before that challenge opened: from a later one its
+ * page counts as never loaded.
  */
 export async function requireUnanswered(
   ctx: EdgeE2eContext,
