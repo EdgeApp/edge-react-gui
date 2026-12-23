@@ -56,14 +56,8 @@ export type CaptchaProvider = Exclude<ChallengeType, 'altcha'>
 interface Widget {
   /** A text both phones list once the widget is drawn. */
   shows: string
-  /** Its checkbox while unchecked, by phone. */
-  checkbox: ElementSelector[]
-  /**
-   * The widget's size, and from its top left corner the middle of its
-   * checkbox, in the page's CSS pixels.
-   */
+  /** The widget's size, in the page's CSS pixels. */
   size: { width: number; height: number }
-  checkboxAt: { x: number; y: number }
   /** Where its test notice is, when no element has the notice's box. */
   notice?: Box
 }
@@ -81,27 +75,49 @@ export const PROCAPTCHA_REFUSAL =
 const WIDGETS: Record<CaptchaProvider, Widget> = {
   hcaptcha: {
     shows: 'I am human',
-    checkbox: [{ text: 'I am human' }],
     size: { width: 303, height: 77 },
-    checkboxAt: { x: 32, y: 39 },
     // An iPhone gives the checkbox the notice's text, and an Android phone
     // does not list the notice at all:
     notice: { x: 3, y: 47, width: 220, height: 28 }
   },
   recaptcha: {
     shows: 'This reCAPTCHA is for testing purposes only',
-    checkbox: [
-      { id: 'recaptcha-anchor' },
-      { text: "Recaptcha requires verification. I'm not a robot" }
-    ],
-    size: { width: 303, height: 77 },
-    checkboxAt: { x: 28, y: 38 }
+    size: { width: 303, height: 77 }
   },
   procaptcha: {
     shows: 'I am human',
-    checkbox: [{ text: 'I am human' }],
-    size: { width: 303, height: 81 },
-    checkboxAt: { x: 165, y: 36 }
+    size: { width: 303, height: 81 }
+  }
+}
+
+/** Where to tap a widget to check it. */
+interface TapTarget {
+  /** The elements that check it, by phone. */
+  elements: ElementSelector[]
+  /**
+   * The middle of its checkbox from the widget's top left corner, in the
+   * page's CSS pixels, for a phone that lists none of them.
+   */
+  checkboxAt: { x: number; y: number }
+}
+
+/**
+ * Procaptcha has no entry: Prosopo serves its widget live and has moved the
+ * checkbox before, so only the checkbox's own element is tapped there. Its
+ * label has the same text on both phones, which `findCheckbox` tells apart.
+ */
+const TAP_TARGETS: Record<Exclude<CaptchaProvider, 'procaptcha'>, TapTarget> = {
+  hcaptcha: {
+    // The label, which checks the widget too:
+    elements: [{ text: 'I am human' }],
+    checkboxAt: { x: 32, y: 39 }
+  },
+  recaptcha: {
+    elements: [
+      { id: 'recaptcha-anchor' },
+      { text: "Recaptcha requires verification. I'm not a robot" }
+    ],
+    checkboxAt: { x: 28, y: 38 }
   }
 }
 
@@ -356,22 +372,27 @@ function widgetBox(root: HierarchyNode, { size }: Widget, box: Box): Box {
 
 /**
  * Taps the checkbox of a provider's widget: by its element, or where the
- * page draws it on a phone that lists no such element.
+ * page draws it on a phone that lists no such element. Procaptcha's is only
+ * ever tapped by its element, once that is there.
  */
 export async function tapWidget(
   ctx: EdgeE2eContext,
   provider: CaptchaProvider,
   role?: string
 ): Promise<void> {
-  const widget = WIDGETS[provider]
+  if (provider === 'procaptcha') {
+    await tapCenter(ctx.device(role), await waitForCheckbox(ctx, role))
+    return
+  }
+  const { elements, checkboxAt } = TAP_TARGETS[provider]
   const root = await readWidget(ctx, provider, role)
-  const [bounds] = widget.checkbox
+  const [bounds] = elements
     .flatMap(selector => findInHierarchy(root, selector)?.bounds ?? [])
     .filter(hasArea)
   await tapCenter(ctx.device(role), {
     bounds:
       bounds ??
-      widgetBox(root, widget, { ...widget.checkboxAt, width: 0, height: 0 })
+      widgetBox(root, WIDGETS[provider], { ...checkboxAt, width: 0, height: 0 })
   })
 }
 
@@ -411,8 +432,8 @@ export async function tapRefusedWidget(
   const device = ctx.device(role)
   const { shows } = WIDGETS.procaptcha
   for (let tap = 1; tap <= MOST_TAPS; ++tap) {
-    // An earlier tap's spinner must not count for this one:
-    await waitForCheckbox(ctx, role)
+    // This waits for the checkbox first, so an earlier tap's spinner does not
+    // count for this one:
     await tapWidget(ctx, 'procaptcha', role)
     const working = await readUntil(device, REACTION_MS, tree =>
       findInHierarchy(tree, { text: CHALLENGE_TITLE }) != null &&
@@ -432,17 +453,25 @@ export async function tapRefusedWidget(
   )
 }
 
-/** Waits until Procaptcha's checkbox is there to tap. */
+/**
+ * Waits until Procaptcha's checkbox is there to tap, and answers its box. The
+ * challenge must still be open when the wait is up.
+ */
 async function waitForCheckbox(
   ctx: EdgeE2eContext,
   role?: string
-): Promise<void> {
-  const checkbox = await readUntil(ctx.device(role), ELEMENT_TIMEOUT_MS, tree =>
-    findCheckbox(tree, WIDGETS.procaptcha.shows)
-  )
-  if (checkbox == null) {
+): Promise<{ bounds: Box }> {
+  let last: HierarchyNode = {}
+  const bounds = await readUntil(ctx.device(role), ELEMENT_TIMEOUT_MS, tree => {
+    last = tree
+    const box = findCheckbox(tree, WIDGETS.procaptcha.shows)?.bounds
+    return box != null && hasArea(box) ? box : undefined
+  })
+  if (bounds == null) {
+    requireChallenge(last)
     throw new CheckpointFailure('The procaptcha widget shows no checkbox')
   }
+  return { bounds }
 }
 
 /**

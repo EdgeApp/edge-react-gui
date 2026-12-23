@@ -486,8 +486,7 @@ describe('tapWidget', () => {
 
   it.each([
     ['hcaptcha' as const, '77, 273'],
-    ['recaptcha' as const, '73, 272'],
-    ['procaptcha' as const, '210, 270']
+    ['recaptcha' as const, '73, 272']
   ])(
     'works out where the page draws the checkbox of %s',
     async (provider, point) => {
@@ -514,6 +513,112 @@ describe('tapWidget', () => {
     const device = makeFakeDevice({ screen: OPEN, elements: [page] })
     await tapWidget(contextOf(device), 'hcaptcha')
     expect(device.steps()).toContain('tapOn 77, 273')
+  })
+})
+
+describe("tapWidget on procaptcha's checkbox", () => {
+  beforeEach(() => {
+    jest.useFakeTimers()
+  })
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  const LABEL = widgetText('procaptcha')
+  const READ_MS = 100
+
+  /** The label, whose text is the checkbox's too, right of the checkbox. */
+  const label: HierarchyNode = {
+    type: 'StaticText',
+    text: LABEL,
+    bounds: { x: 243, y: 247, width: 50, height: 42 }
+  }
+  const checkbox = (
+    type: string,
+    bounds: HierarchyNode['bounds']
+  ): HierarchyNode => ({ type, text: LABEL, bounds })
+  /** The checkbox as an iPhone listed it before Prosopo moved it. */
+  const OLD = checkbox('Switch', { x: 200, y: 253, width: 29, height: 30 })
+
+  /** A phone whose reads take time, and list what `page` answers by then. */
+  function phone(
+    page: (elapsedMs: number) => HierarchyNode[],
+    screen: string[] = OPEN
+  ): FakeDevice {
+    const device = makeFakeDevice({ screen: [...screen, LABEL] })
+    const { hierarchy } = device
+    const started = Date.now()
+    device.hierarchy = async () => {
+      await new Promise(resolve => setTimeout(resolve, READ_MS))
+      const tree = await hierarchy()
+      const elements = page(Date.now() - started)
+      return { children: [...(tree.children ?? []), ...elements] }
+    }
+    return device
+  }
+  const tapsOf = (device: FakeDevice): string[] =>
+    device.steps().filter(step => step.startsWith('tapOn'))
+
+  it.each<[string, HierarchyNode, string]>([
+    ['the old layout on an iPhone', iosPage([OLD, label]), '215, 268'],
+    [
+      'the old layout on an Android phone',
+      androidPage([
+        checkbox('CheckBox', { x: 739, y: 688, width: 105, height: 102 }),
+        { ...label, bounds: { x: 890, y: 671, width: 175, height: 136 } }
+      ]),
+      '792, 739'
+    ],
+    [
+      // From the widget's corner, x 121 to 149 and y 5 to 33:
+      'the new layout, its label listed first',
+      iosPage([
+        label,
+        checkbox('Switch', { x: 166, y: 239, width: 28, height: 28 })
+      ]),
+      '180, 253'
+    ]
+  ])('taps it in %s', async (_, page, point) => {
+    const device = phone(() => [page])
+    await settle(tapWidget(contextOf(device), 'procaptcha', 'phone'))
+    expect(device.steps()).toEqual(['hierarchy', `tapOn ${point}`])
+  })
+
+  it.each<[string, HierarchyNode[]]>([
+    ['is not listed', [label]],
+    [
+      'has an empty box',
+      [label, checkbox('Switch', { x: 0, y: 0, width: 0, height: 0 })]
+    ]
+  ])('waits for one that at first %s', async (_, early) => {
+    const lateMs = ELEMENT_TIMEOUT_MS - 1000
+    const device = phone(elapsed => [
+      iosPage(elapsed < lateMs ? early : [OLD, label])
+    ])
+    const started = Date.now()
+    await settle(tapWidget(contextOf(device), 'procaptcha'))
+    expect(tapsOf(device)).toEqual(['tapOn 215, 268'])
+    expect(Date.now() - started).toBeLessThan(ELEMENT_TIMEOUT_MS)
+  })
+
+  it.each<[string, string[], string]>([
+    [
+      'an open challenge never shows one',
+      OPEN,
+      'The procaptcha widget shows no checkbox'
+    ],
+    ['the challenge has gone', [], 'The challenge is not on screen']
+  ])('fails, and taps nothing, when %s', async (_, screen, message) => {
+    const device = phone(() => [iosPage([label])], screen)
+    const started = Date.now()
+    await expect(
+      settle(tapWidget(contextOf(device), 'procaptcha'))
+    ).rejects.toEqual(new CheckpointFailure(message))
+    expect(tapsOf(device)).toEqual([])
+    // One wait, and the read that starts once it is up:
+    expect(Date.now() - started).toBeLessThanOrEqual(
+      ELEMENT_TIMEOUT_MS + 2 * READ_MS
+    )
   })
 })
 
@@ -657,12 +762,20 @@ describe('tapRefusedWidget', () => {
   })
 
   it.each([
-    ['never comes back', 'hangs' as const],
-    ['is gone with its challenge', 'closes' as const]
-  ])('fails when the checkbox %s', async (_, tap) => {
+    [
+      'never comes back',
+      'hangs' as const,
+      'The procaptcha widget shows no checkbox'
+    ],
+    [
+      'is gone with its challenge',
+      'closes' as const,
+      'The challenge is not on screen'
+    ]
+  ])('fails when the checkbox %s', async (_, tap, message) => {
     const { ctx, device } = refused('CheckBox', 100, [tap])
     await expect(settle(tapRefusedWidget(ctx))).rejects.toEqual(
-      new CheckpointFailure('The procaptcha widget shows no checkbox')
+      new CheckpointFailure(message)
     )
     expect(tapsOf(device)).toBe(1)
   })
