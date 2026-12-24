@@ -900,11 +900,43 @@ describe('importSelected', () => {
     expect(await readsBefore()).toBe(2)
   })
 
+  it('taps the height when a read without it falls between two that have it in one place', async () => {
+    const device = await importWith({
+      before: read => (read === 1 ? [] : undefined),
+      after: [[button('Migrate'), button('Next')]]
+    })
+    expect(stepsOf(device)).toEqual([...TYPED, `tapOn ${NEXT}`])
+    const steps = device.steps()
+    expect(
+      steps
+        .slice(0, steps.indexOf(`tapOn ${centre(heightField)}`))
+        .filter(step => step === 'hierarchy')
+    ).toHaveLength(3)
+  })
+
+  it('reads once more when the limit passes on a read without the field', async () => {
+    // Two reads have it in different places, then one without it stalls
+    // past the limit; the read after it has the field where the second did:
+    const device = await importWith({
+      slide: read => (read === 0 ? 90 : 0),
+      before: read => (read === 2 ? [] : undefined),
+      stall: read => (read === 2 ? ELEMENT_TIMEOUT_MS : 0),
+      after: [[button('Migrate'), button('Next')]]
+    })
+    expect(stepsOf(device)).toEqual([...TYPED, `tapOn ${NEXT}`])
+    const steps = device.steps()
+    expect(
+      steps
+        .slice(0, steps.indexOf(`tapOn ${centre(heightField)}`))
+        .filter(step => step === 'hierarchy')
+    ).toHaveLength(4)
+  })
+
   it('types nothing in a scene that never comes to rest', async () => {
     const error = await failureOf({ slide: read => 90 + read })
     expect(error).toBeInstanceOf(CheckpointFailure)
     expect(error.message).toBe(
-      "The import scene's birthday height field never came to rest: no two reads in a row had it in one place, so nothing was typed"
+      "The import scene's birthday height field never came to rest: no read had it where the last read that had it did, so nothing was typed"
     )
     expect(stepsOf(error.device)).toEqual(TYPED.slice(0, 2))
   })
@@ -942,7 +974,7 @@ describe('importSelected', () => {
       [
         'in another place',
         () => importScene('Private Key or Private Seed', '', 90),
-        "The import scene's birthday height field never came to rest: no two reads in a row had it in one place, so nothing was typed"
+        "The import scene's birthday height field never came to rest: no read had it where the last read that had it did, so nothing was typed"
       ],
       [
         'not at all',

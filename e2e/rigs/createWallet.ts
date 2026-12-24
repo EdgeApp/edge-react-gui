@@ -508,10 +508,12 @@ const isImportText = ({ text }: ReadElement): boolean =>
  * the fields ends with what that modal says.
  *
  * Both fields are in a read while the scene still slides in, so the first tap
- * waits until two reads in a row have its field in one place. When the limit
- * passes with one read that had it, as after a read that stalled, one more
- * read compares with that one: only two reads that had the field in different
- * places mean it never came to rest. The seed's field
+ * waits until a read has its field where the last read that had it did; a
+ * read without the field between the two changes nothing. When the limit
+ * passes with one read that had it, or with a last read that lacked it, as
+ * after a read that stalled, one more read compares with the last that had
+ * it: only two reads that had the field in different places mean it never
+ * came to rest. The seed's field
  * needs one read, as the scene has come to rest by the time the height's
  * digits are typed.
  */
@@ -545,7 +547,7 @@ async function typeKeys(
       screen => {
         const read = readOf(screen)
         if (read.refused != null) return read
-        const before = last
+        const before = seen
         last = read.field
         if (last == null) return undefined
         seen = last
@@ -555,13 +557,16 @@ async function typeKeys(
       },
       limits
     )
-    if (found == null && seen != null && seenReads === 1) {
-      // A read that outlasts the limit can leave one read with the field,
-      // which shows no motion either way. One more read tells:
+    if (found == null && seen != null && (seenReads === 1 || last == null)) {
+      // A read that outlasts the limit can leave one read with the field, or
+      // end on a read without it, which shows no motion either way. One more
+      // read tells:
       const read = readOf(await device.hierarchy())
       if (read.refused == null && read.field == null) {
         throw new CheckpointFailure(
-          "The import scene's birthday height field was seen once and then not again, so nothing was typed"
+          `The import scene's birthday height field was seen ${
+            seenReads === 1 ? 'once ' : ''
+          }and then not again, so nothing was typed`
         )
       }
       const rests =
@@ -573,7 +578,7 @@ async function typeKeys(
       throw new CheckpointFailure(
         seen == null
           ? 'The import scene did not show a field for the key and one for the birthday height'
-          : "The import scene's birthday height field never came to rest: no two reads in a row had it in one place, so nothing was typed"
+          : "The import scene's birthday height field never came to rest: no read had it where the last read that had it did, so nothing was typed"
       )
     }
     await tapCenter(device, found.field)
