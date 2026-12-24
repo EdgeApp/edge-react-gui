@@ -36,7 +36,11 @@ const SAVE = 'Save'
 export interface TxDetails {
   category?: string
   notes?: string
-  /** The texts the read saw around both tiles, for a failure's message. */
+  /**
+   * What the read saw around both tiles, for a failure's message: the
+   * titles, and a value only when it is one the caller may quote
+   * (`textsNearTiles`).
+   */
   near?: string
 }
 
@@ -116,8 +120,10 @@ const isJoined = (text: string): boolean => text.includes(', ')
 
 /**
  * A value the details scene showed, for a failure: quoted only when it is
- * one of `quotable` (a value the scenario wrote), since the tile's place
- * can hold another tile's text, such as the real Transaction ID.
+ * one of `quotable` (a value the scenario wrote). Any other is the standing
+ * wallet's real data: notes or a category it already had, or, since the
+ * tile's place can hold another tile's text, the real Transaction ID.
+ * `textsNearTiles` quotes the values of `near` by this same rule.
  */
 export function quotedShown(
   value: string | undefined,
@@ -183,18 +189,21 @@ function tileValue(texts: ShownText[], title: string): string | undefined {
 }
 
 /**
- * The texts a read shows around the category and notes tiles, for a
- * failure's message: each title's own text (an iPhone's joined label holds
- * the value too), and after a title by itself the one text that follows it,
- * the value's place, unless that is a joined label. The next tile is
- * Transaction ID, whose value is real, so nothing past a tile's own value is
- * quoted, and the rest of the scene is left out.
+ * What a read shows around the category and notes tiles, for a failure's
+ * message. Each tile is its title and its value's place: after a title by
+ * itself, the one text that follows it (unless that is a joined label,
+ * which holds another tile's title and value); in an iPhone's joined label,
+ * the part after the title, and a count of the parts after that. A value is
+ * quoted only by `quotedShown`'s rule, when it is one of `quotable`: the
+ * place can hold the wallet's own notes or category, or, past them, the
+ * next tile's real Transaction ID. The rest of the scene is left out.
  */
-function textsNearTiles(texts: ShownText[]): string {
+function textsNearTiles(texts: ShownText[], quotable: string[]): string {
   const near: string[] = []
-  const quote = (text: string): void => {
-    const quoted = `"${text}"`
-    if (!near.includes(quoted)) near.push(quoted)
+  // A text listed twice (an element and its own child) is said once; a
+  // value that is not quoted is said for each tile:
+  const say = (text: string): void => {
+    if (!text.startsWith('"') || !near.includes(text)) near.push(text)
   }
   for (const title of [CATEGORY_TITLE, NOTES_TITLE]) {
     const at = texts.findIndex(({ text }) => namesTitle(text, title))
@@ -203,43 +212,78 @@ function textsNearTiles(texts: ShownText[]): string {
       continue
     }
     const own = texts[at].text
-    quote(own)
-    if (own !== title) continue
+    if (own !== title) {
+      const parts = own.split(', ')
+      const after = parts.indexOf(title) + 1
+      const more = parts.length - after - 1
+      say(
+        `"${title}" joined with ${quotedShown(parts[after], quotable)}${
+          more > 0 ? ` and ${more} more texts` : ''
+        }`
+      )
+      continue
+    }
+    say(`"${title}"`)
     const next = texts.slice(at + 1).find(({ text }) => text !== title)
-    if (next != null && !isJoined(next.text)) quote(next.text)
+    if (next != null && !isJoined(next.text)) {
+      say(quotedShown(next.text, quotable))
+    }
   }
   return near.join(', ')
 }
 
 /** What one read of the details scene shows, once both tiles are on it. */
-function detailsIn(screen: HierarchyNode): TxDetails | undefined {
+function detailsIn(
+  screen: HierarchyNode,
+  quotable: string[]
+): TxDetails | undefined {
   const texts = shownTexts(screen)
   const category = tileValue(texts, CATEGORY_TITLE)
   const notes = tileValue(texts, NOTES_TITLE)
   return category == null || notes == null
     ? undefined
-    : { category, notes, near: textsNearTiles(texts) }
+    : { category, notes, near: textsNearTiles(texts, quotable) }
 }
+
+/** The values a caller wrote, which a failure may quote. */
+const writtenBy = (want: TxDetails, quotable: string[]): string[] => [
+  ...quotable,
+  ...[want.category, want.notes].flatMap(value =>
+    value == null ? [] : [value]
+  )
+]
 
 /**
  * Reads the category and notes the details scene shows, once both tiles
  * are on it; with `want`, once they show what it says. Answers what the
  * last read showed, so a caller compares it and names what was there.
- * A scene that never shows both tiles fails.
+ * A scene that never shows both tiles fails. The answer's `near`, and the
+ * failure, quote a value only when it is one of `want`'s or `quotable`
+ * (values the scenario wrote).
  */
 export async function readTxDetails(
   ctx: EdgeE2eContext,
   role?: string,
-  opts: ReadTiming & { want?: TxDetails; limitMs?: number } = {}
+  opts: ReadTiming & {
+    want?: TxDetails
+    quotable?: string[]
+    limitMs?: number
+  } = {}
 ): Promise<TxDetails> {
-  const { want = {}, limitMs = ELEMENT_TIMEOUT_MS, ...timing } = opts
+  const {
+    want = {},
+    quotable: also = [],
+    limitMs = ELEMENT_TIMEOUT_MS,
+    ...timing
+  } = opts
+  const quotable = writtenBy(want, also)
   let last: TxDetails | undefined
   let seen: ShownText[] = []
   const shown = await readScreen(
     ctx.device(role),
     screen => {
       seen = shownTexts(screen)
-      last = detailsIn(screen) ?? last
+      last = detailsIn(screen, quotable) ?? last
       if (last == null) return undefined
       const wanted =
         (want.category == null || want.category === last.category) &&
@@ -252,7 +296,8 @@ export async function readTxDetails(
   if (last == null) {
     throw new CheckpointFailure(
       `The transaction details did not show its ${CATEGORY_TITLE} and ${NOTES_TITLE} tiles; near them it saw ${textsNearTiles(
-        seen
+        seen,
+        quotable
       )}`
     )
   }
@@ -376,9 +421,11 @@ async function notesInReach(
  * newline into it. Android's is a back press that types nothing; the field
  * is read again after it all the same. Returns once the scene shows exactly
  * the notes. A tap that opens no modal
- * fails saying where the title was and the texts around the tiles. A scene
- * that shows other notes once saved quotes them only when they are one of
- * `quotable` (notes the scenario wrote).
+ * fails saying where the title was and what was around the tiles. A scene
+ * that shows other notes once saved fails too. Either failure quotes a
+ * value the scene shows, in its own words or in `near`, only when it is
+ * `notes` or one of `quotable` (values the scenario wrote): the notes
+ * slot can hold the wallet's own notes, or the real Transaction ID.
  */
 export async function editTxNotes(
   ctx: EdgeE2eContext,
@@ -386,7 +433,8 @@ export async function editTxNotes(
   role?: string,
   opts: ReadTiming & { quotable?: string[] } = {}
 ): Promise<void> {
-  const { quotable = [], ...timing } = opts
+  const { quotable: also = [], ...timing } = opts
+  const quotable = [...also, notes]
   const device = ctx.device(role)
   const place = await notesInReach(ctx, role)
   await tapFirm(device, buttonNamed(ctx, NOTES_TITLE, role))
@@ -404,7 +452,8 @@ export async function editTxNotes(
   if (opened == null) {
     throw new CheckpointFailure(
       `A tap on the ${NOTES_TITLE} tile opened no notes modal (no ${NOTES_FIELD}): ${place}; near the tiles the screen showed ${textsNearTiles(
-        seen
+        seen,
+        quotable
       )}`
     )
   }
@@ -441,7 +490,11 @@ export async function editTxNotes(
     }
   }
   await tapFirm(device, buttonNamed(ctx, SAVE, role))
-  const shown = await readTxDetails(ctx, role, { ...timing, want: { notes } })
+  const shown = await readTxDetails(ctx, role, {
+    ...timing,
+    want: { notes },
+    quotable
+  })
   if (shown.notes !== notes) {
     throw new CheckpointFailure(
       `The transaction details show the notes ${quotedShown(

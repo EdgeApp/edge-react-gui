@@ -159,8 +159,11 @@ export default defineHarness({
       })
 
       await openTxRow(ctx, PEER_PAYEE, 'phone')
+      // `near` quotes only what the scenario wrote, never the wallet's
+      // own notes or its Transaction ID:
       const shown = await readTxDetails(ctx, 'phone', {
-        want: { category: PEER_CATEGORY, notes: PEER_NOTE }
+        want: { category: PEER_CATEGORY, notes: PEER_NOTE },
+        quotable: [PHONE_NOTE]
       })
       if (shown.category !== PEER_CATEGORY || shown.notes !== PEER_NOTE) {
         throw new CheckpointFailure(
@@ -184,7 +187,9 @@ export default defineHarness({
         expect: [{ text: PEER_NOTE }, { text: PEER_CATEGORY }]
       })
 
-      await editTxNotes(ctx, PHONE_NOTE, 'phone', { quotable: [PEER_NOTE] })
+      await editTxNotes(ctx, PHONE_NOTE, 'phone', {
+        quotable: [PEER_NOTE, PEER_CATEGORY]
+      })
       // The phone pushes its note on its next wallet sync, 30 to 60 s on, and
       // the peer's signed-in session never reads it
       // (EdgeApp/edge-core-js#759): so the peer reads it by new logins, each

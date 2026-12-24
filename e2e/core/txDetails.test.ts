@@ -155,6 +155,16 @@ describe('readTxDetails', () => {
     ).toEqual({
       category: CATEGORY,
       notes: 'Peer note',
+      // Nothing the read was not told it may quote:
+      near: '"Category", another text, "Notes", another text'
+    })
+    expect(
+      await readTxDetails(makeDeviceContext(device, 'ios'), 'phone', {
+        ...clock,
+        want: { notes: 'Peer note' },
+        quotable: [CATEGORY]
+      })
+    ).toMatchObject({
       near: '"Category", "Expense:E2E Peer", "Notes", "Peer note"'
     })
   })
@@ -174,13 +184,33 @@ describe('readTxDetails', () => {
     const shown = await readTxDetails(
       makeDeviceContext(device, 'ios'),
       'phone',
-      clock
+      { ...clock, want: { category: CATEGORY, notes: 'Peer note' } }
     )
     expect(shown).toEqual({
       category: CATEGORY,
       notes: 'Peer note',
-      near: `"Category, ${CATEGORY}", "Notes, Peer note"`
+      near: `"Category" joined with "${CATEGORY}", "Notes" joined with "Peer note"`
     })
+  })
+
+  it("quotes neither another value nor the rest of an iPhone's joined label", async () => {
+    const { clock } = makeFakeClock()
+    const txid =
+      'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16'
+    const device = makeFakeDevice({
+      screen: [
+        `Category, ${CATEGORY}`,
+        `Notes, Real note, Transaction ID, ${txid}`
+      ]
+    })
+    const shown = await readTxDetails(
+      makeDeviceContext(device, 'ios'),
+      'phone',
+      { ...clock, want: { category: CATEGORY } }
+    )
+    expect(shown.near).toBe(
+      `"Category" joined with "${CATEGORY}", "Notes" joined with another text and 2 more texts`
+    )
   })
 
   it('takes no joined label after a title by itself as its value, nor quotes it', async () => {
@@ -196,7 +226,7 @@ describe('readTxDetails', () => {
     ).catch((error: unknown) => error)
     expect(failed).toEqual(
       new CheckpointFailure(
-        'The transaction details did not show its Category and Notes tiles; near them it saw "Category", "Expense:E2E Peer", "Notes"'
+        'The transaction details did not show its Category and Notes tiles; near them it saw "Category", another text, "Notes"'
       )
     )
   })
@@ -247,7 +277,7 @@ describe('readTxDetails', () => {
     ).toMatchObject({ category: CATEGORY, notes: 'Old note' })
   })
 
-  it('fails when the tiles never show, quoting only the texts near them', async () => {
+  it('fails when the tiles never show, quoting only the titles near them', async () => {
     const { clock } = makeFakeClock()
     const device = makeFakeDevice({
       screen: [OTHER_PAYEE, 'Category', 'Received Funds']
@@ -256,7 +286,7 @@ describe('readTxDetails', () => {
       readTxDetails(makeDeviceContext(device), 'phone', clock)
     ).rejects.toThrow(
       new CheckpointFailure(
-        'The transaction details did not show its Category and Notes tiles; near them it saw "Category", "Received Funds", (no Notes tile)'
+        'The transaction details did not show its Category and Notes tiles; near them it saw "Category", another text, (no Notes tile)'
       )
     )
   })
@@ -408,20 +438,24 @@ describe('editTxNotes', () => {
       })
     ).rejects.toThrow(
       new CheckpointFailure(
-        'The transaction details show the notes "Peer note" after "Phone note" was saved; near the tiles it saw "Category", "Expense:E2E Peer", "Notes", "Peer note"'
+        'The transaction details show the notes "Peer note" after "Phone note" was saved; near the tiles it saw "Category", another text, "Notes", "Peer note"'
       )
     )
+    // The whole message, `near` too, quotes no value it was not given:
     const unquoted = notesScene({ saves: false })
-    await expect(
-      editTxNotes(
-        makeDeviceContext(unquoted.device, 'ios'),
-        'Phone note',
-        'phone',
-        clock
+    const failed = await editTxNotes(
+      makeDeviceContext(unquoted.device, 'ios'),
+      'Phone note',
+      'phone',
+      clock
+    ).catch((error: unknown) => error)
+    expect(failed).toEqual(
+      new CheckpointFailure(
+        'The transaction details show the notes another text after "Phone note" was saved; near the tiles it saw "Category", another text, "Notes", another text'
       )
-    ).rejects.toThrow(
-      /^The transaction details show the notes another text after/
     )
+    expect((failed as Error).message).not.toContain('Peer note')
+    expect((failed as Error).message).not.toContain(CATEGORY)
   })
 
   /**
@@ -559,7 +593,7 @@ describe('editTxNotes', () => {
       new CheckpointFailure(
         `A tap on the Notes tile opened no notes modal (no textInputModal.textInput): the Notes title's middle was at ${Math.round(
           (100 * 2320) / height
-        )}% of the screen's height; near the tiles the screen showed "Category", "Expense:E2E Peer", "Notes", "Peer note"`
+        )}% of the screen's height; near the tiles the screen showed "Category", another text, "Notes", another text`
       )
     )
     expect(
@@ -582,7 +616,7 @@ describe('editTxNotes', () => {
       )
     ).rejects.toThrow(
       new CheckpointFailure(
-        'A tap on the Notes tile opened no notes modal (no textInputModal.textInput): the Notes title was on the screen; near the tiles the screen showed "Category", "Expense:E2E Peer", "Notes", "Peer note"'
+        'A tap on the Notes tile opened no notes modal (no textInputModal.textInput): the Notes title was on the screen; near the tiles the screen showed "Category", another text, "Notes", another text'
       )
     )
     expect(device.steps()).not.toContain('tapOn textInputModal.textInput')
