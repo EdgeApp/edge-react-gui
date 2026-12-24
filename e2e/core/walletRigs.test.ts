@@ -916,10 +916,11 @@ describe('importSelected', () => {
 
   it('reads once more when the limit passes on a read without the field', async () => {
     // Two reads have it in different places, then one without it stalls
-    // past the limit; the read after it has the field where the second did:
+    // past the limit and the wait's last read, which starts after it, lacks
+    // it too; the one more read has the field where the second did:
     const device = await importWith({
       slide: read => (read === 0 ? 90 : 0),
-      before: read => (read === 2 ? [] : undefined),
+      before: read => (read === 2 || read === 3 ? [] : undefined),
       stall: read => (read === 2 ? ELEMENT_TIMEOUT_MS : 0),
       after: [[button('Migrate'), button('Next')]]
     })
@@ -929,8 +930,43 @@ describe('importSelected', () => {
       steps
         .slice(0, steps.indexOf(`tapOn ${centre(heightField)}`))
         .filter(step => step === 'hierarchy')
-    ).toHaveLength(4)
+    ).toHaveLength(5)
   })
+
+  it.each<[string, (read: number) => number, number, string]>([
+    [
+      'lacks it',
+      () => 0,
+      4,
+      "The import scene's birthday height field was seen and then not again, so nothing was typed"
+    ],
+    [
+      'has it in another place',
+      read => (read === 4 ? 45 : 0),
+      3,
+      "The import scene's birthday height field never came to rest: no read had it where the last read that had it did, so nothing was typed"
+    ]
+  ])(
+    'types nothing when, after two reads with the field and a stalled one without, one more read %s',
+    async (_, slide, lastEmpty, message) => {
+      // Reads 0 and 1 have it in different places, read 2 lacks it and
+      // ends past the limit, read 3, the wait's last, lacks it too, and
+      // read 4 is the one more read:
+      const error = await failureOf({
+        slide: read => (read === 0 ? 90 : slide(read)),
+        before: read => (read >= 2 && read <= lastEmpty ? [] : undefined),
+        stall: read => (read === 2 ? ELEMENT_TIMEOUT_MS : 0)
+      })
+      expect(error).toBeInstanceOf(CheckpointFailure)
+      expect(error.message).toBe(message)
+      expect(error.message).not.toContain(TEST_SEED)
+      expect(stepsOf(error.device)).toEqual(TYPED.slice(0, 2))
+      expect(error.device.inputs).toEqual([])
+      expect(
+        error.device.steps().filter(step => step === 'hierarchy')
+      ).toHaveLength(5)
+    }
+  )
 
   it('types nothing in a scene that never comes to rest', async () => {
     const error = await failureOf({ slide: read => 90 + read })
