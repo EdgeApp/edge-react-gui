@@ -746,8 +746,16 @@ describe('cliSaveTxMetadata', () => {
   })
 })
 
+/** How a rig reads one transaction: by its txid, never by being the newest. */
+const BY_TXID = [
+  'get-transactions',
+  '--wallet-id=wallet1',
+  `--search-string=${TXID}`,
+  '--spam-threshold=0'
+]
+
 describe('cliWaitForTxNotes', () => {
-  it('reads with --limit=1 until the txid has the notes', async () => {
+  it('reads the txid by its id until it has the notes', async () => {
     const looks = inTurn([
       listed(TXID, 'Peer note'),
       listed(TXID),
@@ -758,25 +766,42 @@ describe('cliWaitForTxNotes', () => {
     )
     const { clock } = makeFakeClock()
     await cliWaitForTxNotes(ctx, 'wallet1', TXID, 'Phone note', clock)
-    expect(calls).toEqual(
-      Array(3).fill(['get-transactions', '--wallet-id=wallet1', '--limit=1'])
+    expect(calls).toEqual(Array(3).fill(BY_TXID))
+  })
+
+  it('finds the txid behind a newer incoming transaction', async () => {
+    const incoming = 'b'.repeat(64)
+    const { ctx } = makeCliContext(() =>
+      json({
+        transactions: [listed(incoming), listed(TXID, 'Phone note')]
+      })
     )
+    const { clock } = makeFakeClock()
+    await cliWaitForTxNotes(ctx, 'wallet1', TXID, 'Phone note', clock)
   })
 
   it('matches only the given txid, and quotes neither txid nor notes', async () => {
-    const other = 'a'.repeat(64)
+    // A search can match more than the id; only the exact one counts:
+    const other = `${TXID}00`
     const { ctx } = makeCliContext(() =>
       json({ transactions: [listed(other, 'Phone note')] })
     )
     const { clock } = makeFakeClock()
-    const failed = cliWaitForTxNotes(ctx, 'wallet1', TXID, 'Phone note', clock)
-    await expect(failed).rejects.toThrow(
+    const error = await cliWaitForTxNotes(
+      ctx,
+      'wallet1',
+      TXID,
+      'Phone note',
+      clock
+    ).catch((error: unknown) => error)
+    expect(error).toEqual(
       new CheckpointFailure(
-        `edge-cli's newest transaction does not have the notes "Phone note" within ${
+        `edge-cli's transaction does not have the notes "Phone note" within ${
           PEER_SYNC_MS / 1000
-        } s: another transaction is the newest`
+        } s: the wallet lists no transaction of its id`
       )
     )
+    expect((error as Error).message).not.toContain(TXID.slice(0, 12))
   })
 
   it('says the notes differ, without quoting them', async () => {
@@ -811,8 +836,14 @@ describe('cliTxNotesByNewLogins', () => {
   const ACCOUNT = { username: 'peer-user', password: 'peer-pass' }
   const WALLET = { walletId: 'wallet1', txid: TXID, transactions: 2 }
 
-  /** A peer whose newest transaction gets the note at the given login. */
-  function peer(notesAt: number): {
+  /**
+   * A peer whose transaction gets the note at the given login, and, with
+   * `incoming`, a newer one ahead of it in the list from the first.
+   */
+  function peer(
+    notesAt: number,
+    incoming = false
+  ): {
     ctx: ReturnType<typeof makeCliContext>['ctx']
     calls: string[][]
   } {
@@ -828,6 +859,7 @@ describe('cliTxNotesByNewLogins', () => {
       if (command === 'get-transactions')
         return json({
           transactions: [
+            ...(incoming ? [listed('b'.repeat(64), 'Their note')] : []),
             listed(TXID, logins >= notesAt ? 'Phone note' : 'Peer note')
           ]
         })
@@ -851,6 +883,15 @@ describe('cliTxNotesByNewLogins', () => {
     ]
     expect(commands).toEqual([...one, ...one])
     expect(sleeps).toEqual([PEER_RELOGIN_PAUSE_MS])
+    expect(calls.filter(([command]) => command === 'get-transactions')).toEqual(
+      [BY_TXID, BY_TXID]
+    )
+  })
+
+  it('finds the note behind a newer incoming transaction', async () => {
+    const { ctx } = peer(1, true)
+    const { clock } = makeFakeClock()
+    await cliTxNotesByNewLogins(ctx, ACCOUNT, WALLET, 'Phone note', { clock })
   })
 
   it("fails at its limit with what the last login read, quoting only a scenario's note", async () => {
@@ -872,7 +913,7 @@ describe('cliTxNotesByNewLogins', () => {
     expect(logins.length).toBeGreaterThan(2)
     expect(error).toEqual(
       new CheckpointFailure(
-        `edge-cli's newest transaction does not have the notes "Phone note" after ${
+        `edge-cli's transaction does not have the notes "Phone note" after ${
           logins.length
         } new logins in ${
           PEER_RELOGIN_MS / 1000

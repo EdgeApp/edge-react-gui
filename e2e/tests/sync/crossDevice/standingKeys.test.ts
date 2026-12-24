@@ -38,6 +38,11 @@ let mockSynced: MockMetadata = {}
  * once, the phone's only after a new login.
  */
 let mockPeerTx: FakePeerTx = { txid: '' }
+/**
+ * A transaction that reaches the shared wallet on chain once the peer has
+ * saved its edit, and is then its newest; none by default.
+ */
+let mockIncoming: FakePeerTx | undefined
 /** The active wallets the peer does not load, as it answers after a login. */
 let mockUnloaded: string[] = []
 /** What the details scene shows instead of the phone's metadata, if set. */
@@ -115,6 +120,7 @@ jest.mock('../../../rigs/txDetails', () => {
 startEachAfresh()
 beforeEach(() => {
   mockDetails = undefined
+  mockIncoming = undefined
   mockUnloaded = []
   mockPush.notes = undefined
   mockPush.missedLogins = 0
@@ -130,6 +136,8 @@ interface Options {
   phoneSyncs?: boolean
   toPhone?: boolean
   toPeer?: boolean
+  /** A newer transaction arrives once the peer has saved its edit. */
+  incoming?: boolean
 }
 
 async function run(opts: Options = {}): Promise<WalletRun> {
@@ -137,7 +145,8 @@ async function run(opts: Options = {}): Promise<WalletRun> {
     peerCount = FAKE_STANDING.transactions,
     phoneSyncs = true,
     toPhone = true,
-    toPeer = true
+    toPeer = true,
+    incoming = false
   } = opts
   mockPhone.synced = phoneSyncs
   mockPhone.metadata = {}
@@ -151,7 +160,11 @@ async function run(opts: Options = {}): Promise<WalletRun> {
     peer: () => ({ loaded: [], unloaded: mockUnloaded }),
     transactions: walletId =>
       walletId === FAKE_STANDING.walletId
-        ? { count: peerCount, newest: mockPeerTx }
+        ? {
+            count: peerCount,
+            listed:
+              mockIncoming == null ? [mockPeerTx] : [mockIncoming, mockPeerTx]
+          }
         : { count: 0 },
     onSaveTxMetadata: (walletId, txid, metadata) => {
       if (walletId !== FAKE_STANDING.walletId || txid !== mockPeerTx.txid)
@@ -161,6 +174,7 @@ async function run(opts: Options = {}): Promise<WalletRun> {
         metadata: { ...mockPeerTx.metadata, ...metadata }
       }
       mockSynced = { ...mockSynced, ...metadata }
+      if (incoming) mockIncoming = { txid: 'b'.repeat(64) }
     },
     onLogin: () => {
       if (mockPush.notes != null && mockPush.missedLogins-- <= 0) {
@@ -181,6 +195,16 @@ describe('sync/crossDevice/standingKeys#txMetadata', () => {
       category: 'Expense:E2E Peer',
       notes: 'Phone note'
     })
+  })
+
+  it('passes when a newer transaction reaches the wallet after the edit, finding the edited one by its txid', async () => {
+    const result = await run({ incoming: true })
+    expect(result.error).toBeUndefined()
+    expect(mockIncoming).toBeDefined()
+    expect(mockPeerTx.metadata?.notes).toBe('Phone note')
+    expect(
+      result.steps.some(step => step.startsWith('checkpoint phone-edit'))
+    ).toBe(true)
   })
 
   it('takes the standing key after the fresh account, and edits the newest transaction', async () => {
@@ -204,12 +228,19 @@ describe('sync/crossDevice/standingKeys#txMetadata', () => {
     const reads = result.calls.filter(([command]) =>
       command.startsWith('get-transactions')
     )
-    expect(reads.length).toBeGreaterThan(0)
-    for (const read of reads) {
+    // The newest once, for its txid; after that the one by its txid:
+    expect(reads.length).toBeGreaterThan(1)
+    expect(reads[0]).toEqual([
+      'get-transactions',
+      `--wallet-id=${FAKE_STANDING.walletId}`,
+      '--limit=1'
+    ])
+    for (const read of reads.slice(1)) {
       expect(read).toEqual([
         'get-transactions',
         `--wallet-id=${FAKE_STANDING.walletId}`,
-        '--limit=1'
+        `--search-string=${TXID}`,
+        '--spam-threshold=0'
       ])
     }
     const [save] = result.calls.filter(
@@ -300,6 +331,15 @@ describe('sync/crossDevice/standingKeys#txMetadata', () => {
     expect(result.steps).toContain('edit notes Phone note')
   })
 
+  it('takes no screenshot of the scene dragged to its Notes, beside the txid and addresses', async () => {
+    const result = await run()
+    const unshot = result.steps
+      .filter(step => step.startsWith('checkpoint'))
+      .filter(step => step.endsWith('(no screenshot)'))
+      .map(step => step.split(' ')[1])
+    expect(unshot).toEqual(['phone-edit'])
+  })
+
   it('sends nothing, and no step or log line holds the txid', async () => {
     const result = await run()
     for (const [command] of result.calls) {
@@ -351,7 +391,7 @@ describe('sync/crossDevice/standingKeys#txMetadata', () => {
     expect(logins).toBeGreaterThan(2)
     expect(result.error).toEqual(
       new CheckpointFailure(
-        `edge-cli's newest transaction does not have the notes "Phone note" after ${logins} new logins in ${
+        `edge-cli's transaction does not have the notes "Phone note" after ${logins} new logins in ${
           PEER_RELOGIN_MS / 1000
         } s: it has the notes "Peer note"`
       )

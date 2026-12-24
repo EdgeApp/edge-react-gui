@@ -15,7 +15,7 @@ export interface FakePeerWallets {
   unloaded?: string[]
 }
 
-/** The newest transaction of the peer's wallet, as `get-transactions` lists it. */
+/** A transaction of the peer's wallet, as `get-transactions` lists it. */
 export interface FakePeerTx {
   txid: string
   metadata?: { name?: string; category?: string; notes?: string }
@@ -25,8 +25,11 @@ export interface FakePeerTx {
 export interface FakePeerTransactions {
   /** What `get-num-transactions` answers. */
   count: number
-  /** What `get-transactions --limit=1` lists first; none for an empty list. */
-  newest?: FakePeerTx
+  /**
+   * What `get-transactions` lists, newest first: `--limit=1` answers the
+   * first, `--search-string` those whose txid holds it. None by default.
+   */
+  listed?: FakePeerTx[]
 }
 
 export interface WalletRun {
@@ -117,8 +120,13 @@ export async function runWalletSpec(
     } else if (command === 'get-num-transactions') {
       answer = { numTransactions: transactions(flag('wallet-id')).count }
     } else if (command === 'get-transactions') {
-      const { newest } = transactions(flag('wallet-id'))
-      answer = { transactions: newest == null ? [] : [newest] }
+      const { listed = [] } = transactions(flag('wallet-id'))
+      const search = flag('search-string')
+      const matched =
+        search === '' ? listed : listed.filter(tx => tx.txid.includes(search))
+      answer = {
+        transactions: args.includes('--limit=1') ? matched.slice(0, 1) : matched
+      }
     } else if (command === 'save-tx-metadata') {
       onSaveTxMetadata(
         flag('wallet-id'),
@@ -146,8 +154,15 @@ export async function runWalletSpec(
       return standing
     },
     log: (line: string) => logs.push(line),
-    checkpoint: async (id: string, { expect = [] }: CheckpointOptions) => {
-      steps.push(`checkpoint ${id} ${JSON.stringify(expect)}`)
+    checkpoint: async (
+      id: string,
+      { expect = [], screenshot }: CheckpointOptions
+    ) => {
+      steps.push(
+        `checkpoint ${id} ${JSON.stringify(expect)}${
+          screenshot === false ? ' (no screenshot)' : ''
+        }`
+      )
     }
   } as unknown as EdgeE2eContext
   const error = await settle(

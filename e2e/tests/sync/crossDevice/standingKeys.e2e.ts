@@ -29,7 +29,7 @@ const STANDING_TYPE = 'wallet:bitcoin'
 const STANDING_PLUGIN = 'bitcoin'
 const STANDING_CODE = 'BTC'
 
-/** What the peer writes on the newest transaction. */
+/** What the peer writes on the newest transaction, which it then finds by its id. */
 const PEER_PAYEE = 'E2E Peer Payee'
 const PEER_CATEGORY = 'Expense:E2E Peer'
 const PEER_NOTE = 'Peer note'
@@ -187,8 +187,12 @@ export default defineHarness({
         PHONE_NOTE,
         { quotable: [PEER_NOTE] }
       )
+      // The scene is dragged to the Notes tile, which frames the real
+      // Transaction ID and receive address below it: no screenshot, the
+      // layers from the hierarchy only:
       await ctx.checkpoint('phone-edit', {
         on: 'phone',
+        screenshot: false,
         expect: [{ text: PHONE_NOTE }, { text: PEER_NOTE, absent: true }]
       })
     }
