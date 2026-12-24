@@ -794,7 +794,8 @@ it; a test file of another checkout blocks. In order:
    Maestro suite's tester accounts (`testerConfig.json`), with the signed
    `getObject` only. It remembers the key object for redaction, turns the
    session's answers off (`withholdAnswers`: from then on `cli.log` holds
-   each command and exit code, and no engine log is kept), and imports the
+   each command and exit code, with the value of each flag in
+   `WITHHELD_FLAGS` as `<withheld>`, and no engine log is kept), and imports the
    key with `create-wallet --keys=@env`, the JSON in `EDGE_CLI_WALLET_KEYS`.
    A missing or malformed key blocks; a failed command is a harness error
    naming it, never its answer (`e2e/README.md`, Standing keys).

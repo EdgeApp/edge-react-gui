@@ -27,7 +27,9 @@
 //     characters the call passed hidden too (a PIN, shorter, only as a
 //     `pin` field). With `answers: false`, or from `withholdAnswers()` on,
 //     it holds each command and exit code and nothing of what was answered,
-//     and no engine log is kept at close.
+//     the value of each flag that names a transaction or an address
+//     (`WITHHELD_FLAGS`: `--txid`, `--search-string`, `--address`, …) is
+//     written as `<withheld>`, and no engine log is kept at close.
 //     A key the CLI answers is hidden from then on in all the runner writes;
 //   - `close` stops the session's engines, waits for them to be gone (ending
 //     by pid any still there that `ps` shows running this session's engine
@@ -131,8 +133,10 @@ export interface CliSession extends CliRunner {
   abort: () => void
   /**
    * From now on writes each call's command and exit code to `cli.log`, never
-   * its answer, and keeps no engine log at close: what the session reads next
-   * holds what nothing remembers to hide. It cannot be turned back on.
+   * its answer, with the value of each flag in `WITHHELD_FLAGS` (a txid, an
+   * address) as `<withheld>`, and keeps no engine log at close: what the
+   * session reads next holds what nothing remembers to hide. It cannot be
+   * turned back on.
    */
   withholdAnswers: () => void
 }
@@ -650,6 +654,29 @@ export function enginePids(home: string): number[] {
   return pids
 }
 
+/**
+ * The flags whose values name a wallet's transactions or addresses: a
+ * session that withholds answers logs each of their values as `<withheld>`,
+ * since a standing wallet's are real and nothing remembers to hide them.
+ */
+export const WITHHELD_FLAGS: readonly string[] = [
+  'txid',
+  'search-string',
+  'address',
+  'addresses',
+  'public-address',
+  'destination-address',
+  'uri'
+]
+
+/** An argument as a withholding session logs it: a withheld flag's value hidden. */
+export function withheldArg(arg: string): string {
+  const match = /^--([a-z-]+)=/.exec(arg)
+  return match != null && WITHHELD_FLAGS.includes(match[1])
+    ? `--${match[1]}=<withheld>`
+    : arg
+}
+
 /** Output and its trailing newline: nothing for nothing. */
 function lineEnded(text: string): string {
   return text === '' || text.endsWith('\n') ? text : `${text}\n`
@@ -753,7 +780,7 @@ function openSession(
       : ''
     // The command, its answer and its exit, in one append:
     transcript(
-      `$ edge-cli ${args.join(' ')}${
+      `$ edge-cli ${(answers ? args : args.map(withheldArg)).join(' ')}${
         Object.keys(extra).length > 0
           ? `   (with ${Object.keys(extra).sort().join(', ')})`
           : ''
