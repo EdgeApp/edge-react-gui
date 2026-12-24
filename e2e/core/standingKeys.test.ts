@@ -136,6 +136,47 @@ describe('the standing-keys lint', () => {
     ])
   })
 
+  it.each([
+    [
+      'destructured',
+      "const { standingKeys } = ctx\nstandingKeys('wallet:bitcoin')"
+    ],
+    [
+      'destructured in the parameters',
+      "export const go = async ({ standingKeys }: any) => standingKeys('wallet:bitcoin')"
+    ],
+    ['read as an element', "ctx['standingKeys']('wallet:bitcoin')"]
+  ])('sees the call %s', (_, call) => {
+    write(SPEC, `${call}\nctx.cli(['spend'])\n`)
+    expect(hits('standing-spend')).toEqual([
+      `${SPEC}:${
+        call.split('\n').length + 1
+      }: standing-spend: names the CLI command spend, which spends`
+    ])
+  })
+
+  it('walks a spec whose call is made in a rig or helper it reaches', () => {
+    write(
+      'rigs/takeStanding.ts',
+      "export const takeStanding = (ctx: any) => ctx.standingKeys('wallet:bitcoin')\n"
+    )
+    write(
+      SPEC,
+      "import { takeStanding } from '../../../rigs/takeStanding'\nimport { send } from '../../../rigs/sendBitcoin'\n"
+    )
+    expect(hits('standing-spend')).toEqual([
+      `${SPEC}:2: standing-spend: imports sendBitcoin, a rig that sends`
+    ])
+    write(
+      'tests/sync/crossDevice/take.ts',
+      "export { takeStanding } from '../../../rigs/takeStanding'\n"
+    )
+    write(SPEC, "import { takeStanding } from './take'\nctx.cli(['spend'])\n")
+    expect(hits('standing-spend')).toEqual([
+      `${SPEC}:2: standing-spend: names the CLI command spend, which spends`
+    ])
+  })
+
   it('still refuses a spec on a secret world under the secret rules', () => {
     spec = { ...spec, world: 'secret', fixtures: ['secret-one'] }
     write('fixtures/worlds/secret-one/world.ts', '')

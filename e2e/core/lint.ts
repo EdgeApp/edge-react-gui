@@ -401,6 +401,49 @@ function moduleNameOf(node: ts.Node): ts.StringLiteralLike | undefined {
   return named != null && ts.isStringLiteralLike(named) ? named : undefined
 }
 
+/**
+ * The file an import of `target` reaches, when the walk follows it: a rig, or
+ * a helper beside the spec; core/ holds no step that sends.
+ */
+function followedFile(e2eDir: string, target: string): string | undefined {
+  const followed = [
+    resolve(e2eDir, 'rigs') + sep,
+    resolve(e2eDir, 'tests') + sep
+  ]
+  const found = MODULE_FILES.map(end => target + end).find(
+    at => existsSync(at) && statSync(at).isFile()
+  )
+  return found != null && followed.some(dir => found.startsWith(dir))
+    ? found
+    : undefined
+}
+
+/** A source file, parsed. */
+function parsed(path: string): ts.SourceFile {
+  return ts.createSourceFile(
+    path,
+    readFileSync(path, 'utf8'),
+    ts.ScriptTarget.Latest
+  )
+}
+
+/** A file and every rig or helper it reaches by its imports, as the walk follows them. */
+function reachedFrom(e2eDir: string, path: string): Set<string> {
+  const files = new Set([path])
+  for (const file of files) {
+    const visit = (node: ts.Node): void => {
+      const name = moduleNameOf(node)
+      if (name?.text.startsWith('.') === true) {
+        const found = followedFile(e2eDir, resolve(dirname(file), name.text))
+        if (found != null) files.add(found)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(parsed(file))
+  }
+  return files
+}
+
 /** The rule names one walk reports under. */
 interface SpendRules {
   spend: string
@@ -419,17 +462,12 @@ function lintSpendsFrom(
   rules: SpendRules
 ): LintViolation[] {
   const rigsDir = resolve(e2eDir, 'rigs') + sep
-  const followed = [rigsDir, resolve(e2eDir, 'tests') + sep]
   const out: LintViolation[] = []
   // Each file once, however many specs reach it. It grows as it is walked:
   const files = new Set(paths)
   for (const path of files) {
     const file = relative(e2eDir, path)
-    const root = ts.createSourceFile(
-      path,
-      readFileSync(path, 'utf8'),
-      ts.ScriptTarget.Latest
-    )
+    const root = parsed(path)
     const refuse = (node: ts.Node, text: string, rule = rules.spend): void => {
       const { line } = root.getLineAndCharacterOfPosition(node.getStart(root))
       out.push({ file, line: line + 1, rule, text })
@@ -446,13 +484,8 @@ function lintSpendsFrom(
         ) {
           refuse(name, `imports ${basename(target)}, a rig that sends`)
         }
-        const found = MODULE_FILES.map(end => target + end).find(
-          at => existsSync(at) && statSync(at).isFile()
-        )
-        // A rig, or a helper beside the spec; core/ holds no step that sends:
-        if (found != null && followed.some(dir => found.startsWith(dir))) {
-          files.add(found)
-        }
+        const found = followedFile(e2eDir, target)
+        if (found != null) files.add(found)
       } else if (
         name == null &&
         ts.isStringLiteralLike(node) &&
@@ -498,35 +531,48 @@ export function lintSecretSpends(
   )
 }
 
-/** Whether a source file reads a property named `standingKeys`. */
+/**
+ * Whether a source file reaches for `standingKeys`: a property read
+ * (`ctx.standingKeys`), a destructured binding or any other name
+ * (`{ standingKeys }`), or an element read (`ctx['standingKeys']`). Any of
+ * them counts, so a spec cannot slip past the walk by how it spells the call.
+ */
 function usesStandingKeys(path: string): boolean {
-  const root = ts.createSourceFile(
-    path,
-    readFileSync(path, 'utf8'),
-    ts.ScriptTarget.Latest
-  )
   const found = (node: ts.Node): boolean =>
-    (ts.isPropertyAccessExpression(node) &&
-      node.name.text === 'standingKeys') ||
+    (ts.isIdentifier(node) && node.text === 'standingKeys') ||
+    (ts.isElementAccessExpression(node) &&
+      ts.isStringLiteralLike(node.argumentExpression) &&
+      node.argumentExpression.text === 'standingKeys') ||
     ts.forEachChild(node, found) === true
-  return found(root)
+  return found(parsed(path))
 }
 
 /**
  * No spec that takes a standing key (`ctx.standingKeys`) spends from it or
  * reads it back: the walk `lintSecretSpends` makes, under `standing-spend`
- * and `standing-keys`. A standing wallet holds real transactions, and its key
- * is shared by every run that asks for it.
+ * and `standing-keys`. A spec takes one when it, or any rig or helper it
+ * reaches, names `standingKeys`. A standing wallet holds real transactions,
+ * and its key is shared by every run that asks for it.
  */
 export function lintStandingSpends(
   e2eDir: string,
   specs: Array<{ file: string; spec: EdgeE2eSpec }>
 ): LintViolation[] {
+  // Each file read once, however many specs reach it:
+  const named = new Map<string, boolean>()
   return lintSpendsFrom(
     e2eDir,
     specs
       .map(({ file }) => resolve(file))
-      .filter(path => existsSync(path) && usesStandingKeys(path)),
+      .filter(
+        path =>
+          existsSync(path) &&
+          [...reachedFrom(e2eDir, path)].some(file => {
+            let uses = named.get(file)
+            if (uses == null) named.set(file, (uses = usesStandingKeys(file)))
+            return uses
+          })
+      ),
     { spend: 'standing-spend', keys: 'standing-keys' }
   )
 }
