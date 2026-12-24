@@ -231,6 +231,7 @@ const strings = {
   fragment_request_address_uri_copied:
     'Request address URI copied to clipboard',
   fragment_copied: 'Successfully copied to clipboard',
+  fragment_copied_clears: 'Copied. The clipboard will clear in 1 minute.',
   fragment_aggregate_id: 'Aggregate ID',
   fragment_copy_aggregate_id: 'Copy Aggregate ID',
   fragment_copy_event_id: 'Copy Event ID',
@@ -306,9 +307,6 @@ const strings = {
     'Are you sure you want to disable token %1$s in your %2$s wallet?',
   fragment_wallets_resync_wallet: 'Resync Wallet',
   fragment_wallets_split_wallet: 'Split Wallet',
-  fragment_wallets_copy_seed: 'Copy Seed',
-  fragment_wallets_copied_seed_clears:
-    'Copied seed. The clipboard will clear in 1 minute.',
   fragment_wallets_get_seed_wallet: 'Get Seed',
   fragment_wallets_pause_wallet: 'Pause Wallet',
   fragment_wallets_unpause_wallet: 'Unpause Wallet',
@@ -346,7 +344,6 @@ const strings = {
     'Unable to load a wallet address to sign with.',
   sign_message_address_not_owned_error:
     'This wallet does not control that address. Enter an address that belongs to this wallet.',
-  fragment_wallets_pubkey_copied_title: 'XPub Address Copied',
   fragment_wallets_export_transactions: 'Export Transactions',
   fragment_wallets_rename_wallet: 'Rename Wallet',
   fragment_wallets_resync_wallet_first_confirm_message_mobile:
@@ -2820,6 +2817,37 @@ const strings = {
   shortcut_do_not_uninstall_subtitle: 'Login requires 2FA & credentials!',
   shortcut_contact_support_title: 'Contact Support',
   shortcut_contact_support_subtitle: 'Get help from our support team',
+
+  // Titles for the parts of a wallet's keys
+  key_parts_copy_all: 'Copy All',
+  key_parts_empty: 'This wallet has no keys to show.',
+  key_part_mnemonic: 'Seed Phrase',
+  key_part_private_key: 'Private Key',
+  key_part_owner_key: 'Owner Key',
+  key_part_active_key: 'Active Key',
+  key_part_legacy_seed: 'Legacy Seed',
+  key_part_passphrase: 'Passphrase',
+  key_part_birthday_height: 'Birthday Height',
+  key_part_derivation_path: 'Derivation Path',
+  key_part_format: 'Key Format',
+  key_part_coin_type: 'Coin Type',
+  key_part_key_scheme: 'Key Scheme',
+  key_part_wallet_contract: 'Wallet Version',
+  key_part_address: 'Address',
+  key_part_public_key: 'Public Key',
+  key_part_owner_public_key: 'Owner Public Key',
+  key_part_active_public_key: 'Active Public Key',
+  key_part_bip84_xpub: 'SegWit',
+  key_part_bip49_xpub: 'Wrapped SegWit',
+  key_part_bip44_xpub: 'Legacy',
+  key_part_bip32_xpub: 'Legacy (BIP32)',
+  key_part_account_xpub: 'Account XPub',
+  key_part_root_public_key: 'Root Public Key',
+  key_part_private_view_key: 'Private View Key',
+  key_part_public_view_key: 'Public View Key',
+  key_part_public_spend_key: 'Public Spend Key',
+  key_part_viewing_key: 'Viewing Key',
+  key_part_unstructured: 'Key',
 
   unknown_error_message: 'An unknown error occurred.'
 } as const

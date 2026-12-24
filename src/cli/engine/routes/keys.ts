@@ -27,7 +27,7 @@ import { getAccount } from './helpers'
  *
  * These routes hand the id straight to core, which only knows full ids. The
  * documented contract is that any unique prefix works, so resolve it here
- * rather than making these five calls the exceptions.
+ * rather than making these calls the exceptions.
  */
 function walletIdFor(
   account: EdgeAccount,
@@ -43,6 +43,12 @@ function walletIdFor(
 }
 
 const asWalletIdQuery = asObject({ walletId: asWalletId }).withRest
+
+/** `EdgeDisplayKeyPart[]`, a display key as separate labeled values. */
+const asDisplayKeyParts = doc(
+  asArray(asObject({ name: asString, value: asString, secret: asBoolean })),
+  '`EdgeDisplayKeyPart[]`, in display order. `name` is the plugin’s own and unique in the list, such as `mnemonic`, or `unstructured` when the plugin only has one display string. `value` is bare, with no label in it. `secret` is true for a spending or viewing key.'
+)
 
 /**
  * List every key in the account.
@@ -169,7 +175,8 @@ export const getRawPublicKey = route({
 })
 
 /**
- * A display key, with "the wallet is not running" told apart from a fault.
+ * Read a display key in any form, with "the wallet is not running" told apart
+ * from a fault.
  *
  * The display form is the plugin's own: core asks the currency tools for it,
  * and for a plugin whose tools do not implement it falls back to
@@ -180,23 +187,23 @@ export const getRawPublicKey = route({
  * condition, on a route whose own resolver has just found the wallet in
  * `allKeys` and whose caller is usually recovering keys.
  *
- * The raw forms have no such limit, which is why only these two need it, and
- * a plugin that does implement the tools call still answers while archived —
- * so this cannot be a pre-check on `currencyWallets`. The call is tried, and
- * only a failure *plus* a wallet with no running engine becomes
- * `WALLET_NOT_RUNNING`.
+ * The raw forms have no such limit, which is why only the display routes
+ * need it, and a plugin that does implement the tools call still answers
+ * while archived — so this cannot be a pre-check on `currencyWallets`. The
+ * call is tried, and only a failure *plus* a wallet with no running engine
+ * becomes `WALLET_NOT_RUNNING`.
  *
  * Exported for its test: whether an archived wallet still has a running
  * engine depends on how far core has got with tearing it down, so an
  * end-to-end check of this races.
  */
-export async function displayKey(
+export async function displayKey<T>(
   account: EdgeAccount,
   walletId: string,
-  read: (walletId: string) => Promise<string>
-): Promise<{ key: string }> {
+  read: (walletId: string) => Promise<T>
+): Promise<T> {
   try {
-    return { key: await read(walletId) }
+    return await read(walletId)
   } catch (error: unknown) {
     if (account.currencyWallets[walletId] != null) throw error
     // The original message, kept. The guard narrows which *arm* this is, not
@@ -234,11 +241,38 @@ export const getDisplayPrivateKey = route({
 
   async handler(ctx) {
     const account = getAccount(ctx)
-    return await displayKey(
+    const key = await displayKey(
       account,
       walletIdFor(account, ctx),
       async walletId => await account.getDisplayPrivateKey(walletId)
     )
+    return { key }
+  }
+})
+
+/**
+ * Export the private key for display, as separate named parts.
+ *
+ * Secret. The same material as `get-display-private-key`, split so each value
+ * can be used on its own: a seed phrase, a private key, a derivation path.
+ */
+export const getDisplayPrivateKeyParts = route({
+  core: 'account.getDisplayPrivateKeyParts',
+  method: 'GET',
+  path: '/account/{sessionId}/get-display-private-key-parts',
+  cli: 'get-display-private-key-parts',
+  query: asWalletIdQuery,
+  returns: asObject({ parts: asDisplayKeyParts }),
+  errors: ['WALLET_NOT_FOUND', 'AMBIGUOUS_WALLET_ID', 'WALLET_NOT_RUNNING'],
+
+  async handler(ctx) {
+    const account = getAccount(ctx)
+    const parts = await displayKey(
+      account,
+      walletIdFor(account, ctx),
+      async walletId => await account.getDisplayPrivateKeyParts(walletId)
+    )
+    return { parts }
   }
 })
 
@@ -258,11 +292,40 @@ export const getDisplayPublicKey = route({
 
   async handler(ctx) {
     const account = getAccount(ctx)
-    return await displayKey(
+    const key = await displayKey(
       account,
       walletIdFor(account, ctx),
       async walletId => await account.getDisplayPublicKey(walletId)
     )
+    return { key }
+  }
+})
+
+/**
+ * Export the public key for display, as separate named parts.
+ *
+ * The same material as `get-display-public-key`, split so each value can be
+ * used on its own: one xpub per address format, or the separate keys of a
+ * privacy coin. A part marked `secret`, such as a private view key, shows a
+ * wallet's history to anyone who has it.
+ */
+export const getDisplayPublicKeyParts = route({
+  core: 'account.getDisplayPublicKeyParts',
+  method: 'GET',
+  path: '/account/{sessionId}/get-display-public-key-parts',
+  cli: 'get-display-public-key-parts',
+  query: asWalletIdQuery,
+  returns: asObject({ parts: asDisplayKeyParts }),
+  errors: ['WALLET_NOT_FOUND', 'AMBIGUOUS_WALLET_ID', 'WALLET_NOT_RUNNING'],
+
+  async handler(ctx) {
+    const account = getAccount(ctx)
+    const parts = await displayKey(
+      account,
+      walletIdFor(account, ctx),
+      async walletId => await account.getDisplayPublicKeyParts(walletId)
+    )
+    return { parts }
   }
 })
 
