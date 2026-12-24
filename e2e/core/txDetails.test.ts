@@ -218,16 +218,19 @@ describe('openTxRow', () => {
 })
 
 /** A details scene whose notes modal saves what is typed. */
-function notesScene(opts: { saves?: boolean; drops?: boolean } = {}): {
+function notesScene(
+  opts: { saves?: boolean; drops?: boolean; newlineOnHide?: boolean } = {}
+): {
   device: ReturnType<typeof makeFakeDevice>
 } {
-  const { saves = true, drops = false } = opts
+  const { saves = true, drops = false, newlineOnHide = true } = opts
   const field: HierarchyNode = { id: 'textInputModal.textInput', text: '' }
   const elements: HierarchyNode[] = [{ id: 'textInputModal.clearIcon' }]
   const device = makeFakeDevice({ screen: details('Peer note'), elements })
   afterTap(device, (selector, screen) => {
-    if (selector.text === 'Notes') elements.push(field)
-    if (selector.text === 'Save' && saves) {
+    if (selector.text === 'Notes' || selector.text === '^Notes$')
+      elements.push(field)
+    if ((selector.text === 'Save' || selector.text === '^Save$') && saves) {
       screen.splice(3, 1, field.text ?? '')
     }
   })
@@ -237,7 +240,14 @@ function notesScene(opts: { saves?: boolean; drops?: boolean } = {}): {
     field.text = drops ? text.slice(1) : text
     return await inputText(params, callOpts)
   }
-  device.screen.push('Save')
+  // As an iPhone's hideKeyboard on a multiline field does:
+  const hideKeyboard = device.hideKeyboard.bind(device)
+  device.hideKeyboard = async (...args) => {
+    if (newlineOnHide) field.text = `${field.text ?? ''}\n`
+    return await hideKeyboard(...args)
+  }
+  // Android's buttons are found by their whole text, as a pattern:
+  device.screen.push('Save', '^Notes$', '^Save$')
   return { device }
 }
 
@@ -258,10 +268,32 @@ describe('editTxNotes', () => {
       'tapOn textInputModal.textInput',
       'tapOn textInputModal.clearIcon',
       'inputText Phone note',
-      'hideKeyboard',
       'tapOn Save'
     ])
+    // The field would have kept a newline from hideKeyboard:
     expect(device.screen).toContain('Phone note')
+  })
+
+  it('puts the keyboard away on Android, and saves once the field still holds exactly the note', async () => {
+    const { clock } = makeFakeClock()
+    const { device } = notesScene({ newlineOnHide: false })
+    await editTxNotes(makeDeviceContext(device), 'Phone note', 'phone', clock)
+    const steps = device.steps().filter(step => step !== 'hierarchy')
+    expect(steps.slice(-2)).toEqual(['hideKeyboard', 'tapOn ^Save$'])
+    expect(device.screen).toContain('Phone note')
+  })
+
+  it('fails, quoting the newline, when putting the keyboard away types one into the field', async () => {
+    const { clock } = makeFakeClock()
+    const { device } = notesScene()
+    await expect(
+      editTxNotes(makeDeviceContext(device), 'Phone note', 'phone', clock)
+    ).rejects.toThrow(
+      new CheckpointFailure(
+        'The notes field holds "Phone note\\n" once the keyboard is put away, not "Phone note"'
+      )
+    )
+    expect(device.steps()).not.toContain('tapOn Save')
   })
 
   it('fails when the field does not hold the note, and does not save', async () => {
@@ -316,43 +348,84 @@ describe('editTxNotes', () => {
     )
   })
 
-  it('scrolls the Notes title up out of the foot before it taps it', async () => {
-    const { clock } = makeFakeClock()
-    const { device } = notesScene()
-    const boundsOf: Record<string, NonNullable<HierarchyNode['bounds']>> = {
-      Notes: { x: 24, y: 2300, width: 120, height: 40 }
-    }
-    const screen = { x: 0, y: 0, width: 1179, height: 2556 }
-    const placed = makeFakeDevice({ screen: [], bounds: screen, boundsOf })
+  /**
+   * A details scene that a drag moves, with the Notes title at `y`, listed
+   * only while on the screen when the phone is an Android one.
+   */
+  function placedScene(
+    y: number,
+    platform: 'ios' | 'android'
+  ): {
+    device: ReturnType<typeof makeFakeDevice>
+    drags: () => number
+  } {
+    const { device } = notesScene({ newlineOnHide: false })
+    const height = 2556
+    let top = y
+    let drags = 0
+    const placed = makeFakeDevice({
+      bounds: { x: 0, y: 0, width: 1179, height }
+    })
     device.screenSize = placed.screenSize.bind(placed)
     const hierarchy = device.hierarchy.bind(device)
     device.hierarchy = async () => {
       const tree = await hierarchy()
+      const bounds = { x: 24, y: top, width: 120, height: 40 }
+      const shown = top >= 0 && top + 40 <= height
       return {
         ...tree,
-        children: (tree.children ?? []).map(node =>
-          node.text === 'Notes' && boundsOf.Notes != null
-            ? { ...node, bounds: boundsOf.Notes }
-            : node
+        children: (tree.children ?? []).flatMap(node =>
+          node.text !== 'Notes' && node.text !== 'Phone note'
+            ? [node]
+            : platform === 'android' && !shown
+            ? []
+            : [
+                {
+                  ...node,
+                  bounds: {
+                    ...bounds,
+                    y: top + (node.text === 'Notes' ? 0 : 50)
+                  }
+                }
+              ]
         )
       }
     }
-    let scrolls = 0
-    const scroll = device.scroll.bind(device)
-    device.scroll = async (...args) => {
-      ++scrolls
-      boundsOf.Notes = { ...boundsOf.Notes, y: boundsOf.Notes.y - 400 }
-      return await scroll(...args)
+    const swipe = device.swipe.bind(device)
+    device.swipe = async (params, ...rest) => {
+      ++drags
+      const yOf = (point: unknown): number =>
+        Number(String(point).split(', ')[1])
+      if (typeof params === 'object') {
+        top -= yOf(params.start) - yOf(params.end)
+      }
+      return await swipe(params, ...rest)
     }
+    return { device, drags: () => drags }
+  }
+
+  it("drags an iPhone's Notes title from under the foot's card up into reach, by its place", async () => {
+    const { clock } = makeFakeClock()
+    const { device, drags } = placedScene(2300, 'ios')
     await editTxNotes(
       makeDeviceContext(device, 'ios'),
       'Phone note',
       'phone',
       clock
     )
-    // 2300 is under the IP card, 1900 still past 70 %, 1500 in reach:
-    expect(scrolls).toBe(2)
+    // 2300 is under the card; one drag aims it at 40 %:
+    expect(drags()).toBe(1)
     expect(device.steps()).toContain('tapOn Notes')
+  })
+
+  it('drags an Android scene up while it does not list the Notes title, then into reach', async () => {
+    const { clock } = makeFakeClock()
+    const { device, drags } = placedScene(3400, 'android')
+    await editTxNotes(makeDeviceContext(device), 'Phone note', 'phone', clock)
+    // 3400 is off the screen, unlisted: blind drags of 767 to 2633, then
+    // 1866, which is listed under the card and aimed at 40 %:
+    expect(drags()).toBe(3)
+    expect(device.steps()).toContain('tapOn ^Notes$')
   })
 
   it('fails saying where the title was and what was near the tiles when no modal opens', async () => {

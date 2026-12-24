@@ -249,16 +249,22 @@ export async function openTxRow(
   await readTxDetails(ctx, role, timing)
 }
 
-/** How many scrolls `notesInReach` takes, at most, to bring the tile up. */
-const NOTES_SCROLLS = 3
+/** How many drags `notesInReach` takes, at most, to bring the tile up. */
+const NOTES_DRAGS = 5
 /**
  * Where a tap on the Notes title reaches its tile, as shares of the
  * screen's height: under the header, and above the toasts and the tab bar
  * at the foot (an "IP Validation Protection" card lies there after a new
- * login).
+ * login). A drag aims the title at `REACH_AIM`, and starts and ends inside
+ * the band, clear of the card.
  */
 const REACH_TOP = 0.15
 const REACH_FOOT = 0.7
+const REACH_AIM = 0.4
+/** How far one drag moves the scene when the title is not listed (Android, below the fold). */
+const BLIND_DRAG = 0.3
+/** A slow drag, so the scene moves about as far as the finger. */
+const DRAG_MS = 600
 
 /** The Notes title's own element, where the read gives its place. */
 const notesTitleIn = (screen: HierarchyNode): Bounds | undefined =>
@@ -286,11 +292,14 @@ function placeOf(
 }
 
 /**
- * Scrolls the details scene until the Notes title is where a tap reaches
- * its tile, for at most `NOTES_SCROLLS` scrolls, and says where it was
- * last. The tile is below the fold of a phone's details scene, and an
- * iPhone lists it there too, so a tap by its text lands off the screen
- * or under the tab bar and opens nothing. A read with no places (a fake
+ * Drags the details scene until the Notes title is where a tap reaches its
+ * tile, for at most `NOTES_DRAGS` drags, and says where it was last. The
+ * tile is below the fold of a phone's details scene. An iPhone lists it
+ * there too, with its place, so a drag moves it by as far as it is from
+ * `REACH_AIM`, up or down. Android lists only what is on the screen, so
+ * while the title is not listed the scene is dragged up by `BLIND_DRAG` and
+ * read again. A long `scroll` would carry the title past the band, which
+ * is why each drag is short and slow. A read with no places (a fake
  * phone's) is taken as in reach.
  */
 async function notesInReach(
@@ -298,14 +307,15 @@ async function notesInReach(
   role?: string
 ): Promise<string> {
   const device = ctx.device(role)
-  const height = (await device.screenSize())?.height
+  const size = await device.screenSize()
   let place = ''
-  for (let scrolls = 0; ; ++scrolls) {
+  for (let drags = 0; ; ++drags) {
     const screen = await device.hierarchy()
     const title = notesTitleIn(screen)
     const listed = findInHierarchy(screen, { text: NOTES_TITLE }) != null
-    place = placeOf(title, listed, height)
-    if (height == null || (title == null && listed)) return place
+    place = placeOf(title, listed, size?.height)
+    if (size == null || (title == null && listed)) return place
+    const { width, height } = size
     if (
       title != null &&
       middle(title) > height * REACH_TOP &&
@@ -313,8 +323,18 @@ async function notesInReach(
     ) {
       return place
     }
-    if (scrolls >= NOTES_SCROLLS) return place
-    await device.scroll({ direction: 'DOWN' })
+    if (drags >= NOTES_DRAGS) return place
+    const room = height * (REACH_FOOT - REACH_TOP)
+    const away =
+      title == null ? height * BLIND_DRAG : middle(title) - height * REACH_AIM
+    const distance = Math.sign(away) * Math.min(Math.abs(away), room)
+    const center = (height * (REACH_TOP + REACH_FOOT)) / 2
+    const x = Math.round(width / 4)
+    await device.swipe({
+      start: `${x}, ${Math.round(center + distance / 2)}`,
+      end: `${x}, ${Math.round(center - distance / 2)}`,
+      duration: DRAG_MS
+    })
     await device.waitForAnimationToEnd({})
   }
 }
@@ -326,9 +346,13 @@ async function notesInReach(
  * brought it where a tap reaches it. That opens a `TextInputModal`, whose
  * field (`textInputModal.textInput`) is emptied by its clear icon
  * (`textInputModal.clearIcon`) and typed into, then its one button, Save,
- * once the field holds the notes. The modal's field is multiline, so Enter
- * would add a line: the keyboard is put away instead, since it can cover
- * Save. Returns once the scene shows the notes. A tap that opens no modal
+ * once the field holds exactly the notes. The modal's field is multiline,
+ * so the text is typed with no newline and never submitted by a key: Save
+ * is tapped by its label. The modal rises above the keyboard, so an iPhone
+ * leaves it up, since its `hideKeyboard` on a multiline field types a
+ * newline into it. Android's is a back press that types nothing; the field
+ * is read again after it all the same. Returns once the scene shows exactly
+ * the notes. A tap that opens no modal
  * fails saying where the title was and the texts around the tiles.
  */
 export async function editTxNotes(
@@ -377,14 +401,26 @@ export async function editTxNotes(
         : `The notes field does not hold "${notes}": ${MISTYPED}`
     )
   }
-  await device.hideKeyboard()
+  if (ctx.platform(role) === 'android') {
+    await device.hideKeyboard()
+    const after = findInHierarchy(await device.hierarchy(), {
+      id: NOTES_FIELD
+    })
+    if (after?.text !== notes) {
+      throw new CheckpointFailure(
+        `The notes field holds ${JSON.stringify(
+          after?.text ?? null
+        )} once the keyboard is put away, not ${JSON.stringify(notes)}`
+      )
+    }
+  }
   await tapFirm(device, buttonNamed(ctx, SAVE, role))
   const shown = await readTxDetails(ctx, role, { ...timing, want: { notes } })
   if (shown.notes !== notes) {
     throw new CheckpointFailure(
-      `The transaction details show the notes "${
+      `The transaction details show the notes ${JSON.stringify(
         shown.notes ?? ''
-      }" after "${notes}" was saved; near the tiles it saw ${
+      )} after "${notes}" was saved; near the tiles it saw ${
         shown.near ?? '(nothing)'
       }`
     )
