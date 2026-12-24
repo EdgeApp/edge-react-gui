@@ -2,11 +2,11 @@ import type { EdgeE2eContext } from '../core/context'
 import {
   ELEMENT_TIMEOUT_MS,
   findInHierarchy,
-  type HierarchyNode,
-  hierarchyTexts
+  type HierarchyNode
 } from '../core/device'
 import { CheckpointFailure } from '../core/result'
 import {
+  type Bounds,
   elementsIn,
   MISTYPED,
   readScreen,
@@ -35,6 +35,8 @@ const SAVE = 'Save'
 export interface TxDetails {
   category?: string
   notes?: string
+  /** The texts the read saw around both tiles, for a failure's message. */
+  near?: string
 }
 
 /**
@@ -89,26 +91,110 @@ export async function waitForTxRow(
   )
 }
 
+/** A text of one read, with its place when the read gives one. */
+interface ShownText {
+  text: string
+  bounds?: Bounds
+}
+
+/** The texts of a read, depth first. */
+const shownTexts = (screen: HierarchyNode): ShownText[] =>
+  elementsIn(screen).flatMap(({ text, bounds }) =>
+    text == null || text === '' ? [] : [{ text, bounds }]
+  )
+
+/** The part after a title in a joined label ("Notes, Peer note"). */
+function joinedValue(text: string, title: string): string | undefined {
+  const parts = text.split(', ')
+  const at = parts.indexOf(title)
+  if (at >= 0 && at + 1 < parts.length) return parts[at + 1]
+}
+
+/** Whether a text is a tile's title, by itself or joined with others. */
+const namesTitle = (text: string, title: string): boolean =>
+  text === title || text.split(', ').includes(title)
+
+/** Whether one place holds another whole, as a tile holds its title. */
+const holds = (outer: Bounds, inner: Bounds): boolean =>
+  outer.x <= inner.x &&
+  outer.y <= inner.y &&
+  outer.x + outer.width >= inner.x + inner.width &&
+  outer.y + outer.height >= inner.y + inner.height
+
 /**
- * The text that follows a tile's title: the next text on Android, the next
- * part of the joined label on an iPhone, which shows a tile as one
- * ("Notes, Peer note").
+ * A tile's value: an `EdgeRow` draws its title and, under it, its body,
+ * two texts in one column with no id. Android lists them one after the
+ * other. An iPhone may list each as an element by itself, a text more than
+ * once (an element and its own child), or the whole tile as one joined label
+ * ("Notes, Peer note"). So the value is the text nearest under the title's
+ * own element, in the same column and not holding the title, when the read
+ * gives places; else the next text in the read that is not the title; else
+ * the part after the title in a joined label.
  */
-function tileText(texts: string[], title: string): string | undefined {
-  for (const [index, text] of texts.entries()) {
-    if (text === title) return texts[index + 1]
-    const parts = text.split(', ')
-    const at = parts.indexOf(title)
-    if (at >= 0 && at + 1 < parts.length) return parts[at + 1]
+function tileValue(texts: ShownText[], title: string): string | undefined {
+  const titles = texts.filter(({ text }) => text === title)
+  for (const own of titles) {
+    const { bounds } = own
+    if (bounds == null) continue
+    const under = texts
+      .filter(
+        (shown): shown is Required<ShownText> =>
+          shown.bounds != null &&
+          !namesTitle(shown.text, title) &&
+          !holds(shown.bounds, bounds) &&
+          shown.bounds.y >= bounds.y + bounds.height / 2 &&
+          shown.bounds.y <= bounds.y + bounds.height * 3 &&
+          Math.abs(shown.bounds.x - bounds.x) <= bounds.height
+      )
+      .sort((a, b) => a.bounds.y - b.bounds.y)
+    if (under.length > 0) return under[0].text
   }
+  if (titles.length > 0) {
+    const at = texts.indexOf(titles[0])
+    const next = texts
+      .slice(at + 1)
+      .find(({ text }) => !namesTitle(text, title))
+    if (next != null) return next.text
+  }
+  for (const { text } of texts) {
+    const value = joinedValue(text, title)
+    if (value != null && value !== title) return value
+  }
+}
+
+/** The most texts a failure quotes from around one tile. */
+const NEAR_TEXTS = 3
+
+/**
+ * The texts a read shows around the category and notes tiles, for a
+ * failure's message: from each title (or a label naming it) the next few
+ * texts, each once. These tiles hold no address, and the rest of the scene
+ * is left out.
+ */
+function textsNearTiles(texts: ShownText[]): string {
+  const near: string[] = []
+  for (const title of [CATEGORY_TITLE, NOTES_TITLE]) {
+    const at = texts.findIndex(({ text }) => namesTitle(text, title))
+    if (at < 0) {
+      near.push(`(no ${title} tile)`)
+      continue
+    }
+    for (const { text } of texts.slice(at, at + NEAR_TEXTS)) {
+      const quoted = `"${text}"`
+      if (!near.includes(quoted)) near.push(quoted)
+    }
+  }
+  return near.join(', ')
 }
 
 /** What one read of the details scene shows, once both tiles are on it. */
 function detailsIn(screen: HierarchyNode): TxDetails | undefined {
-  const texts = hierarchyTexts(screen)
-  const category = tileText(texts, CATEGORY_TITLE)
-  const notes = tileText(texts, NOTES_TITLE)
-  return category == null || notes == null ? undefined : { category, notes }
+  const texts = shownTexts(screen)
+  const category = tileValue(texts, CATEGORY_TITLE)
+  const notes = tileValue(texts, NOTES_TITLE)
+  return category == null || notes == null
+    ? undefined
+    : { category, notes, near: textsNearTiles(texts) }
 }
 
 /**
@@ -124,9 +210,11 @@ export async function readTxDetails(
 ): Promise<TxDetails> {
   const { want = {}, limitMs = ELEMENT_TIMEOUT_MS, ...timing } = opts
   let last: TxDetails | undefined
+  let seen: ShownText[] = []
   const shown = await readScreen(
     ctx.device(role),
     screen => {
+      seen = shownTexts(screen)
       last = detailsIn(screen) ?? last
       if (last == null) return undefined
       const wanted =
@@ -139,7 +227,9 @@ export async function readTxDetails(
   if (shown != null) return shown
   if (last == null) {
     throw new CheckpointFailure(
-      `The transaction details did not show its ${CATEGORY_TITLE} and ${NOTES_TITLE} tiles`
+      `The transaction details did not show its ${CATEGORY_TITLE} and ${NOTES_TITLE} tiles; near them it saw ${textsNearTiles(
+        seen
+      )}`
     )
   }
   return last
@@ -199,7 +289,9 @@ export async function editTxNotes(
     throw new CheckpointFailure(
       `The transaction details show the notes "${
         shown.notes ?? ''
-      }" after "${notes}" was saved`
+      }" after "${notes}" was saved; near the tiles it saw ${
+        shown.near ?? '(nothing)'
+      }`
     )
   }
 }

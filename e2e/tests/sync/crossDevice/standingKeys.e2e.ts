@@ -146,7 +146,9 @@ export default defineHarness({
             shown.category ?? ''
           }" and the notes "${
             shown.notes ?? ''
-          }", not the peer's "${PEER_CATEGORY}" and "${PEER_NOTE}"`
+          }", not the peer's "${PEER_CATEGORY}" and "${PEER_NOTE}"${
+            shown.near == null ? '' : `; near the tiles it saw ${shown.near}`
+          }`
         )
       }
       await ctx.checkpoint('details', {

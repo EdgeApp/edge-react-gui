@@ -112,7 +112,7 @@ describe('readTxDetails', () => {
     const device = makeFakeDevice({ screen: details('Peer note') })
     expect(
       await readTxDetails(makeDeviceContext(device), 'phone', clock)
-    ).toEqual({ category: CATEGORY, notes: 'Peer note' })
+    ).toMatchObject({ category: CATEGORY, notes: 'Peer note' })
   })
 
   it("reads an iPhone's joined labels", async () => {
@@ -123,7 +123,50 @@ describe('readTxDetails', () => {
     })
     expect(
       await readTxDetails(makeDeviceContext(device, 'ios'), 'phone', clock)
-    ).toEqual({ category: CATEGORY, notes: 'Peer note' })
+    ).toMatchObject({ category: CATEGORY, notes: 'Peer note' })
+  })
+
+  it("reads an iPhone's title and value as separate elements", async () => {
+    // What the iPhone showed in S21: each text an element and its own child,
+    // the value under its title, in a card whose next tile follows.
+    const { clock } = makeFakeClock()
+    const text = (shown: string, y: number): HierarchyNode => {
+      const bounds = { x: 24, y, width: 300, height: 20 }
+      return { text: shown, bounds, children: [{ text: shown, bounds }] }
+    }
+    const tile = (title: string, value: string, y: number): HierarchyNode => ({
+      bounds: { x: 16, y, width: 360, height: 60 },
+      children: [text(title, y + 8), text(value, y + 30)]
+    })
+    const device = makeFakeDevice({
+      elements: [
+        {
+          bounds: { x: 0, y: 300, width: 390, height: 200 },
+          children: [
+            tile('Category', CATEGORY, 300),
+            tile('Notes', 'Peer note', 360),
+            tile('Memo', 'Peer memo', 420)
+          ]
+        }
+      ]
+    })
+    expect(
+      await readTxDetails(makeDeviceContext(device, 'ios'), 'phone', clock)
+    ).toEqual({
+      category: CATEGORY,
+      notes: 'Peer note',
+      near: '"Category", "Expense:E2E Peer", "Notes", "Peer note"'
+    })
+  })
+
+  it("reads an iPhone's separate elements in order when the read has no places", async () => {
+    const { clock } = makeFakeClock()
+    const device = makeFakeDevice({
+      screen: ['Category', 'Category', CATEGORY, 'Notes', 'Notes', 'Peer note']
+    })
+    expect(
+      await readTxDetails(makeDeviceContext(device, 'ios'), 'phone', clock)
+    ).toMatchObject({ category: CATEGORY, notes: 'Peer note' })
   })
 
   it('waits for what it wants, and answers the last read when it never comes', async () => {
@@ -134,17 +177,19 @@ describe('readTxDetails', () => {
         ...clock,
         want: { notes: 'Peer note' }
       })
-    ).toEqual({ category: CATEGORY, notes: 'Old note' })
+    ).toMatchObject({ category: CATEGORY, notes: 'Old note' })
   })
 
-  it('fails when the tiles never show', async () => {
+  it('fails when the tiles never show, quoting only the texts near them', async () => {
     const { clock } = makeFakeClock()
-    const device = makeFakeDevice({ screen: ['Category'] })
+    const device = makeFakeDevice({
+      screen: [OTHER_PAYEE, 'Category', 'Received Funds']
+    })
     await expect(
       readTxDetails(makeDeviceContext(device), 'phone', clock)
     ).rejects.toThrow(
       new CheckpointFailure(
-        'The transaction details did not show its Category and Notes tiles'
+        'The transaction details did not show its Category and Notes tiles; near them it saw "Category", "Received Funds", (no Notes tile)'
       )
     )
   })
@@ -265,7 +310,7 @@ describe('editTxNotes', () => {
       )
     ).rejects.toThrow(
       new CheckpointFailure(
-        'The transaction details show the notes "Peer note" after "Phone note" was saved'
+        'The transaction details show the notes "Peer note" after "Phone note" was saved; near the tiles it saw "Category", "Expense:E2E Peer", "Notes", "Peer note", "Save"'
       )
     )
   })
