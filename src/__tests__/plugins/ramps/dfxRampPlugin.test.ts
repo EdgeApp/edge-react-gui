@@ -1,10 +1,21 @@
-import { afterEach, describe, expect, it, jest } from '@jest/globals'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest
+} from '@jest/globals'
 import type { EdgeCurrencyWallet } from 'edge-core-js'
 import URL from 'url-parse'
 
 import type { PluginViewParams } from '../../../components/scenes/GuiPluginViewScene'
 import { locale } from '../../../locales/intl'
 import type { FiatPluginOpenWebViewParams } from '../../../plugins/gui/scenes/FiatPluginWebView'
+import {
+  type DfxLiveCheck,
+  makeDfxLiveCheck
+} from '../../../plugins/ramps/dfx/dfxAssetFlags'
 import { fetchDfxSellCryptoAmount } from '../../../plugins/ramps/dfx/dfxQuote'
 import {
   dfxRampPlugin,
@@ -29,6 +40,10 @@ jest.mock('../../../components/services/PermissionsManager', () => ({
   requestPermissionOnSettings: async () => false
 }))
 
+jest.mock('../../../plugins/ramps/dfx/dfxAssetFlags', () => ({
+  makeDfxLiveCheck: jest.fn()
+}))
+
 jest.mock('../../../plugins/ramps/dfx/dfxQuote', () => ({
   fetchDfxSellCryptoAmount: jest.fn()
 }))
@@ -40,6 +55,8 @@ jest.mock('../../../plugins/ramps/dfx/dfxSession', () => ({
 
 const mockFetchSessionQuery = jest.mocked(fetchDfxSessionQuery)
 const mockFetchSellCryptoAmount = jest.mocked(fetchDfxSellCryptoAmount)
+// DFX's live flags, which turn every direction on unless a test says not:
+const mockIsDfxLive = jest.fn<DfxLiveCheck>()
 const realLocaleId = locale.localeIdentifier
 
 const makeRequest = (
@@ -55,6 +72,11 @@ const makeRequest = (
   direction: 'buy',
   regionCode: { countryCode: 'CH' },
   ...overrides
+})
+
+beforeEach(() => {
+  mockIsDfxLive.mockResolvedValue(true)
+  jest.mocked(makeDfxLiveCheck).mockReturnValue(mockIsDfxLive)
 })
 
 afterEach(() => {
@@ -175,6 +197,14 @@ describe('makeDfxRequestQuery', () => {
     expect(query.assets).toBe('Arbitrum/ETH')
   })
 
+  it('locks a buy to FIRO on Firo for a Firo wallet', () => {
+    const query = makeDfxRequestQuery(makeRequest('zcoin'), 'Edge')
+
+    expect(query.blockchain).toBe('Firo')
+    expect(query.assets).toBe('Firo/FIRO')
+    expect(query['asset-out']).toBe('FIRO')
+  })
+
   it('sets no asset filter for a chain DFX is not offered on', () => {
     const query = makeDfxRequestQuery(makeRequest('litecoin'), 'Edge')
 
@@ -198,13 +228,16 @@ describe('makeDfxRequestQuery', () => {
 })
 
 describe('dfxRampPlugin checkSupport', () => {
-  const checkSupport = async (pluginId: string): Promise<boolean> => {
+  const checkSupport = async (
+    pluginId: string,
+    direction: 'buy' | 'sell' = 'buy'
+  ): Promise<boolean> => {
     const plugin = dfxRampPlugin({
       initOptions: {},
       navigation: { navigate: jest.fn() }
     } as unknown as RampPluginConfig)
     const { supported } = await plugin.checkSupport({
-      direction: 'buy',
+      direction,
       regionCode: { countryCode: 'CH' },
       fiatAsset: { currencyCode: 'CHF' },
       cryptoAsset: { pluginId, tokenId: null }
@@ -216,10 +249,36 @@ describe('dfxRampPlugin checkSupport', () => {
     expect(await checkSupport('bitcoin')).toBe(true)
     expect(await checkSupport('ethereum')).toBe(true)
     expect(await checkSupport('monero')).toBe(true)
+    expect(await checkSupport('solana')).toBe(true)
+    expect(await checkSupport('tron')).toBe(true)
+    expect(await checkSupport('zano')).toBe(true)
+    expect(await checkSupport('zcoin')).toBe(true)
   })
 
   it('does not offer DFX where Edge does not log the wallet in', async () => {
-    expect(await checkSupport('solana')).toBe(false)
+    expect(await checkSupport('cardano')).toBe(false)
+    expect(mockIsDfxLive).not.toHaveBeenCalled()
+  })
+
+  it('does not offer DFX in a direction DFX has not turned on', async () => {
+    mockIsDfxLive.mockResolvedValueOnce(false)
+
+    expect(await checkSupport('ethereum', 'sell')).toBe(false)
+    expect(mockIsDfxLive).toHaveBeenCalledWith('ethereum', 'sell')
+  })
+})
+
+describe('dfxRampPlugin fetchQuotes', () => {
+  it('gives no quote in a direction DFX has not turned on', async () => {
+    mockIsDfxLive.mockResolvedValueOnce(false)
+    const plugin = dfxRampPlugin({
+      initOptions: {},
+      navigation: { navigate: jest.fn() }
+    } as unknown as RampPluginConfig)
+
+    const sell = makeRequest('ethereum', { direction: 'sell' })
+    expect(await plugin.fetchQuotes(sell)).toEqual([])
+    expect(mockIsDfxLive).toHaveBeenCalledWith('ethereum', 'sell')
   })
 })
 
