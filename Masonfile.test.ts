@@ -2,10 +2,12 @@ import { afterEach, describe, expect, it } from '@jest/globals'
 import { createHash } from 'crypto'
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync
 } from 'fs'
 import { tmpdir } from 'os'
@@ -25,11 +27,23 @@ import {
   signIos,
   appFor,
   MAESTRO_BRANCHES,
+  keystoreProfileOf,
+  PRODUCTION_PROFILE,
+  profileOf,
+  RELEASE_KEYSTORE,
+  STORE_BRANCHES,
+  E2E_REFUSED_BRANCHES,
   buildIosMaestro,
   buildAndroidMaestro,
   signAndroidMaestro,
-  setMaestroFlag,
-  setTestServersFlag,
+  buildIosE2e,
+  signIosE2e,
+  buildAndroidE2e,
+  signAndroidE2e,
+  e2eKeyDigest,
+  readE2eKey,
+  setConfigFlags,
+  writeE2eKey,
   simulatorApp,
   appStoreVersion,
   uploadIos,
@@ -47,6 +61,7 @@ import {
   PUBLISH_CLI_PARAM,
   TEST_SERVERS_PARAM
 } from './Masonfile'
+import { MAX_SECRET_LEN } from './scripts/makeApiSigner'
 import { stampGradle } from './scripts/updateVersion'
 
 type Call = [string, ...unknown[]]
@@ -75,7 +90,7 @@ const SIGN = {
   labels: ['android-signing']
 }
 
-/** A recording `Setup` for one branch, and the run's parameters. */
+/** A recording `Setup` for one branch, with a run's params. */
 function recordSetup(
   branch: string,
   params: Record<string, unknown> = {}
@@ -114,7 +129,7 @@ afterEach(() => {
 /** A checkout with package.json and build.gradle, and a recording `Stage` on it. */
 function recordStage(
   branch: string,
-  params?: Record<string, unknown>
+  params: Record<string, unknown> = {}
 ): {
   calls: Call[]
   ctx: any
@@ -287,7 +302,10 @@ describe('Masonfile', () => {
           ],
           params: {
             testServers: TEST_SERVERS_PARAM,
-            publishCli: PUBLISH_CLI_PARAM
+            publishCli: PUBLISH_CLI_PARAM,
+            e2e: { type: 'boolean', default: false },
+            maestro: { type: 'boolean', default: false },
+            production: { type: 'boolean', default: false }
           }
         }
       ])
@@ -827,13 +845,28 @@ describe('Masonfile', () => {
     }
   })
 
+  it('refuses a malformed config.json without quoting it', async () => {
+    const { root } = recordStage('develop')
+    const text = '{"A":"fixture-config-text",'
+    writeFileSync(join(root, 'config.json'), text)
+    const message = await setConfigFlags(root, {
+      ENABLE_E2E_STACKS: true
+    }).then(
+      () => 'no error',
+      (error: unknown) => String(error)
+    )
+    expect(message).toBe('Error: config.json is not valid JSON')
+    expect(message.includes('fixture-config-text')).toBe(false)
+    expect(readFileSync(join(root, 'config.json'), 'utf8')).toBe(text)
+  })
+
   it('sets the Maestro flag in config.json and keeps the rest', async () => {
     const { root } = recordStage('develop')
     writeFileSync(
       join(root, 'config.json'),
       '{"A":1,"ENABLE_MAESTRO_BUILD":false}'
     )
-    await setMaestroFlag(root)
+    await setConfigFlags(root, { ENABLE_MAESTRO_BUILD: true })
     expect(JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'))).toEqual(
       {
         A: 1,
@@ -852,7 +885,7 @@ describe('Masonfile', () => {
       join(root, 'config.json'),
       '{"A":1,"ENABLE_TEST_SERVERS":false}'
     )
-    await setTestServersFlag(root)
+    await setConfigFlags(root, { ENABLE_TEST_SERVERS: true })
     expect(JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'))).toEqual(
       {
         A: 1,
@@ -1599,4 +1632,673 @@ describe('Masonfile', () => {
     expect(nextPage(`<${api}?page=1>; rel="first"`)).toBeUndefined()
     expect(nextPage(null)).toBeUndefined()
   })
+
+  it('declares today’s graph with neither param, or with both false', () => {
+    for (const branch of ['develop', 'master', 'testMaestro', 'feature/x']) {
+      const none = recordSetup(branch)
+      setup(none.m)
+      const off = recordSetup(branch, { e2e: false, maestro: false })
+      setup(off.m)
+      expect(off.calls).toEqual(none.calls)
+      expect(none.calls.map(call => call[0])).toEqual([
+        'apiVersion',
+        'buildNumber',
+        'buildNumber',
+        'workflow',
+        'stage',
+        'parallel',
+        'parallel'
+      ])
+      const stages = none.calls[5][2] as any
+      expect(Object.keys(stages)).toEqual(
+        MAESTRO_BRANCHES.includes(branch)
+          ? ['ios', 'android', 'ios-maestro', 'android-maestro']
+          : ['ios', 'android']
+      )
+    }
+  })
+
+  it('adds the maestro chains, unchanged, on any branch with the maestro param', () => {
+    // testMaestro builds them always, with the same app and configs as feature/x:
+    const always = recordSetup('testMaestro')
+    setup(always.m)
+    const { calls, m } = recordSetup('feature/x', { maestro: true })
+    setup(m)
+    expect(calls.map(call => call[0])).toEqual([
+      'apiVersion',
+      'buildNumber',
+      'buildNumber',
+      'workflow',
+      'stage',
+      'parallel',
+      'parallel'
+    ])
+    const stages = calls[5][2] as any
+    const expected = always.calls[5][2] as any
+    expect(Object.keys(stages)).toEqual([
+      'ios',
+      'android',
+      'ios-maestro',
+      'android-maestro'
+    ])
+    expect(stages['ios-maestro']).toEqual(expected['ios-maestro'])
+    expect(stages['android-maestro']).toEqual(expected['android-maestro'])
+    expect(stages['ios-maestro'].run).toBe(buildIosMaestro)
+    expect(stages['android-maestro'][0].run).toBe(buildAndroidMaestro)
+    expect(stages['android-maestro'][1].run).toBe(signAndroidMaestro)
+  })
+
+  it('builds the develop app on an e2e run, or production with the production param', () => {
+    expect(profileOf({ branch: 'feature/x' })).toBe('feature/x')
+    expect(profileOf({ branch: 'beta', params: { production: true } })).toBe(
+      'beta'
+    )
+    for (const branch of ['master', 'beta', 'feature/x']) {
+      expect(profileOf({ branch, params: { e2e: true } })).toBe('develop')
+      expect(
+        profileOf({ branch, params: { e2e: true, production: false } })
+      ).toBe('develop')
+      expect(
+        profileOf({ branch, params: { e2e: true, production: true } })
+      ).toBe(PRODUCTION_PROFILE)
+    }
+    // The production profile is no branch's: the default app and configs.
+    expect(appFor(PRODUCTION_PROFILE)).toBe('co.edgesecure.app')
+    expect(configsFor(PRODUCTION_PROFILE)).toEqual([])
+    expect(appFor('develop')).toBe('app.edge.develop')
+    expect(configsFor('develop')).toEqual(['develop'])
+  })
+
+  it('declares only the e2e chains with the e2e param', () => {
+    // A store branch and coinhub refuse the variant (below); every other
+    // branch builds it, a runner's build branch made from one of them (for
+    // a module `--with`) among them:
+    for (const branch of [
+      'develop',
+      'feature/x',
+      'e2e-build_master_0e5ac28a_Zz9a'
+    ]) {
+      for (const params of [
+        { e2e: true },
+        { e2e: true, maestro: true },
+        { e2e: true, maestro: false },
+        { e2e: true, production: false },
+        { e2e: true, production: true },
+        { e2e: true, maestro: true, production: true }
+      ]) {
+        const production = params.production === true
+        // The stages the e2e chains copy: those of a branch run of the
+        // profile the e2e run builds (develop's, or a plain branch's):
+        const base = recordSetup(production ? 'feature/y' : 'develop', {
+          maestro: true
+        })
+        setup(base.m)
+        const baseStages = base.calls[5][2] as any
+        const [iosBuild, iosSign] = baseStages.ios
+        const [maestroBuild, maestroSign] = baseStages['android-maestro']
+        const withoutKey = (secrets: string[]): string[] =>
+          secrets.filter(name => name !== 'edgeKey.json')
+
+        const { calls, m } = recordSetup(branch, params)
+        setup(m)
+        // No test stage: the branch's ordinary runs test it.
+        expect(calls.map(call => call[0])).toEqual([
+          'apiVersion',
+          'buildNumber',
+          'buildNumber',
+          'workflow',
+          'parallel'
+        ])
+        const [, group, stages, options] = calls[4] as [
+          string,
+          string,
+          any,
+          any
+        ]
+        expect(group).toBe('build')
+        expect(options).toEqual({ failFast: false })
+        expect(Object.keys(stages)).toEqual(['ios-e2e', 'android-e2e'])
+        expect(stages['ios-e2e']).toEqual([
+          {
+            ...iosBuild,
+            secrets: withoutKey(iosBuild.secrets),
+            run: buildIosE2e
+          },
+          { ...iosSign, run: signIosE2e }
+        ])
+        expect(stages['android-e2e']).toEqual([
+          {
+            ...maestroBuild,
+            secrets: withoutKey(maestroBuild.secrets),
+            run: buildAndroidE2e
+          },
+          { ...maestroSign, configs: ['develop'], run: signAndroidE2e }
+        ])
+
+        // The fields they carry over, spelled out:
+        const app = production ? 'co.edgesecure.app' : 'app.edge.develop'
+        const configs = production ? [] : ['develop']
+        // The run's build number is its app's, whatever the branch:
+        expect(calls[1][1]).toBe(app)
+        expect(calls[1][2]).toMatchObject({ block: 1 })
+        const [build, sign] = stages['ios-e2e']
+        const [apkBuild, apkSign] = stages['android-e2e']
+        for (const stage of [build, apkBuild]) {
+          expect(stage.secrets).not.toContain('edgeKey.json')
+          expect(stage.configs).toEqual(configs)
+          expect(stage.env).toEqual({ SENTRY_DISABLE_AUTO_UPLOAD: 'true' })
+          expect([stage.timeout, stage.activityTimeout]).toEqual(['3h', '30m'])
+          expect(stage.buildNumbers).toEqual([app])
+          expect(stage.publishes).toBeUndefined()
+        }
+        expect(build.secrets).toContain('GoogleService-Info.plist')
+        expect(apkBuild.secrets).toContain('google-services.json')
+        // The ad hoc signing signs the app the run builds:
+        expect(sign).toMatchObject({
+          checkout: false,
+          apple: { distribution: 'adHoc', app },
+          publishes: [app]
+        })
+        // Signed from the develop configs' deploy-config.json and keystores
+        // whatever the app, as a develop build is:
+        expect(apkSign).toMatchObject({
+          on: { labels: ['android-signing'] },
+          checkout: false,
+          configs: ['develop'],
+          publishes: [app]
+        })
+        expect(apkSign.secrets).toContain('deploy-config.json')
+        expect(apkSign.secrets).toContain('edge-release-keystore.jks')
+        expect(apkSign.secrets).toContain('edge-develop-keystore.jks')
+      }
+    }
+  })
+
+  it('refuses the e2e variant on a store branch and coinhub, before declaring anything', () => {
+    expect(STORE_BRANCHES).toEqual(['master', 'beta', 'staging'])
+    expect(E2E_REFUSED_BRANCHES).toEqual([
+      'master',
+      'beta',
+      'staging',
+      'coinhub'
+    ])
+    for (const branch of E2E_REFUSED_BRANCHES) {
+      for (const params of [
+        { e2e: true },
+        { e2e: true, production: true },
+        { e2e: true, production: false }
+      ]) {
+        const { calls, m } = recordSetup(branch, params)
+        expect(() => setup(m)).toThrow(
+          `The e2e variant is refused on ${branch}`
+        )
+        expect(calls.map(call => call[0])).toEqual(['apiVersion'])
+      }
+      // Its ordinary runs, the production param or not, are unchanged:
+      const { calls, m } = recordSetup(branch, { production: true })
+      setup(m)
+      expect(calls[1][1]).toBe(appFor(branch))
+    }
+  })
+
+  it('refuses an e2e stage on a store branch or coinhub before it writes a file', async () => {
+    for (const [branch, why] of [
+      ['master', 'would stamp its store version on one'],
+      ['coinhub', 'its project builds another app than Edge']
+    ]) {
+      for (const stage of [buildIosE2e, buildAndroidE2e]) {
+        const { calls, ctx, root } = recordStage(branch, {
+          e2e: true,
+          production: true
+        })
+        withE2eCheckout(root)
+        await expect(stage(ctx)).rejects.toThrow(
+          `The e2e variant is refused on ${branch}: `
+        )
+        await expect(stage(ctx)).rejects.toThrow(why)
+        expect(calls).toEqual([])
+        expect(existsSync(join(root, 'edgeKey.json'))).toBe(false)
+      }
+    }
+  })
+
+  it('keeps every other run on its branch’s app, the production param or not', () => {
+    for (const branch of ['master', 'develop', 'beta', 'feature/x']) {
+      for (const params of [
+        {},
+        { production: true },
+        { maestro: true, production: true }
+      ]) {
+        const { calls, m } = recordSetup(branch, params)
+        setup(m)
+        expect(calls[1][1]).toBe(appFor(branch))
+        const stages = calls[5][2] as any
+        expect(stages.ios[0].configs).toEqual(configsFor(branch))
+        expect(stages.ios[1].apple.app).toBe(appFor(branch))
+      }
+    }
+  })
+
+  it('sets ENABLE_E2E_STACKS in config.json and keeps the rest', async () => {
+    const { root } = recordStage('develop')
+    writeFileSync(
+      join(root, 'config.json'),
+      '{"A":1,"ENABLE_MAESTRO_BUILD":false}'
+    )
+    await setConfigFlags(root, { ENABLE_E2E_STACKS: true })
+    expect(JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'))).toEqual(
+      { A: 1, ENABLE_MAESTRO_BUILD: false, ENABLE_E2E_STACKS: true }
+    )
+  })
+
+  it('builds the iOS e2e variant as a device archive with the flags and the fixture’s app key', async () => {
+    const { calls, ctx, root } = recordStage('develop', { e2e: true })
+    withE2eCheckout(root)
+    expect(await buildIosE2e(ctx)).toEqual({ version: '4.53.0-d' })
+    expect(calls.filter(([kind]) => kind === 'getBuildNumber')).toEqual([
+      ['getBuildNumber', 'app.edge.develop']
+    ])
+    expect(JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'))).toEqual(
+      { A: 1, ENABLE_MAESTRO_BUILD: true, ENABLE_E2E_STACKS: true }
+    )
+    expectFixtureKey(root)
+    // The project's key is never written: the stage does not declare it.
+    expect(
+      calls.filter(([kind]) => kind === 'writeSecretFile').map(call => call[1])
+    ).toEqual(['config.json', 'keys.json', 'GoogleService-Info.plist'])
+    const sh = commands(calls).map(String)
+    expect(sh.some(line => line.includes('iphonesimulator'))).toBe(false)
+    expect(sh.at(-1)).toBe(
+      "xcodebuild archive -workspace ios/edge.xcworkspace -scheme edge -configuration Release -destination 'generic/platform=iOS' -archivePath build/edge.xcarchive CODE_SIGNING_ALLOWED=NO"
+    )
+    expect(calls.filter(([kind]) => kind === 'stash')).toEqual([
+      [
+        'stash',
+        'ios-e2e-build',
+        ['build/edge.xcarchive/**', 'ios/edge/edge.entitlements']
+      ]
+    ])
+    expect(calls.filter(([kind]) => kind === 'publish')).toEqual([])
+    expect(
+      calls.filter(([kind]) => kind === 'section').map(call => call[1])
+    ).toEqual([
+      'Secret files',
+      'Maestro',
+      'E2E flags',
+      'E2E fixture',
+      `E2E key ${fixtureDigest()} (the fixture's app entry)`,
+      'Install packages',
+      'Prepare',
+      'Version 4.53.0-d (26103001)',
+      'CocoaPods',
+      'Archive',
+      'Save the archive',
+      'Stash the archive for signing'
+    ])
+  })
+
+  it('signs the iOS e2e archive ad hoc under the run’s app and publishes it as the e2e variant', async () => {
+    for (const [params, app] of [
+      [{ e2e: true }, 'app.edge.develop'],
+      [{ e2e: true, production: true }, 'co.edgesecure.app']
+    ] as const) {
+      const { calls, ctx } = recordStage('feature/x', params)
+      ctx.getBuildNumber = (key: string) => {
+        throw new Error(
+          `Stage build/ios-e2e/sign has no build number for ${key}`
+        )
+      }
+      ctx.apple = {
+        resign: async (...args: unknown[]) => {
+          calls.push(['resign', ...args])
+          return { ipa: 'build/edge-adhoc.ipa', bundles: [] }
+        }
+      }
+      expect(await signIosE2e(ctx)).toEqual({ version: '4.53.0-d' })
+      expect(calls.filter(([kind]) => kind !== 'section')).toEqual([
+        ['unstash', 'ios-e2e-build'],
+        ['output', 'build/ios-e2e/build'],
+        [
+          'resign',
+          {
+            path: 'build/edge.xcarchive',
+            output: 'build/edge-adhoc.ipa',
+            entitlements: { [app]: 'ios/edge/edge.entitlements' }
+          }
+        ],
+        [
+          'publish',
+          {
+            app,
+            platform: 'ios',
+            variant: 'e2e',
+            path: 'build/edge-adhoc.ipa',
+            changelog: 'feature/x 4.53.0-d'
+          }
+        ]
+      ])
+    }
+  })
+
+  it('builds the Android e2e APK with the flags, the fixture’s app key and the run’s number', async () => {
+    for (const [params, profile, app] of [
+      [{ e2e: true }, 'develop', 'app.edge.develop'],
+      [{ e2e: true, production: true }, PRODUCTION_PROFILE, 'co.edgesecure.app']
+    ] as const) {
+      const { calls, ctx, root } = recordStage('feature/x', params)
+      withE2eCheckout(root)
+      expect(await buildAndroidE2e(ctx)).toEqual({
+        version: '4.53.0-feature-x'
+      })
+      expect(
+        JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'))
+      ).toEqual({ A: 1, ENABLE_MAESTRO_BUILD: true, ENABLE_E2E_STACKS: true })
+      expectFixtureKey(root)
+      expect(
+        calls
+          .filter(([kind]) => kind === 'writeSecretFile')
+          .map(call => call[1])
+      ).toEqual(['config.json', 'keys.json', 'google-services.json'])
+      const gradle = readFileSync(
+        join(root, 'android/app/build.gradle'),
+        'utf8'
+      )
+      expect(gradle).toContain('versionCode 26103001')
+      expect(gradle).toContain('versionName "4.53.0-feature-x"')
+      expect(commands(calls).at(-1)).toBe('./gradlew assembleRelease')
+      expect(calls.filter(([kind]) => kind === 'stash')).toEqual([
+        [
+          'stash',
+          'android-e2e-apk',
+          ['android/app/build/outputs/apk/release/app-release.apk']
+        ]
+      ])
+      expect(calls.filter(([kind]) => kind === 'publish')).toEqual([])
+      // The run's app's number, and its profile's deploy patches:
+      expect(calls.filter(([kind]) => kind === 'getBuildNumber')).toEqual([
+        ['getBuildNumber', app]
+      ])
+      expect(calls.filter(([kind]) => kind === 'exec')[0]).toEqual([
+        'exec',
+        'node',
+        ['-r', 'sucrase/register', './scripts/patchFiles.ts', 'edge', profile]
+      ])
+    }
+  })
+
+  it('signs every e2e build, develop or production, with the develop keystore, never the release one', () => {
+    const config = {
+      edge: {
+        androidKeyStore: RELEASE_KEYSTORE,
+        androidKeyStoreAlias: 'edge',
+        androidKeyStorePassword: 'release-pass',
+        android: { develop: { androidKeyStore: 'edge-develop-keystore.jks' } }
+      }
+    }
+    for (const branch of ['develop', 'feature/x']) {
+      for (const params of [
+        { e2e: true },
+        { e2e: true, production: false },
+        { e2e: true, production: true }
+      ]) {
+        const run = { branch, params }
+        expect(keystoreProfileOf(run)).toBe('develop')
+        expect(androidSigning(config, keystoreProfileOf(run)).keystore).toBe(
+          'edge-develop-keystore.jks'
+        )
+      }
+      // Every other run keeps its own profile's keystore:
+      expect(keystoreProfileOf({ branch, params: { production: true } })).toBe(
+        branch
+      )
+    }
+  })
+
+  it('refuses to sign an e2e APK that deploy-config.json would give the release keystore', async () => {
+    const { calls, ctx, root } = recordStage('feature/x', {
+      e2e: true,
+      production: true
+    })
+    mkdirSync(join(root, 'secrets'))
+    writeFileSync(
+      join(root, 'secrets', 'deploy-config.json'),
+      JSON.stringify({
+        edge: {
+          androidKeyStore: RELEASE_KEYSTORE,
+          androidKeyStoreAlias: 'edge',
+          androidKeyStorePassword: 'release-pass'
+        }
+      })
+    )
+    await expect(signAndroidE2e(ctx)).rejects.toThrow(
+      'an e2e APK is never signed with the release keystore'
+    )
+    expect(calls.filter(([kind]) => kind === 'publish')).toEqual([])
+    expect(calls.filter(([kind]) => kind === 'sh' || kind === 'exec')).toEqual(
+      []
+    )
+  })
+
+  it('signs the Android e2e APK with the develop keystore and publishes it under the run’s app as the e2e variant', async () => {
+    for (const [params, keystore, app] of [
+      [{ e2e: true }, 'edge-develop-keystore.jks', 'app.edge.develop'],
+      [
+        { e2e: true, production: true },
+        'edge-develop-keystore.jks',
+        'co.edgesecure.app'
+      ]
+    ] as const) {
+      const { calls, ctx, root } = recordStage('feature/x', params)
+      mkdirSync(join(root, 'secrets'))
+      writeFileSync(
+        join(root, 'secrets', 'deploy-config.json'),
+        JSON.stringify({
+          edge: {
+            androidKeyStore: 'edge-release-keystore.jks',
+            androidKeyStoreAlias: 'edge',
+            androidKeyStorePassword: 'release-pass',
+            android: {
+              develop: { androidKeyStore: 'edge-develop-keystore.jks' }
+            }
+          }
+        })
+      )
+      await signAndroidE2e(ctx)
+      expect(calls[1]).toEqual(['unstash', 'android-e2e-apk'])
+      expect(calls.filter(([kind]) => kind === 'output')).toEqual([
+        ['output', 'build/android-e2e/build']
+      ])
+      expect(calls.filter(([kind]) => kind === 'secretFile')).toContainEqual([
+        'secretFile',
+        keystore
+      ])
+      expect(calls.filter(([kind]) => kind === 'publish')).toEqual([
+        [
+          'publish',
+          {
+            app,
+            platform: 'android',
+            variant: 'e2e',
+            path: 'signed/app-release.apk',
+            changelog: 'feature/x 4.53.0-d'
+          }
+        ]
+      ])
+    }
+  })
+
+  it('publishes the e2e variant from no other stage', async () => {
+    const published: unknown[] = []
+    const deployConfig = JSON.stringify({
+      edge: {
+        androidKeyStore: 'edge-release-keystore.jks',
+        androidKeyStoreAlias: 'edge',
+        androidKeyStorePassword: 'release-pass'
+      }
+    })
+    for (const stage of [
+      signIos,
+      signAndroid,
+      signAndroidMaestro,
+      buildIosMaestro
+    ]) {
+      const { calls, ctx, root } = recordStage('develop')
+      mkdirSync(join(root, 'secrets'))
+      writeFileSync(join(root, 'secrets', 'deploy-config.json'), deployConfig)
+      writeFileSync(join(root, 'config.json'), '{}')
+      mkdirSync(join(root, SIMULATOR_PRODUCTS, 'Edge Develop.app'), {
+        recursive: true
+      })
+      ctx.apple = {
+        resign: async () => ({ ipa: 'build/edge-adhoc.ipa', bundles: [] })
+      }
+      await stage(ctx)
+      for (const call of calls)
+        if (call[0] === 'publish') published.push(call[1])
+    }
+    expect(published.length).toBe(4)
+    for (const publish of published)
+      expect((publish as { variant?: string }).variant).not.toBe('e2e')
+  })
+
+  it('refuses a fixture app key of the wrong shape, naming only the field', async () => {
+    const { root } = recordStage('develop')
+    mkdirSync(join(root, 'e2e/fixtures/stack'), { recursive: true })
+    const fixture = join(root, 'e2e/fixtures/stack/apiKeys.json')
+    // The Masonfile keeps its own copy of the embedder's limit, since its
+    // signing stages load it with no checkout; both ends of it are pinned to
+    // the embedder's MAX_SECRET_LEN here:
+    const secret = 'ab'.repeat(MAX_SECRET_LEN)
+    const key = 'fixture-app-key'
+    const cases: Array<[unknown, string]> = [
+      [{}, 'e2e/fixtures/stack/apiKeys.json has no app entry'],
+      [{ app: 'text' }, 'e2e/fixtures/stack/apiKeys.json has no app entry'],
+      [{ app: { apiSecret: secret } }, 'app.apiKey'],
+      [{ app: { apiKey: '', apiSecret: secret } }, 'app.apiKey'],
+      [{ app: { apiKey: 'a fixture key', apiSecret: secret } }, 'app.apiKey'],
+      [
+        { app: { apiKey: 'fixture-k\u00e9y', apiSecret: secret } },
+        'app.apiKey must be printable ASCII'
+      ],
+      [
+        { app: { apiKey: 'fixture-\u0007key', apiSecret: secret } },
+        'app.apiKey must be printable ASCII'
+      ],
+      [{ app: { apiKey: key } }, 'app.apiSecret'],
+      [{ app: { apiKey: key, apiSecret: 'abc' } }, 'app.apiSecret'],
+      [{ app: { apiKey: key, apiSecret: 'zz' } }, 'app.apiSecret'],
+      [{ app: { apiKey: key, apiSecret: '' } }, 'app.apiSecret'],
+      [
+        { app: { apiKey: key, apiSecret: 'AB'.repeat(MAX_SECRET_LEN) } },
+        'app.apiSecret'
+      ],
+      [
+        { app: { apiKey: key, apiSecret: 'ab'.repeat(MAX_SECRET_LEN + 1) } },
+        'app.apiSecret'
+      ]
+    ]
+    for (const [content, field] of cases) {
+      writeFileSync(fixture, JSON.stringify(content))
+      const message = await readE2eKey(root).then(
+        () => 'no error',
+        (error: unknown) => String(error)
+      )
+      expect(message).toContain(field)
+      // The message never quotes a value it refused:
+      const { app } = content as { app?: Record<string, unknown> }
+      for (const value of Object.values(typeof app === 'object' ? app : {}))
+        if (typeof value === 'string' && value !== '')
+          expect(message.includes(value)).toBe(false)
+    }
+    // At the limit it is written:
+    writeFileSync(
+      fixture,
+      JSON.stringify({ app: { apiKey: 'key', apiSecret: secret } })
+    )
+    await writeE2eKey(root, await readE2eKey(root))
+    expect(existsSync(join(root, 'edgeKey.json'))).toBe(true)
+  })
+
+  it('refuses a malformed fixture without quoting it', async () => {
+    const { calls, ctx, root } = recordStage('develop')
+    withE2eCheckout(root)
+    writeFileSync(
+      join(root, 'e2e/fixtures/stack/apiKeys.json'),
+      '{"app":{"apiKey":"key","apiSecret":abcd}}'
+    )
+    // The whole message, so none of the fixture's text is in it:
+    await expect(readE2eKey(root)).rejects.toThrow(
+      /^e2e\/fixtures\/stack\/apiKeys\.json is not valid JSON$/
+    )
+    // The build stops in the fixture's own section, before writing a key:
+    await expect(buildIosE2e(ctx)).rejects.toThrow('is not valid JSON')
+    expect(calls.filter(([kind]) => kind === 'section').at(-1)).toEqual([
+      'section',
+      'E2E fixture'
+    ])
+    expect(existsSync(join(root, 'edgeKey.json'))).toBe(false)
+  })
+
+  it('never sets ENABLE_E2E_STACKS or the fixture key in any other build', async () => {
+    for (const stage of [
+      buildIos,
+      buildIosMaestro,
+      buildAndroid,
+      buildAndroidMaestro
+    ]) {
+      const { ctx, root } = recordStage('develop')
+      withE2eCheckout(root)
+      mkdirSync(join(root, SIMULATOR_PRODUCTS, 'Edge Develop.app'), {
+        recursive: true
+      })
+      await stage(ctx)
+      const config = JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'))
+      expect(config.ENABLE_E2E_STACKS).toBeUndefined()
+      const edgeKey = join(root, 'edgeKey.json')
+      expect(
+        existsSync(edgeKey) &&
+          sha256(JSON.stringify(JSON.parse(readFileSync(edgeKey, 'utf8')))) ===
+            sha256(JSON.stringify(fixtureApp()))
+      ).toBe(false)
+    }
+  })
 })
+
+/** The repository's e2e fixture's app entry. Its values are never printed. */
+function fixtureApp(): unknown {
+  return JSON.parse(
+    readFileSync(join(__dirname, 'e2e/fixtures/stack/apiKeys.json'), 'utf8')
+  ).app
+}
+
+const sha256 = (text: string): string =>
+  createHash('sha256').update(text).digest('hex')
+
+/** The 8-character digest the e2e builds name the fixture's app key by. */
+function fixtureDigest(): string {
+  return sha256(JSON.stringify(fixtureApp())).slice(0, 8)
+}
+
+/** A checkout with a config.json and the repository's e2e fixture. */
+function withE2eCheckout(root: string): void {
+  writeFileSync(
+    join(root, 'config.json'),
+    '{"A":1,"ENABLE_MAESTRO_BUILD":false}'
+  )
+  mkdirSync(join(root, 'e2e/fixtures/stack'), { recursive: true })
+  copyFileSync(
+    join(__dirname, 'e2e/fixtures/stack/apiKeys.json'),
+    join(root, 'e2e/fixtures/stack/apiKeys.json')
+  )
+}
+
+/** edgeKey.json is the fixture's app entry, owner-only, compared by digest. */
+function expectFixtureKey(root: string): void {
+  const file = join(root, 'edgeKey.json')
+  const written = JSON.parse(readFileSync(file, 'utf8'))
+  expect(sha256(JSON.stringify(written))).toBe(
+    sha256(JSON.stringify(fixtureApp()))
+  )
+  expect(e2eKeyDigest(written)).toBe(fixtureDigest())
+  expect(statSync(file).mode & 0o777).toBe(0o600)
+}

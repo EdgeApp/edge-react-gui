@@ -11,13 +11,17 @@
  * both directions.
  */
 import { GLOBAL_FLAGS, matchFlag, takeFlagValue } from '../flagTable'
+import { stackDirectoryError } from './cliConfig'
 import { errorMessage } from './errors'
 import { MAX_TIMER_MS } from './schemas'
+import { serverFlagsError } from './stackServers'
 import { EXAMPLE_TCP_PORT, parseTcpHost, parseTcpPort } from './tcpPort'
 
 export interface EngineArgs {
   testMode: boolean
   fake: boolean
+  /** An end-to-end test stack name, already validated. */
+  stack?: string
   directory?: string
   appId?: string
   apiKey?: string
@@ -197,5 +201,12 @@ export function parseEngineArgs(argv: string[]): EngineArgs {
     }
     throw new EngineUsageError(`Unknown argument: ${a}`)
   }
+  const serverError =
+    serverFlagsError({
+      test: args.testMode,
+      fake: args.fake,
+      stack: args.stack
+    }) ?? stackDirectoryError(args.directory, args.stack)
+  if (serverError != null) throw new EngineUsageError(serverError)
   return args
 }

@@ -52,12 +52,11 @@ import {
   UsageError
 } from './command'
 import { accountPath } from './commands/paths'
-import { defaultDirectory } from './engine/cliConfig'
+import { resolveDirectory } from './engine/cliConfig'
 import { profileHash, socketPathFor } from './engine/discovery'
 import { SESSION_ERRORS } from './engine/errorGroups'
 import { errorMessage } from './engine/errors'
-import { FAKE_SERVERS } from './engine/fakeServers'
-import { TESTER_SERVERS } from './engine/testerServers'
+import { resolveServerMode } from './engine/serverMode'
 import { emptyToUndefined } from './envValue'
 import { type CliOptions, parseCliArgs, showCliHelp } from './parseArgs'
 import { splitPromptLine, UnterminatedQuoteError } from './promptLine'
@@ -95,29 +94,28 @@ async function buildContext(options: CliOptions): Promise<CliContext> {
   // not an `INTERNAL_ERROR` envelope and exit 1 for a typo in a path.
   const fileConfig = clientConfig(options.config)
   const appId = options['app-id'] ?? fileConfig.appId ?? ''
-  const directory =
-    options.directory ??
-    fileConfig.directory ??
-    fileConfig.workingDir ??
-    defaultDirectory()
-  const testMode = options.test === true || fileConfig.testMode === true
+  const directory = resolveDirectory({
+    explicit: options.directory,
+    file: fileConfig,
+    stack: options.stack
+  })
   // The *explicit* key only. A key from the config file is left to the
   // engine, which reads the same file: forwarding it would make
   // `makeCoreContext` read it as an operator override and silently turn off
   // HMAC request signing and the native signer.
   const apiKey = options['api-key']
 
-  const fake = options.fake === true
-  // From the same constant the engine derives it from. The profile hash must
+  // From the same function the engine derives it from. The profile hash must
   // match on both sides or the client spawns an engine under one profile and
   // then polls a socket under another — a 30-second "Timed out waiting for
   // engine to start" with a healthy engine running — so this is load-bearing,
   // not cosmetic.
-  const loginServer = fake
-    ? FAKE_SERVERS.loginServer
-    : testMode
-    ? TESTER_SERVERS.loginServer
-    : undefined
+  const { testMode, fake, stack, loginServer } = resolveServerMode({
+    test: options.test === true,
+    fileTestMode: fileConfig.testMode === true,
+    fake: options.fake === true,
+    stack: options.stack
+  })
   // Annotated, so a field `ensureEngine` takes and this leaves out — or one
   // it no longer takes — is a compile error here rather than a value
   // silently dropped on the way to the spawn.
@@ -126,6 +124,7 @@ async function buildContext(options: CliOptions): Promise<CliContext> {
     directory,
     testMode,
     fake,
+    stack,
     apiKey,
     configPath: options.config,
     noSpawn: options['no-spawn'] === true,
@@ -174,7 +173,6 @@ async function buildContext(options: CliOptions): Promise<CliContext> {
     pinnedSessionIds: [options.session, envSession].filter(
       (id): id is string => id != null
     ),
-    testMode,
     setSessionId(id, username, namedLogin) {
       const forgotten = ctx.sessionId
       ctx.sessionId = id
@@ -516,8 +514,7 @@ async function main(): Promise<number> {
         client: null as never,
         profile: '',
         sessionId: null,
-        setSessionId: () => {},
-        testMode: false
+        setSessionId: () => {}
       },
       argv[0] === 'help' ? argv.slice(1) : argv
     )

@@ -60,6 +60,8 @@ function readTail(file: string, maxBytes: number): string {
 export interface EnsureEngineOpts extends ProfileKey {
   /** Serve an in-process fake world instead of a login server. */
   fake?: boolean
+  /** An end-to-end test stack name, forwarded as `--stack`. */
+  stack?: string
   /**
    * An API key the caller gave *explicitly*, with `-k`.
    *
@@ -321,6 +323,7 @@ export async function ensureEngine(opts: EnsureEngineOpts): Promise<void> {
   const engineFlags: string[] = []
   if (opts.testMode) engineFlags.push('-t')
   if (opts.fake === true) engineFlags.push('--fake')
+  if (opts.stack != null) engineFlags.push(`--stack=${opts.stack}`)
   if (opts.directory !== '' && opts.directory !== defaultDirectory()) {
     // The canonical form, so the directory the child opens is the same
     // string the profile hash was taken over. Forwarding the raw argv value
