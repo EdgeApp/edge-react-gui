@@ -7,6 +7,7 @@ import type {
 
 import {
   getSendSwapMode,
+  getSwapDollarValueProblem,
   makeSwapConversionValues
 } from '../../util/swapConversionValues'
 
@@ -116,5 +117,26 @@ describe('getSendSwapMode', () => {
     expect(getSendSwapMode(makeRequest('bitcoin', null, 'required'))).toBe(
       'stealthSend'
     )
+  })
+})
+
+describe('getSwapDollarValueProblem', () => {
+  it('trusts two built-in sides within 10x of each other', () => {
+    expect(getSwapDollarValueProblem(100, 97, true)).toBe(undefined)
+    expect(getSwapDollarValueProblem(100, 10, true)).toBe(undefined)
+  })
+
+  it('flags two sides more than 10x apart', () => {
+    expect(getSwapDollarValueProblem(100, 9.99, true)).toBe('ratio')
+    expect(getSwapDollarValueProblem(100, 1e14, true)).toBe('ratio')
+  })
+
+  it('leaves a side with no rate alone', () => {
+    expect(getSwapDollarValueProblem(100, 0, true)).toBe(undefined)
+    expect(getSwapDollarValueProblem(0, 0, true)).toBe(undefined)
+  })
+
+  it('flags any swap of a user-added token', () => {
+    expect(getSwapDollarValueProblem(100, 97, false)).toBe('token')
   })
 })

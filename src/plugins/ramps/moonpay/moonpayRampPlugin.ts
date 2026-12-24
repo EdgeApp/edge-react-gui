@@ -67,6 +67,10 @@ import { makeSellPaymentRedirect } from '../utils/sellPaymentRedirect'
 import { openExternalWebView } from '../utils/webViewUtils'
 import { resolveMoonpayAsset } from './moonpayAssetUtils'
 import {
+  getMoonpayBuyApiAmounts,
+  isMoonpayBuyMismatch
+} from './moonpayBuyTracking'
+import {
   asInitOptions,
   asMoonpayCountries,
   asMoonpayCurrencies,
@@ -821,15 +825,11 @@ export const moonpayRampPlugin: RampPluginFactory = (
                           )
                         }
                         const txResult = await txResponse.json()
-                        const moonpayTx = asMoonpayTransaction(txResult)
-                        const apiTotal =
-                          moonpayTx.baseCurrencyAmount +
-                          (moonpayTx.feeAmount ?? 0) +
-                          (moonpayTx.networkFeeAmount ?? 0) +
-                          (moonpayTx.extraFeeAmount ?? 0)
-                        apiFiatAmount = apiTotal.toString()
-                        apiCryptoAmount =
-                          moonpayTx.quoteCurrencyAmount.toString()
+                        const apiAmounts = getMoonpayBuyApiAmounts(
+                          asMoonpayTransaction(txResult)
+                        )
+                        apiFiatAmount = apiAmounts.fiatAmount
+                        apiCryptoAmount = apiAmounts.cryptoAmount
                       } catch (e: unknown) {
                         apiQueryFailed = true
                         apiError = e instanceof Error ? e.message : String(e)
@@ -877,8 +877,13 @@ export const moonpayRampPlugin: RampPluginFactory = (
 
                         // Log mismatch if closure values differ from API
                         if (
-                          fiatAmount !== apiFiatAmount ||
-                          cryptoAmount !== apiCryptoAmount
+                          isMoonpayBuyMismatch(
+                            { fiatAmount, cryptoAmount },
+                            {
+                              fiatAmount: apiFiatAmount,
+                              cryptoAmount: apiCryptoAmount
+                            }
+                          )
                         ) {
                           onLogEvent('Buy_Tracking_Mismatch', {
                             error: 'Closure values differ from API values',
