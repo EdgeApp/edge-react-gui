@@ -16,6 +16,8 @@ import type {
   TapOnParams
 } from '@edge.app/mason-types/testing'
 
+import { poll } from './serverChecks'
+
 export type { AICheckResult, HierarchyNode, StepResult }
 
 /**
@@ -184,4 +186,83 @@ export function findInHierarchy(
     const found = findInHierarchy(child, selector)
     if (found != null) return found
   }
+}
+
+/** Whether the app is in front. A device that cannot tell is asked once more. */
+async function isInFront(device: EdgeDevice, appId: string): Promise<boolean> {
+  return (
+    ((await device.foregroundApp()) ?? (await device.foregroundApp())) === appId
+  )
+}
+
+/**
+ * How long a system prompt may stand before the app. A phone then has the
+ * system in front, until Mason's alert monitor answers it.
+ */
+export const IN_FRONT_MS = 15000
+
+/** Waits until the app is in front, before `what`; else the app has failed. */
+export async function requireInFront(
+  device: EdgeDevice,
+  appId: string,
+  what: string,
+  sleep?: (ms: number) => Promise<void>
+): Promise<void> {
+  const intervalMs = 1000
+  await poll(
+    'app in front',
+    async () => ((await isInFront(device, appId)) ? true : undefined),
+    {
+      tries: IN_FRONT_MS / intervalMs + 1,
+      intervalMs,
+      sleep,
+      why: () => `${what} is not sent to a shared phone's other screens`
+    }
+  )
+}
+
+/** What reads, pictures or records the whole screen. */
+const SCREEN_READS = new Set([
+  'assertNoDefectsWithAI',
+  'assertScreenshot',
+  'assertWithAI',
+  'extractTextWithAI',
+  'hierarchy',
+  'screenshot',
+  'startRecording',
+  'takeScreenshot'
+])
+
+/**
+ * The device, which reads, pictures and records the screen only while the app
+ * is in front: for a scenario on a shared phone whose own pictures may be on
+ * any other screen, a home screen's photo widget included.
+ * On an iPhone the system's picker counts as the app, so `scanPhoto`
+ * (`rigs/scan.ts`) reads nothing while it is open.
+ */
+export function appOnlyDevice(
+  device: EdgeDevice,
+  appId: string,
+  sleep?: (ms: number) => Promise<void>
+): EdgeDevice {
+  const out: any = { ...device }
+  for (const [name, value] of Object.entries(device)) {
+    if (typeof value !== 'function') continue
+    const send = value as (...args: unknown[]) => Promise<unknown>
+    out[name] = async (...args: unknown[]) => {
+      // Any command can be sent by its name:
+      const what = name === 'command' ? String(args[0]) : name
+      if (SCREEN_READS.has(what))
+        await requireInFront(device, appId, what, sleep)
+      return await send(...args)
+    }
+  }
+  out.media = {
+    ...device.media,
+    stream: async (opts: Parameters<MediaClient['stream']>[0]) => {
+      await requireInFront(device, appId, 'stream', sleep)
+      return await device.media.stream(opts)
+    }
+  }
+  return out
 }

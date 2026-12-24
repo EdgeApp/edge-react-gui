@@ -33,6 +33,7 @@ import priceChange from '../tests/notifications/push/priceChange.e2e'
 import largePhone from '../tests/platform/devices/largePhone.e2e'
 import type { EdgeE2eContext } from './context'
 import { type ControlClient, ControlError } from './control'
+import type { EdgeDevice } from './device'
 import {
   ControlError as HarnessControlError,
   deviceOsProblem,
@@ -845,6 +846,162 @@ describe('runScenario checks the handoff first', () => {
       expect(await runWith(importsSeed)).toMatchObject({
         status: 'harness-error',
         reason: expect.stringContaining('The runner gave no one-run seeds')
+      })
+    })
+
+    describe('ctx.photoLibrary', () => {
+      const add = jest.fn(
+        async (_role: string, _device: unknown, texts: object) =>
+          Object.fromEntries(
+            Object.keys(texts).map(name => [name, { name, mark: `^${name}$` }])
+          )
+      )
+      const addsTwice = async (ctx: EdgeE2eContext): Promise<void> => {
+        expect(await ctx.photoLibrary.add('login', 'text')).toEqual({
+          name: 'login',
+          mark: '^login$'
+        })
+        const both = await ctx.photoLibrary.addAll({ a: 'x', b: null })
+        expect(Object.keys(both)).toEqual(['a', 'b'])
+      }
+      const runPhotos = async (
+        photos: boolean,
+        photoLibrary?: Live['photoLibrary']
+      ): Promise<Awaited<ReturnType<typeof runScenario>>> =>
+        await runScenario(
+          { ...hello, photos, scenarios: { adds: addsTwice } },
+          'adds',
+          handoff(),
+          { ...live(), photoLibrary },
+          { control }
+        )
+
+      it("passes the images on with the role's device", async () => {
+        const result = await runPhotos(true, { add })
+        expect(result.reason).toBeUndefined()
+        const [role] = hello.surfaces['ios-app']!.devices
+        expect(add.mock.calls.map(([name, , texts]) => [name, texts])).toEqual([
+          [role.role, { login: 'text' }],
+          [role.role, { a: 'x', b: null }]
+        ])
+        expect(add.mock.calls[0][1]).toHaveProperty('hierarchy')
+      })
+
+      /** Runs one with `front` in front, and answers what was sent then. */
+      const runOutside = async (
+        front: string | undefined,
+        step: (ctx: EdgeE2eContext) => Promise<unknown>,
+        sleep: () => Promise<void> = async () => {}
+      ): Promise<{ reason?: string; status: string; sent: string[] }> => {
+        device.foreground = front
+        const result = await runScenario(
+          {
+            ...hello,
+            photos: true,
+            scenarios: {
+              reads: async ctx => {
+                await step(ctx)
+              }
+            }
+          },
+          'reads',
+          handoff(),
+          { ...live(), photoLibrary: { add } },
+          { control, sleep }
+        )
+        return {
+          status: result.status,
+          reason: result.reason,
+          sent: device.log
+            .map(({ command }) => command)
+            .filter(command => command !== 'foregroundApp')
+        }
+      }
+
+      it('reads, pictures and records no screen but the app’s', async () => {
+        // The fake makes its commands as they are read; a real one lists them:
+        const { startRecording } = device
+        device.startRecording = startRecording
+        const steps: Array<[string, (d: EdgeDevice) => Promise<unknown>]> = [
+          ['hierarchy', async d => await d.hierarchy()],
+          ['screenshot', async d => await d.screenshot()],
+          ['startRecording', async d => await d.startRecording({ path: 'x' })],
+          [
+            'takeScreenshot',
+            async d => await d.command('takeScreenshot', { path: 'x' })
+          ],
+          ['stream', async d => await d.media.stream({ seconds: 1 })]
+        ]
+        for (const front of ['the home screen', undefined])
+          for (const [what, step] of steps) {
+            device.log.length = 0
+            expect(
+              await runOutside(front, async ctx => await step(ctx.device()))
+            ).toEqual({
+              status: 'failed',
+              reason: `No app in front within 15 s: ${what} is not sent to a shared phone's other screens`,
+              sent: []
+            })
+          }
+        // A checkpoint is one such read:
+        device.log.length = 0
+        const checked = await runOutside('the home screen', async ctx => {
+          await ctx.checkpoint('outside')
+        })
+        expect(checked).toMatchObject({ status: 'failed', sent: [] })
+        // Any other command goes on, and so do they in the app:
+        const { sent } = await runOutside('the home screen', async ctx => {
+          await ctx.device().command('pressKey', { key: 'Home' })
+        })
+        expect(sent).toHaveLength(1)
+        device.log.length = 0
+        const app = handoff().apps['edge-ios']
+        const inside = await runOutside(app, async ctx => {
+          await ctx.device().hierarchy()
+          await ctx.device().command('takeScreenshot', { path: 'x' })
+        })
+        expect(inside.status).toBe('passed')
+        expect(inside.sent).toHaveLength(2)
+      })
+
+      it('adds no image with the app not in front', async () => {
+        add.mockClear()
+        const { status, reason } = await runOutside(
+          'the home screen',
+          async ctx => await ctx.photoLibrary.add('login', 'text')
+        )
+        expect(status).toBe('failed')
+        expect(reason).toBe(
+          "No app in front within 15 s: ctx.photoLibrary is not sent to a shared phone's other screens"
+        )
+        expect(add).not.toHaveBeenCalled()
+      })
+
+      it('waits while a system prompt stands before the app', async () => {
+        let waits = 0
+        const { status, sent } = await runOutside(
+          'the system',
+          async ctx => await ctx.device().hierarchy(),
+          async () => {
+            if (++waits === 3) device.foreground = handoff().apps['edge-ios']
+          }
+        )
+        expect(status).toBe('passed')
+        expect(sent).toEqual(['hierarchy'])
+        expect(waits).toBe(3)
+      })
+
+      it("needs the spec's photos: true, and a library of the runner's", async () => {
+        add.mockClear()
+        expect(await runPhotos(false, { add })).toMatchObject({
+          status: 'harness-error',
+          reason: "ctx.photoLibrary needs the spec's photos: true"
+        })
+        expect(add).not.toHaveBeenCalled()
+        expect(await runPhotos(true)).toMatchObject({
+          status: 'harness-error',
+          reason: 'The runner gave no photo library'
+        })
       })
     })
 

@@ -136,6 +136,27 @@ export type StandingKeys = (walletType: string) => Promise<StandingWallet>
 /** The name a standing wallet is given, as the app lists it. */
 export const STANDING_WALLET = 'Standing keys'
 
+/** An image a scenario put in a phone's photo library. */
+export interface LibraryImage {
+  /** The scenario's name for it. */
+  name: string
+  /**
+   * The pattern of the label the system's picker gives it, which no other
+   * picture on the phone has: the only selector to look for it with.
+   */
+  mark: string
+}
+
+/** The runner's side of `ctx.photoLibrary`. */
+export interface PhotoLibraryMaker {
+  /** Adds an image for each text, by name: its QR code, or none for null. */
+  add: (
+    role: string,
+    device: EdgeDevice,
+    texts: Record<string, string | null>
+  ) => Promise<Record<string, LibraryImage>>
+}
+
 /** What a scenario sees: its devices, apps, accounts and stack, checkpoints and media. */
 export interface EdgeE2eContext {
   device: (role?: string) => EdgeDevice
@@ -182,6 +203,26 @@ export interface EdgeE2eContext {
    * reads it saves.
    */
   standingKeys: StandingKeys
+  /**
+   * Puts images in a phone's photo library. Each shows the QR code of its
+   * text, or none for null. The spec declares `photos: true`. The runner
+   * removes them, and only them, however the scenario ends, and the run is a
+   * harness error if one may be left. The phones are shared: while the picker
+   * is open, take no checkpoint, screenshot or hierarchy, and look only for
+   * an image's `mark`. Give it no secret, which it refuses.
+   */
+  photoLibrary: {
+    add: (
+      name: string,
+      text: string | null,
+      role?: string
+    ) => Promise<LibraryImage>
+    /** Adds several at once, by name. */
+    addAll: (
+      texts: Record<string, string | null>,
+      role?: string
+    ) => Promise<Record<string, LibraryImage>>
+  }
   stack: {
     name: string
     hosts: StackHandle['hosts']
@@ -241,6 +282,10 @@ export interface ContextParts {
   oneRunSeed?: OneRunSeed
   /** The runner's importer of standing keys. */
   standingKeys?: StandingKeys
+  /** The spec declares `photos: true`. */
+  photos?: boolean
+  /** The runner's keeper of the photo libraries. */
+  photoLibrary?: PhotoLibraryMaker
   checkpoint: EdgeE2eContext['checkpoint']
   recordScreen: EdgeE2eContext['recordScreen']
   streamScreen: EdgeE2eContext['streamScreen']
@@ -271,6 +316,20 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
       throw new HarnessError('The runner gave no account functions')
     }
     return parts.accountMaker
+  }
+
+  async function addImages(
+    texts: Record<string, string | null>,
+    role: string = roles.length === 1 ? roles[0] : ''
+  ): Promise<Record<string, LibraryImage>> {
+    if (parts.photos !== true) {
+      throw new HarnessError("ctx.photoLibrary needs the spec's photos: true")
+    }
+    if (parts.photoLibrary == null) {
+      throw new HarnessError('The runner gave no photo library')
+    }
+    const { device } = pick(role === '' ? undefined : role)
+    return await parts.photoLibrary.add(role, device, texts)
   }
 
   // Set by the first `ctx.standingKeys`; from then on nothing spends:
@@ -322,6 +381,11 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
       }
       standing = true
       return await parts.standingKeys(walletType)
+    },
+    photoLibrary: {
+      add: async (name, text, role) =>
+        (await addImages({ [name]: text }, role))[name],
+      addAll: addImages
     },
     stack: parts.stack,
     composition: parts.composition ?? {},
