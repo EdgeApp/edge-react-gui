@@ -669,12 +669,22 @@ export const WITHHELD_FLAGS: readonly string[] = [
   'uri'
 ]
 
-/** An argument as a withholding session logs it: a withheld flag's value hidden. */
-export function withheldArg(arg: string): string {
-  const match = /^--([a-z-]+)=/.exec(arg)
-  return match != null && WITHHELD_FLAGS.includes(match[1])
-    ? `--${match[1]}=<withheld>`
-    : arg
+/**
+ * The arguments as a withholding session logs them: each withheld flag's
+ * value hidden, whether it is spelled `--flag=value` or `--flag value`.
+ */
+export function withheldArgs(args: readonly string[]): string[] {
+  return args.map((arg, index) => {
+    const match = /^--([a-z-]+)=/.exec(arg)
+    if (match != null && WITHHELD_FLAGS.includes(match[1]))
+      return `--${match[1]}=<withheld>`
+    const flag = /^--([a-z-]+)$/.exec(args[index - 1] ?? '')
+    return flag != null &&
+      WITHHELD_FLAGS.includes(flag[1]) &&
+      !arg.startsWith('--')
+      ? '<withheld>'
+      : arg
+  })
 }
 
 /** Output and its trailing newline: nothing for nothing. */
@@ -780,7 +790,7 @@ function openSession(
       : ''
     // The command, its answer and its exit, in one append:
     transcript(
-      `$ edge-cli ${(answers ? args : args.map(withheldArg)).join(' ')}${
+      `$ edge-cli ${(answers ? args : withheldArgs(args)).join(' ')}${
         Object.keys(extra).length > 0
           ? `   (with ${Object.keys(extra).sort().join(', ')})`
           : ''

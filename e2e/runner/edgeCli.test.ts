@@ -39,7 +39,7 @@ import {
   hideSessions,
   psCommandOf,
   reapOrphanSessions,
-  withheldArg
+  withheldArgs
 } from './edgeCli'
 import { HarnessFault } from './errors'
 import { type Exec, execFile, type ExecOptions } from './exec'
@@ -1288,13 +1288,53 @@ describe('a CLI session', () => {
     )
   })
 
-  it('withholds only the named flags, and only their values', () => {
-    assert.equal(withheldArg('--txid=abc'), '--txid=<withheld>')
-    assert.equal(withheldArg('--address=bc1q'), '--address=<withheld>')
-    assert.equal(withheldArg('--wallet-id=w1'), '--wallet-id=w1')
-    assert.equal(withheldArg('--txids=abc'), '--txids=abc')
-    assert.equal(withheldArg('get-transactions'), 'get-transactions')
-    assert.equal(withheldArg('--txid'), '--txid')
+  it('withholds only the named flags, and only their values, in either spelling', () => {
+    assert.deepEqual(
+      withheldArgs([
+        'get-transactions',
+        '--txid=abc',
+        '--address=bc1q',
+        '--wallet-id=w1',
+        '--txids=abc'
+      ]),
+      [
+        'get-transactions',
+        '--txid=<withheld>',
+        '--address=<withheld>',
+        '--wallet-id=w1',
+        '--txids=abc'
+      ]
+    )
+    assert.deepEqual(
+      withheldArgs([
+        'save-tx-metadata',
+        '--txid',
+        'abc',
+        '--search-string',
+        'def',
+        '--wallet-id',
+        'w1',
+        '--txids',
+        'ghi'
+      ]),
+      [
+        'save-tx-metadata',
+        '--txid',
+        '<withheld>',
+        '--search-string',
+        '<withheld>',
+        '--wallet-id',
+        'w1',
+        '--txids',
+        'ghi'
+      ]
+    )
+    // A bare flag with no value after it, or another flag after it:
+    assert.deepEqual(withheldArgs(['--txid']), ['--txid'])
+    assert.deepEqual(withheldArgs(['--txid', '--limit=1']), [
+      '--txid',
+      '--limit=1'
+    ])
   })
 
   it('writes down no answer from withholdAnswers on, keeps those before it, and keeps no engine log', async () => {
@@ -1335,6 +1375,7 @@ describe('a CLI session', () => {
       {}
     )
     await session.run(['parse-uri', `--uri=${theirs}`], {})
+    await session.run(['save-tx-metadata', '--txid', txid], {})
     await session.close()
     const logged = readFileSync(join(runDir, 'cli.log'), 'utf8')
     assert.equal(
@@ -1344,6 +1385,7 @@ describe('a CLI session', () => {
         '$ edge-cli save-tx-metadata --wallet-id=wallet1 --txid=<withheld> --metadata={"notes":"Phone note"}\n[exit 0]\n\n' +
         '$ edge-cli get-transactions --wallet-id=wallet1 --search-string=<withheld>\n[exit 0]\n\n' +
         '$ edge-cli parse-uri --uri=<withheld>\n[exit 0]\n\n' +
+        '$ edge-cli save-tx-metadata --txid <withheld>\n[exit 0]\n\n' +
         '$ edge-cli --no-spawn engine-stop\n[exit 0]\n\n'
     )
     assert.equal(logged.includes(txid.slice(0, 12)), false)
