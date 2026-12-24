@@ -8,6 +8,7 @@ import {
   type ButtonInfo,
   ButtonsModal
 } from '../components/modals/ButtonsModal'
+import { KeyPartsModal } from '../components/modals/KeyPartsModal'
 import { RawTextModal } from '../components/modals/RawTextModal'
 import {
   EditWalletSettingsModal,
@@ -27,7 +28,6 @@ import type { WalletsTabSceneProps } from '../types/routerTypes'
 import { getCurrencyCode } from '../util/CurrencyInfoHelpers'
 import { getWalletName } from '../util/CurrencyWalletHelpers'
 import { logActivity } from '../util/logger'
-import { copySensitiveText } from '../util/sensitiveClipboard'
 import { validatePassword } from './AccountActions'
 import { showDeleteWalletModal } from './DeleteWalletModalActions'
 import { showResyncWalletModal } from './ResyncWalletModalActions'
@@ -337,30 +337,23 @@ export function walletListMenuAction(
               name ?? ''
             } -- ${type} -- ${id}`
           )
-          const privateKey = await account.getDisplayPrivateKey(wallet.id)
+          const parts = await account.getDisplayPrivateKeyParts(wallet.id)
 
-          const buttonPressed = await Airship.show<'copy' | 'ok' | undefined>(
-            bridge => (
-              <ButtonsModal
-                title={lstrings.fragment_wallets_get_seed_wallet}
-                bridge={bridge}
-                message={privateKey}
-                buttons={{
-                  ok: { label: lstrings.string_ok_cap },
-                  copy: { label: lstrings.fragment_wallets_copy_seed }
-                }}
-              />
-            )
-          )
-          if (buttonPressed === 'copy') {
-            logActivity(
-              `Copy Master Private Key: ${account.username} -- ${
-                name ?? ''
-              } -- ${type} -- ${id}`
-            )
-            await copySensitiveText(privateKey)
-            showToast(lstrings.fragment_wallets_copied_seed_clears)
-          }
+          await Airship.show(bridge => (
+            <KeyPartsModal
+              bridge={bridge}
+              title={lstrings.fragment_wallets_get_seed_wallet}
+              parts={parts}
+              showOk
+              onCopyPart={part => {
+                logActivity(
+                  `Copy Master Private Key: ${account.username} -- ${
+                    name ?? ''
+                  } -- ${type} -- ${id} -- ${part.name}`
+                )
+              }}
+            />
+          ))
         }
       }
     }
