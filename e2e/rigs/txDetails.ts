@@ -111,6 +111,22 @@ function joinedValue(text: string, title: string): string | undefined {
   if (at >= 0 && at + 1 < parts.length) return parts[at + 1]
 }
 
+/** Whether a text is an iPhone's joined label, which can hold another tile's title and value. */
+const isJoined = (text: string): boolean => text.includes(', ')
+
+/**
+ * A value the details scene showed, for a failure: quoted only when it is
+ * one of `quotable` (a value the scenario wrote), since the tile's place
+ * can hold another tile's text, such as the real Transaction ID.
+ */
+export function quotedShown(
+  value: string | undefined,
+  quotable: string[]
+): string {
+  if (value == null || value === '') return 'nothing'
+  return quotable.includes(value) ? `"${value}"` : 'another text'
+}
+
 /** Whether a text is a tile's title, by itself or joined with others. */
 const namesTitle = (text: string, title: string): boolean =>
   text === title || text.split(', ').includes(title)
@@ -130,7 +146,9 @@ const holds = (outer: Bounds, inner: Bounds): boolean =>
  * ("Notes, Peer note"). So the value is the text nearest under the title's
  * own element, in the same column and not holding the title, when the read
  * gives places; else the next text in the read that is not the title; else
- * the part after the title in a joined label.
+ * the part after the title in a joined label. The first two never take a
+ * joined label: under a bare title whose body is no element of its own, the
+ * next one can be another tile's, such as `Transaction ID, <txid>`.
  */
 function tileValue(texts: ShownText[], title: string): string | undefined {
   const titles = texts.filter(({ text }) => text === title)
@@ -142,6 +160,7 @@ function tileValue(texts: ShownText[], title: string): string | undefined {
         (shown): shown is Required<ShownText> =>
           shown.bounds != null &&
           !namesTitle(shown.text, title) &&
+          !isJoined(shown.text) &&
           !holds(shown.bounds, bounds) &&
           shown.bounds.y >= bounds.y + bounds.height / 2 &&
           shown.bounds.y <= bounds.y + bounds.height * 3 &&
@@ -154,7 +173,7 @@ function tileValue(texts: ShownText[], title: string): string | undefined {
     const at = texts.indexOf(titles[0])
     const next = texts
       .slice(at + 1)
-      .find(({ text }) => !namesTitle(text, title))
+      .find(({ text }) => !namesTitle(text, title) && !isJoined(text))
     if (next != null) return next.text
   }
   for (const { text } of texts) {
@@ -187,7 +206,7 @@ function textsNearTiles(texts: ShownText[]): string {
     quote(own)
     if (own !== title) continue
     const next = texts.slice(at + 1).find(({ text }) => text !== title)
-    if (next != null && !next.text.includes(', ')) quote(next.text)
+    if (next != null && !isJoined(next.text)) quote(next.text)
   }
   return near.join(', ')
 }
@@ -357,14 +376,17 @@ async function notesInReach(
  * newline into it. Android's is a back press that types nothing; the field
  * is read again after it all the same. Returns once the scene shows exactly
  * the notes. A tap that opens no modal
- * fails saying where the title was and the texts around the tiles.
+ * fails saying where the title was and the texts around the tiles. A scene
+ * that shows other notes once saved quotes them only when they are one of
+ * `quotable` (notes the scenario wrote).
  */
 export async function editTxNotes(
   ctx: EdgeE2eContext,
   notes: string,
   role?: string,
-  timing: ReadTiming = {}
+  opts: ReadTiming & { quotable?: string[] } = {}
 ): Promise<void> {
+  const { quotable = [], ...timing } = opts
   const device = ctx.device(role)
   const place = await notesInReach(ctx, role)
   await tapFirm(device, buttonNamed(ctx, NOTES_TITLE, role))
@@ -422,8 +444,9 @@ export async function editTxNotes(
   const shown = await readTxDetails(ctx, role, { ...timing, want: { notes } })
   if (shown.notes !== notes) {
     throw new CheckpointFailure(
-      `The transaction details show the notes ${JSON.stringify(
-        shown.notes ?? ''
+      `The transaction details show the notes ${quotedShown(
+        shown.notes,
+        quotable
       )} after "${notes}" was saved; near the tiles it saw ${
         shown.near ?? '(nothing)'
       }`

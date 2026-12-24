@@ -417,7 +417,7 @@ describe('sync/crossDevice/standingKeys#txMetadata', () => {
     ).toBe(false)
   })
 
-  it("fails, naming what they show, when the details lack the peer's notes", async () => {
+  it("fails, quoting only what the scenario wrote, when the details lack the peer's notes", async () => {
     mockDetails = {
       category: 'Expense:E2E Peer',
       notes: 'Tap to Add Note (Optional)'
@@ -425,7 +425,7 @@ describe('sync/crossDevice/standingKeys#txMetadata', () => {
     const result = await run()
     expect(result.error).toEqual(
       new CheckpointFailure(
-        'The transaction details show the category "Expense:E2E Peer" and the notes "Tap to Add Note (Optional)", not the peer\'s "Expense:E2E Peer" and "Peer note"'
+        'The transaction details show the category "Expense:E2E Peer" and the notes another text, not the peer\'s "Expense:E2E Peer" and "Peer note"'
       )
     )
     expect(

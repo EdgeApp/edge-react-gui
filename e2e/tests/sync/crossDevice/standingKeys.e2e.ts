@@ -18,6 +18,7 @@ import {
   editTxNotes,
   openTxRow,
   openWalletTransactions,
+  quotedShown,
   readTxDetails,
   txRowId,
   waitForTxRow
@@ -163,24 +164,27 @@ export default defineHarness({
       })
       if (shown.category !== PEER_CATEGORY || shown.notes !== PEER_NOTE) {
         throw new CheckpointFailure(
-          `The transaction details show the category "${
-            shown.category ?? ''
-          }" and the notes "${
-            shown.notes ?? ''
-          }", not the peer's "${PEER_CATEGORY}" and "${PEER_NOTE}"${
+          `The transaction details show the category ${quotedShown(
+            shown.category,
+            [PEER_CATEGORY]
+          )} and the notes ${quotedShown(shown.notes, [
+            PEER_NOTE,
+            PHONE_NOTE
+          ])}, not the peer's "${PEER_CATEGORY}" and "${PEER_NOTE}"${
             shown.near == null ? '' : `; near the tiles it saw ${shown.near}`
           }`
         )
       }
       // On a tall phone the scene can show the Transaction ID and address
-      // tiles without a drag, so no screenshot here either:
+      // tiles without a drag, so no screenshot here, as at `phone-edit`
+      // below:
       await ctx.checkpoint('details', {
         on: 'phone',
         screenshot: false,
         expect: [{ text: PEER_NOTE }, { text: PEER_CATEGORY }]
       })
 
-      await editTxNotes(ctx, PHONE_NOTE, 'phone')
+      await editTxNotes(ctx, PHONE_NOTE, 'phone', { quotable: [PEER_NOTE] })
       // The phone pushes its note on its next wallet sync, 30 to 60 s on, and
       // the peer's signed-in session never reads it
       // (EdgeApp/edge-core-js#759): so the peer reads it by new logins, each

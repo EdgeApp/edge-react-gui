@@ -183,18 +183,47 @@ describe('readTxDetails', () => {
     })
   })
 
-  it('quotes no joined label after a title by itself', async () => {
+  it('takes no joined label after a title by itself as its value, nor quotes it', async () => {
     const { clock } = makeFakeClock()
+    const txid = 'f4184fc596403b9d'
     const device = makeFakeDevice({
-      screen: [
-        'Category',
-        CATEGORY,
-        'Notes',
-        'Transaction ID, f4184fc596403b9d'
+      screen: ['Category', CATEGORY, 'Notes', `Transaction ID, ${txid}`]
+    })
+    const failed = await readTxDetails(
+      makeDeviceContext(device),
+      'phone',
+      clock
+    ).catch((error: unknown) => error)
+    expect(failed).toEqual(
+      new CheckpointFailure(
+        'The transaction details did not show its Category and Notes tiles; near them it saw "Category", "Expense:E2E Peer", "Notes"'
+      )
+    )
+  })
+
+  it("takes no joined label under an iPhone's bare Notes title as the notes", async () => {
+    const { clock } = makeFakeClock()
+    const txid =
+      'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16'
+    const at = (text: string, y: number): HierarchyNode => ({
+      text,
+      bounds: { x: 24, y, width: 300, height: 20 }
+    })
+    const device = makeFakeDevice({
+      elements: [
+        at('Category', 300),
+        at(CATEGORY, 322),
+        at('Notes', 360),
+        at(`Transaction ID, ${txid}`, 390)
       ]
     })
-    const shown = await readTxDetails(makeDeviceContext(device), 'phone', clock)
-    expect(shown.near).toBe('"Category", "Expense:E2E Peer", "Notes"')
+    const failed = await readTxDetails(
+      makeDeviceContext(device, 'ios'),
+      'phone',
+      clock
+    ).catch((error: unknown) => error)
+    expect(failed).toBeInstanceOf(CheckpointFailure)
+    expect((failed as Error).message).not.toContain(txid)
   })
 
   it("reads an iPhone's separate elements in order when the read has no places", async () => {
@@ -369,20 +398,29 @@ describe('editTxNotes', () => {
     )
   })
 
-  it('fails when the scene keeps the old note after Save', async () => {
+  it('fails when the scene keeps the old note after Save, quoting it only when it may', async () => {
     const { clock } = makeFakeClock()
     const { device } = notesScene({ saves: false })
     await expect(
+      editTxNotes(makeDeviceContext(device, 'ios'), 'Phone note', 'phone', {
+        ...clock,
+        quotable: ['Peer note']
+      })
+    ).rejects.toThrow(
+      new CheckpointFailure(
+        'The transaction details show the notes "Peer note" after "Phone note" was saved; near the tiles it saw "Category", "Expense:E2E Peer", "Notes", "Peer note"'
+      )
+    )
+    const unquoted = notesScene({ saves: false })
+    await expect(
       editTxNotes(
-        makeDeviceContext(device, 'ios'),
+        makeDeviceContext(unquoted.device, 'ios'),
         'Phone note',
         'phone',
         clock
       )
     ).rejects.toThrow(
-      new CheckpointFailure(
-        'The transaction details show the notes "Peer note" after "Phone note" was saved; near the tiles it saw "Category", "Expense:E2E Peer", "Notes", "Peer note"'
-      )
+      /^The transaction details show the notes another text after/
     )
   })
 
