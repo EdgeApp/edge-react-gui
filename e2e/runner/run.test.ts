@@ -44,6 +44,12 @@ import {
   TEST_WORK_KEY
 } from './test/fakeMason'
 import {
+  type FakePhotos,
+  type FakePhotosOptions,
+  givePhotos,
+  makeFakePhotos
+} from './test/fakePhotos'
+import {
   BUILD,
   FIXTURE_SPEC,
   fixtureCheckout,
@@ -1716,6 +1722,134 @@ export default {
       b.deps.lines.join('\n')
     )
     assert.ok(!b.deps.lines.some(line => line.startsWith('released')))
+  })
+
+  describe('with images in the photo library', () => {
+    const ELEVEN = JSON.stringify(
+      Object.fromEntries('abcdefghijk'.split('').map(name => [name, name]))
+    )
+    /** A run whose scenario adds eleven images, then does `then`. */
+    const photosBench = async (
+      then: string,
+      fakes: FakePhotosOptions = {}
+    ): Promise<Awaited<ReturnType<typeof bench>> & { photos: FakePhotos }> => {
+      const b = await bench(
+        spec(
+          `async ctx => { await ctx.photoLibrary.addAll(${ELEVEN}); ${then} }`,
+          'photos: true,'
+        )
+      )
+      const photos = makeFakePhotos(fakes)
+      givePhotos(b.deps, photos)
+      return { ...b, photos }
+    }
+    const states = (runDir: string): string[] =>
+      JSON.parse(readFileSync(join(runDir, 'photos.json'), 'utf8')).images.map(
+        ({ state }: { state: string }) => state
+      )
+    const REMOVED = Array(11).fill('removed')
+
+    it('removes them however the scenario ends, before the phone is released', async () => {
+      const cases: Array<[string, string, string | undefined]> = [
+        ["return 'passed'", 'passed', undefined],
+        [
+          "throw Object.assign(new Error('no Send scene'), { status: 'failed' })",
+          'failed',
+          'no Send scene'
+        ]
+      ]
+      for (const [then, status, reason] of cases) {
+        const b = await photosBench(then)
+        const answer = await runTest(
+          b.deps,
+          options(b.testFile, { stack: 'p07' })
+        )
+        assert.equal(answer.status, status, b.deps.lines.join('\n'))
+        assert.equal(answer.reason, reason)
+        assert.deepEqual(states(answer.runDir), REMOVED)
+        assert.equal(b.photos.pictures.length, 0)
+        const at = (text: string): number =>
+          b.deps.lines.findIndex(line => line.includes(text))
+        assert.ok(at('11 of 11 image(s) removed') < at('released phone-1@lab'))
+        // The scenario's attach and the cleanup's capture nothing:
+        const { handoffDevices } = result(answer.runDir)
+        assert.equal(handoffDevices.phone.attach.artifacts, 'none')
+        assert.equal(handoffDevices.phone.attach.discardReports, true)
+      }
+    })
+
+    it('captures nothing at a failed step outside the app, in setup or in the cleanup', async () => {
+      const b = await photosBench(
+        `const phone = ctx.device('phone')
+        await phone.pressKey({ key: 'Home' })
+        await phone.tapOn({ text: 'nowhere' })`
+      )
+      /** What Mason was told to capture as each step ran. */
+      const captures: unknown[] = []
+      b.fake.devices.fail = ({ path }) => {
+        if (!path.includes('/commands/')) return undefined
+        captures.push((b.fake.devices.phones[0].attached as any).artifacts)
+        return path.endsWith('/tapOn')
+          ? { status: 422, code: 'COMMAND_FAILED', message: 'not found' }
+          : undefined
+      }
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.notEqual(answer.status, 'passed')
+      assert.ok(captures.length > 3)
+      assert.deepEqual([...new Set(captures)], ['none'])
+      assert.deepEqual(states(answer.runDir), REMOVED)
+    })
+
+    it('is a harness error that keeps the scenario’s reason when one is left', async () => {
+      const b = await photosBench("throw new Error('no Send scene')", {
+        miscount: 1
+      })
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.equal(answer.status, 'harness-error')
+      assert.match(
+        answer.reason ?? '',
+        /^no Send scene; left in the phone's photo library: a, b, c, .*k$/
+      )
+      assert.equal(result(answer.runDir).reason, answer.reason)
+      assert.deepEqual(states(answer.runDir), Array(11).fill('left'))
+    })
+
+    it('removes them on a signal while the scenario still taps, then releases', async () => {
+      const signals = fakeSignals()
+      ;(globalThis as any).edgeE2eSignals = signals
+      const b = await photosBench(
+        `globalThis.edgeE2eSignals.send('SIGTERM');
+        for (;;) await ctx.device('phone').tapOn({ text: 'mine' })`
+      )
+      b.deps.signals = signals
+      let leasedAtExit = -1
+      const atExit = signals.exited.then(() => {
+        leasedAtExit = b.fake.devices.leases.size
+      })
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      await atExit
+      assert.deepEqual(signals.exits, [143])
+      assert.equal(leasedAtExit, 0)
+      assert.equal(answer.reason, 'interrupted by SIGTERM')
+      assert.deepEqual(states(answer.runDir), REMOVED)
+      const { calls } = b.photos
+      const opened = calls.findIndex(
+        ({ params }) => params.appId === 'com.apple.mobileslideshow'
+      )
+      assert.ok(opened > 0)
+      assert.ok(
+        calls.slice(opened).every(({ params }) => params.text !== 'mine')
+      )
+    })
   })
 
   const STACK_DOWN = 'stack down e2e-paul_e2eHarness-20261204-120000'

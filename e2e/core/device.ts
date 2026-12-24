@@ -185,3 +185,59 @@ export function findInHierarchy(
     if (found != null) return found
   }
 }
+
+/** Whether the app is in front. A device that cannot tell is asked once more. */
+export async function isInFront(
+  device: EdgeDevice,
+  appId: string
+): Promise<boolean> {
+  return (
+    ((await device.foregroundApp()) ?? (await device.foregroundApp())) === appId
+  )
+}
+
+/** What reads, pictures or records the whole screen. */
+const SCREEN_READS = new Set([
+  'assertNoDefectsWithAI',
+  'assertScreenshot',
+  'assertWithAI',
+  'extractTextWithAI',
+  'hierarchy',
+  'screenshot',
+  'startRecording',
+  'takeScreenshot'
+])
+
+/**
+ * The device, which reads, pictures and records the screen only while the app
+ * is in front: for a scenario on a shared phone whose own pictures may be on
+ * any other screen, a home screen's photo widget included. `refuse` throws.
+ * On an iPhone the system's picker counts as the app, so `scanPhoto`
+ * (`rigs/scan.ts`) reads nothing while it is open.
+ */
+export function appOnlyDevice(
+  device: EdgeDevice,
+  appId: string,
+  refuse: (what: string) => never
+): EdgeDevice {
+  const out: any = { ...device }
+  for (const [name, value] of Object.entries(device)) {
+    if (typeof value !== 'function') continue
+    const send = value as (...args: unknown[]) => Promise<unknown>
+    out[name] = async (...args: unknown[]) => {
+      // Any command can be sent by its name:
+      const what = name === 'command' ? String(args[0]) : name
+      if (SCREEN_READS.has(what) && !(await isInFront(device, appId)))
+        refuse(what)
+      return await send(...args)
+    }
+  }
+  out.media = {
+    ...device.media,
+    stream: async (opts: Parameters<MediaClient['stream']>[0]) => {
+      if (!(await isInFront(device, appId))) refuse('stream')
+      return await device.media.stream(opts)
+    }
+  }
+  return out
+}

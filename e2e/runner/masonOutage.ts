@@ -318,11 +318,14 @@ export class MasonWatch {
   }
 
   /**
-   * Set once a lane's scenario has ended: its devices then refuse every call,
-   * so code a stray error left running cannot drive the phone the lane's next
-   * scenario is on.
+   * Set once a lane's scenario has ended, and by `takeOver`: the devices the
+   * scenario was given then refuse every call, so code a stray error left
+   * running cannot drive the phone the lane's next scenario is on. The
+   * runner's own calls, through `client`, go on.
    */
   ended = false
+  /** The scenario's device calls that were sent and have not answered. */
+  private readonly inFlight = new Set<Promise<unknown>>()
 
   /**
    * A devices call met a block: a refused key (401 or 403), a certificate
@@ -436,41 +439,79 @@ export class MasonWatch {
 
   /** The device a spec drives, over one attached through the view, its calls watched. */
   readonly edgeDevice = (device: DeviceHandle): EdgeDevice =>
-    this.device(device.id, this.raw.edgeDevice(device))
+    this.device(device.id, this.raw.edgeDevice(device), true)
+
+  /**
+   * Takes the phones from the scenario, whatever its code still does: every
+   * later call of its devices is refused, a retry of one that rides an outage
+   * too, and the one in flight is waited for. Answers the client underneath,
+   * which rides no outage, so its caller learns at once that Mason is away.
+   */
+  readonly takeOver = async (): Promise<DevicesClient> => {
+    this.ended = true
+    await Promise.allSettled([...this.inFlight])
+    return this.raw
+  }
 
   /**
    * The device, its calls watched as the client's are and labelled with its
-   * id. `command` is labelled with the command it names.
+   * id. `command` is labelled with the command it names. `isScenarios` marks
+   * the one a scenario was given, which `ended` stops.
    */
-  device(deviceId: string, device: EdgeDevice): EdgeDevice {
-    const live = (label: string): string => {
-      if (this.ended)
-        throw new HarnessFault(`${label}: the scenario that sent it has ended`)
-      return label
+  device(
+    deviceId: string,
+    device: EdgeDevice,
+    isScenarios = false
+  ): EdgeDevice {
+    /** Calls through the watch. Each send, a retry too, asks whether it still may. */
+    const watched = async <T>(
+      name: string,
+      send: () => Promise<T>,
+      said: string
+    ): Promise<T> => {
+      const label = `${deviceId} ${said}`
+      if (!isScenarios) return await this.call(name, send, label)
+      return await this.call(
+        name,
+        async () => {
+          if (this.ended)
+            throw new HarnessFault(
+              `${label}: the scenario that sent it has ended`
+            )
+          const sent = send()
+          this.inFlight.add(sent)
+          try {
+            return await sent
+          } finally {
+            this.inFlight.delete(sent)
+          }
+        },
+        label
+      )
     }
     const out: any = { ...device }
     for (const [name, value] of Object.entries(device)) {
       if (typeof value !== 'function') continue
       const fn = value as (...args: unknown[]) => Promise<unknown>
       out[name] = async (...args: unknown[]) =>
-        await this.call(
+        await watched(
           name,
           async () => await fn(...args),
-          live(`${deviceId} ${name === 'command' ? String(args[0]) : name}`)
+          name === 'command' ? String(args[0]) : name
         )
     }
     out.media = {
       artifact: async (path: string) =>
-        await this.call(
+        await watched(
           'artifact',
           async () => await device.media.artifact(path),
-          live(`${deviceId} artifact`)
+          'artifact'
         ),
       stream: async (opts: { seconds: number; fps?: number }) =>
-        await this.call(
+        await watched(
           'stream',
           async () => await device.media.stream(opts),
-          live(`${deviceId} stream`)
+          'stream'
         )
     }
     return out

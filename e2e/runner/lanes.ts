@@ -90,6 +90,7 @@ import {
   type UnspentCheck,
   type WalletReading
 } from './secretWorlds'
+import { onInterrupt } from './signals'
 import { stackSuffix, stampOf } from './stacks/names'
 import { noStackKeys } from './stacks/pool'
 
@@ -471,10 +472,24 @@ export async function runLane(
   const containment = deps.containment ?? new Containment({ say })
   const uninstall = containment.install()
   ignoreOutputErrors()
+  // A signal ends the lane as it ever did, its phone and stack left to `lanes
+  // run`, but the images its scenario put on the phone go first: they can be
+  // told from other people's pictures only here.
+  const interrupt = onInterrupt({
+    signals: deps.signals,
+    now: deps.now,
+    say,
+    doing: "removing the scenario's images, if it added any",
+    cleanUp: async () => {
+      state.ending = true
+      await phone.photoLibrary?.end()
+    },
+    relayed: true
+  })
   let watch: MasonWatch | undefined
   let stopped: RunStatus | undefined
   /**
-   * `ending`: a stray error has ended the lane. `leasing`: a scenario ran.
+   * `ending`: a stray error or a signal has ended the lane. `leasing`: a scenario ran.
    * `lost`: the lane's lease has ended. `unsettled`: what a stray error ended
    * still runs.
    */
@@ -493,7 +508,8 @@ export async function runLane(
     devices,
     buildsDir: config.buildsDir,
     download: deps.download,
-    say
+    say,
+    photos: scenarios.some(({ needs }) => needs.photos === true)
   })
   const ended = new HarnessFault('the lane is ending')
   const goOn = (): void => {
@@ -551,7 +567,8 @@ export async function runLane(
         return await devices.attach(...args)
       },
       attachDevice: async opts => {
-        goOn()
+        // The removal of a scenario's images goes on as the lane ends:
+        if (phone.photoLibrary?.isEnding() !== true) goOn()
         return await devices.attachDevice(opts)
       }
     }
@@ -913,6 +930,8 @@ export async function runLane(
       return true
     })
   uninstall()
+  await interrupt.exited()
+  interrupt.off()
 
   result.status = status
   result.exitCode = EXIT_CODES[status]

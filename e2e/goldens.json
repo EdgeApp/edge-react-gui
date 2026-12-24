@@ -106,6 +106,12 @@
       "develop",
       "master"
     ],
+    "paul_addE2eWallets3": [
+      "paul_e2eTesting",
+      "paul_e2eHarness",
+      "develop",
+      "master"
+    ],
     "*": ["develop", "master"]
   }
 }

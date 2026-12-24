@@ -368,6 +368,55 @@ describe('devices.ts', () => {
     })
   })
 
+  it('detaches before an attach that captures or answers otherwise, and only then', async () => {
+    const { fake, client } = await setup()
+    await client.lease(IOS, { ttlSec: 60, label: 'x' })
+    const app = { platform: 'ios', appId: 'a' }
+    /** Attaches as the harness does; answers the calls and the captures asked for. */
+    const attach = async (
+      photos: boolean,
+      more: { alertMonitor?: boolean } = {}
+    ): Promise<[string, unknown]> => {
+      fake.devices.seen.length = 0
+      await client.attachDevice({
+        device: IOS,
+        ...app,
+        ...client.attachOptionsOf(IOS, 'ios', { photos }),
+        ...more
+      })
+      const calls = fake.devices.seen
+        .filter(({ method }) => method === 'POST')
+        .map(({ path }) => path.split('/').pop())
+      const { artifacts } = fake.devices.phones[0].attached as any
+      return [calls.join(' '), artifacts]
+    }
+    assert.deepEqual(await attach(false), ['attach', undefined])
+    assert.deepEqual(await attach(false), ['attach', undefined])
+    assert.deepEqual(await attach(true), ['detach attach', 'none'])
+    assert.deepEqual(await attach(true), ['attach', 'none'])
+    assert.deepEqual(await attach(true, { alertMonitor: false }), [
+      'detach attach',
+      'none'
+    ])
+    assert.deepEqual(await attach(false), ['detach attach', undefined])
+    // A session that has ended by itself needs no detach:
+    fake.devices.phones[0].attached = undefined
+    assert.deepEqual(await attach(true), ['detach attach', 'none'])
+    // The runner's own attach goes the same way:
+    await client.attach(IOS, { ...app, photos: true })
+    assert.equal((fake.devices.phones[0].attached as any).artifacts, 'none')
+    assert.deepEqual(client.attachOptionsOf(IOS, 'ios', { photos: true }), {
+      typingFrequency: IOS_TYPING_FREQUENCY,
+      artifacts: 'none',
+      discardReports: true
+    })
+    // Another lease starts with no session:
+    await client.release(client.leaseOf(IOS)!)
+    await client.lease(IOS, { ttlSec: 60, label: 'x' })
+    fake.devices.phones[0].attached = undefined
+    assert.deepEqual(await attach(false), ['attach', undefined])
+  })
+
   it('uninstalls an app by its id, in one call', async () => {
     const { fake, client } = await setup()
     await client.lease(IOS, { ttlSec: 60, label: 'x' })
