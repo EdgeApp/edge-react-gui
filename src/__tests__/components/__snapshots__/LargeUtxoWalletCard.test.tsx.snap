@@ -88,6 +88,7 @@ exports[`LargeUtxoWalletCard should render 1`] = `
     >
       <Text
         allowFontScaling={false}
+        minimumFontScale={0.65}
         selectable={false}
         style={
           [
@@ -103,7 +104,6 @@ exports[`LargeUtxoWalletCard should render 1`] = `
               "fontStyle": "normal",
               "fontWeight": "normal",
             },
-            {},
           ]
         }
       >

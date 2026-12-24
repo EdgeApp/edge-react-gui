@@ -10,13 +10,29 @@ import { RawTextModal } from '../modals/RawTextModal'
 import { Airship, showToast } from '../services/AirshipInstance'
 import { AlertCardUi4 } from './AlertCard'
 
+interface I18nErrorOptions {
+  /** Raw technical text, shown collapsed under the message. */
+  details?: string
+  /** The card style. Defaults to `error`. */
+  type?: 'error' | 'warning'
+}
+
 /**
  * An error that is localized and can be displayed to the user.
  */
 export class I18nError extends Error {
-  constructor(public readonly title: string, public readonly message: string) {
+  readonly details?: string
+  readonly type: 'error' | 'warning'
+
+  constructor(
+    public readonly title: string,
+    public readonly message: string,
+    options: I18nErrorOptions = {}
+  ) {
     super(message)
     this.name = 'I18nError'
+    this.details = options.details
+    this.type = options.type ?? 'error'
   }
 }
 
@@ -27,11 +43,10 @@ interface Props {
 /**
  * This displays an AlertCardUi4 with a localized error message.
  *
- * If the error is an I18nError, it will display the localized message.
+ * If the error is an I18nError, it will display the localized message, in the
+ * card style the error asks for and with any raw details collapsed.
  * Otherwise, it will display a localized generic error message with a report
  * error button for unexpected errors.
- *
- * TODO: Add a warning variant
  */
 export const ErrorCard: React.FC<Props> = props => {
   const { error } = props
@@ -75,7 +90,12 @@ export const ErrorCard: React.FC<Props> = props => {
   // Happy path
   if (error instanceof I18nError) {
     return (
-      <AlertCardUi4 type="error" title={error.title} body={error.message} />
+      <AlertCardUi4
+        type={error.type}
+        title={error.title}
+        body={error.message}
+        details={error.details}
+      />
     )
   }
 
