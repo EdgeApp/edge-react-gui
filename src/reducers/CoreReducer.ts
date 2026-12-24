@@ -5,10 +5,23 @@ import { combineReducers } from 'redux'
 import { showError } from '../components/services/AirshipInstance'
 import type { Action } from '../types/reduxTypes'
 
+/** Login dates this device knows, for telling a session from the one before. */
+export interface LoginDates {
+  /** The latest login for each account on this device, by `loginId`. */
+  readonly lastLogins: Record<string, Date>
+
+  /**
+   * The login before the current session. `account.lastLogin` cannot answer
+   * this, because the core updates it as part of logging in.
+   */
+  readonly priorLogin?: Date
+}
+
 export interface CoreState {
   readonly account: EdgeAccount
   readonly context: EdgeContext
   readonly disklet: Disklet
+  readonly loginDates: LoginDates
   readonly otpErrorShown: boolean
   readonly enabledDetectedTokens: Record<string, string[]>
 }
@@ -50,6 +63,32 @@ export const core = combineReducers<CoreState, Action>({
     return action.type === 'CORE/CONTEXT/ADD_CONTEXT'
       ? action.data.disklet
       : state
+  },
+
+  loginDates(
+    state: LoginDates = { lastLogins: {} },
+    action: Action
+  ): LoginDates {
+    switch (action.type) {
+      case 'CORE/CONTEXT/ADD_CONTEXT': {
+        const lastLogins: Record<string, Date> = {}
+        for (const { lastLogin, loginId } of action.data.context.localUsers) {
+          if (lastLogin != null) lastLogins[loginId] = lastLogin
+        }
+        return { lastLogins }
+      }
+      case 'LOGIN': {
+        const { lastLogin, rootLoginId } = action.data.account
+        return {
+          lastLogins: { ...state.lastLogins, [rootLoginId]: lastLogin },
+          priorLogin: state.lastLogins[rootLoginId]
+        }
+      }
+      case 'LOGOUT':
+        return { lastLogins: state.lastLogins }
+      default:
+        return state
+    }
   },
 
   otpErrorShown(state: boolean = false, action: Action): boolean {
