@@ -331,13 +331,13 @@ describe('sync/crossDevice/standingKeys#txMetadata', () => {
     expect(result.steps).toContain('edit notes Phone note')
   })
 
-  it('takes no screenshot of the scene dragged to its Notes, beside the txid and addresses', async () => {
+  it('takes no screenshot of the details scene, which can frame the txid and addresses', async () => {
     const result = await run()
     const unshot = result.steps
       .filter(step => step.startsWith('checkpoint'))
       .filter(step => step.endsWith('(no screenshot)'))
       .map(step => step.split(' ')[1])
-    expect(unshot).toEqual(['phone-edit'])
+    expect(unshot).toEqual(['details', 'phone-edit'])
   })
 
   it('sends nothing, and no step or log line holds the txid', async () => {

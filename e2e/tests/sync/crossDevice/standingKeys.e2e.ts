@@ -39,8 +39,10 @@ const PHONE_NOTE = 'Phone note'
 /**
  * How long a phone has to list the standing wallet's first transaction after
  * it opens the wallet: its engine syncs the history from the chain's own
- * servers, as the peer's did. Set before the first phone runs, at twice the
- * sign-in's sync wait; E3 measures it.
+ * servers, as the peer's did. Twice the sign-in's sync wait, 240 s: in the
+ * first passing runs the history listed its first row within 21 s of the
+ * sign-in on an iPhone and 9 s on a Pixel, and the margin is for the chain's
+ * servers, which this stack does not run.
  */
 const PHONE_HISTORY_MS = 2 * PHONE_SYNC_MS
 
@@ -170,8 +172,11 @@ export default defineHarness({
           }`
         )
       }
+      // On a tall phone the scene can show the Transaction ID and address
+      // tiles without a drag, so no screenshot here either:
       await ctx.checkpoint('details', {
         on: 'phone',
+        screenshot: false,
         expect: [{ text: PEER_NOTE }, { text: PEER_CATEGORY }]
       })
 
