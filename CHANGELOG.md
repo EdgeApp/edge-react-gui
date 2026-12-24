@@ -17,7 +17,12 @@
 - fixed: Choosing a wallet no longer replaces the saved list of recent wallets with that one wallet when the account's settings failed to load at login.
 - fixed: Exports give every fiat amount its transaction's sign, so a send whose fiat amount was edited no longer exports as positive beside computed negative amounts, and a transfer's network-fee row carries the fee's fiat value, where it carried 0 and the transfer row kept the fee's value as well.
 
-## 4.53.2 (staging)
+## 4.53.3 (staging)
+
+- fixed: Xgram swaps entered by receive amount send the deposit the order requires, instead of a smaller amount
+- fixed: Xgram swaps report amount limit, region and unsupported pair errors without requesting a second order
+
+## 4.53.2 (2026-12-16)
 
 - added: Support the Zcash NU8 network upgrade, which activates at mainnet block 3,685,000
 - added: Zcash custom server setting in Asset Settings
