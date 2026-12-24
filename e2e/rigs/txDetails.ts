@@ -24,8 +24,8 @@ export const txRowId = (payee: string): string => `txListRow_${payee}`
 const TX_ROW = txRowId('')
 
 /** The titles of the details scene's category and notes tiles. */
-export const CATEGORY_TITLE = 'Category'
-export const NOTES_TITLE = 'Notes'
+const CATEGORY_TITLE = 'Category'
+const NOTES_TITLE = 'Notes'
 
 /** The notes modal's field and the button that saves it (`TextInputModal`). */
 const NOTES_FIELD = 'textInputModal.textInput'
@@ -163,27 +163,31 @@ function tileValue(texts: ShownText[], title: string): string | undefined {
   }
 }
 
-/** The most texts a failure quotes from around one tile. */
-const NEAR_TEXTS = 3
-
 /**
  * The texts a read shows around the category and notes tiles, for a
- * failure's message: from each title (or a label naming it) the next few
- * texts, each once. These tiles hold no address, and the rest of the scene
- * is left out.
+ * failure's message: each title's own text (an iPhone's joined label holds
+ * the value too), and after a title by itself the one text that follows it,
+ * the value's place, unless that is a joined label. The next tile is
+ * Transaction ID, whose value is real, so nothing past a tile's own value is
+ * quoted, and the rest of the scene is left out.
  */
 function textsNearTiles(texts: ShownText[]): string {
   const near: string[] = []
+  const quote = (text: string): void => {
+    const quoted = `"${text}"`
+    if (!near.includes(quoted)) near.push(quoted)
+  }
   for (const title of [CATEGORY_TITLE, NOTES_TITLE]) {
     const at = texts.findIndex(({ text }) => namesTitle(text, title))
     if (at < 0) {
       near.push(`(no ${title} tile)`)
       continue
     }
-    for (const { text } of texts.slice(at, at + NEAR_TEXTS)) {
-      const quoted = `"${text}"`
-      if (!near.includes(quoted)) near.push(quoted)
-    }
+    const own = texts[at].text
+    quote(own)
+    if (own !== title) continue
+    const next = texts.slice(at + 1).find(({ text }) => text !== title)
+    if (next != null && !next.text.includes(', ')) quote(next.text)
   }
   return near.join(', ')
 }

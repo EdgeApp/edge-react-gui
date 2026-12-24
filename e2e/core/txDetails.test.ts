@@ -159,6 +159,44 @@ describe('readTxDetails', () => {
     })
   })
 
+  it("quotes nothing past the Notes tile on an iPhone's joined labels", async () => {
+    const { clock } = makeFakeClock()
+    const txid =
+      'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16'
+    const device = makeFakeDevice({
+      screen: [
+        `Category, ${CATEGORY}`,
+        'Notes, Peer note',
+        `Transaction ID, ${txid}`,
+        'Recipient Address, bc1qtheothersideofthetransaction'
+      ]
+    })
+    const shown = await readTxDetails(
+      makeDeviceContext(device, 'ios'),
+      'phone',
+      clock
+    )
+    expect(shown).toEqual({
+      category: CATEGORY,
+      notes: 'Peer note',
+      near: `"Category, ${CATEGORY}", "Notes, Peer note"`
+    })
+  })
+
+  it('quotes no joined label after a title by itself', async () => {
+    const { clock } = makeFakeClock()
+    const device = makeFakeDevice({
+      screen: [
+        'Category',
+        CATEGORY,
+        'Notes',
+        'Transaction ID, f4184fc596403b9d'
+      ]
+    })
+    const shown = await readTxDetails(makeDeviceContext(device), 'phone', clock)
+    expect(shown.near).toBe('"Category", "Expense:E2E Peer", "Notes"')
+  })
+
   it("reads an iPhone's separate elements in order when the read has no places", async () => {
     const { clock } = makeFakeClock()
     const device = makeFakeDevice({
@@ -343,7 +381,7 @@ describe('editTxNotes', () => {
       )
     ).rejects.toThrow(
       new CheckpointFailure(
-        'The transaction details show the notes "Peer note" after "Phone note" was saved; near the tiles it saw "Category", "Expense:E2E Peer", "Notes", "Peer note", "Save"'
+        'The transaction details show the notes "Peer note" after "Phone note" was saved; near the tiles it saw "Category", "Expense:E2E Peer", "Notes", "Peer note"'
       )
     )
   })
@@ -428,6 +466,69 @@ describe('editTxNotes', () => {
     expect(device.steps()).toContain('tapOn ^Notes$')
   })
 
+  it("drags an iPhone's Notes title down into reach when it is above the band", async () => {
+    const { clock } = makeFakeClock()
+    const { device, drags } = placedScene(100, 'ios')
+    const swipes: Array<[number, number]> = []
+    const swipe = device.swipe.bind(device)
+    device.swipe = async (params, ...rest) => {
+      if (typeof params === 'object') {
+        const yOf = (point: unknown): number =>
+          Number(String(point).split(', ')[1])
+        swipes.push([yOf(params.start), yOf(params.end)])
+      }
+      return await swipe(params, ...rest)
+    }
+    await editTxNotes(
+      makeDeviceContext(device, 'ios'),
+      'Phone note',
+      'phone',
+      clock
+    )
+    expect(drags()).toBe(1)
+    // A downward drag starts above where it ends:
+    expect(swipes[0][0]).toBeLessThan(swipes[0][1])
+    expect(device.steps()).toContain('tapOn Notes')
+  })
+
+  it('gives up after its drags when the scene does not move, and says where the title was', async () => {
+    const { clock } = makeFakeClock()
+    const height = 2556
+    const device = makeFakeDevice({
+      screen: details('Peer note'),
+      bounds: { x: 0, y: 0, width: 1179, height }
+    })
+    const hierarchy = device.hierarchy.bind(device)
+    device.hierarchy = async () => {
+      const tree = await hierarchy()
+      return {
+        ...tree,
+        children: (tree.children ?? []).map(node =>
+          node.text === 'Notes'
+            ? { ...node, bounds: { x: 24, y: 2300, width: 120, height: 40 } }
+            : node
+        )
+      }
+    }
+    await expect(
+      editTxNotes(
+        makeDeviceContext(device, 'ios'),
+        'Phone note',
+        'phone',
+        clock
+      )
+    ).rejects.toThrow(
+      new CheckpointFailure(
+        `A tap on the Notes tile opened no notes modal (no textInputModal.textInput): the Notes title's middle was at ${Math.round(
+          (100 * 2320) / height
+        )}% of the screen's height; near the tiles the screen showed "Category", "Expense:E2E Peer", "Notes", "Peer note"`
+      )
+    )
+    expect(
+      device.steps().filter(step => step.startsWith('swipe'))
+    ).toHaveLength(5)
+  })
+
   it('fails saying where the title was and what was near the tiles when no modal opens', async () => {
     const { clock } = makeFakeClock()
     const device = makeFakeDevice({
@@ -443,7 +544,7 @@ describe('editTxNotes', () => {
       )
     ).rejects.toThrow(
       new CheckpointFailure(
-        'A tap on the Notes tile opened no notes modal (no textInputModal.textInput): the Notes title was on the screen; near the tiles the screen showed "Category", "Expense:E2E Peer", "Notes", "Peer note", "Save"'
+        'A tap on the Notes tile opened no notes modal (no textInputModal.textInput): the Notes title was on the screen; near the tiles the screen showed "Category", "Expense:E2E Peer", "Notes", "Peer note"'
       )
     )
     expect(device.steps()).not.toContain('tapOn textInputModal.textInput')
