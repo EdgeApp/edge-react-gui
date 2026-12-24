@@ -7,6 +7,7 @@ import {
   asNull,
   asNumber,
   asObject,
+  asOptional,
   asString,
   type Cleaner
 } from 'cleaners'
@@ -139,7 +140,8 @@ export async function cliOk<T>(
 export function cliJudge<T>(
   args: string[],
   answer: CliResult,
-  asAnswer: Cleaner<T>
+  asAnswer: Cleaner<T>,
+  opts: { withheld?: boolean } = {}
 ): T {
   const command = `edge-cli ${args[0] ?? ''}`
   if (answer.killed === true)
@@ -155,16 +157,34 @@ export function cliJudge<T>(
       )
     }
   }
-  throw callFailed(command, answer)
+  throw callFailed(command, answer, opts.withheld === true)
+}
+
+/**
+ * `cliOk` for a call on a standing wallet: a failure names the command, its
+ * exit code and the CLI's error code, and never what the CLI said, which
+ * can name the wallet's transactions or addresses.
+ */
+async function cliOkWithheld<T>(
+  ctx: EdgeE2eContext,
+  args: string[],
+  asAnswer: Cleaner<T>
+): Promise<T> {
+  return cliJudge(args, await ctx.cli(args), asAnswer, { withheld: true })
 }
 
 /**
  * What a call that exited non-zero is: a harness error for a usage error
  * and a request that got no answer (unless the engine itself failed), else
- * the product's failure, each naming what the CLI said.
+ * the product's failure, each naming what the CLI said, or only its error
+ * code when what it said is `withheld`.
  */
-function callFailed(command: string, answer: CliResult): Error {
-  const said = cliSaid(answer)
+function callFailed(
+  command: string,
+  answer: CliResult,
+  withheld = false
+): Error {
+  const said = withheld ? cliErrorCode(answer) ?? '' : cliSaid(answer)
   const detail = said === '' ? '' : `: ${said}`
   const notOurs = ENGINE_FAILED_CODES.has(cliErrorCode(answer) ?? '')
     ? undefined
@@ -750,18 +770,19 @@ const asNumTransactions = asObject({ numTransactions: asNumber })
 /**
  * Waits until a wallet of the CLI's signed-in account knows of at least
  * `atLeast` transactions, as many as it held when its key was stored (its
- * count only grows), for up to `PEER_SYNC_MS` after the CLI loaded it. A
- * failure names the count it saw last, never a transaction.
+ * count only grows), for up to `timeoutMs` (`PEER_SYNC_MS`) after the CLI
+ * loaded it. A failure names the count it saw last, never a transaction.
  */
 export async function cliWaitForTransactions(
   ctx: EdgeE2eContext,
   walletId: string,
   atLeast: number,
-  clock?: WaitClock
+  clock?: WaitClock,
+  timeoutMs: number = PEER_SYNC_MS
 ): Promise<number> {
   return await pollUntil(
     async () => {
-      const { numTransactions } = await cliOk(
+      const { numTransactions } = await cliOkWithheld(
         ctx,
         ['get-num-transactions', `--wallet-id=${walletId}`],
         asNumTransactions
@@ -770,12 +791,12 @@ export async function cliWaitForTransactions(
     },
     count => (count >= atLeast ? count : undefined),
     {
-      timeoutMs: PEER_SYNC_MS,
+      timeoutMs,
       intervalMs: PEER_POLL_MS,
       failure: count =>
-        `edge-cli's wallet knows of ${count} transactions within ${
-          PEER_SYNC_MS / 1000
-        } s, not the ${atLeast} it held`,
+        `edge-cli's wallet knows of ${count} transactions within ${Math.round(
+          timeoutMs / 1000
+        )} s, not the ${atLeast} it held`,
       clock
     }
   )
@@ -789,7 +810,7 @@ const asTxsAnswer = asObject({
   transactions: asArray(
     asObject({
       txid: asString,
-      metadata: asMaybe(asObject({ notes: asMaybe(asString) }))
+      metadata: asOptional(asObject({ notes: asOptional(asString) }))
     })
   )
 })
@@ -802,7 +823,7 @@ async function newestTx(
   ctx: EdgeE2eContext,
   walletId: string
 ): Promise<ListedTx> {
-  const { transactions } = await cliOk(
+  const { transactions } = await cliOkWithheld(
     ctx,
     ['get-transactions', `--wallet-id=${walletId}`, '--limit=1'],
     asTxsAnswer
@@ -828,7 +849,7 @@ async function txById(
   walletId: string,
   txid: string
 ): Promise<ListedTx | undefined> {
-  const { transactions } = await cliOk(
+  const { transactions } = await cliOkWithheld(
     ctx,
     [
       'get-transactions',
@@ -859,14 +880,17 @@ export interface CliTxMetadata {
   notes?: string
 }
 
-/** Saves metadata on a transaction of a wallet, as one JSON field. */
+/**
+ * Saves metadata on a transaction of a wallet, as one JSON field. A failure
+ * quotes nothing the CLI said, which can name the transaction.
+ */
 export async function cliSaveTxMetadata(
   ctx: EdgeE2eContext,
   walletId: string,
   txid: string,
   metadata: CliTxMetadata
 ): Promise<void> {
-  await cliOk(
+  await cliOkWithheld(
     ctx,
     [
       'save-tx-metadata',
@@ -895,33 +919,6 @@ function notesLacked(
 }
 
 /**
- * Waits until the wallet's transaction `txid` has these notes: notes
- * written on a phone reach the CLI by the wallet's sync. A failure says
- * what the transaction lacked, and quotes neither its id nor its notes.
- */
-export async function cliWaitForTxNotes(
-  ctx: EdgeE2eContext,
-  walletId: string,
-  txid: string,
-  notes: string,
-  clock?: WaitClock
-): Promise<void> {
-  await pollUntil<ListedTx | undefined, ListedTx>(
-    async () => await txById(ctx, walletId, txid),
-    tx => (tx?.metadata?.notes === notes ? tx : undefined),
-    {
-      timeoutMs: PEER_SYNC_MS,
-      intervalMs: PEER_POLL_MS,
-      failure: tx =>
-        `edge-cli's transaction does not have the notes "${notes}" within ${
-          PEER_SYNC_MS / 1000
-        } s: ${notesLacked(tx)}`,
-      clock
-    }
-  )
-}
-
-/**
  * `wallet-sync`: syncs a wallet's data store with the sync server and
  * returns once it has, so a change the CLI saved (such as transaction
  * metadata) is on the server, and one the server has is in the CLI's
@@ -931,7 +928,11 @@ export async function cliWalletSync(
   ctx: EdgeE2eContext,
   walletId: string
 ): Promise<void> {
-  await cliOk(ctx, ['wallet-sync', `--wallet-id=${walletId}`], asObject({}))
+  await cliOkWithheld(
+    ctx,
+    ['wallet-sync', `--wallet-id=${walletId}`],
+    asObject({})
+  )
 }
 
 /**
@@ -951,10 +952,13 @@ export const PEER_RELOGIN_PAUSE_MS = 10000
  * that has synced before reads the wallet from local storage and pulls the
  * store in the background, so a change that lands after the wallet loaded
  * stays unseen. So each try is a real new login: sign out, sign in, wait for
- * the wallets and the history, `wallet-sync` so the store has what the
- * server holds, then read the transaction by its id. It tries until
- * `PEER_RELOGIN_MS` has passed, and fails with what the last try read: a
- * note in `quotable` by its text, any other only as "other notes".
+ * the wallets and the history (for no longer than the time left), then
+ * `wallet-sync` so the store has what the server holds, and read the
+ * transaction by its id. A try that fails as the product does counts as one
+ * that did not see the notes. It tries until `PEER_RELOGIN_MS` has passed,
+ * and fails with the time that passed and what the last try read: a note
+ * in `quotable` by its text, any other only as "other notes", or how that
+ * try failed.
  */
 export async function cliTxNotesByNewLogins(
   ctx: EdgeE2eContext,
@@ -964,28 +968,43 @@ export async function cliTxNotesByNewLogins(
   opts: { quotable?: string[]; clock?: WaitClock } = {}
 ): Promise<void> {
   const { walletId, txid, transactions } = wallet
-  const { quotable, clock } = opts
-  let tries = 0
-  await pollUntil(
-    async () => {
-      ++tries
+  const { quotable, clock = {} } = opts
+  const {
+    now = Date.now,
+    sleep = async (ms: number) => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    }
+  } = clock
+  const started = now()
+  const deadline = started + PEER_RELOGIN_MS
+  for (let tries = 1; ; ++tries) {
+    let lacked: string
+    try {
       await cliLogout(ctx)
       await cliSignIn(ctx, account)
       await cliWalletNames(ctx)
-      await cliWaitForTransactions(ctx, walletId, transactions, clock)
+      await cliWaitForTransactions(
+        ctx,
+        walletId,
+        transactions,
+        clock,
+        Math.max(0, Math.min(PEER_SYNC_MS, deadline - now()))
+      )
       await cliWalletSync(ctx, walletId)
-      return await txById(ctx, walletId, txid)
-    },
-    (tx: ListedTx | undefined) =>
-      tx?.metadata?.notes === notes ? tx : undefined,
-    {
-      timeoutMs: PEER_RELOGIN_MS,
-      intervalMs: PEER_RELOGIN_PAUSE_MS,
-      failure: tx =>
-        `edge-cli's transaction does not have the notes "${notes}" after ${tries} new logins in ${
-          PEER_RELOGIN_MS / 1000
-        } s: ${notesLacked(tx, quotable)}`,
-      clock
+      const tx = await txById(ctx, walletId, txid)
+      if (tx?.metadata?.notes === notes) return
+      lacked = notesLacked(tx, quotable)
+    } catch (error) {
+      if (!(error instanceof CheckpointFailure)) throw error
+      lacked = `new login ${tries} failed: ${error.message}`
     }
-  )
+    if (now() >= deadline) {
+      throw new CheckpointFailure(
+        `edge-cli's transaction does not have the notes "${notes}" after ${tries} new logins in ${Math.round(
+          (now() - started) / 1000
+        )} s: ${lacked}`
+      )
+    }
+    await sleep(PEER_RELOGIN_PAUSE_MS)
+  }
 }
