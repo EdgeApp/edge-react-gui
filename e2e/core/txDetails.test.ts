@@ -306,6 +306,50 @@ describe('openTxRow', () => {
     ])
   })
 
+  it('brings a Notes tile Android does not list up before it reads', async () => {
+    const { clock } = makeFakeClock()
+    const device = makeFakeDevice({
+      screen: ['Sender Name', PAYEE, ...details('Peer note')],
+      elements: [row(PAYEE)],
+      bounds: { x: 0, y: 0, width: 1080, height: 1920 }
+    })
+    let dragged = false
+    const hierarchy = device.hierarchy.bind(device)
+    device.hierarchy = async () => {
+      const tree = await hierarchy()
+      // Below the fold until one drag, as on a short phone:
+      return {
+        ...tree,
+        children: (tree.children ?? []).filter(
+          node =>
+            dragged || (node.text !== 'Notes' && node.text !== 'Peer note')
+        )
+      }
+    }
+    const swipe = device.swipe.bind(device)
+    device.swipe = async (...args) => {
+      dragged = true
+      return await swipe(...args)
+    }
+    await openTxRow(makeDeviceContext(device), PAYEE, 'phone', clock)
+    expect(
+      device.steps().filter(step => step.startsWith('swipe'))
+    ).toHaveLength(1)
+  })
+
+  it('drags nothing when the details scene never shows', async () => {
+    const { clock } = makeFakeClock()
+    const device = makeFakeDevice({
+      screen: ['Search Transactions'],
+      elements: [row(PAYEE)],
+      bounds: { x: 0, y: 0, width: 1080, height: 1920 }
+    })
+    await expect(
+      openTxRow(makeDeviceContext(device), PAYEE, 'phone', clock)
+    ).rejects.toThrow('did not show its Category and Notes tiles')
+    expect(device.steps().some(step => step.startsWith('swipe'))).toBe(false)
+  })
+
   it('fails by name on a row that is not there', async () => {
     const device = makeFakeDevice({ screen: details('Peer note') })
     await expect(

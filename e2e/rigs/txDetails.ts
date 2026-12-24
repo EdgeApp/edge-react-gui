@@ -26,6 +26,11 @@ const TX_ROW = txRowId('')
 /** The titles of the details scene's category and notes tiles. */
 const CATEGORY_TITLE = 'Category'
 const NOTES_TITLE = 'Notes'
+/**
+ * The titles of the details scene's first tile, one per direction
+ * (`transaction_details_person_name`), which it lists the moment it shows.
+ */
+const PERSON_TITLES = ['Sender Name', 'Recipient Name']
 
 /** The notes modal's field and the button that saves it (`TextInputModal`). */
 const NOTES_FIELD = 'textInputModal.textInput'
@@ -304,7 +309,14 @@ export async function readTxDetails(
   return last
 }
 
-/** Opens the details of the transaction whose row shows this payee. */
+/**
+ * Opens the details of the transaction whose row shows this payee, and
+ * waits until it shows its category and notes tiles. The Notes tile can be
+ * below the fold, which Android does not list, so once the scene shows its
+ * first tile (`PERSON_TITLES`) `notesInReach` brings it up before the read.
+ * A scene that never shows its first tile is not dragged, since the drag
+ * would move whatever is there instead, and the read fails as it would.
+ */
 export async function openTxRow(
   ctx: EdgeE2eContext,
   payee: string,
@@ -314,6 +326,17 @@ export async function openTxRow(
   const device = ctx.device(role)
   await tapFirm(device, { id: literal(txRowId(payee)) })
   await device.waitForAnimationToEnd({})
+  const shows = await readScreen(
+    device,
+    screen =>
+      shownTexts(screen).some(({ text }) =>
+        PERSON_TITLES.some(title => namesTitle(text, title))
+      )
+        ? true
+        : undefined,
+    { ...timing, limitMs: ELEMENT_TIMEOUT_MS }
+  )
+  if (shows != null) await notesInReach(ctx, role)
   await readTxDetails(ctx, role, timing)
 }
 
