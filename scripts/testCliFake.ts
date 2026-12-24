@@ -99,6 +99,29 @@ function check(label: string, condition: boolean, detail = ''): void {
 }
 
 /**
+ * Check that a key parts command answered at least one whole part.
+ *
+ * Pins no part name: the installed currency plugin chooses them.
+ */
+function checkKeyParts(label: string, run: Run): void {
+  const parts: unknown = run.json?.parts
+  check(
+    label,
+    Array.isArray(parts) &&
+      parts.length > 0 &&
+      parts.every(
+        part =>
+          typeof part?.name === 'string' &&
+          part.name !== '' &&
+          typeof part.value === 'string' &&
+          part.value !== '' &&
+          typeof part.secret === 'boolean'
+      ),
+    `parts is ${JSON.stringify(parts)}`
+  )
+}
+
+/**
  * Run a command that is expected to fail, and say why that is correct.
  *
  * The code is compared against the envelope's own `error.code`, not matched
@@ -972,6 +995,10 @@ function main(): void {
     ok('get-raw-private-key', 'get-raw-private-key', w)
     ok('get-display-public-key', 'get-display-public-key', w)
     ok('get-display-private-key', 'get-display-private-key', w)
+    checkKeyParts(
+      'get-display-private-key-parts answers named parts',
+      ok('get-display-private-key-parts', 'get-display-private-key-parts', w)
+    )
     ok('list-splittable-wallet-types', 'list-splittable-wallet-types', w)
     ok('rename-wallet', 'rename-wallet', w, '--name=Renamed')
     ok(

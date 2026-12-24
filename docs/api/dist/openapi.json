@@ -5235,6 +5235,95 @@
         }
       }
     },
+    "/account/{sessionId}/get-display-private-key-parts": {
+      "get": {
+        "operationId": "getDisplayPrivateKeyParts",
+        "summary": "Export the private key for display, as separate named parts.",
+        "description": "**Core call:** `account.getDisplayPrivateKeyParts`\n\n**Command line**\n\n```\nget-display-private-key-parts --wallet-id=<walletId>\n```\n\nSecret. The same material as `get-display-private-key`, split so each value can be used on its own: a seed phrase, a private key, a derivation path.",
+        "tags": [
+          "Keys"
+        ],
+        "x-cli": {
+          "command": "get-display-private-key-parts",
+          "flags": [],
+          "extra": [],
+          "custom": false,
+          "preset": {}
+        },
+        "x-core-call": "account.getDisplayPrivateKeyParts",
+        "x-source": "src/cli/engine/routes/keys.ts",
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "description": "From a successful login. The CLI supplies this from `session.json`, `--session`, or `EDGE_CLI_SESSION`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "walletId",
+            "in": "query",
+            "required": true,
+            "description": "The wallet to act on. A full wallet id, or any unique prefix of one. An ambiguous prefix returns `409 AMBIGUOUS_WALLET_ID` with `details.candidates`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "parts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "type": "string"
+                          },
+                          "secret": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "value",
+                          "secret"
+                        ]
+                      },
+                      "description": "`EdgeDisplayKeyPart[]`, in display order. `name` is the plugin’s own and unique in the list, such as `mnemonic`, or `unstructured` when the plugin only has one display string. `value` is bare, with no label in it. `secret` is true for a spending or viewing key."
+                    }
+                  },
+                  "required": [
+                    "parts"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "WALLET_NOT_FOUND, AMBIGUOUS_WALLET_ID, WALLET_NOT_RUNNING, INVALID_SESSION, SESSION_EXPIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/account/{sessionId}/get-display-public-key": {
       "get": {
         "operationId": "getDisplayPublicKey",

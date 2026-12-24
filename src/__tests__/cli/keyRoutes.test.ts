@@ -1,7 +1,12 @@
 import { describe, expect, it } from '@jest/globals'
-import type { EdgeAccount } from 'edge-core-js'
+import type { EdgeAccount, EdgeDisplayKeyPart } from 'edge-core-js'
 
-import { displayKey } from '../../cli/engine/routes/keys'
+import {
+  displayKey,
+  getDisplayPrivateKey,
+  getDisplayPrivateKeyParts,
+  getDisplayPublicKey
+} from '../../cli/engine/routes/keys'
 import { makeFakeWalletAccount } from '../../util/fake/fakeDisklet'
 
 const account = (loaded: string[]): EdgeAccount =>
@@ -19,10 +24,10 @@ const account = (loaded: string[]): EdgeAccount =>
  * wallet in `allKeys`, answering a caller who is usually recovering keys.
  */
 describe('displayKey', () => {
-  it('returns the key the plugin produced', async () => {
+  it('returns what the plugin produced', async () => {
     expect(
       await displayKey(account(['w1']), 'w1', async () => 'seed words here')
-    ).toStrictEqual({ key: 'seed words here' })
+    ).toBe('seed words here')
   })
 
   it('says the wallet is not running when it is not loaded', async () => {
@@ -63,6 +68,80 @@ describe('displayKey', () => {
     // needs an engine where the tools do not provide the display form.
     expect(
       await displayKey(account([]), 'w1', async () => 'from the tools')
-    ).toStrictEqual({ key: 'from the tools' })
+    ).toBe('from the tools')
+  })
+})
+
+/**
+ * The routes themselves: the prefix is resolved before core sees it, and
+ * core's answer goes under the documented field.
+ */
+describe('the display key routes', () => {
+  const WALLET_ID = 'wallet-1'
+  const PARTS: EdgeDisplayKeyPart[] = [
+    { name: 'mnemonic', value: 'seed words here', secret: true },
+    { name: 'aNameThisAppNeverSaw', value: "m/44'/60'", secret: false }
+  ]
+
+  /** A context whose account holds one wallet and the given core methods. */
+  const makeCtx = (
+    methods: Partial<EdgeAccount>,
+    loaded: string[] = [WALLET_ID]
+  ): any => ({
+    params: { sessionId: 's1' },
+    query: { valid: { walletId: 'wal' } },
+    state: {
+      sessions: {
+        get: () => ({
+          lastActivityAt: 0,
+          account: {
+            ...makeFakeWalletAccount({ allKeys: [WALLET_ID], loaded }),
+            ...methods
+          }
+        })
+      }
+    }
+  })
+
+  it('answers the private parts just as core gave them', async () => {
+    const asked: string[] = []
+    const ctx = makeCtx({
+      getDisplayPrivateKeyParts: async walletId => {
+        asked.push(walletId)
+        return PARTS
+      }
+    })
+    expect(await getDisplayPrivateKeyParts.handler(ctx)).toStrictEqual({
+      parts: PARTS
+    })
+    expect(asked).toStrictEqual([WALLET_ID])
+  })
+
+  it('says the wallet is not running when the parts need an engine', async () => {
+    const ctx = makeCtx(
+      {
+        getDisplayPrivateKeyParts: async () => {
+          throw new Error('Wallet id wallet-1 does not exist in this account')
+        }
+      },
+      []
+    )
+    await expect(getDisplayPrivateKeyParts.handler(ctx)).rejects.toMatchObject({
+      code: 'WALLET_NOT_RUNNING',
+      status: 409
+    })
+  })
+
+  it('answers each string form under `key`', async () => {
+    const ctx = makeCtx({
+      getDisplayPrivateKey: async walletId => `private ${walletId}`,
+      getDisplayPublicKey: async walletId => `public ${walletId}`
+    })
+    expect(await getDisplayPrivateKey.handler(ctx)).toStrictEqual({
+      key: 'private wallet-1'
+    })
+    expect(await getDisplayPublicKey.handler(ctx)).toStrictEqual({
+      key: 'public wallet-1'
+    })
   })
 })

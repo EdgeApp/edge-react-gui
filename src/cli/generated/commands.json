@@ -1045,6 +1045,23 @@
       ]
     },
     {
+      "command": "get-display-private-key-parts",
+      "method": "GET",
+      "path": "/account/{sessionId}/get-display-private-key-parts",
+      "usage": "get-display-private-key-parts --wallet-id=<walletId>",
+      "help": "Export the private key for display, as separate named parts.",
+      "needsSession": true,
+      "args": [
+        {
+          "flag": "wallet-id",
+          "field": "walletId",
+          "target": "query",
+          "kind": "string",
+          "required": true
+        }
+      ]
+    },
+    {
       "command": "get-display-public-key",
       "method": "GET",
       "path": "/account/{sessionId}/get-display-public-key",

@@ -1653,6 +1653,31 @@
         "SESSION_EXPIRED"
       ]
     },
+    "get-display-private-key-parts": {
+      "summary": "Export the private key for display, as separate named parts.",
+      "method": "GET",
+      "path": "/account/{sessionId}/get-display-private-key-parts",
+      "usage": "get-display-private-key-parts --wallet-id=<walletId>",
+      "description": "Secret. The same material as `get-display-private-key`, split so each value can be used on its own: a seed phrase, a private key, a derivation path.",
+      "core": "account.getDisplayPrivateKeyParts",
+      "params": {
+        "walletId": {
+          "pass": "--wallet-id=<walletId>",
+          "doc": "The wallet to act on. A full wallet id, or any unique prefix of one. An ambiguous prefix returns `409 AMBIGUOUS_WALLET_ID` with `details.candidates`.",
+          "optional": false
+        }
+      },
+      "returns": {
+        "parts": "{ name: string; value: string; secret: boolean; }[] — `EdgeDisplayKeyPart[]`, in display order. `name` is the plugin’s own and unique in the list, such as `mnemonic`, or `unstructured` when the plugin only has one display string. `value` is bare, with no label in it. `secret` is true for a spending or viewing key."
+      },
+      "errors": [
+        "WALLET_NOT_FOUND",
+        "AMBIGUOUS_WALLET_ID",
+        "WALLET_NOT_RUNNING",
+        "INVALID_SESSION",
+        "SESSION_EXPIRED"
+      ]
+    },
     "get-display-public-key": {
       "summary": "Export the public key for display.",
       "method": "GET",
