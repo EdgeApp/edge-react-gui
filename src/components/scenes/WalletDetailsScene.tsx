@@ -7,7 +7,12 @@ import type {
   EdgeTransaction
 } from 'edge-core-js'
 import * as React from 'react'
-import { Platform, RefreshControl, View } from 'react-native'
+import {
+  Platform,
+  RefreshControl,
+  type RefreshControlProps,
+  View
+} from 'react-native'
 import { getBuildNumber, getVersion } from 'react-native-device-info'
 import Reanimated, { useAnimatedReaction } from 'react-native-reanimated'
 import type { AnimatedScrollView } from 'react-native-reanimated/lib/typescript/component/ScrollView'
@@ -21,6 +26,7 @@ import { useAsyncEffect } from '../../hooks/useAsyncEffect'
 import { useHandler } from '../../hooks/useHandler'
 import { useIconColor } from '../../hooks/useIconColor'
 import { useIsAccountFunded } from '../../hooks/useIsAccountFunded'
+import { usePullToRefresh } from '../../hooks/usePullToRefresh'
 import { useTransactionList } from '../../hooks/useTransactionList'
 import { useWatch } from '../../hooks/useWatch'
 import { formatNumber } from '../../locales/intl'
@@ -145,6 +151,10 @@ const WalletDetailsComponent: React.FC<Props> = (props: Props) => {
 
   // State:
   const scrollViewRef = React.useRef<AnimatedScrollView>(null)
+  // Set when the spinner closes, until it shows again or a touch finds the page
+  // back at its top:
+  const isSpinnerClosingRef = React.useRef(false)
+  const scrollY = useSceneScrollContext(state => state.scrollY)
   const [isSearching, setIsSearching] = React.useState(false)
   const [searchText, setSearchText] = React.useState('')
   const iconColor = useIconColor({ pluginId, tokenId })
@@ -246,6 +256,17 @@ const WalletDetailsComponent: React.FC<Props> = (props: Props) => {
 
   const handleScroll = useSceneScrollHandler()
 
+  // On iOS, a tap while the spinner closes stops the page before it is back at
+  // its top, and nothing moves it on until the next scroll:
+  const handleTouchEnd = useHandler(() => {
+    if (!isSpinnerClosingRef.current) return
+    if (scrollY.value < 0) {
+      scrollViewRef.current?.scrollTo({ y: 0, animated: true })
+    } else {
+      isSpinnerClosingRef.current = false
+    }
+  })
+
   const handleContentSizeChange = useHandler(() => {
     if (isSearching) scrollViewRef.current?.scrollToEnd()
   })
@@ -293,23 +314,6 @@ const WalletDetailsComponent: React.FC<Props> = (props: Props) => {
   //
   // Renderers
   //
-
-  /**
-   * HACK: This `RefreshControl` doesn't actually do anything visually or
-   * functionally noticeable besides making Android scroll gestures actually
-   * work for the parent `Animated.FlatList`
-   */
-  const refreshControl = React.useMemo(() => {
-    return Platform.OS === 'ios' ? undefined : (
-      <RefreshControl
-        refreshing={false}
-        enabled={false}
-        style={{ opacity: 0 }}
-        // useHandler isn't needed, since we're already in useMemo:
-        onRefresh={() => {}}
-      />
-    )
-  }, [])
 
   const renderFooter: FooterRender = React.useCallback(
     sceneWrapperInfo => {
@@ -378,13 +382,23 @@ const WalletDetailsComponent: React.FC<Props> = (props: Props) => {
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           // Android scroll gestures break without refreshControl given the
-          // combination of props we use on this ScrollView:
-          refreshControl={refreshControl}
+          // combination of props we use on this ScrollView, so it must always
+          // be mounted:
+          refreshControl={
+            <WalletRefreshControl
+              isSpinnerClosingRef={isSpinnerClosingRef}
+              // The scroll view runs under the header:
+              progressViewOffset={insetStyle.paddingTop}
+              scrollEnabled={scrollEnabled}
+              wallet={wallet}
+            />
+          }
           // Fixes middle-floating scrollbar issue
           scrollIndicatorInsets={SCROLL_INDICATOR_INSET_FIX}
           style={undoInsetStyle}
           onContentSizeChange={handleContentSizeChange}
           onScroll={handleScroll}
+          onTouchEnd={handleTouchEnd}
           scrollEnabled={scrollEnabled}
         >
           <TransactionListTop
@@ -487,6 +501,56 @@ export const WalletDetailsTitle: React.FC<{ customTitle?: string }> = ({
   )
   const title = customTitle ?? computedTitle
   return <HeaderTitle title={title} />
+}
+
+interface WalletRefreshControlProps
+  extends Omit<RefreshControlProps, 'enabled' | 'onRefresh' | 'refreshing'> {
+  isSpinnerClosingRef: React.RefObject<boolean>
+  scrollEnabled: boolean
+  wallet: EdgeCurrencyWallet
+}
+
+/**
+ * Holds the refresh state itself, so that a pull does not render the scene. On
+ * Android the scroll view adds a style and itself as the child, so the other
+ * props must reach the RefreshControl.
+ */
+const WalletRefreshControl: React.FC<WalletRefreshControlProps> = props => {
+  const { isSpinnerClosingRef, scrollEnabled, wallet, ...rest } = props
+  const theme = useTheme()
+  const { refreshing, handleRefresh } = usePullToRefresh(wallet)
+
+  // Not in the effect below, since the touch that pulled can end before the
+  // next render:
+  const handlePull = useHandler(() => {
+    isSpinnerClosingRef.current = false
+    handleRefresh()
+  })
+
+  // A layout effect, so that no touch ends between the render and this. The
+  // spinner can also return without a pull, when the user goes back to a wallet
+  // that is still refreshing:
+  React.useLayoutEffect(() => {
+    if (!refreshing) return
+    isSpinnerClosingRef.current = false
+    return () => {
+      isSpinnerClosingRef.current = true
+    }
+  }, [isSpinnerClosingRef, refreshing])
+
+  return (
+    <RefreshControl
+      {...rest}
+      colors={[theme.iconTappable]}
+      // Android's refresh layout takes touches itself, so it needs the scroll
+      // lock too. Disabling it mid-refresh would make the spinner vanish:
+      enabled={scrollEnabled || refreshing}
+      progressBackgroundColor={theme.modalBackgroundNoBlur}
+      refreshing={refreshing}
+      tintColor={theme.iconTappable}
+      onRefresh={handlePull}
+    />
+  )
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
