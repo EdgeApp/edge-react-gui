@@ -2,7 +2,12 @@
 
 ## Unreleased (develop)
 
-## 4.53.2 (staging)
+## 4.53.3 (staging)
+
+- fixed: Xgram swaps entered by receive amount send the deposit the order requires, instead of a smaller amount
+- fixed: Xgram swaps report amount limit, region and unsupported pair errors without requesting a second order
+
+## 4.53.2 (2026-12-16)
 
 - added: Support the Zcash NU8 network upgrade, which activates at mainnet block 3,685,000
 - added: Zcash custom server setting in Asset Settings

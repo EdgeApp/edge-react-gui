@@ -1,6 +1,6 @@
 {
   "name": "edge-react-gui",
-  "version": "4.53.2",
+  "version": "4.53.3",
   "private": true,
   "description": "Edge Wallet React GUI",
   "homepage": "https://edge.app",
@@ -113,7 +113,7 @@
     "edge-core-js": "^2.55.1",
     "edge-currency-accountbased": "^4.111.0",
     "edge-currency-plugins": "^3.18.0",
-    "edge-exchange-plugins": "^2.64.1",
+    "edge-exchange-plugins": "^2.64.2",
     "edge-info-server": "^3.16.1",
     "edge-login-ui-rn": "^4.2.0",
     "ethers": "^5.7.2",
