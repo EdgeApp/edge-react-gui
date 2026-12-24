@@ -24,6 +24,7 @@ import {
   makeFakeEdgeWorld
 } from 'edge-core-js'
 import * as React from 'react'
+import { TextInput } from 'react-native'
 import { sprintf } from 'sprintf-js'
 
 import type { SwapConfirmationParams } from '../../components/scenes/SwapConfirmationScene'
@@ -31,6 +32,7 @@ import { SwapCreateScene } from '../../components/scenes/SwapCreateScene'
 import type { SwapProcessingParams } from '../../components/scenes/SwapProcessingScene'
 import { Airship, showToast } from '../../components/services/AirshipInstance'
 import { SwapInput } from '../../components/themed/SwapInput'
+import { ButtonBox } from '../../components/themed/ThemedButtons'
 import { lstrings } from '../../locales/strings'
 import type { EdgeAsset } from '../../types/types'
 import { btcCurrencyInfo } from '../../util/fake/fakeBtcInfo'
@@ -145,6 +147,29 @@ const savedState = (stealthSwapEnabled: boolean): FakeState => ({
     settings: { ...fakeRootState.ui?.settings, stealthSwapEnabled }
   }
 })
+
+/** A root state pricing BTC at $100,000 unless told, and ETH at $4,000. */
+const pricedState = (btcRate: number = 100000): FakeState => {
+  const rate = (current: number): object => ({
+    'iso:EUR': {
+      current,
+      yesterday: 0,
+      expiration: 0,
+      yesterdayTimestamp: 0
+    }
+  })
+  return {
+    ...servedState,
+    core: { account },
+    exchangeRates: {
+      ...fakeRootState.exchangeRates,
+      crypto: {
+        bitcoin: { '': rate(btcRate) },
+        ethereum: { '': rate(4000) }
+      }
+    } as unknown as FakeState['exchangeRates']
+  }
+}
 
 describe('SwapCreateScene', () => {
   afterEach(() => {
@@ -336,29 +361,6 @@ describe('SwapCreateScene', () => {
       return { lastParams, params: lastParams(), rendered, replace }
     }
 
-    /** A root state pricing BTC at $100,000 unless told, and ETH at $4,000. */
-    const pricedState = (btcRate: number = 100000): FakeState => {
-      const rate = (current: number): object => ({
-        'iso:EUR': {
-          current,
-          yesterday: 0,
-          expiration: 0,
-          yesterdayTimestamp: 0
-        }
-      })
-      return {
-        ...servedState,
-        core: { account },
-        exchangeRates: {
-          ...fakeRootState.exchangeRates,
-          crypto: {
-            bitcoin: { '': rate(btcRate) },
-            ethereum: { '': rate(4000) }
-          }
-        } as unknown as FakeState['exchangeRates']
-      }
-    }
-
     it('offers a "from" request of the same value', async () => {
       const { params, rendered } = await requestToQuote(
         '1000000000000000000',
@@ -435,6 +437,195 @@ describe('SwapCreateScene', () => {
       expect(nextParams.swapRequest.quoteFor).toBe('from')
       expect(nextParams.swapRequest.nativeAmount).toBe('4000000')
       expect(nextParams.toQuoteFallback).toBeUndefined()
+      rendered.unmount()
+    })
+  })
+
+  describe('changed pair', () => {
+    /** Renders BTC to ETH, with rates for both and no real navigation. */
+    const renderPair = (): {
+      /**
+       * Moves the mounted scene to another pair, as new route params do, with
+       * BTC at `btcRate` if given.
+       */
+      changePair: (
+        from: EdgeCurrencyWallet,
+        to: EdgeCurrencyWallet,
+        btcRate?: number
+      ) => void
+      /** The last quote request the Next button made. */
+      pressNext: () => SwapProcessingParams['swapRequest']
+      rendered: RenderResult
+      /** Types a fiat amount on one side. */
+      typeFiat: (side: 'From' | 'To', amount: string) => Promise<void>
+    } => {
+      if (btcWallet == null || ethWallet == null) throw new Error('No wallets')
+      const navigate = jest
+        .spyOn(fakeNavigation, 'navigate')
+        .mockImplementation(() => undefined)
+      const element = (
+        from: EdgeCurrencyWallet,
+        to: EdgeCurrencyWallet,
+        btcRate?: number
+      ): React.ReactElement => (
+        <FakeProviders initialState={pricedState(btcRate)}>
+          <SwapCreateScene
+            {...fakeSwapTabSceneProps('swapCreate', {
+              fromWalletId: from.id,
+              fromTokenId: null,
+              toWalletId: to.id,
+              toTokenId: null
+            })}
+          />
+        </FakeProviders>
+      )
+      const rendered = render(element(btcWallet, ethWallet))
+      return {
+        changePair: (from, to, btcRate) => {
+          rendered.rerender(element(from, to, btcRate))
+        },
+        pressNext: () => {
+          fireEvent.press(
+            rendered.getAllByText(lstrings.string_next_capitalized)[0]
+          )
+          const calls = navigate.mock.calls as unknown as Array<
+            [string, SwapProcessingParams]
+          >
+          return calls[calls.length - 1][1].swapRequest
+        },
+        rendered,
+        typeFiat: async (side, amount) => {
+          const input = rendered
+            .UNSAFE_getAllByType(SwapInput)
+            .find(
+              node => node.props.walletPillTestID === `swap${side}WalletPill`
+            )
+          if (input == null) throw new Error(`No ${side} input`)
+          // The fiat field is the second of the two:
+          await act(async () => {
+            fireEvent.changeText(input.findAllByType(TextInput)[1], amount)
+          })
+        }
+      }
+    }
+
+    it('converts the send amount for a new send asset', async () => {
+      const { changePair, rendered, typeFiat } = renderPair()
+      await typeFiat('From', '100')
+      expect(rendered.getByText('0.001 BTC')).toBeTruthy()
+
+      await act(async () => {
+        if (ethWallet != null && btcWallet != null)
+          changePair(ethWallet, btcWallet)
+      })
+
+      expect(rendered.getByText('0.025 ETH')).toBeTruthy()
+      expect(rendered.queryByText('0.001 ETH')).toBeNull()
+      rendered.unmount()
+    })
+
+    it('converts the receive amount for a new receive asset', async () => {
+      const { changePair, pressNext, rendered, typeFiat } = renderPair()
+      await typeFiat('To', '100')
+      expect(rendered.getByText('0.025 ETH')).toBeTruthy()
+
+      await act(async () => {
+        if (ethWallet != null && btcWallet != null)
+          changePair(ethWallet, btcWallet)
+      })
+
+      expect(rendered.getByText('0.001 BTC')).toBeTruthy()
+      const { nativeAmount, quoteFor } = pressNext()
+      expect({ nativeAmount, quoteFor }).toEqual({
+        nativeAmount: '100000',
+        quoteFor: 'to'
+      })
+      rendered.unmount()
+    })
+
+    it('converts the send amount once a new asset gets its rate', async () => {
+      const { changePair, rendered, typeFiat } = renderPair()
+      if (btcWallet == null || ethWallet == null) throw new Error('No wallets')
+      const [btc, eth] = [btcWallet, ethWallet]
+      await act(async () => {
+        changePair(eth, btc)
+      })
+      await typeFiat('From', '100')
+      expect(rendered.getByText('0.025 ETH')).toBeTruthy()
+
+      await act(async () => {
+        changePair(btc, eth, 0)
+      })
+      expect(rendered.queryByText('0.001 BTC')).toBeNull()
+
+      await act(async () => {
+        changePair(btc, eth, 100000)
+      })
+      expect(rendered.getByText('0.001 BTC')).toBeTruthy()
+      rendered.unmount()
+    })
+
+    it('offers Next once a new receive asset gets its rate', async () => {
+      const { changePair, pressNext, rendered, typeFiat } = renderPair()
+      if (btcWallet == null || ethWallet == null) throw new Error('No wallets')
+      const [btc, eth] = [btcWallet, ethWallet]
+      await typeFiat('To', '100')
+
+      await act(async () => {
+        changePair(eth, btc, 0)
+      })
+      expect(rendered.queryByText('0.001 BTC')).toBeNull()
+
+      await act(async () => {
+        changePair(eth, btc, 100000)
+      })
+      expect(rendered.getByText('0.001 BTC')).toBeTruthy()
+      const { nativeAmount, quoteFor } = pressNext()
+      expect({ nativeAmount, quoteFor }).toEqual({
+        nativeAmount: '100000',
+        quoteFor: 'to'
+      })
+      rendered.unmount()
+    })
+
+    it('keeps the send amount when only the receive asset changes', async () => {
+      const { changePair, rendered, typeFiat } = renderPair()
+      await typeFiat('From', '100')
+
+      await act(async () => {
+        if (btcWallet != null) changePair(btcWallet, btcWallet)
+      })
+
+      expect(rendered.getByText('0.001 BTC')).toBeTruthy()
+      rendered.unmount()
+    })
+
+    it('moves the amount with its asset when the pair is flipped', async () => {
+      const { changePair, pressNext, rendered, typeFiat } = renderPair()
+      // The fake navigation does not apply params, so the test does:
+      jest.spyOn(fakeNavigation, 'setParams').mockImplementation(() => {})
+      const flipButton = rendered
+        .UNSAFE_getAllByType(ButtonBox)
+        .find(node => node.props.paddingRem?.[0] === 0)
+      expect(flipButton).toBeDefined()
+      await typeFiat('From', '100')
+
+      act(() => {
+        flipButton?.props.onPress()
+        if (ethWallet != null && btcWallet != null)
+          changePair(ethWallet, btcWallet)
+      })
+      // The flip moves the amount in a timer:
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+
+      expect(rendered.getByText('0.001 BTC')).toBeTruthy()
+      const { nativeAmount, quoteFor } = pressNext()
+      expect({ nativeAmount, quoteFor }).toEqual({
+        nativeAmount: '100000',
+        quoteFor: 'to'
+      })
       rendered.unmount()
     })
   })
