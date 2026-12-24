@@ -20,6 +20,7 @@ import { Containment } from './contain'
 import { Blocked, EXIT_CODES, type RunStatus } from './errors'
 import { execFile } from './exec'
 import {
+  INTERRUPTED_WAIT_MS,
   LANE_JSON,
   LANE_STACK_TTL_MINUTES,
   type LaneAnswer,
@@ -33,10 +34,18 @@ import {
   worstStatus
 } from './lanes'
 import { loadSpec } from './load'
+import { CLEAN_MS } from './photos'
 import { forgetAll, remember } from './redact'
 import { EVM_SETTLE_MS } from './secretWorlds'
+import { type RunSignal, SIGNAL_ECHO_MS } from './signals'
 import { NonceUnread } from './spendReaders'
 import { envelope, fakeMason } from './test/fakeMason'
+import {
+  type FakePhotos,
+  type FakePhotosOptions,
+  givePhotos,
+  makeFakePhotos
+} from './test/fakePhotos'
 import {
   BUILD,
   fixtureCheckout,
@@ -56,6 +65,7 @@ import {
   textsUnder,
   writeSecretWorld
 } from './test/fakeSecretWorld'
+import { fakeSignals } from './test/fakeSignals'
 
 const IOS = 'phone-1@lab'
 const ANDROID = 'phone-2@lab'
@@ -231,6 +241,146 @@ function occupy(b: Bench, id = 'lease-9@lab', label = 'someone'): void {
   })
   b.fake.devices.phones[0].lease = id
 }
+
+describe('lane run with images in the photo library', () => {
+  const ELEVEN = JSON.stringify(
+    Object.fromEntries('abcdefghijk'.split('').map(name => [name, name]))
+  )
+  const ADD = `await ctx.photoLibrary.addAll(${ELEVEN})`
+  const KEEP_TAPPING =
+    "for (;;) await ctx.device('phone').tapOn({ text: 'mine' })"
+
+  /** A lane whose first scenario is `one`, on a phone with these pictures. */
+  const photosBench = async (
+    one: string,
+    fakes: FakePhotosOptions = {}
+  ): Promise<
+    Bench & { photos: FakePhotos; signals: ReturnType<typeof fakeSignals> }
+  > => {
+    const b = await bench({
+      scenarios: { one: `async ctx => { ${one} }`, two: PASS },
+      extra: 'photos: true,'
+    })
+    const photos = makeFakePhotos(fakes)
+    givePhotos(b.deps, photos)
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    ;(globalThis as any).edgeE2eSignals = signals
+    return { ...b, photos, signals }
+  }
+  const states = (laneDir: string): string[] =>
+    JSON.parse(
+      readFileSync(join(laneDir, 'cat_thing-one', 'photos.json'), 'utf8')
+    ).images.map(({ state }: { state: string }) => state)
+  const REMOVED = Array(11).fill('removed')
+
+  it('removes them before the next scenario, after a throw and a stray error', async () => {
+    for (const how of [
+      "throw Object.assign(new Error('no scene'), { status: 'failed' })",
+      `${STRAY}; ${KEEP_TAPPING}`
+    ]) {
+      const b = await photosBench(`${ADD}; ${how}`)
+      standInProcess(b)
+      const answer = await b.lane()
+      const json = laneJson(answer)
+      assert.equal(json.scenarios[1].status, 'passed', b.deps.lines.join('\n'))
+      assert.notEqual(json.scenarios[0].status, 'passed')
+      assert.deepEqual(states(answer.laneDir), REMOVED, b.deps.lines.join('\n'))
+      const { calls } = b.photos
+      const opened = calls.findIndex(
+        ({ params }) => params.appId === 'com.apple.mobileslideshow'
+      )
+      assert.ok(opened > 0)
+      assert.ok(
+        calls.slice(opened).every(({ params }) => params.text !== 'mine')
+      )
+    }
+  })
+
+  it('finishes the cleanup on an interrupt that comes twice, then exits', async () => {
+    for (const [signal, code] of [
+      ['SIGINT', 130],
+      ['SIGHUP', 129]
+    ] as const) {
+      const b = await photosBench(
+        `${ADD}; globalThis.edgeE2eSignals.send('${signal}'); globalThis.edgeE2eSignals.send('SIGTERM'); ${KEEP_TAPPING}`
+      )
+      const atExit = b.signals.exited.then(() => b.photos.pictures.length)
+      const answer = await b.lane()
+      assert.equal(await atExit, 0)
+      assert.equal(b.signals.exits[0], code)
+      assert.deepEqual(states(answer.laneDir), REMOVED)
+      assert.equal(laneJson(answer).scenarios[1].runDir, undefined)
+    }
+  })
+
+  it('exits at once on a second signal of its own', async () => {
+    for (const second of ['SIGINT', 'SIGTERM'] as const) {
+      const more = second === 'SIGTERM' ? ['SIGTERM', 'SIGTERM'] : ['SIGINT']
+      let clock = 0
+      let left = -1
+      const b: Awaited<ReturnType<typeof photosBench>> = await photosBench(
+        `${ADD}; globalThis.edgeE2eSignals.send('SIGINT'); ${KEEP_TAPPING}`,
+        {
+          before: (command, { appId }) => {
+            if (appId !== 'com.apple.mobileslideshow') return
+            if (command !== 'launchApp' || left !== -1) return
+            clock = SIGNAL_ECHO_MS + 1
+            for (const signal of more) b.signals.send(signal as RunSignal)
+            left = b.signals.exits.length
+          }
+        }
+      )
+      const { now } = b.deps
+      b.deps.now = () => new Date(now().getTime() + clock)
+      await b.lane()
+      assert.equal(left, 1)
+      assert.equal(b.signals.exits[0], second === 'SIGINT' ? 130 : 143)
+    }
+  })
+
+  it('exits at once with no image, and starts no other scenario', async () => {
+    const b = await photosBench("globalThis.edgeE2eSignals.send('SIGTERM')")
+    const answer = await b.lane()
+    assert.deepEqual(b.signals.exits, [143])
+    assert.deepEqual(b.photos.calls, [])
+    assert.equal(laneJson(answer).scenarios[1].runDir, undefined)
+  })
+
+  it('leaves `lanes run` time for the phone and the stack after a dead phone', async () => {
+    let expire = (): void => {}
+    const b = await photosBench(
+      `${ADD}; globalThis.edgeE2eSignals.send('SIGINT'); await new Promise(() => {})`,
+      {
+        before: async command => {
+          if (command === 'addMedia') return
+          setImmediate(() => {
+            expire()
+          })
+          await new Promise(() => {})
+        }
+      }
+    )
+    const waits: number[] = []
+    b.deps.timers = {
+      setTimeout: (fn, ms) => {
+        if (ms === CLEAN_MS) {
+          waits.push(ms)
+          expire = fn
+        }
+        return ms
+      },
+      clearTimeout: () => {}
+    }
+    // Here nothing ends the process, so the scenario hangs on:
+    const laneDir = mkdtempSync(join(tmpdir(), 'edge-e2e-dead-phone-'))
+    b.lane({ runDir: laneDir }).catch(() => {})
+    assert.equal(await b.signals.exited, 130)
+    assert.deepEqual(waits, [CLEAN_MS])
+    assert.deepEqual(states(laneDir), Array(11).fill('left'))
+    assert.ok(CLEAN_MS + 40_000 <= INTERRUPTED_WAIT_MS)
+  })
+})
 
 describe('lane run', () => {
   it('runs three scenarios on one build, stack, lease and install, its app stopped before each later restore', async () => {
@@ -645,6 +795,8 @@ describe('lane run', () => {
         [
           'startRecording',
           'renew',
+          // Its captures are off, as a scenario's are not:
+          'detach',
           'attach',
           'swipe',
           'pressKey',

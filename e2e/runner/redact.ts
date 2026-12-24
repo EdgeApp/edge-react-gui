@@ -34,6 +34,11 @@ export function hide(text: string): string {
   )
 }
 
+/** Whether a text holds a remembered secret. */
+export function holdsSecret(text: string): boolean {
+  return [...secrets].some(secret => text.includes(secret))
+}
+
 /** Answers whether a value is a remembered secret (for tests). */
 export function isRemembered(value: string): boolean {
   return secrets.has(value)

@@ -233,6 +233,10 @@ device tool.
   through one watched view of it (`masonOutage.ts`). The client uploads the
   build, and sends no byte the phone's node already holds.
 
+- **One session a phone.** An attach joins the session the phone already has
+  and keeps its options, so `devices.ts` detaches first when an attach asks
+  for other captures or another answer to system alerts than the last one.
+
 - **Mason from npm.** The runner takes Mason from this checkout's
   devDependencies: the device and lease shapes from
   `@edge.app/mason-types/testing`, and the `mason` binary from
@@ -799,6 +803,18 @@ it; a test file of another checkout blocks. In order:
    key with `create-wallet --keys=@env`, the JSON in `EDGE_CLI_WALLET_KEYS`.
    A missing or malformed key blocks; a failed command is a harness error
    naming it, never its answer (`e2e/README.md`, Standing keys).
+   For a spec with `photos: true`, `ctx.photoLibrary` (`photos.ts`) adds the
+   scenario's images with `addMedia`. The phone is attached with
+   `artifacts: 'none'` and `discardReports: true`, so a failed step saves
+   nothing of a picker that shows other people's pictures. As soon as the
+   scenario has ended, and before anything else is cleaned up, the runner
+   takes the phone over (`takeOver` in `masonOutage.ts`: the scenario's calls
+   in flight are waited for, and any other is refused), selects the images by
+   their marks in Photos (iOS) or Files (Android), deletes them only when the
+   count the phone shows is theirs, and looks again that they are gone. It
+   has `CLEAN_MS` (80 seconds) a phone. `photos.json` records each image as
+   added, `removed` or `left`; one that is left is a harness error. Nothing
+   ever clears a phone's library.
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).
@@ -926,6 +942,12 @@ installed once:
 After a scenario that ended as a harness error, whose own cleanup a stray error
 or an outage may have cut off, the lane puts the phone back itself: the
 notifications away, the home screen up, and no recording left running.
+
+Images a scenario added to the photo library are removed before the next one
+starts. An interrupted `lane run` removes them before it exits, and starts no
+other scenario. `lanes run` passes a Ctrl-C on as a SIGTERM, which a lane that
+is already removing images takes as the same interrupt; a second Ctrl-C, or a
+second SIGTERM, exits at once and can leave them.
 
 A stray error that comes while no scenario's own code is running, in a build,
 a bring-up or a scenario's set-up (restore, install, link) say, ends the lane

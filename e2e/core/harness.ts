@@ -10,6 +10,7 @@ import {
   type AccountMaker,
   makeContext,
   type OneRunSeed,
+  type PhotoLibraryMaker,
   type StandingKeys
 } from './context'
 import {
@@ -18,7 +19,13 @@ import {
   makeControlClient,
   type StackHandle
 } from './control'
-import { type EdgeDevice, isCommandFailure, type MediaClient } from './device'
+import {
+  appOnlyDevice,
+  type EdgeDevice,
+  isCommandFailure,
+  type MediaClient,
+  requireInFront
+} from './device'
 import {
   type AppKind,
   type DeviceClass,
@@ -75,6 +82,8 @@ export interface Live {
   oneRunSeed?: OneRunSeed
   /** What imports the scenario's standing keys; given with `cli`. */
   standingKeys?: StandingKeys
+  /** What puts images in the phones' libraries; given when the spec declares `photos: true`. */
+  photoLibrary?: PhotoLibraryMaker
   /**
    * World → its accounts, for each secret world. They are in memory only, so
    * no `accounts.json` holds them.
@@ -96,8 +105,14 @@ export interface HandoffDevice {
   os: Platform
   /** A positive integer, e.g. 26 for iOS 26.4. */
   osMajor: number
-  /** What the attach adds: the build the runner installed, and iOS's typing speed. */
-  attach: Pick<DeviceAttachOptions, 'appFile' | 'typingFrequency'>
+  /**
+   * What the attach adds: the build the runner installed, iOS's typing speed,
+   * and for a spec with `photos: true` that nothing is captured or kept.
+   */
+  attach: Pick<
+    DeviceAttachOptions,
+    'appFile' | 'typingFrequency' | 'artifacts' | 'discardReports'
+  >
 }
 
 /** Everything the runner hands the harness for one scenario. */
@@ -143,6 +158,8 @@ export interface NormalizedNeeds {
   secrets: string[]
   /** The scenarios call `ctx.cli`, so the runner builds and hands the CLI. */
   cli: boolean
+  /** The scenarios call `ctx.photoLibrary`. */
+  photos: boolean
   stack: 'isolated'
   /** Scenario name → what its stack needs beyond the default. */
   stackOptions: Record<string, StackOptions>
@@ -167,6 +184,7 @@ export function normalizedNeeds(spec: EdgeE2eSpec): NormalizedNeeds {
     fixtures: [...(spec.fixtures ?? [])],
     secrets: [...(spec.secrets ?? [])],
     cli: spec.cli === true,
+    photos: spec.photos === true,
     stack: spec.stack,
     stackOptions: { ...(spec.stackOptions ?? {}) },
     minutes: Object.fromEntries(
@@ -313,6 +331,8 @@ export interface HarnessOptions {
   e2eDir?: string
   log?: (line: string) => void
   now?: () => number
+  /** The pause between two looks for the app in front (tests pass a fake). */
+  sleep?: (ms: number) => Promise<void>
 }
 
 /**
@@ -393,6 +413,11 @@ export async function runScenario(
       const device = await live.mason
         .attach({ device: id, platform, appId, noAppInstall: true, ...attach })
         .then(attached => live.edgeDevice(attached))
+        .then(attached =>
+          spec.photos === true
+            ? appOnlyDevice(attached, appId, opts.sleep)
+            : attached
+        )
         .catch((error: unknown) => {
           throw new HarnessError(`Attaching ${role.role}: ${String(error)}`)
         })
@@ -410,6 +435,7 @@ export async function runScenario(
     const launchOffset = (await control.serverLog('caddy', 'end')).to
     const names = roles.map(role => role.role)
     const deviceOf = (role: string): EdgeDevice => ctx.device(role)
+    const { photoLibrary } = live
     const ctx = makeContext({
       devices,
       apps: handoff.apps,
@@ -422,6 +448,17 @@ export async function runScenario(
       accountMaker: live.accounts,
       oneRunSeed: live.oneRunSeed,
       standingKeys: live.standingKeys,
+      photos: spec.photos === true,
+      photoLibrary:
+        photoLibrary == null
+          ? undefined
+          : {
+              add: async (role, device, texts) => {
+                const what = 'ctx.photoLibrary'
+                await requireInFront(device, appId, what, opts.sleep)
+                return await photoLibrary.add(role, device, texts)
+              }
+            },
       runDir: handoff.runDir,
       log,
       checkpoint: makeCheckpoint({
