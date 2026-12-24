@@ -103,6 +103,10 @@ export const MERCHANT_CONTACTS: MerchantContact[] = [
     thumbnailPath: `${EDGE_CONTENT_SERVER_URI}/switchain.png`
   },
   {
+    displayName: 'The Change',
+    thumbnailPath: `${EDGE_CONTENT_SERVER_URI}/exchangeIcons/thechange/icon.png`
+  },
+  {
     displayName: 'Maya Protocol',
     thumbnailPath: `${EDGE_CONTENT_SERVER_URI}/mayaprotocol.png`
   },
