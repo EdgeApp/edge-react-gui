@@ -401,11 +401,16 @@ describe('sync/crossDevice/standingKeys#txMetadata', () => {
     ).toBe(false)
   })
 
-  it('fails when the peer cannot load the wallet after its new login', async () => {
+  it('fails at its limit, saying how the last login failed, when the peer cannot load the wallet after its new logins', async () => {
     mockUnloaded = ['wallet:bitcoin']
     const result = await run()
-    expect(result.error).toEqual(
-      new CheckpointFailure('edge-cli could not load wallet:bitcoin wallets')
+    expect(result.error).toBeInstanceOf(CheckpointFailure)
+    expect((result.error as Error).message).toMatch(
+      new RegExp(
+        `^edge-cli's transaction does not have the notes "Phone note" after \\d+ new logins in ${
+          PEER_RELOGIN_MS / 1000
+        } s: new login \\d+ failed: edge-cli could not load wallet:bitcoin wallets$`
+      )
     )
     expect(
       result.steps.some(step => step.startsWith('checkpoint phone-edit'))
