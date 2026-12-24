@@ -48,6 +48,18 @@ describe('getStakeErrorMessage', () => {
     expect(getStakeErrorMessage(new DustSpendError(), unstakeOpts)).not.toBe('')
   })
 
+  test('shows the not-spendable copy for a bridged empty PendingFundsError', () => {
+    const err = makeBridgedError('PendingFundsError', '')
+    expect(getStakeErrorMessage(err, stakeOpts)).toBe(
+      lstrings.send_funds_not_spendable_error_message
+    )
+  })
+
+  test('keeps the message of a PendingFundsError that carries one', () => {
+    const err = makeBridgedError('PendingFundsError', 'Repairing history')
+    expect(getStakeErrorMessage(err, stakeOpts)).toBe('Repairing history')
+  })
+
   test('falls back to the generic string for an Error with no message', () => {
     expect(getStakeErrorMessage(new Error(''), unstakeOpts)).toBe(
       lstrings.unknown_error_occurred_fragment

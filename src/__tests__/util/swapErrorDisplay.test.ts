@@ -6,12 +6,14 @@ import {
   type EdgeSwapRequest,
   type EdgeSwapSendRequest,
   InsufficientFundsError,
+  PendingFundsError,
   SwapAboveLimitError,
   SwapBelowLimitError,
   SwapCurrencyError,
   SwapPermissionError
 } from 'edge-core-js'
 
+import { lstrings } from '../../locales/strings'
 import { processSwapQuoteError } from '../../util/swapErrorDisplay'
 
 const swapInfo: EdgeSwapInfo = {
@@ -166,6 +168,22 @@ describe('processSwapQuoteError', () => {
     const info = describeError(new Error('Unexpected pending transactions'))
     expect(info?.title).toEqual('Insufficient Funds')
     expect(info?.message).not.toEqual('Unexpected pending transactions')
+  })
+
+  it('tells the user to wait for a syncing wallet that refuses to spend', () => {
+    const info = describeError(new PendingFundsError(''))
+    expect(info?.title).toEqual(lstrings.exchange_generic_error_title)
+    expect(info?.message).toEqual(
+      lstrings.send_funds_not_spendable_error_message
+    )
+  })
+
+  it("shows a plugin's own reason for refusing to spend", () => {
+    const info = describeError(
+      new PendingFundsError('Repairing wallet history')
+    )
+    expect(info?.title).toEqual(lstrings.exchange_generic_error_title)
+    expect(info?.message).toEqual('Repairing wallet history')
   })
 
   it('reports a geographic restriction', () => {

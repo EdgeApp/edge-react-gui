@@ -1,6 +1,8 @@
 import { asEither, asObject, asString } from 'cleaners'
+import { asMaybePendingFundsError } from 'edge-core-js'
 
 import { CONFIG } from '../config'
+import { lstrings } from '../locales/strings'
 import {
   PaymentProtoError,
   translatePaymentProtoError
@@ -63,6 +65,14 @@ export function translateError(error: unknown): string {
     return translateRampIpCountryError(error)
   }
   if (error instanceof RampLoginError) return translateRampLoginError(error)
+
+  // Core error types. Plugin errors cross the yaob bridge as plain `Error`
+  // objects that keep their `name`, so match through the cleaners.
+  // A plugin leaves the message empty to ask for the app's own copy:
+  const pendingFundsError = asMaybePendingFundsError(error)
+  if (pendingFundsError != null && pendingFundsError.message === '') {
+    return lstrings.send_funds_not_spendable_error_message
+  }
 
   return asErrorMessage(error)
 }

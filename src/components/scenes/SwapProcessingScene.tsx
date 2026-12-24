@@ -13,7 +13,7 @@ import { useDisplayDenom } from '../../hooks/useDisplayDenom'
 import { lstrings } from '../../locales/strings'
 import { useSelector } from '../../types/reactRedux'
 import type { NavigationBase, SwapTabSceneProps } from '../../types/routerTypes'
-import { getCurrencyCode } from '../../util/CurrencyInfoHelpers'
+import { getCurrencyCode, isEvmWallet } from '../../util/CurrencyInfoHelpers'
 import { getWalletName } from '../../util/CurrencyWalletHelpers'
 import { processSwapQuoteError } from '../../util/swapErrorDisplay'
 import { withAssetDisabledPlugins } from '../../util/swapRequestOptions'
@@ -241,11 +241,14 @@ export const SwapProcessingScene: React.FC<Props> = (props: Props) => {
       }
     }
 
-    // Check for pending transaction error first
+    // An EVM wallet with a stuck transaction offers to speed it up. Other
+    // chains raise the same error while they sync, which the error card
+    // below explains:
     if (
       error != null &&
       error instanceof Error &&
-      error.name === 'PendingFundsError'
+      error.name === 'PendingFundsError' &&
+      isEvmWallet(swapRequest.fromWallet)
     ) {
       navigation.navigate('swapTab', {
         screen: 'swapCreate',

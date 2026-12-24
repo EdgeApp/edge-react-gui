@@ -1,6 +1,7 @@
 import { captureException } from '@sentry/react-native'
 import {
   asMaybeInsufficientFundsError,
+  asMaybePendingFundsError,
   asMaybeSwapAboveLimitError,
   asMaybeSwapBelowLimitError,
   asMaybeSwapCurrencyError,
@@ -74,6 +75,20 @@ export function processSwapQuoteError({
     return {
       title: lstrings.exchange_insufficient_funds_title,
       message: lstrings.exchange_pending_funds_error,
+      error
+    }
+  }
+
+  // A wallet refuses to spend funds it cannot use yet. An empty message asks
+  // for the app's own copy; a plugin's own reason shows as is:
+  const pendingFunds = asMaybePendingFundsError(error)
+  if (pendingFunds != null) {
+    return {
+      title: lstrings.exchange_generic_error_title,
+      message:
+        pendingFunds.message === ''
+          ? lstrings.send_funds_not_spendable_error_message
+          : pendingFunds.message,
       error
     }
   }

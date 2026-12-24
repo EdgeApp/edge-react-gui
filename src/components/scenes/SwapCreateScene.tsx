@@ -26,6 +26,7 @@ import { getSpecialCurrencyInfo } from '../../constants/WalletAndCurrencyConstan
 import { useSwapRequestOptions } from '../../hooks/swap/useSwapRequestOptions'
 import { useHandler } from '../../hooks/useHandler'
 import { useLinkPromoRelease } from '../../hooks/useLinkPromoRelease'
+import { useSyncBlockedSpend } from '../../hooks/useSyncBlockedSpend'
 import { useTabBlur } from '../../hooks/useTabBlur'
 import { useWatch } from '../../hooks/useWatch'
 import { lstrings } from '../../locales/strings'
@@ -62,6 +63,7 @@ import { KavButtons } from '../buttons/KavButtons'
 import { SceneButtons } from '../buttons/SceneButtons'
 import { AlertCardUi4 } from '../cards/AlertCard'
 import { EdgeCard } from '../cards/EdgeCard'
+import { SyncBlockedCard } from '../cards/SyncBlockedCard'
 import {
   EdgeAnim,
   fadeInDown30,
@@ -108,6 +110,14 @@ export interface SwapCreateParams {
 
 interface Props extends SwapTabSceneProps<'swapCreate'> {}
 
+/** The assets selected on the two cards. */
+interface SwapPair {
+  fromTokenId: EdgeTokenId
+  fromWalletId: string | undefined
+  toTokenId: EdgeTokenId
+  toWalletId: string | undefined
+}
+
 /** One side of the selected pair, as the Stealth block check reads it. */
 interface StealthSwapSide {
   currencyCode: string
@@ -152,6 +162,14 @@ export const SwapCreateScene: React.FC<Props> = props => {
   const fromInputRef = React.useRef<SwapInputCardInputRef>(null)
   const toInputRef = React.useRef<SwapInputCardInputRef>(null)
 
+  // The pair the typed amount was last converted for:
+  const convertedPairRef = React.useRef<SwapPair>({
+    fromTokenId,
+    fromWalletId,
+    toTokenId,
+    toWalletId
+  })
+
   const swapRequestOptions = useSwapRequestOptions()
 
   const account = useSelector(state => state.core.account)
@@ -168,6 +186,8 @@ export const SwapCreateScene: React.FC<Props> = props => {
     toWalletId == null ? undefined : currencyWallets[toWalletId]
   const fromWallet: EdgeCurrencyWallet | undefined =
     fromWalletId == null ? undefined : currencyWallets[fromWalletId]
+  // A source wallet that cannot spend until its sync completes gets no quote:
+  const syncBlocked = useSyncBlockedSpend(fromWallet)
   const fromDisplayDenom = useSelector(state =>
     fromWallet == null
       ? undefined
@@ -236,6 +256,7 @@ export const SwapCreateScene: React.FC<Props> = props => {
     zeroString(inputNativeAmount) ||
     // Don't show next button if the amount exceeds the balance:
     checkAmountExceedsBalance()
+  const isNextDisabled = isNextHidden || syncBlocked
 
   //
   // Effects
@@ -523,7 +544,39 @@ export const SwapCreateScene: React.FC<Props> = props => {
   // Handlers
   //
 
+  /** Converts the typed amount if the side that has it shows a new asset. */
+  const handlePairChange = useHandler((pair: SwapPair) => {
+    const oldPair = convertedPairRef.current
+    convertedPairRef.current = pair
+
+    const isFrom = inputNativeAmountFor === 'from'
+    const isNewAsset = isFrom
+      ? pair.fromWalletId !== oldPair.fromWalletId ||
+        pair.fromTokenId !== oldPair.fromTokenId
+      : pair.toWalletId !== oldPair.toWalletId ||
+        pair.toTokenId !== oldPair.toTokenId
+    if (!isNewAsset) return
+
+    const inputRef = isFrom ? fromInputRef : toInputRef
+    inputRef.current?.triggerConvertValue()
+  })
+
+  // The pair can change from a wallet pick here or from another scene opening
+  // this one with new params. An input converts with the wallet from its last
+  // render, so the typed amount waits for the render that brings the new pair.
+  React.useEffect(() => {
+    handlePairChange({ fromTokenId, fromWalletId, toTokenId, toWalletId })
+  }, [fromTokenId, fromWalletId, handlePairChange, toTokenId, toWalletId])
+
   const handleFlipWalletPress = useHandler(() => {
+    // The typed amount moves across with its asset, so nothing converts:
+    convertedPairRef.current = {
+      fromTokenId: toTokenId,
+      fromWalletId: toWalletId,
+      toTokenId: fromTokenId,
+      toWalletId: fromWalletId
+    }
+
     // Flip params:
     navigation.setParams({
       fromWalletId: toWalletId,
@@ -570,19 +623,11 @@ export const SwapCreateScene: React.FC<Props> = props => {
         // Update the error state:
         ...getNewErrorInfo('asset')
       })
-
-      // Make sure to update the values if the wallet change is for the input
-      // field that has a native amount:
-      if (direction === 'from' && inputNativeAmountFor === 'from') {
-        fromInputRef.current?.triggerConvertValue()
-      }
-      if (direction === 'to' && inputNativeAmountFor === 'to') {
-        toInputRef.current?.triggerConvertValue()
-      }
     }
   )
 
   const handleMaxPress = useHandler(() => {
+    if (syncBlocked) return
     if (toWallet == null) {
       showWarning(lstrings.exchange_select_receiving_wallet, {
         trackError: false
@@ -614,6 +659,7 @@ export const SwapCreateScene: React.FC<Props> = props => {
   const handleNext = useHandler(() => {
     // Should only happen if the user initiated the swap from the keyboard
     if (fromWallet == null || toWallet == null) return
+    if (syncBlocked) return
 
     if (zeroString(inputNativeAmount)) {
       showToast(
@@ -704,6 +750,8 @@ export const SwapCreateScene: React.FC<Props> = props => {
     const { minimumPopupModals } = fromWalletSpecialCurrencyInfo
     const primaryNativeBalance = fromWalletBalanceMap.get(fromTokenId) ?? '0'
 
+    if (syncBlocked) return <SyncBlockedCard />
+
     if (
       minimumPopupModals != null &&
       primaryNativeBalance < minimumPopupModals.minimumNativeBalance
@@ -753,7 +801,7 @@ export const SwapCreateScene: React.FC<Props> = props => {
             primary={{
               label: lstrings.string_next_capitalized,
               onPress: handleNext,
-              disabled: isNextHidden
+              disabled: isNextDisabled
             }}
             tertiary={{
               label: lstrings.string_cancel_cap,
@@ -863,7 +911,7 @@ export const SwapCreateScene: React.FC<Props> = props => {
           ) : null}
           <EdgeAnim enter={fadeInDown60}>{renderAlert()}</EdgeAnim>
           <EdgeAnim enter={fadeInDown90}>
-            {isNextHidden || isKeyboardOpen ? null : (
+            {isNextDisabled || isKeyboardOpen ? null : (
               <SceneButtons
                 primary={{
                   label: lstrings.string_next_capitalized,

@@ -294,6 +294,13 @@ interface SpecialCurrencyInfo {
   keysOnlyMode?: boolean
   highPrecisionSyncRatioDisplay?: boolean
   /**
+   * Whether sends, swaps and stakes from the wallet stay disabled until it
+   * finishes syncing. Set for chains whose engine cannot build a spend before
+   * its scan completes, so a resync takes spending offline until the rescan
+   * catches up. (Default: false)
+   */
+  isSpendBlockedWhileSyncing?: boolean
+  /**
    * This disables the transaction list for the wallet.
    * (Default: false)
    */
@@ -1073,6 +1080,7 @@ export const SPECIAL_CURRENCY_INFO: Record<string, SpecialCurrencyInfo> = {
     isImportKeySupported: true,
     keysOnlyMode: isZecBroken(),
     highPrecisionSyncRatioDisplay: true,
+    isSpendBlockedWhileSyncing: true,
     importKeyOptions: [
       {
         optionName: 'birthdayHeight',
@@ -1098,6 +1106,7 @@ export const SPECIAL_CURRENCY_INFO: Record<string, SpecialCurrencyInfo> = {
     noChangeMiningFee: true,
     isImportKeySupported: true,
     highPrecisionSyncRatioDisplay: true,
+    isSpendBlockedWhileSyncing: true,
     importKeyOptions: [
       {
         optionName: 'birthdayHeight',

@@ -49,6 +49,15 @@ jest.mock('../../actions/SettingsActions', () => ({
   }
 }))
 
+/**
+ * Stands in for the sync gate. Every test here spends from a synced wallet
+ * except the one that sets this, and the afterEach resets it.
+ */
+let mockSyncBlocked = false
+jest.mock('../../hooks/useSyncBlockedSpend', () => ({
+  useSyncBlockedSpend: () => mockSyncBlocked
+}))
+
 const EVM_ADDRESS = '0xF0825Aec2c79189C6bB1FEe9293F9478103c9B9e'
 const USDT_TOKEN_ID = 'dac17f958d2ee523a2206206994597c13d831ec7'
 
@@ -153,6 +162,7 @@ describe('SendScene2 swap-send sheet', () => {
 
   beforeEach(() => {
     mockSetStealthSendEnabled.mockReset()
+    mockSyncBlocked = false
     sheetCount = 0
     answerSheet = async () => false
     pickName = undefined
@@ -178,6 +188,7 @@ describe('SendScene2 swap-send sheet', () => {
 
   afterEach(async () => {
     jest.restoreAllMocks()
+    mockSyncBlocked = false
     // No test agrees, so no acknowledgement may be on the account:
     const recorded = await account?.disklet.getText(SWAP_SEND_WARNING).then(
       () => true,
@@ -322,5 +333,21 @@ describe('SendScene2 swap-send sheet', () => {
     expect(mockSetStealthSendEnabled.mock.calls).toEqual([[account, false]])
     expect(sheetCount).toBe(1)
     scene.unmount()
+  })
+
+  it('shows the sync card over an agreed Stealth swap while the wallet syncs', async () => {
+    mockSyncBlocked = true
+    answerSheet = async () => true
+    const scene = renderSend(btcWallet, true)
+    await settleInAct(
+      () => sheetCount > 0 && scene.shows(lstrings.wallet_sync_blocked_title)
+    )
+
+    expect(sheetCount).toBe(1)
+    expect(scene.stealthArmed()).toBe(true)
+    expect(scene.shows(lstrings.wallet_sync_blocked_title)).toBe(true)
+    scene.unmount()
+    // The agreement is real, so clear it for the no-acknowledgement check:
+    await account?.disklet.delete(SWAP_SEND_WARNING)
   })
 })
