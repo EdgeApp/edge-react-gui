@@ -459,11 +459,32 @@ describe('standingKeys', () => {
     }
   })
 
-  it('passes on a refusal of the Space unchanged', async () => {
-    for (const refusal of [
-      new Blocked('Mason refused the testing Space (403)'),
-      new BlockedError('the testing Space is not set up')
-    ]) {
+  it("passes on core's refusal of the Space, and makes the runner's one core's", async () => {
+    // The runner's `Blocked` by class, and by name from a duplicated module:
+    const named = new Error('Mason refused the testing Space (403)')
+    named.name = 'Blocked'
+    const cases: Array<[Error, (error: unknown) => void]> = [
+      [
+        new BlockedError('the testing Space is not set up'),
+        error => {
+          assert.equal(error, cases[0][0])
+        }
+      ],
+      ...[new Blocked('Mason refused the testing Space (403)'), named].map(
+        (refusal): [Error, (error: unknown) => void] => [
+          refusal,
+          error => {
+            // core/harness.ts counts only a BlockedError as blocked:
+            assert.ok(error instanceof BlockedError)
+            assert.equal(
+              (error as Error).message,
+              'Standing keys: Mason refused the testing Space (403)'
+            )
+          }
+        ]
+      )
+    ]
+    for (const [refusal, check] of cases) {
       const standingKeys = makeStandingKeys({
         cli: {
           run: async () => ({ code: 0, stdout: '{}', stderr: '' }),
@@ -474,7 +495,7 @@ describe('standingKeys', () => {
         }
       })
       await assert.rejects(standingKeys('wallet:bitcoin'), error => {
-        assert.equal(error, refusal)
+        check(error)
         return true
       })
     }

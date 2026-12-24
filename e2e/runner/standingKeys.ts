@@ -272,8 +272,17 @@ export function makeStandingKeys(deps: StandingKeysDeps): StandingKeys {
       const bytes = await s3.getObject(space.key, space.bucket, object)
       return bytes?.toString('utf8')
     } catch (error) {
-      // A refusal, such as Mason's of the testing Space, stays a refusal:
-      if (error instanceof BlockedError || error instanceof Blocked) throw error
+      // A refusal, such as Mason's of the testing Space, stays a refusal.
+      // The harness counts only core's `BlockedError` as blocked
+      // (core/harness.ts), so the runner's `Blocked` (by class or name, as
+      // errors.ts `statusOf` reads it) becomes one:
+      if (error instanceof BlockedError) throw error
+      if (
+        error instanceof Blocked ||
+        (error instanceof Error && error.name === 'Blocked')
+      ) {
+        throw blocked(errorMessage(error))
+      }
       throw failed(errorMessage(error))
     }
   }
