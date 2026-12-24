@@ -5,8 +5,10 @@ import { afterEach, describe, it } from 'node:test'
 
 import type { CliResult } from '../core/cliCalls'
 import { BlockedError, HarnessError } from '../core/result'
+import { loginIdToBase64 } from '../core/worlds'
 import { buildEdgeCli } from './edgeCli'
 import { Blocked } from './errors'
+import type { LaneAccount } from './freshAccount'
 import { loadSpec } from './load'
 import { forgetAll, hide, isRemembered } from './redact'
 import { runTest } from './run'
@@ -69,6 +71,20 @@ const INDEX = {
 
 type Answer = Partial<CliResult>
 
+/** The account the CLI is signed in to, as `account-info` answers it. */
+const CLI_LOGIN_ID = 'BukQL2gQNYcc7Hv4fWXp3mJbPGyCMA8zyxEx3KnnFrS2'
+
+/** The lane's shared account, made up for the tests. */
+const laneOf = (loginId: string): LaneAccount => ({
+  account: {
+    username: 'lane-user',
+    password: 'lane-password',
+    pin: '1111',
+    loginId,
+    sessionId: 'session-1'
+  }
+})
+
 interface Bench {
   spaces: ReturnType<typeof fakeSpaces>
   store: () => Promise<WorldStore>
@@ -86,7 +102,8 @@ function bench(
   objects: Record<string, unknown> = {
     [STANDING_INDEX]: INDEX,
     [OBJECT]: standingObject()
-  }
+  },
+  laneAccount?: LaneAccount
 ): Bench {
   const spaces = fakeSpaces()
   spaces.putObject = async () => {
@@ -107,6 +124,9 @@ function bench(
       })
     }),
     'rename-wallet': () => ({ stdout: '{}' }),
+    'account-info': () => ({
+      stdout: JSON.stringify({ rootLoginId: CLI_LOGIN_ID })
+    }),
     ...answers
   }
   const b: Bench = {
@@ -131,7 +151,8 @@ function bench(
         b.events.push('withhold')
       }
     },
-    store: b.store
+    store: b.store,
+    laneAccount
   })
   return b
 }
@@ -373,6 +394,44 @@ describe('standingKeys', () => {
     assert.equal(
       await failure(b, HarnessError),
       `Standing keys: reading ${STANDING_INDEX} answered 503`
+    )
+  })
+
+  it("refuses to import into the lane's shared account, before it reads the Space", async () => {
+    const b = bench(undefined, undefined, laneOf(loginIdToBase64(CLI_LOGIN_ID)))
+    assert.equal(
+      await failure(b, HarnessError),
+      "Standing keys: the CLI is signed in to the lane's shared account, which later scenarios use; import the key into an account of the scenario's own"
+    )
+    assert.equal(b.stores, 0)
+    assert.deepEqual(b.events, [{ args: ['account-info'], env: {} }])
+  })
+
+  it('imports into an account of the scenario while the lane has a shared one', async () => {
+    const b = bench(
+      undefined,
+      undefined,
+      laneOf('c2hhcmVkLWxhbmUtYWNjb3VudA==')
+    )
+    assert.equal((await b.take()) != null, true)
+    const first = b.events[0]
+    assert.deepEqual(first, { args: ['account-info'], env: {} })
+    assert.ok(
+      b.events.some(
+        event => event !== 'withhold' && event.args[0] === 'create-wallet'
+      )
+    )
+  })
+
+  it('is a harness error when account-info answers no login id', async () => {
+    const b = bench(
+      { 'account-info': () => ({ stdout: '{"rootLoginId":"0OIl"}' }) },
+      undefined,
+      laneOf('c2hhcmVkLWxhbmUtYWNjb3VudA==')
+    )
+    assert.equal(
+      await failure(b, HarnessError),
+      'Standing keys: account-info answered no rootLoginId'
     )
   })
 

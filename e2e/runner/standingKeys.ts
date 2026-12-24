@@ -12,7 +12,9 @@
 //   - the scenario's own CLI session imports the key object as it is
 //     (`create-wallet --keys=@env`, the JSON in `EDGE_CLI_WALLET_KEYS`, never
 //     in an argument), so the wallet keeps its format and derivation and
-//     finds its transactions; core makes the wallet's own storage keys;
+//     finds its transactions; core makes the wallet's own storage keys. It
+//     is never the lane's shared account, which later scenarios sign in to
+//     without the refusal or the withheld answers below;
 //   - the scenario gets the wallet's id, name and stored transaction count,
 //     never the key. Nothing is sent from it: `ctx.cli` refuses every
 //     spending command once it is called, and the lint refuses the spec a
@@ -33,8 +35,10 @@ import { errorMessage } from '../../src/util/errorMessage'
 import type { CliRunner } from '../core/cliCalls'
 import { STANDING_WALLET, type StandingKeys } from '../core/context'
 import { BlockedError, HarnessError } from '../core/result'
+import { loginIdToBase64 } from '../core/worlds'
 import { cliStep } from './edgeCli'
 import { Blocked } from './errors'
+import type { LaneAccount } from './freshAccount'
 import { remember } from './redact'
 import type { WorldStore } from './secretWorlds'
 
@@ -225,6 +229,12 @@ export interface StandingKeysDeps {
   cli: CliRunner & { withholdAnswers: () => void }
   /** The testing Space; reached on the first call, and kept. */
   store: () => Promise<WorldStore>
+  /**
+   * The lane's shared account, which outlives the scenario: a key is never
+   * imported into it, where later scenarios would sign in to the wallet
+   * without the spend refusal or the withheld answers.
+   */
+  laneAccount?: LaneAccount
 }
 
 /** One scenario's `ctx.standingKeys`. */
@@ -315,7 +325,30 @@ export function makeStandingKeys(deps: StandingKeysDeps): StandingKeys {
     return key
   }
 
+  /** Refuses an import into the lane's shared account. */
+  const notShared = async (): Promise<void> => {
+    const shared = deps.laneAccount?.account?.loginId
+    if (shared == null) return
+    const { rootLoginId } = await step(['account-info'])
+    let loginId: string | undefined
+    try {
+      loginId =
+        typeof rootLoginId === 'string'
+          ? loginIdToBase64(rootLoginId)
+          : undefined
+    } catch {}
+    if (loginId == null) {
+      throw failed('account-info answered no rootLoginId')
+    }
+    if (loginId === shared) {
+      throw failed(
+        "the CLI is signed in to the lane's shared account, which later scenarios use; import the key into an account of the scenario's own"
+      )
+    }
+  }
+
   return async walletType => {
+    await notShared()
     const { object } = await pick(walletType)
     const key = await load(walletType, object)
     // Its transactions and sync logs hold addresses nothing remembers:

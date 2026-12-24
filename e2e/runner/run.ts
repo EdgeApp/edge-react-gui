@@ -1168,7 +1168,8 @@ export async function runTest(
                   oneRunSeed: makeOneRunSeed({ cli: cliSession }),
                   standingKeys: makeStandingKeys({
                     cli: cliSession,
-                    store: deps.testingStore
+                    store: deps.testingStore,
+                    laneAccount: options.laneAccount
                   })
                 }),
             accounts: makeFreshAccounts({
