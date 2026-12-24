@@ -6,6 +6,7 @@ import { afterEach, describe, it } from 'node:test'
 import type { CliResult } from '../core/cliCalls'
 import { BlockedError, HarnessError } from '../core/result'
 import { buildEdgeCli } from './edgeCli'
+import { Blocked } from './errors'
 import { loadSpec } from './load'
 import { forgetAll, hide, isRemembered } from './redact'
 import { runTest } from './run'
@@ -373,6 +374,29 @@ describe('standingKeys', () => {
       await failure(b, HarnessError),
       `Standing keys: reading ${STANDING_INDEX} answered 503`
     )
+  })
+
+  it('passes on a refusal of the Space unchanged', async () => {
+    for (const refusal of [
+      new Blocked('Mason refused the testing Space (403)'),
+      new BlockedError('the testing Space is not set up')
+    ]) {
+      const b = bench()
+      b.store = async () => {
+        throw refusal
+      }
+      const standingKeys = makeStandingKeys({
+        cli: {
+          run: async () => ({ code: 0, stdout: '{}', stderr: '' }),
+          withholdAnswers: () => {}
+        },
+        store: b.store
+      })
+      await assert.rejects(standingKeys('wallet:bitcoin'), error => {
+        assert.equal(error, refusal)
+        return true
+      })
+    }
   })
 })
 

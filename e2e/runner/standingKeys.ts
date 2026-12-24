@@ -18,11 +18,23 @@
 //     spending command once it is called, and the lint refuses the spec a
 //     rig or command that spends (core/lint.ts `lintStandingSpends`).
 
+import {
+  asArray,
+  asBoolean,
+  asEither,
+  asNumber,
+  asObject,
+  asString,
+  asUnknown,
+  type Cleaner
+} from 'cleaners'
+
 import { errorMessage } from '../../src/util/errorMessage'
 import type { CliRunner } from '../core/cliCalls'
 import { STANDING_WALLET, type StandingKeys } from '../core/context'
 import { BlockedError, HarnessError } from '../core/result'
 import { cliStep } from './edgeCli'
+import { Blocked } from './errors'
 import { remember } from './redact'
 import type { WorldStore } from './secretWorlds'
 
@@ -64,11 +76,97 @@ const OBJECT_NAME = /^standing-keys\/[a-z0-9-]+\.json$/
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value != null && typeof value === 'object' && !Array.isArray(value)
 
-const isCount = (value: unknown): value is number =>
-  typeof value === 'number' &&
-  Number.isInteger(value) &&
-  value >= STANDING_MIN_TRANSACTIONS &&
-  value <= STANDING_MAX_TRANSACTIONS
+/**
+ * A cleaner's refusal, carrying the words to throw in place of the
+ * cleaner's own, which can quote the value.
+ */
+class Refused extends TypeError {}
+
+/** Runs a cleaner, and throws `why` in place of whatever it threw. */
+const naming =
+  <T>(cleaner: Cleaner<T>, why: string): Cleaner<T> =>
+  raw => {
+    try {
+      return cleaner(raw)
+    } catch (error) {
+      throw error instanceof Refused ? error : new Refused(why)
+    }
+  }
+
+/** Runs a cleaner built from `naming`, and throws only the words it named. */
+const unwrapped =
+  <T>(cleaner: Cleaner<T>): Cleaner<T> =>
+  raw => {
+    try {
+      return cleaner(raw)
+    } catch (error) {
+      // `asObject` appends the field's path to the message; the words do not need it:
+      throw error instanceof Refused
+        ? new TypeError(error.message.replace(/ at \S+$/, ''))
+        : error
+    }
+  }
+
+/** A plain object, which `asObject` alone does not tell from an array. */
+const asRecord: Cleaner<Record<string, unknown>> = raw => {
+  if (Array.isArray(raw))
+    throw new TypeError('Expected an object, got an array')
+  return asObject(asUnknown)(raw)
+}
+
+/** A string that matches a pattern. */
+const asMatching =
+  (pattern: RegExp): Cleaner<string> =>
+  raw => {
+    const text = asString(raw)
+    if (!pattern.test(text)) throw new TypeError(`Expected ${String(pattern)}`)
+    return text
+  }
+
+/** A transaction count from 2 to 99. */
+const asCount: Cleaner<number> = raw => {
+  const count = asNumber(raw)
+  if (
+    !Number.isInteger(count) ||
+    count < STANDING_MIN_TRANSACTIONS ||
+    count > STANDING_MAX_TRANSACTIONS
+  ) {
+    throw new TypeError('Expected a count')
+  }
+  return count
+}
+
+const asKeyValue = asEither(asString, asNumber, asBoolean)
+
+/** A non-empty key object of strings, numbers and booleans without core's storage keys. */
+const asPluginKeys: Cleaner<PluginKeys> = raw => {
+  const why = 'its keys are not a non-empty object'
+  const keys = naming(asRecord, why)(raw)
+  if (Object.keys(keys).length === 0) throw new Refused(why)
+  const stored = STORAGE_KEYS.filter(name => name in keys)
+  if (stored.length > 0) {
+    throw new Refused(`its keys hold ${stored.join(' and ')}`)
+  }
+  for (const [name, value] of Object.entries(keys)) {
+    naming(
+      asKeyValue,
+      `its keys' ${name} is not a string, number or boolean`
+    )(value)
+  }
+  return keys as PluginKeys
+}
+
+const asStandingKeyFields = asObject({
+  walletType: naming(
+    asMatching(WALLET_TYPE),
+    'its walletType is not a wallet type'
+  ),
+  keys: asPluginKeys,
+  transactions: naming(
+    asCount,
+    `its transactions is not a whole number from ${STANDING_MIN_TRANSACTIONS} to ${STANDING_MAX_TRANSACTIONS}`
+  )
+})
 
 /**
  * Cleans a standing key object, or throws naming the field that is wrong and
@@ -76,61 +174,29 @@ const isCount = (value: unknown): value is number =>
  * and booleans without core's storage keys, and a count from 2 to 99. The
  * script that stores the keys runs it on each object before it uploads it.
  */
-export function asStandingKey(raw: unknown): StandingKey {
-  if (!isRecord(raw)) throw new TypeError('it is not an object')
-  const { walletType, keys, transactions } = raw
-  if (typeof walletType !== 'string' || !WALLET_TYPE.test(walletType)) {
-    throw new TypeError('its walletType is not a wallet type')
-  }
-  if (!isRecord(keys) || Object.keys(keys).length === 0) {
-    throw new TypeError('its keys are not a non-empty object')
-  }
-  const stored = STORAGE_KEYS.filter(name => name in keys)
-  if (stored.length > 0) {
-    throw new TypeError(`its keys hold ${stored.join(' and ')}`)
-  }
-  for (const [name, value] of Object.entries(keys)) {
-    if (!['string', 'number', 'boolean'].includes(typeof value)) {
-      throw new TypeError(
-        `its keys' ${name} is not a string, number or boolean`
-      )
-    }
-  }
-  if (!isCount(transactions)) {
-    throw new TypeError(
-      `its transactions is not a whole number from ${STANDING_MIN_TRANSACTIONS} to ${STANDING_MAX_TRANSACTIONS}`
-    )
-  }
-  return {
-    walletType,
-    keys: keys as PluginKeys,
-    transactions
-  }
-}
+export const asStandingKey: Cleaner<StandingKey> = unwrapped(raw =>
+  asStandingKeyFields(naming(asRecord, 'it is not an object')(raw))
+)
+
+const asIndexEntry = asObject({
+  object: asMatching(OBJECT_NAME),
+  walletType: asMatching(WALLET_TYPE),
+  transactions: asCount
+})
 
 /** Cleans `index.json`, or throws naming what is wrong. */
-export function asStandingIndex(raw: unknown): StandingIndexEntry[] {
-  if (!isRecord(raw) || !Array.isArray(raw.keys)) {
-    throw new TypeError('it has no keys list')
-  }
-  return raw.keys.map((entry: unknown, index) => {
-    if (
-      !isRecord(entry) ||
-      typeof entry.object !== 'string' ||
-      !OBJECT_NAME.test(entry.object) ||
-      typeof entry.walletType !== 'string' ||
-      !WALLET_TYPE.test(entry.walletType) ||
-      !isCount(entry.transactions)
-    ) {
-      throw new TypeError(`its entry ${index} is not an object, type and count`)
-    }
-    return {
-      object: entry.object,
-      walletType: entry.walletType,
-      transactions: entry.transactions
-    }
-  })
-}
+export const asStandingIndex: Cleaner<StandingIndexEntry[]> = unwrapped(raw => {
+  const { keys } = naming(
+    asObject({ keys: asArray(asUnknown) }),
+    'it has no keys list'
+  )(raw)
+  return keys.map((entry, index) =>
+    naming(
+      asIndexEntry,
+      `its entry ${index} is not an object, type and count`
+    )(entry)
+  )
+})
 
 /** The object's text, its key object's JSON, and each value and line in that, for redact.ts. */
 function secretsOf(text: string, parsed: unknown): string[] {
@@ -179,6 +245,8 @@ export function makeStandingKeys(deps: StandingKeysDeps): StandingKeys {
       const bytes = await s3.getObject(space.key, space.bucket, object)
       return bytes?.toString('utf8')
     } catch (error) {
+      // A refusal, such as Mason's of the testing Space, stays a refusal:
+      if (error instanceof BlockedError || error instanceof Blocked) throw error
       throw failed(errorMessage(error))
     }
   }
