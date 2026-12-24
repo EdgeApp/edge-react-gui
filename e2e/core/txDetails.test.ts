@@ -253,6 +253,7 @@ describe('editTxNotes', () => {
     )
     const steps = device.steps().filter(step => step !== 'hierarchy')
     expect(steps).toEqual([
+      'screenSize',
       'tapOn Notes',
       'tapOn textInputModal.textInput',
       'tapOn textInputModal.clearIcon',
@@ -313,5 +314,65 @@ describe('editTxNotes', () => {
         'The transaction details show the notes "Peer note" after "Phone note" was saved; near the tiles it saw "Category", "Expense:E2E Peer", "Notes", "Peer note", "Save"'
       )
     )
+  })
+
+  it('scrolls the Notes title up out of the foot before it taps it', async () => {
+    const { clock } = makeFakeClock()
+    const { device } = notesScene()
+    const boundsOf: Record<string, NonNullable<HierarchyNode['bounds']>> = {
+      Notes: { x: 24, y: 2300, width: 120, height: 40 }
+    }
+    const screen = { x: 0, y: 0, width: 1179, height: 2556 }
+    const placed = makeFakeDevice({ screen: [], bounds: screen, boundsOf })
+    device.screenSize = placed.screenSize.bind(placed)
+    const hierarchy = device.hierarchy.bind(device)
+    device.hierarchy = async () => {
+      const tree = await hierarchy()
+      return {
+        ...tree,
+        children: (tree.children ?? []).map(node =>
+          node.text === 'Notes' && boundsOf.Notes != null
+            ? { ...node, bounds: boundsOf.Notes }
+            : node
+        )
+      }
+    }
+    let scrolls = 0
+    const scroll = device.scroll.bind(device)
+    device.scroll = async (...args) => {
+      ++scrolls
+      boundsOf.Notes = { ...boundsOf.Notes, y: boundsOf.Notes.y - 400 }
+      return await scroll(...args)
+    }
+    await editTxNotes(
+      makeDeviceContext(device, 'ios'),
+      'Phone note',
+      'phone',
+      clock
+    )
+    // 2300 is under the IP card, 1900 still past 70 %, 1500 in reach:
+    expect(scrolls).toBe(2)
+    expect(device.steps()).toContain('tapOn Notes')
+  })
+
+  it('fails saying where the title was and what was near the tiles when no modal opens', async () => {
+    const { clock } = makeFakeClock()
+    const device = makeFakeDevice({
+      screen: [...details('Peer note'), 'Save'],
+      bounds: { x: 0, y: 0, width: 1179, height: 2556 }
+    })
+    await expect(
+      editTxNotes(
+        makeDeviceContext(device, 'ios'),
+        'Phone note',
+        'phone',
+        clock
+      )
+    ).rejects.toThrow(
+      new CheckpointFailure(
+        'A tap on the Notes tile opened no notes modal (no textInputModal.textInput): the Notes title was on the screen; near the tiles the screen showed "Category", "Expense:E2E Peer", "Notes", "Peer note", "Save"'
+      )
+    )
+    expect(device.steps()).not.toContain('tapOn textInputModal.textInput')
   })
 })

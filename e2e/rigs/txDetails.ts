@@ -8,6 +8,7 @@ import { CheckpointFailure } from '../core/result'
 import {
   type Bounds,
   elementsIn,
+  middle,
   MISTYPED,
   readScreen,
   type ReadTiming
@@ -248,12 +249,87 @@ export async function openTxRow(
   await readTxDetails(ctx, role, timing)
 }
 
+/** How many scrolls `notesInReach` takes, at most, to bring the tile up. */
+const NOTES_SCROLLS = 3
 /**
- * Writes new notes on the details scene: the notes tile opens its text
- * modal, whose field is emptied and typed into, then Save, once the field
- * holds the notes. The modal's field is multiline, so Enter would add a
- * line: the keyboard is put away instead, since it can cover Save. Returns
- * once the scene shows the notes.
+ * Where a tap on the Notes title reaches its tile, as shares of the
+ * screen's height: under the header, and above the toasts and the tab bar
+ * at the foot (an "IP Validation Protection" card lies there after a new
+ * login).
+ */
+const REACH_TOP = 0.15
+const REACH_FOOT = 0.7
+
+/** The Notes title's own element, where the read gives its place. */
+const notesTitleIn = (screen: HierarchyNode): Bounds | undefined =>
+  elementsIn(screen)
+    .filter(
+      (element): element is typeof element & { bounds: Bounds } =>
+        element.text === NOTES_TITLE && element.bounds != null
+    )
+    .sort((a, b) => a.bounds.height - b.bounds.height)[0]?.bounds
+
+/** Where the Notes title is, for a failure: its middle as a share of the screen. */
+function placeOf(
+  title: Bounds | undefined,
+  listed: boolean,
+  height?: number
+): string {
+  if (title != null && height != null) {
+    return `the Notes title's middle was at ${Math.round(
+      (100 * middle(title)) / height
+    )}% of the screen's height`
+  }
+  return listed
+    ? 'the Notes title was on the screen'
+    : 'the screen did not list the Notes title'
+}
+
+/**
+ * Scrolls the details scene until the Notes title is where a tap reaches
+ * its tile, for at most `NOTES_SCROLLS` scrolls, and says where it was
+ * last. The tile is below the fold of a phone's details scene, and an
+ * iPhone lists it there too, so a tap by its text lands off the screen
+ * or under the tab bar and opens nothing. A read with no places (a fake
+ * phone's) is taken as in reach.
+ */
+async function notesInReach(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<string> {
+  const device = ctx.device(role)
+  const height = (await device.screenSize())?.height
+  let place = ''
+  for (let scrolls = 0; ; ++scrolls) {
+    const screen = await device.hierarchy()
+    const title = notesTitleIn(screen)
+    const listed = findInHierarchy(screen, { text: NOTES_TITLE }) != null
+    place = placeOf(title, listed, height)
+    if (height == null || (title == null && listed)) return place
+    if (
+      title != null &&
+      middle(title) > height * REACH_TOP &&
+      middle(title) < height * REACH_FOOT
+    ) {
+      return place
+    }
+    if (scrolls >= NOTES_SCROLLS) return place
+    await device.scroll({ direction: 'DOWN' })
+    await device.waitForAnimationToEnd({})
+  }
+}
+
+/**
+ * Writes new notes on the details scene. The Notes tile is an `EdgeRow`
+ * with an edit icon, whose whole face is one touchable with no id, over the
+ * title and the notes: so the tap is on the title, once `notesInReach` has
+ * brought it where a tap reaches it. That opens a `TextInputModal`, whose
+ * field (`textInputModal.textInput`) is emptied by its clear icon
+ * (`textInputModal.clearIcon`) and typed into, then its one button, Save,
+ * once the field holds the notes. The modal's field is multiline, so Enter
+ * would add a line: the keyboard is put away instead, since it can cover
+ * Save. Returns once the scene shows the notes. A tap that opens no modal
+ * fails saying where the title was and the texts around the tiles.
  */
 export async function editTxNotes(
   ctx: EdgeE2eContext,
@@ -262,7 +338,26 @@ export async function editTxNotes(
   timing: ReadTiming = {}
 ): Promise<void> {
   const device = ctx.device(role)
+  const place = await notesInReach(ctx, role)
   await tapFirm(device, buttonNamed(ctx, NOTES_TITLE, role))
+  let seen: ShownText[] = []
+  const opened = await readScreen(
+    device,
+    screen => {
+      seen = shownTexts(screen)
+      return findInHierarchy(screen, { id: NOTES_FIELD }) != null
+        ? true
+        : undefined
+    },
+    { ...timing, limitMs: ELEMENT_TIMEOUT_MS }
+  )
+  if (opened == null) {
+    throw new CheckpointFailure(
+      `A tap on the ${NOTES_TITLE} tile opened no notes modal (no ${NOTES_FIELD}): ${place}; near the tiles the screen showed ${textsNearTiles(
+        seen
+      )}`
+    )
+  }
   await tapFirm(device, { id: NOTES_FIELD })
   await tapFirm(device, { id: NOTES_CLEAR })
   await device.inputText({ text: notes })
