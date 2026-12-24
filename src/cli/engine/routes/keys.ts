@@ -302,6 +302,34 @@ export const getDisplayPublicKey = route({
 })
 
 /**
+ * Export the public key for display, as separate named parts.
+ *
+ * The same material as `get-display-public-key`, split so each value can be
+ * used on its own: one xpub per address format, or the separate keys of a
+ * privacy coin. A part marked `secret`, such as a private view key, shows a
+ * wallet's history to anyone who has it.
+ */
+export const getDisplayPublicKeyParts = route({
+  core: 'account.getDisplayPublicKeyParts',
+  method: 'GET',
+  path: '/account/{sessionId}/get-display-public-key-parts',
+  cli: 'get-display-public-key-parts',
+  query: asWalletIdQuery,
+  returns: asObject({ parts: asDisplayKeyParts }),
+  errors: ['WALLET_NOT_FOUND', 'AMBIGUOUS_WALLET_ID', 'WALLET_NOT_RUNNING'],
+
+  async handler(ctx) {
+    const account = getAccount(ctx)
+    const parts = await displayKey(
+      account,
+      walletIdFor(account, ctx),
+      async walletId => await account.getDisplayPublicKeyParts(walletId)
+    )
+    return { parts }
+  }
+})
+
+/**
  * List chains a wallet can split into.
  *
  * Forked-chain support: which wallet types can be derived from these keys.

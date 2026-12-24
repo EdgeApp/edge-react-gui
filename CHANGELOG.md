@@ -4,6 +4,7 @@
 
 - added: Every secret the CLI takes also reads from its own environment variable — `EDGE_CLI_PASSWORD`, `EDGE_CLI_PIN`, `EDGE_CLI_LOGIN_KEY`, `EDGE_CLI_DATA_KEY` and the rest — because `ps` shows a command line to every user on the host. `check-password-rules`, `admin-repo-list` and `admin-repo-get` take their secret in a POST body rather than a query string.
 - added: Edge CLI (`edge-cli`) and its engine daemon, with a 119-route JSON REST API, generated help and an OpenAPI reference
+- added: `get-display-private-key-parts` and `get-display-public-key-parts` CLI commands
 - changed: `npm run precommit`, `npm run verify` and CI gained the CLI's gates. The husky hook runs the five documentation gates, `cli:manifest:check`, `cli:plugins:check`, `test:cli:node-safe` and `test:cli:offline` only when a commit stages one of the paths `scripts/util/cliGatePaths.js` lists, so a commit elsewhere pays nothing. `verify` adds those plus `test:all`, which builds the rollup bundle and runs the offline suites against it. Travis runs all of them unconditionally, plus `docs:api:committed`, which fails on a stale committed artifact. The offline suites spawn a real engine daemon on a Unix socket under a temporary data directory; they need no network and no API key.
 - changed: Get Seed shows each part of a wallet's keys in its own labeled row with a copy button
 - changed: View XPub and Private View Key show each key in its own labeled row with a copy button

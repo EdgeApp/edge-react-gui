@@ -5,7 +5,8 @@ import {
   displayKey,
   getDisplayPrivateKey,
   getDisplayPrivateKeyParts,
-  getDisplayPublicKey
+  getDisplayPublicKey,
+  getDisplayPublicKeyParts
 } from '../../cli/engine/routes/keys'
 import { makeFakeWalletAccount } from '../../util/fake/fakeDisklet'
 
@@ -103,34 +104,46 @@ describe('the display key routes', () => {
     }
   })
 
-  it('answers the private parts just as core gave them', async () => {
-    const asked: string[] = []
-    const ctx = makeCtx({
-      getDisplayPrivateKeyParts: async walletId => {
-        asked.push(walletId)
-        return PARTS
-      }
-    })
-    expect(await getDisplayPrivateKeyParts.handler(ctx)).toStrictEqual({
-      parts: PARTS
-    })
-    expect(asked).toStrictEqual([WALLET_ID])
-  })
+  const PARTS_ROUTES = [
+    {
+      method: 'getDisplayPrivateKeyParts',
+      route: getDisplayPrivateKeyParts
+    },
+    { method: 'getDisplayPublicKeyParts', route: getDisplayPublicKeyParts }
+  ] as const
 
-  it('says the wallet is not running when the parts need an engine', async () => {
-    const ctx = makeCtx(
-      {
-        getDisplayPrivateKeyParts: async () => {
-          throw new Error('Wallet id wallet-1 does not exist in this account')
+  it.each(PARTS_ROUTES)(
+    'answers $method just as core gave it',
+    async ({ method, route }) => {
+      const asked: string[] = []
+      const ctx = makeCtx({
+        [method]: async (walletId: string) => {
+          asked.push(walletId)
+          return PARTS
         }
-      },
-      []
-    )
-    await expect(getDisplayPrivateKeyParts.handler(ctx)).rejects.toMatchObject({
-      code: 'WALLET_NOT_RUNNING',
-      status: 409
-    })
-  })
+      })
+      expect(await route.handler(ctx)).toStrictEqual({ parts: PARTS })
+      expect(asked).toStrictEqual([WALLET_ID])
+    }
+  )
+
+  it.each(PARTS_ROUTES)(
+    'says the wallet is not running when $method needs an engine',
+    async ({ method, route }) => {
+      const ctx = makeCtx(
+        {
+          [method]: async () => {
+            throw new Error('Wallet id wallet-1 does not exist in this account')
+          }
+        },
+        []
+      )
+      await expect(route.handler(ctx)).rejects.toMatchObject({
+        code: 'WALLET_NOT_RUNNING',
+        status: 409
+      })
+    }
+  )
 
   it('answers each string form under `key`', async () => {
     const ctx = makeCtx({

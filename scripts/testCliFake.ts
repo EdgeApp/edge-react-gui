@@ -994,6 +994,10 @@ function main(): void {
     ok('get-raw-public-key', 'get-raw-public-key', w)
     ok('get-raw-private-key', 'get-raw-private-key', w)
     ok('get-display-public-key', 'get-display-public-key', w)
+    checkKeyParts(
+      'get-display-public-key-parts answers named parts',
+      ok('get-display-public-key-parts', 'get-display-public-key-parts', w)
+    )
     ok('get-display-private-key', 'get-display-private-key', w)
     checkKeyParts(
       'get-display-private-key-parts answers named parts',

@@ -1079,6 +1079,23 @@
       ]
     },
     {
+      "command": "get-display-public-key-parts",
+      "method": "GET",
+      "path": "/account/{sessionId}/get-display-public-key-parts",
+      "usage": "get-display-public-key-parts --wallet-id=<walletId>",
+      "help": "Export the public key for display, as separate named parts.",
+      "needsSession": true,
+      "args": [
+        {
+          "flag": "wallet-id",
+          "field": "walletId",
+          "target": "query",
+          "kind": "string",
+          "required": true
+        }
+      ]
+    },
+    {
       "command": "get-item",
       "method": "GET",
       "path": "/account/{sessionId}/get-item",
