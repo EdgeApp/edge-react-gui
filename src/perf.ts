@@ -37,6 +37,13 @@ new PerformanceObserver(list => {
 // Native Measurements
 //
 
+const LAUNCH_MARK_NAMES = [
+  'nativeLaunchStart',
+  'nativeLaunchEnd',
+  'runJsBundleStart',
+  'runJsBundleEnd'
+]
+
 // Launch:
 new PerformanceObserver(list => {
   const entries = list.getEntries()
@@ -48,15 +55,25 @@ new PerformanceObserver(list => {
   )
 
   if (hasLaunchFinished && hasBundleFinished) {
+    // After a JS reload in development, iOS sends the launch's
+    // `nativeLaunchStart` and `nativeLaunchEnd` again, with the reload's own
+    // `runJsBundleEnd`, but no `runJsBundleStart`: React Native resets its
+    // startup times right after it records that one. Measuring from a missing
+    // mark throws, and a reload is not a launch to measure.
+    const missingNames = LAUNCH_MARK_NAMES.filter(
+      name => performance.getEntriesByName(name).length === 0
+    )
+    if (missingNames.length > 0) {
+      console.log(
+        `PERF: launch not measured, missing ${missingNames.join(', ')}`,
+        '(expected after a JS reload on iOS)'
+      )
+      return
+    }
+
     performance.measure('nativeLaunch', 'nativeLaunchStart', 'nativeLaunchEnd')
     performance.measure('runJsBundle', 'runJsBundleStart', 'runJsBundleEnd')
     performance.measure('fullLaunch', 'nativeLaunchStart', 'runJsBundleEnd')
-
-    // Clear mark entries:
-    performance.clearMarks('nativeLaunchStart')
-    performance.clearMarks('nativeLaunchEnd')
-    performance.clearMarks('runJsBundleStart')
-    performance.clearMarks('runJsBundleEnd')
   }
 }).observe({ type: 'react-native-mark', buffered: true })
 
