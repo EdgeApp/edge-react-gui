@@ -101,8 +101,11 @@ interface TapTarget {
 
 /**
  * Procaptcha has no entry: Prosopo serves its widget live and has moved the
- * checkbox before, so only the checkbox's own element is tapped there. Its
- * label has the same text on both phones, which `findCheckbox` tells apart.
+ * checkbox before, so only the checkbox's own element is tapped there. The
+ * label beside the checkbox has the checkbox's own text and is listed first
+ * on both phones, so a selector by that text, like hcaptcha's, would tap the
+ * label. `tappableCheckbox` picks the checkbox by its type, `CheckBox` or
+ * `Switch`.
  */
 const TAP_TARGETS: Record<Exclude<CaptchaProvider, 'procaptcha'>, TapTarget> = {
   hcaptcha: {
@@ -371,7 +374,8 @@ function widgetBox(root: HierarchyNode, { size }: Widget, box: Box): Box {
 /**
  * Taps the checkbox of a provider's widget: by its element, or where the
  * page draws it on a phone that lists no such element. Procaptcha's is only
- * ever tapped by its element, once that is there. For the others the log says
+ * ever tapped by its element, once that is there, and a phone that never
+ * lists it is a harness error (`waitForCheckbox`). For the others the log says
  * which way it was, since a tap at a fixed point can miss a widget whose
  * provider has changed it.
  */
@@ -409,14 +413,21 @@ export const MOST_TAPS = 10
 /** How long the reads after such a tap look for the widget at work. */
 const REACTION_MS = 2000
 
-const findCheckbox = (
-  root: HierarchyNode,
-  label: string
-): HierarchyNode | undefined =>
+/**
+ * Procaptcha's checkbox when it is there to tap: an element of one of
+ * `CHECKBOX_TYPES` with the widget's text and a box with an area. Phones also
+ * list it with an empty box, which is not there by this, before a tap and
+ * while the widget works alike. Every check of the checkbox goes through here.
+ */
+const tappableCheckbox = (root: HierarchyNode): Box | undefined =>
   findNode(
     root,
-    ({ text, type }) => text === label && CHECKBOX_TYPES.includes(type ?? '')
-  )
+    ({ text, type, bounds }) =>
+      text === WIDGETS.procaptcha.shows &&
+      CHECKBOX_TYPES.includes(type ?? '') &&
+      bounds != null &&
+      hasArea(bounds)
+  )?.bounds
 
 /**
  * Taps Procaptcha's widget after it has refused the user, and requires that
@@ -437,18 +448,19 @@ export async function tapRefusedWidget(
   const { shows } = WIDGETS.procaptcha
   for (let tap = 1; tap <= MOST_TAPS; ++tap) {
     // This waits for the checkbox first, so an earlier tap's spinner does not
-    // count for this one:
-    await tapWidget(ctx, 'procaptcha', role)
+    // count for this one. From the second tap on, it waits for a checkbox
+    // that this rig's own tap took away:
+    await tapCenter(device, await waitForCheckbox(ctx, role, tap > 1))
     const working = await readUntil(device, REACTION_MS, tree =>
       findInHierarchy(tree, { text: CHALLENGE_TITLE }) != null &&
       findInHierarchy(tree, { text: shows }) != null &&
-      findCheckbox(tree, shows) == null
+      tappableCheckbox(tree) == null
         ? true
         : undefined
     )
     if (working === true) {
       ctx.log(`the refused widget took tap ${tap}`)
-      await waitForCheckbox(ctx, role)
+      await waitForCheckbox(ctx, role, true)
       return
     }
   }
@@ -458,24 +470,34 @@ export async function tapRefusedWidget(
 }
 
 /**
- * Waits until Procaptcha's checkbox is there to tap, and answers its box. The
- * challenge must still be open when the wait is up.
+ * Waits until Procaptcha's checkbox is there to tap, and answers its box.
+ * When the wait is up without one, a challenge that has gone is the app's
+ * failure, and so is a checkbox that does not come back `afterTap`, once a tap
+ * of the rig's own took it away. Otherwise the phone lists no checkbox on the
+ * open challenge's page, as a phone that shows the page as one empty view
+ * does: the app drew the challenge, and the hierarchy is missing the page, so
+ * that is a harness error.
  */
 async function waitForCheckbox(
   ctx: EdgeE2eContext,
-  role?: string
+  role?: string,
+  afterTap: boolean = false
 ): Promise<{ bounds: Box }> {
   let last: HierarchyNode = {}
   const bounds = await readUntil(ctx.device(role), ELEMENT_TIMEOUT_MS, tree => {
     last = tree
-    const box = findCheckbox(tree, WIDGETS.procaptcha.shows)?.bounds
-    return box != null && hasArea(box) ? box : undefined
+    return tappableCheckbox(tree)
   })
-  if (bounds == null) {
-    requireChallenge(last)
-    throw new CheckpointFailure('The procaptcha widget shows no checkbox')
+  if (bounds != null) return { bounds }
+  requireChallenge(last)
+  if (afterTap) {
+    throw new CheckpointFailure(
+      'The procaptcha checkbox did not come back after a tap'
+    )
   }
-  return { bounds }
+  throw new HarnessError(
+    'The phone listed no procaptcha checkbox to tap on the open challenge'
+  )
 }
 
 /**
