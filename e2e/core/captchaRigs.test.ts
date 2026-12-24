@@ -794,30 +794,26 @@ describe('tapRefusedWidget', () => {
 })
 
 describe('widgetRegions', () => {
-  it.each(['recaptcha' as const, 'procaptcha' as const])(
-    "is %s's box alone, whose notice is an element",
-    async provider => {
-      const height = provider === 'recaptcha' ? 77 : 81
-      const ios = makeFakeDevice({ screen: OPEN, elements: [iosPage()] })
-      expect(await widgetRegions(contextOf(ios), provider, 'phone')).toEqual([
-        { include: { x: 45, y: 234, width: 303, height } }
-      ])
-      const android = makeFakeDevice({
-        screen: OPEN,
-        elements: [androidPage()]
-      })
-      expect(await widgetRegions(contextOf(android), provider)).toEqual([
-        {
-          include: {
-            x: 190.75,
-            y: 622,
-            width: 303 * 3.5,
-            height: height * 3.5
-          }
+  it("is recaptcha's box alone, whose notice is an element", async () => {
+    const ios = makeFakeDevice({ screen: OPEN, elements: [iosPage()] })
+    expect(await widgetRegions(contextOf(ios), 'recaptcha', 'phone')).toEqual([
+      { include: { x: 45, y: 234, width: 303, height: 77 } }
+    ])
+    const android = makeFakeDevice({
+      screen: OPEN,
+      elements: [androidPage()]
+    })
+    expect(await widgetRegions(contextOf(android), 'recaptcha')).toEqual([
+      {
+        include: {
+          x: 190.75,
+          y: 622,
+          width: 303 * 3.5,
+          height: 77 * 3.5
         }
-      ])
-    }
-  )
+      }
+    ])
+  })
 
   it("leaves out hcaptcha's notice, which no element has the box of", async () => {
     const device = makeFakeDevice({ screen: OPEN, elements: [iosPage()] })

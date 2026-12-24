@@ -8,7 +8,6 @@ import {
   checkWidget,
   holdChallenge,
   openChallenge,
-  PROCAPTCHA_NOTICE,
   PROCAPTCHA_REFUSAL,
   releaseChallenge,
   requireUnanswered,
@@ -17,7 +16,6 @@ import {
   tapWidget,
   waitForChallenge,
   whileHeld,
-  widgetRegions,
   widgetText,
   withCaptcha
 } from '../../../rigs/captcha'
@@ -62,6 +60,14 @@ export default defineHarness({
   apps: ['edge-ios', 'edge-android'],
   minutes: { passes: 4, fails: 3 },
   scenarios: {
+    /**
+     * The widget is Prosopo's live script, which changes its layout without
+     * notice, so its look is no check of the app and no golden compares it.
+     * What shows the widget works is checked instead: its text, its checkbox
+     * and the tap on it, its checked state while the challenge is held, the
+     * answer the login server verifies with Prosopo, and the account made
+     * and Home.
+     */
     async passes(ctx) {
       const credentials = ctx.newCredentials()
 
@@ -76,11 +82,7 @@ export default defineHarness({
           expect: [
             { text: CHALLENGE_TITLE_SELECTOR },
             { text: widgetText('procaptcha') }
-          ],
-          golden: {
-            pointRegions: await widgetRegions(ctx, 'procaptcha', 'phone'),
-            mask: [{ text: PROCAPTCHA_NOTICE }]
-          }
+          ]
         })
         await checkWidget(ctx, 'procaptcha', 'phone')
         await whileHeld(ctx, 'procaptcha', since, 'phone', async () => {
@@ -89,11 +91,7 @@ export default defineHarness({
             expect: [
               { text: CHALLENGE_TITLE_SELECTOR },
               { text: widgetText('procaptcha') }
-            ],
-            golden: {
-              pointRegions: await widgetRegions(ctx, 'procaptcha', 'phone'),
-              mask: [{ text: PROCAPTCHA_NOTICE }]
-            }
+            ]
           })
         })
         await releaseChallenge(ctx, 'procaptcha-pass', held)
