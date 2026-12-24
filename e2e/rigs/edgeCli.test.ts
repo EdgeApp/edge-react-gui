@@ -798,19 +798,32 @@ describe('cliTxNotesByNewLogins', () => {
 
   /**
    * A peer whose transaction gets the note at the given login, and, with
-   * `incoming`, a newer one ahead of it in the list from the first.
+   * `incoming`, a newer one ahead of it in the list from the first. Its
+   * session is signed in at the start, and, as the CLI's is, signed out by
+   * `logout` and by nothing else; `logout` without one is a usage error.
+   * `refused` answers a login in place of signing in.
    */
   function peer(
     notesAt: number,
     incoming = false,
-    countAt: (login: number) => number = () => 2
+    countAt: (login: number) => number = () => 2,
+    refused: (login: number) => FakeCliAnswer | undefined = () => undefined
   ): {
     ctx: ReturnType<typeof makeCliContext>['ctx']
     calls: string[][]
   } {
     let logins = 0
+    let signedIn = true
     return makeCliContext(([command]) => {
-      if (command === 'login-with-password') ++logins
+      if (command === 'logout') {
+        if (!signedIn) return { code: 2, stderr: 'Please log in first' }
+        signedIn = false
+      }
+      if (command === 'login-with-password') {
+        const refusal = refused(++logins)
+        if (refusal != null) return refusal
+        signedIn = true
+      }
       if (command === 'wait-for-all-wallets')
         return json({ unloadedWallets: [] })
       if (command === 'currency-wallets')
@@ -917,6 +930,88 @@ describe('cliTxNotesByNewLogins', () => {
         } s: new login 2 failed: edge-cli's wallet knows of 1 transactions within 80 s, not the 2 it held`
       )
     )
+  })
+
+  it('signs in again after a refused sign-in, with no logout the CLI would refuse', async () => {
+    const { ctx, calls } = peer(2, false, undefined, login =>
+      login === 1
+        ? {
+            code: 3,
+            stderr: JSON.stringify({
+              error: {
+                code: 'PASSWORD_ERROR',
+                message: 'Invalid password',
+                status: 401
+              }
+            })
+          }
+        : undefined
+    )
+    const { clock, sleeps } = makeFakeClock()
+    await cliTxNotesByNewLogins(ctx, ACCOUNT, WALLET, 'Phone note', { clock })
+    const commands = calls.map(([command]) => command)
+    expect(commands.slice(0, 3)).toEqual([
+      'logout',
+      'login-with-password',
+      'login-with-password'
+    ])
+    expect(commands.filter(command => command === 'logout')).toHaveLength(1)
+    expect(sleeps).toEqual([PEER_RELOGIN_PAUSE_MS])
+  })
+
+  it('reports a sign-in refused to the last as how the last try failed', async () => {
+    const { ctx, calls } = peer(1, false, undefined, () => ({
+      code: 3,
+      stderr: JSON.stringify({
+        error: {
+          code: 'PASSWORD_ERROR',
+          message: 'Invalid password',
+          status: 401
+        }
+      })
+    }))
+    const { clock } = makeFakeClock()
+    const error = await cliTxNotesByNewLogins(
+      ctx,
+      ACCOUNT,
+      WALLET,
+      'Phone note',
+      { clock }
+    ).catch((error: unknown) => error)
+    const logins = calls.filter(
+      ([command]) => command === 'login-with-password'
+    ).length
+    expect(error).toBeInstanceOf(CheckpointFailure)
+    expect((error as Error).message).toBe(
+      `edge-cli's transaction does not have the notes "Phone note" after ${logins} new logins in ${
+        PEER_RELOGIN_MS / 1000
+      } s: new login ${logins} failed: edge-cli login-with-password exited 3: PASSWORD_ERROR: Invalid password`
+    )
+    expect(calls.filter(([command]) => command === 'logout')).toHaveLength(1)
+  })
+
+  it("throws the harness's failure at once, with no pause and no second login", async () => {
+    const { ctx, calls } = peer(2, false, undefined, () => ({
+      code: 2,
+      stderr: 'Unknown option --username'
+    }))
+    const { clock, sleeps } = makeFakeClock()
+    const error = await cliTxNotesByNewLogins(
+      ctx,
+      ACCOUNT,
+      WALLET,
+      'Phone note',
+      { clock }
+    ).catch((error: unknown) => error)
+    expect(error).toEqual(
+      new HarnessError(
+        'edge-cli login-with-password exited 2, a usage error: Unknown option --username'
+      )
+    )
+    expect(
+      calls.filter(([command]) => command === 'login-with-password')
+    ).toHaveLength(1)
+    expect(sleeps).toEqual([])
   })
 
   it('says only "other notes" for a note it was not told it may quote', async () => {

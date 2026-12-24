@@ -947,15 +947,19 @@ export const PEER_RELOGIN_PAUSE_MS = 10000
 
 /**
  * Waits, by new logins, until the wallet's transaction `txid` has these
- * notes. A signed-in session of edge-core-js never reads a
+ * notes. The CLI is signed in when it is called. A signed-in session of
+ * edge-core-js never reads a
  * changed transaction file again (EdgeApp/edge-core-js#759), and a login
  * that has synced before reads the wallet from local storage and pulls the
  * store in the background, so a change that lands after the wallet loaded
- * stays unseen. So each try is a real new login: sign out, sign in, wait for
+ * stays unseen. So each try is a real new login: sign out (only while
+ * signed in: after a refused sign-in the CLI has no session, and its
+ * `logout` would be a usage error), sign in, wait for
  * the wallets and the history (for no longer than the time left), then
  * `wallet-sync` so the store has what the server holds, and read the
  * transaction by its id. A try that fails as the product does counts as one
- * that did not see the notes. It tries until `PEER_RELOGIN_MS` has passed,
+ * that did not see the notes; any other failure, such as a usage error, is
+ * thrown at once. It tries until `PEER_RELOGIN_MS` has passed,
  * and fails with the time that passed and what the last try read: a note
  * in `quotable` by its text, any other only as "other notes", or how that
  * try failed.
@@ -977,11 +981,16 @@ export async function cliTxNotesByNewLogins(
   } = clock
   const started = now()
   const deadline = started + PEER_RELOGIN_MS
+  let signedIn = true
   for (let tries = 1; ; ++tries) {
     let lacked: string
     try {
-      await cliLogout(ctx)
+      if (signedIn) {
+        await cliLogout(ctx)
+        signedIn = false
+      }
       await cliSignIn(ctx, account)
+      signedIn = true
       await cliWalletNames(ctx)
       await cliWaitForTransactions(
         ctx,
