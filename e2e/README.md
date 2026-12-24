@@ -284,9 +284,12 @@ rig and helper it reaches by imports, it refuses:
 
 Under the rule `secret-keys`, it refuses the same way the name of a CLI command that gives away a key: `get-display-private-key`, `get-raw-private-key`, `all-keys`, `get-wallet-info`, `get-login-key`, `otp-key`, `get-pin` and `admin-repo-get`, which answer keys or the PIN (and which `ctx.cli` refuses every scenario at run time, as `KEY_EXPORT_COMMANDS` in `core/cliCalls.ts`), and `approve-login-request`, which hands the account's keys to the app that asked. A new one joins `KEY_COMMANDS` in `core/lint.ts`, or `KEY_EXPORT_COMMANDS` when every scenario must be refused it.
 
-A spec that takes a [standing key](#standing-keys) (any property access
-named `standingKeys`, as `ctx.standingKeys(…)`) is held to the same walk under
-the rules `standing-spend` and `standing-keys`, whatever its world.
+A spec that takes a [standing key](#standing-keys) is held to the same walk
+under the rules `standing-spend` and `standing-keys`, whatever its world. It
+takes one when it, or any rig or helper it reaches, names `standingKeys`: a
+property read (`ctx.standingKeys(…)`), a destructured binding, a parameter or
+any other name (`{ standingKeys }`), or an element read
+(`ctx['standingKeys']`).
 
 These rules also run on their own when `run`, or a lane, loads such a spec for a scenario: a violation blocks the scenario before it starts (in a `run`, before anything is built, brought up or leased), naming the rule, the file and the line. So a spec tried before any commit or CI is refused too.
 
