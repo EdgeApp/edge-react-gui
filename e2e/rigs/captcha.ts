@@ -62,11 +62,9 @@ interface Widget {
   notice?: Box
 }
 
-/** The notices of the providers' test keys that the hierarchy has a box for. */
+/** The notice of reCAPTCHA's test key, which the hierarchy has a box for. */
 export const RECAPTCHA_NOTICE =
   'This reCAPTCHA is for testing purposes only. Please report to the site admin if you are seeing this.'
-export const PROCAPTCHA_NOTICE =
-  '⚠ Test mode: this site key ALWAYS PASSES. Do not use in production.'
 
 /** What Prosopo's own widget says once it has refused the user. */
 export const PROCAPTCHA_REFUSAL =
