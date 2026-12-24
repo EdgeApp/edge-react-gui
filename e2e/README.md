@@ -159,8 +159,11 @@ its duress PIN), `cliReceiveAddress` (a wallet's first address, for the
 payment links `core/appLinks.ts` spells), and, for a wallet's transactions,
 `cliWaitForTransactions` (until the wallet knows of a count, for up to
 `PEER_SYNC_MS`), `cliNewestTxid`, `cliSaveTxMetadata` (payee, category and
-notes as one JSON field) and `cliWaitForTxNotes` (until the newest
-transaction has the notes a phone wrote), none of which prints an answer;
+notes as one JSON field), `cliWalletSync` (pushes and pulls the wallet's
+store before it answers) and `cliTxNotesByNewLogins` (reads a transaction by
+its txid after each of repeated new logins, until it has the notes a phone
+wrote, for up to `PEER_RELOGIN_MS`), none of which prints an answer or, when
+it fails, what the CLI said;
 `rigs/txDetails.ts` opens a wallet's transactions on the phone, waits for a
 row by its payee, and reads and edits the details scene's notes.
 `tests/sync/crossDevice/standingKeys.e2e.ts` uses both to prove that
