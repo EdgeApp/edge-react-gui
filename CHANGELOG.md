@@ -16,6 +16,8 @@
 - fixed: A settings change made while the account's settings could not be read is refused with a message, where it was written over them with defaults, and for synced settings those defaults reached every device.
 - fixed: Choosing a wallet no longer replaces the saved list of recent wallets with that one wallet when the account's settings failed to load at login.
 - fixed: Exports give every fiat amount its transaction's sign, so a send whose fiat amount was edited no longer exports as positive beside computed negative amounts, and a transfer's network-fee row carries the fee's fiat value, where it carried 0 and the transfer row kept the fee's value as well.
+- fixed: Max sends above the spending limit ask for the PIN before they can be confirmed
+- fixed: Sends of an asset with no exchange rate ask for the PIN when a spending limit is on
 
 ## 4.53.3 (staging)
 

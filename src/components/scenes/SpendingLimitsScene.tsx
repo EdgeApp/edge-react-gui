@@ -88,6 +88,7 @@ export const SpendingLimitsScene = (props: Props): React.ReactElement => {
             </EdgeText>
           </View>
           <SettingsSwitchRow
+            testID="spendingLimitSwitch"
             value={transactionIsEnabled}
             onPress={handleTransactionIsEnabledChanged}
           />
