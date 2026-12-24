@@ -60,7 +60,8 @@ tags:
       - assertVisible: "Private View Key"
       - assertVisible: "Warning"
       - assertVisible: ".*private view key allows the receiver to see the balance.*"
-      - assertVisible: "Copy"
+      - assertVisible:
+          id: 'keyPart\..*'
       # Validate view key format for this network
       - assertVisible:
           text: ${output.walletFormats[output.walletNames[output.index]]}

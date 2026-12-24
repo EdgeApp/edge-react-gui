@@ -186,3 +186,120 @@ describe('walletListMenuAction getSeed', () => {
     ])
   })
 })
+
+describe('walletListMenuAction public keys', () => {
+  const ZPUB: EdgeDisplayKeyPart = {
+    name: 'bip84Xpub',
+    value: 'zpub1',
+    secret: true
+  }
+  const YPUB: EdgeDisplayKeyPart = {
+    name: 'bip49Xpub',
+    value: 'ypub1',
+    secret: true
+  }
+  const UNSTRUCTURED: EdgeDisplayKeyPart = {
+    name: 'unstructured',
+    value: 'zpub1\nypub1',
+    secret: true
+  }
+  const XPUB_EXPLORER = 'https://explorer.example/xpub/%s'
+  const showSpy = jest.spyOn(Airship, 'show')
+
+  /** Runs a menu action and returns the props of the modal it shows. */
+  async function getModalProps(
+    option: 'viewXPub' | 'viewPrivateViewKey',
+    parts: EdgeDisplayKeyPart[],
+    xpubExplorer?: string
+  ): Promise<React.ComponentProps<typeof KeyPartsModal>> {
+    const getDisplayPublicKeyParts = jest.fn(async (walletId: string) => parts)
+    const getState: any = () => ({
+      core: {
+        account: {
+          currencyWallets: {
+            [WALLET_ID]: {
+              currencyInfo: { xpubExplorer },
+              id: WALLET_ID,
+              name: 'My Wallet'
+            }
+          },
+          getDisplayPublicKeyParts
+        }
+      }
+    })
+    const thunk = walletListMenuAction(
+      fakeNavigation as any,
+      WALLET_ID,
+      option,
+      null,
+      []
+    )
+    await thunk(jest.fn() as any, getState)
+
+    expect(getDisplayPublicKeyParts.mock.calls).toEqual([[WALLET_ID]])
+    expect(showSpy).toHaveBeenCalledTimes(1)
+    const modal = showSpy.mock.calls[0][0](
+      fakeAirshipBridge
+    ) as React.ReactElement<React.ComponentProps<typeof KeyPartsModal>>
+    expect(modal.type).toBe(KeyPartsModal)
+    expect(modal.props.parts).toEqual(parts)
+    return modal.props
+  }
+
+  beforeEach(() => {
+    showSpy.mockReset()
+    showSpy.mockResolvedValue(undefined)
+  })
+
+  it('offers Copy All for two xpubs, one per line', async () => {
+    const props = await getModalProps('viewXPub', [ZPUB, YPUB])
+
+    expect(props.title).toBe(lstrings.fragment_wallets_view_xpub)
+    expect(props.copyAllText).toBe('zpub1\nypub1')
+    expect(props.explorerUrl).toBeUndefined()
+    expect(props.warning).toBeUndefined()
+  })
+
+  it.each<[string, EdgeDisplayKeyPart[]]>([
+    ['one xpub', [ZPUB]],
+    ['an unstructured part', [UNSTRUCTURED]],
+    [
+      'EOS keys',
+      [
+        { name: 'activePublicKey', value: 'EOS1', secret: false },
+        { name: 'ownerPublicKey', value: 'EOS2', secret: false }
+      ]
+    ]
+  ])('does not offer Copy All for %s', async (_name, parts) => {
+    const props = await getModalProps('viewXPub', parts)
+
+    expect(props.copyAllText).toBeUndefined()
+  })
+
+  it.each<[string, EdgeDisplayKeyPart[], string | undefined]>([
+    ['the newest xpub', [ZPUB, YPUB], 'https://explorer.example/xpub/zpub1'],
+    [
+      'an unstructured part',
+      [UNSTRUCTURED],
+      'https://explorer.example/xpub/zpub1\nypub1'
+    ],
+    ['nothing without a key', [], undefined]
+  ])('explores %s', async (_name, parts, url) => {
+    const props = await getModalProps('viewXPub', parts, XPUB_EXPLORER)
+
+    expect(props.explorerUrl).toBe(url)
+  })
+
+  it('shows private view keys with the warning and no buttons', async () => {
+    const props = await getModalProps('viewPrivateViewKey', [
+      { name: 'address', value: '4abc', secret: false },
+      { name: 'privateViewKey', value: 'beef', secret: true }
+    ])
+
+    expect(props.title).toBe(lstrings.fragment_wallets_view_private_view_key)
+    expect(props.warning).toContain('My Wallet')
+    expect(props.copyAllText).toBeUndefined()
+    expect(props.explorerUrl).toBeUndefined()
+    expect(props.showOk).toBeUndefined()
+  })
+})

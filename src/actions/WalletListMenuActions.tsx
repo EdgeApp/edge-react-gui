@@ -1,25 +1,16 @@
-import Clipboard from '@react-native-clipboard/clipboard'
 import type { EdgeCurrencyInfo, EdgeTokenId } from 'edge-core-js'
 import * as React from 'react'
 import { Linking } from 'react-native'
 import { sprintf } from 'sprintf-js'
 
-import {
-  type ButtonInfo,
-  ButtonsModal
-} from '../components/modals/ButtonsModal'
+import { ButtonsModal } from '../components/modals/ButtonsModal'
 import { KeyPartsModal } from '../components/modals/KeyPartsModal'
 import { RawTextModal } from '../components/modals/RawTextModal'
 import {
   EditWalletSettingsModal,
   type WalletSettingsResult
 } from '../components/modals/WalletSettingsModal'
-import {
-  Airship,
-  showError,
-  showToast
-} from '../components/services/AirshipInstance'
-import { Alert } from '../components/themed/Alert'
+import { Airship, showError } from '../components/services/AirshipInstance'
 import { Paragraph } from '../components/themed/EdgeText'
 import { deleteLoanAccount } from '../controllers/loan-manager/redux/actions'
 import { lstrings } from '../locales/strings'
@@ -51,6 +42,9 @@ export type WalletListMenuKey =
   | string // for split keys like splitbitcoincash, splitethereum, etc.
 
 const HEDERA_PLUGIN_IDS = ['hedera', 'hederatestnet']
+
+/** The parts of a wallet's public keys that are xpubs. */
+const XPUB_PART_NAMES = ['bip32Xpub', 'bip44Xpub', 'bip49Xpub', 'bip84Xpub']
 
 export function walletListMenuAction(
   navigation: WalletsTabSceneProps<
@@ -215,64 +209,55 @@ export function walletListMenuAction(
         })
       }
     }
-    case 'viewPrivateViewKey':
+    case 'viewPrivateViewKey': {
+      return async (dispatch, getState) => {
+        const state = getState()
+        const { account } = state.core
+        const wallet = account.currencyWallets[walletId]
+        const parts = await account.getDisplayPublicKeyParts(wallet.id)
+
+        await Airship.show(bridge => (
+          <KeyPartsModal
+            bridge={bridge}
+            title={lstrings.fragment_wallets_view_private_view_key}
+            parts={parts}
+            warning={sprintf(
+              lstrings.fragment_wallets_view_private_view_key_warning_s,
+              getWalletName(wallet)
+            )}
+          />
+        ))
+      }
+    }
+
     case 'viewXPub': {
       return async (dispatch, getState) => {
         const state = getState()
         const { account } = state.core
         const wallet = account.currencyWallets[walletId]
         const { xpubExplorer } = wallet.currencyInfo
+        const parts = await account.getDisplayPublicKeyParts(wallet.id)
 
-        const displayPublicSeed = await account.getDisplayPublicKey(wallet.id)
+        // Plugins list their newest address format first:
+        const xpubs = parts
+          .filter(part => XPUB_PART_NAMES.includes(part.name))
+          .map(part => part.value)
+        const explorerKey =
+          xpubs[0] ?? parts.find(part => part.name === 'unstructured')?.value
 
-        const copy: ButtonInfo = {
-          label: lstrings.fragment_request_copy_title
-        }
-        const link: ButtonInfo = {
-          label: lstrings.transaction_details_show_advanced_block_explorer
-        }
-        const buttons = xpubExplorer != null ? { copy, link } : { copy }
-
-        const title =
-          switchString === 'viewPrivateViewKey'
-            ? lstrings.fragment_wallets_view_private_view_key
-            : lstrings.fragment_wallets_view_xpub
-
-        await Airship.show<'copy' | 'link' | undefined>(bridge => (
-          <ButtonsModal
+        await Airship.show(bridge => (
+          <KeyPartsModal
             bridge={bridge}
-            buttons={buttons as { copy: ButtonInfo; link: ButtonInfo }}
-            message={displayPublicSeed}
-            title={title}
-          >
-            {switchString === 'viewXPub' ? null : (
-              <Alert
-                type="warning"
-                title={lstrings.string_warning}
-                marginRem={0.5}
-                message={sprintf(
-                  lstrings.fragment_wallets_view_private_view_key_warning_s,
-                  getWalletName(wallet)
-                )}
-                numberOfLines={0}
-              />
-            )}
-          </ButtonsModal>
-        )).then(async result => {
-          switch (result) {
-            case 'copy':
-              Clipboard.setString(displayPublicSeed)
-              showToast(lstrings.fragment_wallets_pubkey_copied_title)
-              break
-            case 'link':
-              if (xpubExplorer != null) {
-                await Linking.openURL(sprintf(xpubExplorer, displayPublicSeed))
-              }
-              break
-            case undefined:
-              break
-          }
-        })
+            title={lstrings.fragment_wallets_view_xpub}
+            parts={parts}
+            copyAllText={xpubs.length > 1 ? xpubs.join('\n') : undefined}
+            explorerUrl={
+              xpubExplorer != null && explorerKey != null
+                ? sprintf(xpubExplorer, explorerKey)
+                : undefined
+            }
+          />
+        ))
       }
     }
 

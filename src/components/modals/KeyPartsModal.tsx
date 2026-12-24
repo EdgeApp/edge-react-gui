@@ -1,16 +1,19 @@
 import Clipboard from '@react-native-clipboard/clipboard'
 import type { EdgeDisplayKeyPart } from 'edge-core-js'
 import * as React from 'react'
+import { Linking } from 'react-native'
 import type { AirshipBridge } from 'react-native-airship'
 
 import { useHandler } from '../../hooks/useHandler'
 import { lstrings } from '../../locales/strings'
 import { getKeyPartLabel } from '../../util/keyPartLabels'
 import { copySensitiveText } from '../../util/sensitiveClipboard'
+import type { ButtonInfo } from '../buttons/ButtonsView'
 import { ModalButtons } from '../buttons/ModalButtons'
 import { EdgeCard } from '../cards/EdgeCard'
 import { EdgeRow } from '../rows/EdgeRow'
 import { showToast } from '../services/AirshipInstance'
+import { Alert } from '../themed/Alert'
 import { EdgeText, Paragraph } from '../themed/EdgeText'
 import { EdgeModal } from './EdgeModal'
 
@@ -18,6 +21,15 @@ interface Props {
   bridge: AirshipBridge<void>
   title: string
   parts: EdgeDisplayKeyPart[]
+
+  /** Shown above the keys. */
+  warning?: string
+
+  /** Adds a Copy All button, which copies this secret text. */
+  copyAllText?: string
+
+  /** Adds a block explorer button, which closes the modal. */
+  explorerUrl?: string
 
   /** Adds an OK button, which closes the modal. */
   showOk?: boolean
@@ -31,14 +43,59 @@ interface Props {
  * value. Copying leaves the modal open.
  */
 export const KeyPartsModal: React.FC<Props> = props => {
-  const { bridge, title, parts, showOk = false, onCopyPart } = props
+  const {
+    bridge,
+    title,
+    parts,
+    warning,
+    copyAllText,
+    explorerUrl,
+    showOk = false,
+    onCopyPart
+  } = props
 
   const handleClose = useHandler(() => {
     bridge.resolve()
   })
 
+  const handleCopyAll = useHandler(async () => {
+    if (copyAllText == null) return
+    await copySensitiveText(copyAllText)
+    showToast(lstrings.fragment_copied_clears)
+  })
+
+  const handleExplorer = useHandler(async () => {
+    if (explorerUrl == null) return
+    bridge.resolve()
+    await Linking.openURL(explorerUrl)
+  })
+
+  const buttons: ButtonInfo[] = []
+  if (copyAllText != null) {
+    buttons.push({ label: lstrings.key_parts_copy_all, onPress: handleCopyAll })
+  }
+  if (explorerUrl != null) {
+    buttons.push({
+      label: lstrings.transaction_details_show_advanced_block_explorer,
+      onPress: handleExplorer
+    })
+  }
+  if (showOk) {
+    buttons.push({ label: lstrings.string_ok_cap, onPress: handleClose })
+  }
+  const [primary, secondary, tertiary] = buttons
+
   return (
     <EdgeModal bridge={bridge} title={title} onCancel={handleClose} scroll>
+      {warning == null ? null : (
+        <Alert
+          type="warning"
+          title={lstrings.string_warning}
+          marginRem={0.5}
+          message={warning}
+          numberOfLines={0}
+        />
+      )}
       {parts.length === 0 ? (
         <Paragraph>{lstrings.key_parts_empty}</Paragraph>
       ) : (
@@ -48,11 +105,13 @@ export const KeyPartsModal: React.FC<Props> = props => {
           ))}
         </EdgeCard>
       )}
-      {showOk ? (
+      {primary == null ? null : (
         <ModalButtons
-          primary={{ label: lstrings.string_ok_cap, onPress: handleClose }}
+          primary={primary}
+          secondary={secondary}
+          tertiary={tertiary}
         />
-      ) : null}
+      )}
     </EdgeModal>
   )
 }

@@ -344,7 +344,6 @@ const strings = {
     'Unable to load a wallet address to sign with.',
   sign_message_address_not_owned_error:
     'This wallet does not control that address. Enter an address that belongs to this wallet.',
-  fragment_wallets_pubkey_copied_title: 'XPub Address Copied',
   fragment_wallets_export_transactions: 'Export Transactions',
   fragment_wallets_rename_wallet: 'Rename Wallet',
   fragment_wallets_resync_wallet_first_confirm_message_mobile:
@@ -2820,6 +2819,7 @@ const strings = {
   shortcut_contact_support_subtitle: 'Get help from our support team',
 
   // Titles for the parts of a wallet's keys
+  key_parts_copy_all: 'Copy All',
   key_parts_empty: 'This wallet has no keys to show.',
   key_part_mnemonic: 'Seed Phrase',
   key_part_private_key: 'Private Key',
