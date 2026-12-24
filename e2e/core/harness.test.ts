@@ -890,7 +890,8 @@ describe('runScenario checks the handoff first', () => {
       /** Runs one with `front` in front, and answers what was sent then. */
       const runOutside = async (
         front: string | undefined,
-        step: (ctx: EdgeE2eContext) => Promise<unknown>
+        step: (ctx: EdgeE2eContext) => Promise<unknown>,
+        sleep: () => Promise<void> = async () => {}
       ): Promise<{ reason?: string; status: string; sent: string[] }> => {
         device.foreground = front
         const result = await runScenario(
@@ -906,7 +907,7 @@ describe('runScenario checks the handoff first', () => {
           'reads',
           handoff(),
           { ...live(), photoLibrary: { add } },
-          { control }
+          { control, sleep }
         )
         return {
           status: result.status,
@@ -938,7 +939,7 @@ describe('runScenario checks the handoff first', () => {
               await runOutside(front, async ctx => await step(ctx.device()))
             ).toEqual({
               status: 'failed',
-              reason: `${what}: the app is not in front, and a shared phone's other screens are not read`,
+              reason: `No app in front within 15 s: ${what} is not sent to a shared phone's other screens`,
               sent: []
             })
           }
@@ -971,9 +972,23 @@ describe('runScenario checks the handoff first', () => {
         )
         expect(status).toBe('failed')
         expect(reason).toBe(
-          'ctx.photoLibrary: the app is not in front, so no image was added'
+          "No app in front within 15 s: ctx.photoLibrary is not sent to a shared phone's other screens"
         )
         expect(add).not.toHaveBeenCalled()
+      })
+
+      it('waits while a system prompt stands before the app', async () => {
+        let waits = 0
+        const { status, sent } = await runOutside(
+          'the system',
+          async ctx => await ctx.device().hierarchy(),
+          async () => {
+            if (++waits === 3) device.foreground = handoff().apps['edge-ios']
+          }
+        )
+        expect(status).toBe('passed')
+        expect(sent).toEqual(['hierarchy'])
+        expect(waits).toBe(3)
       })
 
       it("needs the spec's photos: true, and a library of the runner's", async () => {

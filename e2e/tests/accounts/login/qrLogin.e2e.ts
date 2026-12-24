@@ -59,7 +59,7 @@ export default defineHarness({
   cli: true,
   photos: true,
   apps: ['edge-ios', 'edge-android'],
-  minutes: 7,
+  minutes: 6,
   scenarios: {
     async photoAndText(ctx) {
       const lap = makeLap(ctx)

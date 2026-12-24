@@ -23,7 +23,8 @@ import {
   appOnlyDevice,
   type EdgeDevice,
   isCommandFailure,
-  type MediaClient
+  type MediaClient,
+  requireInFront
 } from './device'
 import {
   type AppKind,
@@ -330,6 +331,8 @@ export interface HarnessOptions {
   e2eDir?: string
   log?: (line: string) => void
   now?: () => number
+  /** The pause between two looks for the app in front (tests pass a fake). */
+  sleep?: (ms: number) => Promise<void>
 }
 
 /**
@@ -412,11 +415,7 @@ export async function runScenario(
         .then(attached => live.edgeDevice(attached))
         .then(attached =>
           spec.photos === true
-            ? appOnlyDevice(attached, appId, what => {
-                throw new CheckpointFailure(
-                  `${what}: the app is not in front, and a shared phone's other screens are not read`
-                )
-              })
+            ? appOnlyDevice(attached, appId, opts.sleep)
             : attached
         )
         .catch((error: unknown) => {
@@ -436,6 +435,7 @@ export async function runScenario(
     const launchOffset = (await control.serverLog('caddy', 'end')).to
     const names = roles.map(role => role.role)
     const deviceOf = (role: string): EdgeDevice => ctx.device(role)
+    const { photoLibrary } = live
     const ctx = makeContext({
       devices,
       apps: handoff.apps,
@@ -449,7 +449,16 @@ export async function runScenario(
       oneRunSeed: live.oneRunSeed,
       standingKeys: live.standingKeys,
       photos: spec.photos === true,
-      photoLibrary: live.photoLibrary,
+      photoLibrary:
+        photoLibrary == null
+          ? undefined
+          : {
+              add: async (role, device, texts) => {
+                const what = 'ctx.photoLibrary'
+                await requireInFront(device, appId, what, opts.sleep)
+                return await photoLibrary.add(role, device, texts)
+              }
+            },
       runDir: handoff.runDir,
       log,
       checkpoint: makeCheckpoint({

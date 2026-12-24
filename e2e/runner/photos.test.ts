@@ -16,6 +16,7 @@ import {
   crc32,
   makePhotoLibrary,
   markOf,
+  OPEN_TRIES,
   type PhotoLibrary,
   renderPlain,
   renderQr
@@ -227,7 +228,15 @@ describe('add', () => {
     assert.equal(minutes.size, 12)
     const [{ taken }] = b.phone.pictures
     assert.ok(taken.getUTCFullYear() >= 2040 && taken.getUTCFullYear() < 2100)
-    assert.ok(taken.getUTCDate() >= 10 && taken.getUTCDate() <= 20)
+  })
+
+  it('draws no day whose neighbour an iPhone may write as "09"', async () => {
+    for (let run = 0; run < 80; run++) {
+      const b = bench()
+      await b.add()
+      const day = b.phone.pictures[0].taken.getUTCDate()
+      assert.ok(day >= 11 && day <= 20)
+    }
   })
 
   it('refuses a secret without quoting it, a taken name and a wrong one', async () => {
@@ -490,6 +499,18 @@ describe('end', () => {
       await b.library.end()
       assert.deepEqual(b.states(), [miscount === 0 ? 'removed' : 'left'])
       assert.equal(ours(b).length, miscount)
+    }
+  })
+
+  it('accepts the system prompts that stand before Photos, up to a limit', async () => {
+    for (const [prompts, state] of [
+      [OPEN_TRIES - 1, 'removed'],
+      [OPEN_TRIES, 'left']
+    ] as const) {
+      const b = bench({ prompts })
+      await b.add()
+      await b.library.end()
+      assert.deepEqual(b.states(), [state])
     }
   })
 

@@ -5,7 +5,7 @@ import {
   findInHierarchy,
   hierarchyTexts,
   isCommandFailure,
-  isInFront
+  requireInFront
 } from '../core/device'
 import type { Platform } from '../core/e2eSpec'
 import { CheckpointFailure, HarnessError } from '../core/result'
@@ -135,8 +135,7 @@ export async function scanPhoto(
   const platform = ctx.platform(role)
   const isOpen = async (): Promise<boolean> => await isPickerOpen(ctx, role)
   // On any other screen, Album could be somebody's:
-  if (!(await isInFront(device, ctx.app(role))))
-    throw new CheckpointFailure('The app is not in front, with its scanner')
+  await requireInFront(device, ctx.app(role), 'the scan', clock?.sleep)
   // Not `tapFirm`, whose last try reads the whole screen. An iPhone's label
   // joins the button's icon to its text, so the text is not anchored:
   const isTapped = await stepPassed(

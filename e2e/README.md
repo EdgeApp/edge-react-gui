@@ -291,9 +291,9 @@ scanner's Album and picks the image by its mark. The spec declares
 The phones are shared, and their libraries hold other people's pictures:
 
 - **The mark is a date.** Each image is dated in a minute of its own, decades ahead, so a picker shows it first and its label is nobody else's.
-- **The runner removes the images, and only those,** when the scenario ends, throws or is interrupted, and checks that they are gone. `photos.json` in the run directory gives each one's state. One that is left makes the run a harness error that names it, after the scenario's own reason.
+- **The runner removes the images, and only those,** when the scenario ends, throws or is interrupted, and checks that they are gone. An iPhone keeps them in Recently Deleted for up to 30 days, which the runner leaves alone. `photos.json` in the run directory gives each one's state. One that is left makes the run a harness error that names it, after the scenario's own reason.
 - **No capture of a picker.** Mason saves no screenshot or hierarchy of a failed step in such a scenario. Take no checkpoint, recording or hierarchy while the picker is open, and let no error quote what is on it: use `scanPhoto`.
-- **Nothing outside the app is read.** With `photos: true`, a hierarchy, a screenshot (a checkpoint's too) or a recording while another app or the home screen is in front fails the scenario and is not sent. Adding an image and opening the picker need the app in front too. The runner's removal does not: it runs whatever is in front, and reads single labels only.
+- **Nothing outside the app is read.** With `photos: true`, a hierarchy, a screenshot (a checkpoint's too) or a recording is sent only with the app in front. With another app, the home screen or a system prompt there, it waits 15 seconds and then fails the scenario. Adding an image and opening the picker need the app in front too. The runner's removal does not: it runs whatever is in front, and reads single labels only.
 - **An image of a key is a secret.** The images stay out of the run directory. A text the runner hides, such as a one-run seed, stays hidden, but not in a screenshot of the app.
 
 ## The lint

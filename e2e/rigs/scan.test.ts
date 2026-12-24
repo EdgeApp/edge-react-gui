@@ -263,7 +263,9 @@ describe('scanPhoto', () => {
     const phone = makePhone({ scene: 'scanner', library: eleven })
     phone.device.foregroundApp = async () => 'the home screen'
     expect(await scan(phone, 'ios')).toEqual(
-      new CheckpointFailure('The app is not in front, with its scanner')
+      new CheckpointFailure(
+        "No app in front within 15 s: the scan is not sent to a shared phone's other screens"
+      )
     )
     expect(phone.device.steps()).toEqual([])
   })

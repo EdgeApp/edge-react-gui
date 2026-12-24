@@ -42,6 +42,9 @@ export const LIST_SWIPES = 4
 /** How often the removal asks for a phone that Mason does not answer for. */
 export const ATTACH_TRIES = 3
 
+/** How often it opens Photos, when a system prompt stands before it. */
+export const OPEN_TRIES = 4
+
 /** The file in the run's directory that lists its images. */
 export const PHOTOS_JSON = 'photos.json'
 
@@ -195,13 +198,20 @@ function marksOf(times: Date[], platform: Platform): string {
 export const markOf = (taken: Date, platform: Platform): string =>
   marksOf([taken], platform)
 
+/**
+ * The first day of the month a run draws. An iPhone may write a one-digit
+ * day with a zero, so the day before it, which a phone west of UTC can show,
+ * has two digits as well.
+ */
+const FIRST_DAY = 11
+
 /** A run's date and hour, as no real picture has. Each image adds a minute. */
 function randomDate(): Date {
   return new Date(
     Date.UTC(
       2040 + randomInt(60),
       randomInt(12),
-      10 + randomInt(11),
+      FIRST_DAY + randomInt(10),
       randomInt(24),
       randomInt(60)
     )
@@ -378,17 +388,24 @@ async function imagesShown(
 
 /** An iPhone: Photos, whose own confirmation counts what it deletes. */
 async function removeOnIos(removal: Removal): Promise<Outcome> {
-  const { ask } = removal
+  const { ask, sleep } = removal
   const tap = async (text: string, timeout: number): Promise<boolean> =>
     (await ask(async d => await d.tapOn({ text, timeout }))) != null
   const read = async (text: string): Promise<string> =>
     textOf(await ask(async d => await d.copyTextFrom({ text, timeout: 3_000 })))
   const open = async (): Promise<void> => {
-    await ask(
-      async d => await d.launchApp({ appId: PHOTOS_APP, stopApp: true })
-    )
-    const front = await ask(async d => await d.foregroundApp())
-    if (front !== PHOTOS_APP) throw new CannotRemove('Photos did not open')
+    for (let tries = 1; ; tries++) {
+      await ask(
+        async d => await d.launchApp({ appId: PHOTOS_APP, stopApp: true })
+      )
+      const front = await ask(async d => await d.foregroundApp())
+      if (front === PHOTOS_APP) return
+      if (tries === OPEN_TRIES) throw new CannotRemove('Photos did not open')
+      // A system prompt the scenario's app raised, such as the camera's,
+      // stands before it, and the alert monitor that would accept it is off:
+      await ask(async d => await d.acceptAlert())
+      await sleep(1_000)
+    }
   }
   const startSelecting = async (): Promise<boolean> =>
     (await tap('^Select$', 4_000)) && (await read('^Cancel$')) !== ''

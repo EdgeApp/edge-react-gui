@@ -31,6 +31,8 @@ export interface FakePicture {
 export interface FakePhotosOptions {
   /** The bench's; the app that is opened decides what the fake shows. */
   platform?: Platform
+  /** System prompts over the phone, each until it is accepted. */
+  prompts?: number
   /** Pictures there before the run. */
   others?: FakePicture[]
   /** Photos words its count of the selection as iOS 27 does. */
@@ -106,6 +108,7 @@ export function makeFakePhotos(options: FakePhotosOptions = {}): FakePhotos {
   let firstRun = options.firstRun === true ? 2 : 0
   let deadPresses = options.deadPresses ?? 0
   let staleLooks = options.staleLooks ?? 0
+  let prompts = options.prompts ?? 0
   let selecting = false
   let selected = new Set<FakePicture>()
   let confirming = false
@@ -294,6 +297,10 @@ export function makeFakePhotos(options: FakePhotosOptions = {}): FakePhotos {
       }
       return undefined
     },
+    acceptAlert: () => {
+      if (prompts-- > 0) return undefined
+      throw commandFailure('no alert')
+    },
     assertNotVisible: () => {
       deleting?.()
       deleting = undefined
@@ -365,6 +372,7 @@ export function makeFakePhotos(options: FakePhotosOptions = {}): FakePhotos {
     out.foregroundApp = async () => {
       calls.push({ command: 'foregroundApp', params: {} })
       await options.before?.('foregroundApp', {})
+      if (prompts > 0) return 'com.apple.springboard'
       return front === 'edge' && base.foregroundApp != null
         ? await base.foregroundApp()
         : front

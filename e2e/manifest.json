@@ -270,7 +270,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 7,
+      "minutes": 6,
       "spec": "accounts/login/qrLogin",
       "file": "e2e/tests/accounts/login/qrLogin.e2e.ts"
     },

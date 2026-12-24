@@ -7,7 +7,7 @@ import {
   SPEND_COMMANDS
 } from './cliCalls'
 import type { ControlClient, StackHandle } from './control'
-import { type EdgeDevice, type ElementSelector, isInFront } from './device'
+import type { EdgeDevice, ElementSelector } from './device'
 import {
   APP_KINDS,
   type AppKind,
@@ -18,7 +18,7 @@ import {
   SURFACE_PLATFORM
 } from './e2eSpec'
 import type { Region } from './imageMask'
-import { BlockedError, CheckpointFailure, HarnessError } from './result'
+import { BlockedError, HarnessError } from './result'
 
 /** A selector the screen must show, or must not with `absent: true`. */
 export type Expectation = ElementSelector & { absent?: boolean }
@@ -318,15 +318,6 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
     return parts.accountMaker
   }
 
-  function app(kindOrRole?: AppKind | string): string {
-    const kind = (APP_KINDS as readonly unknown[]).includes(kindOrRole)
-      ? (kindOrRole as AppKind)
-      : SURFACE_APP[classSurface(pick(kindOrRole).deviceClass)]
-    const id = parts.apps[kind]
-    if (id == null) throw new BlockedError(`No app id for ${kind}`)
-    return id
-  }
-
   async function addImages(
     texts: Record<string, string | null>,
     role: string = roles.length === 1 ? roles[0] : ''
@@ -338,11 +329,6 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
       throw new HarnessError('The runner gave no photo library')
     }
     const { device } = pick(role === '' ? undefined : role)
-    if (!(await isInFront(device, app(role)))) {
-      throw new CheckpointFailure(
-        'ctx.photoLibrary: the app is not in front, so no image was added'
-      )
-    }
     return await parts.photoLibrary.add(role, device, texts)
   }
 
@@ -355,7 +341,14 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
   return {
     device: role => pick(role).device,
     platform,
-    app,
+    app(kindOrRole) {
+      const kind = (APP_KINDS as readonly unknown[]).includes(kindOrRole)
+        ? (kindOrRole as AppKind)
+        : SURFACE_APP[classSurface(pick(kindOrRole).deviceClass)]
+      const id = parts.apps[kind]
+      if (id == null) throw new BlockedError(`No app id for ${kind}`)
+      return id
+    },
     account(role) {
       const found = parts.accounts.find(account => account.role === role)
       if (found == null) {
