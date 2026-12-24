@@ -24,6 +24,7 @@ import {
   asArray,
   asBoolean,
   asEither,
+  asJSON,
   asNumber,
   asObject,
   asString,
@@ -57,22 +58,6 @@ const STORAGE_KEYS = ['dataKey', 'syncKey']
 
 /** The plugin's key object, imported as it is. */
 export type PluginKeys = Record<string, string | number | boolean>
-
-/** One standing key object, as the Space holds it. */
-export interface StandingKey {
-  walletType: string
-  keys: PluginKeys
-  /** How many transactions the wallet held when it was stored. */
-  transactions: number
-}
-
-/** One entry of `index.json`. */
-export interface StandingIndexEntry {
-  /** The object's full name, under `STANDING_PREFIX`. */
-  object: string
-  walletType: string
-  transactions: number
-}
 
 const WALLET_TYPE = /^wallet:[a-z0-9-]+$/
 const OBJECT_NAME = /^standing-keys\/[a-z0-9-]+\.json$/
@@ -166,11 +151,15 @@ const asStandingKeyFields = asObject({
     'its walletType is not a wallet type'
   ),
   keys: asPluginKeys,
+  /** How many transactions the wallet held when it was stored. */
   transactions: naming(
     asCount,
     `its transactions is not a whole number from ${STANDING_MIN_TRANSACTIONS} to ${STANDING_MAX_TRANSACTIONS}`
   )
 })
+
+/** One standing key object, as the Space holds it. */
+export type StandingKey = ReturnType<typeof asStandingKeyFields>
 
 /**
  * Cleans a standing key object, or throws naming the field that is wrong and
@@ -183,13 +172,17 @@ export const asStandingKey: Cleaner<StandingKey> = unwrapped(raw =>
 )
 
 const asIndexEntry = asObject({
+  /** The object's full name, under `STANDING_PREFIX`. */
   object: asMatching(OBJECT_NAME),
-  walletType: asMatching(WALLET_TYPE),
-  transactions: asCount
+  walletType: asMatching(WALLET_TYPE)
+  // The pre-step also writes each key's `transactions`, for people who read
+  // the index; the count a scenario gets is the key object's own.
 })
 
-/** Cleans `index.json`, or throws naming what is wrong. */
-export const asStandingIndex: Cleaner<StandingIndexEntry[]> = unwrapped(raw => {
+/** One entry of `index.json`. */
+export type StandingIndexEntry = ReturnType<typeof asIndexEntry>
+
+const asIndexFields: Cleaner<StandingIndexEntry[]> = raw => {
   const { keys } = naming(
     asObject({ keys: asArray(asUnknown) }),
     'it has no keys list'
@@ -197,10 +190,19 @@ export const asStandingIndex: Cleaner<StandingIndexEntry[]> = unwrapped(raw => {
   return keys.map((entry, index) =>
     naming(
       asIndexEntry,
-      `its entry ${index} is not an object, type and count`
+      `its entry ${index} is not an object name and a wallet type`
     )(entry)
   )
-})
+}
+
+/** Cleans `index.json`, or throws naming what is wrong. */
+export const asStandingIndex: Cleaner<StandingIndexEntry[]> =
+  unwrapped(asIndexFields)
+
+/** `asStandingIndex` of the index's text, which throws a `SyntaxError` when it is not JSON. */
+const asStandingIndexText: Cleaner<StandingIndexEntry[]> = unwrapped(
+  asJSON(asIndexFields)
+)
 
 /** The object's text, its key object's JSON, and each value and line in that, for redact.ts. */
 function secretsOf(text: string, parsed: unknown): string[] {
@@ -223,6 +225,21 @@ function secretsOf(text: string, parsed: unknown): string[] {
   }
   return out
 }
+
+/** A string that is not empty. */
+const asFilled: Cleaner<string> = raw => {
+  const text = asString(raw)
+  if (text === '') throw new TypeError('Expected a non-empty string')
+  return text
+}
+
+/** The wallets of a `wait-for-all-wallets` or `currency-wallets` answer. */
+const asWalletIds = asArray(asObject({ walletId: asString }))
+
+const asAccountInfoAnswer = asObject({ rootLoginId: asString })
+const asCreateWalletAnswer = asObject({ walletId: asFilled })
+const asWaitAnswer = asObject({ unloadedWallets: asWalletIds })
+const asWalletsAnswer = asObject({ currencyWallets: asWalletIds })
 
 export interface StandingKeysDeps {
   /** The scenario's CLI session. */
@@ -261,14 +278,25 @@ export function makeStandingKeys(deps: StandingKeysDeps): StandingKeys {
     }
   }
 
-  /** Runs one CLI command that must succeed, and never quotes its answer. */
-  const step = async (
+  /**
+   * Runs one CLI command that must succeed, cleans its answer, and never
+   * quotes it: an answer of another shape fails with `refused`.
+   */
+  const step = async <T>(
     args: string[],
+    asAnswer: Cleaner<T>,
+    refused: string,
     env: Record<string, string> = {}
-  ): Promise<Record<string, unknown>> =>
-    await cliStep(cli, args, env).catch((error: unknown) => {
+  ): Promise<T> => {
+    const answer = await cliStep(cli, args, env).catch((error: unknown) => {
       throw failed(errorMessage(error))
     })
+    try {
+      return asAnswer(answer)
+    } catch {
+      throw failed(refused)
+    }
+  }
 
   const pick = async (walletType: string): Promise<StandingIndexEntry> => {
     const text = await read(STANDING_INDEX)
@@ -279,7 +307,7 @@ export function makeStandingKeys(deps: StandingKeysDeps): StandingKeys {
     }
     let entries: StandingIndexEntry[]
     try {
-      entries = asStandingIndex(JSON.parse(text))
+      entries = asStandingIndexText(text)
     } catch (error) {
       throw blocked(
         `${STANDING_INDEX} is not a standing key index: ${
@@ -329,16 +357,16 @@ export function makeStandingKeys(deps: StandingKeysDeps): StandingKeys {
   const notShared = async (): Promise<void> => {
     const shared = deps.laneAccount?.account?.loginId
     if (shared == null) return
-    const { rootLoginId } = await step(['account-info'])
-    let loginId: string | undefined
+    const { rootLoginId } = await step(
+      ['account-info'],
+      asAccountInfoAnswer,
+      'account-info answered no rootLoginId'
+    )
+    let loginId: string
     try {
-      loginId =
-        typeof rootLoginId === 'string'
-          ? loginIdToBase64(rootLoginId)
-          : undefined
-    } catch {}
-    if (loginId == null) {
-      throw failed('account-info answered no rootLoginId')
+      loginId = loginIdToBase64(rootLoginId)
+    } catch {
+      throw failed('account-info answered a rootLoginId that is not a login id')
     }
     if (loginId === shared) {
       throw failed(
@@ -353,29 +381,34 @@ export function makeStandingKeys(deps: StandingKeysDeps): StandingKeys {
     const key = await load(walletType, object)
     // Its transactions and sync logs hold addresses nothing remembers:
     cli.withholdAnswers()
-    const made = await step(
+    const { walletId } = await step(
       ['create-wallet', `--type=${walletType}`, '--keys=@env'],
+      asCreateWalletAnswer,
+      'create-wallet answered no walletId',
       { EDGE_CLI_WALLET_KEYS: JSON.stringify(key.keys) }
     )
-    const walletId = made.walletId
-    if (typeof walletId !== 'string' || walletId === '') {
-      throw failed('create-wallet answered no walletId')
-    }
     // Core answers once the key is attached, before the wallet loads, and
     // `rename-wallet` finds only a loaded one:
-    const waited = await step(['wait-for-all-wallets'])
-    const listed = await step(['currency-wallets'])
-    const has = (list: unknown): boolean =>
-      Array.isArray(list) &&
-      list.some(wallet => isRecord(wallet) && wallet.walletId === walletId)
-    if (has(waited.unloadedWallets) || !has(listed.currencyWallets)) {
+    const { unloadedWallets } = await step(
+      ['wait-for-all-wallets'],
+      asWaitAnswer,
+      'wait-for-all-wallets answered no list of unloaded wallets'
+    )
+    const { currencyWallets } = await step(
+      ['currency-wallets'],
+      asWalletsAnswer,
+      'currency-wallets answered no list of wallets'
+    )
+    const has = (list: Array<{ walletId: string }>): boolean =>
+      list.some(wallet => wallet.walletId === walletId)
+    if (has(unloadedWallets) || !has(currencyWallets)) {
       throw failed('the imported wallet did not load')
     }
-    await step([
-      'rename-wallet',
-      `--wallet-id=${walletId}`,
-      `--name=${STANDING_WALLET}`
-    ])
+    await step(
+      ['rename-wallet', `--wallet-id=${walletId}`, `--name=${STANDING_WALLET}`],
+      asUnknown,
+      ''
+    )
     return {
       walletId,
       name: STANDING_WALLET,

@@ -264,7 +264,7 @@ describe('standingKeys', () => {
             ]
           }
         },
-        `${STANDING_INDEX} is not a standing key index: its entry 0 is not an object, type and count`
+        `${STANDING_INDEX} is not a standing key index: its entry 0 is not an object name and a wallet type`
       ],
       [
         { [STANDING_INDEX]: INDEX },
@@ -376,6 +376,22 @@ describe('standingKeys', () => {
         { 'currency-wallets': () => ({ stdout: '{"currencyWallets":[]}' }) },
         'the imported wallet did not load'
       ],
+      [
+        { 'create-wallet': () => ({ stdout: '{"walletId":""}' }) },
+        'create-wallet answered no walletId'
+      ],
+      [
+        { 'wait-for-all-wallets': () => ({ stdout: '{}' }) },
+        'wait-for-all-wallets answered no list of unloaded wallets'
+      ],
+      [
+        {
+          'currency-wallets': () => ({
+            stdout: `{"currencyWallets":[{"name":"${THEIRS}"}]}`
+          })
+        },
+        'currency-wallets answered no list of wallets'
+      ],
       [{ 'rename-wallet': () => ({ code: 2 }) }, 'rename-wallet exited 2']
     ]
     for (const [answers, said] of cases) {
@@ -423,16 +439,24 @@ describe('standingKeys', () => {
     )
   })
 
-  it('is a harness error when account-info answers no login id', async () => {
-    const b = bench(
-      { 'account-info': () => ({ stdout: '{"rootLoginId":"0OIl"}' }) },
-      undefined,
-      laneOf('c2hhcmVkLWxhbmUtYWNjb3VudA==')
-    )
-    assert.equal(
-      await failure(b, HarnessError),
-      'Standing keys: account-info answered no rootLoginId'
-    )
+  it('is a harness error when account-info answers no login id, or one that is not', async () => {
+    const cases: Array<[string, string]> = [
+      ['{}', 'account-info answered no rootLoginId'],
+      ['{"rootLoginId":7}', 'account-info answered no rootLoginId'],
+      [
+        '{"rootLoginId":"0OIl"}',
+        'account-info answered a rootLoginId that is not a login id'
+      ]
+    ]
+    for (const [stdout, said] of cases) {
+      const b = bench(
+        { 'account-info': () => ({ stdout }) },
+        undefined,
+        laneOf('c2hhcmVkLWxhbmUtYWNjb3VudA==')
+      )
+      assert.equal(await failure(b, HarnessError), `Standing keys: ${said}`)
+      assert.equal(b.stores, 0)
+    }
   })
 
   it('passes on a refusal of the Space unchanged', async () => {
@@ -440,16 +464,14 @@ describe('standingKeys', () => {
       new Blocked('Mason refused the testing Space (403)'),
       new BlockedError('the testing Space is not set up')
     ]) {
-      const b = bench()
-      b.store = async () => {
-        throw refusal
-      }
       const standingKeys = makeStandingKeys({
         cli: {
           run: async () => ({ code: 0, stdout: '{}', stderr: '' }),
           withholdAnswers: () => {}
         },
-        store: b.store
+        store: async () => {
+          throw refusal
+        }
       })
       await assert.rejects(standingKeys('wallet:bitcoin'), error => {
         assert.equal(error, refusal)
@@ -523,20 +545,76 @@ describe('asStandingKey', () => {
 
 describe('asStandingIndex', () => {
   it('answers each entry, and refuses one outside standing-keys/', () => {
-    assert.deepEqual(asStandingIndex(INDEX), INDEX.keys)
+    // The count the pre-step writes for people is not read:
+    assert.deepEqual(
+      asStandingIndex(INDEX),
+      INDEX.keys.map(({ object, walletType }) => ({ object, walletType }))
+    )
+    assert.deepEqual(
+      asStandingIndex({
+        keys: [{ object: OBJECT, walletType: 'wallet:bitcoin' }]
+      }),
+      [{ object: OBJECT, walletType: 'wallet:bitcoin' }]
+    )
     assert.throws(
       () =>
         asStandingIndex({
           keys: [{ ...INDEX.keys[0], object: 'other/a.json' }]
         }),
       {
-        message: 'its entry 0 is not an object, type and count'
+        message: 'its entry 0 is not an object name and a wallet type'
       }
     )
   })
 })
 
 describe('a run with a standing key', () => {
+  it("hands the lane's shared account to the importer, which refuses it before create-wallet", async () => {
+    const fake = fakeMason()
+    await fake.target()
+    fake.devices.addPhone({ id: 'phone-1@lab', platform: 'ios' })
+    const { checkout, testFile, harness } = fixtureCheckout({
+      spec: `
+export default {
+  id: 'sync/crossDevice/standing', fixtures: ['hello'], cli: true,
+  surfaces: {
+    'ios-app': { devices: [{ role: 'phone', needs: { class: 'ios-phone' }, simulator: 'never' }] }
+  },
+  scenarios: {
+    hello: async ctx => {
+      await ctx.standingKeys('wallet:bitcoin')
+    }
+  }
+}`
+    })
+    const deps = runDeps(fake, {
+      load: file => loadSpec(file, { checkout, harness })
+    })
+    // The fake CLI's account-info, 32 bytes of 1 in base58:
+    const shared = loginIdToBase64(
+      '4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi'
+    )
+    const answer = await runTest(deps, {
+      file: testFile,
+      withs: [],
+      excludeDevices: [],
+      acceptGoldens: [],
+      apps: {},
+      stack: 'p07',
+      laneAccount: laneOf(shared)
+    })
+    assert.equal(answer.status, 'failed', answer.reason)
+    assert.match(
+      answer.reason ?? '',
+      /Standing keys: the CLI is signed in to the lane's shared account/
+    )
+    assert.ok(deps.events.includes('cli account-info'), deps.events.join(', '))
+    assert.ok(
+      !deps.events.some(event => event.startsWith('cli create-wallet')),
+      deps.events.join(', ')
+    )
+  })
+
   it('logs its commands and no answer, keeps no engine log, and leaves the key in no file or line', async () => {
     const fake = fakeMason()
     await fake.target()
