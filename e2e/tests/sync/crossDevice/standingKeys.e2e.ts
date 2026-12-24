@@ -1,21 +1,18 @@
 import { defineHarness } from '../../../core/e2eSpec'
 import { CheckpointFailure } from '../../../core/result'
 import {
-  cliLogout,
   cliNewestTxid,
   cliRequirePlugins,
   cliSaveTxMetadata,
-  cliSignIn,
+  cliTxNotesByNewLogins,
   cliWaitForTransactions,
-  cliWaitForTxNotes,
-  cliWalletNames,
+  cliWalletSync,
   PHONE_SYNC_MS
 } from '../../../rigs/edgeCli'
 import { launchCleared } from '../../../rigs/launch'
 import { signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
 import { openAssets } from '../../../rigs/navigation'
-import { logoutAndBack } from '../../../rigs/relogin'
 import {
   editTxNotes,
   openTxRow,
@@ -24,7 +21,7 @@ import {
   txRowId,
   waitForTxRow
 } from '../../../rigs/txDetails'
-import { namedRow } from '../../../rigs/walletMenu'
+import { namedRow, waitForRows } from '../../../rigs/walletMenu'
 
 /** The standing wallet's type, its plugin and the code its row shows. */
 const STANDING_TYPE = 'wallet:bitcoin'
@@ -51,7 +48,12 @@ const PHONE_HISTORY_MS = 2 * PHONE_SYNC_MS
  * Live updates within a session do not work: edge-core-js never reads a
  * changed transaction file again in a signed-in session
  * (EdgeApp/edge-core-js#759), so each side signs in
- * again before it looks for the other's edit.
+ * again before it looks for the other's edit. Nor does a login that has
+ * synced before: edge-core-js reads its wallets from local storage and pulls
+ * each wallet's store in the background, so an edit that lands after the
+ * wallet loaded stays unseen. So the phone signs in on a cleared app, where
+ * core must download the store before it loads the wallet, and the peer
+ * syncs the wallet after each of its own logins.
  */
 export default defineHarness({
   id: 'sync/crossDevice/standingKeys',
@@ -65,9 +67,10 @@ export default defineHarness({
     'src/components/modals/TextInputModal.tsx',
     'src/cli/engine/routes/transactions.ts',
     'src/cli/engine/routes/keys.ts',
+    'src/cli/engine/routes/wallets.ts',
     'e2e/runner/standingKeys.ts',
     'e2e/rigs/edgeCli.ts',
-    'e2e/rigs/relogin.ts',
+    'e2e/rigs/launch.ts',
     'e2e/rigs/txDetails.ts',
     'e2e/rigs/pollUntil.ts'
   ],
@@ -125,12 +128,26 @@ export default defineHarness({
         category: PEER_CATEGORY,
         notes: PEER_NOTE
       })
+      // The edit is on the sync server once this returns:
+      await cliWalletSync(ctx, walletId)
       // A new login on the phone, since a signed-in session never shows the
-      // peer's edit (EdgeApp/edge-core-js#759):
-      await logoutAndBack(ctx, account, 'phone')
+      // peer's edit (EdgeApp/edge-core-js#759), and on a cleared app, since
+      // a login that has synced before loads the wallet from its own storage
+      // before it pulls the edit. The list then syncs the history again:
+      await launchCleared(ctx, 'phone')
+      await signInWithPassword(ctx, account, 'phone')
+      await dismissModals(ctx, 'phone')
       await openAssets(ctx, 'phone')
+      await waitForRows(ctx, { listed: [wallet] }, 'phone', {
+        waitMs: PHONE_SYNC_MS
+      })
       await openWalletTransactions(ctx, wallet, 'phone')
-      await waitForTxRow(ctx, PEER_PAYEE, 'phone', PHONE_SYNC_MS)
+      await waitForTxRow(
+        ctx,
+        PEER_PAYEE,
+        'phone',
+        PHONE_HISTORY_MS + PHONE_SYNC_MS
+      )
       await ctx.checkpoint('peer-edit', {
         on: 'phone',
         expect: [{ id: txRowId(PEER_PAYEE) }, { text: PEER_CATEGORY }]
@@ -157,14 +174,17 @@ export default defineHarness({
       })
 
       await editTxNotes(ctx, PHONE_NOTE, 'phone')
-      // A new login on the peer, since its signed-in session never reads the
-      // phone's note (EdgeApp/edge-core-js#759). It
-      // waits for the wallet to load and list its history again first:
-      await cliLogout(ctx)
-      await cliSignIn(ctx, account)
-      await cliWalletNames(ctx)
-      await cliWaitForTransactions(ctx, walletId, standing.transactions)
-      await cliWaitForTxNotes(ctx, walletId, txid, PHONE_NOTE)
+      // The phone pushes its note on its next wallet sync, 30 to 60 s on, and
+      // the peer's signed-in session never reads it
+      // (EdgeApp/edge-core-js#759): so the peer reads it by new logins, each
+      // of which lets a change in, until one has it:
+      await cliTxNotesByNewLogins(
+        ctx,
+        account,
+        { walletId, txid, transactions: standing.transactions },
+        PHONE_NOTE,
+        { quotable: [PEER_NOTE] }
+      )
       await ctx.checkpoint('phone-edit', {
         on: 'phone',
         expect: [{ text: PHONE_NOTE }, { text: PEER_NOTE, absent: true }]

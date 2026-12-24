@@ -1420,9 +1420,10 @@
         "src/components/modals/TextInputModal.tsx",
         "src/cli/engine/routes/transactions.ts",
         "src/cli/engine/routes/keys.ts",
+        "src/cli/engine/routes/wallets.ts",
         "e2e/runner/standingKeys.ts",
         "e2e/rigs/edgeCli.ts",
-        "e2e/rigs/relogin.ts",
+        "e2e/rigs/launch.ts",
         "e2e/rigs/txDetails.ts",
         "e2e/rigs/pollUntil.ts"
       ],

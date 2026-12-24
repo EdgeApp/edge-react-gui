@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals'
 
 import { SPEND_COMMANDS } from '../../../core/cliCalls'
 import { CheckpointFailure } from '../../../core/result'
-import { PEER_SYNC_MS } from '../../../rigs/edgeCli'
+import { PEER_RELOGIN_MS, PEER_SYNC_MS } from '../../../rigs/edgeCli'
 import { FRESH_ACCOUNT } from '../../../test/fakePeer'
 import {
   FAKE_STANDING,
@@ -42,25 +42,40 @@ let mockPeerTx: FakePeerTx = { txid: '' }
 let mockUnloaded: string[] = []
 /** What the details scene shows instead of the phone's metadata, if set. */
 let mockDetails: { category?: string; notes?: string } | undefined
+/**
+ * The phone's note before its wallet sync has pushed it, and how many more
+ * of the peer's logins miss it: the phone pushes on its next sync, 30 to
+ * 60 s after the save.
+ */
+const mockPush: { notes?: string; missedLogins: number } = { missedLogins: 0 }
 
-jest.mock('../../../rigs/launch', () =>
-  jest.requireActual<typeof Mocks>('../../../test/walletSpecMocks').launch()
-)
-jest.mock('../../../rigs/login', () =>
-  jest.requireActual<typeof Mocks>('../../../test/walletSpecMocks').login()
-)
+jest.mock('../../../rigs/launch', () => ({
+  ...jest.requireActual<typeof Mocks>('../../../test/walletSpecMocks').launch(),
+  launchCleared: jest.fn(async () => {
+    mockSteps.push('launch cleared phone')
+  })
+}))
+// A sign-in on a cleared app downloads the store, the peer's edit with it:
+jest.mock('../../../rigs/login', () => ({
+  ...jest.requireActual<typeof Mocks>('../../../test/walletSpecMocks').login(),
+  signInWithPassword: jest.fn(async () => {
+    mockSteps.push('sign in phone')
+    if (mockReach.toPhone) mockPhone.metadata = { ...mockSynced }
+  })
+}))
 jest.mock('../../../rigs/modals', () =>
   jest.requireActual<typeof Mocks>('../../../test/walletSpecMocks').modals()
 )
 jest.mock('../../../rigs/navigation', () =>
   jest.requireActual<typeof Mocks>('../../../test/walletSpecMocks').navigation()
 )
-jest.mock('../../../rigs/relogin', () => ({
-  ...jest.requireActual<object>('../../../rigs/relogin'),
-  logoutAndBack: jest.fn(async () => {
-    mockSteps.push('new login phone')
-    if (mockReach.toPhone) mockPhone.metadata = { ...mockSynced }
-  })
+jest.mock('../../../rigs/walletMenu', () => ({
+  ...jest.requireActual<object>('../../../rigs/walletMenu'),
+  waitForRows: jest.fn(
+    async (_ctx: unknown, rows: { listed: Array<{ name: string }> }) => {
+      mockSteps.push(`wait for rows ${rows.listed.map(w => w.name).join()}`)
+    }
+  )
 }))
 jest.mock('../../../rigs/txDetails', () => {
   const actual = jest.requireActual<object>('../../../rigs/txDetails')
@@ -92,7 +107,7 @@ jest.mock('../../../rigs/txDetails', () => {
     editTxNotes: jest.fn(async (_ctx: unknown, notes: string) => {
       mockSteps.push(`edit notes ${notes}`)
       mockPhone.metadata = { ...mockPhone.metadata, notes }
-      mockSynced = { ...mockSynced, notes }
+      mockPush.notes = notes
     })
   }
 })
@@ -101,6 +116,8 @@ startEachAfresh()
 beforeEach(() => {
   mockDetails = undefined
   mockUnloaded = []
+  mockPush.notes = undefined
+  mockPush.missedLogins = 0
 })
 
 /** A real transaction's id, as the peer lists it. */
@@ -146,6 +163,10 @@ async function run(opts: Options = {}): Promise<WalletRun> {
       mockSynced = { ...mockSynced, ...metadata }
     },
     onLogin: () => {
+      if (mockPush.notes != null && mockPush.missedLogins-- <= 0) {
+        mockSynced = { ...mockSynced, notes: mockPush.notes }
+        mockPush.notes = undefined
+      }
       if (mockReach.toPeer) mockPeerTx = { ...mockPeerTx, metadata: mockSynced }
     }
   })
@@ -206,36 +227,44 @@ describe('sync/crossDevice/standingKeys#txMetadata', () => {
     ])
   })
 
-  it("signs the phone in again after the peer's edit, and the peer after the phone's", async () => {
+  it("syncs the peer's edit, then signs the phone in on a cleared app, and the peer in again after the phone's", async () => {
     const result = await run()
-    const at = (step: string): number => {
-      const index = result.steps.indexOf(step)
+    const at = (step: string, from = 0): number => {
+      const index = result.steps.indexOf(step, from)
       expect(index).toBeGreaterThanOrEqual(0)
       return index
     }
+    const save = at('cli save-tx-metadata')
     expect(
-      result.steps.filter(step => step === 'new login phone')
-    ).toHaveLength(1)
-    expect(at('cli save-tx-metadata')).toBeLessThan(at('new login phone'))
-    expect(
-      result.steps.slice(
-        at('new login phone'),
-        at('wait for row E2E Peer Payee') + 1
-      )
+      result.steps.slice(save, at('wait for row E2E Peer Payee') + 1)
     ).toEqual([
-      'new login phone',
+      'cli save-tx-metadata',
+      'cli wallet-sync',
+      'launch cleared phone',
+      'sign in phone',
+      'wait for rows Standing keys',
       'open Standing keys',
       'wait for row E2E Peer Payee'
     ])
-    const login = at('cli login-with-password')
-    expect(at('edit notes Phone note')).toBeLessThan(at('cli logout'))
-    expect(result.steps.slice(at('cli logout'), login + 4)).toEqual([
+    const edit = at('edit notes Phone note')
+    expect(
+      result.steps.slice(edit + 1, at('cli get-transactions', edit) + 1)
+    ).toEqual([
       'cli logout',
       'cli login-with-password',
       'cli wait-for-all-wallets',
       'cli currency-wallets',
-      'cli get-num-transactions'
+      'cli get-num-transactions',
+      'cli wallet-sync',
+      'cli get-transactions'
     ])
+    const syncs = result.calls.filter(([command]) => command === 'wallet-sync')
+    for (const sync of syncs) {
+      expect(sync).toEqual([
+        'wallet-sync',
+        `--wallet-id=${FAKE_STANDING.walletId}`
+      ])
+    }
     const signIn = result.calls.find(
       ([command]) => command === 'login-with-password'
     )
@@ -243,6 +272,20 @@ describe('sync/crossDevice/standingKeys#txMetadata', () => {
       'login-with-password',
       `--username=${FRESH_ACCOUNT.username}`
     ])
+  })
+
+  it("logs the peer in again until a login has the phone's note", async () => {
+    mockPush.missedLogins = 1
+    const result = await run()
+    expect(result.error).toBeUndefined()
+    const logins = result.steps.filter(
+      step => step === 'cli login-with-password'
+    )
+    expect(logins).toHaveLength(2)
+    expect(result.steps.filter(step => step === 'cli logout')).toHaveLength(2)
+    expect(
+      result.steps.some(step => step.startsWith('checkpoint phone-edit'))
+    ).toBe(true)
   })
 
   it('looks for the standing row on the wallet list, and the payee row after the edit', async () => {
@@ -301,13 +344,17 @@ describe('sync/crossDevice/standingKeys#txMetadata', () => {
     expect(result.steps).not.toContain('open row E2E Peer Payee')
   })
 
-  it("fails on a peer that never sees the phone's note", async () => {
+  it("fails on a peer that never sees the phone's note, naming the peer's own", async () => {
     const result = await run({ toPeer: false })
+    const logins = result.steps.filter(
+      step => step === 'cli login-with-password'
+    ).length
+    expect(logins).toBeGreaterThan(2)
     expect(result.error).toEqual(
       new CheckpointFailure(
-        `edge-cli's newest transaction does not have the notes "Phone note" within ${
-          PEER_SYNC_MS / 1000
-        } s: it has other notes`
+        `edge-cli's newest transaction does not have the notes "Phone note" after ${logins} new logins in ${
+          PEER_RELOGIN_MS / 1000
+        } s: it has the notes "Peer note"`
       )
     )
     expect(

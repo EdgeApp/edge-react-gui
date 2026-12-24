@@ -849,6 +849,26 @@ export async function cliSaveTxMetadata(
   )
 }
 
+/** A newest transaction as `get-transactions` lists it. */
+type NewestTx = ReturnType<typeof asNewestAnswer>['transactions'][number]
+
+/**
+ * What a newest transaction lacks, for a failure: its notes are quoted only
+ * when they are one of `quotable` (a note the scenario itself wrote), and
+ * its id never.
+ */
+function notesLacked(
+  newest: NewestTx,
+  txid: string,
+  quotable: string[] = []
+): string {
+  if (newest.txid !== txid) return 'another transaction is the newest'
+  const had = newest.metadata?.notes
+  return had != null && quotable.includes(had)
+    ? `it has the notes "${had}"`
+    : 'it has other notes'
+}
+
 /**
  * Waits until the wallet's newest transaction is `txid` and has these notes:
  * notes written on a phone reach the CLI by the wallet's sync. A failure
@@ -874,11 +894,78 @@ export async function cliWaitForTxNotes(
       failure: newest =>
         `edge-cli's newest transaction does not have the notes "${notes}" within ${
           PEER_SYNC_MS / 1000
-        } s: ${
-          newest.txid === txid
-            ? 'it has other notes'
-            : 'another transaction is the newest'
-        }`,
+        } s: ${notesLacked(newest, txid)}`,
+      clock
+    }
+  )
+}
+
+/**
+ * `wallet-sync`: syncs a wallet's data store with the sync server and
+ * returns once it has, so a change the CLI saved (such as transaction
+ * metadata) is on the server, and one the server has is in the CLI's
+ * store, by the time it answers.
+ */
+export async function cliWalletSync(
+  ctx: EdgeE2eContext,
+  walletId: string
+): Promise<void> {
+  await cliOk(ctx, ['wallet-sync', `--wallet-id=${walletId}`], asObject({}))
+}
+
+/**
+ * How long the CLI has to read a phone's notes by new logins: the phone
+ * pushes its change on its next wallet sync, 30 to 60 s after the save, and
+ * each try is a whole login that loads the wallet again.
+ */
+export const PEER_RELOGIN_MS = 180000
+
+/** The pause between two of those logins. */
+export const PEER_RELOGIN_PAUSE_MS = 10000
+
+/**
+ * Waits, by new logins, until the wallet's newest transaction is `txid`
+ * and has these notes. A signed-in session of edge-core-js never reads a
+ * changed transaction file again (EdgeApp/edge-core-js#759), and a login
+ * that has synced before reads the wallet from local storage and pulls the
+ * store in the background, so a change that lands after the wallet loaded
+ * stays unseen. So each try is a real new login: sign out, sign in, wait for
+ * the wallets and the history, `wallet-sync` so the store has what the
+ * server holds, then read the newest transaction. It tries until
+ * `PEER_RELOGIN_MS` has passed, and fails with what the last try read: a
+ * note in `quotable` by its text, any other only as "other notes".
+ */
+export async function cliTxNotesByNewLogins(
+  ctx: EdgeE2eContext,
+  account: Pick<WorldAccount, 'username' | 'password'>,
+  wallet: { walletId: string; txid: string; transactions: number },
+  notes: string,
+  opts: { quotable?: string[]; clock?: WaitClock } = {}
+): Promise<void> {
+  const { walletId, txid, transactions } = wallet
+  const { quotable, clock } = opts
+  let tries = 0
+  await pollUntil(
+    async () => {
+      ++tries
+      await cliLogout(ctx)
+      await cliSignIn(ctx, account)
+      await cliWalletNames(ctx)
+      await cliWaitForTransactions(ctx, walletId, transactions, clock)
+      await cliWalletSync(ctx, walletId)
+      return await newestTx(ctx, walletId)
+    },
+    newest =>
+      newest.txid === txid && newest.metadata?.notes === notes
+        ? newest
+        : undefined,
+    {
+      timeoutMs: PEER_RELOGIN_MS,
+      intervalMs: PEER_RELOGIN_PAUSE_MS,
+      failure: newest =>
+        `edge-cli's newest transaction does not have the notes "${notes}" after ${tries} new logins in ${
+          PEER_RELOGIN_MS / 1000
+        } s: ${notesLacked(newest, txid, quotable)}`,
       clock
     }
   )

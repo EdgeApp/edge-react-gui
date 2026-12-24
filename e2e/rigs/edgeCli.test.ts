@@ -20,6 +20,7 @@ import {
   cliSignIn,
   cliSignInRefused,
   cliSignInWithPin,
+  cliTxNotesByNewLogins,
   cliWaitForDuressLogin,
   cliWaitForEdgeLogin,
   cliWaitForTransactions,
@@ -27,9 +28,12 @@ import {
   cliWaitForVoucher,
   cliWaitForWalletName,
   cliWalletChanges,
+  cliWalletSync,
   EDGE_LOGIN_HOLD_MS,
   lockIdOf,
   PEER_POLL_MS,
+  PEER_RELOGIN_MS,
+  PEER_RELOGIN_PAUSE_MS,
   PEER_SYNC_MS
 } from './edgeCli'
 
@@ -792,5 +796,103 @@ describe('cliWaitForTxNotes', () => {
     expect(message).toMatch(/it has other notes$/)
     expect(message).not.toContain('Secret-ish')
     expect(message).not.toContain(TXID)
+  })
+})
+
+describe('cliWalletSync', () => {
+  it('syncs the one wallet by its id', async () => {
+    const { ctx, calls } = makeCliContext(() => json({}))
+    await cliWalletSync(ctx, 'wallet1')
+    expect(calls).toEqual([['wallet-sync', '--wallet-id=wallet1']])
+  })
+})
+
+describe('cliTxNotesByNewLogins', () => {
+  const ACCOUNT = { username: 'peer-user', password: 'peer-pass' }
+  const WALLET = { walletId: 'wallet1', txid: TXID, transactions: 2 }
+
+  /** A peer whose newest transaction gets the note at the given login. */
+  function peer(notesAt: number): {
+    ctx: ReturnType<typeof makeCliContext>['ctx']
+    calls: string[][]
+  } {
+    let logins = 0
+    return makeCliContext(([command]) => {
+      if (command === 'login-with-password') ++logins
+      if (command === 'wait-for-all-wallets')
+        return json({ unloadedWallets: [] })
+      if (command === 'currency-wallets')
+        return json({ currencyWallets: [{ name: 'Standing' }] })
+      if (command === 'get-num-transactions')
+        return json({ numTransactions: 2 })
+      if (command === 'get-transactions')
+        return json({
+          transactions: [
+            listed(TXID, logins >= notesAt ? 'Phone note' : 'Peer note')
+          ]
+        })
+      return json({})
+    })
+  }
+
+  it('logs in anew, loads, syncs and reads, until a login has the note', async () => {
+    const { ctx, calls } = peer(2)
+    const { clock, sleeps } = makeFakeClock()
+    await cliTxNotesByNewLogins(ctx, ACCOUNT, WALLET, 'Phone note', { clock })
+    const commands = calls.map(([command]) => command)
+    const one = [
+      'logout',
+      'login-with-password',
+      'wait-for-all-wallets',
+      'currency-wallets',
+      'get-num-transactions',
+      'wallet-sync',
+      'get-transactions'
+    ]
+    expect(commands).toEqual([...one, ...one])
+    expect(sleeps).toEqual([PEER_RELOGIN_PAUSE_MS])
+  })
+
+  it("fails at its limit with what the last login read, quoting only a scenario's note", async () => {
+    const { ctx, calls } = peer(Infinity)
+    const { clock } = makeFakeClock()
+    const error = await cliTxNotesByNewLogins(
+      ctx,
+      ACCOUNT,
+      WALLET,
+      'Phone note',
+      {
+        clock,
+        quotable: ['Peer note']
+      }
+    ).catch((error: unknown) => error)
+    const logins = calls.filter(
+      ([command]) => command === 'login-with-password'
+    )
+    expect(logins.length).toBeGreaterThan(2)
+    expect(error).toEqual(
+      new CheckpointFailure(
+        `edge-cli's newest transaction does not have the notes "Phone note" after ${
+          logins.length
+        } new logins in ${
+          PEER_RELOGIN_MS / 1000
+        } s: it has the notes "Peer note"`
+      )
+    )
+    expect((error as Error).message).not.toContain(TXID)
+  })
+
+  it('says only "other notes" for a note it was not told it may quote', async () => {
+    const { ctx } = peer(Infinity)
+    const { clock } = makeFakeClock()
+    const error = await cliTxNotesByNewLogins(
+      ctx,
+      ACCOUNT,
+      WALLET,
+      'Phone note',
+      { clock }
+    ).catch((error: unknown) => error)
+    expect((error as Error).message).toMatch(/it has other notes$/)
+    expect((error as Error).message).not.toContain('Peer note')
   })
 })
