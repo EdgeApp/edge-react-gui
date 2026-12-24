@@ -49,17 +49,17 @@ let mockDetails: { category?: string; notes?: string } | undefined
  */
 const mockPush: { notes?: string; missedLogins: number } = { missedLogins: 0 }
 
-jest.mock('../../../rigs/launch', () => ({
-  ...jest.requireActual<typeof Mocks>('../../../test/walletSpecMocks').launch(),
-  launchCleared: jest.fn(async () => {
-    mockSteps.push('launch cleared phone')
-  })
-}))
-// A sign-in on a cleared app downloads the store, the peer's edit with it:
-jest.mock('../../../rigs/login', () => ({
-  ...jest.requireActual<typeof Mocks>('../../../test/walletSpecMocks').login(),
-  signInWithPassword: jest.fn(async () => {
-    mockSteps.push('sign in phone')
+jest.mock('../../../rigs/launch', () =>
+  jest.requireActual<typeof Mocks>('../../../test/walletSpecMocks').launch()
+)
+jest.mock('../../../rigs/login', () =>
+  jest.requireActual<typeof Mocks>('../../../test/walletSpecMocks').login()
+)
+// A sign-in on an emptied app downloads the store, the peer's edit with it:
+jest.mock('../../../rigs/newPhone', () => ({
+  ...jest.requireActual<object>('../../../rigs/newPhone'),
+  signInOnNewPhone: jest.fn(async () => {
+    mockSteps.push('sign in on new phone')
     if (mockReach.toPhone) mockPhone.metadata = { ...mockSynced }
   })
 }))
@@ -227,7 +227,7 @@ describe('sync/crossDevice/standingKeys#txMetadata', () => {
     ])
   })
 
-  it("syncs the peer's edit, then signs the phone in on a cleared app, and the peer in again after the phone's", async () => {
+  it("syncs the peer's edit, then signs the phone in on an emptied app, and the peer in again after the phone's", async () => {
     const result = await run()
     const at = (step: string, from = 0): number => {
       const index = result.steps.indexOf(step, from)
@@ -240,8 +240,7 @@ describe('sync/crossDevice/standingKeys#txMetadata', () => {
     ).toEqual([
       'cli save-tx-metadata',
       'cli wallet-sync',
-      'launch cleared phone',
-      'sign in phone',
+      'sign in on new phone',
       'wait for rows Standing keys',
       'open Standing keys',
       'wait for row E2E Peer Payee'

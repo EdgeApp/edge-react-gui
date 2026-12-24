@@ -1423,7 +1423,7 @@
         "src/cli/engine/routes/wallets.ts",
         "e2e/runner/standingKeys.ts",
         "e2e/rigs/edgeCli.ts",
-        "e2e/rigs/launch.ts",
+        "e2e/rigs/newPhone.ts",
         "e2e/rigs/txDetails.ts",
         "e2e/rigs/pollUntil.ts"
       ],

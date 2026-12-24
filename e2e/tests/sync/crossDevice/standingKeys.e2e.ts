@@ -13,6 +13,7 @@ import { launchCleared } from '../../../rigs/launch'
 import { signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
 import { openAssets } from '../../../rigs/navigation'
+import { signInOnNewPhone } from '../../../rigs/newPhone'
 import {
   editTxNotes,
   openTxRow,
@@ -51,7 +52,7 @@ const PHONE_HISTORY_MS = 2 * PHONE_SYNC_MS
  * again before it looks for the other's edit. Nor does a login that has
  * synced before: edge-core-js reads its wallets from local storage and pulls
  * each wallet's store in the background, so an edit that lands after the
- * wallet loaded stays unseen. So the phone signs in on a cleared app, where
+ * wallet loaded stays unseen. So the phone signs in on an emptied app, where
  * core must download the store before it loads the wallet, and the peer
  * syncs the wallet after each of its own logins.
  */
@@ -70,7 +71,7 @@ export default defineHarness({
     'src/cli/engine/routes/wallets.ts',
     'e2e/runner/standingKeys.ts',
     'e2e/rigs/edgeCli.ts',
-    'e2e/rigs/launch.ts',
+    'e2e/rigs/newPhone.ts',
     'e2e/rigs/txDetails.ts',
     'e2e/rigs/pollUntil.ts'
   ],
@@ -131,12 +132,13 @@ export default defineHarness({
       // The edit is on the sync server once this returns:
       await cliWalletSync(ctx, walletId)
       // A new login on the phone, since a signed-in session never shows the
-      // peer's edit (EdgeApp/edge-core-js#759), and on a cleared app, since
+      // peer's edit (EdgeApp/edge-core-js#759), and on an emptied app, since
       // a login that has synced before loads the wallet from its own storage
-      // before it pulls the edit. The list then syncs the history again:
-      await launchCleared(ctx, 'phone')
-      await signInWithPassword(ctx, account, 'phone')
-      await dismissModals(ctx, 'phone')
+      // before it pulls the edit. `launchCleared` only relaunches the app
+      // the runner cleared, which now keeps the saved user, so this clears
+      // the app's data on both platforms, saves the stack in it again and
+      // signs in online. The list then syncs the history again:
+      await signInOnNewPhone(ctx, account, 'phone')
       await openAssets(ctx, 'phone')
       await waitForRows(ctx, { listed: [wallet] }, 'phone', {
         waitMs: PHONE_SYNC_MS
