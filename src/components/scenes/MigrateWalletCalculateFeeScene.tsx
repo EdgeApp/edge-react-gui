@@ -19,6 +19,7 @@ import { getExchangeDenom } from '../../selectors/DenominationSelectors'
 import { useSelector } from '../../types/reactRedux'
 import type { EdgeAppSceneProps, NavigationBase } from '../../types/routerTypes'
 import { getWalletName } from '../../util/CurrencyWalletHelpers'
+import { getNewAccountAddress } from '../../util/newAccountAddress'
 import {
   convertTransactionFeeToDisplayFee,
   truncateDecimals
@@ -108,7 +109,9 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
           </EdgeText>
         )
 
-        if (fee instanceof InsufficientFundsError) {
+        // Core errors lose their class crossing the bridge, so match by name:
+        const insufficientFundsError = asMaybeInsufficientFundsError(fee)
+        if (insufficientFundsError != null) {
           return (
             <CreateWalletSelectCryptoRow
               pluginId={pluginId}
@@ -116,7 +119,7 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
               walletName={walletName}
               rightSide={rightSide}
               onPress={async () => {
-                await handleInsufficientFunds(wallet, fee)
+                await handleInsufficientFunds(wallet, insufficientFundsError)
               }}
             />
           )
@@ -295,7 +298,9 @@ const MigrateWalletCalculateFeeComponent: React.FC<Props> = props => {
           // asset in the bundle.
           assetSpendRoutines = bundle.map((asset, i) => {
             return async () => {
+              // The destination is a wallet that has never been used:
               const publicAddress =
+                (await getNewAccountAddress(wallet)) ??
                 SPECIAL_CURRENCY_INFO[pluginId].dummyPublicAddress ??
                 (await wallet.getReceiveAddress({ tokenId: null }))
                   .publicAddress
