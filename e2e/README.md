@@ -162,8 +162,11 @@ payment links `core/appLinks.ts` spells), and, for a wallet's transactions,
 notes as one JSON field), `cliWalletSync` (pushes and pulls the wallet's
 store before it answers) and `cliTxNotesByNewLogins` (reads a transaction by
 its txid after each of repeated new logins, until it has the notes a phone
-wrote, for up to `PEER_RELOGIN_MS`), none of which prints an answer or, when
-it fails, what the CLI said;
+wrote, for up to `PEER_RELOGIN_MS`), none of which prints an answer. A failed
+call on the wallet (`get-num-transactions`, `get-transactions`,
+`save-tx-metadata`, `wallet-sync`) names only the command, its exit code and
+the CLI's error code; a new login of `cliTxNotesByNewLogins` that fails at
+its logout, sign-in or wallet load quotes what that call said;
 `rigs/txDetails.ts` opens a wallet's transactions on the phone, waits for a
 row by its payee, and reads and edits the details scene's notes.
 `tests/sync/crossDevice/standingKeys.e2e.ts` uses both to prove that
@@ -270,8 +273,8 @@ it answered.
 
 - **After `ctx.freshAccount`.** The spec declares `cli: true`, and awaits `ctx.freshAccount()` first: the key goes into the account the CLI is signed in to.
 - **Nothing is sent from it.** Every run that asks for the type shares the wallet. From the call on, `ctx.cli` refuses every command that spends (`SPEND_COMMANDS` in `core/cliCalls.ts`), and the [lint](#the-lint) refuses the spec, under `standing-spend` and `standing-keys`, a rig that sends or a command that spends or gives away keys, as it does a spec on a secret world.
-- **Nothing in the run directory names its transactions or addresses.** From the call on, `cli.log` holds each command and exit code but no answer, writes the value of every flag that names a transaction or an address (`WITHHELD_FLAGS` in `runner/edgeCli.ts`: `--txid`, `--search-string`, `--address`, `--uri`, …) as `<withheld>`, and no CLI engine log is kept: the wallet's transactions hold its addresses and the other side's, which nothing hides. A screenshot is not hidden either: a checkpoint on a screen that shows a transaction id or an address, such as the lower half of the transaction details scene or a receive screen, takes `screenshot: false`, which runs every other layer from the hierarchy and saves no image (it takes no `golden` or AI check, which need one). The run directory stays private test output all the same.
-- **What S21's screenshots frame.** `sync/crossDevice/standingKeys#txMetadata` saves `signed-in` (the wallet list), `synced` and `peer-edit` (the transaction list: payees, categories, amounts, dates) and `details` (the top of the details scene, down to the Category tile, which the scene opens on; the Transaction ID and address tiles are below Notes, past the fold of a phone). `phone-edit`, taken once the scene is dragged to the Notes tile, beside the Transaction ID and the receive addresses, takes no screenshot. No S21 checkpoint has a golden. A scan of a run directory for txids and addresses reads its text files (`cli.log`, `result.json`); it cannot read a screenshot, which is why none may frame them.
+- **Nothing in the run directory names its transactions or addresses.** From the call on, `cli.log` holds each command and exit code but no answer, writes the value of every flag that names a transaction or an address (`WITHHELD_FLAGS` in `runner/edgeCli.ts`: `--txid`, `--search-string`, `--address`, `--uri`, …) as `<withheld>`, and no CLI engine log is kept: the wallet's transactions hold its addresses and the other side's, which nothing hides. A screenshot is not hidden either: a checkpoint on a screen that shows a transaction id or an address, such as the lower half of the transaction details scene or a receive screen, takes `screenshot: false`, which runs every other layer from the hierarchy and saves no image (it takes no `golden` or AI check, which need one). The hierarchy is not hidden either: the rigs and the `expect` layer read the whole details scene, the real Transaction ID and address texts included, and Mason keeps the hierarchy reads it saves, as it does for a [seed nobody has used](#one-run-seeds). The run directory stays private test output all the same.
+- **What S21's screenshots frame.** `sync/crossDevice/standingKeys#txMetadata` saves `signed-in` (the wallet list), `synced` and `peer-edit` (the transaction list: payees, categories, amounts, dates). `details` and `phone-edit`, on the details scene, take no screenshot: a tall phone can show its Transaction ID and address tiles without a drag, and `phone-edit` is taken once the scene is dragged to the Notes tile, beside them. No S21 checkpoint has a golden. A scan of a run directory for txids and addresses reads its text files (`cli.log`, `result.json`); it cannot read a screenshot, which is why none may frame them.
 
 ## The lint
 

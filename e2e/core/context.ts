@@ -177,7 +177,9 @@ export interface EdgeE2eContext {
    * passes as `<withheld>` (`WITHHELD_FLAGS`); a screenshot is not hidden,
    * so a checkpoint on a screen that frames a transaction id or an address
    * (the lower half of the details scene, a receive screen) takes
-   * `screenshot: false`.
+   * `screenshot: false`. Nor is a hierarchy: a read of such a screen holds
+   * the real transaction id and addresses, and Mason keeps the hierarchy
+   * reads it saves.
    */
   standingKeys: StandingKeys
   stack: {
