@@ -11,6 +11,7 @@ import {
   acceptScamWarning,
   CHOOSER_SWIPES,
   CHOOSER_WAIT_MS,
+  declineGetCrypto,
   DROPDOWN_CLOSE_TAPS,
   LINK_POLL_MS,
   openAppLink,
@@ -719,5 +720,34 @@ describe('acceptScamWarning', () => {
     await expect(
       acceptScamWarning(makeDeviceContext(device), 'phone')
     ).rejects.toThrow(`${SCAM_WARNING} is visible`)
+  })
+})
+
+describe('declineGetCrypto', () => {
+  const OFFER = 'Wallet Empty'
+  const DECLINE = '^Not at this time$'
+
+  it('declines the offer by its own button, and checks it has gone', async () => {
+    const device = makeFakeDevice({ screen: [OFFER, DECLINE] })
+    afterTap(device, ({ text }, screen) => {
+      if (text === DECLINE) screen.length = 0
+    })
+    await declineGetCrypto(makeDeviceContext(device), 'phone')
+    expect(device.steps()).toEqual([
+      `tapOn ${DECLINE}`,
+      `assertNotVisible ${OFFER}`
+    ])
+    expect(device.log[0].params).toMatchObject({ below: { text: OFFER } })
+  })
+
+  it('fails when no offer shows, or it stays up', async () => {
+    const none = makeFakeDevice({ screen: ['Send'] })
+    await expect(
+      declineGetCrypto(makeDeviceContext(none), 'phone')
+    ).rejects.toThrow()
+    const stuck = makeFakeDevice({ screen: [OFFER, DECLINE] })
+    await expect(
+      declineGetCrypto(makeDeviceContext(stuck), 'phone')
+    ).rejects.toThrow(`${OFFER} is visible`)
   })
 })

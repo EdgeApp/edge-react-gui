@@ -1,6 +1,8 @@
 import { describe, expect, it } from '@jest/globals'
 
 import { DEVELOP_APP_ID } from '../core/appName'
+import type { CliOptions, CliResult } from '../core/cliCalls'
+import type { EdgeE2eContext } from '../core/context'
 import type { HierarchyNode } from '../core/device'
 import type { Platform } from '../core/e2eSpec'
 import { CheckpointFailure, HarnessError } from '../core/result'
@@ -12,8 +14,17 @@ import {
   makeFakeDevice,
   stepResult
 } from '../test/fakeDevice'
+import { cliAnswer } from '../test/fakePeer'
 import { SCAM_WARNING } from './links'
-import { openScanner, PICKER_SWIPES, scanPhoto, scanText } from './scan'
+import {
+  MISSING_QR,
+  openScanner,
+  payeeWallets,
+  PICKER_SWIPES,
+  scanPhoto,
+  scanPhotoWithoutCode,
+  scanText
+} from './scan'
 
 const SCANNER = 'scanModalTextInput'
 const INPUT = 'textInputModal.textInput'
@@ -42,6 +53,10 @@ interface PhoneOptions {
   /** Whether the picker closes once an image is chosen. */
   comesBack?: boolean
   hasDone?: boolean
+  /** The taps on an image that Android's picker loses. */
+  lostTaps?: number
+  /** The scanner says that the image chosen holds no code. */
+  toasts?: boolean
   /** The labels of the picker, newest first, three a row and three rows a screen. */
   library?: string[]
 }
@@ -55,11 +70,14 @@ function makePhone(options: PhoneOptions = {}): Phone {
     albumOpens = 'picker',
     comesBack = true,
     hasDone = true,
+    lostTaps = 0,
+    toasts = false,
     library = []
   } = options
   let scene = options.scene ?? 'wallets'
   let agreed = false
   let isChosen = false
+  let lost = 0
   let scrolled = 0
   const picked: string[] = []
   const peeks: string[] = []
@@ -90,7 +108,10 @@ function makePhone(options: PhoneOptions = {}): Phone {
       case 'scanner':
         return [
           ['\uea11, Album', () => (scene = albumOpens)],
-          [SCANNER, () => (scene = 'input')]
+          [SCANNER, () => (scene = 'input')],
+          ...(toasts && picked.length > 0
+            ? [[MISSING_QR, nothing] as [string, () => void]]
+            : [])
         ]
       case 'input':
         return [
@@ -108,6 +129,7 @@ function makePhone(options: PhoneOptions = {}): Phone {
             .map((label): [string, () => void] => [
               label,
               () => {
+                if (lost++ < lostTaps) return
                 picked.push(label)
                 if (platform === 'ios') back()
                 else isChosen = true
@@ -270,6 +292,30 @@ describe('scanPhoto', () => {
     expect(phone.device.steps()).toEqual([])
   })
 
+  it.each([
+    [2, 1],
+    [3, 0]
+  ])(
+    "after %i taps that Android's picker lost, picks %i",
+    async (lostTaps, count) => {
+      const phone = makePhone({
+        platform: 'android',
+        scene: 'scanner',
+        library: eleven,
+        lostTaps
+      })
+      const error = await scan(phone, 'android')
+      expect(phone.picked).toEqual(Array(count).fill(ours(0)))
+      if (count === 1) expect(error).toBeUndefined()
+      else
+        expect(error).toEqual(
+          new HarnessError('The picker offered no Done for the image image0')
+        )
+      // Nothing reads the picker's screen whole, which is somebody's:
+      expect(phone.peeks).toEqual([])
+    }
+  )
+
   it('names the step when Album or Done is missing', async () => {
     const none = makePhone({ scene: 'wallets' })
     expect(await scan(none, 'ios')).toEqual(
@@ -293,6 +339,118 @@ describe('scanPhoto', () => {
       throw gone
     }
     expect(await scan(phone, 'ios')).toBe(gone)
+  })
+})
+
+describe('scanPhotoWithoutCode', () => {
+  const label = 'Photo, March 14, 2041, 04:21'
+  const image = { name: 'plain', mark: `^${label}$` }
+  const scan = async (phone: Phone, platform: Platform): Promise<any> =>
+    await scanPhotoWithoutCode(
+      makeDeviceContext(phone.device, platform),
+      image,
+      'phone',
+      clock
+    ).catch((error: unknown) => error)
+
+  for (const platform of ['ios', 'android'] as Platform[]) {
+    it(`looks for the toast right after the pick on ${platform}`, async () => {
+      const phone = makePhone({
+        platform,
+        scene: 'scanner',
+        library: [label, SOMEONES],
+        toasts: true
+      })
+      expect(await scan(phone, platform)).toBeUndefined()
+      expect(phone.picked).toEqual([label])
+      expect(phone.peeks).toEqual([])
+      expect(phone.device.steps().slice(-2)).toEqual([
+        platform === 'ios' ? `tapOn ${image.mark}` : 'tapOn ^Done$',
+        `assertVisible ${MISSING_QR}`
+      ])
+    })
+
+    it(`fails as the app does on ${platform} without the toast`, async () => {
+      const phone = makePhone({
+        platform,
+        scene: 'scanner',
+        library: [label, SOMEONES],
+        // The picker still shows other people's pictures:
+        comesBack: false
+      })
+      const error = await scan(phone, platform)
+      expect(error).toBeInstanceOf(CheckpointFailure)
+      expect(error.message).toBe(
+        `The scanner did not say "${MISSING_QR}" of the image plain`
+      )
+    })
+  }
+})
+
+describe('payeeWallets', () => {
+  const PLUGINS = 'abcdefgh'.split('')
+  interface Peer {
+    ctx: EdgeE2eContext
+    calls: Array<{ args: string[]; opts?: CliOptions }>
+  }
+  const makePeer = (results: object[]): Peer => {
+    const calls: Peer['calls'] = []
+    const cli = async (
+      args: string[],
+      opts?: CliOptions
+    ): Promise<CliResult> => {
+      calls.push({ args, opts })
+      const answer =
+        args[0] === 'get-addresses'
+          ? { addresses: [{ publicAddress: `address of ${args[1]}` }] }
+          : args[0] === 'create-currency-wallets'
+          ? { results }
+          : {}
+      return { ...cliAnswer(answer), json: answer }
+    }
+    return { ctx: { cli } as unknown as EdgeE2eContext, calls }
+  }
+  const made = PLUGINS.map(id => ({ ok: true, wallet: { id: `id-${id}` } }))
+
+  it('makes eight wallets in one call, and answers the address of each', async () => {
+    const { ctx, calls } = makePeer(made)
+    const payees = await payeeWallets(ctx, PLUGINS)
+    expect(Object.keys(payees)).toEqual(PLUGINS)
+    expect(payees.c).toEqual({
+      name: 'Payee c',
+      address: 'address of --wallet-id=id-c'
+    })
+    expect(calls).toHaveLength(9)
+    expect(calls[0].args).toEqual([
+      'create-currency-wallets',
+      '--create-wallets=@env'
+    ])
+    const { EDGE_CLI_CREATE_WALLETS = '' } = calls[0].opts?.env ?? {}
+    expect(JSON.parse(EDGE_CLI_CREATE_WALLETS)).toEqual(
+      PLUGINS.map(id => ({ walletType: `wallet:${id}`, name: `Payee ${id}` }))
+    )
+  })
+
+  it('turns a token on in its wallet, and syncs that wallet', async () => {
+    const { ctx, calls } = makePeer(made)
+    await payeeWallets(ctx, PLUGINS, { b: 'token1' })
+    expect(calls).toHaveLength(11)
+    expect(calls.slice(3, 5).map(({ args }) => args)).toEqual([
+      ['change-enabled-token-ids', '--wallet-id=id-b', '--token-ids=token1'],
+      ['wallet-sync', '--wallet-id=id-b']
+    ])
+  })
+
+  it('fails, naming each wallet that was not made', async () => {
+    const results: object[] = made.slice(0, 7)
+    results[1] = { ok: false, error: 'no such type' }
+    const { ctx, calls } = makePeer(results)
+    await expect(payeeWallets(ctx, PLUGINS)).rejects.toThrow(
+      new CheckpointFailure(
+        'edge-cli create-currency-wallets made no wallet of b (no such type), h (no answer)'
+      )
+    )
+    expect(calls).toHaveLength(1)
   })
 })
 

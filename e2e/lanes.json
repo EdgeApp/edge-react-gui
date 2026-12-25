@@ -194,6 +194,14 @@
       "scenarios": ["settings/account/all#each"]
     },
     {
+      "id": "LANE21",
+      "name": "scan-and-import",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["scan/assets/qr#photoAndText"]
+    },
+    {
       "id": "LANE22",
       "name": "accounts-twoFactor",
       "world": "fresh",

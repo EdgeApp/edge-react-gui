@@ -1336,6 +1336,65 @@
       "file": "e2e/tests/platform/stack/servers.e2e.ts"
     },
     {
+      "id": "scan/assets/qr#photoAndText",
+      "title": "Each asset's QR code opens its Send scene, from a photo and typed",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/ScanActions.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/actions/ScamWarningActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/util/memoUtils.ts",
+        "src/components/modals/ScanModal.tsx",
+        "src/components/scenes/SendScene2.tsx",
+        "src/components/tiles/AddressTile2.tsx",
+        "src/components/tiles/EditableAmountTile.tsx",
+        "src/components/themed/SideMenu.tsx",
+        "src/cli/engine/routes/account.ts",
+        "e2e/core/appLinks.ts",
+        "e2e/rigs/links.ts",
+        "e2e/rigs/scan.ts",
+        "e2e/runner/photos.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 24.5,
+      "spec": "scan/assets/qr",
+      "file": "e2e/tests/scan/assets/qr.e2e.ts"
+    },
+    {
       "id": "settings/account/all#each",
       "title": "Changed settings last a sign-out: the currency, auto-logout, denominations, privacy, exchanges and promotion reach a new phone, and the contacts, spam filter and notifications do not",
       "kind": "e2e",
