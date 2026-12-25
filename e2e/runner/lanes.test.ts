@@ -35,7 +35,7 @@ import {
 } from './lanes'
 import { loadSpec } from './load'
 import { CLEAN_MS } from './photos'
-import { forgetAll, remember } from './redact'
+import { forgetAll, remember, rememberRunKey } from './redact'
 import { EVM_SETTLE_MS } from './secretWorlds'
 import { type RunSignal, SIGNAL_ECHO_MS } from './signals'
 import { NonceUnread } from './spendReaders'
@@ -379,6 +379,60 @@ describe('lane run with images in the photo library', () => {
     assert.deepEqual(waits, [CLEAN_MS])
     assert.deepEqual(states(laneDir), Array(11).fill('left'))
     assert.ok(CLEAN_MS + 40_000 <= INTERRUPTED_WAIT_MS)
+  })
+})
+
+describe('lane run with a one-run private key', () => {
+  // Made up for these tests; no wallet of anyone's uses it:
+  const KEY = `0x${'c1'.repeat(32)}`
+
+  it('searches all it wrote once, its own file and every scenario among it', async () => {
+    const b = await bench()
+    rememberRunKey(KEY)
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    const said = b.deps.lines.filter(line => line.startsWith('one-run keys'))
+    assert.equal(said.length, 1)
+    assert.match(said[0], /^one-run keys: scanned [4-9]\d* files, 0 hits$/)
+  })
+
+  it('is a harness error that names the files when one holds the key', async () => {
+    // In capitals the runner does not know it to hide it, and lane.json has it:
+    const typed = KEY.toUpperCase()
+    const b = await bench({
+      scenarios: {
+        one: `async () => { throw Object.assign(new Error('typed ${typed}'), { status: 'failed' }) }`,
+        two: PASS
+      }
+    })
+    rememberRunKey(KEY)
+    const answer = await b.lane()
+    assert.equal(answer.status, 'harness-error')
+    assert.equal(answer.exitCode, EXIT_CODES['harness-error'])
+    assert.match(answer.reason ?? '', /^a one-run key is in .*lane\.json/)
+    const json = laneJson(answer)
+    assert.equal(json.status, 'harness-error')
+    assert.equal(json.exitCode, answer.exitCode)
+    assert.equal(json.reason, answer.reason)
+    assert.equal(json.scenarios[0].status, 'failed')
+  })
+
+  it('searches before it exits on a signal too', async () => {
+    const signals = fakeSignals()
+    ;(globalThis as any).edgeE2eSignals = signals
+    const b = await bench({
+      scenarios: {
+        one: "async () => { globalThis.edgeE2eSignals.send('SIGTERM') }"
+      }
+    })
+    b.deps.signals = signals
+    rememberRunKey(KEY)
+    await b.lane()
+    assert.equal(await signals.exited, 143)
+    assert.ok(
+      b.deps.lines.some(line => /^one-run keys: .* 0 hits$/.test(line)),
+      b.deps.lines.join('\n')
+    )
   })
 })
 

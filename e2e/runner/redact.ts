@@ -4,6 +4,9 @@
 
 const secrets = new Set<string>()
 
+/** The keys made for this run alone, which are looked for in what it wrote. */
+const runKeys = new Set<string>()
+
 /** Values shorter than this are not secrets worth hiding (and would garble output). */
 export const MIN_SECRET = 8
 
@@ -34,6 +37,20 @@ export function hide(text: string): string {
   )
 }
 
+/**
+ * Remembers a private key or a phrase made for this run alone, and has the
+ * run's files searched for it once the run has ended (`findRunKeys`).
+ */
+export function rememberRunKey(key: string): void {
+  remember(key)
+  runKeys.add(key)
+}
+
+/** Every key `rememberRunKey` was given. */
+export function rememberedRunKeys(): string[] {
+  return [...runKeys]
+}
+
 /** Whether a text holds a remembered secret. */
 export function holdsSecret(text: string): boolean {
   return [...secrets].some(secret => text.includes(secret))
@@ -47,4 +64,5 @@ export function isRemembered(value: string): boolean {
 /** Forgets every secret (for tests only). */
 export function forgetAll(): void {
   secrets.clear()
+  runKeys.clear()
 }

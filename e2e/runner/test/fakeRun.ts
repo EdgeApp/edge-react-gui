@@ -93,7 +93,7 @@ export async function runScenario(spec, scenario, handoff, live, opts) {
       accountRoles.push(role)
       return Object.values(live.worlds ?? {}).flat().find(row => row.role === role)
     }
-    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli, accounts: live.accounts, oneRunSeed: live.oneRunSeed, standingKeys: live.standingKeys, photoLibrary: { addAll: async (texts, role = 'phone') => await live.photoLibrary.add(role, devices[role], texts) }, log: opts?.log, account })
+    const answer = await spec.scenarios[scenario]({ device: role => devices[role], handoff, cli: live.cli, accounts: live.accounts, oneRunSeed: live.oneRunSeed, oneRunPrivateKey: live.oneRunPrivateKey, standingKeys: live.standingKeys, photoLibrary: { addAll: async (texts, role = 'phone') => await live.photoLibrary.add(role, devices[role], texts) }, log: opts?.log, account })
     if (typeof answer === 'string') status = answer
   } catch (error) {
     status = error.status ?? 'failed'

@@ -72,6 +72,7 @@ import { osMajorOf, pinsFor, readSuite, scenarioPrefix } from './goldens'
 import { type NormalizedNeeds, readNeeds } from './harness'
 import { MasonWatch, spanOf } from './masonOutage'
 import { candidates, excludedSet, type Held } from './mesh'
+import { findRunKeys } from './oneRun'
 import { hide } from './redact'
 import {
   ABANDONED_WAIT_MS,
@@ -483,6 +484,9 @@ export async function runLane(
     cleanUp: async () => {
       state.ending = true
       await phone.photoLibrary?.end()
+    },
+    beforeExit: () => {
+      findRunKeys(laneDir, say)
     },
     relayed: true
   })
@@ -899,7 +903,7 @@ export async function runLane(
   const against = (result.unspent ?? []).filter(isAgainst)
   if (against.length > 0) stopped = 'harness-error'
 
-  const status = statusNow()
+  let status = statusNow()
   if (against.length > 0 && status === 'harness-error')
     result.reason = result.reason ?? against.map(readingLine).join('; ')
   const keep = mayKeep() && isAppStopped && isAppCleared
@@ -933,12 +937,22 @@ export async function runLane(
   await interrupt.exited()
   interrupt.off()
 
-  result.status = status
-  result.exitCode = EXIT_CODES[status]
-  try {
-    write()
-  } catch (error) {
-    say(`could not write ${join(laneDir, LANE_JSON)}: ${errorMessage(error)}`)
+  const writeEnd = (): void => {
+    result.status = status
+    result.exitCode = EXIT_CODES[status]
+    try {
+      write()
+    } catch (error) {
+      say(`could not write ${join(laneDir, LANE_JSON)}: ${errorMessage(error)}`)
+    }
+  }
+  writeEnd()
+  const leaked = findRunKeys(laneDir, say)
+  if (leaked != null) {
+    status = 'harness-error'
+    result.reason =
+      result.reason == null ? leaked : `${result.reason}; ${leaked}`
+    writeEnd()
   }
   for (const row of result.scenarios)
     say(
@@ -952,7 +966,7 @@ export async function runLane(
   say(
     `lane ${laneLabel(lane)}: ${status}${reason == null ? '' : `: ${reason}`}`
   )
-  return { status, exitCode: result.exitCode, laneDir, reason }
+  return { status, exitCode: EXIT_CODES[status], laneDir, reason }
 }
 
 export interface LanesOptions {

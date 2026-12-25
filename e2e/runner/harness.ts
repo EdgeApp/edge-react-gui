@@ -123,6 +123,7 @@ export interface HarnessModule {
       cli?: unknown
       accounts?: unknown
       oneRunSeed?: unknown
+      oneRunPrivateKey?: unknown
       standingKeys?: unknown
       photoLibrary?: PhotoLibraryMaker
       /** Secret world → its accounts. */

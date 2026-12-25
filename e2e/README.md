@@ -32,17 +32,17 @@ npm run -s e2e -- world build|verify <world> --stack <handle file>
 npm run -s e2e -- world capture <world> --stack <id | handle file> --secret --accounts <file> [--as <name>]
 ```
 
-| Path                            | Holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `readHierarchy`, `lap`, `createWallet`, `walletMenu`, `walletTypes`, `peerWallets`, `seedAddresses`, `swap`, `edgeCli`, `permissions`, `notifications`, `priceAlert`, `cleanUp`, `edgePeer`, `twoFactor`, `readUntil`, `settings`, `relogin`, `newPhone`, `pollUntil`, `links`, `scan`, `edgeLogin`, `securitySettings`, `recovery`, `duress`, `txDetails`) and fixed `prices` |
-| `core/`                         | the spec, the harness, its context, checkpoints, goldens, media, world tooling, `validate`, the lint, `manifest`, `select`, lanes                                                                                                                                                                                                                                                                                                                                        |
-| `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it                                                                                                                                                                                                                                                                                                                                      |
-| `fixtures/`                     | `stack/apiKeys.json` (the app's key pair), `stack/fixedRates.json`, `stack/coinrank.json`, `stack/captcha.json`, and one folder per world under `worlds/`                                                                                                                                                                                                                                                                                                                |
-| `goldens.json`, `goldens/edge/` | the goldens' folder and stage parents, and one pin per golden checkpoint                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `lanes.json`                    | the lanes, each with its scenarios in the order they run; see Lanes below                                                                                                                                                                                                                                                                                                                                                                                                |
-| `manifest.json`                 | every scenario's spec, surfaces, needs, world kind, funds mark, `covers` and its own minutes                                                                                                                                                                                                                                                                                                                                                                             |
-| `stack/`                        | the control server, copied onto every stack                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Path                            | Holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/`                        | the specs, `<category>/<feature>/<behaviour>.e2e.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `rigs/`                         | shared steps (`launch`, `login`, `modals`, `navigation`, `tap`, `walletList`, `sideMenu`, `readHierarchy`, `lap`, `createWallet`, `walletMenu`, `walletTypes`, `peerWallets`, `seedAddresses`, `swap`, `edgeCli`, `permissions`, `notifications`, `priceAlert`, `cleanUp`, `edgePeer`, `twoFactor`, `readUntil`, `settings`, `relogin`, `newPhone`, `pollUntil`, `links`, `scan`, `receive`, `edgeLogin`, `securitySettings`, `recovery`, `duress`, `txDetails`) and fixed `prices` |
+| `core/`                         | the spec, the harness, its context, checkpoints, goldens, media, world tooling, `validate`, the lint, `manifest`, `select`, lanes                                                                                                                                                                                                                                                                                                                                                   |
+| `runner/`                       | the runner: stacks, builds and compositions, leases, goldens' stages, Mason and the testing secrets; `npm run test:runner` tests it                                                                                                                                                                                                                                                                                                                                                 |
+| `fixtures/`                     | `stack/apiKeys.json` (the app's key pair), `stack/fixedRates.json`, `stack/coinrank.json`, `stack/captcha.json`, and one folder per world under `worlds/`                                                                                                                                                                                                                                                                                                                           |
+| `goldens.json`, `goldens/edge/` | the goldens' folder and stage parents, and one pin per golden checkpoint                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `lanes.json`                    | the lanes, each with its scenarios in the order they run; see Lanes below                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `manifest.json`                 | every scenario's spec, surfaces, needs, world kind, funds mark, `covers` and its own minutes                                                                                                                                                                                                                                                                                                                                                                                        |
+| `stack/`                        | the control server, copied onto every stack                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 ## Writing a spec
 
@@ -70,6 +70,8 @@ runner leased for the role; `ctx.platform(role)`; `ctx.app(kind or role)`;
 `ctx.account(role)`, from the world's `accounts.json`; `ctx.freshAccount()` and
 `ctx.newCredentials()`, for an account nobody has used ([below](#fresh-accounts));
 `ctx.oneRunSeed(walletType)`, for a seed nobody has used ([below](#one-run-seeds));
+`ctx.oneRunPrivateKey(walletType)`, for a private key nobody has used
+([below](#one-run-private-keys));
 `ctx.standingKeys(walletType)`, for a wallet that already holds transactions
 ([below](#standing-keys)); `ctx.photoLibrary`, for an image the app picks
 ([below](#images-in-the-photo-library)); `ctx.stack.control`, the
@@ -254,6 +256,38 @@ the phone lists it too.
 
 Any failure is a harness error that starts `One-run seed:` and names the CLI
 command, never what it answered.
+
+## One-run private keys
+
+`ctx.oneRunPrivateKey(walletType)` answers a private key nobody has used
+before, for a scenario that types one into the app: `{ key, importsInto,
+isAddress }`. `key` is the text as a user would type it, `importsInto` lists
+the wallet types that take it, and `isAddress(walletType, address)` tells
+whether an address is the one a wallet of that type has with it. The spec
+declares `cli: true`.
+
+| Asked for         | The key                        | Imports into                                                                 |
+| ----------------- | ------------------------------ | ---------------------------------------------------------------------------- |
+| `wallet:ethereum` | `0x` and 64 hexadecimal digits | Ethereum, Base, Avalanche, BNB Smart Chain, Hedera, Sui, Polkadot, Liberland |
+| `wallet:solana`   | 128 hexadecimal digits         | Solana                                                                       |
+| `wallet:stellar`  | `S…`                           | Stellar                                                                      |
+| `wallet:fio`      | a WIF key, `5…`                | FIO                                                                          |
+| `wallet:ripple`   | a family seed, `s…`            | XRP                                                                          |
+
+The runner makes the key in a throwaway account, with a CLI session of its
+own, so it may run beside anything the scenario does, a sign-in of the phone
+too. All keys of a scenario come from one such account, which is gone with its
+session. It imports each key into all its types there first, which proves that
+the plugins take it and gives the addresses to compare.
+
+- **Never fund it, and never make an image of it.** Nothing sweeps its wallets.
+- **Keep it out of pictures.** As with a [seed](#one-run-seeds), take no checkpoint and record nothing while it is on the screen. A checkpoint on a screen with one of its addresses takes `screenshot: false`; `checkReceive` (`rigs/receive.ts`) checks a Receive scene without one.
+- **`cli.log` keeps no answer** from the first call on, as with a [standing key](#standing-keys).
+- **The run's files are searched for it.** At its end a run, or a lane over all its scenarios, looks for each key and its phrase in every file it wrote, and prints `one-run keys: scanned <n> files, <m> hits`. A hit is a harness error that names the files, never the key.
+
+Bitcoin and its like, Cosmos chains, Algorand, Cardano, Filecoin, Tezos and
+Toncoin import only a phrase. Any failure is a harness error that starts
+`One-run private key:` and names the CLI command, never what it answered.
 
 ## Standing keys
 

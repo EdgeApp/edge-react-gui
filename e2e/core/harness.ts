@@ -9,6 +9,7 @@ import type { CliRunner } from './cliCalls'
 import {
   type AccountMaker,
   makeContext,
+  type OneRunPrivateKey,
   type OneRunSeed,
   type PhotoLibraryMaker,
   type StandingKeys
@@ -80,6 +81,8 @@ export interface Live {
   accounts?: AccountMaker
   /** What makes the scenario's one-run seeds; given with `cli`. */
   oneRunSeed?: OneRunSeed
+  /** What makes the scenario's one-run private keys; given with `cli`. */
+  oneRunPrivateKey?: OneRunPrivateKey
   /** What imports the scenario's standing keys; given with `cli`. */
   standingKeys?: StandingKeys
   /** What puts images in the phones' libraries; given when the spec declares `photos: true`. */
@@ -447,6 +450,7 @@ export async function runScenario(
       ...(spec.cli === true ? { cli: live.cli } : {}),
       accountMaker: live.accounts,
       oneRunSeed: live.oneRunSeed,
+      oneRunPrivateKey: live.oneRunPrivateKey,
       standingKeys: live.standingKeys,
       photos: spec.photos === true,
       photoLibrary:

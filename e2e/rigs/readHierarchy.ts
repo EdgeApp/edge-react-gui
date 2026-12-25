@@ -115,6 +115,7 @@ export const isTyped = (held: string | undefined, search: string): boolean =>
 export interface ReadElement {
   id?: string
   text?: string
+  type?: string
   bounds?: Bounds
   /** False for a disabled element and for everything inside one. */
   enabled: boolean
@@ -126,9 +127,9 @@ export function elementsIn(
   parentEnabled: boolean = true
 ): ReadElement[] {
   const enabled = parentEnabled && node.enabled !== false
-  const { id, text, bounds } = node
+  const { id, text, type, bounds } = node
   return [
-    { id, text, bounds, enabled },
+    { id, text, type, bounds, enabled },
     ...(node.children ?? []).flatMap(child => elementsIn(child, enabled))
   ]
 }
