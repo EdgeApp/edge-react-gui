@@ -21,6 +21,11 @@ interface TermsUri {
 }
 
 const pluginData: Record<string, TermsUri> = {
+  changeangel: {
+    termsUri: 'https://changeangel.io/terms',
+    privacyUri: 'https://changeangel.io/privacy',
+    kycUri: 'https://changeangel.io/aml'
+  },
   changehero: {
     termsUri: 'https://changehero.io/terms-of-use',
     privacyUri: 'https://changehero.io/privacy-policy',

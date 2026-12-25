@@ -438,6 +438,7 @@ const pluginIdIcons: Record<string, string> = {
   bitrefill: EDGE_CONTENT_SERVER_URI + '/bitrefill.png',
   bitsofgold: EDGE_CONTENT_SERVER_URI + '/bits-of-gold-logo.png',
   bridgeless: EDGE_CONTENT_SERVER_URI + '/bridgeless.png',
+  changeangel: EDGE_CONTENT_SERVER_URI + '/exchangeIcons/changeangel/icon.png',
   changenow: EDGE_CONTENT_SERVER_URI + '/changenow.png',
   changehero: EDGE_CONTENT_SERVER_URI + '/changehero.png',
   changelly: EDGE_CONTENT_SERVER_URI + '/changelly.png',
