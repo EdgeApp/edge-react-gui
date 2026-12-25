@@ -1961,7 +1961,9 @@ export default {
     const keyBench = async (
       then: string,
       showsKeys = true
-    ): Promise<Awaited<ReturnType<typeof bench>> & { events: string[] }> => {
+    ): Promise<
+      Awaited<ReturnType<typeof bench>> & { events: string[]; taps: string[] }
+    > => {
       const b = await bench(
         spec(
           `async ctx => { globalThis.edgeE2eEvents.push('key shows'); ${then} }`,
@@ -1969,8 +1971,10 @@ export default {
         )
       )
       const { events } = b.deps
+      const taps: string[] = []
       ;(globalThis as any).edgeE2eEvents = events
       b.fake.devices.fail = ({ method, path }) => {
+        if (path.endsWith('/commands/tapOn')) taps.push(path)
         if (path.endsWith('/commands/killApp')) {
           const { artifacts } = b.fake.devices.phones[0].attached as any
           events.push(`kill ${String(artifacts)}`)
@@ -1979,7 +1983,7 @@ export default {
           events.push('release')
         return undefined
       }
-      return { ...b, events }
+      return { ...b, events, taps }
     }
     /** What happened to the phone and the stack from when the key showed. */
     const since = (events: string[]): string[] =>
@@ -2010,11 +2014,56 @@ export default {
           'release',
           'stack down'
         ])
+        // The scenario has lost its phone by then: of its 50 taps only one in
+        // flight at the signal was sent.
+        assert.ok(b.taps.length <= 1, `${b.taps.length} taps were sent`)
       }
       // Without the flag nothing is on the screen to hide:
       const plain = await keyBench("return 'passed'", false)
       await runTest(plain.deps, options(plain.testFile))
       assert.deepEqual(since(plain.events), ['release', 'stack down'])
+    })
+
+    it('asks again for a phone that Mason did not answer for, and gives up after three times', async () => {
+      const signal = "globalThis.edgeE2eSignals.send('SIGTERM')"
+      for (const then of ["return 'passed'", signal]) {
+        for (const lost of [1, 2, 3]) {
+          const signals = fakeSignals()
+          ;(globalThis as any).edgeE2eSignals = signals
+          const b = await keyBench(then)
+          b.deps.signals = signals
+          const { fail } = b.fake.devices
+          let attaches = 0
+          b.fake.devices.fail = request => {
+            if (
+              b.events.includes('key shows') &&
+              request.path.endsWith('/attach') &&
+              ++attaches <= lost
+            )
+              return {
+                status: 503,
+                code: 'DAEMON_UNAVAILABLE',
+                message: 'gone'
+              }
+            return fail?.(request)
+          }
+          const answer = await runTest(b.deps, options(b.testFile))
+          const how = `${then}, ${lost} lost: ${b.deps.lines.join('\n')}`
+          const isHidden = lost < 3
+          assert.equal(attaches, Math.min(lost + 1, 3), how)
+          assert.deepEqual(
+            since(b.events),
+            [...(isHidden ? ['kill none'] : []), 'release', 'stack down'],
+            how
+          )
+          assert.equal(
+            answer.status,
+            isHidden && then !== signal ? 'passed' : 'harness-error',
+            how
+          )
+          assert.equal((answer.reason ?? '').includes(MAY_SHOW), !isHidden, how)
+        }
+      }
     })
 
     it('is a harness error that still releases and takes the stack down when the app does not stop', async () => {

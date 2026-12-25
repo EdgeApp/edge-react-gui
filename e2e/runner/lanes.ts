@@ -478,9 +478,11 @@ export async function runLane(
     result.minutes = minutesSince(started)
     writeHidden(laneDir, LANE_JSON, result)
   }
-  /** Adds to why the lane stopped, and never replaces it. */
+  /** Adds to why the lane stopped, once, and never replaces it. */
   const addReason = (why: string): void => {
-    result.reason = result.reason == null ? why : `${result.reason}; ${why}`
+    if (result.reason == null) result.reason = why
+    else if (!result.reason.includes(why))
+      result.reason = `${result.reason}; ${why}`
   }
 
   // A stray error must not end the process with the lane's stack and phone
@@ -512,11 +514,10 @@ export async function runLane(
         phone.photoLibrary?.fault(),
         keyFault(),
         findRunKeys(laneDir, say)
-      ]
-      const reason = whys.filter(why => why != null).join('; ')
-      if (reason === '') return
-      say(reason)
-      addReason(reason)
+      ].flatMap(why => why ?? [])
+      if (whys.length === 0) return
+      say(whys.join('; '))
+      for (const why of whys) addReason(why)
       write()
     },
     relayed: true

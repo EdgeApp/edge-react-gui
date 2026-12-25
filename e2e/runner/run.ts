@@ -694,7 +694,8 @@ export async function runTest(
           devices,
           buildsDir: config.buildsDir,
           download: deps.download,
-          say
+          say,
+          sleep: deps.sleep
         }
         const stopped = await Promise.all(
           showing.map(async app => await hideKeys(ctx, app, deps.hideKeysMs))

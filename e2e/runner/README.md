@@ -819,7 +819,13 @@ it; a test file of another checkout blocks. In order:
    `devices.ts`), so Mason keeps nothing of a step that fails with a key on
    the screen. In a lane with such a scenario, or one with `photos: true`, the
    setup of every scenario captures nothing too, since the app of the one
-   before may still be up.
+   before may still be up. Once the scenario has ended, and before the phone
+   is let go, a run and a lane stop its app (`hideKeys` in `apps.ts`), within
+   `HIDE_KEYS_MS`, 30 seconds, also on a signal. The scenario's calls are
+   refused first, and an attach that Mason does not answer is sent up to
+   three times. An app that does not stop is a harness error that names the
+   phone. A lane whose lease was lost leaves the phone alone, and says that it
+   may still show a key.
    For a spec with `photos: true`, `ctx.photoLibrary` (`photos.ts`) adds the
    scenario's images with `addMedia`. The phone is attached with
    `NO_CAPTURES` as well, so a failed step saves
@@ -967,10 +973,11 @@ or an outage may have cut off, the lane puts the phone back itself: the
 notifications away, the home screen up, and no recording left running.
 
 Images a scenario added to the photo library are removed before the next one
-starts. An interrupted `lane run` removes them before it exits, and starts no
-other scenario. `lanes run` passes a Ctrl-C on as a SIGTERM, which a lane that
-is already removing images takes as the same interrupt; a second Ctrl-C, or a
-second SIGTERM, exits at once and can leave them.
+starts. An interrupted `lane run` removes them before it exits, then stops an
+app that shows a key or a seed, and starts no other scenario. `lanes run`
+passes a Ctrl-C on as a SIGTERM, which a lane that is already doing so takes as
+the same interrupt; a second Ctrl-C, or a second SIGTERM, exits at once and can
+leave the images, or the key on the screen.
 
 A stray error that comes while no scenario's own code is running, in a build,
 a bring-up or a scenario's set-up (restore, install, link) say, ends the lane
@@ -1100,15 +1107,16 @@ its own stack and phone:
    in its place, and its `lane.json` then says `kept: false`.
 
 Ctrl-C (or SIGTERM, or the SIGHUP of a terminal that closes) starts no more
-lanes and ends those that run, which first remove a scenario's images. For up
-to four minutes (`INTERRUPTED_WAIT_MS`) the command waits for them and then
-lets go of each one's phone and stack, as for any lane whose process ended
-early (below), even when the Ctrl-C also ended the `tee` its output goes to. Those lanes count as harness errors, so it exits 3,
-or 1 when a lane had already failed. It touches no other lease
-or stack. A `lane run` of its own that is interrupted lets go of neither,
-unlike a `run`, since its scenarios leave the phone and the stack to the lane:
-its phone stays leased until the lease's window ends, and `stack status` lists
-its stack.
+lanes and ends those that run, which first remove a scenario's images and stop
+an app that shows a key or a seed. For up to four minutes
+(`INTERRUPTED_WAIT_MS`) the command waits for them and then lets go of each
+one's phone and stack, as for any lane whose process ended early (below), even
+when the Ctrl-C also ended the `tee` its output goes to. Those lanes count as
+harness errors, so it exits 3, or 1 when a lane had already failed. It touches
+no other lease or stack. A `lane run` of its own that is interrupted lets go of
+neither, unlike a `run`, since its scenarios leave the phone and the stack to
+the lane: its phone stays leased until the lease's window ends, and
+`stack status` lists its stack.
 
 The last lines give each lane's status, minutes and `lane.json`, which is in
 `<runsDir>/lanes-<surface>-<start>-<hex>/<lane>/`. The exit code is the worst

@@ -481,7 +481,9 @@ describe('lane run with a key left on the screen', () => {
   /** A lane of one scenario that shows a key, then does `then`. */
   const keyBench = async (
     then: string
-  ): Promise<Bench & { signals: ReturnType<typeof fakeSignals> }> => {
+  ): Promise<
+    Bench & { signals: ReturnType<typeof fakeSignals>; taps: string[] }
+  > => {
     const b = await bench({
       scenarios: {
         one: `async ctx => { globalThis.edgeE2eEvents.push('key shows'); ${then} }`
@@ -494,7 +496,12 @@ describe('lane run with a key left on the screen', () => {
       edgeE2eSignals: signals,
       edgeE2eEvents: b.events
     })
-    return { ...b, signals }
+    const taps: string[] = []
+    b.fake.devices.fail = ({ path }) => {
+      if (path.endsWith('/commands/tapOn')) taps.push(path)
+      return undefined
+    }
+    return { ...b, signals, taps }
   }
   const since = (events: string[]): string[] =>
     events.slice(events.indexOf('key shows') + 1)
@@ -533,6 +540,68 @@ describe('lane run with a key left on the screen', () => {
     assert.deepEqual(b.signals.exits, [143])
     // The lane's own end waits for the same stop, and may go on by then:
     assert.equal(atExit[0], 'kill')
+    // The scenario has lost its phone by then: of its 50 taps only one in
+    // flight at the signal was sent.
+    assert.ok(b.taps.length <= 1, `${b.taps.length} taps were sent`)
+  })
+
+  it('leaves a phone alone whose lease was lost, and says both', async () => {
+    const b = await keyBench(
+      "globalThis.loseLaneLease(); await ctx.device('phone').tapOn({ text: 'x' })"
+    )
+    ;(globalThis as any).loseLaneLease = () => {
+      // An admin releases it, and another person takes the phone:
+      b.fake.devices.leases.clear()
+      occupy(b)
+    }
+    // Counted before Mason's own check of the lease, which may refuse them:
+    let attaches = 0
+    const { devices } = b.deps
+    b.deps.devices = dir => {
+      const client = devices(dir)
+      return {
+        ...client,
+        attach: async (...args) => {
+          if (b.events.includes('key shows')) ++attaches
+          return await client.attach(...args)
+        }
+      }
+    }
+    const answer = await b.lane()
+    const lost = `${IOS} lost the lane's lease during ${SPEC}#one`
+    // The scenario's own status, a step refused with its lease, is the worse:
+    assert.equal(answer.status, 'failed')
+    assert.equal(answer.reason, `${lost}; ${MAY_SHOW}`)
+    assert.equal(laneJson(answer).reason, answer.reason)
+    assert.equal(attaches, 0)
+    assert.equal(count(since(b.events), 'kill'), 0)
+    assert.deepEqual([...b.fake.devices.leases.keys()], ['lease-9@lab'])
+  })
+
+  it('says once that a key may show, also on a signal after its own end said so', async () => {
+    const b = await keyBench('')
+    b.deps.hideKeysMs = 20
+    const { devices, stackDown } = b.deps
+    b.deps.devices = dir => {
+      const client = devices(dir)
+      return {
+        ...client,
+        attach: async (...args) => {
+          if (b.events.includes('key shows')) throw new Error('no session')
+          return await client.attach(...args)
+        }
+      }
+    }
+    // The lane's own end has written the reason by the stack's take-down:
+    b.deps.stackDown = async (...args) => {
+      b.signals.send('SIGTERM')
+      await b.signals.exited
+      await stackDown(...args)
+    }
+    const answer = await b.lane()
+    assert.deepEqual(b.signals.exits, [143])
+    assert.equal(answer.reason, MAY_SHOW)
+    assert.equal(laneJson(answer).reason, MAY_SHOW)
   })
 
   it('is a harness error that lets go of the phone and the stack when the app does not stop', async () => {

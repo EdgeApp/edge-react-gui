@@ -19,6 +19,7 @@ import {
   chooserRow,
   chooserTitle,
   chooserTree,
+  hideKeys,
   installBuild,
   localBuild,
   otherEdgeApp,
@@ -857,6 +858,34 @@ describe('apps', () => {
     assert.deepEqual(await stop(0), once)
     assert.deepEqual(await stop(1), twice)
     assert.deepEqual(await stop(2), twice)
+  })
+
+  it('asks no more for a phone once the time to hide a key is over', async () => {
+    const { ctx, fake, devices } = await setup()
+    await devices.lease(IOS, { ttlSec: 60, label: 'l' })
+    fake.devices.fail = ({ path }) =>
+      path.endsWith('/attach')
+        ? { status: 503, code: 'DAEMON_UNAVAILABLE', message: 'gone' }
+        : undefined
+    let wake = (): void => {}
+    const sleep = async (): Promise<void> => {
+      await new Promise<void>(resolve => {
+        wake = resolve
+      })
+    }
+    const app = {
+      deviceId: IOS,
+      platform: 'ios' as const,
+      appId: IOS_APP.appId
+    }
+    const attaches = (): number =>
+      fake.devices.seen.filter(({ path }) => path.endsWith('/attach')).length
+    const before = attaches()
+    assert.equal(await hideKeys({ ...ctx, sleep }, app, 20), false)
+    assert.equal(attaches() - before, 1)
+    wake()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(attaches() - before, 1)
   })
 
   it('puts a phone back: its notifications away, its home screen up, its session ended', async () => {
