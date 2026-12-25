@@ -41,7 +41,19 @@ const mockPhone = {
   /** Changes what a row's Send scene shows. */
   alter: (_row: string, texts: string[]): string[] => texts,
   hasToast: true,
-  scan: (): void => {}
+  /** What the launch, and the peer's making of its wallets, fail with. */
+  launchFails: false,
+  walletsFail: false,
+  /** Opens the row's Send scene, for its image or its text. */
+  scan: (_row: string): void => {}
+}
+
+/** The row whose image or text holds this. */
+const mockRowOf = (text: string): string => {
+  const step = mockSteps.find(
+    step => step.startsWith('photo ') && step.endsWith(` ${text}`)
+  )
+  return step?.split(' ')[1] ?? ''
 }
 
 /** Takes the modal off the top, or fails as the rig would. */
@@ -51,9 +63,12 @@ const mockAnswer = (modal: string): void => {
   mockPhone.modals.shift()
 }
 
-jest.mock('../../../rigs/launch', () =>
-  jest.requireActual<typeof Mocks>('../../../test/walletSpecMocks').launch()
-)
+jest.mock('../../../rigs/launch', () => ({
+  ...jest.requireActual<typeof Mocks>('../../../test/walletSpecMocks').launch(),
+  launchCleared: async () => {
+    if (mockPhone.launchFails) throw new Error('no launch')
+  }
+}))
 jest.mock('../../../rigs/login', () =>
   jest.requireActual<typeof Mocks>('../../../test/walletSpecMocks').login()
 )
@@ -78,11 +93,11 @@ jest.mock('../../../rigs/scan', () => ({
   },
   scanPhoto: async (_ctx: unknown, image: { name: string }) => {
     mockSteps.push(`scan ${image.name}`)
-    mockPhone.scan()
+    mockPhone.scan(image.name)
   },
   scanText: async (_ctx: unknown, text: string) => {
     mockSteps.push(`type ${text}`)
-    mockPhone.scan()
+    mockPhone.scan(mockRowOf(text))
   },
   scanPhotoWithoutCode: async (_ctx: unknown, image: { name: string }) => {
     mockSteps.push(`scan ${image.name}`)
@@ -90,10 +105,13 @@ jest.mock('../../../rigs/scan', () => ({
   }
 }))
 
-/** The Send scene the app opens for the next request in turn. */
-function openSend(): void {
-  // Each row is scanned twice:
-  const link: AssetLink = ASSET_LINKS[Math.floor(mockPhone.scans++ / 2)]
+/** The Send scene the app opens for a row's request. */
+function openSend(scanned: string): void {
+  mockPhone.scans++
+  const link: AssetLink | undefined = ASSET_LINKS.find(
+    ({ row }) => row === scanned
+  )
+  if (link == null) throw new Error(`No image or text of a row: ${scanned}`)
   const { row, pluginId, amount, code, memo } = link
   mockPhone.screen = mockPhone.alter(row, [
     `Send from Wallet, Payee ${pluginId} (${code})`,
@@ -118,6 +136,8 @@ beforeEach(() => {
     offered: new Set(),
     alter: (_row: string, texts: string[]) => texts,
     hasToast: true,
+    launchFails: false,
+    walletsFail: false,
     scan: openSend
   })
 })
@@ -130,7 +150,9 @@ const run = async (plugins = PLUGINS): Promise<WalletRun> =>
     addressOf,
     answers: command =>
       command === 'create-currency-wallets'
-        ? { results: PLUGINS.map(id => ({ ok: true, wallet: { id } })) }
+        ? mockPhone.walletsFail
+          ? { results: [] }
+          : { results: PLUGINS.map(id => ({ ok: true, wallet: { id } })) }
         : undefined,
     // A modal covers the scene:
     shows: () =>
@@ -157,6 +179,19 @@ describe('scan/assets/qr', () => {
     expect(steps).toContain(
       `type litecoin:${addressOf('litecoin')}?amount=0.0012`
     )
+    // Each row's own image, then its own text, in the rows' order:
+    const uriOf = (row: string): string =>
+      steps.find(step => step.startsWith(`photo ${row} `))?.split(' ')[2] ?? ''
+    expect(new Set(ASSET_LINKS.map(({ row }) => uriOf(row))).size).toBe(
+      ASSET_LINKS.length
+    )
+    expect(steps.filter(step => /^(?:scan|type) /.test(step))).toEqual([
+      ...ASSET_LINKS.flatMap(({ row }) => [
+        `scan ${row}`,
+        `type ${uriOf(row)}`
+      ]),
+      'scan noQr'
+    ])
     // Once for each wallet:
     expect(steps.filter(step => step === 'answer offer')).toHaveLength(8)
     expect(steps.filter(step => step === 'answer warning')).toHaveLength(1)
@@ -184,8 +219,8 @@ describe('scan/assets/qr', () => {
   })
 
   it('fails on an offer it does not expect, which covers the scene', async () => {
-    mockPhone.scan = () => {
-      openSend()
+    mockPhone.scan = row => {
+      openSend(row)
       // The second scan of the first row:
       if (mockPhone.scans === 2) mockPhone.modals.unshift('offer')
     }
@@ -198,6 +233,26 @@ describe('scan/assets/qr', () => {
     const { error, steps } = await run()
     expect(String(error)).toContain('No toast')
     expect(steps[steps.length - 1]).toBe('scan noQr')
+  })
+
+  it('ends the peer’s work before it goes on from a failed launch', async () => {
+    const whole = await run()
+    const isPeers = (step: string): boolean => step.startsWith('cli ')
+    const before = whole.steps.slice(
+      0,
+      whole.steps.findIndex(step => step.startsWith('photos '))
+    )
+    mockSteps.length = 0
+    mockPhone.launchFails = true
+    const failed = await run()
+    expect(String(failed.error)).toContain('no launch')
+    expect(failed.steps.filter(isPeers)).toEqual(before.filter(isPeers))
+    // With both failed, the one that is not thrown is in the log:
+    mockSteps.length = 0
+    mockPhone.walletsFail = true
+    const both = await run()
+    expect(String(both.error)).not.toContain('no launch')
+    expect(both.logs).toContain('the launch failed too: Error: no launch')
   })
 
   it('runs nothing on the phone when the peer has a plugin off', async () => {

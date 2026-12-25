@@ -55,6 +55,8 @@ interface PhoneOptions {
   hasDone?: boolean
   /** The taps on an image that Android's picker loses. */
   lostTaps?: number
+  /** The characters that typing in the scanner's field loses at its end. */
+  dropped?: number
   /** The scanner says that the image chosen holds no code. */
   toasts?: boolean
   /** The labels of the picker, newest first, three a row and three rows a screen. */
@@ -72,6 +74,7 @@ function makePhone(options: PhoneOptions = {}): Phone {
     hasDone = true,
     lostTaps = 0,
     toasts = false,
+    dropped = 0,
     library = []
   } = options
   let scene = options.scene ?? 'wallets'
@@ -79,6 +82,7 @@ function makePhone(options: PhoneOptions = {}): Phone {
   let isChosen = false
   let lost = 0
   let scrolled = 0
+  let typed = ''
   const picked: string[] = []
   const peeks: string[] = []
   const device = makeFakeDevice()
@@ -162,7 +166,12 @@ function makePhone(options: PhoneOptions = {}): Phone {
     device[name] = async (params: any) => {
       record(name, params)
       if (name === 'swipe') scrolled += 3
-      else if (name !== 'assertNotVisible') {
+      else if (name === 'assertNotVisible') {
+        const isShown = shown().some(([label]) =>
+          new RegExp(params.text).test(label)
+        )
+        if (isShown) throw commandFailure(`still there, beside ${SOMEONES}`)
+      } else {
         const [, tap] = find(params)
         if (name === 'tapOn') tap()
       }
@@ -171,9 +180,18 @@ function makePhone(options: PhoneOptions = {}): Phone {
   device.hierarchy = async () => {
     if (scene === 'picker') peeks.push('hierarchy')
     const tree: HierarchyNode = {
-      children: shown().map(([text]) => ({ text, id: text }))
+      children: shown().map(([text]) => ({
+        text: text === INPUT ? typed : text,
+        id: text
+      }))
     }
     return tree
+  }
+  const { inputText } = device
+  device.inputText = async (params: any) => {
+    const text: string = params.text
+    typed = text.slice(0, text.length - dropped)
+    return await inputText(params)
   }
   device.screenshot = async () => {
     if (scene === 'picker') peeks.push('screenshot')
@@ -274,6 +292,10 @@ describe('scanPhoto', () => {
         comesBack: false
       })
       const error = await scan(stuck, platform)
+      // One look on an iPhone, which waits by itself and ends as it goes:
+      expect(
+        stuck.device.steps().filter(step => step.startsWith('assertNotVisible'))
+      ).toEqual(platform === 'ios' ? ['assertNotVisible ^Cancel$'] : [])
       expect(error).toBeInstanceOf(CheckpointFailure)
       expect(error.message).toBe(
         'The app did not come back from the picker with the image image0'
@@ -510,5 +532,20 @@ describe('scanText', () => {
       'waitForAnimationToEnd'
     ])
     expect(scene()).toBe('wallets')
+  })
+
+  it('submits nothing the field does not hold, and quotes none of it', async () => {
+    const { device, scene } = makePhone({ scene: 'scanner', dropped: 1 })
+    const error: any = await scanText(
+      makeDeviceContext(device),
+      'a scanned text',
+      'phone',
+      makeFakeClock().clock
+    ).catch((error: unknown) => error)
+    expect(error).toBeInstanceOf(CheckpointFailure)
+    expect(error.message).toContain("The scanner's text field does not hold")
+    expect(error.message).not.toContain('a scanned')
+    expect(device.steps()).not.toContain('tapOn ^Submit$')
+    expect(scene()).toBe('input')
   })
 })

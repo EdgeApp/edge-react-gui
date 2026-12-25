@@ -181,6 +181,8 @@ export async function runWalletSpec(
       },
       addAll: async (texts: Record<string, string | null>) => {
         steps.push(`photos ${Object.keys(texts).join(' ')}`)
+        for (const [name, text] of Object.entries(texts))
+          steps.push(`photo ${name} ${text ?? 'without a code'}`)
         return Object.fromEntries(
           Object.keys(texts).map(name => [
             name,

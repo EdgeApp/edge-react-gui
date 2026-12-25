@@ -1,11 +1,4 @@
-import {
-  asArray,
-  asEither,
-  asNumber,
-  asObject,
-  asString,
-  asValue
-} from 'cleaners'
+import { asObject } from 'cleaners'
 
 import { exitCodeForApiError } from '../../src/cli/client/exitCodes'
 import type { EdgeE2eContext, LibraryImage } from '../core/context'
@@ -14,15 +7,21 @@ import {
   ELEMENT_TIMEOUT_MS,
   findInHierarchy,
   hierarchyTexts,
-  isCommandFailure,
-  requireInFront
+  requireInFront,
+  stepPassed
 } from '../core/device'
 import type { Platform } from '../core/e2eSpec'
 import { CheckpointFailure, HarnessError } from '../core/result'
 import { cliOk, cliWalletSync, notTheProduct } from './edgeCli'
 import { acceptScamWarning, SCAM_WARNING } from './links'
-import { peerAddress } from './peerWallets'
+import { asCreatedWallets, peerAddress } from './peerWallets'
 import { pollUntil, type WaitClock } from './pollUntil'
+import {
+  elementsIn,
+  MISTYPED,
+  readScreen,
+  type ReadTiming
+} from './readHierarchy'
 import { openSideMenu } from './sideMenu'
 import { tapFirm, whole } from './tap'
 
@@ -36,20 +35,20 @@ export const SCANNER_OPEN = { id: ENTER_TEXT_ID }
 const TEXT_INPUT_ID = 'textInputModal.textInput'
 
 /** How long the scanner, or the warning before it, may take to show. */
-export const SCANNER_MS = 30000
+const SCANNER_MS = 30000
 
 /** The pause between two looks for the scanner. */
-export const SCANNER_POLL_MS = 1000
+const SCANNER_POLL_MS = 1000
 
 /** How long the picker may take to draw, and then an image that is on its screen. */
-export const PICKER_MS = 15000
-export const PICKED_MS = 5000
+const PICKER_MS = 15000
+const PICKED_MS = 5000
 
 /**
  * The taps on an image in Android's picker, until it offers Done. A Pixel can
  * lose the first one while the picker still comes up.
  */
-export const PICK_TAPS = 3
+const PICK_TAPS = 3
 
 /**
  * The swipes that reach the farthest of eleven images in the system's picker,
@@ -91,21 +90,6 @@ export async function openScanner(
   await device.assertVisible({ id: ENTER_TEXT_ID, timeout: SCANNER_MS })
 }
 
-/**
- * One step beside the system's picker: whether it passed. Mason's words for a
- * failed one quote the labels near it, which are other people's pictures, so
- * they go no further than here.
- */
-async function stepPassed(step: () => Promise<unknown>): Promise<boolean> {
-  try {
-    await step()
-    return true
-  } catch (error: unknown) {
-    if (isCommandFailure(error)) return false
-    throw error
-  }
-}
-
 /** Whether the system's picker is in front: an app of its own only on Android. */
 async function isPickerOpen(
   ctx: EdgeE2eContext,
@@ -143,8 +127,9 @@ async function tapInPicker(
 /**
  * On the scanner `openScanner` has opened, picks the image from the phone's
  * photo library. Only the image's mark is looked for and tapped. The phones
- * are shared, so nothing here reads the screen whole or passes on Mason's
- * words while the picker is open.
+ * are shared, so nothing here reads the screen whole while the picker is open
+ * or passes on Mason's words for a failed step, which quote the labels of
+ * other people's pictures: hence `stepPassed`.
  */
 async function pickPhoto(
   ctx: EdgeE2eContext,
@@ -198,12 +183,24 @@ export async function scanPhoto(
   clock?: WaitClock
 ): Promise<void> {
   await pickPhoto(ctx, image, role, clock)
+  const failure = (): string =>
+    `The app did not come back from the picker with the image ${image.name}`
+  if (ctx.platform(role) === 'ios') {
+    // This answers as soon as the button goes, where a look for it that has
+    // to fail would last its whole time:
+    const device = ctx.device(role)
+    const isGone = await stepPassed(
+      async () =>
+        await device.assertNotVisible({ text: '^Cancel$', timeout: SCANNER_MS })
+    )
+    if (!isGone) throw new CheckpointFailure(failure())
+    return
+  }
   const isOpen = async (): Promise<boolean> => await isPickerOpen(ctx, role)
   await pollUntil(isOpen, isStillOpen => (isStillOpen ? undefined : true), {
     timeoutMs: SCANNER_MS,
     intervalMs: SCANNER_POLL_MS,
-    failure: () =>
-      `The app did not come back from the picker with the image ${image.name}`,
+    failure,
     clock
   })
 }
@@ -213,9 +210,9 @@ export const MISSING_QR = 'No QR code detected in images provided.'
 
 /**
  * On the open scanner, scans an image that holds no QR code, and returns as
- * soon as the scanner says so. The toast stays for 3 seconds, less than an
- * iPhone takes to show that the picker is gone, so it is looked for at once,
- * and not by a checkpoint after.
+ * soon as the scanner says so. The toast stays for 3 seconds, so it is looked
+ * for at once, before any look whether the picker is gone, and not by a
+ * checkpoint after.
  */
 export async function scanPhotoWithoutCode(
   ctx: EdgeE2eContext,
@@ -235,34 +232,39 @@ export async function scanPhotoWithoutCode(
     )
 }
 
-/** On the open scanner, types the text instead of scanning it, and submits. */
+/**
+ * On the open scanner, types the text instead of scanning it, and submits it
+ * once the field holds it: an iPhone can drop characters, and the app would
+ * then fail on the link. The failure quotes neither, since a link can hold an
+ * address or a secret.
+ */
 export async function scanText(
   ctx: EdgeE2eContext,
   text: string,
-  role?: string
+  role?: string,
+  timing: ReadTiming = {}
 ): Promise<void> {
   const device = ctx.device(role)
   await tapFirm(device, { id: ENTER_TEXT_ID })
   await tapFirm(device, { id: TEXT_INPUT_ID })
   await device.inputText({ text })
+  const isTyped = await readScreen(
+    device,
+    screen =>
+      elementsIn(screen).some(
+        element => element.id === TEXT_INPUT_ID && element.text === text
+      )
+        ? true
+        : undefined,
+    { ...timing, limitMs: ELEMENT_TIMEOUT_MS }
+  )
+  if (isTyped == null)
+    throw new CheckpointFailure(
+      `The scanner's text field does not hold what was typed: ${MISTYPED}`
+    )
   await tapFirm(device, { text: whole('Submit') })
   await device.waitForAnimationToEnd({})
 }
-
-/** `create-currency-wallets`: an outcome for each wallet, in the order asked. */
-const asCreatedWallets = asObject({
-  results: asArray(
-    asEither(
-      asObject({ ok: asValue(true), wallet: asObject({ id: asString }) }),
-      asObject({
-        ok: asValue(false),
-        error: asString,
-        code: asString,
-        status: asNumber
-      })
-    )
-  )
-})
 
 /** A wallet of the peer's that a payment request can name. */
 export interface PayeeWallet {

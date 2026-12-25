@@ -24,14 +24,7 @@ import {
 import { escapePattern } from '../../../rigs/tap'
 
 const PLUGINS: PayeePlugin[] = [
-  'bitcoin',
-  'litecoin',
-  'ethereum',
-  'base',
-  'solana',
-  'ripple',
-  'stellar',
-  'cosmoshub'
+  ...new Set(ASSET_LINKS.map(({ pluginId }) => pluginId))
 ]
 
 /** The image that holds no QR code. */
@@ -88,12 +81,20 @@ export default defineHarness({
       const account = await ctx.freshAccount()
       await cliRequirePlugins(ctx, PLUGINS)
       // The peer's work goes beside the launch, and the sign-in after both,
-      // so that the phone's login already has the wallets:
-      const [payees] = await Promise.all([
+      // so that the phone's login already has the wallets. Both end before a
+      // failure of one goes on:
+      const [made, launched] = await Promise.allSettled([
         // Send shows an unexpected error for a token its wallet has off:
         payeeWallets(ctx, PLUGINS, { ethereum: USDC_TOKEN_ID }),
         launchCleared(ctx, 'phone')
       ])
+      if (made.status === 'rejected') {
+        if (launched.status === 'rejected')
+          ctx.log(`the launch failed too: ${String(launched.reason)}`)
+        throw made.reason
+      }
+      if (launched.status === 'rejected') throw launched.reason
+      const payees = made.value
       lap('wallets made')
       await signInWithPassword(ctx, account, 'phone')
       await dismissModals(ctx, 'phone')
