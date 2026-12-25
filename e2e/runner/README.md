@@ -828,7 +828,7 @@ it; a test file of another checkout blocks. In order:
    in flight are waited for, and any other is refused), selects the images by
    their marks in Photos (iOS) or Files (Android), deletes them only when the
    count the phone shows is theirs, and looks again that they are gone. It
-   has `CLEAN_MS` (80 seconds) a phone. `photos.json` records each image as
+   has `CLEAN_MS` (80 seconds) for all the scenario's phones together. `photos.json` records each image as
    added, `removed` or `left`; one that is left is a harness error. Nothing
    ever clears a phone's library.
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
