@@ -60,7 +60,7 @@ npm run -s e2e -- world capture <world> --stack <id | handle file> --secret --ac
 - `fixtures`: the worlds the runner restores before the scenario; `apps`: `edge-ios` and `edge-android`, whose ids the caller passes; `secrets`: the third-party keys the test reads with `ctx.secret`, none today.
 - `cli: true` (optional): the scenario drives this checkout's own CLI with `ctx.cli`. The runner builds it (`npm run build:cli`, `lib/edgeCli.js`) before it procures anything, so a CLI that does not build costs no app build, stack or lease. See The CLI below.
 - `photos: true` (optional): the scenario adds images to the phone's photo library with `ctx.photoLibrary`. See Images in the photo library below.
-- `showsKeys: true` (optional): the scenario shows a private key or a seed on its phone, so Mason saves no picture or hierarchy of a step that fails. `ctx.oneRunPrivateKey` needs it.
+- `showsKeys: true` (optional): the scenario shows a private key or a seed on its phone, so Mason saves no picture or hierarchy of a step that fails, and the runner stops the app before it lets the phone go. `ctx.oneRunSeed` and `ctx.oneRunPrivateKey` need it.
 - `minutes`: one figure for every scenario, or a map with each scenario's own, `{ <scenario>: 8 }`, which names every scenario.
 - `scenarios`, named functions of the context.
 
