@@ -384,3 +384,26 @@ export async function acceptScamWarning(
     timeout: ELEMENT_TIMEOUT_MS
   })
 }
+
+/** The title of the offer below (`buy_crypto_modal_title`). */
+const WALLET_EMPTY = 'Wallet Empty'
+
+/**
+ * Declines the offer to buy or exchange into the empty wallet, which the
+ * app's first Send scene for it raises once per launch, under the scam
+ * warning (`checkAndShowGetCryptoModal`).
+ */
+export async function declineGetCrypto(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  await tapFirm(device, {
+    text: '^Not at this time$',
+    below: { text: WALLET_EMPTY }
+  })
+  await device.assertNotVisible({
+    text: WALLET_EMPTY,
+    timeout: ELEMENT_TIMEOUT_MS
+  })
+}

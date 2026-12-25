@@ -1,3 +1,5 @@
+import { asArray, asEither, asObject, asString, asValue } from 'cleaners'
+
 import type { EdgeE2eContext, LibraryImage } from '../core/context'
 import {
   type EdgeDevice,
@@ -9,13 +11,18 @@ import {
 } from '../core/device'
 import type { Platform } from '../core/e2eSpec'
 import { CheckpointFailure, HarnessError } from '../core/result'
+import { cliOk, cliWalletSync } from './edgeCli'
 import { acceptScamWarning, SCAM_WARNING } from './links'
+import { peerAddress } from './peerWallets'
 import { pollUntil, type WaitClock } from './pollUntil'
 import { openSideMenu } from './sideMenu'
 import { tapFirm, whole } from './tap'
 
 /** The scanner's button for typing the text instead (`ScanModal.tsx`). */
 const ENTER_TEXT_ID = 'scanModalTextInput'
+
+/** What shows that the scanner is open. */
+export const SCANNER_OPEN = { id: ENTER_TEXT_ID }
 
 /** The input of the modal that button opens. */
 const TEXT_INPUT_ID = 'textInputModal.textInput'
@@ -120,12 +127,12 @@ async function tapInPicker(
 }
 
 /**
- * On the scanner `openScanner` has opened, picks the image from the phone's photo library, and
- * returns once the system's picker is gone. Only the image's mark is looked
- * for and tapped. The phones are shared, so nothing here reads the screen
- * whole or passes on Mason's words while the picker is open.
+ * On the scanner `openScanner` has opened, picks the image from the phone's
+ * photo library. Only the image's mark is looked for and tapped. The phones
+ * are shared, so nothing here reads the screen whole or passes on Mason's
+ * words while the picker is open.
  */
-export async function scanPhoto(
+async function pickPhoto(
   ctx: EdgeE2eContext,
   image: LibraryImage,
   role?: string,
@@ -156,6 +163,20 @@ export async function scanPhoto(
     throw new HarnessError(
       `The picker offered no Done for the image ${image.name}`
     )
+}
+
+/**
+ * On the scanner `openScanner` has opened, scans the image from the phone's
+ * photo library, and returns once the system's picker is gone.
+ */
+export async function scanPhoto(
+  ctx: EdgeE2eContext,
+  image: LibraryImage,
+  role?: string,
+  clock?: WaitClock
+): Promise<void> {
+  await pickPhoto(ctx, image, role, clock)
+  const isOpen = async (): Promise<boolean> => await isPickerOpen(ctx, role)
   await pollUntil(isOpen, isStillOpen => (isStillOpen ? undefined : true), {
     timeoutMs: SCANNER_MS,
     intervalMs: SCANNER_POLL_MS,
@@ -163,6 +184,33 @@ export async function scanPhoto(
       `The app did not come back from the picker with the image ${image.name}`,
     clock
   })
+}
+
+/** What the scanner says of an image it reads no code in (`scan_camera_missing_qrcode`). */
+export const MISSING_QR = 'No QR code detected in images provided.'
+
+/**
+ * On the open scanner, scans an image that holds no QR code, and returns as
+ * soon as the scanner says so. The toast stays for 3 seconds, less than an
+ * iPhone takes to show that the picker is gone, so it is looked for at once,
+ * and not by a checkpoint after.
+ */
+export async function scanPhotoWithoutCode(
+  ctx: EdgeE2eContext,
+  image: LibraryImage,
+  role?: string,
+  clock?: WaitClock
+): Promise<void> {
+  await pickPhoto(ctx, image, role, clock)
+  const device = ctx.device(role)
+  const isSaid = await stepPassed(
+    async () =>
+      await device.assertVisible({ text: MISSING_QR, timeout: SCANNER_MS })
+  )
+  if (!isSaid)
+    throw new CheckpointFailure(
+      `The scanner did not say "${MISSING_QR}" of the image ${image.name}`
+    )
 }
 
 /** On the open scanner, types the text instead of scanning it, and submits. */
@@ -177,4 +225,82 @@ export async function scanText(
   await device.inputText({ text })
   await tapFirm(device, { text: whole('Submit') })
   await device.waitForAnimationToEnd({})
+}
+
+/** `create-currency-wallets`: an outcome for each wallet, in the order asked. */
+const asCreatedWallets = asObject({
+  results: asArray(
+    asEither(
+      asObject({ ok: asValue(true), wallet: asObject({ id: asString }) }),
+      asObject({ ok: asValue(false), error: asString })
+    )
+  )
+})
+
+/** A wallet of the peer's that a payment request can name. */
+export interface PayeeWallet {
+  name: string
+  address: string
+}
+
+/**
+ * Has the CLI peer make one wallet of each plugin in the account it is signed
+ * in to, all in one call, and answers each one's name and first address by
+ * plugin. It turns the token given for a plugin on in that plugin's wallet,
+ * and syncs the wallet, so that a phone that signs in next has them on. The
+ * caller has passed the plugins to `cliRequirePlugins`.
+ */
+export async function payeeWallets<PluginId extends string>(
+  ctx: EdgeE2eContext,
+  pluginIds: readonly PluginId[],
+  tokens: Partial<Record<PluginId, string>> = {}
+): Promise<Record<PluginId, PayeeWallet>> {
+  const nameOf = (pluginId: PluginId): string => `Payee ${pluginId}`
+  // The CLI takes this flag, which can hold keys, only from its variable:
+  const { results } = await cliOk(
+    ctx,
+    ['create-currency-wallets', '--create-wallets=@env'],
+    asCreatedWallets,
+    {
+      env: {
+        EDGE_CLI_CREATE_WALLETS: JSON.stringify(
+          pluginIds.map(pluginId => ({
+            walletType: `wallet:${pluginId}`,
+            name: nameOf(pluginId)
+          }))
+        )
+      }
+    }
+  )
+  const made: Array<[PluginId, string]> = []
+  const refused: string[] = []
+  pluginIds.forEach((pluginId, at) => {
+    const result = results[at]
+    if (result?.ok) made.push([pluginId, result.wallet.id])
+    else refused.push(`${pluginId} (${result?.error ?? 'no answer'})`)
+  })
+  if (refused.length > 0)
+    throw new CheckpointFailure(
+      `edge-cli create-currency-wallets made no wallet of ${refused.join(', ')}`
+    )
+  const out: Partial<Record<PluginId, PayeeWallet>> = {}
+  for (const [pluginId, walletId] of made) {
+    out[pluginId] = {
+      name: nameOf(pluginId),
+      address: await peerAddress(ctx, walletId)
+    }
+    const tokenId = tokens[pluginId]
+    if (tokenId == null) continue
+    await cliOk(
+      ctx,
+      [
+        'change-enabled-token-ids',
+        `--wallet-id=${walletId}`,
+        `--token-ids=${tokenId}`
+      ],
+      asObject({})
+    )
+    await cliWalletSync(ctx, walletId)
+  }
+  return out as Record<PluginId, PayeeWallet>
 }
