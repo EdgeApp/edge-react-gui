@@ -258,8 +258,8 @@ const SCREEN_READS = new Set([
  */
 export const WAIT_STEP_MS = 15000
 
-/** The command that Mason gives a longer limit, 30 s, when it names none. */
-const LONG_BY_DEFAULT = 'scrollUntilVisible'
+/** The commands that Mason gives a longer limit, 30 s, when they name none. */
+const LONG_BY_DEFAULT = new Set(['extendedWaitUntil', 'scrollUntilVisible'])
 
 /** The waits that can be sent in steps, since a step changes nothing. */
 const SPLIT_WAITS = new Set(['assertNotVisible', 'assertVisible'])
@@ -313,7 +313,7 @@ export function appOnlyDevice(
       const params = given as { timeout?: number } | undefined
       const sendFor = async (timeout: number): Promise<unknown> =>
         await send(...named, { ...params, timeout }, ...rest)
-      if (what === LONG_BY_DEFAULT && params?.timeout == null)
+      if (LONG_BY_DEFAULT.has(what) && params?.timeout == null)
         return await sendFor(WAIT_STEP_MS)
       const total = params?.timeout ?? 0
       if (total <= WAIT_STEP_MS) return await send(...args)

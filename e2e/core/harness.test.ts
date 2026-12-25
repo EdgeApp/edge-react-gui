@@ -1053,6 +1053,7 @@ describe('runScenario checks the handoff first', () => {
             ...rest: unknown[]
           ) => await answer(params, ...rest)
           device.scrollUntilVisible = answer
+          device.extendedWaitUntil = answer
           const { status, reason } = await runOutside(
             handoff().apps['edge-ios'],
             async ctx => await step(ctx.device())
@@ -1112,11 +1113,12 @@ describe('runScenario checks the handoff first', () => {
           }
         })
 
-        it('gives a scroll that names no limit one of 15 s', async () => {
+        it('gives a scroll or an extended wait that names no limit one of 15 s', async () => {
           for (const step of [
             async (d: any) => await d.scrollUntilVisible({ text: 'x' }),
             async (d: any) =>
-              await d.command('scrollUntilVisible', { text: 'x' })
+              await d.command('scrollUntilVisible', { text: 'x' }),
+            async (d: any) => await d.extendedWaitUntil({ text: 'x' })
           ])
             expect(await waits(step, 0)).toMatchObject({
               status: 'passed',
