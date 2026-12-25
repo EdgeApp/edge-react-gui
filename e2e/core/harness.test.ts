@@ -849,6 +849,37 @@ describe('runScenario checks the handoff first', () => {
       })
     })
 
+    describe('ctx.oneRunPrivateKey', () => {
+      const made = { key: 'k', importsInto: [], isAddress: () => true }
+      const asks = async (ctx: EdgeE2eContext): Promise<void> => {
+        expect(await ctx.oneRunPrivateKey('wallet:solana')).toBe(made)
+      }
+
+      it('answers a key for the wallet type asked for', async () => {
+        const oneRunPrivateKey = jest.fn(async () => made)
+        const result = await runWith(asks, { oneRunPrivateKey })
+        expect(result.reason).toBeUndefined()
+        expect(oneRunPrivateKey.mock.calls).toEqual([['wallet:solana']])
+      })
+
+      it('needs cli: true, and a runner that makes them', async () => {
+        const oneRunPrivateKey = jest.fn(async () => made)
+        expect(await runWith(asks, { oneRunPrivateKey }, false)).toMatchObject({
+          status: 'harness-error',
+          reason: expect.stringContaining(
+            "ctx.oneRunPrivateKey needs the spec's cli: true"
+          )
+        })
+        expect(oneRunPrivateKey).not.toHaveBeenCalled()
+        expect(await runWith(asks)).toMatchObject({
+          status: 'harness-error',
+          reason: expect.stringContaining(
+            'The runner gave no one-run private keys'
+          )
+        })
+      })
+    })
+
     describe('ctx.photoLibrary', () => {
       const add = jest.fn(
         async (_role: string, _device: unknown, texts: object) =>

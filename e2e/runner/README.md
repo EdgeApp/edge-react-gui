@@ -793,6 +793,16 @@ it; a test file of another checkout blocks. In order:
    is remembered for redaction before anything else is done with it, and
    `cli.log` hides the answer's `key` field in any case. A failed command is a
    harness error naming it, never its answer (`e2e/README.md`, One-run seeds).
+   `ctx.oneRunPrivateKey` (`oneRun.ts`) opens a second session of the CLI
+   with the scenario's first call, whose answers `cli.log` never holds, and
+   makes a throwaway account in it with `freshAccount.ts`. It leaves out that
+   account's `POST /login/ipValidation`: nothing else signs in to it, and a
+   `bypass` restarts the login server, which the phone may be using. The
+   session closes with the scenario's own. Each key is remembered twice, to be
+   hidden and to be searched for (`rememberRunKey`), and `findRunKeys` reads
+   every file of the run directory for it once `result.json` is written, or of
+   the lane's directory once `lane.json` is, also before the exit after a
+   signal (`e2e/README.md`, One-run private keys).
    `ctx.standingKeys` (`standingKeys.ts`) reads a stored key of the type from
    the testing Space's private `standing-keys/` objects, made once from the
    Maestro suite's tester accounts (`testerConfig.json`), with the signed

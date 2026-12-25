@@ -187,10 +187,12 @@ export const WALLET_TYPE_ROWS: WalletTypeRow[] = Object.values(
 ).flatMap(entry => (Array.isArray(entry) ? entry : []))
 
 /** The rows as `selectAssets` takes them, one group for each search. */
-export function walletTypeGroups(): AssetGroup[] {
-  const searches = new Set(WALLET_TYPE_ROWS.map(({ search }) => search))
+export function walletTypeGroups(
+  from: WalletTypeRow[] = WALLET_TYPE_ROWS
+): AssetGroup[] {
+  const searches = new Set(from.map(({ search }) => search))
   return [...searches].map(search => {
-    const rows = WALLET_TYPE_ROWS.filter(row => row.search === search)
+    const rows = from.filter(row => row.search === search)
     return {
       search,
       rows: rows.map(({ key }) => key),
@@ -216,6 +218,27 @@ function rowFor(search: string, key: string): WalletTypeRow {
   if (row == null) throw new Error(`No wallet type has the key ${key}`)
   return { ...row, search }
 }
+
+/**
+ * The types a private key imports into. The rows up to Liberland take one key,
+ * and each row after it a key of its own kind. The other chains that import
+ * one are EVM chains, which do it with the same code as Ethereum.
+ */
+export const PRIVATE_KEY_IMPORTS: WalletTypeRow[] = [
+  rowFor('Ethereum', 'create-wallet:ethereum-ethereum'),
+  rowFor('Base', 'create-wallet:base-base'),
+  // Two rows by one search, which costs as much as one:
+  rowFor('anc', 'create-wallet:avalanche-avalanche'),
+  rowFor('anc', 'create-wallet:binancesmartchain-binancesmartchain'),
+  rowFor('Hedera', 'create-wallet:hedera-hedera'),
+  rowFor('Sui', 'create-wallet:sui-sui'),
+  rowFor('Polkadot', 'create-wallet:polkadot-polkadot'),
+  rowFor('Liberland', 'create-wallet:liberland-liberland'),
+  rowFor('Solana', 'create-wallet:solana-solana'),
+  rowFor('Stellar', 'create-wallet:stellar-stellar'),
+  rowFor('FIO', 'create-wallet:fio-fio'),
+  rowFor('XRP', 'create-wallet:ripple-ripple')
+]
 
 /** Twelve of the types a 24-word seed imports into, each found by itself. */
 export const SEED_IMPORTS: WalletTypeRow[] = [
