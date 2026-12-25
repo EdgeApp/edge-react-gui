@@ -5,7 +5,8 @@
 //     command that prints a key;
 //   - redact.ts remembers the seed before anything else is done with it. The
 //     CLI's transcript hides the answer's `key` field as it is written
-//     (edgeCli.ts), so no file or line the runner writes holds the seed;
+//     (edgeCli.ts), so no file or line the runner writes holds the seed, and
+//     `findRunKeys` looks for it in all of them once the run has ended;
 //   - the wallet is never funded, so nothing here reads the fund pool's
 //     secrets, and nothing is owed when the stack goes.
 //
@@ -79,7 +80,8 @@ export function makeOneRunSeed(deps: OneRunSeedDeps): OneRunSeed {
     ])
     // Each line too, since a scenario or an error may quote one alone:
     const lines = key.split('\n').map(line => line.trim())
-    remember([key, ...lines])
+    rememberRunKey(key)
+    remember(lines)
     if (lines.length > 1) {
       throw failed(
         `get-display-private-key of a ${walletType} wallet answered more than a seed`
@@ -336,8 +338,8 @@ export function makeOneRunKeys(deps: OneRunKeysDeps): OneRunKeys {
 }
 
 /**
- * Looks for every one-run private key in each file under a directory, and in
- * the files' names, in any case of its letters. Says how many files it read
+ * Looks for every one-run seed and private key in each file under a
+ * directory, and in the files' names, in any case of its letters. Says how many files it read
  * and how many keys it found, and answers which files have one, or why it
  * could not look, for the reason the run failed. Answers nothing when all is
  * well, and says nothing when the run made no key.

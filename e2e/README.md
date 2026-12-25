@@ -253,6 +253,7 @@ the phone lists it too.
 
 - **Never fund it.** Nothing sweeps the wallet, and its keys go with the stack.
 - **Keep it out of pictures.** The runner hides the seed in every file and line it writes, but not in a screenshot, a hierarchy Mason saves or a recording. Take no checkpoint and record nothing while the seed is on the screen, and declare `showsKeys: true`, so that Mason saves nothing of a step that fails.
+- **The run's files are searched for it,** as for a [one-run private key](#one-run-private-keys), with the same `one-run keys:` line.
 - **One line only.** A wallet type whose key text holds more than the seed is refused, as Ethereum's (its private key) and Zcash's (its birthday height) are. Take the seed from a Bitcoin wallet and import it into those.
 
 Any failure is a harness error that starts `One-run seed:` and names the CLI

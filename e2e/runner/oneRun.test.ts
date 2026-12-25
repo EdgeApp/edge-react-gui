@@ -260,6 +260,7 @@ export default {
     )
     assert.ok(texts['result.json'].includes('typed <hidden>'))
     assert.match(texts.lines, /log <hidden>/)
+    assert.match(texts.lines, /one-run keys: scanned \d+ files, 0 hits/)
     for (const [name, text] of Object.entries(texts))
       assert.ok(!text.includes(TEST_SEED), `the seed is in ${name}`)
     assert.deepEqual(
@@ -600,6 +601,31 @@ describe('findRunKeys', () => {
       assert.ok(why.includes(join('deep', 'shot.png')))
       assert.ok(!why.includes('clean.log'))
       assert.ok(!why.includes(key))
+    }
+  })
+
+  it('finds a one-run seed as the app shows it and as the peer writes it, and quotes none', async () => {
+    await bench().oneRunSeed('wallet:bitcoin')
+    const shown = `Seed Phrase:\n\n${TEST_SEED}\n\nBirthday Height:\n\n2500000`
+    const forms: Record<string, string> = {
+      'alone.txt': TEST_SEED,
+      'headed.txt': shown,
+      'hierarchy.json': JSON.stringify({ children: [{ text: shown }] }),
+      'rawKeys.txt': JSON.stringify({ ethereumMnemonic: TEST_SEED }, null, 2),
+      'cli.log': `[exit 0]\n${JSON.stringify({ key: TEST_SEED }, null, 2)}\n`
+    }
+    for (const [name, text] of Object.entries(forms)) {
+      const dir = mkdtempSync(join(tmpdir(), 'one-run-seed-'))
+      writeFileSync(join(dir, 'clean.log'), hide(text))
+      assert.deepEqual(search(dir), {
+        why: undefined,
+        lines: ['one-run keys: scanned 1 files, 0 hits']
+      })
+      writeFileSync(join(dir, name), text)
+      assert.deepEqual(search(dir), {
+        why: `a one-run key is in ${name}`,
+        lines: ['one-run keys: scanned 2 files, 1 hits']
+      })
     }
   })
 
