@@ -1417,14 +1417,22 @@ describe('openWallet', () => {
   const ROW = 'walletListRow.My ETH.ETH'
   const row = { id: ROW, bounds: box(300, 70) }
   const open = async (
-    screen: (taps: number) => HierarchyNode[]
-  ): Promise<{ taps: number; logs: string[]; error?: Error }> => {
+    screen: (taps: number, looks: number, swipes: number) => HierarchyNode[]
+  ): Promise<{
+    taps: number
+    swipes: number
+    logs: string[]
+    error?: Error
+  }> => {
     const device = makeFakeDevice({ bounds: box(0, 800, 0, 400) })
     const logs: string[] = []
-    const taps = (): number =>
-      device.steps().filter(step => step === `tapOn ${centre(row.bounds)}`)
-        .length
-    showing(device, () => screen(taps()))
+    const countOf = (start: string): number =>
+      device.steps().filter(step => step.startsWith(start)).length
+    const taps = (): number => countOf(`tapOn ${centre(row.bounds)}`)
+    const swipes = (): number => countOf('swipe')
+    showing(device, () =>
+      screen(taps(), countOf('assertVisible Receive'), swipes())
+    )
     const error = await openWallet(
       contextOf(device, logs, 'ios'),
       { name: 'My ETH', code: 'ETH' },
@@ -1433,7 +1441,7 @@ describe('openWallet', () => {
       () => undefined,
       (error: unknown) => error as Error
     )
-    return { taps: taps(), logs, error }
+    return { taps: taps(), swipes: swipes(), logs, error }
   }
 
   it('taps the row where the read has it', async () => {
@@ -1449,6 +1457,47 @@ describe('openWallet', () => {
     )
     expect([taps, error]).toEqual([2, undefined])
     expect(logs).toEqual([`${ROW}: tap 1 opened no transaction list`])
+  })
+
+  // An iPhone's label may join the button's icon to its text:
+  const list = [{ text: '\ue900 Receive' }]
+
+  it.each([1, 3])(
+    'takes a list that opened only after the look of tap %i, and scrolls nothing on it',
+    async tap => {
+      // The look answers before the list is there, the next read has it:
+      let late = false
+      let reads = 0
+      const { taps, swipes, logs, error } = await open((taps, looks) => {
+        if (taps < tap || looks < tap) return [row]
+        // Each look reads three times:
+        if (!late) {
+          late = ++reads === 3
+          return [row]
+        }
+        return list
+      })
+      expect([taps, error]).toEqual([tap, undefined])
+      // A nudge is two swipes, and only the misses before it had one:
+      expect(swipes).toBe(2 * (tap - 1))
+      expect(logs).toHaveLength(tap)
+    }
+  )
+
+  it('takes a list that opens while the row is looked for again', async () => {
+    const { taps, swipes, logs, error } = await open((taps, looks, swipes) =>
+      swipes > 0 ? list : [row]
+    )
+    expect([taps, swipes, error]).toEqual([1, 2, undefined])
+    expect(logs).toEqual([`${ROW}: tap 1 opened no transaction list`])
+  })
+
+  it('takes no Receive for the list before a tap, or beside the row', async () => {
+    const before = await open(taps => (taps > 0 ? list : [...list, row]))
+    expect(before.taps).toBe(1)
+    const beside = await open(() => [row, { text: 'x Receive' }])
+    expect(beside.taps).toBe(3)
+    expect(beside.error?.message).toContain('did not open after 3 taps')
   })
 
   it('fails when three taps open nothing, and under an open menu', async () => {
