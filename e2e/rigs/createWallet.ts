@@ -97,7 +97,11 @@ export async function openCreateList(
   })
 }
 
-/** Puts the cursor in the create list's search. */
+/**
+ * Puts the cursor in the create list's search. An iPhone's read has the field
+ * while the list still slides in, so the tap waits until a read has it where
+ * the last read that had it did.
+ */
 async function focusSearch(
   ctx: EdgeE2eContext,
   role: string | undefined,
@@ -109,13 +113,26 @@ async function focusSearch(
     await tapFirm(device, { id: FIELD_INPUT })
     return
   }
+  let seen: Placed | undefined
   const field = await readScreen(
     device,
-    screen => elementsIn(screen).filter(isPlaced).find(isField(platform)),
+    screen => {
+      const before = seen
+      const shown = elementsIn(screen).filter(isPlaced).find(isField(platform))
+      if (shown == null) return undefined
+      seen = shown
+      return before != null && samePlace(before.bounds, shown.bounds)
+        ? shown
+        : undefined
+    },
     limits
   )
   if (field == null) {
-    throw new CheckpointFailure('The create list did not show its search field')
+    throw new CheckpointFailure(
+      seen == null
+        ? 'The create list did not show its search field'
+        : "The create list's search field never came to rest, so nothing was typed"
+    )
   }
   await tapCenter(device, field)
 }

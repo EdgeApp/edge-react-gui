@@ -2,6 +2,8 @@
 // is remembered the moment it exists, and every line the runner prints, logs
 // or writes into a ledger goes through `hide` first.
 
+import { HarnessError } from '../core/result'
+
 const secrets = new Set<string>()
 
 /** The keys made for this run alone, which are looked for in what it wrote. */
@@ -39,9 +41,15 @@ export function hide(text: string): string {
 
 /**
  * Remembers a private key or a phrase made for this run alone, and has the
- * run's files searched for it once the run has ended (`findRunKeys`).
+ * run's files searched for it once the run has ended (`findRunKeys`). One too
+ * short to hide or to search for, an empty one above all, is refused.
  */
 export function rememberRunKey(key: string): void {
+  if (key.length < MIN_SECRET) {
+    throw new HarnessError(
+      `A one-run key has fewer than ${MIN_SECRET} characters, so the run's files cannot be searched for it`
+    )
+  }
   remember(key)
   runKeys.add(key)
 }

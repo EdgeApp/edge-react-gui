@@ -1956,6 +1956,99 @@ export default {
     }
   })
 
+  describe('with a key or a seed on the screen', () => {
+    /** A run of a scenario that shows a key, then does `then`, by its events. */
+    const keyBench = async (
+      then: string,
+      showsKeys = true
+    ): Promise<Awaited<ReturnType<typeof bench>> & { events: string[] }> => {
+      const b = await bench(
+        spec(
+          `async ctx => { globalThis.edgeE2eEvents.push('key shows'); ${then} }`,
+          `showsKeys: ${String(showsKeys)},`
+        )
+      )
+      const { events } = b.deps
+      ;(globalThis as any).edgeE2eEvents = events
+      b.fake.devices.fail = ({ method, path }) => {
+        if (path.endsWith('/commands/killApp')) {
+          const { artifacts } = b.fake.devices.phones[0].attached as any
+          events.push(`kill ${String(artifacts)}`)
+        }
+        if (method === 'DELETE' && path.startsWith('leases/'))
+          events.push('release')
+        return undefined
+      }
+      return { ...b, events }
+    }
+    /** What happened to the phone and the stack from when the key showed. */
+    const since = (events: string[]): string[] =>
+      events
+        .slice(events.indexOf('key shows') + 1)
+        .map(event => event.replace(/^stack down .*/, 'stack down'))
+    const MAY_SHOW = `${IOS} may still show a key or a seed`
+
+    it('stops the app before the phone is released, however the scenario ends', async () => {
+      const tap = "await ctx.device('phone').tapOn({ text: 'Next' })"
+      for (const [then, status] of [
+        ["return 'passed'", 'passed'],
+        ["throw new Error('no field')", 'failed'],
+        [
+          `globalThis.edgeE2eSignals.send('SIGTERM'); for (let i = 0; i < 50; ++i) ${tap}`,
+          'harness-error'
+        ]
+      ]) {
+        const signals = fakeSignals()
+        ;(globalThis as any).edgeE2eSignals = signals
+        const b = await keyBench(then)
+        b.deps.signals = signals
+        const answer = await runTest(b.deps, options(b.testFile))
+        assert.equal(answer.status, status, answer.reason)
+        assert.doesNotMatch(answer.reason ?? '', /may still show/)
+        assert.deepEqual(since(b.events), [
+          'kill none',
+          'release',
+          'stack down'
+        ])
+      }
+      // Without the flag nothing is on the screen to hide:
+      const plain = await keyBench("return 'passed'", false)
+      await runTest(plain.deps, options(plain.testFile))
+      assert.deepEqual(since(plain.events), ['release', 'stack down'])
+    })
+
+    it('is a harness error that still releases and takes the stack down when the app does not stop', async () => {
+      for (const how of ['fails', 'hangs']) {
+        const b = await keyBench("return 'passed'")
+        b.deps.hideKeysMs = how === 'hangs' ? 20 : undefined
+        const { devices } = b.deps
+        b.deps.devices = dir => {
+          const client = devices(dir)
+          return {
+            ...client,
+            attach: async (...args) => {
+              if (!b.events.includes('key shows'))
+                return await client.attach(...args)
+              if (how === 'hangs') await new Promise(() => {})
+              throw new Error('no session')
+            }
+          }
+        }
+        const answer = await runTest(b.deps, options(b.testFile))
+        assert.equal(answer.status, 'harness-error')
+        assert.equal(answer.reason, MAY_SHOW)
+        assert.equal(result(answer.runDir).reason, MAY_SHOW)
+        assert.deepEqual(since(b.events), ['release', 'stack down'])
+        assert.match(
+          b.deps.lines.join('\n'),
+          how === 'hangs'
+            ? /could not stop the app that shows a key: no answer within 0\.02 s/
+            : /could not stop the app that shows a key: no session/
+        )
+      }
+    })
+  })
+
   const STACK_DOWN = 'stack down e2e-paul_e2eHarness-20261204-120000'
 
   for (const [signal, code] of [

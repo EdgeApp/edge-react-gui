@@ -474,6 +474,25 @@ describe('oneRunPrivateKey', () => {
     assert.ok(!isRemembered("m/44'/60'/0'/0/0"))
   })
 
+  it('refuses a key it could not search the files for, and quotes none', async () => {
+    for (const mnemonic of ['', 'short12']) {
+      const b = keyBench({
+        'get-raw-private-key': () => ({
+          stdout: JSON.stringify({ ethereumKey: 'c1'.repeat(32), mnemonic })
+        })
+      })
+      await assert.rejects(
+        b.keys.oneRunPrivateKey('wallet:ethereum'),
+        (error: unknown) =>
+          error instanceof HarnessError &&
+          error.message.includes('fewer than 8 characters') &&
+          !error.message.includes('short12')
+      )
+      assert.ok(rememberedRunKeys().every(key => key.length >= 8))
+      await b.keys.close()
+    }
+  })
+
   it('has an XRP seed remembered before the CLI is given it', async () => {
     const seen: boolean[] = []
     const b = keyBench({

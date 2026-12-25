@@ -51,7 +51,14 @@ import { type Lane, laneLabel, laneProblems, readLanes } from '../core/lanes'
 import { type LoadedSpec, validateSpec } from '../core/validate'
 import { isSecretWorld } from '../core/worlds'
 import type { WorldFiles } from '../stack/world'
-import { type AppsContext, clearApp, putPhoneBack, stopApp } from './apps'
+import {
+  type AppsContext,
+  clearApp,
+  hideKeys,
+  keyMayShow,
+  putPhoneBack,
+  stopApp
+} from './apps'
 import { describeNeed } from './capabilities'
 import { parseWiths } from './compositions/compositions'
 import { setLockRunId } from './compositions/dirLock'
@@ -114,7 +121,8 @@ export const MAX_KEPT_STACKS = 4
  * How long an interrupted `lanes run` goes on, for its lanes to end and for
  * their phones and stacks to be let go. A lane first removes its scenario's
  * images, which takes up to TAKE_OVER_MS, CLEAN_MS and twice LEAVE_MS
- * (photos.ts), 150 seconds; at least 40 more are for the phone and the stack.
+ * (photos.ts), 150 seconds, and stops an app that shows a key, in HIDE_KEYS_MS
+ * (apps.ts), 30 more. At least 40 are left for the phone and the stack.
  */
 export const INTERRUPTED_WAIT_MS = 4 * 60_000
 
@@ -470,6 +478,10 @@ export async function runLane(
     result.minutes = minutesSince(started)
     writeHidden(laneDir, LANE_JSON, result)
   }
+  /** Adds to why the lane stopped, and never replaces it. */
+  const addReason = (why: string): void => {
+    result.reason = result.reason == null ? why : `${result.reason}; ${why}`
+  }
 
   // A stray error must not end the process with the lane's stack and phone
   // still up, so the lane listens throughout. One that comes while no
@@ -481,23 +493,30 @@ export async function runLane(
   // A signal ends the lane without letting go of its phone and its stack,
   // which `lanes run` does for its lanes. The images its scenario put on the
   // phone go first: they can be told from other people's pictures only here.
+  // So does a key or a seed on its screen, before the phone's next holder.
   const interrupt = onInterrupt({
     signals: deps.signals,
     now: deps.now,
     say,
-    doing: "removing the scenario's images, if it added any",
+    doing:
+      "removing the scenario's images, if it added any, and a key from the screen",
     cleanUp: async () => {
       state.ending = true
       await phone.photoLibrary?.end()
+      await hideShownKey()
     },
     beforeExit: () => {
       // Nothing after the exit says these: no `result.json` of the scenario
       // is written, and the lane's own end is never reached.
-      const whys = [phone.photoLibrary?.fault(), findRunKeys(laneDir, say)]
+      const whys = [
+        phone.photoLibrary?.fault(),
+        keyFault(),
+        findRunKeys(laneDir, say)
+      ]
       const reason = whys.filter(why => why != null).join('; ')
       if (reason === '') return
       say(reason)
-      result.reason = reason
+      addReason(reason)
       write()
     },
     relayed: true
@@ -527,6 +546,29 @@ export async function runLane(
     say,
     noCaptures: phone.noCaptures
   })
+  let hiding: Promise<void> | undefined
+  /**
+   * Stops the app of a scenario that shows a key or a seed, if it still may. A
+   * signal and the lane's own end wait for the same stop.
+   */
+  const hideShownKey = async (): Promise<void> => {
+    hiding ??= hideNow().finally(() => {
+      hiding = undefined
+    })
+    await hiding
+  }
+  const hideNow = async (): Promise<void> => {
+    const { app, endKeyScenario } = phone
+    if (watch == null || app == null || endKeyScenario == null || state.lost)
+      return
+    endKeyScenario()
+    if (await hideKeys(appsCtx(watch.client), app, deps.hideKeysMs))
+      phone.endKeyScenario = undefined
+  }
+  const keyFault = (): string | undefined =>
+    phone.app == null || phone.endKeyScenario == null
+      ? undefined
+      : keyMayShow(phone.app)
   const ended = new HarnessFault('the lane is ending')
   const goOn = (): void => {
     if (state.ending) throw ended
@@ -775,6 +817,15 @@ export async function runLane(
       return false
     }
   }
+  await letGo('stop the app that shows a key', async () => {
+    await hideShownKey()
+    return true
+  })
+  const mayShow = keyFault()
+  if (mayShow != null) {
+    stopped = 'harness-error'
+    addReason(mayShow)
+  }
   const statusNow = (): RunStatus =>
     worstStatus([
       ...(stopped == null ? [] : [stopped]),
@@ -962,8 +1013,7 @@ export async function runLane(
   const leaked = findRunKeys(laneDir, say)
   if (leaked != null) {
     status = 'harness-error'
-    result.reason =
-      result.reason == null ? leaked : `${result.reason}; ${leaked}`
+    addReason(leaked)
     writeEnd()
   }
   for (const row of result.scenarios)

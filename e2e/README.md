@@ -287,7 +287,7 @@ take it and gives the addresses to compare.
 
 - **Never fund it, and never make an image of it.** Nothing sweeps its wallets.
 - **Keep it out of pictures.** As with a [seed](#one-run-seeds), take no checkpoint and record nothing while it is on the screen. A checkpoint on a screen with one of its addresses takes `screenshot: false`; `checkReceive` (`rigs/receive.ts`) checks a Receive scene without one.
-- **Mason keeps none either.** By default it saves a picture and a hierarchy of every step that fails, a tap that a rig then tries again included, on the computer the phone is attached to, where the search below never looks. `showsKeys: true` turns that off, and has Mason delete its report of the session.
+- **Mason keeps none either.** By default it saves a picture and a hierarchy of every step that fails, a tap that a rig then tries again included, on the computer the phone is attached to, where the search below never looks. `showsKeys: true` turns that off, and has Mason delete its report of the session. The next holder's attach may capture again, so the runner stops the app first; a phone whose app does not stop makes the run a harness error that names it.
 - **`cli.log` keeps no answer** from the first call on, as with a [standing key](#standing-keys).
 - **The run's files are searched for it.** At its end a run, or a lane over all its scenarios, looks for each key and its phrase in every file it wrote, and prints `one-run keys: scanned <n> files, <m> hits`. A hit is a harness error that names the files, never the key. So is a file that cannot be read, and the others are searched all the same.
 

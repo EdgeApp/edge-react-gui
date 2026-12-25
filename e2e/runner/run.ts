@@ -63,8 +63,10 @@ import type { WorldFiles } from '../stack/world'
 import {
   type AppPhase,
   clearApp,
+  hideKeys,
   installBuild,
   type InstalledApp,
+  keyMayShow,
   localBuild,
   pointAtStack,
   stopApp
@@ -186,6 +188,12 @@ export interface LanePhone {
   noCaptures?: boolean
   /** The images of the scenario that runs now, for a signal to the lane. */
   photoLibrary?: PhotoLibrary
+  /**
+   * Set from the start of a scenario that shows a key or a seed until its app
+   * is stopped, since the phone may show it all that time. It has every later
+   * device call of that scenario refused.
+   */
+  endKeyScenario?: () => void
 }
 
 export interface RunOptions {
@@ -286,6 +294,8 @@ export interface RunDeps {
   signals?: RunSignals
   /** ABANDONED_WAIT_MS, unless a test gives another. */
   abandonedWaitMs?: number
+  /** HIDE_KEYS_MS, unless a test gives another. */
+  hideKeysMs?: number
 }
 
 export interface RunnerRecord {
@@ -629,6 +639,8 @@ export async function runTest(
   let uncleared: string | undefined
   // The app as this run installed it on each phone it holds itself:
   const installed: InstalledApp[] = []
+  // The app on each of those that may show the scenario's key or seed:
+  let showing: InstalledApp[] = []
 
   // Step 11, the releases and the stack, which the run's `finally` runs,
   // and which a signal (signals.ts) runs too:
@@ -663,6 +675,9 @@ export async function runTest(
               },
               app
             )
+            showing = showing.filter(
+              ({ deviceId }) => deviceId !== app.deviceId
+            )
           } catch (error) {
             const why = `could not clear the app on ${
               app.deviceId
@@ -672,6 +687,20 @@ export async function runTest(
             status = 'harness-error'
             reason = reason == null ? why : `${why}; ${reason}`
           }
+      // What still shows a key or a seed is named by `finish`:
+      if (showing.length > 0 && watch != null) {
+        const { client: devices } = watch.takeOver()
+        const ctx = {
+          devices,
+          buildsDir: config.buildsDir,
+          download: deps.download,
+          say
+        }
+        const stopped = await Promise.all(
+          showing.map(async app => await hideKeys(ctx, app, deps.hideKeysMs))
+        )
+        showing = showing.filter((_app, i) => !stopped[i])
+      }
       for (const device of [...held].reverse())
         await releaseHeld(devices, device, say)
       // A lease granted under an outage whose answer never came back is
@@ -729,10 +758,10 @@ export async function runTest(
       if (uncleared != null) reason = `${uncleared}; ${reason}`
       delete runner.setupFailed
     }
-    // An image that may still be in a shared phone's library, whatever else
-    // ended the run, a second signal during the removal too:
-    const why = photoLibrary?.fault()
-    if (why != null) {
+    // An image that may still be in a shared phone's library, or a key on its
+    // screen, whatever else ended the run, a second signal meanwhile too:
+    for (const why of [photoLibrary?.fault(), ...showing.map(keyMayShow)]) {
+      if (why == null) continue
       status = 'harness-error'
       if (reason == null) reason = why
       else if (!reason.includes(why)) reason = `${reason}; ${why}`
@@ -1007,6 +1036,7 @@ export async function runTest(
     if (phone?.app != null) {
       setPhase('stopApp', surface.roles[0].role, phone.app.deviceId)
       await stopApp(appsCtx, phone.app)
+      phone.endKeyScenario = undefined
     }
     setPhase('restore')
     const fixtures: Record<string, string> = {}
@@ -1197,6 +1227,19 @@ export async function runTest(
       if (phone != null) phone.photoLibrary = photoLibrary
     }
     stopIfInterrupted()
+    if (needs.showsKeys === true) {
+      const { takeOver } = watch
+      if (phone == null)
+        showing = leased.map(({ device }) => ({
+          deviceId: device.device.id,
+          platform,
+          appId
+        }))
+      else
+        phone.endKeyScenario = () => {
+          takeOver()
+        }
+    }
     watch.startScenario()
     let containment: Containment
     let uninstall: () => void

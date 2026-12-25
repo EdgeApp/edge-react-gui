@@ -226,8 +226,8 @@ function rowFor(search: string, key: string): WalletTypeRow {
  * Of the chains left out, Tron takes the same key as Ethereum by code of its
  * own, `importPrivateKey` in edge-currency-accountbased's `TronTools`, whose
  * check refuses every valid hexadecimal key ("Invalid private key"). Give it a
- * row once that is fixed. The privacy coins that import one are left out too.
- * The rest are EVM chains, which do it with the same code as Ethereum.
+ * row once that is fixed. The other EVM chains do it with the same code as
+ * Ethereum. Every other chain, a privacy coin too, imports only a phrase.
  *
  * The runner's `KEY_KINDS` (runner/oneRun.ts) lists the same types by key, and
  * a test there holds the two together.

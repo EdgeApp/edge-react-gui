@@ -79,7 +79,7 @@ const PEER_WAIT_MS = 120000
 
 /**
  * Private keys made for this run alone, typed into the app and imported into
- * every kind of chain that takes one, but for the privacy coins and Tron
+ * every kind of chain that takes one, but for Tron and the other EVM chains
  * (`PRIVATE_KEY_IMPORTS` says why). No checkpoint is taken, and no step but
  * those the rigs name runs, while a key is on the screen, and none on a screen
  * with an address. With `showsKeys`, Mason captures neither when a step fails.

@@ -256,14 +256,14 @@ describe('selectAssets', () => {
     { search: 'Dash', rows: ['dash'] }
   ]
   const DASH_LIST = createList('Dash', ['dash', 'dash-token'])
-  /** An iPhone's field is found by one read more, before the first search. */
+  /** An iPhone's field is found by two reads more, before the first search. */
   const SEARCH_TAP = `tapOn ${centre(box(100))}`
 
   it('finds a search field that has no id on an iPhone, and only there', async () => {
     const search = async (platform: 'ios' | 'android'): Promise<string[]> => {
       const device = makeFakeDevice({ screen: [INPUT] })
       showing(device, read =>
-        withoutIds(createList(read < 1 ? '' : 'Dash', ['dash']), 'TextField')
+        withoutIds(createList(read < 2 ? '' : 'Dash', ['dash']), 'TextField')
       )
       await selectAssets(
         contextOf(device, [], platform),
@@ -274,6 +274,7 @@ describe('selectAssets', () => {
       return device.steps()
     }
     expect(await search('ios')).toEqual([
+      'hierarchy',
       'hierarchy',
       SEARCH_TAP,
       'inputText Dash',
@@ -294,10 +295,38 @@ describe('selectAssets', () => {
     ).rejects.toThrow('The create list did not show its search field')
   })
 
+  it('taps an iPhone’s field only once it has come to rest', async () => {
+    const device = makeFakeDevice({ screen: [INPUT] })
+    /** The list, with its field this far from where it comes to rest. */
+    const slid = (by: number): HierarchyNode[] =>
+      createList('Dash', ['dash']).map(node =>
+        node.id === INPUT ? { ...node, bounds: box(100 + by) } : node
+      )
+    showing(device, read => slid([400, 90, 0][read] ?? 0))
+    const run = async (): Promise<void> => {
+      await selectAssets(
+        contextOf(device, [], 'ios'),
+        [GROUPS[1]],
+        'phone',
+        fakeClock()
+      )
+    }
+    await run()
+    expect(device.steps().slice(0, 6)).toEqual([
+      ...Array(4).fill('hierarchy'),
+      SEARCH_TAP,
+      'inputText Dash'
+    ])
+    device.log.length = 0
+    showing(device, slid)
+    await expect(run()).rejects.toThrow('search field never came to rest')
+    expect(stepsOf(device)).toEqual([])
+  })
+
   it('types each search once, and taps its rows and the clear icon from one read', async () => {
     const device = makeFakeDevice({ screen: [INPUT] })
     showing(device, read =>
-      read < 2
+      read < 3
         ? createList('Bitcoin segwit', ['btc49', 'btc44', 'other'])
         : DASH_LIST
     )
@@ -305,6 +334,7 @@ describe('selectAssets', () => {
     const clock = fakeClock()
     await selectAssets(contextOf(device, logs, 'ios'), GROUPS, 'phone', clock)
     expect(device.steps()).toEqual([
+      'hierarchy',
       'hierarchy',
       SEARCH_TAP,
       'inputText Bitcoin segwit',
@@ -317,7 +347,7 @@ describe('selectAssets', () => {
       `tapOn ${rowPoint(0)}`,
       `tapOn ${centre(CLEAR)}`
     ])
-    expect(logs).toEqual(['create list: 3 rows tapped by 2 searches in 0 s'])
+    expect(logs).toEqual(['create list: 3 rows tapped by 2 searches in 0.5 s'])
   })
 
   describe('with Next over the third row, as on a short phone', () => {
@@ -445,6 +475,7 @@ describe('selectAssets', () => {
       read =>
         [
           createList('', []),
+          createList('', []),
           // The keyboard starts a word with a capital, so case is no sign:
           createList('DASH', ['btc49', 'dash']),
           createList('Das', ['dash']),
@@ -458,6 +489,7 @@ describe('selectAssets', () => {
       fakeClock()
     )
     expect(device.steps()).toEqual([
+      'hierarchy',
       'hierarchy',
       SEARCH_TAP,
       'inputText Dash',
@@ -474,7 +506,7 @@ describe('selectAssets', () => {
     const clock = fakeClock()
     showing(
       device,
-      read => (read < 2 ? createList('', ['btc49', 'dash']) : DASH_LIST),
+      read => (read < 3 ? createList('', ['btc49', 'dash']) : DASH_LIST),
       () => {
         clock.at += ELEMENT_TIMEOUT_MS
       }
@@ -489,7 +521,7 @@ describe('selectAssets', () => {
       `tapOn ${rowPoint(0)}`,
       `tapOn ${centre(CLEAR)}`
     ])
-    expect(device.steps().filter(step => step === 'hierarchy')).toHaveLength(3)
+    expect(device.steps().filter(step => step === 'hierarchy')).toHaveLength(4)
   })
 
   it('names the search, the missing row and what the field held', async () => {
@@ -1835,7 +1867,7 @@ describe('walletTypes', () => {
     const groups = walletTypeGroups()
     const device = makeFakeDevice({ screen: [INPUT] })
     showing(device, read => {
-      const { search, rows } = groups[Math.max(0, read - 1)]
+      const { search, rows } = groups[Math.max(0, read - 2)]
       return createList(search, rows)
     })
     await selectAssets(
@@ -1847,12 +1879,12 @@ describe('walletTypes', () => {
     const steps = device.steps()
     const count = (start: string): number =>
       steps.filter(step => step.startsWith(start)).length
-    // An iPhone reads once more, for the field:
-    expect(count('hierarchy')).toBe(1 + groups.length)
+    // An iPhone reads twice more, for the field:
+    expect(count('hierarchy')).toBe(2 + groups.length)
     expect(count('inputText')).toBe(groups.length)
     expect(count(`tapOn ${centre(box(100))}`)).toBe(1)
     expect(count('tapOn')).toBe(1 + WALLET_TYPE_ROWS.length + groups.length)
-    expect(steps).toHaveLength(2 + 3 * groups.length + WALLET_TYPE_ROWS.length)
+    expect(steps).toHaveLength(3 + 3 * groups.length + WALLET_TYPE_ROWS.length)
   })
 })
 

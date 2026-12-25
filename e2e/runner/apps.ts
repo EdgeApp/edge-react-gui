@@ -45,6 +45,7 @@ import { type EdgeDevice, masonCodeOf } from '../core/device'
 import { stackLinkOf } from '../core/stackLink'
 import { DEVELOP_APP, PRODUCTION_APP } from './compositions/build/mason'
 import { type LockOptions, withDirLock } from './compositions/dirLock'
+import { settles } from './contain'
 import type { DevicesClient } from './devices'
 import { HarnessFault } from './errors'
 import { outageOf } from './masonOutage'
@@ -500,6 +501,40 @@ export async function stopApp(
   ctx.say(`${app.deviceId}: killApp ${app.appId}, left by the last scenario`)
   await appStep(ctx, state, 'killApp', app.appId, reattach)
 }
+
+/** The longest a phone that shows a key is held for its app to stop. */
+export const HIDE_KEYS_MS = 30_000
+
+/**
+ * Stops the app of a scenario that shows a key or a seed, before the phone's
+ * next holder, whose attach may capture again, finds it on the screen. Nothing
+ * is captured. Answers whether the app stopped. Never throws, and takes at
+ * most `ms`, since the phone and the stack are let go after it.
+ */
+export async function hideKeys(
+  ctx: AppsContext,
+  app: InstalledApp,
+  ms: number = HIDE_KEYS_MS
+): Promise<boolean> {
+  try {
+    const work = stopApp({ ...ctx, noCaptures: true }, app)
+    if (!(await settles(work, ms)))
+      throw new HarnessFault(`no answer within ${ms / 1000} s`)
+    await work
+    return true
+  } catch (error) {
+    ctx.say(
+      `${app.deviceId}: could not stop the app that shows a key: ${messageOf(
+        error
+      )}`
+    )
+    return false
+  }
+}
+
+/** What makes a run or a lane a harness error when `hideKeys` could not. */
+export const keyMayShow = ({ deviceId }: InstalledApp): string =>
+  `${deviceId} may still show a key or a seed`
 
 /**
  * Clears the app on a phone a lane signed in to a secret world's account on,
