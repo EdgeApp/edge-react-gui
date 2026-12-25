@@ -441,9 +441,52 @@ describe('payeeWallets', () => {
     ])
   })
 
+  const refusal = (error: string, code: string, status: number): object => ({
+    ok: false,
+    error,
+    code,
+    status
+  })
+  const OFFLINE = refusal('getaddrinfo ENOTFOUND', 'NETWORK_ERROR', 503)
+
+  it('is a harness error when the network gave the refused wallets no answer', async () => {
+    const results: object[] = [...made]
+    results[1] = OFFLINE
+    results[4] = OFFLINE
+    const { ctx, calls } = makePeer(results)
+    await expect(payeeWallets(ctx, PLUGINS)).rejects.toThrow(
+      new HarnessError(
+        'edge-cli create-currency-wallets made no wallet of b (getaddrinfo ENOTFOUND), e (getaddrinfo ENOTFOUND): a network error'
+      )
+    )
+    await expect(payeeWallets(ctx, PLUGINS)).rejects.toBeInstanceOf(
+      HarnessError
+    )
+    expect(calls).toHaveLength(2)
+  })
+
+  it.each([
+    ['a refusal', refusal('no such type', 'BAD_REQUEST', 400)],
+    ['a fault of the plugin', refusal('broken', 'INTERNAL_ERROR', 500)],
+    ['an engine that failed', refusal('closed', 'CONNECTION_CLOSED', 503)]
+  ])(
+    "is the product's failure for %s, also beside a network fault",
+    async (_what, refused) => {
+      for (const other of [made[4], OFFLINE]) {
+        const results: object[] = [...made]
+        results[1] = refused
+        results[4] = other
+        const { ctx } = makePeer(results)
+        await expect(payeeWallets(ctx, PLUGINS)).rejects.toBeInstanceOf(
+          CheckpointFailure
+        )
+      }
+    }
+  )
+
   it('fails, naming each wallet that was not made', async () => {
     const results: object[] = made.slice(0, 7)
-    results[1] = { ok: false, error: 'no such type' }
+    results[1] = refusal('no such type', 'BAD_REQUEST', 400)
     const { ctx, calls } = makePeer(results)
     await expect(payeeWallets(ctx, PLUGINS)).rejects.toThrow(
       new CheckpointFailure(

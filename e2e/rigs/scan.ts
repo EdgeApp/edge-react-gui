@@ -1,5 +1,13 @@
-import { asArray, asEither, asObject, asString, asValue } from 'cleaners'
+import {
+  asArray,
+  asEither,
+  asNumber,
+  asObject,
+  asString,
+  asValue
+} from 'cleaners'
 
+import { exitCodeForApiError } from '../../src/cli/client/exitCodes'
 import type { EdgeE2eContext, LibraryImage } from '../core/context'
 import {
   type EdgeDevice,
@@ -11,7 +19,7 @@ import {
 } from '../core/device'
 import type { Platform } from '../core/e2eSpec'
 import { CheckpointFailure, HarnessError } from '../core/result'
-import { cliOk, cliWalletSync } from './edgeCli'
+import { cliOk, cliWalletSync, notTheProduct } from './edgeCli'
 import { acceptScamWarning, SCAM_WARNING } from './links'
 import { peerAddress } from './peerWallets'
 import { pollUntil, type WaitClock } from './pollUntil'
@@ -246,7 +254,12 @@ const asCreatedWallets = asObject({
   results: asArray(
     asEither(
       asObject({ ok: asValue(true), wallet: asObject({ id: asString }) }),
-      asObject({ ok: asValue(false), error: asString })
+      asObject({
+        ok: asValue(false),
+        error: asString,
+        code: asString,
+        status: asNumber
+      })
     )
   )
 })
@@ -263,6 +276,10 @@ export interface PayeeWallet {
  * plugin. It turns the token given for a plugin on in that plugin's wallet,
  * and syncs the wallet, so that a phone that signs in next has them on. The
  * caller has passed the plugins to `cliRequirePlugins`.
+ *
+ * The call succeeds even when a wallet is refused, so each refusal is judged
+ * as a failed call is: when all of them got no answer from the network it is
+ * a harness error, and any other refusal is the product's failure.
  */
 export async function payeeWallets<PluginId extends string>(
   ctx: EdgeE2eContext,
@@ -288,15 +305,31 @@ export async function payeeWallets<PluginId extends string>(
   )
   const made: Array<[PluginId, string]> = []
   const refused: string[] = []
+  const reasons = new Set<string | undefined>()
   pluginIds.forEach((pluginId, at) => {
     const result = results[at]
-    if (result?.ok) made.push([pluginId, result.wallet.id])
-    else refused.push(`${pluginId} (${result?.error ?? 'no answer'})`)
-  })
-  if (refused.length > 0)
-    throw new CheckpointFailure(
-      `edge-cli create-currency-wallets made no wallet of ${refused.join(', ')}`
+    if (result?.ok) {
+      made.push([pluginId, result.wallet.id])
+      return
+    }
+    refused.push(`${pluginId} (${result?.error ?? 'no answer'})`)
+    reasons.add(
+      result == null
+        ? undefined
+        : notTheProduct(
+            exitCodeForApiError(result.code, result.status),
+            result.code
+          )
     )
+  })
+  if (refused.length > 0) {
+    const said = `edge-cli create-currency-wallets made no wallet of ${refused.join(
+      ', '
+    )}`
+    throw reasons.has(undefined)
+      ? new CheckpointFailure(said)
+      : new HarnessError(`${said}: ${[...reasons].join(', ')}`)
+  }
   const out: Partial<Record<PluginId, PayeeWallet>> = {}
   for (const [pluginId, walletId] of made) {
     out[pluginId] = {
