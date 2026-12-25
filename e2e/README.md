@@ -243,7 +243,8 @@ The CLI's engine log cannot show it.
 
 `ctx.oneRunSeed(walletType)` answers a seed nobody has used before, for a
 scenario that types one into the app: a Bitcoin wallet's (`wallet:bitcoin`) is
-a 24-word BIP39 phrase. The spec declares `cli: true`, and awaits every
+a 24-word BIP39 phrase. The spec declares `cli: true` and `showsKeys: true`,
+and a call without either is a harness error. It awaits every
 `ctx.freshAccount()` before it asks for a seed. Never run the two at once: both
 use the CLI's one saved session, and only accounts wait for each other. The
 runner has the scenario's CLI make a wallet named "One-run seed" in the account
@@ -252,7 +253,7 @@ refuses every command that prints a key. The wallet stays in the account, so
 the phone lists it too.
 
 - **Never fund it.** Nothing sweeps the wallet, and its keys go with the stack.
-- **Keep it out of pictures.** The runner hides the seed in every file and line it writes, but not in a screenshot, a hierarchy Mason saves or a recording. Take no checkpoint and record nothing while the seed is on the screen, and declare `showsKeys: true`, so that Mason saves nothing of a step that fails.
+- **Keep it out of pictures.** The runner hides the seed in every file and line it writes, but not in a screenshot, a hierarchy Mason saves or a recording. Take no checkpoint and record nothing while the seed is on the screen. With `showsKeys: true`, Mason saves nothing of a step that fails.
 - **The run's files are searched for it,** as for a [one-run private key](#one-run-private-keys), with the same `one-run keys:` line.
 - **One line only.** A wallet type whose key text holds more than the seed is refused, as Ethereum's (its private key) and Zcash's (its birthday height) are. Take the seed from a Bitcoin wallet and import it into those.
 
