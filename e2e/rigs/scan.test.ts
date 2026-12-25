@@ -40,6 +40,8 @@ interface Phone {
   picked: string[]
   /** Reads of the whole screen, or a picture of it, with the picker open. */
   peeks: string[]
+  /** How often the whole screen was read. */
+  reads: () => number
 }
 
 interface PhoneOptions {
@@ -57,6 +59,8 @@ interface PhoneOptions {
   lostTaps?: number
   /** The characters that typing in the scanner's field loses at its end. */
   dropped?: number
+  /** What Mason answers that the scanner's field holds, if not what it does. */
+  fieldSaid?: string
   /** The scanner says that the image chosen holds no code. */
   toasts?: boolean
   /** The labels of the picker, newest first, three a row and three rows a screen. */
@@ -75,6 +79,7 @@ function makePhone(options: PhoneOptions = {}): Phone {
     lostTaps = 0,
     toasts = false,
     dropped = 0,
+    fieldSaid,
     library = []
   } = options
   let scene = options.scene ?? 'wallets'
@@ -83,6 +88,7 @@ function makePhone(options: PhoneOptions = {}): Phone {
   let lost = 0
   let scrolled = 0
   let typed = ''
+  let reads = 0
   const picked: string[] = []
   const peeks: string[] = []
   const device = makeFakeDevice()
@@ -174,10 +180,20 @@ function makePhone(options: PhoneOptions = {}): Phone {
       } else {
         const [, tap] = find(params)
         if (name === 'tapOn') tap()
+        if (params.id === INPUT) {
+          const element = {
+            text: fieldSaid ?? typed,
+            bounds: { x: 0, y: 0, width: 100, height: 20 },
+            visible: true,
+            enabled: true
+          }
+          return { ...stepResult(name), element }
+        }
       }
       return stepResult(name)
     }
   device.hierarchy = async () => {
+    reads++
     if (scene === 'picker') peeks.push('hierarchy')
     const tree: HierarchyNode = {
       children: shown().map(([text]) => ({
@@ -199,7 +215,7 @@ function makePhone(options: PhoneOptions = {}): Phone {
   }
   device.foregroundApp = async () =>
     scene === 'picker' && platform === 'android' ? 'the picker' : DEVELOP_APP_ID
-  return { device, scene: () => scene, picked, peeks }
+  return { device, scene: () => scene, picked, peeks, reads: () => reads }
 }
 
 const { clock } = makeFakeClock()
@@ -520,19 +536,34 @@ describe('payeeWallets', () => {
 })
 
 describe('scanText', () => {
-  it('types the text into the modal and submits it', async () => {
-    const { device, scene } = makePhone({ scene: 'scanner' })
+  it('types the text into the modal and submits it, with no read of the screen', async () => {
+    const { device, scene, reads } = makePhone({ scene: 'scanner' })
     await scanText(makeDeviceContext(device), 'a scanned text', 'phone')
     expect(device.inputs.map(({ text }) => text)).toEqual(['a scanned text'])
     expect(device.steps()).toEqual([
       `tapOn ${SCANNER}`,
       `tapOn ${INPUT}`,
       'inputText a scanned text',
+      `assertVisible ${INPUT}`,
       'tapOn ^Submit$',
       'waitForAnimationToEnd'
     ])
+    expect(reads()).toBe(0)
     expect(scene()).toBe('wallets')
   })
+
+  it.each(['', 'a scanned tex', 'A scanned text', 'a scanned text.'])(
+    'reads the screen when the field is said to hold "%s"',
+    async fieldSaid => {
+      const { device, scene, reads } = makePhone({
+        scene: 'scanner',
+        fieldSaid
+      })
+      await scanText(makeDeviceContext(device), 'a scanned text', 'phone')
+      expect(reads()).toBe(1)
+      expect(scene()).toBe('wallets')
+    }
+  )
 
   it('submits nothing the field does not hold, and quotes none of it', async () => {
     const { device, scene } = makePhone({ scene: 'scanner', dropped: 1 })

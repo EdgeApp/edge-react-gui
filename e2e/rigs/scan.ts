@@ -235,8 +235,11 @@ export async function scanPhotoWithoutCode(
 /**
  * On the open scanner, types the text instead of scanning it, and submits it
  * once the field holds it: an iPhone can drop characters, and the app would
- * then fail on the link. The failure quotes neither, since a link can hold an
- * address or a secret.
+ * then fail on the link. Mason's answer about the field alone has its text,
+ * and spares an iPhone a read of the whole screen, which takes seconds; only
+ * when that text differs is the screen read, until it shows the text or the
+ * time is up. The failure quotes neither, since a link can hold an address or
+ * a secret.
  */
 export async function scanText(
   ctx: EdgeE2eContext,
@@ -248,17 +251,25 @@ export async function scanText(
   await tapFirm(device, { id: ENTER_TEXT_ID })
   await tapFirm(device, { id: TEXT_INPUT_ID })
   await device.inputText({ text })
-  const isTyped = await readScreen(
-    device,
-    screen =>
-      elementsIn(screen).some(
-        element => element.id === TEXT_INPUT_ID && element.text === text
-      )
-        ? true
-        : undefined,
-    { ...timing, limitMs: ELEMENT_TIMEOUT_MS }
-  )
-  if (isTyped == null)
+  // Optional, so that a field it does not find is left to the read:
+  const { element: field } = await device.assertVisible({
+    id: TEXT_INPUT_ID,
+    optional: true,
+    timeout: ELEMENT_TIMEOUT_MS
+  })
+  const isTyped =
+    field?.text === text ||
+    (await readScreen(
+      device,
+      screen =>
+        elementsIn(screen).some(
+          element => element.id === TEXT_INPUT_ID && element.text === text
+        )
+          ? true
+          : undefined,
+      { ...timing, limitMs: ELEMENT_TIMEOUT_MS }
+    )) === true
+  if (!isTyped)
     throw new CheckpointFailure(
       `The scanner's text field does not hold what was typed: ${MISTYPED}`
     )

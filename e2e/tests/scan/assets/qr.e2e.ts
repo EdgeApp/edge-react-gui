@@ -73,8 +73,9 @@ export default defineHarness({
   photos: true,
   apps: ['edge-ios', 'edge-android'],
   // Alone in its lane, LANE21: LANE26 has the other scans, since a lane takes
-  // at most 30 minutes.
-  minutes: 24.5,
+  // at most 30 minutes. The slowest iPhone run took 25.3; the rest is for a
+  // busy computer.
+  minutes: 27,
   scenarios: {
     async photoAndText(ctx) {
       const lap = makeLap(ctx)

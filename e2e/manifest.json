@@ -1390,7 +1390,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 24.5,
+      "minutes": 27,
       "spec": "scan/assets/qr",
       "file": "e2e/tests/scan/assets/qr.e2e.ts"
     },
