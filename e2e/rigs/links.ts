@@ -12,6 +12,7 @@ import { PHONE_SYNC_MS } from './edgeCli'
 import { appName } from './permissions'
 import type { WaitClock } from './pollUntil'
 import { tapCenter, tapFirm } from './tap'
+import { waitGone } from './waitGone'
 
 /** The pause between two looks for Android's chooser or the link's landing. */
 export const LINK_POLL_MS = 500
@@ -379,10 +380,7 @@ export async function acceptScamWarning(
     direction: 'DOWN'
   })
   await tapFirm(device, { text: SCAM_CONFIRM })
-  await device.assertNotVisible({
-    text: SCAM_WARNING,
-    timeout: ELEMENT_TIMEOUT_MS
-  })
+  await waitGone(ctx, { text: SCAM_WARNING }, role)
 }
 
 /** The title of the offer below (`buy_crypto_modal_title`). */
@@ -402,8 +400,5 @@ export async function declineGetCrypto(
     text: '^Not at this time$',
     below: { text: WALLET_EMPTY }
   })
-  await device.assertNotVisible({
-    text: WALLET_EMPTY,
-    timeout: ELEMENT_TIMEOUT_MS
-  })
+  await waitGone(ctx, { text: WALLET_EMPTY }, role)
 }

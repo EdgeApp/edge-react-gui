@@ -1,11 +1,18 @@
 import { describe, expect, it } from '@jest/globals'
 
 import { edgeLoginLinkOf } from '../core/appLinks'
-import type { HierarchyNode } from '../core/device'
+import { ASK_AGAIN_MS, ASKED_AGAIN } from '../core/assertGone'
+import { ELEMENT_TIMEOUT_MS, type HierarchyNode } from '../core/device'
 import { CheckpointFailure, HarnessError } from '../core/result'
 import { makeDeviceContext } from '../test/deviceContext'
 import { inTurn, makeFakeClock } from '../test/fakeClock'
-import { afterTap, type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
+import { contextOf } from '../test/fakeContext'
+import {
+  afterTap,
+  commandFailure,
+  type FakeDevice,
+  makeFakeDevice
+} from '../test/fakeDevice'
 import { PHONE_SYNC_MS } from './edgeCli'
 import {
   acceptScamWarning,
@@ -715,11 +722,49 @@ describe('acceptScamWarning', () => {
     expect(count(device, 'tapOn')).toBe(0)
   })
 
-  it('fails when the warning stays up', async () => {
+  it('fails when the warning stays up, asked twice, with the first answer', async () => {
     const device = makeFakeDevice({ screen: [SCAM_WARNING, AGREE, CONFIRM] })
+    const logs: string[] = []
+    await expect(
+      acceptScamWarning(contextOf(device, logs), 'phone')
+    ).rejects.toThrow(`${SCAM_WARNING} is visible`)
+    expect(
+      device.log
+        .filter(({ command }) => command === 'assertNotVisible')
+        .map(({ params }) => (params as any).timeout)
+    ).toEqual([ELEMENT_TIMEOUT_MS, ASK_AGAIN_MS])
+    expect(logs).toEqual([])
+  })
+
+  it('gets past a wait that kept finding the closed warning, and says so', async () => {
+    const device = makeFakeDevice({ screen: [SCAM_WARNING, AGREE, CONFIRM] })
+    afterTap(device, ({ text }, screen) => {
+      if (text === CONFIRM) screen.length = 0
+    })
+    const ask = device.assertNotVisible.bind(device)
+    let asked = 0
+    device.assertNotVisible = async (...args) => {
+      if (++asked > 1) return await ask(...args)
+      throw commandFailure('element is visible')
+    }
+    const logs: string[] = []
+    await acceptScamWarning(contextOf(device, logs), 'phone')
+    expect(asked).toBe(2)
+    expect(logs).toEqual([ASKED_AGAIN])
+    expect(device.steps().filter(step => step.startsWith('tapOn'))).toEqual([
+      `tapOn ${CONFIRM}`
+    ])
+  })
+
+  it('asks no second time after an error that is no failed step', async () => {
+    const device = makeFakeDevice({
+      screen: [SCAM_WARNING, AGREE, CONFIRM],
+      faults: { assertNotVisible: 'TIMEOUT' }
+    })
     await expect(
       acceptScamWarning(makeDeviceContext(device), 'phone')
-    ).rejects.toThrow(`${SCAM_WARNING} is visible`)
+    ).rejects.toMatchObject({ code: 'TIMEOUT' })
+    expect(count(device, 'assertNotVisible')).toBe(1)
   })
 })
 
