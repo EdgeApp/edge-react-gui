@@ -20,7 +20,8 @@ const mockPhone = {
   refuses: '',
   /** The wallet whose Receive scene shows another address. */
   showsWrong: '',
-  signInFails: false
+  signInFails: false,
+  keysFail: false
 }
 /** A wallet's address, as the phone has it. */
 const mockAddressOf = (type: string): string => `address-of-${type}`
@@ -54,11 +55,11 @@ jest.mock('../../../rigs/createWallet', () => ({
   importSelected: jest.fn(
     async (
       _ctx: unknown,
-      opts: { names: string[]; seed: string; birthdayHeight?: string }
+      opts: { names: string[]; importText: string; birthdayHeight?: string }
     ) => {
-      const { names, seed, birthdayHeight = 'none' } = opts
+      const { names, importText, birthdayHeight = 'none' } = opts
       mockSteps.push(
-        `import ${seed} into ${names.join(', ')}, ${birthdayHeight}`
+        `import ${importText} into ${names.join(', ')}, ${birthdayHeight}`
       )
       if (names.includes(mockPhone.refuses)) {
         const { CheckpointFailure } = jest.requireActual<typeof Result>(
@@ -92,6 +93,7 @@ const TYPES = PRIVATE_KEY_IMPORTS.map(({ type }) => type)
 const ALONE = ['solana', 'stellar', 'fio', 'ripple'].map(id => `wallet:${id}`)
 
 const privateKey = (walletType: string): OneRunKey => {
+  if (mockPhone.keysFail) throw new Error('no key made')
   const importsInto =
     walletType === 'wallet:ethereum'
       ? TYPES.filter(type => !ALONE.includes(type))
@@ -117,6 +119,7 @@ async function run(options: Options = {}): Promise<WalletRun> {
     refuses: '',
     showsWrong: '',
     signInFails: false,
+    keysFail: false,
     ...phone
   })
   const run = await runWalletSpec(spec.scenarios.nonPrivacy, {
@@ -199,6 +202,10 @@ describe('the private key import spec', () => {
       steps.filter(step => step.startsWith('oneRunPrivateKey'))
     ).toHaveLength(5)
     expect(steps.some(step => step.startsWith('import '))).toBe(false)
+    // With both failed, the one that is not thrown is in the log:
+    const both = await run({ signInFails: true, keysFail: true })
+    expect(String(both.error)).toContain('no sign-in')
+    expect(both.logs).toContain('the keys failed too: Error: no key made')
   })
 
   it.each<[string, Options, string]>([

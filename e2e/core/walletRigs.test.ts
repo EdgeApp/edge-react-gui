@@ -878,7 +878,7 @@ describe('importSelected', () => {
       {
         ...clock,
         names: NAMES,
-        seed: TEST_SEED,
+        importText: TEST_SEED,
         birthdayHeight: HEIGHT,
         waitMs
       },
@@ -1206,7 +1206,7 @@ describe('importSelected', () => {
         {
           ...fakeClock(),
           names: NAMES,
-          seed: TEST_SEED,
+          importText: TEST_SEED,
           birthdayHeight: HEIGHT,
           waitMs: 1000
         },
@@ -1229,7 +1229,7 @@ describe('importSelected', () => {
       {
         ...fakeClock(),
         names: NAMES,
-        seed: TEST_SEED,
+        importText: TEST_SEED,
         birthdayHeight: HEIGHT,
         waitMs: 1000
       },
@@ -1292,7 +1292,7 @@ describe('importSelected with a private key, which asks for no height', () => {
     showing(device, () => screen(device.steps()))
     const error = await importSelected(
       contextOf(device, [], platform),
-      { ...fakeClock(), names: ['My Solana'], seed: KEY, waitMs: 1000 },
+      { ...fakeClock(), names: ['My Solana'], importText: KEY, waitMs: 1000 },
       'phone'
     ).then(
       () => undefined,

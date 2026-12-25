@@ -14,8 +14,10 @@
 //
 //   - the first call opens a CLI session beside the scenario's, which keeps
 //     its own account, and makes a throwaway account in it. Every key of the
-//     scenario comes from that one, and nothing of it is kept: the session
-//     writes no answer to cli.log, and the run closes it with the scenario's;
+//     scenario is of a wallet of that one, but for XRP's, which is made here
+//     from random bytes and only imported there. Nothing of it is kept: the
+//     session writes no answer to cli.log, and the run closes it with the
+//     scenario's;
 //   - each secret is remembered before anything else is done with it, and so
 //     is the text a user would type, which is in no answer as it is typed;
 //   - the same session imports the text into every type it is for, so each
@@ -29,7 +31,7 @@ import { randomBytes } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
-import { asArray, asObject, asOptional, asString, asUnknown } from 'cleaners'
+import { asObject, asString, asUnknown } from 'cleaners'
 
 import { errorMessage } from '../../src/util/errorMessage'
 import type { CliRunner } from '../core/cliCalls'
@@ -39,6 +41,7 @@ import {
   type OneRunSeed
 } from '../core/context'
 import { HarnessError } from '../core/result'
+import { asAddressesAnswer, asCreatedWallets } from '../rigs/peerWallets'
 import { xrpBase58Check } from '../rigs/seedAddresses'
 import { type CliSession, cliStep } from './edgeCli'
 import { makeFreshAccounts } from './freshAccount'
@@ -102,6 +105,10 @@ interface KeyKind {
   importsInto: string[]
 }
 
+/**
+ * The types of `importsInto` are those of `PRIVATE_KEY_IMPORTS`
+ * (rigs/walletTypes.ts), which says why Tron is not among them.
+ */
 const KEY_KINDS: Record<string, KeyKind> = {
   'wallet:ethereum': {
     field: 'ethereumKey',
@@ -152,16 +159,6 @@ const FAMILY_SEED_BYTES = 16
 /** An XRP family seed: 16 bytes, as XRP's wallets write them. */
 export const familySeed = (entropy: Uint8Array): string =>
   xrpBase58Check(Uint8Array.from([FAMILY_SEED_VERSION, ...entropy]))
-
-/** `create-currency-wallets`: an outcome for each wallet, in the order asked. */
-const asCreatedWallets = asObject({
-  results: asArray(asObject({ wallet: asOptional(asObject({ id: asString })) }))
-})
-
-/** `get-addresses`: a wallet's receive addresses. */
-const asAddresses = asObject({
-  addresses: asArray(asObject({ publicAddress: asString }))
-})
 
 export interface OneRunKeysDeps {
   /** The scenario's CLI session, which writes down no answer from the first key on. */
@@ -269,17 +266,24 @@ export function makeOneRunKeys(deps: OneRunKeysDeps): OneRunKeys {
         )
       }
     )
-    const refused = walletTypes.filter((_, i) => results[i]?.wallet == null)
+    const made: Array<[string, string]> = []
+    const refused: string[] = []
+    for (const [i, walletType] of walletTypes.entries()) {
+      const result = results[i]
+      if (result?.ok) made.push([walletType, result.wallet.id])
+      // By its code alone: the text of the error may quote the key.
+      else refused.push(`${walletType} (${result?.code ?? 'no answer'})`)
+    }
     if (refused.length > 0) {
       throw failed(
-        `create-currency-wallets imported no ${refused.join(', ')} wallet`
+        `create-currency-wallets imported no wallet of ${refused.join(', ')}`
       )
     }
     const out = new Map<string, string>()
-    for (const [i, walletType] of walletTypes.entries()) {
-      const { addresses } = await step(asAddresses, [
+    for (const [walletType, walletId] of made) {
+      const { addresses } = await step(asAddressesAnswer, [
         'get-addresses',
-        `--wallet-id=${results[i].wallet?.id ?? ''}`
+        `--wallet-id=${walletId}`
       ])
       const address = addresses[0]?.publicAddress ?? ''
       if (address === '') {
@@ -339,10 +343,11 @@ export function makeOneRunKeys(deps: OneRunKeysDeps): OneRunKeys {
 
 /**
  * Looks for every one-run seed and private key in each file under a
- * directory, and in the files' names, in any case of its letters. Says how many files it read
- * and how many keys it found, and answers which files have one, or why it
- * could not look, for the reason the run failed. Answers nothing when all is
- * well, and says nothing when the run made no key.
+ * directory, and in the files' names, in any case of its letters. Says how
+ * many files it read and how many keys it found, and answers, for the reason
+ * the run failed, which files have one and which it could not read: the rest
+ * are searched all the same. Names only, never what was found. Answers
+ * nothing when all is well, and says nothing when the run made no key.
  */
 export function findRunKeys(
   dir: string,
@@ -350,33 +355,65 @@ export function findRunKeys(
 ): string | undefined {
   const keys = rememberedRunKeys().map(key => key.toLowerCase())
   if (keys.length === 0) return undefined
-  try {
-    let files = 0
-    let hits = 0
-    const found: string[] = []
-    for (const entry of readdirSync(dir, {
-      recursive: true,
-      withFileTypes: true
-    })) {
-      if (!entry.isFile()) continue
-      const path = join(entry.parentPath, entry.name)
-      const name = relative(dir, path)
-      // One character for each byte, so a binary file is searched as it is:
-      const text = `${name}\n${readFileSync(path, 'latin1')}`.toLowerCase()
-      const held = keys.filter(key => text.includes(key)).length
-      ++files
-      hits += held
-      if (held > 0) found.push(name)
-    }
-    say(`one-run keys: scanned ${files} files, ${hits} hits`)
-    return found.length === 0
-      ? undefined
-      : `a one-run key is in ${found.join(', ')}`
-  } catch (error) {
-    const why = `the files could not be searched for one-run keys: ${errorMessage(
-      error
-    )}`
-    say(why)
-    return why
+  let files = 0
+  let hits = 0
+  const found: string[] = []
+  const unread: string[] = []
+  /** A path under the directory, without a key it may hold. */
+  const nameOf = (path: string): string => {
+    let name = relative(dir, path)
+    for (const key of keys)
+      for (;;) {
+        const at = name.toLowerCase().indexOf(key)
+        if (at < 0) break
+        name = `${name.slice(0, at)}<hidden>${name.slice(at + key.length)}`
+      }
+    return name === '' ? 'the directory itself' : name
   }
+  /** Does the work on a file or a directory, or notes that it could not. */
+  const orUnread = (path: string, work: () => void): void => {
+    try {
+      work()
+    } catch (error) {
+      const { code = 'unreadable' } = error as { code?: string }
+      unread.push(`${nameOf(path)} (${code})`)
+    }
+  }
+  const search = (path: string): void => {
+    // One character for each byte, so a binary file is searched as it is:
+    const text = `${relative(dir, path)}\n${readFileSync(path, 'latin1')}`
+    const lower = text.toLowerCase()
+    const held = keys.filter(key => lower.includes(key)).length
+    ++files
+    hits += held
+    if (held > 0) found.push(nameOf(path))
+  }
+  const walk = (at: string): void => {
+    for (const entry of readdirSync(at, { withFileTypes: true })) {
+      const path = join(at, entry.name)
+      if (entry.isDirectory())
+        orUnread(path, () => {
+          walk(path)
+        })
+      else if (entry.isFile())
+        orUnread(path, () => {
+          search(path)
+        })
+    }
+  }
+  orUnread(dir, () => {
+    walk(dir)
+  })
+  say(
+    `one-run keys: scanned ${files} files, ${hits} hits${
+      unread.length === 0 ? '' : `, ${unread.length} could not be read`
+    }`
+  )
+  const whys = [
+    ...(found.length === 0 ? [] : [`a one-run key is in ${found.join(', ')}`]),
+    ...(unread.length === 0
+      ? []
+      : [`not searched for one-run keys: ${unread.join(', ')}`])
+  ]
+  return whys.length === 0 ? undefined : whys.join('; ')
 }

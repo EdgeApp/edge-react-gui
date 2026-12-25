@@ -467,8 +467,8 @@ export async function createSelected(
 }
 
 export interface ImportOptions extends CreateOptions {
-  /** A seed or a private key. Never fund it, and never quote it. */
-  seed: string
+  /** The seed or the private key. Never fund it, and never quote it. */
+  importText: string
   /** Given when one of the picked assets asks for it, and only then. */
   birthdayHeight?: string
 }
@@ -479,23 +479,24 @@ export interface ImportOptions extends CreateOptions {
  * `createSelected`, one that failed has finished too, so the caller proves
  * that the wallets exist.
  *
- * The seed is on the screen from the moment it is typed until the import
- * scene goes. Mason keeps a screenshot of a step that fails, so between the
- * two only the steps that cannot be avoided run, and every wait is a read.
+ * The text is on the screen from the moment it is typed until the import
+ * scene goes. The spec declares `showsKeys: true`, without which Mason keeps
+ * a screenshot and a hierarchy of a step that fails there. Between the two,
+ * only the steps that cannot be avoided run, and every wait is a read.
  */
 export async function importSelected(
   ctx: EdgeE2eContext,
   opts: ImportOptions,
   role?: string
 ): Promise<void> {
-  const { names, seed, birthdayHeight, waitMs, ...timing } = opts
+  const { names, importText, birthdayHeight, waitMs, ...timing } = opts
   const { now = Date.now } = timing
   const device = ctx.device(role)
   await leaveCreateList(device)
   await tapFirm(device, { text: 'Import Wallets' })
 
   const fieldsIn = fieldsOn(ctx.platform(role))
-  await typeKeys(device, fieldsIn, seed, birthdayHeight, timing)
+  await typeKeys(device, fieldsIn, importText, birthdayHeight, timing)
   await tapFirm(device, NEXT_BUTTON)
 
   const started = now()
@@ -508,7 +509,7 @@ export async function importSelected(
         fieldsIn(screen).length === fieldCount(birthdayHeight) ||
         elements.some(isImportText)
       if (elements.some(({ text }) => text === MIGRATE)) return { failed: '' }
-      const refused = refusalIn(elements, seed)
+      const refused = refusalIn(elements, importText)
       return refused == null ? undefined : { failed: refused }
     },
     { ...timing, limitMs: waitMs }
@@ -556,23 +557,24 @@ const isImportText = ({ text }: ReadElement): boolean =>
   text?.startsWith(IMPORT_TEXT) === true
 
 /**
- * Types the birthday height, if the scene asks for one, and then the seed, and
+ * Types the birthday height, if the scene asks for one, and then the key, and
  * reads back what it typed. The app refuses a chain it cannot import before it
  * opens this scene, so the wait for the fields ends with what that modal says.
  *
- * Both fields are in a read while the scene still slides in, so the first tap
- * waits until a read has its field where the last read that had it did; a
- * read without the field between the two changes nothing. When the limit
- * passes with one read that had it, or with a last read that lacked it, as
- * after a read that stalled, one more read compares with the last that had
- * it: only two reads that had the field in different places mean it never
- * came to rest. After the height, the seed's field needs one read, as the
- * scene has come to rest by the time the height's digits are typed.
+ * The fields are in a read while the scene still slides in, so the first tap,
+ * on the height's field or without one on the key's, waits until a read has its
+ * field where the last read that had it did; a read without the field between
+ * the two changes nothing. When the limit passes with one read that had it, or
+ * with a last read that lacked it, as after a read that stalled, one more read
+ * compares with the last that had it: only two reads that had the field in
+ * different places mean it never came to rest. After the height, the key's
+ * field needs one read, as the scene has come to rest by the time the height's
+ * digits are typed.
  */
 async function typeKeys(
   device: EdgeDevice,
   fieldsIn: (screen: HierarchyNode) => Placed[],
-  seed: string,
+  importText: string,
   birthdayHeight: string | undefined,
   timing: ReadTiming
 ): Promise<void> {
@@ -588,7 +590,7 @@ async function typeKeys(
     const readOf = (
       screen: HierarchyNode
     ): { refused?: string; field?: Placed } => {
-      const refused = refusalIn(elementsIn(screen), seed)
+      const refused = refusalIn(elementsIn(screen), importText)
       if (refused != null) return { refused }
       const fields = fieldsIn(screen)
       return { field: fields.length === count ? fields[at] : undefined }
@@ -641,12 +643,12 @@ async function typeKeys(
     await tapCenter(device, found.field)
     for (const text of texts) await device.inputText({ text })
   }
-  // The seed last, so that the fewest steps run while it shows. An iPhone
+  // The key last, so that the fewest steps run while it shows. An iPhone
   // drops digits from a number field when they come in one step:
   if (birthdayHeight != null) {
     await typeIn(1, Array.from(birthdayHeight), true)
   }
-  await typeIn(0, [seed], birthdayHeight == null)
+  await typeIn(0, [importText], birthdayHeight == null)
 
   // The keyboard covers Next, and an iPhone's has no key that puts it away. A
   // tap on the scene's text does:
@@ -676,7 +678,7 @@ async function typeKeys(
       }
       const [key, height] = fields
       const differs = [
-        ...(key.text === seed ? [] : ['key']),
+        ...(key.text === importText ? [] : ['key']),
         ...(birthdayHeight == null || height.text === birthdayHeight
           ? []
           : ['birthday height'])
@@ -694,13 +696,16 @@ async function typeKeys(
 /**
  * What an "Import Key Failed" modal says, or undefined when none shows. Its
  * message names the chains, unless every one refused the key: then it asks for
- * another key and names none. The scene behind it may still hold the seed,
+ * another key and names none. The scene behind it may still hold the key,
  * which is left out.
  */
-function refusalIn(elements: ReadElement[], seed: string): string | undefined {
+function refusalIn(
+  elements: ReadElement[],
+  importText: string
+): string | undefined {
   const texts = elements
     .map(({ text }) => text ?? '')
-    .filter(text => text !== '' && !text.includes(seed))
+    .filter(text => text !== '' && !text.includes(importText))
   const at = texts.indexOf(IMPORT_FAILED)
   return at < 0 ? undefined : texts.slice(at, at + 2).join(': ')
 }

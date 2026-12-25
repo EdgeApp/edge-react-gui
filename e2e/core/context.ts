@@ -206,10 +206,11 @@ export interface EdgeE2eContext {
    * A private key nobody has used before, as a user would type it, for
    * `wallet:ethereum`, `wallet:solana`, `wallet:stellar`, `wallet:fio` or
    * `wallet:ripple`. The spec declares `cli: true` and `showsKeys: true`. It
-   * is made in a throwaway account with a CLI session of its own, so it may
-   * run beside anything the scenario does. From the call on, `cli.log` keeps
-   * no answer. The runner searches what the run wrote for the key at its end,
-   * and one it finds is a harness error. Never send money to it, and never take a checkpoint that
+   * is made in a throwaway account with a CLI session of its own (XRP's in
+   * the runner, and only imported there), so it may run beside anything the
+   * scenario does. From the call on, `cli.log` keeps no answer. The runner
+   * searches what the run wrote for the key at its end, and one it finds is a
+   * harness error. Never send money to it, and never take a checkpoint that
    * shows it or make an image of it; a checkpoint that shows one of its
    * addresses takes `screenshot: false`.
    */

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -10,9 +11,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 
+import { base16 } from 'rfc4648'
+
 import { callCli, type CliResult, type CliRunner } from '../core/cliCalls'
 import type { OneRunKey, OneRunSeed } from '../core/context'
 import { HarnessError } from '../core/result'
+import { PRIVATE_KEY_IMPORTS } from '../rigs/walletTypes'
 import { TEST_SEED } from '../test/seedPhrase'
 import { buildEdgeCli, type CliSession } from './edgeCli'
 import { loadSpec } from './load'
@@ -186,7 +190,7 @@ describe('a run with a one-run seed', () => {
     const { checkout, testFile, harness } = fixtureCheckout({
       spec: `
 export default {
-  id: 'accounts/login/wallets', fixtures: ['hello'], cli: true,
+  id: 'accounts/login/wallets', fixtures: ['hello'], cli: true, showsKeys: true,
   surfaces: {
     'ios-app': { devices: [{ role: 'phone', needs: { class: 'ios-phone' }, simulator: 'never' }] }
   },
@@ -277,7 +281,7 @@ const STELLAR = `S${'A2'.repeat(27)}B`
 const WIF = `5${'Jk'.repeat(25)}`
 /** XRP's own example: the seed of "masterpassphrase", and its 16 bytes. */
 const XRP_SEED = 'snoPBrXtMeMyMHUVTgbuqAfg1SUTb'
-const XRP_ENTROPY = Buffer.from('DEDCE9CE67B451D852FD4E846FCDE31C', 'hex')
+const XRP_ENTROPY = base16.parse('DEDCE9CE67B451D852FD4E846FCDE31C')
 const EVM_ADDRESS = '0xAbCdEf0123456789aBcDeF0123456789AbCdEf01'
 
 /** What `get-raw-private-key` answers for a new wallet of each type. */
@@ -434,8 +438,13 @@ describe('oneRunPrivateKey', () => {
 
   it('makes every key in one throwaway account, in one session of its own', async () => {
     const b = keyBench()
-    await Promise.all(
+    const made = await Promise.all(
       KEY_TEXTS.map(async ([type]) => await b.keys.oneRunPrivateKey(type))
+    )
+    // Between them they import into each type the spec does, once:
+    assert.deepEqual(
+      made.flatMap(({ importsInto }) => importsInto).sort(),
+      PRIVATE_KEY_IMPORTS.map(({ type }) => type).sort()
     )
     assert.equal(b.events.filter(event => event === 'open').length, 1)
     // The scenario's own session withholds its answers before anything else:
@@ -529,11 +538,26 @@ describe('oneRunPrivateKey', () => {
             results: JSON.parse(env.EDGE_CLI_CREATE_WALLETS).map(
               ({ walletType }: { walletType: string }) =>
                 walletType === 'wallet:sui' || walletType === 'wallet:hedera'
-                  ? { ok: false, error: `refused ${HEX}` }
+                  ? {
+                      ok: false,
+                      error: `refused ${HEX}`,
+                      code: 'BAD_REQUEST',
+                      status: 400
+                    }
                   : { ok: true, wallet: { id: 'wallet-0' } }
             )
           }),
-        'create-currency-wallets imported no wallet:hedera, wallet:sui wallet'
+        'create-currency-wallets imported no wallet of wallet:hedera (BAD_REQUEST), wallet:sui (BAD_REQUEST)'
+      ],
+      [
+        'create-currency-wallets',
+        (_, env) =>
+          json({
+            results: JSON.parse(env.EDGE_CLI_CREATE_WALLETS)
+              .slice(1)
+              .map(() => ({ ok: true, wallet: { id: 'wallet-0' } }))
+          }),
+        'create-currency-wallets imported no wallet of wallet:liberland (no answer)'
       ],
       [
         'get-addresses',
@@ -631,9 +655,40 @@ describe('findRunKeys', () => {
 
   it('is no pass when it could not look', () => {
     rememberRunKey(HEX)
-    const { why, lines } = search(join(tmpdir(), 'no-such-run'))
-    assert.match(why ?? '', /^the files could not be searched for one-run keys/)
-    assert.equal(lines.length, 1)
+    assert.deepEqual(search(join(tmpdir(), 'no-such-run')), {
+      why: 'not searched for one-run keys: the directory itself (ENOENT)',
+      lines: ['one-run keys: scanned 0 files, 0 hits, 1 could not be read']
+    })
+  })
+
+  it('searches the rest when a file or a directory cannot be read, and is no pass', () => {
+    rememberRunKey(HEX)
+    const dir = mkdtempSync(join(tmpdir(), 'one-run-keys-'))
+    mkdirSync(join(dir, 'closed'))
+    writeFileSync(join(dir, 'a.log'), HEX)
+    writeFileSync(join(dir, 'b.log'), HEX)
+    writeFileSync(join(dir, 'z.log'), HEX)
+    chmodSync(join(dir, 'b.log'), 0)
+    chmodSync(join(dir, 'closed'), 0)
+    const { why, lines } = search(dir)
+    chmodSync(join(dir, 'closed'), 0o700)
+    assert.equal(
+      why,
+      'a one-run key is in a.log, z.log; not searched for one-run keys: b.log (EACCES), closed (EACCES)'
+    )
+    assert.deepEqual(lines, [
+      'one-run keys: scanned 2 files, 2 hits, 2 could not be read'
+    ])
+  })
+
+  it('finds a key in the name of a file, and does not quote it', () => {
+    rememberRunKey(HEX)
+    const dir = mkdtempSync(join(tmpdir(), 'one-run-keys-'))
+    writeFileSync(join(dir, `qr-${HEX.toUpperCase()}.png`), '')
+    assert.deepEqual(search(dir), {
+      why: 'a one-run key is in qr-<hidden>.png',
+      lines: ['one-run keys: scanned 1 files, 1 hits']
+    })
   })
 })
 
@@ -643,6 +698,8 @@ describe('a run with a one-run private key', () => {
     answer: Awaited<ReturnType<typeof runTest>>
     texts: Record<string, string>
     commands: string[]
+    /** What the CLI's sessions left behind. */
+    homes: string[]
   }> {
     const fake = fakeMason()
     await fake.target()
@@ -652,7 +709,7 @@ describe('a run with a one-run private key', () => {
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 export default {
-  id: 'accounts/login/wallets', fixtures: ['hello'], cli: true,
+  id: 'accounts/login/wallets', fixtures: ['hello'], cli: true, showsKeys: true,
   surfaces: {
     'ios-app': { devices: [{ role: 'phone', needs: { class: 'ios-phone' }, simulator: 'never' }] }
   },
@@ -717,16 +774,19 @@ export default {
           join(entry.parentPath, entry.name),
           'utf8'
         )
-    return { answer, texts, commands }
+    const homes = readdirSync(checkout).filter(name => name.includes('e2e-cli'))
+    return { answer, texts, commands, homes }
   }
 
   it('leaves the key, its phrase and its address in no file and no line', async () => {
-    const { answer, texts, commands } = await run(
+    const { answer, texts, commands, homes } = await run(
       `ctx.log('log ' + key); throw new Error('typed ' + key)`
     )
     assert.equal(answer.status, 'failed', answer.reason)
     assert.equal(answer.reason, 'typed <hidden>')
     assert.ok(commands.includes('get-raw-private-key'))
+    // Both sessions were closed, after a pass below as after this throw:
+    assert.deepEqual(homes, [])
     assert.match(texts.lines, /one-run keys: scanned \d+ files, 0 hits/)
     // Neither session writes down what it was answered:
     assert.match(texts['cli.log'], /\$ edge-cli currency-wallets\n\[exit 0\]/)
@@ -740,6 +800,7 @@ export default {
     const passed = await run(planted)
     assert.equal(passed.answer.status, 'harness-error')
     assert.equal(passed.answer.reason, 'a one-run key is in planted.txt')
+    assert.deepEqual(passed.homes, [])
     assert.match(passed.texts['result.json'], /"status": "harness-error"/)
     // The text holds the key as typed, and the hexadecimal digits in it:
     assert.match(passed.texts.lines, /one-run keys: scanned \d+ files, 2 hits/)

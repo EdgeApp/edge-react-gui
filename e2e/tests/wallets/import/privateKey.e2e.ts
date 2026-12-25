@@ -79,10 +79,10 @@ const PEER_WAIT_MS = 120000
 
 /**
  * Private keys made for this run alone, typed into the app and imported into
- * every kind of chain that takes one, but for the privacy coins and Tron. No
- * checkpoint is taken, and no step but those the rigs name runs, while a key
- * is on the screen, and none on a screen with an address. With `showsKeys`,
- * Mason captures neither when a step fails.
+ * every kind of chain that takes one, but for the privacy coins and Tron
+ * (`PRIVATE_KEY_IMPORTS` says why). No checkpoint is taken, and no step but
+ * those the rigs name runs, while a key is on the screen, and none on a screen
+ * with an address. With `showsKeys`, Mason captures neither when a step fails.
  */
 export default defineHarness({
   id: 'wallets/import/privateKey',
@@ -158,7 +158,11 @@ export default defineHarness({
       // The keys come from an account and a session of their own, so they are
       // made beside the sign-in. Both end before a failure of one goes on:
       const [signedIn, made] = await Promise.allSettled([signIn(), makeKeys()])
-      if (signedIn.status === 'rejected') throw signedIn.reason
+      if (signedIn.status === 'rejected') {
+        if (made.status === 'rejected')
+          ctx.log(`the keys failed too: ${String(made.reason)}`)
+        throw signedIn.reason
+      }
       if (made.status === 'rejected') throw made.reason
       const keys = made.value
       lap('sign-in and keys')
@@ -173,7 +177,7 @@ export default defineHarness({
           ctx,
           {
             names: rows.map(({ name }) => name),
-            seed: key,
+            importText: key,
             waitMs: IMPORT_WAIT_MS
           },
           'phone'
