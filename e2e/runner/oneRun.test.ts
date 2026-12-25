@@ -478,16 +478,20 @@ describe('oneRunPrivateKey', () => {
     for (const mnemonic of ['', 'short12']) {
       const b = keyBench({
         'get-raw-private-key': () => ({
-          stdout: JSON.stringify({ ethereumKey: 'c1'.repeat(32), mnemonic })
+          stdout: JSON.stringify({ mnemonic, ethereumKey: 'd2'.repeat(32) })
         })
       })
       await assert.rejects(
         b.keys.oneRunPrivateKey('wallet:ethereum'),
         (error: unknown) =>
           error instanceof HarnessError &&
-          error.message.includes('fewer than 8 characters') &&
+          /^One-run private key: get-raw-private-key of wallet:ethereum, mnemonic: .*fewer than 8 characters/.test(
+            error.message
+          ) &&
           !error.message.includes('short12')
       )
+      // The field after it is remembered all the same:
+      assert.ok(rememberedRunKeys().includes('d2'.repeat(32)))
       assert.ok(rememberedRunKeys().every(key => key.length >= 8))
       await b.keys.close()
     }

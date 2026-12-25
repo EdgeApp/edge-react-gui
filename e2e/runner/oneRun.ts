@@ -239,10 +239,22 @@ export function makeOneRunKeys(deps: OneRunKeysDeps): OneRunKeys {
       'get-raw-private-key',
       `--wallet-id=${walletId}`
     ])
+    const refused: string[] = []
     for (const [name, value] of Object.entries(raw)) {
       if (typeof value !== 'string') continue
       if (name === PUBLIC_FIELD) remember(value)
-      else if (SECRET_FIELD.test(name)) rememberRunKey(value)
+      else if (SECRET_FIELD.test(name)) {
+        try {
+          rememberRunKey(value)
+        } catch (error) {
+          refused.push(`${name}: ${errorMessage(error)}`)
+        }
+      }
+    }
+    if (refused.length > 0) {
+      throw failed(
+        `get-raw-private-key of ${walletType}, ${refused.join('; ')}`
+      )
     }
     const key = raw[field]
     if (typeof key !== 'string') {
