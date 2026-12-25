@@ -198,8 +198,13 @@ describe('scan/assets/qr', () => {
     expect(logs).toHaveLength(24)
   })
 
-  it('fails, naming the checkpoint, on a wrong amount, memo, tag or wallet', async () => {
+  it('fails, naming the checkpoint, on a wrong address, amount, memo, tag or wallet', async () => {
+    const payee = ASSET_LINKS.find(({ row }) => row === 'ripple')?.payee ?? ''
+    expect(payee).not.toBe('')
     for (const [row, right, wrong] of [
+      // Its wallet's own address, and one of the request's own:
+      ['litecoin', addressOf('litecoin'), addressOf('bitcoin')],
+      ['ripple', payee, addressOf('ripple')],
       ['litecoin', '0.0012 LTC', '0.012 LTC'],
       ['base', 'Payee base', 'Payee ethereum'],
       ['solana', 'e2e-solana', 'Add memo'],
