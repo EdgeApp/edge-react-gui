@@ -296,7 +296,7 @@ for (const platform of ['ios', 'android'] as Platform[])
       // Its own attach: no capture, and nothing that answers a confirmation.
       assert.equal(b.attaches.length, 1)
       assert.equal(b.attaches[0].alertMonitor, false)
-      assert.equal(b.attaches[0].photos, true)
+      assert.equal(b.attaches[0].noCaptures, true)
       const commands = b.phone.calls.map(({ command }) => command)
       for (const never of ['hierarchy', 'screenshot', 'removeMedia'])
         assert.ok(!commands.includes(never))
@@ -468,7 +468,7 @@ describe('end', () => {
       await b.library.end()
       assert.deepEqual(b.states(), Array(11).fill('removed'))
       assert.deepEqual(
-        b.attaches.map(({ photos }) => photos),
+        b.attaches.map(({ noCaptures }) => noCaptures),
         [true]
       )
       assert.deepEqual(

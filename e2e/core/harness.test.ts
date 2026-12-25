@@ -736,12 +736,14 @@ describe('runScenario checks the handoff first', () => {
     const runWith = async (
       scenario: (ctx: EdgeE2eContext) => Promise<void>,
       over: Partial<Live> = {},
-      declared = true
+      declared = true,
+      showsKeys = false
     ): Promise<Awaited<ReturnType<typeof runScenario>>> =>
       await runScenario(
         {
           ...hello,
           ...(declared ? { cli: true } : {}),
+          showsKeys,
           scenarios: { fresh: scenario }
         },
         'fresh',
@@ -846,6 +848,41 @@ describe('runScenario checks the handoff first', () => {
       expect(await runWith(importsSeed)).toMatchObject({
         status: 'harness-error',
         reason: expect.stringContaining('The runner gave no one-run seeds')
+      })
+    })
+
+    describe('ctx.oneRunPrivateKey', () => {
+      const made = { key: 'k', importsInto: [], isAddress: () => true }
+      const asks = async (ctx: EdgeE2eContext): Promise<void> => {
+        expect(await ctx.oneRunPrivateKey('wallet:solana')).toBe(made)
+      }
+
+      it('answers a key for the wallet type asked for', async () => {
+        const oneRunPrivateKey = jest.fn(async () => made)
+        const result = await runWith(asks, { oneRunPrivateKey }, true, true)
+        expect(result.reason).toBeUndefined()
+        expect(oneRunPrivateKey.mock.calls).toEqual([['wallet:solana']])
+      })
+
+      it('needs cli: true, showsKeys: true, and a runner that makes them', async () => {
+        const oneRunPrivateKey = jest.fn(async () => made)
+        expect(await runWith(asks, { oneRunPrivateKey }, false)).toMatchObject({
+          status: 'harness-error',
+          reason: expect.stringContaining(
+            "ctx.oneRunPrivateKey needs the spec's cli: true"
+          )
+        })
+        expect(await runWith(asks, { oneRunPrivateKey })).toMatchObject({
+          status: 'harness-error',
+          reason: "ctx.oneRunPrivateKey needs the spec's showsKeys: true"
+        })
+        expect(oneRunPrivateKey).not.toHaveBeenCalled()
+        expect(await runWith(asks, {}, true, true)).toMatchObject({
+          status: 'harness-error',
+          reason: expect.stringContaining(
+            'The runner gave no one-run private keys'
+          )
+        })
       })
     })
 

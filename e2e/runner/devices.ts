@@ -54,13 +54,13 @@ import { masonError, openMason, outcomeOf } from './masonClient'
 export const IOS_TYPING_FREQUENCY = 10
 
 /**
- * What the phone of a scenario that adds pictures is attached with: a shared
- * phone's own pictures may be on the screen, so a failed step captures
- * nothing, and Mason deletes the session's report, which keeps its words for
- * each failed step, at the detach. Mason takes a word it does not know as
- * `on-failure`, without an error.
+ * What the phone of a scenario that adds pictures, or shows a key, is attached
+ * with: a shared phone's own pictures or the key may be on the screen, so a
+ * failed step captures nothing, and Mason deletes the session's report, which
+ * keeps its words for each failed step, at the detach. Mason takes a word it
+ * does not know as `on-failure`, without an error.
  */
-export const PHOTO_ATTACH = { artifacts: 'none', discardReports: true } as const
+export const NO_CAPTURES = { artifacts: 'none', discardReports: true } as const
 
 /**
  * A device as Mason lists it: its `DeviceInfo`, in which the runner relies
@@ -121,10 +121,10 @@ export interface DevicesClient {
     deviceId: string,
     opts: { seconds: number; fps?: number }
   ) => Promise<Buffer>
-  /** `photos` attaches with no captures, as for a spec with that flag. */
+  /** `noCaptures` attaches with `NO_CAPTURES`. */
   attach: (
     deviceId: string,
-    opts: { platform: string; appId: string; photos?: boolean }
+    opts: { platform: string; appId: string; noCaptures?: boolean }
   ) => Promise<EdgeDevice>
   /** The library's own attach, for the harness, which names every option. */
   attachDevice: (opts: DeviceAttachOptions) => Promise<DeviceHandle>
@@ -135,11 +135,11 @@ export interface DevicesClient {
    * the unwatched client takes `dir`: a `MasonWatch`'s leaves it out.
    */
   edgeDevice: (device: DeviceHandle, dir?: string) => EdgeDevice
-  /** `photos` is a spec's flag: its phone is attached with no captures. */
+  /** `noCaptures` attaches with `NO_CAPTURES`. */
   attachOptionsOf: (
     deviceId: string,
     platform: string,
-    spec?: { photos?: boolean }
+    opts?: { noCaptures?: boolean }
   ) => InstalledAttach
   /** The lease this client holds on a device, if any; one Mason has answered is over is none. */
   leaseOf: (deviceId: string) => string | undefined
@@ -311,13 +311,13 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
   const attachOptionsOf = (
     deviceId: string,
     platform: string,
-    { photos = false }: { photos?: boolean } = {}
+    { noCaptures = false }: { noCaptures?: boolean } = {}
   ): InstalledAttach => {
     const appFile = installed.get(deviceId)
     return {
       ...(appFile == null ? {} : { appFile }),
       ...(platform === 'ios' ? { typingFrequency: IOS_TYPING_FREQUENCY } : {}),
-      ...(photos ? PHOTO_ATTACH : {})
+      ...(noCaptures ? NO_CAPTURES : {})
     }
   }
 
@@ -434,14 +434,14 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
         async () => await readStream(handleOf(deviceId), opts),
         { deviceId }
       ),
-    attach: async (deviceId, { platform, appId, photos }) =>
+    attach: async (deviceId, { platform, appId, noCaptures }) =>
       edgeDevice(
         await attachDevice({
           device: deviceId,
           platform,
           appId,
           noAppInstall: true,
-          ...attachOptionsOf(deviceId, platform, { photos })
+          ...attachOptionsOf(deviceId, platform, { noCaptures })
         })
       ),
     attachDevice,

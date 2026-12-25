@@ -118,6 +118,22 @@ export type OneRunSeed = (walletType: string) => Promise<string>
 /** The name of the wallet a one-run seed comes from, as the app lists it. */
 export const ONE_RUN_WALLET = 'One-run seed'
 
+/** A private key nobody has used, and what is known of the wallets it gives. */
+export interface OneRunKey {
+  /** The text to type. Never fund it, and never quote it. */
+  key: string
+  /** The wallet types that import it, such as `wallet:base`. */
+  importsInto: string[]
+  /** Whether an address is the one a wallet of the type has with this key. */
+  isAddress: (walletType: string, address: string) => boolean
+}
+
+/**
+ * The runner's side of `ctx.oneRunPrivateKey`: makes a key of the type in a
+ * throwaway account, and hides it in everything it writes.
+ */
+export type OneRunPrivateKey = (walletType: string) => Promise<OneRunKey>
+
 /** A standing wallet in the scenario's account: never its key. */
 export interface StandingWallet {
   walletId: string
@@ -186,6 +202,18 @@ export interface EdgeE2eContext {
    * or in a hierarchy that Mason saves.
    */
   oneRunSeed: OneRunSeed
+  /**
+   * A private key nobody has used before, as a user would type it, for
+   * `wallet:ethereum`, `wallet:solana`, `wallet:stellar`, `wallet:fio` or
+   * `wallet:ripple`. The spec declares `cli: true` and `showsKeys: true`. It
+   * is made in a throwaway account with a CLI session of its own, so it may
+   * run beside anything the scenario does. From the call on, `cli.log` keeps
+   * no answer. The runner searches what the run wrote for the key at its end,
+   * and one it finds is a harness error. Never send money to it, and never take a checkpoint that
+   * shows it or make an image of it; a checkpoint that shows one of its
+   * addresses takes `screenshot: false`.
+   */
+  oneRunPrivateKey: OneRunPrivateKey
   /**
    * Imports a stored key of the type (such as `wallet:bitcoin`), of a wallet
    * that already holds transactions, into the account the scenario's CLI is
@@ -280,10 +308,14 @@ export interface ContextParts {
   accountMaker?: AccountMaker
   /** The runner's maker of one-run seeds. */
   oneRunSeed?: OneRunSeed
+  /** The runner's maker of one-run private keys. */
+  oneRunPrivateKey?: OneRunPrivateKey
   /** The runner's importer of standing keys. */
   standingKeys?: StandingKeys
   /** The spec declares `photos: true`. */
   photos?: boolean
+  /** The spec declares `showsKeys: true`. */
+  showsKeys?: boolean
   /** The runner's keeper of the photo libraries. */
   photoLibrary?: PhotoLibraryMaker
   checkpoint: EdgeE2eContext['checkpoint']
@@ -371,6 +403,22 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
         throw new HarnessError('The runner gave no one-run seeds')
       }
       return await parts.oneRunSeed(walletType)
+    },
+    async oneRunPrivateKey(walletType) {
+      if (parts.cli == null) {
+        throw new HarnessError(
+          "ctx.oneRunPrivateKey needs the spec's cli: true"
+        )
+      }
+      if (parts.showsKeys !== true) {
+        throw new HarnessError(
+          "ctx.oneRunPrivateKey needs the spec's showsKeys: true"
+        )
+      }
+      if (parts.oneRunPrivateKey == null) {
+        throw new HarnessError('The runner gave no one-run private keys')
+      }
+      return await parts.oneRunPrivateKey(walletType)
     },
     async standingKeys(walletType) {
       if (parts.cli == null) {

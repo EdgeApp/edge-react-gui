@@ -1852,6 +1852,51 @@ export default {
     })
   })
 
+  it('has Mason keep no picture of a key, however the scenario ends', async () => {
+    const tap = "await ctx.device('phone').tapOn({ text: 'Next' })"
+    const cases: Array<[string, string, RegExp]> = [
+      ['a failed step', tap, /not found/],
+      ['a throw', "throw new Error('no field')", /no field/],
+      [
+        'a signal',
+        `globalThis.edgeE2eSignals.send('SIGTERM'); ${tap}`,
+        /interrupted by SIGTERM/
+      ]
+    ]
+    for (const [how, then, reason] of cases) {
+      for (const showsKeys of [true, false]) {
+        const b = await bench(
+          spec(`async ctx => { ${then} }`, `showsKeys: ${String(showsKeys)},`)
+        )
+        const signals = fakeSignals()
+        ;(globalThis as any).edgeE2eSignals = signals
+        b.deps.signals = signals
+        /** What Mason was told to keep as each step ran. */
+        const kept = new Set<string>()
+        b.fake.devices.fail = ({ path }) => {
+          if (!path.includes('/commands/')) return undefined
+          const { artifacts, discardReports } = b.fake.devices.phones[0]
+            .attached as any
+          kept.add(`${String(artifacts)} ${String(discardReports)}`)
+          return path.endsWith('/tapOn')
+            ? { status: 422, code: 'COMMAND_FAILED', message: 'not found' }
+            : undefined
+        }
+        const answer = await runTest(
+          b.deps,
+          options(b.testFile, { stack: 'p07' })
+        )
+        assert.match(answer.reason ?? '', reason, how)
+        // Without the flag Mason's default holds, a capture of every failure:
+        assert.deepEqual(
+          [...kept],
+          [showsKeys ? 'none true' : 'undefined undefined'],
+          how
+        )
+      }
+    }
+  })
+
   const STACK_DOWN = 'stack down e2e-paul_e2eHarness-20261204-120000'
 
   for (const [signal, code] of [

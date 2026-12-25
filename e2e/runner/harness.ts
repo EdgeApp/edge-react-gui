@@ -49,6 +49,8 @@ export interface NormalizedNeeds {
   cli?: boolean
   /** The spec adds pictures to its phones' libraries, with `ctx.photoLibrary`. */
   photos?: boolean
+  /** The scenarios show a private key or a seed on their phones. */
+  showsKeys?: boolean
   stack: 'isolated'
   /** Scenario name → its stack's needs (`push: 'deliver'`); absent from an older harness. */
   stackOptions?: Record<string, { push?: PushMode }>
@@ -123,6 +125,7 @@ export interface HarnessModule {
       cli?: unknown
       accounts?: unknown
       oneRunSeed?: unknown
+      oneRunPrivateKey?: unknown
       standingKeys?: unknown
       photoLibrary?: PhotoLibraryMaker
       /** Secret world → its accounts. */
@@ -152,9 +155,15 @@ export function readNeeds(harness: HarnessModule, spec: Spec): NormalizedNeeds {
     fixtures: Array.isArray(needs.fixtures) ? needs.fixtures : [],
     secrets: Array.isArray(needs.secrets) ? needs.secrets : [],
     cli: needs.cli === true,
-    photos: needs.photos === true
+    photos: needs.photos === true,
+    showsKeys: needs.showsKeys === true
   }
 }
+
+/** Whether the scenario's phones may show what no capture may hold. */
+export const needsNoCaptures = (
+  needs: Pick<NormalizedNeeds, 'photos' | 'showsKeys'>
+): boolean => needs.photos === true || needs.showsKeys === true
 
 /**
  * The push mode a scenario's stack needs: `deliver` only when the spec's

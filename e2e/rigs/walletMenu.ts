@@ -91,6 +91,8 @@ const CARD_PREFIX = 'notif'
 const ROW_PREFIX = 'walletListRow.'
 /** The button under the last wallet, once there are archived ones. */
 const RESTORE_WALLETS = 'Restore Wallets'
+/** The transaction list's button that opens the Receive scene. */
+export const RECEIVE = 'Receive'
 /** How far from each end of the clear part a stroke that scrolls it stays. */
 const STROKE_MARGIN = 0.2
 /** How long that stroke takes: slow, so that the list does not run on. */
@@ -284,6 +286,44 @@ export async function openWalletMenu(
   }
   throw new CheckpointFailure(
     `The menu of ${id} did not open after ${ROW_PRESSES} long presses`
+  )
+}
+
+/**
+ * Opens a wallet's transaction list with a tap on its row, which it first
+ * scrolls clear of what covers the list's ends. As in `openWalletMenu`, a tap
+ * that opened nothing is logged, and made again once the list was nudged.
+ */
+export async function openWallet(
+  ctx: EdgeE2eContext,
+  wallet: NamedWallet,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  const id = walletRowId(wallet.name, wallet.code)
+  const rowIn = (elements: ReadElement[]): ReadElement | undefined =>
+    elements.find(element => element.id === id)
+  for (let missed = 0; missed < ROW_PRESSES; ) {
+    const clear = await scrollClear(device, `the row ${id}`, rowIn)
+    const bounds = clear == null ? undefined : rowIn(elementsIn(clear))?.bounds
+    if (bounds == null) {
+      throw new CheckpointFailure(
+        `A wallet's menu was open where ${id} was to be tapped`
+      )
+    }
+    await tapCenter(device, { bounds })
+    const opened = await checkPassed(
+      device.assertVisible({
+        ...buttonNamed(ctx, RECEIVE, role),
+        timeout: ELEMENT_TIMEOUT_MS
+      })
+    )
+    if (opened) return
+    ctx.log(`${id}: tap ${++missed} opened no transaction list`)
+    if (missed < ROW_PRESSES) await nudgeList(device)
+  }
+  throw new CheckpointFailure(
+    `The transaction list of ${id} did not open after ${ROW_PRESSES} taps`
   )
 }
 

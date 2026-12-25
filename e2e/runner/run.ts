@@ -106,6 +106,7 @@ import {
 import {
   type AppKind,
   type Handoff,
+  needsNoCaptures,
   type NormalizedNeeds,
   type PushMode,
   pushModeOf,
@@ -124,7 +125,12 @@ import {
   procureDevice,
   type Timers
 } from './mesh'
-import { makeOneRunSeed } from './oneRun'
+import {
+  findRunKeys,
+  makeOneRunKeys,
+  makeOneRunSeed,
+  type OneRunKeys
+} from './oneRun'
 import { makePhotoLibrary, type PhotoLibrary, type PhotoPhone } from './photos'
 import { hide } from './redact'
 import type { WorldStore } from './secretWorlds'
@@ -173,6 +179,11 @@ export interface LanePhone {
    * ABANDONED_WAIT_MS, so nothing else may run on the lane's stack.
    */
   stuck?: boolean
+  /**
+   * One of the lane's scenarios needs no captures: none is made as a scenario
+   * is set up either, since the one before may have left its screen up.
+   */
+  noCaptures?: boolean
   /** The images of the scenario that runs now, for a signal to the lane. */
   photoLibrary?: PhotoLibrary
 }
@@ -735,17 +746,26 @@ export async function runTest(
     }
     if (reason != null) reason = hide(reason)
     if (runDir !== '') {
-      const merged = {
-        ...(result ?? {
-          ...partial,
-          startedAt: started.toISOString(),
-          durationMs: deps.now().getTime() - started.getTime()
-        }),
-        status,
-        ...(reason == null ? {} : { reason }),
-        runner
+      const write = (): void => {
+        writeHidden(runDir, 'result.json', {
+          ...(result ?? {
+            ...partial,
+            startedAt: started.toISOString(),
+            durationMs: deps.now().getTime() - started.getTime()
+          }),
+          status,
+          ...(reason == null ? {} : { reason }),
+          runner
+        })
       }
-      writeHidden(runDir, 'result.json', merged)
+      write()
+      // A lane searches all its scenarios wrote, and its own file, at its end:
+      const why = phone == null ? findRunKeys(runDir, say) : undefined
+      if (why != null) {
+        status = 'harness-error'
+        reason = hide(reason == null ? why : `${reason}; ${why}`)
+        write()
+      }
     }
     if (answer == null) {
       if (phone == null)
@@ -971,8 +991,9 @@ export async function runTest(
     }
     partial.stack = { name: stack.name, commits: stack.commits }
 
+    const noCaptures = needsNoCaptures(needs)
     const appsCtx = {
-      photos: needs.photos,
+      noCaptures: noCaptures || phone?.noCaptures === true,
       devices,
       buildsDir: config.buildsDir,
       download: deps.download,
@@ -1109,7 +1130,7 @@ export async function runTest(
       handoffDevices[roleName].attach = devices.attachOptionsOf(
         device.device.id,
         platform,
-        { photos: needs.photos }
+        { noCaptures }
       )
       await pointAtStack(ctx, {
         deviceId: device.device.id,
@@ -1140,14 +1161,19 @@ export async function runTest(
     // cannot be set up (its home, the bundle's copy or cli.log) is a setup
     // failure, reported where it happened.
     let cliSession: CliSession | undefined
+    let oneRunKeys: OneRunKeys | undefined
     if (edgeCli != null) {
       setPhase('cli')
       // Each session signs with the stack's own cli pair:
       if (stackKeys == null) throw new Blocked(noStackKeys(stack.name))
-      cliSession = edgeCli.open({
-        stackName: stack.name,
-        runDir,
-        key: stackKeys.cli
+      const { open } = edgeCli
+      const session = { stackName: stack.name, runDir, key: stackKeys.cli }
+      cliSession = open(session)
+      oneRunKeys = makeOneRunKeys({
+        cli: cliSession,
+        open: () => open({ ...session, answers: false }),
+        runId,
+        now: deps.clock
       })
       phase = undefined
     }
@@ -1199,6 +1225,7 @@ export async function runTest(
               : {
                   cli: cliSession,
                   oneRunSeed: makeOneRunSeed({ cli: cliSession }),
+                  oneRunPrivateKey: oneRunKeys?.oneRunPrivateKey,
                   standingKeys: makeStandingKeys({
                     cli: cliSession,
                     store: deps.testingStore,
@@ -1248,9 +1275,14 @@ export async function runTest(
       // Before the containment goes: closing waits for the scenario's call
       // in flight, which resumes the scenario, so a stray error it throws
       // then is still contained.
-      await cliSession?.close().catch((error: unknown) => {
-        say(`the CLI session did not close: ${errorMessage(error)}`)
-      })
+      await Promise.all(
+        [cliSession, oneRunKeys].map(
+          async session =>
+            await session?.close().catch((error: unknown) => {
+              say(`the CLI session did not close: ${errorMessage(error)}`)
+            })
+        )
+      )
       // A scenario that a stray error ended still runs its own code, which
       // ends by putting the stack back as it was and writing result.json. A
       // lane's next scenario is on the same stack, so it waits for that:

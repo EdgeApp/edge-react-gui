@@ -9,7 +9,7 @@
 //   - `removeMedia` is never sent: on Android it clears the index of every
 //     picture on the phone;
 //   - nothing is captured while Photos or Files is open. The phone is
-//     attached with devices.ts's `PHOTO_ATTACH`, and Mason's words for a failed find, which
+//     attached with devices.ts's `NO_CAPTURES`, and Mason's words for a failed find, which
 //     quote the labels near it, are never passed on;
 //   - each image ends `removed`, once a look through the list found it gone,
 //     or `left`, which makes the run a harness error. `<runDir>/photos.json`
@@ -710,7 +710,7 @@ export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
             platform,
             appId,
             noAppInstall: true,
-            ...client.attachOptionsOf(id, platform, { photos: true }),
+            ...client.attachOptionsOf(id, platform, { noCaptures: true }),
             alertMonitor: false
           })
         // The client underneath sends nothing again, and its connection may
