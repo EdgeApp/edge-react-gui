@@ -104,6 +104,29 @@ async function isPickerOpen(
   )
 }
 
+/**
+ * Leaves Android's picker for the scanner, which stays open behind it. False
+ * when the app does not come back in front. A phone that does not say what is
+ * in front gets no `back`, which would close the scanner instead.
+ */
+async function closePicker(
+  ctx: EdgeE2eContext,
+  front: string | undefined,
+  role?: string,
+  clock?: WaitClock
+): Promise<boolean> {
+  const device = ctx.device(role)
+  if (front != null && front !== ctx.app(role))
+    await stepPassed(async () => await device.back())
+  try {
+    await requireInFront(device, ctx.app(role), 'the scan', clock?.sleep)
+    return true
+  } catch (error: unknown) {
+    if (error instanceof CheckpointFailure) return false
+    throw error
+  }
+}
+
 /** Taps the image in the open picker, swiping to it; false when it is not there. */
 async function tapInPicker(
   device: EdgeDevice,
@@ -124,9 +147,30 @@ async function tapInPicker(
   }
 }
 
+/** Taps the scanner's Album. */
+async function openPicker(
+  ctx: EdgeE2eContext,
+  role?: string,
+  clock?: WaitClock
+): Promise<void> {
+  const device = ctx.device(role)
+  // On any other screen, Album could be somebody's:
+  await requireInFront(device, ctx.app(role), 'the scan', clock?.sleep)
+  // Not `tapFirm`, whose last try reads the whole screen. An iPhone's label
+  // joins the button's icon to its text, so the text is not anchored:
+  const isTapped = await stepPassed(
+    async () =>
+      await device.tapOn({ text: 'Album', timeout: ELEMENT_TIMEOUT_MS })
+  )
+  if (!isTapped)
+    throw new CheckpointFailure("The scanner's Album could not be tapped")
+}
+
 /**
  * On the scanner `openScanner` has opened, picks the image from the phone's
- * photo library. Only the image's mark is looked for and tapped. The phones
+ * photo library. Android's picker can stay without an image that is on the
+ * phone, so there it is closed and opened once more, which also starts it
+ * again at its top. Only the image's mark is looked for and tapped. The phones
  * are shared, so nothing here reads the screen whole while the picker is open
  * or passes on Mason's words for a failed step, which quote the labels of
  * other people's pictures: hence `stepPassed`.
@@ -140,17 +184,29 @@ async function pickPhoto(
   const device = ctx.device(role)
   const platform = ctx.platform(role)
   const isOpen = async (): Promise<boolean> => await isPickerOpen(ctx, role)
-  // On any other screen, Album could be somebody's:
-  await requireInFront(device, ctx.app(role), 'the scan', clock?.sleep)
-  // Not `tapFirm`, whose last try reads the whole screen. An iPhone's label
-  // joins the button's icon to its text, so the text is not anchored:
-  const isTapped = await stepPassed(
-    async () =>
-      await device.tapOn({ text: 'Album', timeout: ELEMENT_TIMEOUT_MS })
-  )
-  if (!isTapped)
-    throw new CheckpointFailure("The scanner's Album could not be tapped")
-  if (!(await tapInPicker(device, image.mark, PICKER_SWIPES[platform], isOpen)))
+  const isTapped = async (): Promise<boolean> => {
+    await openPicker(ctx, role, clock)
+    return await tapInPicker(
+      device,
+      image.mark,
+      PICKER_SWIPES[platform],
+      isOpen
+    )
+  }
+  let isPicked = await isTapped()
+  if (!isPicked && platform === 'android') {
+    const front =
+      (await device.foregroundApp()) ?? (await device.foregroundApp())
+    ctx.log(
+      `the picker: no ${image.name}, with ${
+        front ?? 'an unknown app'
+      } in front; opening it again`
+    )
+    isPicked =
+      (await closePicker(ctx, front, role, clock)) && (await isTapped())
+    if (isPicked) ctx.log(`the picker: ${image.name} was there the second time`)
+  }
+  if (!isPicked)
     throw new HarnessError(`The image ${image.name} is not in the picker`)
   if (platform === 'ios') return
   // Android's picker only selects the image:

@@ -63,6 +63,10 @@ interface PhoneOptions {
   fieldSaid?: string
   /** The scanner says that the image chosen holds no code. */
   toasts?: boolean
+  /** The openings of the picker that show none of the library. */
+  blankOpenings?: number
+  /** Whether `back` closes the picker. */
+  hasBack?: boolean
   /** The labels of the picker, newest first, three a row and three rows a screen. */
   library?: string[]
 }
@@ -80,6 +84,8 @@ function makePhone(options: PhoneOptions = {}): Phone {
     toasts = false,
     dropped = 0,
     fieldSaid,
+    blankOpenings = 0,
+    hasBack = true,
     library = []
   } = options
   let scene = options.scene ?? 'wallets'
@@ -87,6 +93,7 @@ function makePhone(options: PhoneOptions = {}): Phone {
   let isChosen = false
   let lost = 0
   let scrolled = 0
+  let openings = 0
   let typed = ''
   let reads = 0
   const picked: string[] = []
@@ -117,7 +124,14 @@ function makePhone(options: PhoneOptions = {}): Phone {
         ]
       case 'scanner':
         return [
-          ['\uea11, Album', () => (scene = albumOpens)],
+          [
+            '\uea11, Album',
+            () => {
+              scene = albumOpens
+              scrolled = 0
+              openings++
+            }
+          ],
           [SCANNER, () => (scene = 'input')],
           ...(toasts && picked.length > 0
             ? [[MISSING_QR, nothing] as [string, () => void]]
@@ -134,7 +148,7 @@ function makePhone(options: PhoneOptions = {}): Phone {
           ...(isChosen && hasDone
             ? [['Done', back] as [string, () => void]]
             : []),
-          ...library
+          ...(openings > blankOpenings ? library : [SOMEONES])
             .slice(scrolled, scrolled + 9)
             .map((label): [string, () => void] => [
               label,
@@ -202,6 +216,12 @@ function makePhone(options: PhoneOptions = {}): Phone {
       }))
     }
     return tree
+  }
+  device.back = async () => {
+    record('back')
+    if (scene !== 'picker') scene = 'wallets'
+    else if (hasBack) scene = 'scanner'
+    return stepResult('back')
   }
   const { inputText } = device
   device.inputText = async (params: any) => {
@@ -285,8 +305,13 @@ describe('scanPhoto', () => {
       )
       expect(error).toBeInstanceOf(HarnessError)
       const steps = phone.device.steps()
+      // Android's is opened twice:
+      const openings = platform === 'android' ? 2 : 1
+      expect(steps.filter(step => step === 'tapOn Album')).toHaveLength(
+        openings
+      )
       expect(steps.filter(step => step === 'swipe UP')).toHaveLength(
-        PICKER_SWIPES[platform]
+        PICKER_SWIPES[platform] * openings
       )
       expect(phone.picked).toEqual([])
       expect(phone.peeks).toEqual([])
@@ -353,6 +378,108 @@ describe('scanPhoto', () => {
       expect(phone.peeks).toEqual([])
     }
   )
+
+  describe("Android's picker without the image", () => {
+    const NOT_THERE = new HarnessError('The image image0 is not in the picker')
+    const PICKER = 'the picker'
+    /** Scans on a phone whose `foregroundApp` may answer something else. */
+    const run = async (
+      options: PhoneOptions,
+      front?: (scene: Scene, asked: number) => string | undefined
+    ): Promise<{ phone: Phone; error: any; logs: string[] }> => {
+      const phone = makePhone({
+        platform: 'android',
+        scene: 'scanner',
+        library: eleven,
+        ...options
+      })
+      let asked = 0
+      if (front != null)
+        phone.device.foregroundApp = async () => front(phone.scene(), ++asked)
+      const ctx = makeDeviceContext(phone.device, 'android')
+      const logs: string[] = []
+      ctx.log = line => {
+        logs.push(line)
+      }
+      const error = await scanPhoto(ctx, image(0), 'phone', clock).catch(
+        (error: unknown) => error
+      )
+      expect(phone.peeks).toEqual([])
+      return { phone, error, logs }
+    }
+    const count = (phone: Phone, step: string): number =>
+      phone.device.steps().filter(each => each.trim() === step).length
+
+    it('is closed and opened once more, and says so', async () => {
+      const { phone, error, logs } = await run({ blankOpenings: 1 })
+      expect(error).toBeUndefined()
+      expect(phone.picked).toEqual([ours(0)])
+      expect(count(phone, 'back')).toBe(1)
+      expect(count(phone, 'tapOn Album')).toBe(2)
+      expect(logs).toEqual([
+        'the picker: no image0, with the picker in front; opening it again',
+        'the picker: image0 was there the second time'
+      ])
+    })
+
+    it('is opened no third time', async () => {
+      const { phone, error } = await run({ blankOpenings: 2 })
+      expect(error).toEqual(NOT_THERE)
+      expect(count(phone, 'back')).toBe(1)
+      expect(count(phone, 'tapOn Album')).toBe(2)
+    })
+
+    it('gives the same failure when it does not close', async () => {
+      const { phone, error } = await run({ blankOpenings: 1, hasBack: false })
+      expect(error).toBeInstanceOf(HarnessError)
+      expect(error).toEqual(NOT_THERE)
+      expect(count(phone, 'tapOn Album')).toBe(1)
+    })
+
+    it('gets no back while the phone does not say what is in front', async () => {
+      const { phone, error, logs } = await run(
+        { blankOpenings: 1 },
+        // The scanner is in front for the first tap only:
+        (scene, asked) => (asked === 1 ? DEVELOP_APP_ID : undefined)
+      )
+      expect(error).toEqual(NOT_THERE)
+      expect(count(phone, 'back')).toBe(0)
+      expect(logs).toEqual([
+        'the picker: no image0, with an unknown app in front; opening it again'
+      ])
+    })
+
+    it('gets its back when the phone says it on the second ask', async () => {
+      // Asked before Album, after the first look, and then for the log:
+      const { phone, error } = await run({ blankOpenings: 1 }, (scene, asked) =>
+        asked === 3 ? undefined : scene === 'picker' ? PICKER : DEVELOP_APP_ID
+      )
+      expect(error).toBeUndefined()
+      expect(count(phone, 'back')).toBe(1)
+    })
+
+    it('gets no back when the scanner is in front after all', async () => {
+      // Album's tap was lost, and the phone did not say so at first:
+      const { phone, error } = await run(
+        { albumOpens: 'scanner' },
+        (scene, asked) => (asked === 2 ? undefined : DEVELOP_APP_ID)
+      )
+      expect(error).toEqual(
+        new CheckpointFailure("The scanner's Album opened no picker")
+      )
+      expect(count(phone, 'back')).toBe(0)
+      expect(count(phone, 'tapOn Album')).toBe(2)
+    })
+
+    it("throws a phone's own error on while it closes", async () => {
+      const gone = new Error('PEER_UNAVAILABLE')
+      const { error } = await run({ blankOpenings: 1 }, (scene, asked) => {
+        if (asked === 4) throw gone
+        return scene === 'picker' ? PICKER : DEVELOP_APP_ID
+      })
+      expect(error).toBe(gone)
+    })
+  })
 
   it('names the step when Album or Done is missing', async () => {
     const none = makePhone({ scene: 'wallets' })

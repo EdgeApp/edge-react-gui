@@ -328,8 +328,9 @@ the phone's photo library, for a scenario in which the app picks a picture.
 by one. With `null` for the text, the image is a plain one that holds no code.
 Each answers `{ name, mark }`, and `scanPhoto` (`rigs/scan.ts`) taps the
 scanner's Album and picks the image by its mark. `scanPhotoWithoutCode` does
-the same for a plain image, and looks for the scanner's toast. The spec
-declares `photos: true`.
+the same for a plain image, and looks for the scanner's toast. Android's picker
+is closed and opened once more when it does not show the image, which the log
+says. The spec declares `photos: true`.
 
 The phones are shared, and their libraries hold other people's pictures:
 
