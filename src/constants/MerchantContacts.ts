@@ -33,6 +33,10 @@ export const MERCHANT_CONTACTS: MerchantContact[] = [
     thumbnailPath: `${EDGE_CONTENT_SERVER_URI}/changenow.png`
   },
   {
+    displayName: 'ChangeAngel',
+    thumbnailPath: `${EDGE_CONTENT_SERVER_URI}/exchangeIcons/changeangel/icon.png`
+  },
+  {
     displayName: 'ChangeHero',
     thumbnailPath: `${EDGE_CONTENT_SERVER_URI}/changehero.png`
   },
