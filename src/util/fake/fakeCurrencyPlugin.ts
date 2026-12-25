@@ -221,6 +221,8 @@ class FakeCurrencyEngine {
 
   async resyncBlockchain(): Promise<void> {}
 
+  async refresh(): Promise<void> {}
+
   async dumpData(): Promise<EdgeDataDump> {
     return {
       walletId: 'xxx',
