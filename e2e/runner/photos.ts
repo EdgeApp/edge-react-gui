@@ -47,9 +47,9 @@ export const MAX_IMAGES = 11
 
 /**
  * The longest the removal waits for the scenario's calls in flight, which is
- * no part of CLEAN_MS. It is twice the longest wait a spec with
- * `photos: true` can send (`WAIT_STEP_MS` in core/device.ts), and twice the
- * 15 s an iPhone takes to add eleven images.
+ * no part of CLEAN_MS. It is twice the longest limit of a step that a spec
+ * with `photos: true` can send (`WAIT_STEP_MS` in core/device.ts), and twice
+ * the 15 s an iPhone takes to add eleven images.
  */
 export const TAKE_OVER_MS = 30_000
 
@@ -421,7 +421,10 @@ async function imagesShown(
 ): Promise<Set<Image>> {
   const shown = new Set<Image>()
   for (let stop = 0; stop <= LIST_SWIPES; stop++) {
-    if (stop > 0) await ask(async d => await d.swipe(list.swipe))
+    // Without the swipe the rest of the list was not seen, so nothing is known
+    // of the images that this look has not found:
+    if (stop > 0 && (await ask(async d => await d.swipe(list.swipe))) == null)
+      throw new CannotRemove('the list of pictures did not scroll')
     for (;;) {
       const rest = images.filter(image => !shown.has(image))
       if (rest.length === 0) return shown
@@ -630,14 +633,18 @@ export interface PhotoLibrary extends PhotoLibraryMaker {
 
 const NAME = /^[A-Za-z0-9]+$/
 
-/** An error's name and message, or its code alone when the message may quote a picture's label. */
-const saidOf = (error: unknown, mayQuote: boolean): string => {
-  const {
-    name = 'an error',
-    message = String(error),
-    code
-  } = (error ?? {}) as Partial<Error & { code: unknown }>
-  if (!mayQuote) return `${name}: ${message}`
+/** An error's name and message. */
+const saidOf = (error: unknown): string => {
+  const { name = 'an error', message = String(error) } = (error ??
+    {}) as Partial<Error>
+  return `${name}: ${message}`
+}
+
+/** An error's name and code, without its message, which may quote a picture's label. */
+const kindOf = (error: unknown): string => {
+  const { name = 'an error', code } = (error ?? {}) as Partial<
+    Error & { code: unknown }
+  >
   return typeof code === 'string' ? `${name} ${code}` : name
 }
 
@@ -670,7 +677,7 @@ export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
     try {
       write()
     } catch (error) {
-      say(`could not write ${PHOTOS_JSON}: ${saidOf(error, false)}`)
+      say(`could not write ${PHOTOS_JSON}: ${saidOf(error)}`)
     }
   }
 
@@ -757,10 +764,7 @@ export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
         }
         // The app was in front, so Mason's words quote no picture:
         throw new HarnessError(
-          `Photo library: could not add ${names.join(', ')}: ${saidOf(
-            error,
-            false
-          )}`
+          `Photo library: could not add ${names.join(', ')}: ${saidOf(error)}`
         )
       }
       // An answer that comes after the removal changes nothing it settled:
@@ -881,7 +885,7 @@ export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
         }
         say(`${phone.id}: no answer to Home`)
       } catch (error) {
-        say(`${phone.id}: Home failed: ${saidOf(error, true)}`)
+        say(`${phone.id}: Home failed: ${kindOf(error)}`)
       }
   }
 
@@ -909,7 +913,7 @@ export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
           } catch (error) {
             if (isCommandFailure(error)) return undefined
             throw new CannotRemove(
-              `the phone does not answer: ${saidOf(error, true)}`
+              `the phone does not answer: ${kindOf(error)}`
             )
           }
         },
@@ -932,7 +936,7 @@ export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
     } catch (error) {
       say(
         `${phone.id}: ${
-          error instanceof CannotRemove ? error.message : saidOf(error, false)
+          error instanceof CannotRemove ? error.message : saidOf(error)
         }`
       )
     }
@@ -973,7 +977,7 @@ export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
       if (images.length === 0) ending ??= Promise.resolve()
       ending ??= run()
         .catch((error: unknown) => {
-          say(`the removal broke: ${saidOf(error, false)}`)
+          say(`the removal broke: ${saidOf(error)}`)
         })
         .then(() => {
           const open = images.filter(

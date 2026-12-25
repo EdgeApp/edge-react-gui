@@ -258,6 +258,9 @@ const SCREEN_READS = new Set([
  */
 export const WAIT_STEP_MS = 15000
 
+/** The command that Mason gives a longer limit, 30 s, when it names none. */
+const LONG_BY_DEFAULT = 'scrollUntilVisible'
+
 /** The waits that can be sent in steps, since a step changes nothing. */
 const SPLIT_WAITS = new Set(['assertNotVisible', 'assertVisible'])
 
@@ -284,8 +287,9 @@ async function waitInSteps(
 /**
  * The device, which reads, pictures and records the screen only while the app
  * is in front: for a scenario on a shared phone whose own pictures may be on
- * any other screen, a home screen's photo widget included. No step of it waits
- * longer than WAIT_STEP_MS at once.
+ * any other screen, a home screen's photo widget included. No step of it has a
+ * limit over WAIT_STEP_MS. Mason looks at a scroll's limit only between two
+ * scrolls, so that one can end a scroll later.
  * On an iPhone the system's picker counts as the app, so `scanPhoto`
  * (`rigs/scan.ts`) reads nothing while it is open.
  */
@@ -305,14 +309,15 @@ export function appOnlyDevice(
         await requireInFront(device, appId, what, sleep)
       // The parameters come after the name in `command`:
       const named = name === 'command' ? [what] : []
-      const params = args[named.length] as { timeout?: number } | undefined
+      const [given, ...rest] = args.slice(named.length)
+      const params = given as { timeout?: number } | undefined
+      const sendFor = async (timeout: number): Promise<unknown> =>
+        await send(...named, { ...params, timeout }, ...rest)
+      if (what === LONG_BY_DEFAULT && params?.timeout == null)
+        return await sendFor(WAIT_STEP_MS)
       const total = params?.timeout ?? 0
       if (total <= WAIT_STEP_MS) return await send(...args)
-      return await waitInSteps(
-        what,
-        total,
-        async timeout => await send(...named, { ...params, timeout })
-      )
+      return await waitInSteps(what, total, sendFor)
     }
   }
   out.media = {

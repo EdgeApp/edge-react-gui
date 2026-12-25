@@ -1037,15 +1037,21 @@ describe('runScenario checks the handoff first', () => {
           fail: () => Error = () => commandFailure('not yet')
         ): Promise<{ reason?: string; status: string; sent: unknown[] }> => {
           const sent: unknown[] = []
-          const answer = async (params: any): Promise<StepResult> => {
-            sent.push(params)
+          const answer = async (
+            params: any,
+            ...rest: unknown[]
+          ): Promise<StepResult> => {
+            sent.push(rest.length === 0 ? params : [params, ...rest])
             if (sent.length <= failures) throw fail()
             return stepResult('assertVisible')
           }
           device.assertVisible = answer
           device.assertNotVisible = answer
-          device.command = async (_name: string, params: any) =>
-            await answer(params)
+          device.command = async (
+            _name: string,
+            params: any,
+            ...rest: unknown[]
+          ) => await answer(params, ...rest)
           device.scrollUntilVisible = answer
           const { status, reason } = await runOutside(
             handoff().apps['edge-ios'],
@@ -1089,6 +1095,39 @@ describe('runScenario checks the handoff first', () => {
           )
           expect(gone.sent).toHaveLength(1)
           expect(gone.reason).toContain('gone')
+        })
+
+        it('keeps the options that follow the parameters', async () => {
+          const opts = { cwd: 'x' }
+          for (const step of [
+            async (d: any) => await d.assertVisible(part(20000), opts),
+            async (d: any) =>
+              await d.command('assertVisible', part(20000), opts)
+          ]) {
+            const { sent } = await waits(step, 1)
+            expect(sent).toEqual([
+              [part(15000), opts],
+              [part(5000), opts]
+            ])
+          }
+        })
+
+        it('gives a scroll that names no limit one of 15 s', async () => {
+          for (const step of [
+            async (d: any) => await d.scrollUntilVisible({ text: 'x' }),
+            async (d: any) =>
+              await d.command('scrollUntilVisible', { text: 'x' })
+          ])
+            expect(await waits(step, 0)).toMatchObject({
+              status: 'passed',
+              sent: [part(15000)]
+            })
+          // Its own shorter one stays, and no other command is given any:
+          const own = await waits(async d => {
+            await d.scrollUntilVisible(part(9000) as any)
+            await d.assertVisible({ text: 'x' })
+          }, 0)
+          expect(own.sent).toEqual([part(9000), { text: 'x' }])
         })
 
         it('is refused for a command that does more than look', async () => {

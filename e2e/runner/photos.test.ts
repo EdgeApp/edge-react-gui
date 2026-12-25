@@ -11,6 +11,7 @@ import { PNG } from 'pngjs'
 import { WAIT_STEP_MS } from '../core/device'
 import type { Platform } from '../core/e2eSpec'
 import { HarnessError } from '../core/result'
+import { commandFailure } from '../test/fakeDevice'
 import {
   ATTACH_TRIES,
   CLEAN_MS,
@@ -64,6 +65,8 @@ interface Bench {
   runDir: string
   lines: string[]
   attaches: any[]
+  /** The sessions begun and ended, in order. */
+  sessions: string[]
   /** Runs the timers `end` set for this long and has not cleared. */
   expire: (ms?: number) => void
   /** How long each timer was set for, in order. */
@@ -90,6 +93,7 @@ function bench(options: BenchOptions = {}): Bench {
   const runDir = mkdtempSync(join(tmpdir(), 'edge-photos-test-'))
   const lines: string[] = []
   const attaches: any[] = []
+  const sessions: string[] = []
   const deadlines: number[] = []
   const timers = new Map<number, { fn: () => void; ms: number }>()
   const device = phone.device()
@@ -99,11 +103,14 @@ function bench(options: BenchOptions = {}): Bench {
     }),
     attachDevice: async (opts: any) => {
       attaches.push(opts)
+      sessions.push('attach')
       const { before } = opts.device === 'tablet-1' ? options.tablet! : options
       await before?.('attach', opts)
       return { id: opts.device }
     },
-    detach: async () => {},
+    detach: async () => {
+      sessions.push('detach')
+    },
     edgeDevice: ({ id }: { id: string }) =>
       id === 'tablet-1' ? tablet!.device() : device
   }
@@ -136,6 +143,7 @@ function bench(options: BenchOptions = {}): Bench {
     runDir,
     lines,
     attaches,
+    sessions,
     deadlines,
     expire: (ms = CLEAN_MS) => {
       for (const timer of [...timers.values()]) if (timer.ms === ms) timer.fn()
@@ -351,6 +359,12 @@ const crowd = (platform: Platform): FakePicture[] => [
 for (const platform of ['ios', 'android'] as Platform[])
   describe(`end, on ${platform}`, () => {
     it('removes a run’s eleven images and nothing else', async () => {
+      // The run's own are the newest, so its last row opens under a bar:
+      const older = bench({ platform, others: crowd(platform).slice(0, 30) })
+      await older.add(ELEVEN)
+      await older.library.end()
+      assert.deepEqual(older.states(), Array(11).fill('removed'))
+      assert.equal(older.phone.pictures.length, 30)
       const others = crowd(platform)
       const b = bench({ platform, others })
       await b.add(ELEVEN)
@@ -486,6 +500,29 @@ for (const platform of ['ios', 'android'] as Platform[])
       assert.equal(ours(b).length, 10)
       assert.equal(b.states().filter(state => state === 'removed').length, 1)
       assert.equal(b.states().filter(state => state === 'left').length, 10)
+    })
+
+    it('calls no image removed after a look whose swipe failed', async () => {
+      let isConfirmed = false
+      const b = bench({
+        platform,
+        others: crowd(platform),
+        keeps: 10,
+        before: (command, { text }) => {
+          if (command === 'tapOn' && /^\^(OK|Delete 11 Photos)\$$/.test(text))
+            isConfirmed = true
+          if (command === 'swipe' && isConfirmed)
+            throw commandFailure('no swipe')
+        }
+      })
+      await b.add(ELEVEN)
+      await b.library.end()
+      assert.ok(isConfirmed)
+      assert.equal(ours(b).length, 10)
+      assert.deepEqual(b.states(), Array(11).fill('left'))
+      assert.equal(b.library.fault(), `${LEFT}${allOf('not deleted')}`)
+      assert.match(b.lines.join('\n'), /the list of pictures did not scroll/)
+      assert.equal(b.phone.front(), 'home')
     })
 
     it('stops the scenario’s app before it opens the pictures', async () => {
@@ -657,6 +694,41 @@ describe('end', () => {
     }
   })
 
+  it('takes no refusal of addMedia that comes while the removal looks', async () => {
+    let refuse = (): void => {}
+    let isRefused = false
+    const b = bench({
+      before: async (command, { text }) => {
+        if (command !== 'copyTextFrom' || text !== '^Library$') return
+        refuse()
+        await turn()
+      }
+    })
+    const device = b.phone.device()
+    device.addMedia = async () => {
+      await new Promise<void>(resolve => {
+        refuse = resolve
+      })
+      isRefused = true
+      throw commandFailure('addMedia failed')
+    }
+    const adding = assert.rejects(
+      b.library.add('phone', device, { login: 'text' }),
+      /could not add login/
+    )
+    await turn()
+    const ending = b.library.end()
+    await turn()
+    b.expire(TAKE_OVER_MS)
+    await ending
+    assert.ok(isRefused)
+    await adding
+    assert.deepEqual(b.states(), ['left'])
+    assert.equal(b.library.fault(), `${LEFT}login (not found)`)
+    const listed = readFileSync(join(b.runDir, 'photos.json'), 'utf8')
+    assert.doesNotMatch(listed, /refused/)
+  })
+
   it('names every image as left while the removal still runs', async () => {
     const b: Bench = bench({
       before: command => {
@@ -779,6 +851,8 @@ describe('end', () => {
       assert.deepEqual(b.states(), ['removed'])
       assert.equal(presses, 2)
       assert.equal(b.attaches[1].noCaptures, true)
+      // The session that failed is ended, or Mason would answer with it:
+      assert.deepEqual(b.sessions, ['attach', 'detach', 'attach'])
       assert.equal(
         b.library.fault(),
         isDead ? 'phone-1 may still show its pictures' : undefined

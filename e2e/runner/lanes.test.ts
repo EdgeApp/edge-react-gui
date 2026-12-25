@@ -394,6 +394,41 @@ describe('lane run with images in the photo library', () => {
     const longest = waits.reduce((sum, ms) => sum + ms, 0)
     assert.ok(longest + 40_000 <= INTERRUPTED_WAIT_MS)
   })
+
+  it('is forgotten once its scenario ended, so an ending lane attaches no phone for the next', async () => {
+    const other = 'cat/other'
+    const b = await bench({
+      lane: { scenarios: [`${SPEC}#one`, `${other}#two`] },
+      specs: {
+        [SPEC]: specOf(
+          SPEC,
+          { one: `async ctx => { ${ADD} }` },
+          'photos: true,'
+        ),
+        [other]: specOf(other, { two: PASS })
+      }
+    })
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    /** The attaches of each scenario's harness, and the signal among them. */
+    const seen: string[] = []
+    let launches = 0
+    givePhotos(b.deps, makeFakePhotos())
+    b.fake.devices.fail = ({ method, path }) => {
+      if (method === 'POST' && path.endsWith('/attach')) seen.push('attach')
+      // The last step of the second scenario's setup:
+      if (path.endsWith('/commands/launchApp') && ++launches === 2) {
+        seen.push('signal')
+        signals.send('SIGTERM')
+      }
+      return undefined
+    }
+    const answer = await b.lane()
+    assert.equal(await signals.exited, 143)
+    assert.deepEqual(states(answer.laneDir), REMOVED)
+    assert.ok(seen.includes('attach'))
+    assert.equal(seen.at(-1), 'signal', b.deps.lines.join('\n'))
+  })
 })
 
 describe('lane run with a scenario that shows a key', () => {

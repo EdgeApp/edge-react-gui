@@ -115,6 +115,8 @@ const HEIGHT = 900
 const ROW = 140
 /** Where the first row lies in a library that scrolls: under the top bar. */
 const TOP = 60
+/** How much lower the rows lie until the first swipe: the last one under the bottom bar. */
+const UNSETTLED = 100
 /** Photos' own bars, which cover the rows above the one and below the other. */
 const BAR_TOP = 140
 const BAR_BOTTOM = 780
@@ -138,6 +140,8 @@ export function makeFakePhotos(options: FakePhotosOptions = {}): FakePhotos {
   let confirming = false
   /** Rows scrolled from the newest end, or down the folder. */
   let scrolled = 0
+  /** The library is as it opened: its first swipe only settles it. */
+  let isUnsettled = true
   let typed = ''
   let query: string | undefined
   /** The folder as Files last listed it. */
@@ -153,6 +157,7 @@ export function makeFakePhotos(options: FakePhotosOptions = {}): FakePhotos {
     selected = new Set()
     confirming = false
     scrolled = 0
+    isUnsettled = true
   }
   const toggle = (picture: FakePicture): void => {
     if (!selected.delete(picture)) selected.add(picture)
@@ -197,7 +202,8 @@ export function makeFakePhotos(options: FakePhotosOptions = {}): FakePhotos {
     for (let at = 0; at < sorted.length; at += 3)
       rows.push(sorted.slice(at, at + 3))
     // A library that does not fill the screen lies clear of the bars:
-    const top = rows.length < ROWS ? BAR_TOP : TOP
+    const top =
+      rows.length < ROWS ? BAR_TOP : isUnsettled ? TOP + UNSETTLED : TOP
     const end = Math.max(Math.min(ROWS, rows.length), rows.length - scrolled)
     const grid = rows.slice(Math.max(0, end - ROWS), end).flatMap((row, at) =>
       row.map(picture => ({
@@ -370,7 +376,8 @@ export function makeFakePhotos(options: FakePhotosOptions = {}): FakePhotos {
       return undefined
     },
     swipe: () => {
-      scrolled += 2
+      if (front === PHOTOS_APP && isUnsettled) isUnsettled = false
+      else scrolled += 2
       return undefined
     },
     setOrientation: () => undefined,
