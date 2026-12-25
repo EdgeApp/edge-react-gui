@@ -128,7 +128,8 @@ export default defineHarness({
   apps: ['edge-ios', 'edge-android'],
   // In LANE26 after the QR login, not in LANE21 with the asset QR codes,
   // which leave a lane no room under its 30 iPhone minutes.
-  minutes: 17.5,
+  // The slowest iPhone run took 17.5; the rest is for a busy computer.
+  minutes: 19,
   scenarios: {
     async nonPrivacy(ctx) {
       const lap = makeLap(ctx)

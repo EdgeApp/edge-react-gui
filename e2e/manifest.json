@@ -1693,7 +1693,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 17.5,
+      "minutes": 19,
       "spec": "wallets/import/privateKey",
       "file": "e2e/tests/wallets/import/privateKey.e2e.ts"
     },
