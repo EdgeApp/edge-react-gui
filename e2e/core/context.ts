@@ -232,12 +232,12 @@ export interface EdgeE2eContext {
    */
   standingKeys: StandingKeys
   /**
-   * Puts images in a phone's photo library. Each shows the QR code of its
-   * text, or none for null. The spec declares `photos: true`. The runner
-   * removes them, and only them, however the scenario ends, and the run is a
-   * harness error if one may be left. The phones are shared: while the picker
-   * is open, take no checkpoint, screenshot or hierarchy, and look only for
-   * an image's `mark`. Give it no secret, which it refuses.
+   * Puts images in a phone's photo library. Each shows the QR code of its text,
+   * or none for null. The spec declares `photos: true`. The runner removes
+   * them, and only them, however the scenario ends, and the run is a harness
+   * error if one may be left. A run adds at most eleven. The phones are shared:
+   * while the picker is open, take no checkpoint, screenshot or hierarchy, and
+   * look only for an image's `mark`. Give it no secret, which it refuses.
    */
   photoLibrary: {
     add: (
@@ -331,7 +331,9 @@ export type { WorldAccount }
 export function makeContext(parts: ContextParts): EdgeE2eContext {
   const roles = Object.keys(parts.devices)
 
-  function pick(role?: string): ContextParts['devices'][string] {
+  function pick(
+    role?: string
+  ): ContextParts['devices'][string] & { name: string } {
     const name = role ?? (roles.length === 1 ? roles[0] : undefined)
     if (name == null) {
       throw new HarnessError(
@@ -340,7 +342,7 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
     }
     const found = parts.devices[name]
     if (found == null) throw new HarnessError(`No device role ${name}`)
-    return found
+    return { ...found, name }
   }
 
   function accountMaker(): AccountMaker {
@@ -352,7 +354,7 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
 
   async function addImages(
     texts: Record<string, string | null>,
-    role: string = roles.length === 1 ? roles[0] : ''
+    role?: string
   ): Promise<Record<string, LibraryImage>> {
     if (parts.photos !== true) {
       throw new HarnessError("ctx.photoLibrary needs the spec's photos: true")
@@ -360,8 +362,8 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
     if (parts.photoLibrary == null) {
       throw new HarnessError('The runner gave no photo library')
     }
-    const { device } = pick(role === '' ? undefined : role)
-    return await parts.photoLibrary.add(role, device, texts)
+    const { name, device } = pick(role)
+    return await parts.photoLibrary.add(name, device, texts)
   }
 
   // Set by the first `ctx.standingKeys`; from then on nothing spends:

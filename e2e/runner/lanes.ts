@@ -112,9 +112,11 @@ export const MAX_KEPT_STACKS = 4
 
 /**
  * How long an interrupted `lanes run` goes on, for its lanes to end and for
- * their phones and stacks to be let go.
+ * their phones and stacks to be let go. A lane first removes its scenario's
+ * images, which takes up to TAKE_OVER_MS, CLEAN_MS and twice LEAVE_MS
+ * (photos.ts), 150 seconds; at least 40 more are for the phone and the stack.
  */
-export const INTERRUPTED_WAIT_MS = 2 * 60_000
+export const INTERRUPTED_WAIT_MS = 4 * 60_000
 
 /** A Ctrl-C, a plain `kill`, and a terminal that closes. */
 const INTERRUPTS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
@@ -476,9 +478,9 @@ export async function runLane(
   const containment = deps.containment ?? new Containment({ say })
   const uninstall = containment.install()
   ignoreOutputErrors()
-  // A signal ends the lane as it ever did, its phone and stack left to `lanes
-  // run`, but the images its scenario put on the phone go first: they can be
-  // told from other people's pictures only here.
+  // A signal ends the lane without letting go of its phone and its stack,
+  // which `lanes run` does for its lanes. The images its scenario put on the
+  // phone go first: they can be told from other people's pictures only here.
   const interrupt = onInterrupt({
     signals: deps.signals,
     now: deps.now,
@@ -489,16 +491,23 @@ export async function runLane(
       await phone.photoLibrary?.end()
     },
     beforeExit: () => {
-      findRunKeys(laneDir, say)
+      // Nothing after the exit says these: no `result.json` of the scenario
+      // is written, and the lane's own end is never reached.
+      const whys = [phone.photoLibrary?.fault(), findRunKeys(laneDir, say)]
+      const reason = whys.filter(why => why != null).join('; ')
+      if (reason === '') return
+      say(reason)
+      result.reason = reason
+      write()
     },
     relayed: true
   })
   let watch: MasonWatch | undefined
   let stopped: RunStatus | undefined
   /**
-   * `ending`: a stray error or a signal has ended the lane. `leasing`: a scenario ran.
-   * `lost`: the lane's lease has ended. `unsettled`: what a stray error ended
-   * still runs.
+   * `ending`: a stray error or a signal has ended the lane. `leasing`: a
+   * scenario ran. `lost`: the lane's lease has ended. `unsettled`: what a stray
+   * error ended still runs.
    */
   const state = {
     ending: false,

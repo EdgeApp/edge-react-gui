@@ -417,6 +417,43 @@ describe('devices.ts', () => {
     assert.deepEqual(await attach(false), ['attach', undefined])
   })
 
+  it('sends no attach with other captures while the old session may hold', async () => {
+    const { fake, client } = await setup()
+    await client.lease(IOS, { ttlSec: 60, label: 'x' })
+    const app = { platform: 'ios', appId: 'a' }
+    const attach = async (noCaptures: boolean): Promise<unknown> =>
+      await client.attachDevice({
+        device: IOS,
+        ...app,
+        ...client.attachOptionsOf(IOS, 'ios', { noCaptures })
+      })
+    const posts = (): string[] =>
+      fake.devices.seen
+        .filter(({ method }) => method === 'POST')
+        .map(({ path }) => path.split('/').pop() ?? '')
+    await attach(false)
+    // A detach that failed leaves the session that captures:
+    fake.devices.fail = ({ path }) =>
+      path.endsWith('/detach')
+        ? { status: 502, code: 'DEVICE_ERROR', message: 'gone' }
+        : undefined
+    fake.devices.seen.length = 0
+    await assert.rejects(attach(true), /gone/)
+    assert.deepEqual([...new Set(posts())], ['detach'])
+    fake.devices.fail = undefined
+    await attach(true)
+
+    // An attach whose answer was lost may have made a session:
+    fake.devices.lose = ({ path }) => path.endsWith('/attach')
+    await client.detach(IOS)
+    await assert.rejects(attach(false))
+    fake.devices.lose = undefined
+    fake.devices.seen.length = 0
+    await attach(true)
+    assert.deepEqual(posts(), ['detach', 'attach'])
+    assert.equal((fake.devices.phones[0].attached as any).artifacts, 'none')
+  })
+
   it('uninstalls an app by its id, in one call', async () => {
     const { fake, client } = await setup()
     await client.lease(IOS, { ttlSec: 60, label: 'x' })

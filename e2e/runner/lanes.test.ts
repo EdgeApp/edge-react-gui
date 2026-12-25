@@ -34,7 +34,7 @@ import {
   worstStatus
 } from './lanes'
 import { loadSpec } from './load'
-import { CLEAN_MS } from './photos'
+import { CLEAN_MS, LEAVE_MS, TAKE_OVER_MS } from './photos'
 import { forgetAll, remember, rememberRunKey } from './redact'
 import { EVM_SETTLE_MS } from './secretWorlds'
 import { type RunSignal, SIGNAL_ECHO_MS } from './signals'
@@ -319,6 +319,9 @@ describe('lane run with images in the photo library', () => {
       const more = second === 'SIGTERM' ? ['SIGTERM', 'SIGTERM'] : ['SIGINT']
       let clock = 0
       let left = -1
+      let said = ''
+      let atExit: any
+      const laneDir = mkdtempSync(join(tmpdir(), 'edge-e2e-second-signal-'))
       const b: Awaited<ReturnType<typeof photosBench>> = await photosBench(
         `${ADD}; globalThis.edgeE2eSignals.send('SIGINT'); ${KEEP_TAPPING}`,
         {
@@ -328,13 +331,20 @@ describe('lane run with images in the photo library', () => {
             clock = SIGNAL_ECHO_MS + 1
             for (const signal of more) b.signals.send(signal as RunSignal)
             left = b.signals.exits.length
+            said = b.deps.lines.join('\n')
+            atExit = JSON.parse(readFileSync(join(laneDir, LANE_JSON), 'utf8'))
           }
         }
       )
       const { now } = b.deps
       b.deps.now = () => new Date(now().getTime() + clock)
-      await b.lane()
+      await b.lane({ runDir: laneDir })
       assert.equal(left, 1)
+      // Every image that may still be there is named, before the exit:
+      const names =
+        /left in the phone's photo library: a \(not deleted\), .*k \(not deleted\)/
+      assert.match(said, names)
+      assert.match(atExit.reason, names)
       assert.equal(b.signals.exits[0], second === 'SIGINT' ? 130 : 143)
     }
   })
@@ -348,15 +358,17 @@ describe('lane run with images in the photo library', () => {
   })
 
   it('leaves `lanes run` time for the phone and the stack after a dead phone', async () => {
+    /** The photo library's wait that has not ended. */
     let expire = (): void => {}
     const b = await photosBench(
-      `${ADD}; globalThis.edgeE2eSignals.send('SIGINT'); await new Promise(() => {})`,
+      `${ADD}; globalThis.edgeE2eSignals.send('SIGINT'); await ctx.device('phone').tapOn({ text: 'mine' })`,
       {
+        // Each wait passes once the phone has a command it never answers:
         before: async command => {
           if (command === 'addMedia') return
-          setImmediate(() => {
+          setTimeout(() => {
             expire()
-          })
+          }, 20)
           await new Promise(() => {})
         }
       }
@@ -364,10 +376,11 @@ describe('lane run with images in the photo library', () => {
     const waits: number[] = []
     b.deps.timers = {
       setTimeout: (fn, ms) => {
-        if (ms === CLEAN_MS) {
-          waits.push(ms)
-          expire = fn
-        }
+        if (![TAKE_OVER_MS, CLEAN_MS, LEAVE_MS].includes(ms)) return undefined
+        waits.push(ms)
+        expire = fn
+        // The scenario's own command hangs already:
+        if (ms === TAKE_OVER_MS) setTimeout(fn, 20)
         return ms
       },
       clearTimeout: () => {}
@@ -376,9 +389,10 @@ describe('lane run with images in the photo library', () => {
     const laneDir = mkdtempSync(join(tmpdir(), 'edge-e2e-dead-phone-'))
     b.lane({ runDir: laneDir }).catch(() => {})
     assert.equal(await b.signals.exited, 130)
-    assert.deepEqual(waits, [CLEAN_MS])
+    assert.deepEqual(waits, [TAKE_OVER_MS, CLEAN_MS, LEAVE_MS, LEAVE_MS])
     assert.deepEqual(states(laneDir), Array(11).fill('left'))
-    assert.ok(CLEAN_MS + 40_000 <= INTERRUPTED_WAIT_MS)
+    const longest = waits.reduce((sum, ms) => sum + ms, 0)
+    assert.ok(longest + 40_000 <= INTERRUPTED_WAIT_MS)
   })
 })
 
@@ -477,6 +491,36 @@ describe('lane run with a one-run private key', () => {
       b.deps.lines.some(line => /^one-run keys: .* 0 hits$/.test(line)),
       b.deps.lines.join('\n')
     )
+  })
+
+  it('names the file with a key, not the key, before it exits on a signal', async () => {
+    const signals = fakeSignals()
+    ;(globalThis as any).edgeE2eSignals = signals
+    const laneDir = mkdtempSync(join(tmpdir(), 'edge-e2e-leaked-key-'))
+    ;(globalThis as any).edgeE2ePlant = () => {
+      writeFileSync(join(laneDir, 'typed.txt'), KEY)
+    }
+    const b = await bench({
+      scenarios: {
+        one: "async () => { globalThis.edgeE2ePlant(); globalThis.edgeE2eSignals.send('SIGTERM') }"
+      }
+    })
+    let atExit: any
+    let said = ''
+    b.deps.signals = {
+      ...signals,
+      exit: code => {
+        atExit = JSON.parse(readFileSync(join(laneDir, LANE_JSON), 'utf8'))
+        said = b.deps.lines.join('\n')
+        signals.exit(code)
+      }
+    }
+    rememberRunKey(KEY)
+    await b.lane({ runDir: laneDir })
+    assert.equal(signals.exits[0], 143)
+    assert.equal(atExit.reason, 'a one-run key is in typed.txt')
+    assert.match(said, /^a one-run key is in typed\.txt$/m)
+    assert.ok(!said.includes(KEY))
   })
 })
 

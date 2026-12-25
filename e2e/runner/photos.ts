@@ -9,11 +9,17 @@
 //   - `removeMedia` is never sent: on Android it clears the index of every
 //     picture on the phone;
 //   - nothing is captured while Photos or Files is open. The phone is
-//     attached with devices.ts's `NO_CAPTURES`, and Mason's words for a failed find, which
-//     quote the labels near it, are never passed on;
-//   - each image ends `removed`, once a look through the list found it gone,
-//     or `left`, which makes the run a harness error. `<runDir>/photos.json`
-//     has them at every change.
+//     attached with devices.ts's `NO_CAPTURES`, and Mason's words for a
+//     failed find, which quote the labels near it, are never passed on;
+//   - each image ends `removed`, once a look through the whole list found it
+//     gone, or `left`, which makes the run a harness error. Both are final.
+//     `<runDir>/photos.json` has them at every change.
+//
+// The removal (`end`) never rejects, since its callers release the phones and
+// take the stack down after it. It waits for the scenario's calls in flight
+// (TAKE_OVER_MS), then cleans all the phones at once, each in a time of its
+// own (CLEAN_MS) and whatever becomes of the others, and puts each back on
+// its home screen (LEAVE_MS).
 
 import { randomInt } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -22,22 +28,47 @@ import { join } from 'node:path'
 
 import type { StepResult } from '@edge.app/mason-types/testing'
 import { PNG } from 'pngjs'
-import { create } from 'qrcode'
+import qrcodeGenerator from 'qrcode-generator'
 
 import type { LibraryImage, PhotoLibraryMaker } from '../core/context'
 import { type EdgeDevice, isCommandFailure, masonCodeOf } from '../core/device'
 import type { Platform } from '../core/e2eSpec'
 import { HarnessError } from '../core/result'
-import type { DeviceHandle, DevicesClient } from './devices'
-import { spanOf } from './masonOutage'
+import type { DevicesClient } from './devices'
 import type { Timers } from './mesh'
-import { holdsSecret } from './redact'
+import { hide, holdsSecret } from './redact'
 
-/** The longest the takeover of the phone and the removal take together. */
-export const CLEAN_MS = 80_000
+/**
+ * The most images of a run. Eleven is what was measured: the picker's swipes
+ * (`PICKER_SWIPES` in rigs/scan.ts) reach the farthest of eleven, and CLEAN_MS
+ * holds the removal of eleven. The time zones of `marksOf` need fewer than 15.
+ */
+export const MAX_IMAGES = 11
+
+/**
+ * The longest the removal waits for the scenario's calls in flight, which is
+ * no part of CLEAN_MS. It is twice the longest wait a spec with
+ * `photos: true` can send (`WAIT_STEP_MS` in core/device.ts), and twice the
+ * 15 s an iPhone takes to add eleven images.
+ */
+export const TAKE_OVER_MS = 30_000
+
+/**
+ * The longest the removal takes on a phone, counted from when it can start.
+ * Eleven images took up to 64 s on an iPhone and 61 s on Android, before each
+ * look went through the whole list, which adds about 10 s.
+ *
+ * `INTERRUPTED_WAIT_MS` (lanes.ts) holds TAKE_OVER_MS, this, LEAVE_MS twice
+ * and 40 s more, in which `lanes run` lets go of the phone and the stack:
+ * raise it with any of these.
+ */
+export const CLEAN_MS = 100_000
+
+/** The longest each of the two tries to leave the pictures' app takes. */
+export const LEAVE_MS = 10_000
 
 /** How many screens past the first a look for the run's images goes. */
-export const LIST_SWIPES = 4
+const LIST_SWIPES = 4
 
 /** How often the removal asks for a phone that Mason does not answer for. */
 export const ATTACH_TRIES = 3
@@ -46,7 +77,7 @@ export const ATTACH_TRIES = 3
 export const OPEN_TRIES = 4
 
 /** The file in the run's directory that lists its images. */
-export const PHOTOS_JSON = 'photos.json'
+const PHOTOS_JSON = 'photos.json'
 
 const PHOTOS_APP = 'com.apple.mobileslideshow'
 const FILES_APP = 'com.google.android.documentsui'
@@ -155,15 +186,14 @@ const QUIET = 4
 
 /** A PNG of the text's QR code, captured at `taken`. */
 export function renderQr(text: string, taken: Date): Buffer {
-  const { modules } = create(text, { errorCorrectionLevel: 'M' })
-  const { size } = modules
+  const qr = qrcodeGenerator(0, 'M')
+  qr.addData(text)
+  qr.make()
+  const size = qr.getModuleCount()
   const isInside = (n: number): boolean => n >= QUIET && n < size + QUIET
   return draw(
     size + QUIET * 2,
-    (x, y) =>
-      isInside(x) &&
-      isInside(y) &&
-      modules.data[(y - QUIET) * size + (x - QUIET)] === 1,
+    (x, y) => isInside(x) && isInside(y) && qr.isDark(y - QUIET, x - QUIET),
     taken
   )
 }
@@ -173,12 +203,24 @@ export function renderPlain(taken: Date): Buffer {
   return draw(48, (x, y) => ((x >> 3) + (y >> 3)) % 2 === 0, taken)
 }
 
+/**
+ * What a time zone adds to the minute: India, Newfoundland and central
+ * Australia are half an hour off the full hour, and Nepal 45 minutes. A run's
+ * images are minutes apart, fewer than 15 (MAX_IMAGES), so none of them has
+ * another's minute in any zone.
+ */
+const ZONE_MINUTES = [0, 30, 45]
+
 /** The pattern of the labels of the pictures taken at any of these times. */
 function marksOf(times: Date[], platform: Platform): string {
   const [first] = times
   const day = first.getUTCDate()
   const days = `(${day - 1}|${day}|${day + 1})`
-  const minutes = times.map(taken => two(taken.getUTCMinutes())).join('|')
+  const minutes = times
+    .flatMap(taken =>
+      ZONE_MINUTES.map(more => two((taken.getUTCMinutes() + more) % 60))
+    )
+    .join('|')
   const month = MONTHS[first.getUTCMonth()]
   const year = first.getUTCFullYear()
   const time = `[0-9]{1,2}:(${minutes})([^0-9].*)?$`
@@ -192,8 +234,8 @@ function marksOf(times: Date[], platform: Platform): string {
 /**
  * The pattern that tells an image by the label the system gives it, in the
  * library and in the picker: its capture date, to the minute. A phone shows
- * the date in its own time zone, which moves the hour, and at most the day by
- * one.
+ * the date in its own time zone, which moves the hour, the day by at most one,
+ * and in some zones the minute (ZONE_MINUTES).
  */
 export const markOf = (taken: Date, platform: Platform): string =>
   marksOf([taken], platform)
@@ -228,6 +270,12 @@ interface PhotoRecord {
   mark: string
   /** `pending` until `addMedia` answers; `removed` and `left` are final. */
   state: 'pending' | 'added' | 'removed' | 'left'
+  /**
+   * Of one that is `left`: a look through the whole list did not show it, or
+   * it is still there, or may be, since the removal stopped before it could
+   * show that it is gone.
+   */
+  why?: 'not found' | 'not deleted'
   /** Mason answered that adding it failed, so it may never have been there. */
   refused?: true
 }
@@ -337,7 +385,7 @@ async function selectImages(
       )
       if (wanted.length === 0) break
       let text = list.patternOf(wanted)
-      if (stop > 0) {
+      if (list.clear != null) {
         const seen = await ask(
           async d => await d.copyTextFrom({ text, timeout: NEAR_MS })
         )
@@ -362,14 +410,17 @@ async function selectImages(
   return selected
 }
 
-/** The images the list still shows, stop by stop. */
+/**
+ * The images the whole list still shows, stop by stop. `isHasty` ends the look
+ * at the first stop that shows any.
+ */
 async function imagesShown(
   { ask, images }: Removal,
   list: List,
-  swipes: number
+  isHasty = false
 ): Promise<Set<Image>> {
   const shown = new Set<Image>()
-  for (let stop = 0; stop <= swipes; stop++) {
+  for (let stop = 0; stop <= LIST_SWIPES; stop++) {
     if (stop > 0) await ask(async d => await d.swipe(list.swipe))
     for (;;) {
       const rest = images.filter(image => !shown.has(image))
@@ -382,6 +433,7 @@ async function imagesShown(
       if (image == null) throw new CannotRemove('a find named no image')
       shown.add(image)
     }
+    if (isHasty && shown.size > 0) return shown
   }
   return shown
 }
@@ -452,7 +504,7 @@ async function removeOnIos(removal: Removal): Promise<Outcome> {
   await open()
   if ((await read('^Library$')) === '')
     throw new CannotRemove('Photos did not show its library')
-  return { deleted, still: await imagesShown(removal, IOS_LIST, LIST_SWIPES) }
+  return { deleted, still: await imagesShown(removal, IOS_LIST) }
 }
 
 /** Android: the folder in Files, searched for the run's id. */
@@ -484,6 +536,11 @@ async function removeOnAndroid(removal: Removal): Promise<Outcome> {
       (await ask(async d => await d.pressKey({ key: 'Enter' }))) != null
     if (!isSearched) throw new CannotRemove('Files did not search the folder')
   }
+  const cancel = async (why: string): Promise<never> => {
+    await tap({ text: '^Cancel$' }, 2_000)
+    await ask(async d => await d.killApp({ appId: FILES_APP }))
+    throw new CannotRemove(why)
+  }
   const holdFirst = async (): Promise<Image | undefined> => {
     const text = ANDROID_LIST.patternOf(images)
     // A long press can do nothing at all, so a dead one is tried once more:
@@ -497,7 +554,7 @@ async function removeOnAndroid(removal: Removal): Promise<Outcome> {
       if (image != null) return image
       break
     }
-    throw new CannotRemove('Files selected nothing')
+    return await cancel('Files selected nothing, or other files too')
   }
 
   await ask(async d => await d.killApp({ appId: FILES_APP }))
@@ -507,11 +564,6 @@ async function removeOnAndroid(removal: Removal): Promise<Outcome> {
   if (first != null) {
     deleted = await selectImages(removal, ANDROID_LIST, new Set([first]))
     const n = deleted.size
-    const cancel = async (why: string): Promise<never> => {
-      await tap({ text: '^Cancel$' }, 2_000)
-      await ask(async d => await d.killApp({ appId: FILES_APP }))
-      throw new CannotRemove(why)
-    }
     if ((await read({ text: '^[0-9]+ selected$' })) !== `${n} selected`)
       return await cancel('Files counts other files as selected')
     if (!(await tap({ id: 'action_menu_delete' }, 3_000)))
@@ -526,9 +578,9 @@ async function removeOnAndroid(removal: Removal): Promise<Outcome> {
   // list, so each look is a search of its own:
   for (let looks = 1; ; looks++) {
     await search()
-    const still = await imagesShown(removal, ANDROID_LIST, 0)
-    if (still.size === 0 || deleted.size === 0 || looks === 4)
-      return { deleted, still }
+    const isLast = deleted.size === 0 || looks === 4
+    const still = await imagesShown(removal, ANDROID_LIST, !isLast)
+    if (still.size === 0 || isLast) return { deleted, still }
     await sleep(1_500)
   }
 }
@@ -549,35 +601,62 @@ export interface PhotoLibraryDeps {
   say: (line: string) => void
   phones: Record<string, PhotoPhone>
   /**
-   * Takes the phones over from the scenario (`MasonWatch.takeOver`), and
-   * answers the client the removal goes through.
+   * Takes the phones over from the scenario (`MasonWatch.takeOver`): answers
+   * the client the removal goes through, and when the scenario's calls in
+   * flight have ended.
    */
-  takeOver: () => Promise<DevicesClient>
+  takeOver: () => { client: DevicesClient; idle: Promise<void> }
   sleep: (ms: number) => Promise<void>
   timers?: Timers
 }
 
 export interface PhotoLibrary extends PhotoLibraryMaker {
   /**
-   * Takes the phones over and removes every image, within CLEAN_MS. It runs
+   * Takes the phones over, removes every image and leaves each phone on its
+   * home screen, within TAKE_OVER_MS, CLEAN_MS and LEAVE_MS twice. It runs
    * once, whoever calls it, never rejects, and does nothing when no image was
    * added.
    */
   end: () => Promise<void>
   /** Whether `end` was called while there was an image to remove. */
   isEnding: () => boolean
-  /** The names of the images that are, or may be, still on a phone. */
-  left: () => string[]
+  /**
+   * What makes the run a harness error, as of now: each image that is, or may
+   * be, still on a phone, by its name and why, and each phone that may still
+   * show its pictures. Undefined when there is nothing.
+   */
+  fault: () => string | undefined
 }
 
 const NAME = /^[A-Za-z0-9]+$/
 
+/** An error's name and message, or its code alone when the message may quote a picture's label. */
+const saidOf = (error: unknown, mayQuote: boolean): string => {
+  const {
+    name = 'an error',
+    message = String(error),
+    code
+  } = (error ?? {}) as Partial<Error & { code: unknown }>
+  if (!mayQuote) return `${name}: ${message}`
+  return typeof code === 'string' ? `${name} ${code}` : name
+}
+
 export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
-  const { runDir, runId, say, phones, takeOver, sleep } = deps
+  const { runDir, runId, phones, takeOver, sleep } = deps
   const timers: Timers = deps.timers ?? { setTimeout, clearTimeout }
   const base = randomDate()
   const images: Image[] = []
+  /** The calls of `add` that have not ended. */
+  const adding = new Set<Promise<void>>()
+  /** The phones whose pictures may be on the screen. */
+  const showing = new Set<string>()
+  /** The scenario no longer has the phones, so no late answer counts. */
+  let isTaken = false
   let ending: Promise<void> | undefined
+
+  const say = (line: string): void => {
+    deps.say(hide(`photo library: ${line}`))
+  }
 
   const write = (): void => {
     const list = images.map(({ taken, ...record }) => record)
@@ -586,8 +665,34 @@ export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
       `${JSON.stringify({ images: list }, null, 2)}\n`
     )
   }
+  /** `write` once an image may be on a phone, when no full disk may stop the rest. */
+  const record = (): void => {
+    try {
+      write()
+    } catch (error) {
+      say(`could not write ${PHOTOS_JSON}: ${saidOf(error, false)}`)
+    }
+  }
 
-  const add: PhotoLibraryMaker['add'] = async (role, device, texts) => {
+  /** The work's answer, or undefined after `ms`. The work itself then runs on. */
+  const within = async <T>(
+    ms: number,
+    work: Promise<T>
+  ): Promise<{ answer: T } | undefined> => {
+    let timer: unknown
+    const late = new Promise<undefined>(resolve => {
+      timer = timers.setTimeout(() => {
+        resolve(undefined)
+      }, ms)
+    })
+    try {
+      return await Promise.race([work.then(answer => ({ answer })), late])
+    } finally {
+      timers.clearTimeout(timer)
+    }
+  }
+
+  const addNow: PhotoLibraryMaker['add'] = async (role, device, texts) => {
     const phone = phones[role]
     if (phone == null) throw new HarnessError(`Photo library: no role ${role}`)
     if (ending != null)
@@ -604,13 +709,15 @@ export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
           `Photo library: the text of ${name} holds a secret, and no secret goes on a shared phone`
         )
     }
-    // Each has a minute of the one hour to itself:
-    if (images.length + names.length > 60)
-      throw new HarnessError('Photo library: a run has at most 60 images')
+    if (images.length + names.length > MAX_IMAGES)
+      throw new HarnessError(
+        `Photo library: a run has at most ${MAX_IMAGES} images, which is what its removal has time for`
+      )
     const dir = mkdtempSync(join(tmpdir(), 'edge-e2e-photos-'))
     try {
       const fresh = names.map((name, index): Image => {
         const taken = new Date(base)
+        // Each has a minute of the one hour to itself:
         taken.setUTCMinutes(
           (base.getUTCMinutes() + images.length + index) % 60,
           randomInt(60)
@@ -632,25 +739,35 @@ export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
         )
       }
       images.push(...fresh)
-      write()
+      try {
+        write()
+      } catch (error) {
+        // Nothing was sent, so none of them is on the phone:
+        images.splice(images.length - fresh.length)
+        throw error
+      }
       try {
         await device.addMedia({
           files: fresh.map(({ file }) => join(dir, file))
         })
       } catch (error) {
-        if (isCommandFailure(error)) {
+        if (isCommandFailure(error) && !isTaken) {
           for (const image of fresh) image.refused = true
-          write()
+          record()
         }
+        // The app was in front, so Mason's words quote no picture:
         throw new HarnessError(
-          `Photo library: could not add ${names.join(', ')} (${
-            masonCodeOf(error) ?? 'no answer'
-          })`
+          `Photo library: could not add ${names.join(', ')}: ${saidOf(
+            error,
+            false
+          )}`
         )
       }
-      for (const image of fresh) image.state = 'added'
-      write()
-      say(`photo library: added ${names.join(', ')} to ${phone.id}`)
+      // An answer that comes after the removal changes nothing it settled:
+      for (const image of fresh)
+        if (image.state === 'pending') image.state = 'added'
+      record()
+      say(`added ${names.join(', ')} to ${phone.id}`)
       return Object.fromEntries(
         fresh.map(({ name, mark }): [string, LibraryImage] => [
           name,
@@ -662,131 +779,228 @@ export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
     }
   }
 
-  const settleStates = (own: Image[], outcome?: Outcome): void => {
-    for (const image of own) {
-      const isGone =
-        outcome != null &&
-        !outcome.still.has(image) &&
-        (outcome.deleted.has(image) || image.refused === true)
-      image.state = isGone ? 'removed' : 'left'
+  const add: PhotoLibraryMaker['add'] = async (...args) => {
+    const work = addNow(...args)
+    const ended = work.then(
+      () => {},
+      () => {}
+    )
+    adding.add(ended)
+    try {
+      return await work
+    } finally {
+      adding.delete(ended)
     }
-    write()
   }
 
-  const run = async (): Promise<void> => {
+  /** Settles each image: `left` unless the outcome shows that it is gone. */
+  const settle = (own: Image[], outcome?: Outcome): void => {
+    for (const image of own) {
+      const isStill = outcome == null || outcome.still.has(image)
+      const wasDeleted = outcome?.deleted.has(image) === true
+      if (!isStill && (wasDeleted || image.refused === true))
+        image.state = 'removed'
+      else {
+        image.state = 'left'
+        image.why = isStill ? 'not deleted' : 'not found'
+      }
+    }
+    record()
+  }
+
+  /**
+   * Attaches a phone for the removal. The client underneath sends nothing
+   * again, and its connection may have closed since the scenario's last call.
+   * An attach is safe twice.
+   */
+  const attach = async (
+    client: DevicesClient,
+    { id, platform, appId }: PhotoPhone,
+    /** Throws once there is no time for another try. */
+    mayGoOn: () => void
+  ): Promise<EdgeDevice> => {
+    for (let tries = 1; ; tries++) {
+      mayGoOn()
+      try {
+        const handle = await client.attachDevice({
+          device: id,
+          platform,
+          appId,
+          noAppInstall: true,
+          ...client.attachOptionsOf(id, platform, { noCaptures: true }),
+          // Mason's alert monitor accepts Photos' confirmation by itself,
+          // before its count can be read:
+          alertMonitor: false
+        })
+        return client.edgeDevice(handle)
+      } catch (error) {
+        if (
+          tries === ATTACH_TRIES ||
+          masonCodeOf(error) !== 'DAEMON_UNAVAILABLE'
+        )
+          throw error
+      }
+      await sleep(1_000)
+    }
+  }
+
+  /**
+   * Presses Home, so that the phone's next holder, whose attach may capture
+   * again, finds no picture on the screen. A session that does not do it is
+   * replaced once.
+   */
+  const leave = async (
+    client: DevicesClient,
+    phone: PhotoPhone,
+    device: EdgeDevice | undefined
+  ): Promise<void> => {
+    const tries: Array<() => Promise<unknown>> = [
+      async () => {
+        let isLate = false
+        const work = async (): Promise<void> => {
+          await client.detach(phone.id).catch(() => undefined)
+          const fresh = await attach(client, phone, () => {
+            if (isLate) throw new CannotRemove('out of time')
+          })
+          if (!isLate) await fresh.pressKey({ key: 'Home' })
+        }
+        const done = await within(LEAVE_MS, work())
+        isLate = true
+        return done
+      }
+    ]
+    if (device != null)
+      tries.unshift(
+        async () => await within(LEAVE_MS, device.pressKey({ key: 'Home' }))
+      )
+    for (const press of tries)
+      try {
+        if ((await press()) != null) {
+          showing.delete(phone.id)
+          return
+        }
+        say(`${phone.id}: no answer to Home`)
+      } catch (error) {
+        say(`${phone.id}: Home failed: ${saidOf(error, true)}`)
+      }
+  }
+
+  /** Removes one phone's images and settles each of them. Never rejects. */
+  const clean = async (
+    client: DevicesClient,
+    phone: PhotoPhone,
+    own: Image[]
+  ): Promise<void> => {
     let isOver = false
-    let timer: unknown
-    const deadline = new Promise<never>((_resolve, reject) => {
-      timer = timers.setTimeout(() => {
-        isOver = true
-        reject(new CannotRemove(`not done within ${spanOf(CLEAN_MS)}`))
-      }, CLEAN_MS)
-    })
-    const work = async (): Promise<void> => {
-      const client = await takeOver()
-      for (const [role, phone] of Object.entries(phones)) {
-        const own = images.filter(image => image.role === role)
-        if (own.length === 0) continue
-        const { id, platform, appId } = phone
-        /** Sends nothing past the deadline; any error but a failed command ends it. */
-        const send = async <T>(
-          call: () => Promise<T>
-        ): Promise<T | undefined> => {
-          if (isOver) throw new CannotRemove('out of time')
+    const mayGoOn = (): void => {
+      if (isOver) throw new CannotRemove('out of time')
+    }
+    let device: EdgeDevice | undefined
+    const work = async (): Promise<Outcome> => {
+      const attached = await attach(client, phone, mayGoOn)
+      device = attached
+      const removal: Removal = {
+        // Sends nothing past the deadline; any error but a failed command
+        // ends it:
+        ask: async call => {
+          mayGoOn()
           try {
-            return await call()
+            return await call(attached)
           } catch (error) {
             if (isCommandFailure(error)) return undefined
             throw new CannotRemove(
-              `the phone does not answer (${masonCodeOf(error) ?? 'no code'})`
+              `the phone does not answer: ${saidOf(error, true)}`
             )
           }
-        }
-        // Mason's alert monitor accepts Photos' confirmation by itself,
-        // before its count can be read:
-        const attach = async (): Promise<DeviceHandle> =>
-          await client.attachDevice({
-            device: id,
-            platform,
-            appId,
-            noAppInstall: true,
-            ...client.attachOptionsOf(id, platform, { noCaptures: true }),
-            alertMonitor: false
-          })
-        // The client underneath sends nothing again, and its connection may
-        // have closed since the scenario's last call. An attach is safe twice:
-        const attached = await send(async () => {
-          for (let tries = 1; ; tries++)
-            try {
-              return await attach()
-            } catch (error) {
-              if (
-                isOver ||
-                tries === ATTACH_TRIES ||
-                masonCodeOf(error) !== 'DAEMON_UNAVAILABLE'
-              )
-                throw error
-              await sleep(1_000)
-            }
-        })
-        if (attached == null) throw new CannotRemove('the phone did not attach')
-        const device = client.edgeDevice(attached)
-        const removal: Removal = {
-          ask: async call => await send(async () => await call(device)),
-          images: own,
-          runId,
-          sleep
-        }
-        // The scenario's app may still have the picker open over it:
-        await removal.ask(async d => await d.killApp({ appId }))
-        try {
-          const outcome =
-            platform === 'ios'
-              ? await removeOnIos(removal)
-              : await removeOnAndroid(removal)
-          if (!isOver) settleStates(own, outcome)
-        } finally {
-          // The next attach may capture again, so no picture stays on screen:
-          await removal
-            .ask(async d => await d.pressKey({ key: 'Home' }))
-            .catch(() => undefined)
-        }
+        },
+        images: own,
+        runId,
+        sleep
       }
+      // The scenario's app may still have the picker open over it:
+      await removal.ask(async d => await d.killApp({ appId: phone.appId }))
+      return phone.platform === 'ios'
+        ? await removeOnIos(removal)
+        : await removeOnAndroid(removal)
     }
-    say(`photo library: removing ${images.length} image(s)`)
+    showing.add(phone.id)
+    let outcome: Outcome | undefined
     try {
-      await Promise.race([work(), deadline])
+      outcome = (await within(CLEAN_MS, work()))?.answer
+      if (outcome == null)
+        say(`${phone.id}: not done within ${CLEAN_MS / 1000} s`)
     } catch (error) {
-      isOver = true
-      // Its own words only: any other error's could quote a picture's label.
       say(
-        `photo library: ${
-          error instanceof CannotRemove ? error.message : 'the removal broke'
+        `${phone.id}: ${
+          error instanceof CannotRemove ? error.message : saidOf(error, false)
         }`
       )
-    } finally {
-      timers.clearTimeout(timer)
     }
-    settleStates(
-      images.filter(({ state }) => state === 'pending' || state === 'added')
-    )
-    const left = images.filter(({ state }) => state === 'left')
-    say(
-      `photo library: ${images.length - left.length} of ${
-        images.length
-      } image(s) removed`
+    isOver = true
+    settle(own, outcome)
+    await leave(client, phone, device)
+  }
+
+  const run = async (): Promise<void> => {
+    say(`removing ${images.length} image(s)`)
+    const { client, idle } = takeOver()
+    // An `add` that Mason has answered may still have to note the answer:
+    if ((await within(TAKE_OVER_MS, Promise.all([idle, ...adding]))) == null)
+      say(
+        `a call of the scenario's still runs after ${
+          TAKE_OVER_MS / 1000
+        } s; the removal ends its session`
+      )
+    isTaken = true
+    await Promise.all(
+      Object.entries(phones).map(async ([role, phone]) => {
+        const own = images.filter(image => image.role === role)
+        if (own.length > 0) await clean(client, phone, own)
+      })
     )
   }
+
+  /** The images that are, or may be, still on a phone, and why. */
+  const left = (): string[] =>
+    images
+      .filter(({ state }) => state !== 'removed')
+      .map(({ name, why = 'not deleted' }) => `${name} (${why})`)
 
   mkdirSync(runDir, { recursive: true })
   return {
     add,
     end: async () => {
-      ending ??= images.length === 0 ? Promise.resolve() : run()
+      if (images.length === 0) ending ??= Promise.resolve()
+      ending ??= run()
+        .catch((error: unknown) => {
+          say(`the removal broke: ${saidOf(error, false)}`)
+        })
+        .then(() => {
+          const open = images.filter(
+            ({ state }) => state === 'pending' || state === 'added'
+          )
+          if (open.length > 0) settle(open)
+          const remain = left()
+          say(
+            `${images.length - remain.length} of ${
+              images.length
+            } image(s) removed${
+              remain.length === 0 ? '' : `; left: ${remain.join(', ')}`
+            }`
+          )
+        })
       await ending
     },
     isEnding: () => ending != null && images.length > 0,
-    left: () =>
-      images.filter(({ state }) => state === 'left').map(({ name }) => name)
+    fault: () => {
+      const remain = left()
+      const parts = [
+        ...(remain.length === 0
+          ? []
+          : [`left in the phone's photo library: ${remain.join(', ')}`]),
+        ...[...showing].map(id => `${id} may still show its pictures`)
+      ]
+      return parts.length === 0 ? undefined : parts.join('; ')
+    }
   }
 }

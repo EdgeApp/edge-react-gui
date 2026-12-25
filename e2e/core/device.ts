@@ -16,6 +16,7 @@ import type {
   TapOnParams
 } from '@edge.app/mason-types/testing'
 
+import { HarnessError } from './result'
 import { poll } from './serverChecks'
 
 export type { AICheckResult, HierarchyNode, StepResult }
@@ -162,6 +163,23 @@ export function isCommandFailure(error: unknown): boolean {
   return engineCodeOf(error) === 'COMMAND_FAILED'
 }
 
+/**
+ * Runs a device step and answers whether it passed; false only for a command
+ * that ran and failed, and any other error is thrown. Mason's words for the
+ * failure go no further, since they quote the labels on the screen.
+ */
+export async function stepPassed(
+  step: () => Promise<unknown>
+): Promise<boolean> {
+  try {
+    await step()
+    return true
+  } catch (error: unknown) {
+    if (isCommandFailure(error)) return false
+    throw error
+  }
+}
+
 /** Every text an element or its descendants show, depth first. */
 export function hierarchyTexts(node: HierarchyNode): string[] {
   const out: string[] = []
@@ -199,7 +217,7 @@ async function isInFront(device: EdgeDevice, appId: string): Promise<boolean> {
  * How long a system prompt may stand before the app. A phone then has the
  * system in front, until Mason's alert monitor answers it.
  */
-export const IN_FRONT_MS = 15000
+const IN_FRONT_MS = 15000
 
 /** Waits until the app is in front, before `what`; else the app has failed. */
 export async function requireInFront(
@@ -234,9 +252,40 @@ const SCREEN_READS = new Set([
 ])
 
 /**
+ * The longest single wait `appOnlyDevice` sends. The runner removes the
+ * scenario's images once its call in flight has ended, for which it waits
+ * twice this long (`TAKE_OVER_MS` in runner/photos.ts).
+ */
+export const WAIT_STEP_MS = 15000
+
+/** The waits that can be sent in steps, since a step changes nothing. */
+const SPLIT_WAITS = new Set(['assertNotVisible', 'assertVisible'])
+
+/** Sends a wait that is longer than WAIT_STEP_MS in steps of it. */
+async function waitInSteps(
+  what: string,
+  timeout: number,
+  send: (timeout: number) => Promise<unknown>
+): Promise<unknown> {
+  if (!SPLIT_WAITS.has(what)) {
+    throw new HarnessError(
+      `${what} waits ${timeout} ms in a spec with photos: true, where one step waits at most ${WAIT_STEP_MS} ms`
+    )
+  }
+  for (let left = timeout; ; left -= WAIT_STEP_MS) {
+    try {
+      return await send(Math.min(left, WAIT_STEP_MS))
+    } catch (error: unknown) {
+      if (!isCommandFailure(error) || left <= WAIT_STEP_MS) throw error
+    }
+  }
+}
+
+/**
  * The device, which reads, pictures and records the screen only while the app
  * is in front: for a scenario on a shared phone whose own pictures may be on
- * any other screen, a home screen's photo widget included.
+ * any other screen, a home screen's photo widget included. No step of it waits
+ * longer than WAIT_STEP_MS at once.
  * On an iPhone the system's picker counts as the app, so `scanPhoto`
  * (`rigs/scan.ts`) reads nothing while it is open.
  */
@@ -254,7 +303,16 @@ export function appOnlyDevice(
       const what = name === 'command' ? String(args[0]) : name
       if (SCREEN_READS.has(what))
         await requireInFront(device, appId, what, sleep)
-      return await send(...args)
+      // The parameters come after the name in `command`:
+      const named = name === 'command' ? [what] : []
+      const params = args[named.length] as { timeout?: number } | undefined
+      const total = params?.timeout ?? 0
+      if (total <= WAIT_STEP_MS) return await send(...args)
+      return await waitInSteps(
+        what,
+        total,
+        async timeout => await send(...named, { ...params, timeout })
+      )
     }
   }
   out.media = {

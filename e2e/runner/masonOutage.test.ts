@@ -568,15 +568,15 @@ describe('masonOutage', () => {
     await slept
     const tapping = device.tapOn({ text: 'x' })
     let isOver = false
-    const taking = watch.takeOver().then(given => {
+    const { client: given, idle } = watch.takeOver()
+    const taking = idle.then(() => {
       isOver = true
-      return given
     })
     await assert.rejects(device.tapOn({ text: 'y' }), /has ended/)
     assert.equal(isOver, false)
     land()
     await tapping
-    const given = await taking
+    await taking
     wake()
     await assert.rejects(riding, /hierarchy: the scenario that sent it has/)
     assert.deepEqual(sent, ['hierarchy', 'tapOn'])

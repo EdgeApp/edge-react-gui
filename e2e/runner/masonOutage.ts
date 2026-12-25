@@ -444,13 +444,14 @@ export class MasonWatch {
   /**
    * Takes the phones from the scenario, whatever its code still does: every
    * later call of its devices is refused, a retry of one that rides an outage
-   * too, and the one in flight is waited for. Answers the client underneath,
-   * which rides no outage, so its caller learns at once that Mason is away.
+   * too. `idle` resolves once those in flight have ended, for as long as its
+   * caller cares to wait. `client` is the one underneath, which rides no
+   * outage, so its caller learns at once that Mason is away.
    */
-  readonly takeOver = async (): Promise<DevicesClient> => {
+  readonly takeOver = (): { client: DevicesClient; idle: Promise<void> } => {
     this.ended = true
-    await Promise.allSettled([...this.inFlight])
-    return this.raw
+    const idle = Promise.allSettled([...this.inFlight]).then(() => {})
+    return { client: this.raw, idle }
   }
 
   /**

@@ -89,14 +89,13 @@ const run = async (
     answers: command => {
       const given = over(command)
       if (given != null) return given
-      const lobbyId = `lobby${mockPeer.lobbies}`
-      const pending = (): object => ({
+      const pending = (lobbyId: string): object => ({
         objectId: 'pending_1',
         pendingId: 'pending_1',
         kind: 'pendingLogin',
         expiresAt: null,
-        lobbyId: `lobby${mockPeer.lobbies}`,
-        uri: edgeLoginLinkOf(`lobby${mockPeer.lobbies}`),
+        lobbyId,
+        uri: edgeLoginLinkOf(lobbyId),
         state: mockPeer.session == null ? 'pending' : 'done',
         username: mockPeer.session == null ? null : FRESH_ACCOUNT.username,
         session: mockPeer.session == null ? null : session(),
@@ -109,12 +108,11 @@ const run = async (
         case 'engine-sessions':
           return mockPeer.session == null ? [] : [{}]
         case 'request-edge-login':
-          mockPeer.lobbies++
-          return pending()
+          return pending(`lobby${++mockPeer.lobbies}`)
         case 'poll-edge-login':
-          return pending()
+          return pending(`lobby${mockPeer.lobbies}`)
         case 'account-info':
-          return accountInfo(mockPeer.session ?? lobbyId)
+          return accountInfo(mockPeer.session ?? 'no session')
       }
     }
   })

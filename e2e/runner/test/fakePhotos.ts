@@ -41,12 +41,24 @@ export interface FakePhotosOptions {
   firstRun?: boolean
   /** Photos or Files counts this many more than were selected. */
   miscount?: number
+  /** Only once this many are selected. */
+  miscountFrom?: number
   /** The confirmation alone does, of this many more. */
   misconfirm?: number
   /** Long presses that do nothing before one works. */
   deadPresses?: number
   /** Looks at the folder that still show what was deleted. */
   staleLooks?: number
+  /** Photos or Files offers no Delete for the selection. */
+  noDelete?: boolean
+  /** The confirmation shows, and a tap on its button fails. */
+  deadConfirm?: boolean
+  /** Once confirmed, it deletes nothing, and no longer shows its pictures. */
+  lostScreen?: boolean
+  /** How many of the selected pictures a deletion leaves. */
+  keeps?: number
+  /** What the phone's time zone adds to UTC, in minutes. */
+  zone?: number
   /** What each command does first, by its name: a fault, or a wait. */
   before?: (command: string, params: any) => Promise<void> | void
   /** How many of an `addMedia`'s files go in before it fails; none fail when absent. */
@@ -73,8 +85,13 @@ export function takenOf(png: Buffer): Date {
   return new Date(Date.UTC(year, month - 1, day, hour, minute, second))
 }
 
-/** The label a phone in UTC gives a picture. */
-export function labelOf(taken: Date, platform: Platform): string {
+/** The label a phone gives a picture, by default one in UTC. */
+export function labelOf(
+  pictured: Date,
+  platform: Platform,
+  zone: number = 0
+): string {
+  const taken = new Date(+pictured + zone * 60_000)
   const month = MONTHS[taken.getUTCMonth()]
   const day = `${taken.getUTCDate()}, ${taken.getUTCFullYear()}`
   const minute = String(taken.getUTCMinutes()).padStart(2, '0')
@@ -96,12 +113,19 @@ interface Shown {
 
 const HEIGHT = 900
 const ROW = 140
+/** Where the first row lies in a library that scrolls: under the top bar. */
 const TOP = 60
+/** Photos' own bars, which cover the rows above the one and below the other. */
+const BAR_TOP = 140
+const BAR_BOTTOM = 780
 const ROWS = 5
 
 export function makeFakePhotos(options: FakePhotosOptions = {}): FakePhotos {
-  const { miscount = 0 } = options
+  const { miscount = 0, miscountFrom = 0 } = options
   const misconfirm = options.misconfirm ?? miscount
+  /** The count it shows. */
+  const shownCount = (): number =>
+    selected.size + (selected.size >= miscountFrom ? miscount : 0)
   const pictures: FakePicture[] = [...(options.others ?? [])]
   const calls: FakePhotos['calls'] = []
   let front = 'edge'
@@ -121,6 +145,8 @@ export function makeFakePhotos(options: FakePhotosOptions = {}): FakePhotos {
   let undeleted: FakePicture[] = []
   /** What Photos has yet to delete: a stop before then keeps it. */
   let deleting: (() => void) | undefined
+  /** A confirmed deletion left it on a screen of its own (`lostScreen`). */
+  let isLost = false
 
   const reset = (): void => {
     selecting = false
@@ -133,8 +159,11 @@ export function makeFakePhotos(options: FakePhotosOptions = {}): FakePhotos {
   }
   const remove = (): void => {
     undeleted = [...pictures]
-    for (const picture of selected)
-      pictures.splice(pictures.indexOf(picture), 1)
+    isLost = options.lostScreen === true
+    const going = isLost
+      ? []
+      : [...selected].slice(0, selected.size - (options.keeps ?? 0))
+    for (const picture of going) pictures.splice(pictures.indexOf(picture), 1)
     reset()
   }
   const counted = (n: number, one: string, many: string): string =>
@@ -167,11 +196,13 @@ export function makeFakePhotos(options: FakePhotosOptions = {}): FakePhotos {
     const sorted = [...pictures].sort((a, b) => +a.taken - +b.taken)
     for (let at = 0; at < sorted.length; at += 3)
       rows.push(sorted.slice(at, at + 3))
+    // A library that does not fill the screen lies clear of the bars:
+    const top = rows.length < ROWS ? BAR_TOP : TOP
     const end = Math.max(Math.min(ROWS, rows.length), rows.length - scrolled)
     const grid = rows.slice(Math.max(0, end - ROWS), end).flatMap((row, at) =>
       row.map(picture => ({
-        text: labelOf(picture.taken, 'ios'),
-        y: TOP + at * ROW,
+        text: labelOf(picture.taken, 'ios', options.zone),
+        y: top + at * ROW,
         tap: () => {
           if (!selecting) throw new Error('a picture was opened')
           toggle(picture)
@@ -186,14 +217,16 @@ export function makeFakePhotos(options: FakePhotosOptions = {}): FakePhotos {
             {
               text:
                 options.ios27 === true
-                  ? `Show Selected (${selected.size + miscount})`
+                  ? `Show Selected (${shownCount()})`
                   : counted(
-                      selected.size + miscount,
+                      shownCount(),
                       '1 Photo Selected',
                       '# Photos Selected'
                     )
             },
-            { text: 'Delete', tap: () => (confirming = true) }
+            ...(options.noDelete === true
+              ? []
+              : [{ text: 'Delete', tap: () => (confirming = true) }])
           ]
         : pictures.length === 0
         ? []
@@ -221,12 +254,16 @@ export function makeFakePhotos(options: FakePhotosOptions = {}): FakePhotos {
       ...(selected.size === 0
         ? []
         : [
-            { text: `${selected.size + miscount} selected` },
-            {
-              text: 'Delete forever',
-              id: 'action_menu_delete',
-              tap: () => (confirming = true)
-            }
+            { text: `${shownCount()} selected` },
+            ...(options.noDelete === true
+              ? []
+              : [
+                  {
+                    text: 'Delete forever',
+                    id: 'action_menu_delete',
+                    tap: () => (confirming = true)
+                  }
+                ])
           ]),
       ...listed.slice(scrolled * 2, scrolled * 2 + 8).map(picture => ({
         text: picture.name,
@@ -243,7 +280,9 @@ export function makeFakePhotos(options: FakePhotosOptions = {}): FakePhotos {
   }
 
   const screen = (): Shown[] =>
-    front === PHOTOS_APP
+    isLost
+      ? []
+      : front === PHOTOS_APP
       ? photosScreen()
       : front === FILES_APP
       ? filesScreen()
@@ -338,8 +377,12 @@ export function makeFakePhotos(options: FakePhotosOptions = {}): FakePhotos {
     waitForAnimationToEnd: () => undefined,
     tapOn: params => {
       const found = find(params)
+      if (options.deadConfirm === true && confirming && found.text !== 'Cancel')
+        throw commandFailure('the tap failed')
       const said = answer('tapOn', found)
-      found.tap?.()
+      // A tap on the middle of a row that a bar covers lands on the bar:
+      const middle = (found.y ?? HEIGHT / 2 - ROW / 2) + ROW / 2
+      if (middle > BAR_TOP && middle < BAR_BOTTOM) found.tap?.()
       return said
     },
     longPressOn: params => {

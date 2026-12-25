@@ -623,6 +623,8 @@ export async function runTest(
   let status: RunStatus = 'harness-error'
   let reason: string | undefined
   let ranOn: string[] | undefined
+  // The spec shows a key or the phone's pictures, so no attach captures:
+  let noCaptures = false
   // Why a phone may still hold a secret world's sign-in:
   let uncleared: string | undefined
   // The app as this run installed it on each phone it holds itself:
@@ -655,7 +657,9 @@ export async function runTest(
                 devices,
                 buildsDir: config.buildsDir,
                 download: deps.download,
-                say
+                say,
+                // Its last screen may show a key, or the phone's pictures:
+                noCaptures
               },
               app
             )
@@ -726,10 +730,9 @@ export async function runTest(
       delete runner.setupFailed
     }
     // An image that may still be in a shared phone's library, whatever else
-    // ended the run:
-    const left = photoLibrary?.left() ?? []
-    if (left.length > 0) {
-      const why = `left in the phone's photo library: ${left.join(', ')}`
+    // ended the run, a second signal during the removal too:
+    const why = photoLibrary?.fault()
+    if (why != null) {
       status = 'harness-error'
       if (reason == null) reason = why
       else if (!reason.includes(why)) reason = `${reason}; ${why}`
@@ -760,10 +763,10 @@ export async function runTest(
       }
       write()
       // A lane searches all its scenarios wrote, and its own file, at its end:
-      const why = phone == null ? findRunKeys(runDir, say) : undefined
-      if (why != null) {
+      const leaked = phone == null ? findRunKeys(runDir, say) : undefined
+      if (leaked != null) {
         status = 'harness-error'
-        reason = hide(reason == null ? why : `${reason}; ${why}`)
+        reason = hide(reason == null ? leaked : `${reason}; ${leaked}`)
         write()
       }
     }
@@ -991,7 +994,7 @@ export async function runTest(
     }
     partial.stack = { name: stack.name, commits: stack.commits }
 
-    const noCaptures = needsNoCaptures(needs)
+    noCaptures = needsNoCaptures(needs)
     const appsCtx = {
       noCaptures: noCaptures || phone?.noCaptures === true,
       devices,

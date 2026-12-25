@@ -24,7 +24,12 @@ import {
 
 import { launchCleared } from '../rigs/launch'
 import { fakeServerLog, makeFakeControl } from '../test/fakeControl'
-import { type FakeDevice, makeFakeDevice, stepResult } from '../test/fakeDevice'
+import {
+  commandFailure,
+  type FakeDevice,
+  makeFakeDevice,
+  stepResult
+} from '../test/fakeDevice'
 import { makeFakePushPhone } from '../test/fakePushPhone'
 import { makeFakePushStack, PUSH_ACCOUNT } from '../test/fakePushStack'
 import { INFO_HOST, makeHandoff, makeLive } from '../test/handoff'
@@ -33,7 +38,7 @@ import priceChange from '../tests/notifications/push/priceChange.e2e'
 import largePhone from '../tests/platform/devices/largePhone.e2e'
 import type { EdgeE2eContext } from './context'
 import { type ControlClient, ControlError } from './control'
-import type { EdgeDevice } from './device'
+import { type EdgeDevice, type StepResult, WAIT_STEP_MS } from './device'
 import {
   ControlError as HarnessControlError,
   deviceOsProblem,
@@ -967,7 +972,17 @@ describe('runScenario checks the handoff first', () => {
             'takeScreenshot',
             async d => await d.command('takeScreenshot', { path: 'x' })
           ],
-          ['stream', async d => await d.media.stream({ seconds: 1 })]
+          ['stream', async d => await d.media.stream({ seconds: 1 })],
+          // Each of these takes a picture for Mason or a model to judge:
+          ...[
+            'assertNoDefectsWithAI',
+            'assertScreenshot',
+            'assertWithAI',
+            'extractTextWithAI'
+          ].map((name): [string, (d: EdgeDevice) => Promise<unknown>] => [
+            name,
+            async d => await d.command(name as 'assertWithAI', {} as any)
+          ])
         ]
         for (const front of ['the home screen', undefined])
           for (const [what, step] of steps) {
@@ -999,6 +1014,83 @@ describe('runScenario checks the handoff first', () => {
         })
         expect(inside.status).toBe('passed')
         expect(inside.sent).toHaveLength(2)
+      })
+
+      describe('a long wait', () => {
+        /** Runs a step, with a wait that fails its first `failures` times. */
+        const waits = async (
+          step: (d: EdgeDevice) => Promise<unknown>,
+          failures: number,
+          fail: () => Error = () => commandFailure('not yet')
+        ): Promise<{ reason?: string; status: string; sent: unknown[] }> => {
+          const sent: unknown[] = []
+          const answer = async (params: any): Promise<StepResult> => {
+            sent.push(params)
+            if (sent.length <= failures) throw fail()
+            return stepResult('assertVisible')
+          }
+          device.assertVisible = answer
+          device.assertNotVisible = answer
+          device.command = async (_name: string, params: any) =>
+            await answer(params)
+          device.scrollUntilVisible = answer
+          const { status, reason } = await runOutside(
+            handoff().apps['edge-ios'],
+            async ctx => await step(ctx.device())
+          )
+          return { status, reason, sent }
+        }
+        const part = (timeout: number): object => ({ text: 'x', timeout })
+
+        it('goes in steps of at most 15 s, until one passes', async () => {
+          expect(WAIT_STEP_MS).toBe(15000)
+          for (const step of [
+            async (d: EdgeDevice) => await d.assertVisible(part(40000)),
+            async (d: EdgeDevice) => await d.assertNotVisible(part(40000)),
+            async (d: EdgeDevice) =>
+              await d.command('assertVisible', part(40000) as any)
+          ]) {
+            const all = [part(15000), part(15000), part(10000)]
+            expect(await waits(step, 1)).toMatchObject({
+              status: 'passed',
+              sent: all.slice(0, 2)
+            })
+            expect(await waits(step, 9)).toMatchObject({
+              status: 'failed',
+              reason: expect.stringContaining('not yet'),
+              sent: all
+            })
+          }
+        })
+
+        it('is one step up to 15 s, and ends at an error that is no failed command', async () => {
+          const short = await waits(
+            async d => await d.assertVisible(part(15000)),
+            9
+          )
+          expect(short.sent).toEqual([part(15000)])
+          const gone = await waits(
+            async d => await d.assertVisible(part(40000)),
+            9,
+            () => new Error('gone')
+          )
+          expect(gone.sent).toHaveLength(1)
+          expect(gone.reason).toContain('gone')
+        })
+
+        it('is refused for a command that does more than look', async () => {
+          const result = await waits(
+            async d => await d.scrollUntilVisible(part(20000) as any),
+            0
+          )
+          expect(result).toEqual({
+            status: 'harness-error',
+            reason: expect.stringContaining(
+              'scrollUntilVisible waits 20000 ms in a spec with photos: true, where one step waits at most 15000 ms'
+            ),
+            sent: []
+          })
+        })
       })
 
       it('adds no image with the app not in front', async () => {

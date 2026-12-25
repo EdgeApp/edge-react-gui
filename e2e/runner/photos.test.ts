@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
@@ -8,18 +8,22 @@ import { MasonError } from '@edge.app/mason'
 import jsQR from 'jsqr'
 import { PNG } from 'pngjs'
 
+import { WAIT_STEP_MS } from '../core/device'
 import type { Platform } from '../core/e2eSpec'
 import { HarnessError } from '../core/result'
 import {
   ATTACH_TRIES,
   CLEAN_MS,
   crc32,
+  LEAVE_MS,
   makePhotoLibrary,
   markOf,
+  MAX_IMAGES,
   OPEN_TRIES,
   type PhotoLibrary,
   renderPlain,
-  renderQr
+  renderQr,
+  TAKE_OVER_MS
 } from './photos'
 import { forgetAll, remember } from './redact'
 import {
@@ -55,11 +59,14 @@ const other = (taken: Date, name = 'IMG_0001.png'): FakePicture => ({
 interface Bench {
   library: PhotoLibrary
   phone: FakePhotos
+  /** The second phone, when the bench has one. */
+  tablet?: FakePhotos
   runDir: string
   lines: string[]
   attaches: any[]
-  /** Runs the timer `end` set, if it is still set. */
-  expire: () => void
+  /** Runs the timers `end` set for this long and has not cleared. */
+  expire: (ms?: number) => void
+  /** How long each timer was set for, in order. */
   deadlines: number[]
   add: (
     texts?: Record<string, string | null>
@@ -67,16 +74,24 @@ interface Bench {
   states: () => string[]
 }
 
-function bench(
-  options: FakePhotosOptions & { takeOver?: () => Promise<void> } = {}
-): Bench {
-  const { platform = 'ios' } = options
+interface BenchOptions extends FakePhotosOptions {
+  /** When the scenario's calls in flight have ended. */
+  idle?: () => Promise<void>
+  /** A second phone, whose role is `tablet`. */
+  tablet?: FakePhotosOptions
+  sleep?: () => Promise<void>
+}
+
+function bench(options: BenchOptions = {}): Bench {
+  const { platform = 'ios', idle = async () => {} } = options
   const phone = makeFakePhotos(options)
+  const tablet =
+    options.tablet == null ? undefined : makeFakePhotos(options.tablet)
   const runDir = mkdtempSync(join(tmpdir(), 'edge-photos-test-'))
   const lines: string[] = []
   const attaches: any[] = []
   const deadlines: number[] = []
-  let pending: (() => void) | undefined
+  const timers = new Map<number, { fn: () => void; ms: number }>()
   const device = phone.device()
   const client: any = {
     attachOptionsOf: (_id: string, _platform: string, spec: object) => ({
@@ -84,40 +99,47 @@ function bench(
     }),
     attachDevice: async (opts: any) => {
       attaches.push(opts)
-      await options.before?.('attach', opts)
+      const { before } = opts.device === 'tablet-1' ? options.tablet! : options
+      await before?.('attach', opts)
       return { id: opts.device }
     },
-    edgeDevice: () => device
+    detach: async () => {},
+    edgeDevice: ({ id }: { id: string }) =>
+      id === 'tablet-1' ? tablet!.device() : device
   }
+  const appId = 'app.edge.develop'
   const library = makePhotoLibrary({
     runDir,
     runId: '20261224-1',
     say: line => lines.push(line),
-    phones: { phone: { id: 'phone-1', platform, appId: 'app.edge.develop' } },
-    takeOver: async () => {
-      await options.takeOver?.()
-      return client
+    phones: {
+      phone: { id: 'phone-1', platform, appId },
+      ...(tablet == null ? {} : { tablet: { id: 'tablet-1', platform, appId } })
     },
-    sleep: async () => {},
+    takeOver: () => ({ client, idle: idle() }),
+    sleep: options.sleep ?? (async () => {}),
     timers: {
       setTimeout: (fn, ms) => {
         deadlines.push(ms)
-        pending = fn
-        return 1
+        timers.set(deadlines.length, { fn, ms })
+        return deadlines.length
       },
-      clearTimeout: () => {
-        pending = undefined
+      clearTimeout: id => {
+        timers.delete(id)
       }
     }
   })
   return {
     library,
     phone,
+    tablet,
     runDir,
     lines,
     attaches,
     deadlines,
-    expire: () => pending?.(),
+    expire: (ms = CLEAN_MS) => {
+      for (const timer of [...timers.values()]) if (timer.ms === ms) timer.fn()
+    },
     add: async (texts = { login: 'edge://edge/abc' }) =>
       await library.add('phone', device, texts),
     states: () =>
@@ -125,6 +147,17 @@ function bench(
         ({ state }: { state: string }) => state
       )
   }
+}
+
+/** The names of ELEVEN's images as a fault has them. */
+const allOf = (why: string): string =>
+  Object.keys(ELEVEN)
+    .map(name => `${name} (${why})`)
+    .join(', ')
+const LEFT = "left in the phone's photo library: "
+/** Lets the promises that can go on do so. */
+const turn = async (): Promise<void> => {
+  await new Promise(resolve => setTimeout(resolve, 5))
 }
 
 const ours = (b: Bench): FakePicture[] =>
@@ -172,6 +205,18 @@ describe('markOf', () => {
         assert.match(at(hours * HOUR), mark)
       assert.doesNotMatch(at(60_000), mark)
       assert.doesNotMatch(at(48 * HOUR), mark)
+      // India, Nepal, the Chatham Islands, Newfoundland and the Marquesas; no
+      // other image of the run has the mark there:
+      for (const hours of [0, 5.5, 5.75, 12.75, -3.5, -9.5]) {
+        assert.match(at(hours * HOUR), mark)
+        for (let minutes = 1; minutes < MAX_IMAGES; minutes++)
+          for (const way of [-1, 1])
+            assert.doesNotMatch(
+              at(hours * HOUR + way * minutes * 60_000),
+              mark,
+              `${hours} h and ${way * minutes} min`
+            )
+      }
       for (const [year, month] of [
         [2092, 9],
         [2093, 8]
@@ -215,7 +260,8 @@ describe('add', () => {
 
   it('gives a run one date and hour, and each image a minute of its own', async () => {
     const b = bench()
-    await b.add(ELEVEN)
+    const { k, ...ten } = ELEVEN
+    await b.add(ten)
     await b.add({ last: null })
     assert.equal(
       b.phone.calls.filter(({ command }) => command === 'addMedia').length,
@@ -225,7 +271,7 @@ describe('add', () => {
     const hours = new Set(dates.map(date => date.toISOString().slice(0, 13)))
     const minutes = new Set(dates.map(date => date.getUTCMinutes()))
     assert.equal(hours.size, 1)
-    assert.equal(minutes.size, 12)
+    assert.equal(minutes.size, 11)
     const [{ taken }] = b.phone.pictures
     assert.ok(taken.getUTCFullYear() >= 2040 && taken.getUTCFullYear() < 2100)
   })
@@ -243,24 +289,45 @@ describe('add', () => {
     const b = bench()
     remember('a-secret-value')
     const refused = async (texts: Record<string, string>): Promise<string> => {
-      const error: unknown = await b.add(texts).catch((e: unknown) => e)
-      assert.ok(error instanceof HarnessError)
-      return error.message
+      const caught: unknown = await b
+        .add(texts)
+        .catch((error: unknown) => error)
+      assert.ok(caught instanceof HarnessError)
+      return caught.message
     }
     assert.match(await refused({ key: 'x a-secret-value' }), /holds a secret/)
     assert.doesNotMatch(await refused({ key: 'x a-secret-value' }), /a-secret/)
     await b.add()
     assert.match(await refused({ login: 'again' }), /login is taken/)
     assert.match(await refused({ 'a b': 'text' }), /letters and digits/)
-    const many = Object.fromEntries(
-      Array.from({ length: 60 }, (_, at): [string, string] => [`n${at}`, 'x'])
-    )
-    assert.match(await refused(many), /at most 60/)
+    // With the one that is there, one more than the removal was measured for:
+    assert.equal(Object.keys(ELEVEN).length, MAX_IMAGES)
+    assert.match(await refused(ELEVEN), /at most 11 images/)
     await assert.rejects(
       b.library.add('tablet', b.phone.device(), { x: 'y' }),
       /no role tablet/
     )
     assert.equal(b.phone.pictures.length, 1)
+  })
+
+  it('sends nothing when it cannot list the image first', async () => {
+    const b = bench()
+    rmSync(b.runDir, { recursive: true })
+    await assert.rejects(b.add(), /ENOENT/)
+    assert.deepEqual(b.phone.calls, [])
+    assert.equal(b.library.fault(), undefined)
+  })
+
+  it('says why Mason refused it', async () => {
+    const b = bench({
+      before: () => {
+        throw new MasonError({ code: 'DEVICE_ERROR', message: 'disk full' })
+      }
+    })
+    await assert.rejects(b.add(), {
+      message:
+        'Photo library: could not add login: MasonError: disk full (DEVICE_ERROR)'
+    })
   })
 
   it('is refused once the scenario has ended', async () => {
@@ -290,7 +357,7 @@ for (const platform of ['ios', 'android'] as Platform[])
       await b.library.end()
       assert.deepEqual(b.states(), Array(11).fill('removed'), b.lines.join())
       assert.deepEqual(b.phone.pictures, others)
-      assert.deepEqual(b.library.left(), [])
+      assert.equal(b.library.fault(), undefined)
       assert.ok(!quotes(b))
       assert.equal(b.phone.front(), 'home')
       // Its own attach: no capture, and nothing that answers a confirmation.
@@ -317,14 +384,14 @@ for (const platform of ['ios', 'android'] as Platform[])
       b.phone.pictures.pop()
       await b.library.end()
       assert.deepEqual(b.states(), ['left'])
-      assert.deepEqual(b.library.left(), ['login'])
+      assert.equal(b.library.fault(), `${LEFT}login (not found)`)
     })
 
     it('settles an addMedia that was refused', async () => {
       const none = bench({ platform, refuseAfter: 0 })
       await assert.rejects(
         none.add(),
-        /^Error: Photo library: could not add login \(COMMAND_FAILED\)$/
+        /could not add login: MasonError: addMedia failed at .*COMMAND_FAILED/
       )
       await none.library.end()
       assert.deepEqual(none.states(), ['removed'])
@@ -358,18 +425,85 @@ for (const platform of ['ios', 'android'] as Platform[])
     })
 
     it('deletes nothing on a wrong count', async () => {
-      for (const wrong of [{ miscount: 1 }, { misconfirm: 1 }]) {
-        const b = bench({ platform, others: crowd(platform), ...wrong })
+      for (const texts of [ELEVEN, { login: 'text' }])
+        for (const [wrong, said] of [
+          // Files shows the count from its first file on, Photos at the end:
+          [
+            { miscount: 1 },
+            platform === 'ios'
+              ? /Photos counts other pictures as selected/
+              : /Files selected nothing, or other files too/
+          ],
+          [
+            { miscount: 1, miscountFrom: Object.keys(texts).length },
+            platform === 'android' && texts !== ELEVEN
+              ? /Files selected nothing, or other files too/
+              : /counts other (pictures|files) as selected/
+          ],
+          [{ misconfirm: 1 }, /asks to delete another count/]
+        ] as const) {
+          const b = bench({ platform, others: crowd(platform), ...wrong })
+          await b.add(texts)
+          const before = b.phone.pictures.length
+          await b.library.end()
+          assert.equal(b.phone.pictures.length, before)
+          assert.deepEqual(new Set(b.states()), new Set(['left']))
+          assert.match(b.lines.join('\n'), said)
+          assert.ok(!quotes(b))
+          // The selection goes off the screen, and its app is stopped:
+          const { calls } = b.phone
+          const cancelled = calls.findIndex(
+            ({ command, params }) =>
+              command === 'tapOn' && params.text === '^Cancel$'
+          )
+          assert.ok(cancelled > 0)
+          assert.equal(calls[cancelled + 1].command, 'killApp')
+          assert.match(calls[cancelled + 1].params.appId, /apple|google/)
+        }
+    })
+
+    it('calls no image removed that Photos or Files did not show gone', async () => {
+      for (const [fault, said] of [
+        [{ noDelete: true }, /offers no Delete/],
+        [{ deadConfirm: true }, /did not take the confirmation/],
+        [{ lostScreen: true }, /did not (show its library|search the folder)/]
+      ] as const) {
+        const b = bench({ platform, others: crowd(platform), ...fault })
         await b.add(ELEVEN)
-        const before = b.phone.pictures.length
         await b.library.end()
-        assert.equal(b.phone.pictures.length, before)
+        assert.equal(ours(b).length, 11)
         assert.deepEqual(b.states(), Array(11).fill('left'))
-        assert.ok(!quotes(b))
+        assert.equal(b.library.fault(), `${LEFT}${allOf('not deleted')}`)
+        assert.match(b.lines.join('\n'), said)
+        assert.equal(b.phone.front(), 'home')
       }
     })
 
-    it('ends at the deadline, and sends nothing after it', async () => {
+    it('finds what a deletion left, past the first screen too', async () => {
+      const b = bench({ platform, others: crowd(platform), keeps: 10 })
+      await b.add(ELEVEN)
+      await b.library.end()
+      assert.equal(ours(b).length, 10)
+      assert.equal(b.states().filter(state => state === 'removed').length, 1)
+      assert.equal(b.states().filter(state => state === 'left').length, 10)
+    })
+
+    it('stops the scenario’s app before it opens the pictures', async () => {
+      const b = bench({ platform })
+      await b.add()
+      await b.library.end()
+      const { calls } = b.phone
+      const stopped = calls.findIndex(
+        ({ command, params }) =>
+          command === 'killApp' && params.appId === 'app.edge.develop'
+      )
+      const opened = calls.findIndex(({ params }) =>
+        /apple|google/.test(params.appId)
+      )
+      assert.ok(stopped > 0 && stopped < opened)
+    })
+
+    it('ends at the deadline, and then only leaves the pictures', async () => {
       // One that never answers, and one that is still at work:
       for (const at of ['attach', 'copyTextFrom']) {
         let release = (): void => {}
@@ -381,18 +515,30 @@ for (const platform of ['ios', 'android'] as Platform[])
               release = resolve
               setImmediate(() => {
                 b.expire()
+                b.expire(LEAVE_MS)
               })
             })
           }
         })
         await b.add(ELEVEN)
         await b.library.end()
-        assert.deepEqual(b.deadlines, [CLEAN_MS])
+        assert.deepEqual(b.deadlines, [TAKE_OVER_MS, CLEAN_MS, LEAVE_MS])
         assert.deepEqual(b.states(), Array(11).fill('left'))
-        const sent = b.phone.calls.length
+        const showing =
+          at === 'attach' ? '; phone-1 may still show its pictures' : ''
+        assert.equal(
+          b.library.fault(),
+          `${LEFT}${allOf('not deleted')}${showing}`
+        )
+        const { calls } = b.phone
+        if (at === 'copyTextFrom') {
+          assert.equal(calls[calls.length - 1].command, 'pressKey')
+          assert.equal(b.phone.front(), 'home')
+        }
+        const sent = calls.length
         release()
-        await new Promise(resolve => setTimeout(resolve, 20))
-        assert.equal(b.phone.calls.length, sent)
+        await turn()
+        assert.equal(calls.length, sent)
         assert.deepEqual(b.states(), Array(11).fill('left'))
       }
     })
@@ -403,8 +549,8 @@ for (const platform of ['ios', 'android'] as Platform[])
         platform,
         before: command => {
           if (command === 'addMedia' || command === 'attach') return
-          if (isAway && command !== 'pressKey')
-            throw new Error('a call after Mason went away')
+          if (command === 'pressKey') return
+          if (isAway) throw new Error('a call after Mason went away')
           isAway = true
           throw new MasonError({
             code: 'DAEMON_UNAVAILABLE',
@@ -422,9 +568,10 @@ for (const platform of ['ios', 'android'] as Platform[])
 
 describe('end', () => {
   it('attaches again through a lost connection, but not for ever', async () => {
-    for (const [losses, state] of [
-      [ATTACH_TRIES - 1, 'removed'],
-      [ATTACH_TRIES, 'left']
+    // The one more after the last try is to press Home:
+    for (const [losses, state, attaches] of [
+      [ATTACH_TRIES - 1, 'removed', ATTACH_TRIES],
+      [ATTACH_TRIES, 'left', ATTACH_TRIES + 1]
     ] as const) {
       let lost = 0
       const b = bench({
@@ -436,14 +583,14 @@ describe('end', () => {
       await b.add()
       await b.library.end()
       assert.deepEqual(b.states(), [state])
-      assert.equal(b.attaches.length, ATTACH_TRIES)
+      assert.equal(b.attaches.length, attaches)
     }
   })
 
   it('runs once for two callers, and takes the phone over first', async () => {
     const order: string[] = []
     const b = bench({
-      takeOver: async () => {
+      idle: async () => {
         order.push('taken over')
       },
       before: command => {
@@ -457,6 +604,197 @@ describe('end', () => {
     await Promise.all(both)
     assert.deepEqual(order.slice(0, 3), ['addMedia', 'taken over', 'attach'])
     assert.equal(order.filter(step => step === 'taken over').length, 1)
+  })
+
+  it('waits for the scenario’s call, but not for ever, and gives the removal its whole time', async () => {
+    // Longer than the longest wait a spec with photos can send:
+    assert.ok(TAKE_OVER_MS >= 2 * WAIT_STEP_MS)
+    const b = bench({
+      idle: async () => {
+        await new Promise(() => {})
+      }
+    })
+    await b.add()
+    const ending = b.library.end()
+    await turn()
+    assert.deepEqual(b.deadlines, [TAKE_OVER_MS])
+    assert.equal(b.attaches.length, 0)
+    b.expire(TAKE_OVER_MS)
+    await ending
+    assert.deepEqual(b.deadlines, [TAKE_OVER_MS, CLEAN_MS, LEAVE_MS])
+    assert.deepEqual(b.states(), ['removed'])
+  })
+
+  it('keeps a final state when addMedia answers late', async () => {
+    for (const isThere of [true, false]) {
+      const b = bench()
+      const device = b.phone.device()
+      const { addMedia } = device
+      let answer = (): void => {}
+      device.addMedia = async (params: any) => {
+        if (isThere) await addMedia(params)
+        await new Promise<void>(resolve => {
+          answer = resolve
+        })
+        return await addMedia({ files: [] })
+      }
+      const adding = b.library.add('phone', device, { login: 'text' })
+      await turn()
+      const ending = b.library.end()
+      await turn()
+      // Its answer is waited for, although the scenario's calls have ended:
+      assert.equal(b.attaches.length, 0)
+      b.expire(TAKE_OVER_MS)
+      await ending
+      const state = isThere ? 'removed' : 'left'
+      const fault = isThere ? undefined : `${LEFT}login (not found)`
+      assert.deepEqual(b.states(), [state])
+      assert.equal(b.library.fault(), fault)
+      answer()
+      await adding
+      assert.deepEqual(b.states(), [state])
+      assert.equal(b.library.fault(), fault)
+    }
+  })
+
+  it('names every image as left while the removal still runs', async () => {
+    const b: Bench = bench({
+      before: command => {
+        if (command === 'launchApp') faults.push(b.library.fault())
+      }
+    })
+    const faults: Array<string | undefined> = []
+    await b.add(ELEVEN)
+    assert.equal(b.library.fault(), `${LEFT}${allOf('not deleted')}`)
+    await b.library.end()
+    assert.equal(
+      faults[0],
+      `${LEFT}${allOf('not deleted')}; phone-1 may still show its pictures`
+    )
+    assert.equal(b.library.fault(), undefined)
+  })
+
+  it('ends well when photos.json cannot be written', async () => {
+    const b = bench()
+    await b.add(ELEVEN)
+    rmSync(b.runDir, { recursive: true })
+    await b.library.end()
+    assert.equal(b.phone.pictures.length, 0)
+    assert.equal(b.library.fault(), undefined)
+    assert.match(
+      b.lines.join('\n'),
+      /could not write photos\.json: Error: ENOENT/
+    )
+  })
+
+  it('cleans a phone whatever becomes of another', async () => {
+    const never = async (command: string): Promise<void> => {
+      if (command !== 'addMedia') await new Promise(() => {})
+    }
+    for (const fault of [{ miscount: 1 }, { before: never }]) {
+      const b = bench({ ...fault, tablet: {} })
+      await b.add()
+      await b.library.add('tablet', b.tablet!.device(), { other: 'text' })
+      const ending = b.library.end()
+      await turn()
+      assert.equal(b.tablet!.pictures.length, 0)
+      assert.equal(b.tablet!.front(), 'home')
+      b.expire()
+      await turn()
+      b.expire(LEAVE_MS)
+      await turn()
+      b.expire(LEAVE_MS)
+      await ending
+      assert.deepEqual(b.states(), ['left', 'removed'])
+      assert.match(b.lines.join('\n'), /phone-1: /)
+      assert.doesNotMatch(b.lines.join('\n'), /tablet-1: /)
+    }
+  })
+
+  it('says a fault of its own by name and message, and hides a secret in it', async () => {
+    remember('a-secret-value')
+    const b = bench({
+      prompts: 1,
+      sleep: async () => {
+        throw new TypeError('no a-secret-value here')
+      }
+    })
+    await b.add()
+    await b.library.end()
+    assert.ok(
+      b.lines.includes('photo library: phone-1: TypeError: no <hidden> here'),
+      b.lines.join('\n')
+    )
+    assert.deepEqual(b.states(), ['left'])
+    assert.equal(b.phone.front(), 'home')
+    const early = bench({
+      idle: () => {
+        throw new TypeError('no client')
+      }
+    })
+    await early.add()
+    await early.library.end()
+    assert.ok(
+      early.lines.includes(
+        'photo library: the removal broke: TypeError: no client'
+      )
+    )
+    assert.deepEqual(early.states(), ['left'])
+  })
+
+  it('attaches no more once the deadline passed between two tries', async () => {
+    let attaches = 0
+    const b: Bench = bench({
+      before: command => {
+        if (command !== 'attach' || ++attaches > 1) return
+        throw new MasonError({ code: 'DAEMON_UNAVAILABLE', message: 'x' })
+      },
+      sleep: async () => {
+        b.expire()
+        await turn()
+      }
+    })
+    await b.add()
+    await b.library.end()
+    await turn()
+    // The second is the one that presses Home:
+    assert.equal(attaches, 2)
+    assert.deepEqual(
+      b.phone.calls.map(({ command }) => command),
+      ['addMedia', 'pressKey']
+    )
+  })
+
+  it('leaves the pictures through a new session when the old one fails', async () => {
+    for (const isDead of [false, true]) {
+      let presses = 0
+      const b = bench({
+        before: command => {
+          if (command === 'pressKey' && (++presses === 1 || isDead))
+            throw new MasonError({ code: 'DEVICE_ERROR', message: 'IMG_1' })
+        }
+      })
+      await b.add()
+      await b.library.end()
+      assert.deepEqual(b.states(), ['removed'])
+      assert.equal(presses, 2)
+      assert.equal(b.attaches[1].noCaptures, true)
+      assert.equal(
+        b.library.fault(),
+        isDead ? 'phone-1 may still show its pictures' : undefined
+      )
+      assert.ok(!quotes(b))
+    }
+  })
+
+  it('finds the images in a zone that is not a full hour from UTC', async () => {
+    for (const zone of [330, 345, -210]) {
+      const b = bench({ zone, others: crowd('ios') })
+      await b.add(ELEVEN)
+      await b.library.end()
+      assert.deepEqual(b.states(), Array(11).fill('removed'))
+      assert.equal(ours(b).length, 0)
+    }
   })
 
   it('removes them with the home screen in front, and reads no screen whole', async () => {
@@ -482,7 +820,7 @@ describe('end', () => {
 
   it('touches no phone when no image was added', async () => {
     const b = bench({
-      takeOver: async () => {
+      idle: async () => {
         throw new Error('taken over')
       }
     })
