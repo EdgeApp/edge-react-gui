@@ -880,6 +880,14 @@ describe('validate', () => {
     expect(problemsOf({ world: 'fresh', funds: true, cli: true })).toEqual([])
   })
 
+  it('checks that photos is a boolean', () => {
+    const file = writeTree()
+    const problemsOf = (photos: unknown): string[] =>
+      validateSpec({ ...good, photos }, file, dir, loaders)
+    expect(problemsOf('yes')).toEqual(['photos must be a boolean'])
+    expect(problemsOf(true)).toEqual([])
+  })
+
   it("checks one figure of minutes, or each scenario's own", () => {
     const file = writeTree()
     const two = { go: async () => {}, stop: async () => {} }
