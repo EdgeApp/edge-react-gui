@@ -70,6 +70,7 @@ export default defineHarness({
   world: 'fresh',
   apps: ['edge-ios', 'edge-android'],
   cli: true,
+  showsKeys: true,
   minutes: 7,
   scenarios: {
     async enableAndLogin(ctx) {

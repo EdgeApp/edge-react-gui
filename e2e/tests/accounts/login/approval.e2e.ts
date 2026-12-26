@@ -62,6 +62,7 @@ export default defineHarness({
   stack: 'isolated',
   world: 'fresh',
   cli: true,
+  showsKeys: true,
   apps: ['edge-ios', 'edge-android'],
   minutes: { cliApproves: 5, cliRejects: 8 },
   scenarios: {
