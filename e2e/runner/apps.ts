@@ -45,9 +45,10 @@ import { type EdgeDevice, masonCodeOf } from '../core/device'
 import { stackLinkOf } from '../core/stackLink'
 import { DEVELOP_APP, PRODUCTION_APP } from './compositions/build/mason'
 import { type LockOptions, withDirLock } from './compositions/dirLock'
+import { settles } from './contain'
 import type { DevicesClient } from './devices'
 import { HarnessFault } from './errors'
-import { outageOf } from './masonOutage'
+import { mayAttachAgain, outageOf } from './masonOutage'
 
 export type AppPhase = 'installApp' | 'clearState' | 'stackLink' | 'launch'
 
@@ -502,6 +503,73 @@ export async function stopApp(
 }
 
 /**
+ * The longest a phone that shows a key is held for its app to stop.
+ * `INTERRUPTED_WAIT_MS` (lanes.ts) holds it: raise that one with it.
+ */
+export const HIDE_KEYS_MS = 30_000
+
+/** How often `hideKeys` asks for a phone that Mason does not answer for. */
+export const HIDE_KEYS_ATTACHES = 3
+
+/**
+ * Stops the app of a scenario that shows a key or a seed, before the phone's
+ * next holder, whose attach may capture again, finds it on the screen. Nothing
+ * is captured. Answers whether the app stopped. Never throws, and takes at
+ * most `ms`, since the phone and the stack are let go after it.
+ *
+ * The client may be the one that sends nothing again, and its connection may
+ * have closed since the scenario's last call, so an attach that does not get
+ * through (`mayAttachAgain`) is sent again. An attach is safe twice.
+ */
+export async function hideKeys(
+  ctx: AppsContext,
+  app: InstalledApp,
+  ms: number = HIDE_KEYS_MS
+): Promise<boolean> {
+  const sleep =
+    ctx.sleep ??
+    (async (wait: number) => {
+      await new Promise(resolve => setTimeout(resolve, wait))
+    })
+  let isLate = false
+  const attach: DevicesClient['attach'] = async (...args) => {
+    for (let tries = 1; ; ++tries) {
+      try {
+        return await ctx.devices.attach(...args)
+      } catch (error) {
+        if (tries === HIDE_KEYS_ATTACHES || !mayAttachAgain(error)) throw error
+        ctx.say(
+          `${app.deviceId}: Mason did not answer the attach that stops the app; asking again`
+        )
+      }
+      await sleep(1_000)
+      if (isLate) throw new HarnessFault('out of time')
+    }
+  }
+  const devices = { ...ctx.devices, attach }
+  try {
+    const work = stopApp({ ...ctx, devices, noCaptures: true }, app)
+    if (!(await settles(work, ms))) {
+      isLate = true
+      throw new HarnessFault(`no answer within ${ms / 1000} s`)
+    }
+    await work
+    return true
+  } catch (error) {
+    ctx.say(
+      `${app.deviceId}: could not stop the app that shows a key: ${messageOf(
+        error
+      )}`
+    )
+    return false
+  }
+}
+
+/** What makes a run or a lane a harness error when `hideKeys` could not. */
+export const keyMayShow = ({ deviceId }: InstalledApp): string =>
+  `${deviceId} may still show a key or a seed`
+
+/**
  * Clears the app on a phone a lane signed in to a secret world's account on,
  * before the phone goes back to Mason: else the next holder would open Edge
  * to that account's username, its login stash (the PIN key with it) still on
@@ -534,9 +602,9 @@ export async function clearApp(
  * Puts a phone back as a scenario should leave it, for one that could not:
  * the notifications away and the home screen up, then a detach, which ends a
  * recording left running. Nothing is captured meanwhile, since the scenario may
- * have left the phone's pictures on screen. On an iPhone, Notification Center is
- * the Cover Sheet: while it is down the phone counts as locked, and the next
- * stack link fails.
+ * have left the phone's pictures or a key on screen. On an iPhone, Notification
+ * Center is the Cover Sheet: while it is down the phone counts as locked, and
+ * the next stack link fails.
  */
 export async function putPhoneBack(
   ctx: AppsContext,

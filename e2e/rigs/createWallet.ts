@@ -27,6 +27,22 @@ import { tapCenter, tapFirm } from './tap'
  */
 const FIELD_INPUT = 'undefined.textInput'
 const FIELD_CLEAR = 'undefined.clearIcon'
+/** What an iPhone's read calls a field of one line and one of more. */
+const IOS_FIELDS = ['TextField', 'TextView']
+const CREATE_LIST_TITLE = 'Choose Wallets to Add'
+
+/**
+ * Whether an element is one of those fields. An iPhone loses the id of a field
+ * that had other lines the last time: React Native makes a new input in the
+ * view it uses again, and names it only if its `testID` changed, which between
+ * these two scenes it does not. So from the second list on, a field there may
+ * have no id. Android keeps it, and calls every text a `TextView`.
+ */
+const isField =
+  (platform: string) =>
+  ({ id = '', type = '' }: ReadElement): boolean =>
+    id === FIELD_INPUT ||
+    (platform === 'ios' && id === '' && IOS_FIELDS.includes(type))
 
 /** What every row of the create list has its id start with. */
 const ROW_PREFIX = 'createWalletRow.'
@@ -74,8 +90,51 @@ export async function openCreateList(
 ): Promise<void> {
   const device = ctx.device(role)
   await tapFirm(device, { id: 'addButton' })
-  // Assets has a search with the same hint, so the field's id says which:
-  await device.assertVisible({ id: FIELD_INPUT, timeout: ELEMENT_TIMEOUT_MS })
+  // Not the search field, whose id an iPhone may lack (`isField`):
+  await device.assertVisible({
+    text: CREATE_LIST_TITLE,
+    timeout: ELEMENT_TIMEOUT_MS
+  })
+}
+
+/**
+ * Puts the cursor in the create list's search. An iPhone's read has the field
+ * while the list still slides in, so the tap waits until a read has it where
+ * the last read that had it did.
+ */
+async function focusSearch(
+  ctx: EdgeE2eContext,
+  role: string | undefined,
+  limits: ReadTiming & { limitMs: number }
+): Promise<void> {
+  const device = ctx.device(role)
+  const platform = ctx.platform(role)
+  if (platform === 'android') {
+    await tapFirm(device, { id: FIELD_INPUT })
+    return
+  }
+  let seen: Placed | undefined
+  const field = await readScreen(
+    device,
+    screen => {
+      const before = seen
+      const shown = elementsIn(screen).filter(isPlaced).find(isField(platform))
+      if (shown == null) return undefined
+      seen = shown
+      return before != null && samePlace(before.bounds, shown.bounds)
+        ? shown
+        : undefined
+    },
+    limits
+  )
+  if (field == null) {
+    throw new CheckpointFailure(
+      seen == null
+        ? 'The create list did not show its search field'
+        : "The create list's search field never came to rest, so nothing was typed"
+    )
+  }
+  await tapCenter(device, field)
 }
 
 /** The create list's rows in one read, from the top. */
@@ -126,7 +185,8 @@ export async function selectAssets(
   const device = ctx.device(role)
   const limits = { ...timing, limitMs: ELEMENT_TIMEOUT_MS }
   const started = now()
-  await tapFirm(device, { id: FIELD_INPUT })
+  const isSearch = isField(ctx.platform(role))
+  await focusSearch(ctx, role, limits)
   let tapped = 0
   for (const { search, rows, fromBuild = [] } of groups) {
     const ids = rows.map(key => `${ROW_PREFIX}${key}`)
@@ -137,7 +197,7 @@ export async function selectAssets(
       device,
       screen => {
         const elements = elementsIn(screen)
-        const field = elements.find(({ id }) => id === FIELD_INPUT)
+        const field = elements.find(isSearch)
         held = field == null ? undefined : field.text ?? ''
         listed = listedRows(elements)
         const clear = elements.find(({ id }) => id === FIELD_CLEAR)
@@ -236,7 +296,7 @@ export async function selectAssets(
     }
     // It empties the field and leaves it the focus, if it has it:
     await tapCenter(device, clear)
-    if (covered.length > 0) await tapFirm(device, { id: FIELD_INPUT })
+    if (covered.length > 0) await focusSearch(ctx, role, limits)
   }
   ctx.log(
     `create list: ${tapped} rows tapped by ${groups.length} searches in ${
@@ -424,33 +484,36 @@ export async function createSelected(
 }
 
 export interface ImportOptions extends CreateOptions {
-  /** Never fund it, and never quote it. */
-  seed: string
-  birthdayHeight: string
+  /** The seed or the private key. Never fund it, and never quote it. */
+  importText: string
+  /** Given when one of the picked assets asks for it, and only then. */
+  birthdayHeight?: string
 }
 
 /**
- * Imports a seed into what `selectAssets` picked, one of which asks for a
- * birthday height, and waits on the completion scene until every wallet has
- * finished. As in `createSelected`, one that failed has finished too, so the
- * caller proves that the wallets exist.
+ * Imports a seed or a private key into what `selectAssets` picked, and waits
+ * on the completion scene until every wallet has finished. As in
+ * `createSelected`, one that failed has finished too, so the caller proves
+ * that the wallets exist.
  *
- * The seed is on the screen from the moment it is typed until the import
- * scene goes. Mason keeps a screenshot of a step that fails, so between the
- * two only the steps that cannot be avoided run, and every wait is a read.
+ * The text is on the screen from the moment it is typed until the import
+ * scene goes. The spec declares `showsKeys: true`, without which Mason keeps
+ * a screenshot and a hierarchy of a step that fails there. Between the two,
+ * only the steps that cannot be avoided run, and every wait is a read.
  */
 export async function importSelected(
   ctx: EdgeE2eContext,
   opts: ImportOptions,
   role?: string
 ): Promise<void> {
-  const { names, seed, birthdayHeight, waitMs, ...timing } = opts
+  const { names, importText, birthdayHeight, waitMs, ...timing } = opts
   const { now = Date.now } = timing
   const device = ctx.device(role)
   await leaveCreateList(device)
   await tapFirm(device, { text: 'Import Wallets' })
 
-  await typeKeys(device, seed, birthdayHeight, timing)
+  const fieldsIn = fieldsOn(ctx.platform(role))
+  await typeKeys(device, fieldsIn, importText, birthdayHeight, timing)
   await tapFirm(device, NEXT_BUTTON)
 
   const started = now()
@@ -459,9 +522,11 @@ export async function importSelected(
     device,
     screen => {
       const elements = elementsIn(screen)
-      onScene = fieldsIn(screen).length === 2 || elements.some(isImportText)
+      onScene =
+        fieldsIn(screen).length === fieldCount(birthdayHeight) ||
+        elements.some(isImportText)
       if (elements.some(({ text }) => text === MIGRATE)) return { failed: '' }
-      const refused = refusalIn(elements, seed)
+      const refused = refusalIn(elements, importText)
       return refused == null ? undefined : { failed: refused }
     },
     { ...timing, limitMs: waitMs }
@@ -492,38 +557,47 @@ export async function importSelected(
 }
 
 /** The import scene's fields, from the top. */
-const fieldsIn = (screen: HierarchyNode): Placed[] =>
-  elementsIn(screen)
-    .filter(({ id }) => id === FIELD_INPUT)
-    .filter(isPlaced)
-    .sort((a, b) => middle(a.bounds) - middle(b.bounds))
+const fieldsOn =
+  (platform: string) =>
+  (screen: HierarchyNode): Placed[] =>
+    elementsIn(screen)
+      .filter(isField(platform))
+      .filter(isPlaced)
+      .sort((a, b) => middle(a.bounds) - middle(b.bounds))
+
+/** How many it has: the key's, and the height's if an asset asks for one. */
+const fieldCount = (birthdayHeight: string | undefined): number =>
+  birthdayHeight == null ? 1 : 2
 
 /** Whether an element is the import scene's own text. */
 const isImportText = ({ text }: ReadElement): boolean =>
   text?.startsWith(IMPORT_TEXT) === true
 
 /**
- * Types the birthday height and then the seed, and reads both back. The app
- * refuses a chain it cannot import before it opens this scene, so the wait for
- * the fields ends with what that modal says.
+ * Types the birthday height, if the scene asks for one, and then the key, and
+ * reads back what it typed. The app refuses a chain it cannot import before it
+ * opens this scene, so the wait for the fields ends with what that modal says.
  *
- * Both fields are in a read while the scene still slides in, so the first tap
- * waits until a read has its field where the last read that had it did; a
- * read without the field between the two changes nothing. When the limit
- * passes with one read that had it, or with a last read that lacked it, as
- * after a read that stalled, one more read compares with the last that had
- * it: only two reads that had the field in different places mean it never
- * came to rest. The seed's field
- * needs one read, as the scene has come to rest by the time the height's
+ * The fields are in a read while the scene still slides in, so the first tap,
+ * on the height's field or without one on the key's, waits until a read has its
+ * field where the last read that had it did; a read without the field between
+ * the two changes nothing. When the limit passes with one read that had it, or
+ * with a last read that lacked it, as after a read that stalled, one more read
+ * compares with the last that had it: only two reads that had the field in
+ * different places mean it never came to rest. After the height, the key's
+ * field needs one read, as the scene has come to rest by the time the height's
  * digits are typed.
  */
 async function typeKeys(
   device: EdgeDevice,
-  seed: string,
-  birthdayHeight: string,
+  fieldsIn: (screen: HierarchyNode) => Placed[],
+  importText: string,
+  birthdayHeight: string | undefined,
   timing: ReadTiming
 ): Promise<void> {
   const limits = { ...timing, limitMs: ELEMENT_TIMEOUT_MS }
+  const count = fieldCount(birthdayHeight)
+  const firstField = birthdayHeight == null ? 'key' : 'birthday height'
   const typeIn = async (
     at: number,
     texts: string[],
@@ -533,10 +607,10 @@ async function typeKeys(
     const readOf = (
       screen: HierarchyNode
     ): { refused?: string; field?: Placed } => {
-      const refused = refusalIn(elementsIn(screen), seed)
+      const refused = refusalIn(elementsIn(screen), importText)
       if (refused != null) return { refused }
       const fields = fieldsIn(screen)
-      return { field: fields.length === 2 ? fields[at] : undefined }
+      return { field: fields.length === count ? fields[at] : undefined }
     }
     let last: Placed | undefined
     // The last read that had the field, and how many reads did:
@@ -564,7 +638,7 @@ async function typeKeys(
       const read = readOf(await device.hierarchy())
       if (read.refused == null && read.field == null) {
         throw new CheckpointFailure(
-          `The import scene's birthday height field was seen ${
+          `The import scene's ${firstField} field was seen ${
             seenReads === 1 ? 'once ' : ''
           }and then not again, so nothing was typed`
         )
@@ -577,17 +651,21 @@ async function typeKeys(
     if (found?.field == null) {
       throw new CheckpointFailure(
         seen == null
-          ? 'The import scene did not show a field for the key and one for the birthday height'
-          : "The import scene's birthday height field never came to rest: no read had it where the last read that had it did, so nothing was typed"
+          ? birthdayHeight == null
+            ? 'The import scene did not show one field, for the key'
+            : 'The import scene did not show a field for the key and one for the birthday height'
+          : `The import scene's ${firstField} field never came to rest: no read had it where the last read that had it did, so nothing was typed`
       )
     }
     await tapCenter(device, found.field)
     for (const text of texts) await device.inputText({ text })
   }
-  // The seed last, so that the fewest steps run while it shows. An iPhone
+  // The key last, so that the fewest steps run while it shows. An iPhone
   // drops digits from a number field when they come in one step:
-  await typeIn(1, Array.from(birthdayHeight), true)
-  await typeIn(0, [seed], false)
+  if (birthdayHeight != null) {
+    await typeIn(1, Array.from(birthdayHeight), true)
+  }
+  await typeIn(0, [importText], birthdayHeight == null)
 
   // The keyboard covers Next, and an iPhone's has no key that puts it away. A
   // tap on the scene's text does:
@@ -597,7 +675,7 @@ async function typeKeys(
     limits
   )
   if (text == null) {
-    // It has just shown both fields, so the app left it or crashed:
+    // It has just shown its fields, so the app left it or crashed:
     throw new CheckpointFailure(
       'The import scene no longer shows its text after the key was typed'
     )
@@ -609,15 +687,18 @@ async function typeKeys(
     device,
     screen => {
       const fields = fieldsIn(screen)
-      if (fields.length !== 2) {
-        wrong =
-          'The import scene no longer shows its two fields after the key was typed'
+      if (fields.length !== count) {
+        wrong = `The import scene no longer shows its ${
+          count === 1 ? 'field' : 'two fields'
+        } after the key was typed`
         return undefined
       }
       const [key, height] = fields
       const differs = [
-        ...(key.text === seed ? [] : ['key']),
-        ...(height.text === birthdayHeight ? [] : ['birthday height'])
+        ...(key.text === importText ? [] : ['key']),
+        ...(birthdayHeight == null || height.text === birthdayHeight
+          ? []
+          : ['birthday height'])
       ]
       wrong = `The import scene's ${differs.join(
         ' and '
@@ -632,13 +713,16 @@ async function typeKeys(
 /**
  * What an "Import Key Failed" modal says, or undefined when none shows. Its
  * message names the chains, unless every one refused the key: then it asks for
- * another key and names none. The scene behind it may still hold the seed,
+ * another key and names none. The scene behind it may still hold the key,
  * which is left out.
  */
-function refusalIn(elements: ReadElement[], seed: string): string | undefined {
+function refusalIn(
+  elements: ReadElement[],
+  importText: string
+): string | undefined {
   const texts = elements
     .map(({ text }) => text ?? '')
-    .filter(text => text !== '' && !text.includes(seed))
+    .filter(text => text !== '' && !text.includes(importText))
   const at = texts.indexOf(IMPORT_FAILED)
   return at < 0 ? undefined : texts.slice(at, at + 2).join(': ')
 }

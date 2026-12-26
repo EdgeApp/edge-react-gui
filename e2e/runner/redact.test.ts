@@ -1,8 +1,16 @@
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 
+import { HarnessError } from '../core/result'
 import { newCredentials } from './freshAccount'
-import { forgetAll, hide, isRemembered, remember } from './redact'
+import {
+  forgetAll,
+  hide,
+  isRemembered,
+  remember,
+  rememberedRunKeys,
+  rememberRunKey
+} from './redact'
 
 describe('redact', () => {
   afterEach(() => {
@@ -49,6 +57,22 @@ describe('redact', () => {
     assert.equal(hide('short12'), 'short12')
     remember('exactly8')
     assert.ok(isRemembered('exactly8'))
+  })
+
+  it('refuses a one-run key it could not search for, and quotes none', () => {
+    for (const key of ['', 'short12'])
+      assert.throws(
+        () => {
+          rememberRunKey(key)
+        },
+        (error: unknown) =>
+          error instanceof HarnessError &&
+          error.message.includes('fewer than 8 characters') &&
+          !error.message.includes('short12')
+      )
+    assert.deepEqual(rememberedRunKeys(), [])
+    rememberRunKey('exactly8')
+    assert.deepEqual(rememberedRunKeys(), ['exactly8'])
   })
 
   it('hides the longest secret first', () => {

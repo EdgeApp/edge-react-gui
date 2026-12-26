@@ -63,8 +63,10 @@ import type { WorldFiles } from '../stack/world'
 import {
   type AppPhase,
   clearApp,
+  hideKeys,
   installBuild,
   type InstalledApp,
+  keyMayShow,
   localBuild,
   pointAtStack,
   stopApp
@@ -106,6 +108,7 @@ import {
 import {
   type AppKind,
   type Handoff,
+  needsNoCaptures,
   type NormalizedNeeds,
   type PushMode,
   pushModeOf,
@@ -124,7 +127,12 @@ import {
   procureDevice,
   type Timers
 } from './mesh'
-import { makeOneRunSeed } from './oneRun'
+import {
+  findRunKeys,
+  makeOneRunKeys,
+  makeOneRunSeed,
+  type OneRunKeys
+} from './oneRun'
 import { makePhotoLibrary, type PhotoLibrary, type PhotoPhone } from './photos'
 import { hide } from './redact'
 import type { WorldStore } from './secretWorlds'
@@ -180,6 +188,12 @@ export interface LanePhone {
   noCaptures?: boolean
   /** The images of the scenario that runs now, for a signal to the lane. */
   photoLibrary?: PhotoLibrary
+  /**
+   * Set from the start of a scenario that shows a key or a seed until its app
+   * is stopped, since the phone may show it all that time. It has every later
+   * device call of that scenario refused.
+   */
+  endKeyScenario?: () => void
 }
 
 export interface RunOptions {
@@ -280,6 +294,8 @@ export interface RunDeps {
   signals?: RunSignals
   /** ABANDONED_WAIT_MS, unless a test gives another. */
   abandonedWaitMs?: number
+  /** HIDE_KEYS_MS, unless a test gives another. */
+  hideKeysMs?: number
 }
 
 export interface RunnerRecord {
@@ -617,12 +633,14 @@ export async function runTest(
   let status: RunStatus = 'harness-error'
   let reason: string | undefined
   let ranOn: string[] | undefined
-  // The spec may show the phone's pictures, so no attach captures:
+  // The spec shows a key or the phone's pictures, so no attach captures:
   let noCaptures = false
   // Why a phone may still hold a secret world's sign-in:
   let uncleared: string | undefined
   // The app as this run installed it on each phone it holds itself:
   const installed: InstalledApp[] = []
+  // The app on each of those that may show the scenario's key or seed:
+  let showing: InstalledApp[] = []
 
   // Step 11, the releases and the stack, which the run's `finally` runs,
   // and which a signal (signals.ts) runs too:
@@ -652,10 +670,13 @@ export async function runTest(
                 buildsDir: config.buildsDir,
                 download: deps.download,
                 say,
-                // Its last screen may show the phone's pictures:
+                // Its last screen may show a key, or the phone's pictures:
                 noCaptures
               },
               app
+            )
+            showing = showing.filter(
+              ({ deviceId }) => deviceId !== app.deviceId
             )
           } catch (error) {
             const why = `could not clear the app on ${
@@ -666,6 +687,21 @@ export async function runTest(
             status = 'harness-error'
             reason = reason == null ? why : `${why}; ${reason}`
           }
+      // What still shows a key or a seed is named by `finish`:
+      if (showing.length > 0 && watch != null) {
+        const { client: devices } = watch.takeOver()
+        const ctx = {
+          devices,
+          buildsDir: config.buildsDir,
+          download: deps.download,
+          say,
+          sleep: deps.sleep
+        }
+        const stopped = await Promise.all(
+          showing.map(async app => await hideKeys(ctx, app, deps.hideKeysMs))
+        )
+        showing = showing.filter((_app, i) => !stopped[i])
+      }
       for (const device of [...held].reverse())
         await releaseHeld(devices, device, say)
       // A lease granted under an outage whose answer never came back is
@@ -723,10 +759,10 @@ export async function runTest(
       if (uncleared != null) reason = `${uncleared}; ${reason}`
       delete runner.setupFailed
     }
-    // An image that may still be in a shared phone's library, whatever else
-    // ended the run, a second signal during the removal too:
-    const why = photoLibrary?.fault()
-    if (why != null) {
+    // An image that may still be in a shared phone's library, or a key on its
+    // screen, whatever else ended the run, a second signal meanwhile too:
+    for (const why of [photoLibrary?.fault(), ...showing.map(keyMayShow)]) {
+      if (why == null) continue
       status = 'harness-error'
       if (reason == null) reason = why
       else if (!reason.includes(why)) reason = `${reason}; ${why}`
@@ -743,17 +779,26 @@ export async function runTest(
     }
     if (reason != null) reason = hide(reason)
     if (runDir !== '') {
-      const merged = {
-        ...(result ?? {
-          ...partial,
-          startedAt: started.toISOString(),
-          durationMs: deps.now().getTime() - started.getTime()
-        }),
-        status,
-        ...(reason == null ? {} : { reason }),
-        runner
+      const write = (): void => {
+        writeHidden(runDir, 'result.json', {
+          ...(result ?? {
+            ...partial,
+            startedAt: started.toISOString(),
+            durationMs: deps.now().getTime() - started.getTime()
+          }),
+          status,
+          ...(reason == null ? {} : { reason }),
+          runner
+        })
       }
-      writeHidden(runDir, 'result.json', merged)
+      write()
+      // A lane searches all its scenarios wrote, and its own file, at its end:
+      const leaked = phone == null ? findRunKeys(runDir, say) : undefined
+      if (leaked != null) {
+        status = 'harness-error'
+        reason = hide(reason == null ? leaked : `${reason}; ${leaked}`)
+        write()
+      }
     }
     if (answer == null) {
       if (phone == null)
@@ -979,7 +1024,7 @@ export async function runTest(
     }
     partial.stack = { name: stack.name, commits: stack.commits }
 
-    noCaptures = needs.photos === true
+    noCaptures = needsNoCaptures(needs)
     const appsCtx = {
       noCaptures: noCaptures || phone?.noCaptures === true,
       devices,
@@ -992,6 +1037,7 @@ export async function runTest(
     if (phone?.app != null) {
       setPhase('stopApp', surface.roles[0].role, phone.app.deviceId)
       await stopApp(appsCtx, phone.app)
+      phone.endKeyScenario = undefined
     }
     setPhase('restore')
     const fixtures: Record<string, string> = {}
@@ -1149,14 +1195,19 @@ export async function runTest(
     // cannot be set up (its home, the bundle's copy or cli.log) is a setup
     // failure, reported where it happened.
     let cliSession: CliSession | undefined
+    let oneRunKeys: OneRunKeys | undefined
     if (edgeCli != null) {
       setPhase('cli')
       // Each session signs with the stack's own cli pair:
       if (stackKeys == null) throw new Blocked(noStackKeys(stack.name))
-      cliSession = edgeCli.open({
-        stackName: stack.name,
-        runDir,
-        key: stackKeys.cli
+      const { open } = edgeCli
+      const session = { stackName: stack.name, runDir, key: stackKeys.cli }
+      cliSession = open(session)
+      oneRunKeys = makeOneRunKeys({
+        cli: cliSession,
+        open: () => open({ ...session, answers: false }),
+        runId,
+        now: deps.clock
       })
       phase = undefined
     }
@@ -1177,6 +1228,19 @@ export async function runTest(
       if (phone != null) phone.photoLibrary = photoLibrary
     }
     stopIfInterrupted()
+    if (needs.showsKeys === true) {
+      const { takeOver } = watch
+      if (phone == null)
+        showing = leased.map(({ device }) => ({
+          deviceId: device.device.id,
+          platform,
+          appId
+        }))
+      else
+        phone.endKeyScenario = () => {
+          takeOver()
+        }
+    }
     watch.startScenario()
     let containment: Containment
     let uninstall: () => void
@@ -1208,6 +1272,7 @@ export async function runTest(
               : {
                   cli: cliSession,
                   oneRunSeed: makeOneRunSeed({ cli: cliSession }),
+                  oneRunPrivateKey: oneRunKeys?.oneRunPrivateKey,
                   standingKeys: makeStandingKeys({
                     cli: cliSession,
                     store: deps.testingStore,
@@ -1257,9 +1322,14 @@ export async function runTest(
       // Before the containment goes: closing waits for the scenario's call
       // in flight, which resumes the scenario, so a stray error it throws
       // then is still contained.
-      await cliSession?.close().catch((error: unknown) => {
-        say(`the CLI session did not close: ${errorMessage(error)}`)
-      })
+      await Promise.all(
+        [cliSession, oneRunKeys].map(
+          async session =>
+            await session?.close().catch((error: unknown) => {
+              say(`the CLI session did not close: ${errorMessage(error)}`)
+            })
+        )
+      )
       // A scenario that a stray error ended still runs its own code, which
       // ends by putting the stack back as it was and writing result.json. A
       // lane's next scenario is on the same stack, so it waits for that:

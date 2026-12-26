@@ -111,6 +111,7 @@ describe('load', () => {
     assert.deepEqual(readNeeds(loose, { id: 'x', scenarios: {} }), {
       cli: false,
       photos: false,
+      showsKeys: false,
       surfaces: [],
       fixtures: [],
       secrets: []
