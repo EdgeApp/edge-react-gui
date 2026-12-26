@@ -54,11 +54,11 @@ import { masonError, openMason, outcomeOf } from './masonClient'
 export const IOS_TYPING_FREQUENCY = 10
 
 /**
- * What the phone of a scenario that adds pictures is attached with: a shared
- * phone's own pictures may be on the screen, so a failed step captures
- * nothing, and Mason deletes the session's report, which keeps its words for
- * each failed step, at the detach. Mason takes a word it does not know as
- * `on-failure`, without an error.
+ * What the phone of a scenario that adds pictures, or shows a key, is attached
+ * with: a shared phone's own pictures or the key may be on the screen, so a
+ * failed step captures nothing, and Mason deletes the session's report, which
+ * keeps its words for each failed step, at the detach. Mason takes a word it
+ * does not know as `on-failure`, without an error.
  */
 export const NO_CAPTURES = { artifacts: 'none', discardReports: true } as const
 

@@ -91,6 +91,8 @@ const CARD_PREFIX = 'notif'
 const ROW_PREFIX = 'walletListRow.'
 /** The button under the last wallet, once there are archived ones. */
 const RESTORE_WALLETS = 'Restore Wallets'
+/** The transaction list's button that opens the Receive scene. */
+export const RECEIVE = 'Receive'
 /** How far from each end of the clear part a stroke that scrolls it stays. */
 const STROKE_MARGIN = 0.2
 /** How long that stroke takes: slow, so that the list does not run on. */
@@ -152,13 +154,14 @@ async function strokeList(
 
 /**
  * Scrolls the wallet list until nothing covers or cuts an element of it, and
- * answers the read that shows so, or undefined when a wallet's menu is open,
- * which covers the list.
+ * answers the read that shows so, or undefined when something else is up: a
+ * wallet's menu, which covers the list, or what `isLeft` finds.
  */
 async function scrollClear(
   device: EdgeDevice,
   what: string,
-  find: (elements: ReadElement[]) => ReadElement | undefined
+  find: (elements: ReadElement[]) => ReadElement | undefined,
+  isLeft: (elements: ReadElement[]) => boolean = () => false
 ): Promise<HierarchyNode | undefined> {
   const size = await screenOf(device)
   let direction: 'DOWN' | 'UP' = 'DOWN'
@@ -166,7 +169,7 @@ async function scrollClear(
   for (let look = 0; look < ROW_LOOKS; ++look) {
     const screen = await device.hierarchy()
     const elements = elementsIn(screen)
-    if (menuIn(elements)) return undefined
+    if (menuIn(elements) || isLeft(elements)) return undefined
     const { top, foot } = clearBand(elements, size.height)
     const row = find(elements)?.bounds
     let place: RowPlace = 'clear'
@@ -274,6 +277,59 @@ export async function openWalletMenu(
   }
   throw new CheckpointFailure(
     `The menu of ${id} did not open after ${ROW_PRESSES} long presses`
+  )
+}
+
+/**
+ * Opens a wallet's transaction list with a tap on its row, which it first
+ * scrolls clear of what covers the list's ends. As in `openWalletMenu`, a tap
+ * that opened nothing is logged, and made again once the list was nudged. A
+ * list that was only slow to open after a tap is looked for before each of
+ * these, since the row is not on it and a stroke would scroll it.
+ */
+export async function openWallet(
+  ctx: EdgeE2eContext,
+  wallet: NamedWallet,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  const id = walletRowId(wallet.name, wallet.code)
+  const rowIn = (elements: ReadElement[]): ReadElement | undefined =>
+    elements.find(element => element.id === id)
+  let missed = 0
+  let isOpen = false
+  // An iPhone may join the button's icon to its label:
+  const isOpenLate = (elements: ReadElement[]): boolean => {
+    isOpen =
+      missed > 0 &&
+      rowIn(elements) == null &&
+      elements.some(({ text = '' }) => text.trim().endsWith(RECEIVE))
+    return isOpen
+  }
+  while (missed < ROW_PRESSES) {
+    const clear = await scrollClear(device, `the row ${id}`, rowIn, isOpenLate)
+    if (isOpen) return
+    const bounds = clear == null ? undefined : rowIn(elementsIn(clear))?.bounds
+    if (bounds == null) {
+      throw new CheckpointFailure(
+        `A wallet's menu was open where ${id} was to be tapped`
+      )
+    }
+    await tapCenter(device, { bounds })
+    const opened = await stepPassed(
+      async () =>
+        await device.assertVisible({
+          ...buttonNamed(ctx, RECEIVE, role),
+          timeout: ELEMENT_TIMEOUT_MS
+        })
+    )
+    if (opened) return
+    ctx.log(`${id}: tap ${++missed} opened no transaction list`)
+    if (isOpenLate(elementsIn(await device.hierarchy()))) return
+    if (missed < ROW_PRESSES) await nudgeList(device)
+  }
+  throw new CheckpointFailure(
+    `The transaction list of ${id} did not open after ${ROW_PRESSES} taps`
   )
 }
 

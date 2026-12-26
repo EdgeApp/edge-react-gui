@@ -1,6 +1,7 @@
 import {
   type CheckpointOptions,
   type EdgeE2eContext,
+  type OneRunKey,
   STANDING_WALLET,
   type StandingWallet
 } from '../core/context'
@@ -51,6 +52,8 @@ export interface WalletRunOptions {
   peer: () => FakePeerWallets
   /** A wallet's first address, by its id. */
   addressOf?: (walletId: string) => string
+  /** What `ctx.oneRunPrivateKey` answers for a wallet type. */
+  privateKey?: (walletType: string) => OneRunKey
   /** What `ctx.standingKeys` answers. */
   standing?: StandingWallet
   /** The peer's transactions, by wallet id, at each look. */
@@ -88,6 +91,7 @@ export async function runWalletSpec(
     plugins,
     peer,
     addressOf = () => '',
+    privateKey = () => ({ key: '', importsInto: [], isAddress: () => false }),
     standing = FAKE_STANDING,
     transactions = (): FakePeerTransactions => ({ count: 0 }),
     onSaveTxMetadata = () => {},
@@ -161,6 +165,10 @@ export async function runWalletSpec(
     oneRunSeed: async () => {
       steps.push('oneRunSeed')
       return TEST_SEED
+    },
+    oneRunPrivateKey: async (walletType: string) => {
+      steps.push(`oneRunPrivateKey ${walletType}`)
+      return privateKey(walletType)
     },
     standingKeys: async (walletType: string) => {
       steps.push(`standingKeys ${walletType}`)

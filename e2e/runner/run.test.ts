@@ -1911,6 +1911,193 @@ export default {
     })
   })
 
+  it('has Mason keep no picture of a key, however the scenario ends', async () => {
+    const tap = "await ctx.device('phone').tapOn({ text: 'Next' })"
+    const cases: Array<[string, string, RegExp]> = [
+      ['a failed step', tap, /not found/],
+      ['a throw', "throw new Error('no field')", /no field/],
+      [
+        'a signal',
+        `globalThis.edgeE2eSignals.send('SIGTERM'); ${tap}`,
+        /interrupted by SIGTERM/
+      ]
+    ]
+    for (const [how, then, reason] of cases) {
+      for (const showsKeys of [true, false]) {
+        const b = await bench(
+          spec(`async ctx => { ${then} }`, `showsKeys: ${String(showsKeys)},`)
+        )
+        const signals = fakeSignals()
+        ;(globalThis as any).edgeE2eSignals = signals
+        b.deps.signals = signals
+        /** What Mason was told to keep as each step ran. */
+        const kept = new Set<string>()
+        b.fake.devices.fail = ({ path }) => {
+          if (!path.includes('/commands/')) return undefined
+          const { artifacts, discardReports } = b.fake.devices.phones[0]
+            .attached as any
+          kept.add(`${String(artifacts)} ${String(discardReports)}`)
+          return path.endsWith('/tapOn')
+            ? { status: 422, code: 'COMMAND_FAILED', message: 'not found' }
+            : undefined
+        }
+        const answer = await runTest(
+          b.deps,
+          options(b.testFile, { stack: 'p07' })
+        )
+        assert.match(answer.reason ?? '', reason, how)
+        // Without the flag Mason's default holds, a capture of every failure:
+        assert.deepEqual(
+          [...kept],
+          [showsKeys ? 'none true' : 'undefined undefined'],
+          how
+        )
+      }
+    }
+  })
+
+  describe('with a key or a seed on the screen', () => {
+    /** A run of a scenario that shows a key, then does `then`, by its events. */
+    const keyBench = async (
+      then: string,
+      showsKeys = true
+    ): Promise<
+      Awaited<ReturnType<typeof bench>> & { events: string[]; taps: string[] }
+    > => {
+      const b = await bench(
+        spec(
+          `async ctx => { globalThis.edgeE2eEvents.push('key shows'); ${then} }`,
+          `showsKeys: ${String(showsKeys)},`
+        )
+      )
+      const { events } = b.deps
+      const taps: string[] = []
+      ;(globalThis as any).edgeE2eEvents = events
+      b.fake.devices.fail = ({ method, path }) => {
+        if (path.endsWith('/commands/tapOn')) taps.push(path)
+        if (path.endsWith('/commands/killApp')) {
+          const { artifacts } = b.fake.devices.phones[0].attached as any
+          events.push(`kill ${String(artifacts)}`)
+        }
+        if (method === 'DELETE' && path.startsWith('leases/'))
+          events.push('release')
+        return undefined
+      }
+      return { ...b, events, taps }
+    }
+    /** What happened to the phone and the stack from when the key showed. */
+    const since = (events: string[]): string[] =>
+      events
+        .slice(events.indexOf('key shows') + 1)
+        .map(event => event.replace(/^stack down .*/, 'stack down'))
+    const MAY_SHOW = `${IOS} may still show a key or a seed`
+
+    it('stops the app before the phone is released, however the scenario ends', async () => {
+      const tap = "await ctx.device('phone').tapOn({ text: 'Next' })"
+      for (const [then, status] of [
+        ["return 'passed'", 'passed'],
+        ["throw new Error('no field')", 'failed'],
+        [
+          `globalThis.edgeE2eSignals.send('SIGTERM'); for (let i = 0; i < 50; ++i) ${tap}`,
+          'harness-error'
+        ]
+      ]) {
+        const signals = fakeSignals()
+        ;(globalThis as any).edgeE2eSignals = signals
+        const b = await keyBench(then)
+        b.deps.signals = signals
+        const answer = await runTest(b.deps, options(b.testFile))
+        assert.equal(answer.status, status, answer.reason)
+        assert.doesNotMatch(answer.reason ?? '', /may still show/)
+        assert.deepEqual(since(b.events), [
+          'kill none',
+          'release',
+          'stack down'
+        ])
+        // The scenario has lost its phone by then: of its 50 taps only one in
+        // flight at the signal was sent.
+        assert.ok(b.taps.length <= 1, `${b.taps.length} taps were sent`)
+      }
+      // Without the flag nothing is on the screen to hide:
+      const plain = await keyBench("return 'passed'", false)
+      await runTest(plain.deps, options(plain.testFile))
+      assert.deepEqual(since(plain.events), ['release', 'stack down'])
+    })
+
+    it('asks again for a phone that Mason did not answer for, and gives up after three times', async () => {
+      const signal = "globalThis.edgeE2eSignals.send('SIGTERM')"
+      for (const then of ["return 'passed'", signal]) {
+        for (const lost of [1, 2, 3]) {
+          const signals = fakeSignals()
+          ;(globalThis as any).edgeE2eSignals = signals
+          const b = await keyBench(then)
+          b.deps.signals = signals
+          const { fail } = b.fake.devices
+          let attaches = 0
+          b.fake.devices.fail = request => {
+            if (
+              b.events.includes('key shows') &&
+              request.path.endsWith('/attach') &&
+              ++attaches <= lost
+            )
+              return {
+                status: 503,
+                code: 'DAEMON_UNAVAILABLE',
+                message: 'gone'
+              }
+            return fail?.(request)
+          }
+          const answer = await runTest(b.deps, options(b.testFile))
+          const how = `${then}, ${lost} lost: ${b.deps.lines.join('\n')}`
+          const isHidden = lost < 3
+          assert.equal(attaches, Math.min(lost + 1, 3), how)
+          assert.deepEqual(
+            since(b.events),
+            [...(isHidden ? ['kill none'] : []), 'release', 'stack down'],
+            how
+          )
+          assert.equal(
+            answer.status,
+            isHidden && then !== signal ? 'passed' : 'harness-error',
+            how
+          )
+          assert.equal((answer.reason ?? '').includes(MAY_SHOW), !isHidden, how)
+        }
+      }
+    })
+
+    it('is a harness error that still releases and takes the stack down when the app does not stop', async () => {
+      for (const how of ['fails', 'hangs']) {
+        const b = await keyBench("return 'passed'")
+        b.deps.hideKeysMs = how === 'hangs' ? 20 : undefined
+        const { devices } = b.deps
+        b.deps.devices = dir => {
+          const client = devices(dir)
+          return {
+            ...client,
+            attach: async (...args) => {
+              if (!b.events.includes('key shows'))
+                return await client.attach(...args)
+              if (how === 'hangs') await new Promise(() => {})
+              throw new Error('no session')
+            }
+          }
+        }
+        const answer = await runTest(b.deps, options(b.testFile))
+        assert.equal(answer.status, 'harness-error')
+        assert.equal(answer.reason, MAY_SHOW)
+        assert.equal(result(answer.runDir).reason, MAY_SHOW)
+        assert.deepEqual(since(b.events), ['release', 'stack down'])
+        assert.match(
+          b.deps.lines.join('\n'),
+          how === 'hangs'
+            ? /could not stop the app that shows a key: no answer within 0\.02 s/
+            : /could not stop the app that shows a key: no session/
+        )
+      }
+    })
+  })
+
   const STACK_DOWN = 'stack down e2e-paul_e2eHarness-20261204-120000'
 
   for (const [signal, code] of [
@@ -3269,22 +3456,24 @@ describe('a run on a secret world', () => {
     )
   })
 
-  it('captures nothing as it clears the app of a scenario that shows pictures', async () => {
-    const { deps, testFile, fake } = await secretBench(
-      "async ctx => { ctx.account('user') }",
-      {},
-      'photos: true,'
-    )
-    const captures: unknown[] = []
-    fake.devices.fail = ({ path }) => {
-      if (path.endsWith('/clearState'))
-        captures.push((fake.devices.phones[0].attached as any).artifacts)
-      return undefined
+  it('captures nothing as it clears the app of a scenario that shows a key or pictures', async () => {
+    for (const extra of ['showsKeys: true,', 'photos: true,']) {
+      const { deps, testFile, fake } = await secretBench(
+        "async ctx => { ctx.account('user') }",
+        {},
+        extra
+      )
+      const captures: unknown[] = []
+      fake.devices.fail = ({ path }) => {
+        if (path.endsWith('/clearState'))
+          captures.push((fake.devices.phones[0].attached as any).artifacts)
+        return undefined
+      }
+      const answer = await runTest(deps, options(testFile))
+      assert.equal(answer.status, 'passed', answer.reason)
+      // The stack link's, and the one after the scenario:
+      assert.deepEqual(captures, ['none', 'none'], extra)
     }
-    const answer = await runTest(deps, options(testFile))
-    assert.equal(answer.status, 'passed', answer.reason)
-    // The stack link's, and the one after the scenario:
-    assert.deepEqual(captures, ['none', 'none'])
   })
 
   it('uninstalls the app when its clear fails, and is a harness error when that fails too', async () => {

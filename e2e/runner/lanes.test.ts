@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 
 import type { WorldFiles } from '../stack/world'
+import { HIDE_KEYS_MS } from './apps'
 import { Containment } from './contain'
 import { Blocked, EXIT_CODES, type RunStatus } from './errors'
 import { execFile } from './exec'
@@ -35,7 +36,7 @@ import {
 } from './lanes'
 import { loadSpec } from './load'
 import { CLEAN_MS, LEAVE_MS, TAKE_OVER_MS } from './photos'
-import { forgetAll, remember } from './redact'
+import { forgetAll, remember, rememberRunKey } from './redact'
 import { EVM_SETTLE_MS } from './secretWorlds'
 import { type RunSignal, SIGNAL_ECHO_MS } from './signals'
 import { NonceUnread } from './spendReaders'
@@ -392,7 +393,7 @@ describe('lane run with images in the photo library', () => {
     assert.deepEqual(waits, [TAKE_OVER_MS, CLEAN_MS, LEAVE_MS, LEAVE_MS])
     assert.deepEqual(states(laneDir), Array(11).fill('left'))
     const longest = waits.reduce((sum, ms) => sum + ms, 0)
-    assert.ok(longest + 40_000 <= INTERRUPTED_WAIT_MS)
+    assert.ok(longest + HIDE_KEYS_MS + 40_000 <= INTERRUPTED_WAIT_MS)
   })
 
   it('is forgotten once its scenario ended, so an ending lane attaches no phone for the next', async () => {
@@ -428,6 +429,346 @@ describe('lane run with images in the photo library', () => {
     assert.deepEqual(states(answer.laneDir), REMOVED)
     assert.ok(seen.includes('attach'))
     assert.equal(seen.at(-1), 'signal', b.deps.lines.join('\n'))
+  })
+})
+
+describe('lane run with a scenario that shows a key', () => {
+  it('captures nothing until the app it left is stopped, also after it failed', async () => {
+    const other = 'cat/other'
+    const b = await bench({
+      lane: { scenarios: [`${SPEC}#one`, `${other}#two`] },
+      specs: {
+        [SPEC]: specOf(
+          SPEC,
+          { one: "async ctx => { await ctx.device('phone').tapOn('Next') }" },
+          'showsKeys: true,'
+        ),
+        [other]: specOf(other, {
+          two: "async ctx => { await ctx.device('phone').tapOn('Next') }"
+        })
+      }
+    })
+    /** Each command, with what Mason was told to capture as it ran. */
+    const ran: string[] = []
+    b.fake.devices.fail = ({ path }) => {
+      const command = /\/commands\/(\w+)$/.exec(path)?.[1]
+      if (command == null) return undefined
+      const { artifacts } = b.fake.devices.phones[0].attached as any
+      ran.push(`${command} ${String(artifacts)}`)
+      return command === 'tapOn'
+        ? { status: 422, code: 'COMMAND_FAILED', message: 'not found' }
+        : undefined
+    }
+    const json = laneJson(await b.lane())
+    assert.deepEqual(
+      json.scenarios.map(({ status }) => status),
+      ['failed', 'failed'],
+      b.deps.lines.join('\n')
+    )
+    const taps = ran.filter(line => line.startsWith('tapOn'))
+    // The second scenario shows no key, so its own failure is captured:
+    assert.deepEqual(taps, ['tapOn none', 'tapOn undefined'])
+    assert.equal(ran[ran.indexOf('tapOn none') + 1], 'killApp none')
+    assert.deepEqual(
+      ran.filter(line => line.endsWith('undefined')),
+      ['tapOn undefined']
+    )
+  })
+})
+
+describe('lane run with a key that the next scenario put away', () => {
+  it('stops the app no more at its end', async () => {
+    const other = 'cat/other'
+    const b = await bench({
+      lane: { scenarios: [`${SPEC}#one`, `${other}#two`] },
+      specs: {
+        [SPEC]: specOf(SPEC, { one: PASS }, 'showsKeys: true,'),
+        [other]: specOf(other, { two: PASS })
+      }
+    })
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    // One before the second scenario, and one in each scenario's setup:
+    assert.equal(count(b.events, 'kill'), 3)
+  })
+})
+
+describe('lane run with a key left on the screen', () => {
+  const MAY_SHOW = `${IOS} may still show a key or a seed`
+  /** A lane of one scenario that shows a key, then does `then`. */
+  const keyBench = async (
+    then: string
+  ): Promise<
+    Bench & { signals: ReturnType<typeof fakeSignals>; taps: string[] }
+  > => {
+    const b = await bench({
+      scenarios: {
+        one: `async ctx => { globalThis.edgeE2eEvents.push('key shows'); ${then} }`
+      },
+      extra: 'showsKeys: true,'
+    })
+    const signals = fakeSignals()
+    b.deps.signals = signals
+    Object.assign(globalThis, {
+      edgeE2eSignals: signals,
+      edgeE2eEvents: b.events
+    })
+    const taps: string[] = []
+    b.fake.devices.fail = ({ path }) => {
+      if (path.endsWith('/commands/tapOn')) taps.push(path)
+      return undefined
+    }
+    return { ...b, signals, taps }
+  }
+  const since = (events: string[]): string[] =>
+    events.slice(events.indexOf('key shows') + 1)
+  const DOWN = `stack down ${STACK_ID}`
+
+  it('stops the app before it releases the phone, after a pass and a throw', async () => {
+    const ends = (status: string): string =>
+      `throw Object.assign(new Error('no field'), { status: '${status}' })`
+    for (const [then, status, after] of [
+      ["return 'passed'", 'passed', ['release', DOWN]],
+      [ends('harness-error'), 'harness-error', ['release', DOWN]],
+      // Its stack is kept, for which the app is stopped anyway:
+      [ends('failed'), 'failed', ['kill', 'release']]
+    ] as const) {
+      const b = await keyBench(then)
+      const answer = await b.lane()
+      assert.equal(answer.status, status)
+      assert.doesNotMatch(answer.reason ?? '', /may still show/)
+      assert.deepEqual(since(b.events), ['kill', ...after])
+      const { attached } = b.fake.devices.phones[0] as any
+      assert.equal(attached?.artifacts ?? 'none', 'none')
+    }
+  })
+
+  it('stops it before it exits on a signal', async () => {
+    const b = await keyBench(
+      "globalThis.edgeE2eSignals.send('SIGTERM'); for (let i = 0; i < 50; ++i) await ctx.device('phone').tapOn({ text: 'Next' })"
+    )
+    let atExit: string[] = []
+    const { exit } = b.signals
+    b.signals.exit = code => {
+      atExit = since(b.events)
+      exit(code)
+    }
+    await b.lane()
+    assert.deepEqual(b.signals.exits, [143])
+    // The lane's own end waits for the same stop, and may go on by then:
+    assert.equal(atExit[0], 'kill')
+    // The scenario has lost its phone by then: of its 50 taps only one in
+    // flight at the signal was sent.
+    assert.ok(b.taps.length <= 1, `${b.taps.length} taps were sent`)
+  })
+
+  it('leaves a phone alone whose lease was lost, and says both', async () => {
+    const b = await keyBench(
+      "globalThis.loseLaneLease(); await ctx.device('phone').tapOn({ text: 'x' })"
+    )
+    ;(globalThis as any).loseLaneLease = () => {
+      // An admin releases it, and another person takes the phone:
+      b.fake.devices.leases.clear()
+      occupy(b)
+    }
+    // Counted before Mason's own check of the lease, which may refuse them:
+    let attaches = 0
+    const { devices } = b.deps
+    b.deps.devices = dir => {
+      const client = devices(dir)
+      return {
+        ...client,
+        attach: async (...args) => {
+          if (b.events.includes('key shows')) ++attaches
+          return await client.attach(...args)
+        }
+      }
+    }
+    const answer = await b.lane()
+    const lost = `${IOS} lost the lane's lease during ${SPEC}#one`
+    // The scenario's own status, a step refused with its lease, is the worse:
+    assert.equal(answer.status, 'failed')
+    assert.equal(answer.reason, `${lost}; ${MAY_SHOW}`)
+    assert.equal(laneJson(answer).reason, answer.reason)
+    assert.equal(attaches, 0)
+    assert.equal(count(since(b.events), 'kill'), 0)
+    assert.deepEqual([...b.fake.devices.leases.keys()], ['lease-9@lab'])
+  })
+
+  it('says once that a key may show, also on a signal after its own end said so', async () => {
+    const b = await keyBench('')
+    b.deps.hideKeysMs = 20
+    const { devices, stackDown } = b.deps
+    b.deps.devices = dir => {
+      const client = devices(dir)
+      return {
+        ...client,
+        attach: async (...args) => {
+          if (b.events.includes('key shows')) throw new Error('no session')
+          return await client.attach(...args)
+        }
+      }
+    }
+    // The lane's own end has written the reason by the stack's take-down:
+    b.deps.stackDown = async (...args) => {
+      b.signals.send('SIGTERM')
+      await b.signals.exited
+      await stackDown(...args)
+    }
+    const answer = await b.lane()
+    assert.deepEqual(b.signals.exits, [143])
+    assert.equal(answer.reason, MAY_SHOW)
+    assert.equal(laneJson(answer).reason, MAY_SHOW)
+  })
+
+  it('is a harness error that lets go of the phone and the stack when the app does not stop', async () => {
+    for (const how of ['pass', 'signal']) {
+      const b = await keyBench(
+        how === 'pass' ? '' : "globalThis.edgeE2eSignals.send('SIGTERM')"
+      )
+      b.deps.hideKeysMs = 20
+      const { devices } = b.deps
+      b.deps.devices = dir => {
+        const client = devices(dir)
+        return {
+          ...client,
+          attach: async (...args) => {
+            if (b.events.includes('key shows')) await new Promise(() => {})
+            return await client.attach(...args)
+          }
+        }
+      }
+      let atExit = ''
+      const laneDir = mkdtempSync(join(tmpdir(), 'edge-e2e-key-shows-'))
+      const { exit } = b.signals
+      b.signals.exit = code => {
+        atExit = JSON.parse(
+          readFileSync(join(laneDir, LANE_JSON), 'utf8')
+        ).reason
+        exit(code)
+      }
+      const answer = await b.lane({ runDir: laneDir })
+      assert.equal(answer.status, 'harness-error')
+      if (how === 'pass') assert.equal(answer.reason, MAY_SHOW)
+      else assert.ok(atExit.endsWith(MAY_SHOW), atExit)
+      assert.deepEqual(since(b.events), ['release', DOWN])
+    }
+  })
+})
+
+describe('lane run with a one-run private key', () => {
+  // Made up for these tests; no wallet of anyone's uses it:
+  const KEY = `0x${'c1'.repeat(32)}`
+
+  it('searches all it wrote once, its own file and every scenario among it', async () => {
+    const b = await bench()
+    rememberRunKey(KEY)
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    const said = b.deps.lines.filter(line => line.startsWith('one-run keys'))
+    assert.equal(said.length, 1)
+    assert.match(said[0], /^one-run keys: scanned [4-9]\d* files, 0 hits$/)
+  })
+
+  it('is a harness error that names the files when one holds the key', async () => {
+    // In capitals the runner does not know it to hide it, and lane.json has it:
+    const typed = KEY.toUpperCase()
+    const b = await bench({
+      scenarios: {
+        one: `async () => { throw Object.assign(new Error('typed ${typed}'), { status: 'failed' }) }`,
+        two: PASS
+      }
+    })
+    rememberRunKey(KEY)
+    const answer = await b.lane()
+    assert.equal(answer.status, 'harness-error')
+    assert.equal(answer.exitCode, EXIT_CODES['harness-error'])
+    assert.match(answer.reason ?? '', /^a one-run key is in .*lane\.json/)
+    const json = laneJson(answer)
+    assert.equal(json.status, 'harness-error')
+    assert.equal(json.exitCode, answer.exitCode)
+    assert.equal(json.reason, answer.reason)
+    assert.equal(json.scenarios[0].status, 'failed')
+  })
+
+  it('searches before it exits on a signal too', async () => {
+    const signals = fakeSignals()
+    ;(globalThis as any).edgeE2eSignals = signals
+    const b = await bench({
+      scenarios: {
+        one: "async () => { globalThis.edgeE2eSignals.send('SIGTERM') }"
+      }
+    })
+    b.deps.signals = signals
+    rememberRunKey(KEY)
+    await b.lane()
+    assert.equal(await signals.exited, 143)
+    assert.ok(
+      b.deps.lines.some(line => /^one-run keys: .* 0 hits$/.test(line)),
+      b.deps.lines.join('\n')
+    )
+  })
+
+  it('names the file with a key, not the key, before it exits on a signal', async () => {
+    const signals = fakeSignals()
+    ;(globalThis as any).edgeE2eSignals = signals
+    const laneDir = mkdtempSync(join(tmpdir(), 'edge-e2e-leaked-key-'))
+    ;(globalThis as any).edgeE2ePlant = () => {
+      writeFileSync(join(laneDir, 'typed.txt'), KEY)
+    }
+    const b = await bench({
+      scenarios: {
+        one: "async () => { globalThis.edgeE2ePlant(); globalThis.edgeE2eSignals.send('SIGTERM') }"
+      }
+    })
+    let atExit: any
+    let said = ''
+    b.deps.signals = {
+      ...signals,
+      exit: code => {
+        atExit = JSON.parse(readFileSync(join(laneDir, LANE_JSON), 'utf8'))
+        said = b.deps.lines.join('\n')
+        signals.exit(code)
+      }
+    }
+    rememberRunKey(KEY)
+    await b.lane({ runDir: laneDir })
+    assert.equal(signals.exits[0], 143)
+    assert.equal(atExit.reason, 'a one-run key is in typed.txt')
+    assert.match(said, /^a one-run key is in typed\.txt$/m)
+    assert.ok(!said.includes(KEY))
+  })
+
+  it('keeps why the lane stopped when a signal finds a key after it', async () => {
+    const b = await bench()
+    const signals = fakeSignals()
+    const laneDir = mkdtempSync(join(tmpdir(), 'edge-e2e-stopped-lane-'))
+    let atExit: string | undefined
+    b.deps.signals = {
+      ...signals,
+      exit: code => {
+        atExit ??= JSON.parse(
+          readFileSync(join(laneDir, LANE_JSON), 'utf8')
+        ).reason
+        signals.exit(code)
+      }
+    }
+    b.fake.devices.fail = ({ method, path }) =>
+      method === 'POST' && path === 'leases'
+        ? { status: 502, code: 'DEVICE_ERROR', message: 'no phone today' }
+        : undefined
+    b.deps.stackDown = async () => {
+      writeFileSync(join(laneDir, 'typed.txt'), KEY)
+      signals.send('SIGTERM')
+      await signals.exited
+    }
+    rememberRunKey(KEY)
+    await b.lane({ runDir: laneDir })
+    assert.equal(signals.exits[0], 143)
+    assert.match(
+      atExit ?? '',
+      /^.*no phone today.*; a one-run key is in typed\.txt$/
+    )
   })
 })
 
@@ -2335,6 +2676,32 @@ describe('a lane on a secret world', () => {
     // The one that had failed keeps no stack: it is no longer the app's failure.
     assert.equal(json.stack?.kept, false)
     assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
+  })
+
+  it('names the wallet that was spent from beside a key that may still show', async () => {
+    const b = await secretBench({
+      roles: { user: ['ethereum'] },
+      scenarios: {
+        one: "async () => { globalThis.edgeE2eEvents.push('key shows'); return 'passed' }"
+      },
+      sent: { user: 1 },
+      extra: 'showsKeys: true,'
+    })
+    Object.assign(globalThis, { edgeE2eEvents: b.events })
+    // Both tries to put the key away fail, and the stop before the check works:
+    let kills = 0
+    b.fake.devices.fail = ({ path }) =>
+      path.endsWith('/killApp') &&
+      b.events.includes('key shows') &&
+      ++kills <= 2
+        ? { status: 500, code: 'DEVICE_ERROR', message: 'gone' }
+        : undefined
+    const { reason = '', status } = laneJson(await b.lane())
+    assert.equal(status, 'harness-error')
+    assert.match(
+      reason,
+      /^\S+ may still show a key or a seed; world .*: spent, 1 /
+    )
   })
 
   it('makes a harness error of a lane whose world was spent from or left unread by an account no scenario asked for', async () => {

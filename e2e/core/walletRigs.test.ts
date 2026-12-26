@@ -43,6 +43,7 @@ import {
   literal,
   namedRow,
   openRestoreWallets,
+  openWallet,
   openWalletMenu,
   readSecretModal,
   renameWallet,
@@ -52,6 +53,7 @@ import {
 } from '../rigs/walletMenu'
 import {
   CLI_WALLET_PLUGINS,
+  PRIVATE_KEY_IMPORTS,
   SEED_IMPORTS,
   WALLET_TYPE_ROWS,
   WALLET_TYPES,
@@ -231,15 +233,22 @@ const createList = (search: string, keys: string[]): HierarchyNode[] => [
 const rowPoint = (i: number): string => centre(box(200 + 60 * i))
 
 describe('openCreateList', () => {
-  it("opens the list and waits for its own search field, not Assets'", async () => {
-    const device = makeFakeDevice({ screen: ['addButton', INPUT] })
+  it('opens the list and waits for its title', async () => {
+    const title = 'Choose Wallets to Add'
+    const device = makeFakeDevice({ screen: ['addButton', title] })
     await openCreateList(contextOf(device), 'phone')
     expect(device.steps()).toEqual([
       'tapOn addButton',
-      `assertVisible ${INPUT}`
+      `assertVisible ${title}`
     ])
   })
 })
+
+/** The same screen with its fields as an iPhone has them once they lost their id. */
+const withoutIds = (nodes: HierarchyNode[], type: string): HierarchyNode[] =>
+  nodes.map(({ id, ...node }) =>
+    id === INPUT ? { ...node, type } : { id, ...node }
+  )
 
 describe('selectAssets', () => {
   const GROUPS = [
@@ -247,11 +256,77 @@ describe('selectAssets', () => {
     { search: 'Dash', rows: ['dash'] }
   ]
   const DASH_LIST = createList('Dash', ['dash', 'dash-token'])
+  /** An iPhone's field is found by two reads more, before the first search. */
+  const SEARCH_TAP = `tapOn ${centre(box(100))}`
+
+  it('finds a search field that has no id on an iPhone, and only there', async () => {
+    const search = async (platform: 'ios' | 'android'): Promise<string[]> => {
+      const device = makeFakeDevice({ screen: [INPUT] })
+      showing(device, read =>
+        withoutIds(createList(read < 2 ? '' : 'Dash', ['dash']), 'TextField')
+      )
+      await selectAssets(
+        contextOf(device, [], platform),
+        [{ search: 'Dash', rows: ['dash'] }],
+        'phone',
+        fakeClock()
+      )
+      return device.steps()
+    }
+    expect(await search('ios')).toEqual([
+      'hierarchy',
+      'hierarchy',
+      SEARCH_TAP,
+      'inputText Dash',
+      'hierarchy',
+      `tapOn ${rowPoint(0)}`,
+      `tapOn ${centre(CLEAR)}`
+    ])
+    await expect(search('android')).rejects.toThrow(
+      'the search field was not on the screen'
+    )
+  })
+
+  it('fails when the list shows no field', async () => {
+    const device = makeFakeDevice({ screen: [] })
+    showing(device, () => [{ text: 'Assets' }])
+    await expect(
+      selectAssets(contextOf(device, [], 'ios'), GROUPS, 'phone', fakeClock())
+    ).rejects.toThrow('The create list did not show its search field')
+  })
+
+  it('taps an iPhone’s field only once it has come to rest', async () => {
+    const device = makeFakeDevice({ screen: [INPUT] })
+    /** The list, with its field this far from where it comes to rest. */
+    const slid = (by: number): HierarchyNode[] =>
+      createList('Dash', ['dash']).map(node =>
+        node.id === INPUT ? { ...node, bounds: box(100 + by) } : node
+      )
+    showing(device, read => slid([400, 90, 0][read] ?? 0))
+    const run = async (): Promise<void> => {
+      await selectAssets(
+        contextOf(device, [], 'ios'),
+        [GROUPS[1]],
+        'phone',
+        fakeClock()
+      )
+    }
+    await run()
+    expect(device.steps().slice(0, 6)).toEqual([
+      ...Array(4).fill('hierarchy'),
+      SEARCH_TAP,
+      'inputText Dash'
+    ])
+    device.log.length = 0
+    showing(device, slid)
+    await expect(run()).rejects.toThrow('search field never came to rest')
+    expect(stepsOf(device)).toEqual([])
+  })
 
   it('types each search once, and taps its rows and the clear icon from one read', async () => {
     const device = makeFakeDevice({ screen: [INPUT] })
     showing(device, read =>
-      read === 0
+      read < 3
         ? createList('Bitcoin segwit', ['btc49', 'btc44', 'other'])
         : DASH_LIST
     )
@@ -259,7 +334,9 @@ describe('selectAssets', () => {
     const clock = fakeClock()
     await selectAssets(contextOf(device, logs, 'ios'), GROUPS, 'phone', clock)
     expect(device.steps()).toEqual([
-      `tapOn ${INPUT}`,
+      'hierarchy',
+      'hierarchy',
+      SEARCH_TAP,
       'inputText Bitcoin segwit',
       'hierarchy',
       `tapOn ${rowPoint(0)}`,
@@ -270,7 +347,7 @@ describe('selectAssets', () => {
       `tapOn ${rowPoint(0)}`,
       `tapOn ${centre(CLEAR)}`
     ])
-    expect(logs).toEqual(['create list: 3 rows tapped by 2 searches in 0 s'])
+    expect(logs).toEqual(['create list: 3 rows tapped by 2 searches in 0.5 s'])
   })
 
   describe('with Next over the third row, as on a short phone', () => {
@@ -298,7 +375,7 @@ describe('selectAssets', () => {
 
     it('taps that row once the keyboard is away, and takes the field again', async () => {
       const device = makeFakeDevice({ screen: [INPUT] })
-      showing(device, read => screenWith(read < 3 ? NEXT : LOW_NEXT))
+      showing(device, read => screenWith(read < 4 ? NEXT : LOW_NEXT))
       await selectAssets(
         contextOf(device, [], 'ios'),
         [FIRST, GROUP],
@@ -311,14 +388,14 @@ describe('selectAssets', () => {
         'hideKeyboard',
         `tapOn ${centre(ROWS[2].bounds)}`,
         `tapOn ${centre(MOVED_CLEAR)}`,
-        `tapOn ${INPUT}`
+        SEARCH_TAP
       ])
     })
 
     it('says so when the clear icon went with the keyboard', async () => {
       const device = makeFakeDevice({ screen: [INPUT] })
       showing(device, read =>
-        read < 3
+        read < 4
           ? screenWith(NEXT)
           : screenWith(LOW_NEXT).filter(
               ({ id }) => id !== 'undefined.clearIcon'
@@ -341,7 +418,7 @@ describe('selectAssets', () => {
       ]
       for (const left of lists) {
         const device = makeFakeDevice({ screen: [INPUT] })
-        showing(device, read => (read < 3 ? screenWith(NEXT) : left))
+        showing(device, read => (read < 4 ? screenWith(NEXT) : left))
         const ctx = contextOf(device, [], 'ios')
         const failure = selectAssets(ctx, [FIRST, GROUP], 'phone', fakeClock())
         await expect(failure).rejects.toThrow(CheckpointFailure)
@@ -356,7 +433,7 @@ describe('selectAssets', () => {
       const taps = async (y: number): Promise<string[]> => {
         const device = makeFakeDevice({ screen: [INPUT] })
         showing(device, read =>
-          screenWith(read < 3 ? box(y, 159, 400, 281) : LOW_NEXT)
+          screenWith(read < 4 ? box(y, 159, 400, 281) : LOW_NEXT)
         )
         const ctx = contextOf(device, [], 'ios')
         await selectAssets(ctx, [FIRST, GROUP], 'phone', fakeClock())
@@ -397,6 +474,8 @@ describe('selectAssets', () => {
       device,
       read =>
         [
+          createList('', []),
+          createList('', []),
           // The keyboard starts a word with a capital, so case is no sign:
           createList('DASH', ['btc49', 'dash']),
           createList('Das', ['dash']),
@@ -410,7 +489,9 @@ describe('selectAssets', () => {
       fakeClock()
     )
     expect(device.steps()).toEqual([
-      `tapOn ${INPUT}`,
+      'hierarchy',
+      'hierarchy',
+      SEARCH_TAP,
       'inputText Dash',
       'hierarchy',
       'hierarchy',
@@ -425,7 +506,7 @@ describe('selectAssets', () => {
     const clock = fakeClock()
     showing(
       device,
-      read => (read === 0 ? createList('', ['btc49', 'dash']) : DASH_LIST),
+      read => (read < 3 ? createList('', ['btc49', 'dash']) : DASH_LIST),
       () => {
         clock.at += ELEMENT_TIMEOUT_MS
       }
@@ -440,7 +521,7 @@ describe('selectAssets', () => {
       `tapOn ${rowPoint(0)}`,
       `tapOn ${centre(CLEAR)}`
     ])
-    expect(device.steps().filter(step => step === 'hierarchy')).toHaveLength(2)
+    expect(device.steps().filter(step => step === 'hierarchy')).toHaveLength(4)
   })
 
   it('names the search, the missing row and what the field held', async () => {
@@ -456,10 +537,7 @@ describe('selectAssets', () => {
     await expect(failure).rejects.toThrow(
       'The search "Bitcoin segwit" did not put createWalletRow.btc44 on top of the create list; the field held "Bitcoin segwit"'
     )
-    expect(stepsOf(device)).toEqual([
-      `tapOn ${INPUT}`,
-      'inputText Bitcoin segwit'
-    ])
+    expect(stepsOf(device)).toEqual([SEARCH_TAP, 'inputText Bitcoin segwit'])
   })
 
   it.each([
@@ -832,7 +910,7 @@ describe('importSelected', () => {
       {
         ...clock,
         names: NAMES,
-        seed: TEST_SEED,
+        importText: TEST_SEED,
         birthdayHeight: HEIGHT,
         waitMs
       },
@@ -1160,7 +1238,7 @@ describe('importSelected', () => {
         {
           ...fakeClock(),
           names: NAMES,
-          seed: TEST_SEED,
+          importText: TEST_SEED,
           birthdayHeight: HEIGHT,
           waitMs: 1000
         },
@@ -1183,7 +1261,7 @@ describe('importSelected', () => {
       {
         ...fakeClock(),
         names: NAMES,
-        seed: TEST_SEED,
+        importText: TEST_SEED,
         birthdayHeight: HEIGHT,
         waitMs: 1000
       },
@@ -1221,6 +1299,247 @@ describe('importSelected', () => {
     expect(error.message).toBe(
       'The import scene no longer shows its text after the key was typed'
     )
+  })
+})
+
+describe('importSelected with a private key, which asks for no height', () => {
+  const NEXT = '^Next$'
+  // Made up for this test; no wallet of anyone's uses it:
+  const KEY = `0x${'c1'.repeat(32)}`
+  const keyField = box(200, 200)
+  const sceneText = box(120)
+  /** The scene, this far from where it comes to rest. */
+  const importScene = (key: string, by = 0): HierarchyNode[] => [
+    { text: 'Enter your private seed, private key', bounds: box(120 + by) },
+    { id: INPUT, text: key, bounds: box(200 + by, 200) },
+    button('Next')
+  ]
+  /** Imports the key; each read is what `screen` says of the steps so far. */
+  const importKey = async (
+    screen: (steps: string[]) => HierarchyNode[],
+    platform: 'ios' | 'android' = 'android'
+  ): Promise<{ device: FakeDevice; error?: Error }> => {
+    const device = makeFakeDevice({
+      screen: ['nextButton', 'Import Wallets', NEXT]
+    })
+    showing(device, () => screen(device.steps()))
+    const error = await importSelected(
+      contextOf(device, [], platform),
+      { ...fakeClock(), names: ['My Solana'], importText: KEY, waitMs: 1000 },
+      'phone'
+    ).then(
+      () => undefined,
+      (error: unknown) => error as Error
+    )
+    return { device, error }
+  }
+  const TYPED = [
+    'tapOn nextButton',
+    'tapOn Import Wallets',
+    `tapOn ${centre(keyField)}`,
+    `inputText ${KEY}`,
+    `tapOn ${centre(sceneText)}`
+  ]
+  const typedOrNot = (steps: string[]): HierarchyNode[] =>
+    importScene(steps.includes(`inputText ${KEY}`) ? KEY : 'Private Key')
+
+  it('types the key into the one field, and only reads after Next', async () => {
+    const { device, error } = await importKey(steps =>
+      steps.includes(`tapOn ${NEXT}`)
+        ? [button('Migrate'), button('Next')]
+        : typedOrNot(steps)
+    )
+    expect(error).toBeUndefined()
+    expect(stepsOf(device)).toEqual([...TYPED, `tapOn ${NEXT}`])
+  })
+
+  it('taps the field where it comes to rest, once two reads have it there', async () => {
+    let reads = 0
+    const { device, error } = await importKey(steps =>
+      steps.includes(`tapOn ${NEXT}`)
+        ? [button('Migrate'), button('Next')]
+        : reads < 2
+        ? importScene('Private Key', [400, 90][reads++])
+        : typedOrNot(steps)
+    )
+    expect(error).toBeUndefined()
+    expect(stepsOf(device)).toEqual([...TYPED, `tapOn ${NEXT}`])
+    const steps = device.steps()
+    expect(
+      steps
+        .slice(0, steps.indexOf(TYPED[2]))
+        .filter(step => step === 'hierarchy')
+    ).toHaveLength(4)
+  })
+
+  it('types no key into a field that never comes to rest', async () => {
+    let reads = 0
+    const { device, error } = await importKey(() =>
+      importScene('Private Key', 90 + reads++)
+    )
+    expect(error).toBeInstanceOf(CheckpointFailure)
+    expect(error?.message).toBe(
+      "The import scene's key field never came to rest: no read had it where the last read that had it did, so nothing was typed"
+    )
+    expect(device.inputs).toEqual([])
+    expect(stepsOf(device)).toEqual(TYPED.slice(0, 2))
+  })
+
+  it('finds a field that has no id on an iPhone', async () => {
+    const { device, error } = await importKey(
+      steps =>
+        steps.includes(`tapOn ${NEXT}`)
+          ? [
+              { text: 'SOL, My Solana', bounds: box(300) },
+              button('Migrate'),
+              button('Next')
+            ]
+          : withoutIds(typedOrNot(steps), 'TextView'),
+      'ios'
+    )
+    expect(error).toBeUndefined()
+    expect(stepsOf(device)).toEqual([...TYPED, `tapOn ${NEXT}`])
+  })
+
+  it('quotes no key when the app refuses it', async () => {
+    const { error } = await importKey(steps =>
+      steps.includes(`tapOn ${NEXT}`)
+        ? [
+            ...importScene(KEY),
+            { text: 'Import Key Failed' },
+            { text: 'Try another key' }
+          ]
+        : typedOrNot(steps)
+    )
+    expect(error?.message).toBe('Import Key Failed: Try another key')
+  })
+
+  it.each<[string, (steps: string[]) => HierarchyNode[], string]>([
+    [
+      'two fields',
+      () => [...importScene(''), { id: INPUT, bounds: box(500) }],
+      'did not show one field, for the key'
+    ],
+    [
+      'a key the phone typed wrong',
+      () => importScene(KEY.slice(1)),
+      "scene's key field does not hold what was typed"
+    ],
+    [
+      'no field once it was typed',
+      steps =>
+        steps.includes(`tapOn ${centre(sceneText)}`)
+          ? [{ text: 'Assets' }]
+          : typedOrNot(steps),
+      'no longer shows its field after the key was typed'
+    ],
+    [
+      'an import that never ends',
+      typedOrNot,
+      'The import scene never ended within 1 s'
+    ]
+  ])('fails, and quotes no key, on %s', async (_, screen, message) => {
+    const { error } = await importKey(screen)
+    expect(error).toBeInstanceOf(CheckpointFailure)
+    expect(error?.message).toContain(message)
+    expect(error?.message).not.toContain(KEY.slice(2, 12))
+  })
+})
+
+describe('openWallet', () => {
+  const ROW = 'walletListRow.My ETH.ETH'
+  const row = { id: ROW, bounds: box(300, 70) }
+  const open = async (
+    screen: (taps: number, looks: number, swipes: number) => HierarchyNode[]
+  ): Promise<{
+    taps: number
+    swipes: number
+    logs: string[]
+    error?: Error
+  }> => {
+    const device = makeFakeDevice({ bounds: box(0, 800, 0, 400) })
+    const logs: string[] = []
+    const countOf = (start: string): number =>
+      device.steps().filter(step => step.startsWith(start)).length
+    const taps = (): number => countOf(`tapOn ${centre(row.bounds)}`)
+    const swipes = (): number => countOf('swipe')
+    showing(device, () =>
+      screen(taps(), countOf('assertVisible Receive'), swipes())
+    )
+    const error = await openWallet(
+      contextOf(device, logs, 'ios'),
+      { name: 'My ETH', code: 'ETH' },
+      'phone'
+    ).then(
+      () => undefined,
+      (error: unknown) => error as Error
+    )
+    return { taps: taps(), swipes: swipes(), logs, error }
+  }
+
+  it('taps the row where the read has it', async () => {
+    const { taps, logs, error } = await open(taps =>
+      taps > 0 ? [{ text: 'Receive' }] : [row]
+    )
+    expect([taps, logs, error]).toEqual([1, [], undefined])
+  })
+
+  it('taps again, and logs it, when a tap opened nothing', async () => {
+    const { taps, logs, error } = await open(taps =>
+      taps > 1 ? [{ text: 'Receive' }] : [row]
+    )
+    expect([taps, error]).toEqual([2, undefined])
+    expect(logs).toEqual([`${ROW}: tap 1 opened no transaction list`])
+  })
+
+  // An iPhone's label may join the button's icon to its text:
+  const list = [{ text: '\ue900 Receive' }]
+
+  it.each([1, 3])(
+    'takes a list that opened only after the look of tap %i, and scrolls nothing on it',
+    async tap => {
+      // The look answers before the list is there, the next read has it:
+      let late = false
+      let reads = 0
+      const { taps, swipes, logs, error } = await open((taps, looks) => {
+        if (taps < tap || looks < tap) return [row]
+        // Each look reads three times:
+        if (!late) {
+          late = ++reads === 3
+          return [row]
+        }
+        return list
+      })
+      expect([taps, error]).toEqual([tap, undefined])
+      // A nudge is two swipes, and only the misses before it had one:
+      expect(swipes).toBe(2 * (tap - 1))
+      expect(logs).toHaveLength(tap)
+    }
+  )
+
+  it('takes a list that opens while the row is looked for again', async () => {
+    const { taps, swipes, logs, error } = await open((taps, looks, swipes) =>
+      swipes > 0 ? list : [row]
+    )
+    expect([taps, swipes, error]).toEqual([1, 2, undefined])
+    expect(logs).toEqual([`${ROW}: tap 1 opened no transaction list`])
+  })
+
+  it('takes no Receive for the list before a tap, or beside the row', async () => {
+    const before = await open(taps => (taps > 0 ? list : [...list, row]))
+    expect(before.taps).toBe(1)
+    const beside = await open(() => [row, { text: 'x Receive' }])
+    expect(beside.taps).toBe(3)
+    expect(beside.error?.message).toContain('did not open after 3 taps')
+  })
+
+  it('fails when three taps open nothing, and under an open menu', async () => {
+    const never = await open(() => [row])
+    expect(never.taps).toBe(3)
+    expect(never.error?.message).toContain('did not open after 3 taps')
+    const covered = await open(() => [{ id: 'walletListMenu.walletSettings' }])
+    expect(covered.taps).toBe(0)
+    expect(covered.error?.message).toContain("A wallet's menu was open")
   })
 })
 
@@ -1613,6 +1932,7 @@ describe('walletTypes', () => {
     const { list } = offeredBy(beta)
     const searches = [
       ...walletTypeGroups(),
+      ...walletTypeGroups(PRIVATE_KEY_IMPORTS),
       ...SEED_IMPORTS.map(({ search, key }) => ({ search, rows: [key] }))
     ]
     for (const { search, rows } of searches) {
@@ -1628,7 +1948,10 @@ describe('walletTypes', () => {
   it('is picked with one read and one typing for each search', async () => {
     const groups = walletTypeGroups()
     const device = makeFakeDevice({ screen: [INPUT] })
-    showing(device, read => createList(groups[read].search, groups[read].rows))
+    showing(device, read => {
+      const { search, rows } = groups[Math.max(0, read - 2)]
+      return createList(search, rows)
+    })
     await selectAssets(
       contextOf(device, [], 'ios'),
       groups,
@@ -1638,11 +1961,12 @@ describe('walletTypes', () => {
     const steps = device.steps()
     const count = (start: string): number =>
       steps.filter(step => step.startsWith(start)).length
-    expect(count('hierarchy')).toBe(groups.length)
+    // An iPhone reads twice more, for the field:
+    expect(count('hierarchy')).toBe(2 + groups.length)
     expect(count('inputText')).toBe(groups.length)
-    expect(count(`tapOn ${INPUT}`)).toBe(1)
+    expect(count(`tapOn ${centre(box(100))}`)).toBe(1)
     expect(count('tapOn')).toBe(1 + WALLET_TYPE_ROWS.length + groups.length)
-    expect(steps).toHaveLength(1 + 3 * groups.length + WALLET_TYPE_ROWS.length)
+    expect(steps).toHaveLength(3 + 3 * groups.length + WALLET_TYPE_ROWS.length)
   })
 })
 
