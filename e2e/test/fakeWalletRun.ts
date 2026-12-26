@@ -4,6 +4,7 @@ import {
   STANDING_WALLET,
   type StandingWallet
 } from '../core/context'
+import { CheckpointFailure } from '../core/result'
 import { cliAnswer, FRESH_ACCOUNT } from './fakePeer'
 import { TEST_SEED } from './seedPhrase'
 import { settle } from './settle'
@@ -60,6 +61,11 @@ export interface WalletRunOptions {
   onLogin?: () => void
   /** The peer's answer to a command, before any of the fake's own. */
   answers?: (command: string) => object | undefined
+  /**
+   * What the phone shows at a checkpoint, which then fails on an expected
+   * text or id that is not among them. By default every checkpoint passes.
+   */
+  shows?: () => string[]
 }
 
 /** What `ctx.standingKeys` answers by default. */
@@ -86,7 +92,8 @@ export async function runWalletSpec(
     transactions = (): FakePeerTransactions => ({ count: 0 }),
     onSaveTxMetadata = () => {},
     onLogin = () => {},
-    answers = () => undefined
+    answers = () => undefined,
+    shows
   } = opts
   const logs: string[] = []
   const calls: string[][] = []
@@ -163,6 +170,17 @@ export async function runWalletSpec(
       add: async (name: string, text: string | null) => {
         steps.push(`photo ${name} ${text ?? 'without a code'}`)
         return { name, mark: `mark of ${name}` }
+      },
+      addAll: async (texts: Record<string, string | null>) => {
+        steps.push(`photos ${Object.keys(texts).join(' ')}`)
+        for (const [name, text] of Object.entries(texts))
+          steps.push(`photo ${name} ${text ?? 'without a code'}`)
+        return Object.fromEntries(
+          Object.keys(texts).map(name => [
+            name,
+            { name, mark: `mark of ${name}` }
+          ])
+        )
       }
     },
     log: (line: string) => logs.push(line),
@@ -175,6 +193,16 @@ export async function runWalletSpec(
           screenshot === false ? ' (no screenshot)' : ''
         }`
       )
+      const shown = shows?.()
+      if (shown == null) return
+      const missing = expect.filter(({ id, text }) => {
+        const pattern = new RegExp(text ?? id ?? '')
+        return !shown.some(label => pattern.test(label))
+      })
+      if (missing.length > 0)
+        throw new CheckpointFailure(
+          `Checkpoint ${id}: not visible: ${JSON.stringify(missing)}`
+        )
     }
   } as unknown as EdgeE2eContext
   const error = await settle(
