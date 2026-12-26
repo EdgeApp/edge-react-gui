@@ -19,6 +19,7 @@ import {
   chooserRow,
   chooserTitle,
   chooserTree,
+  hideKeys,
   installBuild,
   localBuild,
   otherEdgeApp,
@@ -857,6 +858,69 @@ describe('apps', () => {
     assert.deepEqual(await stop(0), once)
     assert.deepEqual(await stop(1), twice)
     assert.deepEqual(await stop(2), twice)
+  })
+
+  it('asks again for a phone that shows a key through every outage, and after no other answer', async () => {
+    const { ctx, devices } = await setup()
+    await devices.lease(IOS, { ttlSec: 60, label: 'l' })
+    const app = {
+      deviceId: IOS,
+      platform: 'ios' as const,
+      appId: IOS_APP.appId
+    }
+    const outages = [
+      MasonError.of('DAEMON_UNAVAILABLE', 'x'),
+      MasonError.of('PEER_UNAVAILABLE', 'x'),
+      MasonError.fromResponse(502, ''),
+      // As the library has a connection that never came:
+      ...['ENOTFOUND', 'ENETDOWN'].map(code =>
+        Object.assign(MasonError.of('DAEMON_UNAVAILABLE', code), {
+          cause: Object.assign(new Error(code), { code })
+        })
+      )
+    ]
+    for (const [error, isStopped, attaches] of [
+      ...outages.map(error => [error, true, 2] as const),
+      [MasonError.of('DEVICE_IN_USE', 'x'), false, 1] as const
+    ]) {
+      let asked = 0
+      // Not a failure of the fake server, since the library asks again itself:
+      const attach: DevicesClient['attach'] = async (...args) => {
+        if (++asked === 1) throw error
+        return await devices.attach(...args)
+      }
+      const away = { ...ctx, devices: { ...devices, attach } }
+      assert.equal(await hideKeys(away, app), isStopped, error.message)
+      assert.equal(asked, attaches, error.message)
+    }
+  })
+
+  it('asks no more for a phone once the time to hide a key is over', async () => {
+    const { ctx, fake, devices } = await setup()
+    await devices.lease(IOS, { ttlSec: 60, label: 'l' })
+    fake.devices.fail = ({ path }) =>
+      path.endsWith('/attach')
+        ? { status: 503, code: 'DAEMON_UNAVAILABLE', message: 'gone' }
+        : undefined
+    let wake = (): void => {}
+    const sleep = async (): Promise<void> => {
+      await new Promise<void>(resolve => {
+        wake = resolve
+      })
+    }
+    const app = {
+      deviceId: IOS,
+      platform: 'ios' as const,
+      appId: IOS_APP.appId
+    }
+    const attaches = (): number =>
+      fake.devices.seen.filter(({ path }) => path.endsWith('/attach')).length
+    const before = attaches()
+    assert.equal(await hideKeys({ ...ctx, sleep }, app, 20), false)
+    assert.equal(attaches() - before, 1)
+    wake()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(attaches() - before, 1)
   })
 
   it('puts a phone back: its notifications away, its home screen up, its session ended', async () => {

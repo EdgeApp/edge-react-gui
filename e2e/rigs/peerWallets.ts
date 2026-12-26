@@ -63,7 +63,7 @@ export const asCreatedWallets = asObject({
 })
 
 /** `get-addresses`: a wallet's receive addresses. */
-const asAddressesAnswer = asObject({
+export const asAddressesAnswer = asObject({
   addresses: asArray(asObject({ publicAddress: asString }))
 })
 

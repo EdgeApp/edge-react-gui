@@ -158,6 +158,7 @@ describe('normalizedNeeds', () => {
       secrets: ['partner'],
       cli: false,
       photos: false,
+      showsKeys: false,
       stack: 'isolated',
       stackOptions: {},
       minutes: { hello: 5 }
