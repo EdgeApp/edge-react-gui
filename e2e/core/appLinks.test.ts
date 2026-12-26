@@ -3,12 +3,15 @@ import { describe, expect, it } from '@jest/globals'
 import { parseDeepLink } from '../../src/util/DeepLinkParser'
 import { base58 } from '../../src/util/encoding'
 import {
+  ASSET_LINKS,
+  assetUriOf,
   bitcoinLinkOf,
   edgeLoginLinkOf,
   RECOVERY_UNKNOWN_KEY,
   recoveryLinkOf,
   ROUTING_LINKS,
-  routingLinkOf
+  routingLinkOf,
+  shownAddressOf
 } from './appLinks'
 
 describe('edgeLoginLinkOf', () => {
@@ -149,5 +152,77 @@ describe('routing links', () => {
       'edge:'
     ])
     expect(new URL(bitcoinLinkOf(address)).protocol).toBe('bitcoin:')
+  })
+})
+
+describe('asset payment requests', () => {
+  const EVM = '0xAbCdEf0123456789aBcDeF0123456789AbCdEf01'
+  const evm = EVM.toLowerCase()
+  const uriOf = (name: string, address: string): string => {
+    const link = ASSET_LINKS.find(({ row }) => row === name)
+    if (link == null) throw new Error(`No row ${name}`)
+    return assetUriOf(link, address)
+  }
+
+  it('spells each request for the address given', () => {
+    const usdc = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'
+    const expected: Record<string, [string, string]> = {
+      bitcoin: ['bc1q', 'bitcoin:bc1q?amount=0.00011'],
+      litecoin: ['ltc1', 'litecoin:ltc1?amount=0.0012'],
+      ethereum: [EVM, `ethereum:${evm}@1?value=1300000000000000`],
+      base: [EVM, `ethereum:${evm}@8453?value=1400000000000000`],
+      solana: [
+        'own',
+        'solana:So11111111111111111111111111111111111111112?amount=0.015&memo=e2e-solana'
+      ],
+      ripple: [
+        'own',
+        'ripple:rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh?amount=1.6&dt=1600016'
+      ],
+      stellar: [
+        'own',
+        'web+stellar:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN?amount=1.7&memo=1700017'
+      ],
+      cosmoshub: ['cosmos1', 'cosmoshub:cosmos1?amount=0.018&memo=e2e-cosmos'],
+      token: [
+        EVM,
+        `ethereum:${usdc}@1/transfer?address=${evm}&uint256=1900000`
+      ],
+      edgePay: ['bc1q', 'edge://pay/bitcoin/bc1q?amount=0.00021']
+    }
+    expect(ASSET_LINKS.map(({ row }) => row)).toEqual(Object.keys(expected))
+    for (const [row, [address, uri]] of Object.entries(expected))
+      expect(uriOf(row, address)).toBe(uri)
+  })
+
+  it('reaches the wallets whole through the parser of the app', () => {
+    for (const { row } of ASSET_LINKS) {
+      const uri = uriOf(row, 'address')
+      const [protocol] = uri.split(':')
+      expect(parseDeepLink(uri)).toEqual(
+        row === 'edgePay'
+          ? {
+              type: 'other',
+              protocol: 'bitcoin',
+              uri: 'bitcoin:address?amount=0.00021'
+            }
+          : { type: 'other', protocol, uri }
+      )
+    }
+  })
+
+  it('gives each row an amount and a memo of its own', () => {
+    const unique = (texts: string[]): number => new Set(texts).size
+    expect(unique(ASSET_LINKS.map(({ amount }) => amount))).toBe(10)
+    const memos = ASSET_LINKS.flatMap(({ memo }) => memo?.value ?? [])
+    expect(unique(memos)).toBe(4)
+  })
+
+  it('shows the address paid, and only an EVM one in lower case', () => {
+    for (const link of ASSET_LINKS)
+      expect(shownAddressOf(link, EVM)).toBe(
+        link.payee ??
+          (['ethereum', 'base', 'token'].includes(link.row) ? evm : EVM)
+      )
   })
 })

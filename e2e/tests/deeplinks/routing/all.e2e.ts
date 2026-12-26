@@ -5,7 +5,7 @@ import {
   routingLinkOf
 } from '../../../core/appLinks'
 import type { EdgeE2eContext } from '../../../core/context'
-import { ELEMENT_TIMEOUT_MS, type ElementSelector } from '../../../core/device'
+import type { ElementSelector } from '../../../core/device'
 import { defineHarness } from '../../../core/e2eSpec'
 import { HarnessError } from '../../../core/result'
 import {
@@ -17,6 +17,7 @@ import {
 import { launchCleared } from '../../../rigs/launch'
 import {
   acceptScamWarning,
+  declineGetCrypto,
   openAppLink,
   SCAM_WARNING,
   settleWalletConnect
@@ -72,26 +73,6 @@ const MODAL_CLOSE = 'modal-close-button'
 
 /** Buy's steps for an account with no region (`trade_region_select_start_steps`). */
 const REGION_STEPS = 'Start in 4 Easy Steps'
-
-/** The offer a Send scene makes once per wallet with no funds (`buy_crypto_modal_title`). */
-const WALLET_EMPTY = 'Wallet Empty'
-
-/**
- * Declines the offer to buy or exchange into the empty wallet, which the
- * app's first Send scene for it raises once per launch, under the scam
- * warning (`checkAndShowGetCryptoModal`).
- */
-async function declineGetCrypto(ctx: EdgeE2eContext): Promise<void> {
-  const device = ctx.device('phone')
-  await tapFirm(device, {
-    text: '^Not at this time$',
-    below: { text: WALLET_EMPTY }
-  })
-  await device.assertNotVisible({
-    text: WALLET_EMPTY,
-    timeout: ELEMENT_TIMEOUT_MS
-  })
-}
 
 /**
  * Opens one signed-in link, checks the scene it reaches, and goes back to
@@ -274,7 +255,7 @@ export default defineHarness({
         expect: [{ text: SCAM_WARNING, timeout: PHONE_SYNC_MS }]
       })
       await acceptScamWarning(ctx, 'phone')
-      await declineGetCrypto(ctx)
+      await declineGetCrypto(ctx, 'phone')
       // The warning can come over the first login's modals before they
       // are answered:
       await dismissModals(ctx, 'phone')
