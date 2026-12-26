@@ -200,7 +200,7 @@ export default defineHarness({
         ctx,
         {
           names: SEED_IMPORTS.map(({ name }) => name),
-          seed,
+          importText: seed,
           birthdayHeight: BIRTHDAY_HEIGHT,
           waitMs: IMPORT_WAIT_MS
         },

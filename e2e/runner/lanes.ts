@@ -51,7 +51,14 @@ import { type Lane, laneLabel, laneProblems, readLanes } from '../core/lanes'
 import { type LoadedSpec, validateSpec } from '../core/validate'
 import { isSecretWorld } from '../core/worlds'
 import type { WorldFiles } from '../stack/world'
-import { type AppsContext, clearApp, putPhoneBack, stopApp } from './apps'
+import {
+  type AppsContext,
+  clearApp,
+  hideKeys,
+  keyMayShow,
+  putPhoneBack,
+  stopApp
+} from './apps'
 import { describeNeed } from './capabilities'
 import { parseWiths } from './compositions/compositions'
 import { setLockRunId } from './compositions/dirLock'
@@ -69,9 +76,10 @@ import {
 } from './errors'
 import type { LaneAccount } from './freshAccount'
 import { osMajorOf, pinsFor, readSuite, scenarioPrefix } from './goldens'
-import { type NormalizedNeeds, readNeeds } from './harness'
+import { needsNoCaptures, type NormalizedNeeds, readNeeds } from './harness'
 import { MasonWatch, spanOf } from './masonOutage'
 import { candidates, excludedSet, type Held } from './mesh'
+import { findRunKeys } from './oneRun'
 import { hide } from './redact'
 import {
   ABANDONED_WAIT_MS,
@@ -113,7 +121,8 @@ export const MAX_KEPT_STACKS = 4
  * How long an interrupted `lanes run` goes on, for its lanes to end and for
  * their phones and stacks to be let go. A lane first removes its scenario's
  * images, which takes up to TAKE_OVER_MS, CLEAN_MS and twice LEAVE_MS
- * (photos.ts), 150 seconds; at least 40 more are for the phone and the stack.
+ * (photos.ts), 150 seconds, and stops an app that shows a key, in HIDE_KEYS_MS
+ * (apps.ts), 30 more. At least 40 are left for the phone and the stack.
  */
 export const INTERRUPTED_WAIT_MS = 4 * 60_000
 
@@ -452,7 +461,7 @@ export async function runLane(
   const laneDir = resolve(options.runDir ?? join(config.runsDir, runId))
   const phone: LanePhone = {
     label: leaseLabel(runId),
-    noCaptures: scenarios.some(({ needs }) => needs.photos === true)
+    noCaptures: scenarios.some(({ needs }) => needsNoCaptures(needs))
   }
   const laneAccount: LaneAccount = {}
   const result: LaneResult = {
@@ -486,22 +495,29 @@ export async function runLane(
   // A signal ends the lane without letting go of its phone and its stack,
   // which `lanes run` does for its lanes. The images its scenario put on the
   // phone go first: they can be told from other people's pictures only here.
+  // So does a key or a seed on its screen, before the phone's next holder.
   const interrupt = onInterrupt({
     signals: deps.signals,
     now: deps.now,
     say,
-    doing: "removing the scenario's images, if it added any",
+    doing:
+      "removing the scenario's images, if it added any, and a key from the screen",
     cleanUp: async () => {
       state.ending = true
       await phone.photoLibrary?.end()
+      await hideShownKey()
     },
     beforeExit: () => {
-      // Nothing after the exit says this: no `result.json` of the scenario is
-      // written, and the lane's own end is never reached.
-      const why = phone.photoLibrary?.fault()
-      if (why == null) return
-      say(why)
-      addReason(why)
+      // Nothing after the exit says these: no `result.json` of the scenario
+      // is written, and the lane's own end is never reached.
+      const whys = [
+        phone.photoLibrary?.fault(),
+        keyFault(),
+        findRunKeys(laneDir, say)
+      ].flatMap(why => why ?? [])
+      if (whys.length === 0) return
+      say(whys.join('; '))
+      for (const why of whys) addReason(why)
       write()
     },
     relayed: true
@@ -531,6 +547,29 @@ export async function runLane(
     say,
     noCaptures: phone.noCaptures
   })
+  let hiding: Promise<void> | undefined
+  /**
+   * Stops the app of a scenario that shows a key or a seed, if it still may. A
+   * signal and the lane's own end wait for the same stop.
+   */
+  const hideShownKey = async (): Promise<void> => {
+    hiding ??= hideNow().finally(() => {
+      hiding = undefined
+    })
+    await hiding
+  }
+  const hideNow = async (): Promise<void> => {
+    const { app, endKeyScenario } = phone
+    if (watch == null || app == null || endKeyScenario == null || state.lost)
+      return
+    endKeyScenario()
+    if (await hideKeys(appsCtx(watch.client), app, deps.hideKeysMs))
+      phone.endKeyScenario = undefined
+  }
+  const keyFault = (): string | undefined =>
+    phone.app == null || phone.endKeyScenario == null
+      ? undefined
+      : keyMayShow(phone.app)
   const ended = new HarnessFault('the lane is ending')
   const goOn = (): void => {
     if (state.ending) throw ended
@@ -779,6 +818,15 @@ export async function runLane(
       return false
     }
   }
+  await letGo('stop the app that shows a key', async () => {
+    await hideShownKey()
+    return true
+  })
+  const mayShow = keyFault()
+  if (mayShow != null) {
+    stopped = 'harness-error'
+    addReason(mayShow)
+  }
   const statusNow = (): RunStatus =>
     worstStatus([
       ...(stopped == null ? [] : [stopped]),
@@ -919,9 +967,9 @@ export async function runLane(
   const against = (result.unspent ?? []).filter(isAgainst)
   if (against.length > 0) stopped = 'harness-error'
 
-  const status = statusNow()
+  let status = statusNow()
   if (against.length > 0 && status === 'harness-error')
-    result.reason = result.reason ?? against.map(readingLine).join('; ')
+    addReason(against.map(readingLine).join('; '))
   const keep = mayKeep() && isAppStopped && isAppCleared
   if (result.stack != null) {
     const { id, expiresAt } = result.stack
@@ -953,12 +1001,21 @@ export async function runLane(
   await interrupt.exited()
   interrupt.off()
 
-  result.status = status
-  result.exitCode = EXIT_CODES[status]
-  try {
-    write()
-  } catch (error) {
-    say(`could not write ${join(laneDir, LANE_JSON)}: ${errorMessage(error)}`)
+  const writeEnd = (): void => {
+    result.status = status
+    result.exitCode = EXIT_CODES[status]
+    try {
+      write()
+    } catch (error) {
+      say(`could not write ${join(laneDir, LANE_JSON)}: ${errorMessage(error)}`)
+    }
+  }
+  writeEnd()
+  const leaked = findRunKeys(laneDir, say)
+  if (leaked != null) {
+    status = 'harness-error'
+    addReason(leaked)
+    writeEnd()
   }
   for (const row of result.scenarios)
     say(
@@ -972,7 +1029,7 @@ export async function runLane(
   say(
     `lane ${laneLabel(lane)}: ${status}${reason == null ? '' : `: ${reason}`}`
   )
-  return { status, exitCode: result.exitCode, laneDir, reason }
+  return { status, exitCode: EXIT_CODES[status], laneDir, reason }
 }
 
 export interface LanesOptions {

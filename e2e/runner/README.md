@@ -790,9 +790,20 @@ it; a test file of another checkout blocks. In order:
    (`e2e/README.md`, Fresh accounts).
    `ctx.oneRunSeed` (`oneRun.ts`) makes a wallet with that session and reads
    its seed with `get-display-private-key`, which `ctx.cli` refuses. The seed
-   is remembered for redaction before anything else is done with it, and
+   is remembered before anything else is done with it, to be hidden and to be
+   searched for, as a one-run private key is (below), and
    `cli.log` hides the answer's `key` field in any case. A failed command is a
    harness error naming it, never its answer (`e2e/README.md`, One-run seeds).
+   `ctx.oneRunPrivateKey` (`oneRun.ts`) opens a second session of the CLI
+   with the scenario's first call, whose answers `cli.log` never holds, and
+   makes a throwaway account in it with `freshAccount.ts`. It leaves out that
+   account's `POST /login/ipValidation`: nothing else signs in to it, and a
+   `bypass` restarts the login server, which the phone may be using. The
+   session closes with the scenario's own. Each key is remembered twice, to be
+   hidden and to be searched for (`rememberRunKey`), and `findRunKeys` reads
+   every file of the run directory for it once `result.json` is written, or of
+   the lane's directory once `lane.json` is, also before the exit after a
+   signal (`e2e/README.md`, One-run private keys).
    `ctx.standingKeys` (`standingKeys.ts`) reads a stored key of the type from
    the testing Space's private `standing-keys/` objects, made once from the
    Maestro suite's tester accounts (`testerConfig.json`), with the signed
@@ -803,13 +814,22 @@ it; a test file of another checkout blocks. In order:
    key with `create-wallet --keys=@env`, the JSON in `EDGE_CLI_WALLET_KEYS`.
    A missing or malformed key blocks; a failed command is a harness error
    naming it, never its answer (`e2e/README.md`, Standing keys).
+   For a spec with `showsKeys: true`, the phone is attached with
+   `artifacts: 'none'` and `discardReports: true` (`NO_CAPTURES` in
+   `devices.ts`), so Mason keeps nothing of a step that fails with a key on
+   the screen. In a lane with such a scenario, or one with `photos: true`, the
+   setup of every scenario captures nothing too, since the app of the one
+   before may still be up. Once the scenario has ended, and before the phone
+   is let go, a run and a lane stop its app (`hideKeys` in `apps.ts`), within
+   `HIDE_KEYS_MS`, 30 seconds, also on a signal. The scenario's calls are
+   refused first, and an attach that Mason does not answer is sent up to
+   three times. An app that does not stop is a harness error that names the
+   phone. A lane whose lease was lost leaves the phone alone, and says that it
+   may still show a key.
    For a spec with `photos: true`, `ctx.photoLibrary` (`photos.ts`) adds the
    scenario's images with `addMedia`. The phone is attached with
-   `artifacts: 'none'` and `discardReports: true` (`NO_CAPTURES` in
-   `devices.ts`), so a failed step saves nothing of a picker that shows other
-   people's pictures. In a lane with such a scenario, the setup of every
-   scenario captures nothing too, since the app of the one before may still be
-   up. As soon as the
+   `NO_CAPTURES` as well, so a failed step saves
+   nothing of a picker that shows other people's pictures. As soon as the
    scenario has ended, and before anything else is cleaned up, the runner
    takes the phone over (`takeOver` in `masonOutage.ts`: the scenario's calls
    in flight are waited for, up to `TAKE_OVER_MS`, 30 seconds, and any other
@@ -953,10 +973,11 @@ or an outage may have cut off, the lane puts the phone back itself: the
 notifications away, the home screen up, and no recording left running.
 
 Images a scenario added to the photo library are removed before the next one
-starts. An interrupted `lane run` removes them before it exits, and starts no
-other scenario. `lanes run` passes a Ctrl-C on as a SIGTERM, which a lane that
-is already removing images takes as the same interrupt; a second Ctrl-C, or a
-second SIGTERM, exits at once and can leave them.
+starts. An interrupted `lane run` removes them before it exits, then stops an
+app that shows a key or a seed, and starts no other scenario. `lanes run`
+passes a Ctrl-C on as a SIGTERM, which a lane that is already doing so takes as
+the same interrupt; a second Ctrl-C, or a second SIGTERM, exits at once and can
+leave the images, or the key on the screen.
 
 A stray error that comes while no scenario's own code is running, in a build,
 a bring-up or a scenario's set-up (restore, install, link) say, ends the lane
@@ -988,8 +1009,8 @@ scenario, with every secret hidden:
 - `reason`, when the lane itself stopped: in steps 2 to 4, with no phone,
   with its lease ended, with a scenario that did not stop running, or on a
   stray error that came while no scenario's own code ran, in a scenario's
-  set-up say. Else, when the check made the lane a `harness-error`, the
-  wallets it holds against it;
+  set-up say. When the lane is a `harness-error` and the check holds wallets
+  against it, those too;
 - `stack`: `id`, `name`, `expiresAt`, and `kept`, true when the lane ended
   and left it up (a scenario failed, or it could not be taken down);
 - `phone`: `id`, `class` and `os`;
@@ -1086,15 +1107,16 @@ its own stack and phone:
    in its place, and its `lane.json` then says `kept: false`.
 
 Ctrl-C (or SIGTERM, or the SIGHUP of a terminal that closes) starts no more
-lanes and ends those that run, which first remove a scenario's images. For up
-to four minutes (`INTERRUPTED_WAIT_MS`) the command waits for them and then
-lets go of each one's phone and stack, as for any lane whose process ended
-early (below), even when the Ctrl-C also ended the `tee` its output goes to.
-Those lanes count as harness errors, so it exits 3, or 1 when a lane had
-already failed. It touches no other lease or stack. A `lane run` of its own that is
-interrupted lets go of neither, unlike a `run`, since its scenarios leave the
-phone and the stack to the lane: its phone stays leased until the lease's
-window ends, and `stack status` lists its stack.
+lanes and ends those that run, which first remove a scenario's images and stop
+an app that shows a key or a seed. For up to four minutes
+(`INTERRUPTED_WAIT_MS`) the command waits for them and then lets go of each
+one's phone and stack, as for any lane whose process ended early (below), even
+when the Ctrl-C also ended the `tee` its output goes to. Those lanes count as
+harness errors, so it exits 3, or 1 when a lane had already failed. It touches
+no other lease or stack. A `lane run` of its own that is interrupted lets go of
+neither, unlike a `run`, since its scenarios leave the phone and the stack to
+the lane: its phone stays leased until the lease's window ends, and
+`stack status` lists its stack.
 
 The last lines give each lane's status, minutes and `lane.json`, which is in
 `<runsDir>/lanes-<surface>-<start>-<hex>/<lane>/`. The exit code is the worst

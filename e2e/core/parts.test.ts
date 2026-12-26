@@ -880,11 +880,11 @@ describe('validate', () => {
     expect(problemsOf({ world: 'fresh', funds: true, cli: true })).toEqual([])
   })
 
-  it('checks that photos is a boolean', () => {
+  it.each(['photos', 'showsKeys'])('checks that %s is a boolean', flag => {
     const file = writeTree()
-    const problemsOf = (photos: unknown): string[] =>
-      validateSpec({ ...good, photos }, file, dir, loaders)
-    expect(problemsOf('yes')).toEqual(['photos must be a boolean'])
+    const problemsOf = (value: unknown): string[] =>
+      validateSpec({ ...good, [flag]: value }, file, dir, loaders)
+    expect(problemsOf('yes')).toEqual([`${flag} must be a boolean`])
     expect(problemsOf(true)).toEqual([])
   })
 

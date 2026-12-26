@@ -49,10 +49,14 @@ const base58Address =
   (publicKey: string): string =>
     base58Check(utils.concat([[version], keyHash(publicKey)]))
 
-const xrpAddress = (publicKey: string): string =>
-  Array.from(base58Address(0)(publicKey))
+/** Base58 with a four-byte checksum, in XRP's alphabet. */
+export const xrpBase58Check = (payload: Uint8Array): string =>
+  Array.from(base58Check(payload))
     .map(char => XRP_ALPHABET[BITCOIN_ALPHABET.indexOf(char)])
     .join('')
+
+const xrpAddress = (publicKey: string): string =>
+  xrpBase58Check(utils.concat([[0], keyHash(publicKey)]))
 
 /** The bytes in the first `chars` characters of an address's data. */
 const bech32Bytes = (data: string, chars: number): Uint8Array =>

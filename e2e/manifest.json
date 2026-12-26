@@ -1639,6 +1639,65 @@
       "file": "e2e/tests/wallets/create/allTypes.e2e.ts"
     },
     {
+      "id": "wallets/import/privateKey#nonPrivacy",
+      "title": "A private key imports into every kind of chain that takes one",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/CreateWalletSelectCryptoScene.tsx",
+        "src/components/scenes/CreateWalletEditNameScene.tsx",
+        "src/components/scenes/CreateWalletCompletionScene.tsx",
+        "src/components/scenes/CreateWalletImportScene.tsx",
+        "src/components/scenes/RequestScene.tsx",
+        "src/selectors/getCreateWalletList.ts",
+        "src/actions/CreateWalletActions.tsx",
+        "e2e/runner/oneRun.ts",
+        "e2e/rigs/createWallet.ts",
+        "e2e/rigs/lap.ts",
+        "e2e/rigs/peerWallets.ts",
+        "e2e/rigs/readHierarchy.ts",
+        "e2e/rigs/receive.ts",
+        "e2e/rigs/walletMenu.ts",
+        "e2e/rigs/walletTypes.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 19,
+      "spec": "wallets/import/privateKey",
+      "file": "e2e/tests/wallets/import/privateKey.e2e.ts"
+    },
+    {
       "id": "wallets/import/seed#perRunSeedKeys",
       "title": "A seed imports into many chains at once, and the app shows its keys",
       "kind": "e2e",
