@@ -1,4 +1,6 @@
+import type { EdgeE2eContext } from '../../../core/context'
 import { defineHarness } from '../../../core/e2eSpec'
+import { CheckpointFailure } from '../../../core/result'
 import {
   createSelected,
   NEXT_BUTTON,
@@ -11,7 +13,11 @@ import { launchCleared } from '../../../rigs/launch'
 import { signInWithPassword } from '../../../rigs/login'
 import { dismissModals } from '../../../rigs/modals'
 import { openAssets } from '../../../rigs/navigation'
-import { type PeerWallets, waitForPeer } from '../../../rigs/peerWallets'
+import {
+  peerFormat,
+  type PeerWallets,
+  waitForPeer
+} from '../../../rigs/peerWallets'
 import { tapFirm } from '../../../rigs/tap'
 import { findOnWalletList } from '../../../rigs/walletMenu'
 import {
@@ -46,6 +52,33 @@ const wrongTypes = ({ loaded, unloaded }: PeerWallets): string[] =>
     if (has === wanted && !unloaded.includes(type)) return []
     return [`${has} of ${wanted} ${type} loaded`]
   })
+
+/**
+ * Fails when the peer's wallets of a type with two rows, Segwit and not, are
+ * not one of each: they share a type, so `wrongTypes` cannot tell them apart.
+ */
+async function requireFormats(
+  ctx: EdgeE2eContext,
+  { loaded }: PeerWallets
+): Promise<void> {
+  const rows = PEER_ROWS.filter(({ format }) => format != null)
+  const wrong: string[] = []
+  for (const type of new Set(rows.map(row => row.type))) {
+    const wanted = rows.flatMap(row => (row.type === type ? row.format : []))
+    const has: string[] = []
+    for (const wallet of loaded)
+      if (wallet.type === type) has.push(await peerFormat(ctx, wallet.id))
+    const isEach =
+      has.length === wanted.length &&
+      wanted.every(format => format != null && has.includes(format))
+    if (!isEach)
+      wrong.push(`${type} in ${has.join(' and ')}, not ${wanted.join(' and ')}`)
+  }
+  if (wrong.length > 0)
+    throw new CheckpointFailure(
+      `Wallets were created in the wrong format: ${wrong.join('; ')}`
+    )
+}
 
 /**
  * Every wallet type the app offers, found by search and created in one go.
@@ -117,12 +150,13 @@ export default defineHarness({
       await tapFirm(ctx.device('phone'), NEXT_BUTTON)
       lap('creation')
 
-      await waitForPeer(
+      const peer = await waitForPeer(
         ctx,
         `${PEER_ROWS.length} created wallets`,
         wrongTypes,
         { waitMs: PEER_WAIT_MS }
       )
+      await requireFormats(ctx, peer)
       lap('peer')
       await findOnWalletList(ctx, PHONE_WALLETS, 'phone')
       lap('wallet list')
