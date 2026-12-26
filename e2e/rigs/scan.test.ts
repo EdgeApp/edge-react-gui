@@ -1,6 +1,8 @@
 import { describe, expect, it } from '@jest/globals'
 
 import { DEVELOP_APP_ID } from '../core/appName'
+import type { CliOptions, CliResult } from '../core/cliCalls'
+import type { EdgeE2eContext } from '../core/context'
 import type { HierarchyNode } from '../core/device'
 import type { Platform } from '../core/e2eSpec'
 import { CheckpointFailure, HarnessError } from '../core/result'
@@ -12,8 +14,17 @@ import {
   makeFakeDevice,
   stepResult
 } from '../test/fakeDevice'
+import { cliAnswer } from '../test/fakePeer'
 import { SCAM_WARNING } from './links'
-import { openScanner, PICKER_SWIPES, scanPhoto, scanText } from './scan'
+import {
+  MISSING_QR,
+  openScanner,
+  payeeWallets,
+  PICKER_SWIPES,
+  scanPhoto,
+  scanPhotoWithoutCode,
+  scanText
+} from './scan'
 
 const SCANNER = 'scanModalTextInput'
 const INPUT = 'textInputModal.textInput'
@@ -56,6 +67,8 @@ interface PhoneOptions {
   mistype?: (text: string) => string
   /** What Mason answers that the scanner's field holds, if not what it does. */
   fieldSaid?: string
+  /** The scanner says that the image chosen holds no code. */
+  toasts?: boolean
   /** The openings of the picker that show none of the library. */
   blankOpenings?: number
   /** Whether `back` closes the picker. */
@@ -76,6 +89,7 @@ function makePhone(options: PhoneOptions = {}): Phone {
     comesBack = true,
     hasDone = true,
     lostTaps = 0,
+    toasts = false,
     mistype = text => text,
     fieldSaid,
     blankOpenings = 0,
@@ -129,7 +143,10 @@ function makePhone(options: PhoneOptions = {}): Phone {
               openings++
             }
           ],
-          [SCANNER, () => (scene = 'input')]
+          [SCANNER, () => (scene = 'input')],
+          ...(toasts && picked.length > 0
+            ? [[MISSING_QR, nothing] as [string, () => void]]
+            : [])
         ]
       case 'input':
         return [
@@ -690,6 +707,184 @@ describe('scanPhoto', () => {
       throw gone
     }
     expect(await scan(phone, 'ios')).toBe(gone)
+  })
+})
+
+describe('scanPhotoWithoutCode', () => {
+  const label = 'Photo, March 14, 2041, 04:21'
+  const image = { name: 'plain', mark: `^${label}$` }
+  const scan = async (phone: Phone, platform: Platform): Promise<any> =>
+    await scanPhotoWithoutCode(
+      makeDeviceContext(phone.device, platform),
+      image,
+      'phone',
+      clock
+    ).catch((error: unknown) => error)
+
+  for (const platform of ['ios', 'android'] as Platform[]) {
+    it(`looks for the toast right after the pick on ${platform}`, async () => {
+      const phone = makePhone({
+        platform,
+        scene: 'scanner',
+        library: [label, SOMEONES],
+        toasts: true
+      })
+      expect(await scan(phone, platform)).toBeUndefined()
+      expect(phone.picked).toEqual([label])
+      expect(phone.peeks).toEqual([])
+      expect(phone.device.steps().slice(-2)).toEqual([
+        platform === 'ios' ? `tapOn ${image.mark}` : 'tapOn ^Done$',
+        `assertVisible ${MISSING_QR}`
+      ])
+    })
+
+    it(`fails as the app does on ${platform} without the toast`, async () => {
+      const phone = makePhone({
+        platform,
+        scene: 'scanner',
+        library: [label, SOMEONES],
+        // The picker still shows other people's pictures:
+        comesBack: false
+      })
+      const error = await scan(phone, platform)
+      expect(error).toBeInstanceOf(CheckpointFailure)
+      expect(error.message).toBe(
+        `The scanner did not say "${MISSING_QR}" of the image plain`
+      )
+    })
+  }
+})
+
+describe('scanPhotoWithoutCode on an iPhone', () => {
+  it('blames the tap when the picker still has the image', async () => {
+    const label = 'Photo, March 14, 2041, 04:21'
+    const phone = makePhone({
+      scene: 'scanner',
+      library: [label, SOMEONES],
+      lostTaps: 1,
+      toasts: true
+    })
+    const error: any = await scanPhotoWithoutCode(
+      makeDeviceContext(phone.device, 'ios'),
+      { name: 'plain', mark: `^${label}$` },
+      'phone',
+      clock
+    ).catch((error: unknown) => error)
+    expect(error).toBeInstanceOf(HarnessError)
+    expect(error.message).toBe(
+      'The picker is still open with the image plain in it: the tap picked nothing, or the app did not close the picker'
+    )
+    expect(phone.peeks).toEqual([])
+  })
+})
+
+describe('payeeWallets', () => {
+  const PLUGINS = 'abcdefgh'.split('')
+  interface Peer {
+    ctx: EdgeE2eContext
+    calls: Array<{ args: string[]; opts?: CliOptions }>
+  }
+  const makePeer = (results: object[]): Peer => {
+    const calls: Peer['calls'] = []
+    const cli = async (
+      args: string[],
+      opts?: CliOptions
+    ): Promise<CliResult> => {
+      calls.push({ args, opts })
+      const answer =
+        args[0] === 'get-addresses'
+          ? { addresses: [{ publicAddress: `address of ${args[1]}` }] }
+          : args[0] === 'create-currency-wallets'
+          ? { results }
+          : {}
+      return { ...cliAnswer(answer), json: answer }
+    }
+    return { ctx: { cli } as unknown as EdgeE2eContext, calls }
+  }
+  const made = PLUGINS.map(id => ({ ok: true, wallet: { id: `id-${id}` } }))
+
+  it('makes eight wallets in one call, and answers the address of each', async () => {
+    const { ctx, calls } = makePeer(made)
+    const payees = await payeeWallets(ctx, PLUGINS)
+    expect(Object.keys(payees)).toEqual(PLUGINS)
+    expect(payees.c).toEqual({
+      name: 'Payee c',
+      address: 'address of --wallet-id=id-c'
+    })
+    expect(calls).toHaveLength(9)
+    expect(calls[0].args).toEqual([
+      'create-currency-wallets',
+      '--create-wallets=@env'
+    ])
+    const { EDGE_CLI_CREATE_WALLETS = '' } = calls[0].opts?.env ?? {}
+    expect(JSON.parse(EDGE_CLI_CREATE_WALLETS)).toEqual(
+      PLUGINS.map(id => ({ walletType: `wallet:${id}`, name: `Payee ${id}` }))
+    )
+  })
+
+  it('turns a token on in its wallet, and syncs that wallet', async () => {
+    const { ctx, calls } = makePeer(made)
+    await payeeWallets(ctx, PLUGINS, { b: 'token1' })
+    expect(calls).toHaveLength(11)
+    expect(calls.slice(3, 5).map(({ args }) => args)).toEqual([
+      ['change-enabled-token-ids', '--wallet-id=id-b', '--token-ids=token1'],
+      ['wallet-sync', '--wallet-id=id-b']
+    ])
+  })
+
+  const refusal = (error: string, code: string, status: number): object => ({
+    ok: false,
+    error,
+    code,
+    status
+  })
+  const OFFLINE = refusal('getaddrinfo ENOTFOUND', 'NETWORK_ERROR', 503)
+
+  it('is a harness error when the network gave the refused wallets no answer', async () => {
+    const results: object[] = [...made]
+    results[1] = OFFLINE
+    results[4] = OFFLINE
+    const { ctx, calls } = makePeer(results)
+    await expect(payeeWallets(ctx, PLUGINS)).rejects.toThrow(
+      new HarnessError(
+        'edge-cli create-currency-wallets made no wallet of b (getaddrinfo ENOTFOUND), e (getaddrinfo ENOTFOUND): a network error'
+      )
+    )
+    await expect(payeeWallets(ctx, PLUGINS)).rejects.toBeInstanceOf(
+      HarnessError
+    )
+    expect(calls).toHaveLength(2)
+  })
+
+  it.each([
+    ['a refusal', refusal('no such type', 'BAD_REQUEST', 400)],
+    ['a fault of the plugin', refusal('broken', 'INTERNAL_ERROR', 500)],
+    ['an engine that failed', refusal('closed', 'CONNECTION_CLOSED', 503)]
+  ])(
+    "is the product's failure for %s, also beside a network fault",
+    async (_what, refused) => {
+      for (const other of [made[4], OFFLINE]) {
+        const results: object[] = [...made]
+        results[1] = refused
+        results[4] = other
+        const { ctx } = makePeer(results)
+        await expect(payeeWallets(ctx, PLUGINS)).rejects.toBeInstanceOf(
+          CheckpointFailure
+        )
+      }
+    }
+  )
+
+  it('fails, naming each wallet that was not made', async () => {
+    const results: object[] = made.slice(0, 7)
+    results[1] = refusal('no such type', 'BAD_REQUEST', 400)
+    const { ctx, calls } = makePeer(results)
+    await expect(payeeWallets(ctx, PLUGINS)).rejects.toThrow(
+      new CheckpointFailure(
+        'edge-cli create-currency-wallets made no wallet of b (no such type), h (no answer)'
+      )
+    )
+    expect(calls).toHaveLength(1)
   })
 })
 

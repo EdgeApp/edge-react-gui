@@ -1,4 +1,12 @@
-import { asArray, asObject, asOptional, asString } from 'cleaners'
+import {
+  asArray,
+  asEither,
+  asNumber,
+  asObject,
+  asOptional,
+  asString,
+  asValue
+} from 'cleaners'
 
 import type { EdgeE2eContext } from '../core/context'
 import { CheckpointFailure } from '../core/result'
@@ -38,6 +46,21 @@ export interface PeerWallets {
   /** The types of the active wallets it has not loaded, or could not. */
   unloaded: string[]
 }
+
+/** `create-currency-wallets`: an outcome for each wallet, in the order asked. */
+export const asCreatedWallets = asObject({
+  results: asArray(
+    asEither(
+      asObject({ ok: asValue(true), wallet: asObject({ id: asString }) }),
+      asObject({
+        ok: asValue(false),
+        error: asString,
+        code: asString,
+        status: asNumber
+      })
+    )
+  )
+})
 
 /** `get-addresses`: a wallet's receive addresses. */
 const asAddressesAnswer = asObject({
