@@ -59,8 +59,8 @@ export default defineHarness({
   cli: true,
   photos: true,
   apps: ['edge-ios', 'edge-android'],
-  // In LANE26, not in LANE21 with the asset QR codes: those take about 24
-  // iPhone minutes alone, and the two together leave a lane no margin.
+  // In LANE26, not in LANE21 with the asset QR codes: the two together declare
+  // more than the 30 minutes a lane may take.
   minutes: 6,
   scenarios: {
     async photoAndText(ctx) {

@@ -31,10 +31,11 @@ import { PNG } from 'pngjs'
 import qrcodeGenerator from 'qrcode-generator'
 
 import type { LibraryImage, PhotoLibraryMaker } from '../core/context'
-import { type EdgeDevice, isCommandFailure, masonCodeOf } from '../core/device'
+import { type EdgeDevice, isCommandFailure } from '../core/device'
 import type { Platform } from '../core/e2eSpec'
 import { HarnessError } from '../core/result'
 import type { DevicesClient } from './devices'
+import { outageOf } from './masonOutage'
 import type { Timers } from './mesh'
 import { hide, holdsSecret } from './redact'
 
@@ -814,8 +815,9 @@ export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
 
   /**
    * Attaches a phone for the removal. The client underneath sends nothing
-   * again, and its connection may have closed since the scenario's last call.
-   * An attach is safe twice.
+   * again, and its connection may have closed since the scenario's last call,
+   * so an attach that meets an outage (`outageOf`) is sent again. An attach is
+   * safe twice.
    */
   const attach = async (
     client: DevicesClient,
@@ -838,11 +840,7 @@ export function makePhotoLibrary(deps: PhotoLibraryDeps): PhotoLibrary {
         })
         return client.edgeDevice(handle)
       } catch (error) {
-        if (
-          tries === ATTACH_TRIES ||
-          masonCodeOf(error) !== 'DAEMON_UNAVAILABLE'
-        )
-          throw error
+        if (tries === ATTACH_TRIES || outageOf(error) == null) throw error
       }
       await sleep(1_000)
     }

@@ -604,23 +604,33 @@ for (const platform of ['ios', 'android'] as Platform[])
   })
 
 describe('end', () => {
-  it('attaches again through a lost connection, but not for ever', async () => {
+  it('attaches again through an outage, but not for ever, and after no other answer', async () => {
+    const outages = [
+      MasonError.of('DAEMON_UNAVAILABLE', 'x'),
+      MasonError.of('PEER_UNAVAILABLE', 'x'),
+      MasonError.fromResponse(502, '')
+    ]
     // The one more after the last try is to press Home:
-    for (const [losses, state, attaches] of [
-      [ATTACH_TRIES - 1, 'removed', ATTACH_TRIES],
-      [ATTACH_TRIES, 'left', ATTACH_TRIES + 1]
-    ] as const) {
+    for (const [error, losses, state, attaches] of [
+      ...outages.flatMap(
+        error =>
+          [
+            [error, ATTACH_TRIES - 1, 'removed', ATTACH_TRIES],
+            [error, ATTACH_TRIES, 'left', ATTACH_TRIES + 1]
+          ] as const
+      ),
+      [MasonError.of('DEVICE_IN_USE', 'x'), 1, 'left', 2] as const
+    ]) {
       let lost = 0
       const b = bench({
         before: command => {
-          if (command === 'attach' && lost++ < losses)
-            throw new MasonError({ code: 'DAEMON_UNAVAILABLE', message: 'x' })
+          if (command === 'attach' && lost++ < losses) throw error
         }
       })
       await b.add()
       await b.library.end()
-      assert.deepEqual(b.states(), [state])
-      assert.equal(b.attaches.length, attaches)
+      assert.deepEqual(b.states(), [state], error.message)
+      assert.equal(b.attaches.length, attaches, error.message)
     }
   })
 
