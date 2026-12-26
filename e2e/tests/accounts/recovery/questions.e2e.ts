@@ -75,6 +75,7 @@ export default defineHarness({
   stack: 'isolated',
   world: 'fresh',
   cli: true,
+  showsKeys: true,
   apps: ['edge-ios', 'edge-android'],
   minutes: 9.1,
   scenarios: {
