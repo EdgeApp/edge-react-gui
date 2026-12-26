@@ -31,6 +31,8 @@ const INPUT = 'textInputModal.textInput'
 const AGREE = '^I understand and agree to the terms$'
 const CONFIRM = 'Confirm & Finish'
 const SOMEONES = 'Photo, May 4, 2024, 9:12 AM'
+/** How wide and high a picture is in the picker's grid. */
+const CELL = 130
 
 type Scene = 'wallets' | 'drawer' | 'warning' | 'scanner' | 'picker' | 'input'
 
@@ -67,6 +69,8 @@ interface PhoneOptions {
   blankOpenings?: number
   /** Whether `back` closes the picker. */
   hasBack?: boolean
+  /** A tap on the center of an image in the picker's bottom row does nothing. */
+  isFootCovered?: boolean
   /** The labels of the picker, newest first, three a row and three rows a screen. */
   library?: string[]
 }
@@ -86,6 +90,7 @@ function makePhone(options: PhoneOptions = {}): Phone {
     fieldSaid,
     blankOpenings = 0,
     hasBack = true,
+    isFootCovered = false,
     library = []
   } = options
   let scene = options.scene ?? 'wallets'
@@ -104,7 +109,7 @@ function makePhone(options: PhoneOptions = {}): Phone {
   }
 
   /** What each scene shows, and what a tap on it does. */
-  const shown = (): Array<[string, () => void]> => {
+  const shown = (tapY?: number): Array<[string, () => void]> => {
     const nothing = (): void => {}
     switch (scene) {
       case 'wallets':
@@ -150,9 +155,11 @@ function makePhone(options: PhoneOptions = {}): Phone {
             : []),
           ...(openings > blankOpenings ? library : [SOMEONES])
             .slice(scrolled, scrolled + 9)
-            .map((label): [string, () => void] => [
+            .map((label, place): [string, () => void] => [
               label,
               () => {
+                const isAtTop = tapY != null && tapY % CELL < CELL / 4
+                if (isFootCovered && place >= 6 && !isAtTop) return
                 if (lost++ < lostTaps) return
                 picked.push(label)
                 if (platform === 'ios') back()
@@ -162,10 +169,18 @@ function makePhone(options: PhoneOptions = {}): Phone {
         ]
     }
   }
+  /** The label at a point: a picture of the picker's grid. */
+  const labelAt = (x: number, y: number): string | undefined =>
+    library[scrolled + 3 * Math.floor(y / CELL) + Math.floor(x / CELL)]
   const find = (params: any): [string, () => void] => {
-    const { text, id, element } = params
+    const { text, id, element, point } = params
+    const [x, y] = String(point ?? '')
+      .split(', ')
+      .map(Number)
     const pattern = new RegExp(text ?? element?.text ?? `^${String(id)}$`)
-    const found = shown().find(([label]) => pattern.test(label))
+    const found = shown(y).find(([label]) =>
+      point == null ? pattern.test(label) : label === labelAt(x, y)
+    )
     if (found != null) return found
     throw commandFailure(
       `not found; closest on-screen texts: ${shown()
@@ -192,6 +207,25 @@ function makePhone(options: PhoneOptions = {}): Phone {
         )
         if (isShown) throw commandFailure(`still there, beside ${SOMEONES}`)
       } else {
+        if (scene === 'picker' && params.optional === true) {
+          const place = library
+            .slice(scrolled, scrolled + 9)
+            .findIndex(label => new RegExp(params.text).test(label))
+          if (place < 0 || openings <= blankOpenings) return stepResult(name)
+          const bounds = {
+            x: CELL * (place % 3),
+            y: CELL * Math.floor(place / 3),
+            width: CELL,
+            height: CELL
+          }
+          const element = { text: '', bounds, visible: true, enabled: true }
+          return { ...stepResult(name), element }
+        }
+        if (
+          params.optional === true &&
+          !shown().some(([label]) => label === params.id)
+        )
+          return stepResult(name)
         const [, tap] = find(params)
         if (name === 'tapOn') tap()
         if (params.id === INPUT) {
@@ -282,6 +316,19 @@ describe('scanPhoto', () => {
       clock
     ).catch((error: unknown) => error)
 
+  it("picks an image in the bottom row of an iPhone's picker, near its top", async () => {
+    for (const at of [0, 8]) {
+      const phone = makePhone({
+        scene: 'scanner',
+        library: eleven,
+        isFootCovered: true
+      })
+      expect(await scan(phone, 'ios', at)).toBeUndefined()
+      expect(phone.picked).toEqual([ours(at)])
+      expect(phone.peeks).toEqual([])
+    }
+  })
+
   for (const platform of ['ios', 'android'] as Platform[]) {
     it(`picks only the image of the mark on ${platform}, the last of eleven too`, async () => {
       for (const at of [0, 10]) {
@@ -293,6 +340,10 @@ describe('scanPhoto', () => {
         expect(phone.peeks).toEqual([])
         const steps = phone.device.steps()
         expect(steps.includes('tapOn ^Done$')).toBe(platform === 'android')
+        // After a swipe, a point could be on another picture:
+        expect(steps.includes(`tapOn ${image(at).mark}`)).toBe(
+          platform === 'android' || at === 10
+        )
       }
     })
 
@@ -530,7 +581,7 @@ describe('scanPhotoWithoutCode', () => {
       expect(phone.picked).toEqual([label])
       expect(phone.peeks).toEqual([])
       expect(phone.device.steps().slice(-2)).toEqual([
-        platform === 'ios' ? `tapOn ${image.mark}` : 'tapOn ^Done$',
+        platform === 'ios' ? 'tapOn 65, 13' : 'tapOn ^Done$',
         `assertVisible ${MISSING_QR}`
       ])
     })

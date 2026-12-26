@@ -127,19 +127,50 @@ async function closePicker(
   }
 }
 
+/**
+ * Taps an image in an iPhone's picker near its top; false when it is not
+ * there. On one iPhone a tap on the center of an image in the picker's bottom
+ * row was answered as passed and picked nothing, each time, while one near its
+ * top picked it. The point is for a picker at rest, as it opens: after a swipe
+ * it could be on somebody's picture by the time of the tap.
+ */
+async function tapNearTop(
+  device: EdgeDevice,
+  mark: string,
+  timeout: number
+): Promise<boolean> {
+  const { element } = await device.assertVisible({
+    text: mark,
+    optional: true,
+    timeout
+  })
+  if (element?.bounds == null) return false
+  const { x, y, width, height } = element.bounds
+  return await stepPassed(
+    async () =>
+      await device.tapOn({
+        point: `${Math.round(x + width / 2)}, ${Math.round(y + height / 10)}`
+      })
+  )
+}
+
 /** Taps the image in the open picker, swiping to it; false when it is not there. */
 async function tapInPicker(
   device: EdgeDevice,
   mark: string,
-  swipes: number,
+  platform: Platform,
   isOpen: () => Promise<boolean>
 ): Promise<boolean> {
+  const swipes = PICKER_SWIPES[platform]
   for (let swiped = 0; ; swiped++) {
     const timeout = swiped === 0 ? PICKER_MS : PICKED_MS
-    if (
-      await stepPassed(async () => await device.tapOn({ text: mark, timeout }))
-    )
-      return true
+    const isTapped =
+      platform === 'ios' && swiped === 0
+        ? await tapNearTop(device, mark, timeout)
+        : await stepPassed(
+            async () => await device.tapOn({ text: mark, timeout })
+          )
+    if (isTapped) return true
     if (swiped === 0 && !(await isOpen()))
       throw new CheckpointFailure("The scanner's Album opened no picker")
     if (swiped === swipes) return false
@@ -186,12 +217,7 @@ async function pickPhoto(
   const isOpen = async (): Promise<boolean> => await isPickerOpen(ctx, role)
   const isTapped = async (): Promise<boolean> => {
     await openPicker(ctx, role, clock)
-    return await tapInPicker(
-      device,
-      image.mark,
-      PICKER_SWIPES[platform],
-      isOpen
-    )
+    return await tapInPicker(device, image.mark, platform, isOpen)
   }
   let isPicked = await isTapped()
   if (!isPicked && platform === 'android') {
