@@ -8,6 +8,7 @@ import {
   findInHierarchy,
   frontAppOf,
   hierarchyTexts,
+  IN_FRONT_MS,
   requireInFront,
   stepPassed
 } from '../core/device'
@@ -110,6 +111,29 @@ const notBackFrom = (image: LibraryImage): CheckpointFailure =>
   new CheckpointFailure(
     `The app did not come back from the picker, which did not show the image ${image.name}`
   )
+
+/**
+ * Whether an app that is neither the picker nor Edge stays in front for as
+ * long as a system prompt may stand. A prompt goes by itself, and is nobody's
+ * failure.
+ */
+async function isStuckBehind(
+  device: EdgeDevice,
+  isOther: (front: string | undefined) => boolean,
+  clock?: WaitClock
+): Promise<boolean> {
+  const intervalMs = 1000
+  const sleep =
+    clock?.sleep ??
+    (async (ms: number) => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  for (let waited = 0; waited < IN_FRONT_MS; waited += intervalMs) {
+    await sleep(intervalMs)
+    if (!isOther(await frontAppOf(device))) return false
+  }
+  return true
+}
 
 /**
  * Leaves Android's picker, which showed no such image, for the scanner behind
@@ -260,12 +284,9 @@ async function pickPhoto(
         // Only a picker that was seen the first time tells it from another app:
         const app = ctx.app(role)
         const isPickerKnown = first != null && first !== app
-        if (
-          isPickerKnown &&
-          second != null &&
-          second !== first &&
-          second !== app
-        )
+        const isOther = (front: string | undefined): boolean =>
+          isPickerKnown && front != null && front !== first && front !== app
+        if (isOther(second) && (await isStuckBehind(device, isOther, clock)))
           throw notBackFrom(image)
       }
     }

@@ -216,7 +216,7 @@ export const frontAppOf = async (
  * How long a system prompt may stand before the app. A phone then has the
  * system in front, until Mason's alert monitor answers it.
  */
-const IN_FRONT_MS = 15000
+export const IN_FRONT_MS = 15000
 
 /** Waits until the app is in front, before `what`; else the app has failed. */
 export async function requireInFront(
