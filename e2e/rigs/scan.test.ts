@@ -555,6 +555,60 @@ describe('scanPhoto', () => {
       }
     )
 
+    it.each<[string, string | undefined]>([
+      ['the picker', PICKER],
+      ['the scanner', DEVELOP_APP_ID],
+      ['nothing the phone names', undefined]
+    ])(
+      'opened again, blames no app for a system prompt that gives way to %s',
+      async (_, after) => {
+        const PROMPT = 'the system'
+        let isBack = false
+        let prompts = 0
+        const { error, logs } = await run(
+          { blankOpenings: 2 },
+          (scene, asked) => {
+            if (scene === 'picker') {
+              if (!isBack) return PICKER
+              return ++prompts <= 10 ? PROMPT : after
+            }
+            isBack = asked > 1
+            return DEVELOP_APP_ID
+          }
+        )
+        expect(error).toBeInstanceOf(HarnessError)
+        expect(error).toEqual(NOT_THERE)
+        expect(prompts).toBeGreaterThan(10)
+        expect(logs[1]).toBe(
+          `the picker: no image0 the second time, with ${PROMPT} in front`
+        )
+      }
+    )
+
+    it('opened again, blames no app when the scanner is in front', async () => {
+      // The second picker is seen to open, and closes during the look:
+      let isBack = false
+      let isSeen = false
+      const { phone, error, logs } = await run(
+        { blankOpenings: 2 },
+        (scene, asked) => {
+          if (scene === 'picker') {
+            if (isSeen) return DEVELOP_APP_ID
+            isSeen = isBack
+            return PICKER
+          }
+          isBack = asked > 1
+          return DEVELOP_APP_ID
+        }
+      )
+      expect(error).toBeInstanceOf(HarnessError)
+      expect(error).toEqual(NOT_THERE)
+      expect(count(phone, 'tapOn Album')).toBe(2)
+      expect(logs[1]).toBe(
+        `the picker: no image0 the second time, with ${DEVELOP_APP_ID} in front`
+      )
+    })
+
     it.each<[string, string | undefined, number]>([
       ['was unknown', undefined, 6],
       ['was the scanner', DEVELOP_APP_ID, 5]
