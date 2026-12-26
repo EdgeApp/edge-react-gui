@@ -22,7 +22,12 @@ export interface WalletTypeRow {
    * turns it on. The CLI can say nothing of it before the phone runs.
    */
   fromBuild?: true
+  /** The format of its keys, for a type the app offers in two. */
+  format?: WalletFormat
 }
+
+/** The formats of a type with a row for Segwit (`bip49`) and one for none. */
+export type WalletFormat = 'bip49' | 'bip44'
 
 /** A plugin's rows, or why the app offers no new wallet of it. */
 export type WalletTypeEntry = WalletTypeRow[] | { notOffered: string }
@@ -53,11 +58,12 @@ const segwit = (
   search: string,
   name: string
 ): WalletTypeRow[] =>
-  ['bip49', 'bip44'].map(format => ({
+  (['bip49', 'bip44'] as const).map(format => ({
     search,
     key: `create-wallet:${pluginId}-${format}-${pluginId}`,
     type: `wallet:${pluginId}`,
-    name
+    name,
+    format
   }))
 
 const KEYS_ONLY = {
