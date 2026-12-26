@@ -120,6 +120,12 @@ export interface EdgeE2eSpec {
    * anything. Required with `funds`, and for a `fresh` or `secret` world.
    */
   cli?: boolean
+  /**
+   * The scenarios put images in their phones' photo libraries, through
+   * `ctx.photoLibrary`. Their phones are attached with Mason's captures off,
+   * since a system picker shows other people's pictures.
+   */
+  photos?: boolean
   /** One figure for every scenario, or each scenario's own: read it with `minutesOf`. */
   minutes: number | Record<string, number>
   scenarios: Record<string, (ctx: EdgeE2eContext) => Promise<void>>

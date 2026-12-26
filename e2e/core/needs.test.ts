@@ -157,6 +157,7 @@ describe('normalizedNeeds', () => {
       fixtures: ['hello'],
       secrets: ['partner'],
       cli: false,
+      photos: false,
       stack: 'isolated',
       stackOptions: {},
       minutes: { hello: 5 }
@@ -498,6 +499,12 @@ describe('goldens', () => {
           'master'
         ],
         paul_addE2eWallets2: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eWallets3: [
           'paul_e2eTesting',
           'paul_e2eHarness',
           'develop',

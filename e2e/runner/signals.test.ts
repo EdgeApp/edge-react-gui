@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-import { onInterrupt } from './signals'
+import { onInterrupt, SIGNAL_ECHO_MS } from './signals'
 import { fakeSignals } from './test/fakeSignals'
 
 describe('signals', () => {
@@ -105,6 +105,45 @@ process.stdout.write('ready\\n')
     finish()
     await interrupt.exited()
     assert.deepEqual(signals.exits, [130])
+  })
+
+  it('takes one SIGTERM after a SIGINT or a SIGHUP for the same interrupt, when relayed', async () => {
+    const cases: Array<
+      [boolean, Array<'SIGINT' | 'SIGHUP' | 'SIGTERM'>, number[]]
+    > = [
+      [true, ['SIGINT', 'SIGTERM'], []],
+      [true, ['SIGHUP', 'SIGTERM'], []],
+      [true, ['SIGINT', 'SIGTERM', 'SIGTERM'], [143]],
+      [true, ['SIGINT', 'SIGINT'], [130]],
+      [true, ['SIGTERM', 'SIGTERM'], [143]],
+      [false, ['SIGINT', 'SIGTERM'], [143]]
+    ]
+    for (const [relayed, sent, exits] of cases) {
+      const signals = fakeSignals()
+      let clock = 0
+      let finish = (): void => {}
+      const interrupt = onInterrupt({
+        signals,
+        now: () => new Date(clock),
+        say: () => {},
+        doing: 'cleaning up',
+        cleanUp: async () => {
+          await new Promise<void>(resolve => {
+            finish = resolve
+          })
+        },
+        relayed
+      })
+      for (const signal of sent) {
+        signals.send(signal)
+        clock += SIGNAL_ECHO_MS + 1
+      }
+      assert.deepEqual(signals.exits, exits, sent.join(' '))
+      finish()
+      await interrupt.exited()
+      const code = sent[0] === 'SIGHUP' ? 129 : sent[0] === 'SIGINT' ? 130 : 143
+      assert.equal(signals.exits.at(-1), code)
+    }
   })
 
   it('heeds output errors again once it stops listening', () => {
