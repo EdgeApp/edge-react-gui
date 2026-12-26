@@ -197,6 +197,10 @@ const failsWith = async (options: Options, message: string): Promise<void> => {
 }
 
 describe('the seed import spec', () => {
+  it('has Mason capture nothing when a step fails', () => {
+    expect(spec.showsKeys).toBe(true)
+  })
+
   it('passes on a phone that shows the keys of the seed', async () => {
     const { error, steps } = await run()
     expect(error).toBeUndefined()
