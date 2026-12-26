@@ -58,6 +58,8 @@ export interface WalletRunOptions {
   onSaveTxMetadata?: (walletId: string, txid: string, metadata: object) => void
   /** Each `login-with-password`, a new login of the peer. */
   onLogin?: () => void
+  /** The peer's answer to a command, before any of the fake's own. */
+  answers?: (command: string) => object | undefined
 }
 
 /** What `ctx.standingKeys` answers by default. */
@@ -83,7 +85,8 @@ export async function runWalletSpec(
     standing = FAKE_STANDING,
     transactions = (): FakePeerTransactions => ({ count: 0 }),
     onSaveTxMetadata = () => {},
-    onLogin = () => {}
+    onLogin = () => {},
+    answers = () => undefined
   } = opts
   const logs: string[] = []
   const calls: string[][] = []
@@ -95,8 +98,11 @@ export async function runWalletSpec(
     const flag = (name: string): string =>
       args.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3) ??
       ''
-    let answer: object = {}
-    if (command === 'engine-config') {
+    const given = answers(command)
+    let answer: object = given ?? {}
+    if (given != null) {
+      // Answered.
+    } else if (command === 'engine-config') {
       answer = { plugins }
     } else if (command === 'currency-wallets') {
       const { loaded, unloaded = [] } = peer()
@@ -152,6 +158,12 @@ export async function runWalletSpec(
     standingKeys: async (walletType: string) => {
       steps.push(`standingKeys ${walletType}`)
       return standing
+    },
+    photoLibrary: {
+      add: async (name: string, text: string | null) => {
+        steps.push(`photo ${name} ${text ?? 'without a code'}`)
+        return { name, mark: `mark of ${name}` }
+      }
     },
     log: (line: string) => logs.push(line),
     checkpoint: async (

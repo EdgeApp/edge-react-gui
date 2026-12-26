@@ -97,6 +97,9 @@ export function validateSpec(
   if (spec.cli != null && typeof spec.cli !== 'boolean') {
     problems.push('cli must be a boolean')
   }
+  if (spec.photos != null && typeof spec.photos !== 'boolean') {
+    problems.push('photos must be a boolean')
+  }
   problems.push(...stackOptionsProblems(spec))
 
   const surfaces = Object.entries(spec.surfaces ?? {})

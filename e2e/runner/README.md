@@ -233,6 +233,10 @@ device tool.
   through one watched view of it (`masonOutage.ts`). The client uploads the
   build, and sends no byte the phone's node already holds.
 
+- **One session a phone.** An attach joins the session the phone already has
+  and keeps its options, so `devices.ts` detaches first when an attach asks
+  for other captures or another answer to system alerts than the last one.
+
 - **Mason from npm.** The runner takes Mason from this checkout's
   devDependencies: the device and lease shapes from
   `@edge.app/mason-types/testing`, and the `mason` binary from
@@ -799,6 +803,27 @@ it; a test file of another checkout blocks. In order:
    key with `create-wallet --keys=@env`, the JSON in `EDGE_CLI_WALLET_KEYS`.
    A missing or malformed key blocks; a failed command is a harness error
    naming it, never its answer (`e2e/README.md`, Standing keys).
+   For a spec with `photos: true`, `ctx.photoLibrary` (`photos.ts`) adds the
+   scenario's images with `addMedia`. The phone is attached with
+   `artifacts: 'none'` and `discardReports: true` (`NO_CAPTURES` in
+   `devices.ts`), so a failed step saves nothing of a picker that shows other
+   people's pictures. In a lane with such a scenario, the setup of every
+   scenario captures nothing too, since the app of the one before may still be
+   up. As soon as the
+   scenario has ended, and before anything else is cleaned up, the runner
+   takes the phone over (`takeOver` in `masonOutage.ts`: the scenario's calls
+   in flight are waited for, up to `TAKE_OVER_MS`, 30 seconds, and any other
+   is refused). Then it cleans all the scenario's phones at once, each for up
+   to `CLEAN_MS`, 100 seconds, whatever becomes of the others. It selects the
+   images by their marks in Photos (iOS) or by their file names in Files
+   (Android), deletes them only when the count the phone shows is theirs,
+   looks through the whole list that they are gone, and presses Home.
+   `photos.json` records each image as `pending`, `added`, `removed` or
+   `left`, and why it is left: `not found` or `not deleted`. Every image not
+   shown to be gone is a harness error that names it, and so is a phone that
+   may still show its pictures. The removal itself never throws, so the
+   phones are released and the stack goes down whatever fails in it. Nothing
+   ever clears a phone's library.
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).
@@ -926,6 +951,12 @@ installed once:
 After a scenario that ended as a harness error, whose own cleanup a stray error
 or an outage may have cut off, the lane puts the phone back itself: the
 notifications away, the home screen up, and no recording left running.
+
+Images a scenario added to the photo library are removed before the next one
+starts. An interrupted `lane run` removes them before it exits, and starts no
+other scenario. `lanes run` passes a Ctrl-C on as a SIGTERM, which a lane that
+is already removing images takes as the same interrupt; a second Ctrl-C, or a
+second SIGTERM, exits at once and can leave them.
 
 A stray error that comes while no scenario's own code is running, in a build,
 a bring-up or a scenario's set-up (restore, install, link) say, ends the lane
@@ -1055,15 +1086,15 @@ its own stack and phone:
    in its place, and its `lane.json` then says `kept: false`.
 
 Ctrl-C (or SIGTERM, or the SIGHUP of a terminal that closes) starts no more
-lanes and ends those that run. For up to
-two minutes the command then lets go of each one's phone and stack, as for any
-lane whose process ended early (below), even when the Ctrl-C also ended the
-`tee` its output goes to. Those lanes count as harness errors, so it exits 3,
-or 1 when a lane had already failed. It touches no other lease
-or stack. A `lane run` of its own that is interrupted lets go of neither,
-unlike a `run`, since its scenarios leave the phone and the stack to the lane:
-its phone stays leased until the lease's window ends, and `stack status` lists
-its stack.
+lanes and ends those that run, which first remove a scenario's images. For up
+to four minutes (`INTERRUPTED_WAIT_MS`) the command waits for them and then
+lets go of each one's phone and stack, as for any lane whose process ended
+early (below), even when the Ctrl-C also ended the `tee` its output goes to.
+Those lanes count as harness errors, so it exits 3, or 1 when a lane had
+already failed. It touches no other lease or stack. A `lane run` of its own that is
+interrupted lets go of neither, unlike a `run`, since its scenarios leave the
+phone and the stack to the lane: its phone stays leased until the lease's
+window ends, and `stack status` lists its stack.
 
 The last lines give each lane's status, minutes and `lane.json`, which is in
 `<runsDir>/lanes-<surface>-<start>-<hex>/<lane>/`. The exit code is the worst

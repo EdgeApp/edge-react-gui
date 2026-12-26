@@ -24,7 +24,12 @@ import {
 
 import { launchCleared } from '../rigs/launch'
 import { fakeServerLog, makeFakeControl } from '../test/fakeControl'
-import { type FakeDevice, makeFakeDevice, stepResult } from '../test/fakeDevice'
+import {
+  commandFailure,
+  type FakeDevice,
+  makeFakeDevice,
+  stepResult
+} from '../test/fakeDevice'
 import { makeFakePushPhone } from '../test/fakePushPhone'
 import { makeFakePushStack, PUSH_ACCOUNT } from '../test/fakePushStack'
 import { INFO_HOST, makeHandoff, makeLive } from '../test/handoff'
@@ -33,6 +38,7 @@ import priceChange from '../tests/notifications/push/priceChange.e2e'
 import largePhone from '../tests/platform/devices/largePhone.e2e'
 import type { EdgeE2eContext } from './context'
 import { type ControlClient, ControlError } from './control'
+import { type EdgeDevice, type StepResult, WAIT_STEP_MS } from './device'
 import {
   ControlError as HarnessControlError,
   deviceOsProblem,
@@ -845,6 +851,290 @@ describe('runScenario checks the handoff first', () => {
       expect(await runWith(importsSeed)).toMatchObject({
         status: 'harness-error',
         reason: expect.stringContaining('The runner gave no one-run seeds')
+      })
+    })
+
+    describe('ctx.photoLibrary', () => {
+      const add = jest.fn(
+        async (_role: string, _device: unknown, texts: object) =>
+          Object.fromEntries(
+            Object.keys(texts).map(name => [name, { name, mark: `^${name}$` }])
+          )
+      )
+      const addsTwice = async (ctx: EdgeE2eContext): Promise<void> => {
+        expect(await ctx.photoLibrary.add('login', 'text')).toEqual({
+          name: 'login',
+          mark: '^login$'
+        })
+        const both = await ctx.photoLibrary.addAll({ a: 'x', b: null })
+        expect(Object.keys(both)).toEqual(['a', 'b'])
+      }
+      const runPhotos = async (
+        photos: boolean,
+        photoLibrary?: Live['photoLibrary']
+      ): Promise<Awaited<ReturnType<typeof runScenario>>> =>
+        await runScenario(
+          { ...hello, photos, scenarios: { adds: addsTwice } },
+          'adds',
+          handoff(),
+          { ...live(), photoLibrary },
+          { control }
+        )
+
+      it("passes the images on with the role's device", async () => {
+        const result = await runPhotos(true, { add })
+        expect(result.reason).toBeUndefined()
+        const [role] = hello.surfaces['ios-app']!.devices
+        expect(add.mock.calls.map(([name, , texts]) => [name, texts])).toEqual([
+          [role.role, { login: 'text' }],
+          [role.role, { a: 'x', b: null }]
+        ])
+        expect(add.mock.calls[0][1]).toHaveProperty('hierarchy')
+      })
+
+      /** Runs one with `front` in front, and answers what was sent then. */
+      const runOutside = async (
+        front: string | undefined,
+        step: (ctx: EdgeE2eContext) => Promise<unknown>,
+        sleep: () => Promise<void> = async () => {}
+      ): Promise<{ reason?: string; status: string; sent: string[] }> => {
+        device.foreground = front
+        const result = await runScenario(
+          {
+            ...hello,
+            photos: true,
+            scenarios: {
+              reads: async ctx => {
+                await step(ctx)
+              }
+            }
+          },
+          'reads',
+          handoff(),
+          { ...live(), photoLibrary: { add } },
+          { control, sleep }
+        )
+        return {
+          status: result.status,
+          reason: result.reason,
+          sent: device.log
+            .map(({ command }) => command)
+            .filter(command => command !== 'foregroundApp')
+        }
+      }
+
+      it('reads, pictures and records no screen but the app’s', async () => {
+        // The fake makes its commands as they are read; a real one lists them:
+        const { startRecording } = device
+        device.startRecording = startRecording
+        const steps: Array<[string, (d: EdgeDevice) => Promise<unknown>]> = [
+          ['hierarchy', async d => await d.hierarchy()],
+          ['screenshot', async d => await d.screenshot()],
+          ['startRecording', async d => await d.startRecording({ path: 'x' })],
+          [
+            'takeScreenshot',
+            async d => await d.command('takeScreenshot', { path: 'x' })
+          ],
+          ['stream', async d => await d.media.stream({ seconds: 1 })],
+          // Each of these takes a picture for Mason or a model to judge:
+          ...[
+            'assertNoDefectsWithAI',
+            'assertScreenshot',
+            'assertWithAI',
+            'extractTextWithAI'
+          ].map((name): [string, (d: EdgeDevice) => Promise<unknown>] => [
+            name,
+            async d => await d.command(name as 'assertWithAI', {} as any)
+          ])
+        ]
+        for (const front of ['the home screen', undefined])
+          for (const [what, step] of steps) {
+            device.log.length = 0
+            expect(
+              await runOutside(front, async ctx => await step(ctx.device()))
+            ).toEqual({
+              status: 'failed',
+              reason: `No app in front within 15 s: ${what} is not sent to a shared phone's other screens`,
+              sent: []
+            })
+          }
+        // A checkpoint is one such read:
+        device.log.length = 0
+        const checked = await runOutside('the home screen', async ctx => {
+          await ctx.checkpoint('outside')
+        })
+        expect(checked).toMatchObject({ status: 'failed', sent: [] })
+        // Any other command goes on, and so do they in the app:
+        const { sent } = await runOutside('the home screen', async ctx => {
+          await ctx.device().command('pressKey', { key: 'Home' })
+        })
+        expect(sent).toHaveLength(1)
+        device.log.length = 0
+        const app = handoff().apps['edge-ios']
+        const inside = await runOutside(app, async ctx => {
+          await ctx.device().hierarchy()
+          await ctx.device().command('takeScreenshot', { path: 'x' })
+        })
+        expect(inside.status).toBe('passed')
+        expect(inside.sent).toHaveLength(2)
+      })
+
+      describe('a long wait', () => {
+        /** Runs a step, with a wait that fails its first `failures` times. */
+        const waits = async (
+          step: (d: EdgeDevice) => Promise<unknown>,
+          failures: number,
+          fail: () => Error = () => commandFailure('not yet')
+        ): Promise<{ reason?: string; status: string; sent: unknown[] }> => {
+          const sent: unknown[] = []
+          const answer = async (
+            params: any,
+            ...rest: unknown[]
+          ): Promise<StepResult> => {
+            sent.push(rest.length === 0 ? params : [params, ...rest])
+            if (sent.length <= failures) throw fail()
+            return stepResult('assertVisible')
+          }
+          device.assertVisible = answer
+          device.assertNotVisible = answer
+          device.command = async (
+            _name: string,
+            params: any,
+            ...rest: unknown[]
+          ) => await answer(params, ...rest)
+          device.scrollUntilVisible = answer
+          device.extendedWaitUntil = answer
+          const { status, reason } = await runOutside(
+            handoff().apps['edge-ios'],
+            async ctx => await step(ctx.device())
+          )
+          return { status, reason, sent }
+        }
+        const part = (timeout: number): object => ({ text: 'x', timeout })
+
+        it('goes in steps of at most 15 s, until one passes', async () => {
+          expect(WAIT_STEP_MS).toBe(15000)
+          for (const step of [
+            async (d: EdgeDevice) => await d.assertVisible(part(40000)),
+            async (d: EdgeDevice) => await d.assertNotVisible(part(40000)),
+            async (d: EdgeDevice) =>
+              await d.command('assertVisible', part(40000) as any)
+          ]) {
+            const all = [part(15000), part(15000), part(10000)]
+            expect(await waits(step, 1)).toMatchObject({
+              status: 'passed',
+              sent: all.slice(0, 2)
+            })
+            expect(await waits(step, 9)).toMatchObject({
+              status: 'failed',
+              reason: expect.stringContaining('not yet'),
+              sent: all
+            })
+          }
+        })
+
+        it('is one step up to 15 s, and ends at an error that is no failed command', async () => {
+          const short = await waits(
+            async d => await d.assertVisible(part(15000)),
+            9
+          )
+          expect(short.sent).toEqual([part(15000)])
+          const gone = await waits(
+            async d => await d.assertVisible(part(40000)),
+            9,
+            () => new Error('gone')
+          )
+          expect(gone.sent).toHaveLength(1)
+          expect(gone.reason).toContain('gone')
+        })
+
+        it('keeps the options that follow the parameters', async () => {
+          const opts = { cwd: 'x' }
+          for (const step of [
+            async (d: any) => await d.assertVisible(part(20000), opts),
+            async (d: any) =>
+              await d.command('assertVisible', part(20000), opts)
+          ]) {
+            const { sent } = await waits(step, 1)
+            expect(sent).toEqual([
+              [part(15000), opts],
+              [part(5000), opts]
+            ])
+          }
+        })
+
+        it('gives a scroll or an extended wait that names no limit one of 15 s', async () => {
+          for (const step of [
+            async (d: any) => await d.scrollUntilVisible({ text: 'x' }),
+            async (d: any) =>
+              await d.command('scrollUntilVisible', { text: 'x' }),
+            async (d: any) => await d.extendedWaitUntil({ text: 'x' })
+          ])
+            expect(await waits(step, 0)).toMatchObject({
+              status: 'passed',
+              sent: [part(15000)]
+            })
+          // Its own shorter one stays, and no other command is given any:
+          const own = await waits(async d => {
+            await d.scrollUntilVisible(part(9000) as any)
+            await d.assertVisible({ text: 'x' })
+          }, 0)
+          expect(own.sent).toEqual([part(9000), { text: 'x' }])
+        })
+
+        it('is refused for a command that does more than look', async () => {
+          const result = await waits(
+            async d => await d.scrollUntilVisible(part(20000) as any),
+            0
+          )
+          expect(result).toEqual({
+            status: 'harness-error',
+            reason: expect.stringContaining(
+              'scrollUntilVisible waits 20000 ms in a spec with photos: true, where one step waits at most 15000 ms'
+            ),
+            sent: []
+          })
+        })
+      })
+
+      it('adds no image with the app not in front', async () => {
+        add.mockClear()
+        const { status, reason } = await runOutside(
+          'the home screen',
+          async ctx => await ctx.photoLibrary.add('login', 'text')
+        )
+        expect(status).toBe('failed')
+        expect(reason).toBe(
+          "No app in front within 15 s: ctx.photoLibrary is not sent to a shared phone's other screens"
+        )
+        expect(add).not.toHaveBeenCalled()
+      })
+
+      it('waits while a system prompt stands before the app', async () => {
+        let waits = 0
+        const { status, sent } = await runOutside(
+          'the system',
+          async ctx => await ctx.device().hierarchy(),
+          async () => {
+            if (++waits === 3) device.foreground = handoff().apps['edge-ios']
+          }
+        )
+        expect(status).toBe('passed')
+        expect(sent).toEqual(['hierarchy'])
+        expect(waits).toBe(3)
+      })
+
+      it("needs the spec's photos: true, and a library of the runner's", async () => {
+        add.mockClear()
+        expect(await runPhotos(false, { add })).toMatchObject({
+          status: 'harness-error',
+          reason: "ctx.photoLibrary needs the spec's photos: true"
+        })
+        expect(add).not.toHaveBeenCalled()
+        expect(await runPhotos(true)).toMatchObject({
+          status: 'harness-error',
+          reason: 'The runner gave no photo library'
+        })
       })
     })
 

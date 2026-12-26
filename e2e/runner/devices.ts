@@ -54,6 +54,15 @@ import { masonError, openMason, outcomeOf } from './masonClient'
 export const IOS_TYPING_FREQUENCY = 10
 
 /**
+ * What the phone of a scenario that adds pictures is attached with: a shared
+ * phone's own pictures may be on the screen, so a failed step captures
+ * nothing, and Mason deletes the session's report, which keeps its words for
+ * each failed step, at the detach. Mason takes a word it does not know as
+ * `on-failure`, without an error.
+ */
+export const NO_CAPTURES = { artifacts: 'none', discardReports: true } as const
+
+/**
  * A device as Mason lists it: its `DeviceInfo`, in which the runner relies
  * only on `id` (fakes and older masters leave the rest out).
  */
@@ -112,9 +121,10 @@ export interface DevicesClient {
     deviceId: string,
     opts: { seconds: number; fps?: number }
   ) => Promise<Buffer>
+  /** `noCaptures` attaches with `NO_CAPTURES`. */
   attach: (
     deviceId: string,
-    opts: { platform: string; appId: string }
+    opts: { platform: string; appId: string; noCaptures?: boolean }
   ) => Promise<EdgeDevice>
   /** The library's own attach, for the harness, which names every option. */
   attachDevice: (opts: DeviceAttachOptions) => Promise<DeviceHandle>
@@ -125,7 +135,12 @@ export interface DevicesClient {
    * the unwatched client takes `dir`: a `MasonWatch`'s leaves it out.
    */
   edgeDevice: (device: DeviceHandle, dir?: string) => EdgeDevice
-  attachOptionsOf: (deviceId: string, platform: string) => InstalledAttach
+  /** `noCaptures` attaches with `NO_CAPTURES`. */
+  attachOptionsOf: (
+    deviceId: string,
+    platform: string,
+    opts?: { noCaptures?: boolean }
+  ) => InstalledAttach
   /** The lease this client holds on a device, if any; one Mason has answered is over is none. */
   leaseOf: (deviceId: string) => string | undefined
   /** Ends what it still holds and closes its connections. */
@@ -186,6 +201,12 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
   const held = new Map<string, DeviceHandle>()
   /** The app file installed on each device. */
   const installed = new Map<string, string>()
+
+  /**
+   * What each device was last attached with. Mason keeps the options of a
+   * session it already has, so an attach that wants others detaches first.
+   */
+  const attachedWith = new Map<string, string>()
 
   /** The leases Mason has answered are over. */
   const ended = new Set<string>()
@@ -289,21 +310,48 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
 
   const attachOptionsOf = (
     deviceId: string,
-    platform: string
+    platform: string,
+    { noCaptures = false }: { noCaptures?: boolean } = {}
   ): InstalledAttach => {
     const appFile = installed.get(deviceId)
     return {
       ...(appFile == null ? {} : { appFile }),
-      ...(platform === 'ios' ? { typingFrequency: IOS_TYPING_FREQUENCY } : {})
+      ...(platform === 'ios' ? { typingFrequency: IOS_TYPING_FREQUENCY } : {}),
+      ...(noCaptures ? NO_CAPTURES : {})
     }
+  }
+
+  const detach = async (deviceId: string): Promise<void> => {
+    const client = await connected()
+    await call(
+      'detach',
+      async () => {
+        await client.detach(deviceId)
+      },
+      { deviceId }
+    )
+    attachedWith.delete(deviceId)
   }
 
   const attachDevice = async (
     opts: DeviceAttachOptions
   ): Promise<DeviceHandle> => {
     const client = await connected()
+    const { device: deviceId } = opts
+    const { artifacts, alertMonitor } = opts
+    const wanted = JSON.stringify({ artifacts, alertMonitor })
+    if (deviceId != null) {
+      const has = attachedWith.get(deviceId)
+      if (has != null && has !== wanted)
+        await detach(deviceId).catch((error: unknown) => {
+          // The session had already ended:
+          if (masonCodeOf(error) !== 'DEVICE_NOT_ATTACHED') throw error
+        })
+      // Before the attach, whose answer can be lost:
+      attachedWith.set(deviceId, wanted)
+    }
     return await call('attach', async () => await client.attach(opts), {
-      deviceId: opts.device
+      deviceId
     })
   }
 
@@ -348,19 +396,13 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
     },
     release: async leaseId => {
       const client = await connected()
+      const leased = [...held].filter(([, item]) => item.lease?.id === leaseId)
       // By its id, held or not: the library then forgets every handle of it.
       await call('release', async () => await client.release(leaseId))
+      // The session ends with its lease:
+      for (const [deviceId] of leased) attachedWith.delete(deviceId)
     },
-    detach: async deviceId => {
-      const client = await connected()
-      await call(
-        'detach',
-        async () => {
-          await client.detach(deviceId)
-        },
-        { deviceId }
-      )
-    },
+    detach,
     install: async (deviceId, { app }) => {
       const file = resolvePath(app)
       const answer = await call(
@@ -392,14 +434,14 @@ export function devicesClient(options: DevicesOptions): DevicesClient {
         async () => await readStream(handleOf(deviceId), opts),
         { deviceId }
       ),
-    attach: async (deviceId, { platform, appId }) =>
+    attach: async (deviceId, { platform, appId, noCaptures }) =>
       edgeDevice(
         await attachDevice({
           device: deviceId,
           platform,
           appId,
           noAppInstall: true,
-          ...attachOptionsOf(deviceId, platform)
+          ...attachOptionsOf(deviceId, platform, { noCaptures })
         })
       ),
     attachDevice,
