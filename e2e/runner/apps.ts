@@ -518,8 +518,8 @@ export const HIDE_KEYS_ATTACHES = 3
  * most `ms`, since the phone and the stack are let go after it.
  *
  * The client may be the one that sends nothing again, and its connection may
- * have closed since the scenario's last call, so an attach that Mason does not
- * answer is sent again. An attach is safe twice.
+ * have closed since the scenario's last call, so an attach that meets an
+ * outage (`outageOf`) is sent again. An attach is safe twice.
  */
 export async function hideKeys(
   ctx: AppsContext,
@@ -537,11 +537,7 @@ export async function hideKeys(
       try {
         return await ctx.devices.attach(...args)
       } catch (error) {
-        if (
-          tries === HIDE_KEYS_ATTACHES ||
-          masonCodeOf(error) !== 'DAEMON_UNAVAILABLE'
-        )
-          throw error
+        if (tries === HIDE_KEYS_ATTACHES || outageOf(error) == null) throw error
         ctx.say(
           `${app.deviceId}: Mason did not answer the attach that stops the app; asking again`
         )

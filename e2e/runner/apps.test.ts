@@ -860,6 +860,32 @@ describe('apps', () => {
     assert.deepEqual(await stop(2), twice)
   })
 
+  it('asks again for a phone that shows a key through every outage, and after no other answer', async () => {
+    const { ctx, devices } = await setup()
+    await devices.lease(IOS, { ttlSec: 60, label: 'l' })
+    const app = {
+      deviceId: IOS,
+      platform: 'ios' as const,
+      appId: IOS_APP.appId
+    }
+    for (const [error, isStopped, attaches] of [
+      [MasonError.of('DAEMON_UNAVAILABLE', 'x'), true, 2],
+      [MasonError.of('PEER_UNAVAILABLE', 'x'), true, 2],
+      [MasonError.fromResponse(502, ''), true, 2],
+      [MasonError.of('DEVICE_IN_USE', 'x'), false, 1]
+    ] as const) {
+      let asked = 0
+      // Not a failure of the fake server, since the library asks again itself:
+      const attach: DevicesClient['attach'] = async (...args) => {
+        if (++asked === 1) throw error
+        return await devices.attach(...args)
+      }
+      const away = { ...ctx, devices: { ...devices, attach } }
+      assert.equal(await hideKeys(away, app), isStopped, error.message)
+      assert.equal(asked, attaches, error.message)
+    }
+  })
+
   it('asks no more for a phone once the time to hide a key is over', async () => {
     const { ctx, fake, devices } = await setup()
     await devices.lease(IOS, { ttlSec: 60, label: 'l' })

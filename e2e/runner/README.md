@@ -1009,8 +1009,8 @@ scenario, with every secret hidden:
 - `reason`, when the lane itself stopped: in steps 2 to 4, with no phone,
   with its lease ended, with a scenario that did not stop running, or on a
   stray error that came while no scenario's own code ran, in a scenario's
-  set-up say. Else, when the check made the lane a `harness-error`, the
-  wallets it holds against it;
+  set-up say. When the lane is a `harness-error` and the check holds wallets
+  against it, those too;
 - `stack`: `id`, `name`, `expiresAt`, and `kept`, true when the lane ended
   and left it up (a scenario failed, or it could not be taken down);
 - `phone`: `id`, `class` and `os`;

@@ -476,6 +476,23 @@ describe('lane run with a scenario that shows a key', () => {
   })
 })
 
+describe('lane run with a key that the next scenario put away', () => {
+  it('stops the app no more at its end', async () => {
+    const other = 'cat/other'
+    const b = await bench({
+      lane: { scenarios: [`${SPEC}#one`, `${other}#two`] },
+      specs: {
+        [SPEC]: specOf(SPEC, { one: PASS }, 'showsKeys: true,'),
+        [other]: specOf(other, { two: PASS })
+      }
+    })
+    const answer = await b.lane()
+    assert.equal(answer.status, 'passed', b.deps.lines.join('\n'))
+    // One before the second scenario, and one in each scenario's setup:
+    assert.equal(count(b.events, 'kill'), 3)
+  })
+})
+
 describe('lane run with a key left on the screen', () => {
   const MAY_SHOW = `${IOS} may still show a key or a seed`
   /** A lane of one scenario that shows a key, then does `then`. */
@@ -2659,6 +2676,32 @@ describe('a lane on a secret world', () => {
     // The one that had failed keeps no stack: it is no longer the app's failure.
     assert.equal(json.stack?.kept, false)
     assert.equal(b.events.at(-1), `stack down ${STACK_ID}`)
+  })
+
+  it('names the wallet that was spent from beside a key that may still show', async () => {
+    const b = await secretBench({
+      roles: { user: ['ethereum'] },
+      scenarios: {
+        one: "async () => { globalThis.edgeE2eEvents.push('key shows'); return 'passed' }"
+      },
+      sent: { user: 1 },
+      extra: 'showsKeys: true,'
+    })
+    Object.assign(globalThis, { edgeE2eEvents: b.events })
+    // Both tries to put the key away fail, and the stop before the check works:
+    let kills = 0
+    b.fake.devices.fail = ({ path }) =>
+      path.endsWith('/killApp') &&
+      b.events.includes('key shows') &&
+      ++kills <= 2
+        ? { status: 500, code: 'DEVICE_ERROR', message: 'gone' }
+        : undefined
+    const { reason = '', status } = laneJson(await b.lane())
+    assert.equal(status, 'harness-error')
+    assert.match(
+      reason,
+      /^\S+ may still show a key or a seed; world .*: spent, 1 /
+    )
   })
 
   it('makes a harness error of a lane whose world was spent from or left unread by an account no scenario asked for', async () => {

@@ -411,6 +411,8 @@ export function findRunKeys(
         orUnread(path, () => {
           search(path)
         })
+      else if (entry.isSymbolicLink())
+        unread.push(`${nameOf(path)} (a link, not followed)`)
     }
   }
   orUnread(dir, () => {

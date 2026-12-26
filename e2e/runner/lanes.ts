@@ -969,7 +969,7 @@ export async function runLane(
 
   let status = statusNow()
   if (against.length > 0 && status === 'harness-error')
-    result.reason = result.reason ?? against.map(readingLine).join('; ')
+    addReason(against.map(readingLine).join('; '))
   const keep = mayKeep() && isAppStopped && isAppCleared
   if (result.stack != null) {
     const { id, expiresAt } = result.stack

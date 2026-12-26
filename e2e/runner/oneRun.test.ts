@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -702,6 +703,16 @@ describe('findRunKeys', () => {
     assert.deepEqual(lines, [
       'one-run keys: scanned 2 files, 2 hits, 2 could not be read'
     ])
+  })
+
+  it('is no pass with a link, which it does not follow', () => {
+    rememberRunKey(HEX)
+    const dir = mkdtempSync(join(tmpdir(), 'one-run-keys-'))
+    symlinkSync(tmpdir(), join(dir, 'away'))
+    assert.deepEqual(search(dir), {
+      why: 'not searched for one-run keys: away (a link, not followed)',
+      lines: ['one-run keys: scanned 0 files, 0 hits, 1 could not be read']
+    })
   })
 
   it('finds a key in the name of a file, and does not quote it', () => {

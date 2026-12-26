@@ -1308,9 +1308,10 @@ describe('importSelected with a private key, which asks for no height', () => {
   const KEY = `0x${'c1'.repeat(32)}`
   const keyField = box(200, 200)
   const sceneText = box(120)
-  const importScene = (key: string): HierarchyNode[] => [
-    { text: 'Enter your private seed, private key', bounds: sceneText },
-    { id: INPUT, text: key, bounds: keyField },
+  /** The scene, this far from where it comes to rest. */
+  const importScene = (key: string, by = 0): HierarchyNode[] => [
+    { text: 'Enter your private seed, private key', bounds: box(120 + by) },
+    { id: INPUT, text: key, bounds: box(200 + by, 200) },
     button('Next')
   ]
   /** Imports the key; each read is what `screen` says of the steps so far. */
@@ -1350,6 +1351,38 @@ describe('importSelected with a private key, which asks for no height', () => {
     )
     expect(error).toBeUndefined()
     expect(stepsOf(device)).toEqual([...TYPED, `tapOn ${NEXT}`])
+  })
+
+  it('taps the field where it comes to rest, once two reads have it there', async () => {
+    let reads = 0
+    const { device, error } = await importKey(steps =>
+      steps.includes(`tapOn ${NEXT}`)
+        ? [button('Migrate'), button('Next')]
+        : reads < 2
+        ? importScene('Private Key', [400, 90][reads++])
+        : typedOrNot(steps)
+    )
+    expect(error).toBeUndefined()
+    expect(stepsOf(device)).toEqual([...TYPED, `tapOn ${NEXT}`])
+    const steps = device.steps()
+    expect(
+      steps
+        .slice(0, steps.indexOf(TYPED[2]))
+        .filter(step => step === 'hierarchy')
+    ).toHaveLength(4)
+  })
+
+  it('types no key into a field that never comes to rest', async () => {
+    let reads = 0
+    const { device, error } = await importKey(() =>
+      importScene('Private Key', 90 + reads++)
+    )
+    expect(error).toBeInstanceOf(CheckpointFailure)
+    expect(error?.message).toBe(
+      "The import scene's key field never came to rest: no read had it where the last read that had it did, so nothing was typed"
+    )
+    expect(device.inputs).toEqual([])
+    expect(stepsOf(device)).toEqual(TYPED.slice(0, 2))
   })
 
   it('finds a field that has no id on an iPhone', async () => {
