@@ -157,6 +157,8 @@ export const SimpleTextInput = React.forwardRef<
   const [isFocused, setIsFocused] = React.useState(false)
 
   const valueRef = useSharedValue(value)
+  // The texts this field has reported, which `value` has not caught up with:
+  const reportedTexts = React.useRef<string[]>([])
   const lastEventCount = React.useRef(0)
   traceText(traceField, 'render', { value, events: lastEventCount.current })
   React.useLayoutEffect(() => {
@@ -171,6 +173,7 @@ export const SimpleTextInput = React.forwardRef<
   const handleChangeText = (value: string): void => {
     traceText(traceField, 'changeText', { text: value })
     valueRef.value = value
+    reportedTexts.current.push(value)
     if (onChangeText != null) onChangeText(value)
   }
 
@@ -204,9 +207,22 @@ export const SimpleTextInput = React.forwardRef<
   // We do this only if the `value` prop from this component has changed.
   React.useEffect(() => {
     const last = valueRef.value
-    const isWrite = inputRef.current != null && value !== last
-    traceText(traceField, isWrite ? 'write' : 'effect', { value, last })
-    if (inputRef.current != null && value !== last) {
+    if (value === last) {
+      reportedTexts.current = []
+      traceText(traceField, 'effect', { value, last })
+      return
+    }
+    // A slow parent can render a text the user has typed past since. That is
+    // a late echo, and writing it back would drop the newer letters:
+    const echo = reportedTexts.current.indexOf(value)
+    if (echo >= 0) {
+      reportedTexts.current.splice(0, echo + 1)
+      traceText(traceField, 'skip', { value, last })
+      return
+    }
+    if (inputRef.current != null) {
+      traceText(traceField, 'write', { value, last })
+      reportedTexts.current = []
       valueRef.value = value
       inputRef.current.setNativeProps({ text: value })
     }
