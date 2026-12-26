@@ -451,9 +451,11 @@ export async function tapRefusedWidget(
   const { shows } = WIDGETS.procaptcha
   for (let tap = 1; tap <= MOST_TAPS; ++tap) {
     // This waits for the checkbox first, so an earlier tap's spinner does not
-    // count for this one. From the second tap on, it waits for a checkbox
-    // that this rig's own tap took away:
-    await tapCenter(device, await waitForCheckbox(ctx, role, tap > 1))
+    // count for this one. Every tap follows one of the rig's own, which found
+    // the checkbox on this page: the spec's `tapWidget` before the first, and
+    // this loop's before the rest. So each waits for a checkbox that a tap
+    // took away:
+    await tapCenter(device, await waitForCheckbox(ctx, role, true))
     const working = await readUntil(device, REACTION_MS, tree =>
       findInHierarchy(tree, { text: CHALLENGE_TITLE }) != null &&
       findInHierarchy(tree, { text: shows }) != null &&

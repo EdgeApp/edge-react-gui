@@ -448,6 +448,26 @@ const byPoint = (provider: string): string =>
 /** What a phone lists of the open challenge's own modal. */
 const OPEN = [CHALLENGE_TITLE]
 
+/** How long a read of `phone` takes. */
+const READ_MS = 100
+
+/** A phone whose reads take time, and list what `page` answers by then. */
+function phone(
+  page: (elapsedMs: number) => HierarchyNode[],
+  screen: string[] = [...OPEN, widgetText('procaptcha')]
+): FakeDevice {
+  const device = makeFakeDevice({ screen })
+  const { hierarchy } = device
+  const started = Date.now()
+  device.hierarchy = async () => {
+    await new Promise(resolve => setTimeout(resolve, READ_MS))
+    const tree = await hierarchy()
+    const elements = page(Date.now() - started)
+    return { children: [...(tree.children ?? []), ...elements] }
+  }
+  return device
+}
+
 describe('tapWidget', () => {
   it.each([
     [
@@ -537,7 +557,6 @@ describe("tapWidget on procaptcha's checkbox", () => {
   })
 
   const LABEL = widgetText('procaptcha')
-  const READ_MS = 100
 
   /** The label, whose text is the checkbox's too, right of the checkbox. */
   const label: HierarchyNode = {
@@ -552,22 +571,6 @@ describe("tapWidget on procaptcha's checkbox", () => {
   /** The checkbox as an iPhone listed it before Prosopo moved it. */
   const OLD = checkbox('Switch', { x: 200, y: 253, width: 29, height: 30 })
 
-  /** A phone whose reads take time, and list what `page` answers by then. */
-  function phone(
-    page: (elapsedMs: number) => HierarchyNode[],
-    screen: string[] = [...OPEN, LABEL]
-  ): FakeDevice {
-    const device = makeFakeDevice({ screen })
-    const { hierarchy } = device
-    const started = Date.now()
-    device.hierarchy = async () => {
-      await new Promise(resolve => setTimeout(resolve, READ_MS))
-      const tree = await hierarchy()
-      const elements = page(Date.now() - started)
-      return { children: [...(tree.children ?? []), ...elements] }
-    }
-    return device
-  }
   const tapsOf = (device: FakeDevice): string[] =>
     device.steps().filter(step => step.startsWith('tapOn'))
 
@@ -718,7 +721,8 @@ describe('tapRefusedWidget', () => {
     readMs: number,
     taps: Array<'spins' | 'hangs' | 'closes'>,
     dy: number = 0,
-    workingLists: HierarchyNode[] = []
+    workingLists: HierarchyNode[] = [],
+    workingDropsText: boolean = false
   ): { device: FakeDevice; logs: string[]; ctx: EdgeE2eContext } {
     const box = { x: 192, y: 253, width: 29, height: 30 }
     const left = [...taps]
@@ -752,7 +756,9 @@ describe('tapRefusedWidget', () => {
                   ...workingLists
                 ]
               : [{ type, text: LABEL, bounds: box }]),
-            { type: 'StaticText', text: LABEL }
+            ...(works && workingDropsText
+              ? []
+              : [{ type: 'StaticText', text: LABEL }])
           ])
         ]
       }
@@ -785,28 +791,34 @@ describe('tapRefusedWidget', () => {
     expect(logs).toEqual(['the refused widget took tap 1'])
   })
 
-  it('is a harness error when the open challenge lists no checkbox', async () => {
-    const device = makeFakeDevice({ screen: OPEN })
-    const { hierarchy } = device
-    device.hierarchy = async () => {
-      await new Promise(resolve => setTimeout(resolve, 100))
-      const tree = await hierarchy()
-      return {
-        children: [
-          ...(tree.children ?? []),
-          {
-            type: 'WebView',
-            bounds: { x: 18, y: 214, width: 357, height: 319 }
-          }
-        ]
-      }
-    }
+  it("fails when the spec's tap took the checkbox and it never comes back", async () => {
+    // The spec's tapWidget has tapped already, and the widget still spins:
+    const device = phone(() => [iosPage([{ type: 'StaticText', text: LABEL }])])
     await expect(settle(tapRefusedWidget(contextOf(device)))).rejects.toEqual(
-      new HarnessError(
-        'The phone listed no procaptcha checkbox to tap on the open challenge'
+      new CheckpointFailure(
+        'The procaptcha checkbox did not come back after a tap'
       )
     )
     expect(tapsOf(device)).toBe(0)
+  })
+
+  it('fails when the spinner hangs, its text gone, and no checkbox comes back', async () => {
+    // No read sees the widget at work, so the rig waits to tap again:
+    const { ctx, device, logs } = refused(
+      'CheckBox',
+      100,
+      ['hangs'],
+      0,
+      [],
+      true
+    )
+    await expect(settle(tapRefusedWidget(ctx))).rejects.toEqual(
+      new CheckpointFailure(
+        'The procaptcha checkbox did not come back after a tap'
+      )
+    )
+    expect(tapsOf(device)).toBe(1)
+    expect(logs).toEqual([])
   })
 
   it('taps again when no read met the spinner', async () => {
