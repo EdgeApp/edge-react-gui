@@ -5,6 +5,7 @@
 
 import type { DeviceAttachOptions } from '@edge.app/mason'
 
+import type { PhotoLibraryMaker } from '../core/context'
 import type { WorldAccount } from '../stack/world'
 import { Blocked, HarnessFault } from './errors'
 
@@ -46,6 +47,8 @@ export interface NormalizedNeeds {
   secrets: string[]
   /** The spec calls `ctx.cli`: the runner builds the checkout's CLI and hands a session. */
   cli?: boolean
+  /** The spec adds pictures to its phones' libraries, with `ctx.photoLibrary`. */
+  photos?: boolean
   stack: 'isolated'
   /** Scenario name → its stack's needs (`push: 'deliver'`); absent from an older harness. */
   stackOptions?: Record<string, { push?: PushMode }>
@@ -79,7 +82,10 @@ export interface Handoff {
       os?: 'ios' | 'android'
       osMajor?: number
       /** What the harness's attach adds (devices.ts `attachOptionsOf`). */
-      attach: Pick<DeviceAttachOptions, 'appFile' | 'typingFrequency'>
+      attach: Pick<
+        DeviceAttachOptions,
+        'appFile' | 'typingFrequency' | 'artifacts' | 'discardReports'
+      >
     }
   >
   apps: Partial<Record<AppKind, string>>
@@ -118,6 +124,7 @@ export interface HarnessModule {
       accounts?: unknown
       oneRunSeed?: unknown
       standingKeys?: unknown
+      photoLibrary?: PhotoLibraryMaker
       /** Secret world → its accounts. */
       worlds?: Record<string, WorldAccount[]>
       hide?: (value: unknown) => unknown
@@ -144,7 +151,8 @@ export function readNeeds(harness: HarnessModule, spec: Spec): NormalizedNeeds {
     ...needs,
     fixtures: Array.isArray(needs.fixtures) ? needs.fixtures : [],
     secrets: Array.isArray(needs.secrets) ? needs.secrets : [],
-    cli: needs.cli === true
+    cli: needs.cli === true,
+    photos: needs.photos === true
   }
 }
 

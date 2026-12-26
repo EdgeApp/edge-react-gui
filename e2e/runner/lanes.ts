@@ -90,6 +90,7 @@ import {
   type UnspentCheck,
   type WalletReading
 } from './secretWorlds'
+import { onInterrupt } from './signals'
 import { stackSuffix, stampOf } from './stacks/names'
 import { noStackKeys } from './stacks/pool'
 
@@ -110,9 +111,11 @@ export const MAX_KEPT_STACKS = 4
 
 /**
  * How long an interrupted `lanes run` goes on, for its lanes to end and for
- * their phones and stacks to be let go.
+ * their phones and stacks to be let go. A lane first removes its scenario's
+ * images, which takes up to TAKE_OVER_MS, CLEAN_MS and twice LEAVE_MS
+ * (photos.ts), 150 seconds; at least 40 more are for the phone and the stack.
  */
-export const INTERRUPTED_WAIT_MS = 2 * 60_000
+export const INTERRUPTED_WAIT_MS = 4 * 60_000
 
 /** A Ctrl-C, a plain `kill`, and a terminal that closes. */
 const INTERRUPTS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
@@ -447,7 +450,10 @@ export async function runLane(
     started
   )}-${stackSuffix()}`
   const laneDir = resolve(options.runDir ?? join(config.runsDir, runId))
-  const phone: LanePhone = { label: leaseLabel(runId) }
+  const phone: LanePhone = {
+    label: leaseLabel(runId),
+    noCaptures: scenarios.some(({ needs }) => needs.photos === true)
+  }
   const laneAccount: LaneAccount = {}
   const result: LaneResult = {
     lane: lane.name,
@@ -463,6 +469,12 @@ export async function runLane(
     result.minutes = minutesSince(started)
     writeHidden(laneDir, LANE_JSON, result)
   }
+  /** Adds to why the lane stopped, once, and never replaces it. */
+  const addReason = (why: string): void => {
+    if (result.reason == null) result.reason = why
+    else if (!result.reason.includes(why))
+      result.reason = `${result.reason}; ${why}`
+  }
 
   // A stray error must not end the process with the lane's stack and phone
   // still up, so the lane listens throughout. One that comes while no
@@ -471,12 +483,35 @@ export async function runLane(
   const containment = deps.containment ?? new Containment({ say })
   const uninstall = containment.install()
   ignoreOutputErrors()
+  // A signal ends the lane without letting go of its phone and its stack,
+  // which `lanes run` does for its lanes. The images its scenario put on the
+  // phone go first: they can be told from other people's pictures only here.
+  const interrupt = onInterrupt({
+    signals: deps.signals,
+    now: deps.now,
+    say,
+    doing: "removing the scenario's images, if it added any",
+    cleanUp: async () => {
+      state.ending = true
+      await phone.photoLibrary?.end()
+    },
+    beforeExit: () => {
+      // Nothing after the exit says this: no `result.json` of the scenario is
+      // written, and the lane's own end is never reached.
+      const why = phone.photoLibrary?.fault()
+      if (why == null) return
+      say(why)
+      addReason(why)
+      write()
+    },
+    relayed: true
+  })
   let watch: MasonWatch | undefined
   let stopped: RunStatus | undefined
   /**
-   * `ending`: a stray error has ended the lane. `leasing`: a scenario ran.
-   * `lost`: the lane's lease has ended. `unsettled`: what a stray error ended
-   * still runs.
+   * `ending`: a stray error or a signal has ended the lane. `leasing`: a
+   * scenario ran. `lost`: the lane's lease has ended. `unsettled`: what a stray
+   * error ended still runs.
    */
   const state = {
     ending: false,
@@ -493,7 +528,8 @@ export async function runLane(
     devices,
     buildsDir: config.buildsDir,
     download: deps.download,
-    say
+    say,
+    noCaptures: phone.noCaptures
   })
   const ended = new HarnessFault('the lane is ending')
   const goOn = (): void => {
@@ -551,7 +587,8 @@ export async function runLane(
         return await devices.attach(...args)
       },
       attachDevice: async opts => {
-        goOn()
+        // The removal of a scenario's images goes on as the lane ends:
+        if (phone.photoLibrary?.isEnding() !== true) goOn()
         return await devices.attachDevice(opts)
       }
     }
@@ -913,6 +950,8 @@ export async function runLane(
       return true
     })
   uninstall()
+  await interrupt.exited()
+  interrupt.off()
 
   result.status = status
   result.exitCode = EXIT_CODES[status]

@@ -226,6 +226,14 @@
       "scenarios": ["wallets/manage/lifecycle#createRenameArchiveRestore"]
     },
     {
+      "id": "LANE26",
+      "name": "scan-login-and-key",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["accounts/login/qrLogin#photoAndText"]
+    },
+    {
       "id": "LANE34",
       "name": "components-textInputs",
       "world": "fixture",

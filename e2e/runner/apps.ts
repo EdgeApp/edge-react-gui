@@ -61,6 +61,8 @@ export interface AppsContext {
    */
   download: (buildId: number, path: string) => Promise<void>
   say: (line: string) => void
+  /** No attach captures anything, as `NO_CAPTURES` says. */
+  noCaptures?: boolean
   onStep?: (phase: AppPhase) => void
   /** Waits between looks for Android's chooser (tests pass a fake). */
   sleep?: (ms: number) => Promise<void>
@@ -468,14 +470,15 @@ export interface InstalledApp {
 /** A device's `appStep` state and its re-attach, from a fresh attach. */
 async function attachApp(
   ctx: AppsContext,
-  app: InstalledApp
+  app: InstalledApp,
+  { noCaptures = ctx.noCaptures }: { noCaptures?: boolean } = {}
 ): Promise<{
   state: { deviceId: string; device: EdgeDevice }
   reattach: () => Promise<EdgeDevice>
 }> {
   const { deviceId, platform, appId } = app
   const attach = async (): Promise<EdgeDevice> =>
-    await ctx.devices.attach(deviceId, { platform, appId })
+    await ctx.devices.attach(deviceId, { platform, appId, noCaptures })
   return {
     state: { deviceId, device: await attach() },
     reattach: async () => {
@@ -530,15 +533,16 @@ export async function clearApp(
 /**
  * Puts a phone back as a scenario should leave it, for one that could not:
  * the notifications away and the home screen up, then a detach, which ends a
- * recording left running. On an iPhone, Notification Center is the Cover
- * Sheet: while it is down the phone counts as locked, and the next stack link
- * fails.
+ * recording left running. Nothing is captured meanwhile, since the scenario may
+ * have left the phone's pictures on screen. On an iPhone, Notification Center is
+ * the Cover Sheet: while it is down the phone counts as locked, and the next
+ * stack link fails.
  */
 export async function putPhoneBack(
   ctx: AppsContext,
   app: InstalledApp
 ): Promise<void> {
-  const { state } = await attachApp(ctx, app)
+  const { state } = await attachApp(ctx, app, { noCaptures: true })
   const { device } = state
   ctx.say(`${app.deviceId}: back to the home screen`)
   try {

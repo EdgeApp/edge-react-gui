@@ -6,7 +6,7 @@ import {
   findInHierarchy,
   type HierarchyNode,
   hierarchyTexts,
-  isCommandFailure
+  stepPassed
 } from '../core/device'
 import { CheckpointFailure } from '../core/result'
 import {
@@ -211,17 +211,6 @@ async function nudgeList(device: EdgeDevice): Promise<void> {
   }
 }
 
-/** Whether a device's check passed. Any error but the check's own is thrown. */
-async function checkPassed(check: Promise<unknown>): Promise<boolean> {
-  try {
-    await check
-    return true
-  } catch (error: unknown) {
-    if (!isCommandFailure(error)) throw error
-    return false
-  }
-}
-
 /** Whether a wallet's menu that is open goes by itself. */
 const menuGone = async (
   device: EdgeDevice,
@@ -275,8 +264,9 @@ export async function openWalletMenu(
       timeout: ELEMENT_TIMEOUT_MS
     })
     // One find, since an iPhone takes seconds to read a whole list:
-    const opened = await checkPassed(
-      device.assertVisible({ id: MENU_ID, timeout: ELEMENT_TIMEOUT_MS })
+    const opened = await stepPassed(
+      async () =>
+        await device.assertVisible({ id: MENU_ID, timeout: ELEMENT_TIMEOUT_MS })
     )
     if (opened) return
     ctx.log(`${id}: long press ${++missed} opened no menu`)
