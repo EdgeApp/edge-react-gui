@@ -66,6 +66,19 @@ const NOT_THE_PRODUCT: Record<number, string> = {
  */
 const ENGINE_FAILED_CODES = new Set(['CONNECTION_CLOSED', 'REQUEST_TIMEOUT'])
 
+/**
+ * Why a failure is not the product's, by its exit code and its error code;
+ * nothing when it is the product's.
+ */
+export function notTheProduct(
+  exitCode: number,
+  errorCode: string = ''
+): string | undefined {
+  return ENGINE_FAILED_CODES.has(errorCode)
+    ? undefined
+    : NOT_THE_PRODUCT[exitCode]
+}
+
 /** The CLI's error envelope, by the engine's own declaration of it. */
 const asErrorEnvelope = asMaybe(asErrorBody)
 
@@ -186,9 +199,7 @@ function callFailed(
 ): Error {
   const said = withheld ? cliErrorCode(answer) ?? '' : cliSaid(answer)
   const detail = said === '' ? '' : `: ${said}`
-  const notOurs = ENGINE_FAILED_CODES.has(cliErrorCode(answer) ?? '')
-    ? undefined
-    : NOT_THE_PRODUCT[answer.code]
+  const notOurs = notTheProduct(answer.code, cliErrorCode(answer))
   if (notOurs != null)
     return new HarnessError(
       `${command} exited ${answer.code}, ${notOurs}${detail}`

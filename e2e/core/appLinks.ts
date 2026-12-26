@@ -124,3 +124,163 @@ export function routingLinkOf(
       return recoveryLinkOf(RECOVERY_UNKNOWN_KEY)
   }
 }
+
+/** The currency plugins whose payment requests the scan scenario reads. */
+export type PayeePlugin =
+  | 'bitcoin'
+  | 'litecoin'
+  | 'ethereum'
+  | 'base'
+  | 'solana'
+  | 'ripple'
+  | 'stellar'
+  | 'cosmoshub'
+
+export interface AssetLink {
+  /** The row's name, as its checkpoints and its image have it. */
+  row: string
+  /** The one plugin whose wallet reads the request. */
+  pluginId: PayeePlugin
+  /** The amount asked for, in the units of the request. */
+  asks: string
+  /** The same amount as the Send scene writes it. */
+  amount: string
+  /** The code of the asset sent, as the Send scene names it by the wallet. */
+  code: string
+  /** The memo or tag the request carries, and the title Send gives its row. */
+  memo?: { title: string; value: string }
+  /**
+   * The address paid, for a chain whose plugin refuses a spend to the
+   * wallet's own, which the Send scene shows as an unexpected error. By
+   * default it is the wallet's own.
+   */
+  payee?: string
+}
+
+/** USDC on Ethereum, which the app has built in, by its token id. */
+export const USDC_TOKEN_ID = 'a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'
+
+/**
+ * The payment requests the scan scenario reads, in its order. Every amount
+ * and memo is a row's own, so that no scene left from another row passes for
+ * it.
+ */
+export const ASSET_LINKS: readonly AssetLink[] = [
+  {
+    row: 'bitcoin',
+    pluginId: 'bitcoin',
+    asks: '0.00011',
+    amount: '0.00011 BTC',
+    code: 'BTC'
+  },
+  {
+    row: 'litecoin',
+    pluginId: 'litecoin',
+    asks: '0.0012',
+    amount: '0.0012 LTC',
+    code: 'LTC'
+  },
+  {
+    row: 'ethereum',
+    pluginId: 'ethereum',
+    asks: '1300000000000000',
+    amount: '0.0013 ETH',
+    code: 'ETH'
+  },
+  {
+    row: 'base',
+    pluginId: 'base',
+    asks: '1400000000000000',
+    amount: '0.0014 ETH',
+    code: 'ETH'
+  },
+  {
+    row: 'solana',
+    pluginId: 'solana',
+    asks: '0.015',
+    amount: '0.015 SOL',
+    code: 'SOL',
+    memo: { title: 'Transaction Memo', value: 'e2e-solana' },
+    // The mint of wrapped SOL:
+    payee: 'So11111111111111111111111111111111111111112'
+  },
+  {
+    row: 'ripple',
+    pluginId: 'ripple',
+    asks: '1.6',
+    amount: '1.6 XRP',
+    code: 'XRP',
+    memo: { title: 'Destination Tag', value: '1600016' },
+    // The ledger's first account:
+    payee: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh'
+  },
+  {
+    row: 'stellar',
+    pluginId: 'stellar',
+    asks: '1.7',
+    amount: '1.7 XLM',
+    code: 'XLM',
+    // The plugin refuses a memo that is not a whole number:
+    memo: { title: 'Memo Text', value: '1700017' },
+    // The issuer of USDC on Stellar:
+    payee: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
+  },
+  {
+    row: 'cosmoshub',
+    pluginId: 'cosmoshub',
+    asks: '0.018',
+    amount: '0.018 ATOM',
+    code: 'ATOM',
+    memo: { title: 'Transaction Memo', value: 'e2e-cosmos' }
+  },
+  {
+    row: 'token',
+    pluginId: 'ethereum',
+    asks: '1900000',
+    amount: '1.9 USDC',
+    code: 'USDC'
+  },
+  {
+    row: 'edgePay',
+    pluginId: 'bitcoin',
+    asks: '0.00021',
+    amount: '0.00021 BTC',
+    code: 'BTC'
+  }
+]
+
+/**
+ * The address a row pays, given its wallet's own, as the Send scene shows
+ * it: an EVM one in lower case, as the plugin answers it.
+ */
+export function shownAddressOf(row: AssetLink, address: string): string {
+  if (row.payee != null) return row.payee
+  return row.pluginId === 'ethereum' || row.pluginId === 'base'
+    ? address.toLowerCase()
+    : address
+}
+
+/** A row's payment request, given its wallet's own address. */
+export function assetUriOf(row: AssetLink, address: string): string {
+  const { asks, memo, pluginId } = row
+  const to = shownAddressOf(row, address)
+  if (row.row === 'token')
+    return `ethereum:0x${USDC_TOKEN_ID}@1/transfer?address=${to}&uint256=${asks}`
+  if (row.row === 'edgePay') return `edge://pay/bitcoin/${to}?amount=${asks}`
+  switch (pluginId) {
+    case 'ethereum':
+      return `ethereum:${to}@1?value=${asks}`
+    case 'base':
+      // Base takes `ethereum:` only with its own chain id:
+      return `ethereum:${to}@8453?value=${asks}`
+    case 'ripple':
+      return `ripple:${to}?amount=${asks}&dt=${memo?.value ?? ''}`
+    case 'stellar':
+      // The plugin takes only the scheme the app writes itself:
+      return `web+stellar:${to}?amount=${asks}&memo=${memo?.value ?? ''}`
+    default:
+      return `${pluginId}:${to}?amount=${asks}${
+        memo == null ? '' : `&memo=${memo.value}`
+      }`
+  }
+}

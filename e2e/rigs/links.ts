@@ -12,6 +12,7 @@ import { PHONE_SYNC_MS } from './edgeCli'
 import { appName } from './permissions'
 import type { WaitClock } from './pollUntil'
 import { tapCenter, tapFirm } from './tap'
+import { waitGone } from './waitGone'
 
 /** The pause between two looks for Android's chooser or the link's landing. */
 export const LINK_POLL_MS = 500
@@ -379,8 +380,25 @@ export async function acceptScamWarning(
     direction: 'DOWN'
   })
   await tapFirm(device, { text: SCAM_CONFIRM })
-  await device.assertNotVisible({
-    text: SCAM_WARNING,
-    timeout: ELEMENT_TIMEOUT_MS
+  await waitGone(ctx, { text: SCAM_WARNING }, role)
+}
+
+/** The title of the offer below (`buy_crypto_modal_title`). */
+const WALLET_EMPTY = 'Wallet Empty'
+
+/**
+ * Declines the offer to buy or exchange into the empty wallet, which the
+ * app's first Send scene for it raises once per launch, under the scam
+ * warning (`checkAndShowGetCryptoModal`).
+ */
+export async function declineGetCrypto(
+  ctx: EdgeE2eContext,
+  role?: string
+): Promise<void> {
+  const device = ctx.device(role)
+  await tapFirm(device, {
+    text: '^Not at this time$',
+    below: { text: WALLET_EMPTY }
   })
+  await waitGone(ctx, { text: WALLET_EMPTY }, role)
 }
