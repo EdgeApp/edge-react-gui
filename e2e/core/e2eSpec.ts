@@ -127,10 +127,11 @@ export interface EdgeE2eSpec {
    */
   photos?: boolean
   /**
-   * The scenarios show a private key or a seed on their phones. The phones are
-   * attached with Mason's captures off: a step that fails would otherwise keep
-   * a picture and a hierarchy of the key on the phone's computer, where no
-   * search of the run's files finds it. The runner stops the app before it
+   * The scenarios show a private key, a seed, a 2FA key, a recovery link or a
+   * backup code on their phones. The phones are attached with Mason's captures
+   * off: a step that fails would otherwise keep a picture and a hierarchy of
+   * the secret on the phone's computer, where no search of the run's files
+   * finds it. The runner stops the app before it
    * lets the phones go. Required by `ctx.oneRunSeed` and
    * `ctx.oneRunPrivateKey`.
    */
