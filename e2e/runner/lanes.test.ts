@@ -2232,6 +2232,35 @@ describe('lane run', () => {
     )
   })
 
+  it('is no success when lane.json cannot be written at its end', async () => {
+    for (const [scenario, status] of [
+      [PASS, 'harness-error'],
+      ["async () => { throw new Error('no such row') }", 'failed']
+    ] as const) {
+      const b = await bench({ scenarios: { one: scenario } })
+      const runDir = mkdtempSync(join(tmpdir(), 'edge-e2e-lane-'))
+      // The phone goes back after the scenario's own write, before the last:
+      const { answer: inner } = b.fake
+      b.fake.answer = async request => {
+        const { method, url } = request
+        if (method === 'DELETE' && url.pathname.includes('/leases/'))
+          chmodSync(runDir, 0o500)
+        return await inner(request)
+      }
+      const answer = await b.lane({ runDir })
+      chmodSync(runDir, 0o700)
+      assert.equal(answer.status, status)
+      assert.equal(answer.exitCode, EXIT_CODES[status])
+      const why = `could not write ${join(runDir, LANE_JSON)}: `
+      assert.ok((answer.reason ?? '').startsWith(why), answer.reason)
+      assert.ok(b.deps.lines.some(line => line.startsWith(why)))
+      const json = laneJson(answer)
+      assert.equal(json.status, undefined)
+      // The scenario's own write went through:
+      assert.notEqual(json.scenarios[0].status, undefined)
+    }
+  })
+
   it('answers a harness error when its directory cannot be made', async () => {
     const b = await bench()
     const runDir = join(b.checkout, 'package.json', 'lane')

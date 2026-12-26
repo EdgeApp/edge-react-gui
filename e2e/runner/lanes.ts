@@ -39,7 +39,8 @@
 //
 // `<lane dir>/lane.json` (LaneResult) is written once step 1 has passed, once
 // the stack is up, and after each scenario; only the last write, when the lane has ended, has
-// `status` and `exitCode`.
+// `status` and `exitCode`. A lane that cannot do that last write ends as a
+// harness error, unless a scenario failed.
 
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -1007,7 +1008,14 @@ export async function runLane(
     try {
       write()
     } catch (error) {
-      say(`could not write ${join(laneDir, LANE_JSON)}: ${errorMessage(error)}`)
+      // What reads lane.json would take the lane for one that never ended:
+      const why = `could not write ${join(laneDir, LANE_JSON)}: ${errorMessage(
+        error
+      )}`
+      say(why)
+      stopped = worstStatus([stopped ?? 'passed', 'harness-error'])
+      status = statusNow()
+      addReason(why)
     }
   }
   writeEnd()
