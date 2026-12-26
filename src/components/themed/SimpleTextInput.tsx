@@ -161,6 +161,8 @@ export const SimpleTextInput = React.forwardRef<
   const [initialValue] = React.useState(value)
 
   const valueRef = useSharedValue(value)
+  // The field's latest text. Not `valueRef`, which reads back late:
+  const lastText = React.useRef(value)
   // The texts this field has reported, which `value` has not caught up with:
   const reportedTexts = React.useRef<string[]>([])
   const lastEventCount = React.useRef(0)
@@ -177,6 +179,7 @@ export const SimpleTextInput = React.forwardRef<
   const handleChangeText = (value: string): void => {
     traceText(traceField, 'changeText', { text: value })
     valueRef.value = value
+    lastText.current = value
     reportedTexts.current.push(value)
     if (onChangeText != null) onChangeText(value)
   }
@@ -210,7 +213,7 @@ export const SimpleTextInput = React.forwardRef<
   // TextInput's text value using `setNativeProps({ text: value })`.
   // We do this only if the `value` prop from this component has changed.
   React.useEffect(() => {
-    const last = valueRef.value
+    const last = lastText.current
     if (value === last) {
       reportedTexts.current = []
       traceText(traceField, 'effect', { value, last })
@@ -227,6 +230,7 @@ export const SimpleTextInput = React.forwardRef<
     if (inputRef.current != null) {
       traceText(traceField, 'write', { value, last })
       reportedTexts.current = []
+      lastText.current = value
       valueRef.value = value
       inputRef.current.setNativeProps({ text: value })
     }
