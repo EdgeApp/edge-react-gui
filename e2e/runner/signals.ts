@@ -67,6 +67,13 @@ export interface SignalOptions {
   cleanUp: () => Promise<void>
   /** Runs last before the exit, on the first signal and on a second one. */
   beforeExit?: () => void
+  /**
+   * The parent process passes an interrupt on as a SIGTERM, on top of the
+   * SIGINT or SIGHUP the terminal gave the whole process group. The first
+   * SIGTERM after one of those is then that same interrupt, and is ignored,
+   * once.
+   */
+  relayed?: boolean
 }
 
 /** A command's hold on the signals, until `off`. */
@@ -91,13 +98,15 @@ export const NEVER_INTERRUPTED: Interrupt = {
  * runs the cleanup and exits with the shell's code for it; a second exits at
  * once. The same signal within SIGNAL_ECHO_MS of the first is that one
  * delivered twice (by the terminal and by npm), and is ignored. So is a
- * SIGHUP during the cleanup: closing the window is no request to hurry.
+ * SIGHUP during the cleanup: closing the window is no request to hurry. With
+ * `relayed`, so is one SIGTERM after a SIGINT or a SIGHUP.
  */
 export function onInterrupt(options: SignalOptions): Interrupt {
   const { signals = PROCESS_SIGNALS, now, say, doing, cleanUp } = options
   const abort = new AbortController()
   let first: { signal: RunSignal; at: number } | undefined
   let exiting: Promise<void> | undefined
+  let relayDue = false
 
   // From the start, not from the signal: a terminal that closes can fail a
   // write before its SIGHUP arrives, and Node opens a stream on its first
@@ -117,12 +126,17 @@ export function onInterrupt(options: SignalOptions): Interrupt {
     if (first != null) {
       if (signal === 'SIGHUP') return
       if (signal === first.signal && at - first.at < SIGNAL_ECHO_MS) return
+      if (signal === 'SIGTERM' && relayDue) {
+        relayDue = false
+        return
+      }
       say(`${signal} again: exiting without waiting for the cleanup`)
       beforeExit()
       signals.exit(code)
       return
     }
     first = { signal, at }
+    relayDue = options.relayed === true && signal !== 'SIGTERM'
     abort.abort(new HarnessFault(`interrupted by ${signal}`))
     say(`${signal}: ${doing}, then exiting`)
     exiting = cleanUp()

@@ -125,6 +125,7 @@ import {
   type Timers
 } from './mesh'
 import { makeOneRunSeed } from './oneRun'
+import { makePhotoLibrary, type PhotoLibrary, type PhotoPhone } from './photos'
 import { hide } from './redact'
 import type { WorldStore } from './secretWorlds'
 import { NEVER_INTERRUPTED, onInterrupt, type RunSignals } from './signals'
@@ -172,6 +173,13 @@ export interface LanePhone {
    * ABANDONED_WAIT_MS, so nothing else may run on the lane's stack.
    */
   stuck?: boolean
+  /**
+   * One of the lane's scenarios needs no captures: none is made as a scenario
+   * is set up either, since the one before may have left its screen up.
+   */
+  noCaptures?: boolean
+  /** The images of the scenario that runs now, for a signal to the lane. */
+  photoLibrary?: PhotoLibrary
 }
 
 export interface RunOptions {
@@ -586,6 +594,7 @@ export async function runTest(
   let client: DevicesClient | undefined
   let watch: MasonWatch | undefined
   let label: string | undefined
+  let photoLibrary: PhotoLibrary | undefined
   const partial: Record<string, unknown> = {}
   // Every step starts through this, so none starts after a signal:
   const stopIfInterrupted = (): void => {
@@ -608,6 +617,8 @@ export async function runTest(
   let status: RunStatus = 'harness-error'
   let reason: string | undefined
   let ranOn: string[] | undefined
+  // The spec may show the phone's pictures, so no attach captures:
+  let noCaptures = false
   // Why a phone may still hold a secret world's sign-in:
   let uncleared: string | undefined
   // The app as this run installed it on each phone it holds itself:
@@ -625,6 +636,8 @@ export async function runTest(
   // lane's to release, and so are any lease under its label and the client:
   const cleanUp = async (): Promise<void> => {
     await procuring?.catch(() => undefined)
+    // The scenario's images, while the phones are still this run's:
+    await photoLibrary?.end()
     const devices = watch?.client
     if (phone == null && devices != null) {
       // The app holds a secret world's sign-in, its login stash and PIN key
@@ -638,7 +651,9 @@ export async function runTest(
                 devices,
                 buildsDir: config.buildsDir,
                 download: deps.download,
-                say
+                say,
+                // Its last screen may show the phone's pictures:
+                noCaptures
               },
               app
             )
@@ -707,6 +722,14 @@ export async function runTest(
       reason = errorMessage(interrupt.signal.reason)
       if (uncleared != null) reason = `${uncleared}; ${reason}`
       delete runner.setupFailed
+    }
+    // An image that may still be in a shared phone's library, whatever else
+    // ended the run, a second signal during the removal too:
+    const why = photoLibrary?.fault()
+    if (why != null) {
+      status = 'harness-error'
+      if (reason == null) reason = why
+      else if (!reason.includes(why)) reason = `${reason}; ${why}`
     }
     if (interrupt.signal.aborted && acceptOpen) {
       runner.acceptInterrupted = errorMessage(interrupt.signal.reason)
@@ -956,7 +979,9 @@ export async function runTest(
     }
     partial.stack = { name: stack.name, commits: stack.commits }
 
+    noCaptures = needs.photos === true
     const appsCtx = {
+      noCaptures: noCaptures || phone?.noCaptures === true,
       devices,
       buildsDir: config.buildsDir,
       download: deps.download,
@@ -1092,7 +1117,8 @@ export async function runTest(
       // The harness's attach names what was installed, as the setup's does:
       handoffDevices[roleName].attach = devices.attachOptionsOf(
         device.device.id,
-        platform
+        platform,
+        { noCaptures }
       )
       await pointAtStack(ctx, {
         deviceId: device.device.id,
@@ -1133,6 +1159,22 @@ export async function runTest(
         key: stackKeys.cli
       })
       phase = undefined
+    }
+    if (needs.photos === true) {
+      const phones: Record<string, PhotoPhone> = {}
+      for (const { role, device } of leased)
+        phones[role] = { id: device.device.id, platform, appId }
+      const { takeOver } = watch
+      photoLibrary = makePhotoLibrary({
+        runDir,
+        runId,
+        say,
+        phones,
+        takeOver,
+        sleep: deps.sleep,
+        timers: deps.timers
+      })
+      if (phone != null) phone.photoLibrary = photoLibrary
     }
     stopIfInterrupted()
     watch.startScenario()
@@ -1185,6 +1227,7 @@ export async function runTest(
                 files.accounts.accounts
               ])
             ),
+            photoLibrary,
             hide: hideValues
           },
           { log: say }
@@ -1209,6 +1252,8 @@ export async function runTest(
       readOutcome()
       settle()
       if (phone != null) watch.ended = true
+      // Whatever ended the scenario, its images go before anything else does:
+      await photoLibrary?.end()
       // Before the containment goes: closing waits for the scenario's call
       // in flight, which resumes the scenario, so a stray error it throws
       // then is still contained.
@@ -1288,6 +1333,7 @@ export async function runTest(
     interrupt.off()
   }
 
+  if (phone != null) phone.photoLibrary = undefined
   return finish()
 }
 

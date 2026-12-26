@@ -219,6 +219,62 @@
       "file": "e2e/tests/accounts/login/edgeLogin.e2e.ts"
     },
     {
+      "id": "accounts/login/qrLogin#photoAndText",
+      "title": "The phone approves an Edge login by a QR code, from a photo and typed",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/ScanActions.tsx",
+        "src/components/modals/ScanModal.tsx",
+        "src/components/modals/ScamWarningModal.tsx",
+        "src/components/scenes/EdgeLoginScene.tsx",
+        "src/components/themed/SideMenu.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/edgeLogin.ts",
+        "e2e/rigs/links.ts",
+        "e2e/rigs/scan.ts",
+        "e2e/runner/photos.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "spec": "accounts/login/qrLogin",
+      "file": "e2e/tests/accounts/login/qrLogin.e2e.ts"
+    },
+    {
       "id": "accounts/login/wallets#hello",
       "title": "A fixture account signs in on a stack and sees its wallets",
       "kind": "e2e",

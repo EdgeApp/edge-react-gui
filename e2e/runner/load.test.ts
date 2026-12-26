@@ -110,6 +110,7 @@ describe('load', () => {
     const loose: any = { normalizedNeeds: () => ({ surfaces: [] }) }
     assert.deepEqual(readNeeds(loose, { id: 'x', scenarios: {} }), {
       cli: false,
+      photos: false,
       surfaces: [],
       fixtures: [],
       secrets: []

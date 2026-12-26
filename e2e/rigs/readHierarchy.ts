@@ -91,20 +91,25 @@ export function switchOn(
   return state
 }
 
+const mistyped = (issue: string): string =>
+  `the phone dropped typed text or the app wrote over it${issue}, which cannot be told apart here`
+
 /**
  * Why a field may hold other text than was typed. An iPhone can drop
- * characters, and the app's text inputs can write an older value over newer
- * text (EdgeApp/edge-react-gui#6396). What the field holds looks the same
- * after either, so a failure names both and blames neither.
+ * characters, and the app's text inputs write text back into their field as it
+ * changes, so an older one can land on newer text. What the field holds looks
+ * the same after either, so a failure names both and blames neither.
  */
-export const MISTYPED =
-  'the phone dropped typed text or the app wrote over it (EdgeApp/edge-react-gui#6396), which cannot be told apart here'
+export const MISTYPED = mistyped('')
+
+/** The same for a search field (`SimpleTextInput`), which has an issue open. */
+const MISTYPED_SEARCH = mistyped(' (EdgeApp/edge-react-gui#6396)')
 
 /** What a search field held, for a failure's message; undefined when no field showed. */
 export function fieldSaid(held: string | undefined, search: string): string {
   if (held == null) return 'the search field was not on the screen'
   const said = `the field held "${held}"`
-  return isTyped(held, search) ? said : `${said}: ${MISTYPED}`
+  return isTyped(held, search) ? said : `${said}: ${MISTYPED_SEARCH}`
 }
 
 /** Whether a search field holds the search. The keyboard may start a word with a capital. */

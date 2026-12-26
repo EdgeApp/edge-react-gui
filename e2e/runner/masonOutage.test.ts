@@ -499,34 +499,89 @@ describe('masonOutage', () => {
     assert.equal(watch.outage(), undefined)
   })
 
-  it('refuses every call of a device once its scenario has ended, and sends none', async () => {
+  it('refuses every call of a scenario’s device once it has ended, and sends none', async () => {
     const { fake, client } = await setup()
     await client.lease(IOS, { ttlSec: 60, label: 'l' })
     const watch = new MasonWatch(client, clockAndSleep())
     const app = { platform: 'ios', appId: 'a' }
-    // The one setup attached, and the one the harness hands a spec:
-    const devices = [
-      await watch.client.attach(IOS, app),
-      watch.edgeDevice(await watch.mason.attach({ device: IOS, ...app }))
-    ]
-    for (const device of devices) await device.tapOn({ text: 'x' })
+    // The one the runner attached for itself, and the one the harness hands
+    // a spec:
+    const own = await watch.client.attach(IOS, app)
+    const device = watch.edgeDevice(
+      await watch.mason.attach({ device: IOS, ...app })
+    )
+    await device.tapOn({ text: 'x' })
     watch.ended = true
     fake.devices.seen.length = 0
-    for (const device of devices) {
-      const calls: Array<[string, () => Promise<unknown>]> = [
-        ['tapOn', async () => await device.tapOn({ text: 'x' })],
-        ['brandNew', async () => await device.command('brandNew', { a: 1 })],
-        ['artifact', async () => await device.media.artifact('x.png')],
-        ['stream', async () => await device.media.stream({ seconds: 1 })]
-      ]
-      for (const [name, call] of calls)
-        await assert.rejects(call(), {
-          name: 'HarnessFault',
-          message: `${IOS} ${name}: the scenario that sent it has ended`
-        })
-    }
+    const calls: Array<[string, () => Promise<unknown>]> = [
+      ['tapOn', async () => await device.tapOn({ text: 'x' })],
+      ['brandNew', async () => await device.command('brandNew', { a: 1 })],
+      ['artifact', async () => await device.media.artifact('x.png')],
+      ['stream', async () => await device.media.stream({ seconds: 1 })]
+    ]
+    for (const [name, call] of calls)
+      await assert.rejects(call(), {
+        name: 'HarnessFault',
+        message: `${IOS} ${name}: the scenario that sent it has ended`
+      })
     assert.deepEqual(fake.devices.seen, [])
     assert.equal(watch.outage(), undefined)
+    // The runner's own go on, on that device and on a fresh attach:
+    await own.tapOn({ text: 'x' })
+    const again = await watch.client.attach(IOS, app)
+    await again.tapOn({ text: 'x' })
+  })
+
+  it('takes the phones over: waits for the call in flight, and sends no retry', async () => {
+    const { client } = await setup()
+    await client.lease(IOS, { ttlSec: 60, label: 'l' })
+    let sleeping = (): void => {}
+    const slept = new Promise<void>(resolve => {
+      sleeping = resolve
+    })
+    let wake = (): void => {}
+    const watch = new MasonWatch(client, {
+      sleep: async () => {
+        sleeping()
+        await new Promise<void>(resolve => {
+          wake = resolve
+        })
+      }
+    })
+    const handle = await client.attachDevice({ device: IOS, appId: 'a' })
+    let land = (): void => {}
+    const sent: string[] = []
+    const raw: any = {
+      tapOn: async () => {
+        sent.push('tapOn')
+        await new Promise<void>(resolve => {
+          land = resolve
+        })
+      },
+      hierarchy: async () => {
+        sent.push('hierarchy')
+        throw away('DAEMON_UNAVAILABLE')
+      }
+    }
+    const device = watch.device(IOS, { ...raw, media: {} }, true)
+    const riding = device.hierarchy()
+    await slept
+    const tapping = device.tapOn({ text: 'x' })
+    let isOver = false
+    const { client: given, idle } = watch.takeOver()
+    const taking = idle.then(() => {
+      isOver = true
+    })
+    await assert.rejects(device.tapOn({ text: 'y' }), /has ended/)
+    assert.equal(isOver, false)
+    land()
+    await tapping
+    await taking
+    wake()
+    await assert.rejects(riding, /hierarchy: the scenario that sent it has/)
+    assert.deepEqual(sent, ['hierarchy', 'tapOn'])
+    assert.equal(watch.outage(), undefined)
+    await given.edgeDevice(handle).tapOn({ text: 'x' })
   })
 
   it('gives up on safe calls once one has outlasted the limit', async () => {
