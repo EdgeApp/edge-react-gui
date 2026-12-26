@@ -156,6 +156,10 @@ export const SimpleTextInput = React.forwardRef<
 
   const [isFocused, setIsFocused] = React.useState(false)
 
+  // React Native hands a changed `defaultValue` to the native field as its
+  // text, so a late render would put older text back over newer letters:
+  const [initialValue] = React.useState(value)
+
   const valueRef = useSharedValue(value)
   // The texts this field has reported, which `value` has not caught up with:
   const reportedTexts = React.useRef<string[]>([])
@@ -415,7 +419,7 @@ export const SimpleTextInput = React.forwardRef<
             returnKeyType={returnKeyType}
             accessibilityState={{ disabled }}
             autoFocus={autoFocus}
-            defaultValue={value}
+            defaultValue={initialValue}
             placeholder={placeholder}
             placeholderTextColor={placeholderTextColor}
             selectionColor={theme.textInputSelectionColor}
