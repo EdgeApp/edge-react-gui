@@ -11,17 +11,22 @@ export interface WorldWallet {
   type: string
   id: string
   receiveAddress?: string
+  /** In a secret world's blob alone: how many transactions an EVM wallet had sent when it was captured. */
+  nonce?: number
 }
 
 /**
- * One fixture account. Its secrets are fixture data: the account exists
- * only on stacks, which live for one run.
+ * One account of a world. A public world's secrets are fixture data: the
+ * account exists only on stacks, which live for one run. A secret world's are
+ * real, and open wallets that hold money: they stay in memory, and every line
+ * and file goes through the runner's `hide` (runner/redact.ts).
  */
 export interface WorldAccount {
   role: string
   username: string
   password: string
-  pin: string
+  /** Absent for an account that has none, which signs in by password alone. */
+  pin?: string
   /** `bypass` writes the login id into the login server's `ipValidationBypass`. */
   ipValidation: 'bypass' | 'enforce'
   /** The root login id, base64, as the login server stores it. */
@@ -35,6 +40,8 @@ export interface WorldAccount {
 
 export interface WorldAccounts {
   world: string
+  /** In a secret world's blob alone: when it was captured, as an ISO UTC time. */
+  capturedAt?: string
   accounts: WorldAccount[]
 }
 
@@ -73,7 +80,9 @@ export function asWorldFiles(raw: unknown, world: string): WorldFiles {
   files.accounts.accounts.forEach((account: unknown, i) => {
     const row = (account ?? {}) as Record<string, unknown>
     const where = `World ${world} accounts[${i}]`
-    for (const field of ['role', 'username', 'password', 'pin', 'loginId']) {
+    const fields = ['role', 'username', 'password', 'loginId']
+    if (row.pin !== undefined) fields.push('pin')
+    for (const field of fields) {
       if (typeof row[field] !== 'string' || row[field] === '') {
         throw new TypeError(`${where}.${field} must be a non-empty string`)
       }

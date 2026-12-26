@@ -1,0 +1,240 @@
+{
+  "lanes": [
+    {
+      "id": "LANE1",
+      "name": "accounts-core",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": []
+    },
+    {
+      "id": "LANE2",
+      "name": "accounts-captcha",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": []
+    },
+    {
+      "id": "LANE3",
+      "name": "accounts-crossDevice",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "sync/crossDevice/cli#walletsAndSettings",
+        "accounts/login/approval#cliApproves",
+        "accounts/login/approval#cliRejects",
+        "sync/crossDevice/standingKeys#txMetadata"
+      ]
+    },
+    {
+      "id": "LANE4",
+      "name": "accounts-security",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "accounts/login/edgeLogin#cliLobby",
+        "accounts/recovery/questions#recoverWithLink",
+        "accounts/duress/mode#decoyOnly",
+        "deeplinks/routing/all#links"
+      ]
+    },
+    {
+      "id": "LANE5",
+      "name": "platform-rates",
+      "world": "fixture",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "platform/stack/servers#prices",
+        "platform/stack/servers#history",
+        "platform/stack/servers#markets"
+      ]
+    },
+    {
+      "id": "LANE6",
+      "name": "platform-ops",
+      "world": "fixture",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "platform/stack/servers#push",
+        "platform/stack/servers#logs",
+        "platform/stack/servers#helpStack"
+      ]
+    },
+    {
+      "id": "LANE7",
+      "name": "platform-device",
+      "world": "fixture",
+      "funds": false,
+      "push": "capture",
+      "with": {
+        "edge-exchange-plugins": "paul/e2eTesting"
+      },
+      "scenarios": [
+        "platform/stack/servers#swapQuote",
+        "platform/permissions/camera#deniedThenSettings"
+      ]
+    },
+    {
+      "id": "LANE8",
+      "name": "secretWorlds-utxoBase",
+      "world": "secret",
+      "funds": false,
+      "push": "capture",
+      "scenarios": []
+    },
+    {
+      "id": "LANE9",
+      "name": "secretWorlds-accountbased",
+      "world": "secret",
+      "funds": false,
+      "push": "capture",
+      "scenarios": []
+    },
+    {
+      "id": "LANE11",
+      "name": "wallets-manage",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "wallets/import/seed#perRunSeedKeys"
+      ]
+    },
+    {
+      "id": "LANE12",
+      "name": "funds-utxo",
+      "world": "fresh",
+      "funds": true,
+      "push": "capture",
+      "scenarios": []
+    },
+    {
+      "id": "LANE13",
+      "name": "funds-accountbased",
+      "world": "fresh",
+      "funds": true,
+      "push": "capture",
+      "scenarios": []
+    },
+    {
+      "id": "LANE14",
+      "name": "funds-solana-algorand",
+      "world": "fresh",
+      "funds": true,
+      "push": "capture",
+      "scenarios": []
+    },
+    {
+      "id": "LANE15",
+      "name": "funds-swaps-a",
+      "world": "fresh",
+      "funds": true,
+      "push": "capture",
+      "with": {
+        "edge-exchange-plugins": "paul/e2eTesting"
+      },
+      "scenarios": []
+    },
+    {
+      "id": "LANE16",
+      "name": "funds-swaps-b",
+      "world": "fresh",
+      "funds": true,
+      "push": "capture",
+      "with": {
+        "edge-exchange-plugins": "paul/e2eTesting"
+      },
+      "scenarios": []
+    },
+    {
+      "id": "LANE17",
+      "name": "accounts-fixture",
+      "world": "fixture",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "accounts/login/wallets#hello",
+        "platform/devices/tour#tour"
+      ]
+    },
+    {
+      "id": "LANE18",
+      "name": "devices-largePhone",
+      "world": "fixture",
+      "funds": false,
+      "push": "capture",
+      "iosClass": "ios-phone-plus",
+      "scenarios": [
+        "platform/devices/largePhone#walletList"
+      ]
+    },
+    {
+      "id": "LANE19",
+      "name": "platform-push",
+      "world": "fixture",
+      "funds": false,
+      "push": "deliver",
+      "scenarios": [
+        "platform/stack/servers#pushReal",
+        "notifications/push/priceChange#tapOpensPriceModal"
+      ]
+    },
+    {
+      "id": "LANE20",
+      "name": "accounts-settings",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["settings/account/all#each"]
+    },
+    {
+      "id": "LANE21",
+      "name": "scan-and-import",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["scan/assets/qr#photoAndText"]
+    },
+    {
+      "id": "LANE22",
+      "name": "accounts-twoFactor",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["accounts/security/otp#enableAndLogin"]
+    },
+    {
+      "id": "LANE23",
+      "name": "wallets-create",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["wallets/create/allTypes#dataDriven"]
+    },
+    {
+      "id": "LANE24",
+      "name": "wallets-lifecycle",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": ["wallets/manage/lifecycle#createRenameArchiveRestore"]
+    },
+    {
+      "id": "LANE26",
+      "name": "scan-login-and-key",
+      "world": "fresh",
+      "funds": false,
+      "push": "capture",
+      "scenarios": [
+        "accounts/login/qrLogin#photoAndText",
+        "wallets/import/privateKey#nonPrivacy"
+      ]
+    }
+  ]
+}

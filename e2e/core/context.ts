@@ -3,7 +3,8 @@ import {
   callCli,
   type CliOptions,
   type CliResult,
-  type CliRunner
+  type CliRunner,
+  SPEND_COMMANDS
 } from './cliCalls'
 import type { ControlClient, StackHandle } from './control'
 import type { EdgeDevice, ElementSelector } from './device'
@@ -56,6 +57,13 @@ export interface CheckpointOptions {
    */
   systemScreen?: boolean
   expect?: Expectation[]
+  /**
+   * `false` takes no screenshot and saves none: every other layer still
+   * runs, from the hierarchy. For a screen that shows what no run file may
+   * hold, such as a standing wallet's real transaction id or address. Not
+   * with `golden` or `compare`, which judge the screenshot.
+   */
+  screenshot?: false
   /** Compare the screen with its pinned golden. */
   golden?: GoldenOptions
   /** Ask Mason's AI check whether `prompt` holds of the screen. */
@@ -63,6 +71,106 @@ export interface CheckpointOptions {
   prompt?: string
   /** The most the AI check may spend, in US dollars; 0.25 by default. */
   budgetUsd?: number
+}
+
+/**
+ * What signs in to an account. A fresh account's password and PIN live in the
+ * runner's memory only; its username is in the run's `cli.log`.
+ */
+export interface Credentials {
+  username: string
+  password: string
+  pin: string
+}
+
+export interface FreshAccount extends Credentials {
+  /** The root login id, base64, as the login server stores it. */
+  loginId: string
+  /** The scenario's CLI session, signed in to the account. */
+  sessionId: string
+}
+
+export interface FreshAccountOptions {
+  /**
+   * Whether the login server challenges the account's next password login
+   * from a new device; `bypass`, which never does, by default.
+   */
+  ipValidation?: 'bypass' | 'enforce'
+  /**
+   * Takes the account the lane's scenarios share, or makes it, for a scenario
+   * that leaves it as it found it. Not with `enforce`.
+   */
+  shared?: boolean
+}
+
+/** The runner's side of `ctx.freshAccount` and `ctx.newCredentials`. */
+export interface AccountMaker {
+  freshAccount: (options?: FreshAccountOptions) => Promise<FreshAccount>
+  newCredentials: () => Credentials
+}
+
+/**
+ * The runner's side of `ctx.oneRunSeed`: makes a wallet of the type and
+ * answers its seed, which the runner hides in everything it writes.
+ */
+export type OneRunSeed = (walletType: string) => Promise<string>
+
+/** The name of the wallet a one-run seed comes from, as the app lists it. */
+export const ONE_RUN_WALLET = 'One-run seed'
+
+/** A private key nobody has used, and what is known of the wallets it gives. */
+export interface OneRunKey {
+  /** The text to type. Never fund it, and never quote it. */
+  key: string
+  /** The wallet types that import it, such as `wallet:base`. */
+  importsInto: string[]
+  /** Whether an address is the one a wallet of the type has with this key. */
+  isAddress: (walletType: string, address: string) => boolean
+}
+
+/**
+ * The runner's side of `ctx.oneRunPrivateKey`: makes a key of the type in a
+ * throwaway account, and hides it in everything it writes.
+ */
+export type OneRunPrivateKey = (walletType: string) => Promise<OneRunKey>
+
+/** A standing wallet in the scenario's account: never its key. */
+export interface StandingWallet {
+  walletId: string
+  /** `STANDING_WALLET`, the name the app lists it by. */
+  name: string
+  /** How many transactions it held when its key was stored. */
+  transactions: number
+}
+
+/**
+ * The runner's side of `ctx.standingKeys`: imports a stored key of the type
+ * into the account the scenario's CLI is signed in to.
+ */
+export type StandingKeys = (walletType: string) => Promise<StandingWallet>
+
+/** The name a standing wallet is given, as the app lists it. */
+export const STANDING_WALLET = 'Standing keys'
+
+/** An image a scenario put in a phone's photo library. */
+export interface LibraryImage {
+  /** The scenario's name for it. */
+  name: string
+  /**
+   * The pattern of the label the system's picker gives it, which no other
+   * picture on the phone has: the only selector to look for it with.
+   */
+  mark: string
+}
+
+/** The runner's side of `ctx.photoLibrary`. */
+export interface PhotoLibraryMaker {
+  /** Adds an image for each text, by name: its QR code, or none for null. */
+  add: (
+    role: string,
+    device: EdgeDevice,
+    texts: Record<string, string | null>
+  ) => Promise<Record<string, LibraryImage>>
 }
 
 /** What a scenario sees: its devices, apps, accounts and stack, checkpoints and media. */
@@ -73,6 +181,78 @@ export interface EdgeE2eContext {
   app: (kindOrRole?: AppKind | string) => string
   /** A world account by its role in `accounts.json`. */
   account: (role: string) => WorldAccount
+  /**
+   * Makes an account nobody has used before, with the scenario's CLI left
+   * signed in to it. The spec declares `cli: true`. Call it before driving
+   * the app and before a CAPTCHA mode, and an `enforce` account last: a
+   * `bypass` one restarts the login server. Calls made at once run one after
+   * the other. `e2e/README.md` says what ends an `enforce` account's promise.
+   */
+  freshAccount: (options?: FreshAccountOptions) => Promise<FreshAccount>
+  /** Random credentials for an account the app itself creates. */
+  newCredentials: () => Credentials
+  /**
+   * A seed nobody has used before, from a new wallet of the type (such as
+   * `wallet:bitcoin`) that the scenario's CLI makes in the account it is signed
+   * in to. The spec declares `cli: true`, and `showsKeys: true`, so that Mason
+   * keeps no picture of a step that fails with the seed on the screen. Await
+   * every `ctx.freshAccount` first and never run the two at once: both work in
+   * the CLI's one saved session. A type whose key text is more than a seed is
+   * refused. Never send money to the seed, and never take a checkpoint that
+   * shows it: the runner hides it in what it writes itself, not in a picture or
+   * in a hierarchy that Mason saves.
+   */
+  oneRunSeed: OneRunSeed
+  /**
+   * A private key nobody has used before, as a user would type it, for
+   * `wallet:ethereum`, `wallet:solana`, `wallet:stellar`, `wallet:fio` or
+   * `wallet:ripple`. The spec declares `cli: true` and `showsKeys: true`. It
+   * is made in a throwaway account with a CLI session of its own (XRP's in
+   * the runner, and only imported there), so it may run beside anything the
+   * scenario does. From the call on, `cli.log` keeps no answer. The runner
+   * searches what the run wrote for the key at its end, and one it finds is a
+   * harness error. Never send money to it, and never take a checkpoint that
+   * shows it or make an image of it; a checkpoint that shows one of its
+   * addresses takes `screenshot: false`.
+   */
+  oneRunPrivateKey: OneRunPrivateKey
+  /**
+   * Imports a stored key of the type (such as `wallet:bitcoin`), of a wallet
+   * that already holds transactions, into the account the scenario's CLI is
+   * signed in to, names the wallet "Standing keys", and answers its id, name
+   * and stored transaction count, never the key. The spec declares
+   * `cli: true` and awaits `ctx.freshAccount` first. Nothing may be sent from
+   * it: from the call on, `ctx.cli` refuses every command that spends, and
+   * the lint refuses the spec a rig or command that does. From the call on,
+   * `cli.log` keeps no answer and writes a txid or an address the scenario
+   * passes as `<withheld>` (`WITHHELD_FLAGS`); a screenshot is not hidden,
+   * so a checkpoint on a screen that frames a transaction id or an address
+   * (the lower half of the details scene, a receive screen) takes
+   * `screenshot: false`. Nor is a hierarchy: a read of such a screen holds
+   * the real transaction id and addresses, and Mason keeps the hierarchy
+   * reads it saves.
+   */
+  standingKeys: StandingKeys
+  /**
+   * Puts images in a phone's photo library. Each shows the QR code of its text,
+   * or none for null. The spec declares `photos: true`. The runner removes
+   * them, and only them, however the scenario ends, and the run is a harness
+   * error if one may be left. A run adds at most eleven. The phones are shared:
+   * while the picker is open, take no checkpoint, screenshot or hierarchy, and
+   * look only for an image's `mark`. Give it no secret, which it refuses.
+   */
+  photoLibrary: {
+    add: (
+      name: string,
+      text: string | null,
+      role?: string
+    ) => Promise<LibraryImage>
+    /** Adds several at once, by name. */
+    addAll: (
+      texts: Record<string, string | null>,
+      role?: string
+    ) => Promise<Record<string, LibraryImage>>
+  }
   stack: {
     name: string
     hosts: StackHandle['hosts']
@@ -126,6 +306,20 @@ export interface ContextParts {
   secrets: Record<string, string>
   /** The runner's CLI, when the spec declares `cli: true`. */
   cli?: CliRunner
+  /** The runner's account functions. */
+  accountMaker?: AccountMaker
+  /** The runner's maker of one-run seeds. */
+  oneRunSeed?: OneRunSeed
+  /** The runner's maker of one-run private keys. */
+  oneRunPrivateKey?: OneRunPrivateKey
+  /** The runner's importer of standing keys. */
+  standingKeys?: StandingKeys
+  /** The spec declares `photos: true`. */
+  photos?: boolean
+  /** The spec declares `showsKeys: true`. */
+  showsKeys?: boolean
+  /** The runner's keeper of the photo libraries. */
+  photoLibrary?: PhotoLibraryMaker
   checkpoint: EdgeE2eContext['checkpoint']
   recordScreen: EdgeE2eContext['recordScreen']
   streamScreen: EdgeE2eContext['streamScreen']
@@ -139,7 +333,9 @@ export type { WorldAccount }
 export function makeContext(parts: ContextParts): EdgeE2eContext {
   const roles = Object.keys(parts.devices)
 
-  function pick(role?: string): ContextParts['devices'][string] {
+  function pick(
+    role?: string
+  ): ContextParts['devices'][string] & { name: string } {
     const name = role ?? (roles.length === 1 ? roles[0] : undefined)
     if (name == null) {
       throw new HarnessError(
@@ -148,8 +344,32 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
     }
     const found = parts.devices[name]
     if (found == null) throw new HarnessError(`No device role ${name}`)
-    return found
+    return { ...found, name }
   }
+
+  function accountMaker(): AccountMaker {
+    if (parts.accountMaker == null) {
+      throw new HarnessError('The runner gave no account functions')
+    }
+    return parts.accountMaker
+  }
+
+  async function addImages(
+    texts: Record<string, string | null>,
+    role?: string
+  ): Promise<Record<string, LibraryImage>> {
+    if (parts.photos !== true) {
+      throw new HarnessError("ctx.photoLibrary needs the spec's photos: true")
+    }
+    if (parts.photoLibrary == null) {
+      throw new HarnessError('The runner gave no photo library')
+    }
+    const { name, device } = pick(role)
+    return await parts.photoLibrary.add(name, device, texts)
+  }
+
+  // Set by the first `ctx.standingKeys`; from then on nothing spends:
+  let standing = false
 
   const platform = (role?: string): Platform =>
     SURFACE_PLATFORM[classSurface(pick(role).deviceClass)]
@@ -172,6 +392,58 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
       }
       return found
     },
+    async freshAccount(options) {
+      if (parts.cli == null) {
+        throw new HarnessError("ctx.freshAccount needs the spec's cli: true")
+      }
+      return await accountMaker().freshAccount(options)
+    },
+    newCredentials: () => accountMaker().newCredentials(),
+    async oneRunSeed(walletType) {
+      if (parts.cli == null) {
+        throw new HarnessError("ctx.oneRunSeed needs the spec's cli: true")
+      }
+      if (parts.showsKeys !== true) {
+        throw new HarnessError(
+          "ctx.oneRunSeed needs the spec's showsKeys: true"
+        )
+      }
+      if (parts.oneRunSeed == null) {
+        throw new HarnessError('The runner gave no one-run seeds')
+      }
+      return await parts.oneRunSeed(walletType)
+    },
+    async oneRunPrivateKey(walletType) {
+      if (parts.cli == null) {
+        throw new HarnessError(
+          "ctx.oneRunPrivateKey needs the spec's cli: true"
+        )
+      }
+      if (parts.showsKeys !== true) {
+        throw new HarnessError(
+          "ctx.oneRunPrivateKey needs the spec's showsKeys: true"
+        )
+      }
+      if (parts.oneRunPrivateKey == null) {
+        throw new HarnessError('The runner gave no one-run private keys')
+      }
+      return await parts.oneRunPrivateKey(walletType)
+    },
+    async standingKeys(walletType) {
+      if (parts.cli == null) {
+        throw new HarnessError("ctx.standingKeys needs the spec's cli: true")
+      }
+      if (parts.standingKeys == null) {
+        throw new HarnessError('The runner gave no standing keys')
+      }
+      standing = true
+      return await parts.standingKeys(walletType)
+    },
+    photoLibrary: {
+      add: async (name, text, role) =>
+        (await addImages({ [name]: text }, role))[name],
+      addAll: addImages
+    },
     stack: parts.stack,
     composition: parts.composition ?? {},
     secret(name) {
@@ -185,6 +457,11 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
     async cli(args, opts = {}) {
       if (parts.cli == null) {
         throw new HarnessError("ctx.cli needs the spec's cli: true")
+      }
+      if (standing && SPEND_COMMANDS.has(args[0])) {
+        throw new HarnessError(
+          `ctx.cli: ${args[0]} spends, and nothing is sent from a standing wallet`
+        )
       }
       return await callCli(parts.cli, args, opts, parts.log)
     },

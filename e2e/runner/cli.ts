@@ -8,6 +8,11 @@
 //                                   one scenario on leased phones (run.ts), with the
 //                                   develop app (app.edge.develop), or the production
 //                                   app (co.edgesecure.app) with --production
+//   lane run <lane> --surface ios-app|android-app [--run-dir <dir>]
+//                                   one lane of e2e/lanes.json: its scenarios, in
+//                                   order, on one stack and one phone (lanes.ts)
+//   lanes run --lanes <lane>,… --surface ios-app|android-app [--parallel <n>]
+//                                   several lanes at once, each a lane run of its own
 //   devices                         the work target's devices, classes and holders
 //   goldens merge --from <stage> --to <stage> [--dry-run]
 //   goldens drop --stage <stage>
@@ -21,8 +26,16 @@
 //   stack status
 //   stack reap
 //   stack handle <id>
+//   stack check egress --stack <id|handle file>
+//                                   whether the stack reaches each CAPTCHA provider
 //   stack ssh <id> [--forward <local>:<remote>]… [-- <command>…]
 //                                   a stack is a Mason machine of your work key's (stacks/pool.ts)
+//   world capture <world> --stack <id|handle file> --secret --accounts <file> [--as <name>]
+//                                   a stack's accounts, as a blob in the testing Space
+//                                   and its pin in the checkout (secretWorlds.ts)
+//   world verify <secret world> --stack <id|handle file>
+//                                   restores that blob on a stack and signs in;
+//                                   e2e/cli.ts builds and verifies the public worlds
 //   secrets check                   both Mason keys and the testing secrets, by name
 //
 // Every command reaches Mason with the developer's own two keys (mason.ts):
@@ -39,8 +52,10 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
+import { openNodeContext } from '../core/edgeNode'
+import { isSecretWorld } from '../core/worlds'
 import { BUILD_DOWNLOAD_MS } from './apps'
 import { capabilitiesOf } from './capabilities'
 import { type BranchContext, pruneBuilds } from './compositions/build/branch'
@@ -73,7 +88,13 @@ import {
 } from './devices'
 import { buildEdgeCli } from './edgeCli'
 import { Blocked, errorLine, EXIT_CODES, statusOf } from './errors'
-import { execFile, execInherit, relayEnvOf, relayRemote } from './exec'
+import {
+  execFile,
+  execInherit,
+  execLines,
+  relayEnvOf,
+  relayRemote
+} from './exec'
 import {
   dropStage,
   type GoldenStore,
@@ -87,6 +108,7 @@ import {
   type PushMode,
   type StackHandle
 } from './harness'
+import { LANE_JSON, type LanesDeps, runLane, runLanes } from './lanes'
 import { CHECKOUT, loadSpec } from './load'
 import { type Machines, machinesClient } from './machines'
 import { type MasonTarget, secretsKeyOf, workKeyOf, workTarget } from './mason'
@@ -95,8 +117,17 @@ import { downloadBuild, type Master, openMaster } from './masonClient'
 import { excludedSet, isExcluded } from './mesh'
 import { hide } from './redact'
 import { type RunDeps, runTest } from './run'
+import {
+  captureSecretWorld,
+  fetchRunWorld,
+  type SecretWorldDeps,
+  verifySecretWorld,
+  type WorldStore
+} from './secretWorlds'
 import { onInterrupt, type RunSignals } from './signals'
 import { type SpacesClient, spacesClient } from './spaces'
+import { nonceClient } from './spendReaders'
+import { checkEgress } from './stacks/egress'
 import { identifierOf, parseStackId, stackSuffix } from './stacks/names'
 import {
   down,
@@ -162,6 +193,10 @@ export interface CliDeps {
   signals?: RunSignals
   /** Overrides parts of `run`'s dependencies. */
   run?: Partial<RunDeps>
+  /** Overrides parts of `lanes run`'s dependencies. */
+  lanes?: Partial<LanesDeps>
+  /** Overrides parts of `world`'s dependencies. */
+  world?: Partial<SecretWorldDeps>
   /** The checkout the runner runs: its own, unless a test names a fixture's. */
   checkout?: string
   /** The harness `run` hands specs to: the checkout's own, unless a test names a fixture's. */
@@ -169,6 +204,8 @@ export interface CliDeps {
 }
 
 export const USAGE = `usage: e2e run e2e/tests/<…>.e2e.ts [--scenario s] [--surface ios-app|android-app] [--stack <id|handle file>] [--with <module>=<ref>…] [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] [--fixed-rates <file>] [--app <kind>=<id>…] [--production]
+       e2e lane run <lane> --surface ios-app|android-app [--run-dir <dir>]
+       e2e lanes run --lanes <lane>,… --surface ios-app|android-app [--parallel <n>]
        e2e devices
        e2e goldens merge --from <stage> --to <stage> [--dry-run]
        e2e goldens drop --stage <stage>
@@ -181,6 +218,9 @@ export const USAGE = `usage: e2e run e2e/tests/<…>.e2e.ts [--scenario s] [--su
        e2e stack reap
        e2e stack handle <id>
        e2e stack ssh <id> [--forward <local>:<remote>]… [-- <command>…]
+       e2e stack check egress --stack <id|handle file>
+       e2e world capture <world> --stack <id|handle file> --secret --accounts <file> [--as <name>]
+       e2e world verify <secret world> --stack <id|handle file>
        e2e secrets check
 The runner runs the checkout it is in. Every command reaches Mason with your work key (MASON_API_KEY with MASON_URL and MASON_PIN,
 or a mason login target) and reads the testing secrets with your tester key (MASON_SECRETS_KEY).`
@@ -201,9 +241,9 @@ interface Parsed {
 }
 
 /** Flags that take no value. */
-const SWITCHES = ['dry-run', 'production']
+const SWITCHES = ['dry-run', 'production', 'secret']
 /** Flags that repeat, each value kept. */
-const REPEATS = ['app', 'exclude-devices', 'accept-goldens', 'forward']
+const REPEATS = ['app', 'exclude-devices', 'accept-goldens', 'forward', 'lanes']
 /** Flags whose value runs on through the next words that are not flags. */
 const GREEDY = ['accept-goldens']
 
@@ -533,6 +573,16 @@ export function ttlOf(text: string | undefined): number | undefined {
   return minutes
 }
 
+/** Reads `--parallel <n>`: a whole number of lanes, 1 or more. */
+export function parallelOf(text: string | undefined): number | undefined {
+  if (text == null) return undefined
+  if (!/^\d+$/.test(text) || Number(text) < 1)
+    throw new Blocked(
+      `--parallel takes a whole number of lanes, 1 or more, not ${text}`
+    )
+  return Number(text)
+}
+
 /** Brings a stack up for a checkout, with `--with`'s servers. */
 async function stackUpFor(
   config: RunnerConfig,
@@ -581,6 +631,30 @@ async function stackUpFor(
   })
 }
 
+/** A handle file's JSON, or a Blocked naming the file. */
+function readHandleFile(path: string): any {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch (error) {
+    throw new Blocked(`${path} is not a JSON handle file`)
+  }
+}
+
+/** Whether `--stack` names a handle file, or a stack id; any other value blocks. */
+function isHandleFile(ref: string): boolean {
+  if (existsSync(ref)) return true
+  if (parseStackId(ref) != null) return false
+  throw new Blocked(`--stack takes a stack id or a handle file, not ${ref}`)
+}
+
+/** The stack id `--stack` names: itself, or the `id` of a handle file. */
+function stackIdOf(ref: string): string {
+  if (!isHandleFile(ref)) return ref
+  const { id } = readHandleFile(ref) ?? {}
+  if (typeof id !== 'string') throw new Blocked(`${ref} names no stack id`)
+  return id
+}
+
 /**
  * A stack handle from a handle file (a stack's record, or the harness's
  * handle: its four fields, and `push` on a delivering stack), or a stack
@@ -593,18 +667,9 @@ export async function readStackRef(
   ctx: Pick<StackContext, 'machines' | 'source' | 'relayFor' | 'stacksDir'>,
   ref: string
 ): Promise<StackHandle & { apiKeys?: StackApiKeys }> {
-  let handle: any
-  if (existsSync(ref)) {
-    try {
-      handle = JSON.parse(readFileSync(ref, 'utf8'))
-    } catch (error) {
-      throw new Blocked(`${ref} is not a JSON handle file`)
-    }
-  } else if (parseStackId(ref) != null) {
-    handle = (await readHandle(ctx, ref)).record
-  } else {
-    throw new Blocked(`--stack takes a stack id or a handle file, not ${ref}`)
-  }
+  const handle: any = isHandleFile(ref)
+    ? readHandleFile(ref)
+    : (await readHandle(ctx, ref)).record
   if (
     typeof handle?.name !== 'string' ||
     handle?.control?.url == null ||
@@ -613,6 +678,15 @@ export async function readStackRef(
     throw new Blocked(`${ref} holds no stack handle (name, hosts, control)`)
   const apiKeys = stackApiKeysOf(handle)
   return { ...handleOf(handle), ...(apiKeys == null ? {} : { apiKeys }) }
+}
+
+/** The testing Space, where the secret worlds' blobs are. */
+async function worldStoreOf(
+  wiring: Wiring,
+  deps: CliDeps
+): Promise<WorldStore> {
+  const space = await wiring.secrets.space(SECRETS.testingSpace)
+  return { s3: s3Of(deps)(space), space }
 }
 
 /** Every dependency `run` needs, the real ones unless `deps.run` replaces them. */
@@ -687,9 +761,11 @@ export function runDepsOf(
       return {
         id: record.id,
         handle: handleOf(record),
-        apiKeys: record.apiKeys
+        apiKeys: record.apiKeys,
+        expiresAt: record.expiresAt
       }
     },
+    // One that is gone already (past its TTL, or taken down by hand) is down:
     stackDown: async id => {
       // Quiet, since an interrupted or failed bring-up has taken its own
       // machine down already:
@@ -709,10 +785,119 @@ export function runDepsOf(
         timeoutMs: BUILD_DOWNLOAD_MS
       })
     },
+    testingStore: async () => await worldStoreOf(wiring, deps),
+    secretWorld: async (checkout, world) =>
+      await fetchRunWorld(
+        {
+          checkout,
+          store: async () => await worldStoreOf(wiring, deps)
+        },
+        world
+      ),
+    nonces: terms => nonceClient({ servers: config.evmRpcServers, ...terms }),
     edgeCli: async checkout =>
       await buildEdgeCli(checkout, { exec: execFile, say: print }),
     containment: new Containment({ say: print }),
     ...deps.run
+  }
+}
+
+/** Every dependency `world capture` and `world verify` need. */
+function worldDepsOf(
+  config: RunnerConfig,
+  wiring: Wiring,
+  deps: CliDeps,
+  print: (line: string) => void,
+  env: NodeJS.ProcessEnv,
+  options: { checkout: string }
+): SecretWorldDeps {
+  const { checkout } = options
+  // npm runs scripts from the package root, and records where it was called:
+  const cwd = env.INIT_CWD ?? process.cwd()
+  return {
+    checkout,
+    say: print,
+    now: () => new Date(),
+    store: async () => await worldStoreOf(wiring, deps),
+    readStack: async ref => {
+      const file = resolve(cwd, ref)
+      return await readStackRef(
+        contextOf(config, wiring, {}, deps, print, env),
+        existsSync(file) ? file : ref
+      )
+    },
+    control: handle => controlClient(handle.control),
+    openContext: openNodeContext,
+    nonces: () => nonceClient({ servers: config.evmRpcServers }),
+    cwd,
+    ...deps.world
+  }
+}
+
+/** `world capture` and a secret world's `world verify`; answers the exit code. */
+async function worldCommand(
+  args: string[],
+  config: RunnerConfig,
+  wiring: Wiring,
+  deps: CliDeps,
+  print: (line: string) => void,
+  env: NodeJS.ProcessEnv
+): Promise<number> {
+  let parsed = parseArgs(args, ['stack', 'secret', 'accounts', 'as'])
+  // A verify that passed over `--as` would be of another world than was meant:
+  if (parsed.positional[0] === 'verify') parsed = parseArgs(args, ['stack'])
+  const [verb, world, ...extra] = parsed.positional
+  const { accounts, stack } = parsed.flags
+  if ((verb !== 'capture' && verb !== 'verify') || extra.length > 0)
+    throw new Blocked(USAGE)
+  if (world == null || stack == null)
+    throw new Blocked(`world ${verb} needs a world and --stack\n${USAGE}`)
+  const worldDeps = worldDepsOf(config, wiring, deps, print, env, {
+    checkout: deps.checkout ?? CHECKOUT
+  })
+  if (verb === 'verify') {
+    if (!isSecretWorld(world))
+      throw new Blocked(
+        `${world} is a public world: npm run -s e2e -- world verify ${world}`
+      )
+    const passed = await verifySecretWorld(worldDeps, { world, stack })
+    return passed ? EXIT_CODES.passed : EXIT_CODES.failed
+  }
+  if (accounts == null)
+    throw new Blocked(`world capture needs --accounts\n${USAGE}`)
+  await captureSecretWorld(worldDeps, {
+    world,
+    as: parsed.flags.as,
+    secret: parsed.flags.secret === 'true',
+    stack,
+    accounts
+  })
+  return EXIT_CODES.passed
+}
+
+/** Every dependency `lanes run` needs: a run's, the image and the lanes' processes. */
+export function lanesDepsOf(
+  config: RunnerConfig,
+  wiring: Wiring,
+  deps: CliDeps,
+  print: (line: string) => void,
+  env: NodeJS.ProcessEnv
+): LanesDeps {
+  // Taken now: while a Mason client is open here, this process's environment
+  // names that client's own home, where a lane would find no work target.
+  const laneEnv = { ...env }
+  return {
+    ...runDepsOf(config, wiring, deps, print, env),
+    stackImage: async () =>
+      await makeImage(contextOf(config, wiring, {}, deps, print, env)),
+    laneProcess: async (args, line, stop) =>
+      await execLines(
+        process.execPath,
+        ['-r', 'sucrase/register', join('e2e', 'cli.ts'), ...args],
+        { cwd: deps.checkout ?? CHECKOUT, env: laneEnv, stop },
+        line
+      ),
+    ...deps.lanes
   }
 }
 
@@ -876,6 +1061,42 @@ export async function main(
       print(`result: ${join(answer.runDir, 'result.json')}`)
       return answer.exitCode
     }
+    if (group === 'lane') {
+      const parsed = parseArgs(rest, ['surface', 'run-dir'])
+      const [lane, ...extra] = parsed.positional
+      const { surface } = parsed.flags
+      if (command !== 'run' || lane == null || extra.length > 0)
+        throw new Blocked(USAGE)
+      if (surface == null)
+        throw new Blocked(`lane run needs --surface\n${USAGE}`)
+      const answer = await runLane(
+        runDepsOf(config, wiring, deps, print, env),
+        {
+          lane,
+          surface,
+          runDir: parsed.flags['run-dir'],
+          checkout
+        }
+      )
+      if (answer.laneDir !== '')
+        print(`lane: ${join(answer.laneDir, LANE_JSON)}`)
+      return answer.exitCode
+    }
+    if (group === 'lanes') {
+      const parsed = parseArgs(rest, ['lanes', 'surface', 'parallel'])
+      const lanes = parsed.lists.lanes ?? []
+      const { surface } = parsed.flags
+      if (command !== 'run' || parsed.positional.length > 0)
+        throw new Blocked(USAGE)
+      if (lanes.length === 0 || surface == null)
+        throw new Blocked(`lanes run needs --lanes and --surface\n${USAGE}`)
+      const parallel = parallelOf(parsed.flags.parallel)
+      const answer = await runLanes(
+        lanesDepsOf(config, wiring, deps, print, env),
+        { lanes, surface, parallel, checkout }
+      )
+      return answer.exitCode
+    }
     if (group === 'devices') {
       if (command != null) throw new Blocked(USAGE)
       const client = devicesOf(wiring, env)
@@ -931,6 +1152,8 @@ export async function main(
       await dropStage(store, { stage, say: print })
       return 0
     }
+    if (group === 'world')
+      return await worldCommand(args.slice(1), config, wiring, deps, print, env)
     if (group === 'secrets' && command === 'check') {
       if (parseArgs(rest, []).positional.length > 0) throw new Blocked(USAGE)
       return await secretsCheck(wiring, env, print)
@@ -1069,6 +1292,26 @@ export async function main(
           relayEnv
         )
       }
+      case 'check': {
+        const { positional, flags } = parseArgs(rest, ['stack'])
+        if (positional.length !== 1 || positional[0] !== 'egress')
+          throw new Blocked(`stack check takes egress\n${USAGE}`)
+        if (flags.stack == null)
+          throw new Blocked(`stack check egress needs --stack\n${USAGE}`)
+        const ctx = contextOf(config, wiring, {}, deps, print, env)
+        const machine = await stackMachine(ctx, stackIdOf(flags.stack))
+        const rows = await checkEgress(ctx.relayFor(machine.id))
+        for (const row of rows)
+          print(
+            'status' in row
+              ? `${row.host}: answered ${row.status}`
+              : `${row.host}: no answer (curl exit ${row.curlExit})`
+          )
+        const shut = rows.filter(row => 'curlExit' in row).map(row => row.host)
+        if (shut.length > 0)
+          throw new Blocked(`the stack cannot reach ${shut.join(', ')}`)
+        return 0
+      }
       case 'image': {
         if (parseArgs(rest, []).positional.length > 0) throw new Blocked(USAGE)
         const ctx = contextOf(config, wiring, {}, deps, print, env)
@@ -1138,6 +1381,8 @@ function onlyId(rest: string[], command: string): string {
 
 /* c8 ignore start */
 if (require.main === module) {
+  // As e2e/cli.ts does, for a command that never answers:
+  process.exitCode = 3
   main(process.argv.slice(2)).then(
     code => process.exit(code),
     (error: unknown) => {

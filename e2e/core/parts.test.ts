@@ -1,7 +1,14 @@
 /**
  * @jest-environment node
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -10,20 +17,24 @@ import type { TapOnParams } from '@edge.app/mason-types/testing'
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 
 import { signInWithPassword } from '../rigs/login'
-import { tapFirm, tapOneOf } from '../rigs/tap'
+import { tapFirm, tapOneOf, whole } from '../rigs/tap'
 import { closeRow, openRowActions } from '../rigs/walletList'
+import { readWorld } from '../stack/world'
 import { type FakeDevice, makeFakeDevice } from '../test/fakeDevice'
-import { type EdgeE2eContext, makeContext } from './context'
+import { SPEND_COMMANDS } from './cliCalls'
+import { type EdgeE2eContext, makeContext, STANDING_WALLET } from './context'
 import { findInHierarchy, hierarchyTexts } from './device'
 import { appInFront, errorTexts, pointedAt } from './invariants'
 import { lintText, lintTree } from './lint'
 import { BlockedError, HarnessError } from './result'
+import { lintSteps } from './stepLint'
 import {
   findSpecFiles,
   specIdFor,
   validateSpec,
   validateTree
 } from './validate'
+import { isSecretWorld, type WorldSpec } from './worlds'
 
 let dir: string
 beforeEach(() => {
@@ -197,6 +208,104 @@ describe('makeContext', () => {
     expect(makeContext(parts).composition).toEqual({})
     const composition = { 'edge-exchange-plugins': 'abc123' }
     expect(makeContext({ ...parts, composition }).composition).toBe(composition)
+  })
+
+  describe('ctx.standingKeys', () => {
+    const standing = {
+      walletId: 'standing-1',
+      name: STANDING_WALLET,
+      transactions: 7
+    }
+    const withCli = (): {
+      ctx: EdgeE2eContext
+      ran: string[]
+      asked: string[]
+    } => {
+      const ran: string[] = []
+      const asked: string[] = []
+      const ctx = makeContext({
+        ...parts,
+        cli: {
+          run: async args => {
+            ran.push(args[0])
+            return { code: 0, stdout: '', stderr: '' }
+          }
+        },
+        standingKeys: async walletType => {
+          asked.push(walletType)
+          return standing
+        }
+      })
+      return { ctx, ran, asked }
+    }
+
+    it('passes the type on and answers what the runner answered', async () => {
+      const { ctx, asked } = withCli()
+      expect(await ctx.standingKeys('wallet:litecoin')).toBe(standing)
+      expect(asked).toEqual(['wallet:litecoin'])
+    })
+
+    it('needs cli: true, and a runner member', async () => {
+      await expect(
+        makeContext({
+          ...parts,
+          standingKeys: async () => standing
+        }).standingKeys('wallet:bitcoin')
+      ).rejects.toThrow(
+        new HarnessError("ctx.standingKeys needs the spec's cli: true")
+      )
+      await expect(
+        makeContext({
+          ...parts,
+          cli: { run: async () => ({ code: 0, stdout: '', stderr: '' }) }
+        }).standingKeys('wallet:bitcoin')
+      ).rejects.toThrow(new HarnessError('The runner gave no standing keys'))
+    })
+
+    it('leaves ctx.cli passing a spend on until it is called', async () => {
+      const { ctx, ran } = withCli()
+      await ctx.cli(['spend', '--wallet-id=w'])
+      expect(ran).toEqual(['spend'])
+    })
+
+    it('has ctx.cli refuse every spending command once it is called, and pass the rest', async () => {
+      const { ctx, ran } = withCli()
+      await ctx.standingKeys('wallet:bitcoin')
+      for (const command of SPEND_COMMANDS) {
+        await expect(ctx.cli([command, '--wallet-id=w'])).rejects.toThrow(
+          new HarnessError(
+            `ctx.cli: ${command} spends, and nothing is sent from a standing wallet`
+          )
+        )
+      }
+      await ctx.cli(['save-tx-metadata', '--wallet-id=w'])
+      expect(ran).toEqual(['save-tx-metadata'])
+    })
+
+    it('refuses spending from the moment it is called, before it answers', async () => {
+      let answer = (): void => {}
+      const ran: string[] = []
+      const ctx = makeContext({
+        ...parts,
+        cli: {
+          run: async args => {
+            ran.push(args[0])
+            return { code: 0, stdout: '', stderr: '' }
+          }
+        },
+        standingKeys: async () =>
+          await new Promise(resolve => {
+            answer = () => {
+              resolve(standing)
+            }
+          })
+      })
+      const taking = ctx.standingKeys('wallet:bitcoin')
+      await expect(ctx.cli(['spend-max'])).rejects.toThrow(HarnessError)
+      answer()
+      await taking
+      expect(ran).toEqual([])
+    })
   })
 })
 
@@ -661,6 +770,7 @@ describe('validate', () => {
     covers: ['src/thing.ts'],
     surfaces: { 'ios-app': { devices: [phone('ios-phone')] } },
     stack: 'isolated',
+    world: 'fixture',
     apps: ['edge-ios'],
     fixtures: ['w'],
     minutes: 2,
@@ -746,6 +856,66 @@ describe('validate', () => {
     ])
   })
 
+  it('checks the world kind and the funds mark, and the CLI they need', () => {
+    const file = writeTree()
+    const problemsOf = (over: object): string[] =>
+      validateSpec({ ...good, ...over }, file, dir, loaders)
+    expect(problemsOf({ world: undefined })).toEqual([
+      'world must be fixture or fresh or secret'
+    ])
+    expect(problemsOf({ world: 'shared' })).toEqual([
+      'world must be fixture or fresh or secret'
+    ])
+    for (const funds of [false, null, 'yes']) {
+      expect(problemsOf({ funds })).toEqual(['funds must be true, or left out'])
+    }
+    expect(problemsOf({ funds: true })).toEqual(['funds needs cli: true'])
+    expect(problemsOf({ world: 'fresh' })).toEqual([
+      "world 'fresh' needs cli: true"
+    ])
+    expect(problemsOf({ world: 'secret', cli: false })).toEqual([
+      "world 'secret' needs cli: true",
+      "world 'secret' needs fixtures that name secret worlds, and no other world"
+    ])
+    expect(problemsOf({ world: 'fresh', funds: true, cli: true })).toEqual([])
+  })
+
+  it.each(['photos', 'showsKeys'])('checks that %s is a boolean', flag => {
+    const file = writeTree()
+    const problemsOf = (value: unknown): string[] =>
+      validateSpec({ ...good, [flag]: value }, file, dir, loaders)
+    expect(problemsOf('yes')).toEqual([`${flag} must be a boolean`])
+    expect(problemsOf(true)).toEqual([])
+  })
+
+  it("checks one figure of minutes, or each scenario's own", () => {
+    const file = writeTree()
+    const two = { go: async () => {}, stop: async () => {} }
+    const problemsOf = (minutes: unknown): string[] =>
+      validateSpec({ ...good, scenarios: two, minutes }, file, dir, loaders)
+    expect(problemsOf({ go: 2, stop: 0.5 })).toEqual([])
+    for (const minutes of [undefined, null, '5', -1, NaN, Infinity]) {
+      expect(problemsOf(minutes)).toEqual(['minutes must be positive'])
+    }
+    expect(problemsOf([2, 3])).toEqual([
+      'minutes must map scenarios to minutes'
+    ])
+    expect(problemsOf({ go: 0, gone: 3 })).toEqual([
+      'minutes misses scenario stop',
+      'minutes.go must be positive',
+      'minutes names no scenario gone'
+    ])
+    // A name every object inherits is no figure:
+    expect(
+      validateSpec(
+        { ...good, scenarios: { toString: async () => {} }, minutes: {} },
+        file,
+        dir,
+        loaders
+      )
+    ).toEqual(['minutes misses scenario toString'])
+  })
+
   it('accepts a good spec and lists each problem of a bad one', () => {
     const file = writeTree()
     expect(validateSpec(good, file, dir, loaders)).toEqual([])
@@ -782,6 +952,7 @@ describe('validate', () => {
       'kind must be e2e or integration',
       'covers must list globs',
       "stack must be 'isolated'",
+      'world must be fixture or fresh or secret',
       'minutes must be positive',
       'secrets must list names',
       'cli must be a boolean',
@@ -945,15 +1116,99 @@ describe('validate', () => {
     ])
   })
 
-  it('loads the real specs and worlds of this checkout', () => {
+  it('finds no wait, tap or clipboard the step rules refuse in the real tree', () => {
+    const e2eDir = join(__dirname, '..')
+    expect(lintTree(e2eDir)).toEqual([])
+    // The two rigs nearest to what the rules refuse:
+    for (const file of ['rigs/launch.ts', 'rigs/tap.ts']) {
+      const text = readFileSync(join(e2eDir, file), 'utf8')
+      expect(text).toMatch(/setTimeout|point:/)
+      expect(lintSteps(file, text)).toEqual([])
+    }
+  })
+
+  const worldsDir = join(__dirname, '..', 'fixtures', 'worlds')
+  // Directories only: Finder leaves a `.DS_Store` there. A secret world's
+  // accounts are in its blob.
+  const worldNames = readdirSync(worldsDir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && !isSecretWorld(entry.name))
+    .map(entry => entry.name)
+  it.each(worldNames)(
+    'reads the world %s as its world.ts declares it',
+    name => {
+      const { world }: { world: WorldSpec } = require(join(
+        worldsDir,
+        name,
+        'world.ts'
+      ))
+      const { accounts, couch } = readWorld(worldsDir, name)
+      expect(
+        accounts.accounts.map(account => ({
+          role: account.role,
+          username: account.username,
+          password: account.password,
+          pin: account.pin,
+          ipValidation: account.ipValidation,
+          wallets: account.wallets.map(wallet => ({
+            type: wallet.type,
+            name: wallet.name
+          }))
+        }))
+      ).toEqual(world.accounts)
+      // Its own login documents are what a restore writes:
+      expect(couch['login-logins'].map(({ _id }) => _id).sort()).toEqual(
+        accounts.accounts.flatMap(({ loginIds }) => loginIds).sort()
+      )
+    }
+  )
+
+  it('loads the real specs of this checkout', () => {
     const e2eDir = join(__dirname, '..')
     const report = validateTree(e2eDir, true)
     expect(report.problems).toEqual([])
-    expect(report.specs.map(({ spec }) => spec.id)).toEqual([
-      'accounts/login/wallets',
-      'platform/devices/largePhone',
-      'platform/devices/tour',
-      'platform/stack/servers'
-    ])
+    const manifest: { scenarios: Array<{ spec: string }> } = JSON.parse(
+      readFileSync(join(e2eDir, 'manifest.json'), 'utf8')
+    )
+    const listed = new Set(manifest.scenarios.map(({ spec }) => spec))
+    expect(listed.size).toBeGreaterThan(0)
+    expect(report.specs.map(({ spec }) => spec.id).sort()).toEqual(
+      [...listed].sort()
+    )
+  })
+})
+
+describe('tapFirm on a whole label', () => {
+  const bounds = { x: 10, y: 20, width: 100, height: 40 }
+
+  it('falls back to the bounds of the element with just that label', async () => {
+    const device = makeFakeDevice({
+      screen: ['^Next$', 'Next'],
+      boundsOf: { Next: bounds },
+      tapFailures: { '^Next$': 2 }
+    })
+    await tapFirm(device, { text: '^Next$' })
+    expect(device.steps().slice(-1)).toEqual(['tapOn 60, 40'])
+  })
+
+  it('knows a label with characters of a pattern in it', async () => {
+    const pattern = whole('OK? (1.5)')
+    expect(pattern).toBe('^OK\\? \\(1\\.5\\)$')
+    const device = makeFakeDevice({
+      screen: [pattern, 'OK? (1.5)'],
+      boundsOf: { 'OK? (1.5)': bounds },
+      tapFailures: { [pattern]: 2 }
+    })
+    await tapFirm(device, { text: pattern })
+    expect(device.steps().slice(-1)).toEqual(['tapOn 60, 40'])
+  })
+
+  it('leaves any other pattern without a fallback', async () => {
+    const device = makeFakeDevice({
+      screen: ['^Next.*$', 'Next'],
+      boundsOf: { Next: bounds },
+      tapFailures: { '^Next.*$': 2 }
+    })
+    await expect(tapFirm(device, { text: '^Next.*$' })).rejects.toThrow()
+    expect(device.steps()).not.toContain('tapOn 60, 40')
   })
 })

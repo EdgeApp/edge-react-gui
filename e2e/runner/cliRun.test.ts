@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -9,7 +10,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, it } from 'node:test'
+import { afterEach, describe, it, mock } from 'node:test'
 
 import { BUILD_DOWNLOAD_MS } from './apps'
 import {
@@ -22,10 +23,14 @@ import {
   runDepsOf,
   wiringOf
 } from './cli'
+import { STRAY_EVENTS } from './contain'
+import { Blocked } from './errors'
+import { execFile } from './exec'
 import { CHECKOUT } from './load'
 import { NO_TARGET } from './mason'
 import { forgetAll } from './redact'
 import { IPHONE, PINNED, startBench } from './test/fakeBench'
+import { makeFakeControl } from './test/fakeControl'
 import {
   type FakeMason,
   fakeMason,
@@ -34,8 +39,9 @@ import {
   TEST_WORK_KEY,
   without
 } from './test/fakeMason'
-import { BUILD, fixtureCheckout, STACK } from './test/fakeRun'
+import { BUILD, FIXTURE_SPEC, fixtureCheckout, STACK } from './test/fakeRun'
 import { fakeSpaces, testConfig } from './test/fakes'
+import { secretFiles, writeSecretWorld } from './test/fakeSecretWorld'
 
 afterEach(() => {
   forgetAll()
@@ -136,11 +142,7 @@ describe('the run, devices and goldens commands', () => {
                 })
               }
             }),
-            control: () => ({
-              health: async () => ({ active: true, units: {} }),
-              registerKey: async () => ({}),
-              restoreWorld: async () => ({})
-            }),
+            control: () => makeFakeControl(),
             sleep: async () => undefined
           }
         }
@@ -167,6 +169,204 @@ describe('the run, devices and goldens commands', () => {
       noSecrets(s.lines)
     } finally {
       await s.server.close()
+    }
+  })
+
+  it('runs a lane against the served fake, prints its lane.json, and answers its exit code', async () => {
+    const s = await served()
+    try {
+      // A spec that lacks a field the lane rules read:
+      const { checkout, harness } = fixtureCheckout({
+        spec: FIXTURE_SPEC.replace("  world: 'fixture',\n", '')
+      })
+      writeFileSync(
+        join(checkout, 'e2e', 'lanes.json'),
+        JSON.stringify({
+          lanes: [
+            {
+              id: 'LANE1',
+              name: 'logins',
+              world: 'fixture',
+              funds: false,
+              push: 'capture',
+              scenarios: ['accounts/login/wallets#hello']
+            }
+          ]
+        })
+      )
+      const deps = {
+        env: s.env,
+        print: (line: string) => s.lines.push(line),
+        checkout,
+        harness,
+        run: {
+          build: async () => {
+            throw new Blocked('no build today')
+          }
+        }
+      }
+      const args = ['lane', 'run', 'logins', '--surface', 'ios-app']
+      // It is refused, with no lane.json to print:
+      assert.equal(await main(args, deps), 2)
+      assert.match(
+        s.lines[s.lines.length - 1],
+        /accounts\/login\/wallets: world must be/
+      )
+
+      const valid = fixtureCheckout()
+      const lanes = join('e2e', 'lanes.json')
+      copyFileSync(join(checkout, lanes), join(valid.checkout, lanes))
+      const runDir = join(s.home, 'my-lane')
+      assert.equal(
+        await main([...args, '--run-dir', runDir], {
+          ...deps,
+          checkout: valid.checkout,
+          harness: valid.harness
+        }),
+        2
+      )
+      assert.equal(
+        s.lines[s.lines.length - 1],
+        `lane: ${join(runDir, 'lane.json')}`
+      )
+      const json = JSON.parse(readFileSync(join(runDir, 'lane.json'), 'utf8'))
+      assert.equal(json.status, 'blocked')
+      assert.equal(json.reason, 'no build today')
+      noSecrets(s.lines)
+    } finally {
+      await s.server.close()
+    }
+  })
+
+  it('runs lanes with --surface and --parallel as given, and answers the worst exit code', async () => {
+    const s = await served()
+    s.fake.devices.addPhone({ id: 'phone-4@lab', platform: 'android' })
+    try {
+      const { checkout, harness } = fixtureCheckout()
+      const lane = {
+        id: 'LANE1',
+        name: 'a',
+        world: 'fixture',
+        funds: false,
+        push: 'capture',
+        scenarios: ['accounts/login/wallets#hello']
+      }
+      writeFileSync(
+        join(checkout, 'e2e', 'lanes.json'),
+        JSON.stringify({ lanes: [lane, { ...lane, id: 'LANE2', name: 'b' }] })
+      )
+      const given: string[][] = []
+      let running = 0
+      let most = 0
+      /** How many listen for each interrupt and stray error on this process. */
+      const listening = (): number[] =>
+        ['SIGINT', 'SIGTERM', 'SIGHUP', ...STRAY_EVENTS].map(event =>
+          process.listenerCount(event)
+        )
+      const before = listening()
+      const run = async (...flags: string[]): Promise<number> => {
+        given.length = 0
+        most = 0
+        const args = ['lanes', 'run', '--lanes', 'a,b']
+        return await main([...args, '--surface', 'android-app', ...flags], {
+          env: s.env,
+          print: line => s.lines.push(line),
+          checkout,
+          harness,
+          lanes: {
+            stackImage: async () => undefined,
+            laneProcess: async laneArgs => {
+              given.push(laneArgs)
+              assert.deepEqual(
+                listening(),
+                before.map(count => count + 1)
+              )
+              most = Math.max(most, ++running)
+              await new Promise(resolve => setTimeout(resolve, 5))
+              --running
+              const dir = laneArgs[laneArgs.indexOf('--run-dir') + 1]
+              const status = laneArgs[2] === 'a' ? 'failed' : 'passed'
+              mkdirSync(dir, { recursive: true })
+              writeFileSync(
+                join(dir, 'lane.json'),
+                JSON.stringify({ lane: laneArgs[2], status, minutes: 1 })
+              )
+              return 0
+            }
+          }
+        })
+      }
+      assert.equal(await run('--parallel', '1'), 1, s.lines.join('\n'))
+      assert.equal(most, 1)
+      assert.deepEqual(
+        given.map(args => args.slice(0, 6)),
+        ['a', 'b'].map(name => [
+          'lane',
+          'run',
+          name,
+          '--surface',
+          'android-app',
+          '--run-dir'
+        ])
+      )
+      // Without it, both free phones are used:
+      assert.equal(await run(), 1)
+      assert.equal(most, 2)
+      assert.deepEqual(listening(), before)
+      noSecrets(s.lines)
+    } finally {
+      await s.server.close()
+    }
+  })
+
+  it("counts a run's stack that is already gone as down", async () => {
+    const s = await served()
+    try {
+      const { stackDown } = runDepsOf(
+        testConfig(),
+        wiringOf(s.env, {}),
+        {},
+        line => s.lines.push(line),
+        s.env
+      )
+      await stackDown('e2e-paul_addE2eTests1-20261204-120000')
+      await assert.rejects(stackDown('nope'), /nope is not a stack id/)
+    } finally {
+      await s.server.close()
+    }
+  })
+
+  it('exits 3, never 0, from a command that Node runs out of work for', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'edge-e2e-cli-run-'))
+    const stub = join(home, 'stub.js')
+    writeFileSync(
+      stub,
+      `const Module = require('node:module')
+const load = Module._load
+Module._load = (id, ...rest) => id === './lanes'
+  ? { ...load(id, ...rest), runLane: async () => await new Promise(() => {}) }
+  : load(id, ...rest)`
+    )
+    for (const entry of ['e2e/cli.ts', 'e2e/runner/cli.ts']) {
+      const { code, stdout, stderr } = await execFile(
+        process.execPath,
+        ['-r', 'sucrase/register', '-r', stub, entry].concat([
+          'lane',
+          'run',
+          'a',
+          '--surface',
+          'ios-app'
+        ]),
+        {
+          cwd: CHECKOUT,
+          env: {
+            PATH: process.env.PATH,
+            HOME: home,
+            EDGE_E2E_CONFIG: join(home, 'none.json')
+          }
+        }
+      )
+      assert.deepEqual([code, stdout], [3, ''], `${entry}: ${stderr}`)
     }
   })
 
@@ -214,11 +414,7 @@ describe('the run, devices and goldens commands', () => {
                   }
                 }
               },
-              control: () => ({
-                health: async () => ({ active: true, units: {} }),
-                registerKey: async () => ({}),
-                restoreWorld: async () => ({})
-              }),
+              control: () => makeFakeControl(),
               sleep: async () => undefined
             }
           }
@@ -854,6 +1050,73 @@ describe('the run, devices and goldens commands', () => {
       assert.ok(readFileSync(file).equals(s.fake.buildBytes(build.id)))
       assert.equal(typeof (await deps.goldens()).get, 'function')
       assert.equal(typeof deps.control(STACK).restoreWorld, 'function')
+      // A pin of the checkout, whose blob the Space does not hold:
+      const { checkout } = fixtureCheckout()
+      writeSecretWorld(checkout, secretFiles('secret-wired'))
+      const withSpace = runDepsOf(
+        full,
+        wiringOf(s.env, {}),
+        { s3For: () => fakeSpaces() },
+        () => undefined,
+        s.env
+      )
+      await assert.rejects(withSpace.secretWorld(checkout, 'secret-wired'), {
+        name: 'Blocked',
+        message: `the testing Space has no blob ${'a'.repeat(
+          64
+        )} of world secret-wired`
+      })
+      assert.equal(typeof withSpace.nonces().nonce, 'function')
+      // The check's terms reach the real nonce client: a server whose newest
+      // block is stamped before `after` is waited for with the given sleep,
+      // and the count is read at the block stamped after it.
+      const after = Date.now() - 5000
+      const blocks = [
+        { number: '0x10', timestamp: after - 15_000 },
+        { number: '0x11', timestamp: after + 1000 }
+      ]
+      const countedAt: unknown[] = []
+      const fetched = mock.method(
+        globalThis,
+        'fetch',
+        async (url: string, init: RequestInit) => {
+          const { id, method, params } = JSON.parse(init.body as string)
+          const result =
+            method === 'eth_chainId'
+              ? '0x1'
+              : method === 'eth_getBlockByNumber'
+              ? {
+                  number: blocks[0].number,
+                  timestamp: `0x${Math.floor(
+                    blocks[0].timestamp / 1000
+                  ).toString(16)}`
+                }
+              : (countedAt.push(params[1]), '0x5')
+          return new Response(JSON.stringify({ jsonrpc: '2.0', id, result }))
+        }
+      )
+      try {
+        const slept: number[] = []
+        const terms = {
+          after,
+          sleep: async (ms: number) => {
+            slept.push(ms)
+            blocks.shift()
+          }
+        }
+        const rpc = runDepsOf(
+          { ...full, evmRpcServers: { ethereum: ['https://rpc.example'] } },
+          wiringOf(s.env, {}),
+          {},
+          () => undefined,
+          s.env
+        ).nonces(terms)
+        assert.equal(await rpc.nonce('ethereum', `0x${'ab'.repeat(20)}`), 5)
+        assert.equal(slept.length, 1)
+        assert.deepEqual(countedAt, ['0x11'])
+      } finally {
+        fetched.mock.restore()
+      }
       await deps.sleep(1)
       assert.ok(deps.now() instanceof Date)
       const bare = { HOME: s.home }

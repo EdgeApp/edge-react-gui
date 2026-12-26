@@ -23,12 +23,22 @@ import {
 } from '@jest/globals'
 
 import { launchCleared } from '../rigs/launch'
-import { type FakeDevice, makeFakeDevice, stepResult } from '../test/fakeDevice'
-import { makeHandoff, makeLive } from '../test/handoff'
+import { fakeServerLog, makeFakeControl } from '../test/fakeControl'
+import {
+  commandFailure,
+  type FakeDevice,
+  makeFakeDevice,
+  stepResult
+} from '../test/fakeDevice'
+import { makeFakePushPhone } from '../test/fakePushPhone'
+import { makeFakePushStack, PUSH_ACCOUNT } from '../test/fakePushStack'
+import { INFO_HOST, makeHandoff, makeLive } from '../test/handoff'
 import hello from '../tests/accounts/login/wallets.e2e'
+import priceChange from '../tests/notifications/push/priceChange.e2e'
 import largePhone from '../tests/platform/devices/largePhone.e2e'
 import type { EdgeE2eContext } from './context'
 import { type ControlClient, ControlError } from './control'
+import { type EdgeDevice, type StepResult, WAIT_STEP_MS } from './device'
 import {
   ControlError as HarnessControlError,
   deviceOsProblem,
@@ -119,22 +129,7 @@ beforeEach(() => {
     device.screen.splice(0, device.screen.length, ...WALLET_SCREEN)
     return out
   }
-  control = {
-    health: async () => ({ active: true, units: {} }),
-    restoreWorld: async () => ({ restored: {} }),
-    find: async () => [],
-    createApiKey: async () => {},
-    deleteApiKey: async () => {},
-    setFixedRates: async () => {},
-    setCoinrank: async () => {},
-    putDocs: async () => {},
-    removeDocs: async () => {},
-    notifyPush: async () => ({ status: 200 }),
-    serverLog: async (unit, since = 0) => {
-      const from = since === 'end' ? accessLog.length : since
-      return { unit, from, to: accessLog.length, text: accessLog.slice(from) }
-    }
-  }
+  control = makeFakeControl({ serverLog: fakeServerLog(() => accessLog) })
 })
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
@@ -506,6 +501,67 @@ describe('runScenario checks the handoff first', () => {
     ).toBe('harness-error')
   })
 
+  it('takes the accounts of a secret world from the runner, and of any other from its file', async () => {
+    const seen: string[] = []
+    const spec = {
+      ...hello,
+      fixtures: ['secret-x', 'hello'],
+      scenarios: {
+        both: async (ctx: EdgeE2eContext) => {
+          seen.push(ctx.account('keeper').username)
+          seen.push(ctx.account('user').username)
+          seen.push(ctx.account('keeper').password)
+          expect(() => ctx.account('nobody')).toThrow(/role nobody/)
+        }
+      }
+    }
+    const { accounts } = JSON.parse(
+      readFileSync(join(dir, 'hello', 'accounts.json'), 'utf8')
+    )
+    const keeper = {
+      ...accounts[0],
+      role: 'keeper',
+      username: 'from memory',
+      password: 'a "quoted" one'
+    }
+    // No such directory, so a read of it would block the run:
+    const given = handoff({
+      fixtures: { 'secret-x': join(dir, 'none'), hello: join(dir, 'hello') }
+    })
+    const withWorlds = { ...live(), worlds: { 'secret-x': [keeper] } }
+    const result = await runScenario(spec, 'both', given, withWorlds, {
+      control
+    })
+    expect(result.reason).toBeUndefined()
+    expect(seen).toEqual(['from memory', 'fixture-user', 'a "quoted" one'])
+    // Each role it got, once, and no credential:
+    expect(readResult().accountRoles).toEqual(['keeper', 'user'])
+  })
+
+  it('hides what it is told to before it writes result.json', async () => {
+    const spec = {
+      ...hello,
+      scenarios: {
+        leaks: async (ctx: EdgeE2eContext) => {
+          throw new Error(`typed ${ctx.account('user').password}`)
+        }
+      }
+    }
+    const hide = jest.fn((value: unknown) => {
+      expect(existsSync(join(dir, 'run', 'result.json'))).toBe(false)
+      return { hidden: (value as { reason: string }).reason.length }
+    })
+    await runScenario(
+      spec,
+      'leaks',
+      handoff(),
+      { ...live(), hide },
+      { control }
+    )
+    expect(hide).toHaveBeenCalledTimes(1)
+    expect(readResult()).toEqual({ hidden: 'typed fixture-pass'.length })
+  })
+
   it("runs ctx.cli through the runner's CLI when the spec declares cli", async () => {
     const calls: string[][] = []
     const answers: unknown[] = []
@@ -673,6 +729,527 @@ describe('runScenario checks the handoff first', () => {
     expect(result).toMatchObject({
       status: 'harness-error',
       reason: expect.stringContaining("ctx.cli needs the spec's cli: true")
+    })
+  })
+
+  describe("the runner's account functions", () => {
+    const credentials = { username: 'u', password: 'p', pin: '1' }
+    const cli = {
+      run: async () => ({ code: 0, stdout: '', stderr: '' })
+    }
+    /** Runs one scenario with the functions, unless `over` takes them out. */
+    const runWith = async (
+      scenario: (ctx: EdgeE2eContext) => Promise<void>,
+      over: Partial<Live> = {},
+      declared = true,
+      showsKeys = false
+    ): Promise<Awaited<ReturnType<typeof runScenario>>> =>
+      await runScenario(
+        {
+          ...hello,
+          ...(declared ? { cli: true } : {}),
+          showsKeys,
+          scenarios: { fresh: scenario }
+        },
+        'fresh',
+        handoff(),
+        {
+          ...live(),
+          cli,
+          accounts: {
+            freshAccount: async options => {
+              if (options?.shared === true) {
+                throw new HarnessError('Fresh account: logout exited 5')
+              }
+              return { ...credentials, loginId: 'eA==', sessionId: 'sess_1' }
+            },
+            newCredentials: () => credentials
+          },
+          ...over
+        },
+        { control }
+      )
+
+    it('reach a scenario', async () => {
+      const seen: unknown[] = []
+      const result = await runWith(async ctx => {
+        seen.push(await ctx.freshAccount(), ctx.newCredentials())
+      })
+      expect(result.status).toBe('passed')
+      expect(seen).toEqual([
+        { ...credentials, loginId: 'eA==', sessionId: 'sess_1' },
+        credentials
+      ])
+    })
+
+    it('need cli: true for an account, and not for credentials', async () => {
+      const result = await runWith(
+        async ctx => {
+          ctx.newCredentials()
+          await ctx.freshAccount()
+        },
+        {},
+        false
+      )
+      expect(result).toMatchObject({
+        status: 'harness-error',
+        reason: expect.stringContaining(
+          "ctx.freshAccount needs the spec's cli: true"
+        )
+      })
+    })
+
+    it('are a harness error when they reject, or the runner gave none', async () => {
+      const rejected = await runWith(async ctx => {
+        await ctx.freshAccount({ shared: true })
+      })
+      expect(rejected).toMatchObject({
+        status: 'harness-error',
+        reason: expect.stringContaining('Fresh account: logout exited 5')
+      })
+      const none = await runWith(
+        async ctx => {
+          ctx.newCredentials()
+        },
+        { accounts: undefined }
+      )
+      expect(none).toMatchObject({
+        status: 'harness-error',
+        reason: expect.stringContaining('The runner gave no account functions')
+      })
+    })
+
+    const importsSeed = async (ctx: EdgeE2eContext): Promise<void> => {
+      await ctx.oneRunSeed('wallet:bitcoin')
+    }
+
+    it('answer a one-run seed for the wallet type asked for', async () => {
+      const oneRunSeed = jest.fn(async () => 'a made seed')
+      let seed: string | undefined
+      const result = await runWith(
+        async ctx => {
+          seed = await ctx.oneRunSeed('wallet:bitcoin')
+        },
+        { oneRunSeed },
+        true,
+        true
+      )
+      expect(result.status).toBe('passed')
+      expect(seed).toBe('a made seed')
+      expect(oneRunSeed.mock.calls).toEqual([['wallet:bitcoin']])
+    })
+
+    it('need cli: true for a one-run seed', async () => {
+      const oneRunSeed = jest.fn(async () => 'a made seed')
+      const result = await runWith(importsSeed, { oneRunSeed }, false)
+      expect(result).toMatchObject({
+        status: 'harness-error',
+        reason: expect.stringContaining(
+          "ctx.oneRunSeed needs the spec's cli: true"
+        )
+      })
+      expect(oneRunSeed).not.toHaveBeenCalled()
+    })
+
+    it('need showsKeys: true for a one-run seed', async () => {
+      const oneRunSeed = jest.fn(async () => 'a made seed')
+      expect(await runWith(importsSeed, { oneRunSeed })).toMatchObject({
+        status: 'harness-error',
+        reason: expect.stringContaining(
+          "ctx.oneRunSeed needs the spec's showsKeys: true"
+        )
+      })
+      expect(oneRunSeed).not.toHaveBeenCalled()
+    })
+
+    it('are a harness error when the runner gave no one-run seeds', async () => {
+      expect(await runWith(importsSeed, {}, true, true)).toMatchObject({
+        status: 'harness-error',
+        reason: expect.stringContaining('The runner gave no one-run seeds')
+      })
+    })
+
+    describe('ctx.oneRunPrivateKey', () => {
+      const made = { key: 'k', importsInto: [], isAddress: () => true }
+      const asks = async (ctx: EdgeE2eContext): Promise<void> => {
+        expect(await ctx.oneRunPrivateKey('wallet:solana')).toBe(made)
+      }
+
+      it('answers a key for the wallet type asked for', async () => {
+        const oneRunPrivateKey = jest.fn(async () => made)
+        const result = await runWith(asks, { oneRunPrivateKey }, true, true)
+        expect(result.reason).toBeUndefined()
+        expect(oneRunPrivateKey.mock.calls).toEqual([['wallet:solana']])
+      })
+
+      it('needs cli: true, showsKeys: true, and a runner that makes them', async () => {
+        const oneRunPrivateKey = jest.fn(async () => made)
+        expect(await runWith(asks, { oneRunPrivateKey }, false)).toMatchObject({
+          status: 'harness-error',
+          reason: expect.stringContaining(
+            "ctx.oneRunPrivateKey needs the spec's cli: true"
+          )
+        })
+        expect(await runWith(asks, { oneRunPrivateKey })).toMatchObject({
+          status: 'harness-error',
+          reason: "ctx.oneRunPrivateKey needs the spec's showsKeys: true"
+        })
+        expect(oneRunPrivateKey).not.toHaveBeenCalled()
+        expect(await runWith(asks, {}, true, true)).toMatchObject({
+          status: 'harness-error',
+          reason: expect.stringContaining(
+            'The runner gave no one-run private keys'
+          )
+        })
+      })
+    })
+
+    describe('ctx.photoLibrary', () => {
+      const add = jest.fn(
+        async (_role: string, _device: unknown, texts: object) =>
+          Object.fromEntries(
+            Object.keys(texts).map(name => [name, { name, mark: `^${name}$` }])
+          )
+      )
+      const addsTwice = async (ctx: EdgeE2eContext): Promise<void> => {
+        expect(await ctx.photoLibrary.add('login', 'text')).toEqual({
+          name: 'login',
+          mark: '^login$'
+        })
+        const both = await ctx.photoLibrary.addAll({ a: 'x', b: null })
+        expect(Object.keys(both)).toEqual(['a', 'b'])
+      }
+      const runPhotos = async (
+        photos: boolean,
+        photoLibrary?: Live['photoLibrary']
+      ): Promise<Awaited<ReturnType<typeof runScenario>>> =>
+        await runScenario(
+          { ...hello, photos, scenarios: { adds: addsTwice } },
+          'adds',
+          handoff(),
+          { ...live(), photoLibrary },
+          { control }
+        )
+
+      it("passes the images on with the role's device", async () => {
+        const result = await runPhotos(true, { add })
+        expect(result.reason).toBeUndefined()
+        const [role] = hello.surfaces['ios-app']!.devices
+        expect(add.mock.calls.map(([name, , texts]) => [name, texts])).toEqual([
+          [role.role, { login: 'text' }],
+          [role.role, { a: 'x', b: null }]
+        ])
+        expect(add.mock.calls[0][1]).toHaveProperty('hierarchy')
+      })
+
+      /** Runs one with `front` in front, and answers what was sent then. */
+      const runOutside = async (
+        front: string | undefined,
+        step: (ctx: EdgeE2eContext) => Promise<unknown>,
+        sleep: () => Promise<void> = async () => {}
+      ): Promise<{ reason?: string; status: string; sent: string[] }> => {
+        device.foreground = front
+        const result = await runScenario(
+          {
+            ...hello,
+            photos: true,
+            scenarios: {
+              reads: async ctx => {
+                await step(ctx)
+              }
+            }
+          },
+          'reads',
+          handoff(),
+          { ...live(), photoLibrary: { add } },
+          { control, sleep }
+        )
+        return {
+          status: result.status,
+          reason: result.reason,
+          sent: device.log
+            .map(({ command }) => command)
+            .filter(command => command !== 'foregroundApp')
+        }
+      }
+
+      it('reads, pictures and records no screen but the app’s', async () => {
+        // The fake makes its commands as they are read; a real one lists them:
+        const { startRecording } = device
+        device.startRecording = startRecording
+        const steps: Array<[string, (d: EdgeDevice) => Promise<unknown>]> = [
+          ['hierarchy', async d => await d.hierarchy()],
+          ['screenshot', async d => await d.screenshot()],
+          ['startRecording', async d => await d.startRecording({ path: 'x' })],
+          [
+            'takeScreenshot',
+            async d => await d.command('takeScreenshot', { path: 'x' })
+          ],
+          ['stream', async d => await d.media.stream({ seconds: 1 })],
+          // Each of these takes a picture for Mason or a model to judge:
+          ...[
+            'assertNoDefectsWithAI',
+            'assertScreenshot',
+            'assertWithAI',
+            'extractTextWithAI'
+          ].map((name): [string, (d: EdgeDevice) => Promise<unknown>] => [
+            name,
+            async d => await d.command(name as 'assertWithAI', {} as any)
+          ])
+        ]
+        for (const front of ['the home screen', undefined])
+          for (const [what, step] of steps) {
+            device.log.length = 0
+            expect(
+              await runOutside(front, async ctx => await step(ctx.device()))
+            ).toEqual({
+              status: 'failed',
+              reason: `No app in front within 15 s: ${what} is not sent to a shared phone's other screens`,
+              sent: []
+            })
+          }
+        // A checkpoint is one such read:
+        device.log.length = 0
+        const checked = await runOutside('the home screen', async ctx => {
+          await ctx.checkpoint('outside')
+        })
+        expect(checked).toMatchObject({ status: 'failed', sent: [] })
+        // Any other command goes on, and so do they in the app:
+        const { sent } = await runOutside('the home screen', async ctx => {
+          await ctx.device().command('pressKey', { key: 'Home' })
+        })
+        expect(sent).toHaveLength(1)
+        device.log.length = 0
+        const app = handoff().apps['edge-ios']
+        const inside = await runOutside(app, async ctx => {
+          await ctx.device().hierarchy()
+          await ctx.device().command('takeScreenshot', { path: 'x' })
+        })
+        expect(inside.status).toBe('passed')
+        expect(inside.sent).toHaveLength(2)
+      })
+
+      describe('a long wait', () => {
+        /** Runs a step, with a wait that fails its first `failures` times. */
+        const waits = async (
+          step: (d: EdgeDevice) => Promise<unknown>,
+          failures: number,
+          fail: () => Error = () => commandFailure('not yet')
+        ): Promise<{ reason?: string; status: string; sent: unknown[] }> => {
+          const sent: unknown[] = []
+          const answer = async (
+            params: any,
+            ...rest: unknown[]
+          ): Promise<StepResult> => {
+            sent.push(rest.length === 0 ? params : [params, ...rest])
+            if (sent.length <= failures) throw fail()
+            return stepResult('assertVisible')
+          }
+          device.assertVisible = answer
+          device.assertNotVisible = answer
+          device.command = async (
+            _name: string,
+            params: any,
+            ...rest: unknown[]
+          ) => await answer(params, ...rest)
+          device.scrollUntilVisible = answer
+          device.extendedWaitUntil = answer
+          const { status, reason } = await runOutside(
+            handoff().apps['edge-ios'],
+            async ctx => await step(ctx.device())
+          )
+          return { status, reason, sent }
+        }
+        const part = (timeout: number): object => ({ text: 'x', timeout })
+
+        it('goes in steps of at most 15 s, until one passes', async () => {
+          expect(WAIT_STEP_MS).toBe(15000)
+          for (const step of [
+            async (d: EdgeDevice) => await d.assertVisible(part(40000)),
+            async (d: EdgeDevice) => await d.assertNotVisible(part(40000)),
+            async (d: EdgeDevice) =>
+              await d.command('assertVisible', part(40000) as any)
+          ]) {
+            const all = [part(15000), part(15000), part(10000)]
+            expect(await waits(step, 1)).toMatchObject({
+              status: 'passed',
+              sent: all.slice(0, 2)
+            })
+            expect(await waits(step, 9)).toMatchObject({
+              status: 'failed',
+              reason: expect.stringContaining('not yet'),
+              sent: all
+            })
+          }
+        })
+
+        it('is one step up to 15 s, and ends at an error that is no failed command', async () => {
+          const short = await waits(
+            async d => await d.assertVisible(part(15000)),
+            9
+          )
+          expect(short.sent).toEqual([part(15000)])
+          const gone = await waits(
+            async d => await d.assertVisible(part(40000)),
+            9,
+            () => new Error('gone')
+          )
+          expect(gone.sent).toHaveLength(1)
+          expect(gone.reason).toContain('gone')
+        })
+
+        it('keeps the options that follow the parameters', async () => {
+          const opts = { cwd: 'x' }
+          for (const step of [
+            async (d: any) => await d.assertVisible(part(20000), opts),
+            async (d: any) =>
+              await d.command('assertVisible', part(20000), opts)
+          ]) {
+            const { sent } = await waits(step, 1)
+            expect(sent).toEqual([
+              [part(15000), opts],
+              [part(5000), opts]
+            ])
+          }
+        })
+
+        it('gives a scroll or an extended wait that names no limit one of 15 s', async () => {
+          for (const step of [
+            async (d: any) => await d.scrollUntilVisible({ text: 'x' }),
+            async (d: any) =>
+              await d.command('scrollUntilVisible', { text: 'x' }),
+            async (d: any) => await d.extendedWaitUntil({ text: 'x' })
+          ])
+            expect(await waits(step, 0)).toMatchObject({
+              status: 'passed',
+              sent: [part(15000)]
+            })
+          // Its own shorter one stays, and no other command is given any:
+          const own = await waits(async d => {
+            await d.scrollUntilVisible(part(9000) as any)
+            await d.assertVisible({ text: 'x' })
+          }, 0)
+          expect(own.sent).toEqual([part(9000), { text: 'x' }])
+        })
+
+        it('is refused for a command that does more than look', async () => {
+          const result = await waits(
+            async d => await d.scrollUntilVisible(part(20000) as any),
+            0
+          )
+          expect(result).toEqual({
+            status: 'harness-error',
+            reason: expect.stringContaining(
+              'scrollUntilVisible waits 20000 ms in a spec with photos: true, where one step waits at most 15000 ms'
+            ),
+            sent: []
+          })
+        })
+      })
+
+      it('adds no image with the app not in front', async () => {
+        add.mockClear()
+        const { status, reason } = await runOutside(
+          'the home screen',
+          async ctx => await ctx.photoLibrary.add('login', 'text')
+        )
+        expect(status).toBe('failed')
+        expect(reason).toBe(
+          "No app in front within 15 s: ctx.photoLibrary is not sent to a shared phone's other screens"
+        )
+        expect(add).not.toHaveBeenCalled()
+      })
+
+      it('waits while a system prompt stands before the app', async () => {
+        let waits = 0
+        const { status, sent } = await runOutside(
+          'the system',
+          async ctx => await ctx.device().hierarchy(),
+          async () => {
+            if (++waits === 3) device.foreground = handoff().apps['edge-ios']
+          }
+        )
+        expect(status).toBe('passed')
+        expect(sent).toEqual(['hierarchy'])
+        expect(waits).toBe(3)
+      })
+
+      it("needs the spec's photos: true, and a library of the runner's", async () => {
+        add.mockClear()
+        expect(await runPhotos(false, { add })).toMatchObject({
+          status: 'harness-error',
+          reason: "ctx.photoLibrary needs the spec's photos: true"
+        })
+        expect(add).not.toHaveBeenCalled()
+        expect(await runPhotos(true)).toMatchObject({
+          status: 'harness-error',
+          reason: 'The runner gave no photo library'
+        })
+      })
+    })
+
+    const standing = {
+      walletId: 'standing-1',
+      name: 'Standing keys',
+      transactions: 7
+    }
+    const takesStanding = async (ctx: EdgeE2eContext): Promise<void> => {
+      await ctx.standingKeys('wallet:bitcoin')
+    }
+
+    it("answer a standing wallet for the type asked for, as the runner's member gives it", async () => {
+      const standingKeys = jest.fn(async () => standing)
+      let seen: unknown
+      const result = await runWith(
+        async ctx => {
+          seen = await ctx.standingKeys('wallet:bitcoin')
+        },
+        { standingKeys }
+      )
+      expect(result.status).toBe('passed')
+      expect(seen).toBe(standing)
+      expect(standingKeys.mock.calls).toEqual([['wallet:bitcoin']])
+    })
+
+    it('need cli: true for a standing key', async () => {
+      const standingKeys = jest.fn(async () => standing)
+      const result = await runWith(takesStanding, { standingKeys }, false)
+      expect(result).toMatchObject({
+        status: 'harness-error',
+        reason: expect.stringContaining(
+          "ctx.standingKeys needs the spec's cli: true"
+        )
+      })
+      expect(standingKeys).not.toHaveBeenCalled()
+    })
+
+    it('are a harness error when the runner gave no standing keys', async () => {
+      expect(await runWith(takesStanding)).toMatchObject({
+        status: 'harness-error',
+        reason: expect.stringContaining('The runner gave no standing keys')
+      })
+    })
+
+    it('refuse a spend through ctx.cli once a standing key is taken, before the runner runs it', async () => {
+      const run = jest.fn(async () => ({ code: 0, stdout: '', stderr: '' }))
+      const result = await runWith(
+        async ctx => {
+          await ctx.cli(['spend', '--wallet-id=w'])
+          await ctx.standingKeys('wallet:bitcoin')
+          await ctx.cli(['save-tx-metadata', '--wallet-id=w'])
+          await ctx.cli(['spend', '--wallet-id=w'])
+        },
+        { cli: { run }, standingKeys: async () => standing }
+      )
+      expect(result).toMatchObject({
+        status: 'harness-error',
+        reason:
+          'ctx.cli: spend spends, and nothing is sent from a standing wallet'
+      })
+      expect(run.mock.calls.map(call => (call as any[])[0][0])).toEqual([
+        'spend',
+        'save-tx-metadata'
+      ])
     })
   })
 
@@ -926,6 +1503,66 @@ describe('what is not the app', () => {
     })
   })
 
+  describe('a checkpoint that takes no screenshot', () => {
+    const blindSpec = (
+      opts: Parameters<EdgeE2eContext['checkpoint']>[1]
+    ): typeof hello => ({
+      ...hello,
+      scenarios: {
+        blind: async (ctx: EdgeE2eContext) => {
+          await launchCleared(ctx, 'phone')
+          device.screen.splice(0, device.screen.length, 'Phone note')
+          await ctx.checkpoint('blind', opts)
+        }
+      }
+    })
+
+    it('runs its other layers and saves no image', async () => {
+      const result = await runScenario(
+        blindSpec({ screenshot: false, expect: [{ text: 'Phone note' }] }),
+        'blind',
+        handoff(),
+        live(),
+        { control }
+      )
+      expect(result.status).toBe('passed')
+      expect(device.steps()).toContain('assertVisible Phone note')
+      expect(device.steps()).not.toContain('screenshot')
+      expect(existsSync(join(dir, 'run', 'blind-phone.png'))).toBe(false)
+      const [checkpoint] = readResult().checkpoints
+      expect(checkpoint).toMatchObject({ id: 'blind', status: 'passed' })
+      expect(checkpoint).not.toHaveProperty('screenshot')
+    })
+
+    it('still fails on what it expects, with no image', async () => {
+      const result = await runScenario(
+        blindSpec({ screenshot: false, expect: [{ text: 'Peer note' }] }),
+        'blind',
+        handoff(),
+        live(),
+        { control }
+      )
+      expect(result.reason).toBe(
+        'Checkpoint blind: not visible: {"text":"Peer note"}'
+      )
+      expect(existsSync(join(dir, 'run', 'blind-phone.png'))).toBe(false)
+    })
+
+    it('is a harness error with a golden, which needs one', async () => {
+      const result = await runScenario(
+        blindSpec({ screenshot: false, golden: {} }),
+        'blind',
+        handoff(),
+        live(),
+        { control }
+      )
+      expect([result.status, result.reason]).toEqual([
+        'harness-error',
+        'Checkpoint blind: a golden or an AI check needs a screenshot'
+      ])
+    })
+  })
+
   it("matches a MasonError by name and code, as from the runner's copy of the library", async () => {
     class OtherMasonError extends Error {
       name = 'MasonError'
@@ -1168,5 +1805,51 @@ describe('pickSurface', () => {
         }
       })
     ).toBe('android-app')
+  })
+})
+
+describe('the price push spec', () => {
+  it('ends failed, not harness-error, when the modal lacks a button', async () => {
+    const phone = makeFakePushPhone({
+      buttons: ['Buy', 'Exchange'],
+      foreground: 'test.edge.ios'
+    })
+    const stack = makeFakePushStack(phone)
+    const accounts = join(dir, 'hello', 'accounts.json')
+    writeFileSync(
+      accounts,
+      readFileSync(accounts, 'utf8').replace(/eA==/g, PUSH_ACCOUNT.loginId)
+    )
+    accessLog += `{"request":{"host":"${INFO_HOST}"}}\n`
+    const access = control.serverLog
+    jest.useFakeTimers()
+    const done = runScenario(
+      priceChange,
+      'tapOpensPriceModal',
+      handoff(),
+      makeLive(phone),
+      {
+        control: {
+          ...control,
+          ...stack.control,
+          // The harness reads where the access log ends before the launch, so
+          // the app's request is past an offset of 0:
+          serverLog: async (unit, since) =>
+            unit !== 'caddy'
+              ? await stack.control.serverLog(unit, since)
+              : since === 'end'
+              ? { unit, from: 0, to: 0, text: '' }
+              : await access(unit, since)
+        }
+      }
+    )
+    // The wait for the push's banner to leave:
+    await jest.advanceTimersByTimeAsync(8000)
+    expect(await done).toMatchObject({
+      status: 'failed',
+      reason:
+        'The Price Notification modal has no Sell button under its message',
+      checkpoints: [{ id: 'price-modal', status: 'passed' }]
+    })
   })
 })

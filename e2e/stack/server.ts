@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, type ExecFileException } from 'node:child_process'
 import { timingSafeEqual } from 'node:crypto'
 import {
   createServer,
@@ -7,8 +7,10 @@ import {
   type ServerResponse
 } from 'node:http'
 
+import { captureWorld } from './capture.ts'
 import { loadStackConfig } from './config.ts'
 import { makeCouchClient } from './couch.ts'
+import { setIpValidation } from './ipValidation.ts'
 import { makeRedisClient } from './redis.ts'
 import {
   type ControlDeps,
@@ -23,13 +25,14 @@ import {
   restoreWorld,
   seedCoinrank,
   serverLog,
+  setCaptcha,
   setCoinrank,
   setFixedRates,
   UnitsNotReady
 } from './routes.ts'
 
 /** A restore may carry a whole world inline. */
-const MAX_BODY_BYTES = 16 * 1024 * 1024
+export const MAX_BODY_BYTES = 16 * 1024 * 1024
 
 class BodyError extends Error {}
 
@@ -48,6 +51,9 @@ async function readJson(request: IncomingMessage): Promise<unknown> {
     throw new BodyError('body is not JSON')
   }
 }
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
 
 /** Compares the bearer token in constant time. */
 export function hasToken(header: string | undefined, token: string): boolean {
@@ -70,6 +76,9 @@ export async function route(
   if (method === 'POST' && pathname === '/world/restore') {
     return await restoreWorld(deps, await readBody())
   }
+  if (method === 'POST' && pathname === '/world/capture') {
+    return await captureWorld(deps, await readBody())
+  }
   if (method === 'POST' && pathname === '/couch/find') {
     return await couchFind(deps, await readBody())
   }
@@ -90,6 +99,12 @@ export async function route(
   }
   if (method === 'POST' && pathname === '/login/api-keys') {
     return await createApiKey(deps, await readBody())
+  }
+  if (method === 'POST' && pathname === '/login/captcha') {
+    return await setCaptcha(deps, await readBody())
+  }
+  if (method === 'POST' && pathname === '/login/ipValidation') {
+    return await setIpValidation(deps, await readBody())
   }
   const keyMatch = /^\/login\/api-keys\/([^/]+)$/.exec(pathname)
   if (method === 'DELETE' && keyMatch != null) {
@@ -130,14 +145,13 @@ export function makeControlServer(deps: ControlDeps): Server {
     )
       .then(send)
       .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error)
         const status =
           error instanceof BodyError
             ? 400
             : error instanceof UnitsNotReady
             ? 503
             : 500
-        send({ status, body: { error: message } })
+        send({ status, body: { error: messageOf(error) } })
       })
   })
 }
@@ -152,14 +166,58 @@ export async function systemdUnitState(unit: string): Promise<string> {
   })
 }
 
-/** Restarts a unit; the control server runs as root on the stack. */
-export async function systemdRestart(unit: string): Promise<void> {
+/**
+ * Says why a `systemctl` call failed: its exit code (or the signal or spawn
+ * error that ended it), and what it wrote to stderr. A caller of a route
+ * reads this, so it holds nothing else of the process.
+ */
+export function systemctlFailure(
+  args: string[],
+  error: ExecFileException,
+  stderr: string
+): Error {
+  const { code, message, signal } = error
+  const how =
+    typeof code === 'number' ? `exit ${code}` : code ?? signal ?? 'no exit code'
+  const said = stderr.trim()
+  return new Error(
+    `systemctl ${args.join(' ')} failed (${how}): ${
+      said === '' ? message.trim() : said
+    }`
+  )
+}
+
+/** Runs `systemctl`; the control server runs as root on the stack. */
+async function systemctl(...args: string[]): Promise<void> {
   await new Promise<void>((resolve, reject) => {
-    execFile('systemctl', ['restart', unit], error => {
-      if (error != null) reject(new Error(`systemctl restart ${unit} failed`))
+    execFile('systemctl', args, (error, _stdout, stderr) => {
+      if (error != null) reject(systemctlFailure(args, error, stderr))
       else resolve()
     })
   })
+}
+
+/**
+ * Restarts a unit, however often it was just restarted. systemd refuses a
+ * unit's sixth start within ten seconds and leaves it down as `failed`;
+ * `reset-failed` sets that count back to zero.
+ */
+export async function systemdRestart(
+  unit: string,
+  run: (...args: string[]) => Promise<void> = systemctl
+): Promise<void> {
+  // It fails for a unit systemd has not loaded, which has no count. So it
+  // matters only when the restart fails too:
+  let uncleared: unknown
+  await run('reset-failed', unit).catch((error: unknown) => {
+    uncleared = error
+  })
+  try {
+    await run('restart', unit)
+  } catch (error: unknown) {
+    if (uncleared == null) throw error
+    throw new Error(`${messageOf(error)}; before it, ${messageOf(uncleared)}`)
+  }
 }
 
 /** Whether anything answers HTTP on a local port, whatever its status. */
@@ -206,11 +264,7 @@ export function main(argv: string[]): Server {
       if (seeded) console.log("coinrank: the stack's own written to redis")
     },
     (error: unknown) => {
-      console.error(
-        `coinrank: not written: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      )
+      console.error(`coinrank: not written: ${messageOf(error)}`)
     }
   )
   return server

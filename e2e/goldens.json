@@ -16,6 +16,102 @@
       "develop",
       "master"
     ],
+    "paul_addE2eTests": [
+      "paul_e2eTesting",
+      "paul_e2eHarness",
+      "develop",
+      "master"
+    ],
+    "paul_addE2eTests1": [
+      "paul_e2eTesting",
+      "paul_e2eHarness",
+      "develop",
+      "master"
+    ],
+    "paul_addE2eTests2": [
+      "paul_e2eTesting",
+      "paul_e2eHarness",
+      "develop",
+      "master"
+    ],
+    "paul_addE2ePlatform": [
+      "paul_e2eTesting",
+      "paul_e2eHarness",
+      "develop",
+      "master"
+    ],
+    "paul_addE2ePlatform1": [
+      "paul_e2eTesting",
+      "paul_e2eHarness",
+      "develop",
+      "master"
+    ],
+    "paul_addE2eTests3": [
+      "paul_e2eTesting",
+      "paul_e2eHarness",
+      "develop",
+      "master"
+    ],
+    "paul_addE2eTests4": [
+      "paul_e2eTesting",
+      "paul_e2eHarness",
+      "develop",
+      "master"
+    ],
+    "paul_addE2eSettings1": [
+      "paul_e2eTesting",
+      "paul_e2eHarness",
+      "develop",
+      "master"
+    ],
+    "paul_addE2eSettings": [
+      "paul_e2eTesting",
+      "paul_e2eHarness",
+      "develop",
+      "master"
+    ],
+    "paul_addE2eCrossDevice": [
+      "paul_e2eTesting",
+      "paul_e2eHarness",
+      "develop",
+      "master"
+    ],
+    "paul_addE2eCrossDevice1": [
+      "paul_e2eTesting",
+      "paul_e2eHarness",
+      "develop",
+      "master"
+    ],
+    "paul_addE2eCrossDevice2": [
+      "paul_e2eTesting",
+      "paul_e2eHarness",
+      "develop",
+      "master"
+    ],
+    "paul_addE2eWallets": [
+      "paul_e2eTesting",
+      "paul_e2eHarness",
+      "develop",
+      "master"
+    ],
+    "paul_addE2eWallets1": [
+      "paul_e2eTesting",
+      "paul_e2eHarness",
+      "develop",
+      "master"
+    ],
+    "paul_addE2eWallets2": [
+      "paul_e2eTesting",
+      "paul_e2eHarness",
+      "develop",
+      "master"
+    ],
+    "paul_addE2eWallets3": [
+      "paul_e2eTesting",
+      "paul_e2eHarness",
+      "develop",
+      "master"
+    ],
     "*": ["develop", "master"]
   }
 }

@@ -8,6 +8,7 @@
 //   stack status
 //   stack reap
 //   stack handle <id>
+//   stack check egress --stack <id|handle file>
 //   stack ssh <id> [--forward <local>:<remote>]… [-- <command>…]
 //
 // Mason is the record: nothing about a stack is kept on this machine but
@@ -47,9 +48,12 @@
 // e2e/fixtures/stack/fixedRates.json, else the built-in default
 // (fixedRates.ts). Its coinrank is the checkout's
 // e2e/fixtures/stack/coinrank.json (coinrank.ts), which the control server
-// writes into Redis. By default the push server records each push in
-// `push-captures` instead of sending it; a `--push deliver` stack sends it
-// through Firebase, with the app key's `adminsdk` service account.
+// writes into Redis. The login server starts in the CAPTCHA mode `off`, and
+// the control server holds all six modes of the checkout's
+// e2e/fixtures/stack/captcha.json (captcha.ts). By default the push server
+// records each push in `push-captures` instead of sending it; a
+// `--push deliver` stack sends it through Firebase, with the app key's
+// `adminsdk` service account.
 
 import { randomBytes } from 'node:crypto'
 import { lookup as dnsLookup } from 'node:dns/promises'
@@ -57,6 +61,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { type ApiKeyPair, isApiKeyPair } from '../../../src/util/apiKeyPair'
+import type { CaptchaModes } from '../../stack/captcha'
 import { archive, type CacheContext, resolveRef } from '../compositions/cache'
 import type { RunnerConfig } from '../config'
 import { Blocked, HarnessFault, sentenceOf, wireStatusOf } from '../errors'
@@ -67,6 +72,7 @@ import { remember } from '../redact'
 import { unlessAborted } from '../signals'
 import type { SpaceKey, SpacesClient } from '../spaces'
 import { baselineCheck } from './baseline'
+import { readCaptchaModes } from './captcha'
 import { type AcmeClient, ensureCertificate } from './certs'
 import { type Coinrank, readCoinrank } from './coinrank'
 import { type FixedRates, readFixedRates } from './fixedRates'
@@ -648,6 +654,7 @@ export async function up(
   checkCheckout(options.checkout)
   const fixed = readFixedRates(options.checkout, options.fixedRatesFile)
   const ranked = readCoinrank(options.checkout)
+  const captcha = readCaptchaModes(options.checkout)
   if (options.name != null && !isPoolName(options.name))
     throw new Blocked(`${options.name} is not a pool name (p01 … p32)`)
   // A delivering stack's sender, checked once here: the push server's
@@ -714,7 +721,8 @@ export async function up(
           options,
           delivery,
           fixed.fixedRates,
-          ranked.coinrank
+          ranked.coinrank,
+          captcha
         )
     )
   } catch (error) {
@@ -741,7 +749,8 @@ async function build(
   options: UpOptions,
   delivery: DeployInput['delivery'],
   fixedRates: FixedRates,
-  coinrank: Coinrank
+  coinrank: Coinrank,
+  captcha: CaptchaModes
 ): Promise<StackRecord> {
   // 1. The image:
   const image = await stackImage(ctx, id)
@@ -869,6 +878,7 @@ async function build(
     certificate,
     fixedRates,
     coinrank,
+    captcha,
     delivery,
     edgeServersInternal: edgeServersInternalOf(
       await infoDefaultsOf(box, rebuild.includes('info')),

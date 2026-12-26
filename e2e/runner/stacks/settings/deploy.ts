@@ -4,6 +4,7 @@
 // CouchDB documents they read at boot, then the units, the control server's
 // config and the Caddyfile, and starts them.
 
+import type { CaptchaModes } from '../../../stack/captcha'
 import type { Coinrank } from '../coinrank'
 import type { FixedRates } from '../fixedRates'
 import { serverInstallOf, UPLOAD_DIR } from '../image'
@@ -75,6 +76,8 @@ export interface DeployInput {
   fixedRates: FixedRates
   /** The stack's coinrank, which the control server writes into Redis. */
   coinrank: Coinrank
+  /** The CAPTCHA modes: the login server starts in `off`, and the control server sets any. */
+  captcha: CaptchaModes
   /**
    * A delivering stack's push sender: the app key and the Firebase service
    * account its `db_api_keys` row carries. Absent, the push server is
@@ -96,7 +99,10 @@ export function deployScriptOf(input: DeployInput): string {
     )
     .join('\n')
   const docs: Array<[string, object]> = [
-    ['login-settings', loginSettingsOf(name, secrets, input.ipApiKey)],
+    [
+      'login-settings',
+      loginSettingsOf(name, secrets, input.ipApiKey, input.captcha.off)
+    ],
     ['sync_settings', syncAccessSettingsOf()],
     ['info_data', input.edgeServersInternal],
     ['push-settings', pushServicesOf(servers)],
@@ -226,7 +232,15 @@ ${SERVER_NAMES.map(server =>
     '644'
   )}${heredoc(
     `${ETC}/control.json`,
-    json(controlConfigOf(secrets, servers, input.fixedRates, input.coinrank))
+    json(
+      controlConfigOf(
+        secrets,
+        servers,
+        input.fixedRates,
+        input.coinrank,
+        input.captcha
+      )
+    )
   )}${heredoc('/etc/caddy/Caddyfile', caddyfileOf(name, servers), '644')}
 touch ${CADDY_ACCESS_LOG} && chown caddy:caddy ${CADDY_ACCESS_LOG}
 systemctl daemon-reload

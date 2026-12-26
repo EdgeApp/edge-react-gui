@@ -1,6 +1,280 @@
 {
   "scenarios": [
     {
+      "id": "accounts/duress/mode#decoyOnly",
+      "title": "A duress PIN opens only the decoy account",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/SettingsScene.tsx",
+        "src/components/scenes/DuressModeSettingScene.tsx",
+        "src/components/scenes/DuressPinScene.tsx",
+        "src/components/scenes/LoginScene.tsx",
+        "src/components/themed/SideMenu.tsx",
+        "src/actions/LoginActions.tsx",
+        "src/cli/engine/routes/login.ts",
+        "src/cli/engine/routes/account.ts",
+        "src/cli/engine/routes/wallets.ts",
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/duress.ts",
+        "e2e/rigs/securitySettings.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 7.3,
+      "spec": "accounts/duress/mode",
+      "file": "e2e/tests/accounts/duress/mode.e2e.ts"
+    },
+    {
+      "id": "accounts/login/approval#cliApproves",
+      "title": "The CLI approves or rejects a phone's challenged password login",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/LoginActions.tsx",
+        "src/cli/engine/routes/otp.ts",
+        "src/cli/engine/routes/vouchers.ts",
+        "src/components/scenes/LoginScene.tsx",
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/login.ts",
+        "e2e/rigs/pollUntil.ts",
+        "e2e/runner/freshAccount.ts",
+        "e2e/stack/ipValidation.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "spec": "accounts/login/approval",
+      "file": "e2e/tests/accounts/login/approval.e2e.ts"
+    },
+    {
+      "id": "accounts/login/approval#cliRejects",
+      "title": "The CLI approves or rejects a phone's challenged password login",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/LoginActions.tsx",
+        "src/cli/engine/routes/otp.ts",
+        "src/cli/engine/routes/vouchers.ts",
+        "src/components/scenes/LoginScene.tsx",
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/login.ts",
+        "e2e/rigs/pollUntil.ts",
+        "e2e/runner/freshAccount.ts",
+        "e2e/stack/ipValidation.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "spec": "accounts/login/approval",
+      "file": "e2e/tests/accounts/login/approval.e2e.ts"
+    },
+    {
+      "id": "accounts/login/edgeLogin#cliLobby",
+      "title": "The phone denies, then grants, the CLI's Edge login",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/EdgeLoginScene.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/components/services/DeepLinkingManager.tsx",
+        "src/cli/engine/routes/login.ts",
+        "src/cli/engine/routes/account.ts",
+        "src/cli/commands/edge.ts",
+        "e2e/core/appLinks.ts",
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/edgeLogin.ts",
+        "e2e/rigs/links.ts",
+        "e2e/rigs/pollUntil.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4.4,
+      "spec": "accounts/login/edgeLogin",
+      "file": "e2e/tests/accounts/login/edgeLogin.e2e.ts"
+    },
+    {
+      "id": "accounts/login/qrLogin#photoAndText",
+      "title": "The phone approves an Edge login by a QR code, from a photo and typed",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/ScanActions.tsx",
+        "src/components/modals/ScanModal.tsx",
+        "src/components/modals/ScamWarningModal.tsx",
+        "src/components/scenes/EdgeLoginScene.tsx",
+        "src/components/themed/SideMenu.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/edgeLogin.ts",
+        "e2e/rigs/links.ts",
+        "e2e/rigs/scan.ts",
+        "e2e/runner/photos.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "spec": "accounts/login/qrLogin",
+      "file": "e2e/tests/accounts/login/qrLogin.e2e.ts"
+    },
+    {
       "id": "accounts/login/wallets#hello",
       "title": "A fixture account signs in on a stack and sees its wallets",
       "kind": "e2e",
@@ -10,6 +284,8 @@
         "src/util/e2eStack.ts"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -48,6 +324,242 @@
       "file": "e2e/tests/accounts/login/wallets.e2e.ts"
     },
     {
+      "id": "accounts/recovery/questions#recoverWithLink",
+      "title": "A recovery link resets a signed-out phone's password and PIN",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/SettingsScene.tsx",
+        "src/components/scenes/PasswordRecoveryScene.tsx",
+        "src/components/scenes/LoginScene.tsx",
+        "src/components/themed/SideMenu.tsx",
+        "src/actions/LoginActions.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/components/services/DeepLinkingManager.tsx",
+        "src/cli/engine/routes/account.ts",
+        "src/cli/engine/routes/login.ts",
+        "e2e/core/appLinks.ts",
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/recovery.ts",
+        "e2e/rigs/securitySettings.ts",
+        "e2e/rigs/links.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 9.1,
+      "spec": "accounts/recovery/questions",
+      "file": "e2e/tests/accounts/recovery/questions.e2e.ts"
+    },
+    {
+      "id": "accounts/security/otp#enableAndLogin",
+      "title": "2FA turned on from the phone keeps a second device out until it has the key, or until 2FA is off",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/OtpSettingsScene.tsx",
+        "src/components/scenes/SettingsScene.tsx",
+        "src/components/scenes/SecurityAlertsScene.tsx",
+        "src/components/services/AccountCallbackManager.tsx",
+        "src/cli/engine/routes/login.ts",
+        "src/cli/secretFlags.ts",
+        "e2e/rigs/edgePeer.ts",
+        "e2e/rigs/readUntil.ts",
+        "e2e/rigs/twoFactor.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 7,
+      "spec": "accounts/security/otp",
+      "file": "e2e/tests/accounts/security/otp.e2e.ts"
+    },
+    {
+      "id": "deeplinks/routing/all#links",
+      "title": "Each link kind opens its scene, before and after login",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/DeepLinkingActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/components/services/DeepLinkingManager.tsx",
+        "src/actions/ScanActions.tsx",
+        "src/actions/LoginActions.tsx",
+        "src/actions/AccountReferralActions.ts",
+        "src/actions/ScamWarningActions.tsx",
+        "src/components/modals/ConfirmContinueModal.tsx",
+        "src/components/scenes/SendScene2.tsx",
+        "src/components/scenes/SwapCreateScene.tsx",
+        "src/components/scenes/RampCreateScene.tsx",
+        "src/components/scenes/RampCreateScene/RampRegionSelect.tsx",
+        "src/components/scenes/SwapSettingsScene.tsx",
+        "src/components/scenes/WcConnectionsScene.tsx",
+        "src/hooks/useWalletConnect.tsx",
+        "src/components/navigation/AlertDropdown.tsx",
+        "src/components/modals/WalletListModal.tsx",
+        "src/cli/engine/routes/wallets.ts",
+        "e2e/core/appLinks.ts",
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/links.ts",
+        "e2e/rigs/recovery.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6.5,
+      "spec": "deeplinks/routing/all",
+      "file": "e2e/tests/deeplinks/routing/all.e2e.ts"
+    },
+    {
+      "id": "notifications/push/priceChange#tapOpensPriceModal",
+      "title": "Opening a price push shows the Price Notification modal for its asset, and Exchange opens the swap scene",
+      "kind": "e2e",
+      "covers": [
+        "src/components/services/DeepLinkingManager.tsx",
+        "src/util/PushMessageParser.ts",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/actions/NotificationActions.ts",
+        "src/components/modals/ButtonsModal.tsx",
+        "src/components/scenes/SwapCreateScene.tsx",
+        "e2e/core/priceAlert.ts",
+        "e2e/core/rateHistory.ts",
+        "e2e/core/serverChecks.ts",
+        "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/notifications.ts",
+        "e2e/rigs/priceAlert.ts"
+      ],
+      "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "spec": "notifications/push/priceChange",
+      "file": "e2e/tests/notifications/push/priceChange.e2e.ts"
+    },
+    {
       "id": "platform/devices/largePhone#walletList",
       "title": "The wallet list on the larger iPhone",
       "kind": "e2e",
@@ -61,6 +573,8 @@
         "src/components/scenes/WalletListScene.tsx"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -97,6 +611,8 @@
         "src/cli/**"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -135,6 +651,59 @@
       "file": "e2e/tests/platform/devices/tour.e2e.ts"
     },
     {
+      "id": "platform/permissions/camera#deniedThenSettings",
+      "title": "Denying the camera shows why the scanner needs it, with a button to the phone’s settings",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/ScanActions.tsx",
+        "src/components/modals/CameraPermissionDeniedModal.tsx",
+        "src/components/services/PermissionsManager.tsx",
+        "src/components/themed/SideMenu.tsx",
+        "e2e/core/appName.ts",
+        "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/permissions.ts"
+      ],
+      "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
+      "fixtures": [
+        "hello"
+      ],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "spec": "platform/permissions/camera",
+      "file": "e2e/tests/platform/permissions/camera.e2e.ts"
+    },
+    {
       "id": "platform/stack/servers#helpStack",
       "title": "The app shows the stack’s fixed prices, stored history and markets, a push to its login is captured, a real price alert reaches the phone, its logs land on the stack, a swap quote asks the stack’s servers, and Help names the stack",
       "kind": "e2e",
@@ -166,9 +735,16 @@
         "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
+        "e2e/fixtures/stack/coinrank.json",
+        "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/notifications.ts",
+        "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -238,9 +814,16 @@
         "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
+        "e2e/fixtures/stack/coinrank.json",
+        "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/notifications.ts",
+        "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -310,9 +893,16 @@
         "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
+        "e2e/fixtures/stack/coinrank.json",
+        "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/notifications.ts",
+        "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -382,9 +972,16 @@
         "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
+        "e2e/fixtures/stack/coinrank.json",
+        "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/notifications.ts",
+        "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -454,9 +1051,16 @@
         "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
+        "e2e/fixtures/stack/coinrank.json",
+        "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/notifications.ts",
+        "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -526,9 +1130,16 @@
         "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
+        "e2e/fixtures/stack/coinrank.json",
+        "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/notifications.ts",
+        "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -598,9 +1209,16 @@
         "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
+        "e2e/fixtures/stack/coinrank.json",
+        "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/notifications.ts",
+        "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -670,9 +1288,16 @@
         "e2e/core/rateHistory.ts",
         "e2e/core/serverChecks.ts",
         "e2e/core/stackLink.ts",
+        "e2e/fixtures/stack/coinrank.json",
+        "e2e/fixtures/stack/fixedRates.json",
+        "e2e/rigs/cleanUp.ts",
+        "e2e/rigs/notifications.ts",
+        "e2e/rigs/priceAlert.ts",
         "e2e/stack/routes.ts"
       ],
       "stack": "isolated",
+      "world": "fixture",
+      "funds": false,
       "fixtures": [
         "hello"
       ],
@@ -709,6 +1334,498 @@
       "minutes": 10,
       "spec": "platform/stack/servers",
       "file": "e2e/tests/platform/stack/servers.e2e.ts"
+    },
+    {
+      "id": "scan/assets/qr#photoAndText",
+      "title": "Each asset's QR code opens its Send scene, from a photo and typed",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/ScanActions.tsx",
+        "src/actions/DeepLinkingActions.tsx",
+        "src/actions/ScamWarningActions.tsx",
+        "src/util/DeepLinkParser.ts",
+        "src/util/memoUtils.ts",
+        "src/components/modals/ScanModal.tsx",
+        "src/components/scenes/SendScene2.tsx",
+        "src/components/tiles/AddressTile2.tsx",
+        "src/components/tiles/EditableAmountTile.tsx",
+        "src/components/themed/SideMenu.tsx",
+        "src/cli/engine/routes/account.ts",
+        "e2e/core/appLinks.ts",
+        "e2e/rigs/links.ts",
+        "e2e/rigs/scan.ts",
+        "e2e/runner/photos.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 27,
+      "spec": "scan/assets/qr",
+      "file": "e2e/tests/scan/assets/qr.e2e.ts"
+    },
+    {
+      "id": "settings/account/all#each",
+      "title": "Changed settings last a sign-out: the currency, auto-logout, denominations, privacy, exchanges and promotion reach a new phone, and the contacts, spam filter and notifications do not",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/AccountReferralActions.ts",
+        "src/actions/LocalSettingsActions.ts",
+        "src/actions/NotificationActions.ts",
+        "src/actions/SettingsActions.tsx",
+        "src/components/modals/AutoLogoutModal.tsx",
+        "src/components/scenes/AssetSettingsScene.tsx",
+        "src/components/scenes/CurrencyNotificationScene.tsx",
+        "src/components/scenes/CurrencySettingsScene.tsx",
+        "src/components/scenes/DefaultFiatSettingScene.tsx",
+        "src/components/scenes/NotificationScene.tsx",
+        "src/components/scenes/PrivacySettingsScene.tsx",
+        "src/components/scenes/PromotionSettingsScene.tsx",
+        "src/components/scenes/SettingsScene.tsx",
+        "src/components/scenes/SwapSettingsScene.tsx",
+        "src/components/services/PermissionsManager.tsx",
+        "src/util/displayTime.ts",
+        "src/components/text/CryptoText.tsx",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/hooks/useCryptoText.ts",
+        "src/hooks/useDisplayDenom.ts",
+        "src/selectors/DenominationSelectors.ts",
+        "src/util/cryptoTextUtils.ts",
+        "src/util/exchangeDenom.ts",
+        "e2e/rigs/newPhone.ts",
+        "e2e/rigs/permissions.ts",
+        "e2e/rigs/priceAlert.ts",
+        "e2e/rigs/readHierarchy.ts",
+        "e2e/rigs/readUntil.ts",
+        "e2e/rigs/relogin.ts",
+        "e2e/rigs/settings.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 23,
+      "spec": "settings/account/all",
+      "file": "e2e/tests/settings/account/all.e2e.ts"
+    },
+    {
+      "id": "sync/crossDevice/cli#walletsAndSettings",
+      "title": "Wallet changes cross between a signed-in phone and the CLI without a new login",
+      "kind": "e2e",
+      "covers": [
+        "src/actions/WalletListMenuActions.tsx",
+        "src/cli/engine/routes/account.ts",
+        "src/cli/engine/routes/keys.ts",
+        "src/cli/engine/routes/wallets.ts",
+        "src/components/modals/WalletListMenuModal.tsx",
+        "src/components/modals/WalletSettingsModal.tsx",
+        "src/components/scenes/WalletListScene.tsx",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "src/components/themed/WalletListSwipeableCurrencyRow.tsx",
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/pollUntil.ts",
+        "e2e/rigs/walletList.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "spec": "sync/crossDevice/cli",
+      "file": "e2e/tests/sync/crossDevice/cli.e2e.ts"
+    },
+    {
+      "id": "sync/crossDevice/standingKeys#txMetadata",
+      "title": "A standing wallet's transaction metadata crosses between a phone and the CLI across a new login",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/TransactionDetailsScene.tsx",
+        "src/components/scenes/TransactionListScene.tsx",
+        "src/components/themed/TransactionListRow.tsx",
+        "src/components/modals/TextInputModal.tsx",
+        "src/cli/engine/routes/transactions.ts",
+        "src/cli/engine/routes/keys.ts",
+        "src/cli/engine/routes/wallets.ts",
+        "e2e/runner/standingKeys.ts",
+        "e2e/rigs/edgeCli.ts",
+        "e2e/rigs/newPhone.ts",
+        "e2e/rigs/txDetails.ts",
+        "e2e/rigs/pollUntil.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 9,
+      "spec": "sync/crossDevice/standingKeys",
+      "file": "e2e/tests/sync/crossDevice/standingKeys.e2e.ts"
+    },
+    {
+      "id": "wallets/create/allTypes#dataDriven",
+      "title": "Every creatable wallet type is found by search and created",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/CreateWalletSelectCryptoScene.tsx",
+        "src/components/scenes/CreateWalletEditNameScene.tsx",
+        "src/components/scenes/CreateWalletCompletionScene.tsx",
+        "src/selectors/getCreateWalletList.ts",
+        "src/actions/CreateWalletActions.tsx",
+        "src/util/corePluginsTable.ts",
+        "src/constants/WalletAndCurrencyConstants.ts",
+        "e2e/rigs/createWallet.ts",
+        "e2e/rigs/lap.ts",
+        "e2e/rigs/peerWallets.ts",
+        "e2e/rigs/readHierarchy.ts",
+        "e2e/rigs/readUntil.ts",
+        "e2e/rigs/walletMenu.ts",
+        "e2e/rigs/walletTypes.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 18,
+      "spec": "wallets/create/allTypes",
+      "file": "e2e/tests/wallets/create/allTypes.e2e.ts"
+    },
+    {
+      "id": "wallets/import/privateKey#nonPrivacy",
+      "title": "A private key imports into every kind of chain that takes one",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/CreateWalletSelectCryptoScene.tsx",
+        "src/components/scenes/CreateWalletEditNameScene.tsx",
+        "src/components/scenes/CreateWalletCompletionScene.tsx",
+        "src/components/scenes/CreateWalletImportScene.tsx",
+        "src/components/scenes/RequestScene.tsx",
+        "src/selectors/getCreateWalletList.ts",
+        "src/actions/CreateWalletActions.tsx",
+        "e2e/runner/oneRun.ts",
+        "e2e/rigs/createWallet.ts",
+        "e2e/rigs/lap.ts",
+        "e2e/rigs/peerWallets.ts",
+        "e2e/rigs/readHierarchy.ts",
+        "e2e/rigs/receive.ts",
+        "e2e/rigs/walletMenu.ts",
+        "e2e/rigs/walletTypes.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 19,
+      "spec": "wallets/import/privateKey",
+      "file": "e2e/tests/wallets/import/privateKey.e2e.ts"
+    },
+    {
+      "id": "wallets/import/seed#perRunSeedKeys",
+      "title": "A seed imports into many chains at once, and the app shows its keys",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/CreateWalletSelectCryptoScene.tsx",
+        "src/components/scenes/CreateWalletEditNameScene.tsx",
+        "src/components/scenes/CreateWalletCompletionScene.tsx",
+        "src/components/scenes/CreateWalletImportScene.tsx",
+        "src/selectors/getCreateWalletList.ts",
+        "src/actions/CreateWalletActions.tsx",
+        "src/actions/WalletListMenuActions.tsx",
+        "src/components/modals/WalletListMenuModal.tsx",
+        "src/components/modals/ButtonsModal.tsx",
+        "src/components/modals/RawTextModal.tsx",
+        "src/components/modals/TextInputModal.tsx",
+        "e2e/runner/oneRun.ts",
+        "e2e/rigs/createWallet.ts",
+        "e2e/rigs/lap.ts",
+        "e2e/rigs/peerWallets.ts",
+        "e2e/rigs/readHierarchy.ts",
+        "e2e/rigs/readUntil.ts",
+        "e2e/rigs/seedAddresses.ts",
+        "e2e/rigs/walletMenu.ts",
+        "e2e/rigs/walletTypes.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 18,
+      "spec": "wallets/import/seed",
+      "file": "e2e/tests/wallets/import/seed.e2e.ts"
+    },
+    {
+      "id": "wallets/manage/lifecycle#createRenameArchiveRestore",
+      "title": "A wallet is created, renamed, paused and split, its splits are archived, a new login keeps it so, and one is restored",
+      "kind": "e2e",
+      "covers": [
+        "src/components/scenes/CreateWalletSelectCryptoScene.tsx",
+        "src/components/scenes/CreateWalletEditNameScene.tsx",
+        "src/components/scenes/CreateWalletCompletionScene.tsx",
+        "src/selectors/getCreateWalletList.ts",
+        "src/actions/CreateWalletActions.tsx",
+        "src/actions/WalletListMenuActions.tsx",
+        "src/actions/DeleteWalletModalActions.tsx",
+        "src/components/modals/ButtonsModal.tsx",
+        "src/components/modals/WalletListMenuModal.tsx",
+        "src/components/modals/WalletSettingsModal.tsx",
+        "src/components/scenes/WalletRestoreScene.tsx",
+        "src/components/scenes/WalletListScene.tsx",
+        "src/components/cards/WalletRestoreCard.tsx",
+        "src/components/themed/WalletListCurrencyRow.tsx",
+        "e2e/rigs/createWallet.ts",
+        "e2e/rigs/lap.ts",
+        "e2e/rigs/peerWallets.ts",
+        "e2e/rigs/readHierarchy.ts",
+        "e2e/rigs/readUntil.ts",
+        "e2e/rigs/relogin.ts",
+        "e2e/rigs/settings.ts",
+        "e2e/rigs/walletMenu.ts"
+      ],
+      "stack": "isolated",
+      "world": "fresh",
+      "funds": false,
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 18,
+      "spec": "wallets/manage/lifecycle",
+      "file": "e2e/tests/wallets/manage/lifecycle.e2e.ts"
     }
   ]
 }

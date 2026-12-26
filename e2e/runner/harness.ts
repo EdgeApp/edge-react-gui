@@ -5,6 +5,8 @@
 
 import type { DeviceAttachOptions } from '@edge.app/mason'
 
+import type { PhotoLibraryMaker } from '../core/context'
+import type { WorldAccount } from '../stack/world'
 import { Blocked, HarnessFault } from './errors'
 
 export type DeviceClass = string
@@ -37,14 +39,23 @@ export interface NormalizedNeeds {
     }>
     apps: string[]
   }>
+  /** Where the accounts come from; absent from an older harness, as `funds` is. */
+  world?: 'fixture' | 'fresh' | 'secret'
+  /** The scenarios spend from the fund pool. */
+  funds?: boolean
   fixtures: string[]
   secrets: string[]
   /** The spec calls `ctx.cli`: the runner builds the checkout's CLI and hands a session. */
   cli?: boolean
+  /** The spec adds pictures to its phones' libraries, with `ctx.photoLibrary`. */
+  photos?: boolean
+  /** The scenarios show a private key or a seed on their phones. */
+  showsKeys?: boolean
   stack: 'isolated'
   /** Scenario name → its stack's needs (`push: 'deliver'`); absent from an older harness. */
   stackOptions?: Record<string, { push?: PushMode }>
-  minutes: number
+  /** Scenario name → its own minutes; an older harness gives one number for them all. */
+  minutes: Record<string, number>
 }
 
 export interface StackHandle {
@@ -73,13 +84,19 @@ export interface Handoff {
       os?: 'ios' | 'android'
       osMajor?: number
       /** What the harness's attach adds (devices.ts `attachOptionsOf`). */
-      attach: Pick<DeviceAttachOptions, 'appFile' | 'typingFrequency'>
+      attach: Pick<
+        DeviceAttachOptions,
+        'appFile' | 'typingFrequency' | 'artifacts' | 'discardReports'
+      >
     }
   >
   apps: Partial<Record<AppKind, string>>
   stack: StackHandle
   composition: Record<string, string>
-  /** World → the directory the runner restored it from. */
+  /**
+   * World → its directory in the checkout. A secret world's holds only its
+   * declaration, expected.json and pin; its accounts come in `Live.worlds`.
+   */
   fixtures: Record<string, string>
   build?: { masonRunId: string; buildId: string; branch: string }
   surface?: SurfaceName
@@ -102,7 +119,19 @@ export interface HarnessModule {
     spec: Spec,
     scenario: string,
     handoff: Handoff,
-    live: { mason: unknown; edgeDevice: unknown; cli?: unknown },
+    live: {
+      mason: unknown
+      edgeDevice: unknown
+      cli?: unknown
+      accounts?: unknown
+      oneRunSeed?: unknown
+      oneRunPrivateKey?: unknown
+      standingKeys?: unknown
+      photoLibrary?: PhotoLibraryMaker
+      /** Secret world → its accounts. */
+      worlds?: Record<string, WorldAccount[]>
+      hide?: (value: unknown) => unknown
+    },
     opts?: { log?: (line: string) => void }
   ) => Promise<{ status?: string; [field: string]: unknown }>
 }
@@ -125,9 +154,16 @@ export function readNeeds(harness: HarnessModule, spec: Spec): NormalizedNeeds {
     ...needs,
     fixtures: Array.isArray(needs.fixtures) ? needs.fixtures : [],
     secrets: Array.isArray(needs.secrets) ? needs.secrets : [],
-    cli: needs.cli === true
+    cli: needs.cli === true,
+    photos: needs.photos === true,
+    showsKeys: needs.showsKeys === true
   }
 }
+
+/** Whether the scenario's phones may show what no capture may hold. */
+export const needsNoCaptures = (
+  needs: Pick<NormalizedNeeds, 'photos' | 'showsKeys'>
+): boolean => needs.photos === true || needs.showsKeys === true
 
 /**
  * The push mode a scenario's stack needs: `deliver` only when the spec's

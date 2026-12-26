@@ -16,6 +16,9 @@ import type {
   TapOnParams
 } from '@edge.app/mason-types/testing'
 
+import { HarnessError } from './result'
+import { poll } from './serverChecks'
+
 export type { AICheckResult, HierarchyNode, StepResult }
 
 /**
@@ -78,7 +81,8 @@ export interface MediaClient {
  *
  * `clearState` erases the app's data, saved stack included. The runner calls
  * it before the stack link; a spec calls it only through `launchOffStack`
- * (`rigs/launch.ts`), to check the app off a stack.
+ * (`rigs/launch.ts`), to check the app off a stack, or `signInOnNewPhone`
+ * (`rigs/newPhone.ts`), which saves the stack again.
  */
 export type EdgeDevice = CommandMethods & {
   /** Any command by name, for one newer than this checkout's types. */
@@ -159,6 +163,23 @@ export function isCommandFailure(error: unknown): boolean {
   return engineCodeOf(error) === 'COMMAND_FAILED'
 }
 
+/**
+ * Runs a device step and answers whether it passed; false only for a command
+ * that ran and failed, and any other error is thrown. Mason's words for the
+ * failure go no further, since they quote the labels on the screen.
+ */
+export async function stepPassed(
+  step: () => Promise<unknown>
+): Promise<boolean> {
+  try {
+    await step()
+    return true
+  } catch (error: unknown) {
+    if (isCommandFailure(error)) return false
+    throw error
+  }
+}
+
 /** Every text an element or its descendants show, depth first. */
 export function hierarchyTexts(node: HierarchyNode): string[] {
   const out: string[] = []
@@ -183,4 +204,127 @@ export function findInHierarchy(
     const found = findInHierarchy(child, selector)
     if (found != null) return found
   }
+}
+
+/** The app in front. A device that cannot tell is asked once more. */
+export const frontAppOf = async (
+  device: EdgeDevice
+): Promise<string | undefined> =>
+  (await device.foregroundApp()) ?? (await device.foregroundApp())
+
+/**
+ * How long a system prompt may stand before the app. A phone then has the
+ * system in front, until Mason's alert monitor answers it.
+ */
+export const IN_FRONT_MS = 15000
+
+/** Waits until the app is in front, before `what`; else the app has failed. */
+export async function requireInFront(
+  device: EdgeDevice,
+  appId: string,
+  what: string,
+  sleep?: (ms: number) => Promise<void>
+): Promise<void> {
+  const intervalMs = 1000
+  await poll(
+    'app in front',
+    async () => ((await frontAppOf(device)) === appId ? true : undefined),
+    {
+      tries: IN_FRONT_MS / intervalMs + 1,
+      intervalMs,
+      sleep,
+      why: () => `${what} is not sent to a shared phone's other screens`
+    }
+  )
+}
+
+/** What reads, pictures or records the whole screen. */
+const SCREEN_READS = new Set([
+  'assertNoDefectsWithAI',
+  'assertScreenshot',
+  'assertWithAI',
+  'extractTextWithAI',
+  'hierarchy',
+  'screenshot',
+  'startRecording',
+  'takeScreenshot'
+])
+
+/**
+ * The longest single wait `appOnlyDevice` sends. The runner removes the
+ * scenario's images once its call in flight has ended, for which it waits
+ * twice this long (`TAKE_OVER_MS` in runner/photos.ts).
+ */
+export const WAIT_STEP_MS = 15000
+
+/** The commands that Mason gives a longer limit, 30 s, when they name none. */
+const LONG_BY_DEFAULT = new Set(['extendedWaitUntil', 'scrollUntilVisible'])
+
+/** The waits that can be sent in steps, since a step changes nothing. */
+const SPLIT_WAITS = new Set(['assertNotVisible', 'assertVisible'])
+
+/** Sends a wait that is longer than WAIT_STEP_MS in steps of it. */
+async function waitInSteps(
+  what: string,
+  timeout: number,
+  send: (timeout: number) => Promise<unknown>
+): Promise<unknown> {
+  if (!SPLIT_WAITS.has(what)) {
+    throw new HarnessError(
+      `${what} waits ${timeout} ms in a spec with photos: true, where one step waits at most ${WAIT_STEP_MS} ms`
+    )
+  }
+  for (let left = timeout; ; left -= WAIT_STEP_MS) {
+    try {
+      return await send(Math.min(left, WAIT_STEP_MS))
+    } catch (error: unknown) {
+      if (!isCommandFailure(error) || left <= WAIT_STEP_MS) throw error
+    }
+  }
+}
+
+/**
+ * The device, which reads, pictures and records the screen only while the app
+ * is in front: for a scenario on a shared phone whose own pictures may be on
+ * any other screen, a home screen's photo widget included. No step of it has a
+ * limit over WAIT_STEP_MS. Mason looks at a scroll's limit only between two
+ * scrolls, so that one can end a scroll later.
+ * On an iPhone the system's picker counts as the app, so `scanPhoto`
+ * (`rigs/scan.ts`) reads nothing while it is open.
+ */
+export function appOnlyDevice(
+  device: EdgeDevice,
+  appId: string,
+  sleep?: (ms: number) => Promise<void>
+): EdgeDevice {
+  const out: any = { ...device }
+  for (const [name, value] of Object.entries(device)) {
+    if (typeof value !== 'function') continue
+    const send = value as (...args: unknown[]) => Promise<unknown>
+    out[name] = async (...args: unknown[]) => {
+      // Any command can be sent by its name:
+      const what = name === 'command' ? String(args[0]) : name
+      if (SCREEN_READS.has(what))
+        await requireInFront(device, appId, what, sleep)
+      // The parameters come after the name in `command`:
+      const named = name === 'command' ? [what] : []
+      const [given, ...rest] = args.slice(named.length)
+      const params = given as { timeout?: number } | undefined
+      const sendFor = async (timeout: number): Promise<unknown> =>
+        await send(...named, { ...params, timeout }, ...rest)
+      if (LONG_BY_DEFAULT.has(what) && params?.timeout == null)
+        return await sendFor(WAIT_STEP_MS)
+      const total = params?.timeout ?? 0
+      if (total <= WAIT_STEP_MS) return await send(...args)
+      return await waitInSteps(what, total, sendFor)
+    }
+  }
+  out.media = {
+    ...device.media,
+    stream: async (opts: Parameters<MediaClient['stream']>[0]) => {
+      await requireInFront(device, appId, 'stream', sleep)
+      return await device.media.stream(opts)
+    }
+  }
+  return out
 }

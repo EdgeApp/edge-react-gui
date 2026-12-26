@@ -5,7 +5,8 @@ navigation, their declared needs and their expected results. Everything
 about where a test runs is here, in `e2e/runner/`: the Edge test stacks, the compositions of
 modules and their builds on the builds server, the packs, the keys, and the
 run: leasing phones through Mason's test devices, installing the build,
-pointing it at a stack, running one scenario, and the goldens.
+pointing it at a stack, running one scenario or lanes of them, and the
+goldens.
 
 Run every command as `npm run -s e2e -- <command>` in the edge-react-gui
 checkout you mean to test, after `npm ci` there. The runner runs the checkout
@@ -36,6 +37,8 @@ npm run -s e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
   [--scenario s] [--surface ios-app|android-app] [--stack <stack id|handle file>] [--with <module>=<ref>…] \
   [--exclude-devices id@mesh,…] [--accept-goldens <checkpoint>…] [--run-dir <dir>] \
   [--fixed-rates <file>] [--app <kind>=<id>…] [--production]
+npm run -s e2e -- lane run <lane> --surface ios-app|android-app [--run-dir <dir>]
+npm run -s e2e -- lanes run --lanes <lane>,… --surface ios-app|android-app [--parallel <n>]
 npm run -s e2e -- devices                    # the test devices' phones, classes and holders
 npm run -s e2e -- goldens merge --from <stage> --to <stage> [--dry-run]
 npm run -s e2e -- goldens drop --stage <stage>
@@ -48,6 +51,7 @@ npm run -s e2e -- stack status
 npm run -s e2e -- stack reap
 npm run -s e2e -- stack handle <stack id>    # copy the stack's handle here, print its path
 npm run -s e2e -- stack ssh <stack id> [--forward <local>:<remote>]… [-- <command>…]
+npm run -s e2e -- stack check egress --stack <stack id|handle file>   # whether the stack reaches each CAPTCHA provider
 npm run -s e2e -- secrets check              # your two Mason keys and the testing secrets (names only)
 npm run test:runner                          # the runner's unit tests, 90% line coverage or more
 ```
@@ -127,7 +131,7 @@ writes none of them to disk.
 
 | Secret                | Holds                                                         | Used by                                                                                                       |
 | --------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `TESTING_SPACE`       | Space JSON `{ accessKeyId, secretAccessKey, bucket, region }` | every run and `goldens` command (the goldens), `stack up` (certificates), a build that packs (the pack cache) |
+| `TESTING_SPACE`       | Space JSON `{ accessKeyId, secretAccessKey, bucket, region }` | every run, `goldens` command and secret world, `stack up` (certificates), a build that packs (the pack cache) |
 | `DEV_SPACE`           | Space JSON, as above                                          | a build that packs a module locally                                                                           |
 | `IP_API`              | the ip-api key a stack's servers use                          | `stack up`, and a run that brings its own stack                                                               |
 | `PUSH_FIREBASE_ADMIN` | a Firebase service account's JSON key, FCM only               | `stack up --push deliver`, and a run of a deliver scenario that brings its own stack                          |
@@ -208,7 +212,7 @@ taken.
 
 Phones are leased from the work target's master, with your work key, through
 Mason's own client, `@edge.app/mason`. `masonClient.ts` opens it, one per
-run, at the run's first call; no runner file runs maestro-d or a native
+run or lane, at its first call; no runner file runs maestro-d or a native
 device tool.
 
 - **The library is the only way to Mason.** Builds, runs, packs, secrets,
@@ -221,12 +225,17 @@ device tool.
 - **The run's own Mason home.** The client records its leases under
   `<run dir>/mason-home` and reads its config there, so the client neither
   reads nor writes your `~/.mason`. The runner reads your work key from there
-  before that, when no `MASON_API_KEY` is set. `devices` and `secrets check`
-  use a temporary home, removed when they end.
+  before that, when no `MASON_API_KEY` is set. A lane's scenarios share the
+  one in the lane's directory, and `lanes run` has its own beside its lanes.
+  `devices` and `secrets check` use a temporary home, removed when they end.
 - **One devices client.** `devices.ts` holds the run's leases and the app
   file installed on each phone; `mesh.ts` leases, and the harness attaches,
   through one watched view of it (`masonOutage.ts`). The client uploads the
   build, and sends no byte the phone's node already holds.
+
+- **One session a phone.** An attach joins the session the phone already has
+  and keeps its options, so `devices.ts` detaches first when an attach asks
+  for other captures or another answer to system alerts than the last one.
 
 - **Mason from npm.** The runner takes Mason from this checkout's
   devDependencies: the device and lease shapes from
@@ -254,7 +263,8 @@ device tool.
 - **Waiting.** With no free match the run waits up to `deviceWaitMinutes`,
   then blocks: `no free <class> on <host>`, the work target's host name. A role whose every
   match is excluded blocks at once, naming them.
-- **Leases** are taken without an attach, labelled `edge-e2e <run id>` (the
+- **Leases** are taken without an attach, labelled `edge-e2e <run id>`, or
+  `edge-e2e lane-<name>-<surface>-<start>-<hex>` for a lane (the
   lease's holder is the key), renewed at two thirds of `leaseSeconds`, and
   released at the end. Use never extends a lease, so a renewal that fails is
   tried again up to three times before the lease ends.
@@ -306,6 +316,18 @@ in the bucket.
   blocks on a bad shape and hands it to the control server, which writes it
   into the stack's Redis as it starts. A spec changes it with
   `POST /rates/coinrank` (`null` puts the stack's own back).
+- **CAPTCHA.** The login server starts in the mode `off`, which challenges
+  no sign-up or password login because of its rate. The modes come from the
+  checkout's `e2e/fixtures/stack/captcha.json`; `stack up` blocks when the
+  file is missing or has a bad shape, and hands every mode to the control
+  server. A spec changes the mode with `POST /login/captcha`
+  (`ctx.stack.control.captcha`). One IP may leave 20000 CAPTCHAs a day
+  unanswered (the login server's own default is 5). Past that, a login,
+  username check or sign-up that needs a CAPTCHA is refused without being
+  given one. The login server asks the provider to verify a solved CAPTCHA:
+  `stack check egress --stack <id|handle file>` says whether each provider's
+  host answers your stack, and ends blocked (exit 2), naming the hosts, when
+  one does not.
 - **Capture-only push.** The push server stores the app's registrations
   and runs its delivery decision, but sends nothing: each would-be push is
   a document in the `push-captures` CouchDB database, which a spec reads
@@ -382,7 +404,7 @@ machine list --all --target <admin target>`.
   server's admin key on the push server is in neither: it is only in the
   control server's config on the machine.
 - **TTL.** Mason ends a stack after `stackTtlMinutes` (1440, a day), or
-  `--ttl <minutes>` (5 or more). Take stacks down yourself when you are done.
+  `--ttl <minutes>` (5 or more); a lane's stack always after two hours. Take stacks down yourself when you are done.
 - **The image** is a Mason snapshot `edge-e2e-stack-<hash>-<place>`, named
   by the pinned servers, the image script and where the pool's pairs are.
   Any developer's `stack up` reuses it; `stack image` makes it when it is
@@ -405,15 +427,17 @@ machine list --all --target <admin target>`.
   or the file `--api-keys` names), which the app's e2e build carries, and
   two pairs it makes for this stack alone and keeps only in its handle:
   `harness`, which creates and deletes accounts (the baseline check, `world
-build` and `world verify`), and `cli`, which every `ctx.cli` session
+build` and `world verify`) and signs in to a secret world's (`world
+capture`), and `cli`, which every `ctx.cli` session
   signs with. It then checks that the harness key creates and deletes an
   account. The `harness` and `cli` pairs are not in the repository, but the
   `app` pair is public, since the build embeds it before any stack exists.
   It is registered with the same rights as the other two, and a login server
   is reachable from anywhere, so anyone who knows a running stack's name can
   create accounts on it, and delete those they can sign in to, until it is
-  taken down. A stack brought up before stacks made their own pairs (a version 2 handle) has none: a
-  `cli: true` run, `world build` and `world verify` refuse it, naming it.
+  taken down. A stack brought up before stacks made their own pairs (a
+  version 2 handle) has none: a `cli: true` run, `world build`, `world
+capture` and `world verify` refuse it, naming it.
 - **The firewall** admits 80 and 443 from anywhere, and SSH only from
   Mason's relay. CouchDB listens on the machine alone: reach it with `stack
 ssh <id> --forward 15984:5984 sleep 600`, then
@@ -661,7 +685,11 @@ it; a test file of another checkout blocks. In order:
    and so does one whose every match is excluded, naming them. A phone that
    is only busy does not block here; the lease step waits for it. A
    `--stack` handle is read here too, and refused when its push mode is not
-   the one the scenario's `stackOptions` ask for. Last, for a spec that
+   the one the scenario's `stackOptions` ask for. A
+   [secret world](../README.md#secret-worlds) is fetched from the testing
+   Space by the checkout's pin, into memory only. One with no pin, blob or
+   `expected.json`, a blob with another hash, and an `expected.json` whose
+   `capturedAt` is not the blob's each block. Last, for a spec that
    declares `cli: true`, this checkout's CLI is built (`npm run build:cli`,
    `lib/edgeCli.js` and `lib/edgeEngine.js`) holding the checkout's `lib/`
    lock, as a process group a time limit ends whole, and the run keeps its
@@ -679,7 +707,8 @@ it; a test file of another checkout blocks. In order:
    meanwhile blocks, and its push mode is checked once more. Otherwise the
    run brings one up with the composition's servers and takes it down at
    the end.
-5. The fixtures the spec declares, restored through the control server.
+5. The fixtures the spec declares, restored through the control server. A
+   secret world is sent with the request, without its credentials.
 6. For each role, a lease (Devices). Each leased phone's OS, from Mason's
    listing (`platform`, and the major of `osVersion`), goes into the
    handoff as `os` and `osMajor`. A phone that reports no OS version blocks
@@ -735,7 +764,8 @@ it; a test file of another checkout blocks. In order:
    ended before that (by any signal) leaves its session, and its
    detached engine, which keeps a signed-in account syncing with the stack:
    each home names the run that opened it (`e2e-owner.json`: pid, start,
-   bundle copy, stack). Every CLI build reaps first, before it reads the
+   bundle copy, stack). The one session a signal does end is that of the
+   [check after a lane](#after-a-lane-on-a-secret-world). Every CLI build reaps first, before it reads the
    checkout's `config.json`, so a build step 2 refuses still reaps: every
    one of this user's homes whose run is gone, judged as a lock's holder
    is. Runs that start together claim a home first, by renaming it to
@@ -749,15 +779,84 @@ it; a test file of another checkout blocks. In order:
    engine re-created it, the bundle's copy when it is such a copy, and the
    home. A home that cannot be reaped is said and passed over, so the sweep
    never fails a run.
+   `ctx.freshAccount` (`freshAccount.ts`) makes its account with that session
+   and then calls the stack's `POST /login/ipValidation`. For an `enforce`
+   account it first has the CLI's engine running, with `engine-status`. Then
+   it signs the new account out within 25 s of calling `create-account`,
+   before core's first sync of it, and in again by PIN, whose reply holds the
+   token that keeps later syncs out of the access log. A step that fails is a harness error naming
+   the step, never the password or PIN. Calls made at once run one after the
+   other, since the steps share the CLI's one saved session
+   (`e2e/README.md`, Fresh accounts).
+   `ctx.oneRunSeed` (`oneRun.ts`) makes a wallet with that session and reads
+   its seed with `get-display-private-key`, which `ctx.cli` refuses. The seed
+   is remembered before anything else is done with it, to be hidden and to be
+   searched for, as a one-run private key is (below), and
+   `cli.log` hides the answer's `key` field in any case. A failed command is a
+   harness error naming it, never its answer (`e2e/README.md`, One-run seeds).
+   `ctx.oneRunPrivateKey` (`oneRun.ts`) opens a second session of the CLI
+   with the scenario's first call, whose answers `cli.log` never holds, and
+   makes a throwaway account in it with `freshAccount.ts`. It leaves out that
+   account's `POST /login/ipValidation`: nothing else signs in to it, and a
+   `bypass` restarts the login server, which the phone may be using. The
+   session closes with the scenario's own. Each key is remembered twice, to be
+   hidden and to be searched for (`rememberRunKey`), and `findRunKeys` reads
+   every file of the run directory for it once `result.json` is written, or of
+   the lane's directory once `lane.json` is, also before the exit after a
+   signal (`e2e/README.md`, One-run private keys).
+   `ctx.standingKeys` (`standingKeys.ts`) reads a stored key of the type from
+   the testing Space's private `standing-keys/` objects, made once from the
+   Maestro suite's tester accounts (`testerConfig.json`), with the signed
+   `getObject` only. It remembers the key object for redaction, turns the
+   session's answers off (`withholdAnswers`: from then on `cli.log` holds
+   each command and exit code, with the value of each flag in
+   `WITHHELD_FLAGS` as `<withheld>`, and no engine log is kept), and imports the
+   key with `create-wallet --keys=@env`, the JSON in `EDGE_CLI_WALLET_KEYS`.
+   A missing or malformed key blocks; a failed command is a harness error
+   naming it, never its answer (`e2e/README.md`, Standing keys).
+   For a spec with `showsKeys: true`, the phone is attached with
+   `artifacts: 'none'` and `discardReports: true` (`NO_CAPTURES` in
+   `devices.ts`), so Mason keeps nothing of a step that fails with a key on
+   the screen. In a lane with such a scenario, or one with `photos: true`, the
+   setup of every scenario captures nothing too, since the app of the one
+   before may still be up. Once the scenario has ended, and before the phone
+   is let go, a run and a lane stop its app (`hideKeys` in `apps.ts`), within
+   `HIDE_KEYS_MS`, 30 seconds, also on a signal. The scenario's calls are
+   refused first, and an attach that Mason does not answer is sent up to
+   three times. An app that does not stop is a harness error that names the
+   phone. A lane whose lease was lost leaves the phone alone, and says that it
+   may still show a key.
+   For a spec with `photos: true`, `ctx.photoLibrary` (`photos.ts`) adds the
+   scenario's images with `addMedia`. The phone is attached with
+   `NO_CAPTURES` as well, so a failed step saves
+   nothing of a picker that shows other people's pictures. As soon as the
+   scenario has ended, and before anything else is cleaned up, the runner
+   takes the phone over (`takeOver` in `masonOutage.ts`: the scenario's calls
+   in flight are waited for, up to `TAKE_OVER_MS`, 30 seconds, and any other
+   is refused). Then it cleans all the scenario's phones at once, each for up
+   to `CLEAN_MS`, 100 seconds, whatever becomes of the others. It selects the
+   images by their marks in Photos (iOS) or by their file names in Files
+   (Android), deletes them only when the count the phone shows is theirs,
+   looks through the whole list that they are gone, and presses Home.
+   `photos.json` records each image as `pending`, `added`, `removed` or
+   `left`, and why it is left: `not found` or `not deleted`. Every image not
+   shown to be gone is a harness error that names it, and so is a phone that
+   may still show its pictures. The removal itself never throws, so the
+   phones are released and the stack goes down whatever fails in it. Nothing
+   ever clears a phone's library.
 9. With `--accept-goldens <checkpoint>…`, the named checkpoints' candidates
    go into the run's stage and their pin files are rewritten in the
    checkout (never committed).
 10. Every lease is released, in reverse order, and a stack the run brought
-    up is taken down, whatever happened. A SIGINT (Ctrl-C), a SIGTERM (a
+    up is taken down, whatever happened. After a scenario on a secret world,
+    the app is cleared first (`clearState`, or an uninstall when that fails),
+    so the phone's next holder finds no sign-in; when both fail, the run is
+    a harness error. A SIGINT (Ctrl-C), a SIGTERM (a
     job's time limit) or a SIGHUP (a closed terminal or SSH session) mid-run
     does the same at once, says so, and exits 130, 143 or 129, with
     `result.json` written first: a `harness-error` whose reason is
-    `interrupted by SIGINT` (or the other signal). An outcome the run had
+    `interrupted by SIGINT` (or the other signal), after the reason a secret
+    world's app could not be cleared, if it could not. An outcome the run had
     reached before the signal (the scenario ended, or a setup step broke)
     keeps its own status and reason. A signal while goldens are accepted
     lets the checkpoint in hand finish and starts no other: `result.json`
@@ -781,10 +880,13 @@ it; a test file of another checkout blocks. In order:
 The runner merges its own `runner` object into `result.json`: `devices`
 (role → device id, lease id, class), `apps` (app kind → the app id it
 used), `setupFailed` (`{ phase, role, device }`
-when setup broke, and not when a signal ended it: `cli`, `build`, `stack`, `restore`, `lease`, `installApp`,
+when setup broke, and not when a signal ended it: `cli`, `build`, `stack`, `stopApp`, `restore`, `lease`, `installApp`,
 `clearState`, `stackLink`, `launch` or `handoff`), `accepted` and
 `acceptInterrupted` (step 10), and `masonOutage`. When
 setup fails before the harness runs, the runner writes `result.json` itself.
+
+A run by itself does not check whether a secret world's accounts sent anything,
+and says so. A lane does.
 
 **Mason outages.** A call that is safe to send again (a listing, a lease, a
 renewal, an attach, an uninstall, a read, a release) rides out
@@ -809,6 +911,220 @@ is asked for again, once. Mason lists a requested run only
 once it has fetched the repository, so when the look comes too early the
 same commit is built twice; either run's builds serve. A test machine is
 never asked for twice: a create that failed in any way is an error.
+
+## A lane
+
+`npm run -s e2e -- lane run <lane> --surface ios-app|android-app [--run-dir <dir>]`
+runs the scenarios of one lane of `e2e/lanes.json`, in order, on one build,
+one stack and one leased phone, through one Mason client, with the app
+installed once:
+
+1. The lane and its specs. An unknown or empty lane, one that breaks a lane
+   rule (`e2e/README.md`, Lanes), a `with` that names no known module, a
+   scenario without the surface, a surface that needs several phones, and
+   scenarios that need different phones each block here, before the lane has
+   a directory.
+2. The testing secrets, the lane's secret worlds, each fetched once, and the
+   device pre-check, as for a run.
+3. The checkout's CLI, when a scenario calls it, and the app, built with the
+   lane's `with`. Each is made once and serves every scenario, so a branch
+   that moves during the lane does not change the app under test.
+4. One stack, in the lane's push mode, with the lane's `with`. Mason fixes a
+   stack's end when it makes it: a lane's lasts two hours.
+5. Each scenario as a run on that stack (The run). The phone is leased once,
+   and the app is installed by the first scenario whose install succeeds, and
+   again by the one after a scenario whose `clearState` broke.
+   Each one after that stops the app the last one left running, so it cannot sync into a world while it is restored, and then
+   restores its fixtures, clears the app and links it to the stack like any
+   run. A scenario that does not pass does not stop the next, but for three:
+
+   - one that ends before the lane has a phone, so a phone is waited for once;
+   - one after which the phone's lease has ended (an admin released it, say).
+     Its app is still signed in to the lane's stack, on a phone the lane can
+     no longer reach to stop it;
+   - one that a stray error (a rejection nothing awaited, a throw from a
+     timer) ended and whose own code still runs three minutes later. The next
+     one starts only once that code has stopped, since it would share the
+     stack with it.
+
+   The rest are then recorded as `not run`, with its status, or as a
+   `harness-error` when the lease ended.
+
+   `ctx.freshAccount({ shared: true })` makes one account for the lane, at
+   its first call, and signs each later scenario's CLI in to it by password.
+   The lane holds it in memory only, never in `lane.json`, and drops it after
+   a scenario that does not pass, so the next call makes another.
+
+6. After scenarios on secret worlds, the app is stopped, its data cleared
+   (`clearState`, or an uninstall when that fails) so the phone's next holder
+   finds no secret account's sign-in on it, and the phone released, and the
+   lane [looks for spends](#after-a-lane-on-a-secret-world).
+   The lane's status is taken after that. A spend, or an account nobody could
+   read, makes it a `harness-error`, unless a scenario still counts as
+   `failed` after the check.
+7. The phone is released, if it has not been, and the stack is taken down, unless a scenario
+   `failed`. Then the stack stays up, and the app on the phone is stopped
+   before the release, so it cannot sync into a world a re-run restores. When
+   the lease has ended, or the app could not be stopped, the stack comes down
+   all the same.
+
+After a scenario that ended as a harness error, whose own cleanup a stray error
+or an outage may have cut off, the lane puts the phone back itself: the
+notifications away, the home screen up, and no recording left running.
+
+Images a scenario added to the photo library are removed before the next one
+starts. An interrupted `lane run` removes them before it exits, then stops an
+app that shows a key or a seed, and starts no other scenario. `lanes run`
+passes a Ctrl-C on as a SIGTERM, which a lane that is already doing so takes as
+the same interrupt; a second Ctrl-C, or a second SIGTERM, exits at once and can
+leave the images, or the key on the screen.
+
+A stray error that comes while no scenario's own code is running, in a build,
+a bring-up or a scenario's set-up (restore, install, link) say, ends the lane
+as a harness error. Steps 6 and 7 follow once the step it broke has stopped, or
+after three minutes. Any other ends only its scenario.
+
+A lane runs to its end, and lets go of its phone and stack, even when nobody
+reads its output any more (it was piped to `head`, say).
+
+**A failed lane's stack is kept**, so that scenario can be re-run alone on
+it before its `expiresAt`, with a `--with` for each entry of the lane's:
+`run e2e/tests/<spec id>.e2e.ts --scenario <s> --surface <s> --stack <id>`.
+Take it down with `stack down <id>` when you are done.
+
+The lane's directory is `--run-dir`, else
+`<runsDir>/lane-<name>-<surface>-<start>-<hex>`. Each scenario's run
+directory, with its `result.json`, is in it as `<spec id>-<scenario>`, the id's
+slashes turned into `_` (`platform_stack_servers-prices`), and so is
+`lane.json`, written when the lane starts, once its stack is up and after each
+scenario, with every secret hidden:
+
+- `lane`, `id`, `surface`, `with`, `startedAt` and `minutes`, elapsed;
+- `label`, its phone's lease label, which no other run has;
+- `status` and `exitCode`, only once the lane has ended. The status is the
+  worst of its scenarios', of what stopped the lane, and of the
+  [check](#after-a-lane-on-a-secret-world)'s: `failed`, `harness-error`,
+  `blocked`, `needs-review`, `unbaselined`, then `passed`. The exit code is
+  that status's;
+- `reason`, when the lane itself stopped: in steps 2 to 4, with no phone,
+  with its lease ended, with a scenario that did not stop running, or on a
+  stray error that came while no scenario's own code ran, in a scenario's
+  set-up say. When the lane is a `harness-error` and the check holds wallets
+  against it, those too;
+- `stack`: `id`, `name`, `expiresAt`, and `kept`, true when the lane ended
+  and left it up (a scenario failed, or it could not be taken down);
+- `phone`: `id`, `class` and `os`;
+- `scenarios`: each one's `id`, `status`, `reason`, elapsed `minutes` and
+  `runDir`. One that has not ended has no `status`: the one a lane was in when
+  it died, or when a stray error ended it, can have none, as those after it
+  have none. One the lane stopped before in step 5 has a status, a `reason`
+  that starts `not run: ` and no `runDir`;
+- `unspent`, after scenarios on secret worlds: each wallet's `world`, `role`,
+  `wallet`, `type` and `answer`, with `sent` or a `reason`.
+
+### After a lane on a secret world
+
+Nothing may spend from a [secret world](../README.md#secret-worlds). The lint
+refuses what it can see in a spec, and this check looks at the chains for the
+rest. With the app stopped and the stack still up, each wallet of each account
+gets one answer. `SPEND_READERS` (`spendReaders.ts`) says how its chain is read:
+
+- An EVM wallet by its count of sent transactions, from the chain's public RPC
+  servers (`evmRpcServers`, Settings). The count is read at a block stamped at
+  least a minute after the app stopped, five of Ethereum's blocks, so what the
+  app sent last has been mined into it however far the server lags. A server
+  is given a minute more to have such a block, asked every 3 s, before the
+  other is asked. A count above the captured one is a spend; one mined later
+  is found by the next check.
+- Any other by its history. The world is restored again, and one CLI session,
+  signing with the stack's own `cli` pair as a scenario's does, signs in to
+  every account with such a wallet. They sync together, for at most
+  5 minutes each and 20 in all. Then each one's transactions are read, of the
+  coin and of its tokens, from two hours before `capturedAt` to a day after
+  now: a transaction is dated by its block, whose stamp may trail the real
+  time or lead it by up to two hours. So an account's last send before its
+  capture must be older than two hours, or each check finds it. If a read
+  fails after a spend was found, the spend stands. Its `cli.log`, in
+  `<lane dir>/unspent-<world>/`, holds the commands and not the answers, which
+  name addresses nothing could hide.
+
+| Answer            | Means                                                      | Scenarios that asked for the account        | The lane        |
+| ----------------- | ---------------------------------------------------------- | ------------------------------------------- | --------------- |
+| `unspent`         | it was read, and sent nothing                              | none changes                                | no change       |
+| `spent`           | it has sent `sent` transactions since the capture          | each becomes a `harness-error`              | `harness-error` |
+| `unread`          | its history could not be read, or nothing could be checked | each `passed` one becomes a `harness-error` | `harness-error` |
+| `could not check` | both RPC servers of an EVM wallet's chain failed           | none changes                                | no change       |
+
+The lane changes whichever scenario asked for the account, and even when none
+did. A lane stays `failed` only while a scenario still is after the check: a
+scenario that failed on an account that spent becomes a `harness-error`, and
+its stack is not kept.
+
+Every wallet is `unread`, with no check, when the app could not be stopped or
+cleared, the phone's lease has ended, or what a stray error ended may still run. `could not
+check` changes nothing because those servers are public, and a spend it
+missed is not lost: the next check compares with the same captured count. A
+scenario changed here says the wallet and its earlier status in its `reason`,
+in `lane.json` and in its own `result.json`. A scenario that left no record of
+its accounts (`accountRoles` in `result.json`) counts as having used them all.
+
+Every lane that runs a scenario on a world that was spent from finds that spend
+again, until the world is captured again (`world capture`).
+
+A stray error during the check cuts it off: it starts no other call, and its
+waits end. What it read by then stands, a spend above all, and the rest is
+`unread`. A check that has not ended three minutes later has its CLI session
+ended before the stack goes, and the lane's later secret worlds are not
+checked: their wallets are `unread`.
+
+Ctrl-C, SIGTERM or SIGHUP during the check kills its CLI session's engine and
+removes the session's home, which names the account
+([Secret worlds](../README.md#secret-worlds)), before the lane ends with no
+`status`.
+
+### Several lanes
+
+`npm run -s e2e -- lanes run --lanes <lane>,… --surface ios-app|android-app [--parallel <n>]`
+runs several lanes at once, each a `lane run` in a process of its own, with
+its own stack and phone:
+
+1. Every lane is checked as in step 1 above. One that cannot run, or is
+   named twice, starts none of them.
+2. The stack image is made if it is missing (`stack image`), once, before
+   the first lane. If that fails, no lane starts.
+3. The phones are listed. At most as many lanes of a phone class run at
+   once as it has free phones, not counting excluded ones, and at least one,
+   which waits for a phone as a run does. `--parallel` caps them all. When a
+   lane has waited in vain and no other of its class is running, the phones
+   are listed again. With none free, the class's other lanes are `blocked`,
+   `not run: no free <class> on <target>`, with no stack and no `lane.json`,
+   so one command waits for a class once. The other classes' lanes go on.
+4. The lanes start in the order given. One whose class has no phone left
+   does not hold up one whose class has. Each line a lane prints is shown as
+   `[<lane>] …`.
+5. At most four ended lanes keep their stacks, since every developer shares
+   the pool's names. A later one's is taken down before another lane starts
+   in its place, and its `lane.json` then says `kept: false`.
+
+Ctrl-C (or SIGTERM, or the SIGHUP of a terminal that closes) starts no more
+lanes and ends those that run, which first remove a scenario's images and stop
+an app that shows a key or a seed. For up to four minutes
+(`INTERRUPTED_WAIT_MS`) the command waits for them and then lets go of each
+one's phone and stack, as for any lane whose process ended early (below), even
+when the Ctrl-C also ended the `tee` its output goes to. Those lanes count as
+harness errors, so it exits 3, or 1 when a lane had already failed. It touches
+no other lease or stack. A `lane run` of its own that is interrupted lets go of
+neither, unlike a `run`, since its scenarios leave the phone and the stack to
+the lane: its phone stays leased until the lease's window ends, and
+`stack status` lists its stack.
+
+The last lines give each lane's status, minutes and `lane.json`, which is in
+`<runsDir>/lanes-<surface>-<start>-<hex>/<lane>/`. The exit code is the worst
+lane's. A lane whose process ended with no `status` in its `lane.json` counts
+as a harness error. The phone leased under the `label` it names is released
+and the stack it names is taken down, both before another lane takes its
+place. When it names no stack, the lane may have left one that was still
+coming up: `stack status` lists it.
 
 ## Goldens
 
@@ -848,7 +1164,7 @@ default.
 
 | Key                   | Default                               | For                                                                                                                                   |
 | --------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `stackTtlMinutes`     | 1440                                  | how long Mason keeps a stack, unless `--ttl` says otherwise                                                                           |
+| `stackTtlMinutes`     | 1440                                  | how long Mason keeps a stack, unless `--ttl` says otherwise; a lane's, always two hours                                               |
 | `stackCores`          | 4                                     | a stack machine's minimum cores                                                                                                       |
 | `stackMemoryGb`       | 8                                     | a stack machine's minimum memory                                                                                                      |
 | `devSpace`            | `publicBase` `https://balls.edge.app` | the public base local packs are fetched from (their bucket and key are `DEV_SPACE`'s)                                                 |
@@ -860,6 +1176,7 @@ default.
 | `leaseSeconds`        | 7200                                  | each device lease's window, renewed at two thirds of it                                                                               |
 | `runsDir`             | `~/.cache/edge-e2e/runs`              | each run's directory, when `--run-dir` names none                                                                                     |
 | `buildsDir`           | `~/.cache/edge-e2e/builds`            | builds downloaded from the builds server, one folder per build id                                                                     |
+| `evmRpcServers`       | two public hosts a chain              | plugin id → the two `https` servers that count an address's transactions ([Secret worlds](../README.md#secret-worlds))                |
 | `moduleRemotes`       | none                                  | module → a git URL or path its cache clone fetches instead of GitHub (a fake bench's local GUI repository; empty on a runner machine) |
 
 Stack handle copies and logs go to `~/.cache/edge-e2e/stacks/` and

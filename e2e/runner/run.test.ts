@@ -1,35 +1,42 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import {
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { describe, it } from 'node:test'
+import { afterEach, describe, it } from 'node:test'
 
 import { npmPinned } from '../core/composition'
 import { readStackRef, runDepsOf, wiringOf } from './cli'
 import { lockRunId, setLockRunId } from './compositions/dirLock'
 import { Containment } from './contain'
-import { IOS_TYPING_FREQUENCY } from './devices'
+import { type DevicesClient, IOS_TYPING_FREQUENCY } from './devices'
 import { Blocked, EXIT_CODES, HarnessFault } from './errors'
 import { objectKey, sha256Of } from './goldens'
 import { loadSpec } from './load'
-import { forgetAll, hide, remember } from './redact'
+import { forgetAll, hide, isRemembered, remember } from './redact'
 import {
   appIdsOf,
   compositionOf,
   failedOnlyOnGoldens,
   hideValues,
+  type LanePhone,
   pickSurface,
-  runTest
+  runTest,
+  writeHidden
 } from './run'
+import { fetchRunWorld } from './secretWorlds'
 import { SIGNAL_ECHO_MS } from './signals'
+import { makeFakeControl } from './test/fakeControl'
 import {
   envelope,
   fakeMason,
@@ -38,13 +45,28 @@ import {
   TEST_WORK_KEY
 } from './test/fakeMason'
 import {
+  type FakePhotos,
+  type FakePhotosOptions,
+  givePhotos,
+  makeFakePhotos
+} from './test/fakePhotos'
+import {
   BUILD,
   FIXTURE_SPEC,
   fixtureCheckout,
   runDeps,
   STACK
 } from './test/fakeRun'
+import { fakeSpaces } from './test/fakes'
+import {
+  privateTexts,
+  recordRestores,
+  secretFiles,
+  textsUnder,
+  writeSecretWorld
+} from './test/fakeSecretWorld'
 import { fakeSignals } from './test/fakeSignals'
+import { packWorld } from './worldArchive'
 
 const IOS = 'phone-1@lab'
 const ANDROID = 'phone-2@lab'
@@ -800,13 +822,12 @@ export default {
     [
       'restore',
       b => {
-        b.deps.control = () => ({
-          health: async () => ({ active: true, units: {} }),
-          registerKey: async () => ({}),
-          restoreWorld: async () => {
-            throw new Error('restore failed')
-          }
-        })
+        b.deps.control = () =>
+          makeFakeControl({
+            restoreWorld: async () => {
+              throw new Error('restore failed')
+            }
+          })
       },
       {}
     ],
@@ -933,6 +954,8 @@ export default {
     b.deps.edgeCli = async () => ({
       open: () => ({
         run: async () => ({ code: 0, stdout: '', stderr: '' }),
+        abort: () => {},
+        withholdAnswers: () => {},
         close: async () => {
           throw new Error('engine wedged')
         }
@@ -954,6 +977,8 @@ export default {
     b.deps.edgeCli = async () => ({
       open: () => ({
         run: async () => ({ code: 0, stdout: '', stderr: '' }),
+        abort: () => {},
+        withholdAnswers: () => {},
         close: async () => {
           listening.push(events.listenerCount('unhandledRejection'))
         }
@@ -970,6 +995,8 @@ export default {
     b.deps.edgeCli = async () => ({
       open: () => ({
         run: async () => ({ code: 0, stdout: '', stderr: '' }),
+        abort: () => {},
+        withholdAnswers: () => {},
         close: async () => {
           throw new Error('engine wedged')
         }
@@ -980,6 +1007,74 @@ export default {
     assert.ok(
       b.deps.lines.includes('the CLI session did not close: engine wedged')
     )
+  })
+
+  it('blocks a spec that takes a standing key and names a spend, with no build, stack or lease', async () => {
+    const b = await bench(
+      spec(
+        "async ctx => { await ctx.standingKeys('wallet:bitcoin'); await ctx.cli.run(['spend'], {}) }",
+        'cli: true,'
+      )
+    )
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.equal(answer.status, 'blocked', answer.reason)
+    assert.match(
+      answer.reason ?? '',
+      /^tests\/accounts\/login\/wallets\.e2e\.ts:\d+: standing-spend: names the CLI command spend, which spends$/
+    )
+    assert.deepEqual(b.deps.events, [])
+    assert.deepEqual(b.fake.devices.seen, [])
+  })
+
+  it("hands a CLI spec its standing keys, over the run's testing Space, and a spec without cli none", async () => {
+    const withCli = await bench(
+      spec(
+        "async ctx => { if (typeof ctx.standingKeys !== 'function') throw new Error('no standing keys') }",
+        'cli: true,'
+      )
+    )
+    let stores = 0
+    const testingStore = withCli.deps.testingStore
+    withCli.deps.testingStore = async () => {
+      ++stores
+      return await testingStore()
+    }
+    const passed = await runTest(
+      withCli.deps,
+      options(withCli.testFile, { stack: 'p07' })
+    )
+    assert.equal(passed.status, 'passed', passed.reason)
+    // Reached only when a scenario asks for a key:
+    assert.equal(stores, 0)
+
+    const asks = await bench(
+      spec(
+        "async ctx => { await ctx.standingKeys('wallet:bitcoin') }",
+        'cli: true,'
+      )
+    )
+    const blocked = await runTest(
+      asks.deps,
+      options(asks.testFile, { stack: 'p07' })
+    )
+    // The Space is empty (the fixture harness reads only an error's own
+    // `status`, so a BlockedError fails here, where the real one blocks):
+    assert.equal(blocked.status, 'failed', blocked.reason)
+    assert.match(
+      blocked.reason ?? '',
+      /^Standing keys: the testing Space has no standing-keys\/index\.json/
+    )
+
+    const without = await bench(
+      spec(
+        "async ctx => { if (ctx.standingKeys !== undefined) throw new Error('standing keys without cli') }"
+      )
+    )
+    const alone = await runTest(
+      without.deps,
+      options(without.testFile, { stack: 'p07' })
+    )
+    assert.equal(alone.status, 'passed', alone.reason)
   })
 
   it('records setupFailed in the cli phase, before any build, when the CLI does not build', async () => {
@@ -1050,6 +1145,43 @@ export default {
       phase: 'cli'
     })
     assert.ok(!b.deps.events.some(event => event.startsWith('cli open')))
+  })
+
+  it('hands a scenario its account functions, on its own CLI session, stack and clock', async () => {
+    const b = await bench(
+      spec(
+        `async ctx => {
+          const { username } = ctx.accounts.newCredentials()
+          if (!username.startsWith('e2e-20261204-120000-')) throw new Error(username)
+          await ctx.accounts.freshAccount()
+          await ctx.accounts.freshAccount({ ipValidation: 'enforce' })
+        }`,
+        'cli: true,'
+      )
+    )
+    // A clock on which every reading comes 30 s after the last:
+    let time = 0
+    b.deps.clock = () => (time += 30_000)
+    const answer = await runTest(b.deps, options(b.testFile, { stack: 'p07' }))
+    assert.match(
+      answer.reason ?? '',
+      /^Fresh account: create-account and logout took 30 s together/
+    )
+    const events = b.deps.events.map(event =>
+      event.replace(/--username=e2e-.*/, '--username=<fresh>')
+    )
+    assert.deepEqual(
+      events.slice(events.indexOf('cli create-account --username=<fresh>')),
+      [
+        'cli create-account --username=<fresh>',
+        'cli account-info',
+        'ip validation bypass on p07',
+        'cli engine-status',
+        'cli create-account --username=<fresh>',
+        'cli logout',
+        'cli close'
+      ]
+    )
   })
 
   it('builds no CLI for a spec that does not declare cli', async () => {
@@ -1593,6 +1725,379 @@ export default {
     assert.ok(!b.deps.lines.some(line => line.startsWith('released')))
   })
 
+  describe('with images in the photo library', () => {
+    const ELEVEN = JSON.stringify(
+      Object.fromEntries('abcdefghijk'.split('').map(name => [name, name]))
+    )
+    /** A run whose scenario adds eleven images, then does `then`. */
+    const photosBench = async (
+      then: string,
+      fakes: FakePhotosOptions = {}
+    ): Promise<Awaited<ReturnType<typeof bench>> & { photos: FakePhotos }> => {
+      const b = await bench(
+        spec(
+          `async ctx => { await ctx.photoLibrary.addAll(${ELEVEN}); ${then} }`,
+          'photos: true,'
+        )
+      )
+      const photos = makeFakePhotos(fakes)
+      givePhotos(b.deps, photos)
+      return { ...b, photos }
+    }
+    const states = (runDir: string): string[] =>
+      JSON.parse(readFileSync(join(runDir, 'photos.json'), 'utf8')).images.map(
+        ({ state }: { state: string }) => state
+      )
+    const REMOVED = Array(11).fill('removed')
+
+    it('removes them however the scenario ends, before the phone is released', async () => {
+      const cases: Array<[string, string, string | undefined]> = [
+        ["return 'passed'", 'passed', undefined],
+        [
+          "throw Object.assign(new Error('no Send scene'), { status: 'failed' })",
+          'failed',
+          'no Send scene'
+        ]
+      ]
+      for (const [then, status, reason] of cases) {
+        const b = await photosBench(then)
+        const answer = await runTest(
+          b.deps,
+          options(b.testFile, { stack: 'p07' })
+        )
+        assert.equal(answer.status, status, b.deps.lines.join('\n'))
+        assert.equal(answer.reason, reason)
+        assert.deepEqual(states(answer.runDir), REMOVED)
+        assert.equal(b.photos.pictures.length, 0)
+        const at = (text: string): number =>
+          b.deps.lines.findIndex(line => line.includes(text))
+        assert.ok(at('11 of 11 image(s) removed') < at('released phone-1@lab'))
+        // The scenario's attach and the cleanup's capture nothing:
+        const { handoffDevices } = result(answer.runDir)
+        assert.equal(handoffDevices.phone.attach.artifacts, 'none')
+        assert.equal(handoffDevices.phone.attach.discardReports, true)
+      }
+    })
+
+    it('captures nothing at a failed step outside the app, in setup or in the cleanup', async () => {
+      const b = await photosBench(
+        `const phone = ctx.device('phone')
+        await phone.pressKey({ key: 'Home' })
+        await phone.tapOn({ text: 'nowhere' })`
+      )
+      /** What Mason was told to capture as each step ran. */
+      const captures: unknown[] = []
+      b.fake.devices.fail = ({ path }) => {
+        if (!path.includes('/commands/')) return undefined
+        captures.push((b.fake.devices.phones[0].attached as any).artifacts)
+        return path.endsWith('/tapOn')
+          ? { status: 422, code: 'COMMAND_FAILED', message: 'not found' }
+          : undefined
+      }
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.notEqual(answer.status, 'passed')
+      assert.ok(captures.length > 3)
+      assert.deepEqual([...new Set(captures)], ['none'])
+      assert.deepEqual(states(answer.runDir), REMOVED)
+    })
+
+    it('is a harness error that keeps the scenario’s reason when one is left', async () => {
+      const b = await photosBench("throw new Error('no Send scene')", {
+        miscount: 1
+      })
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      assert.equal(answer.status, 'harness-error')
+      assert.match(
+        answer.reason ?? '',
+        /^no Send scene; left in the phone's photo library: a \(not deleted\), b .*, k \(not deleted\)$/
+      )
+      assert.equal(result(answer.runDir).reason, answer.reason)
+      assert.deepEqual(states(answer.runDir), Array(11).fill('left'))
+    })
+
+    it('releases the phone and takes the stack down when photos.json cannot be written', async () => {
+      let runDir = ''
+      const b = await photosBench("return 'passed'", {
+        before: (command, { appId }) => {
+          if (command !== 'launchApp' || appId !== 'com.apple.mobileslideshow')
+            return
+          const file = join(runDir, 'photos.json')
+          rmSync(file, { force: true, recursive: true })
+          mkdirSync(file)
+        }
+      })
+      const { devices } = b.deps
+      b.deps.devices = dir => {
+        runDir = dir
+        return devices(dir)
+      }
+      const answer = await runTest(b.deps, options(b.testFile))
+      assert.equal(answer.status, 'passed', answer.reason)
+      assert.match(
+        b.deps.lines.join('\n'),
+        /^photo library: could not write photos\.json: Error: EISDIR/m
+      )
+      assert.equal(b.photos.pictures.length, 0)
+      assert.equal(b.fake.devices.leases.size, 0)
+      const downs = b.deps.events.filter(event =>
+        event.startsWith('stack down')
+      )
+      assert.equal(downs.length, 1)
+    })
+
+    it('is a harness error that names them on a second signal, also after a pass', async () => {
+      const signals = fakeSignals()
+      const runDir = mkdtempSync(join(tmpdir(), 'edge-e2e-second-signal-'))
+      let clock = 0
+      let atExit: any
+      const b = await photosBench("return 'passed'", {
+        before: (command, { appId }) => {
+          if (command !== 'launchApp' || appId !== 'com.apple.mobileslideshow')
+            return
+          if (atExit != null) return
+          signals.send('SIGINT')
+          clock = SIGNAL_ECHO_MS + 1
+          signals.send('SIGINT')
+          assert.deepEqual(signals.exits, [130])
+          atExit = result(runDir)
+        }
+      })
+      b.deps.signals = signals
+      const { now } = b.deps
+      b.deps.now = () => new Date(now().getTime() + clock)
+      await runTest(b.deps, options(b.testFile, { stack: 'p07', runDir }))
+      assert.equal(atExit.status, 'harness-error')
+      assert.match(
+        atExit.reason,
+        /left in the phone's photo library: a \(not deleted\), .*k \(not deleted\)/
+      )
+    })
+
+    it('removes them on a signal while the scenario still taps, then releases', async () => {
+      const signals = fakeSignals()
+      ;(globalThis as any).edgeE2eSignals = signals
+      const b = await photosBench(
+        `globalThis.edgeE2eSignals.send('SIGTERM');
+        for (;;) await ctx.device('phone').tapOn({ text: 'mine' })`
+      )
+      b.deps.signals = signals
+      let leasedAtExit = -1
+      const atExit = signals.exited.then(() => {
+        leasedAtExit = b.fake.devices.leases.size
+      })
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07' })
+      )
+      await atExit
+      assert.deepEqual(signals.exits, [143])
+      assert.equal(leasedAtExit, 0)
+      assert.equal(answer.reason, 'interrupted by SIGTERM')
+      assert.deepEqual(states(answer.runDir), REMOVED)
+      const { calls } = b.photos
+      const opened = calls.findIndex(
+        ({ params }) => params.appId === 'com.apple.mobileslideshow'
+      )
+      assert.ok(opened > 0)
+      assert.ok(
+        calls.slice(opened).every(({ params }) => params.text !== 'mine')
+      )
+    })
+  })
+
+  it('has Mason keep no picture of a key, however the scenario ends', async () => {
+    const tap = "await ctx.device('phone').tapOn({ text: 'Next' })"
+    const cases: Array<[string, string, RegExp]> = [
+      ['a failed step', tap, /not found/],
+      ['a throw', "throw new Error('no field')", /no field/],
+      [
+        'a signal',
+        `globalThis.edgeE2eSignals.send('SIGTERM'); ${tap}`,
+        /interrupted by SIGTERM/
+      ]
+    ]
+    for (const [how, then, reason] of cases) {
+      for (const showsKeys of [true, false]) {
+        const b = await bench(
+          spec(`async ctx => { ${then} }`, `showsKeys: ${String(showsKeys)},`)
+        )
+        const signals = fakeSignals()
+        ;(globalThis as any).edgeE2eSignals = signals
+        b.deps.signals = signals
+        /** What Mason was told to keep as each step ran. */
+        const kept = new Set<string>()
+        b.fake.devices.fail = ({ path }) => {
+          if (!path.includes('/commands/')) return undefined
+          const { artifacts, discardReports } = b.fake.devices.phones[0]
+            .attached as any
+          kept.add(`${String(artifacts)} ${String(discardReports)}`)
+          return path.endsWith('/tapOn')
+            ? { status: 422, code: 'COMMAND_FAILED', message: 'not found' }
+            : undefined
+        }
+        const answer = await runTest(
+          b.deps,
+          options(b.testFile, { stack: 'p07' })
+        )
+        assert.match(answer.reason ?? '', reason, how)
+        // Without the flag Mason's default holds, a capture of every failure:
+        assert.deepEqual(
+          [...kept],
+          [showsKeys ? 'none true' : 'undefined undefined'],
+          how
+        )
+      }
+    }
+  })
+
+  describe('with a key or a seed on the screen', () => {
+    /** A run of a scenario that shows a key, then does `then`, by its events. */
+    const keyBench = async (
+      then: string,
+      showsKeys = true
+    ): Promise<
+      Awaited<ReturnType<typeof bench>> & { events: string[]; taps: string[] }
+    > => {
+      const b = await bench(
+        spec(
+          `async ctx => { globalThis.edgeE2eEvents.push('key shows'); ${then} }`,
+          `showsKeys: ${String(showsKeys)},`
+        )
+      )
+      const { events } = b.deps
+      const taps: string[] = []
+      ;(globalThis as any).edgeE2eEvents = events
+      b.fake.devices.fail = ({ method, path }) => {
+        if (path.endsWith('/commands/tapOn')) taps.push(path)
+        if (path.endsWith('/commands/killApp')) {
+          const { artifacts } = b.fake.devices.phones[0].attached as any
+          events.push(`kill ${String(artifacts)}`)
+        }
+        if (method === 'DELETE' && path.startsWith('leases/'))
+          events.push('release')
+        return undefined
+      }
+      return { ...b, events, taps }
+    }
+    /** What happened to the phone and the stack from when the key showed. */
+    const since = (events: string[]): string[] =>
+      events
+        .slice(events.indexOf('key shows') + 1)
+        .map(event => event.replace(/^stack down .*/, 'stack down'))
+    const MAY_SHOW = `${IOS} may still show a key or a seed`
+
+    it('stops the app before the phone is released, however the scenario ends', async () => {
+      const tap = "await ctx.device('phone').tapOn({ text: 'Next' })"
+      for (const [then, status] of [
+        ["return 'passed'", 'passed'],
+        ["throw new Error('no field')", 'failed'],
+        [
+          `globalThis.edgeE2eSignals.send('SIGTERM'); for (let i = 0; i < 50; ++i) ${tap}`,
+          'harness-error'
+        ]
+      ]) {
+        const signals = fakeSignals()
+        ;(globalThis as any).edgeE2eSignals = signals
+        const b = await keyBench(then)
+        b.deps.signals = signals
+        const answer = await runTest(b.deps, options(b.testFile))
+        assert.equal(answer.status, status, answer.reason)
+        assert.doesNotMatch(answer.reason ?? '', /may still show/)
+        assert.deepEqual(since(b.events), [
+          'kill none',
+          'release',
+          'stack down'
+        ])
+        // The scenario has lost its phone by then: of its 50 taps only one in
+        // flight at the signal was sent.
+        assert.ok(b.taps.length <= 1, `${b.taps.length} taps were sent`)
+      }
+      // Without the flag nothing is on the screen to hide:
+      const plain = await keyBench("return 'passed'", false)
+      await runTest(plain.deps, options(plain.testFile))
+      assert.deepEqual(since(plain.events), ['release', 'stack down'])
+    })
+
+    it('asks again for a phone that Mason did not answer for, and gives up after three times', async () => {
+      const signal = "globalThis.edgeE2eSignals.send('SIGTERM')"
+      for (const then of ["return 'passed'", signal]) {
+        for (const lost of [1, 2, 3]) {
+          const signals = fakeSignals()
+          ;(globalThis as any).edgeE2eSignals = signals
+          const b = await keyBench(then)
+          b.deps.signals = signals
+          const { fail } = b.fake.devices
+          let attaches = 0
+          b.fake.devices.fail = request => {
+            if (
+              b.events.includes('key shows') &&
+              request.path.endsWith('/attach') &&
+              ++attaches <= lost
+            )
+              return {
+                status: 503,
+                code: 'DAEMON_UNAVAILABLE',
+                message: 'gone'
+              }
+            return fail?.(request)
+          }
+          const answer = await runTest(b.deps, options(b.testFile))
+          const how = `${then}, ${lost} lost: ${b.deps.lines.join('\n')}`
+          const isHidden = lost < 3
+          assert.equal(attaches, Math.min(lost + 1, 3), how)
+          assert.deepEqual(
+            since(b.events),
+            [...(isHidden ? ['kill none'] : []), 'release', 'stack down'],
+            how
+          )
+          assert.equal(
+            answer.status,
+            isHidden && then !== signal ? 'passed' : 'harness-error',
+            how
+          )
+          assert.equal((answer.reason ?? '').includes(MAY_SHOW), !isHidden, how)
+        }
+      }
+    })
+
+    it('is a harness error that still releases and takes the stack down when the app does not stop', async () => {
+      for (const how of ['fails', 'hangs']) {
+        const b = await keyBench("return 'passed'")
+        b.deps.hideKeysMs = how === 'hangs' ? 20 : undefined
+        const { devices } = b.deps
+        b.deps.devices = dir => {
+          const client = devices(dir)
+          return {
+            ...client,
+            attach: async (...args) => {
+              if (!b.events.includes('key shows'))
+                return await client.attach(...args)
+              if (how === 'hangs') await new Promise(() => {})
+              throw new Error('no session')
+            }
+          }
+        }
+        const answer = await runTest(b.deps, options(b.testFile))
+        assert.equal(answer.status, 'harness-error')
+        assert.equal(answer.reason, MAY_SHOW)
+        assert.equal(result(answer.runDir).reason, MAY_SHOW)
+        assert.deepEqual(since(b.events), ['release', 'stack down'])
+        assert.match(
+          b.deps.lines.join('\n'),
+          how === 'hangs'
+            ? /could not stop the app that shows a key: no answer within 0\.02 s/
+            : /could not stop the app that shows a key: no session/
+        )
+      }
+    })
+  })
+
   const STACK_DOWN = 'stack down e2e-paul_e2eHarness-20261204-120000'
 
   for (const [signal, code] of [
@@ -1613,6 +2118,8 @@ export default {
           signals.send(signal)
           return {
             run: async () => ({ code: 0, stdout: '', stderr: '' }),
+            abort: () => {},
+            withholdAnswers: () => {},
             close: async () => {
               await signals.exited
             }
@@ -1813,6 +2320,8 @@ export default {
     b.deps.edgeCli = async () => ({
       open: () => ({
         run: async () => ({ code: 0, stdout: '', stderr: '' }),
+        abort: () => {},
+        withholdAnswers: () => {},
         close: async () => {
           signals.send('SIGINT')
         }
@@ -1949,6 +2458,8 @@ export default {
     b.deps.edgeCli = async () => ({
       open: () => ({
         run: async () => ({ code: 0, stdout: '', stderr: '' }),
+        abort: () => {},
+        withholdAnswers: () => {},
         close: async () => {
           signals.send('SIGINT')
           await signals.exited
@@ -1988,6 +2499,8 @@ export default {
         signals.send('SIGINT')
         return {
           run: async () => ({ code: 0, stdout: '', stderr: '' }),
+          abort: () => {},
+          withholdAnswers: () => {},
           close: async () => {}
         }
       }
@@ -2084,6 +2597,8 @@ export default {
         signals.send('SIGTERM')
         return {
           run: async () => ({ code: 0, stdout: '', stderr: '' }),
+          abort: () => {},
+          withholdAnswers: () => {},
           close: async () => {}
         }
       }
@@ -2113,6 +2628,8 @@ export default {
         signals.send('SIGINT')
         return {
           run: async () => ({ code: 0, stdout: '', stderr: '' }),
+          abort: () => {},
+          withholdAnswers: () => {},
           close: async () => {
             await signals.exited
           }
@@ -2164,6 +2681,8 @@ export default {
         signals.send('SIGTERM')
         return {
           run: async () => ({ code: 0, stdout: '', stderr: '' }),
+          abort: () => {},
+          withholdAnswers: () => {},
           close: async () => {
             await signals.exited
           }
@@ -2227,8 +2746,18 @@ export default {
           "async () => { throw new Error('saw test-secret-in-a-reason-0001') }"
         )
       )
-      const answer = await runTest(deps, options(testFile, { stack: 'p07' }))
+      // Before the teardown too, where a killed runner would leave the file:
+      let atTeardown = ''
+      const { stackDown } = deps
+      deps.stackDown = async id => {
+        const { runsDir } = deps.config
+        const [run] = readdirSync(runsDir)
+        atTeardown = readFileSync(join(runsDir, run, 'result.json'), 'utf8')
+        await stackDown(id)
+      }
+      const answer = await runTest(deps, options(testFile))
       assert.equal(answer.status, 'failed')
+      assert.match(atTeardown, /"reason": "saw <hidden>"/)
       const text = readFileSync(join(answer.runDir, 'result.json'), 'utf8')
       assert.equal(text.includes('test-secret-in-a-reason-0001'), false)
       assert.match(text, /saw <hidden>/)
@@ -2590,6 +3119,122 @@ export default {
     )
   })
 
+  it("leaves a plain run's device answering after its scenario has ended", async () => {
+    const b = await bench(
+      spec(
+        "async ctx => { globalThis.lastDevice = ctx.device('phone'); return 'passed' }"
+      )
+    )
+    // Its lease and its client stay, so only the runner could refuse the
+    // device's calls:
+    const { devices } = b.deps
+    const open: DevicesClient[] = []
+    b.deps.devices = runDir => {
+      const client = devices(runDir)
+      open.push(client)
+      return { ...client, close: async () => undefined }
+    }
+    b.fake.devices.fail = ({ method, path }) =>
+      method === 'DELETE' && path.startsWith('leases/')
+        ? { status: 500, code: 'INTERNAL', message: 'broken' }
+        : undefined
+    const answer = await runTest(b.deps, options(b.testFile))
+    assert.equal(answer.status, 'passed', answer.reason)
+    await (globalThis as any).lastDevice.tapOn({ text: 'Sign in' })
+    assert.equal(b.fake.devices.commands.at(-1)?.name, 'tapOn')
+    b.fake.devices.fail = undefined
+    for (const client of open) await client.close()
+  })
+
+  it("leases and installs a lane's phone once, and neither releases nor sweeps it", async () => {
+    const b = await bench(spec("async () => 'passed'"))
+    // One client for both runs, as a lane hands them:
+    const client = b.deps.devices(mkdtempSync(join(tmpdir(), 'edge-e2e-lane-')))
+    b.deps.devices = () => client
+    const phone: LanePhone = { label: 'edge-e2e lane-things' }
+    const run = async (): Promise<string[]> => {
+      b.fake.devices.seen.length = 0
+      const answer = await runTest(
+        b.deps,
+        options(b.testFile, { stack: 'p07', phone })
+      )
+      assert.equal(answer.status, 'passed', answer.reason)
+      assert.equal(result(answer.runDir).runner.devices.phone.id, IOS)
+      return b.fake.devices.seen
+        .filter(row => row.method !== 'GET' && !row.path.includes('/blobs/'))
+        .map(row => row.path.replace(`devices/${IOS}/`, ''))
+    }
+    const first = await run()
+    assert.deepEqual(first.slice(0, 1), ['leases'])
+    assert.ok(first.includes('apps'))
+    assert.deepEqual(phone.app, {
+      deviceId: IOS,
+      platform: 'ios',
+      appId: 'co.edgesecure.app'
+    })
+    assert.equal(phone.held?.device.id, IOS)
+    assert.equal(
+      b.fake.devices.leases.get('lease-1@lab')?.label,
+      'edge-e2e lane-things'
+    )
+
+    // The second neither leases nor installs, and stops the app first:
+    assert.deepEqual(await run(), [
+      'attach',
+      'commands/killApp',
+      'attach',
+      'commands/clearState',
+      'commands/openLink',
+      'commands/assertVisible',
+      'commands/killApp',
+      'commands/launchApp',
+      'attach'
+    ])
+    assert.deepEqual([...b.fake.devices.leases.keys()], ['lease-1@lab'])
+    assert.ok(
+      b.deps.lines.includes(
+        'phone: still on phone-1@lab (lease lease-1@lab, "edge-e2e lane-things")'
+      )
+    )
+  })
+
+  it("names the stopApp phase when a lane's last app cannot be stopped, before any restore", async () => {
+    const b = await bench(spec("async () => 'passed'"))
+    const client = b.deps.devices(mkdtempSync(join(tmpdir(), 'edge-e2e-lane-')))
+    b.deps.devices = () => client
+    const phone: LanePhone = { label: 'edge-e2e lane-things' }
+    const given = options(b.testFile, { stack: 'p07', phone })
+    await runTest(b.deps, given)
+    b.deps.events.length = 0
+    b.fake.devices.fail = ({ path }) =>
+      path.endsWith('/killApp')
+        ? { status: 502, code: 'DEVICE_ERROR', message: 'gone' }
+        : undefined
+    const answer = await runTest(b.deps, given)
+    assert.equal(answer.status, 'harness-error')
+    assert.match(answer.reason ?? '', /killApp .* failed twice/)
+    assert.deepEqual(result(answer.runDir).runner.setupFailed, {
+      phase: 'stopApp',
+      role: 'phone',
+      device: IOS
+    })
+    assert.ok(!b.deps.events.includes('restore hello'))
+  })
+
+  it('replaces a JSON file whole, so no reader or crash meets half of one', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'edge-e2e-write-')), 'run')
+    writeHidden(dir, 'lane.json', { first: true })
+    const open = openSync(join(dir, 'lane.json'), 'r')
+    writeHidden(dir, 'lane.json', { second: true })
+    // The file opened before is still the whole first one:
+    assert.deepEqual(JSON.parse(readFileSync(open, 'utf8')), { first: true })
+    closeSync(open)
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'lane.json'), 'utf8')), {
+      second: true
+    })
+    assert.deepEqual(readdirSync(dir), ['lane.json'])
+  })
+
   it('writes result.json itself when the harness wrote none', async () => {
     const b = await bench()
     const loaded = b.deps.load(b.testFile)
@@ -2607,5 +3252,310 @@ export default {
     assert.equal(json.status, 'harness-error')
     assert.equal(json.spec, 'accounts/login/wallets')
     assert.equal(json.runner.devices.phone.id, IOS)
+  })
+})
+
+describe('a run on a secret world', () => {
+  const WORLD = 'secret-run'
+  const SECRET = (scenario: string): string =>
+    spec(scenario, `cli: true,`).replace(`['hello']`, `['${WORLD}']`)
+  /** A bench whose checkout pins the world's blob, and a Space that holds it. */
+  const secretBench = async (
+    scenario: string,
+    committed: { capturedAt?: string; pin?: string } = {},
+    extra = ''
+  ): Promise<
+    Awaited<ReturnType<typeof bench>> & {
+      files: ReturnType<typeof secretFiles>
+      sent: unknown[][]
+    }
+  > => {
+    const b = await bench(
+      SECRET(scenario).replace('cli: true,', `cli: true, ${extra}`)
+    )
+    const files = secretFiles(WORLD)
+    const blob = packWorld(files)
+    const pin = sha256Of(blob)
+    writeSecretWorld(b.checkout, files, { pin, ...committed })
+    const s3 = fakeSpaces()
+    s3.objects.set(
+      `fixture-bucket/worlds/${WORLD}/${committed.pin ?? pin}.tar.zst`,
+      blob
+    )
+    const { deps } = b
+    deps.secretWorld = async (checkout, world) => {
+      deps.events.push(`fetch ${world}`)
+      return await fetchRunWorld(
+        {
+          checkout,
+          store: async () => ({
+            s3,
+            space: {
+              key: { accessKey: 'a', secretKey: 's' },
+              bucket: 'fixture-bucket'
+            }
+          })
+        },
+        world
+      )
+    }
+    const sent = recordRestores(deps, STACK)
+    return { ...b, files, sent }
+  }
+
+  afterEach(() => {
+    forgetAll()
+  })
+
+  it("gives the harness the runner's hide, for what it writes itself", async () => {
+    const { deps, testFile, files } = await secretBench(
+      "async ctx => { ctx.account('user') }"
+    )
+    const { password } = files.accounts.accounts[0]
+    const loaded = deps.load(testFile)
+    let written: unknown
+    deps.load = () => ({
+      ...loaded,
+      harness: {
+        ...loaded.harness,
+        runScenario: async (...args) => {
+          written = args[3].hide?.({ reason: `saw ${password}` })
+          return await loaded.harness.runScenario(...args)
+        }
+      }
+    })
+    const answer = await runTest(deps, options(testFile))
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.deepEqual(written, { reason: 'saw <hidden>' })
+  })
+
+  it('fetches it before the build, and restores and signs in from memory', async () => {
+    const { deps, testFile, files, sent } = await secretBench(
+      `async ctx => {
+        const { username, password } = ctx.account('user')
+        await ctx.device('phone').inputText(username)
+        throw new Error('typed ' + username + ' and ' + password)
+      }`
+    )
+    const answer = await runTest(deps, options(testFile))
+    assert.equal(answer.status, 'failed', answer.reason)
+    assert.equal(answer.reason, 'typed <hidden> and <hidden>')
+    assert.deepEqual(answer.secretWorlds, [WORLD])
+    assert.deepEqual(answer.accountRoles, ['user'])
+    assert.deepEqual(deps.events.slice(0, 5), [
+      `fetch ${WORLD}`,
+      'cli build',
+      'build',
+      'stack up',
+      `restore ${WORLD}`
+    ])
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0][0], WORLD)
+    const { couch } = sent[0][1] as typeof files
+    assert.deepEqual(couch, files.couch)
+    // Neither the stack, a file of the run nor a line gets a credential:
+    assert.ok(isRemembered(files.accounts.accounts[0].password))
+    const texts = [
+      JSON.stringify(sent),
+      deps.lines.map(hide).join('\n'),
+      ...textsUnder(answer.runDir)
+    ]
+    assert.ok(texts.length > 2)
+    for (const secret of privateTexts(files))
+      for (const text of texts) assert.ok(!text.includes(secret), text)
+    assert.ok(
+      deps.lines.includes(
+        `world ${WORLD}: nothing checked whether its accounts sent anything; only a lane does`
+      )
+    )
+  })
+
+  it('blocks on a wrong hash or another capture, with no build, stack or lease', async () => {
+    const cases: Array<[{ capturedAt?: string; pin?: string }, RegExp]> = [
+      [
+        { pin: 'b'.repeat(64) },
+        /the blob of world secret-run is not the one pinned/
+      ],
+      [
+        { capturedAt: '2026-12-19T10:00:00.000Z' },
+        /expected\.json is for another capture/
+      ]
+    ]
+    for (const [committed, reason] of cases) {
+      const { deps, testFile, fake } = await secretBench(
+        "async () => 'passed'",
+        committed
+      )
+      const answer = await runTest(deps, options(testFile))
+      assert.equal(answer.status, 'blocked')
+      assert.equal(answer.exitCode, 2)
+      assert.match(answer.reason ?? '', reason)
+      assert.equal(answer.secretWorlds, undefined)
+      assert.deepEqual(deps.events, [`fetch ${WORLD}`])
+      assert.ok(!fake.devices.seen.some(row => row.method !== 'GET'))
+    }
+  })
+
+  it('blocks a spec that imports a rig that sends, with no build, stack or lease', async () => {
+    const { deps, testFile, fake, checkout } = await secretBench(
+      "async () => 'passed'"
+    )
+    const rig = join(checkout, 'e2e', 'rigs', 'sendCrypto.ts')
+    mkdirSync(dirname(rig), { recursive: true })
+    writeFileSync(rig, 'export const sendCrypto = 1\n')
+    writeFileSync(
+      testFile,
+      `import { sendCrypto } from '../../../rigs/sendCrypto'\n${readFileSync(
+        testFile,
+        'utf8'
+      )}`
+    )
+    const answer = await runTest(deps, options(testFile))
+    assert.equal(answer.status, 'blocked')
+    assert.equal(answer.exitCode, 2)
+    assert.equal(
+      answer.reason,
+      'tests/accounts/login/wallets.e2e.ts:1: secret-spend: imports sendCrypto, a rig that sends'
+    )
+    assert.deepEqual(deps.events, [])
+    assert.deepEqual(fake.devices.seen, [])
+  })
+
+  /** The run's clears, uninstalls and releases, in order. */
+  const ends = (fake: ReturnType<typeof fakeMason>): string[] =>
+    fake.devices.seen.flatMap(({ method, path }) =>
+      method === 'POST' && path.endsWith('/commands/clearState')
+        ? ['clear']
+        : method === 'DELETE' && /\/apps\/[^/]+$/.test(path)
+        ? ['uninstall']
+        : method === 'DELETE' && /^leases\/[^/]+$/.test(path)
+        ? ['release']
+        : []
+    )
+
+  it('clears the app it signed in, before the release', async () => {
+    const { deps, testFile, fake } = await secretBench(
+      "async ctx => { ctx.account('user') }"
+    )
+    const answer = await runTest(deps, options(testFile))
+    assert.equal(answer.status, 'passed', answer.reason)
+    // The install's two uninstalls and the stack link's clear, then the
+    // clear after the scenario:
+    assert.deepEqual(ends(fake), [
+      'uninstall',
+      'uninstall',
+      'clear',
+      'clear',
+      'release'
+    ])
+    assert.ok(
+      deps.lines.includes(
+        `${IOS}: clearState co.edgesecure.app, signed in to a secret world`
+      ),
+      deps.lines.join('\n')
+    )
+  })
+
+  it('captures nothing as it clears the app of a scenario that shows a key or pictures', async () => {
+    for (const extra of ['showsKeys: true,', 'photos: true,']) {
+      const { deps, testFile, fake } = await secretBench(
+        "async ctx => { ctx.account('user') }",
+        {},
+        extra
+      )
+      const captures: unknown[] = []
+      fake.devices.fail = ({ path }) => {
+        if (path.endsWith('/clearState'))
+          captures.push((fake.devices.phones[0].attached as any).artifacts)
+        return undefined
+      }
+      const answer = await runTest(deps, options(testFile))
+      assert.equal(answer.status, 'passed', answer.reason)
+      // The stack link's, and the one after the scenario:
+      assert.deepEqual(captures, ['none', 'none'], extra)
+    }
+  })
+
+  it('uninstalls the app when its clear fails, and is a harness error when that fails too', async () => {
+    for (const uninstallFails of [false, true]) {
+      const { deps, testFile, fake } = await secretBench(
+        "async ctx => { ctx.account('user') }"
+      )
+      let clears = 0
+      // The stack link's clear works; the one after the scenario does not:
+      fake.devices.fail = ({ method, path }) =>
+        (path.endsWith('/clearState') && ++clears > 1) ||
+        (uninstallFails &&
+          method === 'DELETE' &&
+          path.includes('/apps/') &&
+          clears > 1)
+          ? { status: 502, code: 'DEVICE_ERROR', message: 'gone' }
+          : undefined
+      const answer = await runTest(deps, options(testFile))
+      const said = deps.lines.join('\n')
+      assert.deepEqual(
+        ends(fake).slice(-3),
+        ['clear', 'uninstall', 'release'],
+        said
+      )
+      if (!uninstallFails) {
+        assert.equal(answer.status, 'passed', said)
+        continue
+      }
+      assert.equal(answer.status, 'harness-error', said)
+      assert.equal(answer.exitCode, 3)
+      assert.match(
+        answer.reason ?? '',
+        new RegExp(
+          `^could not clear the app on ${IOS} of a secret world's sign-in: `
+        )
+      )
+      assert.equal(result(answer.runDir).status, 'harness-error')
+    }
+  })
+
+  it('keeps why the app could not be cleared when a signal ended the run', async () => {
+    const { deps, testFile, fake } = await secretBench(
+      "async ctx => { ctx.account('user'); globalThis.sendSignal() }"
+    )
+    const signals = fakeSignals()
+    deps.signals = signals
+    let sent = false
+    const shared = globalThis as { sendSignal?: () => void }
+    shared.sendSignal = () => {
+      sent = true
+      signals.send('SIGINT')
+    }
+    fake.devices.fail = ({ method, path }) =>
+      sent &&
+      (path.endsWith('/clearState') ||
+        (method === 'DELETE' && path.includes('/apps/')))
+        ? { status: 502, code: 'DEVICE_ERROR', message: 'gone' }
+        : undefined
+    try {
+      const answer = await runTest(deps, options(testFile))
+      assert.deepEqual(signals.exits, [130])
+      assert.equal(answer.status, 'harness-error')
+      const written: string = result(answer.runDir).reason
+      assert.equal(written, answer.reason)
+      assert.match(
+        written,
+        new RegExp(
+          `^could not clear the app on ${IOS} of a secret world's sign-in: .*; interrupted by SIGINT$`
+        )
+      )
+    } finally {
+      delete shared.sendSignal
+    }
+  })
+
+  it('says nothing of a check on a public world, and clears nothing after it', async () => {
+    const { deps, testFile, fake } = await bench()
+    const answer = await runTest(deps, options(testFile))
+    assert.equal(answer.status, 'passed', answer.reason)
+    assert.deepEqual(answer.secretWorlds, [])
+    assert.ok(!deps.lines.some(line => line.includes('nothing checked')))
+    assert.deepEqual(ends(fake).slice(-2), ['clear', 'release'])
+    assert.ok(!deps.lines.some(line => line.includes('signed in to a secret')))
   })
 })

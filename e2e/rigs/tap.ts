@@ -1,4 +1,4 @@
-import type { EdgeDevice, ElementSelector } from '../core/device'
+import type { EdgeDevice, ElementSelector, HierarchyNode } from '../core/device'
 import {
   ELEMENT_TIMEOUT_MS,
   findInHierarchy,
@@ -7,6 +7,26 @@ import {
 
 /** Fields that say how to wait or what to call an element, not which one it is. */
 const NOT_FINDING = ['timeout', 'label']
+
+/**
+ * What makes Mason take a value for a pattern. A dot alone does not: Mason
+ * takes it for plain text unless `*`, `+` or `?` follows it.
+ */
+export const PATTERN_CHARS = /[\\^$*+?()[\]{}|]/
+const ESCAPED_CHARS = new RegExp(`${PATTERN_CHARS.source}|\\.`, 'g')
+
+/** A text as a pattern that finds it as it is. */
+export const escapePattern = (text: string): string =>
+  text.replace(ESCAPED_CHARS, '\\$&')
+
+/** A label as a pattern for the whole of it, which only a phone takes for one. */
+export const whole = (label: string): string => `^${escapePattern(label)}$`
+
+/** The label that `whole` made a text of, if it did. */
+function labelOf(text: string = ''): string | undefined {
+  const label = text.slice(1, -1).replace(/\\(.)/g, '$1')
+  return label !== '' && whole(label) === text ? label : undefined
+}
 
 /**
  * Taps an element, once more if the first tap fails as a step, then, for a
@@ -35,13 +55,26 @@ export async function tapFirm(
     const keys = Object.keys(selector).filter(key => !NOT_FINDING.includes(key))
     const plain = keys.length === 1 && (keys[0] === 'text' || keys[0] === 'id')
     if (!plain) throw error
-    const node = findInHierarchy(await device.hierarchy(), selector)
+    // It compares a text as it is, so `^Next$` is looked for as `Next`:
+    const label = labelOf(selector.text)
+    const node = findInHierarchy(
+      await device.hierarchy(),
+      label == null ? selector : { text: label }
+    )
     if (node?.bounds == null) throw error
-    const { x, y, width, height } = node.bounds
-    await device.tapOn({
-      point: `${Math.round(x + width / 2)}, ${Math.round(y + height / 2)}`
-    })
+    await tapCenter(device, { bounds: node.bounds })
   }
+}
+
+/** Taps the middle of an element, by the bounds the hierarchy gave for it. */
+export async function tapCenter(
+  device: EdgeDevice,
+  { bounds }: { bounds: NonNullable<HierarchyNode['bounds']> }
+): Promise<void> {
+  const { x, y, width, height } = bounds
+  await device.tapOn({
+    point: `${Math.round(x + width / 2)}, ${Math.round(y + height / 2)}`
+  })
 }
 
 /**

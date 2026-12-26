@@ -35,6 +35,7 @@ import {
 import { checkpointCalls, lintCheckpoints, lintGoldens } from './lint'
 import { manifestProblem, renderManifest, writeManifest } from './manifest'
 import { globToRegExp, selectScenarios } from './select'
+import { validateTree } from './validate'
 
 let dir: string
 beforeEach(() => {
@@ -151,16 +152,36 @@ describe('normalizedNeeds', () => {
           apps: ['edge-android']
         }
       ],
+      world: 'fixture',
+      funds: false,
       fixtures: ['hello'],
       secrets: ['partner'],
       cli: false,
+      photos: false,
+      showsKeys: false,
       stack: 'isolated',
       stackOptions: {},
-      minutes: 5
+      minutes: { hello: 5 }
     })
     expect(normalizedNeeds({ ...hello, fixtures: undefined }).fixtures).toEqual(
       []
     )
+  })
+
+  it("gives every scenario's own minutes, from one figure or a map", () => {
+    const run = async (): Promise<void> => {}
+    const two = { ...hello, scenarios: { one: run, two: run } }
+    expect(normalizedNeeds({ ...two, minutes: 4 }).minutes).toEqual({
+      one: 4,
+      two: 4
+    })
+    const minutes = { two: 7, one: 3 }
+    expect(normalizedNeeds({ ...two, minutes }).minutes).toEqual(minutes)
+  })
+
+  it('carries the world kind and the funds mark', () => {
+    const needs = normalizedNeeds({ ...hello, world: 'fresh', funds: true })
+    expect(needs).toMatchObject({ world: 'fresh', funds: true })
   })
 
   it("passes each scenario's stack options on, a copy of the spec's", () => {
@@ -394,6 +415,102 @@ describe('goldens', () => {
           'develop',
           'master'
         ],
+        paul_addE2eTests: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eTests1: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eTests2: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2ePlatform: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2ePlatform1: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eTests3: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eTests4: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eSettings1: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eSettings: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eCrossDevice: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eCrossDevice1: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eCrossDevice2: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eWallets: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eWallets1: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eWallets2: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
+        paul_addE2eWallets3: [
+          'paul_e2eTesting',
+          'paul_e2eHarness',
+          'develop',
+          'master'
+        ],
         '*': ['develop', 'master']
       }
     })
@@ -463,6 +580,18 @@ describe('the golden and AI lint', () => {
         rule: 'golden-tolerance',
         text: 'c: maxDifferingPercent 2 is above 1'
       }
+    ])
+  })
+
+  it('rejects a golden or an AI check on a checkpoint that takes no screenshot', () => {
+    const text = [
+      "await ctx.checkpoint('a', { screenshot: false, golden: {} })",
+      "await ctx.checkpoint('b', { screenshot: false, compare: 'ai', prompt: 'p' })",
+      "await ctx.checkpoint('c', { screenshot: false, expect: [{ text: 'x' }] })"
+    ].join('\n')
+    expect(lintCheckpoints('t.ts', text).map(v => [v.line, v.rule])).toEqual([
+      [1, 'judged-without-screenshot'],
+      [2, 'judged-without-screenshot']
     ])
   })
 
@@ -548,6 +677,8 @@ describe('manifest', () => {
       kind: 'e2e',
       covers: hello.covers,
       stack: 'isolated',
+      world: 'fixture',
+      funds: false,
       fixtures: ['hello'],
       surfaces: {
         'ios-app': {
@@ -586,7 +717,26 @@ describe('manifest', () => {
     expect(manifestProblem(dir, SPECS)).toBeUndefined()
     expect(manifestProblem(dir, [SPECS[0]])).toBeDefined()
     // The committed manifest is current:
-    expect(manifestProblem(E2E_DIR, SPECS)).toBeUndefined()
+    const { specs } = validateTree(E2E_DIR, false)
+    expect(manifestProblem(E2E_DIR, specs)).toBeUndefined()
+  })
+
+  it("gives each scenario its own minutes, its spec's world kind and funds", () => {
+    const run = async (): Promise<void> => {}
+    const spec: EdgeE2eSpec = {
+      ...hello,
+      world: 'secret',
+      funds: true,
+      minutes: { one: 3, two: 7 },
+      scenarios: { one: run, two: run }
+    }
+    const { scenarios } = JSON.parse(
+      renderManifest(E2E_DIR, [{ file: SPECS[0].file, spec }])
+    )
+    expect(scenarios).toMatchObject([
+      { minutes: 3, world: 'secret', funds: true },
+      { minutes: 7, world: 'secret', funds: true }
+    ])
   })
 })
 
