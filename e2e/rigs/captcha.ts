@@ -377,9 +377,9 @@ function widgetBox(root: HierarchyNode, { size }: Widget, box: Box): Box {
  * Taps the checkbox of a provider's widget: by its element, or where the
  * page draws it on a phone that lists no such element. Procaptcha's is only
  * ever tapped by its element, once that is there, and a phone that never
- * lists it is a harness error (`waitForCheckbox`). For the others the log says
- * which way it was, since a tap at a fixed point can miss a widget whose
- * provider has changed it.
+ * lists it is a harness error (`waitForCheckbox`). The log says which way it
+ * was, since a tap at a fixed point can miss a widget whose provider has
+ * changed it.
  */
 export async function tapWidget(
   ctx: EdgeE2eContext,
@@ -388,6 +388,7 @@ export async function tapWidget(
 ): Promise<void> {
   if (provider === 'procaptcha') {
     await tapCenter(ctx.device(role), await waitForCheckbox(ctx, role))
+    ctx.log(`tapped the ${provider} widget by its element`)
     return
   }
   const { elements, checkboxAt } = TAP_TARGETS[provider]

@@ -592,8 +592,10 @@ describe("tapWidget on procaptcha's checkbox", () => {
     ]
   ])('taps it in %s', async (_, page, point) => {
     const device = phone(() => [page])
-    await settle(tapWidget(contextOf(device), 'procaptcha', 'phone'))
+    const logs: string[] = []
+    await settle(tapWidget(contextOf(device, logs), 'procaptcha', 'phone'))
     expect(device.steps()).toEqual(['hierarchy', `tapOn ${point}`])
+    expect(logs).toEqual([byElement('procaptcha')])
   })
 
   it.each<[string, HierarchyNode[]]>([
