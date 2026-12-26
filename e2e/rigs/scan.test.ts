@@ -54,13 +54,16 @@ interface PhoneOptions {
   /** What Scan QR opens. */
   scanOpens?: Scene
   albumOpens?: Scene
-  /** Whether the picker closes once an image is chosen. */
+  /**
+   * Whether the app closes the picker once an image is chosen. An iPhone's
+   * that stays open then shows none of the library.
+   */
   comesBack?: boolean
   hasDone?: boolean
-  /** The taps on an image that Android's picker loses. */
+  /** The taps on an image that the picker loses. */
   lostTaps?: number
-  /** The characters that typing in the scanner's field loses at its end. */
-  dropped?: number
+  /** What the scanner's field makes of the text typed in it. */
+  mistype?: (text: string) => string
   /** What Mason answers that the scanner's field holds, if not what it does. */
   fieldSaid?: string
   /** The scanner says that the image chosen holds no code. */
@@ -86,7 +89,7 @@ function makePhone(options: PhoneOptions = {}): Phone {
     hasDone = true,
     lostTaps = 0,
     toasts = false,
-    dropped = 0,
+    mistype = text => text,
     fieldSaid,
     blankOpenings = 0,
     hasBack = true,
@@ -96,6 +99,7 @@ function makePhone(options: PhoneOptions = {}): Phone {
   let scene = options.scene ?? 'wallets'
   let agreed = false
   let isChosen = false
+  let isTaken = false
   let lost = 0
   let scrolled = 0
   let openings = 0
@@ -134,6 +138,7 @@ function makePhone(options: PhoneOptions = {}): Phone {
             () => {
               scene = albumOpens
               scrolled = 0
+              isTaken = false
               openings++
             }
           ],
@@ -153,7 +158,7 @@ function makePhone(options: PhoneOptions = {}): Phone {
           ...(isChosen && hasDone
             ? [['Done', back] as [string, () => void]]
             : []),
-          ...(openings > blankOpenings ? library : [SOMEONES])
+          ...(openings > blankOpenings && !isTaken ? library : [SOMEONES])
             .slice(scrolled, scrolled + 9)
             .map((label, place): [string, () => void] => [
               label,
@@ -162,8 +167,10 @@ function makePhone(options: PhoneOptions = {}): Phone {
                 if (isFootCovered && place >= 6 && !isAtTop) return
                 if (lost++ < lostTaps) return
                 picked.push(label)
-                if (platform === 'ios') back()
-                else isChosen = true
+                if (platform === 'ios') {
+                  isTaken = true
+                  back()
+                } else isChosen = true
               }
             ])
         ]
@@ -254,7 +261,7 @@ function makePhone(options: PhoneOptions = {}): Phone {
   const { inputText } = device
   device.inputText = async (params: any) => {
     const text: string = params.text
-    typed = text.slice(0, text.length - dropped)
+    typed = mistype(text)
     return await inputText(params)
   }
   device.screenshot = async () => {
@@ -391,6 +398,25 @@ describe('scanPhoto', () => {
     })
   }
 
+  it("blames the tap when an iPhone's picker still has the image, and taps once", async () => {
+    const phone = makePhone({
+      scene: 'scanner',
+      library: [...eleven, SOMEONES],
+      lostTaps: 1
+    })
+    const error = await scan(phone, 'ios')
+    expect(error).toBeInstanceOf(HarnessError)
+    expect(error.message).toBe(
+      'The tap on the image image0 picked nothing: the picker is still open with the image in it'
+    )
+    expect(phone.picked).toEqual([])
+    expect(phone.peeks).toEqual([])
+    const taps = phone.device
+      .steps()
+      .filter(step => step === `tapOn ${image(0).mark}`)
+    expect(taps).toHaveLength(1)
+  })
+
   it('taps nothing when another app is in front', async () => {
     const phone = makePhone({ scene: 'scanner', library: eleven })
     phone.device.foregroundApp = async () => 'the home screen'
@@ -476,11 +502,33 @@ describe('scanPhoto', () => {
       expect(count(phone, 'tapOn Album')).toBe(2)
     })
 
-    it('gives the same failure when it does not close', async () => {
+    const NOT_BACK =
+      'The app did not come back from the picker, which did not show the image image0'
+
+    it("is the app's failure when the app does not come back from it", async () => {
       const { phone, error } = await run({ blankOpenings: 1, hasBack: false })
+      expect(error).toBeInstanceOf(CheckpointFailure)
+      expect(error.message).toBe(NOT_BACK)
+      expect(count(phone, 'tapOn Album')).toBe(1)
+    })
+
+    it("is the app's failure when the app died and the home screen is there", async () => {
+      const { phone, error } = await run({ blankOpenings: 1 }, (_, asked) =>
+        asked === 1 ? DEVELOP_APP_ID : 'the launcher'
+      )
+      expect(error).toBeInstanceOf(CheckpointFailure)
+      expect(error.message).toBe(NOT_BACK)
+      expect(count(phone, 'tapOn Album')).toBe(1)
+    })
+
+    it('blames no app when the phone stops saying what is in front', async () => {
+      // It names the picker for the log, and nothing once that was closed:
+      const { phone, error } = await run({ blankOpenings: 1 }, (_, asked) =>
+        asked === 1 ? DEVELOP_APP_ID : asked <= 3 ? PICKER : undefined
+      )
       expect(error).toBeInstanceOf(HarnessError)
       expect(error).toEqual(NOT_THERE)
-      expect(count(phone, 'tapOn Album')).toBe(1)
+      expect(count(phone, 'back')).toBe(1)
     })
 
     it('gets no back while the phone does not say what is in front', async () => {
@@ -489,11 +537,22 @@ describe('scanPhoto', () => {
         // The scanner is in front for the first tap only:
         (scene, asked) => (asked === 1 ? DEVELOP_APP_ID : undefined)
       )
+      expect(error).toBeInstanceOf(HarnessError)
       expect(error).toEqual(NOT_THERE)
       expect(count(phone, 'back')).toBe(0)
       expect(logs).toEqual([
         'the picker: no image0, with an unknown app in front; opening it again'
       ])
+    })
+
+    it('blames no app for a picker that it did not send back', async () => {
+      // The phone says what is in front only after the look for the log:
+      const { phone, error } = await run({ blankOpenings: 1 }, (_, asked) =>
+        asked === 1 ? DEVELOP_APP_ID : asked <= 4 ? undefined : PICKER
+      )
+      expect(error).toBeInstanceOf(HarnessError)
+      expect(error).toEqual(NOT_THERE)
+      expect(count(phone, 'back')).toBe(0)
     })
 
     it('gets its back when the phone says it on the second ask', async () => {
@@ -597,6 +656,29 @@ describe('scanPhotoWithoutCode', () => {
       )
     })
   }
+})
+
+describe('scanPhotoWithoutCode on an iPhone', () => {
+  it('blames the tap when the picker still has the image', async () => {
+    const label = 'Photo, March 14, 2041, 04:21'
+    const phone = makePhone({
+      scene: 'scanner',
+      library: [label, SOMEONES],
+      lostTaps: 1,
+      toasts: true
+    })
+    const error: any = await scanPhotoWithoutCode(
+      makeDeviceContext(phone.device, 'ios'),
+      { name: 'plain', mark: `^${label}$` },
+      'phone',
+      clock
+    ).catch((error: unknown) => error)
+    expect(error).toBeInstanceOf(HarnessError)
+    expect(error.message).toBe(
+      'The tap on the image plain picked nothing: the picker is still open with the image in it'
+    )
+    expect(phone.peeks).toEqual([])
+  })
 })
 
 describe('payeeWallets', () => {
@@ -739,18 +821,65 @@ describe('scanText', () => {
     }
   )
 
-  it('submits nothing the field does not hold, and quotes none of it', async () => {
-    const { device, scene } = makePhone({ scene: 'scanner', dropped: 1 })
-    const error: any = await scanText(
-      makeDeviceContext(device),
-      'a scanned text',
-      'phone',
-      makeFakeClock().clock
-    ).catch((error: unknown) => error)
-    expect(error).toBeInstanceOf(CheckpointFailure)
-    expect(error.message).toContain("The scanner's text field does not hold")
-    expect(error.message).not.toContain('a scanned')
-    expect(device.steps()).not.toContain('tapOn ^Submit$')
-    expect(scene()).toBe('input')
+  it.each<[string, (text: string) => string, string]>([
+    [
+      'its last character',
+      text => text.slice(0, -1),
+      '1 of 14 characters missing, the first difference at character 14'
+    ],
+    [
+      'three in the middle',
+      text => text.slice(0, 4) + text.slice(7),
+      '3 of 14 characters missing, the first difference at character 5'
+    ],
+    [
+      'all of it',
+      () => '',
+      '14 of 14 characters missing, the first difference at character 1'
+    ],
+    [
+      'none, but holds another',
+      text => text.replace('s', 'x'),
+      '0 of 14 characters missing, the first difference at character 3'
+    ],
+    [
+      'none, and holds more',
+      text => `${text}!!`,
+      '2 characters more than the 14 typed, the first difference at character 15'
+    ]
+  ])(
+    'submits nothing when the field lost %s, and says where, quoting none of it',
+    async (_, mistype, where) => {
+      const { device, scene } = makePhone({ scene: 'scanner', mistype })
+      const error: any = await scanText(
+        makeDeviceContext(device),
+        'a scanned text',
+        'phone',
+        makeFakeClock().clock
+      ).catch((error: unknown) => error)
+      expect(error).toBeInstanceOf(CheckpointFailure)
+      expect(error.message).toBe(
+        `The scanner's text field does not hold what was typed (${where}): the phone dropped typed text or the app wrote over it, which cannot be told apart here`
+      )
+      expect(device.steps()).not.toContain('tapOn ^Submit$')
+      expect(scene()).toBe('input')
+    }
+  )
+
+  it('says so when the field has gone', async () => {
+    const { device } = makePhone({ scene: 'scanner', fieldSaid: '' })
+    device.hierarchy = async () => ({ children: [{ text: 'Assets' }] })
+    await expect(
+      scanText(
+        makeDeviceContext(device),
+        'a scanned text',
+        'phone',
+        makeFakeClock().clock
+      )
+    ).rejects.toThrow(
+      new CheckpointFailure(
+        "The scanner's text field was not on the screen after the text was typed"
+      )
+    )
   })
 })

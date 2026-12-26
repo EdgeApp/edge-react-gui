@@ -6,6 +6,7 @@ import {
   type EdgeDevice,
   ELEMENT_TIMEOUT_MS,
   findInHierarchy,
+  frontAppOf,
   hierarchyTexts,
   requireInFront,
   stepPassed
@@ -105,12 +106,14 @@ async function isPickerOpen(
 }
 
 /**
- * Leaves Android's picker for the scanner, which stays open behind it. False
- * when the app does not come back in front. A phone that does not say what is
- * in front gets no `back`, which would close the scanner instead.
+ * Leaves Android's picker, which showed no such image, for the scanner behind
+ * it. The app has failed when it does not come back in front. A phone that
+ * does not say what is in front gets no `back`, which would close the scanner
+ * instead, and shows no failure of the app's: then this answers false.
  */
 async function closePicker(
   ctx: EdgeE2eContext,
+  image: LibraryImage,
   front: string | undefined,
   role?: string,
   clock?: WaitClock
@@ -122,8 +125,11 @@ async function closePicker(
     await requireInFront(device, ctx.app(role), 'the scan', clock?.sleep)
     return true
   } catch (error: unknown) {
-    if (error instanceof CheckpointFailure) return false
-    throw error
+    if (!(error instanceof CheckpointFailure)) throw error
+    if (front == null || (await frontAppOf(device)) == null) return false
+    throw new CheckpointFailure(
+      `The app did not come back from the picker, which did not show the image ${image.name}`
+    )
   }
 }
 
@@ -132,8 +138,8 @@ async function closePicker(
  * there. On one iPhone a tap on the center of an image in the picker's bottom
  * row was answered as passed and picked nothing, each time, while one near its
  * top picked it. The look gives the image's size alone: the tap finds the image
- * again, and its point counts from the image's corner, so it cannot land on
- * somebody's picture when the picker has moved in between.
+ * again by its mark, and its point counts from the corner of what it finds, so
+ * a picker that moved after the look does not put it on somebody's picture.
  */
 async function tapNearTop(
   device: EdgeDevice,
@@ -204,10 +210,11 @@ async function openPicker(
  * On the scanner `openScanner` has opened, picks the image from the phone's
  * photo library. Android's picker can stay without an image that is on the
  * phone, so there it is closed and opened once more, which also starts it
- * again at its top. Only the image's mark is looked for and tapped. The phones
- * are shared, so nothing here reads the screen whole while the picker is open
- * or passes on Mason's words for a failed step, which quote the labels of
- * other people's pictures: hence `stepPassed`.
+ * again at its top. Of the pictures, only the one with the image's mark is
+ * looked for and tapped, on an iPhone at a point inside it. The phones are
+ * shared, so nothing here reads the screen whole while the picker is open or
+ * passes on Mason's words for a failed step, which quote the labels of other
+ * people's pictures: hence `stepPassed`.
  */
 async function pickPhoto(
   ctx: EdgeE2eContext,
@@ -218,21 +225,21 @@ async function pickPhoto(
   const device = ctx.device(role)
   const platform = ctx.platform(role)
   const isOpen = async (): Promise<boolean> => await isPickerOpen(ctx, role)
-  const isTapped = async (): Promise<boolean> => {
+  const openAndTap = async (): Promise<boolean> => {
     await openPicker(ctx, role, clock)
     return await tapInPicker(device, image.mark, platform, isOpen)
   }
-  let isPicked = await isTapped()
+  let isPicked = await openAndTap()
   if (!isPicked && platform === 'android') {
-    const front =
-      (await device.foregroundApp()) ?? (await device.foregroundApp())
+    const front = await frontAppOf(device)
     ctx.log(
       `the picker: no ${image.name}, with ${
         front ?? 'an unknown app'
       } in front; opening it again`
     )
     isPicked =
-      (await closePicker(ctx, front, role, clock)) && (await isTapped())
+      (await closePicker(ctx, image, front, role, clock)) &&
+      (await openAndTap())
     if (isPicked) ctx.log(`the picker: ${image.name} was there the second time`)
   }
   if (!isPicked)
@@ -258,6 +265,32 @@ async function pickPhoto(
 }
 
 /**
+ * Once the app did not go on after the tap on an image: a tap that picked
+ * nothing is the harness's failure. An iPhone's picker that is still open with
+ * the image in it shows one, since the app closes the picker before it does
+ * anything else with a pick. Android's picker has taken its Done by then.
+ */
+async function requirePicked(
+  ctx: EdgeE2eContext,
+  image: LibraryImage,
+  role?: string
+): Promise<void> {
+  if (ctx.platform(role) === 'android') return
+  const isLost =
+    (await isPickerOpen(ctx, role)) &&
+    (await stepPassed(
+      async () =>
+        await ctx
+          .device(role)
+          .assertVisible({ text: image.mark, timeout: PICKED_MS })
+    ))
+  if (isLost)
+    throw new HarnessError(
+      `The tap on the image ${image.name} picked nothing: the picker is still open with the image in it`
+    )
+}
+
+/**
  * On the scanner `openScanner` has opened, scans the image from the phone's
  * photo library, and returns once the system's picker is gone.
  */
@@ -278,8 +311,9 @@ export async function scanPhoto(
       async () =>
         await device.assertNotVisible({ text: '^Cancel$', timeout: SCANNER_MS })
     )
-    if (!isGone) throw new CheckpointFailure(failure())
-    return
+    if (isGone) return
+    await requirePicked(ctx, image, role)
+    throw new CheckpointFailure(failure())
   }
   const isOpen = async (): Promise<boolean> => await isPickerOpen(ctx, role)
   await pollUntil(isOpen, isStillOpen => (isStillOpen ? undefined : true), {
@@ -311,10 +345,26 @@ export async function scanPhotoWithoutCode(
     async () =>
       await device.assertVisible({ text: MISSING_QR, timeout: SCANNER_MS })
   )
-  if (!isSaid)
-    throw new CheckpointFailure(
-      `The scanner did not say "${MISSING_QR}" of the image ${image.name}`
-    )
+  if (isSaid) return
+  await requirePicked(ctx, image, role)
+  throw new CheckpointFailure(
+    `The scanner did not say "${MISSING_QR}" of the image ${image.name}`
+  )
+}
+
+/**
+ * How a field's text differs from what was typed, in numbers alone, since
+ * either text can hold an address or a secret.
+ */
+function differenceOf(held: string, typed: string): string {
+  let same = 0
+  while (same < typed.length && held[same] === typed[same]) same++
+  const missing = typed.length - held.length
+  const count =
+    missing < 0
+      ? `${-missing} characters more than the ${typed.length} typed`
+      : `${missing} of ${typed.length} characters missing`
+  return `${count}, the first difference at character ${same + 1}`
 }
 
 /**
@@ -323,8 +373,8 @@ export async function scanPhotoWithoutCode(
  * then fail on the link. Mason's answer about the field alone has its text,
  * and spares an iPhone a read of the whole screen, which takes seconds; only
  * when that text differs is the screen read, until it shows the text or the
- * time is up. The failure quotes neither, since a link can hold an address or
- * a secret.
+ * time is up. The failure says where the last read's text differs, and quotes
+ * neither.
  */
 export async function scanText(
   ctx: EdgeE2eContext,
@@ -342,21 +392,28 @@ export async function scanText(
     optional: true,
     timeout: ELEMENT_TIMEOUT_MS
   })
+  let held: string | undefined
   const isTyped =
     field?.text === text ||
     (await readScreen(
       device,
-      screen =>
-        elementsIn(screen).some(
-          element => element.id === TEXT_INPUT_ID && element.text === text
-        )
-          ? true
-          : undefined,
+      screen => {
+        const texts = elementsIn(screen)
+          .filter(({ id }) => id === TEXT_INPUT_ID)
+          .map(element => element.text ?? '')
+        held = texts.find(shown => shown !== '') ?? texts[0]
+        return texts.includes(text) ? true : undefined
+      },
       { ...timing, limitMs: ELEMENT_TIMEOUT_MS }
     )) === true
   if (!isTyped)
     throw new CheckpointFailure(
-      `The scanner's text field does not hold what was typed: ${MISTYPED}`
+      held == null
+        ? "The scanner's text field was not on the screen after the text was typed"
+        : `The scanner's text field does not hold what was typed (${differenceOf(
+            held,
+            text
+          )}): ${MISTYPED}`
     )
   await tapFirm(device, { text: whole('Submit') })
   await device.waitForAnimationToEnd({})

@@ -206,12 +206,11 @@ export function findInHierarchy(
   }
 }
 
-/** Whether the app is in front. A device that cannot tell is asked once more. */
-async function isInFront(device: EdgeDevice, appId: string): Promise<boolean> {
-  return (
-    ((await device.foregroundApp()) ?? (await device.foregroundApp())) === appId
-  )
-}
+/** The app in front. A device that cannot tell is asked once more. */
+export const frontAppOf = async (
+  device: EdgeDevice
+): Promise<string | undefined> =>
+  (await device.foregroundApp()) ?? (await device.foregroundApp())
 
 /**
  * How long a system prompt may stand before the app. A phone then has the
@@ -229,7 +228,7 @@ export async function requireInFront(
   const intervalMs = 1000
   await poll(
     'app in front',
-    async () => ((await isInFront(device, appId)) ? true : undefined),
+    async () => ((await frontAppOf(device)) === appId ? true : undefined),
     {
       tries: IN_FRONT_MS / intervalMs + 1,
       intervalMs,
