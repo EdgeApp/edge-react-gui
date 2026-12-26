@@ -49,16 +49,21 @@ jest.mock('../../../rigs/walletMenu', () => ({
 
 startEachAfresh()
 
+const PEER_ROWS = WALLET_TYPE_ROWS.filter(({ phoneCode }) => phoneCode == null)
 /** One wallet of each row the CLI loads, as the peer lists them. */
-const ALL = WALLET_TYPE_ROWS.filter(({ phoneCode }) => phoneCode == null).map(
-  ({ name, type }, i) => ({ id: `${i}`, name, type })
-)
+const ALL = PEER_ROWS.map(({ name, type }, i) => ({ id: `${i}`, name, type }))
+const isSegwitRow = (id: string): boolean =>
+  PEER_ROWS[Number(id)]?.format === 'bip49'
 
-const run = async (peer: FakePeerWallets): Promise<WalletRun> =>
+const run = async (
+  peer: FakePeerWallets,
+  isSegwit = isSegwitRow
+): Promise<WalletRun> =>
   await runWalletSpec(spec.scenarios.dataDriven, {
     steps: mockSteps,
     plugins: CLI_WALLET_PLUGINS,
-    peer: () => peer
+    peer: () => peer,
+    isSegwit
   })
 
 describe('the spec of every wallet type', () => {
@@ -110,5 +115,29 @@ describe('the spec of every wallet type', () => {
     expect(error).toBeInstanceOf(CheckpointFailure)
     expect(String(error)).toContain(`within 150 s: ${message}`)
     expect(steps.some(step => step.startsWith('find '))).toBe(false)
+  })
+
+  it.each<[string, boolean, string]>([
+    ['Segwit', true, 'bip49 and bip49'],
+    ['no Segwit', false, 'bip44 and bip44']
+  ])(
+    'fails, and names the type, when both rows of one made %s',
+    async (_, made, has) => {
+      const { error } = await run({ loaded: ALL }, id =>
+        PEER_ROWS[Number(id)].type === 'wallet:litecoin'
+          ? made
+          : isSegwitRow(id)
+      )
+      expect(error).toEqual(
+        new CheckpointFailure(
+          `Wallets were created in the wrong format: wallet:litecoin in ${has}, not bip49 and bip44`
+        )
+      )
+    }
+  )
+
+  it('takes the two formats of a type in either order', async () => {
+    const { error } = await run({ loaded: [...ALL].reverse() })
+    expect(error).toBeUndefined()
   })
 })

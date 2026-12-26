@@ -12,6 +12,7 @@ import type { EdgeE2eContext } from '../core/context'
 import { CheckpointFailure } from '../core/result'
 import { poll } from '../core/serverChecks'
 import { cliOk } from './edgeCli'
+import type { WalletFormat } from './walletTypes'
 
 /** A wallet of the account the CLI is signed in to. */
 const asPeerWallet = asObject({
@@ -111,6 +112,31 @@ export async function peerAddress(
   if (addresses.length === 0)
     throw new CheckpointFailure('edge-cli get-addresses answered no address')
   return addresses[0].publicAddress
+}
+
+/** The same answer's kinds of address, such as `segwitAddress`. */
+const asAddressTypesAnswer = asObject({
+  addresses: asArray(asObject({ addressType: asString }))
+})
+
+/**
+ * The format of one of the peer's wallets, of a type the app offers in two.
+ * The CLI does not name it, but only a Segwit wallet has a `segwitAddress`.
+ */
+export async function peerFormat(
+  ctx: EdgeE2eContext,
+  walletId: string
+): Promise<WalletFormat> {
+  const { addresses } = await cliOk(
+    ctx,
+    ['get-addresses', `--wallet-id=${walletId}`],
+    asAddressTypesAnswer
+  )
+  if (addresses.length === 0)
+    throw new CheckpointFailure('edge-cli get-addresses answered no address')
+  return addresses.some(({ addressType }) => addressType === 'segwitAddress')
+    ? 'bip49'
+    : 'bip44'
 }
 
 /**

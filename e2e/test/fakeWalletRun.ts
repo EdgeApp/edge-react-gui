@@ -52,6 +52,8 @@ export interface WalletRunOptions {
   peer: () => FakePeerWallets
   /** A wallet's first address, by its id. */
   addressOf?: (walletId: string) => string
+  /** Whether a wallet has a Segwit address as well; none has by default. */
+  isSegwit?: (walletId: string) => boolean
   /** What `ctx.oneRunPrivateKey` answers for a wallet type. */
   privateKey?: (walletType: string) => OneRunKey
   /** What `ctx.standingKeys` answers. */
@@ -91,6 +93,7 @@ export async function runWalletSpec(
     plugins,
     peer,
     addressOf = () => '',
+    isSegwit = () => false,
     privateKey = () => ({ key: '', importsInto: [], isAddress: () => false }),
     standing = FAKE_STANDING,
     transactions = (): FakePeerTransactions => ({ count: 0 }),
@@ -133,7 +136,15 @@ export async function runWalletSpec(
       onLogin()
     } else if (command === 'get-addresses') {
       const id = option.replace('--wallet-id=', '')
-      answer = { addresses: [{ publicAddress: addressOf(id) }] }
+      const publicAddress = addressOf(id)
+      answer = {
+        addresses: [
+          ...(isSegwit(id)
+            ? [{ addressType: 'segwitAddress', publicAddress }]
+            : []),
+          { addressType: 'publicAddress', publicAddress }
+        ]
+      }
     } else if (command === 'get-num-transactions') {
       answer = { numTransactions: transactions(flag('wallet-id')).count }
     } else if (command === 'get-transactions') {
