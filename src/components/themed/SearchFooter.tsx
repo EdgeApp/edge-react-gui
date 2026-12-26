@@ -105,6 +105,9 @@ export const SearchFooter: React.FC<SearchFooterProps> = props => {
         verticalRem={0.5}
         autoCorrect={false}
         testID={name}
+        traceField={
+          name === 'WalletListScene-SearchFooter' ? 'walletList' : undefined
+        }
       />
     </SceneFooterWrapper>
   )

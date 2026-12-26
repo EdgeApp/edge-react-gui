@@ -455,6 +455,7 @@ const CreateWalletSelectCryptoComponent: React.FC<Props> = (props: Props) => {
               setSearchTerm('')
             }}
             onSubmitEditing={handleSubmitEditing}
+            traceField="createList"
           />
           <FlatList
             automaticallyAdjustContentInsets={false}

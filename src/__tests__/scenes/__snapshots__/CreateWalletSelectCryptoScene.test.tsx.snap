@@ -671,8 +671,10 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                 ]
               }
               onBlur={[Function]}
+              onChange={[Function]}
               onChangeText={[Function]}
               onFocus={[Function]}
+              onKeyPress={[Function]}
               onSubmitEditing={[Function]}
               placeholder="Search Wallets"
               placeholderTextColor="rgba(255, 255, 255, .5)"

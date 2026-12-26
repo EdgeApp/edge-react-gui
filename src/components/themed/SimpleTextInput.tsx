@@ -19,6 +19,7 @@ import {
   useLayoutStyle
 } from '../../hooks/useLayoutStyle'
 import { lstrings } from '../../locales/strings'
+import { type TextTraceField, traceText } from '../../util/textTrace'
 import { EdgeTouchableWithoutFeedback } from '../common/EdgeTouchableWithoutFeedback'
 import {
   type AnimatedIconComponent,
@@ -87,6 +88,10 @@ export interface SimpleTextInputProps extends LayoutStyleProps {
 
   // Whether the text input is disabled. If 'true', the component will be grayed out.
   disabled?: boolean // Defaults to 'false'
+
+  /** THROWAWAY: records what passes through this field. Never set it on a
+   * field that can hold a secret. */
+  traceField?: TextTraceField
 }
 
 /**
@@ -135,6 +140,7 @@ export const SimpleTextInput = React.forwardRef<
     secureTextEntry,
     active,
     testID,
+    traceField,
     ...layoutProps
   } = props
   const theme = useTheme()
@@ -151,7 +157,19 @@ export const SimpleTextInput = React.forwardRef<
   const [isFocused, setIsFocused] = React.useState(false)
 
   const valueRef = useSharedValue(value)
+  const lastEventCount = React.useRef(0)
+  traceText(traceField, 'render', { value, events: lastEventCount.current })
+  React.useLayoutEffect(() => {
+    traceText(traceField, 'commit', { value, events: lastEventCount.current })
+  })
+  React.useEffect(() => {
+    traceText(traceField, 'mount')
+    return () => {
+      traceText(traceField, 'unmount')
+    }
+  }, [traceField])
   const handleChangeText = (value: string): void => {
+    traceText(traceField, 'changeText', { text: value })
     valueRef.value = value
     if (onChangeText != null) onChangeText(value)
   }
@@ -162,6 +180,7 @@ export const SimpleTextInput = React.forwardRef<
     if (inputRef.current != null) inputRef.current.blur()
   }
   function clear(): void {
+    traceText(traceField, 'clear')
     if (inputRef.current != null) inputRef.current.clear()
     handleChangeText('')
     if (blurOnClear) blur()
@@ -174,6 +193,7 @@ export const SimpleTextInput = React.forwardRef<
     return inputRef.current != null ? inputRef.current.isFocused() : false
   }
   function setNativeProps(nativeProps: object): void {
+    traceText(traceField, 'outsideWrite', { nativeProps })
     if (inputRef.current != null) inputRef.current.setNativeProps(nativeProps)
   }
 
@@ -183,11 +203,14 @@ export const SimpleTextInput = React.forwardRef<
   // TextInput's text value using `setNativeProps({ text: value })`.
   // We do this only if the `value` prop from this component has changed.
   React.useEffect(() => {
-    if (inputRef.current != null && value !== valueRef.value) {
+    const last = valueRef.value
+    const isWrite = inputRef.current != null && value !== last
+    traceText(traceField, isWrite ? 'write' : 'effect', { value, last })
+    if (inputRef.current != null && value !== last) {
       valueRef.value = value
       inputRef.current.setNativeProps({ text: value })
     }
-  }, [inputRef, value, valueRef])
+  }, [inputRef, traceField, value, valueRef])
 
   React.useImperativeHandle(ref, () => ({
     blur,
@@ -386,6 +409,29 @@ export const SimpleTextInput = React.forwardRef<
             // Callbacks:
             onBlur={handleBlur}
             onChangeText={handleChangeText}
+            onChange={
+              traceField == null
+                ? undefined
+                : event => {
+                    const { eventCount, text } = event.nativeEvent
+                    lastEventCount.current = eventCount
+                    traceText(traceField, 'change', {
+                      text,
+                      eventCount,
+                      at: event.timeStamp
+                    })
+                  }
+            }
+            onKeyPress={
+              traceField == null
+                ? undefined
+                : event => {
+                    traceText(traceField, 'key', {
+                      key: event.nativeEvent.key,
+                      at: event.timeStamp
+                    })
+                  }
+            }
             onFocus={handleFocus}
             onSubmitEditing={handleSubmitEditing}
             maxLength={maxLength}
