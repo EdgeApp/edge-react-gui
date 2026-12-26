@@ -868,12 +868,21 @@ describe('apps', () => {
       platform: 'ios' as const,
       appId: IOS_APP.appId
     }
+    const outages = [
+      MasonError.of('DAEMON_UNAVAILABLE', 'x'),
+      MasonError.of('PEER_UNAVAILABLE', 'x'),
+      MasonError.fromResponse(502, ''),
+      // As the library has a connection that never came:
+      ...['ENOTFOUND', 'ENETDOWN'].map(code =>
+        Object.assign(MasonError.of('DAEMON_UNAVAILABLE', code), {
+          cause: Object.assign(new Error(code), { code })
+        })
+      )
+    ]
     for (const [error, isStopped, attaches] of [
-      [MasonError.of('DAEMON_UNAVAILABLE', 'x'), true, 2],
-      [MasonError.of('PEER_UNAVAILABLE', 'x'), true, 2],
-      [MasonError.fromResponse(502, ''), true, 2],
-      [MasonError.of('DEVICE_IN_USE', 'x'), false, 1]
-    ] as const) {
+      ...outages.map(error => [error, true, 2] as const),
+      [MasonError.of('DEVICE_IN_USE', 'x'), false, 1] as const
+    ]) {
       let asked = 0
       // Not a failure of the fake server, since the library asks again itself:
       const attach: DevicesClient['attach'] = async (...args) => {

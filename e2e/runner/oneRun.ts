@@ -357,8 +357,8 @@ export function makeOneRunKeys(deps: OneRunKeysDeps): OneRunKeys {
  * Looks for every one-run seed and private key in each file under a
  * directory, and in the files' names, in any case of its letters. Says how
  * many files it read and how many keys it found, and answers, for the reason
- * the run failed, which files have one and which it could not read: the rest
- * are searched all the same. Names only, never what was found. Answers
+ * the run failed, which files have one and which it could not read, a link
+ * among them, since none is followed: the rest are searched all the same. Names only, never what was found. Answers
  * nothing when all is well, and says nothing when the run made no key.
  */
 export function findRunKeys(

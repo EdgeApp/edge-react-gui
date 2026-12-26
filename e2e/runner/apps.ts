@@ -48,7 +48,7 @@ import { type LockOptions, withDirLock } from './compositions/dirLock'
 import { settles } from './contain'
 import type { DevicesClient } from './devices'
 import { HarnessFault } from './errors'
-import { outageOf } from './masonOutage'
+import { mayAttachAgain, outageOf } from './masonOutage'
 
 export type AppPhase = 'installApp' | 'clearState' | 'stackLink' | 'launch'
 
@@ -518,8 +518,8 @@ export const HIDE_KEYS_ATTACHES = 3
  * most `ms`, since the phone and the stack are let go after it.
  *
  * The client may be the one that sends nothing again, and its connection may
- * have closed since the scenario's last call, so an attach that meets an
- * outage (`outageOf`) is sent again. An attach is safe twice.
+ * have closed since the scenario's last call, so an attach that does not get
+ * through (`mayAttachAgain`) is sent again. An attach is safe twice.
  */
 export async function hideKeys(
   ctx: AppsContext,
@@ -537,7 +537,7 @@ export async function hideKeys(
       try {
         return await ctx.devices.attach(...args)
       } catch (error) {
-        if (tries === HIDE_KEYS_ATTACHES || outageOf(error) == null) throw error
+        if (tries === HIDE_KEYS_ATTACHES || !mayAttachAgain(error)) throw error
         ctx.say(
           `${app.deviceId}: Mason did not answer the attach that stops the app; asking again`
         )
