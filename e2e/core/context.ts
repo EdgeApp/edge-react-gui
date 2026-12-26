@@ -193,13 +193,14 @@ export interface EdgeE2eContext {
   newCredentials: () => Credentials
   /**
    * A seed nobody has used before, from a new wallet of the type (such as
-   * `wallet:bitcoin`) that the scenario's CLI makes in the account it is
-   * signed in to. The spec declares `cli: true`. Await every
-   * `ctx.freshAccount` first and never run the two at once: both work in the
-   * CLI's one saved session. A type whose key text is more than a seed is
+   * `wallet:bitcoin`) that the scenario's CLI makes in the account it is signed
+   * in to. The spec declares `cli: true`, and `showsKeys: true`, so that Mason
+   * keeps no picture of a step that fails with the seed on the screen. Await
+   * every `ctx.freshAccount` first and never run the two at once: both work in
+   * the CLI's one saved session. A type whose key text is more than a seed is
    * refused. Never send money to the seed, and never take a checkpoint that
-   * shows it: the runner hides it in what it writes itself, not in a picture
-   * or in a hierarchy that Mason saves.
+   * shows it: the runner hides it in what it writes itself, not in a picture or
+   * in a hierarchy that Mason saves.
    */
   oneRunSeed: OneRunSeed
   /**
@@ -401,6 +402,11 @@ export function makeContext(parts: ContextParts): EdgeE2eContext {
     async oneRunSeed(walletType) {
       if (parts.cli == null) {
         throw new HarnessError("ctx.oneRunSeed needs the spec's cli: true")
+      }
+      if (parts.showsKeys !== true) {
+        throw new HarnessError(
+          "ctx.oneRunSeed needs the spec's showsKeys: true"
+        )
       }
       if (parts.oneRunSeed == null) {
         throw new HarnessError('The runner gave no one-run seeds')
