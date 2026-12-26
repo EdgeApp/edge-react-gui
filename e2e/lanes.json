@@ -231,7 +231,10 @@
       "world": "fresh",
       "funds": false,
       "push": "capture",
-      "scenarios": ["accounts/login/qrLogin#photoAndText"]
+      "scenarios": [
+        "accounts/login/qrLogin#photoAndText",
+        "wallets/import/privateKey#nonPrivacy"
+      ]
     }
   ]
 }
