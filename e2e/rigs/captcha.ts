@@ -9,6 +9,7 @@ import {
   findInHierarchy,
   findNode,
   type HierarchyNode,
+  hierarchyTexts,
   isCommandFailure
 } from '../core/device'
 import { type Box, hasArea, type Region } from '../core/imageMask'
@@ -376,10 +377,11 @@ function widgetBox(root: HierarchyNode, { size }: Widget, box: Box): Box {
 /**
  * Taps the checkbox of a provider's widget: by its element, or where the
  * page draws it on a phone that lists no such element. Procaptcha's is only
- * ever tapped by its element, once that is there, and a phone that never
- * lists it is a harness error (`waitForCheckbox`). The log says which way it
- * was, since a tap at a fixed point can miss a widget whose provider has
- * changed it.
+ * ever tapped by its element, once that is there. A phone that lists the
+ * page as an empty view is then a harness error, and a page that lists other
+ * elements but no checkbox is the app's failure (`waitForCheckbox`). The log
+ * says which way it was, since a tap at a fixed point can miss a widget whose
+ * provider has changed it.
  */
 export async function tapWidget(
   ctx: EdgeE2eContext,
@@ -478,10 +480,12 @@ export async function tapRefusedWidget(
  * Waits until Procaptcha's checkbox is there to tap, and answers its box.
  * When the wait is up without one, a challenge that has gone is the app's
  * failure, and so is a checkbox that does not come back `afterTap`, once a tap
- * of the rig's own took it away. Otherwise the phone lists no checkbox on the
- * open challenge's page, as a phone that shows the page as one empty view
- * does: the app drew the challenge, and the hierarchy is missing the page, so
- * that is a harness error.
+ * of the rig's own took it away. Before any such tap, a challenge whose web
+ * view lists nothing in it is a harness error: the app drew the challenge,
+ * and the phone shows the page as one empty view. A page that lists elements
+ * but no checkbox to tap is the app's failure, and says what it listed: the
+ * page did not draw its checkbox, or Prosopo changed its widget so that
+ * `tappableCheckbox` no longer takes it.
  */
 async function waitForCheckbox(
   ctx: EdgeE2eContext,
@@ -500,10 +504,27 @@ async function waitForCheckbox(
       'The procaptcha checkbox did not come back after a tap'
     )
   }
-  throw new HarnessError(
-    'The phone listed no procaptcha checkbox to tap on the open challenge'
+  const web = findNode(last, ({ type }) => type === 'WebView')
+  if (web?.children == null || web.children.length === 0) {
+    throw new HarnessError(
+      "The phone listed the open challenge's page as an empty view"
+    )
+  }
+  const texts = hierarchyTexts(web)
+  const listed =
+    texts.length === 0
+      ? 'elements with no text'
+      : texts
+          .slice(0, LISTED_TEXTS)
+          .map(text => JSON.stringify(text))
+          .join(', ') + (texts.length > LISTED_TEXTS ? ', …' : '')
+  throw new CheckpointFailure(
+    `The procaptcha widget shows no checkbox to tap; its page lists ${listed}`
   )
 }
+
+/** How many of a page's texts a failure quotes. */
+const LISTED_TEXTS = 8
 
 /**
  * The boxes a golden of a provider's widget compares, for its

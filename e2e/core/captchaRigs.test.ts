@@ -618,29 +618,38 @@ describe("tapWidget on procaptcha's checkbox", () => {
     expect(Date.now() - started).toBeLessThan(ELEMENT_TIMEOUT_MS)
   })
 
-  const NO_CHECKBOX = new HarnessError(
-    'The phone listed no procaptcha checkbox to tap on the open challenge'
-  )
+  const noCheckbox = (listed: string): CheckpointFailure =>
+    new CheckpointFailure(
+      `The procaptcha widget shows no checkbox to tap; its page lists ${listed}`
+    )
 
   it.each<[string, string[], HierarchyNode, Error]>([
     [
       'an open challenge lists its page but never a checkbox',
       [...OPEN, LABEL],
       iosPage([label]),
-      NO_CHECKBOX
+      noCheckbox(`"form", "${LABEL}"`)
+    ],
+    [
+      'an open challenge lists the page without its widget',
+      OPEN,
+      androidPage([{ type: 'View', bounds: label.bounds }]),
+      noCheckbox('elements with no text')
     ],
     [
       // A phone that shows the page as one empty view:
       'an open challenge lists its web view empty',
       OPEN,
       { type: 'WebView', bounds: { x: 18, y: 214, width: 357, height: 319 } },
-      NO_CHECKBOX
+      new HarnessError(
+        "The phone listed the open challenge's page as an empty view"
+      )
     ],
     [
       'an open challenge lists its checkbox with an empty box only',
       [...OPEN, LABEL],
       iosPage([label, checkbox('Switch', { x: 0, y: 0, width: 0, height: 0 })]),
-      NO_CHECKBOX
+      noCheckbox(`"form", "${LABEL}", "${LABEL}"`)
     ],
     [
       'the challenge has gone',
