@@ -608,7 +608,13 @@ describe('end', () => {
     const outages = [
       MasonError.of('DAEMON_UNAVAILABLE', 'x'),
       MasonError.of('PEER_UNAVAILABLE', 'x'),
-      MasonError.fromResponse(502, '')
+      MasonError.fromResponse(502, ''),
+      // As the library has a connection that never came:
+      ...['ENOTFOUND', 'ENETDOWN'].map(code =>
+        Object.assign(MasonError.of('DAEMON_UNAVAILABLE', code), {
+          cause: Object.assign(new Error(code), { code })
+        })
+      )
     ]
     // The one more after the last try is to press Home:
     for (const [error, losses, state, attaches] of [

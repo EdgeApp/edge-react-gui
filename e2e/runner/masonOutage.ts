@@ -25,7 +25,7 @@ import { randomUUID } from 'node:crypto'
 
 import type { DeviceAttachOptions } from '@edge.app/mason'
 
-import type { EdgeDevice } from '../core/device'
+import { type EdgeDevice, masonCodeOf } from '../core/device'
 import type {
   DeviceHandle,
   DevicesClient,
@@ -131,6 +131,15 @@ export function outageOf(error: unknown): string | undefined {
     return code
   return undefined
 }
+
+/**
+ * Whether an attach that cleans up after a scenario is worth another try: an
+ * outage, or any other failure to reach Mason. The library gives each of those
+ * `DAEMON_UNAVAILABLE`, a host that does not resolve for a moment among them,
+ * which `outageOf` leaves out since minutes of waiting do not mend it.
+ */
+export const mayAttachAgain = (error: unknown): boolean =>
+  outageOf(error) != null || masonCodeOf(error) === 'DAEMON_UNAVAILABLE'
 
 /**
  * Why a call to the master may be asked again: `HTTP <status>` for a 502, 503
