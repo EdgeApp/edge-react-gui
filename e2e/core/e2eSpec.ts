@@ -131,7 +131,8 @@ export interface EdgeE2eSpec {
    * attached with Mason's captures off: a step that fails would otherwise keep
    * a picture and a hierarchy of the key on the phone's computer, where no
    * search of the run's files finds it. The runner stops the app before it
-   * lets the phones go. Required by `ctx.oneRunPrivateKey`.
+   * lets the phones go. Required by `ctx.oneRunSeed` and
+   * `ctx.oneRunPrivateKey`.
    */
   showsKeys?: boolean
   /** One figure for every scenario, or each scenario's own: read it with `minutesOf`. */
