@@ -105,11 +105,18 @@ async function isPickerOpen(
   )
 }
 
+/** The app's failure to come back from a picker without the image. */
+const notBackFrom = (image: LibraryImage): CheckpointFailure =>
+  new CheckpointFailure(
+    `The app did not come back from the picker, which did not show the image ${image.name}`
+  )
+
 /**
  * Leaves Android's picker, which showed no such image, for the scanner behind
  * it. The app has failed when it does not come back in front. A phone that
  * does not say what is in front gets no `back`, which would close the scanner
- * instead, and shows no failure of the app's: then this answers false.
+ * instead. That shows no failure of the app's, nor does a `back` that failed:
+ * then this answers false.
  */
 async function closePicker(
   ctx: EdgeE2eContext,
@@ -119,17 +126,17 @@ async function closePicker(
   clock?: WaitClock
 ): Promise<boolean> {
   const device = ctx.device(role)
-  if (front != null && front !== ctx.app(role))
-    await stepPassed(async () => await device.back())
+  if (front != null && front !== ctx.app(role)) {
+    const isSent = await stepPassed(async () => await device.back())
+    if (!isSent) return false
+  }
   try {
     await requireInFront(device, ctx.app(role), 'the scan', clock?.sleep)
     return true
   } catch (error: unknown) {
     if (!(error instanceof CheckpointFailure)) throw error
     if (front == null || (await frontAppOf(device)) == null) return false
-    throw new CheckpointFailure(
-      `The app did not come back from the picker, which did not show the image ${image.name}`
-    )
+    throw notBackFrom(image)
   }
 }
 
@@ -137,9 +144,11 @@ async function closePicker(
  * Taps an image in an iPhone's picker near its top; false when it is not
  * there. On one iPhone a tap on the center of an image in the picker's bottom
  * row was answered as passed and picked nothing, each time, while one near its
- * top picked it. The look gives the image's size alone: the tap finds the image
- * again by its mark, and its point counts from the corner of what it finds, so
- * a picker that moved after the look does not put it on somebody's picture.
+ * top picked it. After a swipe this is not used: an image may then lie partly
+ * under the picker's top bar, and a tap near its top could hit that. The look
+ * gives the image's size alone: the tap finds the image again by its mark, and
+ * its point counts from the corner of what it finds, so a picker that moved
+ * after the look does not put it on somebody's picture.
  */
 async function tapNearTop(
   device: EdgeDevice,
@@ -174,7 +183,7 @@ async function tapInPicker(
   for (let swiped = 0; ; swiped++) {
     const timeout = swiped === 0 ? PICKER_MS : PICKED_MS
     const isTapped =
-      platform === 'ios'
+      platform === 'ios' && swiped === 0
         ? await tapNearTop(device, mark, timeout)
         : await stepPassed(
             async () => await device.tapOn({ text: mark, timeout })
@@ -211,10 +220,10 @@ async function openPicker(
  * photo library. Android's picker can stay without an image that is on the
  * phone, so there it is closed and opened once more, which also starts it
  * again at its top. Of the pictures, only the one with the image's mark is
- * looked for and tapped, on an iPhone at a point inside it. The phones are
- * shared, so nothing here reads the screen whole while the picker is open or
- * passes on Mason's words for a failed step, which quote the labels of other
- * people's pictures: hence `stepPassed`.
+ * looked for and tapped, always inside it. The phones are shared, so nothing
+ * here reads the screen whole while the picker is open or passes on Mason's
+ * words for a failed step, which quote the labels of other people's pictures:
+ * hence `stepPassed`.
  */
 async function pickPhoto(
   ctx: EdgeE2eContext,
@@ -231,16 +240,35 @@ async function pickPhoto(
   }
   let isPicked = await openAndTap()
   if (!isPicked && platform === 'android') {
-    const front = await frontAppOf(device)
+    const first = await frontAppOf(device)
     ctx.log(
       `the picker: no ${image.name}, with ${
-        front ?? 'an unknown app'
+        first ?? 'an unknown app'
       } in front; opening it again`
     )
-    isPicked =
-      (await closePicker(ctx, image, front, role, clock)) &&
-      (await openAndTap())
-    if (isPicked) ctx.log(`the picker: ${image.name} was there the second time`)
+    if (await closePicker(ctx, image, first, role, clock)) {
+      isPicked = await openAndTap()
+      if (isPicked)
+        ctx.log(`the picker: ${image.name} was there the second time`)
+      else {
+        const second = await frontAppOf(device)
+        ctx.log(
+          `the picker: no ${image.name} the second time, with ${
+            second ?? 'an unknown app'
+          } in front`
+        )
+        // Only a picker that was seen the first time tells it from another app:
+        const app = ctx.app(role)
+        const isPickerKnown = first != null && first !== app
+        if (
+          isPickerKnown &&
+          second != null &&
+          second !== first &&
+          second !== app
+        )
+          throw notBackFrom(image)
+      }
+    }
   }
   if (!isPicked)
     throw new HarnessError(`The image ${image.name} is not in the picker`)
@@ -267,8 +295,9 @@ async function pickPhoto(
 /**
  * Once the app did not go on after the tap on an image: a tap that picked
  * nothing is the harness's failure. An iPhone's picker that is still open with
- * the image in it shows one, since the app closes the picker before it does
- * anything else with a pick. Android's picker has taken its Done by then.
+ * the image in it most likely means one, since closing the picker is the first
+ * thing the app does with a pick. An app that failed to close it could look the
+ * same, so the message names both. Android's picker has taken its Done by then.
  */
 async function requirePicked(
   ctx: EdgeE2eContext,
@@ -286,7 +315,7 @@ async function requirePicked(
     ))
   if (isLost)
     throw new HarnessError(
-      `The tap on the image ${image.name} picked nothing: the picker is still open with the image in it`
+      `The picker is still open with the image ${image.name} in it: the tap picked nothing, or the app did not close the picker`
     )
 }
 
