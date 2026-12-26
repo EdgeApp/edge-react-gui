@@ -131,8 +131,9 @@ async function closePicker(
  * Taps an image in an iPhone's picker near its top; false when it is not
  * there. On one iPhone a tap on the center of an image in the picker's bottom
  * row was answered as passed and picked nothing, each time, while one near its
- * top picked it. The point is for a picker at rest, as it opens: after a swipe
- * it could be on somebody's picture by the time of the tap.
+ * top picked it. The look gives the image's size alone: the tap finds the image
+ * again, and its point counts from the image's corner, so it cannot land on
+ * somebody's picture when the picker has moved in between.
  */
 async function tapNearTop(
   device: EdgeDevice,
@@ -145,11 +146,13 @@ async function tapNearTop(
     timeout
   })
   if (element?.bounds == null) return false
-  const { x, y, width, height } = element.bounds
+  const { width, height } = element.bounds
   return await stepPassed(
     async () =>
       await device.tapOn({
-        point: `${Math.round(x + width / 2)}, ${Math.round(y + height / 10)}`
+        text: mark,
+        point: `${Math.round(width / 2)}, ${Math.round(height / 10)}`,
+        timeout
       })
   )
 }
@@ -165,7 +168,7 @@ async function tapInPicker(
   for (let swiped = 0; ; swiped++) {
     const timeout = swiped === 0 ? PICKER_MS : PICKED_MS
     const isTapped =
-      platform === 'ios' && swiped === 0
+      platform === 'ios'
         ? await tapNearTop(device, mark, timeout)
         : await stepPassed(
             async () => await device.tapOn({ text: mark, timeout })

@@ -158,7 +158,7 @@ function makePhone(options: PhoneOptions = {}): Phone {
             .map((label, place): [string, () => void] => [
               label,
               () => {
-                const isAtTop = tapY != null && tapY % CELL < CELL / 4
+                const isAtTop = tapY != null && tapY < CELL / 4
                 if (isFootCovered && place >= 6 && !isAtTop) return
                 if (lost++ < lostTaps) return
                 picked.push(label)
@@ -169,18 +169,12 @@ function makePhone(options: PhoneOptions = {}): Phone {
         ]
     }
   }
-  /** The label at a point: a picture of the picker's grid. */
-  const labelAt = (x: number, y: number): string | undefined =>
-    library[scrolled + 3 * Math.floor(y / CELL) + Math.floor(x / CELL)]
   const find = (params: any): [string, () => void] => {
     const { text, id, element, point } = params
-    const [x, y] = String(point ?? '')
-      .split(', ')
-      .map(Number)
+    // Beside a selector, a point counts from the corner of what it finds:
+    const tapY = point == null ? undefined : Number(point.split(', ')[1])
     const pattern = new RegExp(text ?? element?.text ?? `^${String(id)}$`)
-    const found = shown(y).find(([label]) =>
-      point == null ? pattern.test(label) : label === labelAt(x, y)
-    )
+    const found = shown(tapY).find(([label]) => pattern.test(label))
     if (found != null) return found
     throw commandFailure(
       `not found; closest on-screen texts: ${shown()
@@ -340,10 +334,12 @@ describe('scanPhoto', () => {
         expect(phone.peeks).toEqual([])
         const steps = phone.device.steps()
         expect(steps.includes('tapOn ^Done$')).toBe(platform === 'android')
-        // After a swipe, a point could be on another picture:
-        expect(steps.includes(`tapOn ${image(at).mark}`)).toBe(
-          platform === 'android' || at === 10
-        )
+        // By its mark, never by a point alone, which could be on another picture:
+        expect(
+          phone.device.log.filter(
+            ({ params }: any) => params?.point != null && params.text == null
+          )
+        ).toEqual([])
       }
     })
 
@@ -581,7 +577,7 @@ describe('scanPhotoWithoutCode', () => {
       expect(phone.picked).toEqual([label])
       expect(phone.peeks).toEqual([])
       expect(phone.device.steps().slice(-2)).toEqual([
-        platform === 'ios' ? 'tapOn 65, 13' : 'tapOn ^Done$',
+        platform === 'ios' ? `tapOn ${image.mark}` : 'tapOn ^Done$',
         `assertVisible ${MISSING_QR}`
       ])
     })
