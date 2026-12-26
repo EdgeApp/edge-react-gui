@@ -830,7 +830,9 @@ describe('runScenario checks the handoff first', () => {
         async ctx => {
           seed = await ctx.oneRunSeed('wallet:bitcoin')
         },
-        { oneRunSeed }
+        { oneRunSeed },
+        true,
+        true
       )
       expect(result.status).toBe('passed')
       expect(seed).toBe('a made seed')
@@ -849,8 +851,19 @@ describe('runScenario checks the handoff first', () => {
       expect(oneRunSeed).not.toHaveBeenCalled()
     })
 
+    it('need showsKeys: true for a one-run seed', async () => {
+      const oneRunSeed = jest.fn(async () => 'a made seed')
+      expect(await runWith(importsSeed, { oneRunSeed })).toMatchObject({
+        status: 'harness-error',
+        reason: expect.stringContaining(
+          "ctx.oneRunSeed needs the spec's showsKeys: true"
+        )
+      })
+      expect(oneRunSeed).not.toHaveBeenCalled()
+    })
+
     it('are a harness error when the runner gave no one-run seeds', async () => {
-      expect(await runWith(importsSeed)).toMatchObject({
+      expect(await runWith(importsSeed, {}, true, true)).toMatchObject({
         status: 'harness-error',
         reason: expect.stringContaining('The runner gave no one-run seeds')
       })

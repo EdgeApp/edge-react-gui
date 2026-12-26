@@ -117,6 +117,7 @@ function areImportedKeys(text: string, seed: string): boolean {
  * A seed made for this run alone, typed into the app and imported into twelve
  * of the chains that take it. No checkpoint is taken, and no step but those the
  * rigs name runs, while a key is on the screen; a mismatch never quotes one.
+ * With `showsKeys`, Mason captures nothing when a step fails.
  */
 export default defineHarness({
   id: 'wallets/import/seed',
@@ -163,6 +164,7 @@ export default defineHarness({
   stack: 'isolated',
   world: 'fresh',
   cli: true,
+  showsKeys: true,
   apps: ['edge-ios', 'edge-android'],
   minutes: 18,
   scenarios: {
