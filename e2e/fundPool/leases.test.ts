@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 
 import { hide } from '../runner/redact'
 import { dayCap } from './budget'
@@ -12,30 +12,24 @@ import {
   broadcastFailed,
   closingPools,
   codeOf,
+  DAY,
+  NOON,
   type Pool,
   RUN,
   TOKENS
 } from './test/helpers'
-import { type Reply, Service } from './test/service'
+import { closingServices, type Reply, type Service } from './test/service'
 
 const SECONDS = 1000
 const MINUTES = 60 * SECONDS
 const HOURS = 60 * MINUTES
-const NOON = '2026-12-10T12:00:00.000Z'
-const DAY = '2026-12-10'
 /** What a new spend wallet holds of its coin, and a replacement is given. */
 const COIN = 1e6
 const ACTIVATION = '500000'
 /** Cardano takes no payment as small as those. */
 const scaleOf = (pluginId: string): number => (pluginId === 'cardano' ? 5 : 1)
 
-const services: Service[] = []
-
-afterEach(async () => {
-  for (const { server, pool } of services.splice(0)) {
-    await pool.clock.run(server.stop())
-  }
-})
+const openService = closingServices()
 const openPool = closingPools()
 
 /** A pool with this many spend wallets on each chain, a week in service. */
@@ -1595,9 +1589,7 @@ describe('a new wallet', () => {
 
 describe('the routes', () => {
   async function serve(plugins: string[], wallets?: number): Promise<Service> {
-    const service = await Service.open(await poolOf(plugins, wallets))
-    services.push(service)
-    return service
+    return await openService(await poolOf(plugins, wallets))
   }
 
   /** What a caller sends, which has no nulls. */
