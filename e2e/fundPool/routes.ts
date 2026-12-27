@@ -1,11 +1,25 @@
-// What the routes take and answer, and the work of all but a lease's own.
+// What the routes take and answer, and the work of all but a lease's or a
+// recovery's own.
 // Amounts are native, in the smallest unit of their own currency, and every
 // `feeNative` in that of the chain's fee coin. USD goes out as a number.
 
-import { asOptional, asString, type Cleaner } from 'cleaners'
+import {
+  asObject,
+  asOptional,
+  asString,
+  asUnknown,
+  type Cleaner
+} from 'cleaners'
 
+import { remember } from '../runner/redact'
 import type { Budget, Total } from './budget'
-import { asCount, asExact, type AssetConfig, type ChainConfig } from './config'
+import {
+  asCount,
+  asExact,
+  asList,
+  type AssetConfig,
+  type ChainConfig
+} from './config'
 import {
   type Clock,
   type CurrencyWallets,
@@ -23,6 +37,7 @@ import {
   valueMicros
 } from './money'
 import { multiplierOf, NoPrice, type Prices } from './prices'
+import type { KeyFile, Recoveries } from './recover'
 import type { Payment } from './requests'
 import { Refusal, route, type Routes } from './server'
 import type { Spender } from './spend'
@@ -37,6 +52,7 @@ export interface PoolParts {
   prices: Prices
   spender: Spender
   leases: Leases
+  recoveries: Recoveries
   maxLeaseMinutes: number
   keeper: SessionKeeper
   clock: Clock
@@ -72,6 +88,38 @@ const asPlain: Cleaner<string> = raw => {
 const asNoBody: Cleaner<undefined> = raw => {
   if (raw !== undefined) throw new TypeError('Expected no body')
   return undefined
+}
+
+/** The most keys of one recovery. */
+const MAX_KEYS = 50
+
+const asKeyShape = asExact<KeyFile>({
+  name: asLabel,
+  walletType: asLabel,
+  privateKeys: asOptional(asObject(asUnknown)),
+  wif: asOptional(asPlain)
+})
+
+const asKeyFile: Cleaner<KeyFile> = raw => {
+  const file = asKeyShape(raw)
+  // Before anything else can meet them:
+  remember([file.privateKeys, file.wif])
+  if ((file.privateKeys == null) === (file.wif == null)) {
+    throw new TypeError('Expected privateKeys or wif')
+  }
+  return file
+}
+
+const asKeyFiles: Cleaner<KeyFile[]> = raw => {
+  const files = asList(asKeyFile)(raw)
+  if (files.length < 1 || files.length > MAX_KEYS) {
+    throw new TypeError(`Expected 1 to ${MAX_KEYS} keys`)
+  }
+  // The caller deletes a key by its name:
+  if (new Set(files.map(({ name }) => name)).size !== files.length) {
+    throw new TypeError('Expected a name of its own for each key')
+  }
+  return files
 }
 
 const runShape = {
@@ -232,6 +280,31 @@ export function poolRoutes(parts: PoolParts): Routes {
       returned: returned.map(({ feeMicros, ...paid }) => ({
         ...paid,
         feeUsd: usd(feeMicros)
+      }))
+    }
+  }
+
+  // -------------------------------------------------------------------------
+
+  const asRecover = asExact({ folder: asLabel, keys: asKeyFiles, ...runShape })
+
+  /** Answers 200 also when a key failed, so that each one's end is told. */
+  const recover = async (
+    body: ReturnType<typeof asRecover>
+  ): Promise<object> => {
+    const results = await parts.recoveries.recover({
+      folder: body.folder,
+      keys: body.keys,
+      run: runOf(body)
+    })
+    return {
+      recovered: results.every(({ outcome }) => outcome !== 'failed'),
+      results: results.map(({ sent, ...result }) => ({
+        ...result,
+        sent: sent.map(({ feeMicros, ...paid }) => ({
+          ...paid,
+          feeUsd: usd(feeMicros)
+        }))
       }))
     }
   }
@@ -522,6 +595,7 @@ export function poolRoutes(parts: PoolParts): Routes {
     ['POST /fund', route(asFund, fund)],
     ['POST /lease', route(asLease, lease)],
     ['POST /release', route(asRelease, release)],
+    ['POST /recover', route(asRecover, recover)],
     [
       'GET /budget',
       route(asNoBody, async () => await stopping.whileRunning(budget))

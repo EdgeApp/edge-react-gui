@@ -69,6 +69,13 @@ const DECIMALS: Record<string, number> = {
   tron: 6
 }
 
+/** What the UTXO plugins keep beside a seed they import. */
+export const IMPORT_FORMATS: Record<string, any> = {
+  bitcoin: { format: 'bip49', coinType: 0 },
+  dogecoin: { format: 'bip44', coinType: 3 },
+  litecoin: { format: 'bip49', coinType: 2 }
+}
+
 /** The first number of an account, as large as each chain's own are. */
 const FIRST_NUMBER: Record<string, bigint> = {
   ripple: BigInt(7000001),
@@ -551,6 +558,10 @@ export class FakeEngine {
     this.faults.set(route, [...(this.faults.get(route) ?? []), ...faults])
   }
 
+  clearFaults(): void {
+    this.faults.clear()
+  }
+
   count(route: FakeRoute): number {
     return this.calls.filter(call => call.route === route).length
   }
@@ -920,22 +931,24 @@ export class FakeEngine {
 
   private create(input: any): FakeWallet {
     const pluginId = String(input.walletType).replace(/^wallet:/, '')
-    const { importText } = input
+    const { importText, name } = input
+    // As the plugins keep them. The UTXO ones have one field for a seed, and
+    // import it in one format only:
+    const isSeed =
+      String(importText).includes(' ') &&
+      (!COINS.has(pluginId) || pluginId === 'cardano')
+    const imported = {
+      [`${pluginId}${isSeed ? 'Mnemonic' : 'Key'}`]: importText,
+      ...IMPORT_FORMATS[pluginId]
+    }
     const id = `${pluginId}-${randomUUID()}`
     return this.addWallet({
       id,
       pluginId,
-      name: input.name,
+      name,
       address:
         importText == null ? undefined : importedAddress(pluginId, importText),
-      keys:
-        importText == null
-          ? undefined
-          : {
-              [String(importText).includes(' ')
-                ? `${pluginId}Mnemonic`
-                : `${pluginId}Key`]: importText
-            }
+      keys: importText == null ? undefined : imported
     })
   }
 

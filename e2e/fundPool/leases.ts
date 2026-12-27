@@ -17,7 +17,6 @@ import {
   type Clock,
   type CurrencyWallets,
   type EngineClient,
-  EngineRefused,
   EngineUnavailable
 } from './engineClient'
 import {
@@ -36,10 +35,10 @@ import {
   type Requests
 } from './requests'
 import { Refusal } from './server'
-import { messageOf, type Spender, SpendRefused } from './spend'
+import { cannotPay, messageOf, type Spender, SpendRefused } from './spend'
 import type { Stopping } from './stopping'
 import type { Upkeep } from './upkeep'
-import { WalletMaker } from './walletMaker'
+import { importTextOf, type WalletMaker } from './walletMaker'
 
 const MINUTES = 60 * 1000
 const DAYS = 24 * 60 * MINUTES
@@ -50,13 +49,6 @@ const MAX_TRANSACTIONS = 200
 const MAX_DAYS = 90
 /** Longer than an order on the XRP exchange lives. */
 const ARCHIVE_AFTER_MS = 10 * MINUTES
-
-/** The engine's and the spender's words for a balance that cannot pay. */
-const CANNOT_PAY = new Set([
-  'DUST_SPEND',
-  'INSUFFICIENT_FUNDS',
-  'nothing to send'
-])
 
 export interface Lease {
   leaseId: string
@@ -96,7 +88,6 @@ interface HomeWork {
 }
 
 export class Leases {
-  private readonly maker: WalletMaker
   /** The returns under way, by lease. */
   private readonly returns = new Map<string, Promise<void>>()
   /** Each wallet's transactions, as last counted. */
@@ -111,13 +102,13 @@ export class Leases {
       budget: Budget
       requests: Requests
       spender: Spender
+      /** The one of the whole service. */
+      maker: WalletMaker
       clock: Clock
       stopping: Stopping
       log: (line: string) => void
     }
-  ) {
-    this.maker = new WalletMaker(parts)
-  }
+  ) {}
 
   /** Times the leases of an earlier service, and starts each chain's job. */
   start(upkeep: Upkeep): void {
@@ -322,9 +313,8 @@ export class Leases {
       engine.rawPrivateKey(walletId),
       this.count(chain, walletId)
     ])
-    const { pluginId } = chain
-    const importText = keys[`${pluginId}Mnemonic`] ?? keys[`${pluginId}Key`]
-    if (typeof importText !== 'string' || importText === '') {
+    const importText = importTextOf(chain.pluginId, keys)
+    if (importText == null) {
       throw new EngineUnavailable('The engine gave no key to import')
     }
     remember(importText)
@@ -512,13 +502,7 @@ export class Leases {
       })
       return true
     } catch (error) {
-      const code =
-        error instanceof EngineRefused
-          ? error.engineCode
-          : error instanceof SpendRefused
-          ? error.code
-          : ''
-      if (!CANNOT_PAY.has(code)) throw error
+      if (!cannotPay(error)) throw error
       nothing()
       if (tokenId == null) return false
       this.stranded.add(walletId)
@@ -614,7 +598,7 @@ export class Leases {
   }
 
   private async replace(chainName: string, walletId: string): Promise<void> {
-    const { engine, ledger, spender, stopping } = this.parts
+    const { engine, ledger, maker, spender, stopping } = this.parts
     const chain = this.chainOf(chainName)
     const { activation, walletType } = chain
     const coin = [...chain.assets].find(([, { tokenId }]) => tokenId == null)
@@ -624,7 +608,7 @@ export class Leases {
     await this.bringHome({ chainName, walletId, leaseId: null, run: null })
 
     // The name and the key come from the old wallet, so both are found again:
-    const replacement = await this.maker.make({
+    const { walletId: replacement } = await maker.make({
       walletType,
       name: `spend-after-${walletId}`
     })
