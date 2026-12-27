@@ -230,9 +230,20 @@ describe('ledger state', () => {
       assert.equal(state.leaseOf('w1')?.line.id, again.id)
       assert.equal(state.leaseOf('w2')?.stage, 'returning')
       assert.equal(state.leaseOf('w3'), undefined)
+      // The key of a lease that is over is still its own:
+      assert.equal(state.leaseFor((over as any).key)?.line.id, over.id)
+      assert.equal(state.leaseFor('lease:none'), undefined)
+      assert.deepEqual(
+        state.openLeases().map(({ line }) => line.id),
+        [again.id, returning.id]
+      )
       assert.deepEqual(state.retirements.get('w3'), {
         chain: 'base',
-        replacement: { walletId: 'w4', reserve: '900', inServiceSince: DAY }
+        replacement: {
+          walletId: 'w4',
+          inServiceSince: DAY,
+          at: bench.time
+        }
       })
       assert.deepEqual([...state.archived], ['w3'])
       assert.equal(state.recoveries.get('hash')?.walletId, 'w5')
@@ -245,7 +256,8 @@ describe('ledger state', () => {
     const ledger = bench.open()
     const hash = 'AB'.repeat(32)
     const open = ledger.append(intent({ source: 'a', key: 'k', txid: hash }))
-    const held = ledger.append(lease('w1'))
+    const heldKey = 'lease:held'
+    const held = ledger.append({ ...lease('w1'), key: heldKey } as any)
     ledger.append({ kind: 'retiring', chain: 'base', walletId: 'w2' })
     const before = bench.text()
 
@@ -260,6 +272,8 @@ describe('ledger state', () => {
       [{ kind: 'sent', intent: 'none', txid: 't' }, /is a sent with no intent/],
       [lease('w1'), /leases a wallet that is not free/],
       [lease('w2'), /leases a wallet that is not free/],
+      [{ ...lease('w3'), key: heldKey } as any, /has a lease/],
+      [{ kind: 'retiring', chain: 'base', walletId: 'w1' }, /that is held/],
       [{ kind: 'released', lease: held.id }, /is not returning/],
       [{ kind: 'returning', lease: 'none' }, /is not held/],
       [{ kind: 'retiring', chain: 'base', walletId: 'w2' }, /twice/],

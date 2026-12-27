@@ -15,13 +15,16 @@ import {
   loopback,
   type Transport
 } from '../engineClient'
+import { Holdings } from '../holdings'
+import { Leases } from '../leases'
 import { initLedger, Ledger } from '../ledger'
 import { PLUGIN_IDS } from '../plugins'
 import { Prices } from '../prices'
 import { Requests } from '../requests'
 import { type PaymentOrder, Spender } from '../spend'
 import { Stopping } from '../stopping'
-import { SessionKeeper } from '../upkeep'
+import { SessionKeeper, Upkeep } from '../upkeep'
+import { WalletMaker } from '../walletMaker'
 import { FakeEngine, type FakeWallet } from './fakeEngine'
 
 const SECONDS = 1000
@@ -44,6 +47,8 @@ export class TestClock implements Clock {
   readonly now = (): Date => new Date(this.time)
 
   after(ms: number, run: () => void): () => void {
+    // A real one would run at once:
+    if (ms >= 2 ** 31) throw new RangeError('Too long for a timer')
     const timer = { at: this.time + ms, order: ++this.order, run }
     this.timers.push(timer)
     return () => {
@@ -156,6 +161,9 @@ export class Pool {
   spender!: Spender
   stopping!: Stopping
   keeper!: SessionKeeper
+  leases!: Leases
+  upkeep!: Upkeep
+  readonly maxLeaseMinutes = 60
   private callCount = 0
 
   constructor(start = NOON, plugins = PLUGIN_IDS) {
@@ -263,16 +271,48 @@ export class Pool {
       stopping: this.stopping,
       log
     })
+    const { stopping } = this
+    const shared = {
+      chains,
+      engine,
+      ledger: this.ledger,
+      requests: this.requests,
+      spender: this.spender,
+      holdings: new Holdings({
+        engine,
+        ledger: this.ledger,
+        spender: this.spender,
+        stopping
+      }),
+      maker: new WalletMaker({ engine, clock, stopping }),
+      clock,
+      stopping,
+      log
+    }
+    this.leases = new Leases({ ...shared, budget: this.budget })
+    this.upkeep = new Upkeep(clock, log)
+  }
+
+  /** The upkeep's jobs for payments and spend wallets. */
+  startJobs(): void {
+    const { leases, spender, upkeep } = this
+    upkeep.start('Open payments', async () => {
+      await spender.reconcile()
+    })
+    leases.start(upkeep)
   }
 
   /** The service again, as another process that reads the same ledger. */
   restartService(): void {
+    this.upkeep.stop()
+    this.leases.stop()
     this.ledger.close()
     this.startService()
   }
 
   /** Stops it all, and fails if a call was made that never may be. */
   async close(): Promise<void> {
+    this.upkeep.stop()
     this.ledger.close()
     await this.fake.stop()
     for (const { route, body } of this.fake.calls) {

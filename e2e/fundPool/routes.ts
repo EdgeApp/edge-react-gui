@@ -1,11 +1,17 @@
-// What the routes `fund`, `budget`, `wallets` and `record` take and answer.
+// What the routes take and answer, and the work of all but a lease's own.
 // Amounts are native, in the smallest unit of their own currency, and every
 // `feeNative` in that of the chain's fee coin. USD goes out as a number.
 
 import { asOptional, asString, type Cleaner } from 'cleaners'
 
 import { type Budget, dayCap, type Total } from './budget'
-import { asExact, asPlain, type AssetConfig, type ChainConfig } from './config'
+import {
+  asCount,
+  asExact,
+  asPlain,
+  type AssetConfig,
+  type ChainConfig
+} from './config'
 import {
   type Clock,
   type CurrencyWallets,
@@ -13,6 +19,7 @@ import {
   EngineUnavailable
 } from './engineClient'
 import { wordsOf } from './errors'
+import type { Leases } from './leases'
 import { dayOf, type Ledger, oneOf } from './ledger'
 import {
   asNativeAmount,
@@ -24,7 +31,7 @@ import {
 } from './money'
 import { leastPaid } from './plugins'
 import { multiplierOf, NoPrice, type Prices } from './prices'
-import { RequestRefused } from './requests'
+import { type Payment, RequestRefused } from './requests'
 import { Refusal, route, type Routes } from './server'
 import type { Spender } from './spend'
 import type { Stopping } from './stopping'
@@ -37,6 +44,8 @@ export interface PoolParts {
   budget: Budget
   prices: Prices
   spender: Spender
+  leases: Leases
+  maxLeaseMinutes: number
   keeper: SessionKeeper
   clock: Clock
   stopping: Stopping
@@ -91,6 +100,14 @@ const usdTotal = ({ spent, reserved, cap, remaining }: Total): Total => ({
   remaining: usd(remaining)
 })
 
+/** A payment as its request is answered. */
+const paidAnswer = ({ id, txid, feeNative, feeMicros }: Payment): object => ({
+  id,
+  txid,
+  feeNative,
+  feeUsd: usd(feeMicros)
+})
+
 const isSynced = (wallets: CurrencyWallets, walletId: string): boolean =>
   wallets.currencyWallets.some(
     wallet => wallet.walletId === walletId && wallet.syncStatus.totalRatio === 1
@@ -98,7 +115,7 @@ const isSynced = (wallets: CurrencyWallets, walletId: string): boolean =>
 
 export function poolRoutes(parts: PoolParts): Routes {
   const { chains, engine, ledger, prices, spender, clock, stopping } = parts
-  const { log } = parts
+  const { leases, maxLeaseMinutes, log } = parts
 
   const assets = new Map<string, PoolAsset>()
   for (const [chainName, chain] of chains) {
@@ -147,21 +164,84 @@ export function poolRoutes(parts: PoolParts): Routes {
 
   const fund = async (body: FundBody): Promise<object> => {
     const { requestId, currency: poolAsset, address, nativeAmount } = body
-    const paid = await spender.pay({
-      purpose: 'fund',
-      key: `fund:${requestId}`,
-      leaseId: null,
-      chain: poolAsset.chainName,
-      currency: poolAsset.currency,
-      address,
-      nativeAmount,
-      run: runOf(body)
+    return paidAnswer(
+      await spender.pay({
+        purpose: 'fund',
+        key: `fund:${requestId}`,
+        leaseId: null,
+        chain: poolAsset.chainName,
+        currency: poolAsset.currency,
+        address,
+        nativeAmount,
+        run: runOf(body)
+      })
+    )
+  }
+
+  // -------------------------------------------------------------------------
+
+  const asTtl: Cleaner<number> = raw => {
+    const minutes = asCount(raw)
+    if (minutes > maxLeaseMinutes) {
+      throw new TypeError(`Expected ${maxLeaseMinutes} at most`)
+    }
+    return minutes
+  }
+
+  const asChainName: Cleaner<string> = raw => {
+    const name = asString(raw)
+    if (!chains.has(name)) throw new TypeError("Expected a chain of the pool's")
+    return name
+  }
+
+  const asLeaseShape = asExact({
+    requestId: asLabel,
+    chain: asChainName,
+    ttlMinutes: asTtl,
+    currency: asOptional(asPoolAsset),
+    nativeAmount: asOptional(asPositiveAmount),
+    ...runShape
+  })
+  type LeaseBody = ReturnType<typeof asLeaseShape>
+
+  const asLease: Cleaner<LeaseBody> = raw => {
+    const body = asLeaseShape(raw)
+    const { chain, currency: poolAsset, nativeAmount } = body
+    if (poolAsset == null && nativeAmount == null) return body
+    if (nativeAmount == null) {
+      throw new TypeError('Expected the amount of .currency at .nativeAmount')
+    }
+    if (poolAsset?.chainName !== chain) {
+      throw new TypeError('Expected a currency of .chain at .currency')
+    }
+    checkAmount(poolAsset, nativeAmount)
+    return body
+  }
+
+  const lease = async (body: LeaseBody): Promise<object> => {
+    const { requestId, chain, ttlMinutes, currency, nativeAmount } = body
+    const { topUp, ...lent } = await leases.lease({
+      requestId,
+      chain,
+      ttlMinutes,
+      currency: currency?.currency ?? null,
+      nativeAmount: nativeAmount ?? null,
+      ...runOf(body)
     })
+    return { ...lent, topUp: topUp == null ? null : paidAnswer(topUp) }
+  }
+
+  const asRelease = asExact({ leaseId: asLabel })
+
+  const release = async ({
+    leaseId
+  }: ReturnType<typeof asRelease>): Promise<object> => {
+    const returned = await leases.release(leaseId)
     return {
-      id: paid.id,
-      txid: paid.txid,
-      feeNative: paid.feeNative,
-      feeUsd: usd(paid.feeMicros)
+      returned: returned.map(({ feeMicros, ...paid }) => ({
+        ...paid,
+        feeUsd: usd(feeMicros)
+      }))
     }
   }
 
@@ -272,6 +352,7 @@ export function poolRoutes(parts: PoolParts): Routes {
       ])
     }
 
+    const spendWallets = await leases.report(wallets)
     const today = dayOf(clock.now())
     const { day, month } = parts.budget.totals(today)
     return {
@@ -288,7 +369,7 @@ export function poolRoutes(parts: PoolParts): Routes {
             nativeAmount == null ? null : BigInt(nativeAmount) < BigInt(floor)
         }
       }),
-      spendWallets: [],
+      spendWallets,
       ranToday: ledger.state.ranOn(today),
       unresolved: [...ledger.state.open.values()].map(({ line, sentTxid }) => ({
         id: line.id,
@@ -505,6 +586,8 @@ export function poolRoutes(parts: PoolParts): Routes {
 
   return new Map([
     ['POST /fund', route(asFund, fund)],
+    ['POST /lease', route(asLease, lease)],
+    ['POST /release', route(asRelease, release)],
     [
       'GET /budget',
       route(asNoBody, async () => await stopping.whileRunning(budget))

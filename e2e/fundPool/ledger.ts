@@ -313,7 +313,12 @@ export interface LeaseState {
 
 export interface RetirementState {
   readonly chain: string
-  replacement?: { walletId: string; reserve: string; inServiceSince: string }
+  replacement?: {
+    walletId: string
+    inServiceSince: string
+    /** The time of its `replaced` line. */
+    at: string
+  }
 }
 
 export interface RecoveryWallet {
@@ -369,6 +374,7 @@ export class LedgerState {
   private readonly bySource = new Map<string, IntentState[]>()
   private readonly byAddress = new Map<string, IntentState[]>()
   private readonly heldWallets = new Map<string, string>()
+  private readonly leaseByKey = new Map<string, string>()
   private readonly micros = new Map<string, number>()
   private readonly rations = new Map<string, number>()
   /** The amount of the last `dust` line, by source and currency. */
@@ -432,6 +438,17 @@ export class LedgerState {
     return id == null ? undefined : this.leases.get(id)
   }
 
+  /** The lease given for a request key, also once it is over. */
+  leaseFor(key: string): LeaseState | undefined {
+    const id = this.leaseByKey.get(key)
+    return id == null ? undefined : this.leases.get(id)
+  }
+
+  /** The leases whose return is not over. */
+  openLeases(): LeaseState[] {
+    return [...this.heldWallets.values()].map(id => found(this.leases, id))
+  }
+
   /** Why a line cannot come next, or undefined when it can. */
   refusal(line: Entry): string | undefined {
     if (this.ids.has(line.id)) return 'repeats an id'
@@ -457,6 +474,9 @@ export class LedgerState {
           ? undefined
           : 'repeats a txid'
       case 'lease':
+        if (this.leaseByKey.has(line.key)) {
+          return 'answers a request that has a lease'
+        }
         return this.heldWallets.has(line.walletId) ||
           this.retirements.has(line.walletId)
           ? 'leases a wallet that is not free'
@@ -470,6 +490,9 @@ export class LedgerState {
           ? undefined
           : 'releases a lease that is not returning'
       case 'retiring':
+        if (this.leaseOf(line.walletId)?.stage === 'held') {
+          return 'retires a wallet that is held'
+        }
         return this.retirements.has(line.walletId)
           ? 'retires a wallet twice'
           : undefined
@@ -558,6 +581,7 @@ export class LedgerState {
       case 'lease':
         this.leases.set(line.id, { line, stage: 'held' })
         this.heldWallets.set(line.walletId, line.id)
+        this.leaseByKey.set(line.key, line.id)
         this.noteRun(line.day, line.body)
         break
       case 'returning': {
@@ -578,8 +602,8 @@ export class LedgerState {
       case 'replaced':
         found(this.retirements, line.walletId).replacement = {
           walletId: line.replacement,
-          reserve: line.reserve,
-          inServiceSince: line.day
+          inServiceSince: line.day,
+          at: line.at
         }
         break
       case 'imported':
