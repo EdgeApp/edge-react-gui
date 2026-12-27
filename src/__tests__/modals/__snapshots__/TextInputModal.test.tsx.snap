@@ -420,7 +420,6 @@ exports[`TextInputModal should render with a blank input field 1`] = `
         >
           <View
             collapsable={false}
-            fade={1}
             jestAnimatedProps={
               {
                 "value": {},
@@ -514,7 +513,6 @@ exports[`TextInputModal should render with a blank input field 1`] = `
               defaultValue=""
               disableAnimation={0}
               editable={true}
-              fade={1}
               focusAnimation={0}
               forwardedRef={[Function]}
               jestAnimatedProps={
@@ -527,7 +525,6 @@ exports[`TextInputModal should render with a blank input field 1`] = `
                   "value": {
                     "color": "rgba(255, 255, 255, 1)",
                     "fontSize": 22,
-                    "opacity": 1,
                   },
                 }
               }
@@ -576,7 +573,6 @@ exports[`TextInputModal should render with a blank input field 1`] = `
                   {
                     "color": "rgba(255, 255, 255, 1)",
                     "fontSize": 22,
-                    "opacity": 1,
                   },
                 ]
               }
@@ -585,38 +581,11 @@ exports[`TextInputModal should render with a blank input field 1`] = `
             />
           </View>
           <View
-            collapsable={false}
-            fade={1}
-            jestAnimatedProps={
-              {
-                "value": {},
-              }
-            }
-            jestAnimatedStyle={
-              {
-                "value": {
-                  "opacity": 1,
-                },
-              }
-            }
-            jestInlineStyle={
-              [
-                {
-                  "alignSelf": "stretch",
-                  "flexDirection": "row",
-                },
-              ]
-            }
             style={
-              [
-                {
-                  "alignSelf": "stretch",
-                  "flexDirection": "row",
-                },
-                {
-                  "opacity": 1,
-                },
-              ]
+              {
+                "alignSelf": "stretch",
+                "flexDirection": "row",
+              }
             }
           >
             <View
@@ -699,7 +668,6 @@ exports[`TextInputModal should render with a blank input field 1`] = `
           >
             <View
               collapsable={false}
-              fade={1}
               jestAnimatedProps={
                 {
                   "value": {},
@@ -1402,7 +1370,6 @@ exports[`TextInputModal should render with a populated input field 1`] = `
         >
           <View
             collapsable={false}
-            fade={1}
             jestAnimatedProps={
               {
                 "value": {},
@@ -1496,7 +1463,6 @@ exports[`TextInputModal should render with a populated input field 1`] = `
               defaultValue="initialValue"
               disableAnimation={0}
               editable={true}
-              fade={1}
               focusAnimation={0}
               forwardedRef={[Function]}
               jestAnimatedProps={
@@ -1509,7 +1475,6 @@ exports[`TextInputModal should render with a populated input field 1`] = `
                   "value": {
                     "color": "rgba(255, 255, 255, 1)",
                     "fontSize": 22,
-                    "opacity": 1,
                   },
                 }
               }
@@ -1558,7 +1523,6 @@ exports[`TextInputModal should render with a populated input field 1`] = `
                   {
                     "color": "rgba(255, 255, 255, 1)",
                     "fontSize": 22,
-                    "opacity": 1,
                   },
                 ]
               }
@@ -1567,38 +1531,11 @@ exports[`TextInputModal should render with a populated input field 1`] = `
             />
           </View>
           <View
-            collapsable={false}
-            fade={1}
-            jestAnimatedProps={
-              {
-                "value": {},
-              }
-            }
-            jestAnimatedStyle={
-              {
-                "value": {
-                  "opacity": 1,
-                },
-              }
-            }
-            jestInlineStyle={
-              [
-                {
-                  "alignSelf": "stretch",
-                  "flexDirection": "row",
-                },
-              ]
-            }
             style={
-              [
-                {
-                  "alignSelf": "stretch",
-                  "flexDirection": "row",
-                },
-                {
-                  "opacity": 1,
-                },
-              ]
+              {
+                "alignSelf": "stretch",
+                "flexDirection": "row",
+              }
             }
           >
             <View
@@ -1681,7 +1618,6 @@ exports[`TextInputModal should render with a populated input field 1`] = `
           >
             <View
               collapsable={false}
-              fade={1}
               jestAnimatedProps={
                 {
                   "value": {},
@@ -1690,7 +1626,7 @@ exports[`TextInputModal should render with a populated input field 1`] = `
               jestAnimatedStyle={
                 {
                   "value": {
-                    "opacity": 1,
+                    "opacity": 22,
                     "width": 22,
                   },
                 }
@@ -1711,7 +1647,7 @@ exports[`TextInputModal should render with a populated input field 1`] = `
                     "aspectRatio": 1,
                   },
                   {
-                    "opacity": 1,
+                    "opacity": 22,
                     "width": 22,
                   },
                 ]

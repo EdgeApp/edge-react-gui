@@ -30,18 +30,11 @@ jest.mock('react-native/Libraries/Utilities/codegenNativeCommands', () => ({
   })
 }))
 
-let mockReducedMotion = false
-jest.mock('react-native-reanimated', () => ({
-  ...jest.requireActual<object>('react-native-reanimated'),
-  __esModule: true,
-  useReducedMotion: () => mockReducedMotion
-}))
 const { ReducedMotionManager } = jest.requireActual<{
   ReducedMotionManager: { setEnabled: (enabled: boolean) => void }
 }>('react-native-reanimated/lib/module/ReducedMotion')
-/** Both what the field asks for, and what Reanimated follows by itself. */
+/** The system's Reduce Motion, as Reanimated follows it. */
 const setReducedMotion = (enabled: boolean): void => {
-  mockReducedMotion = enabled
   ReducedMotionManager.setEnabled(enabled)
 }
 
@@ -791,91 +784,75 @@ describe('FilledTextInput', () => {
       expect(screen.UNSAFE_queryByType(ActivityIndicator)).toBeNull()
     })
 
-    describe('under Reduce Motion', () => {
-      beforeEach(() => {
-        setReducedMotion(true)
-      })
-
-      /** All was hidden in the frames on both sides of a change of place. */
-      const expectNoVisibleMove = (all: Frame[]): void => {
-        for (let i = 1; i < all.length; ++i) {
-          const [before, after] = [all[i - 1], all[i]]
-          if (partNames.every(part => before[part].size === after[part].size))
-            continue
-          // A label that a text replaced took its raised place unseen:
-          if (
-            before.text.size === after.text.size &&
-            before.label.size !== after.label.size
-          ) {
-            expect([before.label.opacity, after.label.opacity]).toEqual([0, 0])
-            continue
-          }
-          for (const frame of [before, after]) {
-            for (const part of partNames) expect(frame[part].opacity).toBe(0)
-            expect(frame.others).toEqual([0, 0, 0])
-          }
-        }
-        const { label, others, text } = last(all)
-        expect([label.opacity, text.opacity, ...others]).toEqual([
-          1, 1, 1, 1, 1
-        ])
+    /** Everything that moves the field, each with the frames after it. */
+    const film = (): unknown[][] => {
+      const read = (): unknown => [
+        frame(),
+        styleOf(around(screen.getByTestId('leftIcon'), 'borderColor'))
+          .borderColor,
+        styleOf(input()).color
+      ]
+      const setProps = (props: ScreenProps): void => {
+        screen.rerender(<Screen {...full} {...props} />)
       }
-
-      it.each(['', 'made up'])('focus and blur, with the text "%s"', text => {
-        render(<Screen {...full} text={text} />)
-        for (const act of [focus, blur]) {
-          act()
-          const all = frames(frame)
-          expectNoVisibleMove(all)
-          for (const part of partNames) {
-            expect(steps(all, part)).toBe(text === '' ? 1 : 0)
-          }
+      render(<Screen {...full} />)
+      const steps: Array<() => void> = [
+        measureSpinner,
+        focus,
+        blur,
+        () => {
+          setProps({ text: 'set' })
+        },
+        focus,
+        () => {
+          press('field.clearIcon')
+        },
+        blur,
+        () => {
+          setProps({ text: 'again' })
+        },
+        () => {
+          press('field.clearIcon')
+        },
+        () => {
+          setProps({ disabled: true })
         }
+      ]
+      const all = steps.map(step => {
+        step()
+        return frames(read)
+      })
+      screen.unmount()
+      return all
+    }
+
+    it('moves the same under Reduce Motion', () => {
+      setReducedMotion(true)
+      const reduced = film()
+      const moving = reduced.filter(
+        all => new Set(all.map(now => JSON.stringify(now))).size > 10
+      )
+      // All but the first, and the clear icon's press in a focused field:
+      expect(moving).toHaveLength(8)
+      setReducedMotion(false)
+      expect(reduced).toEqual(film())
+    })
+
+    it('sets everything at once with "disable animations" on', () => {
+      const settled = film().map(last)
+      // What `App` makes of the setting:
+      setReducedMotion(true)
+      mockDisableAnimations.current = true
+      film().forEach((all, step) => {
+        for (const now of all.slice(1)) expect(now).toEqual(settled[step])
       })
 
-      it('a text set and cleared', () => {
-        render(<Screen {...full} />)
-        setText('set')
-        const coming = frames(frame)
-        expectNoVisibleMove(coming)
-        press('field.clearIcon')
-        const going = frames(frame)
-        expectNoVisibleMove(going)
-        for (const part of partNames) {
-          expect(steps(going, part)).toBe(1)
-          // The label is raised at once, before the others move:
-          if (part !== 'label') expect(steps(coming, part)).toBe(1)
-        }
-      })
-
-      it('typing in a focused field, where nothing fades', () => {
-        render(<Screen {...full} />)
-        focus()
-        advance(400)
-        const settled = frame()
-        for (const text of ['a', 'ab', '', 'b']) {
-          type(text)
-          for (const now of frames(frame, 320)) expect(now).toEqual(settled)
-        }
-      })
-
-      it('leaves the text alone in a field where nothing moves it', () => {
-        render(<Screen />)
-        focus()
-        expect(new Set(frames(() => visibility(input())))).toEqual(new Set([1]))
-      })
-
-      it("opens the spinner's room while the suffix is hidden", () => {
-        render(<Screen suffix="USD" />)
-        const suffix = (): number => visibility(screen.getByText('USD'))
-        screen.rerender(<Screen suffix="USD" showSpinner />)
-        measureSpinner()
-        const all = frames(() => [spinnerSlotWidth(), suffix()])
-        expect(new Set(all.map(([width]) => width))).toEqual(new Set([0, 20]))
-        const step = all.findIndex(([width]) => width === 20)
-        expect(all[step][1]).toBeLessThan(0.01)
-        expect(last(all)).toEqual([20, 1])
-      })
+      render(<Screen />)
+      screen.rerender(<Screen error="bad" showSpinner />)
+      measureSpinner()
+      advance(16)
+      expect(spinnerSlotWidth()).toBe(20)
+      expect(visibility(screen.getByText('bad'))).toBe(1)
     })
   })
 })

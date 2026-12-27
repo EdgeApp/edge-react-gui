@@ -465,7 +465,6 @@ exports[`CreateWalletImportScene should render with loading props 1`] = `
           >
             <View
               collapsable={false}
-              fade={1}
               jestAnimatedProps={
                 {
                   "value": {},
@@ -676,7 +675,6 @@ exports[`CreateWalletImportScene should render with loading props 1`] = `
                 defaultValue=""
                 disableAnimation={0}
                 editable={true}
-                fade={1}
                 focusAnimation={0}
                 forwardedRef={[Function]}
                 jestAnimatedProps={
@@ -689,7 +687,6 @@ exports[`CreateWalletImportScene should render with loading props 1`] = `
                     "value": {
                       "color": "rgba(255, 255, 255, 1)",
                       "fontSize": 22,
-                      "opacity": 1,
                     },
                   }
                 }
@@ -740,7 +737,6 @@ exports[`CreateWalletImportScene should render with loading props 1`] = `
                     {
                       "color": "rgba(255, 255, 255, 1)",
                       "fontSize": 22,
-                      "opacity": 1,
                     },
                   ]
                 }
@@ -749,38 +745,11 @@ exports[`CreateWalletImportScene should render with loading props 1`] = `
               />
             </View>
             <View
-              collapsable={false}
-              fade={1}
-              jestAnimatedProps={
-                {
-                  "value": {},
-                }
-              }
-              jestAnimatedStyle={
-                {
-                  "value": {
-                    "opacity": 1,
-                  },
-                }
-              }
-              jestInlineStyle={
-                [
-                  {
-                    "alignSelf": "stretch",
-                    "flexDirection": "row",
-                  },
-                ]
-              }
               style={
-                [
-                  {
-                    "alignSelf": "stretch",
-                    "flexDirection": "row",
-                  },
-                  {
-                    "opacity": 1,
-                  },
-                ]
+                {
+                  "alignSelf": "stretch",
+                  "flexDirection": "row",
+                }
               }
             >
               <View
@@ -863,7 +832,6 @@ exports[`CreateWalletImportScene should render with loading props 1`] = `
             >
               <View
                 collapsable={false}
-                fade={1}
                 jestAnimatedProps={
                   {
                     "value": {},

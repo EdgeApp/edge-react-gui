@@ -19,19 +19,16 @@ import {
 import Animated, {
   interpolate,
   interpolateColor,
-  ReduceMotion,
   type SharedValue,
   useAnimatedRef,
   useAnimatedStyle,
   useDerivedValue,
-  useReducedMotion,
   useSharedValue,
   withDelay,
   withTiming
 } from 'react-native-reanimated'
 import { runOnJS } from 'react-native-worklets'
 
-import { getDeviceSettings } from '../../actions/DeviceSettingsActions'
 import { useHandler } from '../../hooks/useHandler'
 import {
   type LayoutStyle,
@@ -57,7 +54,7 @@ import {
 } from '../icons/ThemedIcons'
 import { useTheme } from '../services/ThemeContext'
 import { UnscaledText } from '../text/UnscaledText'
-import { opacityAt, sizeAt, textInputTiming } from './textInputMotion'
+import { getTextInputTiming } from './textInputMotion'
 
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput)
 const isAndroid = Platform.OS === 'android'
@@ -327,7 +324,7 @@ export const FilledTextInput = React.forwardRef<
   // mounted state so the input doesn't flash its enabled look on entry:
   const disableAnimation = useSharedValue(disabled ? 1 : 0)
   React.useEffect(() => {
-    disableAnimation.value = withTiming(disabled ? 1 : 0, textInputTiming)
+    disableAnimation.value = withTiming(disabled ? 1 : 0, getTextInputTiming())
   }, [disableAnimation, disabled])
 
   // Animates between 0 and 1 based on focus:
@@ -348,10 +345,11 @@ export const FilledTextInput = React.forwardRef<
   const handleBlur = useHandler(() => {
     isFocusedRef.current = false
     setIsRaisedByFocus(false)
+    const timing = getTextInputTiming()
     focusAnimation.value = withDelay(
       animationDelay,
-      withTiming(0, textInputTiming),
-      ReduceMotion.Never
+      withTiming(0, timing),
+      timing.reduceMotion
     )
     if (onBlur != null) onBlur()
   })
@@ -383,7 +381,7 @@ export const FilledTextInput = React.forwardRef<
   })
   const handleFocus = useHandler(() => {
     isFocusedRef.current = true
-    focusAnimation.value = withTiming(1, textInputTiming, finished => {
+    focusAnimation.value = withTiming(1, getTextInputTiming(), finished => {
       'worklet'
       if (finished === true) runOnJS(handleFocusEnd)()
     })
@@ -411,41 +409,22 @@ export const FilledTextInput = React.forwardRef<
   // The label's own progress, which only travels when a text leaves:
   const labelTextProgress = useSharedValue(hasText ? 1 : 0)
   React.useLayoutEffect(() => {
-    labelTextProgress.value = hasText ? 1 : withTiming(0, textInputTiming)
+    labelTextProgress.value = hasText ? 1 : withTiming(0, getTextInputTiming())
   }, [hasText, labelTextProgress])
   const labelProgress = useDerivedValue(() =>
     Math.max(focusAnimation.value, labelTextProgress.value)
   )
 
   // The label, the prefix and the side icons make way for the focus, and for a
-  // text in a field without focus. Under Reduce Motion they do it in one step,
-  // while everything it moves is hidden:
-  const isReducedMotion = useReducedMotion()
+  // text in a field without focus:
   const usedProgress = useDerivedValue(() =>
     Math.max(focusAnimation.value, textProgress.value)
   )
-  const usedSize = useDerivedValue(() =>
-    sizeAt(usedProgress.value, isReducedMotion)
-  )
-  const usedOpacity = useDerivedValue(() =>
-    opacityAt(usedProgress.value, isReducedMotion)
-  )
-  // Only these move the line of text:
-  const isTextMoved = hasIcon || placeholder != null || prefix != null
-  const textOpacity = useDerivedValue(() =>
-    isTextMoved ? usedOpacity.value : 1
-  )
   const leftIconSize = useDerivedValue(() =>
-    hasIcon ? (1 - usedSize.value) * themeRem : 0
+    hasIcon ? (1 - usedProgress.value) * themeRem : 0
   )
   const rightIconSize = useDerivedValue(() =>
-    clearIcon ? usedSize.value * themeRem : 0
-  )
-
-  // The spinner's slot moves the suffix too:
-  const slotOpacity = useSharedValue(1)
-  const suffixOpacity = useDerivedValue(() =>
-    Math.min(slotOpacity.value, usedOpacity.value)
+    clearIcon ? usedProgress.value * themeRem : 0
   )
 
   const scale = useDerivedValue(() => scaleProp?.value ?? 1)
@@ -498,21 +477,20 @@ export const FilledTextInput = React.forwardRef<
           multiline={multiline}
           scale={scale}
         >
-          <SideContainer fade={usedOpacity} scale={leftIconSize}>
+          <SideContainer scale={leftIconSize}>
             {LeftIcon == null ? null : (
               <LeftIcon color={iconColor} size={leftIconSize} />
             )}
           </SideContainer>
 
           <InnerContainer
-            focusValue={usedSize}
+            focusValue={usedProgress}
             hasPlaceholder={placeholder != null}
           >
             {placeholder == null ? null : (
               <Label
                 key={arrivals.count}
                 disableAnimation={disableAnimation}
-                fade={usedOpacity}
                 focusAnimation={focusAnimation}
                 isArriving={arrivals.count > 0}
                 progress={labelProgress}
@@ -525,8 +503,7 @@ export const FilledTextInput = React.forwardRef<
             {prefix == null ? null : (
               <PrefixAnimatedText
                 allowFontScaling={false}
-                fade={usedOpacity}
-                visibility={usedSize}
+                visibility={usedProgress}
               >
                 {prefix}
               </PrefixAnimatedText>
@@ -541,7 +518,6 @@ export const FilledTextInput = React.forwardRef<
               accessibilityState={{ disabled }}
               autoFocus={autoFocus}
               disableAnimation={disableAnimation}
-              fade={textOpacity}
               focusAnimation={focusAnimation}
               multiline={multiline}
               selectionColor={theme.textInputSelectionColor}
@@ -564,18 +540,11 @@ export const FilledTextInput = React.forwardRef<
               secureTextEntry={secureTextEntry ? hidePassword : undefined}
               numberOfLines={multiline ? numberOfLines : undefined}
             />
-            {suffix == null ? null : (
-              <SuffixAnimatedText allowFontScaling={false} fade={suffixOpacity}>
-                {suffix}
-              </SuffixAnimatedText>
-            )}
+            {suffix == null ? null : <SuffixText>{suffix}</SuffixText>}
           </InnerContainer>
 
-          <SpinnerContainer fade={usedOpacity}>
-            <AnimatedWidthSlot
-              neighborOpacity={suffix == null ? undefined : slotOpacity}
-              visible={showSpinner}
-            >
+          <SpinnerContainer>
+            <AnimatedWidthSlot visible={showSpinner}>
               <ActivityIndicator />
             </AnimatedWidthSlot>
           </SpinnerContainer>
@@ -585,7 +554,7 @@ export const FilledTextInput = React.forwardRef<
               testID={`${testID}.eyeIcon`}
               onPress={handleHidePassword}
             >
-              <EyeContainer fade={usedOpacity}>
+              <EyeContainer>
                 <EyeGlyphs color={iconColor} off={!hidePassword} />
               </EyeContainer>
             </TouchContainer>
@@ -597,7 +566,7 @@ export const FilledTextInput = React.forwardRef<
             onPress={handleClearPress}
             testID={`${testID}.clearIcon`}
           >
-            <SideContainer fade={usedOpacity} scale={rightIconSize}>
+            <SideContainer scale={rightIconSize}>
               <CloseIconAnimated color={iconColor} size={rightIconSize} />
             </SideContainer>
           </TouchContainer>
@@ -628,8 +597,6 @@ export const FilledTextInput = React.forwardRef<
 
 interface LabelProps {
   disableAnimation: SharedValue<number>
-  /** The opacity of what moves with the line of text. */
-  fade: SharedValue<number>
   focusAnimation: SharedValue<number>
   /** Fades in as it mounts, for a text that takes its place. */
   isArriving: boolean
@@ -643,7 +610,6 @@ interface LabelProps {
 const Label: React.FC<LabelProps> = props => {
   const {
     disableAnimation,
-    fade,
     focusAnimation,
     isArriving,
     progress,
@@ -651,25 +617,14 @@ const Label: React.FC<LabelProps> = props => {
     text,
     textsizeRem
   } = props
-  const isReducedMotion = useReducedMotion()
 
   const arrival = useSharedValue(isArriving ? 0 : 1)
   useMount(() => {
-    arrival.value = withTiming(1, textInputTiming)
+    arrival.value = withTiming(1, getTextInputTiming())
   })
 
-  const shift = useDerivedValue(() => sizeAt(progress.value, isReducedMotion))
-  const opacity = useDerivedValue(() =>
-    Math.min(
-      // Under Reduce Motion the line of text it sits on moves halfway:
-      sizeAt(arrival.value, isReducedMotion),
-      opacityAt(progress.value, isReducedMotion),
-      fade.value
-    )
-  )
-
   return (
-    <Placeholder fade={opacity} shift={shift}>
+    <Placeholder fade={arrival} shift={progress}>
       <PlaceholderText
         allowFontScaling={false}
         disableAnimation={disableAnimation}
@@ -677,7 +632,7 @@ const Label: React.FC<LabelProps> = props => {
         focusAnimation={focusAnimation}
         numberOfLines={1}
         scale={scale}
-        shift={shift}
+        shift={progress}
         textsizeRem={textsizeRem}
       >
         {text}
@@ -694,15 +649,11 @@ interface EyeGlyphsProps {
 /** Both of the eye's glyphs, of which one shows. */
 const EyeGlyphs: React.FC<EyeGlyphsProps> = props => {
   const { color, off } = props
-  const { disableAnimations } = getDeviceSettings()
 
   const offOpacity = useSharedValue(off ? 1 : 0)
   React.useEffect(() => {
-    const target = off ? 1 : 0
-    offOpacity.value = disableAnimations
-      ? target
-      : withTiming(target, textInputTiming)
-  }, [disableAnimations, off, offOpacity])
+    offOpacity.value = withTiming(off ? 1 : 0, getTextInputTiming())
+  }, [off, offOpacity])
   const onOpacity = useDerivedValue(() => 1 - offOpacity.value)
 
   return (
@@ -851,29 +802,19 @@ const TouchContainer = styled(TouchableOpacity)<{
   }
 })
 
-const EyeContainer = styled(Animated.View)<{ fade: SharedValue<number> }>(
-  theme =>
-    ({ fade }) =>
-      [
-        { paddingHorizontal: theme.rem(0.25) },
-        useAnimatedStyle(() => ({ opacity: fade.value }))
-      ]
-)
+const EyeContainer = styled(View)(theme => ({
+  paddingHorizontal: theme.rem(0.25)
+}))
 
 /** Gives the spinner's slot the height of the row. */
-const SpinnerContainer = styled(Animated.View)<{ fade: SharedValue<number> }>(
-  () =>
-    ({ fade }) =>
-      [
-        { alignSelf: 'stretch', flexDirection: 'row' },
-        useAnimatedStyle(() => ({ opacity: fade.value }))
-      ]
-)
+const SpinnerContainer = styled(View)({
+  alignSelf: 'stretch',
+  flexDirection: 'row'
+})
 
 const SideContainer = styled(Animated.View)<{
-  fade: SharedValue<number>
   scale: SharedValue<number>
-}>(theme => ({ fade, scale }) => {
+}>(theme => ({ scale }) => {
   return [
     {
       alignItems: 'stretch',
@@ -881,7 +822,7 @@ const SideContainer = styled(Animated.View)<{
     },
     useAnimatedStyle(() => ({
       width: scale.value,
-      opacity: Math.min(scale.value, fade.value)
+      opacity: scale.value
     }))
   ]
 })
@@ -914,9 +855,8 @@ const InnerContainer = styled(Animated.View)<{
 })
 
 const PrefixAnimatedText = styled(Animated.Text)<{
-  fade: SharedValue<number>
   visibility: SharedValue<number>
-}>(theme => ({ fade, visibility }) => {
+}>(theme => ({ visibility }) => {
   const rem = theme.rem(1)
 
   return [
@@ -928,7 +868,7 @@ const PrefixAnimatedText = styled(Animated.Text)<{
     },
     useAnimatedStyle(() => {
       return {
-        opacity: Math.min(visibility.value, fade.value),
+        opacity: visibility.value,
         transform: [
           { translateY: (1 - visibility.value) * rem },
           { scale: visibility.value }
@@ -938,18 +878,13 @@ const PrefixAnimatedText = styled(Animated.Text)<{
   ]
 })
 
-const SuffixAnimatedText = styled(Animated.Text)<{
-  fade: SharedValue<number>
-}>(theme => ({ fade }) => [
-  {
-    color: theme.secondaryText,
-    fontFamily: theme.fontFaceDefault,
-    fontSize: theme.rem(1),
-    includeFontPadding: false,
-    marginRight: theme.rem(0.5)
-  },
-  useAnimatedStyle(() => ({ opacity: fade.value }))
-])
+const SuffixText = styled(UnscaledText)(theme => ({
+  color: theme.secondaryText,
+  fontFamily: theme.fontFaceDefault,
+  fontSize: theme.rem(1),
+  includeFontPadding: false,
+  marginRight: theme.rem(0.5)
+}))
 
 const Placeholder = styled(Animated.View)<{
   fade: SharedValue<number>
@@ -1026,12 +961,11 @@ const PlaceholderText = styled(Animated.Text)<{
 
 const StyledAnimatedTextInput = styledWithRef(AnimatedTextInput)<{
   disableAnimation: SharedValue<number>
-  fade: SharedValue<number>
   focusAnimation: SharedValue<number>
   scale: SharedValue<number>
   textsizeRem?: number
 }>(theme => props => {
-  const { disableAnimation, fade, focusAnimation, scale, textsizeRem } = props
+  const { disableAnimation, focusAnimation, scale, textsizeRem } = props
   const rem = theme.rem(textsizeRem ?? 1)
   const interpolateTextColor = useAnimatedColorInterpolateFn(
     theme.textInputTextColor,
@@ -1056,7 +990,6 @@ const StyledAnimatedTextInput = styledWithRef(AnimatedTextInput)<{
     },
     useAnimatedStyle(() => ({
       color: interpolateTextColor(focusAnimation, disableAnimation),
-      opacity: fade.value,
       // Fabric on Android throws on non-positive font sizes; clamp in case
       // an animated scale passes through 0:
       fontSize: Math.max(scale.value * rem, 1)
