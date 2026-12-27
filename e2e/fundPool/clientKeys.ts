@@ -70,6 +70,10 @@ export class ClientKeys {
     }))
   }
 
+  get names(): string[] {
+    return this.clients.map(({ name }) => name)
+  }
+
   /**
    * The name of a key's client, or undefined. It compares with every stored
    * hash and never stops at a match, so its time does not tell which matched.
