@@ -670,6 +670,25 @@ describe('the broadcast', () => {
     assert.match(pool.logs.join(), /unresolved: .* answered BROADCAST_FAILED/)
   })
 
+  it('logs the first refusal also when the engine stops after it', async () => {
+    for (const later of [
+      [failed('ENGINE_SHUTTING_DOWN'), failed('ENGINE_SHUTTING_DOWN')],
+      [{ how: 'hang' }, { how: 'hang' }]
+    ] as Fault[][]) {
+      const pool = await poolOf(['litecoin'])
+      pool.fake.next('broadcastTx', failed(), ...later)
+      const work = codeOf(pool.pay('litecoin'))
+      assert.equal(await pool.clock.run(work), 'unresolved')
+      assert.match(pool.logs.join(), /unresolved: .* answered BROADCAST_FAILED/)
+    }
+    // Before a refusal of the chain, the last error says the most:
+    const pool = await poolOf(['litecoin'])
+    pool.fake.next('broadcastTx', failed('NETWORK_ERROR'), failed(), failed())
+    const work = codeOf(pool.pay('litecoin'))
+    assert.equal(await pool.clock.run(work), 'unresolved')
+    assert.match(pool.logs.join(), /unresolved: .* answered BROADCAST_FAILED/)
+  })
+
   it('logs it also when the wallet cannot be read after that', async () => {
     const pool = await poolOf(['litecoin'])
     const gone = failed('INVALID_SESSION')
