@@ -39,7 +39,10 @@ import {
 } from '../../selectors/WalletSelectors'
 import { useDispatch, useSelector } from '../../types/reactRedux'
 import type { NavigationBase, SwapTabSceneProps } from '../../types/routerTypes'
-import { getCurrencyCode } from '../../util/CurrencyInfoHelpers'
+import {
+  getCurrencyCode,
+  isKeysOnlyPlugin
+} from '../../util/CurrencyInfoHelpers'
 import { getWalletName } from '../../util/CurrencyWalletHelpers'
 import {
   getHoudiniAssets,
@@ -164,8 +167,15 @@ export const SwapCreateScene: React.FC<Props> = props => {
   // Swap could route, so the toggle stays hidden and reads as off:
   const stealthAvailable = houdiniChains.size > 0
 
-  const toWallet: EdgeCurrencyWallet | undefined =
+  // A keys-only wallet never syncs, so its owner would not see the funds
+  // arrive. Whatever put one on the receiving side, the scene asks for another:
+  const toWalletParam: EdgeCurrencyWallet | undefined =
     toWalletId == null ? undefined : currencyWallets[toWalletId]
+  const toWallet =
+    toWalletParam == null ||
+    isKeysOnlyPlugin(toWalletParam.currencyInfo.pluginId)
+      ? undefined
+      : toWalletParam
   const fromWallet: EdgeCurrencyWallet | undefined =
     fromWalletId == null ? undefined : currencyWallets[fromWalletId]
   const fromDisplayDenom = useSelector(state =>
@@ -536,6 +546,17 @@ export const SwapCreateScene: React.FC<Props> = props => {
 
     // Clear amount input state:
     setInputNativeAmountFor(inputNativeAmountFor === 'from' ? 'to' : 'from')
+
+    // A keys-only wallet has no input on the receiving side, so an amount typed
+    // in its units would wait unseen and apply to the next wallet picked there:
+    if (
+      inputNativeAmountFor === 'from' &&
+      fromWallet != null &&
+      isKeysOnlyPlugin(fromWallet.currencyInfo.pluginId)
+    ) {
+      setInputNativeAmount('0')
+      setInputFiatAmount('0')
+    }
 
     // Swap the amounts:
     // Use setTimeout to allow the component's state to change before making
