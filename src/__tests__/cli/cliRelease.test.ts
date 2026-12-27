@@ -25,9 +25,10 @@ const NODE = '9.9.9'
 const SOURCE = 'https://nodejs.example/dist'
 
 /**
- * A stand-in Node.js. As npm's ci it records its arguments beside the
- * install and makes the package's node_modules; as the CLI it echoes its
- * arguments, so a test sees which file the launcher ran.
+ * A stand-in Node.js. As npm's ci it records its arguments and the git
+ * sources it is told not to prepare beside the install, and makes the
+ * package's node_modules; as the CLI it echoes its arguments, so a test sees
+ * which file the launcher ran. A script given with -e runs in the real one.
  */
 const FAKE_NODE = `#!/bin/sh
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -35,6 +36,8 @@ case "$1" in
   */npm-cli.js)
     shift
     echo "$@" > "$here/../../npm-args"
+    echo "\${_PACOTE_NO_PREPARE_-unset}" > "$here/../../no-prepare"
+    echo "npm ran"
     while [ $# -gt 0 ]; do
       if [ "$1" = --prefix ]; then mkdir -p "$2/node_modules"; fi
       shift
@@ -42,8 +45,13 @@ case "$1" in
   */edgeCli.js)
     shift
     echo "cli $*" ;;
+  -e)
+    exec '${process.execPath}' "$@" ;;
 esac
 `
+
+/** The runtime's file that takes the list of git sources not to prepare. */
+const PACOTE_GIT = 'lib/node_modules/npm/node_modules/pacote/lib/git.js'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -56,8 +64,14 @@ const tempDir = (): string => {
   return dir
 }
 
-/** nodejs.org/dist for `NODE`, as files, and the digests to pin for it. */
-function fakeNodeSource(dir: string): Map<string, Buffer> {
+/**
+ * nodejs.org/dist for `NODE`, as files. `pacoteGit` is its npm's
+ * `PACOTE_GIT`, or null for an npm without one.
+ */
+function fakeNodeSource(
+  dir: string,
+  pacoteGit: string | null = 'process.env._PACOTE_NO_PREPARE_'
+): Map<string, Buffer> {
   const files = new Map<string, Buffer>()
   for (const platform of PLATFORMS) {
     const top = `node-v${NODE}-${platform}`
@@ -68,6 +82,11 @@ function fakeNodeSource(dir: string): Map<string, Buffer> {
       recursive: true
     })
     fs.writeFileSync(path.join(tree, 'lib/node_modules/npm/bin/npm-cli.js'), '')
+    if (pacoteGit != null) {
+      const file = path.join(tree, PACOTE_GIT)
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, pacoteGit)
+    }
     fs.mkdirSync(path.join(tree, 'include/node'), { recursive: true })
     fs.writeFileSync(path.join(tree, 'include/node/node.h'), '')
     fs.mkdirSync(path.join(tree, 'share/doc'), { recursive: true })
@@ -118,12 +137,20 @@ async function build(
     files?: Map<string, Buffer>
     node?: CliNodeRuntime
     version?: string
+    /** The staged npm-shrinkwrap.json; without one, a lock is resolved. */
+    shrinkwrap?: string
   } = {}
 ): Promise<{ out: string; files: string[] }> {
   const source = options.files ?? fakeNodeSource(dir)
   const out = path.join(dir, 'release')
+  const packageDir = stagedPackage(dir, options.version)
+  if (options.shrinkwrap != null)
+    fs.writeFileSync(
+      path.join(packageDir, 'npm-shrinkwrap.json'),
+      options.shrinkwrap
+    )
   const files = await buildCliRelease({
-    packageDir: stagedPackage(dir, options.version),
+    packageDir,
     out,
     platforms: options.platforms ?? ['darwin-arm64', 'linux-x64'],
     node: options.node ?? pinned(source),
@@ -303,6 +330,19 @@ describe('buildCliRelease', () => {
     )
   })
 
+  it('refuses a runtime whose npm cannot be told not to prepare git dependencies', async () => {
+    for (const pacoteGit of [null, 'module.exports = class GitFetcher {}']) {
+      const dir = tempDir()
+      const built = build(dir, {
+        files: fakeNodeSource(dir, pacoteGit),
+        platforms: ['linux-x64']
+      })
+      await expect(built).rejects.toThrow(
+        `The runtime's ${PACOTE_GIT} does not read _PACOTE_NO_PREPARE_, which scripts/installCli.sh sets`
+      )
+    }
+  })
+
   it('pins a Node.js runtime for every platform', () => {
     expect(CLI_NODE.version).toMatch(/^\d+\.\d+\.\d+$/)
     for (const platform of PLATFORMS)
@@ -365,7 +405,7 @@ describe('buildCliRelease', () => {
 
 describe('installCli.sh', () => {
   /** A release for this machine, and a place to install it. */
-  async function setUp(): Promise<{
+  async function setUp(shrinkwrap?: string): Promise<{
     dir: string
     release: string
     env: Record<string, string>
@@ -373,7 +413,10 @@ describe('installCli.sh', () => {
     bindir: string
   }> {
     const dir = tempDir()
-    const { out } = await build(dir, { platforms: [here as CliPlatform] })
+    const { out } = await build(dir, {
+      platforms: [here as CliPlatform],
+      shrinkwrap
+    })
     const prefix = path.join(dir, 'app')
     const bindir = path.join(dir, 'bin')
     return {
@@ -460,6 +503,65 @@ describe('installCli.sh', () => {
   )
 
   itInstalls(
+    'tells npm to install each pinned git source as it is, preparing none',
+    async () => {
+      const commit = 'ab5b5e509f1754cb4764496df89d49bccfd48753'
+      const one = `git+ssh://git@github.com/o/one.git#${commit}`
+      const two = `git+ssh://git@github.com/o/two.git#${commit}`
+      const packages = {
+        '': { name: '@edgeapp/cli' },
+        'node_modules/one': { resolved: one },
+        'node_modules/two': { resolved: two },
+        'node_modules/a/node_modules/one': { resolved: one },
+        'node_modules/a': {
+          resolved: 'https://registry.npmjs.org/a/-/a-1.0.0.tgz'
+        }
+      }
+      const pinnedGit = await setUp(JSON.stringify({ packages }))
+      const result = await install(['--user'], {
+        ...pinnedGit.env,
+        EDGE_CLI_RELEASE_DIR: pinnedGit.release
+      })
+      expect(result.out).toContain('Installed the Edge CLI 1.2.3')
+      expect(
+        fs.readFileSync(path.join(pinnedGit.prefix, '1.2.3/no-prepare'), 'utf8')
+      ).toBe(`${one}\n${two}\n`)
+    }
+  )
+
+  itInstalls(
+    'gives npm an empty list for a package-lock.json with no git source',
+    async () => {
+      const none = await setUp()
+      const plain = await install(['--user'], {
+        ...none.env,
+        EDGE_CLI_RELEASE_DIR: none.release
+      })
+      expect(plain.out).toContain('Installed the Edge CLI 1.2.3')
+      expect(
+        fs.readFileSync(path.join(none.prefix, '1.2.3/no-prepare'), 'utf8')
+      ).toBe('\n')
+    }
+  )
+
+  itInstalls(
+    'stops before npm runs when the release’s lockfile cannot be read',
+    async () => {
+      const { release, env, prefix } = await setUp('{"packages":')
+      const result = await install(['--user'], {
+        ...env,
+        EDGE_CLI_RELEASE_DIR: release
+      })
+      expect(result.code).toBe(1)
+      expect(result.out).toContain(
+        'install.sh: could not read the lockfile of the Edge CLI 1.2.3'
+      )
+      expect(result.out).not.toContain('npm ran')
+      expect(fs.existsSync(path.join(prefix, '1.2.3'))).toBe(false)
+    }
+  )
+
+  itInstalls(
     'refuses a tarball whose digest is not the release’s',
     async () => {
       const { release, env, prefix } = await setUp()
@@ -475,6 +577,27 @@ describe('installCli.sh', () => {
       expect(result.code).not.toBe(0)
       expect(result.out).toContain('checksum mismatch')
       expect(fs.existsSync(path.join(prefix, 'current'))).toBe(false)
+    }
+  )
+
+  itInstalls(
+    'points a machine the release has no tarball for at no other route',
+    async () => {
+      const { release, env, prefix } = await setUp()
+      const sums = path.join(release, 'SHA256SUMS')
+      fs.writeFileSync(
+        sums,
+        fs.readFileSync(sums, 'utf8').replace(here, 'other-machine')
+      )
+      const result = await install(['--user'], {
+        ...env,
+        EDGE_CLI_RELEASE_DIR: release
+      })
+      expect(result.code).toBe(1)
+      expect(result.out).toContain(
+        `the release has no ${here} tarball: there is no Edge CLI for this kind of machine yet, and it cannot be installed from npm yet either`
+      )
+      expect(fs.existsSync(prefix)).toBe(false)
     }
   )
 
