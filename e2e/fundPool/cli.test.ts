@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import {
+import fs, {
   chmodSync,
   mkdtempSync,
   readdirSync,
@@ -18,8 +18,9 @@ import { main } from './cli'
 import { ClientKeys, hashKey } from './clientKeys'
 import { readPoolConfig } from './config'
 import { type Clock, realClock } from './engineClient'
-import { COUNTING_PLUGINS, Ledger, type NewEntry } from './ledger'
-import { pinOf } from './server'
+import { canVoidSaved, Ledger, type NewEntry } from './ledger'
+import { PLUGIN_IDS, rulesOf } from './plugins'
+import { pinOf, STATUSES } from './server'
 import { FakeEngine } from './test/fakeEngine'
 import { PLUGINS } from './test/helpers'
 import {
@@ -105,7 +106,7 @@ const intent = (
   feeMicros: 7,
   run: { runId: 'r', lane: 'l', scenario: 's', surface: 'p' },
   txid: txid ?? null,
-  signedWith: COUNTING_PLUGINS.has(pluginId) ? '4' : null,
+  signedWith: canVoidSaved(pluginId) ? '4' : null,
   coins: null
 })
 
@@ -201,6 +202,33 @@ describe('mint-key', () => {
       (await type(pool, 'mint-key', 'new')).text,
       /open to other users/
     )
+  })
+
+  it('stores all of the file or leaves the old one', async t => {
+    const { writeSync } = fs
+    const pool = installPool(place())
+    const before = readFileSync(pool.clients, 'utf8')
+    // The system may take a part, as when a disk fills up:
+    const inParts = (fd: number, bytes: any, from = 0): number =>
+      writeSync(fd, Buffer.from(bytes), from, Math.min(40, bytes.length - from))
+    t.mock.method(fs, 'writeSync', inParts)
+    const { code, text } = await type(pool, 'mint-key', 'new')
+    t.mock.restoreAll()
+    assert.equal(code, 0)
+    const after = readFileSync(pool.clients, 'utf8')
+    assert.equal(new ClientKeys(after).nameOf(text), 'new')
+
+    writeFileSync(pool.clients, before)
+    t.mock.method(fs, 'fsyncSync', () => {
+      throw Object.assign(new Error('planted'), { code: 'ENOSPC' })
+    })
+    const full = await type(pool, 'mint-key', 'new')
+    t.mock.restoreAll()
+    assert.equal(full.code, 1)
+    assert.match(full.text, /cannot be written \(ENOSPC\)/)
+    assert.equal(readFileSync(pool.clients, 'utf8'), before)
+    const left = readdirSync(pool.dir).filter(name => name.includes('tmp'))
+    assert.deepEqual(left, [])
   })
 
   it('prints no key that it could not store', async () => {
@@ -362,9 +390,7 @@ describe('settle', () => {
       ['solana', 10 * MINUTES, 'more than 150 blocks'],
       ['tron', 10 * MINUTES, 'not be on the chain'],
       ['algorand', 3 * HOURS, 'more than 1,000 rounds'],
-      ['cardano', 3 * HOURS, 'not be on the chain'],
-      // One that a later version may add:
-      ['monero', 3 * HOURS, 'no check yet']
+      ['cardano', 3 * HOURS, 'not be on the chain']
     ] as const) {
       const pool = installPool(place())
       const { intents } = enter(pool, intent('one', pluginId))
@@ -395,9 +421,17 @@ describe('settle', () => {
   })
 
   it('says what must be true where time proves nothing', async () => {
+    const byNumber = "with the payment's number"
+    const byCoins = 'Every coin that the wallet had'
     for (const [pluginId, words] of [
-      ['base', "with the payment's number"],
-      ['litecoin', 'Every coin that the wallet had']
+      ['base', byNumber],
+      ['bitcoin', byCoins],
+      ['cosmoshub', byNumber],
+      ['dogecoin', byCoins],
+      ['litecoin', byCoins],
+      ['osmosis', byNumber],
+      ['stellar', byNumber],
+      ['thorchainrune', byNumber]
     ]) {
       const pool = installPool(place())
       enter(pool, intent('one', pluginId))
@@ -489,7 +523,7 @@ describe('settle', () => {
         { kind: 'sent', intent: 'one', txid: 'tx1' },
         { kind: 'saved', intent: 'one' }
       )
-      const counts = COUNTING_PLUGINS.has(pluginId)
+      const counts = canVoidSaved(pluginId)
       // One that nothing can take back is refused for that, at any time:
       aheadMs = counts ? LONG : 0
       const { code, text } = await type(pool, 'settle', 'one', '--not-sent')
@@ -649,6 +683,29 @@ describe('the hand install', () => {
     const routes = poolRoutes({ chains: new Map() } as any)
     for (const name of routes.keys()) {
       assert.ok(readme.includes(`| \`${name}\` |`), name)
+    }
+  })
+
+  it('has every code with its status, and every chain with its least', () => {
+    const codes = [...readme.matchAll(/^\| (\d{3}) \| `([^`]+)` \|/gm)]
+    assert.deepEqual(
+      codes.map(([, status, code]) => `${status} ${code}`).sort(),
+      [
+        ...Object.entries(STATUSES).map(
+          ([code, status]) => `${status} ${code}`
+        ),
+        // Of a payment that an earlier call broadcast:
+        '409 unresolved',
+        '500 internal error'
+      ].sort()
+    )
+    for (const pluginId of PLUGIN_IDS) {
+      const { least = '1' } = rulesOf(pluginId)
+      const row = new RegExp(
+        `^\\| .*\`${pluginId}\`.* \\| \`${least}\` \\|$`,
+        'm'
+      )
+      assert.match(readme, row)
     }
   })
 

@@ -122,13 +122,6 @@ export const hidingLog =
     write(`${clock.now().toISOString()} ${hide(line).replace(/[\r\n]+/g, ' ')}`)
   }
 
-/** Says where an error came from, and not its words: they can quote a value. */
-export function unforeseen(error: unknown): string {
-  const { name, stack = '' } = error instanceof Error ? error : new Error()
-  const [, place = 'unknown'] = /\n\s+at .*?([\w.]+:\d+):\d+/.exec(stack) ?? []
-  return `An unforeseen ${name} at ${place}`
-}
-
 /** A certificate's pin, as `curl --pinnedpubkey` takes it. */
 export function pinOf(cert: string): string {
   const key = new X509Certificate(cert).publicKey
