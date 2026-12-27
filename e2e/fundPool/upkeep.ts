@@ -3,7 +3,13 @@
 // that fails is logged and runs again at its next time.
 
 import type { Clock, EngineClient } from './engineClient'
+import { wordsOf } from './errors'
 
+/**
+ * Also the time between two touches of the session. So it must stay well
+ * inside the account's automatic logout, which README.md has a person set to
+ * 15 minutes or more.
+ */
 const EVERY_MS = 5 * 60 * 1000
 
 export class Upkeep {
@@ -29,11 +35,7 @@ export class Upkeep {
       running = true
       job()
         .catch((error: unknown) => {
-          this.log(
-            `${name} failed: ${
-              error instanceof Error ? error.message : 'unknown'
-            }`
-          )
+          this.log(`${name} failed: ${wordsOf(error)}`)
         })
         .finally(() => {
           running = false
@@ -51,7 +53,8 @@ export class Upkeep {
 }
 
 /**
- * Keeps the engine's session, which core ends after an hour with no call. A
+ * Keeps the engine's session. The CLI's engine ends one that has no call for
+ * the account's own `autoLogoutTimeInSeconds`, an hour if nobody set it. A
  * failure stops nothing else: every spend finds out for itself.
  */
 export class SessionKeeper {
