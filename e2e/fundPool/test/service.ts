@@ -20,7 +20,7 @@ process.on('exit', () => {
   rmSync(dir, { recursive: true, force: true })
 })
 export const certPath = join(dir, 'cert')
-const keyPath = join(dir, 'private')
+export const keyPath = join(dir, 'private')
 execFileSync(
   'openssl',
   [
@@ -46,6 +46,53 @@ export interface Reply {
   status: number
   body: any
   headers: Record<string, unknown>
+}
+
+/** One request over TLS to a service on this computer, and its whole answer. */
+export async function callService(
+  port: number,
+  name: string,
+  opts: CallOptions = {}
+): Promise<Reply> {
+  const [method, path] = name.split(' ')
+  const { authorization = `Bearer ${KEY}`, body } = opts
+  const text =
+    body === undefined || typeof body === 'string' || Buffer.isBuffer(body)
+      ? body
+      : JSON.stringify(body)
+  return await new Promise<Reply>((resolve, reject) => {
+    const sending = httpsRequest(
+      {
+        host: '127.0.0.1',
+        port,
+        method,
+        path,
+        ca: TLS.cert,
+        // The pin stands for the name, which the certificate leaves out:
+        checkServerIdentity: () => undefined,
+        agent: false,
+        headers: {
+          ...opts.headers,
+          ...(authorization == null ? {} : { authorization })
+        }
+      },
+      answer => {
+        const parts: Buffer[] = []
+        answer.on('data', (part: Buffer) => parts.push(part))
+        answer.on('error', reject)
+        answer.on('end', () => {
+          const reply = Buffer.concat(parts).toString('utf8')
+          resolve({
+            status: answer.statusCode ?? 0,
+            headers: answer.headers,
+            body: reply === '' ? undefined : JSON.parse(reply)
+          })
+        })
+      }
+    )
+    sending.on('error', reject)
+    sending.end(text)
+  })
 }
 
 export class Service {
@@ -129,47 +176,9 @@ export class Service {
 
   /** One request over TLS, and its whole answer. */
   async call(name: string, opts: CallOptions = {}): Promise<Reply> {
-    const [method, path] = name.split(' ')
-    const { authorization = `Bearer ${KEY}`, body } = opts
-    const text =
-      body === undefined || typeof body === 'string' || Buffer.isBuffer(body)
-        ? body
-        : JSON.stringify(body)
     this.move(1)
     try {
-      return await new Promise<Reply>((resolve, reject) => {
-        const sending = httpsRequest(
-          {
-            host: '127.0.0.1',
-            port: this.port,
-            method,
-            path,
-            ca: TLS.cert,
-            // The pin stands for the name, which the certificate leaves out:
-            checkServerIdentity: () => undefined,
-            agent: false,
-            headers: {
-              ...opts.headers,
-              ...(authorization == null ? {} : { authorization })
-            }
-          },
-          answer => {
-            const parts: Buffer[] = []
-            answer.on('data', (part: Buffer) => parts.push(part))
-            answer.on('error', reject)
-            answer.on('end', () => {
-              const reply = Buffer.concat(parts).toString('utf8')
-              resolve({
-                status: answer.statusCode ?? 0,
-                headers: answer.headers,
-                body: reply === '' ? undefined : JSON.parse(reply)
-              })
-            })
-          }
-        )
-        sending.on('error', reject)
-        sending.end(text)
-      })
+      return await callService(this.port, name, opts)
     } finally {
       this.move(-1)
     }
