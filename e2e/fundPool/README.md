@@ -446,7 +446,9 @@ call -H @"$HOME/fund-pool-header" "$URL/record" -d '{
   It counts against the caps until the month is over.
 - **Otherwise:** `already recorded` means that it was entered before, which is
   fine. `400` names the field that is wrong. `503` with `no price`: try again
-  in some minutes.
+  in some minutes. `unresolved`: the pool has an open payment of the same amount
+  in this currency. Close that one first, as in
+  [an open payment](#an-open-payment), and then send this again.
 
 Later, `budget` says when to top up: a currency whose `belowFloor` is `true`
 holds less than its `floor`.
@@ -891,8 +893,23 @@ was sent. It mostly ends by itself in a minute or two.
   wallet still waits after 15 minutes, restart the engine: stop the service,
   `stop_job app.edge.cli-engine`, [step 5](#5-start-the-engine),
   [step 6](#6-sign-in-to-the-pool-account), and start the service.
+- `The wallet did not read the chain in 45 minutes` says after the colon what
+  was wrong at the end, if anything was. The next call starts the reading from
+  the beginning, so see to the cause first: the chain's nodes, or a history that
+  is too long.
+- `The engine has not loaded every wallet` names the wallets by their ids. If
+  one is still named after a restart of the engine, it will not load, and
+  nothing on its chain can be lent or recovered. If the id is **not** a
+  `fundingWalletId` in the settings, archive the wallet. This deletes nothing,
+  and `--archived=false` brings it back:
 
-`503` with `busy` means that other payments were first. The caller asks again.
+  ```sh
+  edge-cli --no-spawn change-wallet-states --wallet-id='<wallet id>' --archived=true
+  ```
+
+`503` with `busy` means that other payments were first, and the caller asks
+again. If it speaks of change that the chain does not take, only another amount
+helps.
 
 ### A recovered key's wallet that stays
 
@@ -1050,6 +1067,14 @@ character. An address or a txid is 1 to 200 letters and digits.
 It answers `{ id, txid, feeNative, feeUsd }`. `id` is the payment's intent id. A
 repeat has the same answer.
 
+**On the XRP Ledger, 200 means that the ledger took the payment, and not that it
+arrived.** The ledger can take one, keep its fee and move nothing else: when the
+address needs a destination tag, or has no trust line for the token. So look the
+`txid` up at an XRP node, with its `tx` command. The payment arrived when the
+answer has `"validated": true` and its `meta.TransactionResult` is
+`tesSUCCESS`. With `"validated": true` and any other result it never will: mend
+the cause, and ask with a new `requestId`. The old one goes on answering 200.
+
 **`POST /lease`**
 
 | Takes | |
@@ -1128,6 +1153,13 @@ It answers `{ id, feeUsd, spreadUsd }`. It is never refused for the caps. But a
 fee, or a loss of a `swap`, that is more than the cap of a whole day is taken
 for a slip, and gets `400` with nothing entered.
 
+While a payment of the pool is open and has no txid, a `record` of the same
+currency and amount, with or without its fee, may be that same payment. It gets
+`409` with `unresolved` and that payment's `id`. A person closes the payment
+with `settle`, which also takes its txid: see
+[an open payment](#an-open-payment). If the `record` was for something else, it
+is sent again after that, and is entered.
+
 `release` and `recover` also bring home a token that the settings do not name.
 In `returned`, `sent` and `dust` its currency is `<chain>/<token id>`.
 
@@ -1162,12 +1194,13 @@ service holds at once is closed with no answer.
 | 409 | `blocked: pool funds` | none moved | tells a person. The funding wallet holds too little. In `release` and `recover`: a wallet's coin does not pay for sending its token |
 | 409 | `lease over` | a top-up may have been paid, and comes home with the wallet | asks for a new lease, with a new `requestId` |
 | 409 | `unresolved` | none by this call. An **earlier** one broadcast this payment, and it is not known whether it was sent | asks again later with the **same** `requestId`, never with a new one. A `lease` is [the exception](#after-unresolved) |
-| 409 | `wallet on hold` | none moved. **Another** payment of the same wallet is open | asks again later with the same `requestId` |
+| 409 | `unresolved`, from `record` | none moved, and nothing is entered | tells a person: this may be the open payment that `id` names. See [`record`](#what-each-route-takes-and-answers) |
+| 409 | `wallet on hold` | none by this step. A payment of the same wallet is open: **another** one, or in `release` and `recover` also one that an earlier call of the same made. There is no `id` | asks again later with the same `requestId`. If it lasts more than 15 minutes, a person closes [the open payment](#an-open-payment) |
 | 413 | `too large` | none moved | sends less than 256 KiB |
 | 500 | `internal error` | not known | asks again with the same `requestId`, which never pays twice |
 | 502 | `refused by the engine` | none moved: it was refused before it was broadcast | looks at the address and the amount. It can ask again with the same `requestId`. In `release` and `recover` it tells a person when it goes on: the pool may not accept a token, which [only a person can mend](#a-token-that-cannot-be-sent-home) |
 | 502 | `unresolved` | **this call** broadcast the payment, and it may have moved | asks again later with the **same** `requestId`, never with a new one. A `lease` is [the exception](#after-unresolved) |
-| 503 | `busy` | none moved | asks again: other payments were first |
+| 503 | `busy` | none moved | asks again: other payments were first, or another call of `recover` or the service itself works on the key. When `error` speaks of change that the chain does not take, or of the same transaction as another one, only [another amount](#a-payment-the-chain-dropped) helps, with a new `requestId` |
 | 503 | `engine unavailable` | none moved | asks again. If it goes on, a person [signs in](#after-the-mac-or-the-engine-restarts) |
 | 503 | `ledger unavailable` | none moved | tells a person: nothing is paid until the service restarts |
 | 503 | `no price` | none moved | asks again in some minutes |
@@ -1180,6 +1213,10 @@ The service closes the payment by itself when its wallet shows
 it, and the same `fund` then answers 200. If it does not within 15 minutes, a
 person does it: see [an open payment](#an-open-payment). When that person enters
 that it was never sent, the same `fund` pays.
+
+A `release` or `recover` that got `unresolved` gets `wallet on hold` when it is
+repeated, for as long as its own payment is open. Once that is closed, by the
+service or by a person, the same request goes on from there.
 
 A `lease` whose top-up is `unresolved` is over, whatever becomes of the payment.
 What arrived comes home with the wallet. The caller sends the same request once
