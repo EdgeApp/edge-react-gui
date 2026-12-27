@@ -63,7 +63,7 @@ const RESYNC_AGAIN_MS = 5 * MINUTES
 /**
  * How old a view can be that was read to its end after everybody had stopped
  * waiting, for the next one to ask for it. It covers a slow read and the hour
- * between two looks of the upkeep.
+ * between two looks of the upkeep at a spend wallet.
  */
 const KEPT_MS = 2 * READ_MS
 /** No try of a turn starts later than this into it, but the first. */
