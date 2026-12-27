@@ -25,8 +25,8 @@ import type { FiatDirection } from '../fiatPluginTypes'
 import type { FiatPluginOpenWebViewParams } from '../scenes/FiatPluginWebView'
 import {
   isReturnUrl,
+  makeFailureTracker,
   NOT_SUCCESS_TOAST_HIDE_MS,
-  oncePerCause,
   RETURN_URL_SUCCESS
 } from './common'
 
@@ -70,6 +70,11 @@ const asBanxaOrderState = asObject({
 })
 
 const asBanxaOrderError = asJSON(asObject({ message: asString }))
+
+/** How Banxa's older API explains a refusal. */
+const asOlderBanxaError = asJSON(
+  asObject({ errors: asObject({ title: asString }) })
+)
 
 export type BanxaOrderCheckout = ReturnType<typeof asBanxaOrderCheckout>
 export type BanxaOrderState = ReturnType<typeof asBanxaOrderState>
@@ -163,6 +168,9 @@ export async function createBanxaOrder(
     method: 'POST',
     headers: await attestedJsonHeaders(),
     body: JSON.stringify(request)
+  }).catch((error: unknown) => {
+    console.warn(`Banxa failed to create an order: ${String(error)}`)
+    throw new Error(lstrings.error_generic_message)
   })
   if (response.status === 404) return undefined
   if (!response.ok) {
@@ -214,6 +222,29 @@ export async function confirmBanxaOrder(
   }
 }
 
+/**
+ * Reads a reply of Banxa's older API.
+ *
+ * @throws With Banxa's own explanation, when a refusal has one.
+ */
+export async function readOlderBanxaReply(
+  path: string,
+  response: Response
+): Promise<unknown> {
+  if (response.ok) return await response.json()
+  const { status } = response
+  const body = await response.text()
+  throw new BanxaOrderError(
+    asMaybe(asOlderBanxaError)(body)?.errors.title ??
+      sprintf(lstrings.fiat_plugin_order_error_2s, 'Banxa', status),
+    `Banxa refused ${path} (status ${status}): ${body.slice(
+      0,
+      LOGGED_BODY_LENGTH
+    )}`,
+    status
+  )
+}
+
 const makeOrdersPath = (hmacUser: string, orderId?: string): string => {
   const path = `v1/banxa/${encodeURIComponent(hmacUser)}/orders`
   return orderId == null ? path : `${path}/${encodeURIComponent(orderId)}`
@@ -222,15 +253,18 @@ const makeOrdersPath = (hmacUser: string, orderId?: string): string => {
 /** The message is for the customer, and the log message is for us. */
 class BanxaOrderError extends Error {
   readonly logMessage: string
+  readonly status: number
 
-  constructor(message: string, logMessage: string) {
+  constructor(message: string, logMessage: string, status: number) {
     super(message)
     this.name = 'BanxaOrderError'
     this.logMessage = logMessage
+    this.status = status
   }
 }
 
-const describeError = (error: unknown): string =>
+/** The error's text for the log. */
+export const describeError = (error: unknown): string =>
   error instanceof BanxaOrderError ? error.logMessage : String(error)
 
 const makeOrderError = async (
@@ -246,9 +280,14 @@ const makeOrderError = async (
     `Banxa failed to ${action} (status ${status}): ${body.slice(
       0,
       LOGGED_BODY_LENGTH
-    )}`
+    )}`,
+    status
   )
 }
+
+/** The info server asks for another try later. */
+const isBusy = (error: unknown): boolean =>
+  error instanceof BanxaOrderError && error.status === 503
 
 // ---------------------------------------------------------------------------
 // Placing an order from a quote
@@ -369,7 +408,7 @@ async function lookUpReturnedOrder(params: {
 
   let attempts = 0
   let order: BanxaOrderState | undefined
-  let outcome = 'no lookup'
+  let failure: unknown
   while (attempts <= RETURN_RECHECKS) {
     if (attempts > 0) {
       if (deadline - monotonicNow() <= RETURN_RECHECK_MS) break
@@ -383,17 +422,22 @@ async function lookUpReturnedOrder(params: {
         lookUpOrder(),
         Math.min(LOOKUP_TIMEOUT_MS, deadline - monotonicNow())
       )
-      outcome = `status ${order.status}`
+      failure = undefined
     } catch (error: unknown) {
       order = undefined
-      outcome = describeError(error)
+      failure = error
     }
     if (isClosed()) return
     if (order != null && isSettled(order)) return order
   }
-  console.warn(
-    `Banxa order not settled after ${attempts} lookups, last: ${outcome}`
-  )
+  // An order that still waits means that the customer left the checkout:
+  if (failure != null) {
+    console.warn(
+      `Banxa order lookup failed after ${attempts} tries, last: ${describeError(
+        failure
+      )}`
+    )
+  }
   return order
 }
 
@@ -458,7 +502,9 @@ export async function handleBanxaBuyReturn(params: {
       NOT_SUCCESS_TOAST_HIDE_MS
     )
   } else {
-    console.warn(`Banxa buy returned with order status ${status}`)
+    if (order != null && status !== 'pendingPayment') {
+      console.warn(`Banxa buy returned with order status ${status}`)
+    }
     await showToast(
       lstrings.fiat_plugin_buy_unknown_status,
       NOT_SUCCESS_TOAST_HIDE_MS
@@ -584,7 +630,6 @@ export function makeBanxaSellFlow(params: {
   let closed = false
   // Banxa is finished with the web view, so a finished payment closes it:
   let returned = false
-  let failedPolls = 0
 
   const reportError = (error: unknown): void => {
     const report = async (): Promise<void> => {
@@ -594,9 +639,17 @@ export function makeBanxaSellFlow(params: {
       console.warn(`Failed to show Banxa error: ${String(showErrorFailure)}`)
     })
   }
-  const reportPollError = oncePerCause(reportError)
+  const pollFailures = makeFailureTracker({
+    name: 'Banxa order poll',
+    describe: describeError,
+    show: error => {
+      if (!isBusy(error)) reportError(error)
+    },
+    showAfter: SELL_POLL_FAILURES_SHOWN
+  })
 
   const stopPolling = (): void => {
+    pollFailures.finish()
     clearInterval(interval)
     interval = undefined
   }
@@ -660,18 +713,11 @@ export function makeBanxaSellFlow(params: {
     try {
       const order = await runWithTimeout(lookUpOrder(), LOOKUP_TIMEOUT_MS)
       payment = getSellPayment(order)
-      if (failedPolls > 0) {
-        console.log(`Banxa order lookup works after ${failedPolls} failures`)
-      }
-      failedPolls = 0
+      pollFailures.finish()
     } catch (error: unknown) {
       // The next poll asks again, unless the customer left or returned:
       if (closed || returning) return
-      ++failedPolls
-      if (failedPolls === 1) {
-        console.warn(`Failed to poll Banxa order: ${describeError(error)}`)
-      }
-      if (failedPolls >= SELL_POLL_FAILURES_SHOWN) reportPollError(error)
+      pollFailures.fail(error)
     } finally {
       polling = false
     }
@@ -719,7 +765,10 @@ export function makeBanxaSellFlow(params: {
         lstrings.fiat_plugin_sell_failed_try_again,
         NOT_SUCCESS_TOAST_HIDE_MS
       )
-    } else if (!PAID_STATUSES.includes(order.status)) {
+    } else if (
+      order.status !== 'pendingPayment' &&
+      !PAID_STATUSES.includes(order.status)
+    ) {
       console.warn(`Banxa sell returned with order status ${order.status}`)
     }
   }

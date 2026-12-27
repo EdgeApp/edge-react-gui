@@ -29,6 +29,7 @@ import {
   installFakeFetch,
   makeTextResponse
 } from '../../../../util/fake/fakeFetch'
+import { endLoginSession } from '../../../../util/loginSession'
 import { fetchInfo, fetchInfoOnce } from '../../../../util/network'
 
 jest.mock('../../../../components/modals/AirshipFullScreenSpinner', () => ({
@@ -69,7 +70,24 @@ const makePaymentMethod = (
   transaction_limits: [{ fiat_code: 'AUD', min: '20', max: '15000' }]
 })
 
-const fakeBanxa = ({ url }: FakeFetchCall): Response => {
+let refuseLegacyOrder = false
+
+/** How Banxa's older API answers about `legacy-1`. */
+let legacyOrder: (() => Response | Promise<Response>) | undefined
+
+const makeLegacyOrder = (status: string): Response =>
+  makeTextResponse(200, {
+    data: {
+      order: {
+        id: 'legacy-1',
+        coin_amount: 0.0015,
+        status,
+        wallet_address: 'legacy-deposit'
+      }
+    }
+  })
+
+const fakeBanxa = ({ url }: FakeFetchCall): Response | Promise<Response> => {
   const { pathname, searchParams } = new URL(url)
   const reply = (data: unknown): Response => makeTextResponse(200, { data })
   switch (pathname) {
@@ -112,18 +130,31 @@ const fakeBanxa = ({ url }: FakeFetchCall): Response => {
         ]
       })
     case '/api/orders':
+      if (refuseLegacyOrder) {
+        return makeTextResponse(422, { errors: { title: 'Amount too low' } })
+      }
       return reply({
         order: { id: 'legacy-1', checkout_url: 'https://banxa.test/legacy' }
       })
+    case '/api/orders/legacy-1':
+      if (legacyOrder != null) return legacyOrder()
   }
   throw new Error(`Unexpected fetch ${url}`)
 }
 
 describe('banxaProvider orders', () => {
   let fake: ReturnType<typeof installFakeFetch>
+  let warnings: string[]
   beforeEach(() => {
     jest.clearAllMocks()
     jest.spyOn(console, 'log').mockImplementation(() => {})
+    warnings = []
+    jest.spyOn(console, 'warn').mockImplementation(message => {
+      warnings.push(message)
+    })
+    // Each test starts with nothing learned about Banxa:
+    endLoginSession()
+    legacyOrder = undefined
     fake = installFakeFetch(fakeBanxa)
     mockInfoServer()
   })
@@ -145,6 +176,9 @@ describe('banxaProvider orders', () => {
     async (_params: object): Promise<EdgeTransaction> => FAKE_TX
   )
   const exitScene = jest.fn(async () => {})
+  const showToastSpinner = jest.fn(
+    async (_message: string, promise: Promise<unknown>) => await promise
+  )
   const showToast = jest.fn(async (_message: string) => {})
   const showError = jest.fn(async (_error: unknown) => {})
 
@@ -153,6 +187,7 @@ describe('banxaProvider orders', () => {
     amountType?: 'crypto' | 'fiat'
     /** How many times the customer taps before the order is ready. */
     taps?: number
+    partnerUrl?: string
   }
 
   const approve = async (
@@ -161,13 +196,18 @@ describe('banxaProvider orders', () => {
     reply: unknown,
     opts: ApproveOpts = {}
   ): Promise<unknown> => {
-    const { allowCamera = true, amountType = 'crypto', taps = 1 } = opts
+    const {
+      allowCamera = true,
+      amountType = 'crypto',
+      partnerUrl = 'https://banxa.test',
+      taps = 1
+    } = opts
     mockFetchInfoOnce.mockResolvedValue(makeInfoReply(status, reply))
     const provider = await banxaProvider.makeProvider({
       apiKeys: {
         apiKey: 'test-api-key',
         hmacUser: 'test-hmac-user',
-        partnerUrl: 'https://banxa.test'
+        partnerUrl
       },
       getTokenId: () => null,
       io: {
@@ -191,7 +231,7 @@ describe('banxaProvider orders', () => {
       exchangeAmount: amountType === 'crypto' ? '0.001' : '100',
       fiatCurrencyCode: 'iso:AUD',
       paymentTypes: [...paymentTypes],
-      pluginId: 'bitcoin',
+      pluginId: partnerUrl.includes('sandbox') ? 'bitcointestnet' : 'bitcoin',
       pluginUtils: {
         getHistoricalCryptoRate: async () => 1,
         getHistoricalFiatRate: async () => 1
@@ -202,8 +242,7 @@ describe('banxaProvider orders', () => {
     const approveParams = {
       showUi: {
         requestPermission: async () => allowCamera,
-        showToastSpinner: async (_message: string, promise: Promise<unknown>) =>
-          await promise,
+        showToastSpinner,
         showToast,
         showError,
         openExternalWebView,
@@ -396,6 +435,126 @@ describe('banxaProvider orders', () => {
       webView.onClose?.()
     } finally {
       jest.useRealTimers()
+    }
+  })
+
+  /** Runs an older sell with its status page open. */
+  const pollOlderSell = async (
+    run: (webView: FiatPluginOpenWebViewParams) => Promise<void>
+  ): Promise<void> => {
+    await approve('sell', 404, 'Not found')
+    jest.useFakeTimers()
+    try {
+      const webView = openWebView.mock.calls[0][0]
+      await webView.onUrlChange?.('https://banxa.test/status/legacy-1')
+      await run(webView)
+      webView.onClose?.()
+    } finally {
+      jest.useRealTimers()
+    }
+  }
+
+  it('checks an older sell one request at a time', async () => {
+    const lookUp = jest.fn(async () => await new Promise<Response>(() => {}))
+    legacyOrder = lookUp
+    await pollOlderSell(async () => {
+      await jest.advanceTimersByTimeAsync(3000 * 4)
+    })
+    expect(lookUp).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not pay an older sell after closing', async () => {
+    let answer: ((response: Response) => void) | undefined
+    legacyOrder = async () =>
+      await new Promise<Response>(resolve => {
+        answer = resolve
+      })
+    await pollOlderSell(async webView => {
+      await jest.advanceTimersByTimeAsync(3000)
+      webView.onClose?.()
+      answer?.(makeLegacyOrder('waitingPayment'))
+      await jest.advanceTimersByTimeAsync(3000)
+    })
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('logs an older sell that Banxa does not confirm', async () => {
+    send.mockResolvedValue(FAKE_TX)
+    legacyOrder = () => makeLegacyOrder('waitingPayment')
+    await pollOlderSell(async () => {
+      await jest.advanceTimersByTimeAsync(3000)
+    })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(warnings).toEqual([
+      expect.stringContaining(
+        'Failed to confirm Banxa order legacy-1 with transaction txid-1'
+      )
+    ])
+  })
+
+  it('reports an older buy once when its link arrives twice', async () => {
+    await approve('buy', 404, 'Not found')
+    legacyOrder = () => makeLegacyOrder('complete')
+    const { deeplinkHandler } = openExternalWebView.mock.calls[0][0]
+    const link = {
+      type: 'fiatProvider',
+      path: '',
+      direction: 'buy',
+      providerId: 'banxa',
+      query: { status: 'success' },
+      uri: 'https://deep.edge.app/fiatprovider/buy/banxa'
+    } as const
+    await deeplinkHandler?.(link)
+    await deeplinkHandler?.(link)
+    expect(trackConversion).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    [200, checkout],
+    [404, 'Not found']
+  ])(
+    'opens no checkout after a logout (create status %d)',
+    async (status, reply) => {
+      showToastSpinner.mockImplementationOnce(async (_message, promise) => {
+        const created = await promise
+        endLoginSession()
+        return created
+      })
+      await approve('buy', status, reply)
+      expect(openExternalWebView).not.toHaveBeenCalled()
+    }
+  )
+
+  it('asks Banxa what it supports once per login', async () => {
+    const countCountries = (): number =>
+      fake.calls.filter(call => call.url.endsWith('/api/countries')).length
+    await approve('buy', 200, checkout)
+    await approve('buy', 200, checkout)
+    expect(countCountries()).toBe(1)
+    endLoginSession()
+    await approve('buy', 200, checkout)
+    expect(countCountries()).toBe(2)
+  })
+
+  it('keeps the testnet of a sandbox to itself', async () => {
+    const sandbox = { partnerUrl: 'https://sandbox.banxa.test' }
+    expect(await approve('buy', 200, checkout, sandbox)).toMatchObject({
+      testnet: true
+    })
+    mockFetchInfoOnce.mockClear()
+    expect(await approve('buy', 200, checkout)).toMatchObject({
+      testnet: false
+    })
+  })
+
+  it("shows Banxa's own explanation of a refused older order", async () => {
+    refuseLegacyOrder = true
+    try {
+      await expect(approve('buy', 404, 'Not found')).rejects.toThrow(
+        'Amount too low'
+      )
+    } finally {
+      refuseLegacyOrder = false
     }
   })
 

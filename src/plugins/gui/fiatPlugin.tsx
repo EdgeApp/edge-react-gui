@@ -31,6 +31,7 @@ import {
   showToastSpinner
 } from '../../components/services/AirshipInstance'
 import { requestPermissionOnSettings } from '../../components/services/PermissionsManager'
+import { CONFIG } from '../../config'
 import type { FiatPluginEnterAmountParams } from '../../plugins/gui/scenes/FiatPluginEnterAmountScene'
 import type { FiatProviderLink } from '../../types/DeepLinkTypes'
 import type { HomeAddress, SepaInfo } from '../../types/FormTypes'
@@ -211,7 +212,9 @@ export const executePlugin = async (params: {
 
     openExternalWebView: async (params): Promise<void> => {
       const { deeplinkHandler, providerId, redirectExternal, url } = params
-      datelog(`**** openExternalWebView ${redactUrl(url)}`)
+      if (CONFIG.DEBUG_VERBOSE_LOGGING) {
+        datelog(`**** openExternalWebView ${redactUrl(url)}`)
+      }
       if (deeplinkHandler != null) {
         if (providerId == null)
           throw new Error('providerId is required for deeplinkHandler')

@@ -19,8 +19,8 @@ import type { FiatProviderLink } from '../../../types/DeepLinkTypes'
 import type { StringMap } from '../../../types/types'
 import { attestedJsonHeaders } from '../../../util/attestation'
 import { CryptoAmount } from '../../../util/CryptoAmount'
+import { getLoginSession, makeLoginCache } from '../../../util/loginSession'
 import { fetchInfo } from '../../../util/network'
-import { redactUrl } from '../../../util/redactUrl'
 import { removeIsoPrefix } from '../../../util/utils'
 import { SendErrorBackPressed, SendErrorNoTransaction } from '../fiatPlugin'
 import type { FiatDirection, FiatPaymentType } from '../fiatPluginTypes'
@@ -39,17 +39,19 @@ import {
 import { addTokenToArray } from '../util/providerUtils'
 import {
   type BoundBanxaOrder,
+  describeError,
   handleBanxaBuyReturn,
   makeBanxaSellFlow,
-  placeBoundBanxaOrder
+  placeBoundBanxaOrder,
+  readOlderBanxaReply
 } from './banxaOrders'
 import {
   addExactRegion,
   ignoreWhileRunning,
   isDailyCheckDue,
   isReturnUrl,
+  makeFailureTracker,
   NOT_SUCCESS_TOAST_HIDE_MS,
-  oncePerCause,
   RETURN_URL_CANCEL,
   RETURN_URL_FAIL,
   RETURN_URL_SUCCESS,
@@ -67,7 +69,6 @@ type AllowedPaymentTypes = Record<
   Partial<Record<FiatPaymentType, boolean>>
 >
 
-const allowedCountryCodes: FiatProviderExactRegions = {}
 const allowedPaymentTypes: AllowedPaymentTypes = {
   buy: {
     applepay: true,
@@ -307,6 +308,13 @@ type BanxaPaymentMap = Record<
   Record<string, Record<number, BanxaPaymentIdLimit>>
 >
 
+interface BanxaProviderConfig {
+  allowedCountryCodes: FiatProviderExactRegions
+  allowedCurrencyCodes: Record<FiatDirection, FiatProviderAssetMap>
+  banxaPaymentsMap: Record<FiatDirection, BanxaPaymentMap>
+  lastChecked: number
+}
+
 type BanxaTxLimit = ReturnType<typeof asBanxaTxLimit>
 type BanxaCryptoCoin = ReturnType<typeof asBanxaCryptoCoin>
 type BanxaPaymentType = ReturnType<typeof asBanxaPaymentType>
@@ -314,7 +322,7 @@ type BanxaPaymentMethods = ReturnType<typeof asBanxaPaymentMethods>
 
 // https://support.banxa.com/en/support/solutions/articles/44002459218-supported-cryptocurrencies-and-blockchains
 // This maps the Banxa blockchain codes to Edge pluginIds
-const CURRENCY_PLUGINID_MAP = {
+const CURRENCY_PLUGINID_MAP: StringMap = {
   'AVAX-C': 'avalanche',
   BCH: 'bitcoincash',
   BNB: 'binancechain',
@@ -344,17 +352,26 @@ const CURRENCY_PLUGINID_MAP = {
 
 const COIN_TO_CURRENCY_CODE_MAP: StringMap = { BTC: 'BTC' }
 
+const TESTNET_PLUGINID_MAP: StringMap = {
+  ...CURRENCY_PLUGINID_MAP,
+  BTC: 'bitcointestnet'
+}
+const TESTNET_CURRENCY_CODE_MAP: StringMap = { BTC: 'TESTBTC' }
+
 const asInfoCreateHmacResponse = asObject({ signature: asString })
 
-const allowedCurrencyCodes: Record<FiatDirection, FiatProviderAssetMap> = {
-  buy: { providerId, fiat: {}, crypto: {} },
-  sell: { providerId, fiat: {}, crypto: {} }
-}
-const banxaPaymentsMap: Record<FiatDirection, BanxaPaymentMap> = {
-  buy: {},
-  sell: {}
-}
-let lastChecked = 0
+/** What Banxa supports, by its API URL. */
+const getProviderConfig = makeLoginCache(
+  (): BanxaProviderConfig => ({
+    allowedCountryCodes: {},
+    allowedCurrencyCodes: {
+      buy: { providerId, fiat: {}, crypto: {} },
+      sell: { providerId, fiat: {}, crypto: {} }
+    },
+    banxaPaymentsMap: { buy: {}, sell: {} },
+    lastChecked: 0
+  })
+)
 
 export const banxaProvider: FiatProviderFactory = {
   providerId,
@@ -368,12 +385,14 @@ export const banxaProvider: FiatProviderFactory = {
       io: { makeUuid, store }
     } = params
     const { apiKey, hmacUser, partnerUrl: url } = asBanxaApiKeys(apiKeys)
-    let testnet = false
-    if (url.includes('sandbox')) {
-      testnet = true
-      CURRENCY_PLUGINID_MAP.BTC = 'bitcointestnet'
-      COIN_TO_CURRENCY_CODE_MAP.BTC = 'TESTBTC'
-    }
+    const testnet = url.includes('sandbox')
+    const pluginIds = testnet ? TESTNET_PLUGINID_MAP : CURRENCY_PLUGINID_MAP
+    const currencyCodes = testnet
+      ? TESTNET_CURRENCY_CODE_MAP
+      : COIN_TO_CURRENCY_CODE_MAP
+    const providerConfig = getProviderConfig(url)
+    const { allowedCountryCodes, allowedCurrencyCodes, banxaPaymentsMap } =
+      providerConfig
 
     let banxaUsername = await store.getItem('username').catch(() => {})
     if (banxaUsername == null || banxaUsername === '') {
@@ -413,7 +432,7 @@ export const banxaProvider: FiatProviderFactory = {
           paymentMethodsPath = 'api/payment-methods?source=BTC'
         }
 
-        if (isDailyCheckDue(lastChecked)) {
+        if (isDailyCheckDue(providerConfig.lastChecked)) {
           const promises = [
             banxaFetch({
               method: 'GET',
@@ -454,13 +473,12 @@ export const banxaProvider: FiatProviderFactory = {
               const cryptoCurrencies = asBanxaCryptoCoins(response)
               for (const coin of cryptoCurrencies.data.coins) {
                 for (const chain of coin.blockchains) {
-                  // @ts-expect-error - Banxa chain code keys are not fully represented in the static map type
-                  const currencyPluginId = CURRENCY_PLUGINID_MAP[chain.code]
+                  const currencyPluginId = pluginIds[chain.code]
                   if (currencyPluginId != null) {
                     const edgeCurrencyCode =
-                      COIN_TO_CURRENCY_CODE_MAP[coin.coin_code] ??
-                      coin.coin_code
+                      currencyCodes[coin.coin_code] ?? coin.coin_code
                     addToAllowedCurrencies(
+                      allowedCurrencyCodes,
                       getTokenId,
                       currencyPluginId,
                       'sell',
@@ -495,13 +513,12 @@ export const banxaProvider: FiatProviderFactory = {
               const cryptoCurrencies = asBanxaCryptoCoins(response)
               for (const coin of cryptoCurrencies.data.coins) {
                 for (const chain of coin.blockchains) {
-                  // @ts-expect-error - Banxa chain code keys are not fully represented in the static map type
-                  const currencyPluginId = CURRENCY_PLUGINID_MAP[chain.code]
+                  const currencyPluginId = pluginIds[chain.code]
                   if (currencyPluginId != null) {
                     const edgeCurrencyCode =
-                      COIN_TO_CURRENCY_CODE_MAP[coin.coin_code] ??
-                      coin.coin_code
+                      currencyCodes[coin.coin_code] ?? coin.coin_code
                     addToAllowedCurrencies(
+                      allowedCurrencyCodes,
                       getTokenId,
                       currencyPluginId,
                       'buy',
@@ -538,7 +555,7 @@ export const banxaProvider: FiatProviderFactory = {
             })
           ]
           await Promise.all(promises)
-          lastChecked = Date.now()
+          providerConfig.lastChecked = Date.now()
         }
 
         validateExactRegion(providerId, regionCode, allowedCountryCodes)
@@ -574,7 +591,13 @@ export const banxaProvider: FiatProviderFactory = {
 
         let banxaCrypto
         try {
-          banxaCrypto = edgeToBanxaCrypto(pluginId, direction, tokenId)
+          banxaCrypto = edgeToBanxaCrypto(
+            pluginIds,
+            allowedCurrencyCodes,
+            pluginId,
+            direction,
+            tokenId
+          )
         } catch (e: any) {
           throw new FiatProviderError({
             providerId,
@@ -592,7 +615,13 @@ export const banxaProvider: FiatProviderFactory = {
         let hasFetched = false
         while (true) {
           for (const pt of paymentTypes) {
-            paymentObj = getPaymentIdLimit(direction, fiatCode, banxaCoin, pt)
+            paymentObj = getPaymentIdLimit(
+              banxaPaymentsMap,
+              direction,
+              fiatCode,
+              banxaCoin,
+              pt
+            )
             if (paymentObj != null) {
               paymentType = pt
               break
@@ -706,6 +735,7 @@ export const banxaProvider: FiatProviderFactory = {
               approveParams: FiatProviderApproveQuoteParams
             ): Promise<void> => {
               const { showUi, coreWallet } = approveParams
+              const session = getLoginSession()
               const success = await showUi.requestPermission(
                 ['camera'],
                 pluginDisplayName,
@@ -806,6 +836,8 @@ export const banxaProvider: FiatProviderFactory = {
                 lstrings.fiat_plugin_finalizing_quote,
                 createOrder()
               )
+              // The customer logged out while Banxa answered:
+              if (getLoginSession() !== session) return
 
               if (created.boundOrder != null) {
                 const {
@@ -885,13 +917,26 @@ export const banxaProvider: FiatProviderFactory = {
 
               let interval: ReturnType<typeof setInterval> | undefined
               let insideInterval = false
-              const showPollError = oncePerCause(showUi.showError)
+              let closed = false
+              const pollFailures = makeFailureTracker({
+                name: 'Older Banxa order poll',
+                describe: describeError,
+                show: showUi.showError
+              })
+              const stopPolling = (): void => {
+                closed = true
+                pollFailures.finish()
+                clearInterval(interval)
+              }
 
               if (direction === 'buy') {
+                // The link handler stays registered after its first link:
+                let returned = false
                 const handleBuyDeeplinkAsync = async (
                   link: FiatProviderLink
                 ): Promise<void> => {
-                  if (link.direction !== 'buy') return
+                  if (link.direction !== 'buy' || returned) return
+                  returned = true
 
                   const orderResponse = await banxaFetch({
                     method: 'GET',
@@ -926,10 +971,6 @@ export const banxaProvider: FiatProviderFactory = {
                       break
                     }
                     case 'cancelled': {
-                      console.log(
-                        'Banxa WebView launch buy cancelled: ' +
-                          redactUrl(link.uri)
-                      )
                       await showUi.showToast(
                         lstrings.fiat_plugin_buy_cancelled,
                         NOT_SUCCESS_TOAST_HIDE_MS
@@ -938,10 +979,6 @@ export const banxaProvider: FiatProviderFactory = {
                       break
                     }
                     case 'failure': {
-                      console.log(
-                        'Banxa WebView launch buy failure: ' +
-                          redactUrl(link.uri)
-                      )
                       await showUi.showToast(
                         lstrings.fiat_plugin_buy_failed_try_again,
                         NOT_SUCCESS_TOAST_HIDE_MS
@@ -970,20 +1007,18 @@ export const banxaProvider: FiatProviderFactory = {
                 const handleUrlChangeAsync = async (
                   changeUrl: string
                 ): Promise<void> => {
-                  console.log(`onUrlChange url=${redactUrl(changeUrl)}`)
                   if (isReturnUrl(changeUrl, 'success')) {
-                    clearInterval(interval)
-
+                    stopPolling()
                     await showUi.exitScene()
                   } else if (isReturnUrl(changeUrl, 'cancel')) {
-                    clearInterval(interval)
+                    stopPolling()
                     await showUi.showToast(
                       lstrings.fiat_plugin_sell_cancelled,
                       NOT_SUCCESS_TOAST_HIDE_MS
                     )
                     await showUi.exitScene()
                   } else if (isReturnUrl(changeUrl, 'fail')) {
-                    clearInterval(interval)
+                    stopPolling()
                     await showUi.showToast(
                       lstrings.fiat_plugin_sell_failed_try_again,
                       NOT_SUCCESS_TOAST_HIDE_MS
@@ -992,9 +1027,9 @@ export const banxaProvider: FiatProviderFactory = {
                   } else if (changeUrl.startsWith(`${banxaOrigin}/status/`)) {
                     interval ??= setInterval(() => {
                       ;(async () => {
+                        if (insideInterval || closed) return
+                        insideInterval = true
                         try {
-                          if (insideInterval) return
-                          insideInterval = true
                           const orderResponse = await banxaFetch({
                             method: 'GET',
                             url,
@@ -1002,7 +1037,9 @@ export const banxaProvider: FiatProviderFactory = {
                             path: `api/orders/${id}`,
                             apiKey
                           })
+                          if (closed) return
                           const order = asBanxaOrderResponse(orderResponse)
+                          pollFailures.finish()
                           const {
                             coin_amount: coinAmount,
                             status,
@@ -1042,8 +1079,7 @@ export const banxaProvider: FiatProviderFactory = {
                             const edgeTx = await showUi.send(sendParams)
 
                             // At this point we'll call it success
-                            clearInterval(interval)
-                            interval = undefined
+                            stopPolling()
 
                             await showUi.trackConversion('Sell_Success', {
                               conversionValues: {
@@ -1078,7 +1114,11 @@ export const banxaProvider: FiatProviderFactory = {
                               apiKey,
                               bodyParams
                             }).catch((e: unknown) => {
-                              console.error(String(e))
+                              console.warn(
+                                `Failed to confirm Banxa order ${id} with transaction ${txid}: ${describeError(
+                                  e
+                                )}`
+                              )
                             })
                           }
                         } catch (e: unknown) {
@@ -1095,8 +1135,8 @@ export const banxaProvider: FiatProviderFactory = {
                             await showUi.showToast(
                               lstrings.fiat_plugin_sell_failed_to_send_try_again
                             )
-                          } else {
-                            await showPollError(e)
+                          } else if (!closed) {
+                            pollFailures.fail(e)
                           }
                         } finally {
                           insideInterval = false
@@ -1113,9 +1153,7 @@ export const banxaProvider: FiatProviderFactory = {
                 }
                 await showUi.openWebView({
                   url: checkoutUrl,
-                  onClose: () => {
-                    clearInterval(interval)
-                  },
+                  onClose: stopPolling,
                   onUrlChange: handleUrlChangeAsync
                 })
               }
@@ -1164,7 +1202,7 @@ const banxaFetch = async (params: {
   hmacUser: string
   bodyParams?: object
   queryParams?: object
-}): Promise<string> => {
+}): Promise<unknown> => {
   const { hmacUser, method, url, path, apiKey, bodyParams, queryParams } =
     params
   const urlObj = new URL(url + '/' + path, true)
@@ -1189,12 +1227,11 @@ const banxaFetch = async (params: {
     },
     body
   }
-  const response = await fetch(urlObj.href, options)
-  const reply = await response.json()
-  return reply
+  return await readOlderBanxaReply(path, await fetch(urlObj.href, options))
 }
 
 const addToAllowedCurrencies = (
+  allowedCurrencyCodes: Record<FiatDirection, FiatProviderAssetMap>,
   getTokenId: FiatProviderGetTokenId,
   pluginId: string,
   direction: FiatDirection,
@@ -1295,6 +1332,7 @@ const buildPaymentsMap = (
 }
 
 const getPaymentIdLimit = (
+  banxaPaymentsMap: Record<FiatDirection, BanxaPaymentMap>,
   direction: FiatDirection,
   fiat: string,
   banxaCoin: string,
@@ -1311,6 +1349,8 @@ const getPaymentIdLimit = (
 
 // Takes an EdgeAsset and returns the corresponding Banxa chain code and coin code
 const edgeToBanxaCrypto = (
+  pluginIds: StringMap,
+  allowedCurrencyCodes: Record<FiatDirection, FiatProviderAssetMap>,
   pluginId: string,
   direction: FiatDirection,
   tokenId: EdgeTokenId
@@ -1323,8 +1363,7 @@ const edgeToBanxaCrypto = (
   if (banxaCoin == null)
     throw new Error(`edgeToBanxaCrypto ${pluginId} ${tokenId} not allowed`)
   for (const chain of banxaCoin.blockchains) {
-    // @ts-expect-error - Chain code is a runtime string; mapping is a best-effort map
-    const edgePluginId = CURRENCY_PLUGINID_MAP[chain.code]
+    const edgePluginId = pluginIds[chain.code]
     if (edgePluginId === pluginId) {
       return { banxaChain: chain.code, banxaCoin: banxaCoin.coin_code }
     }

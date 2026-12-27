@@ -1,10 +1,11 @@
-import { describe, expect, it, jest } from '@jest/globals'
+import { afterEach, describe, expect, it, jest } from '@jest/globals'
 
 import {
+  type FailureTracker,
   ignoreWhileRunning,
   isReturnUrl,
-  makePaymentReturnUrl,
-  oncePerCause
+  makeFailureTracker,
+  makePaymentReturnUrl
 } from '../../../../plugins/gui/providers/common'
 
 describe('isReturnUrl', () => {
@@ -137,16 +138,68 @@ describe('ignoreWhileRunning', () => {
   })
 })
 
-describe('oncePerCause', () => {
-  it('reports each distinct cause once', () => {
-    const causes: string[] = []
-    const report = oncePerCause(error => {
-      causes.push(String(error))
+describe('makeFailureTracker', () => {
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  const makeTracker = (
+    showAfter?: number
+  ): { shown: string[]; tracker: FailureTracker; warnings: string[] } => {
+    const shown: string[] = []
+    const warnings: string[] = []
+    jest.spyOn(console, 'warn').mockImplementation(message => {
+      warnings.push(message)
     })
-    report(new Error('offline'))
-    report(new Error('offline'))
-    report(new Error('refused'))
-    report(new Error('offline'))
-    expect(causes).toEqual(['Error: offline', 'Error: refused'])
+    const tracker = makeFailureTracker({
+      name: 'Poll',
+      show: error => {
+        shown.push(String(error))
+      },
+      showAfter
+    })
+    return { shown, tracker, warnings }
+  }
+
+  it('shows and logs each distinct cause once, with a count', () => {
+    const { shown, tracker, warnings } = makeTracker()
+    tracker.fail(new Error('offline'))
+    tracker.fail(new Error('offline'))
+    tracker.fail(new Error('refused'))
+    tracker.fail(new Error('offline'))
+    tracker.finish()
+    tracker.finish()
+    expect(shown).toEqual(['Error: offline', 'Error: refused'])
+    expect(warnings).toEqual([
+      'Poll failed: Error: offline',
+      'Poll failed: Error: refused',
+      'Poll ended after 4 failures in a row'
+    ])
+  })
+
+  it('shows nothing before enough failures in a row', () => {
+    const { shown, tracker } = makeTracker(2)
+    tracker.fail(new Error('offline'))
+    tracker.finish()
+    tracker.fail(new Error('offline'))
+    expect(shown).toEqual([])
+    tracker.fail(new Error('offline'))
+    expect(shown).toEqual(['Error: offline'])
+  })
+
+  it('logs an error that it cannot show', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    const tracker = makeFailureTracker({
+      name: 'Poll',
+      show: async () => {
+        throw new Error('No screen')
+      }
+    })
+    tracker.fail(new Error('offline'))
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(warn).toHaveBeenLastCalledWith(
+      'Poll failure not shown: Error: No screen'
+    )
   })
 })

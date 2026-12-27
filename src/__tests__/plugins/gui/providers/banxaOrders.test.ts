@@ -205,9 +205,17 @@ describe('Banxa order requests', () => {
     )
   })
 
-  it('throws on a timeout', async () => {
+  it('explains and logs a timeout', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    warn.mockClear()
     mockFetchInfoOnce.mockRejectedValue(new Error('Aborted'))
-    await expect(createBanxaOrder('banxa3', request)).rejects.toThrow('Aborted')
+    await expect(createBanxaOrder('banxa3', request)).rejects.toThrow(
+      lstrings.error_generic_message
+    )
+    expect(warn.mock.calls).toEqual([
+      ['Banxa failed to create an order: Error: Aborted']
+    ])
+    warn.mockRestore()
   })
 
   it('looks up and confirms an order', async () => {
@@ -392,9 +400,13 @@ describe('handleBanxaBuyReturn', () => {
   it('logs giving up once', async () => {
     await run([new Error('offline')])
     expect(warnings).toEqual([
-      'Banxa order not settled after 4 lookups, last: Error: offline',
-      'Banxa buy returned with order status unknown'
+      'Banxa order lookup failed after 4 tries, last: Error: offline'
     ])
+  })
+
+  it('logs nothing when the customer leaves an unpaid order', async () => {
+    await run([order('pendingPayment')])
+    expect(warnings).toEqual([])
   })
 
   it('gives up on lookups that hang', async () => {
@@ -788,9 +800,91 @@ describe('makeBanxaSellFlow', () => {
     await jest.advanceTimersByTimeAsync(5000 * 10)
     expect(harness.errors).toEqual([new Error('offline')])
     expect(warnings).toEqual([
-      'Failed to poll Banxa order: Error: offline',
-      'Failed to poll Banxa order: Error: offline'
+      'Banxa order poll failed: Error: offline',
+      'Banxa order poll ended after 2 failures in a row'
     ])
+  })
+
+  it('keeps polling quietly while our server is busy', async () => {
+    mockFetchInfo.mockResolvedValue(
+      makeReply(503, { success: false, message: 'Busy' })
+    )
+    const busy: unknown = await getBanxaOrder('banxa3', 'order-1').catch(
+      (error: unknown) => error
+    )
+    const harness = makeHarness([
+      busy as Error,
+      busy as Error,
+      busy as Error,
+      busy as Error,
+      PAYABLE
+    ])
+    await harness.flow.onUrlChange(STATUS_URL)
+    await jest.advanceTimersByTimeAsync(5000 * 5)
+    expect(harness.errors).toEqual([])
+    expect(harness.sends).toHaveLength(1)
+  })
+
+  /** Starts a poll that answers when the test says. */
+  const holdPoll = async (
+    harness: ReturnType<typeof makeHarness>
+  ): Promise<{
+    answer: (order: BanxaOrderState) => void
+    fail: (error: Error) => void
+  }> => {
+    let answer: ((order: BanxaOrderState) => void) | undefined
+    let fail: ((error: Error) => void) | undefined
+    harness.lookUpOrder.mockImplementationOnce(
+      async () =>
+        await new Promise<BanxaOrderState>((resolve, reject) => {
+          answer = resolve
+          fail = reject
+        })
+    )
+    await harness.flow.onUrlChange(STATUS_URL)
+    await jest.advanceTimersByTimeAsync(5000)
+    if (answer == null || fail == null) throw new Error('No poll started')
+    return { answer, fail }
+  }
+
+  it('does not pay when a poll answers after closing', async () => {
+    const harness = makeHarness([PAYABLE])
+    const poll = await holdPoll(harness)
+    harness.flow.onClose()
+    poll.answer(PAYABLE)
+    await flush()
+    expect(harness.sends).toHaveLength(0)
+  })
+
+  it('ignores a poll that fails after closing', async () => {
+    const harness = makeHarness([PAYABLE])
+    const poll = await holdPoll(harness)
+    harness.flow.onClose()
+    poll.fail(new Error('offline'))
+    await flush()
+    expect(warnings).toEqual([])
+  })
+
+  it('leaves a return in charge when a poll answers during it', async () => {
+    const harness = makeHarness([order('cancelled')])
+    const poll = await holdPoll(harness)
+    let answerReturn: ((order: BanxaOrderState) => void) | undefined
+    harness.lookUpOrder.mockImplementationOnce(
+      async () =>
+        await new Promise<BanxaOrderState>(resolve => {
+          answerReturn = resolve
+        })
+    )
+    harness.flow.onShouldStartLoad(RETURN_URL)
+    await flush()
+    poll.answer(PAYABLE)
+    await flush()
+    expect(harness.sends).toHaveLength(0)
+
+    answerReturn?.(order('cancelled'))
+    await flush()
+    expect(harness.sends).toHaveLength(0)
+    expect(harness.exitScene).toHaveBeenCalledTimes(1)
   })
 
   it('looks up and explains a cancelled order once', async () => {

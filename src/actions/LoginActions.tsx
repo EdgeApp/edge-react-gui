@@ -38,6 +38,7 @@ import {
   isKeysOnlyPlugin
 } from '../util/CurrencyInfoHelpers'
 import { logActivity } from '../util/logger'
+import { endLoginSession } from '../util/loginSession'
 import { clearReverseLookupCache } from '../util/nameServices'
 import { logEvent, trackError } from '../util/tracking'
 import { runWithTimeout } from '../util/utils'
@@ -390,6 +391,7 @@ export function logoutRequest(
     clearReverseLookupCache()
     clearFiatProviderDeeplink()
     rampDeeplinkManager.clear()
+    endLoginSession()
 
     dispatch({ type: 'LOGOUT' })
     if (typeof account.logout === 'function') await account.logout()

@@ -8,6 +8,10 @@ import {
 } from '@jest/globals'
 import type { EdgeCurrencyWallet } from 'edge-core-js'
 
+import {
+  showError,
+  showToastSpinner
+} from '../../../components/services/AirshipInstance'
 import { banxaRampPlugin } from '../../../plugins/ramps/banxa/banxaRampPlugin'
 import type {
   RampPlugin,
@@ -24,6 +28,7 @@ import {
   PAYABLE_ORDER,
   SELL_RETURN_URL
 } from '../../../util/fake/fakeBanxaOrders'
+import { endLoginSession } from '../../../util/loginSession'
 import { fetchInfo, fetchInfoOnce } from '../../../util/network'
 
 jest.mock('../../../components/modals/AirshipFullScreenSpinner', () => ({
@@ -34,8 +39,9 @@ jest.mock('../../../components/services/AirshipInstance', () => ({
   ...jest.requireActual<object>('../../../components/services/AirshipInstance'),
   showError: jest.fn(),
   showToast: jest.fn(),
-  showToastSpinner: async (_message: string, promise: Promise<unknown>) =>
-    await promise
+  showToastSpinner: jest.fn(
+    async (_message: string, promise: Promise<unknown>) => await promise
+  )
 }))
 jest.mock('../../../components/services/PermissionsManager', () => ({
   ...jest.requireActual<object>(
@@ -103,6 +109,22 @@ const paymentMethods = {
 const priceRequests: URLSearchParams[] = []
 const legacyOrders: unknown[] = []
 const realFetch = global.fetch
+let countryRequests = 0
+
+/** How Banxa's older API answers about `legacy-1`. */
+let legacyOrder: (() => Promise<Response>) | undefined
+
+const makeLegacyOrder = (status: string): Response =>
+  jsonResponse({
+    data: {
+      order: {
+        id: 'legacy-1',
+        coin_amount: 0.0015,
+        status,
+        wallet_address: 'legacy-deposit'
+      }
+    }
+  })
 
 const jsonResponse = (body: unknown): Response =>
   ({
@@ -127,7 +149,11 @@ const fakeFetch = async (
           }
         }
       })
+    case '/api/orders/legacy-1':
+      if (legacyOrder == null) break
+      return await legacyOrder()
     case '/api/countries':
+      ++countryRequests
       return jsonResponse({
         data: { countries: [{ country_code: 'VN' }] }
       })
@@ -175,12 +201,12 @@ const navigate = jest.fn<(scene: string, params: any) => void>()
 const pop = jest.fn()
 const onLogEvent = jest.fn<(event: string, params?: object) => void>()
 
-const makePlugin = (): RampPlugin => {
+const makePlugin = (apiUrl = 'https://banxa.test'): RampPlugin => {
   const config: RampPluginConfig = {
     initOptions: {
       apiKey: 'test-api-key',
       hmacUser: 'test-hmac-user',
-      apiUrl: 'https://banxa.test'
+      apiUrl
     },
     store: {
       deleteItem: async () => {},
@@ -191,7 +217,11 @@ const makePlugin = (): RampPlugin => {
 
     account: {
       currencyConfig: {
-        bitcoin: { allTokens: {}, currencyInfo: { currencyCode: 'BTC' } }
+        bitcoin: { allTokens: {}, currencyInfo: { currencyCode: 'BTC' } },
+        bitcointestnet: {
+          allTokens: {},
+          currencyInfo: { currencyCode: 'TESTBTC' }
+        }
       }
     } as unknown as RampPluginConfig['account'],
     navigation: { navigate, pop } as unknown as RampPluginConfig['navigation'],
@@ -291,6 +321,10 @@ describe('banxaRampPlugin orders', () => {
 
   beforeEach(() => {
     legacyOrders.length = 0
+    legacyOrder = undefined
+    countryRequests = 0
+    // Each test starts with nothing learned about Banxa:
+    endLoginSession()
     jest.clearAllMocks()
     mockInfoServer()
     global.fetch = fakeFetch as typeof global.fetch
@@ -466,6 +500,118 @@ describe('banxaRampPlugin orders', () => {
     expect(mockOpenExternalWebView.mock.calls[0][0].url).toBe(
       'https://banxa.test/legacy'
     )
+  })
+
+  /** Runs an older sell with its status page open. */
+  const pollOlderSell = async (
+    run: (webView: any) => Promise<void>
+  ): Promise<void> => {
+    await approve('sell', 404, 'Not found')
+    const webView = navigate.mock.calls[0][1]
+    navigate.mockClear()
+    jest.useFakeTimers()
+    try {
+      await webView.onUrlChange('https://banxa.test/status/legacy-1')
+      await run(webView)
+      webView.onClose()
+    } finally {
+      jest.useRealTimers()
+    }
+  }
+
+  it('shows a failing check of an older sell once', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    await pollOlderSell(async () => {
+      await jest.advanceTimersByTimeAsync(3000 * 3)
+    })
+    expect(showError).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenLastCalledWith(
+      'Older Banxa order poll ended after 3 failures in a row'
+    )
+    warn.mockRestore()
+  })
+
+  it('checks an older sell one request at a time', async () => {
+    const lookUp = jest.fn(async () => await new Promise<Response>(() => {}))
+    legacyOrder = lookUp
+    await pollOlderSell(async () => {
+      await jest.advanceTimersByTimeAsync(3000 * 4)
+    })
+    expect(lookUp).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not pay an older sell after closing', async () => {
+    let answer: ((response: Response) => void) | undefined
+    legacyOrder = async () =>
+      await new Promise<Response>(resolve => {
+        answer = resolve
+      })
+    await pollOlderSell(async webView => {
+      await jest.advanceTimersByTimeAsync(3000)
+      webView.onClose()
+      answer?.(makeLegacyOrder('waitingPayment'))
+      await jest.advanceTimersByTimeAsync(3000)
+    })
+    expect(navigate).not.toHaveBeenCalled()
+  })
+
+  it('logs an older sell that Banxa does not confirm', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    legacyOrder = async () => makeLegacyOrder('waitingPayment')
+    await pollOlderSell(async () => {
+      navigate.mockImplementation((_scene, params) => {
+        params.onDone(null, FAKE_TX)
+      })
+      await jest.advanceTimersByTimeAsync(3000)
+      navigate.mockReset()
+    })
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Failed to confirm Banxa order legacy-1 with transaction txid-1'
+      )
+    )
+    warn.mockRestore()
+  })
+
+  it.each([
+    [200, checkout],
+    [404, 'Not found']
+  ])(
+    'opens no checkout after a logout (create status %d)',
+    async (status, reply) => {
+      jest
+        .mocked(showToastSpinner)
+        .mockImplementationOnce(async (_message, promise) => {
+          const created = await promise
+          endLoginSession()
+          return created
+        })
+      await approve('buy', status, reply)
+      expect(mockOpenExternalWebView).not.toHaveBeenCalled()
+    }
+  )
+
+  it('asks Banxa what it supports once per login', async () => {
+    await makePlugin().fetchQuotes(makeRequest('buy'))
+    await makePlugin().fetchQuotes(makeRequest('buy'))
+    expect(countryRequests).toBe(1)
+    endLoginSession()
+    await makePlugin().fetchQuotes(makeRequest('buy'))
+    expect(countryRequests).toBe(2)
+  })
+
+  it('keeps the testnet of a sandbox to itself', async () => {
+    const testnetRequest: RampQuoteRequest = {
+      ...makeRequest('buy'),
+      wallet: {
+        currencyInfo: { pluginId: 'bitcointestnet' }
+      } as unknown as EdgeCurrencyWallet
+    }
+    const sandbox = makePlugin('https://sandbox.banxa.test')
+    const production = makePlugin()
+    expect(await sandbox.fetchQuotes(testnetRequest)).not.toEqual([])
+    expect(await production.fetchQuotes(testnetRequest)).toEqual([])
+    expect(await production.fetchQuotes(makeRequest('buy'))).not.toEqual([])
   })
 
   it.each([403, 502])(
