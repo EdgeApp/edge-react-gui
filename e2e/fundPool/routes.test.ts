@@ -3,44 +3,37 @@
 import assert from 'node:assert/strict'
 import { chmodSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 
 import { dayCap, MONTH_CAP } from './budget'
 import type { Fault } from './test/fakeEngine'
-import { broadcastFailed, Pool, RUN } from './test/helpers'
-import { type Reply, Service } from './test/service'
+import {
+  broadcastFailed,
+  closingPools,
+  DAY,
+  NOON,
+  type Pool,
+  RUN
+} from './test/helpers'
+import { closingServices, type Reply, type Service } from './test/service'
 
 const MINUTES = 60 * 1000
-const NOON = '2026-12-10T12:00:00.000Z'
-const DAY = '2026-12-10'
 
-const services: Service[] = []
+const openService = closingServices()
+const openPool = closingPools()
 
 async function serve(plugins: string[], start = NOON): Promise<Service> {
-  const pool = await Pool.open(start, plugins)
+  const pool = await openPool(start, plugins)
   pool.fake.tokens.set('base base-usdcId', { code: 'USDC', decimals: 6 })
   pool.fake.rates.set('base base-usdcId', 1)
-  const service = await Service.open(pool)
-  services.push(service)
-  return service
+  return await openService(pool)
 }
 
 /** The service again on the same ledger, as after a crash. */
 async function restart(service: Service): Promise<Service> {
   service.pool.restartService()
-  const next = await Service.open(service.pool)
-  services.push(next)
-  return next
+  return await openService(service.pool)
 }
-
-afterEach(async () => {
-  const pools = new Set<Pool>()
-  for (const { server, pool } of services.splice(0)) {
-    await pool.clock.run(server.stop())
-    pools.add(pool)
-  }
-  for (const pool of pools) await pool.close()
-})
 
 let counter = 0
 
