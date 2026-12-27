@@ -122,3 +122,33 @@ export function signCosmos(sequence: number, memo = ''): string {
   ).finish()
   return Buffer.from(raw).toString('hex').toUpperCase()
 }
+
+const altcoin = lazily(() => {
+  const { Transaction } = createRequire(
+    require.resolve('edge-currency-plugins/package.json')
+  )('altcoin-js')
+  return Transaction
+})
+
+/**
+ * The bytes of a payment that spends these coins, each `<txid>:<index>`, as
+ * the UTXO plugins' library writes them. Nobody checks its signatures.
+ */
+export function signCoins(
+  coins: string[],
+  amount: bigint,
+  opts: { segwit?: boolean; scriptBytes?: number } = {}
+): string {
+  const { segwit = true, scriptBytes = 23 } = opts
+  const Transaction = altcoin()
+  const tx = new Transaction()
+  tx.version = 2
+  for (const [i, coin] of coins.entries()) {
+    const [txid, index] = coin.split(':')
+    tx.addInput(Buffer.from(txid, 'hex').reverse(), Number(index))
+    tx.setInputScript(i, randomBytes(scriptBytes))
+    if (segwit) tx.setWitness(i, [randomBytes(71), randomBytes(33)])
+  }
+  tx.addOutput(randomBytes(23), Number(amount))
+  return tx.toHex()
+}
