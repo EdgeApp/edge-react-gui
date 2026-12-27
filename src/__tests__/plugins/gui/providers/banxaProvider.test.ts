@@ -145,6 +145,7 @@ describe('banxaProvider orders', () => {
     async (_params: object): Promise<EdgeTransaction> => FAKE_TX
   )
   const exitScene = jest.fn(async () => {})
+  const showError = jest.fn(async (_error: unknown) => {})
 
   interface ApproveOpts {
     amountType?: 'crypto' | 'fiat'
@@ -201,6 +202,7 @@ describe('banxaProvider orders', () => {
         requestPermission: async () => true,
         showToastSpinner: async (_message: string, promise: Promise<unknown>) =>
           await promise,
+        showError,
         openExternalWebView,
         openWebView,
         trackConversion,
@@ -354,6 +356,36 @@ describe('banxaProvider orders', () => {
     await approve('sell', 404, 'Not found')
     expect(legacyOrders()).toHaveLength(1)
     expect(openWebView.mock.calls[0][0].url).toBe('https://banxa.test/legacy')
+  })
+
+  it('passes on a failed lookup of an older buy', async () => {
+    await approve('buy', 404, 'Not found')
+    const { deeplinkHandler } = openExternalWebView.mock.calls[0][0]
+    await expect(
+      deeplinkHandler?.({
+        type: 'fiatProvider',
+        path: '',
+        direction: 'buy',
+        providerId: 'banxa',
+        query: { status: 'success' },
+        uri: 'https://deep.edge.app/fiatprovider/buy/banxa'
+      })
+    ).rejects.toThrow('Unexpected fetch')
+    expect(trackConversion).not.toHaveBeenCalled()
+  })
+
+  it('shows a failing check of an older sell once', async () => {
+    await approve('sell', 404, 'Not found')
+    jest.useFakeTimers()
+    try {
+      const webView = openWebView.mock.calls[0][0]
+      await webView.onUrlChange?.('https://banxa.test/status/legacy-1')
+      await jest.advanceTimersByTimeAsync(3000 * 3)
+      expect(showError).toHaveBeenCalledTimes(1)
+      webView.onClose?.()
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   it('shows a refusal instead of making a second order', async () => {

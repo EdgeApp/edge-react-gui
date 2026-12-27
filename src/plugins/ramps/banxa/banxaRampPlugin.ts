@@ -52,6 +52,7 @@ import {
   addExactRegion,
   isReturnUrl,
   NOT_SUCCESS_TOAST_HIDE_MS,
+  oncePerCause,
   RETURN_URL_CANCEL,
   RETURN_URL_FAIL,
   RETURN_URL_SUCCESS,
@@ -1444,6 +1445,7 @@ export const banxaRampPlugin: RampPluginFactory = (
 
               let interval: ReturnType<typeof setInterval> | undefined
               let insideInterval = false
+              const showPollError = oncePerCause(showError)
 
               if (direction === 'buy') {
                 deeplinkToken = await openExternalWebView({
@@ -1678,7 +1680,7 @@ export const banxaRampPlugin: RampPluginFactory = (
                               lstrings.fiat_plugin_sell_failed_to_send_try_again
                             )
                           } else {
-                            showError(e)
+                            showPollError(e)
                           }
                           insideInterval = false
                         }

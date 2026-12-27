@@ -48,6 +48,7 @@ import {
   isDailyCheckDue,
   isReturnUrl,
   NOT_SUCCESS_TOAST_HIDE_MS,
+  oncePerCause,
   RETURN_URL_CANCEL,
   RETURN_URL_FAIL,
   RETURN_URL_SUCCESS,
@@ -884,6 +885,7 @@ export const banxaProvider: FiatProviderFactory = {
 
               let interval: ReturnType<typeof setInterval> | undefined
               let insideInterval = false
+              const showPollError = oncePerCause(showUi.showError)
 
               if (direction === 'buy') {
                 const handleBuyDeeplinkAsync = async (
@@ -954,13 +956,10 @@ export const banxaProvider: FiatProviderFactory = {
                     }
                   }
                 }
-                const handleBuyDeeplink = (link: FiatProviderLink): void => {
-                  handleBuyDeeplinkAsync(link).catch(() => {})
-                }
                 await showUi.openExternalWebView({
                   providerId,
                   url: banxaQuote.data.order.checkout_url,
-                  deeplinkHandler: handleBuyDeeplink
+                  deeplinkHandler: handleBuyDeeplinkAsync
                 })
               } else {
                 const { checkout_url: checkoutUrl, id } = banxaQuote.data.order
@@ -1095,24 +1094,27 @@ export const banxaProvider: FiatProviderFactory = {
                               lstrings.fiat_plugin_sell_failed_to_send_try_again
                             )
                           } else {
-                            await showUi.showError(e)
+                            await showPollError(e)
                           }
                         } finally {
                           insideInterval = false
                         }
-                      })().catch(() => {})
+                      })().catch((error: unknown) => {
+                        console.warn(
+                          `Failed to handle Banxa order status: ${String(
+                            error
+                          )}`
+                        )
+                      })
                     }, 3000)
                   }
-                }
-                const handleUrlChange = (changeUrl: string): void => {
-                  handleUrlChangeAsync(changeUrl).catch(() => {})
                 }
                 await showUi.openWebView({
                   url: checkoutUrl,
                   onClose: () => {
                     clearInterval(interval)
                   },
-                  onUrlChange: handleUrlChange
+                  onUrlChange: handleUrlChangeAsync
                 })
               }
             }
