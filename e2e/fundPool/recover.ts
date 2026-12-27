@@ -6,6 +6,9 @@
 //   - The caller deletes a key once it hears `recovered`, `empty` or `dust`. So
 //     each of them needs a current view and one of the engine's exact answers.
 //     Anything else is `failed`, and the next call goes on with the same key.
+//   - Nobody else has a lone WIF, so it is `recovered` only when its sweep is
+//     in a block. The account keeps every wallet's key, so a payment out of
+//     one that never lands is found again before the wallet is archived.
 //   - A key is a secret. It goes to the engine and nowhere else: the ledger and
 //     the wallet's name have only its hash.
 
@@ -16,8 +19,9 @@ import {
   type Clock,
   type EngineClient,
   EngineRefused,
-  type WalletSummary
+  isArchivedIn
 } from './engineClient'
+import { currencyOf, type Holdings } from './holdings'
 import { type IntentLine, type Ledger, LedgerUnavailable } from './ledger'
 import type { Payment, Requests } from './requests'
 import { Refusal, refusalOf } from './server'
@@ -35,6 +39,8 @@ const STEPS_MS = 30 * MINUTES
 const WAIT_MS = 10 * MINUTES
 /** A day more than the caller goes on trying. */
 const ARCHIVE_AFTER_MS = 4 * DAYS
+/** Until the upkeep looks again at a wallet that it could not archive. */
+const LOOK_AGAIN_MS = 60 * MINUTES
 
 const NAME = 'recover-'
 
@@ -74,11 +80,12 @@ const outOfTime = (): KeyFailed => new KeyFailed('out of time')
 interface Job {
   chainName: string
   chain: ChainConfig
-  run: Folder['run']
-  /** Undefined for a WIF. */
-  privateKeys?: Record<string, unknown>
-  /** The WIF, or what the wallet is imported from. */
-  secret: string
+  /** Null for the upkeep's own work. */
+  run: IntentLine['run']
+  /** A lone key. Every other one has a wallet. */
+  wif?: string
+  /** What its wallet is imported from, when it may not have one yet. */
+  source?: { importText: string; format: ReturnType<typeof formatOf> }
   keyHash: string
   /** Its wallet, once it has one. */
   walletId?: string
@@ -95,6 +102,8 @@ interface Job {
 export class Recoveries {
   /** The keys being worked on, by hash. */
   private readonly busy = new Set<string>()
+  /** When the upkeep looks again at a wallet, by its id. */
+  private readonly lookAgainAt = new Map<string, number>()
 
   constructor(
     private readonly parts: {
@@ -103,6 +112,7 @@ export class Recoveries {
       ledger: Ledger
       requests: Requests
       spender: Spender
+      holdings: Holdings
       /** The one of the whole service. */
       maker: WalletMaker
       clock: Clock
@@ -140,13 +150,16 @@ export class Recoveries {
   // -------------------------------------------------------------------------
   // The folder
 
-  private async recoverAll({ keys, run }: Folder): Promise<KeyResult[]> {
+  /** Comes before every step, each of which has a limit of its own. */
+  private timeLimit(): () => void {
     const lastStart = this.now() + STEPS_MS
-    /** Comes before every step, each of which has a limit of its own. */
-    const checkTime = (): void => {
+    return () => {
       if (this.now() > lastStart) throw outOfTime()
     }
+  }
 
+  private async recoverAll({ keys, run }: Folder): Promise<KeyResult[]> {
+    const checkTime = this.timeLimit()
     const jobs = new Map<string, Job>()
     const results = keys.map(key => {
       const job = this.jobOf(key, run)
@@ -154,7 +167,7 @@ export class Recoveries {
         return (): KeyResult => failed(key.name, job)
       }
       // The same key twice has one end, with its payments told once:
-      const id = JSON.stringify([job.keyHash, formatOf(job.privateKeys)])
+      const id = JSON.stringify([job.keyHash, job.source?.format])
       const first = jobs.get(id)
       if (first == null) jobs.set(id, job)
       return (): KeyResult => resultOf(key.name, first ?? job, first != null)
@@ -193,8 +206,11 @@ export class Recoveries {
       chainName,
       chain,
       run,
-      privateKeys: wif == null ? privateKeys : undefined,
-      secret,
+      wif,
+      source:
+        wif == null
+          ? { importText: secret, format: formatOf(privateKeys) }
+          : undefined,
       keyHash,
       toppedUp: new Set(),
       sent: [],
@@ -210,17 +226,19 @@ export class Recoveries {
   }
 
   private async work(jobs: Job[], checkTime: () => void): Promise<void> {
-    const { spender } = this.parts
+    const { holdings, spender } = this.parts
     const made = new Set<string>()
-    const imports = jobs.filter(({ privateKeys }) => privateKeys != null)
-    for (const job of imports) {
+    const wallets = jobs.filter(({ wif }) => wif == null)
+    for (const job of wallets) {
+      const { source } = job
+      if (source == null) continue
       await this.attempt(job, async () => {
         checkTime()
-        await this.import(job, made, checkTime)
+        await this.import(job, source, made, checkTime)
       })
     }
 
-    const waiting = imports.filter(({ reason }) => reason == null)
+    const waiting = wallets.filter(({ reason }) => reason == null)
     for (const job of waiting) {
       await this.attempt(job, async () => {
         checkTime()
@@ -232,7 +250,10 @@ export class Recoveries {
         walletIds: ready.map(walletOf),
         made,
         limitMs: WAIT_MS,
-        prepare: async wallet => await this.enableTokens(wallet)
+        prepare: async wallet => {
+          const job = ready.find(({ walletId }) => walletId === wallet.walletId)
+          return job != null && (await holdings.enableTokens(job.chain, wallet))
+        }
       })
     }
     // One whose view is lost after this is read again at its turn:
@@ -240,9 +261,9 @@ export class Recoveries {
 
     for (const job of jobs) {
       await this.attempt(job, async () => {
-        if (job.privateKeys == null) {
+        if (job.wif != null) {
           checkTime()
-          await this.sweep(job)
+          await this.sweep(job, job.wif)
         } else if (read.has(job)) {
           await this.bringHome(job, checkTime)
         } else {
@@ -252,7 +273,7 @@ export class Recoveries {
       })
     }
     await this.archiveAll(
-      imports.filter(({ reason }) => reason == null),
+      wallets.filter(({ reason }) => reason == null),
       checkTime
     )
   }
@@ -291,18 +312,19 @@ export class Recoveries {
    */
   private async import(
     job: Job,
+    { importText, format }: NonNullable<Job['source']>,
     made: Set<string>,
     checkTime: () => void
   ): Promise<void> {
     const { engine, ledger, maker, stopping } = this.parts
-    const { chainName, chain, keyHash, secret } = job
+    const { chainName, chain, keyHash } = job
     const { state } = ledger
     const known = state.recoveries.get(keyHash)
     if (known == null) {
       const { walletId, isNew } = await maker.make({
         walletType: chain.walletType,
         name: NAME + keyHash,
-        imported: { pluginId: chain.pluginId, importText: secret },
+        imported: { pluginId: chain.pluginId, importText },
         onTurn: checkTime
       })
       job.walletId = walletId
@@ -322,30 +344,13 @@ export class Recoveries {
     }
 
     const stored = formatOf(await engine.rawPrivateKey(walletId))
-    if (!isSameFormat(formatOf(job.privateKeys), stored)) {
+    if (!isSameFormat(format, stored)) {
       // It has other addresses than the key's own, and no retry can mend that:
       await this.archive(walletId).catch((error: unknown) => {
         this.logLeft(walletId, error)
       })
       throw new KeyFailed('the import has another format or coin type')
     }
-  }
-
-  /**
-   * Enables the chain's tokens, and any that a wallet turns out to hold.
-   * Answers whether there were any, since their balances are not read yet.
-   */
-  private async enableTokens(wallet: WalletSummary): Promise<boolean> {
-    const { walletId, type, enabledTokenIds, detectedTokenIds } = wallet
-    const chain = this.chainOfType(type)?.[1]
-    const wanted = new Set(enabledTokenIds)
-    for (const { tokenId } of chain?.assets.values() ?? []) {
-      if (tokenId != null) wanted.add(tokenId)
-    }
-    for (const tokenId of detectedTokenIds) wanted.add(tokenId)
-    if (wanted.size === enabledTokenIds.length) return false
-    await this.parts.engine.enableTokens(walletId, [...wanted])
-    return true
   }
 
   private refuseHold(source: string): void {
@@ -360,24 +365,18 @@ export class Recoveries {
   // -------------------------------------------------------------------------
   // The money
 
-  /** What a chain's asset is called, also one the pool has no name for. */
   private currencyOf(
     { chainName, chain }: Job,
     tokenId: string | null
   ): string {
-    const named = [...chain.assets].find(
-      ([, asset]) => asset.tokenId === tokenId
-    )
-    return (
-      named?.[0] ?? (tokenId == null ? chainName : `${chainName}/${tokenId}`)
-    )
+    return currencyOf(chainName, chain, tokenId)
   }
 
   private enterSent(job: Job, currency: string, payment: Payment): void {
     const { nativeAmount, txid, feeNative, feeMicros } = payment
     job.sent.push({ currency, nativeAmount, txid, feeNative, feeMicros })
     // Sent and not saved: it may still not be what the chain has.
-    this.refuseHold(job.walletId ?? job.keyHash)
+    this.refuseHold(walletOf(job))
   }
 
   private enterDust(job: Job, nativeAmount: string | null): void {
@@ -395,19 +394,28 @@ export class Recoveries {
     job.dust.push({ currency, nativeAmount })
   }
 
-  /** Sweeps a lone key. Two of the engine's answers say that it is done with. */
-  private async sweep(job: Job): Promise<void> {
-    const { chainName: chain, secret, keyHash, run } = job
+  /**
+   * Sweeps a lone key. Two of the engine's answers say that it holds nothing
+   * to send. It is done with only when no sweep of it is still on its way:
+   * the key is the one copy, and a chain can drop a payment it took.
+   */
+  private async sweep(job: Job, wif: string): Promise<void> {
+    const { spender } = this.parts
+    const { chainName: chain, keyHash, run } = job
     const currency = this.currencyOf(job, null)
+    const tell = (payments: Payment[]): void => {
+      job.sent = payments.map(({ id, ...paid }) => ({ currency, ...paid }))
+    }
+    let isDust = false
     try {
-      const paid = await this.parts.spender.sweep({
+      const paid = await spender.sweep({
         chain,
         currency,
-        privateKeys: [secret],
+        privateKeys: [wif],
         keyHash,
         run
       })
-      this.enterSent(job, currency, paid)
+      tell([paid])
     } catch (error) {
       if (
         !(error instanceof EngineRefused) ||
@@ -416,15 +424,17 @@ export class Recoveries {
         throw error
       }
       const { engineCode, engineMessage } = error
-      if (
+      isDust = engineCode === 'INSUFFICIENT_FUNDS'
+      const isEmpty =
         engineCode === 'INTERNAL_ERROR' &&
         engineMessage === 'Private key has no funds'
-      ) {
-        return
-      }
-      if (engineCode !== 'INSUFFICIENT_FUNDS') throw error
-      this.enterDust(job, null)
+      if (!isDust && !isEmpty) throw error
     }
+    const { landed, waiting } = await spender.lookAtSweeps(keyHash)
+    tell(waiting.length > 0 ? waiting : landed)
+    this.refuseHold(keyHash)
+    if (waiting.length > 0) throw new KeyFailed('sent, not confirmed')
+    if (isDust) this.enterDust(job, null)
   }
 
   /**
@@ -432,12 +442,12 @@ export class Recoveries {
    * is over when the coin is sent or cannot be, or when nothing is left.
    */
   private async bringHome(job: Job, checkTime: () => void): Promise<void> {
-    const { spender, log } = this.parts
-    const { chainName, run } = job
+    const { holdings, spender, log } = this.parts
+    const { chainName, chain, run } = job
     const walletId = walletOf(job)
     for (;;) {
       checkTime()
-      const held = await this.holdingsOf(walletId)
+      const held = await holdings.read(chain, walletId)
       // The coin last, since it pays for the tokens:
       const next = held.find(({ tokenId }) => tokenId != null) ?? held[0]
       if (next == null) return
@@ -490,35 +500,6 @@ export class Recoveries {
       checkTime()
       await this.topUp(job, tokenId)
       job.toppedUp.add(tokenId)
-    }
-  }
-
-  /** What a wallet holds, from a view that is current all the while. */
-  private async holdingsOf(
-    walletId: string
-  ): Promise<Array<{ tokenId: string | null; nativeAmount: string }>> {
-    const { engine, spender, stopping } = this.parts
-    for (;;) {
-      await spender.makeCurrent(walletId)
-      const read = await stopping.whileRunning(async () => {
-        const balances = await engine.balances(walletId)
-        const wallet = await engine.wallet(walletId)
-        return { balances, wallet, enabled: await this.enableTokens(wallet) }
-      })
-      if (read.enabled) {
-        await spender.makeCurrent(walletId, this.now())
-        continue
-      }
-      const { balances, wallet } = read
-      const shown = new Set(balances.map(({ tokenId }) => tokenId))
-      if (
-        wallet.syncStatus.totalRatio !== 1 ||
-        !spender.isCurrent(walletId) ||
-        ![null, ...wallet.enabledTokenIds].every(id => shown.has(id))
-      ) {
-        throw loading("The wallet's balances are not all read")
-      }
-      return balances.filter(({ nativeAmount }) => nativeAmount !== '0')
     }
   }
 
@@ -593,9 +574,12 @@ export class Recoveries {
       if (job.reason != null || !inTime()) continue
       // Not one that has a payment on its way again:
       if (!spender.isCurrent(walletId)) continue
-      await this.archive(walletId).catch((error: unknown) => {
+      try {
+        await spender.checkLanded(walletId)
+        await this.archive(walletId)
+      } catch (error) {
         this.logLeft(walletId, error)
-      })
+      }
     }
   }
 
@@ -612,14 +596,16 @@ export class Recoveries {
 
   /**
    * The upkeep's part. Enters the wallets that a crash left with no entry, and
-   * archives those that no call has finished in four days. The ledger keeps
-   * their ids, so a later call has the same ones back.
+   * archives those that no call has finished in four days, once a fresh look
+   * has sent home what they hold. One that cannot be emptied stays, and the
+   * log names it. The ledger keeps their ids, so a later call has the same
+   * ones back.
    */
   private async tidy(): Promise<void> {
-    const { engine, ledger, stopping } = this.parts
+    const { chains, engine, ledger, stopping } = this.parts
     const { state } = ledger
-    const { currencyWallets } = await engine.currencyWallets()
-    for (const { walletId, name, type } of currencyWallets) {
+    const list = await engine.currencyWallets()
+    for (const { walletId, name, type } of list.currencyWallets) {
       if (name?.startsWith(NAME) !== true) continue
       const keyHash = name.slice(NAME.length)
       const [chain] = this.chainOfType(type) ?? []
@@ -637,24 +623,45 @@ export class Recoveries {
       ledger.append({ kind: 'imported', chain, walletId, keyHash })
     }
 
-    for (const [keyHash, { walletId, importedAt }] of state.recoveries) {
+    const due: Job[] = []
+    for (const [keyHash, recovery] of state.recoveries) {
+      const { walletId, chain: chainName, importedAt } = recovery
       if (
         state.archived.has(walletId) ||
         this.busy.has(keyHash) ||
         state.holdOn(walletId) != null ||
-        this.now() - Date.parse(importedAt) < ARCHIVE_AFTER_MS
+        this.now() - Date.parse(importedAt) < ARCHIVE_AFTER_MS ||
+        this.now() < (this.lookAgainAt.get(walletId) ?? 0)
       ) {
         continue
       }
-      // So that no call works on it meanwhile:
-      this.busy.add(keyHash)
-      try {
-        await this.archive(walletId)
-      } catch (error) {
-        this.logLeft(walletId, error)
-      } finally {
-        this.busy.delete(keyHash)
+      this.lookAgainAt.set(walletId, this.now() + LOOK_AGAIN_MS)
+      const chain = chains.get(chainName)
+      if (chain == null) {
+        this.logLeft(walletId, new Error(`The settings have no ${chainName}`))
+      } else if (isArchivedIn(list, walletId, chain.fundingWalletId)) {
+        // A crash came before its entry:
+        ledger.append({ kind: 'archived', walletId })
+      } else {
+        due.push({
+          chainName,
+          chain,
+          run: null,
+          keyHash,
+          walletId,
+          toppedUp: new Set(),
+          sent: [],
+          dust: [],
+          over: false
+        })
       }
+    }
+    // So that no call works on them meanwhile:
+    for (const { keyHash } of due) this.busy.add(keyHash)
+    try {
+      await this.work(due, this.timeLimit())
+    } finally {
+      for (const { keyHash } of due) this.busy.delete(keyHash)
     }
   }
 }
