@@ -54,8 +54,10 @@ const MINUTES = 60 * SECONDS
 
 /** Between two looks at a wallet that is not ready. */
 const POLL_MS = 5 * SECONDS
-/** The most it takes to make a view current. */
+/** The longest wait for a view to be current. */
 const VIEW_MS = 3 * MINUTES
+/** How long a wallet has to read the chain, also when nobody waits any more. */
+const READ_MS = 45 * MINUTES
 /** No try of a turn starts later than this into it, but the first. */
 const TRIES_MS = 3 * MINUTES
 const QUEUE_MS = 5 * MINUTES
@@ -232,9 +234,18 @@ interface View {
   engine: number
   /** When it was begun. */
   at: number
+  /** Every payment was confirmed, and the wallet was then told to read. */
   settled: boolean
+  /** How many addresses it had by then. */
+  addressCount: number
+  /** The tokens that it had by then. It shows no other one's balance. */
+  tokens: string
   current: boolean
 }
+
+/** Tokens as one text, whatever their order. */
+const textOf = (tokenIds: readonly string[]): string =>
+  JSON.stringify([...tokenIds].sort())
 
 /** How a try to broadcast a payment ended. */
 type Broadcast = { txid: string } | { txid: null; error: unknown }
@@ -242,8 +253,6 @@ type Broadcast = { txid: string } | { txid: null; error: unknown }
 /** One wait for a wallet's view. */
 interface Reading {
   walletId: string
-  /** An earlier view is not good enough. */
-  since: number
   /** The wallet was just made, so what it reads first is new. */
   isNew: boolean
   view?: View
@@ -254,7 +263,12 @@ interface Reading {
 export class Spender {
   private readonly queues = new Map<string, Place[]>()
   private readonly views = new Map<string, View>()
-  private readonly making = new Map<string, Promise<void>>()
+  /** The readings that `makeCurrent` began, by wallet. */
+  private readonly readings = new Map<
+    string,
+    { work: Promise<void>; limit: { passed: boolean } }
+  >()
+
   /** Every address that a wallet is known to have had, by its id. */
   private readonly addresses = new Map<string, Set<string>>()
   /** The intents whose turn is not over: the reconciler leaves them alone. */
@@ -1011,28 +1025,77 @@ export class Spender {
    * Has a spend or recovery wallet's balances read again, after every payment
    * out of it and to it is confirmed. Every max-spend, and every decision that
    * a wallet is empty, comes after this. The view stays current until the
-   * next payment, or until the engine or the service restarts. One begun
-   * before `since` is not good enough.
+   * next payment, until the wallet has other tokens, or until the engine or
+   * the service restarts. One begun before `since` is not good enough.
+   *
+   * It waits three minutes and no more. The reading goes on without it, and
+   * the next one to ask joins it: a long history that is read from its start
+   * each time would never come to its end.
    */
   async makeCurrent(walletId: string, since = 0): Promise<void> {
-    const { stopping } = this.parts
-    stopping.check()
-    const underWay = this.making.get(walletId)
-    if (underWay != null) {
-      await stopping.whileRunning(async () => {
-        await underWay
+    const { clock, engine, ledger, stopping } = this.parts
+    await stopping.whileRunning(async () => {
+      // A lane can spend from a wallet it holds, and for a while after:
+      const lease = ledger.state.leaseOf(walletId)
+      const quietAt =
+        lease == null
+          ? since
+          : lease.returningAt == null
+          ? this.now()
+          : Math.max(since, Date.parse(lease.returningAt) + QUIET_MS)
+      if (quietAt > this.now()) await sleep(clock, quietAt - this.now())
+      if (
+        this.isSince(walletId, quietAt) &&
+        this.showsAll(await engine.wallet(walletId))
+      ) {
+        return
+      }
+      const wait = { passed: false }
+      await new Promise<void>((resolve, reject) => {
+        const cancel = clock.after(VIEW_MS, () => {
+          wait.passed = true
+          reject(tooSlow())
+        })
+        this.joinReading(walletId, quietAt, wait)
+          .then(resolve, reject)
+          .finally(cancel)
       })
-      if ((this.views.get(walletId)?.at ?? -1) >= since) return
-      await this.makeCurrent(walletId, since)
+    })
+  }
+
+  /** Waits for a wallet's reading, which it begins if there is none. */
+  private async joinReading(
+    walletId: string,
+    since: number,
+    wait: { passed: boolean }
+  ): Promise<void> {
+    const underWay = this.readings.get(walletId)
+    if (underWay != null) {
+      await underWay.work
+      if (wait.passed || this.isSince(walletId, since)) return
+      await this.joinReading(walletId, since, wait)
       return
     }
-    const reading = this.readAgain(walletId, since).finally(() => {
-      this.making.delete(walletId)
+    const limit = { passed: false }
+    const cancel = this.parts.clock.after(READ_MS, () => {
+      limit.passed = true
     })
-    this.making.set(walletId, reading)
-    await stopping.whileRunning(async () => {
-      await reading
-    })
+    const work = this.pollView({ walletId, isNew: false }, limit).finally(
+      () => {
+        cancel()
+        this.endReading(walletId, limit)
+      }
+    )
+    this.readings.set(walletId, { work, limit })
+    await work
+  }
+
+  /** Ends a wallet's reading, or only that one with this limit. */
+  private endReading(walletId: string, limit?: { passed: boolean }): void {
+    const reading = this.readings.get(walletId)
+    if (reading == null || (limit ?? reading.limit) !== reading.limit) return
+    reading.limit.passed = true
+    this.readings.delete(walletId)
   }
 
   /**
@@ -1065,14 +1128,28 @@ export class Spender {
 
   /** Whether what the wallet shows is still what `makeCurrent` made it read. */
   isCurrent(walletId: string): boolean {
-    return this.currentSince(walletId) != null
+    const view = this.views.get(walletId)
+    return view?.current === true && view.engine === this.parts.engine.restarts
   }
 
-  /** When the view that is current was begun, or undefined when none is. */
-  currentSince(walletId: string): number | undefined {
+  /**
+   * Whether a wallet's view is current, and has the balance of every token
+   * that the wallet has now. The engine shows zero for one that was enabled
+   * since then, and goes on saying that the wallet is synced.
+   */
+  showsAll(wallet: WalletSummary): boolean {
+    const { walletId, syncStatus, enabledTokenIds } = wallet
+    return (
+      syncStatus.totalRatio === 1 &&
+      this.isCurrent(walletId) &&
+      this.views.get(walletId)?.tokens === textOf(enabledTokenIds)
+    )
+  }
+
+  /** Whether a wallet's last view was not begun before a time. */
+  private isSince(walletId: string, since: number): boolean {
     const view = this.views.get(walletId)
-    if (view?.current !== true) return
-    if (view.engine === this.parts.engine.restarts) return view.at
+    return view != null && view.at >= since
   }
 
   /** A payment leaves a wallet or goes to an address: both views are old. */
@@ -1085,41 +1162,6 @@ export class Spender {
         this.views.delete(walletId)
       }
     }
-  }
-
-  private async readAgain(walletId: string, since: number): Promise<void> {
-    const { clock, engine, ledger } = this.parts
-    // A lane can spend from a wallet it holds, and for a while after:
-    const lease = ledger.state.leaseOf(walletId)
-    const quietAt =
-      lease == null
-        ? since
-        : lease.returningAt == null
-        ? Infinity
-        : Math.max(since, Date.parse(lease.returningAt) + QUIET_MS)
-    if (quietAt !== Infinity && quietAt > this.now()) {
-      await sleep(clock, quietAt - this.now())
-    }
-    if ((this.views.get(walletId)?.at ?? -1) >= quietAt) {
-      const { syncStatus } = await engine.wallet(walletId)
-      if (syncStatus.totalRatio === 1 && this.isCurrent(walletId)) return
-    }
-
-    // The limit is on all of it, a call that hangs included:
-    const limit = { passed: false }
-    await new Promise<void>((resolve, reject) => {
-      const cancel = clock.after(VIEW_MS, () => {
-        limit.passed = true
-        reject(
-          new SpendRefused(
-            'wallets loading',
-            'The wallet did not read the chain in time'
-          )
-        )
-      })
-      const reading: Reading = { walletId, since: quietAt, isNew: false }
-      this.pollView(reading, limit).then(resolve, reject).finally(cancel)
-    })
   }
 
   private async pollView(
@@ -1135,6 +1177,7 @@ export class Spender {
       }
       await sleep(clock, POLL_MS)
     }
+    if (!stopping.begun) throw tooSlow()
   }
 
   /** Whether nothing happened to a view since it was begun. */
@@ -1152,9 +1195,7 @@ export class Spender {
 
   /**
    * Begins a view, or begins it again, and has the wallet read the chain once
-   * every payment out of it and to it is confirmed. When an earlier wait ended
-   * before the wallet had read it all, this one goes on with the same view: a
-   * long history that is read from its start each time never comes to its end.
+   * every payment out of it and to it is confirmed.
    */
   private async beginView(
     reading: Reading,
@@ -1167,28 +1208,27 @@ export class Spender {
     }
     if (limit.passed) return
     if (reading.view == null || !this.isWhole(reading)) {
-      const left = this.views.get(walletId)
-      const goesOn =
-        left?.settled === true &&
-        !left.current &&
-        left.engine === engine.restarts &&
-        left.at >= reading.since
-      reading.view = goesOn
-        ? left
-        : {
-            engine: engine.restarts,
-            at: this.now(),
-            settled: false,
-            current: false
-          }
+      reading.view = {
+        engine: engine.restarts,
+        at: this.now(),
+        settled: false,
+        addressCount: 0,
+        tokens: '',
+        current: false
+      }
       // Entered first, so that a payment made meanwhile drops it:
       this.views.set(walletId, reading.view)
     }
     const { view } = reading
-    if (view.settled || !(await this.isSettled(walletId))) return
+    if (view.settled) return
+    const addressCount = this.addresses.get(walletId)?.size ?? 0
+    if (!(await this.isSettled(walletId))) return
+    const { enabledTokenIds } = await engine.wallet(walletId)
     if (limit.passed) return
     if (!reading.isNew) await engine.resync(walletId)
     reading.isNew = false
+    view.addressCount = addressCount
+    view.tokens = textOf(enabledTokenIds)
     view.settled = true
   }
 
@@ -1207,12 +1247,15 @@ export class Spender {
     ) {
       return false
     }
+    if (view.tokens !== textOf(wallet.enabledTokenIds)) {
+      this.views.delete(walletId)
+      return false
+    }
     if (rulesOf(wallet.pluginId).isBitcoinLike === true) {
       // Only now does it show every address that it has had. A payment to one
       // that was not known may not be in what it read:
-      const before = this.addresses.get(walletId)?.size
       const { size } = await this.addressesOf(wallet)
-      if (size !== before && !(await this.isSettled(walletId))) {
+      if (size !== view.addressCount && !(await this.isSettled(walletId))) {
         view.settled = false
         return false
       }
@@ -1238,12 +1281,20 @@ export class Spender {
 
   /** The payments out of a wallet or to its addresses, but void ones. */
   private paymentsOf(walletId: string): IntentState[] {
-    const { state } = this.parts.ledger
-    const addresses = this.addresses.get(walletId) ?? []
     return [
-      ...state.paymentsFrom(walletId),
-      ...[...addresses].flatMap(address => state.paymentsTo(address))
-    ].filter(payment => !payment.void)
+      ...this.parts.ledger.state
+        .paymentsFrom(walletId)
+        .filter(payment => !payment.void),
+      ...this.paymentsTo(walletId)
+    ]
+  }
+
+  /** The payments to a wallet's known addresses, but void ones. */
+  private paymentsTo(walletId: string): IntentState[] {
+    const { state } = this.parts.ledger
+    return [...(this.addresses.get(walletId) ?? [])]
+      .flatMap(address => state.paymentsTo(address))
+      .filter(payment => !payment.void)
   }
 
   /** Whether no payment out of a wallet or to it is queued or open. */
@@ -1260,27 +1311,41 @@ export class Spender {
    */
   private async isSettled(walletId: string): Promise<boolean> {
     if (!this.isClosed(walletId)) return false
-    const recent = new Map<string | null, Array<{ txid: string; at: string }>>()
-    for (const payment of this.paymentsOf(walletId)) {
-      const { line, sentTxid, sentAt } = payment
-      if (sentTxid == null || sentAt == null) return false
-      const lastSentAt = this.sentAgainAt.get(line.id) ?? Date.parse(sentAt)
-      if (this.now() - lastSentAt > RECENT_MS) continue
-      recent.set(line.tokenId, [
-        ...(recent.get(line.tokenId) ?? []),
-        { txid: sentTxid, at: line.at }
-      ])
+    const recent = this.paymentsOf(walletId).filter(({ line, sentAt }) => {
+      const at = this.sentAgainAt.get(line.id) ?? Date.parse(sentAt ?? line.at)
+      return this.now() - at <= RECENT_MS
+    })
+    return (await this.findUnlanded(walletId, recent)).length === 0
+  }
+
+  /** Those of a wallet's payments that it does not show in a block. */
+  private async findUnlanded(
+    walletId: string,
+    payments: readonly IntentState[]
+  ): Promise<IntentState[]> {
+    const heights = new Map<string, number>()
+    for (const token of new Set(payments.map(({ line }) => line.tokenId))) {
+      const sent = payments.flatMap(({ line, sentTxid }) =>
+        line.tokenId === token && sentTxid != null
+          ? [{ txid: sentTxid, at: line.at }]
+          : []
+      )
+      if (sent.length === 0) continue
+      const shown = await this.findTxs(walletId, token, sent)
+      for (const [txid, tx] of shown) heights.set(txid, tx.blockHeight)
     }
-    for (const [tokenId, sent] of recent) {
-      const shown = await this.findTxs(walletId, tokenId, sent)
-      for (const { txid } of sent) {
-        const tx = shown.get(sameTxid(txid))
-        if (tx == null || tx.blockHeight <= 0) return false
-      }
-    }
-    return true
+    return payments.filter(
+      ({ sentTxid }) =>
+        sentTxid == null || (heights.get(sameTxid(sentTxid)) ?? 0) <= 0
+    )
   }
 }
+
+const tooSlow = (): SpendRefused =>
+  new SpendRefused(
+    'wallets loading',
+    'The wallet did not read the chain in time'
+  )
 
 const sameBytes = (): SpendRefused =>
   new SpendRefused(

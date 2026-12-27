@@ -1401,7 +1401,7 @@ describe('a wallet’s whole balance', () => {
     chain.pay({ from: 'spendAddress', to: 'lane', amount: BigInt(5e5) })
     chain.down = true
     assert.equal(wallet.ratio, 1)
-    // The second one goes on with the first one's look:
+    // The second one joins the reading that the first one began:
     for (let i = 0; i < 2; ++i) {
       const work = codeOf(pool.spender.sendHome(home('solana', null)))
       assert.equal(await pool.clock.minutes(work), 3)
@@ -1510,24 +1510,90 @@ describe('a wallet’s whole balance', () => {
     assert.equal(pool.fake.count('resync'), 1)
     await pool.clock.run(Promise.all([first, second]))
     assert.equal(pool.fake.count('resync'), 2)
-    assert.ok((pool.spender.currentSince('spend') ?? 0) >= since)
+    // What the second one read is new enough for both:
+    await pool.clock.run(pool.spender.makeCurrent('spend', since))
+    assert.equal(pool.fake.count('resync'), 2)
   })
 
-  it('goes on with a look that took too long, unless it needs a newer one', async () => {
-    for (const isNewer of [false, true]) {
-      const pool = await withSpendWallet('solana')
-      const wallet = pool.fake.wallet('spend')
-      wallet.held.add('balance')
-      const first = codeOf(pool.spender.makeCurrent('spend'))
-      assert.equal(await pool.clock.run(first), 'wallets loading')
-      wallet.held.clear()
-      await pool.clock.pass(MINUTES)
-      assert.equal(pool.spender.isCurrent('spend'), false)
-      const since = isNewer ? pool.clock.now().getTime() : 0
-      await pool.clock.run(pool.spender.makeCurrent('spend', since))
-      assert.equal(pool.fake.count('resync'), isNewer ? 2 : 1)
-      assert.ok((pool.spender.currentSince('spend') ?? 0) >= since)
+  it('is read to its end when nobody waits any more, and not from an old look', async () => {
+    const pool = await withSpendWallet('solana')
+    const wallet = pool.fake.wallet('spend')
+    wallet.held.add('balance')
+    const first = codeOf(pool.spender.makeCurrent('spend'))
+    assert.equal(await pool.clock.minutes(first), 3)
+    assert.equal(await first, 'wallets loading')
+    wallet.held.clear()
+    await pool.clock.pass(MINUTES)
+    assert.equal(pool.spender.isCurrent('spend'), true)
+    await pool.clock.run(pool.spender.makeCurrent('spend'))
+    assert.equal(pool.fake.count('resync'), 1)
+    const since = pool.clock.now().getTime()
+    await pool.clock.run(pool.spender.makeCurrent('spend', since))
+    assert.equal(pool.fake.count('resync'), 2)
+  })
+
+  it('begins again after 45 minutes, however often it is asked for', async () => {
+    const pool = await withSpendWallet('solana')
+    pool.fake.chain('solana').down = true
+    const began = pool.clock.now().getTime()
+    const passed = (): number => pool.clock.now().getTime() - began
+    const resyncs: number[] = []
+    while (passed() < 85 * MINUTES) {
+      const work = codeOf(pool.spender.makeCurrent('spend'))
+      assert.equal(await pool.clock.run(work), 'wallets loading')
+      resyncs.push(pool.fake.count('resync'))
+      await pool.clock.pass(2 * MINUTES)
     }
+    assert.equal(resyncs[0], 1)
+    assert.equal(resyncs[resyncs.length - 1], 2)
+  })
+
+  it('is read again when the wallet has other tokens than it read', async () => {
+    const pool = await withSpendWallet('solana')
+    const wallet = pool.fake.wallet('spend')
+    const enable = (tokenId: string): void => {
+      wallet.enabledTokenIds = [...wallet.enabledTokenIds, tokenId]
+    }
+    await pool.clock.run(pool.spender.makeCurrent('spend'))
+    enable('late')
+    await pool.clock.run(pool.spender.makeCurrent('spend'))
+    assert.equal(pool.fake.count('resync'), 2)
+    // Also when they change while it reads:
+    pool.fake.restart()
+    wallet.held.add('balance')
+    const work = pool.spender.makeCurrent('spend')
+    await pool.clock.pass(10 * SECONDS)
+    assert.equal(pool.fake.count('resync'), 3)
+    enable('later')
+    wallet.held.clear()
+    await pool.clock.run(work)
+    assert.equal(pool.fake.count('resync'), 4)
+  })
+
+  it('waits for a payment to an address that turned up as it was read', async () => {
+    const pool = await withSpendWallet('litecoin')
+    const wallet = pool.fake.wallet('spend')
+    const chain = pool.fake.chain('litecoin')
+    wallet.held.add('balance')
+    const work = codeOf(pool.spender.makeCurrent('spend'))
+    await pool.clock.pass(10 * SECONDS)
+    assert.equal(pool.fake.count('resync'), 1)
+    // One on its way to the wallet's next address:
+    chain.stalled = true
+    const order = { address: 'spendAddressx1', nativeAmount: '60000' }
+    await pool.clock.run(pool.pay('litecoin', order))
+    // Which another look at the wallet learns of first:
+    wallet.freshAddress = 'spendAddressx1'
+    await pool.spender.addressesOf({
+      walletId: 'spend',
+      pluginId: 'litecoin'
+    })
+    wallet.held.clear()
+    assert.equal(await pool.clock.run(work), 'wallets loading')
+    assert.equal(pool.spender.isCurrent('spend'), false)
+    chain.stalled = false
+    await pool.clock.run(pool.spender.makeCurrent('spend'))
+    assert.equal(pool.fake.count('resync'), 2)
   })
 
   it('is refused when the engine restarted since it was read', async () => {
@@ -1563,12 +1629,16 @@ describe('a wallet’s whole balance', () => {
       walletId: 'spend',
       expiresAt: '2026-12-10T13:00:00.000Z'
     })
+    // A lane that holds it can spend at any time, so no view is good twice:
+    await pool.clock.run(pool.spender.makeCurrent('spend'))
+    await pool.clock.run(pool.spender.makeCurrent('spend'))
+    assert.equal(pool.fake.count('resync'), 3)
     pool.ledger.append({ kind: 'returning', lease: id })
     const work = pool.spender.sendHome(home('solana', null))
     // A send signed on the phone lands late:
     await pool.clock.pass(115 * SECONDS)
     chain.pay({ from: 'spendAddress', to: 'lane', amount: BigInt(3e5) })
-    assert.equal(pool.fake.count('resync'), 1)
+    assert.equal(pool.fake.count('resync'), 3)
     const paid = await pool.clock.run(work)
     assert.equal(paid.nativeAmount, String(7e5 - 2000))
     // What was read after those minutes is good for the same return:
