@@ -1,6 +1,8 @@
 /**
  * IMPORTANT: Changes in this file MUST be synced between edge-react-gui and
  * edge-login-ui-rn!
+ *
+ * `onDisabledPress` is only in edge-react-gui so far, so keep it when syncing.
  */
 
 import * as React from 'react'
@@ -20,12 +22,16 @@ export interface ButtonInfo {
   label: string
   onPress: () => void | Promise<void>
   disabled?: boolean
-  // Called when the user presses the button while it is disabled
-  onDisabledPress?: () => void
   spinner?: boolean
   testID?: string
 
   animDistanceStart?: number
+}
+
+// Separate from ButtonInfo, since KavButtons and AlertCard do not support this:
+interface ButtonsViewInfo extends ButtonInfo {
+  // Called when the user presses the button while it is disabled.
+  onDisabledPress?: () => void
 }
 
 export interface ButtonsViewProps {
@@ -33,11 +39,9 @@ export interface ButtonsViewProps {
   // Default value is false.
   absolute?: boolean
   // ButtonInfos
-  primary?: ButtonInfo
-  secondary?: ButtonInfo
-  /** @deprecated - Create a separate component instead for these weird one-off cases */
-  secondary2?: ButtonInfo // A secondary-styled button in the primary position (right/top side)
-  tertiary?: ButtonInfo
+  primary?: ButtonsViewInfo
+  secondary?: ButtonsViewInfo
+  tertiary?: ButtonsViewInfo
 
   // Arrangement of the button(s). Defaults to 'column' or 'solo' depending on
   // number of ButtonInfos given
@@ -52,6 +56,11 @@ export interface ButtonsViewProps {
 
   // 'distance' prop of the first button
   animDistanceStart?: number
+
+  // Deprecated:
+
+  /** @deprecated - Create a separate component instead for these weird one-off cases */
+  secondary2?: ButtonsViewInfo // A secondary-styled button in the primary position (right/top side)
 }
 
 /**
@@ -75,7 +84,7 @@ export const ButtonsView = React.memo((props: ButtonsViewProps) => {
 
   const renderButton = (
     type: EdgeButtonType,
-    buttonProps?: ButtonInfo,
+    buttonProps?: ButtonsViewInfo,
     index: number = 0
   ): React.ReactElement | null => {
     if (buttonProps == null) return null

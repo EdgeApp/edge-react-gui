@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals'
-import { fireEvent, render } from '@testing-library/react-native'
+import { act, fireEvent, render } from '@testing-library/react-native'
 import type { Mock } from 'jest-mock' // Import Mock type from jest-mock if needed
 import * as React from 'react'
 import { View } from 'react-native'
@@ -104,8 +104,138 @@ describe('Buttons', () => {
     const node = rendered.getByTestId('button')
     fireEvent.press(node)
     expect(mockOnPress).toHaveBeenCalled()
+  })
 
-    // TODO: test disabled states
+  it('should ignore presses when disabled', () => {
+    const mockOnPress: Mock<() => void> = jest.fn()
+    const rendered = render(
+      <FakeProviders>
+        <EdgeButton testID="button" disabled onPress={mockOnPress} />
+      </FakeProviders>
+    )
+
+    fireEvent.press(rendered.getByTestId('button'))
+    expect(mockOnPress).not.toHaveBeenCalled()
+  })
+
+  it('should call only onDisabledPress when disabled', () => {
+    const mockOnPress: Mock<() => void> = jest.fn()
+    const mockOnDisabledPress: Mock<() => void> = jest.fn()
+    const rendered = render(
+      <FakeProviders>
+        <EdgeButton
+          testID="button"
+          disabled
+          onDisabledPress={mockOnDisabledPress}
+          onPress={mockOnPress}
+        />
+      </FakeProviders>
+    )
+
+    fireEvent.press(rendered.getByTestId('button'))
+    expect(mockOnDisabledPress).toHaveBeenCalledTimes(1)
+    expect(mockOnPress).not.toHaveBeenCalled()
+  })
+
+  it('should take disabled presses in the margin on Android', () => {
+    const mockOnDisabledPress: Mock<() => void> = jest.fn()
+    const rendered = render(
+      <FakeProviders>
+        <EdgeButton
+          testID="button"
+          disabled
+          layout="column"
+          onDisabledPress={mockOnDisabledPress}
+        />
+      </FakeProviders>
+    )
+
+    // Android skips the button's own hitSlop while it is announced as disabled,
+    // so a native child has to cover the same area:
+    const button = rendered.getByTestId('button')
+    const [touchArea] = button.findAll(
+      node =>
+        node !== button &&
+        typeof node.type === 'string' &&
+        node.props.hitSlop != null
+    )
+    expect(touchArea.props.hitSlop).toEqual(button.props.hitSlop)
+    expect(touchArea.props.collapsable).toBe(false)
+
+    fireEvent.press(touchArea)
+    expect(mockOnDisabledPress).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['disabled', true, undefined, true],
+    ['disabled with onDisabledPress', true, () => {}, true],
+    ['enabled with onDisabledPress', false, () => {}, false]
+  ])(
+    'should announce its state when %s',
+    (_name, disabled, onDisabledPress, expected) => {
+      const rendered = render(
+        <FakeProviders>
+          <EdgeButton
+            testID="button"
+            disabled={disabled}
+            onDisabledPress={onDisabledPress}
+            onPress={() => {}}
+          />
+        </FakeProviders>
+      )
+      const { accessibilityState } = rendered.getByTestId('button').props
+      expect(accessibilityState.disabled).toBe(expected)
+    }
+  )
+
+  it('should ignore disabled presses while onPress is running', async () => {
+    let finishPress = (): void => {}
+    const handlePress = async (): Promise<void> => {
+      await new Promise<void>(resolve => {
+        finishPress = resolve
+      })
+    }
+    const mockOnDisabledPress: Mock<() => void> = jest.fn()
+    const renderButton = (disabled: boolean): React.ReactElement => (
+      <FakeProviders>
+        <EdgeButton
+          testID="button"
+          disabled={disabled}
+          onDisabledPress={mockOnDisabledPress}
+          onPress={handlePress}
+        />
+      </FakeProviders>
+    )
+    const rendered = render(renderButton(false))
+    fireEvent.press(rendered.getByTestId('button'))
+    rendered.rerender(renderButton(true))
+
+    fireEvent.press(rendered.getByTestId('button'))
+    expect(mockOnDisabledPress).not.toHaveBeenCalled()
+
+    await act(async () => {
+      finishPress()
+    })
+    fireEvent.press(rendered.getByTestId('button'))
+    expect(mockOnDisabledPress).toHaveBeenCalledTimes(1)
+  })
+
+  it('should call only onPress when enabled', () => {
+    const mockOnPress: Mock<() => void> = jest.fn()
+    const mockOnDisabledPress: Mock<() => void> = jest.fn()
+    const rendered = render(
+      <FakeProviders>
+        <EdgeButton
+          testID="button"
+          onDisabledPress={mockOnDisabledPress}
+          onPress={mockOnPress}
+        />
+      </FakeProviders>
+    )
+
+    fireEvent.press(rendered.getByTestId('button'))
+    expect(mockOnPress).toHaveBeenCalledTimes(1)
+    expect(mockOnDisabledPress).not.toHaveBeenCalled()
   })
 
   it('should render in a ButtonsView in a column layout with 1 buttons', () => {

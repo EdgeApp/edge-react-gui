@@ -1,6 +1,8 @@
 /**
  * IMPORTANT: Changes in this file MUST be synced between edge-react-gui and
  * edge-login-ui-rn!
+ *
+ * `onDisabledPress` is only in edge-react-gui so far, so keep it when syncing.
  */
 
 import { LinearGradient } from 'expo-linear-gradient'
@@ -8,6 +10,7 @@ import * as React from 'react'
 import {
   ActivityIndicator,
   Platform,
+  Pressable,
   StyleSheet,
   type TextStyle,
   View,
@@ -31,11 +34,12 @@ interface Props {
   // and show a spinner until the promise resolves.
   onPress?: () => void | Promise<void>
 
-  // True to dim the button & prevent interactions:
+  // True to dim the button & stop it from calling `onPress`:
   disabled?: boolean
 
-  // Called when the user presses the button while it is disabled.
-  // The button keeps its dimmed look.
+  // Called when the user presses the button while it is disabled, such as to
+  // explain why. The button keeps its dimmed look. Without this, a disabled
+  // button ignores presses.
   onDisabledPress?: () => void
 
   // If this is set, the component will insert a text node after its children:
@@ -59,12 +63,14 @@ interface Props {
   testID?: string
 }
 
+const DISABLED_STATE = { disabled: true }
+
 /**
  * A stylized button with 0 outside margins by default.
  * - Typically to be used as a child of ButtonsViewUi4.
  * - NOT meant to be used on its own outside of ButtonsViewUi4 unless layout='solo'
  */
-export function EdgeButton(props: Props): React.ReactElement | null {
+export const EdgeButton: React.FC<Props> = props => {
   const {
     layout = 'solo',
     children,
@@ -199,32 +205,54 @@ export function EdgeButton(props: Props): React.ReactElement | null {
     </>
   )
 
+  const pillStyle = [
+    styles.pillBase,
+    type !== 'tertiary' ? styles.pillSolid : styles.pillTertiary,
+    layout === 'column' || (layout === 'row' && !isTertiary)
+      ? styles.pillStretch
+      : null,
+    {
+      height: theme.rem(visualHeightRem),
+      paddingHorizontal: theme.rem(paddingXRem),
+      paddingVertical: theme.rem(paddingYRem),
+      opacity
+    }
+  ]
+
   return (
     <View style={[layoutContainerStyle, containerMargin]}>
-      <EdgeTouchableOpacity
-        // A disabled button stays pressable when it has onDisabledPress
-        disabled={pending || (disabled && onDisabledPress == null)}
-        onPress={disabled ? onDisabledPress : handlePress}
-        hitSlop={hitSlop}
-        testID={testID}
-        // Keep the dimmed look while a disabled button is pressed
-        activeOpacity={disabled ? opacity : Platform.OS === 'ios' ? 0.6 : 0.7}
-        style={[
-          styles.pillBase,
-          type !== 'tertiary' ? styles.pillSolid : styles.pillTertiary,
-          layout === 'column' || (layout === 'row' && !isTertiary)
-            ? styles.pillStretch
-            : null,
-          {
-            height: theme.rem(visualHeightRem),
-            paddingHorizontal: theme.rem(paddingXRem),
-            paddingVertical: theme.rem(paddingYRem),
-            opacity
-          }
-        ]}
-      >
-        {content}
-      </EdgeTouchableOpacity>
+      {disabled && !pending && onDisabledPress != null ? (
+        // TouchableOpacity can't take presses while screen readers announce it
+        // as disabled, but Pressable can:
+        <Pressable
+          accessibilityState={DISABLED_STATE}
+          onPress={onDisabledPress}
+          hitSlop={hitSlop}
+          testID={testID}
+          style={pillStyle}
+        >
+          {/* Android ignores the hitSlop of a view it announces as disabled, but
+          not of its children. React Native drops this empty view from the
+          native tree unless collapsable is false: */}
+          <View
+            collapsable={false}
+            hitSlop={hitSlop}
+            style={styles.disabledTouchArea}
+          />
+          {content}
+        </Pressable>
+      ) : (
+        <EdgeTouchableOpacity
+          disabled={disabled || pending}
+          onPress={handlePress}
+          hitSlop={hitSlop}
+          testID={testID}
+          activeOpacity={Platform.OS === 'ios' ? 0.6 : 0.7}
+          style={pillStyle}
+        >
+          {content}
+        </EdgeTouchableOpacity>
+      )}
     </View>
   )
 }
@@ -260,6 +288,9 @@ const getStyles = cacheStyles((theme: Theme) => {
       position: 'relative'
     },
     pillBackground,
+    disabledTouchArea: {
+      ...StyleSheet.absoluteFill
+    },
     contentRow: {
       flexDirection: 'row',
       alignItems: 'center',
