@@ -36,6 +36,8 @@
 - fixed: Broken explorer links when sharing Liberland transactions from the transaction list
 - fixed: Migrate and sweep showing a failure after moving tokens from a wallet with no parent currency
 - fixed: Wallet migration stuck on a spinner after a failed step
+- fixed: Wallet migration disabling tokens it did not move
+- fixed: Wallet migration resetting synced settings it cannot read
 
 ## 4.51.1 (2026-09-23)
 

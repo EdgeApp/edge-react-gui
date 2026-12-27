@@ -45,10 +45,11 @@ interface MockSettings {
   >
 }
 let mockSettings: MockSettings = { securityCheckedWallets: {} }
+const mockReadSettings = jest.fn(async () => mockSettings)
 const mockWriteSettings = jest.fn<(settings: MockSettings) => void>()
 jest.mock('../../actions/SettingsActions', () => ({
   ...jest.requireActual<object>('../../actions/SettingsActions'),
-  readSyncedSettings: async () => mockSettings,
+  readSyncedSettingsToUpdate: async () => await mockReadSettings(),
   writeSyncedSettings: async (
     _account: EdgeAccount,
     settings: MockSettings
@@ -413,6 +414,26 @@ describe('MigrateWalletCompletionScene', () => {
       throw error
     })
     const rendered = await migrate(oldWallet, [null])
+    expect(mockShowError.mock.calls).toEqual([[error]])
+    expect(getStatusIcons(rendered)).toEqual(['checkmark-circle-outline'])
+    expect(
+      rendered.UNSAFE_getByType(SceneButtons).props.primary?.disabled
+    ).toBe(false)
+    rendered.unmount()
+  })
+
+  it('does not write settings that it cannot read', async () => {
+    const { broadcasts, wallet } = makeFakeActivationWallet({
+      balances: [['usdc', '1000']],
+      dollarTokenIds: ['usdc']
+    })
+    const error = new Error('Cannot read settings')
+    mockReadSettings.mockImplementationOnce(async () => {
+      throw error
+    })
+    const rendered = await migrate(wallet, ['usdc'])
+    expect(broadcasts).toHaveLength(1)
+    expect(mockWriteSettings).not.toHaveBeenCalled()
     expect(mockShowError.mock.calls).toEqual([[error]])
     expect(getStatusIcons(rendered)).toEqual(['checkmark-circle-outline'])
     expect(

@@ -11,7 +11,7 @@ import { FlatList } from 'react-native-gesture-handler'
 import { sprintf } from 'sprintf-js'
 
 import {
-  readSyncedSettings,
+  readSyncedSettingsToUpdate,
   writeSyncedSettings
 } from '../../actions/SettingsActions'
 import { SCROLL_INDICATOR_INSET_FIX } from '../../constants/constantSettings'
@@ -384,7 +384,7 @@ const MigrateWalletCompletionComponent: React.FC<Props> = props => {
       // Sending can take a while. Other devices may have changed the settings
       // by now, and this only adds to the latest copy:
       try {
-        const settings = await readSyncedSettings(account)
+        const settings = await readSyncedSettingsToUpdate(account)
         const securityCheckedWallets = { ...settings.securityCheckedWallets }
         for (const bundle of sortedMigrateWalletListBundles) {
           const { createWalletId } = bundle[0]

@@ -522,6 +522,19 @@ export async function readSyncedSettings(
   }
 }
 
+/**
+ * Reads the settings for a caller that writes them back. Settings that exist but
+ * cannot be read throw here, since saving the defaults would erase them.
+ */
+export async function readSyncedSettingsToUpdate(
+  account: EdgeAccount
+): Promise<SyncedAccountSettings> {
+  const files = await account.disklet.list(SYNCED_SETTINGS_FILENAME)
+  if (files[SYNCED_SETTINGS_FILENAME] == null) return SYNCED_ACCOUNT_DEFAULTS
+  const text = await account.disklet.getText(SYNCED_SETTINGS_FILENAME)
+  return asSyncedAccountSettings(JSON.parse(text))
+}
+
 export async function writeSyncedSettings(
   account: EdgeAccount,
   settings: SyncedAccountSettings
