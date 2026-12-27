@@ -5,6 +5,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { afterEach } from 'node:test'
 
 import { Budget } from '../budget'
 import type { ChainConfig } from '../config'
@@ -18,6 +19,8 @@ import { initLedger, Ledger } from '../ledger'
 import { Prices } from '../prices'
 import { Requests } from '../requests'
 import { type PaymentOrder, Spender } from '../spend'
+import { Stopping } from '../stopping'
+import { SessionKeeper } from '../upkeep'
 import { FakeEngine, type FakeWallet } from './fakeEngine'
 
 const SECONDS = 1000
@@ -154,10 +157,16 @@ export class Pool {
   readonly prices: Prices
   readonly chains = new Map<string, ChainConfig>()
   readonly logs: string[] = []
+  readonly log = (line: string): void => {
+    this.logs.push(line)
+  }
+
   ledger!: Ledger
   budget!: Budget
   requests!: Requests
   spender!: Spender
+  stopping!: Stopping
+  keeper!: SessionKeeper
   private callCount = 0
 
   constructor(start = '2026-12-10T12:00:00.000Z', plugins = PLUGINS) {
@@ -187,11 +196,18 @@ export class Pool {
     }
     for (const pluginId of plugins) {
       const token = TOKENS[pluginId]
-      const asset = { maxFund: '1000000000000', floor: '0' }
+      const asset = {
+        maxFund: '1000000000000',
+        floor: '0',
+        dailyFunds: undefined
+      }
       this.chains.set(pluginId, {
         pluginId,
         walletType: `wallet:${pluginId}`,
         fundingWalletId: `${pluginId}Funding`,
+        feeCoinTopUp: undefined,
+        spendWallets: undefined,
+        activation: undefined,
         assets: new Map([
           [pluginId, { ...asset, tokenId: null }],
           ...(token == null
@@ -231,10 +247,12 @@ export class Pool {
   }
 
   startService(): void {
-    const { chains, engine, prices, clock } = this
+    const { chains, engine, prices, clock, log } = this
     this.ledger = new Ledger(this.ledgerDir, clock.now)
     this.budget = new Budget(this.ledger, clock.now)
     this.requests = new Requests()
+    this.stopping = new Stopping()
+    this.keeper = new SessionKeeper(engine, clock)
     this.spender = new Spender({
       chains,
       engine,
@@ -243,7 +261,8 @@ export class Pool {
       prices,
       requests: this.requests,
       clock,
-      log: line => this.logs.push(line)
+      stopping: this.stopping,
+      log
     })
   }
 
@@ -300,7 +319,7 @@ export class Pool {
       chain: pluginId,
       currency: pluginId,
       address: `payee${n}`,
-      nativeAmount: '100000',
+      nativeAmount: '1000000',
       run: RUN,
       ...over
     })
@@ -329,6 +348,34 @@ export class Pool {
       .map(({ to, number, txid }) => ({ to, number, txid }))
   }
 }
+
+/** For a file of tests: opens pools, and closes them all after each test. */
+export function closingPools(): (
+  ...args: Parameters<typeof Pool.open>
+) => Promise<Pool> {
+  const open: Pool[] = []
+  afterEach(async () => {
+    for (const pool of open.splice(0)) await pool.close()
+  })
+  return async (...args) => {
+    const pool = await Pool.open(...args)
+    open.push(pool)
+    return pool
+  }
+}
+
+interface FailedFault {
+  how: 'refuse' | 'work, then fail'
+  status: number
+  code: string
+  message: string
+}
+
+/** A broadcast that no node took, or whose answer was lost. */
+export const broadcastFailed = (
+  how: FailedFault['how'] = 'refuse',
+  code = 'BROADCAST_FAILED'
+): FailedFault => ({ how, status: 502, code, message: 'No node answered' })
 
 /** What something was refused with. */
 export async function codeOf(work: Promise<unknown>): Promise<string> {

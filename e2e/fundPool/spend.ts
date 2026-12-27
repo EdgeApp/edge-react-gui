@@ -24,8 +24,10 @@ import {
   type EngineWallet,
   sleep,
   type SpendInfo,
-  type StagedTx
+  type StagedTx,
+  type WalletSummary
 } from './engineClient'
+import { OwnError, wordsOf } from './errors'
 import {
   type IntentLine,
   type IntentState,
@@ -43,7 +45,8 @@ import {
   replayPayment,
   type Requests
 } from './requests'
-import { signedNumber } from './signedWith'
+import { signedCoins } from './signedWith'
+import type { Stopping } from './stopping'
 
 const SECONDS = 1000
 const MINUTES = 60 * SECONDS
@@ -81,7 +84,9 @@ const HANDLE_GONE = new Set([
   'OBJECT_SESSION_MISMATCH'
 ])
 
-export type SpendRefusal =
+export type SpendRefusedCode =
+  /** The funding wallet holds too little. */
+  | 'blocked: pool funds'
   /** Waited too long in the queue, or came out as another payment's bytes. */
   | 'busy'
   /** A wallet's whole balance was asked for, and it has none to send. */
@@ -94,12 +99,14 @@ export type SpendRefusal =
   | 'wallets loading'
 
 /** A spend that was not made or, when `unresolved`, may have been. */
-export class SpendRefused extends Error {
+export class SpendRefused extends OwnError {
   constructor(
-    readonly code: SpendRefusal,
+    readonly code: SpendRefusedCode,
     message: string,
     /** The spend's own intent, when it is `unresolved`. */
-    readonly intentId?: string
+    readonly intentId?: string,
+    /** What was sent, when only its entry in the ledger failed. */
+    readonly sent?: Payment
   ) {
     super(message)
   }
@@ -136,7 +143,7 @@ export const isNotAccepted = (pluginId: string, error: unknown): boolean =>
   rulesOf(pluginId).isNotAccepted?.(error.engineMessage) === true
 
 /** What a spend is signed with may be old. The same spend is tried again. */
-class NotYet extends Error {
+class NotYet extends OwnError {
   constructor(
     reason: string,
     /** The payments that may be the cause, when the wait never ends. */
@@ -212,6 +219,8 @@ interface Place {
 /** What one turn remembers from try to try. */
 interface Turn {
   order: Order
+  /** Its intent is in the ledger, so it is finished even when all else stops. */
+  entered?: true
   firstHeight?: number
   /** A number past the next one, and when it was first read. */
   jump?: { number: string; at: number }
@@ -242,6 +251,8 @@ export class Spender {
   private readonly queues = new Map<string, Place[]>()
   private readonly views = new Map<string, View>()
   private readonly making = new Map<string, Promise<void>>()
+  /** Every address that a wallet is known to have had, by its id. */
+  private readonly addresses = new Map<string, Set<string>>()
   /** The intents whose turn is not over: the reconciler leaves them alone. */
   private readonly sending = new Set<string>()
   /** When a payment was last broadcast again, by its intent. */
@@ -257,6 +268,7 @@ export class Spender {
       prices: Prices
       requests: Requests
       clock: Clock
+      stopping: Stopping
       log: (line: string) => void
     }
   ) {}
@@ -273,7 +285,7 @@ export class Spender {
     } = order
     const chain = this.chainOf(chainName)
     const asset = chain.assets.get(currency)
-    if (asset == null) throw new Error(`${chainName} has no such currency`)
+    if (asset == null) throw new OwnError(`${chainName} has no such currency`)
     const body: PaymentBody = {
       chain: chainName,
       currency,
@@ -292,6 +304,17 @@ export class Spender {
           tokenId: asset.tokenId,
           source: chain.fundingWalletId,
           walletId: chain.fundingWalletId
+        }).catch((error: unknown) => {
+          if (
+            error instanceof EngineRefused &&
+            error.engineCode === 'INSUFFICIENT_FUNDS'
+          ) {
+            throw new SpendRefused(
+              'blocked: pool funds',
+              'The funding wallet holds too little'
+            )
+          }
+          throw error
         })
     })
   }
@@ -342,7 +365,7 @@ export class Spender {
 
   private chainOf(name: string): ChainConfig {
     const chain = this.parts.chains.get(name)
-    if (chain == null) throw new Error('The pool has no such chain')
+    if (chain == null) throw new OwnError('The pool has no such chain')
     return chain
   }
 
@@ -367,22 +390,35 @@ export class Spender {
    * that waited too long leaves with nothing sent.
    */
   private async takeTurn(order: Order): Promise<Payment> {
+    const { clock, stopping } = this.parts
     const { fundingWalletId } = order.chain
     const queue = this.queues.get(fundingWalletId) ?? []
     this.queues.set(fundingWalletId, queue)
     const place: Place = { order, start: () => {} }
     queue.push(place)
+    const leave = (): void => {
+      const at = queue.indexOf(place)
+      if (at >= 0) queue.splice(at, 1)
+    }
     if (queue.length > 1) {
-      await new Promise<void>((resolve, reject) => {
-        const cancel = this.parts.clock.after(QUEUE_MS, () => {
-          queue.splice(queue.indexOf(place), 1)
-          reject(new SpendRefused('busy', 'The wallet has too much to send'))
+      const turnCame = async (): Promise<void> => {
+        await new Promise<void>((resolve, reject) => {
+          const cancel = clock.after(QUEUE_MS, () => {
+            leave()
+            reject(new SpendRefused('busy', 'The wallet has too much to send'))
+          })
+          place.start = () => {
+            cancel()
+            resolve()
+          }
         })
-        place.start = () => {
-          cancel()
-          resolve()
-        }
-      })
+      }
+      try {
+        await stopping.whileRunning(turnCame)
+      } catch (error) {
+        leave()
+        throw error
+      }
     }
     try {
       return await this.turn(order)
@@ -401,7 +437,10 @@ export class Spender {
     const lastStart = this.now() + (order.privateKeys == null ? TRIES_MS : 0)
     for (;;) {
       try {
-        const { line, objectId } = await this.enter(turn)
+        const { line, objectId } = await stopping.whileRunning(
+          async () => await this.enter(turn),
+          () => turn.entered === true
+        )
         return await this.send(line, objectId)
       } catch (error) {
         if (!(error instanceof NotYet)) throw error
@@ -410,7 +449,9 @@ export class Spender {
           throw new SpendRefused('wallets loading', error.message)
         }
       }
-      await sleep(this.parts.clock, POLL_MS)
+      await stopping.whileRunning(async () => {
+        await sleep(clock, POLL_MS)
+      })
     }
   }
 
@@ -513,13 +554,14 @@ export class Spender {
         address,
         currency: order.currency,
         tokenId: order.tokenId,
-        nativeAmount: nativeAmount ?? sweptAmount(transaction, feeNative),
+        nativeAmount: amount,
         feeNative,
         run: order.run,
         txid,
         signedWith,
         coins
       })
+      turn.entered = true
       this.sending.add(id)
       this.dropViews(order.source, address)
       return { line, objectId: staged.objectId }
@@ -659,9 +701,7 @@ export class Spender {
     nativeAmount: string
   ): Promise<number> {
     const rate = await this.parts.prices.rate({ pluginId, tokenId: null })
-    const { multiplier } =
-      wallet.denominations.find(({ name }) => name === wallet.currencyCode) ??
-      {}
+    const multiplier = multiplierOf(wallet)
     try {
       if (multiplier != null) {
         return feeMicros({ nativeAmount, multiplier, rate })
@@ -943,11 +983,13 @@ export class Spender {
    * next payment, or until the engine or the service restarts. One begun
    * before `since` is not good enough.
    */
-  async makeCurrent(walletId: string): Promise<void> {
-    let making = this.making.get(walletId)
-    if (making == null) {
-      making = this.readAgain(walletId).finally(() => {
-        this.making.delete(walletId)
+  async makeCurrent(walletId: string, since = 0): Promise<void> {
+    const { stopping } = this.parts
+    stopping.check()
+    const underWay = this.making.get(walletId)
+    if (underWay != null) {
+      await stopping.whileRunning(async () => {
+        await underWay
       })
       if ((this.views.get(walletId)?.at ?? -1) >= since) return
       await this.makeCurrent(walletId, since)
@@ -1014,16 +1056,16 @@ export class Spender {
     }
   }
 
-  private async readAgain(walletId: string): Promise<void> {
+  private async readAgain(walletId: string, since: number): Promise<void> {
     const { clock, engine, ledger } = this.parts
     // A lane can spend from a wallet it holds, and for a while after:
     const lease = ledger.state.leaseOf(walletId)
     const quietAt =
       lease == null
-        ? 0
+        ? since
         : lease.returningAt == null
         ? Infinity
-        : Date.parse(lease.returningAt) + QUIET_MS
+        : Math.max(since, Date.parse(lease.returningAt) + QUIET_MS)
     if (quietAt !== Infinity && quietAt > this.now()) {
       await sleep(clock, quietAt - this.now())
     }
