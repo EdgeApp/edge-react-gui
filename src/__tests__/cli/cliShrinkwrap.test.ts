@@ -16,6 +16,7 @@ import {
   packageName,
   preparedGitSources,
   type PreparedManifest,
+  shapingOverrides,
   shrinkwrapRefusals,
   type StageManifest
 } from '../../../scripts/cliShrinkwrap'
@@ -442,7 +443,7 @@ describe('cliShrinkwrap, git dependencies', () => {
     }
   })
 
-  it('refuses an override that is not a plain range', () => {
+  it('refuses an override that is not a plain range under a plain name', () => {
     // Under a range that is a version, each would hide a git dependency.
     const lock = (): Lockfile => ({
       packages: {
@@ -457,11 +458,37 @@ describe('cliShrinkwrap, git dependencies', () => {
     expect(shrinkwrapRefusals(lock(), lock(), {})).toEqual([])
     for (const [name, override] of [
       ['g', { '.': 'github:fork/g' }],
-      ['parent', { g: 'github:fork/g' }]
+      ['parent', { g: 'github:fork/g' }],
+      ['g@^1.0.0', 'github:fork/g'],
+      ['@scope/g@1', '1.0.0']
     ] as const)
       expect(
         shrinkwrapRefusals(lock(), lock(), { overrides: { [name]: override } })
-      ).toEqual([`the override of ${name}: not a plain range`])
+      ).toEqual([
+        `the override of ${name}: not a plain range under a plain name, so it is not followed and could hide an unpinned git dependency`
+      ])
+    // A scope's own @ starts no range.
+    expect(
+      shrinkwrapRefusals(lock(), lock(), { overrides: { '@scope/g': '1.0.0' } })
+    ).toEqual([])
+  })
+
+  it('keeps the overrides of what the tree places, whatever their form', () => {
+    const wrap: Lockfile = {
+      packages: { '': {}, [nested]: {}, 'node_modules/@scope/y': {} }
+    }
+    const shaping = {
+      g: '1.0.0',
+      'g@^1.0.0': 'github:fork/g',
+      '@scope/y': { '.': '1.0.0' },
+      '@scope/y@1': '1.0.0'
+    }
+    expect(
+      shapingOverrides(
+        { ...shaping, absent: '1.0.0', 'absent@1': '1.0.0', '@scope/z': '1' },
+        wrap
+      )
+    ).toEqual(shaping)
   })
 
   it('accepts a git dependency bundled in its parent, which npm does not fetch', async () => {

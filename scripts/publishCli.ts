@@ -34,7 +34,11 @@ import {
   CLI_SIGNER_FILE
 } from '../src/cli/npmMeta'
 import { NPM_LOCK_ARGS } from './buildCliRelease'
-import { type Lockfile, preparedGitSources } from './cliShrinkwrap'
+import {
+  type Lockfile,
+  preparedGitSources,
+  shapingOverrides
+} from './cliShrinkwrap'
 import {
   type ApiKeyPair,
   type HeadState,
@@ -453,7 +457,7 @@ const APP_LOCK = path.join(ROOT, 'package-lock.json')
 for (const name of ['npm-shrinkwrap.json', 'package-lock.json'])
   fs.rmSync(path.join(stage, name), { force: true })
 fs.copyFileSync(APP_LOCK, path.join(stage, 'package-lock.json'))
-const appOverrides: Record<string, string> =
+const appOverrides: Record<string, unknown> =
   JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
     .overrides ?? {}
 const writeManifest = (): void => {
@@ -471,14 +475,9 @@ fs.renameSync(
   path.join(stage, 'npm-shrinkwrap.json')
 )
 // Only the overrides that shape this tree stay in the published manifest.
-const placed = new Set(
-  Object.keys(
-    JSON.parse(fs.readFileSync(path.join(stage, 'npm-shrinkwrap.json'), 'utf8'))
-      .packages
-  ).map(key => key.slice(key.lastIndexOf('node_modules/') + 13))
-)
-const shaping = Object.fromEntries(
-  Object.entries(appOverrides).filter(([name]) => placed.has(name))
+const shaping = shapingOverrides(
+  appOverrides,
+  JSON.parse(fs.readFileSync(path.join(stage, 'npm-shrinkwrap.json'), 'utf8'))
 )
 if (Object.keys(shaping).length > 0) manifest.overrides = shaping
 else delete manifest.overrides

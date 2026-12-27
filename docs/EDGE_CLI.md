@@ -1166,8 +1166,11 @@ differs from the one the app's lock records, and any git dependency that is
 pinned to no commit or whose address the runtime's npm would not fetch as one
 tarball. That npm needs `git` for a host it does not know and for gitlab.com,
 and rewrites any spelling of a known host but its own, which
-`_PACOTE_NO_PREPARE_` would then not match. So nothing
-reaches npm or a release that the app's tests did not run on.
+`_PACOTE_NO_PREPARE_` would then not match. It also refuses an override of a
+package in the tree that is not a plain range under a plain name, such as a
+nested one or one for `name@range`: it does not follow those, so one could
+hide a git dependency that is pinned to no commit. So nothing reaches npm or
+a release that the app's tests did not run on.
 
 The Node.js runtime is pinned too. `CLI_NODE` names the version and each
 platform's tarball digest. To move it, verify the new release's

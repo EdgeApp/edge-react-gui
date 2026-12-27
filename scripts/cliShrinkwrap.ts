@@ -21,6 +21,10 @@
  *     records, or https://registry.npmjs.org/ where the lock records none;
  *   - a dependency asked for as a git repository is a pinned git source.
  *
+ * It refuses any override but a plain range under a plain package name, too:
+ * it does not follow nested ones or those for a `name@range`, so one could
+ * hide a git dependency pinned to no commit.
+ *
  * `scripts/cliShrinkwrap.ts <stage> <app package-lock.json>` fills the
  * stage's shrinkwrap in place, and exits 1 naming every entry it refuses.
  */
@@ -266,8 +270,9 @@ function placedKey(
 
 /**
  * The range npm resolves a dependency by: an override's, where the stage has
- * one under its plain name, except '' and '*', which npm ignores. An object
- * is not followed here: shrinkwrapRefusals refuses a stage that has one.
+ * one under its plain name, except '' and '*', which npm ignores. An object,
+ * or a `name@range` key, is not followed here: shrinkwrapRefusals refuses a
+ * stage that has one.
  */
 function effectiveSpec(
   manifest: StageManifest,
@@ -285,6 +290,28 @@ function effectiveSpec(
     manifest.dependencies?.[ref] ??
     manifest.peerDependencies?.[ref] ??
     spec
+  )
+}
+
+/** Where an override's key turns from its package's name to a range, or -1. */
+const rangeStart = (key: string): number => key.indexOf('@', 1)
+
+/**
+ * The app's overrides that shape the shrinkwrap's tree: those for a package
+ * it places. One for a `name@range` stays, for shrinkwrapRefusals to refuse.
+ */
+export function shapingOverrides(
+  overrides: Record<string, unknown>,
+  wrap: Lockfile
+): Record<string, unknown> {
+  const placed = new Set(
+    Object.keys(wrap.packages).map(key => packageName(key, {}))
+  )
+  return Object.fromEntries(
+    Object.entries(overrides).filter(([key]) => {
+      const at = rangeStart(key)
+      return placed.has(at < 0 ? key : key.slice(0, at))
+    })
   )
 }
 
@@ -341,8 +368,14 @@ export function shrinkwrapRefusals(
     if (reason != null) refusals.push(`${key} (${id}): ${reason}`)
   }
   const unfollowed = Object.entries(manifest.overrides ?? {})
-    .filter(([, override]) => typeof override !== 'string')
-    .map(([name]) => `the override of ${name}: not a plain range`)
+    .filter(
+      ([key, override]) => typeof override !== 'string' || rangeStart(key) >= 0
+    )
+    .map(
+      ([key]) =>
+        `the override of ${key}: not a plain range under a plain name, so ` +
+        'it is not followed and could hide an unpinned git dependency'
+    )
   return [...unfollowed, ...refusals]
 }
 
