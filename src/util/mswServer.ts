@@ -3,6 +3,10 @@ import { context, getSortedEntries, snapshot, toHashString } from 'msw-snapshot'
 
 export const mswServer = setupServer(
   snapshot({
+    // Only the rates servers. Tests share a process, so a timer another test
+    // left behind can make a request of its own while this is listening, and
+    // it would be recorded too:
+    test: /^https:\/\/rates[^/]*\.edge\.app\//,
     basePath: './src/__mocks__/snapshots/',
     updateSnapshots: 'missing',
     // msw-snapshot's default path without its colons. The default nests files
