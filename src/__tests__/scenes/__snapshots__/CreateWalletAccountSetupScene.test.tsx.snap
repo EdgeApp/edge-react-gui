@@ -498,6 +498,7 @@ exports[`CreateWalletAccountSelect renders 1`] = `
         >
           <View
             collapsable={false}
+            fade={1}
             jestAnimatedProps={
               {
                 "value": {},
@@ -579,6 +580,7 @@ exports[`CreateWalletAccountSelect renders 1`] = `
           >
             <View
               collapsable={false}
+              fade={1}
               jestAnimatedProps={
                 {
                   "value": {},
@@ -587,6 +589,7 @@ exports[`CreateWalletAccountSelect renders 1`] = `
               jestAnimatedStyle={
                 {
                   "value": {
+                    "opacity": 1,
                     "transform": [
                       {
                         "translateY": 0,
@@ -628,6 +631,7 @@ exports[`CreateWalletAccountSelect renders 1`] = `
                     "top": 0,
                   },
                   {
+                    "opacity": 1,
                     "transform": [
                       {
                         "translateY": 0,
@@ -703,6 +707,7 @@ exports[`CreateWalletAccountSelect renders 1`] = `
               defaultValue=""
               disableAnimation={0}
               editable={true}
+              fade={1}
               focusAnimation={0}
               forwardedRef={[Function]}
               jestAnimatedProps={
@@ -715,6 +720,7 @@ exports[`CreateWalletAccountSelect renders 1`] = `
                   "value": {
                     "color": "rgba(255, 255, 255, 1)",
                     "fontSize": 22,
+                    "opacity": 1,
                   },
                 }
               }
@@ -739,6 +745,7 @@ exports[`CreateWalletAccountSelect renders 1`] = `
               maxLength={12}
               multiline={false}
               onBlur={[Function]}
+              onChange={[Function]}
               onChangeText={[Function]}
               onFocus={[Function]}
               onSubmitEditing={[Function]}
@@ -764,11 +771,86 @@ exports[`CreateWalletAccountSelect renders 1`] = `
                   {
                     "color": "rgba(255, 255, 255, 1)",
                     "fontSize": 22,
+                    "opacity": 1,
                   },
                 ]
               }
               testID="undefined.textInput"
               textAlignVertical="top"
+            />
+          </View>
+          <View
+            collapsable={false}
+            fade={1}
+            jestAnimatedProps={
+              {
+                "value": {},
+              }
+            }
+            jestAnimatedStyle={
+              {
+                "value": {
+                  "opacity": 1,
+                },
+              }
+            }
+            jestInlineStyle={
+              [
+                {
+                  "alignSelf": "stretch",
+                  "flexDirection": "row",
+                },
+              ]
+            }
+            style={
+              [
+                {
+                  "alignSelf": "stretch",
+                  "flexDirection": "row",
+                },
+                {
+                  "opacity": 1,
+                },
+              ]
+            }
+          >
+            <View
+              collapsable={false}
+              jestAnimatedProps={
+                {
+                  "value": {},
+                }
+              }
+              jestAnimatedStyle={
+                {
+                  "value": {
+                    "width": 0,
+                  },
+                }
+              }
+              jestInlineStyle={
+                [
+                  {
+                    "alignSelf": "stretch",
+                    "flexDirection": "row",
+                    "flexShrink": 0,
+                    "overflow": "hidden",
+                  },
+                ]
+              }
+              style={
+                [
+                  {
+                    "alignSelf": "stretch",
+                    "flexDirection": "row",
+                    "flexShrink": 0,
+                    "overflow": "hidden",
+                  },
+                  {
+                    "width": 0,
+                  },
+                ]
+              }
             />
           </View>
           <View
@@ -812,6 +894,7 @@ exports[`CreateWalletAccountSelect renders 1`] = `
           >
             <View
               collapsable={false}
+              fade={1}
               jestAnimatedProps={
                 {
                   "value": {},
@@ -908,6 +991,7 @@ exports[`CreateWalletAccountSelect renders 1`] = `
             ]
           }
           noLayoutFlow={false}
+          pointerEvents="none"
           style={
             [
               {
@@ -920,32 +1004,78 @@ exports[`CreateWalletAccountSelect renders 1`] = `
             ]
           }
         >
-          <Text
-            allowFontScaling={false}
-            minimumFontScale={0.65}
+          <View
             style={
               {
-                "color": "#3dd9f4",
-                "fontFamily": "Quicksand-Regular",
-                "fontSize": 17,
-                "includeFontPadding": false,
+                "flexShrink": 1,
               }
             }
           />
-          <Text
-            allowFontScaling={false}
-            minimumFontScale={0.65}
-            style={
-              {
-                "color": "#3dd9f4",
-                "fontFamily": "Quicksand-Regular",
-                "fontSize": 17,
-                "includeFontPadding": false,
+          <View>
+            <View
+              collapsable={false}
+              exiting={
+                FadeOut {
+                  "build": [Function],
+                  "delayV": 0,
+                  "durationV": 200,
+                  "easingV": [Function],
+                  "randomizeDelay": false,
+                  "reduceMotionV": "never",
+                }
               }
-            }
-          >
-            12
-          </Text>
+              jestAnimatedProps={
+                {
+                  "value": {},
+                }
+              }
+              jestAnimatedStyle={
+                {
+                  "value": {},
+                }
+              }
+              style={[]}
+            >
+              <View
+                collapsable={false}
+                jestAnimatedProps={
+                  {
+                    "value": {},
+                  }
+                }
+                jestAnimatedStyle={
+                  {
+                    "value": {
+                      "opacity": 1,
+                    },
+                  }
+                }
+                jestInlineStyle={{}}
+                style={
+                  [
+                    {
+                      "opacity": 1,
+                    },
+                  ]
+                }
+              >
+                <Text
+                  allowFontScaling={false}
+                  minimumFontScale={0.65}
+                  style={
+                    {
+                      "color": "#3dd9f4",
+                      "fontFamily": "Quicksand-Regular",
+                      "fontSize": 17,
+                      "includeFontPadding": false,
+                    }
+                  }
+                >
+                  12
+                </Text>
+              </View>
+            </View>
+          </View>
         </View>
       </View>
       <View

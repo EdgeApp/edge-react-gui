@@ -651,6 +651,7 @@ exports[`CategoryModal should render with a subcategory 1`] = `
       >
         <View
           collapsable={false}
+          fade={1}
           jestAnimatedProps={
             {
               "value": {},
@@ -732,6 +733,7 @@ exports[`CategoryModal should render with a subcategory 1`] = `
         >
           <View
             collapsable={false}
+            fade={1}
             jestAnimatedProps={
               {
                 "value": {},
@@ -740,6 +742,7 @@ exports[`CategoryModal should render with a subcategory 1`] = `
             jestAnimatedStyle={
               {
                 "value": {
+                  "opacity": 1,
                   "transform": [
                     {
                       "translateY": -22,
@@ -781,6 +784,7 @@ exports[`CategoryModal should render with a subcategory 1`] = `
                   "top": 0,
                 },
                 {
+                  "opacity": 1,
                   "transform": [
                     {
                       "translateY": -22,
@@ -856,6 +860,7 @@ exports[`CategoryModal should render with a subcategory 1`] = `
             defaultValue="Paycheck"
             disableAnimation={0}
             editable={true}
+            fade={1}
             focusAnimation={0}
             forwardedRef={[Function]}
             jestAnimatedProps={
@@ -868,6 +873,7 @@ exports[`CategoryModal should render with a subcategory 1`] = `
                 "value": {
                   "color": "rgba(255, 255, 255, 1)",
                   "fontSize": 22,
+                  "opacity": 1,
                 },
               }
             }
@@ -891,6 +897,7 @@ exports[`CategoryModal should render with a subcategory 1`] = `
             }
             multiline={false}
             onBlur={[Function]}
+            onChange={[Function]}
             onChangeText={[Function]}
             onFocus={[Function]}
             onSubmitEditing={[Function]}
@@ -916,11 +923,86 @@ exports[`CategoryModal should render with a subcategory 1`] = `
                 {
                   "color": "rgba(255, 255, 255, 1)",
                   "fontSize": 22,
+                  "opacity": 1,
                 },
               ]
             }
             testID="undefined.textInput"
             textAlignVertical="top"
+          />
+        </View>
+        <View
+          collapsable={false}
+          fade={1}
+          jestAnimatedProps={
+            {
+              "value": {},
+            }
+          }
+          jestAnimatedStyle={
+            {
+              "value": {
+                "opacity": 1,
+              },
+            }
+          }
+          jestInlineStyle={
+            [
+              {
+                "alignSelf": "stretch",
+                "flexDirection": "row",
+              },
+            ]
+          }
+          style={
+            [
+              {
+                "alignSelf": "stretch",
+                "flexDirection": "row",
+              },
+              {
+                "opacity": 1,
+              },
+            ]
+          }
+        >
+          <View
+            collapsable={false}
+            jestAnimatedProps={
+              {
+                "value": {},
+              }
+            }
+            jestAnimatedStyle={
+              {
+                "value": {
+                  "width": 0,
+                },
+              }
+            }
+            jestInlineStyle={
+              [
+                {
+                  "alignSelf": "stretch",
+                  "flexDirection": "row",
+                  "flexShrink": 0,
+                  "overflow": "hidden",
+                },
+              ]
+            }
+            style={
+              [
+                {
+                  "alignSelf": "stretch",
+                  "flexDirection": "row",
+                  "flexShrink": 0,
+                  "overflow": "hidden",
+                },
+                {
+                  "width": 0,
+                },
+              ]
+            }
           />
         </View>
         <View
@@ -964,6 +1046,7 @@ exports[`CategoryModal should render with a subcategory 1`] = `
         >
           <View
             collapsable={false}
+            fade={1}
             jestAnimatedProps={
               {
                 "value": {},
@@ -972,7 +1055,7 @@ exports[`CategoryModal should render with a subcategory 1`] = `
             jestAnimatedStyle={
               {
                 "value": {
-                  "opacity": 22,
+                  "opacity": 1,
                   "width": 22,
                 },
               }
@@ -993,7 +1076,7 @@ exports[`CategoryModal should render with a subcategory 1`] = `
                   "aspectRatio": 1,
                 },
                 {
-                  "opacity": 22,
+                  "opacity": 1,
                   "width": 22,
                 },
               ]
@@ -1035,6 +1118,56 @@ exports[`CategoryModal should render with a subcategory 1`] = `
             </Text>
           </View>
         </View>
+      </View>
+      <View
+        collapsable={false}
+        jestAnimatedProps={
+          {
+            "value": {},
+          }
+        }
+        jestAnimatedStyle={
+          {
+            "value": {},
+          }
+        }
+        jestInlineStyle={
+          [
+            {
+              "flexDirection": "row",
+              "height": 22,
+              "justifyContent": "space-between",
+              "paddingHorizontal": 11,
+            },
+            {
+              "marginBottom": -22,
+            },
+          ]
+        }
+        noLayoutFlow={true}
+        pointerEvents="none"
+        style={
+          [
+            {
+              "flexDirection": "row",
+              "height": 22,
+              "justifyContent": "space-between",
+              "paddingHorizontal": 11,
+            },
+            {
+              "marginBottom": -22,
+            },
+          ]
+        }
+      >
+        <View
+          style={
+            {
+              "flexShrink": 1,
+            }
+          }
+        />
+        <View />
       </View>
     </View>
     <View
@@ -2377,6 +2510,7 @@ exports[`CategoryModal should render with an empty subcategory 1`] = `
       >
         <View
           collapsable={false}
+          fade={1}
           jestAnimatedProps={
             {
               "value": {},
@@ -2458,6 +2592,7 @@ exports[`CategoryModal should render with an empty subcategory 1`] = `
         >
           <View
             collapsable={false}
+            fade={1}
             jestAnimatedProps={
               {
                 "value": {},
@@ -2466,6 +2601,7 @@ exports[`CategoryModal should render with an empty subcategory 1`] = `
             jestAnimatedStyle={
               {
                 "value": {
+                  "opacity": 1,
                   "transform": [
                     {
                       "translateY": 0,
@@ -2507,6 +2643,7 @@ exports[`CategoryModal should render with an empty subcategory 1`] = `
                   "top": 0,
                 },
                 {
+                  "opacity": 1,
                   "transform": [
                     {
                       "translateY": 0,
@@ -2582,6 +2719,7 @@ exports[`CategoryModal should render with an empty subcategory 1`] = `
             defaultValue=""
             disableAnimation={0}
             editable={true}
+            fade={1}
             focusAnimation={0}
             forwardedRef={[Function]}
             jestAnimatedProps={
@@ -2594,6 +2732,7 @@ exports[`CategoryModal should render with an empty subcategory 1`] = `
                 "value": {
                   "color": "rgba(255, 255, 255, 1)",
                   "fontSize": 22,
+                  "opacity": 1,
                 },
               }
             }
@@ -2617,6 +2756,7 @@ exports[`CategoryModal should render with an empty subcategory 1`] = `
             }
             multiline={false}
             onBlur={[Function]}
+            onChange={[Function]}
             onChangeText={[Function]}
             onFocus={[Function]}
             onSubmitEditing={[Function]}
@@ -2642,11 +2782,86 @@ exports[`CategoryModal should render with an empty subcategory 1`] = `
                 {
                   "color": "rgba(255, 255, 255, 1)",
                   "fontSize": 22,
+                  "opacity": 1,
                 },
               ]
             }
             testID="undefined.textInput"
             textAlignVertical="top"
+          />
+        </View>
+        <View
+          collapsable={false}
+          fade={1}
+          jestAnimatedProps={
+            {
+              "value": {},
+            }
+          }
+          jestAnimatedStyle={
+            {
+              "value": {
+                "opacity": 1,
+              },
+            }
+          }
+          jestInlineStyle={
+            [
+              {
+                "alignSelf": "stretch",
+                "flexDirection": "row",
+              },
+            ]
+          }
+          style={
+            [
+              {
+                "alignSelf": "stretch",
+                "flexDirection": "row",
+              },
+              {
+                "opacity": 1,
+              },
+            ]
+          }
+        >
+          <View
+            collapsable={false}
+            jestAnimatedProps={
+              {
+                "value": {},
+              }
+            }
+            jestAnimatedStyle={
+              {
+                "value": {
+                  "width": 0,
+                },
+              }
+            }
+            jestInlineStyle={
+              [
+                {
+                  "alignSelf": "stretch",
+                  "flexDirection": "row",
+                  "flexShrink": 0,
+                  "overflow": "hidden",
+                },
+              ]
+            }
+            style={
+              [
+                {
+                  "alignSelf": "stretch",
+                  "flexDirection": "row",
+                  "flexShrink": 0,
+                  "overflow": "hidden",
+                },
+                {
+                  "width": 0,
+                },
+              ]
+            }
           />
         </View>
         <View
@@ -2690,6 +2905,7 @@ exports[`CategoryModal should render with an empty subcategory 1`] = `
         >
           <View
             collapsable={false}
+            fade={1}
             jestAnimatedProps={
               {
                 "value": {},
@@ -2761,6 +2977,56 @@ exports[`CategoryModal should render with an empty subcategory 1`] = `
             </Text>
           </View>
         </View>
+      </View>
+      <View
+        collapsable={false}
+        jestAnimatedProps={
+          {
+            "value": {},
+          }
+        }
+        jestAnimatedStyle={
+          {
+            "value": {},
+          }
+        }
+        jestInlineStyle={
+          [
+            {
+              "flexDirection": "row",
+              "height": 22,
+              "justifyContent": "space-between",
+              "paddingHorizontal": 11,
+            },
+            {
+              "marginBottom": -22,
+            },
+          ]
+        }
+        noLayoutFlow={true}
+        pointerEvents="none"
+        style={
+          [
+            {
+              "flexDirection": "row",
+              "height": 22,
+              "justifyContent": "space-between",
+              "paddingHorizontal": 11,
+            },
+            {
+              "marginBottom": -22,
+            },
+          ]
+        }
+      >
+        <View
+          style={
+            {
+              "flexShrink": 1,
+            }
+          }
+        />
+        <View />
       </View>
     </View>
     <View
