@@ -1678,6 +1678,10 @@ const SendComponent: React.FC<Props> = props => {
     spendTarget.publicAddress = undefined
     spendTarget.nativeAmount = undefined
     spendTarget.memo = spendTarget.uniqueIdentifier = undefined
+    // Retire a makeSpend or swap quote still in flight, so neither can put
+    // its error on the cleared form:
+    makeSpendCounter.current++
+    swapQuoteGeneration.current++
     // Keep the locked-state card if a broadcast has been attempted. Otherwise
     // clear through the owners, not `setError` directly: a bare clear leaves
     // `swapErrorShown` believing a swap error is still on screen, and the next
@@ -4022,6 +4026,7 @@ const SendComponent: React.FC<Props> = props => {
         return
       }
       pendingInsufficientFees.current = undefined
+      const localMakeSpendCounter = ++makeSpendCounter.current
       try {
         // A retry keeps the fee row steady instead of flashing "calculating":
         if (!isRetry) setProcessingAmountChanged(true)
@@ -4073,14 +4078,10 @@ const SendComponent: React.FC<Props> = props => {
           }
         }
 
-        makeSpendCounter.current++
-        const localMakeSpendCounter = makeSpendCounter.current
         const edgeTx = await coreWallet.makeSpend(spendInfo)
         if (localMakeSpendCounter < makeSpendCounter.current) {
-          // This makeSpend result is out of date. Throw it away since a newer one is in flight.
-          // This is not REALLY needed since useAsyncEffect seems to serialize calls into the effect
-          // function, but if this code ever gets refactored to not use useAsyncEffect, this
-          // check MUST remain
+          // This makeSpend result is out of date: the user removed the
+          // address while it was in flight. Throw it away.
           return
         }
         setEdgeTransaction(edgeTx)
@@ -4095,6 +4096,8 @@ const SendComponent: React.FC<Props> = props => {
         clearPlainSendError()
         endSpendFailure()
       } catch (err: unknown) {
+        // The user removed the address this failure is about:
+        if (localMakeSpendCounter < makeSpendCounter.current) return
         let error = err
         const insufficientFunds = asMaybeInsufficientFundsError(err)
         const isTxPending =

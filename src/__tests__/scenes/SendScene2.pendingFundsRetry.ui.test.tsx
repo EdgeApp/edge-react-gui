@@ -22,6 +22,7 @@ import {
 } from '../../components/scenes/SendScene2'
 import { Airship } from '../../components/services/AirshipInstance'
 import { SafeSlider } from '../../components/themed/SafeSlider'
+import { AddressTile2 } from '../../components/tiles/AddressTile2'
 import { PENDING_FUNDS_RETRY_MS } from '../../hooks/usePendingFundsRetry'
 import { lstrings } from '../../locales/strings'
 import { makeFakePlugin } from '../../util/fake/fakeCurrencyPlugin'
@@ -67,6 +68,8 @@ let broadcastErrors: Error[] = []
 let makeSpendErrors: Error[] = []
 /** The amount each build asked for. */
 let builtAmounts: Array<string | undefined> = []
+/** Holds the answer to each build until it resolves. */
+let makeSpendGate: Promise<void> = Promise.resolve()
 /** Holds the answer to a maximum-amount request until it resolves. */
 let maxSpendableGate: Promise<void> = Promise.resolve()
 const basePlugin = makeFakePlugin(zecCurrencyInfo)
@@ -82,6 +85,7 @@ const refusingPlugin: EdgeCurrencyPlugin = {
     ) => {
       ++makeSpendCalls
       builtAmounts.push(spendInfo.spendTargets[0].nativeAmount)
+      await makeSpendGate
       const refusal = makeSpendRefusals.shift()
       if (refusal != null) throw new PendingFundsError(refusal)
       const error = makeSpendErrors.shift()
@@ -422,6 +426,29 @@ describe('SendScene2 after a wallet finishes syncing', () => {
     expect(logged[0]).toMatch(/\n\s+at /)
     consoleLog.mockRestore()
     logActivity.mockRestore()
+    rendered.unmount()
+  }, 30000)
+
+  it('drops a refusal that arrives after the address is removed', async () => {
+    makeSpendCalls = 0
+    makeSpendRefusals = [REFUSAL]
+    makeSpendErrors = []
+    let openGate: () => void = () => {}
+    makeSpendGate = new Promise(resolve => {
+      openGate = resolve
+    })
+    const rendered = renderSend()
+    await settleInAct(() => makeSpendCalls > 0, 4000)
+    const tile = rendered.UNSAFE_getByType(AddressTile2)
+    await act(async () => {
+      tile.props.resetSendTransaction()
+    })
+    openGate()
+    await settleInAct(() => rendered.queryByText(REFUSAL) != null, 500)
+
+    expect(makeSpendRefusals).toEqual([])
+    expect(rendered.queryByText(REFUSAL)).toBe(null)
+    makeSpendGate = Promise.resolve()
     rendered.unmount()
   }, 30000)
 })

@@ -77,6 +77,12 @@ const houdiniChains = asHoudiniChains({
   }
 })
 
+/** Quote requests so far, and what each waits for before it is declined. */
+let quoteCount = 0
+let quoteGate: Promise<void> = Promise.resolve()
+/** Thrown instead of declining the pair, when a test sets it. */
+let quoteError: Error | undefined
+
 /**
  * The swap provider the sheet names. It declines every pair, so no quote
  * lands, which leaves the sheet and its decline as the only things a test
@@ -85,6 +91,9 @@ const houdiniChains = asHoudiniChains({
 const fakeHoudiniPlugin: EdgeSwapPlugin = {
   swapInfo: { pluginId: 'houdini', displayName: 'Houdini', supportEmail: '' },
   async fetchSwapQuote(request) {
+    ++quoteCount
+    await quoteGate
+    if (quoteError != null) throw quoteError
     throw new SwapCurrencyError(fakeHoudiniPlugin.swapInfo, request)
   }
 }
@@ -167,6 +176,9 @@ describe('SendScene2 swap-send sheet', () => {
     sheetCount = 0
     answerSheet = async () => false
     pickName = undefined
+    quoteCount = 0
+    quoteGate = Promise.resolve()
+    quoteError = undefined
     jest
       .spyOn(Airship, 'show')
       .mockImplementation(
@@ -208,6 +220,7 @@ describe('SendScene2 swap-send sheet', () => {
     ) => Promise<void>
     errorShown: () => boolean
     pickRecipientAsset: (name: string) => Promise<void>
+    removeAddress: () => Promise<void>
     recipientAddress: () => string
     shows: (text: string) => boolean
     stealthArmed: () => boolean
@@ -246,6 +259,11 @@ describe('SendScene2 swap-send sheet', () => {
             parsedUri: { publicAddress, nativeAmount },
             addressEntryMethod: 'other'
           })
+        })
+      },
+      removeAddress: async () => {
+        await act(async () => {
+          tileProps().resetSendTransaction()
         })
       },
       pickRecipientAsset: async name => {
@@ -355,6 +373,30 @@ describe('SendScene2 swap-send sheet', () => {
     await settleInAct(() => !scene.errorShown())
     expect(scene.errorShown()).toBe(false)
     expect(scene.shows(lstrings.wallet_sync_blocked_title)).toBe(true)
+    scene.unmount()
+    await account?.disklet.delete(SWAP_SEND_WARNING)
+  })
+
+  it('drops a quote error that arrives after the address is removed', async () => {
+    let openGate: () => void = () => {}
+    quoteGate = new Promise(resolve => {
+      openGate = resolve
+    })
+    quoteError = new Error('Provider offline')
+    answerSheet = async () => true
+    const scene = renderSend(ethWallet, true)
+    await settleInAct(() => sheetCount > 0)
+    // Enough to clear the provider's floor, so a quote is requested:
+    await scene.enterAddress(EVM_ADDRESS, '1000000000000000000')
+    await settleInAct(() => quoteCount > 0)
+    expect(quoteCount).toBe(1)
+
+    await scene.removeAddress()
+    openGate()
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
+    expect(scene.errorShown()).toBe(false)
     scene.unmount()
     await account?.disklet.delete(SWAP_SEND_WARNING)
   })
