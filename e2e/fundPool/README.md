@@ -1001,10 +1001,11 @@ What the service does then:
   is back.
 - **A worn-out one:** the service takes it for done, and never looks at it
   again, also when it is back.
-- **A recovered key's:** four days after its `recover` the service takes it for
-  done, for as long as it stays in the archive. But the next `recover` with that
-  key takes it out, and the chain is blocked again. So see that nobody sends that
-  key.
+- **A recovered key's:** the service does not look at it while it is in the
+  archive. From four days after its `recover` the log names it once a day, since it
+  can hold money. If its key was not deleted yet, **keep it.** But the next `recover` with that key takes the
+  wallet out of the archive, and the chain is blocked again. So see that nobody
+  sends that key.
 
 If it held money, or you could not tell, try again after the next update of the
 CLI: the same command with `--archived=false`, and then this, which shows the
@@ -1017,7 +1018,8 @@ edge-cli --no-spawn wait-for-all-wallets | jq -r '.unloadedWallets[].walletId'
 **If its id is there, or the command ended with an error**, take it for not
 loaded: archive it again. With no error and without its id there, it did load.
 The service goes on with a spend wallet in service by itself, and with a
-recovered key at its next `recover`, or by itself four days later. A worn-out one
+recovered key at its next `recover`, or by itself: four days after the first
+one, or within a day when those are over. A worn-out one
 you empty by hand: in the Edge app, signed in to the pool account, send its
 tokens and then all of its coin to the funding wallet. Enter each payment with
 `record`, as in [step 22](#22-enter-it-in-the-ledger), with the kind `return`,
@@ -1076,6 +1078,20 @@ time:
   coin for its fee. Set [`feeCoinTopUp`](#add-another-chain) for that chain in
   `pool.json` and restart the service, or send the wallet some of its coin, as
   in [the next part](#a-token-that-cannot-be-sent-home).
+- `is in the archive, and may hold money`, once a day: the service did not find
+  the wallet empty before it was archived. A person archived it, or the service
+  stopped at that very moment, or the engine was very slow. If a person archived
+  it because it does not load, go on as at the end of
+  [a wallet that will not load](#a-wallet-that-will-not-load). Otherwise take it
+  out of the archive:
+
+  ```sh
+  edge-cli --no-spawn change-wallet-states --wallet-id='<wallet id>' --archived=false
+  ```
+
+  **Good:** within a day the service sends home what it holds and archives it, and
+  the log names it no more.
+
 - `The settings have no` and only a chain's name: put the chain back into
   `pool.json`, or leave the wallet where it is.
 - Anything else mostly ends by itself in some hours.
@@ -1479,30 +1495,59 @@ once** after a `wallets loading` that took a minute or more, until 45 minutes ar
 over. One that came sooner did not wait for a reading, so pause 20 seconds before
 the next call. Leave out the keys that are finished. With longer pauses, a
 key that holds nothing, and whose history takes more than 10 minutes to read,
-can be `failed` in every call. If calling at once does not end it, a person
-does, in one of two ways:
+can be `failed` in every call.
 
-- Look the key's address up in a block explorer. When it holds nothing, tokens
-  included, delete the key. On Litecoin, Dogecoin and Bitcoin a seed has many
-  addresses, so one of them is not enough: use an explorer that takes the
-  extended public key, which step 2 of
-  [a wallet that will not load](#a-wallet-that-will-not-load) shows, or the
-  second way.
-- Or leave it to the service, and call no more with this key. Four days after
-  the first call it reads the wallet with more time, up to 45 minutes, and again
-  an hour after each try ended. It sends home what it finds, and takes the wallet
-  out of the account. The log names the wallet at each failed call. This shows
-  the last thing that happened to it:
+If calling at once does not end it, a person does. **Keep the key until one of
+these steps says to delete it.** The pool account may not have it.
 
-  ```sh
-  grep -hE '"(imported|archived)"' "$POOL"/ledger/*.jsonl | grep '<wallet id>' | tail -n 1 | jq -r .kind
-  ```
+1. Call `recover` once more, with this key alone, while nobody else calls it. If
+   the answer is `failed` again, read on the Mac what the service logged last:
 
-  With `archived`, and when no person archived the wallet, it was empty, and the
-  key can be deleted. With `imported` the service is not done with it.
+   ```sh
+   date -u; grep 'A recovery on' "$POOL/service.log" | tail -n 1
+   ```
 
-A history that takes more than 45 minutes is never read to its end. Only the
-first way is left then.
+   **Good:** `A recovery on <chain> failed for wallet <wallet id>: …`, with this
+   key's chain and about the time at which the call ended, in UTC. Write that id down
+   beside the key's name. It is the key's wallet in the pool account.
+
+   **Otherwise** you do not have the key's wallet id. With an older time or
+   another chain it is another key's line: begin here again. Without `for wallet`,
+   the pool account may not have the key at all. An id at the end of such a line is
+   **another** wallet's, which holds this key up: go to
+   [a wallet that will not load](#a-wallet-that-will-not-load) with that id, and
+   then begin here again.
+
+2. Look the key's own address up in a block explorer, with its tokens. Step 2 of
+   [a wallet that will not load](#a-wallet-that-will-not-load) shows it for the
+   wallet id that you wrote down. On Litecoin, Dogecoin and Bitcoin a key has many
+   addresses, so look up the extended public key that the step shows, and not one
+   address.
+
+   - It holds no token, and none of its coin but a reserve that the chain does not
+     let go, or less than a fee. And no payment to it or from it still waits for a
+     block: **delete the key.**
+   - It holds more, or you cannot tell: keep the key, and go on.
+
+3. Leave it to the service, and call no more with this key. Four days after the
+   first call the service reads the wallet with more time, up to 45 minutes, and
+   again an hour after each try ended. It sends home what it finds, and archives
+   the wallet. This shows the last thing that happened to it:
+
+   ```sh
+   grep -hE '"(imported|archived)"' "$POOL"/ledger/*.jsonl | grep '<wallet id>' | tail -n 1 | jq -r .kind
+   ```
+
+   With `imported` the service is not done with it, so keep the key. Look in the
+   log for the wallet's id, and in
+   [a recovered key's wallet that stays](#a-recovered-keys-wallet-that-stays) for
+   what it says. With `archived` the service found the wallet empty. Money can
+   have come since, so do step 2 once more, and delete the key only when that says
+   so. If it holds more by then, call `recover` with it again.
+
+A history that takes more than 45 minutes is never read to its end, and the
+service never archives that wallet. Then only step 2 can end it. If you cannot
+tell there, keep the key.
 
 ## The files
 
