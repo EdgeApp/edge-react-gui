@@ -46,6 +46,7 @@ import {
   initInfoServer,
   refreshCoinrankList
 } from './util/network'
+import { redactBreadcrumb } from './util/redactBreadcrumb'
 import { getOsVersion } from './util/rnUtils'
 import { runOnce } from './util/runOnce'
 import { checkAppVersion } from './util/versionCheck'
@@ -93,6 +94,7 @@ if (KEYS.SENTRY_ORGANIZATION_SLUG.includes('SENTRY_ORGANIZATION')) {
     tracesSampleRate:
       environment === 'production' || environment === 'testing' ? 0.2 : 1.0,
     maxBreadcrumbs: 25,
+    beforeBreadcrumb: redactBreadcrumb,
     environment,
 
     // Initialize Sentry within native iOS and Android code so we can catch crashes at
