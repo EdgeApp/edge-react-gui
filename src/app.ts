@@ -24,6 +24,7 @@ import { config } from './theme/appConfig'
 import type { NumberMap } from './types/types'
 import { log, logToServer } from './util/logger'
 import { initCoinrankList, initInfoServer } from './util/network'
+import { stripBreadcrumbUrls } from './util/stripBreadcrumbUrls'
 
 export type Environment = 'development' | 'testing' | 'production'
 
@@ -53,7 +54,8 @@ if (ENV.SENTRY_ORGANIZATION_SLUG.includes('SENTRY_ORGANIZATION')) {
       Sentry.breadcrumbsIntegration({
         console: false
       })
-    ]
+    ],
+    beforeBreadcrumb: stripBreadcrumbUrls
   })
 }
 
@@ -231,7 +233,7 @@ fetch = async (...args: any) => {
     Sentry.addBreadcrumb({
       event_id: e instanceof Error ? e.name : undefined,
       message: e instanceof Error ? e.message : String(e),
-      data: args[0]
+      data: { url: args[0] instanceof Request ? args[0].url : String(args[0]) }
     })
     throw e
   })
