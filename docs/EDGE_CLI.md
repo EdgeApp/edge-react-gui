@@ -1179,7 +1179,9 @@ and rewrites any spelling of a known host but its own, which
 package in the tree that is not a plain range under a plain name, such as a
 nested one or one for `name@range`: it does not follow those, so one could
 hide a git dependency that is pinned to no commit. So nothing reaches npm or
-a release that the app's tests did not run on.
+a release that the app's tests did not run on. Last, it runs
+`install.sh`'s `npm ci` as a dry run on the finished stage, so a package npm
+would refuse to install fails there, before anything is packed or uploaded.
 
 The Node.js runtime is pinned too. `CLI_NODE` names the version and each
 platform's tarball digest. To move it, verify the new release's

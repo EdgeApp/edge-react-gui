@@ -13,6 +13,7 @@ import {
   type CliPlatform,
   cliTarballName,
   hostPlatform,
+  NPM_CI_ARGS,
   PLATFORMS,
   sha256
 } from '../../../scripts/buildCliRelease'
@@ -464,19 +465,13 @@ describe('installCli.sh', () => {
           `^ci --prefix ${work}/stage/package --cache ${work}/npm-cache `
         )
       )
-      expect(
-        fs
-          .readFileSync(path.join(dest, 'npm-args'), 'utf8')
-          .trim()
-          .split(' ')
-          .slice(5)
-      ).toEqual([
-        '--omit=dev',
-        '--omit=peer',
-        '--ignore-scripts',
-        '--legacy-peer-deps',
-        '--no-audit',
-        '--no-fund',
+      // The arguments cliShrinkwrap.ts tries the staged package with.
+      const [command, ...args] = fs
+        .readFileSync(path.join(dest, 'npm-args'), 'utf8')
+        .trim()
+        .split(' ')
+      expect([command, ...args.slice(4)]).toEqual([
+        ...NPM_CI_ARGS,
         '--loglevel=error'
       ])
       expect(fs.existsSync(path.join(dest, 'package/node_modules'))).toBe(true)
