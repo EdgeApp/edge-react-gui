@@ -4,7 +4,7 @@
 
 import { asOptional, asString, type Cleaner } from 'cleaners'
 
-import type { Budget, Total } from './budget'
+import { type Budget, dayCap, type Total } from './budget'
 import { asExact, asPlain, type AssetConfig, type ChainConfig } from './config'
 import {
   type Clock,
@@ -390,6 +390,27 @@ export function poolRoutes(parts: PoolParts): Routes {
     })
   }
 
+  /**
+   * Refuses a cost that no payment has. Once entered, it would count against
+   * the caps until the month is over, and nothing can take it back.
+   */
+  const costOf = (field: string, count: () => number): number => {
+    const most = dayCap(dayOf(clock.now()))
+    let micros = Infinity
+    try {
+      micros = count()
+    } catch (error) {
+      if (!(error instanceof RangeError)) {
+        throw new NoPrice('The amounts cannot be priced')
+      }
+    }
+    if (micros <= most) return micros
+    throw new Refusal(
+      'bad request',
+      `Expected a cost of USD ${usd(most)} at most at ${field}`
+    )
+  }
+
   const record = async (body: RecordBody): Promise<object> => {
     const { kind, currency: poolAsset, received, txid } = body
     const { nativeAmount, feeNative } = body
@@ -415,14 +436,12 @@ export function poolRoutes(parts: PoolParts): Routes {
             }
           ])
     ])
-    let costs: { feeMicros: number; spreadMicros: number }
-    try {
-      costs = {
-        feeMicros: feeMicros(fee),
-        spreadMicros: received == null ? 0 : spreadMicros(sent, got)
-      }
-    } catch {
-      throw new NoPrice('The amounts cannot be priced')
+    const costs = {
+      feeMicros: costOf('.feeNative', () => feeMicros(fee)),
+      spreadMicros:
+        received == null
+          ? 0
+          : costOf('.nativeAmount or .received', () => spreadMicros(sent, got))
     }
 
     // From here on nothing else can run, so a txid is never entered twice:
