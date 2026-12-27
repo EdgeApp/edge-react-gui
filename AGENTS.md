@@ -26,7 +26,7 @@
 - To add a check to `verify`, add its script to `verify:parallel` in
   `package.json`. The checks run beside each other, so:
   - One that reads or writes `lib/` goes in `verify:bundle` instead, which
-    builds `lib/` and then runs its checks in order
+    builds `lib/`, stops if that fails, and then runs its checks in order
   - None may write a tracked file, because the committed-artifact check reads
     `git status` while the others run
   - Each keeps to one core, which is why lint has `--concurrency=off` and Jest

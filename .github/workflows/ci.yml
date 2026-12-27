@@ -1,5 +1,8 @@
 name: CI
 on:
+  # Changing a pull request's base starts no run. One moved to `develop` from
+  # another branch waits for `ci-checks` until its next push, or until it is
+  # closed and reopened:
   pull_request:
     branches: [develop, staging]
   push:
