@@ -203,7 +203,7 @@ async function serve(config: PoolConfig, deps: CliDeps): Promise<number> {
       stopping,
       log
     })
-    const holdings = new Holdings({ engine, spender, clock, stopping })
+    const holdings = new Holdings({ engine, ledger, spender, stopping })
     // One maker for both, since its creations must run one at a time:
     const maker = new WalletMaker({ engine, clock, stopping })
     const shared = {
