@@ -39,7 +39,7 @@ import { useDispatch, useSelector } from '../../types/reactRedux'
 import type { EdgeAppSceneProps, NavigationBase } from '../../types/routerTypes'
 import type { EdgeAsset } from '../../types/types'
 import { CryptoAmount } from '../../util/CryptoAmount'
-import { getTokenId } from '../../util/CurrencyInfoHelpers'
+import { getTokenId, isKeysOnlyPlugin } from '../../util/CurrencyInfoHelpers'
 import { fetchRates } from '../../util/network'
 import { getBestApyText, isStakingSupported } from '../../util/stakeUtils'
 import { getUkCompliantString } from '../../util/ukComplianceUtils'
@@ -191,13 +191,19 @@ const CoinRankingDetailsSceneComponent: React.FC<Props> = props => {
   // calls
   const currencyCode = coinRankingCurrencyCode?.toUpperCase() ?? ''
 
-  /** Loosely Equivalent EdgeAssets for the CoinGecko coin on this scene */
+  /**
+   * Loosely equivalent EdgeAssets for the CoinGecko coin on this scene. Leaves
+   * out keys-only chains, so no button here creates or picks such a wallet.
+   */
   const matchingEdgeAssets = React.useMemo<EdgeAsset[]>(() => {
     if (coinRankingData == null) return []
 
     const out = []
+    const pluginIds = Object.keys(account.currencyConfig).filter(
+      pluginId => !isKeysOnlyPlugin(pluginId)
+    )
     // Search for mainnet coins:
-    for (const pluginId of Object.keys(account.currencyConfig)) {
+    for (const pluginId of pluginIds) {
       const config = account.currencyConfig[pluginId]
       if (
         config.currencyInfo.currencyCode.toLowerCase() ===
@@ -206,7 +212,7 @@ const CoinRankingDetailsSceneComponent: React.FC<Props> = props => {
         out.push({ tokenId: null, pluginId })
     }
     // Search for tokens:
-    for (const pluginId of Object.keys(account.currencyConfig)) {
+    for (const pluginId of pluginIds) {
       const config = account.currencyConfig[pluginId]
       for (const tokenId of Object.keys(config.allTokens)) {
         const token = config.allTokens[tokenId]
@@ -584,6 +590,8 @@ const CoinRankingDetailsSceneComponent: React.FC<Props> = props => {
     let sourceWallet
     let sourceTokenId = null
     for (const wallet of Object.values(currencyWallets)) {
+      // A keys-only wallet only has the balance from its last sync:
+      if (isKeysOnlyPlugin(wallet.currencyInfo.pluginId)) continue
       // Get the highest CryptoAmount from the balanceMap and record the
       // tokenId:
       for (const balanceTokenId of wallet.balanceMap.keys()) {
