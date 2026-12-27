@@ -379,6 +379,13 @@ describe('the log', () => {
         )
       ],
       [
+        'GET /language',
+        route(
+          () => undefined,
+          async () => ({ amount: BigInt('planted words') })
+        )
+      ],
+      [
         'GET /odd',
         route(
           () => undefined,
@@ -390,7 +397,7 @@ describe('the log', () => {
       ]
     ])
     const service = await serve({ routes: broken })
-    for (const name of ['GET /broken', 'GET /system', 'GET /odd']) {
+    for (const name of broken.keys()) {
       const { status, body } = await service.call(name)
       assert.equal(status, 500)
       assert.deepEqual(body, {
@@ -406,6 +413,11 @@ describe('the log', () => {
     assert.match(
       service.logs.find(line => line.includes('unforeseen Error')) ?? '',
       /An unforeseen Error at server\.test\.ts:\d+$/
+    )
+    // And so is one that the language threw, whose own frame has no place:
+    assert.match(
+      service.logs.find(line => line.includes('SyntaxError')) ?? '',
+      /An unforeseen SyntaxError at server\.test\.ts:\d+$/
     )
     assert.ok(!service.logs.join().includes('planted'))
   })
