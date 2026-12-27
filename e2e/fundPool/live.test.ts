@@ -8,6 +8,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, beforeEach, describe, it } from 'node:test'
 
+import {
+  makePeriodicTask,
+  type PeriodicTask
+} from '../../src/util/PeriodicTask'
 import { realClock } from './engineClient'
 import { dayOf, monthOf } from './ledger'
 import { FakeEngine, type FakeRoute } from './test/fakeEngine'
@@ -76,7 +80,7 @@ class Running {
 describe('the service as a process', () => {
   let pool: Install
   let fake: FakeEngine
-  let polls: NodeJS.Timeout
+  let polls: PeriodicTask
   let port: number
   const services: Running[] = []
 
@@ -99,13 +103,14 @@ describe('the service as a process', () => {
       }
     }
     fake.pollAll()
-    polls = setInterval(() => {
+    polls = makePeriodicTask(() => {
       fake.pollAll()
     }, 50)
+    polls.start()
   })
 
   afterEach(async () => {
-    clearInterval(polls)
+    polls.stop()
     for (const { child, ended } of services.splice(0)) {
       child.kill('SIGKILL')
       await ended
@@ -132,7 +137,7 @@ describe('the service as a process', () => {
         requestId,
         currency: 'litecoin',
         address: 'payee',
-        nativeAmount: '1000',
+        nativeAmount: '10000',
         ...RUN,
         ...over
       }
