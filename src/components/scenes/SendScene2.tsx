@@ -754,6 +754,13 @@ const SendComponent: React.FC<Props> = props => {
     })}`
   }
 
+  // The spending limit is keyed on the total rather than on `spendInfo`, since
+  // a max send writes its amount into the same object.
+  const totalNativeAmount = spendInfo.spendTargets.reduce(
+    (prev, target) => add(target.nativeAmount ?? '0', prev),
+    '0'
+  )
+
   // The PIN spending limit gates every outbound flow, swap-send included.
   // Derived during render rather than written from the makeSpend effect: that
   // effect runs AFTER the render that already holds a live quote, so a flag it
@@ -768,10 +775,6 @@ const SendComponent: React.FC<Props> = props => {
         tokenId,
         defaultIsoFiat
       ) ?? INFINITY_STRING
-    const totalNativeAmount = spendInfo.spendTargets.reduce(
-      (prev, target) => add(target.nativeAmount ?? '0', prev),
-      '0'
-    )
     const totalExchangeAmount = div(
       totalNativeAmount,
       cryptoExchangeDenomination.multiplier,
@@ -786,8 +789,8 @@ const SendComponent: React.FC<Props> = props => {
     exchangeRates,
     pinSpendingLimitsAmount,
     pinSpendingLimitsEnabled,
-    spendInfo,
-    tokenId
+    tokenId,
+    totalNativeAmount
   ])
 
   // A raw swap failure renders as ErrorCard's catch-all "unexpected error"

@@ -16,6 +16,13 @@
 - fixed: A settings change made while the account's settings could not be read is refused with a message, where it was written over them with defaults, and for synced settings those defaults reached every device.
 - fixed: Choosing a wallet no longer replaces the saved list of recent wallets with that one wallet when the account's settings failed to load at login.
 - fixed: Exports give every fiat amount its transaction's sign, so a send whose fiat amount was edited no longer exports as positive beside computed negative amounts, and a transfer's network-fee row carries the fee's fiat value, where it carried 0 and the transfer row kept the fee's value as well.
+- fixed: Swap & Send fetches a new quote when the same amount is entered again
+- fixed: Swap & Send no longer refetches quotes during background info refreshes
+- fixed: Swap & Send ignores an outdated quote after the amount or wallet changes
+- fixed: Swap & Send accepts a decimal comma in the recipient amount
+- fixed: Stealth Send fetches no quotes while a send amount is being typed
+- fixed: Stealth Send turns on for a max amount above its minimum
+- fixed: Spending limit PIN is requested for a max send over the limit
 
 ## 4.53.3 (staging)
 
