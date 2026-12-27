@@ -1521,3 +1521,79 @@ describe('the reconciler', () => {
     assert.equal(pool.ledger.state.open.size, 0)
   })
 })
+
+describe('a stop', () => {
+  it('ends a send home at once, whatever it waits for', async () => {
+    const pool = await poolOf(['litecoin'])
+    const wallet = pool.addWallet('litecoin', 'spend', BigInt(1e9))
+    const home: HomeOrder = {
+      purpose: 'return',
+      leaseId: null,
+      chain: 'litecoin',
+      currency: 'litecoin',
+      tokenId: null,
+      walletId: wallet.id,
+      run: null
+    }
+    // It never becomes current, which takes three minutes to find out:
+    wallet.held.add('balance')
+    const waiting = codeOf(pool.spender.sendHome(home))
+    await pool.clock.pass(10 * SECONDS)
+    const stoppedAt = pool.clock.now()
+    pool.stopping.begin()
+    assert.equal(await pool.clock.run(waiting), 'stopping')
+    assert.deepEqual(pool.clock.now(), stoppedAt)
+
+    // And what comes after the stop does not begin:
+    const calls = pool.fake.calls.length
+    const { id: walletId } = pool.addWallet('litecoin', 'other', BigInt(1e9))
+    const late = [
+      pool.spender.sendHome({ ...home, walletId }),
+      pool.pay('litecoin'),
+      pool.spender.sweep({
+        chain: 'litecoin',
+        currency: 'litecoin',
+        privateKeys: ['paper'],
+        keyHash: 'hash',
+        run: null
+      })
+    ]
+    for (const work of late) assert.equal(await codeOf(work), 'stopping')
+    await pool.clock.idle()
+    assert.equal(pool.fake.calls.length, calls)
+    await pool.spender.finish()
+    assert.deepEqual(pool.kinds(), [])
+  })
+
+  it('sends a payment whose intent was entered the moment before', async () => {
+    const pool = await poolOf(['litecoin'])
+    const append = pool.ledger.append.bind(pool.ledger)
+    pool.ledger.append = entry => {
+      if (entry.kind === 'intent') {
+        queueMicrotask(() => {
+          pool.stopping.begin()
+        })
+      }
+      return append(entry)
+    }
+    await pool.clock.run(pool.pay('litecoin'))
+    assert.deepEqual(pool.kinds(), ['intent', 'sent', 'saved'])
+  })
+
+  it('waits for each payment that has its intent, and tries it as often', async () => {
+    const pool = await poolOf(['litecoin', 'dogecoin'])
+    pool.fake.next('broadcastTx', failed(), failed())
+    const paid = [pool.pay('litecoin'), pool.pay('dogecoin')]
+    await pool.clock.pass(1 * SECONDS)
+    pool.stopping.begin()
+    let isOver = false
+    const over = pool.spender.finish().then(() => {
+      isOver = true
+    })
+    await pool.clock.pass(5 * SECONDS)
+    assert.equal(isOver, false)
+    await pool.clock.run(over)
+    assert.equal(pool.kinds().filter(kind => kind === 'saved').length, 2)
+    await Promise.all(paid)
+  })
+})

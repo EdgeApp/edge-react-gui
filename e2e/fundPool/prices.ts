@@ -11,6 +11,14 @@ export class NoPrice extends Error {
   readonly code = 'no price'
 }
 
+/** The native units in one display unit, which has the asset's own code. */
+export const multiplierOf = (asset?: {
+  currencyCode: string
+  denominations: Array<{ name: string; multiplier: string }>
+}): string | undefined =>
+  asset?.denominations.find(({ name }) => name === asset.currencyCode)
+    ?.multiplier
+
 /** The USD rates of assets for one display unit each, from one call. */
 export class Prices {
   constructor(private readonly engine: EngineClient) {}

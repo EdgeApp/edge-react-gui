@@ -68,7 +68,7 @@ export const monthOf = (day: string): string => day.slice(0, 7)
 // The lines
 
 /** `asValue` for strings, which keeps each one's own type inside a shape. */
-const oneOf = <T extends string>(...values: T[]): Cleaner<T> =>
+export const oneOf = <T extends string>(...values: T[]): Cleaner<T> =>
   asValue(...values)
 
 const asTime: Cleaner<string> = raw => {

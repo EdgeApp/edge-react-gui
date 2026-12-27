@@ -22,6 +22,7 @@ import {
   type Cleaner
 } from 'cleaners'
 
+import { remember } from '../runner/redact'
 import { asText, readPrivateFile } from './config'
 import { asNativeAmount } from './money'
 
@@ -607,6 +608,8 @@ export class EngineClient {
     if (credentials !== this.lastCredentials) {
       if (this.lastCredentials != null) this.restarts += 1
       this.lastCredentials = credentials
+      // So that no log can show them:
+      remember([tcpToken, sessionId])
     }
     return { port: tcpPort, token: tcpToken, sessionId }
   }
