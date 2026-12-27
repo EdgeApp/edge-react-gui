@@ -18,7 +18,8 @@
 # the package's dependencies from its lockfile. Without --version, the newest
 # cli-v release is installed, skipping development versions
 # (cli-v<version>-dev-<branch>, GitHub prereleases), which only --version
-# installs. Other machines install the CLI from npm.
+# installs. Other machines have no release yet, and the CLI cannot be
+# installed from npm yet either.
 #
 # Releases come from EDGE_CLI_REPO, public, so no token is needed or looked
 # for: the files come from the release's download links, and only finding
@@ -175,7 +176,7 @@ fi
 
 get SHA256SUMS
 tarball=$(awk '{print $2}' "$work/SHA256SUMS" | grep -E "^edge-cli-[0-9][^ ]*-$platform\\.tar\\.gz$" | head -1 || true)
-[[ -n $tarball ]] || fail "the release has no $platform tarball; install the Edge CLI from npm on this machine"
+[[ -n $tarball ]] || fail "the release has no $platform tarball: there is no Edge CLI for this kind of machine yet, and it cannot be installed from npm yet either"
 get "$tarball"
 
 release=${tarball#edge-cli-}
@@ -199,11 +200,25 @@ else
   tar -xzf "$work/$tarball" -C "$stage" --strip-components 1
   # The dependencies, with the runtime's own npm, as the release's lockfile
   # names them. No install scripts run: the CLI loads no compiled addon a
-  # dependency would build. Peers are left out, as the app provides them,
-  # and resolved as the app resolves them, which the lockfile, the app's
-  # own tree, needs.
+  # dependency would build. The exception is a git dependency's `prepare`
+  # script, which npm 10.9.9 runs whatever --ignore-scripts says, so
+  # scripts/cliShrinkwrap.ts refuses to stage a package with one. Peers are
+  # left out, as the app provides them, and resolved as the app resolves
+  # them, which the lockfile, the app's own tree, needs.
   echo "Installing the Edge CLI $release's dependencies"
-  env PATH="$stage/node/bin:$PATH" npm_config_update_notifier=false \
+  # npm would run a nested install of the dev tree of each git dependency
+  # with a build script, which no lockfile pins and which the CLI does not
+  # need, since that script does not run. _PACOTE_NO_PREPARE_ is npm's own
+  # list, one per line, of the git sources not to do that for.
+  # scripts/buildCliRelease.ts checks that the runtime's npm reads it.
+  git_sources=$("$stage/node/bin/node" -e '
+    const fs = require("fs")
+    const files = ["npm-shrinkwrap.json", "package-lock.json"].map(name => process.argv[1] + "/" + name)
+    const { packages = {} } = JSON.parse(fs.readFileSync(files.find(file => fs.existsSync(file)) ?? files[0], "utf8"))
+    const sources = Object.values(packages).map(entry => entry.resolved ?? "")
+    console.log([...new Set(sources.filter(source => /^git[+:]/.test(source)))].join("\n"))
+  ' "$stage/package") || fail "could not read the lockfile of the Edge CLI $release"
+  env PATH="$stage/node/bin:$PATH" npm_config_update_notifier=false _PACOTE_NO_PREPARE_="$git_sources" \
     "$stage/node/bin/node" "$stage/node/lib/node_modules/npm/bin/npm-cli.js" ci \
     --prefix "$stage/package" --cache "$work/npm-cache" \
     --omit=dev --omit=peer --ignore-scripts --legacy-peer-deps --no-audit --no-fund --loglevel=error \

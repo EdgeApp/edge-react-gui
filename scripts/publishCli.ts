@@ -35,13 +35,22 @@ import {
 } from '../src/cli/npmMeta'
 import { NPM_LOCK_ARGS } from './buildCliRelease'
 import {
+  installedManifests,
+  type Lockfile,
+  preparedGitSources,
+  shapingOverrides
+} from './cliShrinkwrap'
+import {
   type ApiKeyPair,
+  closedRouteClaims,
+  closedRouteRefusal,
   type HeadState,
   headStateOf,
   isSignedPublish,
   packedFilesFor,
   parsePublishFlags,
   preBuildRefusal,
+  preparedGitRefusal,
   sharesKey,
   SIGNER_PROBE,
   stagedManifestRefusal,
@@ -289,22 +298,35 @@ const signed = isSignedPublish({
 // with the guide about this. `--ignore-scripts` because the CLI needs no
 // dependency's install script (its native modules have JavaScript
 // fallbacks, and this repository and the release installer install with
-// scripts off), so an install runs no code from the dependency tree.
+// scripts off), so an install runs no code from the dependency tree, but for
+// a git dependency's `prepare` script, which cliShrinkwrap.ts refuses.
 // `--legacy-peer-deps` because the published `npm-shrinkwrap.json` is the
 // app's tree, resolved with legacy peers, which strict peer resolution
 // judges invalid (`npm ci` refuses it). `npx` resolves the same
 // tree, so it takes all three flags too — before the package name, which is
 // where npm reads its own options rather than passing them to the command.
 const INSTALL_FLAGS = '--omit=peer --ignore-scripts --legacy-peer-deps'
+const guideSource = fs.readFileSync(path.join(ROOT, 'docs/EDGE_CLI.md'), 'utf8')
+// While the guide says the npm route is closed, as in the package a GitHub
+// release is made from, the header offers no npm command, which would fail.
+const npmRouteClosed = closedRouteClaims(guideSource).length > 0
 const header = [
   `# ${CLI_PACKAGE_META.name}`,
   '',
   CLI_PACKAGE_META.description,
   '',
-  '```sh',
-  `npm install -g ${CLI_PACKAGE_META.name} ${INSTALL_FLAGS}`,
-  `${CLI_PACKAGE_META.binName} --help`,
-  '```',
+  ...(npmRouteClosed
+    ? [
+        'Install it with the `install.sh` of a ' +
+          '[CLI release](https://github.com/EdgeApp/edge-react-gui/releases?q=cli-v), ' +
+          'as the guide below says. It is not on npm.'
+      ]
+    : [
+        '```sh',
+        `npm install -g ${CLI_PACKAGE_META.name} ${INSTALL_FLAGS}`,
+        `${CLI_PACKAGE_META.binName} --help`,
+        '```'
+      ]),
   '',
   'Commands are listed by `' +
     CLI_PACKAGE_META.binName +
@@ -314,12 +336,16 @@ const header = [
     'The HTML reference the guide below links to is a generated file, and ' +
     'GitHub shows it as source.',
   '',
-  'Or without installing:',
-  '',
-  '```sh',
-  `npx ${INSTALL_FLAGS} ${CLI_PACKAGE_META.name} --help`,
-  '```',
-  '',
+  ...(npmRouteClosed
+    ? []
+    : [
+        'Or without installing:',
+        '',
+        '```sh',
+        `npx ${INSTALL_FLAGS} ${CLI_PACKAGE_META.name} --help`,
+        '```',
+        ''
+      ]),
   signed
     ? ''
     : 'This build carries no native HMAC signer, so it makes unsigned ' +
@@ -348,9 +374,7 @@ const header = [
  */
 if (headState.kind === 'unknown') throw new Error(headState.reason)
 const GITHUB_DOCS = `https://github.com/EdgeApp/edge-react-gui/blob/${headState.sha}/docs/`
-const guide = fs
-  .readFileSync(path.join(ROOT, 'docs/EDGE_CLI.md'), 'utf8')
-  .replace(/\]\(\.\//g, `](${GITHUB_DOCS}`)
+const guide = guideSource.replace(/\]\(\.\//g, `](${GITHUB_DOCS}`)
 
 // Two preconditions over the text about to be staged, beside the dirty-tree
 // and unsigned-build checks above.
@@ -369,15 +393,17 @@ if (leftoverLinks.length > 0) {
 
 // And the claim, because the README is the registry page: a guide saying the
 // package is not published would sit a few lines under a header telling the
-// reader to `npm install -g` it.
+// reader to `npm install -g` it. What the guide says of the closed npm route
+// picks the header above, and closedRouteRefusal below judges it, on a real
+// publish only.
 const DENIALS = [
   'not yet',
   'Until a package is published',
   'it is not an npm package name'
 ]
-// The install line the header writes has to be the one the guide endorses,
-// or the registry page's first code block is one the document then calls
-// wrong.
+// The install line the header writes, once the route is open, has to be the
+// one the guide endorses, or the registry page's first code block is one the
+// document then calls wrong.
 const guideInstall = `npm install -g ${CLI_PACKAGE_META.name} ${INSTALL_FLAGS}`
 if (!guide.includes(guideInstall)) {
   throw new Error(
@@ -438,18 +464,23 @@ fs.writeFileSync(
   JSON.stringify(manifest, null, 2) + '\n'
 )
 
-// The dependency tree, published as npm-shrinkwrap.json, which npm honors
-// in a published package (a package-lock.json it ignores): `npm install -g`
-// and `npx` then install exactly this tree, and the release tarballs built
-// from this stage install it too. It is the app's: resolved from the app's
-// package-lock.json and overrides, never the registry's newest in range,
-// then checked entry by entry against that lock (scripts/cliShrinkwrap.ts),
-// which refuses anything the app's tests did not run on.
+// The dependency tree, published as npm-shrinkwrap.json, which npm 10 and 11
+// honor in a published package (a package-lock.json they ignore): their
+// `npm install -g` and `npx` then install this tree, and the release tarballs
+// built from this stage install it too, with the npm they carry. Only the
+// release's install.sh keeps that npm from also installing the dev tree of a
+// git source it prepares, so a real publish with one is refused below. npm 12
+// ignores a published package's shrinkwrap and refuses git dependencies by
+// default, so opening the npm route takes more than that. The tree is the
+// app's: resolved from the app's package-lock.json and overrides, never the
+// registry's newest in range, then checked entry by entry against that lock
+// (scripts/cliShrinkwrap.ts), which refuses anything the app's tests did not
+// run on.
 const APP_LOCK = path.join(ROOT, 'package-lock.json')
 for (const name of ['npm-shrinkwrap.json', 'package-lock.json'])
   fs.rmSync(path.join(stage, name), { force: true })
 fs.copyFileSync(APP_LOCK, path.join(stage, 'package-lock.json'))
-const appOverrides: Record<string, string> =
+const appOverrides: Record<string, unknown> =
   JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
     .overrides ?? {}
 const writeManifest = (): void => {
@@ -467,14 +498,9 @@ fs.renameSync(
   path.join(stage, 'npm-shrinkwrap.json')
 )
 // Only the overrides that shape this tree stay in the published manifest.
-const placed = new Set(
-  Object.keys(
-    JSON.parse(fs.readFileSync(path.join(stage, 'npm-shrinkwrap.json'), 'utf8'))
-      .packages
-  ).map(key => key.slice(key.lastIndexOf('node_modules/') + 13))
-)
-const shaping = Object.fromEntries(
-  Object.entries(appOverrides).filter(([name]) => placed.has(name))
+const shaping = shapingOverrides(
+  appOverrides,
+  JSON.parse(fs.readFileSync(path.join(stage, 'npm-shrinkwrap.json'), 'utf8'))
 )
 if (Object.keys(shaping).length > 0) manifest.overrides = shaping
 else delete manifest.overrides
@@ -509,6 +535,21 @@ if (stageOnly != null) {
 }
 
 // ---------------------------------------------------------------- publish
+
+const readLock = (file: string): Lockfile =>
+  JSON.parse(fs.readFileSync(file, 'utf8'))
+const preparedRefusal = preparedGitRefusal({
+  flags,
+  prepared: preparedGitSources(
+    readLock(APP_LOCK),
+    readLock(path.join(stage, 'npm-shrinkwrap.json')),
+    installedManifests(APP_LOCK)
+  )
+})
+if (preparedRefusal != null) throw new Error(preparedRefusal)
+// After it, so a publish the tree forbids is not answered with "fix the guide".
+const guideRefusal = closedRouteRefusal({ flags, guide })
+if (guideRefusal != null) throw new Error(guideRefusal)
 
 const publishArgs = ['publish']
 // A scoped package is restricted unless this says otherwise, and the first
