@@ -3,7 +3,7 @@
 // is read back from what `sign-tx` answers, since no route shows the plugin's
 // own. Bytes that are cut, or in any form but the plugins', give no number.
 //
-// Also the coins that a sweep spends, on the chains that have coins.
+// Also the coins that a payment spends and its outputs, on Bitcoin's chains.
 
 import { asMaybe, asObject } from 'cleaners'
 
@@ -196,22 +196,60 @@ function cosmosSequence(raw: Bytes): string | undefined {
 // ---------------------------------------------------------------------------
 // Bitcoin and the chains made from it: version, inputs, outputs
 
+/** Reads up to the outputs. */
+function readCoins(tx: Bytes): { coins: string[]; hasWitness: boolean } {
+  tx.take(4) // the version
+  let count = tx.count()
+  // No inputs and a 1 say that witnesses follow the outputs:
+  const hasWitness = count === 0 && tx.byte() === 1
+  if (hasWitness) count = tx.count()
+  const coins: string[] = []
+  while (coins.length < count) {
+    const txid = Buffer.from(tx.take(32)).reverse().toString('hex')
+    coins.push(`${txid}:${tx.take(4).readUInt32LE()}`)
+    tx.take(tx.count()) // the script
+    tx.take(4) // the input's sequence
+  }
+  return { coins, hasWitness }
+}
+
 /** The coins a signed transaction spends, or undefined when unreadable. */
 export function signedCoins(signedTx: string): string[] | undefined {
   try {
     const tx = fromHex(signedTx)
-    tx.take(4) // the version
-    let count = tx.count()
-    // No inputs and a 1 say that witnesses follow the outputs:
-    if (count === 0 && tx.byte() === 1) count = tx.count()
-    const coins: string[] = []
-    while (coins.length < count) {
-      const txid = Buffer.from(tx.take(32)).reverse().toString('hex')
-      coins.push(`${txid}:${tx.take(4).readUInt32LE()}`)
-      tx.take(tx.count()) // the script
-      tx.take(4) // the input's sequence
-    }
+    const { coins } = readCoins(tx)
     return coins.length > 0 && tx.left > 0 ? coins : undefined
+  } catch {
+    // It ran past the end of the bytes.
+  }
+}
+
+/** What a signed transaction pays, and to what script. */
+export interface SignedOutput {
+  amount: bigint
+  script: Buffer
+}
+
+/** Its outputs, and the size that its fee is counted by. */
+export function signedOutputs(
+  signedTx: string
+): { outputs: SignedOutput[]; vbytes: number } | undefined {
+  try {
+    const tx = fromHex(signedTx)
+    const whole = tx.left
+    const { hasWitness } = readCoins(tx)
+    const count = tx.count()
+    const outputs: SignedOutput[] = []
+    while (outputs.length < count) {
+      const amount = tx.take(8).readBigUInt64LE()
+      outputs.push({ amount, script: tx.take(tx.count()) })
+    }
+    // The witnesses, and behind them the four bytes of the lock time:
+    const witness = tx.left - 4
+    if (count === 0 || (hasWitness ? witness <= 0 : witness !== 0)) return
+    // With the two bytes that announce them, they count a quarter:
+    const cheap = hasWitness ? witness + 2 : 0
+    return { outputs, vbytes: Math.ceil(whole - (cheap * 3) / 4) }
   } catch {
     // It ran past the end of the bytes.
   }

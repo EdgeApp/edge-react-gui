@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { dayCap } from './budget'
+import { dayCap, MONTH_CAP } from './budget'
 import { EngineRefused } from './engineClient'
 import { PLUGIN_IDS } from './plugins'
 import type { HomeOrder, SpendRefused } from './spend'
@@ -240,15 +240,82 @@ describe('a payment', () => {
     assert.ok(!second.coins.includes(first.coins[0]))
   })
 
-  it('takes the last of a cap once when two wallets ask at once', async () => {
-    const pool = await poolOf(['litecoin', 'dogecoin'])
-    // One fee is 10 micro-dollars, and there is room for one of them:
+  for (const [period, cap, day] of [
+    ['day', dayCap(DAY), DAY],
+    ['month', MONTH_CAP, '2026-12-02']
+  ] as const) {
+    it(`takes the last of the ${period}’s cap once when two wallets ask at once`, async () => {
+      const pool = await poolOf(['litecoin', 'dogecoin'])
+      // One fee is 10 micro-dollars, and there is room for one of them:
+      pool.ledger.append({
+        kind: 'record',
+        day,
+        what: 'send',
+        chain: 'litecoin',
+        pluginId: 'litecoin',
+        currency: 'litecoin',
+        tokenId: null,
+        nativeAmount: '1',
+        feeNative: '1',
+        feeMicros: cap - 10,
+        spreadMicros: 0,
+        received: null,
+        run: null,
+        txid: 'recorded'
+      })
+      const codes = await pool.clock.run(
+        Promise.all([
+          codeOf(pool.pay('litecoin')),
+          codeOf(pool.pay('dogecoin'))
+        ])
+      )
+      assert.deepEqual(codes.sort(), ['blocked: pool budget', 'done'])
+      assert.equal(
+        pool.sent('litecoin').length + pool.sent('dogecoin').length,
+        1
+      )
+      assert.equal(pool.budget.totals(DAY)[period].remaining, 0)
+    })
+  }
+
+  it('gives change that the nodes do not take to the fee', async () => {
+    for (const [pluginId, most] of [
+      ['bitcoin', 539],
+      ['litecoin', 5399],
+      ['dogecoin', 999999]
+    ] as const) {
+      for (const change of [200, most, most + 1]) {
+        const pool = await poolOf([pluginId])
+        const funding = pool.funding(pluginId)
+        const [first] = funding.coins.values()
+        const amount = String(first - BigInt(1000 + change))
+        const { feeNative } = await pool.clock.run(
+          pool.pay(pluginId, { nativeAmount: amount })
+        )
+        const isGiven = change <= most
+        const fee = 1000 + (isGiven ? change : 0)
+        assert.equal(feeNative, String(fee), `${pluginId} ${change}`)
+        // It is priced, counted and entered as it is really paid:
+        const [{ feeMicros }] = pool.lines().filter(l => l.kind === 'intent')
+        assert.equal(pool.budget.totals(DAY).day.spent, feeMicros)
+        assert.equal(feeMicros, Math.ceil(fee / 100))
+        assert.equal(pool.fake.count('signTx'), isGiven ? 2 : 1)
+        const [tx] = pool.fake.chain(pluginId).txs
+        assert.equal(tx.fee, BigInt(fee))
+        assert.equal(tx.coins.length, 1)
+      }
+    }
+  })
+
+  it('is refused at the caps with the fee that it really has', async () => {
+    const pool = await poolOf(['bitcoin'])
+    // Room for the first fee, and not for that with the change:
     pool.ledger.append({
       kind: 'record',
       what: 'send',
-      chain: 'litecoin',
-      pluginId: 'litecoin',
-      currency: 'litecoin',
+      chain: 'bitcoin',
+      pluginId: 'bitcoin',
+      currency: 'bitcoin',
       tokenId: null,
       nativeAmount: '1',
       feeNative: '1',
@@ -258,12 +325,39 @@ describe('a payment', () => {
       run: null,
       txid: 'recorded'
     })
-    const codes = await pool.clock.run(
-      Promise.all([codeOf(pool.pay('litecoin')), codeOf(pool.pay('dogecoin'))])
+    const [first] = pool.funding('bitcoin').coins.values()
+    const nativeAmount = String(first - BigInt(1500))
+    assert.equal(
+      await pool.clock.run(codeOf(pool.pay('bitcoin', { nativeAmount }))),
+      'blocked: pool budget'
     )
-    assert.deepEqual(codes.sort(), ['blocked: pool budget', 'done'])
-    assert.equal(pool.sent('litecoin').length + pool.sent('dogecoin').length, 1)
-    assert.equal(pool.budget.totals(DAY).day.remaining, 0)
+    assertUntouched(pool, 'bitcoin')
+  })
+
+  it('is not sent when its change stays too small, and can be asked for again', async () => {
+    const pool = await poolOf(['bitcoin'])
+    const [first] = pool.funding('bitcoin').coins.values()
+    const order = {
+      key: 'fund:again',
+      address: 'payee',
+      nativeAmount: String(first - BigInt(1500))
+    }
+    pool.fake.ignoresFeeRate = true
+    const refused = pool.pay('bitcoin', order)
+    assert.equal(await pool.clock.run(codeOf(refused)), 'busy')
+    assertUntouched(pool, 'bitcoin')
+    assert.equal(pool.fake.count('broadcastTx'), 0)
+    pool.fake.ignoresFeeRate = false
+    const paid = await pool.clock.run(pool.pay('bitcoin', order))
+    assert.equal(paid.feeNative, '1500')
+  })
+
+  it('is not sent on Bitcoin’s chains when its bytes cannot be read', async () => {
+    const pool = await poolOf(['litecoin'])
+    pool.funding('litecoin').garbled = true
+    const work = codeOf(pool.pay('litecoin'))
+    assert.equal(await pool.clock.run(work), 'engine unavailable')
+    assertUntouched(pool, 'litecoin')
   })
 
   it('moves nothing without a price, and gives a reservation back', async () => {

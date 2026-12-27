@@ -37,7 +37,7 @@ import {
   sameTxid
 } from './ledger'
 import { asNativeAmount, feeMicros } from './money'
-import { leastPaid, rulesOf, signedNumber } from './plugins'
+import { leastOutput, leastPaid, rulesOf, signedNumber } from './plugins'
 import { multiplierOf, NoPrice, type Prices } from './prices'
 import {
   type Payment,
@@ -46,7 +46,7 @@ import {
   replayPayment,
   type Requests
 } from './requests'
-import { signedCoins } from './signedWith'
+import { signedCoins, signedOutputs } from './signedWith'
 import type { Stopping } from './stopping'
 
 const SECONDS = 1000
@@ -91,7 +91,10 @@ const HANDLE_GONE = new Set([
 export type SpendRefusedCode =
   /** The funding wallet holds too little. */
   | 'blocked: pool funds'
-  /** Waited too long in the queue, or came out as another payment's bytes. */
+  /**
+   * Waited too long in the queue, or came out as another payment's bytes or
+   * with change that no node takes.
+   */
   | 'busy'
   /** A wallet's whole balance was asked for, and it has none to send. */
   | 'nothing to send'
@@ -227,6 +230,13 @@ interface Turn {
   /** A number past the next one, and when it was first read. */
   jump?: { number: string; at: number }
   confirmedSends?: number
+}
+
+/** What another build of the same payment is told. */
+interface Rebuild {
+  nativeAmount?: string
+  /** The fee for each byte, with which the change goes into the fee. */
+  feeRate: string
 }
 
 /** How far the sweeps of a key have come. */
@@ -517,26 +527,53 @@ export class Spender {
   // Up to the intent
 
   /**
-   * One try: builds, prices, reserves and signs the spend, and enters its
-   * intent. Whatever ends it before the intent gives the reservation back.
+   * One try. A payment of Bitcoin's kind whose change is too small for the
+   * nodes is built once more, so that the change goes into its fee.
    */
   private async enter(
     turn: Turn
   ): Promise<{ line: IntentLine; objectId: string }> {
     const { order } = turn
-    const { chain, chainName } = order
-    const { pluginId, fundingWalletId } = chain
-    const { engine, ledger, stopping } = this.parts
-    const rules = rulesOf(pluginId)
-
+    const { engine } = this.parts
     const wallet = await engine.wallet(order.walletId)
     if (order.privateKeys == null) this.checkWallet(turn, wallet)
     const address =
-      order.address ?? (await engine.addresses(fundingWalletId))[0]
+      order.address ?? (await engine.addresses(order.chain.fundingWalletId))[0]
     if (address == null) throw new NotYet('the wallet has no address yet')
 
+    const first = await this.enterBuilt(turn, wallet, address)
+    if ('line' in first) return first
+    const second = await this.enterBuilt(turn, wallet, address, first)
+    if ('line' in second) return second
+    throw new SpendRefused(
+      'busy',
+      'The payment leaves change that the chain does not take. Another amount may not'
+    )
+  }
+
+  /**
+   * Builds, prices, reserves and signs the spend, and enters its intent.
+   * Whatever ends it before the intent gives the reservation back.
+   */
+  private async enterBuilt(
+    turn: Turn,
+    wallet: EngineWallet,
+    address: string,
+    rebuild?: Rebuild
+  ): Promise<{ line: IntentLine; objectId: string } | Rebuild> {
+    const { order } = turn
+    const { chain, chainName } = order
+    const { pluginId } = chain
+    const { engine, ledger, stopping } = this.parts
+    const rules = rulesOf(pluginId)
+
     const id = randomUUID()
-    const { staged, nativeAmount } = await this.build(order, address, id)
+    const { staged, nativeAmount } = await this.build(
+      order,
+      address,
+      id,
+      rebuild
+    )
     const feeNative = feeOf(staged.transaction, order.tokenId)
     const micros = await this.price(pluginId, wallet, feeNative)
     const reservation = this.reserve(order, micros)
@@ -573,6 +610,11 @@ export class Spender {
         this.sending.add(line.id)
         this.dropViews(order.source, address)
         return { line, objectId: staged.objectId }
+      }
+      if (order.privateKeys == null && rules.isBitcoinLike === true) {
+        const { signedTx } = transaction
+        const feeRate = rateWithNoChange(pluginId, signedTx, feeNative)
+        if (feeRate != null) return { nativeAmount, feeRate }
       }
       const coins =
         order.privateKeys == null
@@ -653,7 +695,8 @@ export class Spender {
   private async build(
     order: Order,
     address: string,
-    id: string
+    id: string,
+    rebuild?: Rebuild
   ): Promise<{ staged: StagedTx; nativeAmount?: string }> {
     const { engine } = this.parts
     const { walletId, tokenId, privateKeys } = order
@@ -668,8 +711,18 @@ export class Spender {
         memos: needsMemo === true ? [{ type: 'text', value: id }] : undefined
       })
       const nativeAmount =
-        order.nativeAmount ?? (await this.largestOf(order, spendInfo))
-      const staged = await engine.makeSpend(walletId, spendInfo(nativeAmount))
+        rebuild?.nativeAmount ??
+        order.nativeAmount ??
+        (await this.largestOf(order, spendInfo))
+      const staged = await engine.makeSpend(walletId, {
+        ...spendInfo(nativeAmount),
+        ...(rebuild == null
+          ? {}
+          : {
+              networkFeeOption: 'custom',
+              customNetworkFee: { satPerByte: rebuild.feeRate }
+            })
+      })
       return { staged, nativeAmount }
     } catch (error) {
       if (!(error instanceof EngineRefused)) throw error
@@ -1593,6 +1646,31 @@ function feeOf(
     }
   } catch {}
   throw new EngineUnavailable('The engine gave no fee that can be counted')
+}
+
+/**
+ * When a signed payment's change is too small for the nodes, the fee rate at
+ * which its plugin gives that change to the fee. The plugin has change only
+ * where it is worth more than its own bytes at that rate, and this one is half
+ * way between that and the rate that the coins cannot pay.
+ */
+function rateWithNoChange(
+  pluginId: string,
+  signedTx: string,
+  feeNative: string
+): string | undefined {
+  const signed = signedOutputs(signedTx)
+  if (signed == null) {
+    throw new EngineUnavailable('The engine gave a payment that cannot be read')
+  }
+  const { outputs, vbytes } = signed
+  if (outputs.length < 2) return
+  // What is paid is never as small, whatever address it goes to:
+  const change = outputs.find(
+    ({ amount, script }) => amount < leastOutput(pluginId, script)
+  )
+  if (change == null) return
+  return (Number(BigInt(feeNative) + change.amount) / vbytes).toFixed(3)
 }
 
 /** What a sweep brings in: its whole amount, less the fee. */

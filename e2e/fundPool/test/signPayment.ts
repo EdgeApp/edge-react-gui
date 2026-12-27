@@ -130,6 +130,10 @@ const altcoin = lazily(() => {
   return Transaction
 })
 
+/** The script of a wrapped address, which a wallet of Edge's has at first. */
+export const wrappedScript = (): Buffer =>
+  Buffer.from(`a914${randomBytes(20).toString('hex')}87`, 'hex')
+
 /**
  * The bytes of a payment that spends these coins, each `<txid>:<index>`, as
  * the UTXO plugins' library writes them. Nobody checks its signatures.
@@ -137,9 +141,14 @@ const altcoin = lazily(() => {
 export function signCoins(
   coins: string[],
   amount: bigint,
-  opts: { segwit?: boolean; scriptBytes?: number } = {}
+  opts: {
+    segwit?: boolean
+    scriptBytes?: number
+    change?: bigint
+    script?: Buffer
+  } = {}
 ): string {
-  const { segwit = true, scriptBytes = 23 } = opts
+  const { segwit = true, scriptBytes = 23, change = BigInt(0) } = opts
   const Transaction = altcoin()
   const tx = new Transaction()
   tx.version = 2
@@ -149,6 +158,7 @@ export function signCoins(
     tx.setInputScript(i, randomBytes(scriptBytes))
     if (segwit) tx.setWitness(i, [randomBytes(71), randomBytes(33)])
   }
-  tx.addOutput(randomBytes(23), Number(amount))
+  tx.addOutput(opts.script ?? wrappedScript(), Number(amount))
+  if (change > 0) tx.addOutput(wrappedScript(), Number(change))
   return tx.toHex()
 }

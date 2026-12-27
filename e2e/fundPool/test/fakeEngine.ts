@@ -68,13 +68,15 @@ const DUST: Record<string, bigint> = {
 }
 /** Cardano's library builds no smaller output for an address like Edge's. */
 const MIN_CARDANO = BigInt(969750)
-/** Change of this much or less is not given back: it goes into the fee. */
-const LOST_CHANGE: Record<string, bigint> = {
-  bitcoin: BigInt(300),
-  cardano: MIN_CARDANO - BigInt(1),
-  dogecoin: BigInt(300),
-  litecoin: BigInt(300)
+/** The smallest change that they take, to an address like Edge's wrapped ones. */
+const LEAST_CHANGE: Record<string, bigint> = {
+  bitcoin: BigInt(540),
+  dogecoin: BigInt(1000000),
+  litecoin: BigInt(5400)
 }
+/** What a payment of Bitcoin's kind weighs, as its plugin counts it. */
+const OUTPUT_BYTES = 32
+const bytesOf = (coins: number): number => 11 + 91 * coins + OUTPUT_BYTES
 /** Solana's nodes open no account with less, which its plugin does not say. */
 const MIN_SOLANA = BigInt(890880)
 /** The plugins that refuse to sign a payment too small to open an account. */
@@ -270,6 +272,9 @@ export class FakeChain {
         change += coin.value
       }
       change -= tx.amount + tx.fee
+      if (change > 0 && change < (LEAST_CHANGE[this.pluginId] ?? BigInt(0))) {
+        throw new Error('Blockbook Error: -26: dust')
+      }
     } else {
       const coin = tx.tokenId == null ? tx.amount + tx.fee : tx.fee
       if (
@@ -459,6 +464,8 @@ export class FakeEngine {
   readonly tokens = new Map<string, { code: string; decimals: number }>()
   /** What each private key of a sweep holds, by its address. */
   readonly paperKeys = new Map<string, string>()
+  /** Builds with the plugin's own fee, whatever fee it is told. */
+  ignoresFeeRate = false
   token = randomUUID()
   sessionId = randomUUID()
 
@@ -1255,16 +1262,34 @@ export class FakeEngine {
         : fee
     if (this.seen(wallet, null) < coin) throw insufficient()
 
+    // The UTXO plugins take a fee for each byte, if they are told one:
+    const { customNetworkFee, networkFeeOption } = spendInfo
+    const feeRate =
+      networkFeeOption === 'custom' && !this.ignoresFeeRate
+        ? Number(customNetworkFee.satPerByte)
+        : null
+    const feeFor = (bytes: number): bigint =>
+      BigInt(Math.ceil((feeRate ?? 0) * bytes))
     const coins: string[] = []
     let picked = BigInt(0)
+    let least = coin
     for (const [id, value] of chain.hasCoins ? wallet.coins : []) {
-      if (picked >= coin) break
+      if (picked >= least) break
       if (wallet.usedCoins.has(id)) continue
       coins.push(id)
       picked += value
+      if (feeRate != null) least = amount + feeFor(bytesOf(coins.length))
     }
-    const change = picked - coin
-    const isLost = change > 0 && change <= (LOST_CHANGE[pluginId] ?? BigInt(0))
+    if (chain.hasCoins && picked < least) throw insufficient()
+    const bytes = bytesOf(coins.length) + OUTPUT_BYTES
+    if (feeRate != null) fee = feeFor(bytes)
+    // Change that is not worth its own bytes goes into the fee:
+    const change = chain.hasCoins ? picked - amount - fee : BigInt(0)
+    const lost =
+      pluginId === 'cardano'
+        ? Number(MIN_CARDANO) - 1
+        : (feeRate ?? Number(fee) / bytes) * OUTPUT_BYTES
+    const isLost = Number(change) <= lost
     const tx: ChainTx = {
       txid: '',
       from: wallet.address,
@@ -1374,7 +1399,13 @@ export class FakeEngine {
       tx.number = signingNumber(wallet)
       handle.signedTx = signCosmos(Number(tx.number))
     } else if (COINS.has(pluginId) && pluginId !== 'cardano') {
-      handle.signedTx = signCoins(tx.coins, tx.amount)
+      const sum = tx.coins.reduce(
+        (all, id) => all + (wallet.coins.get(id) ?? BigInt(0)),
+        BigInt(0)
+      )
+      handle.signedTx = signCoins(tx.coins, tx.amount, {
+        change: sum - tx.amount - tx.fee
+      })
     } else {
       handle.signedTx = hash('bytes', handle.objectId)
     }
