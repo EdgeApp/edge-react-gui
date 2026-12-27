@@ -125,7 +125,7 @@ describe('cliShrinkwrap', () => {
         dist: { tarball: tgz('@scope/y', '1.0.0'), integrity: 'sha512-y' }
       }
     })
-    expect(filled).toBe(1)
+    expect(filled).toEqual({ count: 1, absent: new Set() })
     expect(asked).toEqual(['https://registry.npmjs.org/@scope%2fy/1.0.0'])
     expect(wrap.packages['node_modules/x/node_modules/@scope/y']).toEqual({
       version: '1.0.0',
@@ -213,7 +213,7 @@ describe('cliShrinkwrap, git dependencies', () => {
   it('keeps the commit a git dependency is pinned to, asking the registry nothing', async () => {
     const wrap = groestlLock()
     const { asked, fetchJson } = registry()
-    expect(await fillFromRegistry(wrap, fetchJson)).toBe(0)
+    expect((await fillFromRegistry(wrap, fetchJson)).count).toBe(0)
     expect(asked).toEqual([])
     expect(JSON.stringify(wrap)).toBe(JSON.stringify(groestlLock()))
     expect(shrinkwrapRefusals(groestlLock(), wrap)).toEqual([])
@@ -234,7 +234,7 @@ describe('cliShrinkwrap, git dependencies', () => {
       packages: Object.fromEntries(git.map(([key, e]) => [key, { ...e }]))
     }
     const { asked, fetchJson } = registry()
-    expect(await fillFromRegistry(wrap, fetchJson)).toBe(0)
+    expect((await fillFromRegistry(wrap, fetchJson)).count).toBe(0)
     expect(asked).toEqual([])
     expect(wrap.packages).toEqual(Object.fromEntries(git))
     for (const [, entry] of git)
@@ -576,7 +576,7 @@ describe('cliShrinkwrap, git dependencies', () => {
     const filled = await fillFromRegistry(wrap, async () => ({
       dist: { tarball: theirs, integrity: 'sha512-theirs' }
     }))
-    expect(filled).toBe(2)
+    expect(filled.count).toBe(2)
     expect(wrap.packages).toEqual({
       'node_modules/a': {
         version: '1.0.0',
@@ -609,7 +609,7 @@ describe('cliShrinkwrap, git dependencies', () => {
     })
     const wrap = lock()
     const { asked, fetchJson } = registry()
-    expect(await fillFromRegistry(wrap, fetchJson)).toBe(1)
+    expect((await fillFromRegistry(wrap, fetchJson)).count).toBe(1)
     expect(asked).toEqual(['https://registry.npmjs.org/a/1.0.0'])
     expect(wrap.packages['node_modules/a']).toEqual({
       version: '1.0.0',
@@ -617,7 +617,7 @@ describe('cliShrinkwrap, git dependencies', () => {
       integrity: 'sha512-registry-a'
     })
     expect(shrinkwrapRefusals(lock(), wrap)).toEqual([
-      'node_modules/b (b@1.0.0): no resolved URL and integrity'
+      'node_modules/b (b@1.0.0): no integrity'
     ])
     // Not where the app's lock records another URL.
     const app = lock()
@@ -774,6 +774,10 @@ describe('finishShrinkwrap', () => {
     // Asked for as a git repository, with no source in the app's lock.
     lock.packages['node_modules/g'] = { version: '1.0.0' }
     lock.packages['node_modules/private'] = { version: '1.0.0' }
+    lock.packages['node_modules/sourced'] = {
+      version: '1.0.0',
+      resolved: tgz('sourced', '1.0.0')
+    }
     const wrap: Lockfile = JSON.parse(JSON.stringify(lock))
     wrap.packages[groestlKey].version = '2.0.0'
     const { stage, appLockFile } = stageOf(wrap, lock)
@@ -787,8 +791,39 @@ describe('finishShrinkwrap', () => {
       [
         '  node_modules/g (g@1.0.0): asked for by node_modules/p as github:o/g, and pinned to no commit'
       ],
-      ['  node_modules/private (private@1.0.0): no resolved URL and integrity']
+      [
+        '  node_modules/private (private@1.0.0): no resolved URL and integrity, and the npm registry has no such version'
+      ],
+      [
+        '  node_modules/sourced (sourced@1.0.0): no integrity, and the npm registry has no such version'
+      ]
     ])
+  })
+
+  it('names the address when the registry cannot be reached or read', async () => {
+    const { stage, appLockFile } = stageOf(
+      lockWithElliptic(),
+      lockWithElliptic()
+    )
+    const url = 'https://registry.npmjs.org/elliptic/6.5.4'
+    const failed = Object.assign(new TypeError('fetch failed'), {
+      cause: new Error('getaddrinfo ENOTFOUND registry.npmjs.org')
+    })
+    global.fetch = (async () => {
+      throw failed
+    }) as any
+    await expect(main([stage, appLockFile])).rejects.toMatchObject({
+      message: `${url}: fetch failed (getaddrinfo ENOTFOUND registry.npmjs.org)`,
+      cause: failed
+    })
+    const page = Buffer.from('<html>proxy</html>')
+    global.fetch = (async () => ({
+      ok: true,
+      arrayBuffer: async () => page
+    })) as any
+    await expect(main([stage, appLockFile])).rejects.toThrow(
+      `${url}: Unexpected token`
+    )
   })
 
   it('needs a stage and the app’s lock', async () => {

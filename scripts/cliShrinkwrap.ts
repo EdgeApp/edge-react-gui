@@ -9,8 +9,8 @@
  * lock resolved with legacy peers), so this fills those in from the npm
  * registry for the exact version, which the registry never changes. A source
  * the lock does record is never replaced: a git dependency usually has no
- * integrity, and its `resolved` holds the commit the app pins, which the registry's
- * tarball of the same version does not satisfy.
+ * integrity, and its `resolved` holds the commit the app pins, which the
+ * registry's tarball of the same version does not satisfy.
  *
  * It then checks every entry the CLI's install places:
  *
@@ -154,18 +154,24 @@ export function dropUninstalled(lock: Lockfile): void {
 /** A registry document, or undefined when the registry does not have it. */
 export type FetchJson = (url: string) => Promise<any>
 
+export interface Filled {
+  /** How many entries it filled. */
+  count: number
+  /** The install paths of the entries the registry does not have. */
+  absent: Set<string>
+}
+
 /**
  * Fills what the lock leaves out of each downloaded entry, from the
  * registry's record of its exact version: the source of one that has none,
  * and the integrity of a registry source. Any other source stays as it is, and
  * so does an entry the registry does not have, for the checks to refuse.
- * Returns how many it filled.
  */
 export async function fillFromRegistry(
   lock: Lockfile,
   fetchJson: FetchJson,
   concurrency = 16
-): Promise<number> {
+): Promise<Filled> {
   const missing = Object.entries(lock.packages).filter(
     ([key, entry]) =>
       downloaded(key, entry) &&
@@ -174,7 +180,7 @@ export async function fillFromRegistry(
         (entry.integrity == null && entry.resolved.startsWith(REGISTRY)))
   )
   let next = 0
-  let filled = 0
+  const filled: Filled = { count: 0, absent: new Set() }
   const worker = async (): Promise<void> => {
     while (next < missing.length) {
       const [key, entry] = missing[next++]
@@ -183,7 +189,10 @@ export async function fillFromRegistry(
         entry.version
       )}`
       const found = await fetchJson(url)
-      if (found == null) continue
+      if (found == null) {
+        filled.absent.add(key)
+        continue
+      }
       const { dist } = found
       if (
         typeof dist?.tarball !== 'string' ||
@@ -193,7 +202,7 @@ export async function fillFromRegistry(
       }
       entry.resolved ??= dist.tarball
       entry.integrity ??= dist.integrity
-      ++filled
+      ++filled.count
     }
   }
   await Promise.all(Array.from({ length: concurrency }, worker))
@@ -203,7 +212,8 @@ export async function fillFromRegistry(
 /** Why the app's lock does not vouch for an entry, if it does not. */
 function entryRefusal(
   entry: LockEntry,
-  candidates: LockEntry[]
+  candidates: LockEntry[],
+  absent: boolean
 ): string | undefined {
   const { resolved, integrity } = entry
   if (candidates.length === 0) return "not a version the app's lock holds"
@@ -221,8 +231,13 @@ function entryRefusal(
       ? undefined
       : notTheApps
   }
-  if (resolved == null || integrity == null)
-    return 'no resolved URL and integrity'
+  if (resolved == null || integrity == null) {
+    const lacks = []
+    if (resolved == null) lacks.push('resolved URL')
+    if (integrity == null) lacks.push('integrity')
+    const why = absent ? ', and the npm registry has no such version' : ''
+    return `no ${lacks.join(' and ')}${why}`
+  }
   // The very file the app installs, or the registry's, for a version the
   // app's lock names without its source. An integrity it records must match.
   const vouched = candidates.some(
@@ -277,11 +292,13 @@ function effectiveSpec(
  * Every entry of the shrinkwrap the app's lock does not vouch for, every
  * dependency on a git repository that is pinned to no commit, and every
  * override whose ranges are not followed, which could hide such a dependency.
+ * `absent` is what fillFromRegistry found the registry to lack.
  */
 export function shrinkwrapRefusals(
   app: Lockfile,
   wrap: Lockfile,
-  manifest: StageManifest = {}
+  manifest: StageManifest = {},
+  absent: ReadonlySet<string> = new Set()
 ): string[] {
   const idOf = (key: string, entry: LockEntry): string =>
     `${packageName(key, entry)}@${String(entry.version)}`
@@ -318,7 +335,7 @@ export function shrinkwrapRefusals(
   for (const [key, entry] of Object.entries(wrap.packages)) {
     if (!downloaded(key, entry)) continue
     const id = idOf(key, entry)
-    const own = entryRefusal(entry, tested.get(id) ?? [])
+    const own = entryRefusal(entry, tested.get(id) ?? [], absent.has(key))
     const asked = unpinned.get(key)
     const reason = entry.resolved == null ? asked ?? own : own ?? asked
     if (reason != null) refusals.push(`${key} (${id}): ${reason}`)
@@ -333,8 +350,18 @@ const fetchRegistryJson: FetchJson = async url => {
   try {
     return JSON.parse((await fetchBytes(url)).toString('utf8'))
   } catch (error: unknown) {
-    if (error instanceof HttpError && error.status === 404) return
-    throw error
+    if (error instanceof HttpError) {
+      if (error.status === 404) return
+      throw error
+    }
+    // Neither fetch's own error nor JSON.parse's names the URL, and fetch
+    // keeps what went wrong in its cause.
+    const { cause, message } = error as { cause?: unknown; message?: string }
+    const reason = cause instanceof Error ? ` (${cause.message})` : ''
+    throw Object.assign(
+      new Error(`${url}: ${message ?? String(error)}${reason}`),
+      { cause: error }
+    )
   }
 }
 
@@ -412,7 +439,7 @@ export async function finishShrinkwrap(
   dropUninstalled(wrap)
   const filled = await fillFromRegistry(wrap, fetchJson)
   fs.writeFileSync(file, JSON.stringify(wrap, null, 2) + '\n')
-  const refusals = shrinkwrapRefusals(app, wrap, manifest)
+  const refusals = shrinkwrapRefusals(app, wrap, manifest, filled.absent)
   if (refusals.length > 0) {
     error(
       "The app's package-lock.json does not vouch for the staged package " +
@@ -424,7 +451,7 @@ export async function finishShrinkwrap(
   }
   const count = Object.keys(wrap.packages).length - 1
   log(
-    `npm-shrinkwrap.json: ${count} entries, each the app's (${filled} sources filled from the registry)`
+    `npm-shrinkwrap.json: ${count} entries, each the app's (${filled.count} sources filled from the registry)`
   )
   return 0
 }
