@@ -392,6 +392,8 @@ const SendComponent: React.FC<Props> = props => {
   const [maxSpendSetter, setMaxSpendSetter] = useState<number>(-1)
   // The plain send's amount modal writes every keystroke to `spendInfo`:
   const [isAmountModalOpen, setIsAmountModalOpen] = useState<boolean>(false)
+  // Max was pressed, and `spendInfo` does not hold its amount yet:
+  const [isMaxAmountPending, setIsMaxAmountPending] = useState<boolean>(false)
 
   // Send-to-address swap state (Stealth Send / cross-asset recipient). The
   // recipient asset defaults to the source asset (undefined); picking another
@@ -673,6 +675,10 @@ const SendComponent: React.FC<Props> = props => {
    */
   const selfPrivateAvailable = sourceAssetSupport?.hasSelfPrivate === true
 
+  // Read out here for the memo below: a max send writes its amount into the
+  // same `spendInfo` object, so depending on the object would miss it.
+  const sendNativeAmount = spendInfo.spendTargets[0].nativeAmount
+
   /**
    * The order size in USD, the unit Houdini states its minimums in. Priced off
    * whichever side the user fixed, so it matches the number they typed.
@@ -681,9 +687,7 @@ const SendComponent: React.FC<Props> = props => {
    */
   const orderUsdValue = React.useMemo<string | undefined>(() => {
     const useSendSide = guaranteedSide === 'send'
-    const nativeAmount = useSendSide
-      ? spendInfo.spendTargets[0].nativeAmount
-      : receiveNativeAmount
+    const nativeAmount = useSendSide ? sendNativeAmount : receiveNativeAmount
     const multiplier = useSendSide
       ? cryptoExchangeDenomination.multiplier
       : destExchangeDenom?.multiplier
@@ -711,7 +715,7 @@ const SendComponent: React.FC<Props> = props => {
     guaranteedSide,
     pluginId,
     receiveNativeAmount,
-    spendInfo,
+    sendNativeAmount,
     tokenId
   ])
 
@@ -1785,6 +1789,7 @@ const SendComponent: React.FC<Props> = props => {
       setProcessingAmountChanged(true)
       setSpendInfo({ ...spendInfo })
       setMaxSpendSetter(-1)
+      setIsMaxAmountPending(false)
       setFieldChanged(newField)
       needsScrollToEnd.current = true
     }
@@ -1824,6 +1829,9 @@ const SendComponent: React.FC<Props> = props => {
           onAmountsChanged={handleAmountsChanged(spendTarget)}
           onMaxSet={() => {
             setMaxSpendSetter(index)
+            setIsMaxAmountPending(true)
+            // Max pressed twice changes nothing else the calculation watches:
+            setSpendInfo({ ...spendInfo })
           }}
           onFeesChange={
             noChangeMiningFee === true ? undefined : handleFeesChange
@@ -2204,8 +2212,9 @@ const SendComponent: React.FC<Props> = props => {
   // mount seed found none), and when a blocked reason clears with nothing
   // else changing, as an amount raised past the private minimum does. A seed
   // waits for the plain amount modal to close, since arming under it would
-  // quote every further keystroke. One effect, so a render doing two of these
-  // seeds once and cannot flip the toggle back.
+  // quote every further keystroke, and for a max amount to be calculated, since
+  // arming before it would quote the amount Max replaces. One effect, so a
+  // render doing two of these seeds once and cannot flip the toggle back.
   const reseedStealthRef = React.useRef(true)
   const seededSwapSendAllowedRef = React.useRef(false)
   const seededBlockedRef = React.useRef(stealthBlockedReason != null)
@@ -2215,7 +2224,7 @@ const SendComponent: React.FC<Props> = props => {
       : recipientAssetKey(pickedRecipientAsset)
   const seededRecipientKeyRef = React.useRef(pickedRecipientKey)
   React.useEffect(() => {
-    if (isAmountModalOpen) return
+    if (isAmountModalOpen || isMaxAmountPending) return
     const becameAllowed = swapSendAllowed && !seededSwapSendAllowedRef.current
     seededSwapSendAllowedRef.current = swapSendAllowed
     const recipientChanged =
@@ -2241,6 +2250,7 @@ const SendComponent: React.FC<Props> = props => {
     swapSendAllowed,
     stealthBlockedReason,
     isAmountModalOpen,
+    isMaxAmountPending,
     seedStealth
   ])
 
@@ -3992,6 +4002,9 @@ const SendComponent: React.FC<Props> = props => {
         // over a perfectly good swap quote. Only a plain-send error is cleared
         // here; a swap error belongs to the quote effect.
         clearPlainSendError()
+        // A max that failed held Stealth back to keep that error on screen, so
+        // it lets go along with it:
+        setIsMaxAmountPending(false)
         return
       }
       pendingInsufficientFees.current = undefined
@@ -4000,6 +4013,7 @@ const SendComponent: React.FC<Props> = props => {
         if (spendInfo.spendTargets[0].publicAddress == null) {
           setEdgeTransaction(null)
           setMaxSpendSetter(-1)
+          setIsMaxAmountPending(false)
           setProcessingAmountChanged(false)
           return
         }
@@ -4007,6 +4021,10 @@ const SendComponent: React.FC<Props> = props => {
           spendInfo.spendTargets[0].nativeAmount = '0' // Some currencies error without a nativeAmount
           const maxSpendable = await coreWallet.getMaxSpendable(spendInfo)
           spendInfo.spendTargets[0].nativeAmount = maxSpendable
+          // A max that throws or is zero leaves this set until the next amount
+          // or a recipient asset that makes this a swap, since arming Stealth
+          // on it would replace the error with an empty swap:
+          if (maxSpendable !== '0') setIsMaxAmountPending(false)
         }
         if (spendInfo.spendTargets[0].nativeAmount == null) {
           flipInputModalRef.current?.setFees({

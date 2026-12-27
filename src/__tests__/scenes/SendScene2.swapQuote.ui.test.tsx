@@ -14,6 +14,8 @@ import {
   addEdgeCorePlugins,
   type EdgeAccount,
   type EdgeContext,
+  type EdgeCurrencyEngine,
+  type EdgeCurrencyPlugin,
   type EdgeCurrencyWallet,
   type EdgeSwapPlugin,
   type EdgeSwapRequest,
@@ -25,6 +27,7 @@ import { TextInput } from 'react-native'
 import { useDispatch } from 'react-redux'
 
 import { asExchangeInfo } from '../../actions/ExchangeInfoActions'
+import { ErrorCard } from '../../components/cards/ErrorCard'
 import { FlipInputModal2 } from '../../components/modals/FlipInputModal2'
 import type { RecipientAssetRow } from '../../components/modals/RecipientAssetListModal'
 import { EdgeRow } from '../../components/rows/EdgeRow'
@@ -50,6 +53,8 @@ jest.useRealTimers()
 
 const EVM_ADDRESS = '0xF0825Aec2c79189C6bB1FEe9293F9478103c9B9e'
 const OTHER_EVM_ADDRESS = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045'
+/** All the fake BTC wallet holds. Its engine leaves no room for a fee. */
+const BTC_BALANCE = '130000000'
 const BTC_ADDRESS = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq'
 
 const houdiniChains = asHoudiniChains({
@@ -87,6 +92,33 @@ const holdQuotes = (): (() => void) => {
   })
   return () => {
     release()
+  }
+}
+
+/** The Bitcoin wallet builds each transaction once this settles: */
+let spendGate: Promise<void> = Promise.resolve()
+
+/** The Bitcoin wallet fails each transaction with this: */
+let spendError: Error | undefined
+
+/** The Bitcoin engine, for a test that gives it its own max calculation: */
+let btcEngine: EdgeCurrencyEngine | undefined
+
+const fakeBtcPlugin = makeFakePlugin(btcCurrencyInfo)
+const slowBtcPlugin: EdgeCurrencyPlugin = {
+  ...fakeBtcPlugin,
+  async makeCurrencyEngine(walletInfo, opts) {
+    const engine = await fakeBtcPlugin.makeCurrencyEngine(walletInfo, opts)
+    const makeSpend = engine.makeSpend.bind(engine)
+    const slowSpend: Pick<EdgeCurrencyEngine, 'makeSpend'> = {
+      async makeSpend(spendInfo, opts) {
+        await spendGate
+        if (spendError != null) throw spendError
+        return await makeSpend(spendInfo, opts)
+      }
+    }
+    btcEngine = Object.assign(engine, slowSpend)
+    return btcEngine
   }
 }
 
@@ -140,7 +172,7 @@ beforeAll(async () => {
       ...avaxCurrencyInfo,
       walletType: 'wallet:avalanche-unused'
     }),
-    bitcoin: makeFakePlugin(btcCurrencyInfo),
+    bitcoin: slowBtcPlugin,
     ethereum: makeFakePlugin(ethCurrencyInfo),
     houdini: fakeHoudiniPlugin
   })
@@ -202,6 +234,7 @@ async function refreshExchangeInfo(raw: object): Promise<void> {
 interface OpenAmountModal {
   type: (text: string) => Promise<void>
   close: () => Promise<void>
+  pressMax: () => Promise<void>
 }
 
 /** What a test can do with, and read from, a rendered Swap & Send scene. */
@@ -212,6 +245,16 @@ interface SwapSend {
   recipient: () => string | undefined
   changeAddress: (publicAddress: string) => Promise<void>
   toggleStealth: () => Promise<void>
+  unmount: () => void
+}
+
+/** What a test can do with, and read from, a rendered plain send scene. */
+interface PlainSend {
+  pressRow: (title: string) => Promise<void>
+  changeAddress: (publicAddress: string) => Promise<void>
+  openAmount: () => Promise<OpenAmountModal>
+  isStealthOn: () => boolean
+  hasError: () => boolean
   unmount: () => void
 }
 
@@ -228,6 +271,11 @@ describe('SendScene2 swap quotes', () => {
   beforeEach(() => {
     requests.length = 0
     quoteGate = Promise.resolve()
+    spendGate = Promise.resolve()
+    spendError = undefined
+    if (btcEngine != null) {
+      Object.assign(btcEngine, { getMaxSpendable: undefined })
+    }
     recipientAmount = '12'
     amountModals.length = 0
     recipientAsset = 'Ethereum'
@@ -284,6 +332,13 @@ describe('SendScene2 swap quotes', () => {
                   const [input] = rendered.UNSAFE_getAllByType(TextInput)
                   await act(async () => {
                     fireEvent(input, 'submitEditing')
+                  })
+                  rendered.unmount()
+                },
+                // Max closes the modal by itself:
+                pressMax: async () => {
+                  await act(async () => {
+                    fireEvent.press(rendered.getByText(lstrings.string_max_cap))
                   })
                   rendered.unmount()
                 }
@@ -670,7 +725,11 @@ describe('SendScene2 swap quotes', () => {
     scene.unmount()
   })
 
-  it('waits for the plain amount modal to close before Stealth arms', async () => {
+  /**
+   * Opens a plain BTC send holding an amount under the private minimum, so
+   * Stealth is off even though the account saved it on.
+   */
+  const renderPlainSend = async (): Promise<PlainSend> => {
     if (btcWallet == null) throw new Error('No wallet')
     // The account saved Stealth on, but the served chains arrive only after an
     // amount under its minimum was entered:
@@ -705,14 +764,17 @@ describe('SendScene2 swap quotes', () => {
     const isStealthOn = (): boolean =>
       rendered.UNSAFE_getByProps({ label: lstrings.stealth_send_toggle }).props
         .value
-    await settle()
-    await act(async () => {
-      await rendered.UNSAFE_getByType(AddressTile2).props.onChangeAddress({
-        parsedUri: { publicAddress: BTC_ADDRESS },
-        addressEntryMethod: 'other'
+    const changeAddress = async (publicAddress: string): Promise<void> => {
+      await act(async () => {
+        await rendered.UNSAFE_getByType(AddressTile2).props.onChangeAddress({
+          parsedUri: { publicAddress },
+          addressEntryMethod: 'other'
+        })
       })
-    })
+      await settle()
+    }
     await settle()
+    await changeAddress(BTC_ADDRESS)
     const small = await openAmount()
     await small.type('1')
     await small.close()
@@ -721,8 +783,30 @@ describe('SendScene2 swap quotes', () => {
     })
     await settle()
     expect(isStealthOn()).toBe(false)
+    return {
+      pressRow: async title => {
+        const row = rendered
+          .UNSAFE_getAllByType(EdgeRow)
+          .find(candidate => candidate.props.title === title)
+        if (row == null) throw new Error(`No "${title}" row`)
+        await act(async () => {
+          await row.props.onPress?.()
+        })
+        await settle()
+      },
+      changeAddress,
+      openAmount,
+      isStealthOn,
+      hasError: () => rendered.UNSAFE_queryAllByType(ErrorCard).length > 0,
+      unmount: () => {
+        rendered.unmount()
+      }
+    }
+  }
 
-    const modal = await openAmount()
+  it('waits for the plain amount modal to close before Stealth arms', async () => {
+    const scene = await renderPlainSend()
+    const modal = await scene.openAmount()
     await modal.type('1234')
     await settle()
     expect(requests.length).toBe(0)
@@ -730,8 +814,109 @@ describe('SendScene2 swap quotes', () => {
     await modal.close()
     await settleUntil(() => requests.length > 0)
     await settle()
-    expect(isStealthOn()).toBe(true)
+    expect(scene.isStealthOn()).toBe(true)
     expect(requests.length).toBe(1)
-    rendered.unmount()
+    scene.unmount()
   })
+
+  // The amount left in the modal does not matter, only the max amount does:
+  it.each(['2', '1234'])(
+    'quotes once for the max amount after typing %p',
+    async typed => {
+      const scene = await renderPlainSend()
+      const modal = await scene.openAmount()
+      await modal.type(typed)
+      await settle()
+      expect(requests.length).toBe(0)
+
+      await modal.pressMax()
+      await settleUntil(() => requests.length > 0)
+      await settle(300)
+      expect(scene.isStealthOn()).toBe(true)
+      expect(requests.map(request => request.nativeAmount)).toEqual([
+        BTC_BALANCE
+      ])
+      scene.unmount()
+    }
+  )
+
+  it('waits for the max amount while the wallet is still building the typed one', async () => {
+    const scene = await renderPlainSend()
+    const modal = await scene.openAmount()
+    let release = (): void => {}
+    spendGate = new Promise(resolve => {
+      release = resolve
+    })
+    await modal.type('1234')
+    await modal.pressMax()
+    await settle(300)
+    expect(requests.length).toBe(0)
+
+    release()
+    await settleUntil(() => requests.length > 0)
+    await settle(300)
+    expect(requests.map(request => request.nativeAmount)).toEqual([BTC_BALANCE])
+    scene.unmount()
+  })
+
+  it.each([lstrings.stealth_you_send, lstrings.stealth_recipient_gets])(
+    'arms Stealth on a swap that follows a failed max: %s',
+    async title => {
+      const scene = await renderPlainSend()
+      const modal = await scene.openAmount()
+      spendError = new Error('No max amount')
+      await modal.pressMax()
+      await settleUntil(() => scene.hasError())
+      expect(scene.isStealthOn()).toBe(false)
+
+      spendError = undefined
+      await scene.pressRow(lstrings.stealth_recipient_receives)
+      await scene.changeAddress(EVM_ADDRESS)
+      await scene.pressRow(title)
+      const amount = await nextAmountModal()
+      await amount.type('1234')
+      await amount.close()
+      await settleUntil(() => requests.length > 0)
+      await settle(300)
+      expect(scene.isStealthOn()).toBe(true)
+      expect(requests.map(request => request.privacy)).toEqual(['required'])
+      scene.unmount()
+    }
+  )
+
+  // An engine with its own max calculation throws. For the others, the core
+  // turns the same failure into a max amount of zero:
+  it.each(['throws', 'is zero'])(
+    'keeps Stealth off and shows the error when the max amount %s',
+    async outcome => {
+      const scene = await renderPlainSend()
+      const modal = await scene.openAmount()
+      const error = new Error('No max amount')
+      spendError = error
+      if (outcome === 'throws' && btcEngine != null) {
+        Object.assign(btcEngine, {
+          getMaxSpendable: async () => {
+            throw error
+          }
+        })
+      }
+      await modal.pressMax()
+      await settleUntil(() => scene.hasError())
+      await settle(300)
+      expect(scene.isStealthOn()).toBe(false)
+      expect(scene.hasError()).toBe(true)
+      expect(requests.length).toBe(0)
+
+      // The next amount arms Stealth as usual:
+      spendError = undefined
+      const retry = await scene.openAmount()
+      await retry.type('1234')
+      await retry.close()
+      await settleUntil(() => requests.length > 0)
+      await settle(300)
+      expect(scene.isStealthOn()).toBe(true)
+      expect(requests.length).toBe(1)
+      scene.unmount()
+    }
+  )
 })
