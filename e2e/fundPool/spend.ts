@@ -1018,23 +1018,31 @@ export class Spender {
   /**
    * Looks in the funding wallet for every sweep of a key. One that shares a
    * coin with a sweep that landed can never land itself: it is not waited
-   * for, and an open one is closed as never sent.
+   * for, and an open one is closed as never sent. One that a person closed as
+   * never sent can still be taken by the chain. It counts until a later sweep
+   * spends its coins, and also after that when the wallet shows it.
    */
   async lookAtSweeps(keyHash: string): Promise<Sweeps> {
     const { ledger, stopping } = this.parts
-    const sweeps = ledger.state.paymentsFrom(keyHash).flatMap(payment => {
-      const { line, sentTxid, void: gone } = payment
+    const byTxid = new Map<
+      string,
+      { payment: IntentState; line: IntentLine; txid: string }
+    >()
+    for (const payment of ledger.state.paymentsFrom(keyHash)) {
+      const { line, sentTxid } = payment
       const txid = sentTxid ?? line.txid
-      return gone || txid == null ? [] : [{ payment, line, txid }]
-    })
+      // The last entry of one that was void and is sent again is the live one:
+      if (txid != null) byTxid.set(sameTxid(txid), { payment, line, txid })
+    }
+    const known = [...byTxid.values()]
     const heights = new Map<string, number>()
-    for (const walletId of new Set(sweeps.map(({ line }) => line.walletId))) {
+    for (const walletId of new Set(known.map(({ line }) => line.walletId))) {
       const shown = await stopping.whileRunning(
         async () =>
           await this.findTxs(
             walletId,
             null,
-            sweeps
+            known
               .filter(({ line }) => line.walletId === walletId)
               .map(({ line, txid }) => ({ txid, at: line.at }))
           )
@@ -1042,6 +1050,17 @@ export class Spender {
       for (const [txid, tx] of shown) heights.set(txid, tx.blockHeight)
     }
 
+    const live = new Set(
+      known.flatMap(({ payment, line }) =>
+        payment.void ? [] : line.coins ?? []
+      )
+    )
+    const sweeps = known.filter(
+      ({ payment, line, txid }) =>
+        !payment.void ||
+        heights.has(sameTxid(txid)) ||
+        line.coins?.some(coin => live.has(coin)) !== true
+    )
     const spent = new Set<string>()
     const landed = sweeps.filter(({ line, txid }) => {
       if ((heights.get(sameTxid(txid)) ?? 0) <= 0) return false
@@ -1050,13 +1069,13 @@ export class Spender {
     })
     const waiting = sweeps.filter(sweep => !landed.includes(sweep))
     for (const { payment, line, txid } of sweeps) {
-      const isShown = heights.has(sameTxid(txid))
-      if (!payment.saved && isShown) this.close(line, txid)
+      if (payment.saved || payment.void) continue
+      if (heights.has(sameTxid(txid))) this.close(line, txid)
     }
     const isBeaten = ({ line }: (typeof sweeps)[number]): boolean =>
       line.coins?.some(coin => spent.has(coin)) === true
     for (const { payment, line } of waiting.filter(isBeaten)) {
-      if (payment.saved) continue
+      if (payment.saved || payment.void) continue
       ledger.append({ kind: 'void', intent: line.id, reason: 'coins spent' })
     }
     const paymentsOf = (some: typeof sweeps): Payment[] =>
