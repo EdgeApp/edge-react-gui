@@ -21,19 +21,17 @@ const CLIENT_BUNDLE = process.env.EDGE_CLI_BIN
  *
  * Skipped unless `EDGE_CLI_BIN` names the bundle, as it does for the offline
  * suites. A `lib/` that is merely there may be old, or half written by a
- * build running beside `npm test`. `verify:bundle` runs this after its build.
+ * build running beside `npm test`. `verify:bundle` and `precommit:cli` each
+ * run this after a build of their own.
  */
 describe('the built client bundle', () => {
-  const source =
-    CLIENT_BUNDLE != null
-      ? fs.readFileSync(path.join(ROOT, CLIENT_BUNDLE), 'utf8')
-      : undefined
+  const bundleIt = CLIENT_BUNDLE == null ? it.skip : it
 
-  it('carries no translation table', () => {
-    if (source == null) {
-      console.log('EDGE_CLI_BIN is not set, so the bundle check did not run')
-      return
-    }
+  bundleIt('carries no translation table', () => {
+    const source = fs.readFileSync(
+      path.resolve(ROOT, CLIENT_BUNDLE ?? ''),
+      'utf8'
+    )
     // A long, distinctive sentence from two different tables, so a match is
     // the table itself and not a coincidence.
     const samples = [
