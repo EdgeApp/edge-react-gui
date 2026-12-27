@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { request as httpsRequest } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { afterEach } from 'node:test'
 
 import { ClientKeys, hashKey } from '../clientKeys'
 import { poolRoutes } from '../routes'
@@ -184,5 +185,23 @@ export class Service {
     return this.logs
       .filter(line => line.includes(' {'))
       .map(line => JSON.parse(line.slice(line.indexOf('{'))))
+  }
+}
+
+/**
+ * For a file of tests: opens services, and stops them all after each test. It
+ * comes before `closingPools`, since a service needs its pool to stop.
+ */
+export function closingServices(): typeof Service.open {
+  const open: Service[] = []
+  afterEach(async () => {
+    for (const { server, pool } of open.splice(0)) {
+      await pool.clock.run(server.stop())
+    }
+  })
+  return async (...args) => {
+    const service = await Service.open(...args)
+    open.push(service)
+    return service
   }
 }
