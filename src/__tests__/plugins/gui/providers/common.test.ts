@@ -1,6 +1,35 @@
 import { describe, expect, it } from '@jest/globals'
+import type { EdgeAddress, EdgeCurrencyWallet } from 'edge-core-js'
 
-import { isReturnUrl } from '../../../../plugins/gui/providers/common'
+import {
+  getPublicAddress,
+  isReturnUrl
+} from '../../../../plugins/gui/providers/common'
+
+describe('getPublicAddress', () => {
+  const makeWallet = (addresses: EdgeAddress[]): EdgeCurrencyWallet =>
+    ({ getAddresses: async () => addresses } as unknown as EdgeCurrencyWallet)
+  const segwit: EdgeAddress = {
+    addressType: 'segwitAddress',
+    publicAddress: 'bc1q'
+  }
+
+  it('prefers the publicAddress entry', async () => {
+    const legacy = { addressType: 'publicAddress', publicAddress: '3abc' }
+    const wallet = makeWallet([segwit, legacy])
+    expect(await getPublicAddress(wallet, null)).toBe('3abc')
+  })
+
+  it('falls back to the first address', async () => {
+    expect(await getPublicAddress(makeWallet([segwit]), null)).toBe('bc1q')
+  })
+
+  it('throws when the wallet has no address', async () => {
+    await expect(getPublicAddress(makeWallet([]), null)).rejects.toThrow(
+      'No addresses available'
+    )
+  })
+})
 
 describe('isReturnUrl', () => {
   it('matches the claimed deep.edge.app host per kind', () => {

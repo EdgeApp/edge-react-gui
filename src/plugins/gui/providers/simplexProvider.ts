@@ -23,6 +23,7 @@ import {
 import { addTokenToArray } from '../util/providerUtils'
 import {
   addExactRegion,
+  getPublicAddress,
   isDailyCheckDue,
   NOT_SUCCESS_TOAST_HIDE_MS,
   validateExactRegion
@@ -426,14 +427,12 @@ export const simplexProvider: FiatProviderFactory = {
             approveParams: FiatProviderApproveQuoteParams
           ): Promise<void> => {
             const { showUi, coreWallet } = approveParams
-            const receiveAddress = await coreWallet.getReceiveAddress({
-              tokenId: null
-            })
+            const publicAddress = await getPublicAddress(coreWallet, null)
 
             const data = {
               ts: Math.floor(Date.now() / 1000),
               euid: simplexUserId,
-              crad: receiveAddress.publicAddress,
+              crad: publicAddress,
               crcn: simplexCryptoCode,
               ficn: simplexFiatCode,
               fiam: goodQuote.fiat_money.amount

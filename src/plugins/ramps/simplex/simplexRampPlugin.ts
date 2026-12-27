@@ -9,7 +9,11 @@ import { CryptoAmount } from '../../../util/CryptoAmount'
 import { fetchInfo } from '../../../util/network'
 import { makeUuid } from '../../../util/rnUtils'
 import { FiatProviderError } from '../../gui/fiatProviderTypes'
-import { addExactRegion, validateExactRegion } from '../../gui/providers/common'
+import {
+  addExactRegion,
+  getPublicAddress,
+  validateExactRegion
+} from '../../gui/providers/common'
 import { addTokenToArray } from '../../gui/util/providerUtils'
 import { rampDeeplinkManager } from '../rampDeeplinkHandler'
 import type {
@@ -667,14 +671,12 @@ export const simplexRampPlugin: RampPluginFactory = (
             if (state == null) throw new Error('Plugin state not initialized')
             const { coreWallet } = params
 
-            const receiveAddress = await coreWallet.getReceiveAddress({
-              tokenId: null
-            })
+            const publicAddress = await getPublicAddress(coreWallet, null)
 
             const data: SimplexJwtData = {
               ts: Math.floor(Date.now() / 1000),
               euid: state.simplexUserId,
-              crad: receiveAddress.publicAddress,
+              crad: publicAddress,
               crcn: simplexCryptoCode,
               ficn: simplexFiatCode,
               fiam: goodQuote.fiat_money.amount

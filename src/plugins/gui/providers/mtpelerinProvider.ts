@@ -37,6 +37,7 @@ import {
   type FiatProviderQuote
 } from '../fiatProviderTypes'
 import type { FiatPluginOpenWebViewParams } from '../scenes/FiatPluginWebView'
+import { getPublicAddress } from './common'
 
 const GWEI = '1000000000'
 
@@ -541,9 +542,7 @@ export const mtpelerinProvider: FiatProviderFactory = {
             approveParams: FiatProviderApproveQuoteParams
           ): Promise<void> => {
             const { coreWallet, showUi } = approveParams
-            const { publicAddress } = await coreWallet.getReceiveAddress({
-              tokenId
-            })
+            const publicAddress = await getPublicAddress(coreWallet, tokenId)
 
             const getAddress = async (): Promise<string> => {
               return publicAddress
@@ -581,7 +580,7 @@ export const mtpelerinProvider: FiatProviderFactory = {
                       .then(address => {
                         sendResponse('onaddresses', [address], injectJs)
                       })
-                      .catch(e => {
+                      .catch((e: unknown) => {
                         throw e
                       })
                     break

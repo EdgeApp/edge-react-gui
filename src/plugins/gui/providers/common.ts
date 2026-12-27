@@ -1,4 +1,5 @@
 import { asObject, asString } from 'cleaners'
+import type { EdgeCurrencyWallet, EdgeTokenId } from 'edge-core-js'
 
 import type { FiatPluginRegionCode } from '../fiatPluginTypes'
 import {
@@ -132,6 +133,22 @@ export const addExactRegion = (
     }
     allowedCountryCodes[countryCode] = newCountry
   }
+}
+
+/**
+ * Returns the wallet's `publicAddress` entry, or its first address when the
+ * wallet has no entry of that type.
+ */
+export const getPublicAddress = async (
+  wallet: EdgeCurrencyWallet,
+  tokenId: EdgeTokenId
+): Promise<string> => {
+  const addresses = await wallet.getAddresses({ tokenId })
+  const address =
+    addresses.find(address => address.addressType === 'publicAddress') ??
+    addresses[0]
+  if (address == null) throw new Error('No addresses available')
+  return address.publicAddress
 }
 
 export const asStandardApiKeys = asObject({

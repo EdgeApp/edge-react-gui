@@ -38,7 +38,7 @@ import {
   type FiatProviderGetQuoteParams,
   type FiatProviderQuote
 } from '../fiatProviderTypes'
-import { makeCheckDue } from './common'
+import { getPublicAddress, makeCheckDue } from './common'
 import { ProviderSupportStore } from './ProviderSupportStore'
 
 const providerId = 'bity'
@@ -277,7 +277,7 @@ class BityError extends Error {
   }
 }
 
-const fetchBityQuote = async (bodyData: BityQuoteRequest) => {
+const fetchBityQuote = async (bodyData: BityQuoteRequest): Promise<any> => {
   const request = {
     method: 'POST',
     headers: {
@@ -356,7 +356,7 @@ const approveBityQuote = async (
 
   if (orderData.message_to_sign != null) {
     const { body } = orderData.message_to_sign
-    const { publicAddress } = await wallet.getReceiveAddress({ tokenId: null })
+    const publicAddress = await getPublicAddress(wallet, null)
     const signedMessage = isUtxoWallet(wallet)
       ? await wallet.signMessage(body, { otherParams: { publicAddress } })
       : await wallet.signBytes(utf8.parse(body), {
@@ -376,12 +376,11 @@ const approveBityQuote = async (
       throw new Error('Could not complete transaction. Code: 400')
     }
     if (signedTransactionResponse.status === 204) {
-      const bankDetailsReq = {
+      const bankDetailsReq: RequestInit = {
         method: 'GET',
         credentials: 'include'
       }
       const detailUrl = orderUrl + '/' + orderData.id
-      // @ts-expect-error
       const bankDetailRes = await fetch(detailUrl, bankDetailsReq)
       if (bankDetailRes.status === 200) {
         const bankDetailResJson = await bankDetailRes.json()
@@ -461,8 +460,8 @@ export const bityProvider: FiatProviderFactory = {
         if (isCheckDue()) {
           const response = await fetch(
             `https://exchange.api.bity.com/v2/currencies`
-          ).catch(e => undefined)
-          if (!response?.ok) {
+          ).catch(() => undefined)
+          if (response?.ok !== true) {
             console.error(
               `Bity getSupportedAssets response error: ${await response?.text()}`
             )
@@ -729,9 +728,7 @@ export const bityProvider: FiatProviderFactory = {
             // Bity only checks SEPA info format validity.
             // Home address and KYC is only required for sell.
 
-            const cryptoAddress = (
-              await coreWallet.getReceiveAddress({ tokenId: null })
-            ).publicAddress
+            const cryptoAddress = await getPublicAddress(coreWallet, null)
 
             await showUi.sepaForm({
               headerTitle: lstrings.sepa_form_title,
@@ -840,7 +837,7 @@ const completeSellOrder = async (
   showUi: FiatPluginUi,
   fiatCurrencyCode: string,
   tokenId: EdgeTokenId
-) => {
+): Promise<void> => {
   const {
     input,
     id,
@@ -903,7 +900,7 @@ const completeSellOrder = async (
 const completeBuyOrder = async (
   approveQuoteRes: BityApproveQuoteResponse,
   showUi: FiatPluginUi
-) => {
+): Promise<void> => {
   const {
     input,
     output,
@@ -1027,7 +1024,7 @@ const executeBuyOrderFetch = async (
   )
 }
 
-function isUtxoWallet(wallet: EdgeCurrencyWallet) {
+function isUtxoWallet(wallet: EdgeCurrencyWallet): boolean {
   return [
     'wallet:badcoin',
     'wallet:bitcoin',

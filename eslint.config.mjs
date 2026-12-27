@@ -450,10 +450,6 @@ export default [
 
       'src/plugins/borrow-plugins/plugins/aave/index.ts',
 
-      'src/plugins/gui/providers/bityProvider.ts',
-
-      'src/plugins/gui/providers/mtpelerinProvider.ts',
-
       'src/plugins/gui/RewardsCardPlugin.tsx',
 
       'src/plugins/gui/util/fetchRevolut.ts',
