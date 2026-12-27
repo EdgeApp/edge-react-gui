@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 
 import { NoPrice, Prices } from './prices'
-import { codeOf, Pool } from './test/helpers'
+import { Pool } from './test/helpers'
 
 describe('prices', () => {
   let pool: Pool
@@ -104,13 +104,15 @@ describe('prices', () => {
       { how: 'answer', body: { crypto: 7 } },
       { how: 'hang' }
     )
-    for (const code of [
-      'refused by the engine',
-      'engine unavailable',
-      'engine unavailable'
-    ]) {
-      const work = codeOf(pool.prices.rates(assets))
-      assert.equal(await pool.clock.run(work), code)
+    // An answer of its own is no refusal of a payment either:
+    for (const words of [/rates\/query answered NETWORK_ERROR/, /./, /./]) {
+      await pool.clock.run(
+        assert.rejects(pool.prices.rates(assets), (error: any) => {
+          assert.equal(error.code, 'engine unavailable')
+          assert.match(error.message, words)
+          return true
+        })
+      )
     }
   })
 })

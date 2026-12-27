@@ -2,7 +2,13 @@
 // so anything but a finite number above zero is no price. What needs a price
 // that is not there does not happen.
 
-import type { Asset, EngineClient, EngineWallet } from './engineClient'
+import {
+  type Asset,
+  type EngineClient,
+  EngineRefused,
+  EngineUnavailable,
+  type EngineWallet
+} from './engineClient'
 import { OwnError } from './errors'
 
 /** Something could not be priced. */
@@ -23,11 +29,15 @@ export class Prices {
 
   /**
    * In the order asked for; undefined for an asset with no price. A call that
-   * failed throws what the client threw.
+   * the engine refused is no refusal of a payment: there was no answer.
    */
   async rates(assets: Asset[]): Promise<Array<number | undefined>> {
     if (assets.length === 0) return []
-    const answers = await this.engine.rates(assets)
+    const answers = await this.engine.rates(assets).catch((error: unknown) => {
+      throw error instanceof EngineRefused
+        ? new EngineUnavailable(error.message)
+        : error
+    })
     return assets.map(({ pluginId, tokenId }) => {
       const answer = answers.find(
         rate => rate.pluginId === pluginId && rate.tokenId === tokenId
