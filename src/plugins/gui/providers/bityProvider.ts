@@ -20,6 +20,7 @@ import { lstrings } from '../../../locales/strings'
 import { getExchangeDenom } from '../../../selectors/DenominationSelectors'
 import type { HomeAddress, SepaInfo } from '../../../types/FormTypes'
 import type { StringMap } from '../../../types/types'
+import { CryptoAmount } from '../../../util/CryptoAmount'
 import { utf8 } from '../../../util/encoding'
 import { removeIsoPrefix } from '../../../util/utils'
 import { SendErrorBackPressed } from '../fiatPlugin'
@@ -831,7 +832,7 @@ export const bityProvider: FiatProviderFactory = {
  * Transition to the send scene pre-populted with the payment address from the
  * previously opened/approved sell order
  */
-const completeSellOrder = async (
+export const completeSellOrder = async (
   approveQuoteRes: BityApproveQuoteResponse,
   coreWallet: EdgeCurrencyWallet,
   showUi: FiatPluginUi,
@@ -891,6 +892,20 @@ const completeSellOrder = async (
     ]
   }
   await showUi.send({ walletId: coreWallet.id, spendInfo, tokenId })
+  await showUi.trackConversion('Sell_Success', {
+    conversionValues: {
+      conversionType: 'sell',
+      destFiatCurrencyCode: fiatCurrencyCode,
+      destFiatAmount: fiatAmount,
+      sourceAmount: new CryptoAmount({
+        currencyConfig: coreWallet.currencyConfig,
+        tokenId,
+        nativeAmount
+      }),
+      fiatProviderId: providerId,
+      orderId: id
+    }
+  })
 }
 
 /**
