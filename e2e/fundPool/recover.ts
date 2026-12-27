@@ -6,6 +6,7 @@
 //   - The caller deletes a key once it hears `recovered`, `empty` or `dust`. So
 //     each of them needs a current view and one of the engine's exact answers.
 //     Anything else is `failed`, and the next call goes on with the same key.
+//     A key that sent nothing passes the test of the archive besides.
 //   - Nobody else has a lone WIF, so it is `recovered` only when its sweep is
 //     in a block. The account keeps every wallet's key, so a payment out of
 //     one that never lands is found again before the wallet is archived.
@@ -98,6 +99,8 @@ interface Job {
   sending?: string
   sent: KeyResult['sent']
   dust: KeyResult['dust']
+  /** How much of the coin the last look left, if it had none to send. */
+  coinLeft?: string
   /** Nothing is left to send. Until then its key has failed. */
   over: boolean
   /** Why it failed. Nothing more is done with it in this call. */
@@ -294,6 +297,10 @@ export class Recoveries {
           await this.sweep(job, job.wif)
         } else if (read.has(job)) {
           await this.bringHome(job, checkTime)
+          // With nothing sent, the answer is that the key holds nothing:
+          if (job.sent.length === 0 && job.coinLeft != null) {
+            await holdings.checkEmptied(job.chain, walletOf(job), job.coinLeft)
+          }
         } else {
           const walletId = walletOf(job)
           const error: unknown = errors.has(walletId)
@@ -378,10 +385,9 @@ export class Recoveries {
 
     const stored = formatOf(await engine.rawPrivateKey(walletId))
     if (!isSameFormat(format, stored)) {
-      // It has other addresses than the key's own, and no retry can mend that:
-      await this.archive(walletId).catch((error: unknown) => {
-        this.logLeft(walletId, error)
-      })
+      // It has other addresses than the key's own, and no retry can mend that.
+      // They can have money of the same seed's right file, so the upkeep
+      // empties the wallet before it is archived:
       throw new KeyFailed('the import has another format or coin type')
     }
   }
@@ -490,6 +496,7 @@ export class Recoveries {
     const walletId = walletOf(job)
     const sent = new Set<string>()
     const refused = new Map<string, unknown>()
+    job.coinLeft = undefined
     for (;;) {
       checkTime()
       const held = await holdings.read(chain, walletId)
@@ -500,7 +507,10 @@ export class Recoveries {
       // The coin last, since it pays for the tokens:
       if (token == null && refused.size > 0) break
       const next = token ?? held.find(({ tokenId }) => tokenId == null)
-      if (next == null) break
+      if (next == null) {
+        job.coinLeft = '0'
+        break
+      }
       const { tokenId, nativeAmount } = next
       if (tokenId != null && sent.has(tokenId)) {
         if (!isRest(ledger.state, walletId, next)) {
@@ -534,6 +544,7 @@ export class Recoveries {
           if (job.sent.every(payment => payment.currency !== currency)) {
             this.enterDust(job, null, nativeAmount)
           }
+          job.coinLeft = nativeAmount
           break
         }
         if (cannotPay(error)) {
@@ -629,7 +640,7 @@ export class Recoveries {
    * confirmed. One that is not by then is left to the next call or the upkeep.
    */
   private async archiveAll(jobs: Job[], checkTime: () => void): Promise<void> {
-    const { spender } = this.parts
+    const { holdings, spender } = this.parts
     const inTime = (): boolean => {
       try {
         checkTime()
@@ -662,23 +673,16 @@ export class Recoveries {
         job.over = true
       })
       const walletId = walletOf(job)
-      if (job.reason != null || !inTime()) continue
+      const { chain, coinLeft, reason } = job
+      if (reason != null || !inTime()) continue
       // Not one that has a payment on its way again:
-      if (!spender.isCurrent(walletId)) continue
+      if (coinLeft == null || !spender.isCurrent(walletId)) continue
       try {
-        await spender.checkLanded(walletId)
-        await this.archive(walletId)
+        await holdings.archive(chain, walletId, coinLeft)
       } catch (error) {
         this.logLeft(walletId, error)
       }
     }
-  }
-
-  private async archive(walletId: string): Promise<void> {
-    const { engine, ledger, stopping } = this.parts
-    stopping.check()
-    await engine.setArchived(walletId, true)
-    ledger.append({ kind: 'archived', walletId })
   }
 
   private logLeft(walletId: string, error: unknown): void {

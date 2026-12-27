@@ -1225,19 +1225,18 @@ export class Spender {
 
   /**
    * The same for several wallets, with one look at all of them every five
-   * seconds. It is over when every view is current, or at the limit: ask
+   * seconds. Each one is read again, whatever it had read before. It is over
+   * when every view is current, or at the limit: ask
    * `isCurrent` which ones are. Answers why the last look at a wallet failed.
    */
   async makeAllCurrent(order: ViewsOrder): Promise<Map<string, unknown>> {
     const { clock, stopping } = this.parts
     const limit = { passed: false }
     const readings = [...order.walletIds].map(
-      (walletId): Reading => ({
-        walletId,
-        since: 0,
-        isNew: order.made.has(walletId)
-      })
+      (walletId): Reading => ({ walletId, isNew: order.made.has(walletId) })
     )
+    // Two readings of one wallet would begin each other's view again:
+    for (const { walletId } of readings) this.endReading(walletId)
     await stopping.whileRunning(async () => {
       await new Promise<void>((resolve, reject) => {
         const cancel = clock.after(order.limitMs, () => {
@@ -1372,15 +1371,11 @@ export class Spender {
         const wallet = currencyWallets.find(
           ({ walletId }) => walletId === reading.walletId
         )
-        if (wallet == null || isOver()) return
-        if (await prepare(wallet)) {
-          this.views.delete(reading.walletId)
-          reading.view = undefined
-          reading.isNew = false
-        } else if (
-          begun.has(reading) &&
-          (await this.finishView(reading, wallet, limit))
-        ) {
+        // Its tokens change only after its view has them written down, so a
+        // change is seen whatever its call was answered:
+        if (wallet == null || isOver() || !begun.has(reading)) return
+        if (await prepare(wallet)) return
+        if (await this.finishView(reading, wallet, limit)) {
           readings.delete(reading)
           reading.error = undefined
         }
