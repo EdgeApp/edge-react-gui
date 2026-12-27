@@ -514,13 +514,13 @@ function settle(
         throw new CommandError(
           `The chain can still take this payment. Say so again after ${new Date(
             until
-          ).toISOString()}, and only when this is true. ${words}`
+          ).toISOString()}, and only when this is true. ${words}. If it is there, enter it with --sent`
         )
       }
       ledger.append({ kind: 'void', intent: intentId, reason: 'settled' })
       print(`${what} is entered as not sent, and its fee is given back`)
       print(
-        `This must be true, or the payment can be made twice. ${words}. If it is not, leave the service stopped and ask for help`
+        `This must be true, or the payment can be made twice. ${words}. If any of it is not true, leave the service stopped and ask for help`
       )
       return 0
     }
