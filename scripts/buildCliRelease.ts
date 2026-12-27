@@ -63,10 +63,11 @@ export interface CliNodeRuntime {
  * release's SHASUMS256.txt.asc only after verifying its signature with a
  * key from https://github.com/nodejs/release-keys (`gpg --verify`), and
  * change them here in a reviewed commit, with the version of npm it
- * carries, which cliShrinkwrap.ts tries the staged package with. Then install a release built with
- * it and check that npm logs one tarball fetch per shrinkwrap entry and
- * starts no second npm: install.sh relies on npm's internal
- * `_PACOTE_NO_PREPARE_`, and a runtime whose npm lacks it is refused.
+ * carries, which cliShrinkwrap.ts tries the staged package with. Then
+ * install a release built with it and check that npm logs one tarball fetch
+ * per shrinkwrap entry and starts no second npm: install.sh relies on npm's
+ * internal `_PACOTE_NO_PREPARE_`, and a runtime whose npm lacks it is
+ * refused.
  *
  * 22.24.0: SHASUMS256.txt.asc signed by 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356.
  */

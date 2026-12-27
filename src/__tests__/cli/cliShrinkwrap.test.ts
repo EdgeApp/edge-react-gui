@@ -716,6 +716,8 @@ describe('finishShrinkwrap', () => {
   afterEach(() => {
     global.fetch = realFetch
     process.env.PATH = realPath
+    // jestSetup.js makes console's functions mocks, whose calls a restore keeps.
+    jest.clearAllMocks()
     jest.restoreAllMocks()
     for (const dir of dirs.splice(0))
       fs.rmSync(dir, { recursive: true, force: true })
@@ -824,6 +826,23 @@ describe('finishShrinkwrap', () => {
     expect(checkInstall).not.toHaveBeenCalled()
   })
 
+  it('refuses a git source whose prepare script would run, or is unknown', async () => {
+    const { stage, appLockFile } = stageOf(groestlLock(), groestlLock())
+    install(stage, groestlKey, { scripts: { prepare: 'grunt' } })
+    fs.rmSync(path.join(stage, bs58Key), { recursive: true })
+    const errors: string[] = []
+    const checkInstall = jest.fn(async () => {})
+    const code = await finishShrinkwrap(stage, appLockFile, {
+      fetchJson: registry().fetchJson,
+      checkInstall,
+      error: text => errors.push(text)
+    })
+    expect(code).toBe(1)
+    expect(errors[0]).toContain('have a `prepare` script')
+    expect(errors.slice(1).sort()).toEqual([`  ${bs58Git}`, `  ${groestlGit}`])
+    expect(checkInstall).not.toHaveBeenCalled()
+  })
+
   it('fails when the install does', async () => {
     const { stage, appLockFile } = stageOf(groestlLock(), groestlLock())
     const logs: string[] = []
@@ -896,18 +915,15 @@ describe('finishShrinkwrap', () => {
     expect((await failure()).message).toMatch(/\(spawn npm ENOENT\)$/)
   })
 
-  it('refuses a git source whose prepare script would run, or is unknown', async () => {
+  it('tries the install by default, and fails with npm’s output', async () => {
     const { stage, appLockFile } = stageOf(groestlLock(), groestlLock())
-    install(stage, groestlKey, { scripts: { prepare: 'grunt' } })
-    fs.rmSync(path.join(stage, bs58Key), { recursive: true })
-    const errors: string[] = []
-    const code = await finishShrinkwrap(stage, appLockFile, {
-      fetchJson: registry().fetchJson,
-      error: text => errors.push(text)
-    })
-    expect(code).toBe(1)
-    expect(errors[0]).toContain('have a `prepare` script')
-    expect(errors.slice(1).sort()).toEqual([`  ${bs58Git}`, `  ${groestlGit}`])
+    jest.spyOn(console, 'log').mockImplementation(() => {})
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {})
+    standInNpm(onCi('echo "npm error code EUSAGE" >&2; exit 1'))
+    expect(await main([stage, appLockFile])).toBe(1)
+    expect(error.mock.calls).toEqual([
+      [expect.stringMatching(/\(exit code 1\).*\nnpm error code EUSAGE$/)]
+    ])
   })
 
   it('retries the registry twice, then fails', async () => {
