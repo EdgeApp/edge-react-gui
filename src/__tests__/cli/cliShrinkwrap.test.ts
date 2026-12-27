@@ -500,6 +500,39 @@ describe('cliShrinkwrap, git dependencies', () => {
     expect(notGit.filter(isGitSpec)).toEqual([])
   })
 
+  it('replaces neither a source nor an integrity the lock records', async () => {
+    const lock = (): Lockfile => ({
+      packages: {
+        'node_modules/a': { version: '1.0.0', resolved: tgz('a', '1.0.0') },
+        'node_modules/b': { version: '1.0.0', integrity: 'sha512-app-b' }
+      }
+    })
+    const wrap = lock()
+    const theirs = 'https://registry.npmjs.org/other.tgz'
+    const filled = await fillFromRegistry(wrap, async () => ({
+      dist: { tarball: theirs, integrity: 'sha512-theirs' }
+    }))
+    expect(filled).toBe(2)
+    expect(wrap.packages).toEqual({
+      'node_modules/a': {
+        version: '1.0.0',
+        resolved: tgz('a', '1.0.0'),
+        integrity: 'sha512-theirs'
+      },
+      'node_modules/b': {
+        version: '1.0.0',
+        resolved: theirs,
+        integrity: 'sha512-app-b'
+      }
+    })
+    expect(shrinkwrapRefusals(lock(), wrap)).toEqual([])
+    // An integrity recorded without its source still has to match.
+    wrap.packages['node_modules/b'].integrity = 'sha512-theirs'
+    expect(shrinkwrapRefusals(lock(), wrap)).toEqual([
+      `node_modules/b (b@1.0.0): ${theirs} is not the source the app's lock records`
+    ])
+  })
+
   it('gives an integrity to a registry source only', async () => {
     const lock = (): Lockfile => ({
       packages: {

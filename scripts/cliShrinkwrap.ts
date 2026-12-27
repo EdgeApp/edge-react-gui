@@ -8,8 +8,8 @@
  * app's entries carry no `resolved` or `integrity` (npm leaves them out of a
  * lock resolved with legacy peers), so this fills those in from the npm
  * registry for the exact version, which the registry never changes. A source
- * the lock does record is never replaced: a git dependency has no integrity,
- * and its `resolved` holds the commit the app pins, which the registry's
+ * the lock does record is never replaced: a git dependency usually has no
+ * integrity, and its `resolved` holds the commit the app pins, which the registry's
  * tarball of the same version does not satisfy.
  *
  * It then checks every entry the CLI's install places:
@@ -223,13 +223,14 @@ function entryRefusal(
   }
   if (resolved == null || integrity == null)
     return 'no resolved URL and integrity'
-  const vouched = candidates.some(a =>
-    a.resolved == null
-      ? // A version the app's lock names without its source: the registry's.
-        resolved.startsWith(REGISTRY)
-      : // The very file the app installs.
-        a.resolved === resolved &&
-        (a.integrity == null || a.integrity === integrity)
+  // The very file the app installs, or the registry's, for a version the
+  // app's lock names without its source. An integrity it records must match.
+  const vouched = candidates.some(
+    a =>
+      (a.resolved == null
+        ? resolved.startsWith(REGISTRY)
+        : a.resolved === resolved) &&
+      (a.integrity == null || a.integrity === integrity)
   )
   return vouched ? undefined : notTheApps
 }
