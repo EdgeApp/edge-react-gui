@@ -22,7 +22,6 @@ import { canVoidSaved, Ledger, type NewEntry } from './ledger'
 import { leastPaid, PLUGIN_IDS } from './plugins'
 import { pinOf, STATUSES } from './server'
 import { FakeEngine } from './test/fakeEngine'
-import { PLUGINS } from './test/helpers'
 import {
   chainSettings,
   freePort,
@@ -514,7 +513,7 @@ describe('settle', () => {
   })
 
   it('takes back a saved payment on each chain that counts, and on no other', async () => {
-    for (const pluginId of PLUGINS) {
+    for (const pluginId of PLUGIN_IDS) {
       aheadMs = 0
       const pool = installPool(place())
       enter(
