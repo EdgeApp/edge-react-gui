@@ -487,11 +487,15 @@ export const bityProvider: FiatProviderFactory = {
         if (isCheckDue()) {
           const response = await fetch(
             `https://exchange.api.bity.com/v2/currencies`
-          ).catch(() => undefined)
+          ).catch((error: unknown) => {
+            console.warn('Bity getSupportedAssets fetch error:', error)
+          })
           if (response?.ok !== true) {
-            console.error(
-              `Bity getSupportedAssets response error: ${response?.status}`
-            )
+            if (response != null) {
+              console.warn(
+                `Bity getSupportedAssets response error: ${response.status}`
+              )
+            }
             isCheckDue(true)
             return supportedAssets.getFiatProviderAssetMap({
               direction,

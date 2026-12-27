@@ -112,9 +112,30 @@ describe('Bity provider', () => {
     global.fetch = (async () => {
       throw new Error('offline')
     }) as unknown as typeof fetch
+    const logged = jest.spyOn(console, 'warn').mockImplementation(() => {})
     const provider = await makeProvider()
     const assets = await provider.getSupportedAssets(assetQuery)
     expect(assets.crypto).toEqual({})
+    expect(logged).toHaveBeenCalledWith(
+      'Bity getSupportedAssets fetch error:',
+      new Error('offline')
+    )
+    logged.mockRestore()
+  })
+
+  it('logs the status when Bity refuses the currency list', async () => {
+    global.fetch = (async () => ({
+      ok: false,
+      status: 503
+    })) as unknown as typeof fetch
+    const logged = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    const provider = await makeProvider()
+    const assets = await provider.getSupportedAssets(assetQuery)
+    expect(assets.crypto).toEqual({})
+    expect(logged).toHaveBeenCalledWith(
+      'Bity getSupportedAssets response error: 503'
+    )
+    logged.mockRestore()
   })
 
   interface FakeReply {
