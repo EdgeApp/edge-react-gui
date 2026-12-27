@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { COUNTING_PLUGINS } from './ledger'
-import { signedCoins, signedNumber } from './signedWith'
+import { PLUGIN_IDS, rulesOf, signedNumber } from './plugins'
+import { signedCoins } from './signedWith'
 import { signCoins, signCosmos, signStellar, signXrp } from './test/signPayment'
 
 const COSMOS = ['cosmoshub', 'osmosis', 'thorchainrune']
