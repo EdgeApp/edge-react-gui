@@ -1,6 +1,6 @@
 import { gt, mul, toBns, toFixed } from 'biggystring'
 import { asMaybe } from 'cleaners'
-import { format } from 'date-fns'
+import { format, formatDuration, type Locale } from 'date-fns'
 import { getLocales, getNumberFormatSettings } from 'react-native-localize'
 import { sprintf } from 'sprintf-js'
 
@@ -34,6 +34,8 @@ export const SHORT_DATE_FMT: string = 'PP' // Apr 29, 1453
 
 const NATIVE_DECIMAL_SEPARATOR = '.'
 const NUMBER_GROUP_SIZE = 3
+const MS_PER_MINUTE = 60 * 1000
+const MS_PER_HOUR = 60 * MS_PER_MINUTE
 export const locale: IntlLocaleType = { ...EN_US_LOCALE }
 
 // Set the locale at boot:
@@ -275,6 +277,42 @@ export function formatTime(date: Date): string {
  */
 export function formatTimeDate(date: Date, dateFormat?: string): string {
   return `${formatTime(date)}, ${formatDate(date, dateFormat)}`
+}
+
+/**
+ * Formats a duration in the user's language with its two largest units,
+ * such as "13 days, 5 hours". Rounds up, so something that is ready after this
+ * long is never promised too early.
+ */
+export function formatTimeLeft(durationMs: number): string {
+  const minutes = Math.max(1, Math.ceil(durationMs / MS_PER_MINUTE))
+  const hours = Math.ceil(durationMs / MS_PER_HOUR)
+  return formatDuration(
+    // Round before picking the units, so 59.5 minutes is "1 hour":
+    minutes < 24 * 60
+      ? { hours: Math.floor(minutes / 60), minutes: minutes % 60 }
+      : { days: Math.floor(hours / 24), hours: hours % 24 },
+    { delimiter: ', ', locale: getDateFnsLocale() }
+  )
+}
+
+/**
+ * Finds the date-fns locale for the user's language, or undefined for English.
+ */
+const getDateFnsLocale = (): Locale | undefined => {
+  const languageTag = locale.localeIdentifier.replace(/_/g, '-')
+  const [language] = languageTag.split('-')
+  const localeMap: Record<string, Locale | undefined> = locales
+
+  // Chinese tags can name a script, a region, or both, such as zh-Hans-HK.
+  // The region only matters if there is no script:
+  if (language === 'zh') {
+    const isTraditional =
+      /-Hant\b/.test(languageTag) ||
+      (/-(TW|HK|MO)\b/.test(languageTag) && !/-Hans\b/.test(languageTag))
+    return isTraditional ? locales['zh-TW'] : locales['zh-CN']
+  }
+  return localeMap[languageTag] ?? localeMap[language]
 }
 
 export function setIntlLocale(l: IntlLocaleType): void {

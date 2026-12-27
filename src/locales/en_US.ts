@@ -1913,7 +1913,8 @@ const strings = {
   stake_amount_reclaim_1s: 'Amount of %1$s to Reclaim',
   stake_reclaimable_1s: '%1$s Pending Reclaim',
   stake_change_reclaim_success: 'Reclaim transaction sent successfully',
-  stake_reclaim_available_in_2s: 'Your unstaked %1$s can be reclaimed in %2$s.',
+  stake_reclaim_time_left_2s:
+    'Time until you can reclaim your unstaked %1$s: %2$s',
   stake_reclaim_unstake_first_2s:
     'Unstake %1$s first. Reclaiming is available %2$s after unstaking.',
   stake_duration_2s: '%1$s, %2$s',

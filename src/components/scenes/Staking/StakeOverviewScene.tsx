@@ -28,16 +28,18 @@ import {
   enableStakeTokens,
   formatStakeDuration,
   getAllocationLocktimeMessage,
+  getClaimBlockedMessage,
   getPolicyIconUris,
   getPolicyTitleName,
   getPositionAllocations,
-  getSoonestUnlockMs,
   MS_PER_DAY
 } from '../../../util/stakeUtils'
+import { snooze } from '../../../util/utils'
 import { SceneButtons } from '../../buttons/SceneButtons'
 import { AlertCardUi4 } from '../../cards/AlertCard'
 import { InfoCardCarousel } from '../../cards/InfoCardCarousel'
 import { StakingReturnsCard } from '../../cards/StakingReturnsCard'
+import { TOAST_FADE_MS } from '../../common/AirshipToast'
 import { fadeInDown10 } from '../../common/EdgeAnim'
 import { SceneWrapper } from '../../common/SceneWrapper'
 import { withWallet } from '../../hoc/withWallet'
@@ -57,6 +59,9 @@ export interface StakeOverviewParams {
   stakePolicyId: string
   walletId: string
 }
+
+// Long enough to read a two-sentence toast
+const CLAIM_TOAST_MS = 5000
 
 type DenomMap = Record<string, EdgeDenomination>
 
@@ -116,6 +121,10 @@ const StakeOverviewSceneComponent: React.FC<Props> = props => {
   // A policy may replace the default reward wording of the claim action
   const claimLabel =
     stakePolicy?.claimLanguage?.actionLabel ?? lstrings.stake_claim_rewards
+
+  // True from a press of the disabled claim button until its toast closes, so
+  // repeated presses do not stack toasts
+  const isClaimToastActive = React.useRef(false)
 
   // Hooks
 
@@ -211,28 +220,28 @@ const StakeOverviewSceneComponent: React.FC<Props> = props => {
       }
     }
 
-  // Explains why the claim action is disabled for policies with a lock delay
+  // Explains why the claim action is disabled for policies with a lock delay.
+  // Reads a fresh position first, since the stored one can be a minute old:
   const handleDisabledClaimPress = useHandler(() => {
-    if (stakePolicy?.unstakeLockDays == null) return
-    const currencyCode = stakePolicy.stakeAssets[0].currencyCode
-    const unlockMs = getSoonestUnlockMs(rewardAllocations)
-    if (unlockMs != null) {
-      showToast(
-        sprintf(
-          lstrings.stake_reclaim_available_in_2s,
-          currencyCode,
-          formatStakeDuration(unlockMs)
+    if (stakePolicy == null || isClaimToastActive.current) return
+    isClaimToastActive.current = true
+    dispatch(updateStakingPosition(stakePlugin, stakePolicyId, wallet, account))
+      .then(async freshPosition => {
+        const message = getClaimBlockedMessage(
+          stakePolicy,
+          freshPosition,
+          wallet.syncStatus.totalRatio
         )
-      )
-      return
-    }
-    showToast(
-      sprintf(
-        lstrings.stake_reclaim_unstake_first_2s,
-        currencyCode,
-        formatStakeDuration(stakePolicy.unstakeLockDays * MS_PER_DAY)
-      )
-    )
+        if (message == null) return
+        showToast(message, CLAIM_TOAST_MS)
+        await snooze(CLAIM_TOAST_MS + TOAST_FADE_MS)
+      })
+      .catch((error: unknown) => {
+        showError(error)
+      })
+      .finally(() => {
+        isClaimToastActive.current = false
+      })
   })
 
   // Renderers
@@ -345,7 +354,8 @@ const StakeOverviewSceneComponent: React.FC<Props> = props => {
                     label: claimLabel,
                     disabled: !canClaim,
                     onDisabledPress:
-                      stakePolicy.unstakeLockDays == null
+                      stakePolicy.unstakeLockDays == null ||
+                      stakePosition == null
                         ? undefined
                         : handleDisabledClaimPress,
                     onPress: handleModifyPress('claim')

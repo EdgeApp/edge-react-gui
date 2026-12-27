@@ -1,7 +1,15 @@
 import { describe, expect, test } from '@jest/globals'
 
-import type { PositionAllocation } from '../plugins/stake-plugins/types'
-import { formatStakeDuration, getSoonestUnlockMs } from '../util/stakeUtils'
+import type {
+  PositionAllocation,
+  StakePolicy,
+  StakePosition
+} from '../plugins/stake-plugins/types'
+import {
+  formatStakeDuration,
+  getClaimBlockedMessage,
+  getSoonestUnlockMs
+} from '../util/stakeUtils'
 
 const MINUTE = 60 * 1000
 const HOUR = 60 * MINUTE
@@ -74,5 +82,104 @@ describe('formatStakeDuration', () => {
   test('less than a minute', () => {
     expect(formatStakeDuration(59 * 1000)).toBe('less than a minute')
     expect(formatStakeDuration(0)).toBe('less than a minute')
+  })
+})
+
+describe('getClaimBlockedMessage', () => {
+  const stakePolicy: StakePolicy = {
+    apy: 0,
+    stakePolicyId: 'test',
+    stakeProviderInfo: {
+      displayName: 'Test',
+      pluginId: 'tronResources',
+      stakeProviderId: 'tronResources'
+    },
+    stakeAssets: [{ pluginId: 'tron', currencyCode: 'TRX', tokenId: null }],
+    // The reward name must not show up in the message:
+    rewardAssets: [
+      {
+        pluginId: 'tron',
+        currencyCode: 'TRX',
+        tokenId: null,
+        displayName: 'Bandwidth'
+      }
+    ],
+    stakeWarning: null,
+    unstakeWarning: null,
+    claimWarning: null,
+    unstakeLockDays: 14
+  }
+  const unlockIn = (ms: number): PositionAllocation =>
+    makeAllocation(new Date(Date.now() + ms))
+  const makePosition = (
+    allocations: PositionAllocation[],
+    canClaim: boolean = false
+  ): StakePosition => ({
+    allocations,
+    canStake: true,
+    canUnstake: true,
+    canUnstakeAndClaim: false,
+    canClaim
+  })
+
+  const SYNCED = 1
+  const UNSTAKE_FIRST =
+    'Unstake TRX first. Reclaiming is available 14 days after unstaking.'
+
+  test('no delay', () => {
+    expect(
+      getClaimBlockedMessage(
+        { ...stakePolicy, unstakeLockDays: undefined },
+        makePosition([]),
+        SYNCED
+      )
+    ).toBe(undefined)
+  })
+
+  test('ready to claim', () => {
+    expect(
+      getClaimBlockedMessage(
+        stakePolicy,
+        makePosition([unlockIn(-MINUTE), unlockIn(DAY)], true),
+        SYNCED
+      )
+    ).toBe(undefined)
+  })
+
+  test('counts down to the soonest unlock, even while syncing', () => {
+    const position = makePosition([unlockIn(5 * DAY), unlockIn(2 * DAY)])
+    const expected = 'Time until you can reclaim your unstaked TRX: 2 days'
+    expect(getClaimBlockedMessage(stakePolicy, position, SYNCED)).toBe(expected)
+    expect(getClaimBlockedMessage(stakePolicy, position, 0.5)).toBe(expected)
+  })
+
+  test('nothing pending', () => {
+    const position = makePosition([
+      { ...makeAllocation(), allocationType: 'staked' }
+    ])
+    expect(getClaimBlockedMessage(stakePolicy, position, SYNCED)).toBe(
+      UNSTAKE_FIRST
+    )
+    expect(getClaimBlockedMessage(stakePolicy, position, 0.5)).toBe(
+      'Syncing...'
+    )
+  })
+
+  test('ignores the lock on a stake that is still active', () => {
+    const position = makePosition([
+      makeFakeAllocation({
+        allocationType: 'staked',
+        locktime: new Date(Date.now() + DAY)
+      })
+    ])
+    expect(getClaimBlockedMessage(stakePolicy, position, SYNCED)).toBe(
+      UNSTAKE_FIRST
+    )
+  })
+
+  test('unlocked after the position was read', () => {
+    expect(
+      getClaimBlockedMessage(stakePolicy, makePosition([unlockIn(-1)]), SYNCED)
+    ).toBe(undefined)
   })
 })

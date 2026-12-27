@@ -4,7 +4,10 @@ import { CONFIG } from '../../config'
 import { SPECIAL_CURRENCY_INFO } from '../../constants/WalletAndCurrencyConstants'
 import { lstrings } from '../../locales/strings'
 import { getStakePlugins } from '../../plugins/stake-plugins/stakePlugins'
-import type { StakePlugin } from '../../plugins/stake-plugins/types'
+import type {
+  StakePlugin,
+  StakePosition
+} from '../../plugins/stake-plugins/types'
 import type {
   StakePolicyMap,
   StakePositionMap
@@ -75,7 +78,7 @@ export const updateStakingPosition = (
   stakePolicyId: string,
   wallet: EdgeCurrencyWallet,
   account: EdgeAccount
-): ThunkAction<Promise<void>> => {
+): ThunkAction<Promise<StakePosition>> => {
   return async dispatch => {
     const stakePosition = await stakePlugin.fetchStakePosition({
       stakePolicyId,
@@ -88,5 +91,6 @@ export const updateStakingPosition = (
       stakePolicyId,
       stakePosition
     })
+    return stakePosition
   }
 }

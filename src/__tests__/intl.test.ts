@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, test } from '@jest/globals'
+import { afterAll, beforeEach, describe, expect, test } from '@jest/globals'
 
 import {
   formatNumber,
   formatNumberInput,
+  formatTimeLeft,
   type IntlLocaleType,
   isValidInput,
   prettifyNumber,
@@ -483,5 +484,53 @@ describe('formatNumber de_DE locale', function () {
       const actual = formatNumber(input, options)
       expect(actual).toBe(expected)
     })
+  })
+})
+
+describe('formatTimeLeft', () => {
+  const SECOND = 1000
+  const MINUTE = 60 * SECOND
+  const HOUR = 60 * MINUTE
+  const DAY = 24 * HOUR
+
+  const setLocale = (localeIdentifier: string): void => {
+    setIntlLocale({ ...EN_US_LOCALE, localeIdentifier })
+  }
+  beforeEach(() => {
+    setLocale('en_US')
+  })
+  afterAll(() => {
+    setLocale('en_US')
+  })
+
+  test.each([
+    ['whole days', 14 * DAY, '14 days'],
+    ['days and hours', 13 * DAY + 5 * HOUR, '13 days, 5 hours'],
+    ['hours round up', 13 * DAY + 4 * HOUR + MINUTE, '13 days, 5 hours'],
+    ['hours carry into days', 13 * DAY + 23.5 * HOUR, '14 days'],
+    ['hours and minutes', 23 * HOUR + 59 * MINUTE, '23 hours, 59 minutes'],
+    ['minutes carry into a day', 24 * HOUR - 30 * SECOND, '1 day'],
+    ['one of each', HOUR + MINUTE, '1 hour, 1 minute'],
+    ['minutes carry into an hour', HOUR - 30 * SECOND, '1 hour'],
+    ['minutes', 59 * MINUTE, '59 minutes'],
+    ['under a minute', SECOND, '1 minute'],
+    ['nothing', 0, '1 minute']
+  ])('%s', (_name, durationMs, expected) => {
+    expect(formatTimeLeft(durationMs)).toBe(expected)
+  })
+
+  test.each([
+    ['de_DE', '13 Tage, 5 Stunden'],
+    ['es-MX', '13 días, 5 horas'],
+    ['ru', '13 дней, 5 часов'],
+    ['zh-Hans-CN', '13 天, 5 小时'],
+    ['zh-Hant-TW', '13 天, 5 小時'],
+    ['zh_HK', '13 天, 5 小時'],
+    ['zh-Hans-HK', '13 天, 5 小时'],
+    ['zh-Hant-CN', '13 天, 5 小時'],
+    ['nl-NL', '13 days, 5 hours']
+  ])('language %s', (localeIdentifier, expected) => {
+    setLocale(localeIdentifier)
+    expect(formatTimeLeft(13 * DAY + 5 * HOUR)).toBe(expected)
   })
 })

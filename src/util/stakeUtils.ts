@@ -7,8 +7,11 @@ import type {
 } from 'edge-core-js'
 import { sprintf } from 'sprintf-js'
 
-import { SPECIAL_CURRENCY_INFO } from '../constants/WalletAndCurrencyConstants'
-import { formatTimeDate } from '../locales/intl'
+import {
+  DONE_THRESHOLD,
+  SPECIAL_CURRENCY_INFO
+} from '../constants/WalletAndCurrencyConstants'
+import { formatTimeDate, formatTimeLeft } from '../locales/intl'
 import { lstrings } from '../locales/strings'
 import type {
   PositionAllocation,
@@ -142,6 +145,45 @@ export const getSoonestUnlockMs = (
     if (soonestMs == null || remainingMs < soonestMs) soonestMs = remainingMs
   }
   return soonestMs
+}
+
+/**
+ * Explains why the user cannot claim from a policy with a lock delay yet.
+ * Returns undefined when there is nothing to explain, because the policy has
+ * no delay or the funds are ready.
+ */
+export const getClaimBlockedMessage = (
+  stakePolicy: StakePolicy,
+  stakePosition: StakePosition,
+  syncRatio: number
+): string | undefined => {
+  const { stakeAssets, unstakeLockDays } = stakePolicy
+  if (unstakeLockDays == null || stakePosition.canClaim) return
+  const { currencyCode } = stakeAssets[0]
+
+  const { earned } = getPositionAllocations(stakePosition)
+  const unlockMs = getSoonestUnlockMs(earned)
+  if (unlockMs != null) {
+    return sprintf(
+      lstrings.stake_reclaim_time_left_2s,
+      currencyCode,
+      formatTimeLeft(unlockMs)
+    )
+  }
+
+  // Until the wallet syncs, a pending unstake might not be visible yet:
+  if (syncRatio < DONE_THRESHOLD) {
+    return lstrings.fragment_transaction_list_tx_synchronizing
+  }
+
+  // The lock ended just after this position was read:
+  if (earned.some(allocation => allocation.locktime != null)) return
+
+  return sprintf(
+    lstrings.stake_reclaim_unstake_first_2s,
+    currencyCode,
+    formatTimeLeft(unstakeLockDays * MS_PER_DAY)
+  )
 }
 
 /**
