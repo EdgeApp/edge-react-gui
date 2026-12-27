@@ -48,6 +48,56 @@
       "file": "e2e/tests/accounts/login/wallets.e2e.ts"
     },
     {
+      "id": "components/textInputs/launch#opens",
+      "title": "A launch link opens the text fields by themselves, and the next launch is the normal app",
+      "kind": "integration",
+      "covers": [
+        "src/testing/**",
+        "src/components/App.tsx",
+        "src/components/themed/SimpleTextInput.tsx",
+        "src/components/themed/FilledTextInput.tsx",
+        "src/util/DeepLinkParser.ts",
+        "e2e/core/componentLink.ts",
+        "e2e/core/textInputs.ts",
+        "e2e/rigs/component.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "spec": "components/textInputs/launch",
+      "file": "e2e/tests/components/textInputs/launch.e2e.ts"
+    },
+    {
       "id": "platform/devices/largePhone#walletList",
       "title": "The wallet list on the larger iPhone",
       "kind": "e2e",

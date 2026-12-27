@@ -85,6 +85,7 @@ jest.mock('react-native-keyboard-controller', () => ({
   // Stand in with a real ScrollView: the component wraps one, and tests
   // assert on the scroll view's own props (such as its content padding):
   KeyboardAwareScrollView: require('react-native').ScrollView,
+  KeyboardProvider: ({ children }) => children,
   useReanimatedKeyboardAnimation: () => ({
     height: { value: 0 },
     progress: { value: 0 }
@@ -138,6 +139,7 @@ jest.mock('react-native-device-info', () => ({
 }))
 
 jest.mock('edge-login-ui-rn', () => ({
+  LoginUiProvider: ({ children }) => children,
   getSupportedBiometryType() {
     return 'FaceID'
   }
