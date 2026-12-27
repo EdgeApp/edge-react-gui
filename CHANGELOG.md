@@ -18,7 +18,11 @@
 - fixed: Exports give every fiat amount its transaction's sign, so a send whose fiat amount was edited no longer exports as positive beside computed negative amounts, and a transfer's network-fee row carries the fee's fiat value, where it carried 0 and the transfer row kept the fee's value as well.
 - fixed: ETH fee estimates for sells and wallet migration after the Glamsterdam upgrade
 - fixed: Gas limit for TCY claims from ETH wallets after the Glamsterdam upgrade
-- fixed: Tapping a wallet with insufficient funds during migration or key sweep opens the options to add funds
+- fixed: Gas limits for Kiln ETH staking and unstaking after the Glamsterdam upgrade
+- fixed: Migrating or sweeping no longer leaves a failed token behind without its fee balance
+- fixed: Tapping a wallet with insufficient funds during migration opens the options to add funds
+- fixed: Tapping a key sweep that cannot pay its fee says the private key needs more funds
+- fixed: Wallet migration shows an error when a wallet cannot be priced, instead of loading forever
 
 ## 4.53.2 (staging)
 

@@ -167,7 +167,9 @@ export const makeEthereumKilnAdapter = (
         [ticketIds],
         [caskIds],
         {
-          gasLimit: '500000',
+          // One ticket uses 178,226 gas under the EIP-2780 rules, and each
+          // ticket is a separate claim:
+          gasLimit: String(300000 + 200000 * ticketIds.length),
           maxFeePerGas,
           maxPriorityFeePerGas,
           nonce: await nextNonce(),
@@ -193,7 +195,8 @@ export const makeEthereumKilnAdapter = (
         await workflowUtils(wallet)
 
       const tx = await integrationContract.populateTransaction.stake({
-        gasLimit: '250000', // Typically uses 190000-225000 gas
+        // A first stake uses 395,252 gas under the EIP-2780 rules:
+        gasLimit: '500000',
         maxFeePerGas,
         maxPriorityFeePerGas,
         nonce: await nextNonce(),
@@ -252,7 +255,8 @@ export const makeEthereumKilnAdapter = (
       const tx = await integrationContract.populateTransaction.requestExit(
         sharesNativeAmount,
         {
-          gasLimit: '500000',
+          // An exit uses 758,072 gas under the EIP-2780 rules:
+          gasLimit: '1000000',
           maxFeePerGas,
           maxPriorityFeePerGas,
           nonce: await nextNonce(),
