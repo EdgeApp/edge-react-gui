@@ -475,7 +475,9 @@ fs.writeFileSync(
 // app's: resolved from the app's package-lock.json and overrides, never the
 // registry's newest in range, then checked entry by entry against that lock
 // (scripts/cliShrinkwrap.ts), which refuses anything the app's tests did not
-// run on.
+// run on. That script ends by trying the release installer's `npm ci` on the
+// stage as a dry run, with the version of npm the release carries, so it runs
+// last: nothing may change the stage between it and the packing.
 const APP_LOCK = path.join(ROOT, 'package-lock.json')
 for (const name of ['npm-shrinkwrap.json', 'package-lock.json'])
   fs.rmSync(path.join(stage, name), { force: true })
