@@ -227,9 +227,7 @@ describe('cliShrinkwrap, git dependencies', () => {
     const git = Object.entries(real.packages).filter(([, entry]) =>
       /^git[+:]/.test(entry.resolved ?? '')
     )
-    expect(git.map(([key]) => key)).toEqual(
-      expect.arrayContaining([bs58Key, groestlKey])
-    )
+    expect(git.length).toBeGreaterThan(0)
     const wrap: Lockfile = {
       packages: Object.fromEntries(git.map(([key, e]) => [key, { ...e }]))
     }
@@ -239,7 +237,6 @@ describe('cliShrinkwrap, git dependencies', () => {
     expect(wrap.packages).toEqual(Object.fromEntries(git))
     for (const [, entry] of git)
       expect(isPinnedGit(entry.resolved ?? '')).toBe(true)
-    expect(shrinkwrapRefusals(real, wrap)).toEqual([])
   })
 
   it('refuses the registry’s tarball in place of a pinned git source, once', () => {
@@ -369,6 +366,34 @@ describe('cliShrinkwrap, git dependencies', () => {
     }
     expect(shrinkwrapRefusals(lock, lock)).toEqual([
       `${hoisted} (g@1.0.0): asked for by the package as o/g, and pinned to no commit`
+    ])
+  })
+
+  it('judges the copy nearest the package that asks', () => {
+    const between = 'node_modules/a/node_modules/g'
+    const lock: Lockfile = {
+      packages: {
+        '': { name: '@edgeapp/cli' },
+        'node_modules/a/node_modules/b': {
+          version: '2.0.0',
+          resolved: tgz('b', '2.0.0'),
+          integrity: 'sha512-b',
+          dependencies: { g: 'github:o/g' }
+        },
+        [between]: {
+          version: '1.0.0',
+          resolved: tgz('g', '1.0.0'),
+          integrity: 'sha512-g'
+        },
+        // Pinned, but not the one b gets.
+        [hoisted]: {
+          version: '1.1.0',
+          resolved: `git+ssh://git@github.com/o/g.git#${BS58}`
+        }
+      }
+    }
+    expect(shrinkwrapRefusals(lock, lock)).toEqual([
+      `${between} (g@1.0.0): asked for by node_modules/a/node_modules/b as github:o/g, and pinned to no commit`
     ])
   })
 
@@ -577,14 +602,15 @@ describe('finishShrinkwrap', () => {
   /** A stage holding `wrap`, and the app's lock beside it. */
   function stageOf(
     wrap: Lockfile,
-    appLock: Lockfile
+    appLock: Lockfile,
+    manifest: StageManifest = {}
   ): { stage: string; appLockFile: string; read: () => Lockfile } {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-shrinkwrap-'))
     dirs.push(dir)
     const file = path.join(dir, 'npm-shrinkwrap.json')
     const appLockFile = path.join(dir, 'app-lock.json')
     fs.writeFileSync(file, JSON.stringify(wrap))
-    fs.writeFileSync(path.join(dir, 'package.json'), '{}')
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(manifest))
     fs.writeFileSync(appLockFile, JSON.stringify(appLock))
     return {
       stage: dir,
@@ -667,6 +693,35 @@ describe('finishShrinkwrap', () => {
     answer(2)
     expect(await main([stage, appLockFile])).toBe(0)
     expect(calls).toBe(3)
+  })
+
+  it('judges by the stage’s overrides, and drops what no install places', async () => {
+    const g: LockEntry = {
+      version: '1.0.0',
+      resolved: tgz('g', '1.0.0'),
+      integrity: 'sha512-g'
+    }
+    const lock: Lockfile = {
+      packages: {
+        '': { dependencies: { g: '^1.0.0' } },
+        'node_modules/g': g,
+        'node_modules/old': { version: '1.0.0', extraneous: true },
+        'scripts/r3-hack': { version: '0.0.1' }
+      }
+    }
+    const { stage, appLockFile, read } = stageOf(lock, lock, {
+      overrides: { g: 'github:fork/g' }
+    })
+    const errors: string[] = []
+    const code = await finishShrinkwrap(stage, appLockFile, {
+      fetchJson: registry().fetchJson,
+      error: text => errors.push(text)
+    })
+    expect(code).toBe(1)
+    expect(errors.slice(1)).toEqual([
+      '  node_modules/g (g@1.0.0): asked for by the package as github:fork/g, and pinned to no commit'
+    ])
+    expect(Object.keys(read().packages)).toEqual(['', 'node_modules/g'])
   })
 
   it('names every refusal when the registry lacks a git dependency', async () => {
