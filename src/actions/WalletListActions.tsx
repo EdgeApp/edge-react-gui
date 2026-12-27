@@ -13,6 +13,7 @@ import type { GetState, ThunkAction } from '../types/reduxTypes'
 import type { NavigationBase } from '../types/routerTypes'
 import { parseDeepLink } from '../util/DeepLinkParser'
 import { logActivity } from '../util/logger'
+import { mapInnerDeepLink } from '../util/mapInnerDeepLink'
 import { getUniqueWalletName } from './CreateWalletActions'
 import { launchDeepLink } from './DeepLinkingActions'
 
@@ -177,13 +178,9 @@ export function withCardPromoId(
     case 'rampCreate':
     case 'swap':
       return link.promoId == null ? { ...link, promoId } : link
-    case 'affiliate':
-      return { ...link, link: withCardPromoId(link.link, promoId) }
-    case 'marketing':
-      return link.link == null
-        ? link
-        : { ...link, link: withCardPromoId(link.link, promoId) }
     default:
-      return link
+      return mapInnerDeepLink(link, innerLink =>
+        withCardPromoId(innerLink, promoId)
+      )
   }
 }

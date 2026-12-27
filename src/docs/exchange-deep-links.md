@@ -11,7 +11,7 @@
 | Supersedes | - |
 | Related | [Asana: Deeplink - New format](https://app.asana.com/0/1215088146871429/1210180856778864) |
 
-<!-- tdd-code-fingerprint: de54f63457d8f8dd556e967dadd02580878d3b2a -->
+<!-- tdd-code-fingerprint: 42df77e0c7e81ad9c85dcb9c81d70212d366d923 -->
 
 Code blocks cite their file on the `jon/deeplink-new-format` branch rather than a commit sha: the doc is folded into the branch's first commit, so every push re-slots it ahead of the code it quotes and orphans any sha pinned before that push. The branch ref resolves for the life of the review, and these links move to `develop` when the branch merges. Direction came from the task description (growth's campaign-tracking request) and the operator's ruling on it.
 
@@ -329,19 +329,15 @@ function withCardPromoId(
     case 'rampCreate':
     case 'swap':
       return link.promoId == null ? { ...link, promoId } : link
-    case 'affiliate':
-      return { ...link, link: withCardPromoId(link.link, promoId) }
-    case 'marketing':
-      return link.link == null
-        ? link
-        : { ...link, link: withCardPromoId(link.link, promoId) }
     default:
-      return link
+      return mapInnerDeepLink(link, innerLink =>
+        withCardPromoId(innerLink, promoId)
+      )
   }
 }
 ```
 
-The `link.promoId == null` guard is the precedence rule from [decision 7.3](#73-a-url-promo-id-beats-the-cards-own): a promo id already in the URL survives. The `affiliate` and `marketing` cases exist because a card whose call-to-action carries `?af=` or a campaign wrapper parses as a wrapper around the link that actually opens the flow, and the stamp has to reach through it.
+The `link.promoId == null` guard is the precedence rule from [decision 7.3](#73-a-url-promo-id-beats-the-cards-own): a promo id already in the URL survives. The default case calls `mapInnerDeepLink`, which applies an update to the link inside an `affiliate` or `marketing` wrapper and returns any other link untouched, because a card whose call-to-action carries `?af=` or a campaign wrapper parses as a wrapper around the link that actually opens the flow, and the stamp has to reach through it.
 
 `checkAndAddExpiredPromos` writes the same `promoId` onto the notification it stores for an expired card, so a promo tapped after it lapses attributes to the card it came from just as the carousel copy does.
 
