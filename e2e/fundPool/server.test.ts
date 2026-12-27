@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { connect as connectTcp, type Socket } from 'node:net'
-import { afterEach, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import { connect as connectTls, type TLSSocket } from 'node:tls'
 
 import { ClientKeys, hashKey } from './clientKeys'
@@ -17,29 +17,20 @@ import {
   type Routes
 } from './server'
 import { Stopping } from './stopping'
-import { Pool, RUN } from './test/helpers'
-import { certPath, KEY, Service, TLS } from './test/service'
+import { closingPools, RUN } from './test/helpers'
+import { certPath, closingServices, KEY, Service, TLS } from './test/service'
 
 const MINUTES = 60 * 1000
 
-const services: Service[] = []
+const openService = closingServices()
+const openPool = closingPools()
 
 async function serve(
   opts: ConstructorParameters<typeof Service>[1] = {},
   ...plugins: string[]
 ): Promise<Service> {
-  const pool = await Pool.open(undefined, plugins)
-  const service = await Service.open(pool, opts)
-  services.push(service)
-  return service
+  return await openService(await openPool(undefined, plugins), opts)
 }
-
-afterEach(async () => {
-  for (const { server, pool } of services.splice(0)) {
-    await pool.clock.run(server.stop())
-    await pool.close()
-  }
-})
 
 /** Answers its body's text, and nothing else is needed of it. */
 const echo: Routes = new Map([
@@ -506,9 +497,7 @@ describe('a stop', () => {
 
     // The next service has nothing open, and makes what this one did not:
     pool.restartService()
-    const next = await Service.open(pool)
-    services.push(next)
-    services.shift()
+    const next = await openService(pool)
     const made = await next.run('POST /fund', order('litecoin', 'queued'))
     assert.equal(made.status, 200)
     assert.equal(pool.sent('litecoin').length, 2)
