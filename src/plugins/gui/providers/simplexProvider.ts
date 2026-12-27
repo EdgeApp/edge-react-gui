@@ -1,6 +1,14 @@
 // import { div, gt, lt, mul, toFixed } from 'biggystring'
 import { gt, lt } from 'biggystring'
-import { asArray, asEither, asNumber, asObject, asString } from 'cleaners'
+import {
+  asArray,
+  asEither,
+  asJSON,
+  asMaybe,
+  asNumber,
+  asObject,
+  asString
+} from 'cleaners'
 
 import { showError } from '../../../components/services/AirshipInstance'
 import { lstrings } from '../../../locales/strings'
@@ -370,12 +378,17 @@ export const simplexProvider: FiatProviderFactory = {
 
         const url = `https://partners.simplex.com/api/quote?partner=${partner}&t=${token}`
         const response2 = await fetch(url)
-        if (response2 == null) throw new Error('Simplex failed to fetch quote')
-        const result2 = await response2.json()
-        const quote = asSimplexQuote(result2)
-
-        console.log('Got Simplex quote')
-        console.log(JSON.stringify(quote, null, 2))
+        // Simplex sends its limit errors with a failed status, so the body
+        // decides whether this is an answer:
+        const quoteText = await response2.text()
+        const quote = asMaybe(asJSON(asSimplexQuote))(quoteText)
+        if (quote == null) {
+          throw new Error(
+            `Simplex failed to fetch quote: ${
+              response2.status
+            } ${truncateString(quoteText, MAX_ERROR_BODY_LENGTH)}`
+          )
+        }
 
         if ('error' in quote) {
           if (

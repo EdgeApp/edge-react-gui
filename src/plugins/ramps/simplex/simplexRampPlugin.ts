@@ -1,4 +1,5 @@
 import { gt, lt } from 'biggystring'
+import { asJSON, asMaybe } from 'cleaners'
 import { Platform } from 'react-native'
 
 import { showToast } from '../../../components/services/AirshipInstance'
@@ -310,7 +311,9 @@ export const simplexRampPlugin: RampPluginFactory = (
     if (!response.ok) {
       const text = await response.text()
       throw new Error(
-        `Simplex: Failed to fetch JWT token: ${response.status} ${truncateString(text, MAX_ERROR_BODY_LENGTH)}`
+        `Simplex: Failed to fetch JWT token: ${
+          response.status
+        } ${truncateString(text, MAX_ERROR_BODY_LENGTH)}`
       )
     }
     const result = await response.json()
@@ -584,10 +587,18 @@ export const simplexRampPlugin: RampPluginFactory = (
       // Fetch quote
       const url = `${partnerApiUrl}/api/quote?partner=${state.partner}&t=${token}`
       const response = await fetch(url)
-      if (response == null) throw new Error('Simplex: Failed to fetch quote')
-
-      const result = await response.json()
-      const quote = asSimplexQuote(result)
+      // Simplex sends its limit errors with a failed status, so the body
+      // decides whether this is an answer:
+      const quoteText = await response.text()
+      const quote = asMaybe(asJSON(asSimplexQuote))(quoteText)
+      if (quote == null) {
+        throw new Error(
+          `Simplex: Failed to fetch quote: ${response.status} ${truncateString(
+            quoteText,
+            MAX_ERROR_BODY_LENGTH
+          )}`
+        )
+      }
 
       if ('error' in quote) {
         // Handle error cases

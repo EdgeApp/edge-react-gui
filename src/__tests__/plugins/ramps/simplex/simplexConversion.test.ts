@@ -76,14 +76,27 @@ const fakeSimplexApi = async (url: string): Promise<unknown> => {
   throw new Error(`Unexpected fetch ${url}`)
 }
 
+/** Replaces the quote reply, status included. */
+let failedQuote: { status: number; text: string } | undefined
+
 const originalFetch = global.fetch
 beforeEach(() => {
   mockSignedBodies.length = 0
   mockRejectedSigning = undefined
-  global.fetch = (async (url: string) => ({
-    ok: true,
-    json: async () => await fakeSimplexApi(url)
-  })) as unknown as typeof fetch
+  failedQuote = undefined
+  global.fetch = (async (url: string) => {
+    if (failedQuote != null && url.includes('/api/quote')) {
+      const { status, text } = failedQuote
+      return { ok: false, status, text: async () => text }
+    }
+    const reply = await fakeSimplexApi(url)
+    return {
+      ok: true,
+      status: 200,
+      json: async () => reply,
+      text: async () => JSON.stringify(reply)
+    }
+  }) as unknown as typeof fetch
 })
 afterEach(() => {
   global.fetch = originalFetch
@@ -169,6 +182,11 @@ describe('Simplex ramp plugin', () => {
     )
   })
 
+  it('reports the status and text of a quote it cannot read', async () => {
+    failedQuote = { status: 502, text: '<html>' }
+    await expect(approveAndReturn(malformedQuery)).rejects.toThrow('502 <html>')
+  })
+
   it('logs nothing for an unknown status', async () => {
     const onLogEvent = await approveAndReturn({})
     expect(onLogEvent).not.toHaveBeenCalled()
@@ -221,6 +239,7 @@ describe('Simplex fiat provider', () => {
       exitScene: async () => {
         onExit()
       },
+      showToast: async () => {},
       openExternalWebView: async (params: { deeplinkHandler: LinkHandler }) => {
         handler = params.deeplinkHandler
       }
@@ -260,6 +279,11 @@ describe('Simplex fiat provider', () => {
     })
   })
 
+  it('logs nothing for a failed purchase', async () => {
+    const trackConversion = await approveAndReturn({ status: 'failure' })
+    expect(trackConversion).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['quote', 1 as const],
     ['approval', 2 as const]
@@ -268,5 +292,10 @@ describe('Simplex fiat provider', () => {
     await expect(approveAndReturn(malformedQuery)).rejects.toThrow(
       '403 bad attestation'
     )
+  })
+
+  it('reports the status and text of a quote it cannot read', async () => {
+    failedQuote = { status: 502, text: '<html>' }
+    await expect(approveAndReturn(malformedQuery)).rejects.toThrow('502 <html>')
   })
 })
