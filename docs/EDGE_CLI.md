@@ -111,8 +111,8 @@ a release, and what runs would be whatever the branch holds that day.
 Other machines install from npm. [Releases on GitHub](#releases-on-github)
 says how a release is made.
 
-**From npm:** the supported route for anyone who is not working on this
-repository. `@edgeapp/cli` is the package; `edge-cli` is the command it puts
+**From npm:** the route meant for anyone who is not working on this
+repository, not open yet, for the reason below. `@edgeapp/cli` is the package; `edge-cli` is the command it puts
 on a `PATH`.
 
 ```sh
@@ -141,6 +141,13 @@ that tree invalid (`npm ci` refuses it), so the flag keeps any npm from
 rewriting it away from the versions the app's tests ran on. `npx` resolves the
 same tree, so it takes all three flags too — before the package name, where
 npm reads its own options.
+
+This route does not have `install.sh`'s bound of one tarball per entry. npm
+prepares a git dependency that has a `build` or install script by first
+installing that package's own development dependencies, which no lockfile
+pins, and no flag stops it. The tree holds one such package today,
+`groestl-hash-js`, so `npm run publish:cli` refuses to publish to npm. Until
+that changes, install a [release from GitHub](#releases-on-github).
 
 Inside this checkout, `node lib/edgeCli.js` is the same program under a
 different name; `edge-cli` throughout this document means either. The app's
@@ -1058,7 +1065,12 @@ refused, as is one whose remote refs could not be refreshed, unless
 `--allow-unpushed` says the links may break. A feature branch does not
 count, since its next force-push drops the commit.
 
-So is a publish while the plugin check knows of a broken family
+So is a publish whose shrinkwrap holds a git dependency that npm would
+prepare, since every `npm install -g` and `npx` would then install that
+package's development dependencies as well, which nothing pins.
+`--dry-run` and `--out` still work, and the GitHub release is not affected.
+
+A publish is also refused while the plugin check knows of a broken family
 (`scripts/util/knownPluginBreakage.js`, the same lists `cli:plugins:check`
 holds the installed packages to): a version is published once and the CLI
 moves in lockstep with the app, so a package missing a chain would burn the
@@ -1133,7 +1145,8 @@ The dependencies are not in the tarballs. `install.sh` installs them with the
 runtime's own npm, `npm ci --omit=dev --omit=peer --ignore-scripts
 --legacy-peer-deps` against the shrinkwrap, so every install of a release
 gets the app's tree, with the prebuilt binaries for that machine. It fetches
-one tarball per entry. A git dependency comes as its pinned commit's tarball,
+one tarball per entry, which holds for `install.sh` only, not for an install
+from npm. A git dependency comes as its pinned commit's tarball,
 so the machine needs no `git`, and `install.sh` tells npm, through npm's
 `_PACOTE_NO_PREPARE_`, not to install that package's own development
 dependencies, which no lockfile pins. `scripts/buildCliRelease.ts` refuses a

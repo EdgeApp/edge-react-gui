@@ -62,6 +62,12 @@ describe('publishCli delegates its decisions', () => {
     expect(source).toContain('stopping before publish')
     expect(source).toMatch(/npm publish|'publish'/)
   })
+
+  it('asks whether npm would prepare a git source before it publishes', () => {
+    expect(source).toMatch(
+      /preparedGitRefusal\(\{[\s\S]*preparedGitSources\([\s\S]*if \(preparedRefusal != null\) throw[\s\S]*run\('npm', publishArgs, stage\)/
+    )
+  })
 })
 
 describe('the published package installs no code of its own choosing', () => {

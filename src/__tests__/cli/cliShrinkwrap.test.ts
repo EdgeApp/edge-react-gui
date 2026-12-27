@@ -14,6 +14,8 @@ import {
   type Lockfile,
   main,
   packageName,
+  preparedGitSources,
+  type PreparedManifest,
   shrinkwrapRefusals,
   type StageManifest
 } from '../../../scripts/cliShrinkwrap'
@@ -466,6 +468,43 @@ describe('cliShrinkwrap, git dependencies', () => {
     expect(
       await unsourced(nested, 'dependencies', undefined, { inBundle: true })
     ).toEqual([])
+  })
+
+  it('finds the git sources npm would prepare', () => {
+    // As the app has them: groestl-hash-js has a build script.
+    const installed: Record<string, PreparedManifest | undefined> = {
+      [bs58Key]: { scripts: { test: 'x', lint: 'x' } },
+      [groestlKey]: { scripts: { build: 'grunt' } }
+    }
+    const prepared = (wrap: Lockfile = groestlLock()): string[] =>
+      preparedGitSources(groestlLock(), wrap, key => installed[key])
+    expect(prepared()).toEqual([groestlGit])
+    for (const script of [
+      'preinstall',
+      'install',
+      'postinstall',
+      'prepack',
+      'prepare'
+    ]) {
+      installed[groestlKey] = { scripts: { [script]: 'x' } }
+      expect(prepared()).toEqual([groestlGit])
+    }
+    installed[groestlKey] = { workspaces: ['a'] }
+    expect(prepared()).toEqual([groestlGit])
+    installed[groestlKey] = {}
+    expect(prepared()).toEqual([])
+
+    // Placed twice, named once.
+    const twice = groestlLock()
+    twice.packages['node_modules/q/node_modules/bs58grscheck'] =
+      twice.packages[bs58Key]
+    // One that is not installed, or not the app's, cannot be ruled out.
+    installed[bs58Key] = undefined
+    expect(prepared(twice)).toEqual([bs58Git])
+    const other = groestlLock()
+    other.packages[groestlKey].resolved = groestlGit.replace(GROESTL, BS58)
+    installed[bs58Key] = {}
+    expect(prepared(other)).toEqual([groestlGit.replace(GROESTL, BS58)])
   })
 
   it('tells a git repository from every other range', () => {

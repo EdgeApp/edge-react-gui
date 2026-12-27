@@ -338,6 +338,51 @@ const fetchRegistryJson: FetchJson = async url => {
   }
 }
 
+/** What npm reads of a git dependency to decide whether to prepare it. */
+export interface PreparedManifest {
+  scripts?: Record<string, string>
+  workspaces?: unknown
+}
+
+/** The scripts npm prepares a git dependency for, from pacote's lib/git.js. */
+const PREPARED_SCRIPTS = [
+  'postinstall',
+  'build',
+  'preinstall',
+  'install',
+  'prepack',
+  'prepare'
+]
+
+/**
+ * The shrinkwrap's git sources that npm prepares: before it packs one, it
+ * installs that package's own dev tree, which no lockfile pins. install.sh
+ * stops that, but nothing in a package can stop it for `npm install -g` or
+ * `npx`. A lock does not record a package's scripts, so `readManifest` gives
+ * the package.json installed at a path of the app's lock. A source with none
+ * to read counts as prepared.
+ */
+export function preparedGitSources(
+  app: Lockfile,
+  wrap: Lockfile,
+  readManifest: (key: string) => PreparedManifest | undefined
+): string[] {
+  const sources = Object.values(wrap.packages)
+    .map(entry => entry.resolved ?? '')
+    .filter(resolved => /^git[+:]/.test(resolved))
+  return [...new Set(sources)].filter(source => {
+    const key = Object.keys(app.packages).find(
+      key => app.packages[key].resolved === source
+    )
+    const manifest = key == null ? undefined : readManifest(key)
+    return (
+      manifest == null ||
+      manifest.workspaces != null ||
+      PREPARED_SCRIPTS.some(name => manifest.scripts?.[name] != null)
+    )
+  })
+}
+
 export interface FinishOptions {
   fetchJson?: FetchJson
   log?: (text: string) => void

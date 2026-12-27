@@ -34,6 +34,7 @@ import {
   CLI_SIGNER_FILE
 } from '../src/cli/npmMeta'
 import { NPM_LOCK_ARGS } from './buildCliRelease'
+import { type Lockfile, preparedGitSources } from './cliShrinkwrap'
 import {
   type ApiKeyPair,
   type HeadState,
@@ -42,6 +43,7 @@ import {
   packedFilesFor,
   parsePublishFlags,
   preBuildRefusal,
+  preparedGitRefusal,
   sharesKey,
   SIGNER_PROBE,
   stagedManifestRefusal,
@@ -440,8 +442,10 @@ fs.writeFileSync(
 
 // The dependency tree, published as npm-shrinkwrap.json, which npm honors
 // in a published package (a package-lock.json it ignores): `npm install -g`
-// and `npx` then install exactly this tree, and the release tarballs built
-// from this stage install it too. It is the app's: resolved from the app's
+// and `npx` then install this tree, and the release tarballs built from this
+// stage install it too. Only the release's install.sh keeps npm from also
+// installing the dev tree of a git source it prepares, so a real publish with
+// one is refused below. The tree is the app's: resolved from the app's
 // package-lock.json and overrides, never the registry's newest in range,
 // then checked entry by entry against that lock (scripts/cliShrinkwrap.ts),
 // which refuses anything the app's tests did not run on.
@@ -509,6 +513,23 @@ if (stageOnly != null) {
 }
 
 // ---------------------------------------------------------------- publish
+
+const readLock = (file: string): Lockfile =>
+  JSON.parse(fs.readFileSync(file, 'utf8'))
+const preparedRefusal = preparedGitRefusal({
+  flags,
+  prepared: preparedGitSources(
+    readLock(APP_LOCK),
+    readLock(path.join(stage, 'npm-shrinkwrap.json')),
+    key => {
+      const file = path.join(ROOT, key, 'package.json')
+      return fs.existsSync(file)
+        ? JSON.parse(fs.readFileSync(file, 'utf8'))
+        : undefined
+    }
+  )
+})
+if (preparedRefusal != null) throw new Error(preparedRefusal)
 
 const publishArgs = ['publish']
 // A scoped package is restricted unless this says otherwise, and the first
