@@ -23,6 +23,7 @@ import {
 
 import { OwnError } from './errors'
 import { asNativeAmount, asPositiveAmount } from './money'
+import { PLUGIN_IDS, rulesOf } from './plugins'
 
 /** The settings, or a file they name, cannot be used. */
 export class ConfigError extends OwnError {}
@@ -171,6 +172,15 @@ export const asPlain: Cleaner<string> = raw => {
   return text
 }
 
+/** A plugin that the service has rules for. */
+const asPluginId: Cleaner<string> = raw => {
+  const pluginId = asString(raw)
+  if (!PLUGIN_IDS.includes(pluginId)) {
+    throw new TypeError(`Expected one of ${PLUGIN_IDS.join(', ')}`)
+  }
+  return pluginId
+}
+
 /** A map by name. A Map, so that no name is one every object already has. */
 function asNamed<T>(clean: Cleaner<T>): Cleaner<Map<string, T>> {
   return raw => {
@@ -256,7 +266,7 @@ const asSpendWallet = asExact({
 })
 
 const asChain = asExact({
-  pluginId: asText,
+  pluginId: asPluginId,
   walletType: asText,
   fundingWalletId: asText,
   /** By currency name. */
@@ -339,6 +349,12 @@ function checkChains(chains: Map<string, ChainConfig>): void {
       throw new TypeError(
         `${where} needs spendWallets and activation together, or neither`
       )
+    }
+    const { least = '0' } = rulesOf(chain.pluginId)
+    for (const field of ['activation', 'feeCoinTopUp'] as const) {
+      if (BigInt(chain[field] ?? least) < BigInt(least)) {
+        throw new TypeError(`${where} needs ${least} or more at .${field}`)
+      }
     }
     // The coin that a wallet holds or is given must have a name:
     const needsCoin = (['spendWallets', 'feeCoinTopUp'] as const).find(

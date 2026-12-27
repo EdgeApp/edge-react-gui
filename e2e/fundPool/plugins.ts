@@ -1,0 +1,180 @@
+// What the service must know of each chain, in one table by plugin. A chain
+// that is not in it is refused at the start: its payments would be broadcast
+// with none of these checks. README.md, "Add another chain", names them all.
+//
+// Read in edge-currency-accountbased 4.111.0 and edge-currency-plugins 3.18.0.
+// The errors are told apart by those packages' own words, which nothing holds
+// them to. So look here again whenever the CLI's plugins are upgraded.
+
+import { OwnError } from './errors'
+import {
+  baseNonce,
+  cosmosNumber,
+  type NumberReader,
+  type SignedTx,
+  stellarNumber,
+  xrpNumber
+} from './signedWith'
+
+const MINUTES = 60 * 1000
+const HOURS = 60 * MINUTES
+
+/**
+ * When a person may say that a payment can never land. README.md has the same
+ * table.
+ */
+export interface LandingCheck {
+  /** For how long after its intent the chain can still take it. */
+  waitMs: number
+  /** What must be true besides, which only the person can see. */
+  words: string
+}
+
+export const IS_ABSENT = 'It must not be on the chain'
+const byNumber: LandingCheck = {
+  waitMs: 0,
+  words:
+    "It never runs out of time. Another transaction of the same wallet, with the payment's number, must be confirmed"
+}
+const byCoins: LandingCheck = {
+  waitMs: 0,
+  words:
+    'It never runs out of time. Every coin that the wallet had must be spent by another transaction, and that one confirmed'
+}
+
+export interface PluginRules {
+  /** Reads the number of a signed payment, where the chain counts them. */
+  readNumber?: NumberReader
+  /**
+   * It signs with a block that it polls apart from everything else, and goes
+   * on showing the last height after it forgot it. Only a rise is a new read.
+   */
+  signsWithBlock?: true
+  /** It learns a txid only at the broadcast. */
+  lateTxid?: true
+  /**
+   * Its payments have no sequence and no fresh block of their own, so two
+   * equal ones made together would be one transaction. A memo parts them.
+   */
+  needsMemo?: true
+  /**
+   * Bitcoin, or a chain made from it: the coins that a payment spends can be
+   * read from its bytes, and its addresses change with use. Cardano has coins
+   * too, but its bytes have another form and its txid comes too late.
+   */
+  isBitcoinLike?: true
+  /**
+   * It has a maximum of its own. For any other one core tries amounts, and
+   * takes every error for too much, so its answer can be too low.
+   */
+  hasMaximum?: true
+  /** The smallest payment of its coin that the chain takes, native. */
+  least?: string
+  /** Whether an error says that it has not read the chain yet. */
+  isUnread?: (message: string) => boolean
+  /** Whether an error says that the receiver does not accept the token. */
+  isNotAccepted?: (message: string) => boolean
+  neverLands: LandingCheck
+}
+
+/** A Cosmos node's words, which `CosmosEngine.js` passes on. */
+const isLateSequence = (message: string): boolean =>
+  message.includes('account sequence mismatch')
+
+const RULES: Record<string, PluginRules> = {
+  algorand: {
+    needsMemo: true,
+    lateTxid: true,
+    hasMaximum: true,
+    // Its encoder's words for a last round that is not read:
+    isUnread: message =>
+      /The object contains empty or 0 values\b.*: lv$/.test(message),
+    // AlgorandEngine.js, `signTx`:
+    isNotAccepted: message => message.includes('recipient must optin asset'),
+    neverLands: {
+      waitMs: 3 * HOURS,
+      words: `${IS_ABSENT}, and the chain must have made more than 1,000 rounds since then`
+    }
+  },
+  base: { readNumber: baseNonce, hasMaximum: true, neverLands: byNumber },
+  // The least of these three is what their nodes call dust:
+  bitcoin: { isBitcoinLike: true, least: '546', neverLands: byCoins },
+  cardano: {
+    signsWithBlock: true,
+    lateTxid: true,
+    // Its library builds no output below about 0.85 ADA:
+    least: '1000000',
+    // CardanoEngine.js, `composeTransaction`:
+    isUnread: message => message === 'No network params',
+    neverLands: { waitMs: 3 * HOURS, words: IS_ABSENT }
+  },
+  cosmoshub: {
+    readNumber: cosmosNumber,
+    lateTxid: true,
+    isUnread: isLateSequence,
+    neverLands: byNumber
+  },
+  dogecoin: { isBitcoinLike: true, least: '1000000', neverLands: byCoins },
+  litecoin: { isBitcoinLike: true, least: '5460', neverLands: byCoins },
+  osmosis: {
+    readNumber: cosmosNumber,
+    lateTxid: true,
+    isUnread: isLateSequence,
+    neverLands: byNumber
+  },
+  ripple: {
+    readNumber: xrpNumber,
+    signsWithBlock: true,
+    hasMaximum: true,
+    // RippleEngine.js, `checkTrustLines`:
+    isNotAccepted: message =>
+      message.includes('Recipient has not set up trust line'),
+    neverLands: { waitMs: 10 * MINUTES, words: IS_ABSENT }
+  },
+  solana: {
+    lateTxid: true,
+    hasMaximum: true,
+    neverLands: {
+      waitMs: 10 * MINUTES,
+      words: `${IS_ABSENT}, and the chain must have made more than 150 blocks since then`
+    }
+  },
+  stellar: { readNumber: stellarNumber, lateTxid: true, neverLands: byNumber },
+  thorchainrune: {
+    readNumber: cosmosNumber,
+    lateTxid: true,
+    neverLands: byNumber
+  },
+  tron: {
+    signsWithBlock: true,
+    lateTxid: true,
+    hasMaximum: true,
+    neverLands: { waitMs: 10 * MINUTES, words: IS_ABSENT }
+  }
+}
+
+/** The plugins of the chains that the service can work with. */
+export const PLUGIN_IDS = Object.keys(RULES)
+
+/** A plugin's rules. The settings and the ledger have no other plugin. */
+export function rulesOf(pluginId: string): PluginRules {
+  if (!Object.hasOwn(RULES, pluginId)) {
+    throw new OwnError('The service has no rules for this plugin')
+  }
+  return RULES[pluginId]
+}
+
+/** The number of a signed payment, or undefined when it cannot be read. */
+export function signedNumber(
+  pluginId: string,
+  tx: SignedTx
+): string | undefined {
+  try {
+    return rulesOf(pluginId).readNumber?.(tx)
+  } catch {
+    // The reader ran past the end of the bytes.
+  }
+}
+
+/** How `UtxoEngine.js` says that a private key holds nothing. */
+export const KEY_IS_EMPTY = 'Private key has no funds'
