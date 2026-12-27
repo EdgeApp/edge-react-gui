@@ -42,6 +42,11 @@ class RampDeeplinkManager {
     this.listeners.delete(token)
   }
 
+  /** Forgets every listener, because each one belongs to a login. */
+  clear(): void {
+    this.listeners.clear()
+  }
+
   handleDeeplink(
     link: RampLink
   ): { success: true } | { success: false; error: string } {

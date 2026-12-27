@@ -7,6 +7,7 @@
 - changed: `npm run precommit`, `npm run verify` and CI gained the CLI's gates. The husky hook runs the five documentation gates, `cli:manifest:check`, `cli:plugins:check`, `test:cli:node-safe` and `test:cli:offline` only when a commit stages one of the paths `scripts/util/cliGatePaths.js` lists, so a commit elsewhere pays nothing. `verify` adds those plus `test:all`, which builds the rollup bundle and runs the offline suites against it. Travis runs all of them unconditionally, plus `docs:api:committed`, which fails on a stale committed artifact. The offline suites spawn a real engine daemon on a Unix socket under a temporary data directory; they need no network and no API key.
 - changed: Moved transaction display metadata, denominations, spam-threshold resolution, local settings, the transaction export pipeline, transaction tagging, locale selection, exchange rates and the network helpers out of GUI-only modules so they load under plain Node.
 - changed: Exports write no files when the account's settings could not be read at login, and leave out the Bitwave file when no Bitwave account ID is given, saying so in both cases, where they were written with default units and fiat or an empty account ID.
+- changed: Banxa checkouts are bound to the customer's network address through the info server
 - fixed: Historical rate requests are capped below the rates server's 100-asset limit, where the previous check let a batch reach 101 and the rejection priced the whole page at zero.
 - fixed: An unusable OS number format no longer also falls the language back to English when resolving info-server localized strings.
 - fixed: `splitCategory` keeps an unrecognised category exactly as stored, where a one-character prefix such as `X:` was dropped and a bare name gained a trailing colon, and opening and saving the transaction wrote either change back.
@@ -16,6 +17,10 @@
 - fixed: A settings change made while the account's settings could not be read is refused with a message, where it was written over them with defaults, and for synced settings those defaults reached every device.
 - fixed: Choosing a wallet no longer replaces the saved list of recent wallets with that one wallet when the account's settings failed to load at login.
 - fixed: Exports give every fiat amount its transaction's sign, so a send whose fiat amount was edited no longer exports as positive beside computed negative amounts, and a transfer's network-fee row carries the fee's fiat value, where it carried 0 and the transfer row kept the fee's value as well.
+- fixed: Banxa creates no order after camera access is refused
+- fixed: Banxa checkouts show the reason for a refused order, and report repeated status failures once
+- fixed: Banxa sells include the deposit address tag in the send
+- fixed: Open buy and sell checkouts end at logout, and never return to a different account
 
 ## 4.53.3 (staging)
 

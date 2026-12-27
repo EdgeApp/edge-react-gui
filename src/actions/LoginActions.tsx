@@ -21,6 +21,8 @@ import { SurveyModal } from '../components/modals/SurveyModal'
 import { Airship, showError } from '../components/services/AirshipInstance'
 import { getExperimentConfig } from '../experimentConfig'
 import { lstrings } from '../locales/strings'
+import { clearFiatProviderDeeplink } from '../plugins/gui/fiatPlugin'
+import { rampDeeplinkManager } from '../plugins/ramps/rampDeeplinkHandler'
 import type { WalletCreateItem } from '../selectors/getCreateWalletList'
 import { config } from '../theme/appConfig'
 import type { Dispatch, GetState, ThunkAction } from '../types/reduxTypes'
@@ -36,6 +38,7 @@ import {
   isKeysOnlyPlugin
 } from '../util/CurrencyInfoHelpers'
 import { logActivity } from '../util/logger'
+import { endLoginSession } from '../util/loginSession'
 import { clearReverseLookupCache } from '../util/nameServices'
 import { logEvent, trackError } from '../util/tracking'
 import { runWithTimeout } from '../util/utils'
@@ -386,6 +389,9 @@ export function logoutRequest(
     resetSyncedSettingsTrust()
     resetZnsClient()
     clearReverseLookupCache()
+    clearFiatProviderDeeplink()
+    rampDeeplinkManager.clear()
+    endLoginSession()
 
     dispatch({ type: 'LOGOUT' })
     if (typeof account.logout === 'function') await account.logout()

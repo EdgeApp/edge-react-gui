@@ -1,4 +1,4 @@
-import { gt, lt, mul } from 'biggystring'
+import { gt, lt } from 'biggystring'
 import {
   asArray,
   asEither,
@@ -8,10 +8,9 @@ import {
   asString,
   asValue
 } from 'cleaners'
-import type { EdgeTokenId } from 'edge-core-js'
+import type { EdgeTokenId, EdgeTransaction } from 'edge-core-js'
 import URL from 'url-parse'
 
-import type { SendScene2Params } from '../../../components/scenes/SendScene2'
 import {
   showError,
   showToast,
@@ -20,11 +19,11 @@ import {
 import { requestPermissionOnSettings } from '../../../components/services/PermissionsManager'
 import { EDGE_CONTENT_SERVER_URI } from '../../../constants/CdnConstants'
 import { lstrings } from '../../../locales/strings'
-import { getExchangeDenom } from '../../../selectors/DenominationSelectors'
 import type { StringMap } from '../../../types/types'
 import { attestedJsonHeaders } from '../../../util/attestation'
 import { CryptoAmount } from '../../../util/CryptoAmount'
 import { getTokenId } from '../../../util/CurrencyInfoHelpers'
+import { getLoginSession, makeLoginCache } from '../../../util/loginSession'
 import { fetchInfo } from '../../../util/network'
 import { makeUuid } from '../../../util/rnUtils'
 import { removeIsoPrefix } from '../../../util/utils'
@@ -43,8 +42,25 @@ import type {
 } from '../../gui/fiatProviderTypes'
 import { FiatProviderError } from '../../gui/fiatProviderTypes'
 import {
+  asOlderBanxaError,
+  type BoundBanxaOrder,
+  describeError,
+  getDueSellPayment,
+  handleBanxaBuyReturn,
+  isTransient,
+  makeBanxaSellFlow,
+  makeOrderError,
+  makeSellSendParams,
+  placeBoundBanxaOrder,
+  readOlderBanxaReply,
+  SELL_POLL_FAILURES_SHOWN,
+  TESTNET_CURRENCY_CODES,
+  TESTNET_PLUGINIDS
+} from '../../gui/providers/banxaOrders'
+import {
   addExactRegion,
   isReturnUrl,
+  makeFailureTracker,
   NOT_SUCCESS_TOAST_HIDE_MS,
   RETURN_URL_CANCEL,
   RETURN_URL_FAIL,
@@ -211,19 +227,13 @@ const asBanxaQuote = asObject({
   checkout_url: asString
 })
 
-const asBanxaError = asObject({
-  errors: asObject({
-    title: asString
-  })
-})
-
 const asBanxaQuoteResponse = asEither(
   asObject({
     data: asObject({
       order: asBanxaQuote
     })
   }),
-  asBanxaError
+  asOlderBanxaError
 )
 
 const asBanxaOrderStatus = asValue(
@@ -284,6 +294,7 @@ const ensureIsoPrefix = (currencyCode: string): string => {
 
 interface BanxaPaymentIdLimit {
   id: number
+  paymentType: BanxaPaymentType
   type: FiatPaymentType
   min: string
   max: string
@@ -332,6 +343,11 @@ const CURRENCY_PLUGINID_MAP: Record<string, string> = {
 
 const COIN_TO_CURRENCY_CODE_MAP: StringMap = { BTC: 'BTC' }
 
+const TESTNET_PLUGINID_MAP: StringMap = {
+  ...CURRENCY_PLUGINID_MAP,
+  ...TESTNET_PLUGINIDS
+}
+
 const asInfoCreateHmacResponse = asObject({ signature: asString })
 
 const typeMap: Record<BanxaPaymentType, FiatPaymentType> = {
@@ -372,10 +388,11 @@ interface ProviderConfigCache {
 }
 
 const CACHE_TTL_MS = 2 * 60 * 1000 // 2 minutes
-let configCache: ProviderConfigCache = {
-  data: null,
-  timestamp: 0
-}
+
+/** What Banxa supports, by its API URL. Each ramp scene makes its own plugin. */
+const getConfigCache = makeLoginCache(
+  (): ProviderConfigCache => ({ data: null, timestamp: 0 })
+)
 
 // Helper functions
 
@@ -393,13 +410,20 @@ const isRegionSupported = (
 }
 
 const isCryptoAssetSupported = (
+  pluginIds: StringMap,
   pluginId: string,
   direction: FiatDirection,
   tokenId: EdgeTokenId,
   allowedCurrencyCodes: Record<FiatDirection, FiatProviderAssetMap>
 ): boolean => {
   try {
-    edgeToBanxaCrypto(pluginId, direction, tokenId, allowedCurrencyCodes)
+    edgeToBanxaCrypto(
+      pluginIds,
+      pluginId,
+      direction,
+      tokenId,
+      allowedCurrencyCodes
+    )
     return true
   } catch (error) {
     return false
@@ -451,7 +475,7 @@ const generateHmac = async (
   )
   // A missing/rejected attestation token returns 403 here; fail loudly rather
   // than parsing an error body as a signature.
-  if (!response.ok) throw new Error('Banxa failed to create HMAC signature')
+  if (!response.ok) throw await makeOrderError('sign a request', response)
   const reply = await response.json()
   const { signature } = asInfoCreateHmacResponse(reply)
 
@@ -491,9 +515,7 @@ const banxaFetch = async (params: {
     },
     body
   }
-  const response = await fetch(urlObj.href, options)
-  const reply = await response.json()
-  return reply
+  return await readOlderBanxaReply(path, await fetch(urlObj.href, options))
 }
 
 const findLimit = (
@@ -533,6 +555,7 @@ const buildPaymentsMap = (
           } else {
             const newMap: BanxaPaymentIdLimit = {
               id: pm.id,
+              paymentType,
               min: limit.min,
               max: limit.max,
               type: pt
@@ -572,6 +595,7 @@ const getPaymentIdLimit = (
 
 // Takes an EdgeAsset and returns the corresponding Banxa chain code and coin code
 const edgeToBanxaCrypto = (
+  pluginIds: StringMap,
   pluginId: string,
   direction: FiatDirection,
   tokenId: EdgeTokenId,
@@ -585,7 +609,7 @@ const edgeToBanxaCrypto = (
   if (banxaCoin == null)
     throw new Error(`edgeToBanxaCrypto ${pluginId} ${tokenId} not allowed`)
   for (const chain of banxaCoin.blockchains) {
-    const edgePluginId = CURRENCY_PLUGINID_MAP[chain.code]
+    const edgePluginId = pluginIds[chain.code]
     if (edgePluginId === pluginId) {
       return { banxaChain: chain.code, banxaCoin: banxaCoin.coin_code }
     }
@@ -599,14 +623,14 @@ export const banxaRampPlugin: RampPluginFactory = (
   const { apiKey, hmacUser, apiUrl } = asInitOptions(config.initOptions)
   const { account, navigation, onLogEvent, disklet } = config
 
-  let testnet = false
-  if (apiUrl.includes('sandbox')) {
-    testnet = true
-    CURRENCY_PLUGINID_MAP.BTC = 'bitcointestnet'
-    COIN_TO_CURRENCY_CODE_MAP.BTC = 'TESTBTC'
-  }
+  const testnet = apiUrl.includes('sandbox')
+  const pluginIds = testnet ? TESTNET_PLUGINID_MAP : CURRENCY_PLUGINID_MAP
+  const currencyCodes = testnet
+    ? TESTNET_CURRENCY_CODES
+    : COIN_TO_CURRENCY_CODE_MAP
 
   let banxaUsername: string | undefined
+  const configCache = getConfigCache(apiUrl)
 
   const rampInfo: RampInfo = {
     partnerIcon,
@@ -652,8 +676,7 @@ export const banxaRampPlugin: RampPluginFactory = (
     const tokens = allowedCurrencyCodes[direction].crypto[pluginId]
     // Only store if we can map at least one Banxa chain back to the same pluginId
     const hasMatchingChain = coin.blockchains.some(chain => {
-      const edgePluginId = CURRENCY_PLUGINID_MAP[chain.code]
-      return edgePluginId === pluginId
+      return pluginIds[chain.code] === pluginId
     })
     if (!hasMatchingChain) return
 
@@ -729,10 +752,10 @@ export const banxaRampPlugin: RampPluginFactory = (
         const cryptoCurrencies = asBanxaCryptoCoins(response)
         for (const coin of cryptoCurrencies.data.coins) {
           for (const chain of coin.blockchains) {
-            const currencyPluginId = CURRENCY_PLUGINID_MAP[chain.code]
+            const currencyPluginId = pluginIds[chain.code]
             if (currencyPluginId != null) {
               const edgeCurrencyCode =
-                COIN_TO_CURRENCY_CODE_MAP[coin.coin_code] ?? coin.coin_code
+                currencyCodes[coin.coin_code] ?? coin.coin_code
               addToAllowedCurrencies(
                 currencyPluginId,
                 'sell',
@@ -770,10 +793,10 @@ export const banxaRampPlugin: RampPluginFactory = (
         const cryptoCurrencies = asBanxaCryptoCoins(response)
         for (const coin of cryptoCurrencies.data.coins) {
           for (const chain of coin.blockchains) {
-            const currencyPluginId = CURRENCY_PLUGINID_MAP[chain.code]
+            const currencyPluginId = pluginIds[chain.code]
             if (currencyPluginId != null) {
               const edgeCurrencyCode =
-                COIN_TO_CURRENCY_CODE_MAP[coin.coin_code] ?? coin.coin_code
+                currencyCodes[coin.coin_code] ?? coin.coin_code
               addToAllowedCurrencies(
                 currencyPluginId,
                 'buy',
@@ -834,10 +857,8 @@ export const banxaRampPlugin: RampPluginFactory = (
       banxaPaymentsMap
     }
 
-    configCache = {
-      data: newConfig,
-      timestamp: now
-    }
+    configCache.data = newConfig
+    configCache.timestamp = now
 
     return newConfig
   }
@@ -893,6 +914,7 @@ export const banxaRampPlugin: RampPluginFactory = (
       // Check crypto asset support
       if (
         !isCryptoAssetSupported(
+          pluginIds,
           request.cryptoAsset.pluginId,
           request.direction,
           request.cryptoAsset.tokenId,
@@ -957,6 +979,7 @@ export const banxaRampPlugin: RampPluginFactory = (
       // Check if crypto is supported and get the mapping
       if (
         !isCryptoAssetSupported(
+          pluginIds,
           currencyPluginId,
           direction,
           tokenId,
@@ -977,6 +1000,7 @@ export const banxaRampPlugin: RampPluginFactory = (
       const fiatCode = removeIsoPrefix(isoFiatCurrencyCode)
 
       const banxaCrypto = edgeToBanxaCrypto(
+        pluginIds,
         currencyPluginId,
         direction,
         tokenId,
@@ -1227,6 +1251,7 @@ export const banxaRampPlugin: RampPluginFactory = (
               approveParams: RampApproveQuoteParams
             ): Promise<void> => {
               const { coreWallet } = approveParams
+              const session = getLoginSession()
               const deniedPermission = await requestPermissionOnSettings(
                 disklet,
                 'camera',
@@ -1297,19 +1322,143 @@ export const banxaRampPlugin: RampPluginFactory = (
                 bodyParams.target_amount = queryParams.target_amount
               }
 
-              const promise = banxaFetch({
-                method: 'POST',
-                url: apiUrl,
-                hmacUser,
-                path: 'api/orders',
-                apiKey,
-                bodyParams
-              })
-              const response = await showToastSpinner(
+              const walletAddress: string =
+                bodyParams.wallet_address ?? bodyParams.refund_address
+              const createOrder = async (): Promise<
+                | { boundOrder: BoundBanxaOrder }
+                | { boundOrder?: undefined; response: unknown }
+              > => {
+                const boundOrder = await placeBoundBanxaOrder({
+                  hmacUser,
+                  direction,
+                  testnet,
+                  banxaCoin,
+                  banxaChain,
+                  fiatCode,
+                  sourceAmount: bodyParams.source_amount,
+                  targetAmount: bodyParams.target_amount,
+                  paymentType: paymentObj.paymentType,
+                  customerId: username,
+                  buyRedirectUrl: 'https://deep.edge.app/ramp/buy/banxa',
+                  walletAddress,
+                  wallet: coreWallet,
+                  tokenId
+                })
+                if (boundOrder != null) return { boundOrder }
+
+                // The info server does not offer bound orders:
+                const response = await banxaFetch({
+                  method: 'POST',
+                  url: apiUrl,
+                  hmacUser,
+                  path: 'api/orders',
+                  apiKey,
+                  bodyParams
+                }).catch((error: unknown) => {
+                  console.warn(describeError(error))
+                  throw error
+                })
+                return { response }
+              }
+              const created = await showToastSpinner(
                 lstrings.fiat_plugin_finalizing_quote,
-                promise
+                createOrder()
               )
-              const banxaQuote = asBanxaQuoteResponse(response)
+              // The customer logged out while Banxa answered:
+              if (getLoginSession() !== session) return
+
+              if (created.boundOrder != null) {
+                const {
+                  checkoutUrl,
+                  confirmOrder,
+                  lookUpOrder,
+                  makeCryptoAmount,
+                  orderId
+                } = created.boundOrder
+
+                if (direction === 'buy') {
+                  deeplinkToken = await openExternalWebView({
+                    url: checkoutUrl,
+                    deeplink: {
+                      direction: 'buy',
+                      providerId: pluginId,
+                      handler: async () => {
+                        await handleBanxaBuyReturn({
+                          lookUpOrder,
+                          quotedCryptoAmount: quoteCryptoAmount,
+                          onSuccess: cryptoAmount => {
+                            onLogEvent('Buy_Success', {
+                              conversionValues: {
+                                conversionType: 'buy',
+                                sourceFiatCurrencyCode: fiatCurrencyCode,
+                                sourceFiatAmount: quoteFiatAmount,
+                                destAmount: makeCryptoAmount(cryptoAmount),
+                                fiatProviderId: pluginId,
+                                orderId
+                              }
+                            })
+                          },
+                          showToast,
+                          exitScene: () => {
+                            navigation.pop()
+                          }
+                        })
+                      }
+                    }
+                  })
+                  return
+                }
+
+                navigation.navigate(
+                  'guiPluginWebView',
+                  makeBanxaSellFlow({
+                    checkoutUrl,
+                    orderId,
+                    wallet: coreWallet,
+                    tokenId,
+                    lookUpOrder,
+                    confirmOrder,
+                    send: async sendParams =>
+                      await new Promise<EdgeTransaction>((resolve, reject) => {
+                        navigation.navigate('send2', {
+                          ...sendParams,
+                          onDone: (error, edgeTransaction) => {
+                            if (error != null) {
+                              reject(error)
+                            } else if (edgeTransaction != null) {
+                              resolve(edgeTransaction)
+                            } else {
+                              reject(new Error(SendErrorNoTransaction))
+                            }
+                          },
+                          onBack: () => {
+                            reject(new Error(SendErrorBackPressed))
+                          }
+                        })
+                      }),
+                    onSent: cryptoAmount => {
+                      onLogEvent('Sell_Success', {
+                        conversionValues: {
+                          conversionType: 'sell',
+                          destFiatCurrencyCode: fiatCurrencyCode,
+                          destFiatAmount: quoteFiatAmount,
+                          sourceAmount: makeCryptoAmount(cryptoAmount),
+                          fiatProviderId: pluginId,
+                          orderId
+                        }
+                      })
+                    },
+                    showToast,
+                    showError,
+                    exitScene: () => {
+                      navigation.pop()
+                    }
+                  })
+                )
+                return
+              }
+
+              const banxaQuote = asBanxaQuoteResponse(created.response)
 
               if ('errors' in banxaQuote) {
                 throw new Error(banxaQuote.errors.title)
@@ -1317,6 +1466,19 @@ export const banxaRampPlugin: RampPluginFactory = (
 
               let interval: ReturnType<typeof setInterval> | undefined
               let insideInterval = false
+              let closed = false
+              const pollFailures = makeFailureTracker({
+                name: 'Older Banxa order poll',
+                describe: describeError,
+                isQuiet: isTransient,
+                showAfter: SELL_POLL_FAILURES_SHOWN,
+                show: showError
+              })
+              const stopPolling = (): void => {
+                closed = true
+                pollFailures.finish()
+                clearInterval(interval)
+              }
 
               if (direction === 'buy') {
                 deeplinkToken = await openExternalWebView({
@@ -1325,14 +1487,6 @@ export const banxaRampPlugin: RampPluginFactory = (
                     direction: 'buy',
                     providerId: pluginId,
                     handler: async link => {
-                      const orderResponse = await banxaFetch({
-                        method: 'GET',
-                        url: apiUrl,
-                        hmacUser,
-                        path: `api/orders/${banxaQuote.data.order.id}`,
-                        apiKey
-                      })
-                      const order = asBanxaOrderResponse(orderResponse)
                       // Banxa will incorrectly add their query string parameters
                       // to the url with a simple concatenation of '?orderId=...',
                       // and this will break our query string.
@@ -1340,6 +1494,14 @@ export const banxaRampPlugin: RampPluginFactory = (
 
                       switch (status) {
                         case 'success': {
+                          const orderResponse = await banxaFetch({
+                            method: 'GET',
+                            url: apiUrl,
+                            hmacUser,
+                            path: `api/orders/${banxaQuote.data.order.id}`,
+                            apiKey
+                          })
+                          const order = asBanxaOrderResponse(orderResponse)
                           onLogEvent('Buy_Success', {
                             conversionValues: {
                               conversionType: 'buy',
@@ -1358,9 +1520,6 @@ export const banxaRampPlugin: RampPluginFactory = (
                           break
                         }
                         case 'cancelled': {
-                          console.log(
-                            'Banxa WebView launch buy cancelled: ' + link.uri
-                          )
                           showToast(
                             lstrings.fiat_plugin_buy_cancelled,
                             NOT_SUCCESS_TOAST_HIDE_MS
@@ -1369,9 +1528,6 @@ export const banxaRampPlugin: RampPluginFactory = (
                           break
                         }
                         case 'failure': {
-                          console.log(
-                            'Banxa WebView launch buy failure: ' + link.uri
-                          )
                           showToast(
                             lstrings.fiat_plugin_buy_failed_try_again,
                             NOT_SUCCESS_TOAST_HIDE_MS
@@ -1396,30 +1552,31 @@ export const banxaRampPlugin: RampPluginFactory = (
                 const banxaUrl = new URL(checkoutUrl)
                 const { origin: banxaOrigin } = banxaUrl
 
+                // Android reports a return more than once:
+                let left = false
+                const leave = (message?: string): void => {
+                  if (left) return
+                  left = true
+                  stopPolling()
+                  if (message != null) {
+                    showToast(message, NOT_SUCCESS_TOAST_HIDE_MS)
+                  }
+                  navigation.pop()
+                }
                 navigation.navigate('guiPluginWebView', {
                   url: checkoutUrl,
                   onClose: () => {
-                    clearInterval(interval)
+                    left = true
+                    stopPolling()
                   },
                   onUrlChange: async (changeUrl: string): Promise<void> => {
-                    console.log(`onUrlChange url=${changeUrl}`)
+                    if (left) return
                     if (isReturnUrl(changeUrl, 'success')) {
-                      clearInterval(interval)
-                      navigation.pop()
+                      leave()
                     } else if (isReturnUrl(changeUrl, 'cancel')) {
-                      clearInterval(interval)
-                      showToast(
-                        lstrings.fiat_plugin_sell_cancelled,
-                        NOT_SUCCESS_TOAST_HIDE_MS
-                      )
-                      navigation.pop()
+                      leave(lstrings.fiat_plugin_sell_cancelled)
                     } else if (isReturnUrl(changeUrl, 'fail')) {
-                      clearInterval(interval)
-                      showToast(
-                        lstrings.fiat_plugin_sell_failed_try_again,
-                        NOT_SUCCESS_TOAST_HIDE_MS
-                      )
-                      navigation.pop()
+                      leave(lstrings.fiat_plugin_sell_failed_try_again)
                     } else if (changeUrl.startsWith(`${banxaOrigin}/status/`)) {
                       interval ??= setInterval(() => {
                         checkOrderStatus().catch((err: unknown) => {
@@ -1429,9 +1586,9 @@ export const banxaRampPlugin: RampPluginFactory = (
                         })
                       }, 3000)
                       async function checkOrderStatus(): Promise<void> {
+                        if (insideInterval || closed) return
+                        insideInterval = true
                         try {
-                          if (insideInterval) return
-                          insideInterval = true
                           const orderResponse = await banxaFetch({
                             method: 'GET',
                             url: apiUrl,
@@ -1439,43 +1596,24 @@ export const banxaRampPlugin: RampPluginFactory = (
                             path: `api/orders/${id}`,
                             apiKey
                           })
-                          const order = asBanxaOrderResponse(orderResponse)
-                          const {
-                            coin_amount: coinAmount,
-                            status,
-                            wallet_address: publicAddress
-                          } = order.data.order
-                          const { multiplier } = getExchangeDenom(
-                            coreWallet.currencyConfig,
-                            tokenId
-                          )
-                          const nativeAmount = mul(
-                            coinAmount.toString(),
-                            multiplier
-                          )
-                          if (status === 'waitingPayment') {
-                            // Launch the SendScene to make payment
-                            const sendParams: SendScene2Params = {
-                              walletId: coreWallet.id,
+                          if (closed) return
+                          const { order } =
+                            asBanxaOrderResponse(orderResponse).data
+                          const payment = getDueSellPayment({
+                            id,
+                            status: order.status,
+                            cryptoAmount: order.coin_amount.toString(),
+                            walletAddress: order.wallet_address,
+                            walletAddressTag: order.wallet_address_tag
+                          })
+                          pollFailures.finish()
+                          if (payment != null) {
+                            const { cryptoAmount, depositAddress } = payment
+                            const sendParams = makeSellSendParams(
+                              coreWallet,
                               tokenId,
-                              spendInfo: {
-                                tokenId,
-                                spendTargets: [
-                                  {
-                                    nativeAmount,
-                                    publicAddress
-                                  }
-                                ]
-                              },
-                              lockTilesMap: {
-                                address: true,
-                                amount: true,
-                                wallet: true
-                              },
-                              hiddenFeaturesMap: {
-                                address: true
-                              }
-                            }
+                              payment
+                            )
 
                             // Navigate to send scene
                             const edgeTx = await new Promise<any>(
@@ -1500,23 +1638,28 @@ export const banxaRampPlugin: RampPluginFactory = (
                             )
 
                             // At this point we'll call it success
-                            clearInterval(interval)
-                            interval = undefined
+                            stopPolling()
 
-                            onLogEvent('Sell_Success', {
-                              conversionValues: {
-                                conversionType: 'sell',
-                                destFiatCurrencyCode: fiatCurrencyCode,
-                                destFiatAmount: quoteFiatAmount,
-                                sourceAmount: new CryptoAmount({
-                                  currencyConfig: coreWallet.currencyConfig,
-                                  tokenId,
-                                  exchangeAmount: coinAmount
-                                }),
-                                fiatProviderId: pluginId,
-                                orderId: id
-                              }
-                            })
+                            try {
+                              onLogEvent('Sell_Success', {
+                                conversionValues: {
+                                  conversionType: 'sell',
+                                  destFiatCurrencyCode: fiatCurrencyCode,
+                                  destFiatAmount: quoteFiatAmount,
+                                  sourceAmount: new CryptoAmount({
+                                    currencyConfig: coreWallet.currencyConfig,
+                                    tokenId,
+                                    exchangeAmount: cryptoAmount
+                                  }),
+                                  fiatProviderId: pluginId,
+                                  orderId: id
+                                }
+                              })
+                            } catch (error: unknown) {
+                              console.warn(
+                                `Failed to log Banxa sell: ${String(error)}`
+                              )
+                            }
 
                             // Below is an optional step
                             const { txid } = edgeTx
@@ -1524,7 +1667,7 @@ export const banxaRampPlugin: RampPluginFactory = (
                             const bodyParams = {
                               tx_hash: txid,
                               source_address: receiveAddress.publicAddress,
-                              destination_address: publicAddress
+                              destination_address: depositAddress
                             }
                             await banxaFetch({
                               method: 'POST',
@@ -1533,26 +1676,32 @@ export const banxaRampPlugin: RampPluginFactory = (
                               path: `api/orders/${id}/confirm`,
                               apiKey,
                               bodyParams
+                            }).catch((error: unknown) => {
+                              console.warn(
+                                `Failed to confirm Banxa order ${id} with transaction ${txid}: ${describeError(
+                                  error
+                                )}`
+                              )
                             })
                           }
-                          insideInterval = false
                         } catch (e: unknown) {
                           if (
                             e instanceof Error &&
                             e.message === SendErrorBackPressed
                           ) {
-                            navigation.pop()
+                            leave()
                           } else if (
                             e instanceof Error &&
                             e.message === SendErrorNoTransaction
                           ) {
-                            navigation.pop()
+                            leave()
                             showToast(
                               lstrings.fiat_plugin_sell_failed_to_send_try_again
                             )
-                          } else {
-                            showError(e)
+                          } else if (!closed) {
+                            pollFailures.fail(e)
                           }
+                        } finally {
                           insideInterval = false
                         }
                       }

@@ -9,6 +9,8 @@ import {
 import { CustomTabs } from 'react-native-custom-tabs'
 import SafariView from 'react-native-safari-view'
 
+import { CONFIG } from '../../../config'
+import { redactUrl } from '../../../util/redactUrl'
 import { datelog } from '../../../util/utils'
 import type { FiatPluginOpenWebViewParams } from '../../gui/scenes/FiatPluginWebView'
 import {
@@ -58,7 +60,9 @@ export async function openExternalWebView(
 ): Promise<string | undefined> {
   const { deeplink, redirectExternal, url } = params
   let token: string | undefined
-  datelog(`**** openExternalWebView ${url}`)
+  if (CONFIG.DEBUG_VERBOSE_LOGGING) {
+    datelog(`**** openExternalWebView ${redactUrl(url)}`)
+  }
   if (deeplink != null) {
     if (deeplink.providerId == null)
       throw new Error('providerId is required for deeplinkHandler')

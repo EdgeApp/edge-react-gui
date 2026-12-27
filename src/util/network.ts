@@ -227,6 +227,28 @@ export const fetchInfo = async (
   return await multiFetch(servers, path, options, timeout, doFetch)
 }
 
+/** How long `fetchInfoOnce` waits before it aborts its one request. */
+const INFO_ONCE_TIMEOUT_MS = 30_000
+
+/**
+ * Sends one request to one info server, for a request that must not run
+ * twice. `fetchInfo` moves to the next server when the first is slow or drops
+ * the connection, by which time the first may have done the work.
+ */
+export const fetchInfoOnce = async (
+  path: string,
+  options?: EdgeFetchOptions,
+  doFetch: EdgeFetchFunction = abortingFetch(INFO_ONCE_TIMEOUT_MS)
+): Promise<EdgeFetchResponse> => {
+  const servers =
+    resolveServers == null
+      ? infoServers
+      : await resolveServers('info', infoServers)
+  const [server] = shuffleArray(servers)
+  if (server == null) throw new Error(`No servers configured for ${path}`)
+  return await doFetch(`${server}/${path}`, options)
+}
+
 /**
  * How long a rates request's *body* may take before it is aborted.
  *

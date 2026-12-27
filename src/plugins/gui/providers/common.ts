@@ -64,6 +64,89 @@ export const isReturnUrl = (
 export const NOT_SUCCESS_TOAST_HIDE_MS = 5000
 
 /**
+ * Wraps an action so that a call made while another is still running, such as
+ * a second tap on its button, does nothing.
+ */
+export const ignoreWhileRunning = <Args extends unknown[]>(
+  action: (...args: Args) => Promise<void>
+): ((...args: Args) => Promise<void>) => {
+  let running = false
+  return async (...args) => {
+    if (running) return
+    running = true
+    try {
+      await action(...args)
+    } finally {
+      running = false
+    }
+  }
+}
+
+export interface FailureTracker {
+  fail: (error: unknown) => void
+  /** Call when the task works, and when it stops. */
+  finish: () => void
+}
+
+/**
+ * Follows the failures of a repeating task. For each run of failures, the log
+ * gets each cause once, and the number of failures when the run ends. The
+ * customer sees each cause once, after `showAfter` failures in a row.
+ */
+export const makeFailureTracker = (params: {
+  /** What failed, for the log. */
+  name: string
+  show: (error: unknown) => void | Promise<void>
+  showAfter?: number
+  /** Failures that are logged, but neither shown nor counted for showing. */
+  isQuiet?: (error: unknown) => boolean
+  /** Describes an error for the log. */
+  describe?: (error: unknown) => string
+}): FailureTracker => {
+  const {
+    describe = String,
+    isQuiet = () => false,
+    name,
+    show,
+    showAfter = 1
+  } = params
+  const logged = new Set<string>()
+  const shown = new Set<string>()
+  let failures = 0
+  let loudFailures = 0
+
+  const showCause = async (error: unknown): Promise<void> => {
+    await show(error)
+  }
+
+  return {
+    fail(error) {
+      ++failures
+      const cause = String(error)
+      if (!logged.has(cause)) {
+        logged.add(cause)
+        console.warn(`${name} failed: ${describe(error)}`)
+      }
+      if (isQuiet(error)) return
+      ++loudFailures
+      if (loudFailures < showAfter || shown.has(cause)) return
+      shown.add(cause)
+      showCause(error).catch((showFailure: unknown) => {
+        console.warn(`${name} failure not shown: ${String(showFailure)}`)
+      })
+    },
+    finish() {
+      if (failures > 0) {
+        console.log(`${name} ended after ${failures} failures in a row`)
+      }
+      failures = 0
+      loudFailures = 0
+      logged.clear()
+    }
+  }
+}
+
+/**
  * @param providerId Unique providerId to filter.
  * @param regionCode FiatPluginRegionCode object with country & state/province
  * @param supportedRegions FiatProviderSupportedRegions object

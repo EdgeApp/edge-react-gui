@@ -31,6 +31,7 @@ import {
   showToastSpinner
 } from '../../components/services/AirshipInstance'
 import { requestPermissionOnSettings } from '../../components/services/PermissionsManager'
+import { CONFIG } from '../../config'
 import type { FiatPluginEnterAmountParams } from '../../plugins/gui/scenes/FiatPluginEnterAmountScene'
 import type { FiatProviderLink } from '../../types/DeepLinkTypes'
 import type { HomeAddress, SepaInfo } from '../../types/FormTypes'
@@ -44,6 +45,7 @@ import {
   getHistoricalCryptoRate,
   getHistoricalFiatRate
 } from '../../util/exchangeRates'
+import { redactUrl } from '../../util/redactUrl'
 import { getNavigationAbsolutePath } from '../../util/routerUtils'
 import type {
   BuyConversionValues,
@@ -77,6 +79,11 @@ const deeplinkListeners: {
     deeplinkHandler: LinkHandler
   } | null
 } = { listener: null }
+
+/** Forgets the open checkout, because it belongs to a login. */
+export const clearFiatProviderDeeplink = (): void => {
+  deeplinkListeners.listener = null
+}
 
 export const fiatProviderDeeplinkHandler = (link: FiatProviderLink): void => {
   if (deeplinkListeners.listener == null) {
@@ -205,7 +212,9 @@ export const executePlugin = async (params: {
 
     openExternalWebView: async (params): Promise<void> => {
       const { deeplinkHandler, providerId, redirectExternal, url } = params
-      datelog(`**** openExternalWebView ${url}`)
+      if (CONFIG.DEBUG_VERBOSE_LOGGING) {
+        datelog(`**** openExternalWebView ${redactUrl(url)}`)
+      }
       if (deeplinkHandler != null) {
         if (providerId == null)
           throw new Error('providerId is required for deeplinkHandler')
