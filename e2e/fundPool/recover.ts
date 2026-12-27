@@ -184,6 +184,13 @@ export class Recoveries {
         }
       }
       await this.work(claimed, checkTime)
+    } catch (error) {
+      // What was sent before the stop has to be told:
+      const hasSent = claimed.some(({ sent }) => sent.length > 0)
+      if (!(error instanceof Stopped) || !hasSent) throw error
+      for (const job of claimed) {
+        if (!job.over) job.reason ??= error.code
+      }
     } finally {
       for (const { keyHash } of claimed) this.busy.delete(keyHash)
     }
