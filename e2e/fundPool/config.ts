@@ -21,10 +21,11 @@ import {
   type Cleaner
 } from 'cleaners'
 
+import { OwnError } from './errors'
 import { asNativeAmount, asPositiveAmount } from './money'
 
 /** The settings, or a file they name, cannot be used. */
-export class ConfigError extends Error {}
+export class ConfigError extends OwnError {}
 
 /** A private file was refused. `reason` leaves out the path. */
 export class PrivateFileError extends ConfigError {
@@ -152,27 +153,38 @@ export const asDay: Cleaner<string> = raw => {
   return text
 }
 
+/** The name of a chain, a currency or a client. */
+export const asName: Cleaner<string> = raw => {
+  const name = asString(raw)
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) {
+    throw new TypeError('Expected a name of a-z, 0-9 and dashes')
+  }
+  return name
+}
+
+/** An address or a txid. No `?` or `:`, so no payment URI is ever read. */
+export const asPlain: Cleaner<string> = raw => {
+  const text = asString(raw)
+  if (!/^[a-z0-9]{1,200}$/i.test(text)) {
+    throw new TypeError('Expected letters and digits only')
+  }
+  return text
+}
+
 /** A map by name. A Map, so that no name is one every object already has. */
 function asNamed<T>(clean: Cleaner<T>): Cleaner<Map<string, T>> {
   return raw => {
     const entries = Object.entries(asPlainObject(raw))
     if (entries.length === 0) throw new TypeError('Expected one entry or more')
     return new Map(
-      entries.map(([name, value]) => {
-        if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) {
-          throw new TypeError(
-            `Expected a name of a-z, 0-9 and dashes, not ${JSON.stringify(
-              name
-            )}`
-          )
-        }
-        return [name, inField(`.${name}`, () => clean(value))]
-      })
+      entries.map(([name, value]) =>
+        inField(`.${name}`, () => [asName(name), clean(value)])
+      )
     )
   }
 }
 
-function asList<T>(clean: Cleaner<T>): Cleaner<T[]> {
+export function asList<T>(clean: Cleaner<T>): Cleaner<T[]> {
   return raw => {
     if (!Array.isArray(raw)) throw new TypeError('Expected a list')
     return raw.map((item, i) => inField(`[${i}]`, () => clean(item)))
@@ -226,91 +238,56 @@ function isPrivateHost(host: string): boolean {
   return short === '::1' || /^f[cd][0-9a-f]{2}:/.test(short)
 }
 
-export interface AssetConfig {
+const asAsset = asExact({
   /** Null for the chain's own coin. */
-  tokenId: string | null
+  tokenId: asEither(asText, asNull),
   /** The most one `fund` sends, native. */
-  maxFund: string
+  maxFund: asPositiveAmount,
   /** `budget` warns below this balance, native. */
-  floor: string
+  floor: asNativeAmount,
   /** The most `fund`s and lease top-ups in one UTC day. */
-  dailyFunds?: number
-}
+  dailyFunds: asOptional(asCount)
+})
 
-export interface SpendWalletConfig {
-  walletId: string
+const asSpendWallet = asExact({
+  walletId: asText,
   /** A UTC day. */
-  inServiceSince: string
-}
+  inServiceSince: asDay
+})
 
-export interface ChainConfig {
-  pluginId: string
-  walletType: string
-  fundingWalletId: string
-  /** By currency name. */
-  assets: Map<string, AssetConfig>
-  /** What a recovered token with no fee coin is given, native. */
-  feeCoinTopUp?: string
-  spendWallets?: SpendWalletConfig[]
-  /** What a spend wallet's replacement is given, native. */
-  activation?: string
-}
-
-export interface PoolConfig {
-  listen: { host: string; port: number }
-  tls: { cert: string; key: string }
-  clients: string
-  ledgerDir: string
-  engineRunDir: string
-  maxLeaseMinutes: number
-  /** By chain name. */
-  chains: Map<string, ChainConfig>
-}
-
-const asChain = asExact<ChainConfig>({
+const asChain = asExact({
   pluginId: asText,
   walletType: asText,
   fundingWalletId: asText,
-  assets: asNamed(
-    asExact<AssetConfig>({
-      tokenId: asEither(asText, asNull),
-      maxFund: asPositiveAmount,
-      floor: asNativeAmount,
-      dailyFunds: asOptional(asCount)
-    })
-  ),
+  /** By currency name. */
+  assets: asNamed(asAsset),
+  /** What a recovered token with no fee coin is given, native. */
   feeCoinTopUp: asOptional(asPositiveAmount),
-  spendWallets: asOptional(
-    asList(
-      asExact<SpendWalletConfig>({ walletId: asText, inServiceSince: asDay })
-    )
-  ),
+  spendWallets: asOptional(asList(asSpendWallet)),
+  /** What a spend wallet's replacement is given, native. */
   activation: asOptional(asPositiveAmount)
 })
 
-const asPoolConfig = asExact<PoolConfig>({
+const asPoolConfig = asExact({
   listen: asExact({ host: asPrivateHost, port: asPort }),
   tls: asExact({ cert: asPath, key: asPath }),
   clients: asPath,
   ledgerDir: asPath,
   engineRunDir: asPath,
   maxLeaseMinutes: asCount,
+  /** By chain name. */
   chains: asNamed(asChain)
 })
+
+export type AssetConfig = ReturnType<typeof asAsset>
+export type ChainConfig = ReturnType<typeof asChain>
+export type PoolConfig = ReturnType<typeof asPoolConfig>
 
 /** Reads and checks `pool.json`. */
 export function readPoolConfig(path: string): PoolConfig {
   const text = readPrivateFile(path)
-  let json: unknown
   try {
-    json = JSON.parse(text)
-  } catch {
-    // Not the parser's message, which quotes the text:
-    throw new ConfigError(`${path} is not valid JSON`)
-  }
-  try {
-    refuseRepeatedNames(text)
-    const config = asPoolConfig(json)
+    const config = asPoolConfig(parseStrictJson(text))
     checkChains(config.chains)
     return config
   } catch (error) {
@@ -363,7 +340,30 @@ function checkChains(chains: Map<string, ChainConfig>): void {
         `${where} needs spendWallets and activation together, or neither`
       )
     }
+    // The coin that a wallet holds or is given must have a name:
+    const needsCoin = (['spendWallets', 'feeCoinTopUp'] as const).find(
+      field => chain[field] != null
+    )
+    if (
+      needsCoin != null &&
+      [...chain.assets.values()].every(({ tokenId }) => tokenId != null)
+    ) {
+      throw new TypeError(`${where} needs its own coin beside ${needsCoin}`)
+    }
   }
+}
+
+/** Reads JSON that names each field once. No message quotes a value. */
+export function parseStrictJson(text: string): unknown {
+  let json: unknown
+  try {
+    json = JSON.parse(text)
+  } catch {
+    // Not the parser's message, which quotes the text:
+    throw new TypeError('Expected valid JSON')
+  }
+  refuseRepeatedNames(text)
+  return json
 }
 
 /**

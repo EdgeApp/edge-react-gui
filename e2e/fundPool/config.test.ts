@@ -192,6 +192,18 @@ describe('config', () => {
     }, /needs spendWallets and activation together/)
   })
 
+  it('needs the chain’s own coin beside spendWallets', () => {
+    refused(config => {
+      delete config.chains.base.assets.base
+    }, /chains\.base needs its own coin beside spendWallets/)
+    refused(config => {
+      delete config.chains.base.assets.base
+      delete config.chains.base.spendWallets
+      delete config.chains.base.activation
+      config.chains.base.feeCoinTopUp = '1'
+    }, /chains\.base needs its own coin beside feeCoinTopUp/)
+  })
+
   it('refuses a value of the wrong form, naming its place and not the value', () => {
     const cases: Array<[(config: any) => void, RegExp]> = [
       [c => delete c.ledgerDir, /Expected a string at \.ledgerDir$/],
@@ -201,7 +213,10 @@ describe('config', () => {
       [c => (c.listen.port = 65536), /a port at \.listen\.port$/],
       [c => (c.maxLeaseMinutes = 1.5), /at \.maxLeaseMinutes$/],
       [c => (c.chains = {}), /one entry or more at \.chains$/],
-      [c => (c.chains.Base = c.chains.base), /not "Base" at \.chains$/],
+      [
+        c => (c.chains.Base = c.chains.base),
+        /a-z, 0-9 and dashes at \.chains\.Base$/
+      ],
       [c => (c.chains.base.pluginId = ''), /at \.chains\.base\.pluginId$/],
       [c => (c.chains.base.spendWallets = {}), /Expected a list/],
       [c => (c.chains.base.assets.base.maxFund = '0'), /above zero/],
@@ -224,7 +239,7 @@ describe('config', () => {
       () => readPoolConfig(fileWith('{ planted-value')),
       (error: Error) =>
         error instanceof ConfigError &&
-        error.message.endsWith('is not valid JSON') &&
+        error.message.endsWith('Expected valid JSON') &&
         !error.message.includes('planted-value')
     )
     assert.throws(
