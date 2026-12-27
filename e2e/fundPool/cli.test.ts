@@ -384,6 +384,7 @@ describe('settle', () => {
   const LONG = 3 * HOURS + MINUTES
 
   it('takes no payment for never sent while the chain can take it', async () => {
+    const again = 'Only after that, look for the payment once more'
     for (const [pluginId, waitMs, words] of [
       ['ripple', 10 * MINUTES, 'more than 20 ledgers since'],
       ['solana', 10 * MINUTES, 'more than 150 blocks'],
@@ -412,10 +413,14 @@ describe('settle', () => {
       assert.equal(early, 1, pluginId)
       assert.ok(refusal.includes(new Date(until).toISOString()), refusal)
       assert.ok(refusal.includes(words), refusal)
+      assert.match(refusal, /If it is there, enter it with --sent$/)
       assert.equal(ledgerText(pool), before)
       const [code, text] = await settleAt(until)
       assert.equal(code, 0, pluginId)
       assert.ok(text.includes(words), text)
+      for (const told of [refusal, text]) {
+        assert.equal(told.includes(again), pluginId !== 'cardano', told)
+      }
     }
   })
 
@@ -445,7 +450,7 @@ describe('settle', () => {
     enter(pool, home as NewEntry)
     const { code, text } = await type(pool, 'settle', 'one', '--not-sent')
     assert.equal(code, 0)
-    assert.match(text, /It must not be on the chain\. If it is not/)
+    assert.match(text, /It must not be on the chain\. If any of it is not true/)
   })
 
   it('enters an open payment as sent', async () => {
@@ -489,7 +494,7 @@ describe('settle', () => {
     const { code, text } = await type(pool, 'settle', 'one', '--not-sent')
     assert.equal(code, 0)
     assert.match(text, /entered as not sent, and its fee is given back/)
-    assert.match(text, /more than 150 blocks since then/)
+    assert.match(text, /more than 150 blocks since the payment's `at`/)
     const state = enter(pool)
     assert.equal(state.open.size, 0)
     assert.equal(state.spentMicros(line.line.day), 0)
@@ -610,7 +615,11 @@ describe('serve', () => {
 })
 
 describe('the hand install', () => {
-  const readme = readFileSync(join(__dirname, 'README.md'), 'utf8')
+  // Without the spaces that line up the columns of its tables:
+  const readme = readFileSync(join(__dirname, 'README.md'), 'utf8').replace(
+    / {2,}\|/g,
+    ' |'
+  )
   const template = readFileSync(
     join(__dirname, 'launchd.plist.template'),
     'utf8'
