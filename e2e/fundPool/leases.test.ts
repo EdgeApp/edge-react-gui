@@ -1152,7 +1152,7 @@ describe('a retirement', () => {
     const pool = await poolOf(['cardano'])
     makeOld(pool, 'cardano')
     pool.startJobs()
-    while (entries(pool, 'replaced') === 0) await pool.clock.pass(20 * SECONDS)
+    await until(pool, () => entries(pool, 'replaced') > 0)
     const chain = pool.fake.chain('cardano')
     const wallet = pool.fake.wallet('cardano-spend-1')
     const [{ id }] = intentsOf(pool, 'return')

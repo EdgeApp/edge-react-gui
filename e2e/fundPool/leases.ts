@@ -11,16 +11,18 @@
 //     nowhere else.
 
 import { remember } from '../runner/redact'
-import type { Budget } from './budget'
+import { type Budget, BudgetRefused } from './budget'
 import type { ChainConfig } from './config'
 import {
   type Clock,
   type CurrencyWallets,
   type EngineClient,
+  EngineRefused,
   EngineUnavailable,
   isArchivedIn
 } from './engineClient'
-import { currencyOf, type Holdings } from './holdings'
+import { OwnError, wordsOf } from './errors'
+import { currencyOf, type Holdings, isRest } from './holdings'
 import {
   dayOf,
   type IntentLine,
@@ -38,8 +40,14 @@ import {
   type Requests
 } from './requests'
 import { Refusal } from './server'
-import { cannotPay, messageOf, type Spender, SpendRefused } from './spend'
-import type { Stopping } from './stopping'
+import {
+  cannotPay,
+  hasNothing,
+  isNotAccepted,
+  type Spender,
+  SpendRefused
+} from './spend'
+import { Stopped, type Stopping } from './stopping'
 import type { Upkeep } from './upkeep'
 import { importTextOf, type WalletMaker } from './walletMaker'
 
@@ -55,6 +63,8 @@ const MAX_TRANSACTIONS = 200
 const MAX_DAYS = 90
 /** Longer than an order on the XRP exchange lives. */
 const ARCHIVE_AFTER_MS = 10 * MINUTES
+/** Until a wallet that could not be archived is read again, if nothing moved. */
+const LOOK_AGAIN_MS = 60 * MINUTES
 
 export interface Lease {
   leaseId: string
@@ -512,12 +522,12 @@ export class Leases {
 
   /**
    * Sends every token of a wallet and then its coin to the funding wallet, and
-   * answers how many payments that took. A token that the settings do not name
-   * goes too, so that no wallet is lent or archived with one. `done` runs in
-   * the same tick as the check that nothing is on its way out of the wallet or
-   * to it.
+   * looks again until there is nothing to send. A token that the settings do
+   * not name goes too, so that no wallet is lent or archived with one. `done`
+   * runs in the same tick as the check that nothing is on its way out of the
+   * wallet or to it.
    */
-  private async bringHome(work: HomeWork, done?: () => void): Promise<number> {
+  private async bringHome(work: HomeWork, done?: () => void): Promise<void> {
     const { engine, holdings, ledger, spender, stopping } = this.parts
     const { chainName, walletId } = work
     const chain = this.chainOf(chainName)
@@ -528,35 +538,32 @@ export class Leases {
         'An earlier payment out of the wallet is not closed'
       )
     }
-    const { addresses, enabled } = await stopping.whileRunning(async () => ({
-      enabled: await holdings.enableTokens(
-        chain,
-        await engine.wallet(walletId)
-      ),
-      addresses: new Set((await engine.addresses(walletId)).map(sameAddress))
-    }))
+    const { addresses, enabled } = await stopping.whileRunning(async () => {
+      const wallet = await engine.wallet(walletId)
+      return {
+        enabled: await holdings.enableTokens(chain, wallet),
+        addresses: await spender.addressesOf(wallet)
+      }
+    })
     if (enabled || work.afresh === true) {
       await spender.makeCurrent(walletId, this.now())
     }
     const paidIn = (): number =>
       [...addresses].reduce((sum, to) => sum + state.paymentsTo(to).length, 0)
 
-    let sent = 0
+    const tokens: TokensHome = {
+      sent: new Set(),
+      rests: new Set(),
+      refused: new Map()
+    }
     for (;;) {
       const before = paidIn()
-      const sentTokens = new Set<string>()
-      for (;;) {
-        const held = await holdings.read(chain, walletId)
-        const tokenId = held.find(item => item.tokenId != null)?.tokenId
-        if (tokenId == null) break
-        if (sentTokens.has(tokenId)) {
-          throw loading('The wallet still shows a token that was sent')
-        }
-        sentTokens.add(tokenId)
-        if (await this.sendHome(work, tokenId)) sent += 1
-      }
-      // The coin last, since it pays for the tokens:
-      if (await this.sendHome(work, null)) sent += 1
+      await this.sendTokens(work, tokens)
+      // The coin last, since it pays for the tokens. What it leaves is seen
+      // only by another look, as its amount can have been too low:
+      if (await this.sendCoin(work)) continue
+      const [refusal]: unknown[] = [...tokens.refused.values()]
+      if (tokens.refused.size > 0) throw refusal
       this.stranded.delete(walletId)
       // The upkeep counts it too, and logs why it cannot:
       await this.count(chain, walletId).catch(() => {})
@@ -568,40 +575,108 @@ export class Leases {
     }
   }
 
-  /** Sends one asset home. Answers false when there is none to send. */
+  /**
+   * Sends each token of a wallet home, once. One that cannot be sent holds up
+   * no other token. It holds up the coin, which may have to pay for it later,
+   * unless the funding wallet does not accept it.
+   */
+  private async sendTokens(work: HomeWork, tokens: TokensHome): Promise<void> {
+    const { holdings, ledger, log, stopping } = this.parts
+    const { chainName, walletId, run } = work
+    const chain = this.chainOf(chainName)
+    const { sent, rests, refused } = tokens
+    for (;;) {
+      const held = await holdings.read(chain, walletId)
+      const next = held.find(
+        ({ tokenId }) =>
+          tokenId != null && !rests.has(tokenId) && !refused.has(tokenId)
+      )
+      if (next?.tokenId == null) break
+      const { tokenId, nativeAmount } = next
+      const currency = currencyOf(chainName, chain, tokenId)
+      if (sent.has(tokenId)) {
+        if (!isRest(ledger.state, walletId, next)) {
+          throw loading('The wallet still shows a token that was sent')
+        }
+        stopping.check()
+        ledger.append({
+          kind: 'dust',
+          chain: chainName,
+          currency,
+          nativeAmount,
+          source: walletId,
+          run
+        })
+        rests.add(tokenId)
+        continue
+      }
+      try {
+        await this.sendHome(work, tokenId)
+        sent.add(tokenId)
+      } catch (error) {
+        const isFee = cannotPay(error)
+        const isRefused = isNotAccepted(chain.pluginId, error)
+        if (!isFee && !(error instanceof EngineRefused)) throw error
+        // Only a current view can say that a balance cannot pay:
+        if (isFee) this.checkCurrent(walletId)
+        if (isFee || isRefused) {
+          this.stranded.add(walletId)
+          log(
+            `The ${currency} of wallet ${walletId} cannot be sent home: ${
+              isFee
+                ? 'its coin does not pay the fee. Send it some with fund'
+                : 'the funding wallet does not accept it. Activate the token there'
+            }`
+          )
+        }
+        refused.set(
+          tokenId,
+          isFee
+            ? new Refusal(
+                'blocked: pool funds',
+                `The wallet has too little of its coin to send its ${currency} home`
+              )
+            : error
+        )
+      }
+    }
+    for (const error of refused.values()) {
+      if (!isNotAccepted(chain.pluginId, error)) throw error
+    }
+  }
+
+  /** Sends a wallet's coin home. Answers false when it has none to send. */
+  private async sendCoin(work: HomeWork): Promise<boolean> {
+    try {
+      await this.sendHome(work, null)
+      return true
+    } catch (error) {
+      if (!hasNothing(error)) throw error
+      this.checkCurrent(work.walletId)
+      return false
+    }
+  }
+
+  private checkCurrent(walletId: string): void {
+    if (!this.parts.spender.isCurrent(walletId)) {
+      throw loading("The wallet's balances are not current any more")
+    }
+  }
+
+  /** Sends one asset of a wallet home. */
   private async sendHome(
     { chainName, walletId, leaseId, run }: HomeWork,
     tokenId: string | null
-  ): Promise<boolean> {
-    const { log, spender } = this.parts
-    const currency = currencyOf(chainName, this.chainOf(chainName), tokenId)
-    try {
-      await spender.sendHome({
-        purpose: 'return',
-        leaseId,
-        chain: chainName,
-        currency,
-        tokenId,
-        walletId,
-        run
-      })
-      return true
-    } catch (error) {
-      if (!cannotPay(error)) throw error
-      // Only a current view can say so:
-      if (!spender.isCurrent(walletId)) {
-        throw loading("The wallet's balances are not current any more")
-      }
-      if (tokenId == null) return false
-      this.stranded.add(walletId)
-      log(
-        `The ${currency} of wallet ${walletId} cannot be sent home: its coin does not pay the fee. Send it some with fund`
-      )
-      throw new Refusal(
-        'blocked: pool funds',
-        `The wallet has too little of its coin to send its ${currency} home`
-      )
-    }
+  ): Promise<void> {
+    await this.parts.spender.sendHome({
+      purpose: 'return',
+      leaseId,
+      chain: chainName,
+      currency: currencyOf(chainName, this.chainOf(chainName), tokenId),
+      tokenId,
+      walletId,
+      run
+    })
   }
 
   // -------------------------------------------------------------------------
@@ -732,7 +807,6 @@ export class Leases {
         run: null,
         afresh: true
       })
-      if (sent > 0) return
       await spender.checkLanded(walletId)
       stopping.check()
       await engine.setArchived(walletId, true)

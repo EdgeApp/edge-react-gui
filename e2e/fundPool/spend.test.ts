@@ -1440,6 +1440,30 @@ describe('a wallet’s whole balance', () => {
     assert.ok((pool.spender.currentSince('spend') ?? 0) >= since)
   })
 
+  it('is not made current, or changed, after its limit or a stop', async () => {
+    for (const ends of ['limit', 'stop']) {
+      const pool = await withSpendWallet('solana')
+      let prepared = 0
+      const work = pool.spender.makeAllCurrent({
+        walletIds: ['spend'],
+        made: new Set(),
+        limitMs: 30 * SECONDS,
+        prepare: async () => {
+          prepared += 1
+          return false
+        }
+      })
+      pool.fake.next('currencyWallets', { how: 'slow', ms: 25 * SECONDS })
+      pool.fake.next('resync', { how: 'slow', ms: 10 * SECONDS })
+      await pool.clock.pass(20 * SECONDS)
+      if (ends === 'stop') pool.stopping.begin()
+      await pool.clock.run(work.catch(() => {}))
+      await pool.clock.pass(MINUTES)
+      assert.equal(prepared, 0, ends)
+      assert.equal(pool.spender.isCurrent('spend'), false, ends)
+    }
+  })
+
   it('is refused when the engine restarted since it was read', async () => {
     const pool = await withSpendWallet('solana')
     pool.fake.next('broadcastTx', { how: 'slow', ms: 50 * SECONDS })
@@ -1647,6 +1671,33 @@ describe('the reconciler', () => {
     assert.equal((await pool.clock.run(again)).nativeAmount, '49000')
     assert.deepEqual(pool.kinds(), ['intent', 'sent', 'saved'])
     assert.ok(!pool.logs.slice(1).join().includes('unresolved'))
+  })
+
+  it('closes the others when one was closed during its read', async () => {
+    const pool = await poolOf(['litecoin'])
+    for (const key of ['one', 'two']) {
+      pool.fake.paperKeys.set(key, `${key}Address`)
+      pool.fake.chain('litecoin').add(`${key}Address`, null, BigInt(50000))
+      pool.fake.next('saveTx', failed())
+      const work = pool.spender.sweep({
+        chain: 'litecoin',
+        currency: 'litecoin',
+        privateKeys: [key],
+        keyHash: `${key}Hash`,
+        run: RUN
+      })
+      await pool.clock.run(work)
+    }
+    await pool.clock.pass(MINUTES)
+    pool.logs.length = 0
+    pool.fake.next('getTransactions', { how: 'slow', ms: 5 * SECONDS })
+    const read = pool.spender.reconcile()
+    await pool.clock.pass(SECONDS)
+    await pool.clock.run(pool.spender.lookAtSweeps('oneHash'))
+    assert.equal(pool.ledger.state.open.size, 1)
+    await pool.clock.run(read)
+    assert.equal(pool.ledger.state.open.size, 0)
+    assert.deepEqual(pool.logs, [])
   })
 
   it('closes what one wallet shows when another cannot be read', async () => {

@@ -9,8 +9,12 @@ import type {
   EngineClient,
   WalletSummary
 } from './engineClient'
+import type { LedgerState } from './ledger'
 import { type Spender, SpendRefused } from './spend'
 import type { Stopping } from './stopping'
+
+/** A rest is at most one part in this many of what was sent. */
+const REST_SHARE = BigInt(1000)
 
 /** What a chain's asset is called, also one that the settings do not name. */
 export function currencyOf(
@@ -20,6 +24,25 @@ export function currencyOf(
 ): string {
   const named = [...assets].find(([, asset]) => asset.tokenId === tokenId)
   return named?.[0] ?? (tokenId == null ? chainName : `${chainName}/${tokenId}`)
+}
+
+/**
+ * Whether a token that was just sent home came back as next to nothing, as one
+ * does that grows by itself. To send that again and again would only cost fees.
+ */
+export function isRest(
+  state: LedgerState,
+  walletId: string,
+  { tokenId, nativeAmount }: Balance
+): boolean {
+  return state
+    .paymentsFrom(walletId)
+    .some(
+      ({ line, sentTxid }) =>
+        sentTxid != null &&
+        line.tokenId === tokenId &&
+        BigInt(nativeAmount) * REST_SHARE <= BigInt(line.nativeAmount)
+    )
 }
 
 export class Holdings {
