@@ -237,19 +237,29 @@ const CONVERSION_EVENTS: TrackingEventName[] = [
   'Exchange_Shift_Success'
 ]
 
+interface LogEventOptions {
+  /**
+   * Set for an event that no deep link or promo card led to, so it neither
+   * takes the credit of the link promo nor retires it.
+   */
+  ignoreLinkPromo?: boolean
+}
+
 /**
  * Send a raw event to all backends.
  */
 export function logEvent(
   event: TrackingEventName,
-  values: TrackingValues = {}
+  values: TrackingValues = {},
+  opts: LogEventOptions = {}
 ): ThunkAction<void> {
+  const { ignoreLinkPromo = false } = opts
   return (dispatch, getState) => {
     // Attribute the event to the link promo held when it was dispatched. The
     // params below are built after several awaits, and leaving the flow's tab
     // releases the promo, so reading it later would drop the credit from a
     // conversion the user converted and then navigated away from.
-    const { linkPromo } = getState()
+    const linkPromo = ignoreLinkPromo ? null : getState().linkPromo
 
     getExperimentConfig()
       .then(async (experimentConfig: ExperimentConfig) => {

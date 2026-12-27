@@ -6,6 +6,8 @@ import type {
   BorrowPlugin
 } from '../../../plugins/borrow-plugins/types'
 import { queryBorrowPlugins } from '../../../plugins/helpers/borrowPluginHelpers'
+import { makeSwapConversionValues } from '../../../util/swapConversionValues'
+import { logEvent } from '../../../util/tracking'
 import { getOrCreateLoanAccount } from '../../loan-manager/redux/actions'
 import { waitForBorrowEngineSync } from '../../loan-manager/util/waitForLoanAccountSync'
 import type {
@@ -339,6 +341,23 @@ export async function evaluateAction(
         const swapResult = await swapQuote.approve()
         const { transaction } = swapResult
         const { swapData } = transaction
+
+        // Log the conversion before the checks below, which can only fail
+        // once the swap is sent:
+        dispatch(
+          logEvent(
+            'Exchange_Shift_Success',
+            {
+              conversionValues: makeSwapConversionValues(
+                swapQuote,
+                swapResult.orderId
+              )
+            },
+            // The loan runs in the background, so a link the user opened
+            // meanwhile did not lead to this swap:
+            { ignoreLinkPromo: true }
+          )
+        )
 
         if (swapData == null)
           throw new Error(

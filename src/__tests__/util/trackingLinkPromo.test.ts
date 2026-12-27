@@ -3,6 +3,7 @@ import { checkNotifications } from 'react-native-permissions'
 
 import type { Action } from '../../types/reduxActions'
 import type { LinkPromo } from '../../types/types'
+import { flushPromises } from '../../util/fake/flushPromises'
 import { fetchReferral } from '../../util/network'
 import { logEvent } from '../../util/tracking'
 
@@ -31,7 +32,10 @@ const mockCheckNotifications = checkNotifications as jest.MockedFunction<
 function makeStore(linkPromo: LinkPromo | null): {
   dispatched: Action[]
   state: { linkPromo: LinkPromo | null }
-  run: (event: Parameters<typeof logEvent>[0]) => void
+  run: (
+    event: Parameters<typeof logEvent>[0],
+    opts?: Parameters<typeof logEvent>[2]
+  ) => void
 } {
   const dispatched: Action[] = []
   const state = {
@@ -56,23 +60,15 @@ function makeStore(linkPromo: LinkPromo | null): {
   return {
     dispatched,
     state,
-    run: event => {
-      logEvent(event)(dispatch as any, (() => state) as any)
+    run: (event, opts) => {
+      logEvent(event, {}, opts)(dispatch as any, (() => state) as any)
     }
   }
 }
 
-/**
- * Let pending promise work run. The suite runs under fake timers (jestSetup),
- * so this yields to microtasks rather than scheduling a timeout.
- */
-async function flush(rounds = 50): Promise<void> {
-  for (let i = 0; i < rounds; i++) await Promise.resolve()
-}
-
 /** The event body `logEvent` posted to the util server, once it has. */
 async function sentBody(): Promise<{ event: string; promoIds: string[] }> {
-  await flush()
+  await flushPromises()
   expect(mockFetchReferral).toHaveBeenCalledTimes(1)
   const [, init] = mockFetchReferral.mock.calls[0]
   const body = init?.body
@@ -119,6 +115,14 @@ describe('logEvent link promo', () => {
     ])
   })
 
+  it('leaves the promo alone for a conversion no link led to', async () => {
+    const store = makeStore(bobOnBuy)
+    store.run('Exchange_Shift_Success', { ignoreLinkPromo: true })
+
+    expect((await sentBody()).promoIds).toEqual(['account-promo'])
+    expect(store.dispatched).toEqual([])
+  })
+
   it('credits a conversion whose tab was left before the event was built', async () => {
     // Leaving the flow's tab releases the promo. The event was dispatched while
     // it was held, so the conversion still carries it.
@@ -145,7 +149,7 @@ describe('logEvent link promo', () => {
     const store = makeStore(bobOnBuy)
     store.run('Buy_Success')
 
-    await flush()
+    await flushPromises()
     store.state.linkPromo = { promoId: 'bob', tab: 'buyTab' }
     finishCheck()
 
@@ -168,7 +172,7 @@ describe('logEvent link promo', () => {
     const store = makeStore(bobOnBuy)
     store.run('Buy_Success')
 
-    await flush()
+    await flushPromises()
     store.state.linkPromo = { promoId: 'carol', tab: 'swapTab' }
     finishCheck()
 

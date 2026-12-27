@@ -27,8 +27,8 @@ import type { ThunkAction } from '../../types/reduxTypes'
 import type { SwapTabSceneProps } from '../../types/routerTypes'
 import type { GuiSwapInfo } from '../../types/types'
 import { getSwapPluginIconUri } from '../../util/CdnUris'
-import { CryptoAmount } from '../../util/CryptoAmount'
 import { logActivity } from '../../util/logger'
+import { makeSwapConversionValues } from '../../util/swapConversionValues'
 import { logEvent } from '../../util/tracking'
 import { convertNativeToExchange, DECIMAL_PRECISION } from '../../util/utils'
 import { AlertCardUi4 } from '../cards/AlertCard'
@@ -268,8 +268,6 @@ export const SwapConfirmationScene: React.FC<Props> = (props: Props) => {
         expirationDate,
         request
       } = selectedQuote
-      // Both fromCurrencyCode and toCurrencyCode will exist, since we set them:
-      const { toWallet, toTokenId, fromWallet, fromTokenId } = request
 
       try {
         dispatch(logEvent('Exchange_Shift_Start'))
@@ -309,26 +307,10 @@ export const SwapConfirmationScene: React.FC<Props> = (props: Props) => {
         // released if the user leaves the swap tab in the meantime.
         dispatch(
           logEvent('Exchange_Shift_Success', {
-            conversionValues: {
-              conversionType: 'swap',
-              destAmount: new CryptoAmount({
-                nativeAmount: toNativeAmount,
-                tokenId: toTokenId,
-                currencyConfig: toWallet.currencyConfig
-              }),
-              sourceAmount: new CryptoAmount({
-                nativeAmount: fromNativeAmount,
-                tokenId: fromTokenId,
-                currencyConfig: fromWallet.currencyConfig
-              }),
-              isBuiltInAsset:
-                (toTokenId == null ||
-                  toWallet.currencyConfig.builtinTokens[toTokenId] != null) &&
-                (fromTokenId == null ||
-                  fromWallet.currencyConfig.builtinTokens[fromTokenId] != null),
-              orderId: result.orderId,
-              swapProviderId: pluginId
-            }
+            conversionValues: makeSwapConversionValues(
+              selectedQuote,
+              result.orderId
+            )
           })
         )
 

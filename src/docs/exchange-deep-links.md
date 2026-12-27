@@ -279,12 +279,12 @@ stateDiagram-v2
     Held --> Held: a scene opens above the tabs<br/>(send2, swapSuccess: still inside the flow)
 ```
 
-Reading the slice inside `logEvent` is what makes one write cover every conversion path. Seven ramp providers plus `SwapConfirmationScene` call `onLogEvent` directly, and all of them funnel through `logEvent`, so the override and the retirement each need exactly one edit:
+Reading the slice inside `logEvent` is what makes one write cover every conversion path. Seven ramp providers plus `SwapConfirmationScene` call `onLogEvent` directly, and all of them funnel through `logEvent`, so the override and the retirement each need exactly one edit. A loan swap in the action queue logs its conversion with `ignoreLinkPromo`, because no link led to it, so it neither takes the promo's credit nor retires it:
 
 [`src/util/tracking.ts`](https://github.com/EdgeApp/edge-react-gui/blob/develop/src/util/tracking.ts)
 ```typescript
 return (dispatch, getState) => {
-  const { linkPromo } = getState()
+  const linkPromo = ignoreLinkPromo ? null : getState().linkPromo
 
   getExperimentConfig()
     .then(async (experimentConfig: ExperimentConfig) => {
@@ -583,7 +583,7 @@ An Ethereum address whose hex digits are mixed-case, where the case pattern enco
 
 ### Conversion event
 
-One of the three tracking events that mean a user finished a purchase, a sale or a swap: `Buy_Success`, `Sell_Success`, `Exchange_Shift_Success`. Reaching one credits the campaign and retires the link promo id. See [`src/util/tracking.ts`](https://github.com/EdgeApp/edge-react-gui/blob/develop/src/util/tracking.ts).
+One of the three tracking events that mean a user finished a purchase, a sale or a swap: `Buy_Success`, `Sell_Success`, `Exchange_Shift_Success`. Reaching one credits the campaign and retires the link promo id, except for a loan swap from the action queue, which logs with `ignoreLinkPromo`. See [`src/util/tracking.ts`](https://github.com/EdgeApp/edge-react-gui/blob/develop/src/util/tracking.ts).
 
 ### EdgeAsset
 
