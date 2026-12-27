@@ -42,6 +42,7 @@ import {
 } from './cliShrinkwrap'
 import {
   type ApiKeyPair,
+  closedRouteClaims,
   closedRouteRefusal,
   type HeadState,
   headStateOf,
@@ -304,15 +305,27 @@ const signed = isSignedPublish({
 // tree, so it takes all three flags too — before the package name, which is
 // where npm reads its own options rather than passing them to the command.
 const INSTALL_FLAGS = '--omit=peer --ignore-scripts --legacy-peer-deps'
+const guideSource = fs.readFileSync(path.join(ROOT, 'docs/EDGE_CLI.md'), 'utf8')
+// While the guide says the npm route is closed, as in the package a GitHub
+// release is made from, the header offers no npm command, which would fail.
+const npmRouteClosed = closedRouteClaims(guideSource).length > 0
 const header = [
   `# ${CLI_PACKAGE_META.name}`,
   '',
   CLI_PACKAGE_META.description,
   '',
-  '```sh',
-  `npm install -g ${CLI_PACKAGE_META.name} ${INSTALL_FLAGS}`,
-  `${CLI_PACKAGE_META.binName} --help`,
-  '```',
+  ...(npmRouteClosed
+    ? [
+        'Install it with the `install.sh` of a ' +
+          '[CLI release](https://github.com/EdgeApp/edge-react-gui/releases?q=cli-v), ' +
+          'as the guide below says. It is not on npm.'
+      ]
+    : [
+        '```sh',
+        `npm install -g ${CLI_PACKAGE_META.name} ${INSTALL_FLAGS}`,
+        `${CLI_PACKAGE_META.binName} --help`,
+        '```'
+      ]),
   '',
   'Commands are listed by `' +
     CLI_PACKAGE_META.binName +
@@ -322,12 +335,16 @@ const header = [
     'The HTML reference the guide below links to is a generated file, and ' +
     'GitHub shows it as source.',
   '',
-  'Or without installing:',
-  '',
-  '```sh',
-  `npx ${INSTALL_FLAGS} ${CLI_PACKAGE_META.name} --help`,
-  '```',
-  '',
+  ...(npmRouteClosed
+    ? []
+    : [
+        'Or without installing:',
+        '',
+        '```sh',
+        `npx ${INSTALL_FLAGS} ${CLI_PACKAGE_META.name} --help`,
+        '```',
+        ''
+      ]),
   signed
     ? ''
     : 'This build carries no native HMAC signer, so it makes unsigned ' +
@@ -356,9 +373,7 @@ const header = [
  */
 if (headState.kind === 'unknown') throw new Error(headState.reason)
 const GITHUB_DOCS = `https://github.com/EdgeApp/edge-react-gui/blob/${headState.sha}/docs/`
-const guide = fs
-  .readFileSync(path.join(ROOT, 'docs/EDGE_CLI.md'), 'utf8')
-  .replace(/\]\(\.\//g, `](${GITHUB_DOCS}`)
+const guide = guideSource.replace(/\]\(\.\//g, `](${GITHUB_DOCS}`)
 
 // Two preconditions over the text about to be staged, beside the dirty-tree
 // and unsigned-build checks above.
@@ -378,15 +393,16 @@ if (leftoverLinks.length > 0) {
 // And the claim, because the README is the registry page: a guide saying the
 // package is not published would sit a few lines under a header telling the
 // reader to `npm install -g` it. What the guide says of the closed npm route
-// is judged by closedRouteRefusal below, on a real publish only.
+// picks the header above, and closedRouteRefusal below judges it, on a real
+// publish only.
 const DENIALS = [
   'not yet',
   'Until a package is published',
   'it is not an npm package name'
 ]
-// The install line the header writes has to be the one the guide endorses,
-// or the registry page's first code block is one the document then calls
-// wrong.
+// The install line the header writes, once the route is open, has to be the
+// one the guide endorses, or the registry page's first code block is one the
+// document then calls wrong.
 const guideInstall = `npm install -g ${CLI_PACKAGE_META.name} ${INSTALL_FLAGS}`
 if (!guide.includes(guideInstall)) {
   throw new Error(

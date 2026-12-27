@@ -446,13 +446,24 @@ export function preparedGitRefusal(opts: {
   )
 }
 
-/** What docs/EDGE_CLI.md says while the CLI cannot be installed from npm. */
+/**
+ * What docs/EDGE_CLI.md says while the CLI cannot be installed from npm. Two
+ * texts in scripts/installCli.sh say it too, its header and its message to a
+ * machine no release has a tarball for: change them with the guide.
+ */
 const CLOSED_ROUTE_CLAIMS = [
   'not open yet',
   'once that route opens',
   'refuses to publish to npm',
   'Until it opens'
 ]
+
+/** The claims the guide makes that the CLI cannot be installed from npm. */
+export function closedRouteClaims(guide: string): string[] {
+  // The guide wraps its lines, so a claim can run over the end of one.
+  const text = guide.replace(/\s+/g, ' ')
+  return CLOSED_ROUTE_CLAIMS.filter(claim => text.includes(claim))
+}
 
 /**
  * Why a publish to npm must stop over the guide it carries as its README:
@@ -466,9 +477,7 @@ export function closedRouteRefusal(opts: {
 }): string | undefined {
   const { flags, guide } = opts
   if (flags.dryRun || flags.stageOnly != null) return
-  // The guide wraps its lines, so a claim can run over the end of one.
-  const text = guide.replace(/\s+/g, ' ')
-  const claims = CLOSED_ROUTE_CLAIMS.filter(claim => text.includes(claim))
+  const claims = closedRouteClaims(guide)
   if (claims.length === 0) return
   return (
     'Refusing to publish to npm: the README would still say the CLI cannot ' +

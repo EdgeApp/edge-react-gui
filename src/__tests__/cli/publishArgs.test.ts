@@ -4,6 +4,7 @@ import fs from 'fs'
 import path from 'path'
 
 import {
+  closedRouteClaims,
   closedRouteRefusal,
   flagValue,
   headStateOf,
@@ -57,6 +58,11 @@ describe('closedRouteRefusal', () => {
     expect(closedRouteRefusal({ flags: noFlags, guide })).toContain(
       '("not open yet", "once that route opens", "refuses to publish to npm", "Until it opens")'
     )
+  })
+
+  it('reads the claims whatever the publish, for the README’s header', () => {
+    expect(closedRouteClaims(closed)).toEqual(['not open yet'])
+    expect(closedRouteClaims('Install it from npm.')).toEqual([])
   })
 
   it('lets through a stage, a dry run, and a guide with no such claim', () => {

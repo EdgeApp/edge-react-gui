@@ -76,6 +76,20 @@ describe('publishCli delegates its decisions', () => {
   })
 })
 
+describe('the staged README', () => {
+  it('offers the npm commands only once the guide says the route is open', () => {
+    expect(source).toContain(
+      'const npmRouteClosed = closedRouteClaims(guideSource).length > 0'
+    )
+    expect(source).toMatch(
+      /\.\.\.\(npmRouteClosed\n +\? \[[^\]]*`install\.sh`[\s\S]*?\n +: \[\n +'```sh',\n +`npm install -g /
+    )
+    expect(source).toMatch(
+      /\.\.\.\(npmRouteClosed\n +\? \[\]\n +: \[\n +'Or without installing:'/
+    )
+  })
+})
+
 describe('the published package installs no code of its own choosing', () => {
   it('tells every reader to install with scripts off, by npm and by npx', () => {
     // The README's two commands, from INSTALL_FLAGS, and the guide's line,
