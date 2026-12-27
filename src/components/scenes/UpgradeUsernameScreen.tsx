@@ -8,6 +8,7 @@ import type { EdgeAppSceneProps } from '../../types/routerTypes'
 import { logActivity } from '../../util/logger'
 import { logEvent } from '../../util/tracking'
 import { SceneWrapper } from '../common/SceneWrapper'
+import { showDevError } from '../services/AirshipInstance'
 
 interface Props extends EdgeAppSceneProps<'upgradeUsername'> {}
 
@@ -20,7 +21,9 @@ export const UpgradeUsernameScene: React.FC<Props> = props => {
   const handleComplete = useHandler(() => {
     if (account.username != null)
       logActivity(`Light account backed up as: ${account.username}`)
-    dispatch(markAccountUpgraded()).catch(() => {})
+    dispatch(markAccountUpgraded()).catch((error: unknown) => {
+      showDevError(error)
+    })
     navigation.goBack()
   })
 

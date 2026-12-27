@@ -1,8 +1,9 @@
+import { asJSON } from 'cleaners'
 import type { EdgeAccount } from 'edge-core-js'
 import React from 'react'
 import { makeEvent } from 'yavent'
 
-import { showToast } from '../components/services/AirshipInstance'
+import { showError, showToast } from '../components/services/AirshipInstance'
 import { lstrings } from '../locales/strings'
 import { useSelector } from '../types/reactRedux'
 import type { ThunkAction } from '../types/reduxTypes'
@@ -11,13 +12,16 @@ import {
   asNotifInfo,
   type LocalAccountSettings,
   type NotifInfo,
-  type NotifState,
   type PasswordReminder,
   type SpendingLimits
 } from '../types/types'
+import { readBackedUpFile, writeBackedUpFile } from '../util/backedUpFile'
 import { logActivity } from '../util/logger'
+import { makeSerialQueue, type SerialQueue } from '../util/serialQueue'
 
 export const LOCAL_SETTINGS_FILENAME = 'Settings.json'
+
+const asSettingsFile = asJSON(asLocalAccountSettings)
 
 // Long enough to read the instructions in the balance-hidden toast:
 const TOAST_HIDE_MS = 5000
@@ -32,20 +36,46 @@ watchAccountSettings(s => {
 let readSettingsFromDisk = false
 
 /**
+ * Accounts that have logged out. The cache may already belong to the next
+ * account, so work that finishes late for one of these must not touch it.
+ */
+const closedAccounts = new WeakSet<EdgeAccount>()
+
+/** Accounts whose last settings read failed, so each failure shows once. */
+const unreadableAccounts = new WeakSet<EdgeAccount>()
+
+/** Runs the read-modify-write cycles on each settings file one at a time. */
+const settingsQueues = new WeakMap<EdgeAccount, SerialQueue>()
+
+/**
  * Resets the local account settings cache. Must be called on logout to prevent
  * one account's settings from persisting to a subsequent account's session.
  */
-export const resetLocalAccountSettingsCache = (): void => {
+export const resetLocalAccountSettingsCache = (account: EdgeAccount): void => {
+  closedAccounts.add(account)
   readSettingsFromDisk = false
   localAccountSettings = asLocalAccountSettings({})
 }
 
+/**
+ * Returns the account settings, or defaults if the disk cannot be read.
+ */
 export const getLocalAccountSettings = async (
   account: EdgeAccount
 ): Promise<LocalAccountSettings> => {
-  if (readSettingsFromDisk) return localAccountSettings
-  const settings = await readLocalAccountSettings(account)
-  return settings
+  try {
+    const settings = await openLocalAccountSettings(account)
+    unreadableAccounts.delete(account)
+    return settings
+  } catch (error: unknown) {
+    // The app can run on defaults. They stay out of the cache, so the next
+    // read tries the disk again.
+    if (!unreadableAccounts.has(account)) {
+      unreadableAccounts.add(account)
+      showError(error)
+    }
+    return asLocalAccountSettings({})
+  }
 }
 
 export function useAccountSettings(): LocalAccountSettings {
@@ -161,105 +191,64 @@ const writePasswordReminderSetting = async (
   account: EdgeAccount,
   passwordReminder: PasswordReminder
 ): Promise<LocalAccountSettings> =>
-  await getLocalAccountSettings(account).then(async settings => {
-    const updatedSettings = { ...settings, passwordReminder }
-    return await writeLocalAccountSettings(account, updatedSettings)
-  })
+  await updateLocalAccountSettings(account, () => ({ passwordReminder }))
 
 const writeAccountBalanceVisibility = async (
   account: EdgeAccount,
   isAccountBalanceVisible: boolean
-): Promise<LocalAccountSettings> => {
-  return await getLocalAccountSettings(account).then(async settings => {
-    const updatedSettings = { ...settings, isAccountBalanceVisible }
-    return await writeLocalAccountSettings(account, updatedSettings)
-  })
-}
+): Promise<LocalAccountSettings> =>
+  await updateLocalAccountSettings(account, () => ({ isAccountBalanceVisible }))
 
 const writeDeveloperModeSetting = async (
   account: EdgeAccount,
   developerModeOn: boolean
-): Promise<LocalAccountSettings> => {
-  return await getLocalAccountSettings(account).then(async settings => {
-    const updatedSettings = { ...settings, developerModeOn }
-    return await writeLocalAccountSettings(account, updatedSettings)
-  })
-}
+): Promise<LocalAccountSettings> =>
+  await updateLocalAccountSettings(account, () => ({ developerModeOn }))
 
 const writeSpamFilterSetting = async (
   account: EdgeAccount,
   spamFilterOn: boolean
-): Promise<LocalAccountSettings> => {
-  return await getLocalAccountSettings(account).then(async settings => {
-    const updatedSettings = { ...settings, spamFilterOn }
-    return await writeLocalAccountSettings(account, updatedSettings)
-  })
-}
+): Promise<LocalAccountSettings> =>
+  await updateLocalAccountSettings(account, () => ({ spamFilterOn }))
 
 export const writeContactsPermissionShown = async (
   account: EdgeAccount,
   contactsPermissionShown: boolean
-): Promise<LocalAccountSettings> => {
-  return await getLocalAccountSettings(account).then(async settings => {
-    const updatedSettings = { ...settings, contactsPermissionShown }
-    return await writeLocalAccountSettings(account, updatedSettings)
-  })
-}
+): Promise<LocalAccountSettings> =>
+  await updateLocalAccountSettings(account, () => ({ contactsPermissionShown }))
 
 export const writeSpendingLimits = async (
   account: EdgeAccount,
   spendingLimits: SpendingLimits
 ): Promise<LocalAccountSettings> => {
-  return await getLocalAccountSettings(account).then(async settings => {
-    const updatedSettings = { ...settings, spendingLimits }
-    const out = writeLocalAccountSettings(account, updatedSettings)
-    logActivity(
-      `Set Spending Limits: ${account.username} -- ${JSON.stringify(
-        spendingLimits.transaction
-      )}`
-    )
-    return await out
-  })
-}
-
-/**
- * Manage the state of account notifications, used by both `NotificationView` and
- * `NotificationCenterScene`
- **/
-const writeAccountNotifState = async (
-  account: EdgeAccount,
-  notifState: NotifState
-): Promise<LocalAccountSettings> => {
-  const localSettings = await getLocalAccountSettings(account)
-  return await writeLocalAccountSettings(account, {
-    ...localSettings,
-    // Merge with existing notifState to prevent concurrent writes from
-    // overwriting each other's keys
-    notifState: {
-      ...localSettings.notifState,
-      ...notifState
-    }
-  })
+  const update = updateLocalAccountSettings(account, () => ({ spendingLimits }))
+  logActivity(
+    `Set Spending Limits: ${account.username} -- ${JSON.stringify(
+      spendingLimits.transaction
+    )}`
+  )
+  return await update
 }
 
 /**
  * Overwrite the values of account notifications or create new values per specific
- * `notifState` key
+ * `notifState` key. Used by both `NotificationView` and
+ * `NotificationCenterScene`.
  **/
 export const writeAccountNotifInfo = async (
   account: EdgeAccount,
   accountNotifStateKey: string,
   notifInfo: Partial<NotifInfo>
-): Promise<LocalAccountSettings> => {
-  const settings = await getLocalAccountSettings(account)
-  return await writeAccountNotifState(account, {
-    ...settings.notifState,
-    [accountNotifStateKey]: {
-      ...(settings.notifState[accountNotifStateKey] ?? asNotifInfo({})),
-      ...notifInfo
+): Promise<LocalAccountSettings> =>
+  await updateLocalAccountSettings(account, ({ notifState }) => ({
+    notifState: {
+      ...notifState,
+      [accountNotifStateKey]: {
+        ...(notifState[accountNotifStateKey] ?? asNotifInfo({})),
+        ...notifInfo
+      }
     }
-  })
-}
+  }))
 
 /**
  * Persists the user's acknowledgment of the Nym multi-asset performance
@@ -267,11 +256,8 @@ export const writeAccountNotifInfo = async (
  */
 export const writeNymWarningShown = async (
   account: EdgeAccount
-): Promise<LocalAccountSettings> => {
-  const settings = await getLocalAccountSettings(account)
-  const updatedSettings = { ...settings, isNymWarningShown: true }
-  return await writeLocalAccountSettings(account, updatedSettings)
-}
+): Promise<LocalAccountSettings> =>
+  await updateLocalAccountSettings(account, () => ({ isNymWarningShown: true }))
 
 /**
  * Persists the user's acknowledgment of the QR scanner scam warning so it is
@@ -279,11 +265,10 @@ export const writeNymWarningShown = async (
  */
 export const writeCameraScamWarningShown = async (
   account: EdgeAccount
-): Promise<LocalAccountSettings> => {
-  const settings = await getLocalAccountSettings(account)
-  const updatedSettings = { ...settings, cameraScamWarningShown: true }
-  return await writeLocalAccountSettings(account, updatedSettings)
-}
+): Promise<LocalAccountSettings> =>
+  await updateLocalAccountSettings(account, () => ({
+    cameraScamWarningShown: true
+  }))
 
 /**
  * Tracks whether a token gas requirement warning has been shown per a
@@ -293,55 +278,83 @@ export const writeCameraScamWarningShown = async (
 export const writeTokenWarningsShown = async (
   account: EdgeAccount,
   pluginId: string
-): Promise<LocalAccountSettings> => {
-  const settings = await getLocalAccountSettings(account)
-  // Use a Set to ensure there's no duplicates when adding to this info
-  const updatedSettings = {
-    ...settings,
-    tokenWarningsShown: Array.from(
-      new Set([...settings.tokenWarningsShown, pluginId])
-    )
-  }
+): Promise<LocalAccountSettings> =>
+  await updateLocalAccountSettings(account, ({ tokenWarningsShown }) => ({
+    // Use a Set to ensure there's no duplicates when adding to this info
+    tokenWarningsShown: Array.from(new Set([...tokenWarningsShown, pluginId]))
+  }))
 
-  return await writeLocalAccountSettings(account, updatedSettings)
-}
-
-export const readLocalAccountSettings = async (
+/**
+ * Returns the cached settings, or reads them from disk. Throws when the disk
+ * fails, so that an update never replaces saved settings with defaults.
+ */
+const openLocalAccountSettings = async (
   account: EdgeAccount
 ): Promise<LocalAccountSettings> => {
+  // The cache no longer belongs to a closed account:
+  if (closedAccounts.has(account)) {
+    return await loadLocalAccountSettings(account)
+  }
+
   // If we've already read from disk, return the cached settings.
-  // This prevents stale disk reads from overwriting newer in-memory writes
-  // that may not have been persisted to disk yet.
   if (readSettingsFromDisk) {
     return localAccountSettings
   }
 
-  try {
-    const text = await account.localDisklet.getText(LOCAL_SETTINGS_FILENAME)
-    const json = JSON.parse(text)
-    const settings = asLocalAccountSettings(json)
-    emitAccountSettings(settings)
-    readSettingsFromDisk = true
-    return settings
-  } catch (error: unknown) {
-    // If Settings.json doesn't exist yet, return defaults without writing.
-    // Defaults can be derived from cleaners. Only write when values change.
-    const defaults = asLocalAccountSettings({})
-    emitAccountSettings(defaults)
-    readSettingsFromDisk = true
-    return defaults
-  }
+  const settings = await loadLocalAccountSettings(account)
+  // The account may have logged out, or another read may have finished and the
+  // settings changed since, while the disk was busy:
+  if (closedAccounts.has(account)) return settings
+  if (readSettingsFromDisk) return localAccountSettings
+
+  emitAccountSettings(settings)
+  readSettingsFromDisk = true
+  return settings
 }
 
-export const writeLocalAccountSettings = async (
+/**
+ * Changes some of the account settings and returns the result. Changes run one
+ * at a time, each on the settings the previous one saved, so changes made at
+ * the same moment do not undo each other. A change that finishes after logout
+ * is still saved for that account.
+ *
+ * `getChanges` must not wait on another settings update.
+ */
+export const updateLocalAccountSettings = async (
   account: EdgeAccount,
-  settings: LocalAccountSettings
+  getChanges: (
+    settings: LocalAccountSettings
+  ) => Partial<LocalAccountSettings> | Promise<Partial<LocalAccountSettings>>
 ): Promise<LocalAccountSettings> => {
-  // Refresh cache, notify callers
-  emitAccountSettings(settings)
+  const queueSettingsUpdate = settingsQueues.get(account) ?? makeSerialQueue()
+  settingsQueues.set(account, queueSettingsUpdate)
 
-  const text = JSON.stringify(settings)
-  await account.localDisklet.setText(LOCAL_SETTINGS_FILENAME, text)
+  return await queueSettingsUpdate(async () => {
+    const settings = await openLocalAccountSettings(account)
+    const changes = await getChanges(settings)
+    const updatedSettings: LocalAccountSettings = { ...settings, ...changes }
 
-  return settings
+    // Nothing to save:
+    const text = JSON.stringify(updatedSettings)
+    if (text === JSON.stringify(settings)) return settings
+
+    await writeBackedUpFile(account.localDisklet, LOCAL_SETTINGS_FILENAME, text)
+
+    // Refresh cache, notify callers
+    if (!closedAccounts.has(account)) emitAccountSettings(updatedSettings)
+    return updatedSettings
+  })
+}
+
+const loadLocalAccountSettings = async (
+  account: EdgeAccount
+): Promise<LocalAccountSettings> => {
+  const settings = await readBackedUpFile(
+    account.localDisklet,
+    LOCAL_SETTINGS_FILENAME,
+    asSettingsFile
+  )
+  // If Settings.json doesn't exist yet, return defaults without writing.
+  // Defaults can be derived from cleaners. Only write when values change.
+  return settings ?? asLocalAccountSettings({})
 }

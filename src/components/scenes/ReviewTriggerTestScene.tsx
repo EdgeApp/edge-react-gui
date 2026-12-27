@@ -1,9 +1,9 @@
 import * as React from 'react'
-import { ScrollView, View } from 'react-native'
+import { View } from 'react-native'
 
 import {
-  readLocalAccountSettings,
-  writeLocalAccountSettings
+  getLocalAccountSettings,
+  updateLocalAccountSettings
 } from '../../actions/LocalSettingsActions'
 import {
   ACCOUNT_UPGRADE_DAYS_THRESHOLD,
@@ -54,7 +54,7 @@ export const ReviewTriggerTestScene: React.FC<Props> = () => {
   // Function to refresh review trigger data
   const refreshReviewData = useHandler(async () => {
     try {
-      const settings = await readLocalAccountSettings(account)
+      const settings = await getLocalAccountSettings(account)
       setReviewData(settings.reviewTrigger)
     } catch (error) {
       console.log('Error reading review trigger data:', JSON.stringify(error))
@@ -154,14 +154,13 @@ export const ReviewTriggerTestScene: React.FC<Props> = () => {
   const handleResetReviewData = useHandler(async () => {
     try {
       // Get the current account settings
-      const settings = await readLocalAccountSettings(account)
+      const settings = await getLocalAccountSettings(account)
 
       // Remove review trigger data if it exists
       if (settings.reviewTrigger != null) {
-        await writeLocalAccountSettings(account, {
-          ...settings,
+        await updateLocalAccountSettings(account, () => ({
           reviewTrigger: asReviewTriggerData({})
-        })
+        }))
         showToast('Reset review trigger data')
         await refreshReviewData()
       } else {
@@ -187,19 +186,17 @@ export const ReviewTriggerTestScene: React.FC<Props> = () => {
     ))
     if (date != null) {
       try {
-        // Save the date directly to the review trigger data
-        // In a real app, we would use a function to properly update this
-
-        // We're directly manipulating the data rather than using an action for demonstration
-        const settings = await readLocalAccountSettings(account)
-        if (settings.reviewTrigger == null) {
+        const { reviewTrigger } = await updateLocalAccountSettings(
+          account,
+          ({ reviewTrigger }) =>
+            reviewTrigger == null
+              ? {}
+              : { reviewTrigger: { ...reviewTrigger, nextTriggerDate: date } }
+        )
+        if (reviewTrigger == null) {
           showToast('No review trigger data found')
           return
         }
-
-        settings.reviewTrigger.nextTriggerDate = date
-
-        await writeLocalAccountSettings(account, settings)
 
         showToast('Set next trigger date')
         await refreshReviewData()
@@ -211,96 +208,92 @@ export const ReviewTriggerTestScene: React.FC<Props> = () => {
   })
 
   return (
-    <SceneWrapper>
-      <ScrollView>
-        {/* Current status section */}
-        <EdgeCard>
-          {reviewData != null ? (
-            <>
-              <EdgeText style={styles.statusText}>
-                Swap Count: {reviewData.swapCount} / {SWAP_COUNT_THRESHOLD}
-              </EdgeText>
-              <EdgeText style={styles.statusText}>
-                Deposit Amount: ${reviewData.depositAmountUsd.toFixed(2)} / $
-                {DEPOSIT_AMOUNT_THRESHOLD}
-              </EdgeText>
-              <EdgeText style={styles.statusText}>
-                Transaction Count: {reviewData.transactionCount} /{' '}
-                {TRANSACTION_COUNT_THRESHOLD}
-              </EdgeText>
-              <EdgeText style={styles.statusText}>
-                Fiat Purchase Count: {reviewData.fiatPurchaseCount} /{' '}
-                {FIAT_PURCHASE_COUNT_THRESHOLD}
-              </EdgeText>
-              <EdgeText style={styles.statusText}>
-                Account Upgraded: {reviewData.accountUpgraded ? 'Yes' : 'No'}
-              </EdgeText>
-              <EdgeText style={styles.statusText}>
-                Days Since Upgrade: {reviewData.daysSinceUpgrade.length} /{' '}
-                {ACCOUNT_UPGRADE_DAYS_THRESHOLD}
-              </EdgeText>
-              <EdgeText style={styles.statusText}>
-                Next Trigger Date:{' '}
-                {reviewData.nextTriggerDate != null
-                  ? new Date(reviewData.nextTriggerDate).toISOString()
-                  : 'Not set'}
-              </EdgeText>
-            </>
-          ) : (
+    <SceneWrapper scroll>
+      {/* Current status section */}
+      <EdgeCard>
+        {reviewData != null ? (
+          <>
             <EdgeText style={styles.statusText}>
-              No review trigger data
+              Swap Count: {reviewData.swapCount} / {SWAP_COUNT_THRESHOLD}
             </EdgeText>
-          )}
-        </EdgeCard>
-        <EdgeButton label="Request Review" onPress={handleRequestReview} />
+            <EdgeText style={styles.statusText}>
+              Deposit Amount: ${reviewData.depositAmountUsd.toFixed(2)} / $
+              {DEPOSIT_AMOUNT_THRESHOLD}
+            </EdgeText>
+            <EdgeText style={styles.statusText}>
+              Transaction Count: {reviewData.transactionCount} /{' '}
+              {TRANSACTION_COUNT_THRESHOLD}
+            </EdgeText>
+            <EdgeText style={styles.statusText}>
+              Fiat Purchase Count: {reviewData.fiatPurchaseCount} /{' '}
+              {FIAT_PURCHASE_COUNT_THRESHOLD}
+            </EdgeText>
+            <EdgeText style={styles.statusText}>
+              Account Upgraded: {reviewData.accountUpgraded ? 'Yes' : 'No'}
+            </EdgeText>
+            <EdgeText style={styles.statusText}>
+              Days Since Upgrade: {reviewData.daysSinceUpgrade.length} /{' '}
+              {ACCOUNT_UPGRADE_DAYS_THRESHOLD}
+            </EdgeText>
+            <EdgeText style={styles.statusText}>
+              Next Trigger Date:{' '}
+              {reviewData.nextTriggerDate != null
+                ? new Date(reviewData.nextTriggerDate).toISOString()
+                : 'Not set'}
+            </EdgeText>
+          </>
+        ) : (
+          <EdgeText style={styles.statusText}>No review trigger data</EdgeText>
+        )}
+      </EdgeCard>
+      <EdgeButton label="Request Review" onPress={handleRequestReview} />
 
-        {/* Update deposit amount section */}
-        <SectionHeader leftTitle="Update Deposit Amount" />
-        <View style={styles.inputRow}>
-          <UnscaledTextInput
-            style={styles.input}
-            placeholder="Enter deposit amount (USD)"
-            keyboardType="numeric"
-            value={depositAmount}
-            onChangeText={setDepositAmount}
-          />
-          <EdgeButton label="Update" onPress={handleUpdateDepositAmount} />
-        </View>
+      {/* Update deposit amount section */}
+      <SectionHeader leftTitle="Update Deposit Amount" />
+      <View style={styles.inputRow}>
+        <UnscaledTextInput
+          style={styles.input}
+          placeholder="Enter deposit amount (USD)"
+          keyboardType="numeric"
+          value={depositAmount}
+          onChangeText={setDepositAmount}
+        />
+        <EdgeButton label="Update" onPress={handleUpdateDepositAmount} />
+      </View>
 
-        {/* Counts section */}
-        <SectionHeader leftTitle="Counts" />
-        <EdgeButton
-          label="Increment Transaction Count"
-          onPress={handleUpdateTransactionCount}
-        />
-        <EdgeButton
-          label="Increment Fiat Purchase Count"
-          onPress={handleUpdateFiatPurchaseCount}
-        />
+      {/* Counts section */}
+      <SectionHeader leftTitle="Counts" />
+      <EdgeButton
+        label="Increment Transaction Count"
+        onPress={handleUpdateTransactionCount}
+      />
+      <EdgeButton
+        label="Increment Fiat Purchase Count"
+        onPress={handleUpdateFiatPurchaseCount}
+      />
 
-        {/* Account upgrade section */}
-        <SectionHeader leftTitle="Account Upgrade Actions" />
-        <EdgeButton
-          label="Mark Account Upgraded"
-          onPress={handleMarkAccountUpgraded}
-        />
-        <EdgeButton
-          label="Track App Usage After Upgrade"
-          onPress={handleTrackAppUsageAfterUpgrade}
-        />
+      {/* Account upgrade section */}
+      <SectionHeader leftTitle="Account Upgrade Actions" />
+      <EdgeButton
+        label="Mark Account Upgraded"
+        onPress={handleMarkAccountUpgraded}
+      />
+      <EdgeButton
+        label="Track App Usage After Upgrade"
+        onPress={handleTrackAppUsageAfterUpgrade}
+      />
 
-        {/* Next trigger date section */}
-        <SectionHeader leftTitle="Next Trigger Date" />
-        <EdgeButton
-          label="Set Next Trigger Date"
-          onPress={handleSetNextTriggerDate}
-        />
+      {/* Next trigger date section */}
+      <SectionHeader leftTitle="Next Trigger Date" />
+      <EdgeButton
+        label="Set Next Trigger Date"
+        onPress={handleSetNextTriggerDate}
+      />
 
-        {/* Data management section */}
-        <SectionHeader leftTitle="Data Management" />
-        <EdgeButton label="Refresh Data" onPress={refreshReviewData} />
-        <EdgeButton label="Reset All Data" onPress={handleResetReviewData} />
-      </ScrollView>
+      {/* Data management section */}
+      <SectionHeader leftTitle="Data Management" />
+      <EdgeButton label="Refresh Data" onPress={refreshReviewData} />
+      <EdgeButton label="Reset All Data" onPress={handleResetReviewData} />
     </SceneWrapper>
   )
 }

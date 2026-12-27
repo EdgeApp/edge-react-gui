@@ -6,18 +6,14 @@ import * as StoreReview from 'react-native-store-review'
 import { sprintf } from 'sprintf-js'
 
 import { ButtonsModal } from '../components/modals/ButtonsModal'
-import { Airship } from '../components/services/AirshipInstance'
+import { Airship, showDevError } from '../components/services/AirshipInstance'
 import { lstrings } from '../locales/strings'
 import { config } from '../theme/appConfig'
 import type { ThunkAction } from '../types/reduxTypes'
+import type { ReviewTriggerData } from '../types/types'
 import {
-  asReviewTriggerData,
-  type LocalAccountSettings,
-  type ReviewTriggerData
-} from '../types/types'
-import {
-  readLocalAccountSettings,
-  writeLocalAccountSettings
+  getLocalAccountSettings,
+  updateLocalAccountSettings
 } from './LocalSettingsActions'
 
 // Legacy file for backward compatibility
@@ -94,79 +90,75 @@ export const requestReview = async (): Promise<boolean> => {
 export const readReviewTriggerData = async (
   account: EdgeAccount
 ): Promise<ReviewTriggerData> => {
+  const { reviewTrigger } = await getLocalAccountSettings(account)
+  if (reviewTrigger != null) return reviewTrigger
+
+  const legacyData = await loadLegacyReviewData(account)
+  if (legacyData == null) return initReviewTriggerData()
+
   try {
-    // Get settings from account
-    const settings = await readLocalAccountSettings(account)
-
-    // If review trigger data exists in settings, use it
-    if (settings.reviewTrigger != null) {
-      return settings.reviewTrigger
-    }
-
-    // No review trigger data exists. Check for legacy file
-    try {
-      // Check if old swap count file exists and migrate data
-      const swapCountDataStr = await account.disklet.getText(
-        SWAP_COUNT_DATA_FILE
-      )
-      const swapCountData = JSON.parse(swapCountDataStr)
-
-      // Initialize new data structure with old swap count data
-      const swapCount = parseInt(swapCountData.swapCount)
-      const migratedData: ReviewTriggerData = {
-        ...initReviewTriggerData(),
-        swapCount: Number.isNaN(swapCount) ? 0 : swapCount
-      }
-
-      // If user was already asked for review in the old system,
-      // set nextTriggerDate to 1 year in the future
-      if (swapCountData.hasReviewBeenRequested === true) {
-        const nextYear = new Date()
-        nextYear.setFullYear(nextYear.getFullYear() + 1)
-        migratedData.nextTriggerDate = nextYear
-      }
-
-      // Save the migrated data to settings
-      await writeReviewTriggerData(account, migratedData)
-
-      // Return the migrated data
-      return migratedData
-    } catch (err: any) {
-      // Legacy file doesn't exist either, initialize with defaults
-      return initReviewTriggerData()
-    }
-  } catch (e: any) {
-    // Error reading settings, return defaults
-    return initReviewTriggerData()
+    // An update with no changes saves the migrated data:
+    return await updateReviewTriggerData(account, () => ({}), legacyData)
+  } catch (error: unknown) {
+    showDevError(error)
+    return legacyData
   }
 }
 
 /**
- * Save review trigger data to account settings
- * First reads existing data and merges with provided data
+ * Loads the review data from the old swap count file, if there is one.
  */
-const saveReviewTriggerData = async (
-  account: EdgeAccount,
-  data: Partial<ReviewTriggerData>
-): Promise<void> => {
+const loadLegacyReviewData = async (
+  account: EdgeAccount
+): Promise<ReviewTriggerData | undefined> => {
   try {
-    // Read existing data first to ensure we preserve any fields not included in the update
-    const existingData = await readReviewTriggerData(account)
+    const swapCountDataStr = await account.disklet.getText(SWAP_COUNT_DATA_FILE)
+    const swapCountData = JSON.parse(swapCountDataStr)
 
-    // Merge existing data with updates
-    const mergedData: ReviewTriggerData = {
-      ...existingData,
-      ...data
+    const swapCount = parseInt(swapCountData.swapCount)
+    const legacyData: ReviewTriggerData = {
+      ...initReviewTriggerData(),
+      swapCount: Number.isNaN(swapCount) ? 0 : swapCount
     }
 
-    // Save the merged data to settings
-    await writeReviewTriggerData(account, mergedData)
-  } catch (e: unknown) {
-    console.error(
-      'saveReviewTriggerData: Error writing review trigger data to settings:',
-      JSON.stringify(e)
-    )
+    // If user was already asked for review in the old system,
+    // set nextTriggerDate to 1 year in the future
+    if (swapCountData.hasReviewBeenRequested === true) {
+      const nextYear = new Date()
+      nextYear.setFullYear(nextYear.getFullYear() + 1)
+      legacyData.nextTriggerDate = nextYear
+    }
+    return legacyData
+  } catch {
+    // Most accounts have no legacy file, and a damaged one holds nothing to
+    // keep.
+    return undefined
   }
+}
+
+/**
+ * Changes some fields of the review trigger data and returns the result.
+ * Rejects if the change could not be saved.
+ * Settings without any start from the legacy data, which is loaded here unless
+ * the caller already has it.
+ */
+const updateReviewTriggerData = async (
+  account: EdgeAccount,
+  getChanges: (data: ReviewTriggerData) => Partial<ReviewTriggerData>,
+  legacyData?: ReviewTriggerData
+): Promise<ReviewTriggerData> => {
+  const settings = await updateLocalAccountSettings(
+    account,
+    async ({ reviewTrigger }) => {
+      const data =
+        reviewTrigger ??
+        legacyData ??
+        (await loadLegacyReviewData(account)) ??
+        initReviewTriggerData()
+      return { reviewTrigger: { ...data, ...getChanges(data) } }
+    }
+  )
+  return settings.reviewTrigger ?? initReviewTriggerData()
 }
 
 /**
@@ -182,49 +174,56 @@ const shouldTriggerReview = (data: ReviewTriggerData): boolean => {
 }
 
 /**
- * Set the next trigger date based on user response
+ * Picks the next date a review may be requested.
  */
-const setNextTriggerDate = (
-  data: ReviewTriggerData,
-  reviewed: boolean
-): ReviewTriggerData => {
-  const now = new Date()
-  const nextTriggerDate = new Date(now)
+const getNextTriggerDate = (reviewed: boolean): Date => {
+  const nextTriggerDate = new Date()
 
   // If user did the review, set next trigger one year later
   // Otherwise, set it one month later
   if (reviewed) {
-    nextTriggerDate.setFullYear(now.getFullYear() + 1)
+    nextTriggerDate.setFullYear(nextTriggerDate.getFullYear() + 1)
   } else {
-    nextTriggerDate.setMonth(now.getMonth() + 1)
+    nextTriggerDate.setMonth(nextTriggerDate.getMonth() + 1)
   }
-
-  return {
-    ...data,
-    nextTriggerDate
-  }
+  return nextTriggerDate
 }
 
 /**
- * Process a potential review trigger
+ * Accounts with a review request on screen, so two never show at once. An
+ * account stays here if the next trigger date could not be saved, so the app
+ * does not ask again this session.
+ */
+const pendingReviews = new WeakSet<EdgeAccount>()
+
+type ReviewCounter =
+  | 'swapCount'
+  | 'depositAmountUsd'
+  | 'transactionCount'
+  | 'fiatPurchaseCount'
+
+/**
+ * Requests a review once a threshold is reached, unless it is too soon since
+ * the last request. The prompt can stay open for a long time, so only the
+ * trigger date and the given counter are saved after it. The counter loses the
+ * amount that led to the request, and keeps what was added since.
  */
 const processReviewTrigger = async (
   account: EdgeAccount,
   data: ReviewTriggerData,
-  shouldReset?: (data: ReviewTriggerData) => ReviewTriggerData
+  counter?: ReviewCounter
 ): Promise<void> => {
-  if (shouldTriggerReview(data)) {
-    const reviewed = await requestReview()
-    // Set next trigger date appropriately
-    const updatedData = setNextTriggerDate(data, reviewed)
-    // Reset the counter that triggered this review
-    const resetData =
-      shouldReset == null ? updatedData : shouldReset(updatedData)
-    await saveReviewTriggerData(account, resetData)
-  } else {
-    // Threshold reached but cannot trigger yet. Persist updated data
-    await saveReviewTriggerData(account, data)
-  }
+  if (!shouldTriggerReview(data) || pendingReviews.has(account)) return
+  pendingReviews.add(account)
+  const reviewed = await requestReview().catch((error: unknown) => {
+    pendingReviews.delete(account)
+    throw error
+  })
+  await updateReviewTriggerData(account, latest => ({
+    ...(counter == null ? {} : { [counter]: latest[counter] - data[counter] }),
+    nextTriggerDate: getNextTriggerDate(reviewed)
+  }))
+  pendingReviews.delete(account)
 }
 
 /**
@@ -235,26 +234,11 @@ export const updateSwapCount = (): ThunkAction<Promise<void>> => {
     const state = getState()
     const { account } = state.core
 
-    // Read current data
-    const data = await readReviewTriggerData(account)
-
-    // Increment swap count
-    const updatedData = {
-      ...data,
+    const data = await updateReviewTriggerData(account, data => ({
       swapCount: data.swapCount + 1
-    }
-
-    // Check if threshold reached
-    if (updatedData.swapCount >= SWAP_COUNT_THRESHOLD) {
-      await processReviewTrigger(
-        account,
-        updatedData,
-        // Reset function to clear swap count
-        data => ({ ...data, swapCount: 0 })
-      )
-    } else {
-      // Just save the updated count
-      await saveReviewTriggerData(account, updatedData)
+    }))
+    if (data.swapCount >= SWAP_COUNT_THRESHOLD) {
+      await processReviewTrigger(account, data, 'swapCount')
     }
   }
 }
@@ -269,26 +253,11 @@ export const updateDepositAmount = (
     const state = getState()
     const { account } = state.core
 
-    // Read current data
-    const data = await readReviewTriggerData(account)
-
-    // Add deposit amount (in USD)
-    const updatedData = {
-      ...data,
+    const data = await updateReviewTriggerData(account, data => ({
       depositAmountUsd: data.depositAmountUsd + amountUsd
-    }
-
-    // Check if threshold reached
-    if (updatedData.depositAmountUsd >= DEPOSIT_AMOUNT_THRESHOLD) {
-      await processReviewTrigger(
-        account,
-        updatedData,
-        // Reset function to clear deposit amount
-        data => ({ ...data, depositAmountUsd: 0 })
-      )
-    } else {
-      // Just save the updated amount
-      await saveReviewTriggerData(account, updatedData)
+    }))
+    if (data.depositAmountUsd >= DEPOSIT_AMOUNT_THRESHOLD) {
+      await processReviewTrigger(account, data, 'depositAmountUsd')
     }
   }
 }
@@ -303,26 +272,11 @@ export const updateTransactionCount = (): ThunkAction<Promise<void>> => {
     const state = getState()
     const { account } = state.core
 
-    // Read current data
-    const data = await readReviewTriggerData(account)
-
-    // Increment transaction count
-    const updatedData = {
-      ...data,
+    const data = await updateReviewTriggerData(account, data => ({
       transactionCount: data.transactionCount + 1
-    }
-
-    // Check if threshold reached
-    if (updatedData.transactionCount >= TRANSACTION_COUNT_THRESHOLD) {
-      await processReviewTrigger(
-        account,
-        updatedData,
-        // Reset function to clear transaction count
-        data => ({ ...data, transactionCount: 0 })
-      )
-    } else {
-      // Just save the updated count
-      await saveReviewTriggerData(account, updatedData)
+    }))
+    if (data.transactionCount >= TRANSACTION_COUNT_THRESHOLD) {
+      await processReviewTrigger(account, data, 'transactionCount')
     }
   }
 }
@@ -335,26 +289,11 @@ export const updateFiatPurchaseCount = (): ThunkAction<Promise<void>> => {
     const state = getState()
     const { account } = state.core
 
-    // Read current data
-    const data = await readReviewTriggerData(account)
-
-    // Increment fiat purchase count
-    const updatedData = {
-      ...data,
+    const data = await updateReviewTriggerData(account, data => ({
       fiatPurchaseCount: data.fiatPurchaseCount + 1
-    }
-
-    // Check if threshold reached
-    if (updatedData.fiatPurchaseCount >= FIAT_PURCHASE_COUNT_THRESHOLD) {
-      await processReviewTrigger(
-        account,
-        updatedData,
-        // Reset function to clear fiat purchase count
-        data => ({ ...data, fiatPurchaseCount: 0 })
-      )
-    } else {
-      // Just save the updated count
-      await saveReviewTriggerData(account, updatedData)
+    }))
+    if (data.fiatPurchaseCount >= FIAT_PURCHASE_COUNT_THRESHOLD) {
+      await processReviewTrigger(account, data, 'fiatPurchaseCount')
     }
   }
 }
@@ -372,13 +311,10 @@ export const markAccountUpgraded = (): ThunkAction<Promise<void>> => {
 
     // Mark account as upgraded if it wasn't already
     if (!data.accountUpgraded) {
-      const updatedData = {
-        ...data,
+      await updateReviewTriggerData(account, () => ({
         accountUpgraded: true,
         daysSinceUpgrade: []
-      }
-
-      await saveReviewTriggerData(account, updatedData)
+      }))
     }
   }
 }
@@ -408,45 +344,17 @@ export const trackAppUsageAfterUpgrade = (
       new Date().toISOString().split('T')[0]
 
     // Check if we already recorded this day
-    const days = data.daysSinceUpgrade ?? []
-    if (!days.includes(today)) {
-      // Add today to the list of days
-      const updatedDays = [...days, today]
-      const updatedData = {
-        ...data,
-        daysSinceUpgrade: updatedDays
-      }
+    if (data.daysSinceUpgrade.includes(today)) return
 
-      // Check if threshold reached
-      if (updatedDays.length >= ACCOUNT_UPGRADE_DAYS_THRESHOLD) {
-        await processReviewTrigger(
-          account,
-          updatedData
-          // Don't reset this counter, so we just trigger once
-        )
-      } else {
-        // Just save the updated days
-        await saveReviewTriggerData(account, updatedData)
-      }
+    const updatedData = await updateReviewTriggerData(account, data => ({
+      daysSinceUpgrade: [
+        ...data.daysSinceUpgrade.filter(day => day !== today),
+        today
+      ]
+    }))
+    if (updatedData.daysSinceUpgrade.length >= ACCOUNT_UPGRADE_DAYS_THRESHOLD) {
+      // Don't reset this counter, so we just trigger once
+      await processReviewTrigger(account, updatedData)
     }
   }
-}
-
-/**
- * Updates the review trigger data in account settings
- */
-export const writeReviewTriggerData = async (
-  account: EdgeAccount,
-  reviewTriggerData: Partial<ReviewTriggerData>
-): Promise<LocalAccountSettings> => {
-  const settings = await readLocalAccountSettings(account)
-
-  const updatedSettings: LocalAccountSettings = {
-    ...settings,
-    reviewTrigger: asReviewTriggerData({
-      ...settings.reviewTrigger,
-      ...reviewTriggerData
-    })
-  }
-  return await writeLocalAccountSettings(account, updatedSettings)
 }

@@ -1,6 +1,13 @@
 import { asJSON, asObject, asString } from 'cleaners'
 import type { EdgeAccount } from 'edge-core-js'
 
+import {
+  readBackedUpFile,
+  reportFileError,
+  writeBackedUpFile
+} from './backedUpFile'
+import { makeSerialQueue } from './serialQueue'
+
 const SESSION_WALLETS_FILENAME = 'walletConnectSessions.json'
 
 const asSessionWallets = asJSON(asObject(asString))
@@ -51,7 +58,14 @@ export const readActiveSessionWallets = async (
   getActiveTopics: () => string[]
 ): Promise<SessionWallets> => {
   return await queueStoreUpdate(async () => {
-    const sessionWallets = await readSessionWallets(account)
+    // The address on the session remains as the fallback, so a failed read
+    // must not take down session listing and request routing.
+    const sessionWallets = await readSessionWallets(account).catch(
+      (error: unknown): SessionWallets => {
+        reportFileError(account.localDisklet, SESSION_WALLETS_FILENAME, error)
+        return {}
+      }
+    )
 
     const activeWallets: SessionWallets = {}
     for (const topic of getActiveTopics()) {
@@ -67,10 +81,7 @@ export const readActiveSessionWallets = async (
     if (Object.keys(activeWallets).length !== storedCount) {
       await writeSessionWallets(account, activeWallets).catch(
         (error: unknown) => {
-          console.log(
-            'walletConnect readActiveSessionWallets prune error',
-            String(error)
-          )
+          reportFileError(account.localDisklet, SESSION_WALLETS_FILENAME, error)
         }
       )
     }
@@ -96,38 +107,27 @@ export const forgetSessionWallet = async (
   })
 }
 
-/**
- * Runs read-modify-write cycles on the map one at a time. The whole map is one
- * file, so two interleaved cycles would each write back a copy missing the
- * other's change.
- */
-let storeQueue: Promise<unknown> = Promise.resolve()
-const queueStoreUpdate = async <T>(update: () => Promise<T>): Promise<T> => {
-  const result = storeQueue.then(update, update)
-  storeQueue = result.catch(() => undefined)
-  return await result
-}
+/** Runs read-modify-write cycles on the one-file map one at a time. */
+const queueStoreUpdate = makeSerialQueue()
 
+/** Throws when the disk fails, so that an update never drops saved sessions. */
 const readSessionWallets = async (
   account: EdgeAccount
 ): Promise<SessionWallets> => {
-  try {
-    return asSessionWallets(
-      await account.localDisklet.getText(SESSION_WALLETS_FILENAME)
-    )
-  } catch {
-    // No file yet, or contents this version can no longer read. Either way the
-    // address on the session remains as the fallback, so start over rather than
-    // taking down session listing and request routing.
-    return {}
-  }
+  const sessionWallets = await readBackedUpFile(
+    account.localDisklet,
+    SESSION_WALLETS_FILENAME,
+    asSessionWallets
+  )
+  return sessionWallets ?? {}
 }
 
 const writeSessionWallets = async (
   account: EdgeAccount,
   sessionWallets: SessionWallets
 ): Promise<void> => {
-  await account.localDisklet.setText(
+  await writeBackedUpFile(
+    account.localDisklet,
     SESSION_WALLETS_FILENAME,
     JSON.stringify(sessionWallets)
   )

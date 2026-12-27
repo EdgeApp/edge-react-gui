@@ -44,7 +44,7 @@ import {
   writeIsSurveyDiscoverShown
 } from './DeviceSettingsActions'
 import {
-  readLocalAccountSettings,
+  getLocalAccountSettings,
   resetLocalAccountSettingsCache
 } from './LocalSettingsActions'
 import {
@@ -65,7 +65,7 @@ export function initializeAccount(
     // Load all settings upfront so we can navigate immediately after LOGIN
     const [syncedSettings, localSettings] = await Promise.all([
       readSyncedSettings(account),
-      readLocalAccountSettings(account)
+      getLocalAccountSettings(account)
     ])
 
     // Dispatch LOGIN with all settings - this enables immediate navigation
@@ -241,7 +241,7 @@ async function navigateToNewAccountFlow(
   // Ensure we have initialized the account settings first so we can begin
   // keeping track of token warnings shown from the initial selected assets
   // during account creation
-  await readLocalAccountSettings(account)
+  await getLocalAccountSettings(account)
 
   const newAccountFlow = async (
     navigation: EdgeAppSceneProps<
@@ -324,7 +324,7 @@ export function logoutRequest(
     const { account } = state.core
     Keyboard.dismiss()
     Airship.clear()
-    resetLocalAccountSettingsCache()
+    resetLocalAccountSettingsCache(account)
     resetZnsClient()
     clearReverseLookupCache()
 

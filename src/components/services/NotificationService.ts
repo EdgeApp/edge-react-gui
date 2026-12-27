@@ -73,15 +73,11 @@ export const updateNotificationInfo = async (
       // We only manage completion status here, so don't bother writing any updates if `isComplete` won't get changed:
       if (isConditionActive === !currentNotifInfo.isCompleted) return
 
-      // Change from inactive to active:
-      if (isConditionActive) {
-        currentNotifInfo.isCompleted = false
-        currentNotifInfo.isBannerHidden = false
-      }
-      // Change from active to inactive:
-      else {
-        currentNotifInfo.isCompleted = true
-        currentNotifInfo.isBannerHidden = true
+      // Change a copy, since the settings only save what differs from the cache:
+      currentNotifInfo = {
+        ...currentNotifInfo,
+        isBannerHidden: !isConditionActive,
+        isCompleted: !isConditionActive
       }
     }
   }
@@ -214,8 +210,8 @@ export const NotificationService: React.FC<Props> = (props: Props) => {
   // Handle lightAccountReminder separately with minimal dependencies so the
   // banner stays dismissed during the current session. This effect only runs
   // on login (mount) and when the user backs up (isLightAccountReminder
-  // changes). The merge logic in writeAccountNotifState prevents race
-  // conditions with the main effect above.
+  // changes). The settings update queue behind writeAccountNotifInfo prevents
+  // race conditions with the main effect above.
   useAsyncEffect(
     async () => {
       if (isLightAccountReminder) {
