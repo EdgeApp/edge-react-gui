@@ -14,7 +14,7 @@ import { useWatch } from '../../hooks/useWatch'
 import { lstrings } from '../../locales/strings'
 import { config } from '../../theme/appConfig'
 import { useDispatch, useSelector } from '../../types/reactRedux'
-import type { EdgeAppSceneProps, NavigationBase } from '../../types/routerTypes'
+import type { EdgeAppSceneProps } from '../../types/routerTypes'
 import { getThemedIconUri } from '../../util/CdnUris.ts'
 import { showOtpReminderModal } from '../../util/otpReminder.tsx'
 import { openBrowserUri } from '../../util/WebUtils.ts'
@@ -48,7 +48,11 @@ export const NotificationCenterScene: React.FC<Props> = props => {
     await Airship.show(bridge => (
       <PasswordReminderModal
         bridge={bridge}
-        navigation={navigation as NavigationBase}
+        navigation={
+          navigation as React.ComponentProps<
+            typeof PasswordReminderModal
+          >['navigation']
+        }
       />
     ))
   })
@@ -70,7 +74,11 @@ export const NotificationCenterScene: React.FC<Props> = props => {
 
   const handleBackupPress = useHandler(async () => {
     // Device state directly handled by `NotificationServices`
-    await showBackupModal({ navigation: navigation as NavigationBase })
+    await showBackupModal({
+      navigation: navigation as Parameters<
+        typeof showBackupModal
+      >[0]['navigation']
+    })
   })
 
   const pinnedNotifInfoKeys = Object.keys(notifState)
