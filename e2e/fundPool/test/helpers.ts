@@ -253,7 +253,7 @@ export class Pool {
       requests: this.requests,
       clock,
       stopping: this.stopping,
-      log: line => this.logs.push(line)
+      log
     })
   }
 
