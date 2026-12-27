@@ -8,9 +8,7 @@ export class Stopped extends OwnError {
   readonly code = 'stopping'
 
   constructor() {
-    super(
-      'The service is stopping, and this is not finished. Send the same request again'
-    )
+    super('The service is stopping, and this is not finished. Ask again')
   }
 }
 
