@@ -430,7 +430,9 @@ export const executePlugin = async (params: {
     ) => {
       onLogEvent(event, opts)
       if (event === 'Buy_Success' || event === 'Sell_Success') {
-        dispatch(updateFiatPurchaseCount()).catch(() => {})
+        dispatch(updateFiatPurchaseCount()).catch((error: unknown) => {
+          console.warn('Failed to update the fiat purchase count', error)
+        })
       }
     },
     exitScene: async () => {

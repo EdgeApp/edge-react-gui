@@ -66,7 +66,14 @@ export function useRampPlugins({ account }: UseRampPluginsOptions): {
               onLogEvent: (event, values) => {
                 dispatch(logEvent(event, values))
                 if (event === 'Buy_Success' || event === 'Sell_Success') {
-                  dispatch(updateFiatPurchaseCount()).catch(() => {})
+                  dispatch(updateFiatPurchaseCount()).catch(
+                    (error: unknown) => {
+                      console.warn(
+                        'Failed to update the fiat purchase count',
+                        error
+                      )
+                    }
+                  )
                 }
               },
               disklet: account.disklet

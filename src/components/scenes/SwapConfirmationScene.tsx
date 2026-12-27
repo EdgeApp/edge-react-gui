@@ -332,12 +332,14 @@ export const SwapConfirmationScene: React.FC<Props> = (props: Props) => {
           })
         )
 
-        // The review-count update is not part of the swap, so it is dropped
-        // rather than awaited: a rejection from it would otherwise reach the
-        // handler below and log a completed swap as failed, showing an error
-        // over the success scene that is already open. The ramp flow drops
-        // its own count update the same way.
-        dispatch(updateSwapCount()).catch(() => {})
+        // The review-count update is not part of the swap, so it is not
+        // awaited: a rejection from it would otherwise reach the handler
+        // below and log a completed swap as failed, showing an error over the
+        // success scene that is already open. The ramp flow treats its own
+        // count update the same way.
+        dispatch(updateSwapCount()).catch((error: unknown) => {
+          console.warn('Failed to update the swap count', error)
+        })
       } catch (error: any) {
         dispatch(logEvent('Exchange_Shift_Failed', { error: String(error) })) // TODO: Do we need to parse/clean all cases?
         setTimeout(() => {
