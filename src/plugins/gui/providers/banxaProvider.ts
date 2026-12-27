@@ -716,6 +716,7 @@ export const banxaProvider: FiatProviderFactory = {
                 await showUi.showToast(
                   lstrings.fiat_plugin_cannot_continue_camera_permission
                 )
+                return
               }
               const addresses = await coreWallet.getAddresses({ tokenId: null })
               const [defaultAddress] = addresses

@@ -145,9 +145,11 @@ describe('banxaProvider orders', () => {
     async (_params: object): Promise<EdgeTransaction> => FAKE_TX
   )
   const exitScene = jest.fn(async () => {})
+  const showToast = jest.fn(async (_message: string) => {})
   const showError = jest.fn(async (_error: unknown) => {})
 
   interface ApproveOpts {
+    allowCamera?: boolean
     amountType?: 'crypto' | 'fiat'
     /** How many times the customer taps before the order is ready. */
     taps?: number
@@ -159,7 +161,7 @@ describe('banxaProvider orders', () => {
     reply: unknown,
     opts: ApproveOpts = {}
   ): Promise<unknown> => {
-    const { amountType = 'crypto', taps = 1 } = opts
+    const { allowCamera = true, amountType = 'crypto', taps = 1 } = opts
     mockFetchInfoOnce.mockResolvedValue(makeInfoReply(status, reply))
     const provider = await banxaProvider.makeProvider({
       apiKeys: {
@@ -199,9 +201,10 @@ describe('banxaProvider orders', () => {
     })
     const approveParams = {
       showUi: {
-        requestPermission: async () => true,
+        requestPermission: async () => allowCamera,
         showToastSpinner: async (_message: string, promise: Promise<unknown>) =>
           await promise,
+        showToast,
         showError,
         openExternalWebView,
         openWebView,
@@ -283,6 +286,14 @@ describe('banxaProvider orders', () => {
     await approve('buy', 200, checkout, { taps: 2 })
     expect(mockFetchInfoOnce).toHaveBeenCalledTimes(1)
     expect(openExternalWebView).toHaveBeenCalledTimes(1)
+  })
+
+  it('creates no order without the camera', async () => {
+    await approve('buy', 200, checkout, { allowCamera: false })
+    expect(showToast).toHaveBeenCalledTimes(1)
+    expect(mockFetchInfoOnce).not.toHaveBeenCalled()
+    expect(legacyOrders()).toEqual([])
+    expect(openExternalWebView).not.toHaveBeenCalled()
   })
 
   it('reports a buy once when its link arrives twice', async () => {
