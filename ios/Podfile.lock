@@ -1,7 +1,7 @@
 PODS:
   - disklet (0.6.0):
     - React
-  - edge-core-js (2.55.1):
+  - edge-core-js (2.56.0):
     - React-Core
   - edge-currency-accountbased (4.111.0):
     - React-Core
@@ -3232,7 +3232,7 @@ EXTERNAL SOURCES:
 
 SPEC CHECKSUMS:
   disklet: ef8ef081e35a73fbed579888d29e49edc2f327cc
-  edge-core-js: 49d06db12155ab91760eb0be3e91cb7b76634fe2
+  edge-core-js: 2ab8dafc77b62fe31734c2111a2a57132a2d7301
   edge-currency-accountbased: aeab67eaf2d2e4b7c8d6dd8d597476db770e447a
   edge-currency-plugins: b4dc3fc02b610655eb07d53797b73676fa18bedc
   edge-exchange-plugins: 815c68b5258b05e92411fa33f70d7450cf237dc4
