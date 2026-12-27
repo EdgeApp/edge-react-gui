@@ -384,8 +384,9 @@ describe('settle', () => {
   const LONG = 3 * HOURS + MINUTES
 
   it('takes no payment for never sent while the chain can take it', async () => {
-    const again =
-      'Only after that, look for the payment once more. With no txid, look through all payments to its address from its `at` until now'
+    const all =
+      'With no txid, look through all payments to its address from its `at` until now'
+    const again = `Only after that, look for the payment once more. ${all}`
     for (const [pluginId, waitMs, words] of [
       ['ripple', 10 * MINUTES, 'more than 20 ledgers since'],
       ['solana', 10 * MINUTES, 'more than 150 blocks'],
@@ -424,6 +425,7 @@ describe('settle', () => {
       assert.equal(code, 0, pluginId)
       assert.ok(text.includes(words), text)
       for (const told of [refusal, text]) {
+        assert.ok(told.includes(all), told)
         assert.equal(told.includes(again), pluginId !== 'cardano', told)
       }
     }

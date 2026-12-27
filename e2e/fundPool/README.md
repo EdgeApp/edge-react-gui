@@ -827,6 +827,9 @@ to look at. It prints what that is.
   have taken it, hours after its `at`. So with no `txid`, look through all
   payments to its `address` from `at` until now. If it is there now, enter it
   with `--sent`. Use `--not-sent` only if it is still absent.
+- **On Cardano**, the payment can land at any time in those 3 hours. So with no
+  `txid`, look here too through all payments to its `address` from `at` until
+  now.
 - **On the XRP Ledger**, ask an XRP node, such as one of the
   [public ones](https://xrpl.org/docs/tutorials/public-servers), when the ledger
   30 before its newest validated one was closed:
@@ -1356,7 +1359,7 @@ service holds at once is closed with no answer.
 | 503    | `ledger unavailable`            | none moved                                                                                                                                                               | tells a person: nothing is paid until the service restarts                                                                                                                                                                                                                                                                                                                                                                                                              |
 | 503    | `no price`                      | none moved                                                                                                                                                               | asks again in some minutes                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | 503    | `stopping`                      | none moved                                                                                                                                                               | asks again when the service is back                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| 503    | `wallets loading`               | none moved                                                                                                                                                               | asks again in a minute or two. If it goes on for more than 15 minutes, it tells a person: see [a wallet that waits](#a-wallet-that-waits), and for a key [a history that takes long](#a-history-that-takes-long)                                                                                                                                                                                                                                                        |
+| 503    | `wallets loading`               | none moved                                                                                                                                                               | asks again in a minute or two. If it goes on for more than 15 minutes, it tells a person: see [a wallet that waits](#a-wallet-that-waits). For a key in `recover` it asks again **at once**, and tells a person only after 45 minutes: see [a history that takes long](#a-history-that-takes-long)                                                                                                                                                                      |
 
 #### After `unresolved`
 
@@ -1394,9 +1397,10 @@ when it is not known. The same key listed twice has its payments told once.
 | `failed`    | it is not finished. `reason` says why. `sent` still has what was sent                                                     | keeps the key, and calls again |
 
 A `recovered` key can have `dust` too, such as the rest of a token that grows by
-itself. A `reason` is a `code` of [the table above](#when-a-request-fails), or
-one of these. `busy` can last for up to three hours, when the service itself
-works on the key four days after a call.
+itself. It is what the last look at the wallet left, also when the service could
+not look once more at the end of the call. A `reason` is a `code` of
+[the table above](#when-a-request-fails), or one of these. `busy` can last for up
+to three hours, when the service itself works on the key four days after a call.
 
 | `reason`                                     | The caller                                                                                                               |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
@@ -1456,12 +1460,16 @@ later answer.
 #### A history that takes long
 
 `empty` and `dust` for `privateKeys` need a reading of the whole wallet that
-ended less than a minute before the service decides. When the call had more to do since then, such
-as to send what its other keys hold, it reads the wallet once more at its end. A
-call waits 10 minutes for a reading, which then goes on by itself for up to 45. The next call sends home what that one showed,
-if it comes **within 90 minutes of the reading's start** and neither the engine
-nor the service was restarted meanwhile. Later than that the reading begins
-anew. So call again within the hour, and not once a day.
+ended less than a minute before the service decides. When the call had more to do
+since then, such as to send what its other keys hold, it reads the wallet once
+more at its end. When the engine takes longer than that minute to show what was
+read, the answer is `wallets loading` too.
+
+A call waits 10 minutes for a reading, which then goes on by itself for up to 45.
+The next call sends home what that one showed, if it comes **within 90 minutes of
+the reading's start** and neither the engine nor the service was restarted
+meanwhile. Later than that the reading begins anew. So call again within the
+hour, and not once a day.
 
 But when the reading showed nothing, that counts only for a call that waits as
 the reading ends, or that comes within the minute after it. So call again **at
