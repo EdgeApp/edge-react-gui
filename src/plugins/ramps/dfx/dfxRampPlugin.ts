@@ -25,12 +25,12 @@ const SETTLEMENT_ONE_TO_THREE_DAYS: SettlementRange = {
   max: { value: 3, unit: 'days' }
 }
 
-// EEA countries plus Switzerland where DFX accepts bank transfers. Bulgaria
-// is left out: DFX's country list (api.dfx.swiss/v1/country) disallows IBAN,
-// bank and KYC there.
+// EEA countries plus Switzerland where DFX accepts bank transfers: its
+// country list (api.dfx.swiss/v1/country) allows IBAN, bank and KYC there.
 const DFX_COUNTRIES = [
   'AT',
   'BE',
+  'BG',
   'CH',
   'CY',
   'CZ',

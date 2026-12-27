@@ -198,14 +198,17 @@ describe('makeDfxRequestQuery', () => {
 })
 
 describe('dfxRampPlugin checkSupport', () => {
-  const checkSupport = async (pluginId: string): Promise<boolean> => {
+  const checkSupport = async (
+    pluginId: string,
+    countryCode: string = 'CH'
+  ): Promise<boolean> => {
     const plugin = dfxRampPlugin({
       initOptions: {},
       navigation: { navigate: jest.fn() }
     } as unknown as RampPluginConfig)
     const { supported } = await plugin.checkSupport({
       direction: 'buy',
-      regionCode: { countryCode: 'CH' },
+      regionCode: { countryCode },
       fiatAsset: { currencyCode: 'CHF' },
       cryptoAsset: { pluginId, tokenId: null }
     })
@@ -220,6 +223,11 @@ describe('dfxRampPlugin checkSupport', () => {
 
   it('does not offer DFX where Edge does not log the wallet in', async () => {
     expect(await checkSupport('solana')).toBe(false)
+  })
+
+  it('offers DFX in Bulgaria but not outside its countries', async () => {
+    expect(await checkSupport('bitcoin', 'BG')).toBe(true)
+    expect(await checkSupport('bitcoin', 'US')).toBe(false)
   })
 })
 
