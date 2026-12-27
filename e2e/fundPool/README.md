@@ -770,9 +770,10 @@ only a person can close the payment.
 
 5. **If it is not there**, it may still come. Being absent is not enough. Make
    [the chain's check](#the-check-for-each-chain). When the time, the ledgers or
-   the blocks that it asks for are enough, look for the payment **once more**. If
-   it is there now, go back to step 4. Only when it is still absent, with the
-   service stopped:
+   the blocks that it asks for are enough, look for the payment **once more**.
+   With no `txid`, look through **all** payments to `address` from `at` until now,
+   not only those just after `at`. If it is there now, go back to step 4. Only
+   when it is still absent, with the service stopped:
 
    ```sh
    pool settle <intent id> --not-sent
@@ -823,8 +824,9 @@ to look at. It prints what that is.
   stays open.
 - **On these four chains, look for the payment again once that is enough.** A
   look from before proves nothing: the first ledgers or blocks after a halt can
-  have taken it. If it is there now, enter it with `--sent`. Use `--not-sent`
-  only if it is still absent.
+  have taken it, hours after its `at`. So with no `txid`, look through all
+  payments to its `address` from `at` until now. If it is there now, enter it
+  with `--sent`. Use `--not-sent` only if it is still absent.
 - **On the XRP Ledger**, ask an XRP node, such as one of the
   [public ones](https://xrpl.org/docs/tutorials/public-servers), when the ledger
   30 before its newest validated one was closed:
@@ -1393,7 +1395,7 @@ when it is not known. The same key listed twice has its payments told once.
 
 A `recovered` key can have `dust` too, such as the rest of a token that grows by
 itself. A `reason` is a `code` of [the table above](#when-a-request-fails), or
-one of these. `busy` can last for more than two hours, when the service itself
+one of these. `busy` can last for up to three hours, when the service itself
 works on the key four days after a call.
 
 | `reason`                                     | The caller                                                                                                               |
@@ -1453,17 +1455,20 @@ later answer.
 
 #### A history that takes long
 
-`empty` and `dust` for `privateKeys` need a reading of the whole wallet that was
-begun in the very same call. A call waits 10 minutes for a reading, which then
-goes on by itself for up to 45. The next call sends home what that one showed,
+`empty` and `dust` for `privateKeys` need a reading of the whole wallet that
+ended less than a minute before the service decides. When the call had more to do since then, such
+as to send what its other keys hold, it reads the wallet once more at its end. A
+call waits 10 minutes for a reading, which then goes on by itself for up to 45. The next call sends home what that one showed,
 if it comes **within 90 minutes of the reading's start** and neither the engine
 nor the service was restarted meanwhile. Later than that the reading begins
 anew. So call again within the hour, and not once a day.
 
-But when the reading showed nothing, the next call has to read again. So a key
-that holds nothing, and whose history takes more than 10 minutes to read, is
-`failed` with `wallets loading` in every call. **Calling again never ends
-this.** A person does, in one of two ways:
+But when the reading showed nothing, that counts only for a call that waits as
+the reading ends, or that comes within the minute after it. So call again **at
+once** after `wallets loading`, until 45 minutes are over. With longer pauses, a
+key that holds nothing, and whose history takes more than 10 minutes to read,
+can be `failed` in every call. If calling at once does not end it, a person
+does, in one of two ways:
 
 - Look the key's address up in a block explorer. When it holds nothing, tokens
   included, delete the key. On Litecoin, Dogecoin and Bitcoin a seed has many
