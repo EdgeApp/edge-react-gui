@@ -322,7 +322,8 @@ export class Leases {
             run: { runId, lane, scenario, surface }
           }))
       } catch (error) {
-        // After a stop this begins nothing, so a repeat can go on with it:
+        // After a stop or a failure of the ledger this begins nothing, so a
+        // repeat can go on with it:
         this.returnSoon(leaseId)
         throw error
       }
