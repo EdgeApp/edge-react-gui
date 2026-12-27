@@ -747,8 +747,10 @@ export class Recoveries {
    * ones back.
    */
   private async tidy(): Promise<void> {
-    const { chains, engine, ledger, stopping } = this.parts
+    const { chains, engine, ledger, log, stopping } = this.parts
     const { state } = ledger
+    // One that is archived while the list is read is still in it:
+    const worked = new Set(this.busy)
     const list = await engine.currencyWallets()
     for (const { walletId, name, type } of list.currencyWallets) {
       if (name?.startsWith(NAME) !== true) continue
@@ -758,6 +760,7 @@ export class Recoveries {
       if (
         chain == null ||
         !/^[0-9a-f]{64}$/.test(keyHash) ||
+        worked.has(keyHash) ||
         this.busy.has(keyHash) ||
         (known != null &&
           (known.walletId !== walletId || !state.archived.has(walletId)))
@@ -806,12 +809,23 @@ export class Recoveries {
         })
       }
     }
-    // So that no call works on them meanwhile:
-    for (const { keyHash } of due) this.busy.add(keyHash)
+    // Nobody waits for them, so one that reads slowly holds up no other, and
+    // not the next look for those that are due:
+    for (const job of due) {
+      this.finish(job).catch((error: unknown) => {
+        log(`Wallet ${walletOf(job)} is not finished: ${wordsOf(error)}`)
+      })
+    }
+  }
+
+  /** The upkeep's turn with one wallet. No call works on it meanwhile. */
+  private async finish(job: Job): Promise<void> {
+    this.busy.add(job.keyHash)
     try {
-      await this.work(due, this.timeLimit(TIDY_MS), READ_MS)
+      await this.work([job], this.timeLimit(TIDY_MS), READ_MS)
     } finally {
-      for (const { keyHash } of due) this.busy.delete(keyHash)
+      this.lookAgainAt.set(walletOf(job), this.now() + LOOK_AGAIN_MS)
+      this.busy.delete(job.keyHash)
     }
   }
 }
