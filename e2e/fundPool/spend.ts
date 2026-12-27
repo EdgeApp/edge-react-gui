@@ -57,7 +57,7 @@ const POLL_MS = 5 * SECONDS
 /** The longest wait for a view to be current. */
 const VIEW_MS = 3 * MINUTES
 /** How long a wallet has to read the chain, also when nobody waits any more. */
-const READ_MS = 45 * MINUTES
+export const READ_MS = 45 * MINUTES
 /** After a resync that failed, since it may be under way all the same. */
 const RESYNC_AGAIN_MS = 5 * MINUTES
 /**
@@ -308,6 +308,8 @@ export interface ViewsOrder {
   walletIds: Iterable<string>
   /** Those just made. Their first view is new, so it is not read again. */
   made: ReadonlySet<string>
+  /** No view begun before this will do. Left out where a kept one will. */
+  since?: number
   limitMs: number
   /**
    * Told of each look at a wallet. Answers whether it changed what the wallet
@@ -1269,7 +1271,11 @@ export class Spender {
   async makeAllCurrent(order: ViewsOrder): Promise<Map<string, unknown>> {
     return await this.parts.stopping.whileRunning(
       async () =>
-        await this.awaitViews(order.walletIds, this.now() - KEPT_MS, order)
+        await this.awaitViews(
+          order.walletIds,
+          order.since ?? this.now() - KEPT_MS,
+          order
+        )
     )
   }
 
@@ -1420,7 +1426,7 @@ export class Spender {
   }
 
   /** Whether a wallet's last view was not begun before a time. */
-  private isSince(walletId: string, since: number): boolean {
+  isSince(walletId: string, since: number): boolean {
     const view = this.views.get(walletId)
     return view != null && view.at >= since
   }

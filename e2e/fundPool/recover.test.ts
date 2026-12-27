@@ -1070,6 +1070,102 @@ describe('a wallet that is not read', () => {
     }
   })
 
+  it('is not empty, nor dust, by a view that an earlier call began', async () => {
+    for (const [coin, end] of [
+      [0, 'empty'],
+      [1, 'dust']
+    ] as const) {
+      const pool = await poolOf('stellar')
+      const chain = pool.fake.chain('stellar')
+      const key = keyOf(pool, 'stellar', coin)
+      const loading = ['failed: wallets loading']
+      chain.down = true
+      assert.deepEqual(await ends(pool, key), loading)
+      chain.down = false
+      await pool.clock.pass(2 * MINUTES)
+      const [wallet] = imported(pool)
+      assert.equal(pool.spender.isCurrent(wallet.id), true)
+      const resyncs = pool.fake.count('resync')
+      // The wallet does not see the money that comes in, and does not show that:
+      wallet.held.add('balance')
+      chain.add(key.address, null, BigInt(5e6))
+      await pool.clock.pass(40 * MINUTES)
+      assert.deepEqual([await ends(pool, key), end], [loading, end])
+      assert.equal(wallet.archived, false)
+      assert.deepEqual(entries(pool, 'dust'), [])
+      assert.equal(pool.fake.count('resync'), resyncs + 1)
+      wallet.held.clear()
+      assert.deepEqual(await ends(pool, key), ['recovered'])
+      assert.equal(chain.balance(key.address), BigInt(0))
+
+      const other = keyOf(pool, 'stellar', coin)
+      chain.down = true
+      assert.deepEqual(await ends(pool, other), loading)
+      chain.down = false
+      await pool.clock.pass(2 * MINUTES)
+      assert.deepEqual(await ends(pool, other), [end])
+    }
+  })
+
+  it('that is empty and reads for long is left to the upkeep', async () => {
+    const pool = await poolOf('stellar')
+    const key = keyOf(pool, 'stellar', 0)
+    pool.fake.next('getRawPrivateKey', refuse('NETWORK_ERROR'))
+    await ends(pool, key)
+    const [wallet] = imported(pool)
+    let resyncs = 0
+    pool.fake.onCall = route => {
+      if (route !== 'resync') return
+      resyncs += 1
+      // Fifteen minutes, at three polls a minute:
+      wallet.slowPolls = 45
+    }
+    pool.startJobs()
+    for (let calls = 1; calls <= 5; ++calls) {
+      assert.deepEqual(await ends(pool, key), ['failed: wallets loading'])
+      assert.equal(resyncs, calls)
+      await pool.clock.pass(30 * MINUTES)
+    }
+    await pool.clock.pass(4 * DAYS)
+    assert.equal(wallet.archived, true)
+    assert.equal(resyncs, 6)
+    assert.equal(entries(pool, 'archived').length, 1)
+  })
+
+  it('holds up no other key when its nodes are behind again', async () => {
+    const pool = await poolOf('ripple', 'stellar')
+    const chain = pool.fake.chain('stellar')
+    const slow = [1, 2, 3, 4, 5].map(() => keyOf(pool, 'stellar', 50000))
+    chain.down = true
+    await ends(pool, ...slow)
+    chain.down = false
+    await pool.clock.pass(2 * MINUTES)
+    for (const wallet of imported(pool)) {
+      assert.equal(pool.spender.isCurrent(wallet.id), true)
+      wallet.slowPolls = 1000
+      wallet.ratio = 0.999
+    }
+    const added = keyOf(pool, 'ripple', 50000)
+    let ended: string[] = []
+    const minutes = await pool.clock.minutes(
+      ends(pool, ...slow, added).then(all => {
+        ended = all
+      })
+    )
+    assert.deepEqual(ended, [
+      ...Array(5).fill('failed: wallets loading'),
+      'recovered'
+    ])
+    assert.ok(minutes < 12, String(minutes))
+  })
+
+  it('of another type that never loads holds up no key', async () => {
+    const pool = await poolOf('litecoin', 'stellar')
+    pool.addWallet('litecoin', 'broken', BigInt(0)).loaded = false
+    const key = keyOf(pool, 'stellar', 50000)
+    assert.deepEqual(await ends(pool, key), ['recovered'])
+  })
+
   it('is read again after its tokens change, whatever that call answers', async () => {
     for (const fault of [
       { ...broadcastFailed('work, then fail'), code: 'NETWORK_ERROR' },
