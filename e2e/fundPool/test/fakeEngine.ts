@@ -445,7 +445,7 @@ export type Fault =
   /** Does its work, and answers this long after it. */
   | { how: 'work, then slow'; ms: number }
 
-/** How long core takes to write the wallet states. */
+/** How long core takes to write the wallet states, unless a test says so. */
 const WRITE_MS = 10
 
 interface Call {
@@ -476,7 +476,12 @@ export class FakeEngine {
   token = randomUUID()
   sessionId = randomUUID()
 
+  /** How long core takes for the next changes of wallet states. */
+  readonly writes: number[] = []
+
   private lastCall = Promise.resolve()
+  /** The wallets whose state was ever changed. Core has none for the others. */
+  private readonly withState = new Set<string>()
   private readonly server: Server
   private readonly faults = new Map<FakeRoute, Fault[]>()
   private readonly handles = new Map<string, Handle>()
@@ -1066,11 +1071,13 @@ export class FakeEngine {
       [...this.wallets.values()].map(({ id, archived }) => [id, archived])
     )
     const changed = Object.entries(changes).filter(
-      ([id, { archived }]) => this.wallet(id).archived !== archived
+      ([id, { archived }]) =>
+        !this.withState.has(id) || this.wallet(id).archived !== archived
     )
     if (changed.length === 0) return
     for (const [id, { archived }] of changed) states.set(id, archived)
-    await wait(WRITE_MS)
+    await wait(this.writes.shift() ?? WRITE_MS)
+    for (const [id] of changed) this.withState.add(id)
     for (const [id, archived] of states) {
       const wallet = this.wallet(id)
       if (wallet.archived && !archived) wallet.ratio = 0

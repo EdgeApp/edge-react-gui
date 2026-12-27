@@ -277,6 +277,7 @@ interface View {
    * When its reading ended: the last moment at which the wallet was not known
    * to have read all of the chain. An answer can come long after the engine's
    * nodes went away, so its own time would make the view look newer than it is.
+   * Not known for a new wallet that the first look finds read.
    */
   endedAt?: number
   /** It became current with nobody waiting, and nobody was given it since. */
@@ -295,14 +296,16 @@ type Broadcast = { txid: string } | { txid: null; error: unknown }
 /** A wallet that is reading the chain. `awaitViews` has the rule. */
 interface Reading {
   walletId: string
-  /** When the wallet was asked for, if what it reads first is new. */
-  newSince?: number
+  /** Whether what the wallet reads first is new. */
+  isNew?: boolean
   prepare?: ViewsOrder['prepare']
   view?: View
   /** When it began, or began again with a new view. */
   at: number
   /** How many wait for it. */
   waiting: number
+  /** Whether its view is just being begun, which can take minutes. */
+  isBeginning?: boolean
   /** Why the last look at it failed. */
   error?: unknown
   /** The last failure that was logged. */
@@ -315,11 +318,8 @@ interface Reading {
 /** Several wallets whose views are made current in one wait. */
 export interface ViewsOrder {
   walletIds: Iterable<string>
-  /**
-   * Those just made, and when that was asked for. Their first view is new, and
-   * not read again.
-   */
-  made: ReadonlyMap<string, number>
+  /** Those just made. Their first view is new, and not read again. */
+  made: ReadonlySet<string>
   /**
    * No view whose reading ended before this will do. Left out where a kept one
    * will.
@@ -1384,7 +1384,7 @@ export class Spender {
       })
       const reading: Reading = {
         walletId,
-        newSince: made?.get(walletId),
+        isNew: made?.has(walletId),
         prepare,
         view: isKept ? view : undefined,
         at: this.now(),
@@ -1495,14 +1495,20 @@ export class Spender {
     }
     for (;;) {
       for (const reading of readings) {
-        if (!this.isToEnd(reading)) continue
+        if (reading.isBeginning === true || !this.isToEnd(reading)) continue
         readings.delete(reading)
         this.endReading(reading)
       }
       if (readings.size === 0) return
-      await each(async reading => {
-        await this.beginView(reading)
+      // One that is slow to begin holds up no other:
+      const begins = each(async reading => {
+        if (reading.isBeginning === true) return
+        reading.isBeginning = true
+        await this.beginView(reading).finally(() => {
+          reading.isBeginning = false
+        })
       })
+      await Promise.race([begins, sleep(this.parts.clock, POLL_MS)])
       // A look counts only for the wallets that were read again before it:
       const begun = [...readings].filter(reading => this.isBegun(reading))
       if (begun.length > 0) {
@@ -1619,16 +1625,15 @@ export class Spender {
     }
     const { enabledTokenIds } = await engine.wallet(walletId)
     if (this.isOver(reading)) return
-    // It can be read long before the call that began it is answered:
-    const askedAt = reading.newSince ?? this.now()
-    if (reading.newSince == null) {
+    if (reading.isNew !== true) {
+      // It can be read long before this call is answered:
+      view.endedAt = this.now()
       view.resyncAt = this.now() + RESYNC_AGAIN_MS
       await engine.resync(walletId)
       view.resyncAt = 0
     }
-    view.endedAt = askedAt
     view.kept = false
-    reading.newSince = undefined
+    reading.isNew = false
     view.addressCount = addressCount
     view.tokens = textOf(enabledTokenIds)
     view.settled = true

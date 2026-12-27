@@ -1778,7 +1778,7 @@ describe('a wallet’s whole balance', () => {
       let prepared = 0
       const work = pool.spender.makeAllCurrent({
         walletIds: ['spend'],
-        made: new Map(),
+        made: new Set(),
         limitMs: MINUTES,
         prepare: async () => {
           prepared += 1
@@ -1810,7 +1810,7 @@ describe('a wallet’s whole balance', () => {
     assert.equal(await pool.clock.run(first), 'wallets loading')
     const all = pool.spender.makeAllCurrent({
       walletIds: ['spend'],
-      made: new Map(),
+      made: new Set(),
       // It was begun before this, and ends after it:
       endedSince: pool.clock.now().getTime(),
       limitMs: 10 * MINUTES,
@@ -1830,7 +1830,7 @@ describe('a wallet’s whole balance', () => {
       const late = await pool.clock.run(
         pool.spender.makeAllCurrent({
           walletIds: ['spend'],
-          made: new Map(),
+          made: new Set(),
           endedSince: since,
           limitMs: 10 * MINUTES,
           prepare: async () => false
@@ -1871,7 +1871,7 @@ describe('a wallet’s whole balance', () => {
   it('is no newer than the last moment it was not known to be read', async () => {
     const readBeside = async (
       pool: Pool,
-      made = new Map<string, number>()
+      made = new Set<string>()
     ): Promise<(seconds: number) => boolean> => {
       const start = pool.clock.now().getTime()
       const late = await pool.clock.run(
@@ -1905,12 +1905,11 @@ describe('a wallet’s whole balance', () => {
     assert.ok(pool.clock.now().getTime() >= Date.parse(NOON) + 55 * SECONDS)
     assert.deepEqual([isSince(0), isSince(1)], [true, false])
 
-    // By when it was asked for, when it needs no resync:
+    // Nobody knows that of a new one, which has no resync:
     const added = await withTwo()
-    const madeAt = added.clock.now().getTime()
-    await added.clock.pass(2 * MINUTES)
-    const isNewSince = await readBeside(added, new Map([['spend', madeAt]]))
-    assert.deepEqual([isNewSince(-120), isNewSince(-119)], [true, false])
+    const isNewSince = await readBeside(added, new Set(['spend']))
+    assert.equal(added.spender.isCurrent('spend'), true)
+    assert.equal(isNewSince(-3600), false)
 
     // By the start of the last look that found it unfinished:
     const slow = await withTwo()
@@ -1928,6 +1927,38 @@ describe('a wallet’s whole balance', () => {
     assert.deepEqual([isSlowSince(95), isSlowSince(96)], [true, false])
   })
 
+  it('is told to read by no older reading once it is current', async () => {
+    const pool = await withSpendWallet('solana')
+    let looks = 0
+    const current: boolean[] = []
+    pool.fake.onCall = route => {
+      if (route === 'resync') current.push(pool.spender.isCurrent('spend'))
+      // Its addresses are known by then, and its resync comes next:
+      if (route !== 'wallet' || ++looks !== 2) return
+      pool.fake.next('wallet', { how: 'slow', ms: 28 * SECONDS })
+    }
+    const readAll = async (limitMs: number): Promise<Map<string, unknown>> =>
+      await pool.spender.makeAllCurrent({
+        walletIds: ['spend'],
+        made: new Set(),
+        limitMs,
+        prepare: async () => false
+      })
+    // The chain is polled at 40 seconds, between the two resyncs there would be:
+    await pool.clock.pass(16 * SECONDS)
+    assert.equal((await pool.clock.run(readAll(10 * SECONDS))).size, 1)
+    assert.equal(looks, 2)
+    // Nobody waits for that reading now, and it is over for another engine:
+    pool.fake.restart()
+    await pool.clock.run(pool.engine.touch())
+    await pool.clock.pass(11 * SECONDS)
+    const late = await pool.clock.run(readAll(10 * MINUTES))
+    assert.equal(late.size, 0)
+    await pool.clock.pass(MINUTES)
+    assert.equal(pool.spender.isCurrent('spend'), true)
+    assert.ok(!current.includes(true), current.join())
+  })
+
   it('is as new as its last reading, also one that was kept before', async () => {
     const pool = await withSpendWallet('litecoin')
     const wallet = pool.fake.wallet('spend')
@@ -1936,7 +1967,7 @@ describe('a wallet’s whole balance', () => {
       const late = await pool.clock.run(
         pool.spender.makeAllCurrent({
           walletIds: ['spend'],
-          made: new Map(),
+          made: new Set(),
           limitMs: 10 * MINUTES,
           prepare: async () => false
         })
@@ -1980,7 +2011,7 @@ describe('a wallet’s whole balance', () => {
       await pool.clock.run(
         pool.spender.makeAllCurrent({
           walletIds: ['spend'],
-          made: new Map(),
+          made: new Set(),
           limitMs: 10 * MINUTES,
           prepare: async () => false
         })

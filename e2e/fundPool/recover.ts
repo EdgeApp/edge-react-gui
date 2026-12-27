@@ -70,6 +70,8 @@ const TIDY_MS = 2 * READ_MS + STEPS_MS
 const ARCHIVE_AFTER_MS = 4 * DAYS
 /** Until the upkeep looks again at a wallet that it could not archive. */
 const LOOK_AGAIN_MS = 60 * MINUTES
+/** The same for one that is in the archive, which only a person ends. */
+const NAME_AGAIN_MS = 1 * DAYS
 
 const NAME = 'recover-'
 
@@ -282,7 +284,7 @@ export class Recoveries {
     checkTime: () => void,
     limits = { waitMs: WAIT_MS, sentMs: SENT_MS }
   ): Promise<void> {
-    const made = new Map<string, number>()
+    const made = new Set<string>()
     const wallets = jobs.filter(({ wif }) => wif == null)
     for (const job of wallets) {
       const { source } = job
@@ -318,7 +320,7 @@ export class Recoveries {
   /** Has the wallets read in one wait, and brings home what each key holds. */
   private async empty(
     jobs: Job[],
-    made: ReadonlyMap<string, number>,
+    made: ReadonlySet<string>,
     checkTime: () => void,
     limitMs: number
   ): Promise<void> {
@@ -366,7 +368,7 @@ export class Recoveries {
     const { holdings, spender } = this.parts
     if (jobs.length === 0) return new Map()
     return await spender.makeAllCurrent({
-      made: new Map(),
+      made: new Set(),
       ...order,
       walletIds: jobs.map(walletOf),
       prepare: async wallet => {
@@ -414,7 +416,7 @@ export class Recoveries {
   private async import(
     job: Job,
     { importText, format }: NonNullable<Job['source']>,
-    made: Map<string, number>,
+    made: Set<string>,
     checkTime: () => void
   ): Promise<void> {
     const { engine, ledger, maker } = this.parts
@@ -422,19 +424,14 @@ export class Recoveries {
     const { state } = ledger
     const known = state.recoveries.get(keyHash)
     if (known == null) {
-      let askedAt = this.now()
       const { walletId, isNew } = await maker.make({
         walletType: chain.walletType,
         name: NAME + keyHash,
         imported: { pluginId: chain.pluginId, importText },
-        onTurn: () => {
-          checkTime()
-          askedAt = this.now()
-        }
+        onTurn: checkTime
       })
       job.walletId = walletId
-      // It reads the chain long before the call that makes it is answered:
-      if (isNew) made.set(walletId, askedAt)
+      if (isNew) made.add(walletId)
     } else {
       const { walletId } = known
       job.walletId = walletId
@@ -654,8 +651,8 @@ export class Recoveries {
    * Makes one payment. Those that the upkeep makes for the recovery wallets of
    * one chain go one by one, so that they never have more than one place in
    * the funding wallet's queue, which the callers' payments wait in too. A
-   * wallet that has to be read again when its turn comes gives the turn up,
-   * and waits in line anew once it is read.
+   * wallet that has to be read again when its turn comes is left to the next
+   * look, so that the others do not wait for that.
    */
   private async inLine(
     job: Job,
@@ -665,28 +662,27 @@ export class Recoveries {
     const { engine, spender, stopping } = this.parts
     const { fundingWalletId } = job.chain
     if (job.run != null) return await pay()
-    for (;;) {
-      const before = this.lastSends.get(fundingWalletId)
-      let end = (): void => {}
-      const own = new Promise<void>(resolve => {
-        end = resolve
+    const before = this.lastSends.get(fundingWalletId)
+    let end = (): void => {}
+    const own = new Promise<void>(resolve => {
+      end = resolve
+    })
+    this.lastSends.set(fundingWalletId, own)
+    try {
+      const wallet = await stopping.whileRunning(async () => {
+        await before
+        return await engine.wallet(walletOf(job))
       })
-      this.lastSends.set(fundingWalletId, own)
-      try {
-        const wallet = await stopping.whileRunning(async () => {
-          await before
-          return await engine.wallet(walletOf(job))
-        })
-        checkTime()
-        if (spender.showsAll(wallet)) return await pay()
-      } finally {
-        end()
-        if (this.lastSends.get(fundingWalletId) === own) {
-          this.lastSends.delete(fundingWalletId)
-        }
+      checkTime()
+      if (!spender.showsAll(wallet)) {
+        throw loading("The wallet's balances were not current at its turn")
       }
-      const late = await this.readAll([job], { limitMs: READ_MS })
-      if (late.size > 0) throw late.get(walletOf(job))
+      return await pay()
+    } finally {
+      end()
+      if (this.lastSends.get(fundingWalletId) === own) {
+        this.lastSends.delete(fundingWalletId)
+      }
     }
   }
 
@@ -907,7 +903,8 @@ export class Recoveries {
    *
    * The minute begins at the end of a reading, so a slow one is not repeated
    * for being slow. It is checked again right before the archive, so the
-   * engine's answers have to come within it too.
+   * engine's answers have to come within it too. The archive itself can take up
+   * to its limit more, and what comes in by then is not seen.
    */
   private async close(job: Job): Promise<boolean> {
     const { chain, coinLeft } = job
@@ -934,8 +931,9 @@ export class Recoveries {
    * The upkeep's part. Enters the wallets that a crash left with no entry, and
    * archives those that no call has finished in four days, once a fresh look
    * has sent home what they hold. One that cannot be emptied stays, and the
-   * log names it. The ledger keeps their ids, so a later call has the same
-   * ones back.
+   * log names it. So does one that is in the archive already, since `archived`
+   * in the ledger says that a look found the wallet empty. The ledger keeps
+   * their ids, so a later call has the same ones back.
    */
   private async tidy(): Promise<void> {
     const { chains, engine, ledger, log, stopping } = this.parts
@@ -982,8 +980,12 @@ export class Recoveries {
           new OwnError(`The settings have no ${chainName}`)
         )
       } else if (isArchivedIn(list, walletId, chain.fundingWalletId)) {
-        // A crash came before its entry:
-        ledger.append({ kind: 'archived', walletId })
+        // No entry says that a look found it empty. A person archived it, or a
+        // crash came before the entry, or a change of states that ended late:
+        this.lookAgainAt.set(walletId, this.now() + NAME_AGAIN_MS)
+        log(
+          `Wallet ${walletId} is in the archive, and may hold money: no look found it empty`
+        )
       } else {
         due.push({
           chainName,

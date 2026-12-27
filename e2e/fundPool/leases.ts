@@ -825,7 +825,8 @@ export class Leases {
     const { engine, holdings, ledger } = this.parts
     const chain = this.chainOf(chainName)
     const wallets = await engine.currencyWallets()
-    // The engine may have archived it before its entry was written:
+    // By this service before a crash, or by a person. A look found it empty
+    // before it was replaced:
     if (isArchivedIn(wallets, walletId, chain.fundingWalletId)) {
       ledger.append({ kind: 'archived', walletId })
       return

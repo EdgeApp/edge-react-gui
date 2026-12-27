@@ -115,9 +115,9 @@ export class Holdings {
 
   /**
    * The one test that a wallet has nothing to bring home. No payment out of it
-   * or to it is open or in no block. A view that was begun after all of them,
-   * and after its tokens last changed, shows only the rests of tokens and what
-   * the engine just said its coin cannot pay with. Answers those.
+   * or to it is in no block. A view that was begun after all of them, and after
+   * its tokens last changed, shows only the rests of tokens and what the engine
+   * just said its coin cannot pay with. Answers those.
    */
   private async checkEmptied(
     chain: ChainConfig,
@@ -132,7 +132,7 @@ export class Holdings {
         ? balance.nativeAmount === coinLeft
         : isRest(ledger.state, walletId, balance)
     )
-    if (!isEmptied || !spender.isClosed(walletId)) throw new CameIn()
+    if (!isEmptied) throw new CameIn()
     return held
   }
 
@@ -152,7 +152,7 @@ export class Holdings {
     const held = await this.checkEmptied(chain, walletId, coinLeft)
     const isArchived = await engine.setArchived(walletId, true, () => {
       stopping.check()
-      // A payment to it can have begun while it waited:
+      // None out of it or to it may be open, also not one begun meanwhile:
       if (!spender.isClosed(walletId)) throw new CameIn()
       return spender.isCurrent(walletId) && decide(held)
     })

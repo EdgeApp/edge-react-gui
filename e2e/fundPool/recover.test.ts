@@ -1366,35 +1366,59 @@ describe('a wallet that is not read', () => {
     assert.deepEqual(outcomes(await recover(pool, folder)), ['empty'])
   })
 
-  it('is not empty by a view that waited for a slow wallet beside it', async () => {
-    const pool = await poolOf('stellar', 'ripple')
-    const chain = pool.fake.chain('stellar')
-    const key = keyOf(pool, 'stellar', 0)
-    const folder = folderOf(key, keyOf(pool, 'ripple', 0))
-    const [wallet, other] = await importAll(pool, folder)
-    let isBegun = false
+  it('holds up no other key when its calls are slow each time', async () => {
+    const pool = await poolOf('stellar')
+    const folder = folderOf(
+      ...Array.from({ length: 10 }, () => keyOf(pool, 'stellar', 0))
+    )
+    const [slow, ...others] = await importAll(pool, folder)
+    const resyncs = readFor(pool, () => 0)
+    const count = pool.fake.onCall
     pool.fake.onCall = route => {
+      count(route)
       const { query, body } = pool.fake.calls[pool.fake.calls.length - 1]
-      const walletId = query.walletId ?? body?.walletId
-      if (walletId !== other.id || isBegun) return
+      if ((query.walletId ?? body?.walletId) !== slow.id) return
       if (route === 'wallet' || route === 'resync') {
-        const seconds = route === 'wallet' ? 28 : 55
-        pool.fake.next(route, { how: 'slow', ms: seconds * SECONDS })
+        const seconds = route === 'wallet' ? 3 : 58
+        pool.fake.next(route, {
+          how: 'work, then slow',
+          ms: seconds * SECONDS
+        })
       }
-      isBegun = route === 'resync'
     }
-    const work = recover(pool, folder)
-    while (pool.fake.count('resync') === 0) await pool.clock.pass(SECONDS)
-    await pool.clock.pass(3 * SECONDS)
-    chain.down = true
-    await pool.clock.pass(63 * SECONDS)
-    assert.equal(pool.spender.isCurrent(wallet.id), false)
-    chain.add(key.address, null, BigInt(5e6))
-    assert.deepEqual(outcomes(await work), ['failed: wallets loading', 'empty'])
-    assert.equal(wallet.archived, false)
-    pool.fake.onCall = () => {}
-    chain.down = false
-    assert.deepEqual(await ends(pool, key), ['recovered'])
+    assert.deepEqual(outcomes(await recover(pool, folder)), [
+      'failed: wallets loading',
+      ...Array(9).fill('empty')
+    ])
+    assert.equal(slow.archived, false)
+    assert.ok(others.every(({ archived }) => archived))
+    // One resync is under way at a time, however long it takes:
+    assert.ok((resyncs.get(slow.id) ?? 0) <= 3, String(resyncs.get(slow.id)))
+  })
+
+  it('is not waited for again when its last reading is late', async () => {
+    const pool = await poolOf('stellar', 'ripple', 'litecoin')
+    const keys = [keyOf(pool, 'stellar', 0), keyOf(pool, 'ripple', 0)]
+    const [slow] = await importAll(pool, folderOf(...keys))
+    // The sweep makes both views too old, and then one is read for an hour:
+    pool.fake.next('sweepPrivateKeys', { how: 'slow', ms: 100 * SECONDS })
+    readFor(pool, id =>
+      pool.fake.count('sweepPrivateKeys') > 0 && id === slow.id ? 60 : 0
+    )
+    let ended: string[] = []
+    const minutes = await pool.clock.minutes(
+      ends(pool, ...keys, wifOf(pool, 50000)).then(all => {
+        ended = all
+      })
+    )
+    assert.deepEqual(ended, ['failed: wallets loading', 'empty', SENT])
+    assert.ok(minutes > 10 && minutes < 15, String(minutes))
+    const line = `A recovery on stellar failed for wallet ${slow.id}: `
+    const [why, ...more] = pool.logs.filter(
+      log => log.startsWith(line) && !log.includes('It failed')
+    )
+    assert.match(why, /did not read the chain in time/)
+    assert.deepEqual(more, [])
   })
 
   it('holds up no other key when its nodes are behind again', async () => {
@@ -2347,38 +2371,32 @@ describe('the archive', () => {
     assert.equal(entries(pool, 'dust').length, 2)
   })
 
-  it('has a wallet that is read again give up its turn', async () => {
+  it('leaves a wallet that is not read at its turn to the next look', async () => {
     const { pool, wallets } = await dueOn(['ripple', many(3)])
     pool.fake.next('broadcastTx', { how: 'slow', ms: 40 * SECONDS })
     pool.startJobs()
     while (sentHome(pool).length === 0) await pool.clock.pass(SECONDS)
     const second = wallets[1]
     second.ratio = 0
-    // Longer than a call would wait for it:
     second.slowPolls = 3 * 4
-    await pool.clock.pass(2 * MINUTES)
+    const before = pool.logs.length
     const senders = (): string[] =>
       entries(pool, 'intent').map(({ source }) => source)
+    // Nor does the third one wait for it to be read:
+    await pool.clock.pass(2 * MINUTES)
     assert.deepEqual(senders(), [wallets[0].id, wallets[2].id])
-    await pool.clock.pass(10 * MINUTES)
-    assert.deepEqual(senders()[2], second.id)
-    assert.ok(wallets.every(({ archived }) => archived))
-  })
-
-  it('has a wallet that is not read again leave the line', async () => {
-    const { pool, wallets } = await dueOn(['ripple', many(2)])
-    pool.fake.next('broadcastTx', { how: 'slow', ms: 40 * SECONDS })
-    pool.startJobs()
-    while (sentHome(pool).length === 0) await pool.clock.pass(SECONDS)
-    const second = wallets[1]
-    second.ratio = 0
-    second.held.add('balance')
-    const before = pool.logs.length
-    await pool.clock.pass(50 * MINUTES)
-    assert.equal(sentHome(pool).length, 1)
+    await pool.clock.pass(48 * MINUTES)
+    assert.deepEqual(senders(), [wallets[0].id, wallets[2].id])
     const line = `A recovery on ripple failed for wallet ${second.id}: `
     const added = pool.logs.slice(before)
-    assert.equal(added.filter(log => log.startsWith(line)).length, 1)
+    assert.equal(
+      added.filter(log => log.startsWith(line)).length,
+      1,
+      added.join('\n')
+    )
+    await pool.clock.pass(20 * MINUTES)
+    assert.deepEqual(senders()[2], second.id)
+    assert.ok(wallets.every(({ archived }) => archived))
   })
 
   it('has no wallet send when its time ran out in line', async () => {
@@ -2573,6 +2591,83 @@ describe('the archive', () => {
       else assert.deepEqual(await work, ['failed: wallets loading'], what)
       assert.equal(wallet.archived, false, what)
       assert.deepEqual(entries(pool, 'archived'), [], what)
+    }
+  })
+
+  it('that waits too long for its turn is made in another round', async () => {
+    const pool = await poolOf('stellar')
+    const folder = folderOf(keyOf(pool, 'stellar', 0))
+    const [wallet] = await importAll(pool, folder)
+    pool.addWallet('stellar', 'other', BigInt(0))
+    const archive = pool.engine.setArchived.bind(pool.engine)
+    pool.engine.setArchived = async (...args) => {
+      pool.engine.setArchived = archive
+      for (const on of [true, false, true]) {
+        const ms = 29 * SECONDS
+        pool.fake.next('changeWalletStates', { how: 'slow', ms })
+        archive('other', on).catch(() => {})
+      }
+      return await archive(...args)
+    }
+    const before = pool.fake.count('resync')
+    assert.deepEqual(outcomes(await recover(pool, folder)), ['empty'])
+    // Once at its start, and once for the other round:
+    assert.equal(pool.fake.count('resync'), before + 2)
+    assert.equal(wallet.archived, true)
+    assert.equal(entries(pool, 'archived').length, 1)
+  })
+
+  it('that a late change undid is not entered, and is named each day', async () => {
+    for (const isDropped of [false, true]) {
+      const pool = await poolOf('stellar')
+      const chain = pool.fake.chain('stellar')
+      const key = keyOf(pool, 'stellar', 0)
+      assert.deepEqual(await ends(pool, key), ['empty'])
+      const [wallet] = imported(pool)
+      chain.add(key.address, null, BigInt(5e6))
+      // Another wallet's change passes its limit, and core ends it after this
+      // wallet was taken back:
+      pool.fake.writes.push((isDropped ? 60 : 35) * SECONDS)
+      let back: Promise<string[]> | undefined
+      pool.fake.onCall = route => {
+        if (route === 'changeWalletStates') back ??= ends(pool, key)
+        if (route === 'saveTx') chain.stalled = isDropped
+      }
+      assert.deepEqual(await ends(pool, keyOf(pool, 'stellar', 0)), ['empty'])
+      assert.deepEqual(await back, [
+        isDropped ? 'recovered' : 'failed: wallets loading'
+      ])
+      pool.fake.onCall = () => {}
+      if (isDropped) chain.drop(chain.txs[0].txid)
+      chain.stalled = false
+      assert.equal(wallet.archived, true)
+      const kinds = (): string[] =>
+        pool
+          .lines()
+          .filter(({ walletId }) => walletId === wallet.id)
+          .map(({ kind }) => kind)
+          .filter(kind => kind !== 'intent')
+      const known = ['imported', 'archived', 'imported']
+      assert.deepEqual(kinds(), known)
+
+      pool.startJobs()
+      await pool.clock.pass(7 * DAYS)
+      assert.deepEqual(kinds(), known)
+      assert.equal(chain.balance(key.address), BigInt(5e6))
+      const line = `Wallet ${wallet.id} is in the archive, and may hold money`
+      const named = pool.logs.filter(log => log.startsWith(line)).length
+      assert.ok(named >= 3 && named <= 4, String(named))
+
+      // As a person does it. The service goes on with it by itself:
+      await pool.clock.run(pool.engine.setArchived(wallet.id, false))
+      if (isDropped) {
+        // As `settle --not-sent` does:
+        const [{ id }] = entries(pool, 'intent')
+        pool.ledger.append({ kind: 'void', intent: id, reason: 'settled' })
+      }
+      await pool.clock.pass(DAYS + 130 * MINUTES)
+      assert.equal(chain.balance(key.address), BigInt(0))
+      assert.deepEqual(kinds(), [...known, 'archived'])
     }
   })
 
