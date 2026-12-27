@@ -1,3 +1,9 @@
+/**
+ * IMPORTANT: Changes in this file MUST be synced between edge-react-gui and
+ * edge-login-ui-rn! The two differ only in where they
+ * import `codegenNativeCommands` and React Native's types from.
+ */
+
 import * as React from 'react'
 import {
   codegenNativeCommands,

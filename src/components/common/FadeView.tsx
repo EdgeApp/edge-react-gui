@@ -1,3 +1,9 @@
+/**
+ * IMPORTANT: Changes in this file MUST be synced between edge-react-gui and
+ * edge-login-ui-rn! The two differ only in the "disable animations" setting,
+ * which the login UI does not have.
+ */
+
 import * as React from 'react'
 import type { LayoutChangeEvent, ViewProps } from 'react-native'
 import Animated, {

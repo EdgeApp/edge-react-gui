@@ -1,3 +1,8 @@
+/**
+ * IMPORTANT: Changes in this file MUST be synced between edge-react-gui and
+ * edge-login-ui-rn!
+ */
+
 import { ReduceMotion, type WithTimingConfig } from 'react-native-reanimated'
 
 import { DEFAULT_ANIMATION_DURATION_MS } from '../common/EdgeAnim'
