@@ -2313,6 +2313,31 @@ describe('a stop', () => {
     assert.equal(pool.fake.chain('ripple').balance(key.address), BigInt(0))
   })
 
+  it('in the second wait fails a key whose view is older than the call', async () => {
+    const pool = await poolOf('stellar', 'litecoin')
+    const chain = pool.fake.chain('stellar')
+    const key = keyOf(pool, 'stellar', 0)
+    chain.down = true
+    assert.deepEqual(await ends(pool, key), ['failed: wallets loading'])
+    chain.down = false
+    await pool.clock.pass(2 * MINUTES)
+    const [wallet] = imported(pool)
+    // The wallet does not see what comes in:
+    wallet.held.add('balance')
+    chain.add(key.address, null, BigInt(5e6))
+    pool.fake.onCall = route => {
+      if (route !== 'resync') return
+      const { body } = pool.fake.calls[pool.fake.calls.length - 1]
+      if (body.walletId === wallet.id) pool.stopping.begin()
+    }
+    const other = keyOf(pool, 'litecoin', 50000)
+    assert.deepEqual(await ends(pool, key, other), [
+      'failed: stopping',
+      'recovered'
+    ])
+    assert.equal(chain.balance(key.address), BigInt(5e6))
+  })
+
   it('leaves a key that was done with as it was', async () => {
     const pool = await poolOf('litecoin')
     const done = wifOf(pool, 50000)
