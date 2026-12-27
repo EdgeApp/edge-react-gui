@@ -25,6 +25,7 @@ import {
   LedgerUnavailable,
   type NewEntry
 } from './ledger'
+import { DAY } from './test/helpers'
 import { TS_CHILD } from './test/install'
 
 const root = mkdtempSync(join(tmpdir(), 'fund-pool-ledger-'))
@@ -145,8 +146,6 @@ const lease = (walletId: string): NewEntry => ({
   walletId,
   expiresAt: '2026-12-10T12:30:00.000Z'
 })
-
-const DAY = '2026-12-10'
 
 after(() => {
   for (const ledger of opened) ledger.close()
