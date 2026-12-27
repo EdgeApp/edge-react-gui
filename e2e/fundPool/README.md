@@ -997,6 +997,25 @@ payment in `sent`. The caller keeps the key and calls again some minutes later:
 So `sent` can name a payment that an earlier answer named too. Count each `txid`
 once.
 
+**When it still waits after a day**, a person looks. The service does not know a
+payment that somebody else made with the key, and it would wait for ever. Read
+the `intent` line of each `txid` in `sent`, as in step 2 of
+[an open payment](#an-open-payment), with the `txid` in place of the intent id.
+Its `coins` are the coins that the sweep spends, each as `<txid>:<output>`.
+Delete the key only when a block explorer shows all of this:
+
+- None of the payments in `sent` is there, neither in a block nor waiting for
+  one.
+- Each of their `coins` was spent by another transaction, and that one is
+  confirmed.
+- The address that had those coins holds nothing.
+
+Otherwise keep the key, and call again.
+
+A service that is told to stop meanwhile answers `503` with `stopping`. When it
+has already sent something, it answers 200, and each key that it did not finish
+is `failed` with the reason `stopping`. Its `sent` has what was sent.
+
 A caller that sweeps a key itself, and not with `recover`, waits until its own
 sweep is in a block before it calls. The service does not know that sweep, and
 answers `empty` as soon as the key shows nothing.
