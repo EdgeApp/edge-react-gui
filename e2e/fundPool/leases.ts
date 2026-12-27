@@ -17,9 +17,7 @@ import {
   type Clock,
   type CurrencyWallets,
   type EngineClient,
-  EngineRefused,
-  EngineUnavailable,
-  isArchivedIn
+  EngineUnavailable
 } from './engineClient'
 import { OwnError, wordsOf } from './errors'
 import { currencyOf, type Holdings, isRest } from './holdings'
@@ -40,14 +38,8 @@ import {
   type Requests
 } from './requests'
 import { Refusal } from './server'
-import {
-  cannotPay,
-  hasNothing,
-  isNotAccepted,
-  type Spender,
-  SpendRefused
-} from './spend'
-import { Stopped, type Stopping } from './stopping'
+import { cannotPay, messageOf, type Spender, SpendRefused } from './spend'
+import type { Stopping } from './stopping'
 import type { Upkeep } from './upkeep'
 import { importTextOf, type WalletMaker } from './walletMaker'
 
@@ -63,8 +55,6 @@ const MAX_TRANSACTIONS = 200
 const MAX_DAYS = 90
 /** Longer than an order on the XRP exchange lives. */
 const ARCHIVE_AFTER_MS = 10 * MINUTES
-/** Until a wallet that could not be archived is read again, if nothing moved. */
-const LOOK_AGAIN_MS = 60 * MINUTES
 
 export interface Lease {
   leaseId: string
@@ -136,7 +126,6 @@ export class Leases {
       budget: Budget
       requests: Requests
       spender: Spender
-      holdings: Holdings
       /** The one of the whole service. */
       maker: WalletMaker
       clock: Clock
@@ -575,6 +564,51 @@ export class Leases {
     }
   }
 
+  /** Sends one asset home. Answers false when there is none to send. */
+  private async sendHome(
+    { chainName, walletId, leaseId, run }: HomeWork,
+    currency: string,
+    { tokenId }: AssetConfig
+  ): Promise<boolean> {
+    const { engine, log, spender } = this.parts
+    /** Only a current view can say that there is nothing. */
+    const nothing = (): false => {
+      if (spender.isCurrent(walletId)) return false
+      throw loading("The wallet's balances are not current any more")
+    }
+    await spender.makeCurrent(walletId)
+    if (tokenId != null) {
+      const balances = await engine.balances(walletId)
+      const balance = balances.find(item => item.tokenId === tokenId)
+      if (balance == null) throw loading('The wallet shows no such token yet')
+      if (balance.nativeAmount === '0') return nothing()
+    }
+    try {
+      await spender.sendHome({
+        purpose: 'return',
+        leaseId,
+        chain: chainName,
+        currency,
+        tokenId,
+        walletId,
+        run
+      })
+      return true
+    } catch (error) {
+      if (!cannotPay(error)) throw error
+      nothing()
+      if (tokenId == null) return false
+      this.stranded.add(walletId)
+      log(
+        `The ${currency} of wallet ${walletId} cannot be sent home: its coin does not pay the fee. Send it some with fund`
+      )
+      throw new Refusal(
+        'blocked: pool funds',
+        `The wallet has too little of its coin to send its ${currency} home`
+      )
+    }
+  }
+
   /**
    * Sends each token of a wallet home, once. One that cannot be sent holds up
    * no other token. It holds up the coin, which may have to pay for it later,
@@ -752,7 +786,7 @@ export class Leases {
   }
 
   private async replace(chainName: string, walletId: string): Promise<void> {
-    const { engine, holdings, ledger, maker, spender, stopping } = this.parts
+    const { engine, ledger, maker, spender, stopping } = this.parts
     const chain = this.chainOf(chainName)
     const { activation, walletType } = chain
     const coin = [...chain.assets].find(([, { tokenId }]) => tokenId == null)
