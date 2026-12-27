@@ -5,7 +5,15 @@ import { dayCap } from './budget'
 import { EngineRefused } from './engineClient'
 import type { HomeOrder } from './spend'
 import type { Fault, PollKind } from './test/fakeEngine'
-import { codeOf, PLUGINS, Pool, RUN, TOKENS } from './test/helpers'
+import {
+  broadcastFailed,
+  closingPools,
+  codeOf,
+  PLUGINS,
+  type Pool,
+  RUN,
+  TOKENS
+} from './test/helpers'
 
 const SECONDS = 1000
 const MINUTES = 60 * SECONDS
@@ -20,16 +28,7 @@ async function poolOf(plugins: string[], start = NOON): Promise<Pool> {
   return pool
 }
 
-afterEach(async () => {
-  for (const pool of open.splice(0)) await pool.close()
-})
-
-const failed = (code = 'BROADCAST_FAILED'): Fault => ({
-  how: 'refuse',
-  status: 502,
-  code,
-  message: 'It failed'
-})
+const failed = (code?: string): Fault => broadcastFailed('refuse', code)
 
 /** Nothing of a refused payment is left, in the budget or in the ledger. */
 function assertUntouched(pool: Pool, pluginId: string, intents = 0): void {
@@ -472,12 +471,7 @@ describe('the broadcast', () => {
 
   it('finds a payment that the chain took and the engine calls failed', async () => {
     const pool = await poolOf(['litecoin'])
-    pool.fake.next('broadcastTx', {
-      how: 'work, then fail',
-      status: 502,
-      code: 'BROADCAST_FAILED',
-      message: 'timeout'
-    })
+    pool.fake.next('broadcastTx', broadcastFailed('work, then fail'))
     pool.fake.onCall = route => {
       if (route === 'getTransactions') pool.fake.pollAll()
     }
@@ -611,6 +605,72 @@ describe('the broadcast', () => {
     await pool.clock.run(pool.spender.reconcile())
     const paid = await pool.pay('litecoin', order)
     assert.equal(paid.txid, pool.sent('litecoin')[0].txid)
+  })
+
+  it('has its txid in the log when the ledger cannot take it', async () => {
+    // Its intent has no txid, so it would be nowhere:
+    const pool = await poolOf(['solana'])
+    pool.fake.onCall = route => {
+      if (route === 'broadcastTx') pool.ledger.close()
+    }
+    const work = pool.clock.run(pool.pay('solana'))
+    await assert.rejects(work, (error: SpendRefused) => {
+      const [{ txid }] = pool.sent('solana')
+      const { id, txid: known } = pool.lines().slice(-1)[0]
+      assert.equal(known, null)
+      assert.deepEqual([error.code, error.intentId], ['unresolved', id])
+      assert.ok(error.message.includes(`was sent as ${txid}`))
+      assert.ok(pool.logs.join().includes(`${id} was sent as ${txid}`))
+      return true
+    })
+  })
+
+  it('is in the ledger once when a crash comes at its broadcast or save', async () => {
+    for (const pluginId of PLUGINS) {
+      for (const route of ['broadcastTx', 'saveTx'] as const) {
+        const name = `${pluginId} ${route}`
+        const pool = await poolOf([pluginId])
+        pool.fake.onCall = called => {
+          if (called === route) pool.ledger.close()
+        }
+        const order = { key: 'fund:a', address: 'payeeA' }
+        await pool.clock.run(codeOf(pool.pay(pluginId, order)))
+        pool.fake.onCall = () => {}
+        pool.restartService()
+
+        // Whatever is asked, no second one is made:
+        const isKnown = route === 'saveTx'
+        const again = codeOf(pool.pay(pluginId, order))
+        assert.equal(await again, isKnown ? 'done' : 'unresolved', name)
+        const other = await pool.clock.run(codeOf(pool.pay(pluginId)))
+        assert.equal(other, 'wallet on hold', name)
+        assert.equal(pool.sent(pluginId).length, 1, name)
+        assert.ok(pool.budget.totals(DAY).day.spent > 0, name)
+
+        // The wallet shows it, but one with no txid needs a person:
+        const [{ id, txid }] = pool.lines().filter(l => l.kind === 'intent')
+        await pool.clock.pass(MINUTES)
+        await pool.clock.run(pool.spender.reconcile())
+        if (txid === null && !isKnown) {
+          assert.equal(pool.ledger.state.open.size, 1, name)
+          const [paid] = pool.sent(pluginId)
+          pool.ledger.append({ kind: 'sent', intent: id, txid: paid.txid })
+          await pool.clock.run(pool.spender.reconcile())
+        }
+        assert.equal(pool.ledger.state.open.size, 0, name)
+        assert.deepEqual(pool.kinds(), ['intent', 'sent', 'saved'], name)
+        await pool.clock.run(pool.pay(pluginId))
+      }
+    }
+  })
+
+  it('logs what the engine said when no try worked', async () => {
+    const pool = await poolOf(['litecoin'])
+    const gone = failed('OBJECT_NOT_FOUND')
+    pool.fake.next('broadcastTx', failed(), gone)
+    const work = codeOf(pool.pay('litecoin'))
+    assert.equal(await pool.clock.run(work), 'unresolved')
+    assert.match(pool.logs.join(), /unresolved: .* answered BROADCAST_FAILED/)
   })
 
   it('counts on the day it was reserved, however late it is sent', async () => {
@@ -1085,7 +1145,7 @@ describe('one transaction for one payment', () => {
         transaction: {
           txid,
           signedTx: '',
-          nativeAmount: '-6000',
+          nativeAmount: '-7000',
           networkFee: '1000'
         }
       }
@@ -1458,6 +1518,16 @@ describe('a swept key', () => {
     await pool.clock.run(pool.pay('litecoin'))
   })
 
+  it('never takes the bytes of another key’s sweep for its own', async () => {
+    const pool = await withKeys('one')
+    const chain = pool.fake.chain('litecoin')
+    const { txid } = await pool.clock.run(sweep(pool, 'one'))
+    chain.drop(txid)
+    pool.fake.paperKeys.set('two', 'oneAddress')
+    assert.equal(await pool.clock.run(codeOf(sweep(pool, 'two'))), 'busy')
+    assert.deepEqual(pool.kinds(), ['intent', 'sent', 'saved'])
+  })
+
   it('answers what the engine says of an empty one, at once', async () => {
     const pool = await withKeys()
     const work = assert.rejects(sweep(pool, 'none'), {
@@ -1538,6 +1608,34 @@ describe('the reconciler', () => {
     assert.deepEqual(pool.kinds(), ['intent', 'sent', 'saved'])
   })
 
+  it('takes a payment that is broadcast again as the reconciler left it', async () => {
+    const pool = await poolOf(['litecoin'])
+    pool.fake.paperKeys.set('one', 'oneAddress')
+    pool.fake.chain('litecoin').add('oneAddress', null, BigInt(50000))
+    const sweep = async (): Promise<any> =>
+      await pool.spender.sweep({
+        chain: 'litecoin',
+        currency: 'litecoin',
+        privateKeys: ['one'],
+        keyHash: 'oneHash',
+        run: RUN
+      })
+    pool.fake.next('broadcastTx', failed(), failed(), failed())
+    assert.equal(await pool.clock.run(codeOf(sweep())), 'unresolved')
+
+    // A read is out while the same sweep goes out again, and works:
+    const late = broadcastFailed('work, then fail')
+    pool.fake.next('getTransactions', { how: 'slow', ms: 20 * SECONDS })
+    pool.fake.next('broadcastTx', late, { how: 'slow', ms: 40 * SECONDS })
+    pool.fake.chain('litecoin').answersRepeats = true
+    const read = pool.spender.reconcile()
+    const again = sweep()
+    await pool.clock.run(read)
+    assert.equal((await pool.clock.run(again)).nativeAmount, '49000')
+    assert.deepEqual(pool.kinds(), ['intent', 'sent', 'saved'])
+    assert.ok(!pool.logs.slice(1).join().includes('unresolved'))
+  })
+
   it('closes what one wallet shows when another cannot be read', async () => {
     const pool = await poolOf(['litecoin', 'dogecoin'])
     for (const pluginId of ['litecoin', 'dogecoin']) {
@@ -1554,5 +1652,81 @@ describe('the reconciler', () => {
     assert.match(pool.logs.join(), /were not read/)
     await pool.clock.run(pool.spender.reconcile())
     assert.equal(pool.ledger.state.open.size, 0)
+  })
+})
+
+describe('a stop', () => {
+  it('ends a send home at once, whatever it waits for', async () => {
+    const pool = await poolOf(['litecoin'])
+    const wallet = pool.addWallet('litecoin', 'spend', BigInt(1e9))
+    const home: HomeOrder = {
+      purpose: 'return',
+      leaseId: null,
+      chain: 'litecoin',
+      currency: 'litecoin',
+      tokenId: null,
+      walletId: wallet.id,
+      run: null
+    }
+    // It never becomes current, which takes three minutes to find out:
+    wallet.held.add('balance')
+    const waiting = codeOf(pool.spender.sendHome(home))
+    await pool.clock.pass(10 * SECONDS)
+    const stoppedAt = pool.clock.now()
+    pool.stopping.begin()
+    assert.equal(await pool.clock.run(waiting), 'stopping')
+    assert.deepEqual(pool.clock.now(), stoppedAt)
+
+    // And what comes after the stop does not begin:
+    const calls = pool.fake.calls.length
+    const { id: walletId } = pool.addWallet('litecoin', 'other', BigInt(1e9))
+    const late = [
+      pool.spender.sendHome({ ...home, walletId }),
+      pool.pay('litecoin'),
+      pool.spender.sweep({
+        chain: 'litecoin',
+        currency: 'litecoin',
+        privateKeys: ['paper'],
+        keyHash: 'hash',
+        run: null
+      })
+    ]
+    for (const work of late) assert.equal(await codeOf(work), 'stopping')
+    await pool.clock.idle()
+    assert.equal(pool.fake.calls.length, calls)
+    await pool.spender.finish()
+    assert.deepEqual(pool.kinds(), [])
+  })
+
+  it('sends a payment whose intent was entered the moment before', async () => {
+    const pool = await poolOf(['litecoin'])
+    const append = pool.ledger.append.bind(pool.ledger)
+    pool.ledger.append = entry => {
+      if (entry.kind === 'intent') {
+        queueMicrotask(() => {
+          pool.stopping.begin()
+        })
+      }
+      return append(entry)
+    }
+    await pool.clock.run(pool.pay('litecoin'))
+    assert.deepEqual(pool.kinds(), ['intent', 'sent', 'saved'])
+  })
+
+  it('waits for each payment that has its intent, and tries it as often', async () => {
+    const pool = await poolOf(['litecoin', 'dogecoin'])
+    pool.fake.next('broadcastTx', failed(), failed())
+    const paid = [pool.pay('litecoin'), pool.pay('dogecoin')]
+    await pool.clock.pass(1 * SECONDS)
+    pool.stopping.begin()
+    let isOver = false
+    const over = pool.spender.finish().then(() => {
+      isOver = true
+    })
+    await pool.clock.pass(5 * SECONDS)
+    assert.equal(isOver, false)
+    await pool.clock.run(over)
+    assert.equal(pool.kinds().filter(kind => kind === 'saved').length, 2)
+    await Promise.all(paid)
   })
 })

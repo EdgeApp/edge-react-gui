@@ -3,10 +3,11 @@
 // is under way, is answered from the ledger, or is refused. A request that
 // ended with no payment moved nothing, so its key is free again.
 
+import { OwnError } from './errors'
 import type { IntentLine, IntentState, LedgerState } from './ledger'
 
 /** A repeat that cannot be answered. Nothing was sent for it. */
-export class RequestRefused extends Error {
+export class RequestRefused extends OwnError {
   constructor(
     readonly code: 'request id reused' | 'unresolved',
     message: string,
@@ -59,19 +60,37 @@ const textOf = (value: unknown): string =>
       : item
   )
 
+/** Refuses a known request's key for a request with another body. */
+export function checkSameBody(known: object, asked: object): void {
+  if (textOf(known) !== textOf(asked)) throw reused()
+}
+
 /** The ledger's answer to a payment's request, or undefined for a first one. */
 export function replayPayment(
   state: LedgerState,
   key: string,
   body: PaymentBody
 ): Payment | undefined {
-  const intent: IntentState | undefined = state.paymentFor(key)
-  if (intent == null) return
-  const { line, sentTxid } = intent
+  const line = state.paymentFor(key)?.line
+  if (line == null) return
   const { chain, currency, address, nativeAmount, run } = line
   const paid: PaymentBody = { chain, currency, address, nativeAmount }
   if (body.run !== undefined) paid.run = run
-  if (textOf(paid) !== textOf(body)) throw reused()
+  checkSameBody(paid, body)
+  return paymentMade(state, key)
+}
+
+/**
+ * The payment that was made for a key, whatever its amount. The service's own
+ * payments are looked for so, since the settings can change after one.
+ */
+export function paymentMade(
+  state: LedgerState,
+  key: string
+): Payment | undefined {
+  const intent: IntentState | undefined = state.paymentFor(key)
+  if (intent == null) return
+  const { line, sentTxid } = intent
   if (sentTxid == null) {
     throw new RequestRefused(
       'unresolved',
@@ -84,7 +103,7 @@ export function replayPayment(
 
 /** The requests under way. */
 export class Requests {
-  private readonly under = new Map<
+  private readonly underWay = new Map<
     string,
     { body: string; answer: Promise<unknown> }
   >()
@@ -103,7 +122,7 @@ export class Requests {
     }
   ): Promise<T> {
     const text = textOf(body)
-    const same = this.under.get(key)
+    const same = this.underWay.get(key)
     if (same != null) {
       if (same.body !== text) throw reused()
       return await (same.answer as Promise<T>)
@@ -111,11 +130,11 @@ export class Requests {
     const past = steps.replay()
     if (past !== undefined) return past
     const answer = steps.make()
-    this.under.set(key, { body: text, answer })
+    this.underWay.set(key, { body: text, answer })
     try {
       return await answer
     } finally {
-      this.under.delete(key)
+      this.underWay.delete(key)
     }
   }
 }

@@ -235,6 +235,9 @@ export class Spender {
   private readonly making = new Map<string, Promise<void>>()
   /** The intents whose turn is not over: the reconciler leaves them alone. */
   private readonly sending = new Set<string>()
+  /** When a payment was last broadcast again, by its intent. */
+  private readonly sentAgainAt = new Map<string, number>()
+  private readonly waitingForEnd: Array<() => void> = []
 
   constructor(
     private readonly parts: {
@@ -298,7 +301,10 @@ export class Spender {
     })
   }
 
-  /** Sends all that a private key holds home. The hold is on the key. */
+  /**
+   * Sends all that a private key holds home. The hold is on the key, and does
+   * not keep the open sweep itself from being broadcast again.
+   */
   async sweep(order: SweepOrder): Promise<Payment> {
     const chain = this.chainOf(order.chain)
     return await this.takeTurn({
@@ -311,6 +317,17 @@ export class Spender {
       tokenId: null,
       source: order.keyHash,
       walletId: chain.fundingWalletId
+    })
+  }
+
+  /**
+   * Resolves when no payment that has an intent is under way. It comes after
+   * the stop, which lets no other one have an intent.
+   */
+  async finish(): Promise<void> {
+    if (this.sending.size === 0) return
+    await new Promise<void>(resolve => {
+      this.waitingForEnd.push(resolve)
     })
   }
 
@@ -367,7 +384,9 @@ export class Spender {
   }
 
   private async turn(order: Order): Promise<Payment> {
-    this.refuseHold(order.source)
+    const { clock, stopping } = this.parts
+    // A sweep may be the held payment itself, which only its bytes can tell:
+    if (order.privateKeys == null) this.refuseHold(order.source)
     const turn: Turn = { order }
     // A sweep reads its key's coins afresh, so waiting would change nothing:
     const lastStart = this.now() + (order.privateKeys == null ? TRIES_MS : 0)
@@ -489,7 +508,8 @@ export class Spender {
         feeNative,
         run: order.run,
         txid,
-        signedWith
+        signedWith,
+        coins
       })
       this.sending.add(id)
       this.dropViews(order.source, address)
@@ -497,6 +517,19 @@ export class Spender {
     } finally {
       reservation.release()
     }
+  }
+
+  /**
+   * The coins that a new sweep spends. Refused while an earlier sweep of the
+   * key is open.
+   */
+  private checkSweep(order: Order, signedTx: string): string[] {
+    this.refuseHold(order.source)
+    const coins = signedCoins(signedTx)
+    if (coins == null) {
+      throw new EngineUnavailable('The engine gave a sweep that cannot be read')
+    }
+    return coins
   }
 
   /** The wallet itself: its balances, and the block it signs with. */
@@ -707,30 +740,48 @@ export class Spender {
   private async send(line: IntentLine, objectId: string): Promise<Payment> {
     const { engine, ledger, log } = this.parts
     const { id, pluginId } = line
+    // Looked up anew after every wait, since it can be closed meanwhile. One
+    // that is broadcast again is sent already, and it may be saved:
+    const known = (): Partial<IntentState> => ledger.state.intents.get(id) ?? {}
+    if (known().sentTxid != null) this.sentAgainAt.set(id, this.now())
+    let sent: Payment | undefined
     try {
-      const txid = await this.broadcast(line, objectId)
+      const { txid, error: refusal } = await this.broadcast(line, objectId)
       if (txid == null) {
+        // As when a node has it already. What became of it, the chain shows:
+        const { sentTxid } = known()
+        if (sentTxid != null) return paymentOf(line, sentTxid)
         if (await this.isShown(line)) return this.close(line, line.txid)
-        throw new Error('no try was answered')
+        throw refusal
       }
       const owner = ledger.state.ownerOfTxid(pluginId, txid)
       if (owner != null && owner !== id) {
         ledger.append({ kind: 'void', intent: id, reason: 'repeated txid' })
         throw sameBytes()
       }
-      ledger.append({ kind: 'sent', intent: id, txid })
+      sent = paymentOf(line, txid)
+      if (known().sentTxid == null) {
+        ledger.append({ kind: 'sent', intent: id, txid })
+      }
+      if (known().saved === true) return sent
 
       // The money moved, so nothing after this can fail the payment:
       try {
-        if (!(await engine.save(objectId))) throw new Error('it was refused')
-        ledger.append({ kind: 'saved', intent: id })
+        await engine.save(objectId)
+        if (known().saved !== true) ledger.append({ kind: 'saved', intent: id })
       } catch (error) {
-        log(`Payment ${id} was sent and not saved: ${messageOf(error)}`)
+        log(`Payment ${id} was sent and not saved: ${wordsOf(error)}`)
       }
-      return paymentOf(line, txid)
+      return sent
     } catch (error) {
       if (error instanceof SpendRefused) throw error
-      log(`Payment ${id} is unresolved: ${messageOf(error)}`)
+      if (sent != null) {
+        // The log is then the only place that has the txid:
+        const words = `was sent as ${sent.txid}, and the ledger does not have it`
+        log(`Payment ${id} ${words}: ${wordsOf(error)}`)
+        throw new SpendRefused('unresolved', `The payment ${words}`, id, sent)
+      }
+      log(`Payment ${id} is unresolved: ${wordsOf(error)}`)
       throw new SpendRefused(
         'unresolved',
         'The payment was broadcast, and it is not known whether it was sent',
@@ -738,30 +789,43 @@ export class Spender {
       )
     } finally {
       this.sending.delete(id)
+      if (this.sending.size === 0) {
+        for (const end of this.waitingForEnd.splice(0)) end()
+      }
     }
   }
 
-  /** The txid, or undefined when no try was answered. */
+  /**
+   * The txid, or the last try's error when no try is known to have worked. It
+   * can have worked all the same.
+   */
   private async broadcast(
     line: IntentLine,
     objectId: string
-  ): Promise<string | undefined> {
+  ): Promise<{ txid: string | null; error?: unknown }> {
     const until = this.now() + BROADCAST_MS
     let tries = 0
+    let last: unknown
     for (;;) {
       try {
         const { transaction } = await this.parts.engine.broadcast(
           objectId,
           Math.min(BROADCAST_TRY_MS, until - this.now())
         )
-        return transaction.txid === ''
-          ? line.txid ?? undefined
-          : transaction.txid
+        const txid = transaction.txid === '' ? line.txid : transaction.txid
+        return {
+          txid,
+          error: new OwnError('the broadcast was answered with no txid')
+        }
       } catch (error) {
-        if (error instanceof EngineUnavailable && error.sessionGone) return
+        // The first refusal of the chain says more than what follows it:
         const engineCode =
           error instanceof EngineRefused ? error.engineCode : undefined
-        if (engineCode != null && HANDLE_GONE.has(engineCode)) return
+        const isOver =
+          (error instanceof EngineUnavailable && error.sessionGone) ||
+          (engineCode != null && HANDLE_GONE.has(engineCode))
+        last = isOver ? last ?? error : error
+        if (isOver) return { txid: null, error: last }
         // An earlier try that still runs in the engine is no try of its own:
         if (engineCode !== 'OBJECT_IN_USE') tries += 1
       }
@@ -769,7 +833,7 @@ export class Spender {
         tries === BROADCAST_TRIES ||
         this.now() + BROADCAST_PAUSE_MS >= until
       ) {
-        return
+        return { txid: null, error: last }
       }
       await sleep(this.parts.clock, BROADCAST_PAUSE_MS)
     }
@@ -786,12 +850,13 @@ export class Spender {
   /** Enters that a wallet shows a payment: it is sent, and saved. */
   private close(line: IntentLine, txid: string | null): Payment {
     const { ledger } = this.parts
-    const known = ledger.state.intents.get(line.id)?.sentTxid ?? txid
-    if (known == null) throw new Error('The payment has no txid')
-    if (ledger.state.intents.get(line.id)?.sentTxid == null) {
+    const { sentTxid, saved } = ledger.state.intents.get(line.id) ?? {}
+    const known = sentTxid ?? txid
+    if (known == null) throw new OwnError('The payment has no txid')
+    if (sentTxid == null) {
       ledger.append({ kind: 'sent', intent: line.id, txid: known })
     }
-    ledger.append({ kind: 'saved', intent: line.id })
+    if (saved !== true) ledger.append({ kind: 'saved', intent: line.id })
     return paymentOf(line, known)
   }
 
@@ -847,10 +912,13 @@ export class Spender {
             intents.map(({ line, txid }) => ({ txid, at: line.at }))
           )
           for (const { line, txid } of intents) {
-            if (found.has(sameTxid(txid))) this.close(line, txid)
+            // It can be closed, or under way again, since the read began:
+            const isWaiting =
+              ledger.state.open.has(line.id) && !this.sending.has(line.id)
+            if (isWaiting && found.has(sameTxid(txid))) this.close(line, txid)
           }
         } catch (error) {
-          log(`Open payments on ${chain} were not read: ${messageOf(error)}`)
+          log(`Open payments on ${chain} were not read: ${wordsOf(error)}`)
         }
       })
     )
@@ -863,7 +931,8 @@ export class Spender {
    * Has a spend or recovery wallet's balances read again, after every payment
    * out of it and to it is confirmed. Every max-spend, and every decision that
    * a wallet is empty, comes after this. The view stays current until the
-   * next payment, or until the engine or the service restarts.
+   * next payment, or until the engine or the service restarts. One begun
+   * before `since` is not good enough.
    */
   async makeCurrent(walletId: string): Promise<void> {
     let making = this.making.get(walletId)
