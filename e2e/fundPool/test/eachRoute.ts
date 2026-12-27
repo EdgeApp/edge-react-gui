@@ -36,7 +36,9 @@ export const EACH_ROUTE: Record<
     await engine.makeSpend('spend', {
       tokenId: 'base-usdcId',
       spendTargets: [{ publicAddress: 'payee', nativeAmount: '1' }],
-      memos: [{ type: 'text', value: 'memo' }]
+      memos: [{ type: 'text', value: 'memo' }],
+      networkFeeOption: 'custom',
+      customNetworkFee: { satPerByte: '1.5' }
     }),
   sweepPrivateKeys: async engine => await engine.sweep('spend', ['paper']),
   signTx: async engine => await engine.sign('tx'),

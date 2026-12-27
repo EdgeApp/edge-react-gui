@@ -95,6 +95,12 @@ export interface PluginRules {
   isUnread?: (message: string) => boolean
   /** Whether an error says that the receiver does not accept the token. */
   isNotAccepted?: (message: string) => boolean
+  /**
+   * What its nodes ask for each byte that an output costs, native. They pass
+   * on no payment with an output that is worth less. Left out where they have
+   * one limit for them all, which is `least`.
+   */
+  dustRate?: number
   neverLands: LandingCheck
 }
 
@@ -131,8 +137,14 @@ const RULES: Record<string, PluginRules> = {
       /^Cannot convert string to Uint8Array\b.*: -0x/.test(message),
     neverLands: byNumber
   },
-  // The least of these three is what their nodes call dust:
-  bitcoin: { isBitcoinLike: true, least: '546', neverLands: byCoins },
+  // The least of these three is what their nodes call dust, whatever kind of
+  // address is paid:
+  bitcoin: {
+    isBitcoinLike: true,
+    least: '546',
+    dustRate: 3,
+    neverLands: byCoins
+  },
   cardano: {
     signsWithBlock: true,
     lateTxid: true,
@@ -154,7 +166,12 @@ const RULES: Record<string, PluginRules> = {
     neverLands: byNumber
   },
   dogecoin: { isBitcoinLike: true, least: '1000000', neverLands: byCoins },
-  litecoin: { isBitcoinLike: true, least: '5460', neverLands: byCoins },
+  litecoin: {
+    isBitcoinLike: true,
+    least: '5460',
+    dustRate: 30,
+    neverLands: byCoins
+  },
   osmosis: {
     readNumber: cosmosNumber,
     lateTxid: true,
@@ -224,6 +241,21 @@ export function rulesOf(pluginId: string): PluginRules {
 export function leastPaid(pluginId: string): string {
   const { least = '1', leastToOpen = least } = rulesOf(pluginId)
   return leastToOpen
+}
+
+/**
+ * The least that an output of Bitcoin's kind can be, as `GetDustThreshold` in
+ * Bitcoin Core has it: the price of its own bytes and of those that spend it.
+ */
+export function leastOutput(pluginId: string, script: Buffer): bigint {
+  const { least = '1', dustRate } = rulesOf(pluginId)
+  if (dustRate == null) return BigInt(least)
+  const [version, length] = script
+  const isWitness =
+    length === script.length - 2 &&
+    (version === 0 || (version > 0x50 && version <= 0x60))
+  const bytes = 8 + 1 + script.length + (isWitness ? 67 : 148)
+  return BigInt(dustRate * bytes)
 }
 
 /** The number of a signed payment, or undefined when it cannot be read. */
