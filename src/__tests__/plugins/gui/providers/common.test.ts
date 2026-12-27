@@ -1,8 +1,10 @@
-import { describe, expect, it } from '@jest/globals'
+import { describe, expect, it, jest } from '@jest/globals'
 
 import {
+  ignoreWhileRunning,
   isReturnUrl,
-  makePaymentReturnUrl
+  makePaymentReturnUrl,
+  oncePerCause
 } from '../../../../plugins/gui/providers/common'
 
 describe('isReturnUrl', () => {
@@ -110,5 +112,41 @@ describe('makePaymentReturnUrl', () => {
       )
     ).toBe(true)
     expect(isReturnUrl(redirectUrl, 'success')).toBe(false)
+  })
+})
+
+describe('ignoreWhileRunning', () => {
+  it('drops calls until the running one ends, even in failure', async () => {
+    let fail: ((error: Error) => void) | undefined
+    const action = jest.fn(async () => {
+      await new Promise<void>((_resolve, reject) => {
+        fail = reject
+      })
+    })
+    const guarded = ignoreWhileRunning(action)
+    const first = guarded()
+    await guarded()
+    expect(action).toHaveBeenCalledTimes(1)
+
+    fail?.(new Error('refused'))
+    await expect(first).rejects.toThrow('refused')
+    guarded().catch(() => {
+      // Never settles
+    })
+    expect(action).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('oncePerCause', () => {
+  it('reports each distinct cause once', () => {
+    const causes: string[] = []
+    const report = oncePerCause(error => {
+      causes.push(String(error))
+    })
+    report(new Error('offline'))
+    report(new Error('offline'))
+    report(new Error('refused'))
+    report(new Error('offline'))
+    expect(causes).toEqual(['Error: offline', 'Error: refused'])
   })
 })

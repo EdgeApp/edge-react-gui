@@ -64,6 +64,41 @@ export const isReturnUrl = (
 export const NOT_SUCCESS_TOAST_HIDE_MS = 5000
 
 /**
+ * Wraps an action so that a call made while another is still running, such as
+ * a second tap on its button, does nothing.
+ */
+export const ignoreWhileRunning = <Args extends unknown[]>(
+  action: (...args: Args) => Promise<void>
+): ((...args: Args) => Promise<void>) => {
+  let running = false
+  return async (...args) => {
+    if (running) return
+    running = true
+    try {
+      await action(...args)
+    } finally {
+      running = false
+    }
+  }
+}
+
+/**
+ * Wraps an error reporter for a repeating task, so that a cause that keeps
+ * failing is only reported the first time.
+ */
+export const oncePerCause = <Result>(
+  report: (error: unknown) => Result
+): ((error: unknown) => Result | undefined) => {
+  const reported = new Set<string>()
+  return error => {
+    const cause = String(error)
+    if (reported.has(cause)) return
+    reported.add(cause)
+    return report(error)
+  }
+}
+
+/**
  * @param providerId Unique providerId to filter.
  * @param regionCode FiatPluginRegionCode object with country & state/province
  * @param supportedRegions FiatProviderSupportedRegions object

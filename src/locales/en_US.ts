@@ -2055,6 +2055,8 @@ const strings = {
   fiat_plugin_buy_failed_try_again: 'Buy order failed. Please try again',
   fiat_plugin_buy_unknown_status:
     'Unknown order status upon completion. Please contact support for assistence.',
+  fiat_plugin_order_error_2s:
+    '%1$s could not process this order (error %2$s). Please try again later.',
   fiat_plugin_sell_complete_title: 'Sell Order Complete',
   fiat_plugin_sell_complete_message_s:
     'Your sell order of %1$s %2$s for %3$s %4$s has been completed.',

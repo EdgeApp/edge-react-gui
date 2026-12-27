@@ -13,6 +13,7 @@ import {
   configureInfoServer,
   configureNetwork,
   fetchInfo,
+  fetchInfoOnce,
   fetchPublicRollup,
   fetchPush,
   fetchRates,
@@ -667,5 +668,53 @@ describe('configureNetwork resolveServers', () => {
       'https://push.resolved.example/v2/device',
       'https://referral.resolved.example/ref'
     ])
+  })
+})
+
+describe('fetchInfoOnce', () => {
+  const servers = ['https://info1.example', 'https://info2.example']
+
+  // The module keeps its configuration, a resolver from another case included:
+  beforeEach(() => {
+    configureNetwork({
+      infoServers: [...servers],
+      resolveServers: async (_service, list) => list
+    })
+  })
+
+  it('waits for a slow server instead of asking the next one', async () => {
+    jest.useFakeTimers()
+    try {
+      const doFetch = jest.fn(
+        async () =>
+          await new Promise(resolve => {
+            setTimeout(() => {
+              resolve({ ok: true })
+            }, 25000)
+          })
+      ) as unknown as EdgeFetchFunction
+
+      const pending = fetchInfoOnce('v1/thing', { method: 'POST' }, doFetch)
+      await jest.advanceTimersByTimeAsync(25000)
+      expect(await pending).toEqual({ ok: true })
+      expect(doFetch).toHaveBeenCalledTimes(1)
+      expect(doFetch).toHaveBeenCalledWith(
+        expect.stringMatching(/^https:\/\/info[12]\.example\/v1\/thing$/),
+        { method: 'POST' }
+      )
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it('does not ask the next server when the first drops the request', async () => {
+    const doFetch = jest.fn(async () => {
+      throw new Error('Network request failed')
+    }) as unknown as EdgeFetchFunction
+
+    await expect(fetchInfoOnce('v1/thing', undefined, doFetch)).rejects.toThrow(
+      'Network request failed'
+    )
+    expect(doFetch).toHaveBeenCalledTimes(1)
   })
 })
