@@ -254,6 +254,7 @@ interface PlainSend {
   changeAddress: (publicAddress: string) => Promise<void>
   openAmount: () => Promise<OpenAmountModal>
   isStealthOn: () => boolean
+  hasPinRow: () => boolean
   hasError: () => boolean
   unmount: () => void
 }
@@ -729,7 +730,9 @@ describe('SendScene2 swap quotes', () => {
    * Opens a plain BTC send holding an amount under the private minimum, so
    * Stealth is off even though the account saved it on.
    */
-  const renderPlainSend = async (): Promise<PlainSend> => {
+  const renderPlainSend = async (
+    settings: object = { stealthSendEnabled: true }
+  ): Promise<PlainSend> => {
     if (btcWallet == null) throw new Error('No wallet')
     // The account saved Stealth on, but the served chains arrive only after an
     // amount under its minimum was entered:
@@ -741,7 +744,7 @@ describe('SendScene2 swap quotes', () => {
           ui: {
             ...state.ui,
             houdiniChains: new Map(),
-            settings: { ...state.ui?.settings, stealthSendEnabled: true }
+            settings: { ...state.ui?.settings, ...settings }
           }
         }}
       >
@@ -797,6 +800,10 @@ describe('SendScene2 swap quotes', () => {
       changeAddress,
       openAmount,
       isStealthOn,
+      hasPinRow: () =>
+        rendered
+          .UNSAFE_getAllByType(EdgeRow)
+          .some(row => row.props.title === lstrings.four_digit_pin),
       hasError: () => rendered.UNSAFE_queryAllByType(ErrorCard).length > 0,
       unmount: () => {
         rendered.unmount()
@@ -919,4 +926,17 @@ describe('SendScene2 swap quotes', () => {
       scene.unmount()
     }
   )
+
+  it('asks for the PIN when the max amount is over the spending limit', async () => {
+    const scene = await renderPlainSend({
+      stealthSendEnabled: false,
+      spendingLimits: { transaction: { isEnabled: true, amount: 100 } }
+    })
+    expect(scene.hasPinRow()).toBe(false)
+    const modal = await scene.openAmount()
+    await modal.pressMax()
+    await settle(300)
+    expect(scene.hasPinRow()).toBe(true)
+    scene.unmount()
+  })
 })
