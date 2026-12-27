@@ -241,7 +241,6 @@ describe('ledger state', () => {
         chain: 'base',
         replacement: {
           walletId: 'w4',
-          reserve: '900',
           inServiceSince: DAY,
           at: bench.time
         }
