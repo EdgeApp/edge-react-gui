@@ -40,6 +40,7 @@ import { getMemoTitle } from '../../util/memoUtils'
 import {
   convertNativeToExchange,
   darkenHexColor,
+  getTxExplorerUrl,
   removeIsoPrefix
 } from '../../util/utils'
 import { SceneButtons } from '../buttons/SceneButtons'
@@ -672,12 +673,7 @@ export const TransactionDetailsComponent: React.FC<Props> = props => {
         <EdgeAnim enter={{ type: 'fadeInDown', distance: 120 }}>
           <AdvancedDetailsCard
             transaction={transaction}
-            url={sprintf(
-              wallet.currencyInfo.transactionExplorer,
-              // HACK: Liberland explorer (and maybe others in the future)  can't
-              // search by hashed txid, so use the plugin provided url path
-              transaction.otherParams?.explorerPath ?? transaction.txid
-            )}
+            url={getTxExplorerUrl(wallet.currencyInfo, transaction)}
           />
         </EdgeAnim>
         <EdgeAnim enter={{ type: 'fadeInDown', distance: 140 }}>

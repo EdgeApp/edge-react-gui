@@ -1,4 +1,5 @@
 import { add, div, eq, gt, gte, lt, mul, toFixed } from 'biggystring'
+import { asMaybe, asObject, asString } from 'cleaners'
 import type {
   EdgeCurrencyConfig,
   EdgeCurrencyInfo,
@@ -577,6 +578,25 @@ export const addMigrationFee = (
         : fee,
     totals: newTotals
   }
+}
+
+const asExplorerParams = asObject({ explorerPath: asString })
+
+/**
+ * Builds the block explorer link for a transaction. Some explorers cannot
+ * search by the txid the wallet uses, so a plugin may provide its own path.
+ */
+export const getTxExplorerUrl = (
+  currencyInfo: EdgeCurrencyInfo,
+  transaction: EdgeTransaction
+): string => {
+  const explorerPath = asMaybe(asExplorerParams)(
+    transaction.otherParams
+  )?.explorerPath
+  return sprintf(
+    currencyInfo.transactionExplorer,
+    explorerPath ?? transaction.txid
+  )
 }
 
 export const convertTransactionFeeToDisplayFee = (

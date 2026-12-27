@@ -36,6 +36,7 @@ import {
   decimalOrZero,
   DEFAULT_TRUNCATE_PRECISION,
   getDenomFromIsoCode,
+  getTxExplorerUrl,
   maxPrimaryCurrencyConversionDecimals,
   precisionAdjust,
   truncateDecimals,
@@ -250,7 +251,7 @@ const TransactionViewInner: React.FC<TransactionViewInnerProps> = props => {
   })
 
   const handleLongPress = useHandler(() => {
-    const url = sprintf(currencyInfo.transactionExplorer, transaction.txid)
+    const url = getTxExplorerUrl(currencyInfo, transaction)
     const shareOptions = {
       failOnCancel: false,
       url
