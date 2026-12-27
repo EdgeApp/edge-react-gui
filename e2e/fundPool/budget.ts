@@ -70,6 +70,17 @@ export class Budget {
     private readonly now: () => Date
   ) {}
 
+  /** Refuses a fee that would take today's or this month's total past its cap. */
+  checkCaps(feeMicros: number, day = dayOf(this.now())): void {
+    const totals = this.totals(day)
+    for (const period of ['day', 'month'] as const) {
+      const { spent, reserved, cap } = totals[period]
+      if (spent + reserved + feeMicros > cap) {
+        throw new BudgetRefused(`The fee would pass the ${period}'s cap`)
+      }
+    }
+  }
+
   /**
    * Reserves a fee, and one of the day's rations when there is a `ration`.
    * A spend that is not `capped` brings money home: it is counted, never
@@ -86,15 +97,7 @@ export class Budget {
     // First, so that no intent is left without a file to go in:
     this.ledger.openMonth(monthOf(day))
 
-    if (capped) {
-      const totals = this.totals(day)
-      for (const period of ['day', 'month'] as const) {
-        const { spent, reserved, cap } = totals[period]
-        if (spent + reserved + feeMicros > cap) {
-          throw new BudgetRefused(`The fee would pass the ${period}'s cap`)
-        }
-      }
-    }
+    if (capped) this.checkCaps(feeMicros, day)
     if (ration != null) {
       const { currency, limit } = ration
       const reserved = [...this.held].filter(
