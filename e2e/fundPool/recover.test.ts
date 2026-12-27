@@ -1036,7 +1036,8 @@ describe('a wallet that is not read', () => {
     for (const { archived, ratio } of imported(pool).slice(-1)) {
       assert.deepEqual([archived, ratio], [false, 0])
     }
-    // Also for a wallet that says it is synced when a new look begins:
+    // Also for a wallet that says it is synced when a new reading begins:
+    await pool.clock.pass(DAYS)
     imported(pool)[1].ratio = 1
     assert.deepEqual(await ends(pool, key), ['failed: wallets loading'])
     chain.down = false
@@ -1055,11 +1056,13 @@ describe('a wallet that is not read', () => {
       chain.down = false
       await pool.clock.pass(MINUTES)
       assert.equal(imported(pool)[0].ratio, 1)
+      const resyncs = pool.fake.count('resync')
       await pool.clock.pass(DAYS)
       // A day later the nodes are gone again, and money came in:
       chain.down = true
       chain.add(key.address, null, BigInt(50000))
       assert.deepEqual(await ends(pool, key), loading, pluginId)
+      assert.equal(pool.fake.count('resync'), resyncs + 1)
       assert.equal(imported(pool)[0].archived, false)
       chain.down = false
       assert.deepEqual(await ends(pool, key), ['recovered'], pluginId)
@@ -1235,7 +1238,8 @@ describe('a wallet that is not read', () => {
       'recovered',
       'failed: wallets loading'
     ])
-    assert.ok(looks <= 125, String(looks))
+    // One each five seconds, also after those ten minutes:
+    assert.ok(looks <= 140, String(looks))
     pool.fake.chain('stellar').down = false
     assert.deepEqual(await ends(pool, ...keys), [
       'recovered',
@@ -1504,6 +1508,48 @@ describe('the archive', () => {
       new Set(['feeCoinTopUp,base', 'recovery,base/odd', 'recovery,base'])
     )
     assert.equal(pool.ledger.state.open.size, 0)
+  })
+
+  it('takes none that something comes in to as it is tested', async () => {
+    const arrivals: Array<[string, (pool: Pool, address: string) => void]> = [
+      // A payment that waits behind a slow one, which no entry shows yet:
+      [
+        'solana',
+        (pool, address) => {
+          pool.fake.next('broadcastTx', { how: 'slow', ms: 40 * SECONDS })
+          pool.pay('solana').catch(() => {})
+          pool.pay('solana', { address }).catch(() => {})
+        }
+      ],
+      [
+        'base',
+        (pool, address) => {
+          pool.fake.chain('base').add(address, 'base-usdcId', BigInt(700000))
+          pool.fake.pollAll()
+        }
+      ]
+    ]
+    for (const [pluginId, arrive] of arrivals) {
+      // The second reading is for the answer, and the third for the archive:
+      for (const [reading, end] of [
+        [2, 'failed: wallets loading'],
+        [3, 'empty']
+      ] as const) {
+        const pool = await poolOf(pluginId)
+        const key = keyOf(pool, pluginId, 0)
+        let readings = 0
+        pool.fake.onCall = route => {
+          if (route !== 'balanceMap') return
+          readings += 1
+          if (readings === reading) arrive(pool, key.address)
+        }
+        assert.deepEqual(await ends(pool, key), [end], pluginId)
+        assert.equal(imported(pool)[0].archived, false, pluginId)
+        pool.fake.onCall = () => {}
+        await pool.clock.pass(2 * MINUTES)
+        assert.deepEqual(await ends(pool, key), ['recovered'], pluginId)
+      }
+    }
   })
 
   it('keeps one that shows nothing, and whose payment is in no block', async () => {
