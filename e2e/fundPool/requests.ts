@@ -59,6 +59,11 @@ const textOf = (value: unknown): string =>
       : item
   )
 
+/** Refuses a known request's key for a request with another body. */
+export function checkSameBody(known: object, asked: object): void {
+  if (textOf(known) !== textOf(asked)) throw reused()
+}
+
 /** The ledger's answer to a payment's request, or undefined for a first one. */
 export function replayPayment(
   state: LedgerState,
@@ -71,7 +76,7 @@ export function replayPayment(
   const { chain, currency, address, nativeAmount, run } = line
   const paid: PaymentBody = { chain, currency, address, nativeAmount }
   if (body.run !== undefined) paid.run = run
-  if (textOf(paid) !== textOf(body)) throw reused()
+  checkSameBody(paid, body)
   if (sentTxid == null) {
     throw new RequestRefused(
       'unresolved',

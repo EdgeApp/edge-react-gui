@@ -820,13 +820,14 @@ export class Spender {
    * Has a spend or recovery wallet's balances read again, after every payment
    * out of it and to it is confirmed. Every max-spend, and every decision that
    * a wallet is empty, comes after this. The view stays current until the
-   * next payment, or until the engine or the service restarts.
+   * next payment, or until the engine or the service restarts. One begun
+   * before `since` is not good enough.
    */
-  async makeCurrent(walletId: string): Promise<void> {
+  async makeCurrent(walletId: string, since = 0): Promise<void> {
     this.parts.stopping.check()
     let making = this.making.get(walletId)
     if (making == null) {
-      making = this.readAgain(walletId).finally(() => {
+      making = this.readAgain(walletId, since).finally(() => {
         this.making.delete(walletId)
       })
       this.making.set(walletId, making)
@@ -837,7 +838,8 @@ export class Spender {
     })
   }
 
-  private isCurrent(walletId: string): boolean {
+  /** Whether what the wallet shows is still what `makeCurrent` made it read. */
+  isCurrent(walletId: string): boolean {
     const view = this.views.get(walletId)
     return view?.current === true && view.engine === this.parts.engine.restarts
   }
@@ -851,16 +853,16 @@ export class Spender {
     }
   }
 
-  private async readAgain(walletId: string): Promise<void> {
+  private async readAgain(walletId: string, since: number): Promise<void> {
     const { clock, engine, ledger } = this.parts
     // A lane can spend from a wallet it holds, and for a while after:
     const lease = ledger.state.leaseOf(walletId)
     const quietAt =
       lease == null
-        ? 0
+        ? since
         : lease.returningAt == null
         ? Infinity
-        : Date.parse(lease.returningAt) + QUIET_MS
+        : Math.max(since, Date.parse(lease.returningAt) + QUIET_MS)
     if (quietAt !== Infinity && quietAt > this.now()) {
       await sleep(clock, quietAt - this.now())
     }
@@ -941,24 +943,39 @@ export class Spender {
     )
   }
 
+  /** The payments out of a wallet or to its addresses, but void ones. */
+  private paymentsOf(
+    walletId: string,
+    addresses: ReadonlySet<string>
+  ): IntentState[] {
+    const { state } = this.parts.ledger
+    return [
+      ...state.paymentsFrom(walletId),
+      ...[...addresses].flatMap(address => state.paymentsTo(address))
+    ].filter(payment => !payment.void)
+  }
+
+  /** Whether no payment out of a wallet or to it is queued or open. */
+  isClosed(walletId: string, addresses: ReadonlySet<string>): boolean {
+    return (
+      !this.isAwaited(addresses) &&
+      this.paymentsOf(walletId, addresses).every(({ saved }) => saved)
+    )
+  }
+
   /**
-   * Whether no payment out of a wallet or to it is queued or open, and the
-   * wallet shows each one sent lately as confirmed.
+   * Whether every payment out of a wallet and to it is closed, and the wallet
+   * shows each one sent lately as confirmed.
    */
   private async isSettled(
     walletId: string,
     addresses: ReadonlySet<string>
   ): Promise<boolean> {
-    if (this.isAwaited(addresses)) return false
-    const { state } = this.parts.ledger
+    if (!this.isClosed(walletId, addresses)) return false
     const recent = new Map<string | null, Array<{ txid: string; at: string }>>()
-    const payments = [
-      ...state.paymentsFrom(walletId),
-      ...[...addresses].flatMap(address => state.paymentsTo(address))
-    ]
-    for (const { line, sentTxid, sentAt, saved, void: gone } of payments) {
-      if (gone) continue
-      if (!saved || sentTxid == null || sentAt == null) return false
+    for (const payment of this.paymentsOf(walletId, addresses)) {
+      const { line, sentTxid, sentAt } = payment
+      if (sentTxid == null || sentAt == null) return false
       if (this.now() - Date.parse(sentAt) > RECENT_MS) continue
       recent.set(line.tokenId, [
         ...(recent.get(line.tokenId) ?? []),
@@ -976,7 +993,7 @@ export class Spender {
   }
 }
 
-const messageOf = (error: unknown): string =>
+export const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : 'unknown'
 
 const sameBytes = (): SpendRefused =>
