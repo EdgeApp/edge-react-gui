@@ -448,6 +448,7 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                 {
                   "value": {
                     "marginRight": 0,
+                    "opacity": 1,
                     "transform": [
                       {
                         "scale": 1,
@@ -472,6 +473,7 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                   },
                   {
                     "marginRight": 0,
+                    "opacity": 1,
                     "transform": [
                       {
                         "scale": 1,
@@ -563,6 +565,7 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                   {
                     "value": {
                       "marginRight": -22,
+                      "opacity": 1,
                       "transform": [
                         {
                           "scale": 0,
@@ -587,6 +590,7 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                     },
                     {
                       "marginRight": -22,
+                      "opacity": 1,
                       "transform": [
                         {
                           "scale": 0,
@@ -655,6 +659,7 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                 {
                   "value": {
                     "color": "rgba(255, 255, 255, 1)",
+                    "opacity": 1,
                   },
                 }
               }
@@ -671,6 +676,7 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                 ]
               }
               onBlur={[Function]}
+              onChange={[Function]}
               onChangeText={[Function]}
               onFocus={[Function]}
               onSubmitEditing={[Function]}
@@ -689,6 +695,7 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                   },
                   {
                     "color": "rgba(255, 255, 255, 1)",
+                    "opacity": 1,
                   },
                 ]
               }
@@ -743,6 +750,7 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                   {
                     "value": {
                       "marginLeft": -22,
+                      "opacity": 1,
                       "transform": [
                         {
                           "scale": 0,
@@ -767,6 +775,7 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
                     },
                     {
                       "marginLeft": -22,
+                      "opacity": 1,
                       "transform": [
                         {
                           "scale": 0,
@@ -813,6 +822,44 @@ exports[`CreateWalletSelectCrypto should render with loading props 1`] = `
               </View>
             </View>
           </View>
+          <View
+            collapsable={false}
+            jestAnimatedProps={
+              {
+                "value": {},
+              }
+            }
+            jestAnimatedStyle={
+              {
+                "value": {
+                  "width": 0,
+                },
+              }
+            }
+            jestInlineStyle={
+              [
+                {
+                  "alignSelf": "stretch",
+                  "flexDirection": "row",
+                  "flexShrink": 0,
+                  "overflow": "hidden",
+                },
+              ]
+            }
+            style={
+              [
+                {
+                  "alignSelf": "stretch",
+                  "flexDirection": "row",
+                  "flexShrink": 0,
+                  "overflow": "hidden",
+                },
+                {
+                  "width": 0,
+                },
+              ]
+            }
+          />
         </View>
         <RCTScrollView
           automaticallyAdjustContentInsets={false}
