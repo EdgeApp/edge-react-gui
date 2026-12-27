@@ -29,13 +29,22 @@
  * user's machine whatever --ignore-scripts says, reading the scripts from the
  * packages installed beside the app's lock.
  *
+ * Last, it tries the `npm ci` install.sh runs in the stage, as a dry run: the
+ * same arguments, with the version of npm the release's runtime carries. So a
+ * package that npm would refuse to install is never packed.
+ *
  * `scripts/cliShrinkwrap.ts <stage> <app package-lock.json>` fills the
- * stage's shrinkwrap in place, and exits 1 naming every entry it refuses.
+ * stage's shrinkwrap in place, and exits 1 naming every entry it refuses, or
+ * with npm's output when `npm ci` fails.
  */
+import { execFile } from 'child_process'
 import fs from 'fs'
 import path from 'path'
+import { promisify } from 'util'
 
-import { fetchBytes, HttpError } from './buildCliRelease'
+import { CLI_NODE, fetchBytes, HttpError, NPM_CI_ARGS } from './buildCliRelease'
+
+const run = promisify(execFile)
 
 export const REGISTRY = 'https://registry.npmjs.org/'
 
@@ -476,16 +485,92 @@ export function preparedGitSources(
   )
 }
 
+/** The npm install.sh runs, as a package. */
+const RUNTIME_NPM = `npm@${CLI_NODE.npm}`
+
+/** Whether a command ran to its end, how it stopped, and what it printed. */
+function commandFailure(error: unknown): {
+  exited: boolean
+  reason: string
+  output: string
+} {
+  const { code, message, signal, stderr, stdout } = error as {
+    code?: number | string | null
+    message?: string
+    signal?: string | null
+    stderr?: string
+    stdout?: string
+  }
+  const exited = typeof code === 'number'
+  let reason = message ?? String(error)
+  if (exited) reason = `exit code ${code}`
+  // A string code is Node's own, and its message says more than the signal.
+  else if (typeof code !== 'string' && signal != null)
+    reason = `killed by ${signal}`
+  const output = `${stdout ?? ''}${stderr ?? ''}`.trim()
+  return { exited, reason, output: output === '' ? '' : `\n${output}` }
+}
+
+/**
+ * Tries the installer's `npm ci` in the stage as a dry run, which writes no
+ * node_modules, and throws with npm's output when it fails. The npm on the
+ * PATH only fetches and starts the runtime's version, because another version
+ * can judge a tree differently: npm 12 does not read npm-shrinkwrap.json.
+ */
+export async function npmCiDryRun(stage: string): Promise<void> {
+  const npm = async (args: string[]): Promise<void> => {
+    await run('npm', ['exec', '--yes', '--', RUNTIME_NPM, ...args], {
+      cwd: stage,
+      // Named, because a test's process.env is Jest's copy, not the default.
+      env: process.env,
+      maxBuffer: 64 * 1024 * 1024
+    })
+  }
+  // On its own, so that failing to fetch or start it is not taken for npm
+  // refusing the package.
+  try {
+    await npm(['--version'])
+  } catch (error: unknown) {
+    const { reason, output } = commandFailure(error)
+    throw Object.assign(
+      new Error(
+        `Could not run ${RUNTIME_NPM}, the npm install.sh runs, to try the ` +
+          `staged package's install (${reason})${output}`
+      ),
+      { cause: error }
+    )
+  }
+  const args = [...NPM_CI_ARGS, '--dry-run']
+  try {
+    await npm(args)
+  } catch (error: unknown) {
+    const { exited, reason, output } = commandFailure(error)
+    const meaning = exited
+      ? 'so no release of it would install'
+      : 'before npm could judge it'
+    throw Object.assign(
+      new Error(
+        `${RUNTIME_NPM} ${args.join(' ')} failed in the staged package ` +
+          `(${reason}), ${meaning}${output}`
+      ),
+      { cause: error }
+    )
+  }
+}
+
 export interface FinishOptions {
   fetchJson?: FetchJson
+  /** Throws when npm would not install the stage: `npmCiDryRun` by default. */
+  checkInstall?: (stage: string) => Promise<void>
   log?: (text: string) => void
   error?: (text: string) => void
 }
 
 /**
  * Fills and checks the stage's npm-shrinkwrap.json against the app's lock,
- * and returns the exit code: 1 when it refuses an entry or a git source's
- * `prepare` script, naming each.
+ * then tries its install, and returns the exit code: 1 when it refuses an
+ * entry or a git source's `prepare` script, naming each, or when the install
+ * fails.
  */
 export async function finishShrinkwrap(
   stage: string,
@@ -494,6 +579,7 @@ export async function finishShrinkwrap(
 ): Promise<number> {
   const {
     fetchJson = fetchRegistryJson,
+    checkInstall = npmCiDryRun,
     log = console.log,
     error = console.error
   } = options
@@ -534,6 +620,15 @@ export async function finishShrinkwrap(
   const count = Object.keys(wrap.packages).length - 1
   log(
     `npm-shrinkwrap.json: ${count} entries, each the app's (${filled.count} sources filled from the registry)`
+  )
+  try {
+    await checkInstall(stage)
+  } catch (failure: unknown) {
+    error(failure instanceof Error ? failure.message : String(failure))
+    return 1
+  }
+  log(
+    "npm ci --dry-run: the staged package installs with install.sh's npm version and flags"
   )
   return 0
 }
