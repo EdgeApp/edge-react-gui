@@ -24,16 +24,21 @@ import {
   type BanxaOrderState,
   confirmBanxaOrder,
   createBanxaOrder,
+  describeError,
   getBanxaOrder,
   getBanxaPaymentMethodId,
   handleBanxaBuyReturn,
-  makeBanxaSellFlow
+  makeBanxaSellFlow,
+  readOlderBanxaReply
 } from '../../../../plugins/gui/providers/banxaOrders'
 import {
   FAKE_TX as TX,
   makeInfoReply as makeReply,
-  PAYABLE_ORDER
+  PAYABLE_ORDER,
+  UNBOUND_WARNING
 } from '../../../../util/fake/fakeBanxaOrders'
+import { makeTextResponse } from '../../../../util/fake/fakeFetch'
+import { endLoginSession } from '../../../../util/loginSession'
 import { fetchInfo, fetchInfoOnce } from '../../../../util/network'
 
 jest.mock('../../../../components/modals/AirshipFullScreenSpinner', () => ({
@@ -171,6 +176,31 @@ describe('Banxa order requests', () => {
   it('reports a server without this route', async () => {
     mockFetchInfoOnce.mockResolvedValue(makeReply(404, 'Not found'))
     expect(await createBanxaOrder('banxa3', request)).toBeUndefined()
+    expect(warnings).toEqual([UNBOUND_WARNING])
+  })
+
+  it('explains a refusal that has an empty message', async () => {
+    mockFetchInfoOnce.mockResolvedValue(
+      makeReply(502, { success: false, message: ' ' })
+    )
+    await expect(createBanxaOrder('banxa3', request)).rejects.toThrow(
+      'Banxa could not process this order (error 502). Please try again later.'
+    )
+  })
+
+  it('explains and logs an older refusal without a reason', async () => {
+    const body = '<html>'.padEnd(500, 'x')
+    const error: unknown = await readOlderBanxaReply(
+      'api/orders',
+      makeTextResponse(500, body)
+    ).catch((error: unknown) => error)
+    expect(String(error)).toContain(
+      'Banxa could not process this order (error 500). Please try again later.'
+    )
+    const text = JSON.stringify(body)
+    expect(describeError(error)).toBe(
+      `Banxa refused api/orders (status 500): ${text.slice(0, 200)}`
+    )
   })
 
   it.each([400, 403, 422, 500, 502, 503])(
@@ -201,8 +231,9 @@ describe('Banxa order requests', () => {
   it('throws when a created order has no checkout link', async () => {
     mockFetchInfoOnce.mockResolvedValue(makeReply(200, { id: 'order-1' }))
     await expect(createBanxaOrder('banxa3', request)).rejects.toThrow(
-      'checkoutUrl'
+      lstrings.error_generic_message
     )
+    expect(warnings).toEqual([expect.stringContaining('checkoutUrl')])
   })
 
   it('explains and logs a timeout', async () => {
@@ -368,6 +399,13 @@ describe('handleBanxaBuyReturn', () => {
       expect(result.successes).toEqual(['0.002'])
     }
   )
+
+  it('reports nothing after a logout during the lookup', async () => {
+    const paid = order('complete', { cryptoAmount: '0.0015' })
+    const result = run([order('pendingPayment'), paid])
+    endLoginSession()
+    expect(await result).toMatchObject({ successes: [], toasts: [], exits: 0 })
+  })
 
   it('waits for a status that lags the payment', async () => {
     const result = await run([
@@ -801,24 +839,51 @@ describe('makeBanxaSellFlow', () => {
     expect(harness.errors).toEqual([new Error('offline')])
     expect(warnings).toEqual([
       'Banxa order poll failed: Error: offline',
-      'Banxa order poll ended after 2 failures in a row'
+      'Banxa order poll failed: Error: offline'
     ])
   })
 
-  it('keeps polling quietly while our server is busy', async () => {
+  /** The error of a lookup that our server has no time for. */
+  const makeBusyError = async (): Promise<Error> => {
     mockFetchInfo.mockResolvedValue(
       makeReply(503, { success: false, message: 'Busy' })
     )
     const busy: unknown = await getBanxaOrder('banxa3', 'order-1').catch(
       (error: unknown) => error
     )
-    const harness = makeHarness([
-      busy as Error,
-      busy as Error,
-      busy as Error,
-      busy as Error,
-      PAYABLE
+    if (busy instanceof Error) return busy
+    throw new Error('The lookup did not fail')
+  }
+
+  it('does not count a busy server as a failing one', async () => {
+    const busy = await makeBusyError()
+    const offline = new Error('offline')
+    const harness = makeHarness([busy, busy, offline, offline, PAYABLE])
+    await harness.flow.onUrlChange(STATUS_URL)
+    await jest.advanceTimersByTimeAsync(5000 * 5)
+    expect(harness.errors).toEqual([])
+    expect(harness.sends).toHaveLength(1)
+  })
+
+  it.each([
+    ['address', { walletAddress: '' }],
+    ['amount', { cryptoAmount: ZERO }]
+  ])('explains a payment that keeps missing its %s', async (_name, missing) => {
+    const harness = makeHarness([{ ...PAYABLE, ...missing }])
+    await harness.flow.onUrlChange(STATUS_URL)
+    await jest.advanceTimersByTimeAsync(5000 * 2)
+    expect(harness.errors).toEqual([])
+    await jest.advanceTimersByTimeAsync(5000 * 3)
+    expect(harness.errors).toHaveLength(1)
+    expect(harness.sends).toHaveLength(0)
+    expect(warnings).toEqual([
+      'Banxa order poll failed: Banxa order order-1 waits for a payment without an address or amount'
     ])
+  })
+
+  it('keeps polling quietly while our server is busy', async () => {
+    const busy = await makeBusyError()
+    const harness = makeHarness([busy, busy, busy, busy, PAYABLE])
     await harness.flow.onUrlChange(STATUS_URL)
     await jest.advanceTimersByTimeAsync(5000 * 5)
     expect(harness.errors).toEqual([])
@@ -921,6 +986,11 @@ describe('makeBanxaSellFlow', () => {
     expect(harness.toasts).toEqual(toasts)
     expect(harness.sends).toHaveLength(0)
     expect(harness.sold).toEqual([])
+    expect(warnings).toEqual(
+      ['extraVerification', 'somethingNew'].includes(status)
+        ? [`Banxa sell returned with order status ${status}`]
+        : []
+    )
   })
 
   it.each([

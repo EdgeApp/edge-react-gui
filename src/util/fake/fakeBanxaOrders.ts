@@ -44,7 +44,23 @@ export const PAYABLE_ORDER = {
   walletAddressTag: 'deposit-tag'
 }
 
-export const SELL_RETURN_URL = 'https://deep.edge.app/redirect/success/'
+/** Logged when a checkout falls back to Banxa's older API. */
+export const UNBOUND_WARNING =
+  'Banxa orders are not bound: the info server has no route'
+
+/** An order as Banxa's older API reports it. */
+export const makeLegacyOrder = (status: string, rest: object = {}): Response =>
+  makeTextResponse(200, {
+    data: {
+      order: {
+        id: 'legacy-1',
+        coin_amount: 0.0015,
+        status,
+        wallet_address: 'legacy-deposit',
+        ...rest
+      }
+    }
+  })
 
 export const fakeBitcoinConfig = {
   allTokens: {},

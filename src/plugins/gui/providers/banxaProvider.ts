@@ -1,5 +1,5 @@
 // import { div, gt, lt, mul, toFixed } from 'biggystring'
-import { gt, lt, mul } from 'biggystring'
+import { gt, lt } from 'biggystring'
 import {
   asArray,
   asEither,
@@ -12,9 +12,7 @@ import {
 import type { EdgeTokenId } from 'edge-core-js'
 import URL from 'url-parse'
 
-import type { SendScene2Params } from '../../../components/scenes/SendScene2'
 import { lstrings } from '../../../locales/strings'
-import { getExchangeDenom } from '../../../selectors/DenominationSelectors'
 import type { FiatProviderLink } from '../../../types/DeepLinkTypes'
 import type { StringMap } from '../../../types/types'
 import { attestedJsonHeaders } from '../../../util/attestation'
@@ -38,12 +36,20 @@ import {
 } from '../fiatProviderTypes'
 import { addTokenToArray } from '../util/providerUtils'
 import {
+  asOlderBanxaError,
   type BoundBanxaOrder,
   describeError,
+  getDueSellPayment,
   handleBanxaBuyReturn,
+  isTransient,
   makeBanxaSellFlow,
+  makeOrderError,
+  makeSellSendParams,
   placeBoundBanxaOrder,
-  readOlderBanxaReply
+  readOlderBanxaReply,
+  SELL_POLL_FAILURES_SHOWN,
+  TESTNET_CURRENCY_CODES,
+  TESTNET_PLUGINIDS
 } from './banxaOrders'
 import {
   addExactRegion,
@@ -199,21 +205,13 @@ const asBanxaQuote = asObject({
   checkout_url: asString
 })
 
-const asBanxaError = asObject({
-  errors: asObject({
-    // code: asNumber,
-    // status: asNumber,
-    title: asString
-  })
-})
-
 const asBanxaQuoteResponse = asEither(
   asObject({
     data: asObject({
       order: asBanxaQuote
     })
   }),
-  asBanxaError
+  asOlderBanxaError
 )
 
 const asBanxaOrderStatus = asValue(
@@ -354,9 +352,8 @@ const COIN_TO_CURRENCY_CODE_MAP: StringMap = { BTC: 'BTC' }
 
 const TESTNET_PLUGINID_MAP: StringMap = {
   ...CURRENCY_PLUGINID_MAP,
-  BTC: 'bitcointestnet'
+  ...TESTNET_PLUGINIDS
 }
-const TESTNET_CURRENCY_CODE_MAP: StringMap = { BTC: 'TESTBTC' }
 
 const asInfoCreateHmacResponse = asObject({ signature: asString })
 
@@ -388,7 +385,7 @@ export const banxaProvider: FiatProviderFactory = {
     const testnet = url.includes('sandbox')
     const pluginIds = testnet ? TESTNET_PLUGINID_MAP : CURRENCY_PLUGINID_MAP
     const currencyCodes = testnet
-      ? TESTNET_CURRENCY_CODE_MAP
+      ? TESTNET_CURRENCY_CODES
       : COIN_TO_CURRENCY_CODE_MAP
     const providerConfig = getProviderConfig(url)
     const { allowedCountryCodes, allowedCurrencyCodes, banxaPaymentsMap } =
@@ -829,6 +826,9 @@ export const banxaProvider: FiatProviderFactory = {
                   path: 'api/orders',
                   apiKey,
                   bodyParams
+                }).catch((error: unknown) => {
+                  console.warn(describeError(error))
+                  throw error
                 })
                 return { response }
               }
@@ -921,6 +921,8 @@ export const banxaProvider: FiatProviderFactory = {
               const pollFailures = makeFailureTracker({
                 name: 'Older Banxa order poll',
                 describe: describeError,
+                isQuiet: isTransient,
+                showAfter: SELL_POLL_FAILURES_SHOWN,
                 show: showUi.showError
               })
               const stopPolling = (): void => {
@@ -938,14 +940,6 @@ export const banxaProvider: FiatProviderFactory = {
                   if (link.direction !== 'buy' || returned) return
                   returned = true
 
-                  const orderResponse = await banxaFetch({
-                    method: 'GET',
-                    url,
-                    hmacUser,
-                    path: `api/orders/${banxaQuote.data.order.id}`,
-                    apiKey
-                  })
-                  const order = asBanxaOrderResponse(orderResponse)
                   // Banxa will incorrectly add their query string parameters
                   // to the url with a simple concatenation of '?orderId=...',
                   // and this will break our query string.
@@ -953,6 +947,18 @@ export const banxaProvider: FiatProviderFactory = {
 
                   switch (status) {
                     case 'success': {
+                      const orderResponse = await banxaFetch({
+                        method: 'GET',
+                        url,
+                        hmacUser,
+                        path: `api/orders/${banxaQuote.data.order.id}`,
+                        apiKey
+                      }).catch((error: unknown) => {
+                        // Let the customer open the link again:
+                        returned = false
+                        throw error
+                      })
+                      const order = asBanxaOrderResponse(orderResponse)
                       await showUi.trackConversion('Buy_Success', {
                         conversionValues: {
                           conversionType: 'buy',
@@ -1004,26 +1010,27 @@ export const banxaProvider: FiatProviderFactory = {
                 const { checkout_url: checkoutUrl, id } = banxaQuote.data.order
                 const banxaUrl = new URL(checkoutUrl)
                 const { origin: banxaOrigin } = banxaUrl
+                // Android reports a return more than once:
+                let left = false
+                const leave = async (message?: string): Promise<void> => {
+                  if (left) return
+                  left = true
+                  stopPolling()
+                  if (message != null) {
+                    await showUi.showToast(message, NOT_SUCCESS_TOAST_HIDE_MS)
+                  }
+                  await showUi.exitScene()
+                }
                 const handleUrlChangeAsync = async (
                   changeUrl: string
                 ): Promise<void> => {
+                  if (left) return
                   if (isReturnUrl(changeUrl, 'success')) {
-                    stopPolling()
-                    await showUi.exitScene()
+                    await leave()
                   } else if (isReturnUrl(changeUrl, 'cancel')) {
-                    stopPolling()
-                    await showUi.showToast(
-                      lstrings.fiat_plugin_sell_cancelled,
-                      NOT_SUCCESS_TOAST_HIDE_MS
-                    )
-                    await showUi.exitScene()
+                    await leave(lstrings.fiat_plugin_sell_cancelled)
                   } else if (isReturnUrl(changeUrl, 'fail')) {
-                    stopPolling()
-                    await showUi.showToast(
-                      lstrings.fiat_plugin_sell_failed_try_again,
-                      NOT_SUCCESS_TOAST_HIDE_MS
-                    )
-                    await showUi.exitScene()
+                    await leave(lstrings.fiat_plugin_sell_failed_try_again)
                   } else if (changeUrl.startsWith(`${banxaOrigin}/status/`)) {
                     interval ??= setInterval(() => {
                       ;(async () => {
@@ -1038,63 +1045,49 @@ export const banxaProvider: FiatProviderFactory = {
                             apiKey
                           })
                           if (closed) return
-                          const order = asBanxaOrderResponse(orderResponse)
+                          const { order } =
+                            asBanxaOrderResponse(orderResponse).data
+                          const payment = getDueSellPayment({
+                            id,
+                            status: order.status,
+                            cryptoAmount: order.coin_amount.toString(),
+                            walletAddress: order.wallet_address,
+                            walletAddressTag: order.wallet_address_tag
+                          })
                           pollFailures.finish()
-                          const {
-                            coin_amount: coinAmount,
-                            status,
-                            wallet_address: publicAddress
-                          } = order.data.order
-                          const { multiplier } = getExchangeDenom(
-                            coreWallet.currencyConfig,
-                            tokenId
-                          )
-                          const nativeAmount = mul(
-                            coinAmount.toString(),
-                            multiplier
-                          )
-                          if (status === 'waitingPayment') {
-                            // Launch the SendScene to make payment
-                            const sendParams: SendScene2Params = {
-                              walletId: coreWallet.id,
+                          if (payment != null) {
+                            const { cryptoAmount, depositAddress } = payment
+                            const sendParams = makeSellSendParams(
+                              coreWallet,
                               tokenId,
-                              spendInfo: {
-                                tokenId,
-                                spendTargets: [
-                                  {
-                                    nativeAmount,
-                                    publicAddress
-                                  }
-                                ]
-                              },
-                              lockTilesMap: {
-                                address: true,
-                                amount: true,
-                                wallet: true
-                              },
-                              hiddenFeaturesMap: {
-                                address: true
-                              }
-                            }
+                              payment
+                            )
+
                             const edgeTx = await showUi.send(sendParams)
 
                             // At this point we'll call it success
                             stopPolling()
 
-                            await showUi.trackConversion('Sell_Success', {
-                              conversionValues: {
-                                conversionType: 'sell',
-                                destFiatCurrencyCode: fiatCurrencyCode,
-                                destFiatAmount: priceQuote.fiat_amount,
-                                sourceAmount: new CryptoAmount({
-                                  currencyConfig: coreWallet.currencyConfig,
-                                  tokenId,
-                                  exchangeAmount: coinAmount
-                                }),
-                                fiatProviderId: providerId,
-                                orderId: id
-                              }
-                            })
+                            try {
+                              await showUi.trackConversion('Sell_Success', {
+                                conversionValues: {
+                                  conversionType: 'sell',
+                                  destFiatCurrencyCode: fiatCurrencyCode,
+                                  destFiatAmount: priceQuote.fiat_amount,
+                                  sourceAmount: new CryptoAmount({
+                                    currencyConfig: coreWallet.currencyConfig,
+                                    tokenId,
+                                    exchangeAmount: cryptoAmount
+                                  }),
+                                  fiatProviderId: providerId,
+                                  orderId: id
+                                }
+                              })
+                            } catch (error: unknown) {
+                              console.warn(
+                                `Failed to log Banxa sell: ${String(error)}`
+                              )
+                            }
 
                             // Below is an optional step
                             const { txid } = edgeTx
@@ -1104,7 +1097,7 @@ export const banxaProvider: FiatProviderFactory = {
                               source_address:
                                 segwitAddress?.publicAddress ??
                                 defaultAddress.publicAddress,
-                              destination_address: publicAddress
+                              destination_address: depositAddress
                             }
                             await banxaFetch({
                               method: 'POST',
@@ -1126,12 +1119,12 @@ export const banxaProvider: FiatProviderFactory = {
                             e instanceof Error &&
                             e.message === SendErrorBackPressed
                           ) {
-                            await showUi.exitScene()
+                            await leave()
                           } else if (
                             e instanceof Error &&
                             e.message === SendErrorNoTransaction
                           ) {
-                            await showUi.exitScene()
+                            await leave()
                             await showUi.showToast(
                               lstrings.fiat_plugin_sell_failed_to_send_try_again
                             )
@@ -1153,7 +1146,10 @@ export const banxaProvider: FiatProviderFactory = {
                 }
                 await showUi.openWebView({
                   url: checkoutUrl,
-                  onClose: stopPolling,
+                  onClose: () => {
+                    left = true
+                    stopPolling()
+                  },
                   onUrlChange: handleUrlChangeAsync
                 })
               }
@@ -1187,7 +1183,7 @@ const generateHmac = async (
   )
   // A missing/rejected attestation token returns 403 here; fail loudly rather
   // than parsing an error body as a signature.
-  if (!response.ok) throw new Error('Banxa failed to create HMAC signature')
+  if (!response.ok) throw await makeOrderError('sign a request', response)
   const reply = await response.json()
   const { signature } = asInfoCreateHmacResponse(reply)
 

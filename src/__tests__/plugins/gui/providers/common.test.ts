@@ -145,24 +145,34 @@ describe('makeFailureTracker', () => {
 
   const makeTracker = (
     showAfter?: number
-  ): { shown: string[]; tracker: FailureTracker; warnings: string[] } => {
+  ): {
+    logs: string[]
+    shown: string[]
+    tracker: FailureTracker
+    warnings: string[]
+  } => {
+    const logs: string[] = []
     const shown: string[] = []
     const warnings: string[] = []
     jest.spyOn(console, 'warn').mockImplementation(message => {
       warnings.push(message)
     })
+    jest.spyOn(console, 'log').mockImplementation(message => {
+      logs.push(message)
+    })
     const tracker = makeFailureTracker({
       name: 'Poll',
+      isQuiet: error => String(error).includes('busy'),
       show: error => {
         shown.push(String(error))
       },
       showAfter
     })
-    return { shown, tracker, warnings }
+    return { logs, shown, tracker, warnings }
   }
 
   it('shows and logs each distinct cause once, with a count', () => {
-    const { shown, tracker, warnings } = makeTracker()
+    const { logs, shown, tracker, warnings } = makeTracker()
     tracker.fail(new Error('offline'))
     tracker.fail(new Error('offline'))
     tracker.fail(new Error('refused'))
@@ -172,8 +182,34 @@ describe('makeFailureTracker', () => {
     expect(shown).toEqual(['Error: offline', 'Error: refused'])
     expect(warnings).toEqual([
       'Poll failed: Error: offline',
-      'Poll failed: Error: refused',
-      'Poll ended after 4 failures in a row'
+      'Poll failed: Error: refused'
+    ])
+    expect(logs).toEqual(['Poll ended after 4 failures in a row'])
+  })
+
+  it('logs a cause again after a recovery, but does not show it again', () => {
+    const { shown, tracker, warnings } = makeTracker()
+    tracker.fail(new Error('offline'))
+    tracker.finish()
+    tracker.fail(new Error('offline'))
+    expect(shown).toEqual(['Error: offline'])
+    expect(warnings).toEqual([
+      'Poll failed: Error: offline',
+      'Poll failed: Error: offline'
+    ])
+  })
+
+  it('does not count quiet failures toward showing', () => {
+    const { shown, tracker, warnings } = makeTracker(2)
+    tracker.fail(new Error('busy'))
+    tracker.fail(new Error('busy'))
+    tracker.fail(new Error('offline'))
+    expect(shown).toEqual([])
+    tracker.fail(new Error('offline'))
+    expect(shown).toEqual(['Error: offline'])
+    expect(warnings).toEqual([
+      'Poll failed: Error: busy',
+      'Poll failed: Error: offline'
     ])
   })
 

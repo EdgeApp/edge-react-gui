@@ -14,6 +14,7 @@ import type {
 } from '../../../../plugins/gui/fiatPluginTypes'
 import type { FiatProviderFactoryParams } from '../../../../plugins/gui/fiatProviderTypes'
 import { banxaProvider } from '../../../../plugins/gui/providers/banxaProvider'
+import { RETURN_URL_SUCCESS } from '../../../../plugins/gui/providers/common'
 import type { FiatPluginOpenWebViewParams } from '../../../../plugins/gui/scenes/FiatPluginWebView'
 import {
   FAKE_TX,
@@ -21,8 +22,9 @@ import {
   getConfirmations,
   makeFakeInfoServer,
   makeInfoReply,
+  makeLegacyOrder,
   PAYABLE_ORDER,
-  SELL_RETURN_URL
+  UNBOUND_WARNING
 } from '../../../../util/fake/fakeBanxaOrders'
 import {
   type FakeFetchCall,
@@ -74,18 +76,6 @@ let refuseLegacyOrder = false
 
 /** How Banxa's older API answers about `legacy-1`. */
 let legacyOrder: (() => Response | Promise<Response>) | undefined
-
-const makeLegacyOrder = (status: string): Response =>
-  makeTextResponse(200, {
-    data: {
-      order: {
-        id: 'legacy-1',
-        coin_amount: 0.0015,
-        status,
-        wallet_address: 'legacy-deposit'
-      }
-    }
-  })
 
 const fakeBanxa = ({ url }: FakeFetchCall): Response | Promise<Response> => {
   const { pathname, searchParams } = new URL(url)
@@ -369,7 +359,7 @@ describe('banxaProvider orders', () => {
     send.mockResolvedValue(FAKE_TX)
     await approve('sell', 200, checkout)
     mockInfoServer(PAYABLE_ORDER)
-    await openWebView.mock.calls[0][0].onUrlChange?.(SELL_RETURN_URL)
+    await openWebView.mock.calls[0][0].onUrlChange?.(RETURN_URL_SUCCESS)
 
     expect(send).toHaveBeenCalledTimes(1)
     expect(send.mock.calls[0][0]).toMatchObject({
@@ -408,20 +398,22 @@ describe('banxaProvider orders', () => {
     expect(openWebView.mock.calls[0][0].url).toBe('https://banxa.test/legacy')
   })
 
-  it('passes on a failed lookup of an older buy', async () => {
+  it('retries a failed lookup of an older buy', async () => {
     await approve('buy', 404, 'Not found')
     const { deeplinkHandler } = openExternalWebView.mock.calls[0][0]
-    await expect(
-      deeplinkHandler?.({
-        type: 'fiatProvider',
-        path: '',
-        direction: 'buy',
-        providerId: 'banxa',
-        query: { status: 'success' },
-        uri: 'https://deep.edge.app/fiatprovider/buy/banxa'
-      })
-    ).rejects.toThrow('Unexpected fetch')
+    const link = {
+      type: 'fiatProvider',
+      path: '',
+      direction: 'buy',
+      providerId: 'banxa',
+      query: { status: 'success' },
+      uri: 'https://deep.edge.app/fiatprovider/buy/banxa'
+    } as const
+    await expect(deeplinkHandler?.(link)).rejects.toThrow('Unexpected fetch')
     expect(trackConversion).not.toHaveBeenCalled()
+    legacyOrder = () => makeLegacyOrder('complete')
+    await deeplinkHandler?.(link)
+    expect(trackConversion).toHaveBeenCalledTimes(1)
   })
 
   it('shows a failing check of an older sell once', async () => {
@@ -478,6 +470,85 @@ describe('banxaProvider orders', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
+  it('ignores a check of an older sell that fails after closing', async () => {
+    let fail: ((error: Error) => void) | undefined
+    legacyOrder = async () =>
+      await new Promise<Response>((_resolve, reject) => {
+        fail = reject
+      })
+    await pollOlderSell(async webView => {
+      await jest.advanceTimersByTimeAsync(3000)
+      webView.onClose?.()
+      fail?.(new Error('offline'))
+      await jest.advanceTimersByTimeAsync(3000)
+    })
+    expect(fail).toBeDefined()
+    expect(showError).not.toHaveBeenCalled()
+    expect(warnings).toEqual([UNBOUND_WARNING])
+  })
+
+  it.each(['success', 'cancel', 'fail'])(
+    'leaves an older sell once when its %s return repeats',
+    async kind => {
+      await pollOlderSell(async webView => {
+        const returnUrl = `https://deep.edge.app/redirect/${kind}/`
+        await Promise.all([
+          webView.onUrlChange?.(returnUrl),
+          webView.onUrlChange?.(returnUrl)
+        ])
+        await webView.onUrlChange?.(returnUrl)
+      })
+      expect(exitScene).toHaveBeenCalledTimes(1)
+      expect(showToast).toHaveBeenCalledTimes(kind === 'success' ? 0 : 1)
+    }
+  )
+
+  it.each([{ wallet_address: null }, { coin_amount: 0 }])(
+    'does not pay an older sell with %j',
+    async missing => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+      legacyOrder = async () => makeLegacyOrder('waitingPayment', missing)
+      await pollOlderSell(async () => {
+        await jest.advanceTimersByTimeAsync(3000 * 4)
+      })
+      expect(send).not.toHaveBeenCalled()
+      expect(showError).toHaveBeenCalledTimes(1)
+      warn.mockRestore()
+    }
+  )
+
+  it('confirms an older sell even when logging it fails', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    trackConversion.mockRejectedValueOnce(new Error('No analytics'))
+    legacyOrder = async () => makeLegacyOrder('waitingPayment')
+    await pollOlderSell(async () => {
+      await jest.advanceTimersByTimeAsync(3000)
+    })
+    expect(warn).toHaveBeenCalledWith(
+      'Failed to log Banxa sell: Error: No analytics'
+    )
+    // The fake Banxa refuses it, which shows that the request was made:
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('Failed to confirm Banxa order legacy-1')
+    )
+    expect(showError).not.toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
+  it('says why the info server did not sign a request', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    await pollOlderSell(async () => {
+      mockFetchInfo.mockImplementation(async () =>
+        makeInfoReply(403, { success: false, message: 'Not attested' })
+      )
+      await jest.advanceTimersByTimeAsync(3000)
+    })
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/sign a request \(status 403\).*Not attested/)
+    )
+    warn.mockRestore()
+  })
+
   it('logs an older sell that Banxa does not confirm', async () => {
     send.mockResolvedValue(FAKE_TX)
     legacyOrder = () => makeLegacyOrder('waitingPayment')
@@ -486,6 +557,7 @@ describe('banxaProvider orders', () => {
     })
     expect(send).toHaveBeenCalledTimes(1)
     expect(warnings).toEqual([
+      UNBOUND_WARNING,
       expect.stringContaining(
         'Failed to confirm Banxa order legacy-1 with transaction txid-1'
       )

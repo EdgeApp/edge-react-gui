@@ -707,6 +707,15 @@ describe('fetchInfoOnce', () => {
     }
   })
 
+  it('refuses an empty server list', async () => {
+    configureNetwork({ resolveServers: async () => [] })
+    const doFetch = jest.fn() as unknown as EdgeFetchFunction
+    await expect(fetchInfoOnce('v1/thing', undefined, doFetch)).rejects.toThrow(
+      'No servers configured for v1/thing'
+    )
+    expect(doFetch).not.toHaveBeenCalled()
+  })
+
   it('does not ask the next server when the first drops the request', async () => {
     const doFetch = jest.fn(async () => {
       throw new Error('Network request failed')
