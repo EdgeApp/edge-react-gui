@@ -9,15 +9,10 @@ import {
   jest
 } from '@jest/globals'
 import { act, render } from '@testing-library/react-native'
-import { asDate, asObject, asOptional, asString, asUnknown } from 'cleaners'
 import {
-  addEdgeCorePlugins,
   type EdgeAccount,
   type EdgeContext,
   type EdgeCurrencyWallet,
-  type EdgeSwapPlugin,
-  lockEdgeCorePlugins,
-  makeFakeEdgeWorld,
   SwapCurrencyError
 } from 'edge-core-js'
 import * as React from 'react'
@@ -35,7 +30,11 @@ import { ethCurrencyInfo } from '../../util/fake/fakeEthInfo'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 import { fakeRootState } from '../../util/fake/fakeRootState'
 import { fakeEdgeAppSceneProps } from '../../util/fake/fakeSceneProps'
-import fakeUser from '../../util/fake/fakeUserDump.json'
+import {
+  fakeHoudiniChains,
+  makeFakeHoudiniPlugin,
+  makeFakeSwapWorld
+} from '../../util/fake/fakeSwapWorld'
 import { asHoudiniChains } from '../../util/houdiniChains'
 
 jest.useRealTimers()
@@ -50,45 +49,16 @@ jest.mock('../../actions/SettingsActions', () => ({
 }))
 
 const EVM_ADDRESS = '0xF0825Aec2c79189C6bB1FEe9293F9478103c9B9e'
-const USDT_TOKEN_ID = 'dac17f958d2ee523a2206206994597c13d831ec7'
 
-const houdiniChains = asHoudiniChains({
-  bitcoin: {
-    memoNeeded: false,
-    addressValidation: '^bc1[a-z0-9]{39}$',
-    coin: { hasSelfPrivate: true },
-    tokens: {}
-  },
-  ethereum: {
-    memoNeeded: false,
-    addressValidation: '^(0x)[0-9A-Za-z]{40}$',
-    coin: { hasSelfPrivate: true },
-    tokens: { [USDT_TOKEN_ID]: { hasSelfPrivate: true } }
-  }
-})
+const houdiniChains = asHoudiniChains(fakeHoudiniChains)
 
 /**
  * The swap provider the sheet names. It declines every pair, so no quote
  * lands, which leaves the sheet and its decline as the only things a test
  * watches.
  */
-const fakeHoudiniPlugin: EdgeSwapPlugin = {
-  swapInfo: { pluginId: 'houdini', displayName: 'Houdini', supportEmail: '' },
-  async fetchSwapQuote(request) {
-    throw new SwapCurrencyError(fakeHoudiniPlugin.swapInfo, request)
-  }
-}
-
-const asUserDump = asObject({
-  loginKey: asString,
-  data: asObject({
-    username: asString,
-    lastLogin: asOptional(asDate),
-    loginId: asString,
-    loginKey: asString,
-    repos: asObject(asObject(asUnknown)),
-    server: asUnknown
-  })
+const fakeHoudiniPlugin = makeFakeHoudiniPlugin(async request => {
+  throw new SwapCurrencyError(fakeHoudiniPlugin.swapInfo, request)
 })
 
 let context: EdgeContext | undefined
@@ -97,28 +67,15 @@ let btcWallet: EdgeCurrencyWallet | undefined
 let ethWallet: EdgeCurrencyWallet | undefined
 
 beforeAll(async () => {
-  const dump = asUserDump(fakeUser)
-  addEdgeCorePlugins({
+  const world = await makeFakeSwapWorld({
     bitcoin: makeFakePlugin(btcCurrencyInfo),
     ethereum: makeFakePlugin(ethCurrencyInfo),
     houdini: fakeHoudiniPlugin
   })
-  lockEdgeCorePlugins()
-
-  const world = await makeFakeEdgeWorld([dump.data], {})
-  context = await world.makeEdgeContext({
-    apiKey: '',
-    appId: '',
-    plugins: { bitcoin: true, ethereum: true, houdini: true }
-  })
-  account = await context.loginWithKey('bob', dump.loginKey)
-  const btcInfo = account.getFirstWalletInfo('wallet:bitcoin')
-  const ethInfo = account.getFirstWalletInfo('wallet:ethereum')
-  if (btcInfo == null || ethInfo == null) {
-    throw new Error('Unable to get wallet info')
-  }
-  btcWallet = await account.waitForCurrencyWallet(btcInfo.id)
-  ethWallet = await account.waitForCurrencyWallet(ethInfo.id)
+  context = world.context
+  account = world.account
+  btcWallet = world.btcWallet
+  ethWallet = world.ethWallet
 })
 
 afterAll(async () => {

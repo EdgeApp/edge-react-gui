@@ -9,18 +9,13 @@ import {
   jest
 } from '@jest/globals'
 import { act, fireEvent, render } from '@testing-library/react-native'
-import { asDate, asObject, asOptional, asString, asUnknown } from 'cleaners'
-import {
-  addEdgeCorePlugins,
-  type EdgeAccount,
-  type EdgeContext,
-  type EdgeCurrencyEngine,
-  type EdgeCurrencyPlugin,
-  type EdgeCurrencyWallet,
-  type EdgeSwapPlugin,
-  type EdgeSwapRequest,
-  lockEdgeCorePlugins,
-  makeFakeEdgeWorld
+import type {
+  EdgeAccount,
+  EdgeContext,
+  EdgeCurrencyEngine,
+  EdgeCurrencyPlugin,
+  EdgeCurrencyWallet,
+  EdgeSwapRequest
 } from 'edge-core-js'
 import * as React from 'react'
 import { TextInput } from 'react-native'
@@ -46,7 +41,11 @@ import { ethCurrencyInfo } from '../../util/fake/fakeEthInfo'
 import { FakeProviders, type FakeState } from '../../util/fake/FakeProviders'
 import { fakeRootState } from '../../util/fake/fakeRootState'
 import { fakeEdgeAppSceneProps } from '../../util/fake/fakeSceneProps'
-import fakeUser from '../../util/fake/fakeUserDump.json'
+import {
+  fakeHoudiniChains,
+  makeFakeHoudiniPlugin,
+  makeFakeSwapWorld
+} from '../../util/fake/fakeSwapWorld'
 import { asHoudiniChains } from '../../util/houdiniChains'
 
 jest.useRealTimers()
@@ -58,20 +57,9 @@ const BTC_BALANCE = '130000000'
 const BTC_ADDRESS = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq'
 
 const houdiniChains = asHoudiniChains({
+  ...fakeHoudiniChains,
   avalanche: {
     memoNeeded: true,
-    addressValidation: '^(0x)[0-9A-Za-z]{40}$',
-    coin: { hasSelfPrivate: true },
-    tokens: {}
-  },
-  bitcoin: {
-    memoNeeded: false,
-    addressValidation: '^bc1[a-z0-9]{39}$',
-    coin: { hasSelfPrivate: true },
-    tokens: {}
-  },
-  ethereum: {
-    memoNeeded: false,
     addressValidation: '^(0x)[0-9A-Za-z]{40}$',
     coin: { hasSelfPrivate: true },
     tokens: {}
@@ -122,41 +110,24 @@ const slowBtcPlugin: EdgeCurrencyPlugin = {
   }
 }
 
-const fakeHoudiniPlugin: EdgeSwapPlugin = {
-  swapInfo: { pluginId: 'houdini', displayName: 'Houdini', supportEmail: '' },
-  async fetchSwapQuote(request) {
-    requests.push(request)
-    await quoteGate
-    return {
-      swapInfo: fakeHoudiniPlugin.swapInfo,
-      request,
-      isEstimate: false,
-      fromNativeAmount:
-        request.quoteFor === 'from' ? request.nativeAmount : '100000000',
-      toNativeAmount:
-        request.quoteFor === 'to'
-          ? request.nativeAmount
-          : '20000000000000000000',
-      networkFee: { currencyCode: 'BTC', nativeAmount: '1000', tokenId: null },
-      pluginId: 'houdini',
-      approve: async () => {
-        throw new Error('Not approved in this test')
-      },
-      close: async () => {}
-    }
+const fakeHoudiniPlugin = makeFakeHoudiniPlugin(async request => {
+  requests.push(request)
+  await quoteGate
+  return {
+    swapInfo: fakeHoudiniPlugin.swapInfo,
+    request,
+    isEstimate: false,
+    fromNativeAmount:
+      request.quoteFor === 'from' ? request.nativeAmount : '100000000',
+    toNativeAmount:
+      request.quoteFor === 'to' ? request.nativeAmount : '20000000000000000000',
+    networkFee: { currencyCode: 'BTC', nativeAmount: '1000', tokenId: null },
+    pluginId: 'houdini',
+    approve: async () => {
+      throw new Error('Not approved in this test')
+    },
+    close: async () => {}
   }
-}
-
-const asUserDump = asObject({
-  loginKey: asString,
-  data: asObject({
-    username: asString,
-    lastLogin: asOptional(asDate),
-    loginId: asString,
-    loginKey: asString,
-    repos: asObject(asObject(asUnknown)),
-    server: asUnknown
-  })
 })
 
 let context: EdgeContext | undefined
@@ -165,8 +136,7 @@ let btcWallet: EdgeCurrencyWallet | undefined
 let ethWallet: EdgeCurrencyWallet | undefined
 
 beforeAll(async () => {
-  const dump = asUserDump(fakeUser)
-  addEdgeCorePlugins({
+  const world = await makeFakeSwapWorld({
     // The test account holds no wallet of this type:
     avalanche: makeFakePlugin({
       ...avaxCurrencyInfo,
@@ -176,22 +146,10 @@ beforeAll(async () => {
     ethereum: makeFakePlugin(ethCurrencyInfo),
     houdini: fakeHoudiniPlugin
   })
-  lockEdgeCorePlugins()
-
-  const world = await makeFakeEdgeWorld([dump.data], {})
-  context = await world.makeEdgeContext({
-    apiKey: '',
-    appId: '',
-    plugins: { avalanche: true, bitcoin: true, ethereum: true, houdini: true }
-  })
-  account = await context.loginWithKey('bob', dump.loginKey)
-  const btcInfo = account.getFirstWalletInfo('wallet:bitcoin')
-  const ethInfo = account.getFirstWalletInfo('wallet:ethereum')
-  if (btcInfo == null || ethInfo == null) {
-    throw new Error('Unable to get wallet info')
-  }
-  btcWallet = await account.waitForCurrencyWallet(btcInfo.id)
-  ethWallet = await account.waitForCurrencyWallet(ethInfo.id)
+  context = world.context
+  account = world.account
+  btcWallet = world.btcWallet
+  ethWallet = world.ethWallet
 })
 
 afterAll(async () => {
