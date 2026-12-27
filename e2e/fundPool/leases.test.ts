@@ -1595,7 +1595,12 @@ describe('a retirement', () => {
     pool.startJobs()
     pool.logs.length = 0
     await pool.clock.pass(4 * MINUTES)
-    assert.match(pool.logs.join(), /has not loaded every wallet/)
+    // With its id, for a person who has to archive one that never loads:
+    assert.ok(
+      pool.logs.some(line =>
+        line.endsWith(`has not loaded every wallet: ${made.id}`)
+      )
+    )
     await pool.clock.pass(20 * MINUTES)
     assert.equal(pool.fake.count('createCurrencyWallet'), 1)
     assert.equal(entries(pool, 'replaced'), 0)
