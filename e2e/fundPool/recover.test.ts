@@ -1838,6 +1838,57 @@ describe('the archive', () => {
     }
   })
 
+  /** Keys with money that the upkeep has to finish, all due now. */
+  const dueOnXrp = async (
+    count: number
+  ): Promise<{ pool: Pool; wallets: FakeWallet[] }> => {
+    const pool = await poolOf('ripple')
+    const chain = pool.fake.chain('ripple')
+    chain.down = true
+    const keys = Array.from({ length: count }, () =>
+      keyOf(pool, 'ripple', 50000)
+    )
+    await ends(pool, ...keys)
+    chain.down = false
+    await pool.clock.pass(4 * DAYS)
+    return { pool, wallets: imported(pool) }
+  }
+
+  it('is made in one pass for many wallets, and holds up no payment', async () => {
+    const { pool, wallets } = await dueOnXrp(20)
+    assert.equal(wallets.length, 20)
+    pool.startJobs()
+    await pool.clock.pass(MINUTES)
+    // It waits for one turn at most, and then has its own:
+    const minutes = await pool.clock.minutes(pool.pay('ripple'))
+    assert.ok(minutes <= 1, String(minutes))
+    assert.ok(wallets.some(({ archived }) => !archived))
+    await pool.clock.pass(30 * MINUTES)
+    assert.ok(wallets.every(({ archived }) => archived))
+    assert.equal(sentHome(pool).length, 20)
+  })
+
+  it('has those that wait to send end at a stop', async () => {
+    const { pool, wallets } = await dueOnXrp(3)
+    pool.fake.next('broadcastTx', { how: 'slow', ms: 40 * SECONDS })
+    pool.startJobs()
+    while (sentHome(pool).length === 0) await pool.clock.pass(SECONDS)
+    const before = pool.logs.length
+    pool.stopping.begin()
+    await pool.clock.idle()
+    const left = (): string[] =>
+      pool.logs.slice(before).filter(line => line.includes('is not finished'))
+    // The one that is being sent goes on:
+    assert.equal(left().length, 2)
+    await pool.clock.pass(5 * MINUTES)
+    assert.equal(left().length, 3)
+    assert.deepEqual(
+      [sentHome(pool).length, entries(pool, 'sent').length],
+      [1, 1]
+    )
+    assert.ok(wallets.every(({ archived }) => !archived))
+  })
+
   it('is entered once when the list of wallets is older', async () => {
     const pool = await poolOf('stellar')
     pool.fake.next('changeWalletStates', refuse('NETWORK_ERROR'))
