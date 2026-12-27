@@ -1755,28 +1755,35 @@ describe('a wallet’s whole balance', () => {
   it('is not made current, or changed, after its limit or a stop', async () => {
     for (const ends of ['limit', 'stop']) {
       const pool = await withSpendWallet('solana')
+      pool.fake.wallet('spend').held.add('balance')
       let prepared = 0
       const work = pool.spender.makeAllCurrent({
         walletIds: ['spend'],
         made: new Set(),
-        limitMs: 30 * SECONDS,
+        limitMs: MINUTES,
         prepare: async () => {
           prepared += 1
           return false
         }
       })
-      pool.fake.next('currencyWallets', { how: 'slow', ms: 25 * SECONDS })
-      pool.fake.next('resync', { how: 'slow', ms: 10 * SECONDS })
-      await pool.clock.pass(20 * SECONDS)
+      await pool.clock.pass(2 * MINUTES)
+      await work
+      // The last look is answered when the reading's 45 minutes are over:
+      const wallet = pool.fake.wallet('spend')
+      await pool.clock.pass(42 * MINUTES + 50 * SECONDS)
+      pool.fake.next('wallet', { how: 'slow', ms: 25 * SECONDS })
+      await pool.clock.pass(9 * SECONDS)
+      const before = prepared
+      wallet.held.clear()
       if (ends === 'stop') pool.stopping.begin()
-      await pool.clock.run(work.catch(() => {}))
-      await pool.clock.pass(MINUTES)
-      assert.equal(prepared, 0, ends)
+      await pool.clock.pass(2 * MINUTES)
+      assert.equal(prepared, before, ends)
       assert.equal(pool.spender.isCurrent('spend'), false, ends)
+      assert.equal(pool.fake.count('resync'), 1)
     }
   })
 
-  it('is made by one reading when all wallets are read behind a slow one', async () => {
+  it('is made by the reading under way when all wallets are read', async () => {
     const pool = await withSpendWallet('solana')
     const wallet = pool.fake.wallet('spend')
     wallet.held.add('balance')
@@ -1789,11 +1796,97 @@ describe('a wallet’s whole balance', () => {
       prepare: async () => false
     })
     await pool.clock.pass(2 * MINUTES)
-    assert.equal(pool.fake.count('resync'), 2)
     wallet.held.clear()
-    await pool.clock.run(all)
+    assert.deepEqual(await pool.clock.run(all), new Map())
     assert.equal(pool.spender.isCurrent('spend'), true)
+    assert.equal(pool.fake.count('resync'), 1)
+  })
+
+  it('is kept once when nobody waited for it, and not for long', async () => {
+    const pool = await withSpendWallet('solana')
+    const wallet = pool.fake.wallet('spend')
+    const readAll = async (): Promise<number> => {
+      const late = await pool.clock.run(
+        pool.spender.makeAllCurrent({
+          walletIds: ['spend'],
+          made: new Set(),
+          limitMs: 10 * MINUTES,
+          prepare: async () => false
+        })
+      )
+      assert.equal(late.size, wallet.held.size)
+      return pool.fake.count('resync')
+    }
+    const readLate = async (): Promise<number> => {
+      wallet.held.add('balance')
+      const resyncs = await readAll()
+      wallet.held.clear()
+      await pool.clock.pass(5 * MINUTES)
+      return resyncs
+    }
+    assert.equal(await readLate(), 1)
+    await pool.clock.pass(70 * MINUTES)
+    assert.equal(await readAll(), 1)
+    // The next one is not given what this one was:
+    assert.equal(await readAll(), 2)
+    assert.equal(await readLate(), 3)
+    await pool.clock.pass(80 * MINUTES)
+    assert.equal(await readAll(), 4)
+  })
+
+  it('says why it is late, also when nobody waits any more', async () => {
+    const pool = await withSpendWallet('solana')
+    const wallet = pool.fake.wallet('spend')
+    wallet.held.add('balance')
+    const read = async (): Promise<unknown> =>
+      await pool.clock.run(
+        pool.spender.makeCurrent('spend').catch((error: unknown) => error)
+      )
+    assert.match(String(await read()), /in time/)
+    assert.deepEqual(pool.logs, [])
+    pool.fake.next(
+      'wallet',
+      ...Array(1000).fill({ ...broadcastFailed(), code: 'INTERNAL_ERROR' })
+    )
+    await pool.clock.pass(10 * MINUTES)
+    // Once, however often it failed:
+    assert.equal(pool.logs.length, 1)
+    assert.match(pool.logs[0], /Wallet spend is not read: .*INTERNAL_ERROR/)
+    assert.match(String(await read()), /INTERNAL_ERROR/)
+    // It is over at its limit, which the next one to ask is told with it:
+    await pool.clock.pass(35 * MINUTES)
+    assert.match(pool.logs[1], /in 45 minutes: .*INTERNAL_ERROR/)
+    pool.fake.clearFaults()
+    assert.match(String(await read()), /in 45 minutes: .*INTERNAL_ERROR/)
+    assert.doesNotMatch(String(await read()), /in 45 minutes/)
     assert.equal(pool.fake.count('resync'), 2)
+  })
+
+  it('is over when the engine starts again and nobody waits', async () => {
+    const pool = await withSpendWallet('solana')
+    const wallet = pool.fake.wallet('spend')
+    wallet.held.add('balance')
+    await pool.clock.run(codeOf(pool.spender.makeCurrent('spend')))
+    pool.fake.restart()
+    await pool.clock.pass(10 * MINUTES)
+    assert.equal(pool.fake.count('resync'), 1)
+    wallet.held.clear()
+    await pool.clock.run(pool.spender.makeCurrent('spend'))
+    assert.equal(pool.fake.count('resync'), 2)
+  })
+
+  it('waits five minutes after a resync that failed', async () => {
+    const pool = await withSpendWallet('solana')
+    pool.fake.next('resync', { how: 'work, then hang' }, broadcastFailed())
+    const read = async (): Promise<string> =>
+      await pool.clock.run(codeOf(pool.spender.makeCurrent('spend')))
+    assert.equal(await read(), 'engine unavailable')
+    assert.equal(pool.fake.count('resync'), 1)
+    assert.equal(await read(), 'refused by the engine')
+    assert.equal(pool.fake.count('resync'), 2)
+    await pool.clock.pass(8 * MINUTES)
+    assert.equal(pool.fake.count('resync'), 3)
+    assert.equal(pool.spender.isCurrent('spend'), true)
   })
 
   it('is refused when the engine restarted since it was read', async () => {

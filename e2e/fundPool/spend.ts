@@ -58,6 +58,14 @@ const POLL_MS = 5 * SECONDS
 const VIEW_MS = 3 * MINUTES
 /** How long a wallet has to read the chain, also when nobody waits any more. */
 const READ_MS = 45 * MINUTES
+/** After a resync that failed, since it may be under way all the same. */
+const RESYNC_AGAIN_MS = 5 * MINUTES
+/**
+ * How old a view can be that was read to its end after everybody had stopped
+ * waiting, for the next one to ask for it. It covers a slow read and the hour
+ * between two looks of the upkeep.
+ */
+const KEPT_MS = 2 * READ_MS
 /** No try of a turn starts later than this into it, but the first. */
 const TRIES_MS = 3 * MINUTES
 const QUEUE_MS = 5 * MINUTES
@@ -260,6 +268,10 @@ interface View {
   /** The tokens that it had by then. It shows no other one's balance. */
   tokens: string
   current: boolean
+  /** It became current with nobody waiting, and nobody has asked since. */
+  kept: boolean
+  /** No resync before this, when the last one failed. */
+  resyncAt: number
 }
 
 /** Tokens as one text, whatever their order. */
@@ -269,14 +281,24 @@ const textOf = (tokenIds: readonly string[]): string =>
 /** How a try to broadcast a payment ended. */
 type Broadcast = { txid: string } | { txid: null; error: unknown }
 
-/** One wait for a wallet's view. */
+/** A wallet that is reading the chain. `awaitViews` has the rule. */
 interface Reading {
   walletId: string
   /** The wallet was just made, so what it reads first is new. */
   isNew: boolean
+  prepare?: ViewsOrder['prepare']
   view?: View
+  /** When it began, or began again with a new view. */
+  at: number
+  /** How many wait for it. */
+  waiting: number
   /** Why the last look at it failed. */
   error?: unknown
+  /** The last failure that was logged. */
+  logged?: string
+  /** Resolves when it is over, whether the view is current or not. */
+  over: Promise<void>
+  end: () => void
 }
 
 /** Several wallets whose views are made current in one wait. */
@@ -295,11 +317,10 @@ export interface ViewsOrder {
 export class Spender {
   private readonly queues = new Map<string, Place[]>()
   private readonly views = new Map<string, View>()
-  /** The readings that `makeCurrent` began, by wallet. */
-  private readonly readings = new Map<
-    string,
-    { work: Promise<void>; limit: { passed: boolean } }
-  >()
+  /** The readings under way, by wallet. */
+  private readonly readings = new Map<string, Reading>()
+  /** Why a wallet's last reading ended unread, until a caller is told. */
+  private readonly unread = new Map<string, SpendRefused>()
 
   /** Every address that a wallet is known to have had, by its id. */
   private readonly addresses = new Map<string, Set<string>>()
@@ -1211,9 +1232,7 @@ export class Spender {
    * next payment, until the wallet has other tokens, or until the engine or
    * the service restarts. One begun before `since` is not good enough.
    *
-   * It waits three minutes and no more. The reading goes on without it, and
-   * the next one to ask joins it: a long history that is read from its start
-   * each time would never come to its end.
+   * It waits three minutes and no more.
    */
   async makeCurrent(walletId: string, since = 0): Promise<void> {
     const { clock, engine, ledger, stopping } = this.parts
@@ -1233,84 +1252,121 @@ export class Spender {
       ) {
         return
       }
-      const wait = { passed: false }
-      await new Promise<void>((resolve, reject) => {
-        const cancel = clock.after(VIEW_MS, () => {
-          wait.passed = true
-          reject(tooSlow())
-        })
-        this.joinReading(walletId, quietAt, wait)
-          .then(resolve, reject)
-          .finally(cancel)
+      const late = await this.awaitViews([walletId], quietAt, {
+        limitMs: VIEW_MS
       })
+      if (late.has(walletId)) throw late.get(walletId)
     })
-  }
-
-  /** Waits for a wallet's reading, which it begins if there is none. */
-  private async joinReading(
-    walletId: string,
-    since: number,
-    wait: { passed: boolean }
-  ): Promise<void> {
-    const underWay = this.readings.get(walletId)
-    if (underWay != null) {
-      await underWay.work
-      if (wait.passed || this.isSince(walletId, since)) return
-      await this.joinReading(walletId, since, wait)
-      return
-    }
-    const limit = { passed: false }
-    const cancel = this.parts.clock.after(READ_MS, () => {
-      limit.passed = true
-    })
-    const work = this.pollView({ walletId, isNew: false }, limit).finally(
-      () => {
-        cancel()
-        this.endReading(walletId, limit)
-      }
-    )
-    this.readings.set(walletId, { work, limit })
-    await work
-  }
-
-  /** Ends a wallet's reading, or only that one with this limit. */
-  private endReading(walletId: string, limit?: { passed: boolean }): void {
-    const reading = this.readings.get(walletId)
-    if (reading == null || (limit ?? reading.limit) !== reading.limit) return
-    reading.limit.passed = true
-    this.readings.delete(walletId)
   }
 
   /**
-   * The same for several wallets, with one look at all of them every five
-   * seconds. Each one is read again, whatever it had read before. It is over
-   * when every view is current, or at the limit: ask
-   * `isCurrent` which ones are. Answers why the last look at a wallet failed.
+   * `makeCurrent` for several wallets, with one look at all of them every five
+   * seconds. A view that an earlier caller was given will not do for this one.
+   * Answers why each wallet that is not read by the limit is not.
    */
   async makeAllCurrent(order: ViewsOrder): Promise<Map<string, unknown>> {
-    const { clock, stopping } = this.parts
-    const limit = { passed: false }
-    const readings = [...order.walletIds].map(
-      (walletId): Reading => ({ walletId, isNew: order.made.has(walletId) })
+    return await this.parts.stopping.whileRunning(
+      async () =>
+        await this.awaitViews(order.walletIds, this.now() - KEPT_MS, order)
     )
-    // Two readings of one wallet would begin each other's view again:
-    for (const { walletId } of readings) this.endReading(walletId)
-    await stopping.whileRunning(async () => {
-      await new Promise<void>((resolve, reject) => {
-        const cancel = clock.after(order.limitMs, () => {
-          limit.passed = true
-          resolve()
-        })
-        this.pollViews(new Set(readings), order.prepare, limit)
-          .then(resolve, reject)
-          .finally(cancel)
+  }
+
+  /**
+   * The one rule for reading a wallet:
+   *
+   *   - A reading goes on for up to its 45 minutes, whoever stopped waiting. A
+   *     long history that is read from its start for each caller would never
+   *     come to its end.
+   *   - A later caller joins the reading while it runs. What it read with
+   *     nobody waiting is kept for the next caller, if it was begun recently
+   *     enough for that one. In all other cases a new reading begins, with a
+   *     resync: an engine whose nodes are gone goes on showing an old view.
+   *   - A look that fails does not end it, and is made again. A new engine has
+   *     read nothing, so its start does: the reading begins again for those
+   *     who wait for it, and is over when nobody does.
+   *   - What holds it up is logged when nobody waits, and is told to a caller
+   *     whose wait runs out. What ended it is logged, and told to the next one.
+   */
+  private async awaitViews(
+    walletIds: Iterable<string>,
+    since: number,
+    order: Pick<ViewsOrder, 'limitMs'> & Partial<ViewsOrder>
+  ): Promise<Map<string, unknown>> {
+    const { clock, stopping } = this.parts
+    const all = [...new Set(walletIds)]
+    const late = new Map<string, unknown>()
+    let isLate = false
+    let cancel = (): void => {}
+    const limit = new Promise<void>(resolve => {
+      cancel = clock.after(order.limitMs, () => {
+        isLate = true
+        resolve()
       })
     })
-    return new Map(
-      readings.flatMap(({ walletId, error }) =>
-        error == null ? [] : [[walletId, error]]
-      )
+    this.beginReadings(all, since, order)
+    await Promise.all(
+      all.map(async walletId => {
+        let error: unknown
+        for (;;) {
+          const reading = this.readings.get(walletId)
+          if (reading == null) {
+            this.beginReadings([walletId], since, order)
+            continue
+          }
+          reading.waiting += 1
+          await Promise.race([reading.over, limit])
+          reading.waiting -= 1
+          if (this.isCurrent(walletId) && this.isSince(walletId, since)) return
+          error = reading.error
+          if (isLate || stopping.begun) break
+        }
+        late.set(walletId, error ?? this.unread.get(walletId) ?? tooSlow())
+        if (error == null) this.unread.delete(walletId)
+      })
     )
+    cancel()
+    return late
+  }
+
+  /** Begins a reading of each wallet that has none under way. */
+  private beginReadings(
+    walletIds: string[],
+    since: number,
+    { made, prepare }: Partial<ViewsOrder>
+  ): void {
+    const begun: Reading[] = []
+    for (const walletId of walletIds) {
+      const underWay = this.readings.get(walletId)
+      if (underWay != null) {
+        underWay.prepare ??= prepare
+        continue
+      }
+      const view = this.views.get(walletId)
+      const isKept =
+        view?.kept === true && this.isCurrent(walletId) && view.at >= since
+      let end = (): void => {}
+      const over = new Promise<void>(resolve => {
+        end = resolve
+      })
+      const reading: Reading = {
+        walletId,
+        isNew: made?.has(walletId) === true,
+        prepare,
+        view: isKept ? view : undefined,
+        at: this.now(),
+        waiting: 0,
+        over,
+        end
+      }
+      this.readings.set(walletId, reading)
+      begun.push(reading)
+    }
+    if (begun.length > 0) this.poll(new Set(begun)).catch(() => {})
+  }
+
+  private endReading(reading: Reading): void {
+    this.readings.delete(reading.walletId)
+    reading.end()
   }
 
   /**
@@ -1379,71 +1435,96 @@ export class Spender {
     }
   }
 
-  private async pollView(
-    reading: Reading,
-    limit: { passed: boolean }
-  ): Promise<void> {
-    const { clock, engine, stopping } = this.parts
-    while (!limit.passed && !stopping.begun) {
-      await this.beginView(reading, limit)
-      if (this.isBegun(reading) && !limit.passed && !stopping.begun) {
-        const wallet = await engine.wallet(reading.walletId)
-        if (await this.finishView(reading, wallet, limit)) return
-      }
-      await sleep(clock, POLL_MS)
+  /** Looks at wallets every five seconds until each one's reading is over. */
+  private async poll(readings: Set<Reading>): Promise<void> {
+    // One that fails is tried again, and holds up no other:
+    const each = async (
+      work: (reading: Reading) => Promise<void>
+    ): Promise<void> => {
+      await Promise.all(
+        [...readings].map(async reading => {
+          await work(reading).catch((error: unknown) => {
+            reading.error = error
+            if (reading.waiting === 0) this.logReading(reading, error)
+          })
+        })
+      )
     }
-    if (!stopping.begun) throw tooSlow()
+    for (;;) {
+      for (const reading of readings) {
+        if (!this.isToEnd(reading)) continue
+        readings.delete(reading)
+        this.endReading(reading)
+      }
+      if (readings.size === 0) return
+      await each(async reading => {
+        await this.beginView(reading)
+      })
+      // A look counts only for the wallets that were read again before it:
+      const begun = [...readings].filter(reading => this.isBegun(reading))
+      if (begun.length > 0) {
+        const look = this.lookAt(begun)
+        await each(async reading => {
+          if (!begun.includes(reading)) return
+          const wallet = (await look).get(reading.walletId)
+          // Its tokens change only after its view has them written down, so a
+          // change is seen whatever its call was answered:
+          if (wallet == null || this.isOver(reading)) return
+          if (
+            (await reading.prepare?.(wallet)) !== true &&
+            (await this.finishView(reading, wallet))
+          ) {
+            readings.delete(reading)
+            this.endReading(reading)
+          }
+          reading.error = undefined
+        })
+      }
+      if (readings.size > 0) await sleep(this.parts.clock, POLL_MS)
+    }
   }
 
-  private async pollViews(
-    readings: Set<Reading>,
-    prepare: ViewsOrder['prepare'],
-    limit: { passed: boolean }
-  ): Promise<void> {
-    const { clock, engine, stopping } = this.parts
-    const isOver = (): boolean => limit.passed || stopping.begun
-    while (readings.size > 0 && !isOver()) {
-      // One that fails is tried again until the limit, and holds up no other:
-      const failed = new Set<Reading>()
-      const each = async (
-        work: (reading: Reading) => Promise<void>
-      ): Promise<void> => {
-        await Promise.all(
-          [...readings].map(async reading => {
-            await work(reading).catch((error: unknown) => {
-              reading.error = error
-              failed.add(reading)
-            })
-          })
-        )
-      }
-      await each(async reading => {
-        await this.beginView(reading, limit)
-      })
-      if (isOver()) return
-      // A look counts only for the wallets that were read again before it:
-      const begun = new Set([...readings].filter(r => this.isBegun(r)))
-      const look = engine.currencyWallets()
-      await each(async reading => {
-        const { currencyWallets } = await look
-        const wallet = currencyWallets.find(
-          ({ walletId }) => walletId === reading.walletId
-        )
-        // Its tokens change only after its view has them written down, so a
-        // change is seen whatever its call was answered:
-        if (wallet == null || isOver() || !begun.has(reading)) return
-        if (await prepare(wallet)) return
-        if (await this.finishView(reading, wallet, limit)) {
-          readings.delete(reading)
-          reading.error = undefined
-        }
-      })
-      if (isOver()) return
-      for (const reading of readings) {
-        if (!failed.has(reading)) reading.error = undefined
-      }
-      if (readings.size > 0) await sleep(clock, POLL_MS)
+  /** Whether a reading ends with its view not current. Notes why. */
+  private isToEnd(reading: Reading): boolean {
+    const { engine, stopping } = this.parts
+    const { walletId, view, waiting, error } = reading
+    if (stopping.begun) return true
+    if (this.isOver(reading)) {
+      const unread = new SpendRefused(
+        'wallets loading',
+        'The wallet did not read the chain in 45 minutes' +
+          (error == null ? '' : `: ${wordsOf(error)}`)
+      )
+      this.unread.set(walletId, unread)
+      this.logReading(reading, unread)
+      return true
     }
+    return waiting === 0 && view != null && view.engine !== engine.restarts
+  }
+
+  /** One wallet, or with one call the whole list. */
+  private async lookAt(
+    readings: readonly Reading[]
+  ): Promise<Map<string, WalletSummary>> {
+    const { engine } = this.parts
+    const wallets =
+      readings.length === 1
+        ? [await engine.wallet(readings[0].walletId)]
+        : (await engine.currencyWallets()).currencyWallets
+    return new Map(wallets.map(wallet => [wallet.walletId, wallet]))
+  }
+
+  /** Logs what holds up a reading or ended it, once while it is the same. */
+  private logReading(reading: Reading, error: unknown): void {
+    const words = wordsOf(error)
+    if (words === reading.logged) return
+    reading.logged = words
+    this.parts.log(`Wallet ${reading.walletId} is not read: ${words}`)
+  }
+
+  /** Whether nothing more may be done for a reading. */
+  private isOver({ at }: Reading): boolean {
+    return this.parts.stopping.begun || this.now() - at >= READ_MS
   }
 
   /** Whether nothing happened to a view since it was begun. */
@@ -1463,35 +1544,42 @@ export class Spender {
    * Begins a view, or begins it again, and has the wallet read the chain once
    * every payment out of it and to it is confirmed.
    */
-  private async beginView(
-    reading: Reading,
-    limit: { passed: boolean }
-  ): Promise<void> {
+  private async beginView(reading: Reading): Promise<void> {
     const { engine } = this.parts
     const { walletId } = reading
     if ((this.addresses.get(walletId)?.size ?? 0) === 0) {
       await this.addressesOf(await engine.wallet(walletId))
     }
-    if (limit.passed) return
+    if (this.isOver(reading)) return
     if (reading.view == null || !this.isWhole(reading)) {
+      reading.at = this.now()
       reading.view = {
         engine: engine.restarts,
-        at: this.now(),
+        at: reading.at,
         settled: false,
         addressCount: 0,
         tokens: '',
-        current: false
+        current: false,
+        kept: false,
+        resyncAt: 0
       }
       // Entered first, so that a payment made meanwhile drops it:
       this.views.set(walletId, reading.view)
     }
     const { view } = reading
-    if (view.settled) return
+    if (view.settled || this.now() < view.resyncAt) return
     const addressCount = this.addresses.get(walletId)?.size ?? 0
-    if (!(await this.isSettled(walletId))) return
+    if (!(await this.isSettled(walletId))) {
+      reading.error = undefined
+      return
+    }
     const { enabledTokenIds } = await engine.wallet(walletId)
-    if (limit.passed) return
-    if (!reading.isNew) await engine.resync(walletId)
+    if (this.isOver(reading)) return
+    if (!reading.isNew) {
+      view.resyncAt = this.now() + RESYNC_AGAIN_MS
+      await engine.resync(walletId)
+      view.resyncAt = 0
+    }
     reading.isNew = false
     view.addressCount = addressCount
     view.tokens = textOf(enabledTokenIds)
@@ -1501,8 +1589,7 @@ export class Spender {
   /** Makes a settled view current, if the wallet has read all of the chain. */
   private async finishView(
     reading: Reading,
-    wallet: WalletSummary,
-    limit: { passed: boolean }
+    wallet: WalletSummary
   ): Promise<boolean> {
     const { view, walletId } = reading
     if (
@@ -1526,10 +1613,16 @@ export class Spender {
         return false
       }
     }
-    if (limit.passed || !this.isWhole(reading) || !this.isClosed(walletId)) {
+    if (
+      this.isOver(reading) ||
+      !this.isWhole(reading) ||
+      !this.isClosed(walletId)
+    ) {
       return false
     }
     view.current = true
+    view.kept = reading.waiting === 0
+    this.unread.delete(walletId)
     return true
   }
 
