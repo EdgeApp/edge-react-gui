@@ -1167,7 +1167,9 @@ pinned to no commit or whose address the runtime's npm would not fetch as one
 tarball. That npm needs `git` for a host it does not know and for gitlab.com,
 and rewrites any spelling of a known host but its own, which
 `_PACOTE_NO_PREPARE_` would then not match. So nothing
-reaches npm or a release that the app's tests did not run on.
+reaches npm or a release that the app's tests did not run on. Last, it runs
+`install.sh`'s `npm ci` as a dry run on the finished stage, so a package npm
+would refuse to install fails there, before anything is packed or uploaded.
 
 The Node.js runtime is pinned too. `CLI_NODE` names the version and each
 platform's tarball digest. To move it, verify the new release's
