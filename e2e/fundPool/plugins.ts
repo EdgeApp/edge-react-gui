@@ -33,7 +33,7 @@ export interface LandingCheck {
 export const IS_ABSENT = 'It must not be on the chain'
 /** A chain that stood still can take it as it goes on, so the look is last. */
 const thenAbsent = (enough: string): string =>
-  `${enough}. Only after that, look for the payment once more. ${IS_ABSENT}`
+  `${enough}. Only after that, look for the payment once more. With no txid, look through all payments to its address from its \`at\` until now. ${IS_ABSENT}`
 const byNumber: LandingCheck = {
   waitMs: 0,
   words:
