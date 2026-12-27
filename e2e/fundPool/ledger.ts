@@ -279,6 +279,11 @@ export type NewEntry = {
   }
 }[EntryKind]
 
+/** What stays in a wallet or on a key, of one currency. */
+type Dust = Pick<LineOf<'dust'>, 'source' | 'currency' | 'nativeAmount'>
+const dustKey = ({ source, currency }: Dust): string =>
+  JSON.stringify([source, currency])
+
 function asLine(raw: any): Entry | FileLine {
   const kind: unknown = raw?.kind
   if (typeof kind !== 'string' || !Object.hasOwn(LINES, kind)) {
@@ -368,6 +373,8 @@ export class LedgerState {
   private readonly heldWallets = new Map<string, string>()
   private readonly micros = new Map<string, number>()
   private readonly rations = new Map<string, number>()
+  /** The amount of the last `dust` line, by source and currency. */
+  private readonly dust = new Map<string, string | null>()
   private readonly ran = new Map<
     string,
     Map<string, { lane: string; surface: string }>
@@ -414,6 +421,11 @@ export class LedgerState {
   /** Every payment to an address, void ones too, oldest first. */
   paymentsTo(address: string): readonly IntentState[] {
     return this.byAddress.get(sameAddress(address)) ?? []
+  }
+
+  /** Whether the last entry of what stays in a source has this amount too. */
+  hasDust(dust: Dust): boolean {
+    return this.dust.get(dustKey(dust)) === dust.nativeAmount
   }
 
   /** The lease that has a wallet, until its return is over. */
@@ -542,6 +554,7 @@ export class LedgerState {
         this.noteRun(line.day, line.run)
         break
       case 'dust':
+        this.dust.set(dustKey(line), line.nativeAmount)
         this.noteRun(line.day, line.run)
         break
       case 'lease':
@@ -727,8 +740,11 @@ export class Ledger {
     if (refusal != null) {
       throw new LedgerRefusal(`The ${line.kind} entry ${refusal}`)
     }
+    // A payment's lines go with the day it was reserved for, whose file is
+    // there. Every other line is of now:
     const month = monthOf(day)
-    this.openMonth(month)
+    const isOfPayment = 'intent' in entry || entry.day != null
+    if (!isOfPayment || !this.months.includes(month)) this.openMonth(month)
     this.durably(() => {
       appendLine(join(this.dir, fileOf(month)), line)
     })
@@ -736,16 +752,28 @@ export class Ledger {
     return line
   }
 
-  /** Makes a month's file, unless the ledger has it. */
+  /**
+   * Enters what stays in a wallet or on a key. The same amount as the last
+   * time is the same money, which has its entry.
+   */
+  appendDust(dust: Omit<Extract<NewEntry, { kind: 'dust' }>, 'kind'>): void {
+    this.checkAvailable()
+    if (!this.state.hasDust(dust)) this.append({ ...dust, kind: 'dust' })
+  }
+
+  /**
+   * Makes the file of the month that it is now, unless the ledger has it. When
+   * the clock went back past the last one's beginning, nothing can be entered:
+   * the files are read oldest first, so an older one would have a line that
+   * follows from a newer one's.
+   */
   openMonth(month: string): void {
     this.checkAvailable()
-    if (this.months.includes(month)) return
     const last = this.months[this.months.length - 1]
+    if (month === last) return
     if (month < last) {
       throw new LedgerUnavailable(
-        `The clock went back: ${month} is before ${fileOf(
-          last
-        )} and has no file`
+        `The clock went back: ${month} is before ${fileOf(last)}`
       )
     }
     const now = this.now()

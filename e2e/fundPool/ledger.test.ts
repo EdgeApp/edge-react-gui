@@ -427,18 +427,37 @@ describe('ledger files', () => {
     assert.equal(state.open.size, 1)
   })
 
-  it('refuses an entry for a month before the last that has no file', () => {
-    const bench = new Bench('2026-11-30T23:00:00.000Z')
+  it('refuses a new entry for a month before the last', () => {
+    const bench = new Bench('2026-11-30T23:59:58.000Z')
     const ledger = bench.open()
-    bench.time = '2026-12-01T00:00:00.000Z'
-    ledger.append(intent())
-    bench.time = '2026-11-30T23:59:00.000Z'
-    ledger.append(intent())
-    bench.time = '2026-10-05T00:00:00.000Z'
-    assert.throws(() => ledger.append(intent()), /^Error: The clock went back/)
-    assert.throws(() => ledger.append(intent()), LedgerUnavailable)
+    const paid = ledger.append(intent())
     bench.time = '2026-12-01T00:00:01.000Z'
-    ledger.append(intent())
+    const held = ledger.append(lease('w1'))
+    // A clock that is set right again, also to a month with no file:
+    for (const time of ['2026-11-30T23:59:59.000Z', '2026-10-05T00:00:00Z']) {
+      bench.time = new Date(time).toISOString()
+      for (const entry of [
+        intent(),
+        { kind: 'returning', lease: held.id } as const
+      ]) {
+        assert.throws(() => ledger.append(entry), LedgerUnavailable)
+        assert.throws(
+          () => ledger.append(entry),
+          /^Error: The clock went back: 2026-1[01] is before 2026-12\.jsonl$/
+        )
+      }
+      assert.throws(() => {
+        ledger.openMonth(time.slice(0, 7))
+      }, LedgerUnavailable)
+    }
+    // A payment that was made has its lines in its own month all the same:
+    bench.time = '2026-11-30T23:59:59.000Z'
+    ledger.append({ kind: 'sent', intent: paid.id, txid: 'made' })
+    bench.time = '2026-12-01T00:00:02.000Z'
+    ledger.append({ kind: 'returning', lease: held.id })
+    const { state } = bench.reopen(ledger)
+    assert.equal(state.leaseOf('w1')?.stage, 'returning')
+    assert.equal(state.intents.get(paid.id)?.sentTxid, 'made')
   })
 
   it('refuses a missing directory and a missing file, whichever it is', () => {
