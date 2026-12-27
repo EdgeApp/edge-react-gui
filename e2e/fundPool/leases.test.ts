@@ -748,7 +748,7 @@ describe('a return', () => {
       intentsOf(pool, 'return').map(line => [line.currency, line.nativeAmount]),
       [
         ['base-usdc', '1000000000'],
-        ['base', '3400']
+        ['base', '3000']
       ]
     )
   })
@@ -854,6 +854,21 @@ describe('a return', () => {
       assert.equal(pool.kinds().pop(), 'released')
       assert.equal(balanceOf(pool, 'base', 'base-spend-1'), left)
     }
+  })
+
+  it('ends on Base with more than one fee, and less than its maximum’s', async () => {
+    const pool = await poolOf(['base'])
+    const { leaseId, address } = await lend(pool, 'base')
+    // The token's own fee comes out of it first:
+    const amount = BigInt(COIN - 1000 - 1000 - 1200)
+    pool.fake.chain('base').pay({ from: address, to: 'lane', amount })
+    const returned = await pool.clock.run(pool.leases.release(leaseId))
+    assert.deepEqual(
+      returned.map(({ currency }) => currency),
+      ['base-usdc', 'base']
+    )
+    assert.equal(pool.kinds().pop(), 'released')
+    assert.ok(balanceOf(pool, 'base', 'base-spend-1') < 1000)
   })
 
   it('is not over while the chain has dropped its payment again', async () => {
