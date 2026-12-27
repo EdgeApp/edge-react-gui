@@ -121,6 +121,8 @@ export class Recoveries {
   private readonly busy = new Set<string>()
   /** When the upkeep looks again at a wallet, by its id. */
   private readonly lookAgainAt = new Map<string, number>()
+  /** When the upkeep's last send in line is over, by its funding wallet. */
+  private readonly lastSends = new Map<string, Promise<unknown>>()
 
   constructor(
     private readonly parts: {
@@ -571,15 +573,19 @@ export class Recoveries {
       try {
         checkTime()
         job.sending = currency
-        const paid = await spender.sendHome({
-          purpose: 'recovery',
-          leaseId: null,
-          chain: chainName,
-          currency,
-          tokenId,
-          walletId,
-          run
-        })
+        const paid = await this.inLine(
+          job,
+          async () =>
+            await spender.sendHome({
+              purpose: 'recovery',
+              leaseId: null,
+              chain: chainName,
+              currency,
+              tokenId,
+              walletId,
+              run
+            })
+        )
         this.enterSent(job, currency, paid)
         if (tokenId == null) break
         sent.add(tokenId)
@@ -614,6 +620,33 @@ export class Recoveries {
     }
     const [refusal]: unknown[] = [...refused.values()]
     if (refused.size > 0) throw refusal
+  }
+
+  /**
+   * Makes one payment. Those of the upkeep on one chain go one by one, so that
+   * they never have more than one place in the funding wallet's queue, which
+   * the callers' payments wait in too.
+   */
+  private async inLine(
+    { chain, run }: Job,
+    pay: () => Promise<Payment>
+  ): Promise<Payment> {
+    if (run != null) return await pay()
+    const { fundingWalletId } = chain
+    const before = this.lastSends.get(fundingWalletId)
+    let end = (): void => {}
+    const own = new Promise<void>(resolve => {
+      end = resolve
+    })
+    this.lastSends.set(fundingWalletId, Promise.all([before, own]))
+    try {
+      await this.parts.stopping.whileRunning(async () => {
+        await before
+      })
+      return await pay()
+    } finally {
+      end()
+    }
   }
 
   /** Only a current view can say that a balance cannot pay. */
@@ -668,16 +701,20 @@ export class Recoveries {
       async () => await engine.addresses(walletOf(job))
     )
     if (address == null) throw loading('The wallet has no address yet')
-    await spender.pay({
-      purpose: 'feeCoinTopUp',
-      key,
-      leaseId: null,
-      chain: chainName,
-      currency: this.currencyOf(job, null),
-      address,
-      nativeAmount,
-      run
-    })
+    await this.inLine(
+      job,
+      async () =>
+        await spender.pay({
+          purpose: 'feeCoinTopUp',
+          key,
+          leaseId: null,
+          chain: chainName,
+          currency: this.currencyOf(job, null),
+          address,
+          nativeAmount,
+          run
+        })
+    )
     job.isPaid = true
   }
 
