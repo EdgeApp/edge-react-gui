@@ -553,9 +553,9 @@ export class EngineClient {
   /**
    * Archives a wallet, or takes it back. Core puts back the states of all
    * wallets with each change, as they were when it began, so of two changes at
-   * once one is lost. So each waits for its turn, and `onTurn` has the last word
-   * right before the call: false leaves the wallet as it is. Answers whether
-   * the call was made.
+   * once one is lost. So each waits for its turn, but for those that a person
+   * makes with the CLI. `onTurn` has the last word right before the call: false
+   * leaves the wallet as it is. Answers whether the call was made.
    */
   async setArchived(
     walletId: string,
@@ -570,7 +570,8 @@ export class EngineClient {
       })
       return true
     })
-    // One that fails holds up no other, and the route's limit ends each:
+    // One that fails holds up no other. The route's limit ends only the wait
+    // for one: core goes on with it, and can still undo the next one:
     this.lastChange = turn.catch(() => {})
     return await turn
   }
