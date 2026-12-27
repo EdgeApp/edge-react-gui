@@ -24,11 +24,11 @@ const FILMED_TEXTS = 5
 interface FieldPlan {
   /** The section of the field that mounts empty. */
   section: string
-  /** The same field, mounted with a text. */
-  mounted: string
+  /** The same field, mounted with a text. The login UI's have none. */
+  mounted?: string
   /** Gives each field words of its own. */
   seed: number
-  /** The form field also has a spinner, numbers and a maximum length. */
+  /** The app's form field also has a spinner, numbers and a maximum length. */
   isForm: boolean
 }
 
@@ -45,14 +45,17 @@ const typing =
     const typing = makeTyping(ctx, 'phone', opts)
     const { part } = typing
 
-    // Before anything is typed, so the set text is all the field has had:
-    await part('look of a set text', section, async () => {
-      await typing.lookOfSetText(isForm)
-    })
-    const [mountedLetters] = madeUpWords(seed + 1, 1, 3)
-    await part('look of a typed text', mounted, async () => {
-      await typing.lookOfTypedText(mountedLetters, isForm)
-    })
+    // The switches that change a field's look only reach the app's fields:
+    if (mounted != null) {
+      // Before anything is typed, so the set text is all the field has had:
+      await part('look of a set text', section, async () => {
+        await typing.lookOfSetText(isForm)
+      })
+      const [mountedLetters] = madeUpWords(seed + 1, 1, 3)
+      await part('look of a typed text', mounted, async () => {
+        await typing.lookOfTypedText(mountedLetters, isForm)
+      })
+    }
 
     for (const slow of [false, true]) {
       await typing.setSlow(slow)
@@ -108,7 +111,9 @@ export default defineHarness({
     'src/components/themed/FilledTextInput.tsx',
     'e2e/core/componentLink.ts',
     'e2e/rigs/component.ts',
-    'e2e/rigs/textTyping.ts'
+    'e2e/rigs/textTyping.ts',
+    // Its edge-login-ui-rn has the login UI's fields:
+    'package.json'
   ],
   surfaces: {
     'ios-app': {
@@ -141,6 +146,8 @@ export default defineHarness({
       mounted: 'appFilledMounted',
       seed: 61,
       isForm: true
-    })
+    }),
+    loginSimple: typing({ section: 'loginSimple', seed: 71, isForm: false }),
+    loginFilled: typing({ section: 'loginFilled', seed: 81, isForm: false })
   }
 })

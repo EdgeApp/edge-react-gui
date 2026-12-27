@@ -108,7 +108,8 @@
         "src/components/themed/FilledTextInput.tsx",
         "e2e/core/componentLink.ts",
         "e2e/rigs/component.ts",
-        "e2e/rigs/textTyping.ts"
+        "e2e/rigs/textTyping.ts",
+        "package.json"
       ],
       "stack": "isolated",
       "fixtures": [],
@@ -158,7 +159,110 @@
         "src/components/themed/FilledTextInput.tsx",
         "e2e/core/componentLink.ts",
         "e2e/rigs/component.ts",
-        "e2e/rigs/textTyping.ts"
+        "e2e/rigs/textTyping.ts",
+        "package.json"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "spec": "components/textInputs/typing",
+      "file": "e2e/tests/components/textInputs/typing.e2e.ts"
+    },
+    {
+      "id": "components/textInputs/typing#loginFilled",
+      "title": "Fast typing keeps every letter, on a slow screen too",
+      "kind": "integration",
+      "covers": [
+        "src/testing/**",
+        "src/hooks/useTextInputSync.ts",
+        "src/components/common/AnimatedWidthSlot.tsx",
+        "src/components/themed/SimpleTextInput.tsx",
+        "src/components/themed/FilledTextInput.tsx",
+        "e2e/core/componentLink.ts",
+        "e2e/rigs/component.ts",
+        "e2e/rigs/textTyping.ts",
+        "package.json"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "apps": [
+        "edge-ios",
+        "edge-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "spec": "components/textInputs/typing",
+      "file": "e2e/tests/components/textInputs/typing.e2e.ts"
+    },
+    {
+      "id": "components/textInputs/typing#loginSimple",
+      "title": "Fast typing keeps every letter, on a slow screen too",
+      "kind": "integration",
+      "covers": [
+        "src/testing/**",
+        "src/hooks/useTextInputSync.ts",
+        "src/components/common/AnimatedWidthSlot.tsx",
+        "src/components/themed/SimpleTextInput.tsx",
+        "src/components/themed/FilledTextInput.tsx",
+        "e2e/core/componentLink.ts",
+        "e2e/rigs/component.ts",
+        "e2e/rigs/textTyping.ts",
+        "package.json"
       ],
       "stack": "isolated",
       "fixtures": [],
