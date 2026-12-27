@@ -1,24 +1,22 @@
 import assert from 'node:assert/strict'
-import { afterEach, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 
-import type { Fault } from './test/fakeEngine'
-import { Pool, TestClock } from './test/helpers'
+import { OwnError } from './errors'
+import {
+  broadcastFailed,
+  closingPools,
+  type Pool,
+  TestClock
+} from './test/helpers'
 import { SessionKeeper, Upkeep } from './upkeep'
 
 const MINUTES = 60 * 1000
 const NOON = '2026-12-10T12:00:00.000Z'
 
-const open: Pool[] = []
+const openPool = closingPools()
 
-async function poolOf(...plugins: string[]): Promise<Pool> {
-  const pool = await Pool.open(NOON, plugins)
-  open.push(pool)
-  return pool
-}
-
-afterEach(async () => {
-  for (const pool of open.splice(0)) await pool.close()
-})
+const poolOf = async (...plugins: string[]): Promise<Pool> =>
+  await openPool(NOON, plugins)
 
 describe('upkeep', () => {
   it('runs each job at start and then every five minutes, until stopped', async () => {
@@ -69,15 +67,21 @@ describe('upkeep', () => {
     const clock = new TestClock(NOON)
     const logs: string[] = []
     const upkeep = new Upkeep(clock, line => logs.push(line))
-    const errors = [new Error('no engine')]
+    // The words of another's error could quote a value:
+    const errors = [new OwnError('no engine'), new Error('a secret')]
     upkeep.start('job', async () => {
       const error = errors.shift()
       if (error != null) throw error
     })
     await clock.pass(6 * MINUTES)
-    assert.deepEqual(logs, ['job failed: no engine'])
+    assert.equal(logs[0], 'job failed: no engine')
+    assert.match(
+      logs[1],
+      /^job failed: An unforeseen Error at upkeep\.test\.ts/
+    )
+    assert.ok(!logs.join().includes('a secret'))
     await clock.pass(5 * MINUTES)
-    assert.equal(logs.length, 1)
+    assert.equal(logs.length, 2)
     upkeep.stop()
   })
 
@@ -111,12 +115,7 @@ describe('upkeep', () => {
 
   it('leaves a payment with no txid for a person, however often it runs', async () => {
     const pool = await poolOf('solana', 'litecoin')
-    const failed: Fault = {
-      how: 'work, then fail',
-      status: 502,
-      code: 'BROADCAST_FAILED',
-      message: 'timeout'
-    }
+    const failed = broadcastFailed('work, then fail')
     pool.fake.next('broadcastTx', failed, failed, failed)
     await pool.clock.run(pool.pay('solana').catch(() => {}))
     const upkeep = new Upkeep(pool.clock, () => {})

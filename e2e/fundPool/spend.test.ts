@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { afterEach, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 
 import { dayCap } from './budget'
 import { EngineRefused } from './engineClient'
-import type { HomeOrder } from './spend'
+import type { HomeOrder, SpendRefused } from './spend'
 import type { Fault, PollKind } from './test/fakeEngine'
 import {
   broadcastFailed,
@@ -20,13 +20,10 @@ const MINUTES = 60 * SECONDS
 const NOON = '2026-12-10T12:00:00.000Z'
 const DAY = '2026-12-10'
 
-const open: Pool[] = []
+const openPool = closingPools()
 
-async function poolOf(plugins: string[], start = NOON): Promise<Pool> {
-  const pool = await Pool.open(start, plugins)
-  open.push(pool)
-  return pool
-}
+const poolOf = async (plugins: string[], start = NOON): Promise<Pool> =>
+  await openPool(start, plugins)
 
 const failed = (code?: string): Fault => broadcastFailed('refuse', code)
 
@@ -51,7 +48,7 @@ async function driveRaw(
     between?: () => void
   } = {}
 ): Promise<string> {
-  const { to = 'payee', amount = '100000', tokenId = null, between } = opts
+  const { to = 'payee', amount = '1000000', tokenId = null, between } = opts
   const { engine } = pool
   const send = async (): Promise<string> => {
     const { objectId } = await engine.makeSpend(walletId, {
@@ -188,7 +185,7 @@ describe('a payment', () => {
       assert.equal(intent.id, paid.id)
       assert.equal(intent.chain, pluginId)
       assert.deepEqual(intent.run, RUN)
-      assert.equal(intent.nativeAmount, '100000')
+      assert.equal(intent.nativeAmount, '1000000')
       assert.equal(intent.feeNative, '1000')
       assert.equal(intent.feeMicros, paid.feeMicros)
       assert.deepEqual([sent.kind, sent.txid], ['sent', paid.txid])
@@ -1102,7 +1099,7 @@ describe('what the engine has not read', () => {
 })
 
 describe('one transaction for one payment', () => {
-  const equal = { address: 'payeeA', nativeAmount: '5000' }
+  const equal = { address: 'payeeA', nativeAmount: '6000' }
 
   it('makes two equal payments two transactions', async () => {
     for (const pluginId of ['algorand', 'tron']) {
@@ -1114,7 +1111,7 @@ describe('one transaction for one payment', () => {
       assert.notEqual(one.txid, two.txid)
       assert.equal(
         pool.fake.chain(pluginId).balance('payeeA'),
-        BigInt(10000),
+        BigInt(12000),
         pluginId
       )
     }
@@ -1183,7 +1180,7 @@ describe('one transaction for one payment', () => {
       how: 'answer',
       body: {
         objectId: 'tx',
-        transaction: { txid, signedTx: '', nativeAmount: '-6000' }
+        transaction: { txid, signedTx: '', nativeAmount: '-7000' }
       }
     })
     const order = { ...equal, key: 'fund:second' }
@@ -1525,6 +1522,7 @@ describe('a swept key', () => {
     const pool = await withKeys('one', 'two')
     pool.fake.next('broadcastTx', failed(), failed(), failed())
     assert.equal(await pool.clock.run(codeOf(sweep(pool, 'one'))), 'unresolved')
+    pool.fake.chain('litecoin').fee += BigInt(1)
     assert.equal(
       await pool.clock.run(codeOf(sweep(pool, 'one'))),
       'wallet on hold'
@@ -1562,7 +1560,7 @@ describe('a swept key', () => {
       chain.pay({
         from: 'payer',
         to: 'litecoinFundingAddress',
-        amount: BigInt(1)
+        amount: BigInt(6000)
       })
     }
     // Older ones, which it has no need to read:

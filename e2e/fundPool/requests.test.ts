@@ -1,29 +1,22 @@
 import assert from 'node:assert/strict'
-import { afterEach, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 
 import { RequestRefused, Requests } from './requests'
-import type { Fault } from './test/fakeEngine'
-import { codeOf, Pool, RUN } from './test/helpers'
+import {
+  broadcastFailed,
+  closingPools,
+  codeOf,
+  type Pool,
+  RUN
+} from './test/helpers'
 
-const open: Pool[] = []
+const openPool = closingPools()
 
-async function poolOf(...plugins: string[]): Promise<Pool> {
-  const pool = await Pool.open(undefined, plugins)
-  open.push(pool)
-  return pool
-}
-
-afterEach(async () => {
-  for (const pool of open.splice(0)) await pool.close()
-})
+const poolOf = async (...plugins: string[]): Promise<Pool> =>
+  await openPool(undefined, plugins)
 
 const ORDER = { key: 'fund:one', address: 'payee', nativeAmount: '5000' }
-const FAILED: Fault = {
-  how: 'refuse',
-  status: 502,
-  code: 'BROADCAST_FAILED',
-  message: 'It failed'
-}
+const FAILED = broadcastFailed()
 
 /** Every way that a body can differ. */
 const OTHERS = [
