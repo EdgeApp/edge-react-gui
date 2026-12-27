@@ -8,13 +8,16 @@
 //     and e2e/runner/test/**, whose fake Mason answers those routes: only
 //     masonClient.ts names a Mason route (/api/v2/, but login's own path)
 //     or an X-Maestro- header, so all else reaches Mason through its library;
-//   - over every file under e2e/runner (code, tests, fakes, README, JSON): no
-//     Mason server or its port; no DigitalOcean API route; no real
-//     bucket, Space host (a `fixture-` one aside) or region; no
-//     developer path; no SSH login to root and no bench address; never the
+//   - over every file under e2e/runner and e2e/fundPool (code, tests, fakes,
+//     README, JSON, templates): no Mason server or its port; no
+//     DigitalOcean API route; no real bucket, Space host (a `fixture-` one
+//     aside) or region; no developer path; no SSH login to root and no bench address; never the
 //     name of the Mason project that holds the testing secrets (the runner
 //     finds it from the tester key's scope); and, when E2E_HYGIENE_TERMS
-//     names a terms file, none of its terms.
+//     names a terms file, none of its terms;
+//   - over every file under e2e/fundPool as well, whose service a person
+//     installs on a private network: no private address of a host, no `.local`
+//     name, no PEM block and no certificate pin with a value.
 //
 // The terms file is `{ "terms": [...] }` or one term a line (blank lines and
 // lines starting with # skipped). It is never committed: it holds the names
@@ -29,14 +32,16 @@ import { dirname, join, relative, sep } from 'node:path'
 import { describe, it } from 'node:test'
 
 const ROOT = __dirname
+const FUND_POOL = join(dirname(ROOT), 'fundPool')
 
-function runnerFiles(dir = ROOT): string[] {
+/** The code of the runner, or of the fund pool: no tests and no fakes. */
+function codeFiles(root: string, dir = root): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const path = join(dir, entry.name)
     if (entry.isDirectory())
-      return relative(ROOT, path) === 'test' || entry.name === 'node_modules'
+      return relative(root, path) === 'test' || entry.name === 'node_modules'
         ? []
-        : runnerFiles(path)
+        : codeFiles(root, path)
     return entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')
       ? [path]
       : []
@@ -146,6 +151,35 @@ export function guardrailHits(text: string): Hit[] {
   return hits
 }
 
+/** What a hand install knows and the repository must not. */
+const INSTALL_FORMS: Array<{ form: string; pattern: RegExp }> = [
+  {
+    // Four numbers: `10.x`, `172.16.x` to `172.31.x`, `192.168.x`, `169.254.x`.
+    form: 'private address',
+    pattern:
+      /(?<![\d.])(10\.\d{1,3}|172\.(1[6-9]|2\d|3[01])|192\.168|169\.254)\.\d{1,3}\.\d{1,3}(?![\d.]*\d)/
+  },
+  {
+    form: 'private address',
+    pattern:
+      /(?<![0-9a-z:])(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):[0-9a-f:]*[0-9a-f]/i
+  },
+  { form: 'local name', pattern: /[a-z0-9-]\.local(?![a-z0-9_-])/i },
+  { form: 'PEM block', pattern: /-----BEGIN [A-Z]/ },
+  { form: 'certificate pin', pattern: /sha256\/\/[a-z0-9+/]{8}/i }
+]
+
+/** The hits of those forms in one file's text. */
+export function installHits(text: string): Hit[] {
+  return text
+    .split('\n')
+    .flatMap((line, i) =>
+      INSTALL_FORMS.filter(({ pattern }) => pattern.test(line)).map(
+        ({ form }) => ({ form, line: i + 1 })
+      )
+    )
+}
+
 /** Reads a terms file, failing the scan when it holds nothing to check. */
 export function termsOf(path: string): string[] {
   const refuse = (): Error =>
@@ -215,15 +249,38 @@ export function checkTerms(
 }
 
 describe('scans', () => {
-  const files = runnerFiles()
+  const files = [...codeFiles(ROOT), ...codeFiles(FUND_POOL)]
+  const all = [...everything(), ...everything(FUND_POOL)]
 
   it('finds the runner files, and none under test/', () => {
     const names = files.map(file => relative(ROOT, file))
     assert.ok(names.includes('devices.ts'))
     assert.ok(names.includes('run.ts'))
     assert.ok(names.includes(join('compositions', 'build', 'mason.ts')))
+    assert.ok(names.includes(join('..', 'fundPool', 'ledger.ts')))
     assert.ok(
-      !names.some(name => name.startsWith(`test/`) || name.endsWith('.test.ts'))
+      !names.some(
+        name =>
+          name.startsWith(`test/`) ||
+          name.includes(join('fundPool', 'test')) ||
+          name.endsWith('.test.ts')
+      )
+    )
+  })
+
+  it('no file under e2e/fundPool names a machine of a private network, or holds a certificate or a pin', () => {
+    const service = everything(FUND_POOL)
+    const names = service.map(file => relative(FUND_POOL, file))
+    // Its tests and fakes are read too:
+    assert.ok(names.includes('ledger.test.ts'), names.join(' '))
+    assert.ok(names.includes(join('test', 'holdLedger.ts')))
+    assert.deepEqual(
+      service.flatMap(file =>
+        installHits(readFileSync(file, 'utf8')).map(
+          hit => `${relative(ROOT, file)}:${hit.line} ${hit.form}`
+        )
+      ),
+      []
     )
   })
 
@@ -272,8 +329,7 @@ describe('scans', () => {
     }
   })
 
-  it('no file under e2e/runner names a Mason server or its port: the caller passes them in', () => {
-    const all = everything()
+  it('no file under e2e/runner or e2e/fundPool names a Mason server or its port: the caller passes them in', () => {
     assert.ok(all.some(file => file.endsWith('README.md')))
     assert.ok(all.some(file => file.endsWith('hygiene.test.ts')))
     const banned = new RegExp(
@@ -291,7 +347,7 @@ describe('scans', () => {
     }
   })
 
-  it('no file under e2e/runner calls DigitalOcean: stacks are Mason machines', () => {
+  it('no file under e2e/runner or e2e/fundPool calls DigitalOcean: stacks are Mason machines', () => {
     const banned = new RegExp(
       [
         'api\\.' + 'digitalocean\\.com',
@@ -299,7 +355,7 @@ describe('scans', () => {
         '/' + 'domains/'
       ].join('|')
     )
-    for (const file of everything()) {
+    for (const file of all) {
       const text = readFileSync(file, 'utf8')
       assert.ok(
         !banned.test(text),
@@ -321,8 +377,8 @@ describe('scans', () => {
     }
   })
 
-  it('no file under e2e/runner names a real bucket or a developer path, logs in to root, names a bench address or the secrets project', () => {
-    const hits = everything().flatMap(file =>
+  it('no file under e2e/runner or e2e/fundPool names a real bucket or a developer path, logs in to root, names a bench address or the secrets project', () => {
+    const hits = all.flatMap(file =>
       guardrailHits(readFileSync(file, 'utf8')).map(
         hit => `${relative(ROOT, file)}:${hit.line} ${hit.form}`
       )
@@ -330,8 +386,8 @@ describe('scans', () => {
     assert.deepEqual(hits, [])
   })
 
-  it('no file under e2e/runner holds a term of E2E_HYGIENE_TERMS', t => {
-    const { hits, note } = checkTerms(process.env, everything(), ROOT)
+  it('no file under e2e/runner or e2e/fundPool holds a term of E2E_HYGIENE_TERMS', t => {
+    const { hits, note } = checkTerms(process.env, all, ROOT)
     if (note != null) t.diagnostic(note)
     assert.deepEqual(hits, [])
   })
@@ -386,6 +442,33 @@ describe('the scans catch what they ban', () => {
       { form: 'the secrets project named', line: 11 },
       { form: 'root login', line: 14 },
       { form: 'bench address', line: 15 }
+    ])
+  })
+
+  it("fails a planted line of each of a hand install's forms, and passes placeholders", () => {
+    const planted = [
+      `const a = '${'10.' + '1.2.3'}'`,
+      `const b = '${'172.' + '31.0.9'}:8443'`,
+      `host: ${'192.' + '168.0.7'}.`,
+      `const d = '${'169.' + '254.1.1'}'`,
+      `const e = '${'fd12' + ':3456::7'}'`,
+      `curl https://${'pool-machine' + '.local'}:8443/budget`,
+      '-----' + 'BEGIN PRIVATE KEY-----',
+      `--pinnedpubkey sha256${'//' + 'q'.repeat(43)}=`,
+      // None of these is one:
+      '127.0.0.1 ::1 172.32.0.1 <host> 10.8.1 package 4.10.1.2.3',
+      'sha256//<base64 of the public key> sha256//',
+      'local.json, x.localName, the -----END of it'
+    ].join('\n')
+    assert.deepEqual(installHits(planted), [
+      { form: 'private address', line: 1 },
+      { form: 'private address', line: 2 },
+      { form: 'private address', line: 3 },
+      { form: 'private address', line: 4 },
+      { form: 'private address', line: 5 },
+      { form: 'local name', line: 6 },
+      { form: 'PEM block', line: 7 },
+      { form: 'certificate pin', line: 8 }
     ])
   })
 
