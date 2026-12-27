@@ -3,7 +3,8 @@ import type { EdgeAddress, EdgeCurrencyWallet } from 'edge-core-js'
 
 import {
   getPublicAddress,
-  isReturnUrl
+  isReturnUrl,
+  makeErrorFilter
 } from '../../../../plugins/gui/providers/common'
 
 describe('getPublicAddress', () => {
@@ -91,5 +92,15 @@ describe('isReturnUrl', () => {
     expect(
       isReturnUrl('https://example.com/redirect/payment/', 'payment')
     ).toBe(false)
+  })
+})
+
+describe('makeErrorFilter', () => {
+  it('passes each different error through once', () => {
+    const isNewError = makeErrorFilter()
+    expect(isNewError(new Error('offline'))).toBe(true)
+    expect(isNewError(new Error('offline'))).toBe(false)
+    expect(isNewError(new Error('bad reply'))).toBe(true)
+    expect(isNewError(new Error('offline'))).toBe(false)
   })
 })

@@ -42,6 +42,7 @@ import {
   addExactRegion,
   isDailyCheckDue,
   isReturnUrl,
+  makeErrorFilter,
   NOT_SUCCESS_TOAST_HIDE_MS,
   RETURN_URL_CANCEL,
   RETURN_URL_FAIL,
@@ -769,6 +770,7 @@ export const banxaProvider: FiatProviderFactory = {
 
             let interval: ReturnType<typeof setInterval> | undefined
             let insideInterval = false
+            const isNewError = makeErrorFilter()
 
             if (direction === 'buy') {
               const handleBuyDeeplinkAsync = async (
@@ -920,9 +922,9 @@ export const banxaProvider: FiatProviderFactory = {
                           }
                           const edgeTx = await showUi.send(sendParams)
 
-                          // At this point we'll call it success
+                          // At this point we'll call it success. The interval
+                          // stays set so nothing polls or pays again.
                           clearInterval(interval)
-                          interval = undefined
 
                           await showUi.trackConversion('Sell_Success', {
                             conversionValues: {
@@ -974,13 +976,15 @@ export const banxaProvider: FiatProviderFactory = {
                           await showUi.showToast(
                             lstrings.fiat_plugin_sell_failed_to_send_try_again
                           )
-                        } else {
+                        } else if (isNewError(e)) {
                           await showUi.showError(e)
                         }
                       } finally {
                         insideInterval = false
                       }
-                    })().catch(() => {})
+                    })().catch((error: unknown) => {
+                      console.warn('Failed to check the Banxa order', error)
+                    })
                   }, 3000)
                 }
               }

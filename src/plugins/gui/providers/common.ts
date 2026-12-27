@@ -169,6 +169,20 @@ export const saveSentTxAction = async (
   }
 }
 
+/**
+ * Tells whether an error is the first with its message, so a poll that keeps
+ * failing reports each cause once.
+ */
+export const makeErrorFilter = (): ((error: unknown) => boolean) => {
+  const messages = new Set<string>()
+  return error => {
+    const message = String(error)
+    if (messages.has(message)) return false
+    messages.add(message)
+    return true
+  }
+}
+
 export const asStandardApiKeys = asObject({
   apiKey: asString
 })

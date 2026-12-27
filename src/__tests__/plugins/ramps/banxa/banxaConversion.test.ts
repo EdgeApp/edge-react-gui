@@ -1,0 +1,372 @@
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest
+} from '@jest/globals'
+import type { EdgeCurrencyWallet } from 'edge-core-js'
+
+import type {
+  FiatPluginUi,
+  FiatPluginUtils
+} from '../../../../plugins/gui/fiatPluginTypes'
+import { banxaProvider } from '../../../../plugins/gui/providers/banxaProvider'
+import type { FiatPluginOpenWebViewParams } from '../../../../plugins/gui/scenes/FiatPluginWebView'
+import { banxaRampPlugin } from '../../../../plugins/ramps/banxa/banxaRampPlugin'
+import type { RampPluginConfig } from '../../../../plugins/ramps/rampPluginTypes'
+import { openExternalWebView } from '../../../../plugins/ramps/utils/webViewUtils'
+import { btcCurrencyInfo } from '../../../../util/fake/fakeBtcInfo'
+import { makeFakeCurrencyConfig } from '../../../../util/fake/fakeCurrencyConfig'
+import { flushPromises } from '../../../../util/fake/flushPromises'
+
+const mockShowError = jest.fn()
+jest.mock('../../../../components/services/AirshipInstance', () => ({
+  showError: (error: unknown) => {
+    mockShowError(error)
+  },
+  showToast: jest.fn(),
+  showToastSpinner: async (_message: string, promise: Promise<unknown>) =>
+    await promise
+}))
+jest.mock('../../../../components/services/PermissionsManager', () => ({
+  requestPermissionOnSettings: async () => false
+}))
+jest.mock('../../../../plugins/ramps/utils/webViewUtils', () => ({
+  openExternalWebView: jest.fn(async () => 'deeplink-token')
+}))
+jest.mock('../../../../util/attestation', () => ({
+  attestedJsonHeaders: async () => ({})
+}))
+jest.mock('../../../../util/network', () => ({
+  infoServerData: {},
+  fetchInfo: async () => ({
+    ok: true,
+    json: async () => ({ signature: 'signature' })
+  })
+}))
+
+type Direction = 'buy' | 'sell'
+
+const API_URL = 'https://banxa.test'
+const STATUS_URL = `${API_URL}/status/order-id`
+const POLL_MS = 3000
+
+const currencyConfig = makeFakeCurrencyConfig(btcCurrencyInfo, {})
+const wallet = {
+  id: 'wallet-id',
+  currencyInfo: btcCurrencyInfo,
+  currencyConfig,
+  getAddresses: async () => [
+    { addressType: 'segwitAddress', publicAddress: 'bc1qsender' }
+  ]
+} as unknown as EdgeCurrencyWallet
+
+const store = {
+  deleteItem: async () => {},
+  listItemIds: async () => [],
+  getItem: async () => 'user-id',
+  setItem: async () => {}
+}
+
+const makePaymentMethod = (id: number, paymentType: string): unknown => ({
+  id,
+  paymentType,
+  name: paymentType,
+  status: 'ACTIVE',
+  type: 'type',
+  supported_fiat: ['AUD'],
+  supported_coin: ['BTC'],
+  transaction_limits: [{ fiat_code: 'AUD', min: '10', max: '10000' }]
+})
+
+const makePrice = (paymentMethodId: number): unknown => ({
+  payment_method_id: paymentMethodId,
+  type: 'type',
+  spot_price_fee: '0',
+  spot_price_including_fee: '0',
+  coin_amount: '0.001',
+  coin_code: 'BTC',
+  fiat_amount: '100',
+  fiat_code: 'AUD',
+  fee_amount: '0',
+  network_fee: '0'
+})
+
+/** Replies to the two calls each test changes: the order poll and confirm. */
+let getOrder: () => unknown
+let confirmOrder: () => unknown
+let requests: string[]
+
+const fakeBanxaApi = (url: string, method: string): unknown => {
+  const { pathname, searchParams } = new URL(url)
+  if (pathname.endsWith('/countries')) {
+    return { data: { countries: [{ country_code: 'AU' }] } }
+  }
+  if (pathname.endsWith('/states')) return { data: { states: [] } }
+  if (pathname.includes('/api/coins/')) {
+    const coins = [{ coin_code: 'BTC', blockchains: [{ code: 'BTC' }] }]
+    return { data: { coins } }
+  }
+  if (pathname.includes('/api/fiats/')) {
+    return { data: { fiats: [{ fiat_code: 'AUD' }] } }
+  }
+  if (pathname.endsWith('/payment-methods')) {
+    const isSell = searchParams.has('source')
+    const method = isSell
+      ? makePaymentMethod(2, 'DIRECTCREDIT')
+      : makePaymentMethod(1, 'PRIMERCC')
+    return { data: { payment_methods: [method] } }
+  }
+  if (pathname.endsWith('/prices')) {
+    const id = Number(searchParams.get('payment_method_id'))
+    return { data: { spot_price: '100000', prices: [makePrice(id)] } }
+  }
+  if (pathname.endsWith('/confirm')) return confirmOrder()
+  if (method === 'POST') {
+    const order = { id: 'order-id', checkout_url: `${API_URL}/checkout` }
+    return { data: { order } }
+  }
+  return getOrder()
+}
+
+const makeOrder = (status: string): unknown => ({
+  data: {
+    order: {
+      id: 'order-id',
+      coin_amount: 0.001,
+      wallet_address: 'bc1qbanxa',
+      status
+    }
+  }
+})
+
+interface Approved {
+  /** Follows the return link of a buy. */
+  followLink: (query: Record<string, string>) => Promise<void>
+  /** Reports a page the sell widget opened. */
+  onUrlChange: (url: string) => Promise<void>
+  logged: jest.Mock
+  send: jest.Mock
+  showError: jest.Mock
+}
+
+const request = {
+  wallet,
+  tokenId: null,
+  displayCurrencyCode: 'BTC',
+  fiatCurrencyCode: 'iso:AUD',
+  amountType: 'fiat' as const,
+  regionCode: { countryCode: 'AU' }
+}
+
+const approveWithRampPlugin = async (
+  direction: Direction
+): Promise<Approved> => {
+  const logged = jest.fn()
+  const send = jest.fn()
+  let webViewParams: FiatPluginOpenWebViewParams | undefined
+  const navigation = {
+    pop: () => {},
+    navigate: (
+      scene: string,
+      params: FiatPluginOpenWebViewParams & {
+        onDone: (error: Error | null, tx: { txid: string }) => void
+      }
+    ) => {
+      if (scene === 'guiPluginWebView') {
+        webViewParams = params
+        return
+      }
+      send()
+      params.onDone(null, { txid: 'txid' })
+    }
+  }
+  const plugin = banxaRampPlugin({
+    initOptions: { apiKey: 'key', hmacUser: 'user', apiUrl: API_URL },
+    store,
+    account: { currencyConfig: { bitcoin: currencyConfig } },
+    navigation,
+    onLogEvent: logged
+  } as unknown as RampPluginConfig)
+  const [quote] = await plugin.fetchQuotes({
+    ...request,
+    direction,
+    amountQuery: { exchangeAmount: '100' }
+  })
+  await quote.approveQuote({ coreWallet: wallet })
+
+  return {
+    followLink: async query => {
+      const [params] = jest.mocked(openExternalWebView).mock.lastCall ?? []
+      await params?.deeplink?.handler({
+        type: 'ramp',
+        direction: 'buy',
+        providerId: 'banxa',
+        path: '',
+        query,
+        uri: 'edge://ramp/buy/banxa'
+      })
+    },
+    onUrlChange: async url => {
+      await webViewParams?.onUrlChange?.(url)
+    },
+    logged,
+    send,
+    showError: mockShowError
+  }
+}
+
+const approveWithLegacyProvider = async (
+  direction: Direction
+): Promise<Approved> => {
+  const provider = await banxaProvider.makeProvider({
+    deviceId: 'device-id',
+    apiKeys: { apiKey: 'key', hmacUser: 'user', partnerUrl: API_URL },
+    getTokenId: () => null,
+    getTokenIdFromContract: () => undefined,
+    io: { makeUuid: async () => 'uuid', store }
+  })
+  const assetQuery = {
+    direction,
+    paymentTypes: [
+      direction === 'buy' ? ('credit' as const) : ('directtobank' as const)
+    ],
+    regionCode: request.regionCode
+  }
+  await provider.getSupportedAssets(assetQuery)
+  const quote = await provider.getQuote({
+    ...request,
+    ...assetQuery,
+    exchangeAmount: '100',
+    pluginId: 'bitcoin',
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+    pluginUtils: {} as FiatPluginUtils
+  })
+
+  const logged = jest.fn()
+  const send = jest.fn(async () => ({ txid: 'txid' }))
+  const showError = jest.fn(async () => {})
+  let deeplinkHandler: ((link: unknown) => void) | undefined
+  let webViewParams: FiatPluginOpenWebViewParams | undefined
+  const showUi = {
+    exitScene: async () => {},
+    openExternalWebView: async (params: {
+      deeplinkHandler: (link: unknown) => void
+    }) => {
+      deeplinkHandler = params.deeplinkHandler
+    },
+    openWebView: async (params: FiatPluginOpenWebViewParams) => {
+      webViewParams = params
+    },
+    requestPermission: async () => true,
+    send,
+    showError,
+    showToast: async () => {},
+    trackConversion: logged
+  } as unknown as FiatPluginUi
+  await quote.approveQuote({ showUi, coreWallet: wallet })
+
+  return {
+    followLink: async query => {
+      deeplinkHandler?.({ direction: 'buy', query, uri: 'edge://banxa' })
+      await flushPromises()
+    },
+    onUrlChange: async url => {
+      await webViewParams?.onUrlChange?.(url)
+      await flushPromises()
+    },
+    logged,
+    send,
+    showError
+  }
+}
+
+const runPoll = async (): Promise<void> => {
+  jest.advanceTimersByTime(POLL_MS)
+  await flushPromises(300)
+}
+
+describe.each([
+  ['ramp plugin', approveWithRampPlugin],
+  ['legacy provider', approveWithLegacyProvider]
+])('Banxa with the %s', (_name, approve) => {
+  const originalFetch = global.fetch
+  beforeEach(() => {
+    jest.useFakeTimers()
+    mockShowError.mockClear()
+    jest.mocked(openExternalWebView).mockClear()
+    requests = []
+    getOrder = () => makeOrder('waitingPayment')
+    confirmOrder = () => ({})
+    global.fetch = (async (url: string, init?: RequestInit) => {
+      const { method = 'GET' } = init ?? {}
+      requests.push(`${method} ${new URL(url).pathname}`)
+      const reply = fakeBanxaApi(url, method)
+      return { ok: true, json: async () => reply }
+    }) as unknown as typeof fetch
+  })
+  afterEach(() => {
+    jest.clearAllTimers()
+    global.fetch = originalFetch
+  })
+
+  it('counts a buy whose return link has two question marks', async () => {
+    const { followLink, logged } = await approve('buy')
+    await followLink({ status: 'success?orderId=abc' })
+    expect(logged).toHaveBeenCalledTimes(1)
+    expect(logged).toHaveBeenCalledWith('Buy_Success', {
+      conversionValues: expect.objectContaining({
+        fiatProviderId: 'banxa',
+        orderId: 'order-id'
+      })
+    })
+  })
+
+  it('counts nothing for a cancelled buy', async () => {
+    const { followLink, logged } = await approve('buy')
+    await followLink({ status: 'cancelled' })
+    expect(logged).not.toHaveBeenCalled()
+  })
+
+  it('reports a repeated poll failure once, then pays', async () => {
+    const { logged, onUrlChange, send, showError } = await approve('sell')
+    getOrder = () => {
+      throw new Error('offline')
+    }
+    await onUrlChange(STATUS_URL)
+    await runPoll()
+    await runPoll()
+    expect(showError).toHaveBeenCalledTimes(1)
+    expect(showError).toHaveBeenCalledWith(new Error('offline'))
+    expect(send).not.toHaveBeenCalled()
+
+    getOrder = () => makeOrder('waitingPayment')
+    await runPoll()
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(logged).toHaveBeenCalledWith('Sell_Success', {
+      conversionValues: expect.objectContaining({
+        fiatProviderId: 'banxa',
+        orderId: 'order-id'
+      })
+    })
+  })
+
+  it('pays once and shows no error when only the confirm fails', async () => {
+    const { logged, onUrlChange, send, showError } = await approve('sell')
+    confirmOrder = () => {
+      throw new Error('confirm failed')
+    }
+    await onUrlChange(STATUS_URL)
+    await runPoll()
+    expect(requests).toContain('POST /api/orders/order-id/confirm')
+
+    // The status page can load again after the send:
+    await onUrlChange(STATUS_URL)
+    await runPoll()
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(logged).toHaveBeenCalledTimes(1)
+    expect(showError).not.toHaveBeenCalled()
+  })
+})

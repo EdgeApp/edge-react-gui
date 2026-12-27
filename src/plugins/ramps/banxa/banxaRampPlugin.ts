@@ -46,6 +46,7 @@ import { FiatProviderError } from '../../gui/fiatProviderTypes'
 import {
   addExactRegion,
   isReturnUrl,
+  makeErrorFilter,
   NOT_SUCCESS_TOAST_HIDE_MS,
   RETURN_URL_CANCEL,
   RETURN_URL_FAIL,
@@ -1316,6 +1317,7 @@ export const banxaRampPlugin: RampPluginFactory = (
 
               let interval: ReturnType<typeof setInterval> | undefined
               let insideInterval = false
+              const isNewError = makeErrorFilter()
 
               if (direction === 'buy') {
                 deeplinkToken = await openExternalWebView({
@@ -1493,9 +1495,9 @@ export const banxaRampPlugin: RampPluginFactory = (
                               }
                             )
 
-                            // At this point we'll call it success
+                            // At this point we'll call it success. The interval
+                            // stays set so nothing polls or pays again.
                             clearInterval(interval)
-                            interval = undefined
 
                             onLogEvent('Sell_Success', {
                               conversionValues: {
@@ -1527,6 +1529,11 @@ export const banxaRampPlugin: RampPluginFactory = (
                               path: `api/orders/${id}/confirm`,
                               apiKey,
                               bodyParams
+                            }).catch((error: unknown) => {
+                              console.warn(
+                                'Failed to confirm the Banxa payment',
+                                error
+                              )
                             })
                           }
                           insideInterval = false
@@ -1544,7 +1551,7 @@ export const banxaRampPlugin: RampPluginFactory = (
                             showToast(
                               lstrings.fiat_plugin_sell_failed_to_send_try_again
                             )
-                          } else {
+                          } else if (isNewError(e)) {
                             showError(e)
                           }
                           insideInterval = false
