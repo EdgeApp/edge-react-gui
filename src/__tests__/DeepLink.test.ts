@@ -6,10 +6,13 @@ import {
   getDeepLinkReadiness,
   launchDeepLink
 } from '../actions/DeepLinkingActions'
+import * as AirshipInstance from '../components/services/AirshipInstance'
 import { Airship } from '../components/services/AirshipInstance'
+import { lstrings } from '../locales/strings'
 import { defaultAccount } from '../reducers/CoreReducer'
 import type { DeepLink } from '../types/DeepLinkTypes'
 import { parseDeepLink } from '../util/DeepLinkParser'
+import { fakeDeepLinkState } from '../util/fake/fakeDeepLinkState'
 import { withE2eStacks } from '../util/fake/fakeE2eStack'
 
 /**
@@ -981,6 +984,80 @@ describe('parseDeepLink e2eStack', function () {
   })
 })
 
+describe('parseDeepLink e2eComponent', function () {
+  it('accepts a component link in a flagged build, in both forms', async () => {
+    await withE2eStacks(true, () => {
+      for (const link of [
+        'edge://e2e/component?name=text-inputs',
+        'https://deep.edge.app/e2e/component?name=text-inputs'
+      ])
+        expect(parseDeepLink(link)).toEqual({
+          type: 'e2eComponent',
+          name: 'text-inputs'
+        })
+    })
+  })
+
+  it('refuses it as unknown without the flag', async () => {
+    await withE2eStacks(false, () => {
+      for (const link of [
+        'edge://e2e/component?name=text-inputs',
+        'edge://e2e/component?name=nothing',
+        'edge://e2e/component'
+      ])
+        expect(() => parseDeepLink(link)).toThrow('Unknown deep link format')
+    })
+  })
+
+  it('refuses an unknown, empty or missing name', async () => {
+    await withE2eStacks(true, () => {
+      for (const link of [
+        'edge://e2e/component?name=nothing',
+        'edge://e2e/component?name=toString',
+        'edge://e2e/component?name=',
+        'edge://e2e/component'
+      ])
+        expect(() => parseDeepLink(link)).toThrow('Invalid test component name')
+    })
+  })
+
+  it('refuses any longer path as unknown', async () => {
+    await withE2eStacks(true, () => {
+      for (const link of [
+        'edge://e2e/component/?name=text-inputs',
+        'edge://e2e/component/extra?name=text-inputs'
+      ])
+        expect(() => parseDeepLink(link)).toThrow('Unknown deep link format')
+    })
+  })
+
+  it('asks for a restart when the app is already running', async () => {
+    const showSpy = jest
+      .spyOn(AirshipInstance, 'showError')
+      .mockImplementation(() => {})
+    try {
+      const link: DeepLink = { type: 'e2eComponent', name: 'text-inputs' }
+      expect(getDeepLinkReadiness(link)).toBe('loggedOut')
+      const navigation: any = {
+        navigate: jest.fn(),
+        push: jest.fn(),
+        replace: jest.fn()
+      }
+      const state = fakeDeepLinkState()
+      expect(
+        await launchDeepLink(navigation, link)(jest.fn() as any, () => state)
+      ).toBe(true)
+      expect(showSpy.mock.calls).toEqual([
+        [lstrings.e2e_component_restart_message]
+      ])
+      for (const method of ['navigate', 'push', 'replace'])
+        expect(navigation[method]).not.toHaveBeenCalled()
+    } finally {
+      showSpy.mockRestore()
+    }
+  })
+})
+
 describe('launchDeepLink e2eStack', function () {
   /** The welcome screen of a cleared app: no account, the app's disklet. */
   const makeLoggedOutState = (): any => ({
@@ -1085,6 +1162,7 @@ describe('getDeepLinkReadiness', function () {
   const cases: Array<[DeepLink, DeepLinkReadiness]> = [
     [{ type: 'noop' }, 'loggedOut'],
     [{ type: 'passwordRecovery', passwordRecoveryKey: 'key' }, 'loggedOut'],
+    [{ type: 'e2eComponent', name: 'text-inputs' }, 'loggedOut'],
     [{ type: 'e2eStack', name: 'p07' }, 'loggedOut'],
 
     [{ type: 'edgeLogin', lobbyId: 'lobby' }, 'account'],

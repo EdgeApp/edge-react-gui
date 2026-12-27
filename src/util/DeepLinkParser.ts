@@ -10,6 +10,7 @@ import {
   asFiatPaymentType,
   type FiatPaymentType
 } from '../plugins/gui/fiatPluginTypes'
+import { isComponentFixtureName } from '../testing/fixtures'
 import {
   asModalNames,
   type DeepLink,
@@ -193,9 +194,15 @@ function parseEdgeProtocol(url: URL<string>): DeepLink {
     case 'e2e': {
       // Test builds only. Anywhere else this is an unknown link:
       if (!CONFIG.ENABLE_E2E_STACKS) break
-      // The path is exactly `stack`, with no trailing slash or extra parts:
-      if (url.pathname !== '/stack') break
       const { name } = parseQuery(url.query)
+      // Each path is exact, with no trailing slash or extra parts:
+      if (url.pathname === '/component') {
+        if (!isComponentFixtureName(name)) {
+          throw new SyntaxError('Invalid test component name')
+        }
+        return { type: 'e2eComponent', name }
+      }
+      if (url.pathname !== '/stack') break
       if (!isE2eStackName(name)) {
         throw new SyntaxError('Invalid test stack name')
       }
