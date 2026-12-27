@@ -158,6 +158,7 @@ export function buildSwapPlugins(maps: CorePluginMaps): EdgeCorePluginsInit {
     sideshift: swapInit('sideshift'),
     swapter: swapInit('swapter'),
     swapuz: swapInit('swapuz'),
+    thechange: swapInit('thechange'),
     xgram: swapInit('xgram'),
     nymswap: swapInit('nymswap'),
 

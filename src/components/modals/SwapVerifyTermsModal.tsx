@@ -64,6 +64,11 @@ const pluginData: Record<string, TermsUri> = {
     privacyUri: 'https://swapuz.com/privacy-policy',
     kycUri: 'https://swapuz.com/terms-of-use#amlProcedure'
   },
+  thechange: {
+    termsUri: 'https://thechange.inc/rules',
+    privacyUri: 'https://thechange.inc/privacy-policy',
+    kycUri: 'https://thechange.inc/aml-policy'
+  },
   xgram: {
     termsUri: 'https://xgram.io/docs/terms',
     kycUri: 'https://xgram.io/docs/kyc'
