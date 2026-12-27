@@ -23,6 +23,7 @@ import {
 import * as React from 'react'
 import { TextInput } from 'react-native'
 
+import { FlipInputModal2 } from '../../components/modals/FlipInputModal2'
 import type { RecipientAssetRow } from '../../components/modals/RecipientAssetListModal'
 import { EdgeRow } from '../../components/rows/EdgeRow'
 import { SendScene2 } from '../../components/scenes/SendScene2'
@@ -43,10 +44,11 @@ import { asHoudiniChains } from '../../util/houdiniChains'
 jest.useRealTimers()
 
 const EVM_ADDRESS = '0xF0825Aec2c79189C6bB1FEe9293F9478103c9B9e'
+const OTHER_EVM_ADDRESS = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045'
 
 const houdiniChains = asHoudiniChains({
   avalanche: {
-    memoNeeded: false,
+    memoNeeded: true,
     addressValidation: '^(0x)[0-9A-Za-z]{40}$',
     coin: { hasSelfPrivate: true },
     tokens: {}
@@ -122,6 +124,7 @@ const asUserDump = asObject({
 let context: EdgeContext | undefined
 let account: EdgeAccount | undefined
 let btcWallet: EdgeCurrencyWallet | undefined
+let ethWallet: EdgeCurrencyWallet | undefined
 
 beforeAll(async () => {
   const dump = asUserDump(fakeUser)
@@ -150,7 +153,7 @@ beforeAll(async () => {
     throw new Error('Unable to get wallet info')
   }
   btcWallet = await account.waitForCurrencyWallet(btcInfo.id)
-  await account.waitForCurrencyWallet(ethInfo.id)
+  ethWallet = await account.waitForCurrencyWallet(ethInfo.id)
 })
 
 afterAll(async () => {
@@ -177,6 +180,17 @@ async function settleUntil(done: () => boolean): Promise<void> {
 interface OpenAmountModal {
   type: (text: string) => Promise<void>
   close: () => Promise<void>
+}
+
+/** What a test can do with, and read from, a rendered Swap & Send scene. */
+interface SwapSend {
+  pressRow: (title: string) => Promise<void>
+  openAmount: (title: string) => Promise<OpenAmountModal>
+  hasQuote: () => boolean
+  recipient: () => string | undefined
+  changeAddress: (publicAddress: string) => Promise<void>
+  toggleStealth: () => Promise<void>
+  unmount: () => void
 }
 
 describe('SendScene2 swap quotes', () => {
@@ -206,7 +220,7 @@ describe('SendScene2 swap quotes', () => {
           const bridge = { ...fakeAirshipBridge, resolve: resolveModal }
           const modal = renderModal(bridge as never) as React.ReactElement<{
             title?: string
-            headerText?: string
+            headerTitle?: string
             rows?: RecipientAssetRow[]
           }>
           if (modal.props.title === lstrings.stealth_swap_send_modal_title) {
@@ -215,11 +229,17 @@ describe('SendScene2 swap quotes', () => {
           if (modal.props.title === lstrings.stealth_recipient_gets) {
             return recipientAmount
           }
+          if (modal.props.title === lstrings.memo_destination_tag_title) {
+            return '1234'
+          }
+          if (modal.props.headerTitle === lstrings.fio_src_wallet) {
+            return { type: 'wallet', walletId: ethWallet?.id, tokenId: null }
+          }
           if (modal.props.rows != null) {
             return modal.props.rows.find(row => row.name === recipientAsset)
               ?.value
           }
-          if (modal.props.headerText != null) {
+          if (modal.type === FlipInputModal2) {
             amountModals.push(() => {
               const rendered = render(
                 <FakeProviders initialState={makeState()}>
@@ -263,13 +283,17 @@ describe('SendScene2 swap quotes', () => {
     ui: { ...fakeRootState.ui, houdiniChains }
   })
 
+  /** Renders the amount modal that a press just opened. */
+  const nextAmountModal = async (): Promise<OpenAmountModal> => {
+    // The press runs in an act scope, where a second tree cannot mount:
+    await settleUntil(() => amountModals.length > 0)
+    const renderAmountModal = amountModals.shift()
+    if (renderAmountModal == null) throw new Error('No amount modal')
+    return renderAmountModal()
+  }
+
   /** Opens a BTC Swap & Send to `recipientAsset`, with the recipient already entered. */
-  const renderSwapSend = async (): Promise<{
-    pressRow: (title: string) => Promise<void>
-    openAmount: (title: string) => Promise<OpenAmountModal>
-    hasQuote: () => boolean
-    unmount: () => void
-  }> => {
+  const renderSwapSend = async (): Promise<SwapSend> => {
     if (btcWallet == null) throw new Error('No wallet')
     const rendered = render(
       <FakeProviders initialState={makeState()}>
@@ -296,28 +320,33 @@ describe('SendScene2 swap quotes', () => {
         await row.onPress?.()
       })
     }
+    const changeAddress = async (publicAddress: string): Promise<void> => {
+      await act(async () => {
+        await (
+          rendered.UNSAFE_getByType(AddressTile2).props as React.ComponentProps<
+            typeof AddressTile2
+          >
+        ).onChangeAddress({
+          parsedUri: { publicAddress },
+          addressEntryMethod: 'other'
+        })
+      })
+      await settle()
+    }
     await pressRow(lstrings.stealth_recipient_receives)
     await settle()
-    await act(async () => {
-      await (
-        rendered.UNSAFE_getByType(AddressTile2).props as React.ComponentProps<
-          typeof AddressTile2
-        >
-      ).onChangeAddress({
-        parsedUri: { publicAddress: EVM_ADDRESS },
-        addressEntryMethod: 'other'
-      })
-    })
-    await settle()
+    await changeAddress(EVM_ADDRESS)
     return {
+      changeAddress,
+      toggleStealth: async () => {
+        await act(async () => {
+          fireEvent.press(rendered.getByText(lstrings.stealth_send_toggle))
+        })
+      },
       pressRow,
       openAmount: async title => {
         await pressRow(title)
-        // The press runs in an act scope, where a second tree cannot mount:
-        await settleUntil(() => amountModals.length > 0)
-        const renderAmountModal = amountModals.shift()
-        if (renderAmountModal == null) throw new Error('No amount modal')
-        return renderAmountModal()
+        return await nextAmountModal()
       },
       // The scene shows the network fee of a swap only while it holds a quote:
       hasQuote: () =>
@@ -327,6 +356,12 @@ describe('SendScene2 swap quotes', () => {
             row =>
               row.props.title === `${lstrings.wc_smartcontract_network_fee}:`
           ),
+      recipient: () =>
+        (
+          rendered.UNSAFE_getByType(AddressTile2).props as React.ComponentProps<
+            typeof AddressTile2
+          >
+        ).recipientAddress,
       unmount: () => {
         rendered.unmount()
       }
@@ -410,6 +445,107 @@ describe('SendScene2 swap quotes', () => {
     release()
     await settle()
     expect(requests.length).toBe(1)
+  })
+
+  it.each([
+    [lstrings.stealth_you_send, lstrings.stealth_recipient_gets],
+    [lstrings.stealth_recipient_gets, lstrings.stealth_you_send]
+  ])(
+    'keeps an amount submitted while the other side is quoted: %s, then %s',
+    async (firstTitle, secondTitle) => {
+      const scene = await renderSwapSend()
+      const setup = await scene.openAmount(secondTitle)
+      await setup.type('12')
+      await setup.close()
+      await settleUntil(() => scene.hasQuote())
+      const [{ nativeAmount, quoteFor }] = requests
+
+      const release = holdQuotes()
+      for (const [title, amount] of [
+        [firstTitle, '15'],
+        [secondTitle, '12']
+      ]) {
+        const modal = await scene.openAmount(title)
+        await modal.type(amount)
+        await modal.close()
+        await settleUntil(() => requests.length > 1)
+      }
+      release()
+      await settleUntil(() => requests.length > 2 && scene.hasQuote())
+      await settle()
+      expect(requests.length).toBe(3)
+      expect(requests[1].quoteFor).not.toBe(quoteFor)
+      expect(requests[2]).toMatchObject({ nativeAmount, quoteFor })
+      expect(scene.hasQuote()).toBe(true)
+      scene.unmount()
+    }
+  )
+
+  it.each([
+    lstrings.send_scene_send_from_wallet,
+    lstrings.stealth_recipient_receives
+  ])(
+    'keeps the recipient cleared after a change during a quote: %s',
+    async title => {
+      const scene = await renderSwapSend()
+      const release = holdQuotes()
+      const modal = await scene.openAmount(lstrings.stealth_recipient_gets)
+      await modal.type('12')
+      await modal.close()
+      await settleUntil(() => requests.length > 0)
+      expect(scene.recipient()).toBe(EVM_ADDRESS)
+
+      recipientAsset = 'Avalanche'
+      await scene.pressRow(title)
+      await settle()
+      release()
+      await settle()
+      expect(scene.recipient() ?? '').toBe('')
+      expect(scene.hasQuote()).toBe(false)
+      expect(requests.length).toBe(1)
+      scene.unmount()
+    }
+  )
+
+  it.each<[string, (scene: SwapSend) => Promise<void>]>([
+    [
+      'destination tag',
+      async scene => {
+        await scene.pressRow(lstrings.memo_destination_tag_title)
+      }
+    ],
+    [
+      'address',
+      async scene => {
+        await scene.changeAddress(OTHER_EVM_ADDRESS)
+      }
+    ],
+    [
+      'Stealth toggle',
+      async scene => {
+        await scene.toggleStealth()
+      }
+    ]
+  ])('ignores the running quote after a new %s', async (_name, change) => {
+    recipientAsset = 'Avalanche'
+    const scene = await renderSwapSend()
+    const releaseFirst = holdQuotes()
+    await scene.pressRow(lstrings.stealth_recipient_gets)
+    await settleUntil(() => requests.length > 0)
+
+    await change(scene)
+    const releaseSecond = holdQuotes()
+    releaseFirst()
+    await settleUntil(() => requests.length > 1)
+    await settle()
+    expect(requests.length).toBe(2)
+    expect(scene.hasQuote()).toBe(false)
+
+    releaseSecond()
+    await settleUntil(() => scene.hasQuote())
+    expect(requests.length).toBe(2)
+    expect(scene.hasQuote()).toBe(true)
+    scene.unmount()
   })
 
   it.each([lstrings.stealth_you_send, lstrings.stealth_recipient_gets])(

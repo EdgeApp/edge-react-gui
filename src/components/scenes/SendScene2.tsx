@@ -417,7 +417,8 @@ const SendComponent: React.FC<Props> = props => {
   const [receiveNativeAmount, setReceiveNativeAmount] = useState<
     string | undefined
   >(undefined)
-  // Bumped when the quote expires, to force a re-quote:
+  // Bumped to force a re-quote, by `replaceSwapQuote` and by the retry that
+  // follows a missing exchange rate:
   const [swapQuoteNonce, setSwapQuoteNonce] = useState<number>(0)
   // Route capabilities learned from the provider's live answers, keyed by
   // `${sourcePluginId}:${tokenId}->${destPluginId}:${destTokenId}`.
@@ -449,6 +450,18 @@ const SendComponent: React.FC<Props> = props => {
   // against retires it meanwhile, so the closed-over `swapQuote` can still name
   // an order the scene has already dropped.
   const swapQuoteRef = React.useRef<EdgeSwapQuote | undefined>(undefined)
+
+  /**
+   * Drops the standing quote and fetches another, even if no term changed.
+   * A request still in flight is retired as well: the quote effect does not
+   * run again until that request settles, and its answer would overwrite the
+   * amount or recipient that replaced its own.
+   */
+  const replaceSwapQuote = (): void => {
+    swapQuoteGeneration.current++
+    setSwapQuote(undefined)
+    setSwapQuoteNonce(nonce => nonce + 1)
+  }
 
   const countryCode = useSelector(state => state.ui.countryCode)
   const account = useSelector<EdgeAccount>(state => state.core.account)
@@ -981,12 +994,10 @@ const SendComponent: React.FC<Props> = props => {
    * on a memo-required payout is the difference between the recipient being
    * credited and not.
    */
-  const changeDestinationTag = (tag: string | undefined): void => {
-    setDestinationTag(previous => {
-      if (previous !== tag) setSwapQuote(undefined)
-      return tag
-    })
-  }
+  const changeDestinationTag = useHandler((tag: string | undefined): void => {
+    if (tag !== destinationTag) replaceSwapQuote()
+    setDestinationTag(tag)
+  })
 
   const handleChangeAddress =
     (spendTarget: EdgeSpendTarget) =>
@@ -1030,7 +1041,7 @@ const SendComponent: React.FC<Props> = props => {
         // one up keeps the slider armed, and a slide during the re-quote would
         // approve an order created for the address the user just replaced.
         if (spendTarget.publicAddress !== parsedUri.publicAddress) {
-          setSwapQuote(undefined)
+          replaceSwapQuote()
         }
         // A scanned code's tag reaches the row here too, not only through the
         // detect-and-adopt path: picking the recipient asset BEFORE scanning is
@@ -1195,7 +1206,7 @@ const SendComponent: React.FC<Props> = props => {
       // WITH the new destination survives, since it describes this destination
       // rather than the one being left:
       setDestinationTag(crossChainMemo)
-      setSwapQuote(undefined)
+      replaceSwapQuote()
       setReceiveNativeAmount(undefined)
       setGuaranteedSide('send')
 
@@ -1231,7 +1242,7 @@ const SendComponent: React.FC<Props> = props => {
     ): Promise<void> => {
       setPickedRecipientAsset(undefined)
       setDestinationTag(undefined)
-      setSwapQuote(undefined)
+      replaceSwapQuote()
       setReceiveNativeAmount(undefined)
       setGuaranteedSide('send')
 
@@ -1304,7 +1315,7 @@ const SendComponent: React.FC<Props> = props => {
       }
       setPickedRecipientAsset(undefined)
       setDestinationTag(undefined)
-      setSwapQuote(undefined)
+      replaceSwapQuote()
       setReceiveNativeAmount(undefined)
       setGuaranteedSide('send')
       if (pick === 'plainSend') return false
@@ -1646,7 +1657,7 @@ const SendComponent: React.FC<Props> = props => {
     // Clearing the address ends the swap-send: leaving the destination asset,
     // tag, receive amount or standing quote behind means the next address
     // entered gets quoted against the previous recipient's state.
-    setSwapQuote(undefined)
+    replaceSwapQuote()
     setReceiveNativeAmount(undefined)
     setGuaranteedSide('send')
     setPickedRecipientAsset(undefined)
@@ -1925,7 +1936,7 @@ const SendComponent: React.FC<Props> = props => {
         if (reset !== 'none') {
           setPickedRecipientAsset(undefined)
           setDestinationTag(undefined)
-          setSwapQuote(undefined)
+          replaceSwapQuote()
           setReceiveNativeAmount(undefined)
           setGuaranteedSide('send')
           setRateStarvedFallback(false)
@@ -2037,7 +2048,7 @@ const SendComponent: React.FC<Props> = props => {
   ): void => {
     carryMemoAcrossModes(swapAfter)
     setPickedRecipientAsset(nextAsset)
-    setSwapQuote(undefined)
+    replaceSwapQuote()
     setReceiveNativeAmount(undefined)
     setGuaranteedSide('send')
     setPinValue(undefined)
@@ -2062,7 +2073,7 @@ const SendComponent: React.FC<Props> = props => {
     // the re-quote effect to disable the slider a render later: the whole
     // point of the toggle is that a private send is never approved against a
     // transparent route, and the reverse.
-    setSwapQuote(undefined)
+    replaceSwapQuote()
     carryMemoAcrossModes(swapSendAllowed && (!stealth || crossAssetPicked))
     setStealth(value => !value)
     setPinValue(undefined)
@@ -2328,9 +2339,7 @@ const SendComponent: React.FC<Props> = props => {
         // moment a new one commits. Drop it here rather than leaving it up
         // until the refetch lands, which would keep the slider armed against
         // an amount the user just replaced.
-        setSwapQuote(undefined)
-        // Submitting the same amount again must fetch a quote to replace it:
-        setSwapQuoteNonce(nonce => nonce + 1)
+        replaceSwapQuote()
         setGuaranteedSide('send')
         setSpendInfo({ ...spendInfo })
       })
@@ -2371,8 +2380,7 @@ const SendComponent: React.FC<Props> = props => {
         .then(({ nativeAmount }) => {
           if (zeroString(nativeAmount)) return
           setReceiveNativeAmount(nativeAmount)
-          setSwapQuote(undefined)
-          setSwapQuoteNonce(nonce => nonce + 1)
+          replaceSwapQuote()
           setGuaranteedSide('receive')
         })
         .catch((error: unknown) => {
@@ -2400,8 +2408,7 @@ const SendComponent: React.FC<Props> = props => {
       .then(amount => {
         if (amount == null || amount === '') return
         setReceiveNativeAmount(mul(amount, destExchangeDenom.multiplier))
-        setSwapQuote(undefined)
-        setSwapQuoteNonce(nonce => nonce + 1)
+        replaceSwapQuote()
         setGuaranteedSide('receive')
       })
       .catch((error: unknown) => {
@@ -2433,8 +2440,7 @@ const SendComponent: React.FC<Props> = props => {
     // left the expired quote in state until the effect got around to running,
     // and the slider gates on `swapQuote != null`, so there was a window where
     // a slide would approve an order the provider had already retired.
-    setSwapQuote(undefined)
-    setSwapQuoteNonce(nonce => nonce + 1)
+    replaceSwapQuote()
   })
 
   /**
@@ -4127,9 +4133,7 @@ const SendComponent: React.FC<Props> = props => {
 
   // Fetch the send-to-address swap quote. Quotes are requested when the
   // guaranteed-side amount commits (not per keystroke), and re-requested when
-  // the destination, tag, or expiry nonce changes. Toggling stealth flips
-  // `swapSendActive` on same-asset pairs; on cross-asset pairs the request is
-  // identical either way, so the toggle alone never re-quotes.
+  // the destination, tag, Stealth toggle, or quote nonce changes.
   useAsyncEffect(
     async () => {
       // EVERY run of this effect retires any request still in flight from a
