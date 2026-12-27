@@ -1967,6 +1967,7 @@ describe('a wallet’s whole balance', () => {
     await clock.run(pool.spender.makeCurrent('spend', since))
     await clock.run(pool.spender.makeCurrent('spend', since))
     assert.equal(pool.fake.count('resync'), 1)
+    assert.equal(pool.spender.isSince('spend', since), true)
   })
 
   it('waits two quiet minutes after a lease’s return began', async () => {
