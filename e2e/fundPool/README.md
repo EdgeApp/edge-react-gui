@@ -947,18 +947,52 @@ What the service does then:
 - **A worn-out one:** the service takes it for done, and never looks at it
   again, also when it is back.
 - **A recovered key's:** four days after its `recover` the service takes it for
-  done in the same way. But the next `recover` with that key takes it out of the
-  archive, and the chain is blocked again. So see that nobody sends that key.
+  done, for as long as it stays in the archive. But the next `recover` with that
+  key takes it out, and the chain is blocked again. So see that nobody sends that
+  key.
 
 If it held money, or you could not tell, try again after the next update of the
-CLI: the same command with `--archived=false`, and then
-`edge-cli --no-spawn wait-for-all-wallets > /dev/null`. If it loads, the service
-goes on with a spend wallet in service by itself, and with a recovered key at
-its next `recover`. A worn-out one you empty by hand: in the Edge app, signed in
-to the pool account, send its tokens and then all of its coin to the funding
-wallet. Enter each payment with `record`, as in
-[step 22](#22-enter-it-in-the-ledger), with the kind `return`, and archive the
-wallet again. If it does not load, archive it again.
+CLI: the same command with `--archived=false`, and then this, which shows the
+ids of the wallets that did not load:
+
+```sh
+edge-cli --no-spawn wait-for-all-wallets | jq -r '.unloadedWallets[].walletId'
+```
+
+**If its id is there**, it did not load: archive it again. Otherwise it did, and
+the service goes on with a spend wallet in service by itself, and with a
+recovered key at its next `recover`, or by itself four days later. A worn-out one
+you empty by hand: in the Edge app, signed in to the pool account, send its
+tokens and then all of its coin to the funding wallet. Enter each payment with
+`record`, as in [step 22](#22-enter-it-in-the-ledger), with the kind `return`,
+and archive the wallet again.
+
+### Money that comes late to a worn-out wallet
+
+Some minutes after a worn-out spend wallet is replaced, the service sees that it
+is empty and archives it. **It never looks at it again**, and `budget` does not
+show it. Somebody else can still send money to its address, such as the payout
+or the refund of a swap that a test ordered. The pool account keeps the key, so
+that money is not lost, but nothing tells you of it. So look when such a payout
+is missing, and after a time in which the engine or a chain's nodes were away.
+
+1. List the archived worn-out wallets, each with its chain, on the Mac:
+
+   ```sh
+   jq -rs '(map(select(.kind == "archived").walletId)) as $done | .[] | select(.kind == "retiring" and (.walletId | IN($done[]))) | [.at, .chain, .walletId] | @tsv' "$POOL"/ledger/*.jsonl
+   ```
+
+2. Look each one's address up, as in step 2 of
+   [the part before](#a-wallet-that-will-not-load). That works for an archived
+   wallet too. Go on with each one that holds something.
+3. Take it out of the archive:
+
+   ```sh
+   edge-cli --no-spawn change-wallet-states --wallet-id='<wallet id>' --archived=false
+   ```
+
+4. See that it loaded, empty it by hand, enter each payment and archive it
+   again, all as at the end of [the part before](#a-wallet-that-will-not-load).
 
 ### A recovered key's wallet that stays
 
@@ -1124,8 +1158,11 @@ answer has `"validated": true` and its `meta.TransactionResult` is
 `tesSUCCESS`. With `"validated": true` and any other result it never will: mend
 the cause, and ask with a new `requestId`. When the node does not know it, or
 has not validated it, ask the node again until 10 minutes after the 200. If it
-is still not validated then, it never will be: ask with a new `requestId`. The
-old one goes on answering 200.
+is still not validated then, it never will be, and the pool's wallet pays nobody
+until a person has mended that. Tell a person, who does the steps of
+[a payment the chain dropped](#a-payment-the-chain-dropped). Ask with a new
+`requestId` only after that, and **never send the old one again**: it would pay
+a second time.
 
 **`POST /lease`**
 
@@ -1244,7 +1281,7 @@ service holds at once is closed with no answer.
 | 404 | `unknown lease` | none moved | has a wrong `leaseId` |
 | 409 | `already recorded` | none moved | is done: the ledger has this `txid` |
 | 409 | `blocked: no free spend wallet` | none moved, and nothing is lent | asks again later: every wallet is lent or worn out, or the free ones do not accept the token, which a person must mend. If it goes on, it tells a person |
-| 409 | `blocked: payment amount` | none moved | asks for **another amount**, if only by one unit, with a new `requestId`. The same amount is refused again: the payment leaves change that the chain does not take, or it is the same transaction as [another one](#a-payment-the-chain-dropped). A `lease` is over then, so it asks for a new one with another top-up. In `release` and `recover` it tells a person |
+| 409 | `blocked: payment amount` | none moved | asks for **another amount**, less by the chain's [least payment](#add-another-chain) or by more, with a new `requestId`. The same amount is refused again, and one that is only a little different can be too: the payment leaves change that the chain does not take, or it is the same transaction as [another one](#a-payment-the-chain-dropped). A `lease` is over then, so it asks for a new one with another top-up. In `release` and `recover` it tells a person |
 | 409 | `blocked: pool budget` | none moved | asks again on the next UTC day, or in the next month: a cap or the currency's `dailyFunds` is reached |
 | 409 | `blocked: pool funds` | none moved | tells a person. The funding wallet holds too little. In `release` and `recover`: a wallet's coin does not pay for sending its token |
 | 409 | `lease over` | a top-up may have been paid, and comes home with the wallet | asks for a new lease, with a new `requestId` |
@@ -1255,7 +1292,7 @@ service holds at once is closed with no answer.
 | 500 | `internal error` | not known | asks again with the same `requestId`, which never pays twice |
 | 502 | `refused by the engine` | none moved: it was refused before it was broadcast | looks at the address and the amount. It can ask again with the same `requestId`. In `release` and `recover` it tells a person when it goes on: the pool may not accept a token, which [only a person can mend](#a-token-that-cannot-be-sent-home) |
 | 502 | `unresolved` | **this call** broadcast the payment, and it may have moved | asks again later with the **same** `requestId`, never with a new one. A `lease` is [the exception](#after-unresolved) |
-| 503 | `busy` | none moved | asks again in a minute, with the same request: other payments were first, or another call of `recover` or the service itself works on the key, or for a `record` the pool is sending a payment that it may be |
+| 503 | `busy` | none moved | asks again in a minute, with the same request: other payments were first, or another call of `recover` or the service itself works on the key, or for a `record` the pool is sending a payment that it may be, or the payment came out as the same transaction as another one, which the repeat does not |
 | 503 | `engine unavailable` | none moved | asks again. If it goes on, a person [signs in](#after-the-mac-or-the-engine-restarts) |
 | 503 | `ledger unavailable` | none moved | tells a person: nothing is paid until the service restarts |
 | 503 | `no price` | none moved | asks again in some minutes |
@@ -1361,23 +1398,34 @@ later answer.
 
 `empty` and `dust` for `privateKeys` need a reading of the whole wallet that was
 begun in the very same call. A call waits 10 minutes for a reading, which then
-goes on by itself for up to 45. The next call sends home what that one showed.
-But when it showed nothing, the next call has to read again. So a key that holds
-nothing, and whose history takes more than 10 minutes to read, is `failed` with
-`wallets loading` in every call. **Calling again never ends this.** A person
-does, in one of two ways:
+goes on by itself for up to 45. The next call sends home what that one showed,
+if it comes **within 90 minutes of the reading's start** and neither the engine
+nor the service was restarted meanwhile. Later than that the reading begins
+anew. So call again within the hour, and not once a day.
+
+But when the reading showed nothing, the next call has to read again. So a key
+that holds nothing, and whose history takes more than 10 minutes to read, is
+`failed` with `wallets loading` in every call. **Calling again never ends
+this.** A person does, in one of two ways:
 
 - Look the key's address up in a block explorer. When it holds nothing, tokens
-  included, delete the key.
+  included, delete the key. On Litecoin, Dogecoin and Bitcoin a seed has many
+  addresses, so one of them is not enough: use an explorer that takes the
+  extended public key, which step 2 of
+  [a wallet that will not load](#a-wallet-that-will-not-load) shows, or the
+  second way.
 - Or leave it to the service, and call no more with this key. Four days after
   the first call it reads the wallet once an hour with more time, up to 45
   minutes, sends home what it finds, and takes the wallet out of the account.
-  The log names the wallet at each failed call. When this shows a line, and
-  no person archived the wallet, it was empty, and the key can be deleted:
+  The log names the wallet at each failed call. This shows the last thing that
+  happened to it:
 
   ```sh
-  grep -h '"archived"' "$POOL"/ledger/*.jsonl | grep '<wallet id>'
+  grep -hE '"(imported|archived)"' "$POOL"/ledger/*.jsonl | grep '<wallet id>' | tail -n 1 | jq -r .kind
   ```
+
+  With `archived`, and when no person archived the wallet, it was empty, and the
+  key can be deleted. With `imported` the service is not done with it.
 
 A history that takes more than 45 minutes is never read to its end. Only the
 first way is left then.
