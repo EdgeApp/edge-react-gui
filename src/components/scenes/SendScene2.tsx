@@ -201,6 +201,15 @@ import { EditableAmountTile } from '../tiles/EditableAmountTile'
 
 const SCROLL_TO_END_DELAY_MS = 150
 
+/**
+ * The text of an error for the activity log, with its stack. A network error
+ * can quote an RPC URL with its API key, and users share their logs.
+ */
+const describeErrorForLog = (error: unknown): string =>
+  redactUrlsInText(
+    error instanceof Error ? error.stack ?? String(error) : String(error)
+  )
+
 // Error names an engine assigns when the node explicitly refused the
 // transaction. Nothing was accepted, so the existing copy for these can name
 // the real fix (stake more CPU, activate the recipient) instead of the
@@ -3525,13 +3534,16 @@ const SendComponent: React.FC<Props> = props => {
             })
           })
         } catch (err: unknown) {
-          console.log(err)
+          const errorText = describeErrorForLog(err)
           const errorCasted =
             err instanceof Error ? err : new Error(String(err))
           if (asMaybePendingFundsError(err) != null) {
             // The wallet refused the deposit before submitting it, the same
             // refusal the plain-send path re-arms on, so nothing was sent:
             broadcastAttemptedRef.current = false
+            logActivity(
+              `Swap-send refused before approve (${liveQuote.pluginId}): ${errorText}`
+            )
             setSwapError(
               new I18nError(
                 lstrings.transaction_failure,
@@ -3540,9 +3552,7 @@ const SendComponent: React.FC<Props> = props => {
             )
           } else {
             logActivity(
-              `Error during swap-send approve (${liveQuote.pluginId}): ${String(
-                err
-              )}`
+              `Error during swap-send approve (${liveQuote.pluginId}): ${errorText}`
             )
             // A rejection the engine names outright keeps its specific copy.
             // Anything else gets the same "status unknown" card as a failed
@@ -3816,7 +3826,7 @@ const SendComponent: React.FC<Props> = props => {
           )).catch(() => {})
         }
       } catch (err: unknown) {
-        console.log(err)
+        const errorText = describeErrorForLog(err)
         const errorCasted = err instanceof Error ? err : new Error(String(err))
         let error = err
 
@@ -3897,7 +3907,7 @@ const SendComponent: React.FC<Props> = props => {
           logActivity(
             `Error ${
               broadcastSucceeded ? 'after' : 'during'
-            } broadcastTx (txid ${txid}): ${String(err)}`
+            } broadcastTx (txid ${txid}): ${errorText}`
           )
           if (!DETERMINISTIC_REJECTIONS.has(errorCasted.name)) {
             error = new I18nError(
@@ -3924,6 +3934,7 @@ const SendComponent: React.FC<Props> = props => {
           return
         }
 
+        logActivity(`Send failed before broadcastTx: ${errorText}`)
         setError(error)
       } finally {
         isSendingRef.current = false

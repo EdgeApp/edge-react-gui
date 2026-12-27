@@ -61,6 +61,8 @@ const REFUSAL = 'Funds are not spendable yet'
 let makeSpendCalls = 0
 let makeSpendRefusals: string[] = []
 let broadcastRefusals: string[] = []
+/** Other errors the next broadcasts throw, in order. */
+let broadcastErrors: Error[] = []
 /** Other errors the next builds throw, in order. */
 let makeSpendErrors: Error[] = []
 /** The amount each build asked for. */
@@ -92,6 +94,8 @@ const refusingPlugin: EdgeCurrencyPlugin = {
     ) => {
       const refusal = broadcastRefusals.shift()
       if (refusal != null) throw new PendingFundsError(refusal)
+      const error = broadcastErrors.shift()
+      if (error != null) throw error
       return await broadcastTx(transaction, opts)
     }
     return Object.assign(engine, {
@@ -203,6 +207,23 @@ async function openAmountModal(
   show.mockRestore()
   if (modalProps == null) throw new Error('No amount modal')
   return modalProps
+}
+
+/** Waits for the slider to arm, and completes it. */
+async function slideToSend(rendered: ReturnType<typeof render>): Promise<void> {
+  const liveSlider = ():
+    | ReturnType<typeof rendered.UNSAFE_getByType>
+    | undefined =>
+    rendered
+      .UNSAFE_queryAllByType(SafeSlider)
+      .find(slider => slider.props.disabled !== true)
+
+  await settleInAct(() => liveSlider() != null, 4000)
+  const slider = liveSlider()
+  if (slider == null) throw new Error('No live slider')
+  await act(async () => {
+    await slider.props.onSlidingComplete(() => {})
+  })
 }
 
 describe('SendScene2 after a wallet finishes syncing', () => {
@@ -368,23 +389,39 @@ describe('SendScene2 after a wallet finishes syncing', () => {
     broadcastRefusals = ['']
     const notSpendable = lstrings.send_funds_not_spendable_error_message
     const rendered = renderSend()
-    const liveSlider = ():
-      | ReturnType<typeof rendered.UNSAFE_getByType>
-      | undefined =>
-      rendered
-        .UNSAFE_queryAllByType(SafeSlider)
-        .find(slider => slider.props.disabled !== true)
-
-    await settleInAct(() => liveSlider() != null, 4000)
-    const slider = liveSlider()
-    if (slider == null) throw new Error('No live slider')
-    await act(async () => {
-      await slider.props.onSlidingComplete(() => {})
-    })
+    await slideToSend(rendered)
 
     await settleInAct(() => rendered.queryByText(notSpendable) != null, 2000)
     expect(rendered.queryByText(notSpendable)).not.toBe(null)
     expect(broadcastRefusals).toEqual([])
+    rendered.unmount()
+  }, 30000)
+
+  it('keeps the RPC key out of the log of a failed broadcast', async () => {
+    makeSpendRefusals = []
+    makeSpendErrors = []
+    broadcastRefusals = []
+    broadcastErrors = [
+      new Error('No reply from https://rpc.example.com/v2/KEY')
+    ]
+    const logActivity = jest
+      .spyOn(logger, 'logActivity')
+      .mockImplementation(() => undefined)
+    const consoleLog = jest
+      .spyOn(console, 'log')
+      .mockImplementation(() => undefined)
+    const rendered = renderSend()
+    await slideToSend(rendered)
+
+    const logged = [...logActivity.mock.calls, ...consoleLog.mock.calls]
+      .map(args => args.map(String).join(' '))
+      .filter(line => line.includes('rpc.example.com'))
+    expect(logged.length).toBe(1)
+    expect(logged[0]).not.toContain('KEY')
+    // The stack is what locates an unexpected failure:
+    expect(logged[0]).toMatch(/\n\s+at /)
+    consoleLog.mockRestore()
+    logActivity.mockRestore()
     rendered.unmount()
   }, 30000)
 })
