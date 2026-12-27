@@ -1,10 +1,11 @@
-import { describe, expect, it, jest } from '@jest/globals'
+import { beforeEach, describe, expect, it, jest } from '@jest/globals'
 import type {
   EdgeAccount,
   EdgeCurrencyWallet,
   EdgeSpendInfo
 } from 'edge-core-js'
 
+import { lstrings } from '../locales/strings'
 import type * as DefiUtils from '../plugins/stake-plugins/thorchainSavers/defiUtils'
 import { getEvmSendGasLimit } from '../plugins/stake-plugins/thorchainSavers/defiUtils'
 import { makeTcSaversPlugin } from '../plugins/stake-plugins/thorchainSavers/tcSaversPlugin'
@@ -15,6 +16,9 @@ import type * as Network from '../util/network'
 const NEW_VAULT_DEPOSIT_GAS = 240113
 
 const OWN_ADDRESS = '0x0d73358506663d484945BA85D0cd435ad610B0A0'
+
+let mockClaims: unknown[] = []
+let thorchainAddresses: unknown[] = []
 
 jest.mock('../util/network', () => {
   const replies: Record<string, unknown> = {
@@ -29,15 +33,12 @@ jest.mock('../util/network', () => {
       }
     ]
   }
-  const claim = {
-    tcy_claimer: [{ asset: 'ETH.ETH', l1_address: '', amount: '500' }]
-  }
   return {
     ...jest.requireActual<typeof Network>('../util/network'),
     fetchInfo: async () => ({ ok: false }),
     fetchWaterfall: async (_servers: string[], path: string) => ({
       ok: true,
-      json: async () => replies[path] ?? claim
+      json: async () => replies[path] ?? { tcy_claimer: mockClaims }
     })
   }
 })
@@ -66,7 +67,7 @@ describe('getEvmSendGasLimit', () => {
 })
 
 describe('TCY claim from an ETH wallet', () => {
-  it('sends enough gas to reach a vault with no account', async () => {
+  const claimTcy = async (): Promise<EdgeSpendInfo[]> => {
     const spends: EdgeSpendInfo[] = []
     const fakeWallet: unknown = {
       balanceMap: new Map([[null, '1000000000000000000']]),
@@ -84,7 +85,7 @@ describe('TCY claim from an ETH wallet', () => {
         runeWallet: {
           currencyInfo: { pluginId: 'thorchainrune' },
           enabledTokenIds: ['tcy'],
-          getAddresses: async () => [{ publicAddress: 'thor1fake' }]
+          getAddresses: async () => thorchainAddresses
         }
       },
       getDisplayPublicKey: async () => OWN_ADDRESS
@@ -100,10 +101,34 @@ describe('TCY claim from an ETH wallet', () => {
       tokenId: null,
       wallet: fakeWallet as EdgeCurrencyWallet
     })
+    return spends
+  }
+
+  beforeEach(() => {
+    thorchainAddresses = [{ publicAddress: 'thor1fake' }]
+  })
+
+  it('sends enough gas to reach a vault with no account', async () => {
+    mockClaims = [{ asset: 'ETH.ETH', l1_address: '', amount: '500' }]
+    const spends = await claimTcy()
 
     expect(spends).toHaveLength(1)
     expect(Number(spends[0].customNetworkFee?.gasLimit)).toBeGreaterThan(
       NEW_VAULT_DEPOSIT_GAS
     )
+  })
+
+  // A quote for nothing would still cost the user the dust and the gas:
+  it('refuses to quote when there is nothing to claim', async () => {
+    mockClaims = []
+    await expect(claimTcy()).rejects.toThrow(
+      lstrings.stake_error_no_tcy_to_claim
+    )
+  })
+
+  it('refuses to quote when the THORChain wallet has no address', async () => {
+    mockClaims = [{ asset: 'ETH.ETH', l1_address: '', amount: '500' }]
+    thorchainAddresses = []
+    await expect(claimTcy()).rejects.toThrow('Missing THORChain address')
   })
 })

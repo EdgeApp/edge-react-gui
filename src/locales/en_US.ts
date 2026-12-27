@@ -1973,6 +1973,7 @@ const strings = {
   stake_error_insufficient_s: 'Insufficient %s',
   stake_error_insufficient_funds_unstake_s:
     'This wallet needs a %s balance to cover the network fee for unstaking.',
+  stake_error_no_tcy_to_claim: 'This wallet has no TCY to claim.',
   stake_error_stake_below_minimum: 'Stake amount below minimum',
   stake_error_unstake_below_minimum: 'Unstake amount below minimum',
   state_error_pool_full_s:

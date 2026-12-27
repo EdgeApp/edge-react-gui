@@ -595,6 +595,7 @@ async function fetchClaimableTcy(
   const raw = await response.json()
   const json = asTcyClaim(raw)
 
+  if (json.tcy_claimer.length === 0) return '0'
   return json.tcy_claimer[0].amount
 }
 
@@ -969,7 +970,7 @@ const stakeRequest = async (
     parentToTokenRate,
     parentBalance
   ).catch((e: unknown) => {
-    console.error(e instanceof Error ? e.message : String(e))
+    console.warn(e instanceof Error ? e.message : String(e))
   })
 
   if (futureUnstakeFee != null) {
@@ -1423,6 +1424,11 @@ const claimRequest = async (
     tokenId
   )
 
+  const claimableTcy = await fetchClaimableTcy(opts, primaryAddress)
+  if (claimableTcy === '0') {
+    throw new Error(lstrings.stake_error_no_tcy_to_claim)
+  }
+
   const asset = edgeToTcAsset(wallet.currencyConfig, tokenId)
   const [chain] = asset.split('.')
   const poolAddress = inboundAddresses?.find(ia => ia.chain === chain)?.address
@@ -1459,6 +1465,9 @@ const claimRequest = async (
   const thorchainAddresses = await thorchainWallet.getAddresses({
     tokenId: null
   })
+  if (thorchainAddresses.length === 0) {
+    throw new Error('Missing THORChain address')
+  }
   const thorchainAddress = thorchainAddresses[0].publicAddress
 
   let router: string | undefined
@@ -1485,8 +1494,6 @@ const claimRequest = async (
       })
     ).replace('0x', '')
   }
-
-  const claimableTcy = await fetchClaimableTcy(opts, primaryAddress)
 
   // Try to spend right out of the primaryAddress
   const spendInfo: EdgeSpendInfo = {
