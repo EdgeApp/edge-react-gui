@@ -591,6 +591,10 @@ async function handleLink(
         showError(lstrings.azteco_service_unavailable)
       }
       navigation.navigate('home')
+      if (!response.ok) {
+        const text = await response.text()
+        console.warn(`Azteco redeem failed ${response.status}: ${text}`)
+      }
       return response.ok
     }
 
